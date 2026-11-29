@@ -50,16 +50,7 @@ Use synthetic terminal content only. Keep private content outside the isolated d
 
    Result: Wheel input and smooth motion tests pass with the new event source field.
 
-2. Run the cast tests:
-
-   ```sh
-   cargo test -p horizon-ui app::casting
-   ```
-
-   Result: Geometry, overlay privacy, and screenshot callback tests pass.
-   The callback keeps the capture ticket and delivers one image for one request.
-
-3. Run the cloud UI tests:
+2. Run the cloud UI tests:
 
    ```sh
    cargo test -p horizon-ui app::cloud_panel
@@ -67,7 +58,7 @@ Use synthetic terminal content only. Keep private content outside the isolated d
 
    Result: Cloud controls, accessibility labels, and scroll positions pass their checks.
 
-4. Run the device input tests:
+3. Run the device input tests:
 
    ```sh
    cargo test -p horizon-ui device_widget::tests::interact
@@ -75,7 +66,7 @@ Use synthetic terminal content only. Keep private content outside the isolated d
 
    Result: Clicking outside the image releases held keys and ends keyboard capture.
 
-5. Run the full local matrix from `AGENTS.md`.
+4. Run the full local matrix from `AGENTS.md`.
 
    Result: The blocking and strict tiers pass. Record advisory findings separately.
 

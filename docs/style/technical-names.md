@@ -118,22 +118,11 @@ thing. Write a UI label exactly as the UI shows it, in bold, for example
 |---|---|---|
 | release build | A Horizon executable from a GitHub release or Homebrew. It has the default features only. | prebuilt, official build |
 | source build | A Horizon executable that you build with `cargo` from the repository. | local build, dev build |
-| feature | A Cargo feature that adds a function at build time, for example `speech` or `cast-nvenc`. | flag, option |
+| feature | A Cargo feature that adds a function at build time, for example `speech`. | flag, option |
 | platform | One operating system that Horizon supports: Linux or macOS. | OS (in text), target |
 | platform support | The list of functions that work on each platform, in `docs/platform-support.md`. | compatibility matrix |
 | welcome board | A planned sample workspace that opens on the first start. | tour, onboarding board |
 | doctor | A planned command that examines this computer and reports what Horizon needs. | health check, diagnostics |
-
-## Casting
-
-| Name | Meaning | Do not use |
-|---|---|---|
-| receiver | A Google Cast device, for example a TV with Chromecast built-in. | Chromecast (for the device), cast target |
-| sender | An application that starts a cast on a receiver, for example a phone app or the live example. | client |
-| live cast | One `LiveCast` session that streams H.264 from the host to a receiver. | mirror, stream session |
-| transport | How a live cast sends media: progressive (one fragmented MP4 response) or HLS. | protocol, mode |
-| lag | The time between the newest frame on the host and the frame that the receiver shows. | latency, delay |
-| live example | The `horizon-chromecast` example program `live`. | probe, demo |
 
 ## Native app tests
 
