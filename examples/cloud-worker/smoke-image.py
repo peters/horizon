@@ -80,8 +80,6 @@ def main():
                         if caps.get('agents') else set())
             if caps.get('browsers') or caps.get('browserstack') is not None:
                 expected.add('horizon-browser')
-            if caps.get('desktop'):
-                expected.add('horizon-device')
             assert set(config['mcpServers']) == expected, 'Agent tool advertisement differs from profile'
             for agent in {'codex', 'claude', 'grok'} - set(caps.get('agents', [])):
                 check = subprocess.run(['docker', 'exec', name, 'horizon-worker-check', '--agent', agent],

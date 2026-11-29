@@ -84,8 +84,6 @@ jobs:
         run: |
           python3 -B .horizon/test_collect_helper_notices.py -v
           python3 -O -B .horizon/test_collect_helper_notices.py -v
-      - name: Isolated desktop session bus
-        run: python3 -B -m unittest discover -s scripts/device-smoke/tests -v
       - name: Casting benchmark integrity
         run: |
           cast_bench_venv=$(mktemp -d "$RUNNER_TEMP/cast-bench.XXXXXX")
@@ -139,7 +137,6 @@ jobs:
       rust_inputs: ${{ steps.changes.outputs.rust_inputs }}
       speech_inputs: ${{ steps.changes.outputs.speech_inputs }}
       packaging_inputs: ${{ steps.changes.outputs.packaging_inputs }}
-      vnc_pin: ${{ steps.changes.outputs.vnc_pin }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -207,60 +204,6 @@ jobs:
             cargo test --locked -p horizon-browser --no-default-features "${selected[@]}"
             cargo clippy --locked -p horizon-browser --all-targets --no-default-features "${selected[@]}" -- -D warnings
           done
-
-  device:
-    name: Device library and CLI/MCP
-    needs: changes
-    # A pull request that changes only documentation or other workflows skips
-    # this job (see Detect changed inputs). Anything but an explicit false runs
-    # it: when that job fails, its output is empty and this job still runs.
-    if: ${{ !cancelled() && needs.changes.outputs.rust_inputs != 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: device
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - if: ${{ !env.LOCALCI }}
-        run: bash scripts/install-ci-ubuntu-dependencies.sh libxkbcommon-dev libwayland-dev pkg-config xvfb xauth bubblewrap
-      - name: Isolated desktop session bus
-        run: python3 -B -m unittest discover -s scripts/device-smoke/tests -v
-      - run: cargo test --locked -p horizon-device
-      - run: cargo test --locked -p horizon-device --features cli
-      - run: cargo test --locked -p horizon-device-vnc
-      - run: cargo build --locked -p horizon-device-vnc
-      - run: python3 scripts/device-smoke/resize_permission.py --binary target/debug/horizon-device-vnc
-      - run: cargo clippy --locked -p horizon-device-vnc --all-targets -- -D warnings
-      # The decoder's own quality gates read the pinned rev and an upstream commit that
-      # cannot change, so a run without a new rev repeats a result nobody can
-      # invalidate. The detector names the rev change, not a manifest change, because
-      # most manifest changes keep the pin.
-      - name: Qualify pinned VNC decoder
-        if: ${{ !cancelled() && needs.changes.outputs.vnc_pin != 'false' }}
-        run: |
-          decoder_dir=$(mktemp -d)
-          decoder_rev=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["dependencies"]["vnc"]["rev"])')
-          git -C "$decoder_dir" init
-          git -C "$decoder_dir" fetch --depth 1 https://github.com/peters/vnc-rs.git "$decoder_rev"
-          git -C "$decoder_dir" checkout --detach FETCH_HEAD
-          cargo fmt --manifest-path "$decoder_dir/Cargo.toml" -- --check
-          cargo test --manifest-path "$decoder_dir/Cargo.toml"
-          cargo clippy --manifest-path "$decoder_dir/Cargo.toml" --all-targets -- -D warnings
-      - run: cargo clippy --locked -p horizon-device --all-targets --features cli -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
-      - run: cargo package --locked -p horizon-device --features cli
-      - name: Native input lifecycle
-        run: |
-          # Without -noreset, Xvfb resets when its last client disconnects, and it closes a
-          # client that connects during the reset with ECONNRESET. Each test connects anew.
-          xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp -extension MIT-SHM -noreset' bash -eu -c '
-            device_test_dir=$(mktemp -d)
-            trap '\''rm -rf "$device_test_dir"'\'' EXIT
-            printf '\''{"id":"ci-device","endpoint":{"kind":"local_x11","display":"%s"}}'\'' "$DISPLAY" > "$device_test_dir/target.json"
-            HORIZON_DEVICE_TEST_TARGET="$device_test_dir/target.json" cargo test --locked -p horizon-device --features cli --lib --test x11_live --test cli -- --ignored --test-threads=1
-            python3 scripts/device-smoke/resize_lifecycle.py --binary target/debug/horizon-device-vnc --target "$device_test_dir/target.json"
-          '
 
   browser-harness-tests:
     name: Browser harness tests

@@ -179,7 +179,6 @@ impl super::Runtime {
                             .and_then(|id| board.panel(id))
                             .is_some_and(|panel| match panel.kind {
                                 PanelKind::Browser => false,
-                                PanelKind::Device => restore_desktop,
                                 _ => restore,
                             })
                     })
@@ -511,7 +510,6 @@ impl HorizonApp {
         let workspace_id = panel.workspace_id;
         let mut options = PanelOptions {
             local_id: Some(panel.local_id.clone()),
-            device_identity: panel.device_identity().cloned(),
             kind: panel.kind,
             name: Some(panel.title.clone()),
             name_is_custom: Some(panel.name_is_custom()),
@@ -549,7 +547,6 @@ impl HorizonApp {
                     old.request_shutdown();
                     *old = new;
                 }
-                self.panel_render_caches.device_ui_state.remove(&id);
                 true
             }
             Err(error) => {

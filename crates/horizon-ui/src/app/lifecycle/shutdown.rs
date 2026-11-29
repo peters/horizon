@@ -37,8 +37,6 @@ impl HorizonApp {
         let _ = self.drain_panel_output();
         let _ = self.auto_save_runtime_state();
         self.git_watchers.clear();
-        self.abandon_device_reveals("Horizon is exiting");
-        self.panel_render_caches.device_ui_state.clear();
         self.retire_browser_requests();
         let mut progress = self
             .pending_session_switch
@@ -99,7 +97,6 @@ impl HorizonApp {
         if !timed_out && self.cloud_drafts_hold_exit() {
             return;
         }
-        self.abandon_device_reveals("Horizon is exiting");
         #[cfg(target_os = "linux")]
         self.observed_keyboard_inputs.clear_native_transfer_files();
         self.exit_cleanup_complete = true;

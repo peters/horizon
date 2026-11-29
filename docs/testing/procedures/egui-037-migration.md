@@ -29,7 +29,7 @@ Use synthetic terminal content only. Keep private content outside the isolated d
 
 - Use the candidate checkout and Rust stable.
 - Install the platform build prerequisites from `AGENTS.md`.
-- Use the isolated desktop fixture from `scripts/device-smoke/README.md`.
+- Use an isolated desktop session with private application state.
 - Keep the base and candidate evidence separate.
 
 ## 5. Setup
@@ -67,15 +67,7 @@ Use synthetic terminal content only. Keep private content outside the isolated d
 
    Result: Cloud controls, accessibility labels, and scroll positions pass their checks.
 
-4. Run the device input tests:
-
-   ```sh
-   cargo test -p horizon-ui device_widget::tests::interact
-   ```
-
-   Result: Clicking outside the image releases held keys and ends keyboard capture.
-
-5. Run the full local matrix from `AGENTS.md`.
+4. Run the full local matrix from `AGENTS.md`.
 
    Result: The blocking and strict tiers pass. Record advisory findings separately.
 

@@ -83,8 +83,6 @@ impl HorizonApp {
                 self.cloud_add_panel(ctx, id, kind, None);
             }
             if id == 103 {
-                let endpoint = std::env::var("HORIZON_CLOUD_MOCK_VNC").ok();
-                self.cloud_add_panel(ctx, id, PanelKind::Device, endpoint);
                 self.cloud_add_panel(ctx, id, PanelKind::Browser, Some("https://www.daytona.io".into()));
             }
             self.cloud_overview(ctx);

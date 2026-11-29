@@ -465,7 +465,7 @@ impl ProfileHost {
     /// Requests that only a Horizon host answers get a refusal, not a wait.
     /// A screenshot gets the newest frame of its page.
     fn host_requests(&mut self) {
-        use horizon_browser_control::manifest::{cast, device, provider_usage, recovery};
+        use horizon_browser_control::manifest::{cast, provider_usage, recovery, screenshot};
         if let Ok(requests) = cast::claim(&self.host) {
             for request in requests {
                 let _ = cast::complete(
@@ -474,10 +474,10 @@ impl ProfileHost {
                 );
             }
         }
-        if let Ok(requests) = device::claim(&self.host) {
+        if let Ok(requests) = screenshot::claim(&self.host) {
             for request in requests {
                 let outcome = match &request.operation {
-                    device::Operation::BrowserScreenshot { input } => {
+                    screenshot::Operation::BrowserScreenshot { input } => {
                         let frame = self
                             .pages
                             .get(&input.panel_id)
@@ -492,19 +492,15 @@ impl ProfileHost {
                             frame.as_deref(),
                             manifest::now_millis(),
                         );
-                        if matches!(outcome, device::Outcome::Screenshot { .. })
+                        if matches!(outcome, screenshot::Outcome::Screenshot { .. })
                             && let Some(page) = self.pages.get_mut(&input.panel_id)
                         {
                             page.screenshot = Some(SystemTime::now());
                         }
                         outcome
                     }
-                    _ => device::Outcome::failed(
-                        "viewer_requires_horizon",
-                        "A profile host has no Horizon window to show a device viewer.",
-                    ),
                 };
-                let _ = device::complete(&request, outcome);
+                let _ = screenshot::complete(&request, outcome);
             }
         }
         if let Ok(requests) = provider_usage::claim_provider_usage_requests(&self.host) {

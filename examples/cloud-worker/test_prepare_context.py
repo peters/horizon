@@ -54,7 +54,7 @@ class WorkerContextTests(unittest.TestCase):
             root = Path(root)
             binaries = root / 'binaries'
             binaries.mkdir()
-            for name in ['horizon-cloud-worker', 'horizon-browser', 'horizon-device']:
+            for name in ['horizon-cloud-worker', 'horizon-browser']:
                 (binaries / name).write_bytes(b'synthetic-helper')
             (binaries / 'private-setting').write_text('must-not-be-copied')
             output = root / 'context'
@@ -70,7 +70,7 @@ class WorkerContextTests(unittest.TestCase):
             self.assertTrue((output / '.dockerignore').is_file())
             self.assertFalse((output / 'bin/private-setting').exists())
             self.assertEqual({p.name for p in (output / 'tailscale').iterdir()}, set(context.TAILSCALE_INPUTS))
-            self.assertEqual(strip.call_count, 3)
+            self.assertEqual(strip.call_count, 2)
             with self.assertRaises(ValueError):
                 context.prepare_context(binaries, output, base)
 

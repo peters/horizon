@@ -31,7 +31,6 @@
   <a href="#keyboard-and-mouse">Shortcuts</a> ·
   <a href="#configuration">Config</a> ·
   <a href="#browse-any-website">Browse</a> ·
-  <a href="#watch-an-app-over-vnc">VNC</a> ·
   <a href="#browser-panels">Browser reference</a> ·
   <a href="#speech-input-opt-in">Speech</a>
 </p>
@@ -40,7 +39,7 @@
 
 ## Why Horizon?
 
-Tabbed terminals hide your work. Tiled terminals box you in. **Horizon gives you a canvas** — an infinite 2D surface where every terminal, agent, browser, VNC desktop, and editor lives as a panel you can place, resize, and group.
+Tabbed terminals hide your work. Tiled terminals box you in. **Horizon gives you a canvas** — an infinite 2D surface where every terminal, agent, browser, and editor lives as a panel you can place, resize, and group.
 
 Think of it as a whiteboard for live sessions, with a structured workflow on top: color-coded workspaces, preset panels, a command palette, and fit-to-workspace whenever you want a clean overview.
 
@@ -87,7 +86,6 @@ Workspaces stay visible. There are no hidden tabs. If something is off-screen, p
 | `git_changes` | Changed files, diffs, and hunks for the workspace repo |
 | `usage` | Token spend across agent panels |
 | `command` | Run an arbitrary command as a panel |
-| `device` | Native VNC view of a loopback desktop, or of a remote desktop reached through an SSH tunnel (the host's key must already be trusted, for example by opening it over SSH once). Read-only until you turn **Interact** on, which sends your mouse and keyboard to that desktop |
 
 ---
 
@@ -102,7 +100,7 @@ You do not need a config file to start. Launch Horizon, then:
 5. Press **Ctrl+Shift+K** again. Type a workspace name, a panel title, `@` for panels only, or `>` for presets and actions.
 6. Close Horizon. Reopen it tomorrow — the session, layout, canvas pan/zoom, and terminal history are still there.
 
-Once that loop is familiar, the rest is optional: **New** in the sidebar for an empty workspace, **Ctrl+Shift+H** for SSH/Tailscale hosts, the workspace **Detach** control for a dedicated window, a [Browser panel](#browse-any-website) for any site on this machine or on BrowserStack, a [Device panel](#watch-an-app-over-vnc) for each VNC desktop you want to watch, or Settings (**Ctrl+Shift+,**) to change settings in YAML form with the canvas still visible behind it.
+Once that loop is familiar, the rest is optional: **New** in the sidebar for an empty workspace, **Ctrl+Shift+H** for SSH/Tailscale hosts, the workspace **Detach** control for a dedicated window, a [Browser panel](#browse-any-website) for any site on this machine or on BrowserStack, or Settings (**Ctrl+Shift+,**) to change settings in YAML form with the canvas still visible behind it.
 
 ---
 
@@ -110,10 +108,9 @@ Once that loop is familiar, the rest is optional: **New** in the sidebar for an 
 
 New here? [First steps](docs/first-steps.md) walks you from install to your first board, agent, browser and cloud.
 
-- **Cloud workspaces** — rent a RunPod or Hetzner worker and get its shell, agent, browser and Device panels on your board. Agents keep working when your laptop sleeps. Linux and macOS. See [Cloud workspaces](docs/cloud-workspaces.md).
+- **Cloud workspaces** — rent a RunPod or Hetzner worker and get its shell, agent and browser panels on your board. Agents keep working when your laptop sleeps. Linux and macOS. See [Cloud workspaces](docs/cloud-workspaces.md).
 - **Local Network Bridge** — let a cloud reach devices on your home or office network. See [Local Network Bridge](docs/local-network-bridge.md).
 - **Casting** — show a panel, a workspace or the whole window on an Apple TV. Linux only. See [Casting](docs/casting.md).
-- **Agent-driven desktops** — agents click and type in an isolated X11 desktop while you watch it in a Device panel. Linux only. See [Watch an app over VNC](#watch-an-app-over-vnc).
 
 ## Highlights
 
@@ -180,13 +177,9 @@ A built-in **git status panel** watches the workspace repo. See changed files, i
 ### Remote Hosts
 **Ctrl+Shift+H** discovers hosts from SSH config and Tailscale. Search, filter, and connect. Type **user@filter** to override the SSH user.
 
-The **SSH | VNC** switch (or **Tab**) picks what opening a host creates: a terminal over SSH, or a Device panel showing the host's desktop (read-only until you turn **Interact** on in the panel). VNC never crosses the network in the clear: Horizon runs `ssh -W 127.0.0.1:<port>` to the host and pipes that into its native VNC viewer, so the server only has to listen on the host's loopback interface (`remote_hosts.vnc_port`, default 5900). A host whose server listens elsewhere gets its own entry in `remote_hosts.vnc_ports`, keyed by the label the overlay shows or by its SSH host name; typing **:port** at the end of the filter (for example `lab:5901`) uses that port for one session, or for the shortcut being saved.
-
 The **in** picker chooses the workspace that receives the session. It defaults to `remote_hosts.default_workspace` (**Remote Sessions**, created as a grid on first use); pick any other workspace for one session (**Alt+↑/↓** cycles it from the keyboard), or **Set default** (**Alt+D**) to make it the new default in this Horizon's settings store. Set default waits while the Settings editor has unsaved edits, so the two never overwrite each other.
 
-Right-click a host for **Open over SSH**, **Open over VNC**, **Save SSH shortcut** and **Save VNC shortcut**. A saved shortcut is an ordinary preset (`SSH: <host>` or `VNC: <host>`, with the `user@` override applied) saved to this Horizon's settings store, so the command palette and the preset picker can add that host to any workspace later.
-
-The same viewer also watches loopback VNC servers on this computer, one port per copy of an app. See [Watch an app over VNC](#watch-an-app-over-vnc).
+Right-click a host for **Open over SSH** and **Save SSH shortcut**. A saved shortcut is an ordinary preset (`SSH: <host>`, with the `user@` override applied) saved to this Horizon's settings store, so the command palette and the preset picker can add that host to any workspace later.
 
 </td>
 <td>
@@ -244,7 +237,7 @@ To update a downloaded copy, download the new release and replace the executable
 
 Release builds don't include [speech input](#speech-input-opt-in). Build from source if you want dictation.
 
-The latest release (v0.2.7, August 2026) predates browser panels, Device panels, cloud workspaces and casting. Until the next release, [build from source](#build-from-source) to get them.
+The latest release (v0.2.7, August 2026) predates browser panels, cloud workspaces and casting. Until the next release, [build from source](#build-from-source) to get them.
 
 ### What works where
 
@@ -252,11 +245,10 @@ Horizon runs on Linux and macOS, and some features are Linux-only today:
 
 | | Linux | macOS |
 |:--|:--|:--|
-| Board, shell, browser and Device panels | ✓ | ✓ |
+| Board, shell and browser panels | ✓ | ✓ |
 | Coding-agent panels | ✓ | ✓ |
 | Safari browser panels | — | ✓ |
 | Cloud workspaces | ✓ | ✓ |
-| Agent-driven desktops | X11 | — |
 | Apple TV casting | ✓ | — |
 | Global push-to-talk | X11 | ✓ |
 
@@ -387,10 +379,7 @@ shortcuts:
   search: Ctrl+Shift+F
 
 remote_hosts:
-  default_workspace: Remote Sessions # receives SSH/VNC sessions from the Remote Hosts overlay
-  vnc_port: 5900 # VNC server port on the host's loopback, reached through ssh -W
-  vnc_ports: # per-host exceptions, by overlay label or SSH host name
-    lab: 5901
+  default_workspace: Remote Sessions # receives SSH sessions from the Remote Hosts overlay
 
 workspaces:
   - name: Backend
@@ -534,7 +523,7 @@ HORIZON_HOME=/path/to/private-horizon horizon
 - If the folder is missing, Horizon creates it, readable only by you (mode `700` on Linux and macOS). Horizon refuses to start when the path is relative, is not a folder or is a symbolic link. On Linux and macOS it also refuses a folder that belongs to another user or whose permission bits let other users in. Horizon does not examine ACLs, so on macOS an ACL can still give other users access.
 - With `HORIZON_HOME` set, Horizon uses the settings of that folder only (`settings.sqlite`), never `~/.horizon`, `$XDG_CONFIG_HOME/horizon` or the working directory. `--config` still wins.
 - `HOME` stays the same, so terminals in this Horizon keep your normal home directory. They inherit `HORIZON_HOME`, which is how agents in them find this Horizon's browser panels.
-- Horizon still adds its agent skills to the usual folders of Claude Code, Codex and the other agents in your home directory. To stop that, also set `HORIZON_AGENT_INTEGRATIONS=off`: Horizon then installs no agent skills, plugins or MCP registrations there, and on Linux no desktop entry. It does not remove what an earlier Horizon installed there, so agents can still find those skills. It also skips the Horizon plugin and the work-resume hooks in the state folder, so Claude Code panels in this Horizon have no Horizon browser or device tools and no work resume. Unset or empty means `on`. With any other value than `on` or `off`, the app does not start and exits with code 2.
+- Horizon still adds its agent skills to the usual folders of Claude Code, Codex and the other agents in your home directory. To stop that, also set `HORIZON_AGENT_INTEGRATIONS=off`: Horizon then installs no agent skills, plugins or MCP registrations there, and on Linux no desktop entry. It does not remove what an earlier Horizon installed there, so agents can still find those skills. It also skips the Horizon plugin and the work-resume hooks in the state folder, so Claude Code panels in this Horizon have no Horizon browser tools and no work resume. Unset or empty means `on`. With any other value than `on` or `off`, the app does not start and exits with code 2.
 - An empty value is the same as an unset one.
 
 ---
@@ -752,55 +741,6 @@ cargo build -p horizon-browser-cli
 target/debug/horizon-browser "Go to example.com, extract the heading, save to heading.txt"
 target/debug/horizon-browser run browser-job.json --output browser-report.json
 target/debug/horizon-browser mcp --backend firefox --visible
-```
-
----
-
-## Watch an app over VNC
-
-A Device panel is a native VNC viewer on the canvas. Use one panel per running copy of the app you are building, and keep those copies side by side while you test.
-
-You start each copy, on its own display, with a VNC server for that display listening on loopback. Give every copy its own port, then add a preset for each port:
-
-```yaml
-presets:
-  - name: App A
-    alias: va
-    kind: device
-    command: 127.0.0.1:5900
-  - name: App B
-    alias: vb
-    kind: device
-    command: 127.0.0.1:5901
-```
-
-1. Start copy A so a VNC server accepts connections on `127.0.0.1:5900`, and copy B on `127.0.0.1:5901`. The address is a numeric loopback IP and a nonzero port: `127.0.0.1` or `[::1]`. Use a server that accepts a shared connection and does not ask for a VNC password. Horizon has no password field. On another machine, SSH is the access check.
-2. **Ctrl+double-click** empty canvas and pick **App A**. That creates a workspace with the first copy. **Ctrl+double-click inside that workspace** and pick **App B**, so both panels belong to it. **Ctrl+Shift+K** and `va` or `vb` adds a panel to the workspace you are in.
-3. Each panel connects and shows that desktop. Drag the panels apart, or use **Rows**, **Cols**, or **Grid** on that workspace. **Ctrl+Shift+9** fits them on screen.
-4. The picture starts read-only. Turn **Interact** on in the panel you want to drive, then click the image. Your mouse and keyboard go to that desktop until you click outside the image or turn **Interact** off. The other panels stay viewers. **Interact** is a switch on the panel; agents leave it off.
-5. **View controls** on the panel choose **Fit** or **1:1**, a crop, and local frame-rate and image-size limits. Those settings change the image in this panel. The desktop stays at the size the VNC server reports.
-6. After Horizon restarts, a restored Device panel stays disconnected until you press **Reconnect**. The same port may belong to a different process than the one you saved.
-
-A desktop on another machine uses this viewer through SSH. Press **Ctrl+Shift+H**, switch to **VNC**, and open the host. Horizon runs `ssh -W 127.0.0.1:<port>` and requires the host key to already be trusted (open the host over SSH once). Per-host ports live in `remote_hosts.vnc_ports`. The overlay is described under [Remote Hosts](#remote-hosts).
-
-An agent in the workspace can open these viewers with the `device_panel` tool: `create` with the loopback endpoint, then `inspect` until the panel is connected and showing frames. On Linux, an agent drives a copy with `horizon-device --target` and a private target file that names that copy's X11 display:
-
-```json
-{"id":"app-a","endpoint":{"kind":"local_x11","display":":99"}}
-```
-
-There is no fallback to the ambient `DISPLAY`. The Device panel does not hand its VNC address to that tool. The panel remains the view.
-
-```yaml
-workspaces:
-  - name: App under test
-    terminals:
-      - name: Copy A
-        kind: device
-        command: 127.0.0.1:5900
-      - name: Copy B
-        kind: device
-        command: 127.0.0.1:5901
 ```
 
 ---

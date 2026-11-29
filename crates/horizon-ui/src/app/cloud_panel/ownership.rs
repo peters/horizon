@@ -16,7 +16,7 @@ impl HorizonApp {
             if !self.cloud_panel_is_in_view(&panel.local_id) {
                 continue;
             }
-            if !panel.visible || !matches!(panel.kind, PanelKind::Browser | PanelKind::Device) {
+            if !panel.visible || panel.kind != PanelKind::Browser {
                 continue;
             }
             if !self
@@ -46,7 +46,7 @@ impl HorizonApp {
     }
     pub(in crate::app) fn cloud_ownership_label(&self, id: horizon_core::PanelId) -> Option<String> {
         let panel = self.board.panel(id)?;
-        if !matches!(panel.kind, PanelKind::Browser | PanelKind::Device)
+        if panel.kind != PanelKind::Browser
             || !self
                 .cloud_prototype
                 .groups
@@ -56,14 +56,7 @@ impl HorizonApp {
         {
             return None;
         }
-        let owner = if panel.kind == PanelKind::Browser {
-            panel.browser().and_then(|b| b.owner.as_deref())
-        } else {
-            self.panel_render_caches
-                .device_ui_state
-                .get(&panel.id)
-                .and_then(|s| s.owner.as_deref())
-        };
+        let owner = panel.browser().and_then(|b| b.owner.as_deref());
         let label = owner.map_or_else(
             || "No active agent".to_string(),
             |actor| {
@@ -77,44 +70,6 @@ impl HorizonApp {
                 )
             },
         );
-        let text = if panel.kind == PanelKind::Device {
-            let runtime = self
-                .cloud_prototype
-                .groups
-                .0
-                .iter()
-                .find(|g| g.panels.contains(&panel.local_id))
-                .and_then(|g| self.cloud_prototype.production.runtimes.get(&g.issue));
-            if let Some(runtime) = runtime {
-                let actor = runtime
-                    .desktop_controller
-                    .as_deref()
-                    .or(runtime.desktop_last_input.as_deref());
-                let controller = actor
-                    .and_then(|actor| {
-                        self.board
-                            .panels
-                            .iter()
-                            .find(|p| format!("horizon:cloud-{}", p.local_id) == actor)
-                    })
-                    .map_or_else(
-                        || "None".into(),
-                        |p| format!("{} · panel {}", p.kind.display_name(), p.id.0),
-                    );
-                format!(
-                    "Read-only viewer · {}: {controller}",
-                    if runtime.desktop_controller.is_some() {
-                        "Input controller"
-                    } else {
-                        "Last input"
-                    }
-                )
-            } else {
-                format!("Viewer: {label} · input control not tracked")
-            }
-        } else {
-            format!("Browser controller: {label}")
-        };
-        Some(text)
+        Some(format!("Browser controller: {label}"))
     }
 }

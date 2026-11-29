@@ -134,26 +134,11 @@ pub enum PanelContent {
     Usage(UsageDashboard),
     SetupBoard(crate::SetupBoard),
     Browser(Box<BrowserPanelState>),
-    Device(crate::DevicePanelState),
     /// The last screen of a parked cloud member, as passive text: no PTY, no grid.
     Parked(crate::panel::ParkedScreen),
 }
 
 impl PanelContent {
-    #[must_use]
-    pub fn device(&self) -> Option<&crate::DevicePanelState> {
-        match self {
-            Self::Device(device) => Some(device),
-            Self::Terminal(_)
-            | Self::Editor(_)
-            | Self::GitChanges(_)
-            | Self::Usage(_)
-            | Self::SetupBoard(_)
-            | Self::Browser(_)
-            | Self::Parked(_) => None,
-        }
-    }
-
     #[must_use]
     pub fn terminal(&self) -> Option<&Terminal> {
         match self {
@@ -163,7 +148,6 @@ impl PanelContent {
             | Self::Usage(_)
             | Self::SetupBoard(_)
             | Self::Browser(_)
-            | Self::Device(_)
             | Self::Parked(_) => None,
         }
     }
@@ -176,7 +160,6 @@ impl PanelContent {
             | Self::Usage(_)
             | Self::SetupBoard(_)
             | Self::Browser(_)
-            | Self::Device(_)
             | Self::Parked(_) => None,
         }
     }
@@ -190,7 +173,6 @@ impl PanelContent {
             | Self::Usage(_)
             | Self::SetupBoard(_)
             | Self::Browser(_)
-            | Self::Device(_)
             | Self::Parked(_) => None,
         }
     }
@@ -203,7 +185,6 @@ impl PanelContent {
             | Self::Usage(_)
             | Self::SetupBoard(_)
             | Self::Browser(_)
-            | Self::Device(_)
             | Self::Parked(_) => None,
         }
     }
@@ -217,7 +198,6 @@ impl PanelContent {
             | Self::Usage(_)
             | Self::SetupBoard(_)
             | Self::Browser(_)
-            | Self::Device(_)
             | Self::Parked(_) => None,
         }
     }
@@ -230,7 +210,6 @@ impl PanelContent {
             | Self::Usage(_)
             | Self::SetupBoard(_)
             | Self::Browser(_)
-            | Self::Device(_)
             | Self::Parked(_) => None,
         }
     }
@@ -259,7 +238,6 @@ impl PanelContent {
             | Self::GitChanges(_)
             | Self::SetupBoard(_)
             | Self::Browser(_)
-            | Self::Device(_)
             | Self::Parked(_) => None,
         }
     }
@@ -272,7 +250,6 @@ impl PanelContent {
             | Self::GitChanges(_)
             | Self::SetupBoard(_)
             | Self::Browser(_)
-            | Self::Device(_)
             | Self::Parked(_) => None,
         }
     }
@@ -286,7 +263,6 @@ impl PanelContent {
             | Self::GitChanges(_)
             | Self::Usage(_)
             | Self::SetupBoard(_)
-            | Self::Device(_)
             | Self::Parked(_) => None,
         }
     }
@@ -299,7 +275,6 @@ impl PanelContent {
             | Self::GitChanges(_)
             | Self::Usage(_)
             | Self::SetupBoard(_)
-            | Self::Device(_)
             | Self::Parked(_) => None,
         }
     }

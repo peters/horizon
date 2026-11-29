@@ -384,7 +384,6 @@ const APP_ONLY_TOOLS: &[&str] = &[
     "cloud_image_destination",
     "cloud_list",
     "cloud_offers",
-    "device_panel",
     "tailnet_api_credential",
 ];
 

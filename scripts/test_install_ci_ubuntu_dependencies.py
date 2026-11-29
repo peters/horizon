@@ -176,7 +176,6 @@ class WorkflowTests(unittest.TestCase):
         jobs = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|\Z)", workflow, re.M | re.S))
         prefix = "bash scripts/install-ci-ubuntu-dependencies.sh "
         expected = {
-            "device": [["libxkbcommon-dev", "libwayland-dev", "pkg-config", "xvfb", "xauth", "bubblewrap"]],
             "clippy": [["libasound2-dev", "pkg-config"]],
             "rust-test": [["libasound2-dev", "pkg-config"], ["tmux"], ["openssh-server"]],
         }

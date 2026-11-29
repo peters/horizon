@@ -1,20 +1,12 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/horizon-app-testing",
-    "crates/horizon-app-provider",
-    "crates/horizon-app-runtime",
-    "crates/horizon-app-process",
-    "crates/horizon-app-host",
-
     "crates/horizon-cast",
     "crates/horizon-chromecast",
     "crates/horizon-media",
     "crates/horizon-cloud-worker",
     "crates/horizon-cloud-protocol",
     "crates/horizon-cloud",
-    "crates/horizon-device",
-    "crates/horizon-device-vnc",
     "crates/horizon-browser",
     "crates/horizon-browser-cli",
     "crates/horizon-browser-control",
@@ -25,7 +17,6 @@ members = [
     "crates/horizon-cursor",
     "crates/horizon-terminal",
     "crates/horizon-ui",
-    "crates/horizon-vnc",
     "crates/horizon-wayland",
     "vendor/smithay-clipboard",
 ]
@@ -51,12 +42,6 @@ struct_excessive_bools = "allow"
 assert_is_empty = "allow"
 
 [workspace.dependencies]
-horizon-app-testing = { path = "crates/horizon-app-testing", version = "0.2.7" }
-horizon-app-provider = { path = "crates/horizon-app-provider", version = "0.2.7" }
-horizon-app-runtime = { path = "crates/horizon-app-runtime", version = "0.2.7" }
-horizon-app-process = { path = "crates/horizon-app-process", version = "0.2.7" }
-horizon-app-host = { path = "crates/horizon-app-host", version = "0.2.7" }
-quick-xml = "0.42.0"
 # Binary property lists and SRP group arithmetic for modern casting.
 plist = "1.10.1"
 mdns-sd = "0.22.0"
@@ -71,14 +56,8 @@ ring = "0.17.14"
 aes = "0.9.3"
 ed25519-dalek = { version = "3.0.0", features = ["zeroize"] }
 horizon-cloud-protocol = { path = "crates/horizon-cloud-protocol", version = "0.2.7" }
-# Licensed decoder fixes shared by the native viewer and optional resize adapter.
-vnc = { package = "vnc-rs", git = "https://github.com/peters/vnc-rs.git", rev = "773ec2351241c80bbab88ffedae73f1972e0a4c1" }
-# The live VNC session behind the native Device viewer, usable by any UI.
-horizon-vnc = { path = "crates/horizon-vnc", version = "0.2.7" }
 # The click targets and the search of a terminal grid, usable by any UI or server.
 horizon-terminal = { path = "crates/horizon-terminal", version = "0.2.7" }
-# Zero-copy views of VNC pixels as RGBA bytes and as egui colors.
-bytemuck = { version = "1.25.2", features = ["extern_crate_alloc", "must_cast"] }
 horizon-browser = { path = "crates/horizon-browser", version = "0.2.7" }
 horizon-browser-control = { path = "crates/horizon-browser-control", version = "0.2.7" }
 horizon-browser-mcp = { path = "crates/horizon-browser-mcp", version = "0.2.7" }

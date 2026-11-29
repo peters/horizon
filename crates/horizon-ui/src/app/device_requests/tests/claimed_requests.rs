@@ -1,21 +1,33 @@
-//! The claim of Device panel requests runs on the coordination worker, and the
-//! frame or pump wake that follows applies each request it took, in claim order.
+//! The claim of browser screenshot requests runs on the coordination worker,
+//! and the frame or pump wake that follows applies each request it took, in
+//! claim order.
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use super::super::claim::ClaimedRequest;
 use super::*;
 use horizon_core::{
     Panel, PanelContent,
-    browser::{BrowserPanelState, BrowserStatus},
+    browser::{
+        BrowserPanelState, BrowserStatus,
+        manifest::screenshot::{self, Operation, Outcome, Request, ScreenshotInput},
+    },
 };
+
+fn missing_screenshot() -> Operation {
+    Operation::BrowserScreenshot {
+        input: ScreenshotInput {
+            panel_id: "missing-panel".into(),
+            copy_to_clipboard: false,
+        },
+    }
+}
 
 /// Queues one request for the first agent panel of the fixture board.
 fn enqueue(root: &Path, app: &HorizonApp, operation: Operation, timeout: Duration) -> Request {
     let actor = format!("horizon:{}", app.board.panels[0].local_id);
     let identity = manifest::AgentIdentity::new(&actor, Some(manifest::host_instance()));
-    device::enqueue_at(root, identity, operation, timeout).expect("enqueue")
+    screenshot::enqueue_at(root, identity, operation, timeout).expect("enqueue")
 }
 
 /// Applies the outcomes of the coordination worker and every claimed request,
@@ -31,7 +43,7 @@ fn answer(root: &Path, request: &Request, mut poll: impl FnMut()) -> Outcome {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         poll();
-        if let Some(outcome) = device::take_result_at(root, request).expect("result") {
+        if let Some(outcome) = screenshot::take_result_at(root, request).expect("result") {
             return outcome;
         }
         assert!(Instant::now() < deadline, "the request was never answered");
@@ -55,7 +67,6 @@ fn hold_lock(path: &Path) -> (mpsc::Sender<()>, std::thread::JoinHandle<()>) {
     let (release, released) = mpsc::channel::<()>();
     let holder = std::thread::spawn(move || {
         let _held = file;
-        // The bound keeps a failing assertion from leaving the lock held.
         let _ = released.recv_timeout(Duration::from_secs(10));
     });
     (release, holder)
@@ -66,14 +77,13 @@ fn hold_lock(path: &Path) -> (mpsc::Sender<()>, std::thread::JoinHandle<()>) {
 fn a_held_coordination_lock_does_not_stall_the_frame_that_claims() {
     let root = tempfile::tempdir().expect("temp dir");
     let (_temp, ctx, mut app) = app();
-    let queued = enqueue(root.path(), &app, Operation::List, Duration::from_secs(5));
-    let (release, holder) = hold_lock(&root.path().join("runtime/device-panel-requests/queue.json.lock"));
+    let queued = enqueue(root.path(), &app, missing_screenshot(), Duration::from_secs(5));
+    let (release, holder) = hold_lock(&root.path().join("runtime/browser-screenshot-requests/queue.json.lock"));
 
     let started = Instant::now();
     app.claim_device_requests(Some(root.path()));
     let elapsed = started.elapsed();
     let claiming = app.device_claims_outstanding();
-    // Release the queue before any assertion can fail, so the claim can end.
     release.send(()).expect("the lock holder waits");
     assert!(
         elapsed < Duration::from_millis(1500),
@@ -83,23 +93,18 @@ fn a_held_coordination_lock_does_not_stall_the_frame_that_claims() {
     settle(&mut app, &ctx);
     holder.join().expect("the lock holder ends");
 
-    // A claim that could not take the queue takes nothing, so a later one does.
     let outcome = answer(root.path(), &queued, || {
         app.claim_device_requests(Some(root.path()));
         settle(&mut app, &ctx);
     });
-    assert!(matches!(outcome, Outcome::Panels { .. }));
+    assert!(matches!(&outcome, Outcome::Failed { code, .. } if code == "panel_unavailable"));
 }
 
-/// A session switch resets the render caches. The requests a claim took and
-/// the answers the host owes for them are not render caches: a reset that
-/// dropped them would lose the old board's answers and zero the count of a
-/// write that still runs.
 #[test]
 fn a_render_cache_reset_keeps_the_claim_and_the_answers_it_owes() {
     let root = tempfile::tempdir().expect("temp dir");
     let (_temp, ctx, mut app) = app();
-    enqueue(root.path(), &app, Operation::List, Duration::from_secs(5));
+    enqueue(root.path(), &app, missing_screenshot(), Duration::from_secs(5));
     let (release, released) = mpsc::channel::<()>();
     app.browser_create_host.io.write(move || {
         let _ = released.recv();
@@ -125,7 +130,7 @@ fn a_render_cache_reset_keeps_the_claim_and_the_answers_it_owes() {
 fn a_claimed_request_applies_only_after_the_worker_releases_it() {
     let root = tempfile::tempdir().expect("temp dir");
     let (_temp, ctx, mut app) = app();
-    let queued = enqueue(root.path(), &app, Operation::List, Duration::from_secs(5));
+    let queued = enqueue(root.path(), &app, missing_screenshot(), Duration::from_secs(5));
     let (release, released) = mpsc::channel::<()>();
     app.browser_create_host.io.write(move || {
         let _ = released.recv();
@@ -139,68 +144,15 @@ fn a_claimed_request_applies_only_after_the_worker_releases_it() {
         "the frame waited for the coordination worker"
     );
     assert!(
-        device::take_result_at(root.path(), &queued).expect("result").is_none(),
+        screenshot::take_result_at(root.path(), &queued)
+            .expect("result")
+            .is_none(),
         "nothing applies before the claim ends"
     );
 
     release.send(()).expect("the worker waits");
     let outcome = answer(root.path(), &queued, || settle(&mut app, &ctx));
-    assert!(matches!(outcome, Outcome::Panels { .. }));
-}
-
-#[test]
-fn two_claimed_requests_apply_in_claim_order() {
-    for (first_visible, second_visible) in [(true, false), (false, true)] {
-        let root = tempfile::tempdir().expect("temp dir");
-        let (_temp, ctx, mut app) = app();
-        let create = request(
-            &app,
-            Operation::Create {
-                endpoint: "127.0.0.1:5900".into(),
-                identity: None,
-                ssh: None,
-            },
-        );
-        let panel = one(app.apply_device_request(&create, &ctx));
-        let operation = |visible| Operation::Visibility {
-            panel_id: panel.panel_id.clone(),
-            visible,
-        };
-        let claimed = [
-            enqueue(root.path(), &app, operation(first_visible), Duration::from_secs(5)),
-            enqueue(root.path(), &app, operation(second_visible), Duration::from_secs(5)),
-        ];
-        app.device_claim.claimed = claimed
-            .iter()
-            .map(|request| ClaimedRequest {
-                root: Some(root.path().to_path_buf()),
-                request: request.clone(),
-                browser_manifest: None,
-            })
-            .collect();
-
-        assert!(app.drain_claimed_device_requests(&ctx));
-        app.settle_browser_host_io();
-        let shown: Vec<_> = claimed
-            .iter()
-            .map(|request| {
-                match device::take_result_at(root.path(), request)
-                    .expect("result")
-                    .expect("answer")
-                {
-                    Outcome::Panels { panels } => panels[0].visible,
-                    other => panic!("expected an observation: {other:?}"),
-                }
-            })
-            .collect();
-        assert_eq!(shown, [first_visible, second_visible], "the answers follow claim order");
-        let id = app.board.panel_id_by_local_id(&panel.panel_id).expect("viewer");
-        assert_eq!(
-            app.board.panel(id).expect("viewer").visible,
-            second_visible,
-            "the last request the claim took is the one that stands"
-        );
-    }
+    assert!(matches!(&outcome, Outcome::Failed { code, .. } if code == "panel_unavailable"));
 }
 
 #[test]
@@ -208,7 +160,7 @@ fn a_claim_answers_every_request_it_took() {
     let root = tempfile::tempdir().expect("temp dir");
     let (_temp, ctx, mut app) = app();
     let queued: Vec<_> = (0..2)
-        .map(|_| enqueue(root.path(), &app, Operation::List, Duration::from_secs(5)))
+        .map(|_| enqueue(root.path(), &app, missing_screenshot(), Duration::from_secs(5)))
         .collect();
 
     for request in &queued {
@@ -216,7 +168,7 @@ fn a_claim_answers_every_request_it_took() {
             app.claim_device_requests(Some(root.path()));
             settle(&mut app, &ctx);
         });
-        assert!(matches!(outcome, Outcome::Panels { .. }));
+        assert!(matches!(&outcome, Outcome::Failed { code, .. } if code == "panel_unavailable"));
     }
     assert!(
         !app.device_claims_outstanding(),
@@ -228,8 +180,8 @@ fn a_claim_answers_every_request_it_took() {
 fn an_exit_refuses_a_claimed_request_once_and_drops_an_expired_one() {
     let root = tempfile::tempdir().expect("temp dir");
     let (_temp, _ctx, mut app) = app();
-    let queued = enqueue(root.path(), &app, Operation::List, Duration::from_secs(5));
-    let expired = enqueue(root.path(), &app, Operation::List, Duration::ZERO);
+    let queued = enqueue(root.path(), &app, missing_screenshot(), Duration::from_secs(5));
+    let expired = enqueue(root.path(), &app, missing_screenshot(), Duration::ZERO);
     app.claim_device_requests(Some(root.path()));
     app.settle_browser_host_io();
     assert_eq!(
@@ -241,7 +193,7 @@ fn an_exit_refuses_a_claimed_request_once_and_drops_an_expired_one() {
     app.begin_shutdown();
     app.flush_browser_host_io();
 
-    let refused = device::take_result_at(root.path(), &queued)
+    let refused = screenshot::take_result_at(root.path(), &queued)
         .expect("result")
         .expect("answer");
     assert!(
@@ -249,10 +201,12 @@ fn an_exit_refuses_a_claimed_request_once_and_drops_an_expired_one() {
         "an exit answers a request it will not apply: {refused:?}"
     );
     assert!(
-        device::take_result_at(root.path(), &queued).expect("result").is_none(),
+        screenshot::take_result_at(root.path(), &queued)
+            .expect("result")
+            .is_none(),
         "a request is answered once"
     );
-    let expired_outcome = device::take_result_at(root.path(), &expired)
+    let expired_outcome = screenshot::take_result_at(root.path(), &expired)
         .expect("result")
         .expect("answer");
     assert!(
@@ -270,14 +224,14 @@ fn a_session_switch_refuses_a_claimed_request_once() {
         .session_store
         .create_session_from_runtime(RuntimeState::default())
         .expect("target session");
-    let queued = enqueue(root.path(), &app, Operation::List, Duration::from_secs(5));
+    let queued = enqueue(root.path(), &app, missing_screenshot(), Duration::from_secs(5));
     app.claim_device_requests(Some(root.path()));
     app.settle_browser_host_io();
     assert_eq!(app.device_claim.claimed.len(), 1);
 
     app.activate_runtime_session(&egui::Context::default(), &target);
 
-    let refused = device::take_result_at(root.path(), &queued)
+    let refused = screenshot::take_result_at(root.path(), &queued)
         .expect("result")
         .expect("answer");
     assert!(
@@ -285,7 +239,9 @@ fn a_session_switch_refuses_a_claimed_request_once() {
         "a switch answers a request it will not apply: {refused:?}"
     );
     assert!(
-        device::take_result_at(root.path(), &queued).expect("result").is_none(),
+        screenshot::take_result_at(root.path(), &queued)
+            .expect("result")
+            .is_none(),
         "a request is answered once"
     );
 }
@@ -294,7 +250,7 @@ fn a_session_switch_refuses_a_claimed_request_once() {
 fn a_request_past_its_deadline_answers_request_expired() {
     let root = tempfile::tempdir().expect("temp dir");
     let (_temp, ctx, mut app) = app();
-    let queued = enqueue(root.path(), &app, Operation::List, Duration::ZERO);
+    let queued = enqueue(root.path(), &app, missing_screenshot(), Duration::ZERO);
 
     let outcome = answer(root.path(), &queued, || {
         app.claim_device_requests(Some(root.path()));
@@ -310,7 +266,7 @@ fn a_request_past_its_deadline_answers_request_expired() {
 fn the_pump_wake_flag_is_set_while_a_claim_is_outstanding_and_cleared_after() {
     let root = tempfile::tempdir().expect("temp dir");
     let (_temp, ctx, app) = app();
-    let queued = enqueue(root.path(), &app, Operation::List, Duration::from_secs(5));
+    let queued = enqueue(root.path(), &app, missing_screenshot(), Duration::from_secs(5));
     let bridge = crate::app::DeviceRequestBridge::with_root(root.path().to_path_buf());
     bridge.install(app, ctx);
     assert!(!bridge.holds_claims(), "no claim is outstanding yet");
@@ -323,9 +279,7 @@ fn the_pump_wake_flag_is_set_while_a_claim_is_outstanding_and_cleared_after() {
     let outcome = answer(root.path(), &queued, || {
         bridge.poll_on_ui_thread();
     });
-    assert!(matches!(outcome, Outcome::Panels { .. }));
-    // The outcome of the answer's own write applies on a later wake, and then
-    // the host owes the agent nothing more.
+    assert!(matches!(&outcome, Outcome::Failed { code, .. } if code == "panel_unavailable"));
     let deadline = Instant::now() + Duration::from_secs(10);
     while bridge.holds_claims() {
         assert!(Instant::now() < deadline, "the drained host still wakes the pump");
@@ -367,15 +321,13 @@ fn a_fifo_backed_manifest_read_does_not_stall_the_frame_that_claims() {
         root.path(),
         &app,
         Operation::BrowserScreenshot {
-            input: device::ScreenshotInput {
+            input: ScreenshotInput {
                 panel_id: local,
                 copy_to_clipboard: false,
             },
         },
         Duration::from_secs(5),
     );
-    // The read waits until the test releases it, so a frame that reads the
-    // manifest itself waits for the release and fails the bound below.
     let (release, released) = mpsc::channel::<()>();
     let writer = std::thread::spawn(move || {
         let _ = released.recv_timeout(Duration::from_secs(10));
@@ -384,14 +336,11 @@ fn a_fifo_backed_manifest_read_does_not_stall_the_frame_that_claims() {
 
     let started = Instant::now();
     app.claim_device_requests(Some(root.path()));
-    // The frame that follows applies nothing: the claim job still reads the
-    // manifest, and the frame does not wait for that read.
     assert!(
         !app.drain_claimed_device_requests(&ctx),
         "the capture waits for its claim"
     );
     let elapsed = started.elapsed();
-    // A job that the claim job holds back proves which thread reads the file.
     let (finished, ran) = mpsc::channel::<()>();
     app.browser_create_host.io.write(move || {
         let _ = finished.send(());

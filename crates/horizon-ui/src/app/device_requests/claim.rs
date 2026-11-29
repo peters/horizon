@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use horizon_core::browser::manifest::{
     self,
-    device::{self, Outcome, Request},
+    screenshot::{self, Outcome, Request},
 };
 
 use super::super::HorizonApp;
@@ -19,7 +19,7 @@ use super::super::browser_request_claims::HOST_RETIRING;
 
 /// The refusal of a request whose deadline passed before Horizon applied it.
 pub(super) fn request_expired() -> Outcome {
-    Outcome::failed("request_expired", "Device panel request expired before dispatch")
+    Outcome::failed("request_expired", "Browser screenshot request expired before dispatch")
 }
 
 /// A request a claim took. Its file is gone, so this host keeps the request
@@ -191,8 +191,8 @@ impl HorizonApp {
 fn claim_requests(root: Option<&Path>) -> Vec<ClaimedRequest> {
     let host = manifest::host_instance();
     let claimed = match root {
-        Some(root) => device::claim_at(root, host),
-        None => device::claim(host),
+        Some(root) => screenshot::claim_at(root, host),
+        None => screenshot::claim(host),
     };
     match claimed {
         Ok(requests) => requests
@@ -207,7 +207,7 @@ fn claim_requests(root: Option<&Path>) -> Vec<ClaimedRequest> {
             })
             .collect(),
         Err(error) => {
-            tracing::warn!(%error, "could not poll Device panel requests");
+            tracing::warn!(%error, "could not poll browser screenshot requests");
             Vec::new()
         }
     }
@@ -221,9 +221,7 @@ pub(in crate::app) fn claimed_browser_manifest(
     root: Option<&Path>,
     request: &Request,
 ) -> Option<manifest::BrowserManifest> {
-    let device::Operation::BrowserScreenshot { input } = &request.operation else {
-        return None;
-    };
+    let screenshot::Operation::BrowserScreenshot { input } = &request.operation;
     match root {
         Some(root) => manifest::read_at(&manifest::manifest_path_for_root(root, &input.panel_id)),
         None => manifest::read(&input.panel_id),
@@ -233,7 +231,7 @@ pub(in crate::app) fn claimed_browser_manifest(
 /// Writes the result envelope of one request.
 fn complete_device_request(root: Option<&Path>, request: &Request, outcome: Outcome) -> std::io::Result<()> {
     match root {
-        Some(root) => device::complete_at(root, request, outcome),
-        None => device::complete(request, outcome),
+        Some(root) => screenshot::complete_at(root, request, outcome),
+        None => screenshot::complete(request, outcome),
     }
 }

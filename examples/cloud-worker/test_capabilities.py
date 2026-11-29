@@ -177,7 +177,7 @@ class CapabilitiesTests(unittest.TestCase):
         self.assertIn('horizon-session-restart-contract=1', output.splitlines())
         self.assertNotIn('grok', str(commands))
         self.assertNotIn('firefox', str(commands))
-        self.assertIn('horizon-device', str(commands))
+        self.assertNotIn('horizon-device', str(commands))
 
     def test_siblings_are_reported_only_with_the_manifest_helper(self):
         for missing, expected in [((), True), (('horizon-worker-siblings',), False)]:
@@ -222,7 +222,7 @@ class CapabilitiesTests(unittest.TestCase):
             self.assertEqual(self.run_check(missing=(name,))[0], 1)
 
     def test_missing_requested_agent_or_desktop_fails(self):
-        for binary in ['codex', 'claude', 'Xvfb', 'xprop', 'xdpyinfo', 'horizon-device', 'horizon-worker-supervise']:
+        for binary in ['codex', 'claude', 'Xvfb', 'xprop', 'xdpyinfo', 'horizon-worker-supervise']:
             status, _, _ = self.run_check(missing=(binary,))
             self.assertEqual(status, 1, binary)
 
@@ -238,7 +238,7 @@ class CapabilitiesTests(unittest.TestCase):
     def test_minimal_contract_does_not_require_optional_executables(self):
         self.write('/etc/horizon-worker/capabilities.json', {})
         self.write('/workspace/capabilities.json', {})
-        status, output, commands = self.run_check(missing=('codex', 'claude', 'grok', 'Xvfb', 'horizon-device', 'horizon-browser'))
+        status, output, commands = self.run_check(missing=('codex', 'claude', 'grok', 'Xvfb', 'horizon-browser'))
         self.assertEqual(status, 0, output)
         self.assertEqual([call.args[0] for call in commands],
                          [['horizon-worker-session-env', 'check'],
@@ -555,19 +555,6 @@ assert policy.read_text() == 'ask\n'
             self.configure(stop_mode=None)
         self.assertNotIn('horizon-worker', json.loads(self.path('/workspace/agent-mcp.json').read_text())['mcpServers'])
 
-    def test_the_device_target_lives_in_a_folder_that_the_agent_owns(self):
-        # horizon-device creates its lock, controller record and resize markers next to the
-        # target. /workspace belongs to root, so an unprivileged agent cannot create them there.
-        self.write('/workspace/capabilities.json', {'desktop': True})
-        with mock.patch.dict(os.environ, {}, clear=True):
-            self.configure()
-        servers = json.loads(self.path('/workspace/agent-mcp.json').read_text())['mcpServers']
-        self.assertEqual(servers['horizon-device']['args'], ['--target', '/workspace/device/target.json', 'mcp'])
-        target = json.loads(self.path('/workspace/device/target.json').read_text())
-        self.assertEqual(target, {'id': 'cloud-desktop', 'endpoint': {'kind': 'local_x11', 'display': ':99'}})
-        tailnet = (ROOT / 'horizon-worker-tailnet').read_text()
-        self.assertRegex(tailnet, r"folders = \[[^]]*'device'", 'the isolation handoff gives the folder to the agent')
-
     def test_agents_get_the_github_access_tool_where_the_image_has_the_service(self):
         for agents, service, expected in [(['claude'], '/usr/local/bin/horizon-worker-github', True),
                                           (['claude'], None, False), ([], '/usr/local/bin/horizon-worker-github', False)]:
@@ -617,10 +604,10 @@ assert policy.read_text() == 'ask\n'
         self.write('/workspace/capabilities.json', self.available)
         self.configure()
         actual = tomllib.loads(config.read_text())['mcp_servers']
-        self.assertEqual(set(actual), {'horizon-device', 'horizon-cloud-companions', 'horizon-local-network', 'project'})
+        self.assertEqual(set(actual), {'horizon-cloud-companions', 'horizon-local-network', 'project'})
         self.assertEqual(actual['project']['command'], 'project-tool')
         servers = json.loads(self.path('/workspace/agent-mcp.json').read_text())['mcpServers']
-        self.assertEqual(set(servers), {'horizon-device', 'horizon-cloud-companions', 'horizon-local-network'})
+        self.assertEqual(set(servers), {'horizon-cloud-companions', 'horizon-local-network'})
         self.assertEqual(servers['horizon-cloud-companions'], {
             'command': '/usr/local/bin/horizon-cloud-worker', 'args': ['companions', 'mcp']})
         self.assertNotIn('horizon-browser', self.path('/workspace/home/.grok/config.toml').read_text())

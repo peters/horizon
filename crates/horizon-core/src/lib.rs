@@ -12,7 +12,6 @@ pub mod cloud_runtime;
 mod config;
 mod config_migration;
 pub mod config_store;
-mod device;
 pub mod dir_search;
 mod editor;
 mod error;
@@ -59,7 +58,6 @@ pub use config::{
     RemoteHostsConfig, ShortcutsConfig, SpeechBackend, SpeechConfig, SpeechHotkeyMode, SpeechProfile, SpeechTask,
     TerminalConfig, WindowConfig, WorkspaceConfig, browser_host, browser_mcp_args, configure_browser_host,
 };
-pub use device::{DeviceInput, DevicePanelState, DeviceViewTarget};
 pub use editor::{MarkdownEditor, PanelContent, PreviewMode};
 pub use error::{Error, Result};
 pub use git_changes::DiffViewer;

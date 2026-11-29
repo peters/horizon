@@ -88,14 +88,11 @@ The GPU validation helper uses `cargo rustc --locked -p horizon-ui --bin horizon
 by the GPU base, working around missing link metadata in the speech dependency.
 It does not fix plain `cargo build --features speech-cuda` on that base.
 
-For native smoke, freeze the candidate binary, launch with a private application
-home and config, unset `HORIZON`, and use the task-owned worker display through a
-loopback SSH forward and a native Device panel in the current client workspace.
-Keep the regular desktop, screenshot, recording, resize, persistence and cleanup
-gates from `AGENTS.md`. Never count software rendering as GPU rendering. Browser
-interaction uses the public browser tools; native input uses the worker's
-explicit device target. A connected but unpresented viewer blocks interactive
-acceptance. Keep recordings and operational identifiers private.
+For isolated desktop smoke, freeze the candidate binary, launch with a private
+application home and config, unset `HORIZON`, and keep the desktop, screenshot,
+recording, resize, persistence, and cleanup gates from `AGENTS.md`. Never count
+software rendering as GPU rendering. Browser interaction uses the public
+browser tools. Keep recordings and operational identifiers private.
 
 Provider runtimes must support the selected agents' normal protections. A blocked
 user namespace is a failed protected-agent lane; do not disable the sandbox or

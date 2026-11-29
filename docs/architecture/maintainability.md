@@ -24,33 +24,8 @@ are retained only as inert compatibility data with command-replay guards until
 versioned migration; no remote-development controller consumes them. Config v11
 omits obsolete top-level provider profiles while preserving `browser.remote`.
 
-### `horizon-device`
+### `horizon-terminal`
 
-- Independently packageable library; default builds need no Horizon or async
-  runtime. `model` owns target/endpoint, geometry and bounded action types;
-  the private `x11` adapter owns Linux capture/input implementation details.
-- The optional `cli` binary owns target-file locking, CLI dispatch and stdio MCP.
-  Device input and screenshots share one contract across both transports.
-- Application/display lifecycle, live viewers, and remote management remain
-  caller responsibilities. Future device adapters must advertise explicit
-  capabilities; no viewer renderer or remote manager belongs in the library.
-
-### Native Device panels
-
-- `horizon-core::device` owns the validated VNC target and panel state;
-  `panel::spawn::device` creates a panel without a PTY. Creator-supplied identity
-  is normalized in core and persisted with panel state; VNC observations stay
-  connection-local. Existing command metadata persists the target, and an
-  optional SSH tunnel host is persisted through the panel's `ssh_connection`
-  like an SSH panel, in which case the target is the endpoint as seen from that
-  host. Restored panels require manual reconnect.
-- Device panel requests are claimed on the UI thread by `app/device_request_pump.rs` when a request file appears. Wayland does not deliver `RedrawRequested` while a frame callback is outstanding and the compositor is not presenting the surface, and it reports neither visibility nor minimization, so the queue cannot wait for `App::ui`.
-- `horizon-ui::device_widget` owns presentation and, only while a person has Interact on, event capture in `capture.rs` and the egui key, button and position mapping in `keys.rs`; agents never get that path. The creator of a viewer sets `DevicePanelState::input`. RFB cannot report a server that ignores input, so a `ViewOnly` viewer disables Interact and shows the reason. The cloud desktop viewer takes `ViewOnly` from its `DesktopTunnel`. `details` renders
-  labelled connection facts, while core selects and bounds the displayed name.
-  `device_widget/session.rs` connects the viewer to a `horizon-vnc` session: it
-  sends the session wakes to the egui viewport of the viewer, and it keeps only
-  the clipboard texts that are native session metadata. `picture.rs` gives the
-  frames to egui without a copy.
 - The `horizon-terminal` crate owns the click targets and the search of a
   terminal grid, with no PTY and no UI. It must not depend on egui, eframe,
   wgpu, winit or other Horizon crates, because other applications use it as a
@@ -59,24 +34,6 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   heuristics are tested under `logical_line/tests/`. `links.rs` finds the OSC 8
   hyperlink, URL or path at a column, and `search.rs` matches a literal or regex
   query in lines of text for `search_board` of horizon-core.
-- The `horizon-vnc` crate owns the live session without a UI. It must not
-  depend on egui, eframe, wgpu, winit or other Horizon crates, because other
-  applications use it as a Git dependency. `framebuffer` validates and
-  composites decoded rectangles and records the changed region; `input` turns
-  pointer and key state into VNC input events; `session` owns a cancellable
-  socket/decoder worker and a single latest-frame slot. `session/tunnel.rs` owns one `ssh -W`
-  process per tunnelled connection, piped straight into the decoder and killed
-  with it, and keeps ssh's last diagnostic lines for the failure message. The completed UI pass reconciles root
-  and detached viewer visibility; hidden workers pause frame requests and resume
-  with a full refresh. Desktop resizing also requests a full refresh. Panel,
-  workspace and session cleanup drops the worker. Viewer input never reaches the target.
-- The native decoder is a narrowly patched Git dependency pinned by full commit
-  in `Cargo.toml`. Its fork retains licenses, provenance and qualification limits.
-  It is excluded from the publishable `horizon-device` control package. The
-  standalone crate's screenshot/action contract remains independent of viewing.
-- Isolated Linux fixtures live in `scripts/device-smoke`; interactive tests use a native VNC Device panel and recording scoped to the isolated desktop.
-  They are development prerequisites; no recorder or remote manager is added
-  to the product.
 
 ### `horizon-wayland`
 
@@ -419,19 +376,17 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 ## File Size Policy
 
 The automated line-limit and `too_many_lines` suppression checks cover
-`horizon-device`, `horizon-browser-protocol`, `horizon-browser`, `horizon-core`,
-`horizon-terminal`, `horizon-ui` and `horizon-vnc`; extracting a new crate is
+`horizon-browser-protocol`, `horizon-browser`, `horizon-core`,
+`horizon-terminal`, and `horizon-ui`; extracting a new crate is
 not an escape hatch for oversized modules.
 
 - Start splitting a Rust source file before it reaches roughly 600 lines.
 - CI fails non-test Rust source files above 1000 lines in:
-  - `crates/horizon-device/src`
   - `crates/horizon-browser-protocol/src`
   - `crates/horizon-browser/src`
   - `crates/horizon-core/src`
   - `crates/horizon-terminal/src`
   - `crates/horizon-ui/src`
-  - `crates/horizon-vnc/src`
 - Inline `#[cfg(test)]` modules should stay at the end of the file; the line
   limit is measured on the production-code portion before that block.
 - `#[allow(clippy::too_many_lines)]` is not an acceptable substitute for
@@ -523,23 +478,6 @@ coordinate semantics are validated. The geometry fixtures run in the browser-eng
 The preflight requires visual-viewport evidence. It retains native hit-testing
 for transparent interactive controls and the first client-rectangle convention
 of Element Click; searching later fragments is a separate behavior change.
-
-Device view limits and viewport layout are in `crates/horizon-vnc/src/view.rs`;
-`crates/horizon-ui/src/device_widget/controls.rs` collects session-local presentation
-settings while its worker applies the bounded image layout.
-
-Native Device panel lifecycle uses `manifest/device.rs` for bounded private host
-requests, `horizon-browser-mcp/src/controller/device.rs` for public MCP dispatch,
-and `app/device_requests.rs` for live board scope and ownership checks. Requests
-are host-bound; inspection is workspace-scoped and mutations require ownership.
-`device_widget` reports connection and actual clipped image presentation
-separately. Native input remains in the standalone device crate.
-`app/device_presentation.rs` captures the renderer's root/detached visibility
-context; `device_widget/host.rs` owns transient view and Reveal observations.
-Their optional shared manifest data keeps render-time and later navigation
-geometry distinct without changing view, focus, ownership or transport.
-`app/device_reveal_wait.rs` holds a Reveal result until a frame completed after
-the reveal draws the viewer, or a bounded wait returns the blocking observation.
 
 ### Shared remote-provider capacity
 
@@ -1212,24 +1150,6 @@ fully visible, unobscured regions of the main Horizon render target. The bounded
 scaling worker wakes the host only after publishing a frame, so submission does
 not wait for the next capture timer. Runtime and measured performance boundaries
 are documented in [Linux casting](../casting.md).
-
-## Native application testing
-
-`horizon-app-host::actor` owns upload leases, two device lanes, admission and
-expiry for every interface. Its root module holds the shared state and run
-admission. Focused `backend`, `uploads`, `sessions`, `cleanup`, `expiry` and
-`media` leaves implement provider adaptation, immutable upload leases, serialized
-operations, acknowledged closure, bounded retirement and evidence export without
-introducing another ownership controller. `runner` executes project recipes
-through that actor;
-MCP, CLI, the RFB viewer and the packaged headless entry point are adapters.
-`horizon-app-testing` validates project declarations and native element actions;
-`horizon-app-provider` owns BrowserStack uploads, downloads and the restricted
-local tunnel. `horizon-app-process` supplies exact foreground process guardians,
-and `horizon-app-runtime` retains the private account journal and reconciliation.
-The separate process and journal boundaries exist for crash ownership, not to
-create another in-memory session controller. Read [the runbook](remote-device-testing.md)
-for setup, limits and evidence boundaries.
 
 ### Existing Docker engine probe
 

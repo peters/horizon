@@ -281,7 +281,6 @@ impl HorizonApp {
             self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
             self.panel_render_caches.editor_preview_cache.remove(&panel_id);
             self.panel_render_caches.browser_ui_state.remove(&panel_id);
-            self.panel_render_caches.device_ui_state.remove(&panel_id);
             if self.renaming_panel == Some(panel_id) {
                 self.clear_panel_rename();
             }
@@ -294,7 +293,6 @@ impl HorizonApp {
                 self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
                 self.panel_render_caches.editor_preview_cache.remove(&panel_id);
                 self.panel_render_caches.browser_ui_state.remove(&panel_id);
-                self.panel_render_caches.device_ui_state.remove(&panel_id);
             }
         }
     }
@@ -380,7 +378,6 @@ impl HorizonApp {
         self.process_pending_detached_reattach(ui.ctx());
         #[cfg(feature = "cloud-workspaces")]
         self.prepare_cloud_prototype(ui.ctx());
-        self.apply_pending_root_device_reveal(ui.ctx());
 
         if self.fullscreen_panel.is_some() {
             reset_canvas_scroll(ui.ctx());

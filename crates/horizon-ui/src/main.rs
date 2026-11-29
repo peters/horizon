@@ -10,7 +10,6 @@ mod browser_widget;
 mod clipboard_image;
 mod command_palette;
 mod command_registry;
-mod device_widget;
 mod dir_picker;
 mod editor_widget;
 mod git_changes_widget;
@@ -49,11 +48,8 @@ use horizon_core::{
 use tracing_subscriber::fmt::format::FmtSpan;
 
 fn main() -> eframe::Result {
-    // The native modes prepare the Horizon home themselves. The agent work hook writes only to
-    // HORIZON_WORK_ROOT and must keep its own exit codes, which steer the agent's turn.
-    if horizon_app_host::entry::run_if_requested() {
-        return Ok(());
-    }
+    // The agent work hook writes only to HORIZON_WORK_ROOT and must keep its
+    // own exit codes, which steer the agent's turn.
     if agent_work_hook::run_if_requested() {
         return Ok(());
     }

@@ -32,12 +32,8 @@ mod cloud_offers;
 #[cfg(feature = "cloud-workspaces")]
 mod cloud_panel;
 mod detached_viewports;
-mod device_presentation;
 mod device_request_pump;
 mod device_requests;
-mod device_reveal_wait;
-#[cfg(test)]
-mod device_tests;
 mod file_drop;
 mod file_drop_highlight;
 mod frame_stats;
@@ -179,7 +175,6 @@ struct DetachedWorkspaceViewportState {
     initial_fit_pending: bool,
     /// Fit the workspace into this window at the next render, as Fit Workspace does.
     pending_fit: bool,
-    pending_device_reveal: Option<PanelId>,
     panel_screen_rects: HashMap<PanelId, Rect>,
     terminal_body_screen_rects: HashMap<PanelId, Rect>,
     panel_screen_order: Vec<PanelId>,
@@ -194,7 +189,6 @@ impl DetachedWorkspaceViewportState {
             interaction: DetachedCanvasInteractionState::default(),
             initial_fit_pending: true,
             pending_fit: false,
-            pending_device_reveal: None,
             panel_screen_rects: HashMap::new(),
             terminal_body_screen_rects: HashMap::new(),
             panel_screen_order: Vec::new(),
@@ -229,11 +223,8 @@ struct SpeechNotice {
 #[derive(Default)]
 pub struct PanelRenderCaches {
     device_request_poll: Option<Instant>,
-    pending_device_reveal: Option<device_requests::PendingDeviceReveal>,
-    awaiting_device_reveals: Vec<device_reveal_wait::AwaitingDeviceReveal>,
     pub(crate) terminal_grid_cache: HashMap<PanelId, TerminalGridCache>,
     pub(crate) browser_ui_state: HashMap<PanelId, crate::browser_widget::BrowserUiState>,
-    pub(crate) device_ui_state: HashMap<PanelId, crate::device_widget::DeviceUiState>,
     pub(crate) editor_preview_cache: HashMap<PanelId, MarkdownPreviewCache>,
 }
 
@@ -485,20 +476,10 @@ impl HorizonApp {
 
 impl eframe::App for HorizonApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        for state in self.panel_render_caches.device_ui_state.values_mut() {
-            state.begin_frame();
-        }
         self.update_ui(ui);
         self.render_saved_session_deletion_notice(ui.ctx());
         #[cfg(target_os = "linux")]
         self.cast_frame(ui.ctx());
-        self.record_root_device_presentation(ui.ctx());
-        // Immediate detached viewports have finished too. Reconcile once, even
-        // when startup or session-switch overlays bypass panel rendering.
-        for state in self.panel_render_caches.device_ui_state.values_mut() {
-            state.finish_frame(ui.ctx());
-        }
-        self.complete_settled_device_reveals(ui.ctx());
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -561,7 +542,6 @@ impl eframe::App for HorizonApp {
     }
 
     fn on_exit(&mut self) {
-        self.abandon_device_reveals("Horizon is exiting");
         #[cfg(feature = "cloud-workspaces")]
         {
             let ctx = egui::Context::default();

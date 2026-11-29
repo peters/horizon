@@ -221,9 +221,8 @@ try:
             require('firefox'); require('geckodriver')
             probe(['firefox', '--version']); probe(['geckodriver', '--version'])
     if selected['desktop']:
-        for binary in ['Xvfb', 'openbox', 'x11vnc', 'xdpyinfo', 'xprop', 'horizon-device']:
+        for binary in ['Xvfb', 'openbox', 'x11vnc', 'xdpyinfo', 'xprop']:
             require(binary)
-        probe(['horizon-device', '--help'])
     if args.git_auth:
         probe(['horizon-worker-git-auth', 'check'])
         if os.readlink('/usr/local/bin/gh') != '/usr/local/bin/horizon-worker-git-auth':

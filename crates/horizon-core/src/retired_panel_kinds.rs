@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use serde_yaml::Value;
 
 /// Panel kinds that a later release removed, as they appear in YAML.
-const RETIRED: [&str; 1] = ["upkeep"];
+const RETIRED: [&str; 2] = ["upkeep", "device"];
 
 const KIND: &str = "kind";
 
@@ -98,6 +98,26 @@ workspaces:
 ";
         let scrubbed = without_retired(content);
         assert!(!scrubbed.contains("upkeep"), "{scrubbed}");
+        assert!(scrubbed.contains("name: Shell"), "{scrubbed}");
+        assert!(scrubbed.contains("kind: shell"), "{scrubbed}");
+    }
+
+    #[test]
+    fn a_device_panel_and_preset_go_and_the_others_stay() {
+        let content = "\
+presets:
+- name: Lab VNC
+  kind: device
+- name: Shell
+  kind: shell
+workspaces:
+- name: Work
+  panels:
+  - kind: device
+  - kind: shell
+";
+        let scrubbed = without_retired(content);
+        assert!(!scrubbed.contains("device"), "{scrubbed}");
         assert!(scrubbed.contains("name: Shell"), "{scrubbed}");
         assert!(scrubbed.contains("kind: shell"), "{scrubbed}");
     }
