@@ -26,10 +26,10 @@ click dispatch, element reference ownership, device coordinates or evaluation ti
 
 ## 2. Preconditions
 
-1. Run the script regression check.
+1. In a checkout of `peters/browserctl` at the revision pinned in Horizon's `Cargo.toml`, run the semantic geometry unit tests:
 
    ```bash
-   node --test scripts/browser-smoke/target_rect.test.cjs
+   cargo test -p browserctl-core --lib semantic
    ```
 
    Result: Geometry serializes as an immediate object. Local clearing still waits for

@@ -38,15 +38,17 @@ applies the origin rules, and that the panel shows a waiting request.
 - Docker, for the Keycloak task.
 - Network access to `https://webauthn.io`.
 - The fake authenticator. It is the live test executable of
-  `crates/horizon-browser/tests/webauthn_live.rs`.
+  `crates/browserctl-core/tests/webauthn_live.rs` in `peters/browserctl` at
+  the revision pinned in Horizon's `Cargo.toml`.
 - The fixture in `scripts/device-smoke/serve.py` and a live VNC viewer.
 
 ## 5. Setup
 
-1. Build the fake authenticator:
+1. In a checkout of `peters/browserctl` at the pinned revision, build the fake
+   authenticator:
 
    ```sh
-   cargo test -p horizon-browser --test webauthn_live --no-run
+   cargo test -p browserctl-core --test webauthn_live --no-run
    ```
 
    Result: Cargo shows the path of the `webauthn_live` executable.
@@ -83,10 +85,10 @@ applies the origin rules, and that the panel shows a waiting request.
 
 ### 6.1 P01 — Automated live test
 
-1. Run the live test for both engines:
+1. In `peters/browserctl` at the pinned revision, run the live test for both engines:
 
    ```sh
-   cargo test -p horizon-browser --test webauthn_live -- --ignored
+   cargo test -p browserctl-core --test webauthn_live -- --ignored
    ```
 
    Result: The output shows `chromium passed` and `firefox passed`.
@@ -224,20 +226,15 @@ applies the origin rules, and that the panel shows a waiting request.
    - An unknown `residentKey` with `requireResidentKey: true` gives the command
      `resident_key: "required"`.
 
-2. Run the page script tests:
+2. In `peters/browserctl` at the pinned revision, run the WebAuthn unit tests:
 
    ```sh
-   node --test scripts/browser-smoke/webauthn_page.test.cjs
+   cargo test -p browserctl-core --lib webauthn
    ```
 
-   Result: All tests pass. They include a `create` without a required member,
-   which gets `TypeError` and never reaches the command.
-   - An options getter that aborts the signal gets `AbortError`.
-   - A navigation that stops before it commits (a `204` answer) kills the
-     command, and the page gets `NotAllowedError`.
-   - A fragment or `pushState` navigation keeps the request.
-   - An abort kills the command process and clears the chip.
-   - No refused request starts the command.
+   Result: All unit tests pass, covering origin validation, `clientDataJSON`,
+   aborts, non-committing navigations, and refused requests without starting
+   the external command.
 
 ## 7. Pass criteria
 

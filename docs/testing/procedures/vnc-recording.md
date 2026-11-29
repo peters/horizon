@@ -218,7 +218,7 @@ candidate is another.
 
    Result: The directory is private and each WebM file has mode 0600.
 
-4. Run the standalone browser-library test with `cargo test -p horizon-browser --no-default-features native_recorder_refuses`.
+4. In a checkout of `peters/browserctl` at the revision pinned in Horizon's `Cargo.toml`, run the standalone browser-library test with `cargo test -p browserctl-core --no-default-features native_recorder_refuses`.
 
    Result: The library refuses recording without an output file. This does not
    test a Horizon app configuration; the app always includes the encoder.

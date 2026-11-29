@@ -19,7 +19,9 @@ page scroll, the navigation and the fixed limit of the pointer.
 
 ## 2. Applicability
 
-- Candidate: a build of `horizon` and `horizon-browser` from this branch or later.
+- Candidate: a build of `horizon` from this branch or later, plus the remote
+  profile-host binary (`browserctl` / `horizon-browser`) built from
+  `peters/browserctl` at the revision pinned in Horizon's `Cargo.toml`.
 - Platforms: Linux on the computer of the person. macOS uses the same commands.
 - This procedure does not test: the egress profile and the deploy entry. Later
   pulls of #1780 add them. It does not test the pointer of the person on a

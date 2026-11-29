@@ -66,18 +66,6 @@ guarantee that the code gives, and what the code does not guarantee.
 
 ### Local host and private files
 
-- [`browser-profile-host`](trust-boundaries/browser-profile-host.md)
-  - Untrusted: the create, close and visibility requests of each connect
-    client, the pages that a client opens, and a host file that the group or
-    other users can write.
-  - Guarantees: the host claims only the requests of its own host instance; one
-    actor holds at most 4 pages and the host runs at most 16; a screenshot goes
-    only to the actor that holds the page; the host refuses a host file of more
-    than 256 KiB, and a host file that the group or other users can write.
-  - Does not guarantee: the pages of one browser profile share its cookies and
-    its storage; a process of the same operating-system user can read the
-    runtime root and write a request as any actor; the host instance in
-    `profile-host.json` is not a secret.
 - [`browser-remote-bridge`](trust-boundaries/browser-remote-bridge.md) (added
   after this audit, with #1780)
   - Untrusted: the remote host and its record, the results of that host, and the
@@ -110,14 +98,6 @@ guarantee that the code gives, and what the code does not guarantee.
     profile; a compromised remote machine can send any PNG as a frame; a process
     of the same operating-system user on the remote machine can write a request
     as any actor.
-- [`standalone-remote-host`](trust-boundaries/standalone-remote-host.md)
-  - Untrusted: the MCP client and its tool calls.
-  - Guarantees: the client cannot supply an endpoint, a capability or a
-    credential; the host claims only the requests of its own agent identity and
-    host instance; a credential file that the group or other users can read or
-    write is refused; no answer holds a credential value or a credential path.
-  - Does not guarantee: another process of the same operating-system user can
-    read the credential files and the runtime root.
 - [`checkout-search`](trust-boundaries/checkout-search.md)
   - Untrusted: each home-folder entry and each Git metadata file, which can be a
     link, a loop, a pipe, a device, huge, or change while it is read.
@@ -146,56 +126,16 @@ guarantee that the code gives, and what the code does not guarantee.
     the same operating-system user can read private files or write requests;
     local view controls do not reduce VNC wire bandwidth.
 
-### Browser page input
-
-- [`browser-webauthn`](trust-boundaries/browser-webauthn.md)
-  - Untrusted: the page message and the output of the authenticator command.
-  - Guarantees: the origin, the `clientDataJSON` and the `crossOrigin` value
-    come from the frame tree of the host; a frame whose ancestor has another
-    origin is refused; only `https://` and `http://localhost` origins are
-    served; an empty challenge is a `TypeError` and starts no command; the
-    bridge is off unless `browser.webauthn_command` names a command.
-  - Does not guarantee: there is no public suffix list, so a two-label parent
-    such as `co.uk` passes; the host examines no signature, attestation or user
-    verification; a page can detect the page script; a cross-site iframe in
-    Chromium keeps the browser's own behavior; a popup in a new top-level
-    context is not covered; a child process of the command can outlive a kill.
-- [`browser-semantic-actions`](trust-boundaries/browser-semantic-actions.md)
-  - Untrusted: the page's own rectangles, hit test, focus and the value it kept
-    after a fill; the frame routes the panel recorded.
-  - Guarantees: a selector and a fill value are quoted as data in every
-    expression; each observation is one number, one boolean or one element name
-    from a closed set, never page text; a click point is hit-tested inside the
-    frame that dispatches it and a point another element owns, or that no
-    element holds, is a typed failure; a click must leave focus in the frame
-    document; a fill that the page did not keep is a typed failure, compared by
-    the rendered text of an editable host; a frame route is host-owned.
-  - Does not guarantee: a page can refuse a click it received and the action
-    still reports completion; a page can move focus after taking a click; a
-    same-process child shares the page's focus, so its focus cannot prove that
-    one click arrived; a fill readback is an immediate postcondition.
-- [`browser-downloads`](trust-boundaries/browser-downloads.md)
-  - Untrusted: the page, the file names it suggests, the number of downloads it
-    starts and the bytes it saves.
-  - Guarantees: a download is written by the browser into the private
-    (`0700`) folder of its panel, never into a path a page names; a reported
-    name keeps only its last path component, loses control characters and is cut
-    to 128 bytes; a report holds no download URL; rows are bounded to 64 and the
-    rest are counted; a download a child frame or another page of the same
-    browser starts is a row too, because that browser owns the folder; a session
-    that could not observe downloads states `reporting: false`.
-  - Does not guarantee: a page can fill the panel folder and Horizon limits no
-    size and inspects no content; Chromium saves the second and later
-    page-initiated downloads without the prompt that would let a person refuse
-    them; a browser that refused the folder, or a Firefox older than its download
-    events, saves without reporting; a panel that shares a browser profile shares
-    that profile's folder; a canceled download can leave a partial file.
-
-## Retired boundaries
+## Retired and extracted boundaries
 
 The cloud, tailnet, browser VM, exposure, image-publishing, setup-agent, and
 native-app-testing boundaries were removed when those subsystems were retired
 from Horizon.
+
+The standalone browser engine, MCP and CLI boundaries (`browser-profile-host`,
+`standalone-remote-host`, `browser-webauthn`, `browser-semantic-actions`, and
+`browser-downloads`) moved with those crates to `peters/browserctl` when
+Horizon switched to pinned `browserctl-*` dependencies.
 
 ## Follow-up work
 
