@@ -17,7 +17,7 @@ workflow or document that causes a limit. The "Unknown" section lists the items
 that no test examines.
 
 The latest release, v0.2.7 from 2 August 2026, is older than this code. It
-does not have browser panels, Device panels, clouds, tailnets or casting. The
+does not have browser panels, Device panels, clouds or tailnets. The
 tables describe a source build from `main`.
 
 Many functions work on Linux only. If you change the platform support of a

@@ -6,7 +6,7 @@ describes Horizon as it is on `main`. Some functions work on Linux only. Read
 
 The latest release is v0.2.7 from 2 August 2026. The `main` branch is more
 than 800 commits newer. The release does not have browser panels, Device
-panels, clouds, tailnets or casting. Some steps in this guide can also be
+panels, clouds or tailnets. Some steps in this guide can also be
 different in the release. To do all procedures in this guide, build from source.
 
 ## What Horizon does
