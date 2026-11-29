@@ -1,5 +1,5 @@
 //! Turning an overlay choice into a panel in the right workspace.
-use horizon_core::{PanelId, PanelKind, PanelOptions, SshConnection, WorkspaceId, WorkspaceLayout};
+use horizon_core::{PanelId, PanelKind, PanelOptions, RemoteHostsConfig, SshConnection, WorkspaceId, WorkspaceLayout};
 
 use crate::app::HorizonApp;
 use crate::remote_hosts_overlay::{RemoteConnectMode, WorkspaceChoice};
@@ -10,13 +10,21 @@ pub(in crate::app) struct RemoteLaunch {
     pub label: String,
     pub connection: SshConnection,
     pub mode: RemoteConnectMode,
-    /// Preserved from filter parsing for compatibility.
+    /// A `:port` from the filter; `None` falls back to the config's per-host
+    /// map and then to `remote_hosts.vnc_port`.
     pub vnc_port: Option<u16>,
 }
 
+impl RemoteLaunch {
+    /// The Device panel target for this host's VNC server, as seen from the host.
+    pub(in crate::app) fn vnc_target(&self, remote_hosts: &RemoteHostsConfig) -> String {
+        remote_hosts.vnc_target(&self.label, &self.connection.host, self.vnc_port)
+    }
+}
+
 impl HorizonApp {
-    /// Open the host as an SSH terminal in the chosen workspace, creating the
-    /// configured default workspace on first use.
+    /// Open the host as an SSH terminal or a tunnelled VNC viewer in the
+    /// chosen workspace, creating the configured default workspace on first use.
     pub(in crate::app) fn open_remote_host(
         &mut self,
         ctx: &egui::Context,
@@ -25,7 +33,7 @@ impl HorizonApp {
     ) -> Option<PanelId> {
         let workspace_id = self.resolve_remote_destination(ctx, destination);
         let mode = launch.mode;
-        let options = Self::remote_panel_options(launch);
+        let options = self.remote_panel_options(launch);
         match self.create_panel_with_options(options, workspace_id) {
             Ok(panel_id) => {
                 self.reveal_new_panel(ctx, workspace_id, panel_id);
@@ -65,12 +73,18 @@ impl HorizonApp {
         workspace_id
     }
 
-    fn remote_panel_options(launch: RemoteLaunch) -> PanelOptions {
-        let RemoteConnectMode::Ssh = launch.mode;
+    fn remote_panel_options(&self, launch: RemoteLaunch) -> PanelOptions {
+        let command = match launch.mode {
+            RemoteConnectMode::Ssh => None,
+            RemoteConnectMode::Vnc => Some(launch.vnc_target(&self.template_config.remote_hosts)),
+        };
         PanelOptions {
             name: Some(launch.label),
-            kind: PanelKind::Ssh,
-            command: None,
+            kind: match launch.mode {
+                RemoteConnectMode::Ssh => PanelKind::Ssh,
+                RemoteConnectMode::Vnc => PanelKind::Device,
+            },
+            command,
             ssh_connection: Some(launch.connection),
             ..PanelOptions::default()
         }

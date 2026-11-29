@@ -507,4 +507,4 @@ Copy needed evidence before panel close or host exit; only eight exports remain.
 - One run at a time. A second run is refused with `browser_vm_busy`. A failed
   run keeps its record, so you retry or delete it, and never rent twice.
 
-Cloud offers and companions use `horizon-cloud`.
+Native VNC Device panels use `horizon-device`. Cloud offers and companions use `horizon-cloud`.

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use eframe::UserEvent;
 use egui::{Context, ViewportId};
-use horizon_core::browser::manifest::{self, screenshot};
+use horizon_core::browser::manifest::{self, device};
 use winit::event_loop::EventLoopProxy;
 
 use super::HorizonApp;
@@ -40,10 +40,13 @@ pub(crate) struct DeviceRequestBridge {
     /// `None` follows the process runtime root. Tests pin a directory.
     root_override: Option<PathBuf>,
     stop: Arc<AtomicBool>,
-    /// Set when a host mutation is still unsaved. The watcher keeps waking
+    /// Set when a device mutation is still unsaved. The watcher keeps waking
     /// until the write succeeds, because no later frame may run.
     persist_pending: Arc<AtomicBool>,
-    /// Set while this host owes a screenshot request a claim took: the claim runs,
+    /// Set while a reveal's answer is held. It settles on frames, or on these
+    /// wakes when the host runs none, at the pending-request cadence.
+    reveals_pending: Arc<AtomicBool>,
+    /// Set while this host owes a Device request a claim took: the claim runs,
     /// a request it took is not applied, or an answer is not written. A hold
     /// that never presents has no frame to apply them, so the watcher keeps
     /// waking at the pending-request cadence until it is clear.
@@ -71,6 +74,7 @@ impl DeviceRequestBridge {
             root_override,
             stop: Arc::new(AtomicBool::new(false)),
             persist_pending: Arc::new(AtomicBool::new(false)),
+            reveals_pending: Arc::new(AtomicBool::new(false)),
             claim_pending: Arc::new(AtomicBool::new(false)),
             watcher: Mutex::new(None),
         }
@@ -80,7 +84,7 @@ impl DeviceRequestBridge {
         *lock(&self.installed) = Some(InstalledHost { app, ctx });
     }
 
-    /// Asks the coordination worker for waiting screenshot requests, applies the
+    /// Asks the coordination worker for waiting Device requests, applies the
     /// requests a claim took and answers each, and writes the runtime state a
     /// request changed. Also used when no frame is running, where the watcher
     /// calls it until no claim or answer is outstanding. Returns whether a
@@ -98,8 +102,19 @@ impl DeviceRequestBridge {
             self.persist_pending
                 .store(installed.app.runtime_is_dirty(), Ordering::Relaxed);
         }
+        installed.app.settle_device_reveals_without_frame();
+        self.sync_held_reveals(&installed.app);
         self.sync_claim_pending(&installed.app);
         changed
+    }
+
+    /// Frames and pump wakes both hold and settle reveals, so either may be
+    /// the last to run before the host stops presenting.
+    fn sync_held_reveals(&self, app: &HorizonApp) {
+        let held = app.holds_device_reveals();
+        if self.reveals_pending.swap(held, Ordering::Relaxed) != held {
+            self.wake_watcher();
+        }
     }
 
     /// A claim and the answers owed for it settle on frames, or on these wakes
@@ -122,6 +137,11 @@ impl DeviceRequestBridge {
     }
 
     #[cfg(test)]
+    pub(crate) fn holds_reveals(&self) -> bool {
+        self.reveals_pending.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
     pub(crate) fn holds_claims(&self) -> bool {
         self.claim_pending.load(Ordering::Relaxed)
     }
@@ -133,6 +153,7 @@ impl DeviceRequestBridge {
         }
         let stop = Arc::clone(&self.stop);
         let persist_pending = Arc::clone(&self.persist_pending);
+        let reveals_pending = Arc::clone(&self.reveals_pending);
         let claim_pending = Arc::clone(&self.claim_pending);
         let root_override = self.root_override.clone();
         match thread::Builder::new()
@@ -141,13 +162,14 @@ impl DeviceRequestBridge {
                 watch_device_requests(
                     &stop,
                     &persist_pending,
+                    &reveals_pending,
                     &claim_pending,
                     root_override.as_deref(),
                     &proxy,
                 );
             }) {
             Ok(handle) => *watcher = Some(handle),
-            Err(error) => tracing::error!(%error, "could not start browser screenshot request watcher"),
+            Err(error) => tracing::error!(%error, "could not start Device request watcher"),
         }
     }
 
@@ -178,6 +200,7 @@ impl eframe::App for BridgeApp {
         let mut installed = lock(&self.bridge.installed);
         if let Some(installed) = installed.as_mut() {
             eframe::App::ui(&mut installed.app, ui, frame);
+            self.bridge.sync_held_reveals(&installed.app);
             self.bridge.sync_claim_pending(&installed.app);
         }
     }
@@ -222,24 +245,29 @@ pub(crate) fn is_device_queue_wake(event: &UserEvent) -> bool {
 fn watch_device_requests(
     stop: &AtomicBool,
     persist_pending: &AtomicBool,
+    reveals_pending: &AtomicBool,
     claim_pending: &AtomicBool,
     root_override: Option<&Path>,
     proxy: &EventLoopProxy<UserEvent>,
 ) {
     let mut persist_wait = PERSIST_WAIT_MIN;
     while !stop.load(Ordering::Relaxed) {
+        let reveals = reveals_pending.load(Ordering::Relaxed);
         let claims = claim_pending.load(Ordering::Relaxed);
-        let files_pending = match device_requests_pending(root_override) {
-            Ok(pending) => pending,
-            Err(error) => {
-                tracing::warn!(%error, "could not check browser screenshot requests");
-                if !persist_pending.load(Ordering::Relaxed) && !claims {
-                    thread::park_timeout(Duration::from_secs(1));
-                    continue;
+        // A held reveal or claimed work wakes at the pending-request cadence,
+        // so neither waits for the persistence backoff.
+        let files_pending = reveals
+            || match device_requests_pending(root_override) {
+                Ok(pending) => pending,
+                Err(error) => {
+                    tracing::warn!(%error, "could not check Device panel requests");
+                    if !persist_pending.load(Ordering::Relaxed) && !claims {
+                        thread::park_timeout(Duration::from_secs(1));
+                        continue;
+                    }
+                    false
                 }
-                false
-            }
-        };
+            };
         let pending = files_pending || claims;
         let persist = persist_pending.load(Ordering::Relaxed);
         if (pending || persist)
@@ -274,8 +302,8 @@ fn next_pump_wait(pending: bool, persist_pending: bool, persist_wait: Duration) 
 fn device_requests_pending(root: Option<&Path>) -> std::io::Result<bool> {
     let host = manifest::host_instance();
     match root {
-        Some(root) => screenshot::has_pending_at(root, host),
-        None => screenshot::has_pending(host),
+        Some(root) => device::has_pending_at(root, host),
+        None => device::has_pending(host),
     }
 }
 
@@ -336,15 +364,10 @@ mod tests {
         app.pending_startup_runtime_state = Some(horizon_core::RuntimeState::default());
         app.mark_runtime_dirty();
         let actor = "horizon:agent";
-        let request = screenshot::enqueue_at(
+        let request = device::enqueue_at(
             root.path(),
             manifest::AgentIdentity::new(actor, Some(manifest::host_instance())),
-            screenshot::Operation::BrowserScreenshot {
-                input: screenshot::ScreenshotInput {
-                    panel_id: "missing-panel".into(),
-                    copy_to_clipboard: false,
-                },
-            },
+            device::Operation::List,
             Duration::from_secs(5),
         )
         .expect("enqueue");
@@ -353,10 +376,7 @@ mod tests {
         // The claim and its answer run on the coordination worker, so the
         // request applies on a later wake of the pump.
         let deadline = Instant::now() + Duration::from_secs(10);
-        while screenshot::take_result_at(root.path(), &request)
-            .expect("result")
-            .is_none()
-        {
+        while device::take_result_at(root.path(), &request).expect("result").is_none() {
             assert!(Instant::now() < deadline, "the request was never answered");
             bridge.poll_on_ui_thread();
             std::thread::sleep(Duration::from_millis(5));

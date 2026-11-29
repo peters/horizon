@@ -13,7 +13,7 @@ use horizon_core::{RemoteHost, RemoteHostCatalog, RemoteHostConnectionSummary, S
 
 use self::controls::{
     DestinationEntry, DestinationPickerAction, RowMenuChoice, cycle_destination, destination_entries,
-    normalize_destination, render_destination_picker,
+    normalize_destination, render_destination_picker, render_mode_toggle,
 };
 use self::layout::{
     Columns, DESTINATION_ROW_HEIGHT, INPUT_HEIGHT, OverlayLayout, columns, current_epoch_secs, overlay_layout,
@@ -38,11 +38,13 @@ pub struct RemoteHostsOverlay {
     notice: Option<(String, Instant)>,
 }
 
-/// What opening a host creates: a terminal over SSH.
+/// What opening a host creates: a terminal over SSH, or a read-only Device
+/// panel that reaches the host's loopback VNC server through an SSH tunnel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RemoteConnectMode {
     #[default]
     Ssh,
+    Vnc,
 }
 
 impl RemoteConnectMode {
@@ -50,6 +52,22 @@ impl RemoteConnectMode {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Ssh => "SSH",
+            Self::Vnc => "VNC",
+        }
+    }
+
+    #[must_use]
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Ssh => Self::Vnc,
+            Self::Vnc => Self::Ssh,
+        }
+    }
+
+    const fn hint(self) -> &'static str {
+        match self {
+            Self::Ssh => "Open a terminal on the host over SSH (Tab switches)",
+            Self::Vnc => "View the host's desktop over VNC through an SSH tunnel (Tab switches)",
         }
     }
 }
@@ -425,6 +443,8 @@ impl RemoteHostsOverlay {
                 .color(theme::FG_SOFT())
                 .strong(),
         );
+        child.add_space(6.0);
+        render_mode_toggle(&mut child, &mut self.mode);
         child.add_space(4.0);
         child.label(
             RichText::new(" > ")
@@ -440,14 +460,14 @@ impl RemoteHostsOverlay {
                 .frame(egui::Frame::NONE)
                 .desired_width((text_rect.width() - reserved_right).max(160.0))
                 .hint_text(
-                    RichText::new("type to filter · user@ sets the user")
+                    RichText::new("type to filter · user@ sets the user · :port the VNC port")
                         .color(theme::FG_DIM())
                         .font(FontId::monospace(11.0)),
                 )
                 .margin(Margin::ZERO),
         );
         focus_once(&response, &mut self.focused);
-        // Keep focus on the filter input during keyboard navigation.
+        // Tab switches SSH/VNC instead of moving focus out of the filter.
         child.memory_mut(|memory| {
             memory.set_focus_lock_filter(
                 response.id,
@@ -559,7 +579,7 @@ impl RemoteHostsOverlay {
             down,
             enter,
             escape,
-            tab: _,
+            tab,
             alt_up,
             alt_down,
             alt_default,
@@ -567,6 +587,9 @@ impl RemoteHostsOverlay {
 
         if escape {
             return Some(RemoteHostsOverlayAction::Cancelled);
+        }
+        if tab {
+            self.mode = self.mode.toggled();
         }
         if alt_down || alt_up {
             cycle_destination(&mut self.destination, frame.destinations, alt_down);
@@ -928,7 +951,7 @@ mod tests {
         show_overlay(&ctx, &mut overlay, &catalog, &workspaces, right_click);
         let output = show_overlay(&ctx, &mut overlay, &catalog, &workspaces, Vec::new());
         assert_eq!(overlay.selected, 0);
-        let save = text_center(&output, "Save SSH shortcut");
+        let save = text_center(&output, "Save VNC shortcut");
         let (_, layer) = show_overlay_probing(&ctx, &mut overlay, &catalog, &workspaces, Vec::new(), Some(save));
         assert_ne!(
             layer.expect("a layer under the menu").id,
@@ -954,7 +977,7 @@ mod tests {
             } => {
                 assert_eq!(label, "live-a");
                 assert_eq!(connection.port, Some(22429));
-                assert_eq!(mode, RemoteConnectMode::Ssh);
+                assert_eq!(mode, RemoteConnectMode::Vnc);
                 assert_eq!(vnc_port, None);
             }
             RemoteHostsOverlayAction::None
@@ -971,7 +994,7 @@ mod tests {
             texts.iter().map(|text| text.galley.text().to_string()).collect()
         };
         assert!(
-            !seen.iter().any(|text| text == "Save SSH shortcut"),
+            !seen.iter().any(|text| text == "Save VNC shortcut"),
             "menu closed after the pick"
         );
     }
@@ -1044,7 +1067,7 @@ mod tests {
         let output = show_overlay(&ctx, &mut overlay, &catalog, &workspaces, Vec::new());
         assert_eq!(overlay.selected, 1, "the right click selects the chevron's row");
         assert!(!overlay.is_expanded(&catalog.hosts[1]), "a right click does not expand");
-        text_center(&output, "Save SSH shortcut");
+        text_center(&output, "Save VNC shortcut");
 
         // The gap left of the chevron is painted row too.
         let escape = vec![key_event(egui::Key::Escape, egui::Modifiers::NONE)];
@@ -1058,7 +1081,7 @@ mod tests {
         show_overlay(&ctx, &mut overlay, &catalog, &workspaces, right_click);
         let output = show_overlay(&ctx, &mut overlay, &catalog, &workspaces, Vec::new());
         assert_eq!(overlay.selected, 1, "the right click in the gap selects the row");
-        text_center(&output, "Save SSH shortcut");
+        text_center(&output, "Save VNC shortcut");
     }
 
     #[test]
@@ -1078,7 +1101,7 @@ mod tests {
         right_click.extend(button_events(row, egui::PointerButton::Secondary, false));
         show_overlay(&ctx, &mut overlay, &catalog, &workspaces, right_click);
         let output = show_overlay(&ctx, &mut overlay, &catalog, &workspaces, Vec::new());
-        text_center(&output, "Save SSH shortcut");
+        text_center(&output, "Save VNC shortcut");
 
         // The filter now leaves only live-b, which takes the first row.
         overlay.query = "live-b".into();
@@ -1089,7 +1112,7 @@ mod tests {
             text_shapes(&shape.shape, &mut texts);
         }
         assert!(
-            !texts.iter().any(|text| text.galley.text() == "Save SSH shortcut"),
+            !texts.iter().any(|text| text.galley.text() == "Save VNC shortcut"),
             "the menu must not survive on another host's row"
         );
     }
@@ -1160,7 +1183,7 @@ mod tests {
     fn enter_opens_the_selected_host_with_the_current_mode_and_destination() {
         let host = remote_host("live-a", 22429);
         let mut overlay = RemoteHostsOverlay::new();
-        overlay.mode = RemoteConnectMode::Ssh;
+        overlay.mode = RemoteConnectMode::Vnc;
         overlay.destination = WorkspaceChoice::Existing(WorkspaceId(4));
 
         overlay.query = "ops@live:5901".into();
@@ -1175,7 +1198,7 @@ mod tests {
                 assert_eq!(label, "live-a");
                 assert_eq!(connection.user.as_deref(), Some("ops"));
                 assert_eq!(connection.port, Some(22429));
-                assert_eq!(mode, RemoteConnectMode::Ssh);
+                assert_eq!(mode, RemoteConnectMode::Vnc);
                 assert_eq!(destination, WorkspaceChoice::Existing(WorkspaceId(4)));
                 assert_eq!(vnc_port, Some(5901));
             }
@@ -1235,7 +1258,7 @@ mod tests {
         };
         let workspaces = Vec::new();
         let mut overlay = RemoteHostsOverlay::new();
-        overlay.mode = RemoteConnectMode::Ssh;
+        overlay.mode = RemoteConnectMode::Vnc;
         // One frame so the filter takes focus, then the pasted text and Enter
         // arrive together: "live-b" narrows the list to the second host and
         // ":5901" must reach the action, not the next frame.
@@ -1276,7 +1299,7 @@ mod tests {
         overlay.destination = WorkspaceChoice::Existing(WorkspaceId(3));
 
         overlay.query = "ops@live:5902".into();
-        match overlay.menu_action(&host, RowMenuChoice::SaveShortcut(RemoteConnectMode::Ssh)) {
+        match overlay.menu_action(&host, RowMenuChoice::SaveShortcut(RemoteConnectMode::Vnc)) {
             RemoteHostsOverlayAction::SaveShortcut {
                 label,
                 connection,
@@ -1286,7 +1309,7 @@ mod tests {
                 assert_eq!(label, "live-a");
                 assert_eq!(connection.user.as_deref(), Some("ops"));
                 assert_eq!(connection.port, Some(22429));
-                assert_eq!(mode, RemoteConnectMode::Ssh);
+                assert_eq!(mode, RemoteConnectMode::Vnc);
                 assert_eq!(vnc_port, Some(5902), "the typed port travels with the shortcut");
             }
             RemoteHostsOverlayAction::None
@@ -1295,9 +1318,13 @@ mod tests {
             | RemoteHostsOverlayAction::SetDefaultWorkspace(_) => panic!("expected a shortcut action"),
         }
         overlay.query.clear();
-        match overlay.menu_action(&host, RowMenuChoice::Open(RemoteConnectMode::Ssh)) {
+        match overlay.menu_action(&host, RowMenuChoice::Open(RemoteConnectMode::Vnc)) {
             RemoteHostsOverlayAction::Open { mode, destination, .. } => {
-                assert_eq!(mode, RemoteConnectMode::Ssh);
+                assert_eq!(
+                    mode,
+                    RemoteConnectMode::Vnc,
+                    "the menu's mode wins over the header toggle"
+                );
                 assert_eq!(destination, WorkspaceChoice::Existing(WorkspaceId(3)));
             }
             RemoteHostsOverlayAction::None
@@ -1388,9 +1415,11 @@ mod tests {
     }
 
     #[test]
-    fn remote_connect_mode_defaults_to_ssh() {
+    fn tab_toggles_between_ssh_and_vnc() {
         assert_eq!(RemoteConnectMode::default(), RemoteConnectMode::Ssh);
-        assert_eq!(RemoteConnectMode::Ssh.label(), "SSH");
+        assert_eq!(RemoteConnectMode::Ssh.toggled(), RemoteConnectMode::Vnc);
+        assert_eq!(RemoteConnectMode::Vnc.toggled(), RemoteConnectMode::Ssh);
+        assert_eq!(RemoteConnectMode::Vnc.label(), "VNC");
     }
 
     #[test]

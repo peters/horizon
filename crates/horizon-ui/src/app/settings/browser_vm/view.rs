@@ -223,13 +223,18 @@ fn sign_in_card(ui: &mut Ui, config: &mut Config, panel: &mut Panel, offered: &O
     section_card(ui, |ui| {
         dim_label(
             ui,
-            "A person must sign in one time. Connect a VNC viewer to the machine's SSH route and \
-             sign in to the sites on its display. The state volume keeps those sign-ins. An agent \
-             cannot do this step.",
+            "A person must sign in one time. Open the Device panel of the machine and sign in to the \
+             sites on its display. The state volume keeps those sign-ins. An agent cannot do this step.",
         );
         ui.add_space(8.0);
         let mut notice = None;
         ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(offered.sign_in, egui::Button::new("Open Device panel"))
+                .clicked()
+            {
+                panel.open_device_panel();
+            }
             let is_new = panel.ssh_target() != config.browser_host.ssh_target();
             if ui
                 .add_enabled(

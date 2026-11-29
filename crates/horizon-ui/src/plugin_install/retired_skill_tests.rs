@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use super::{
-    AgentPluginHostLease, RETIRED_APP_TESTING_SKILL, RETIRED_CAST_SKILL, RETIRED_DEVICE_SKILL, RETIRED_OFFLOAD_SKILL,
+    AgentPluginHostLease, RETIRED_APP_TESTING_SKILL, RETIRED_CAST_SKILL, RETIRED_OFFLOAD_SKILL,
     user_skill_cleanup_dirs, user_skill_lease_dirs,
 };
 
@@ -85,7 +85,7 @@ fn retired_skill_is_removed_when_the_older_host_exits_before_the_cleanup_host() 
 }
 
 #[test]
-fn retired_cast_device_and_app_testing_skills_are_cleaned_from_codex_and_grok_homes() {
+fn retired_cast_and_app_testing_skills_are_cleaned_from_codex_and_grok_homes() {
     let temp = tempfile::tempdir().expect("temp directory");
     let home = temp.path().join("home");
     let custom_codex = temp.path().join("codex-custom");
@@ -107,7 +107,7 @@ fn retired_cast_device_and_app_testing_skills_are_cleaned_from_codex_and_grok_ho
         let active = user_skill_lease_dirs(user_home, codex_home);
         let cleanup = user_skill_cleanup_dirs(user_home, grok_home, codex_home);
         for root in &expected_roots {
-            for skill in [RETIRED_CAST_SKILL, RETIRED_DEVICE_SKILL, RETIRED_APP_TESTING_SKILL] {
+            for skill in [RETIRED_CAST_SKILL, RETIRED_APP_TESTING_SKILL] {
                 let retired = root.join("skills").join(skill);
                 assert!(cleanup.contains(&retired));
                 assert!(!active.contains(&retired));
@@ -119,7 +119,7 @@ fn retired_cast_device_and_app_testing_skills_are_cleaned_from_codex_and_grok_ho
             .bind_user_skills_with_cleanup(&active, &cleanup)
             .expect("skill leases");
         for root in &expected_roots {
-            for skill in [RETIRED_CAST_SKILL, RETIRED_DEVICE_SKILL, RETIRED_APP_TESTING_SKILL] {
+            for skill in [RETIRED_CAST_SKILL, RETIRED_APP_TESTING_SKILL] {
                 let retired = root.join("skills").join(skill);
                 assert!(!retired.exists(), "retired {skill} skill is removed at startup");
             }

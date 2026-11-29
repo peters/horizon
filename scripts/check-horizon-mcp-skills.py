@@ -13,6 +13,8 @@ SOURCES = {
 TOOL = re.compile(r'#\[tool\(\s*name\s*=\s*"([^"]+)"')
 OPERATIONS = [
     ('crates/horizon-browser-control/src/manifest/image_destination.rs', 'Action', 'horizon-cloud', set(), 'cloud_image_destination'),
+    ('crates/horizon-browser-control/src/manifest/device.rs', 'Operation', 'horizon-device', {'BrowserScreenshot'}, 'device_panel'),
+    ('crates/horizon-browser-control/src/manifest/device.rs', 'VideoAction', 'horizon-device', set(), 'device_panel video'),
     ('crates/horizon-browser-control/src/manifest/cloud_list.rs', 'CloudListOperation', 'horizon-cloud', {'Stop'}, 'cloud_list'),
     ('crates/horizon-browser-control/src/manifest/tailnet_credential.rs', 'CredentialOperation', 'horizon-cloud', set(), 'tailnet_api_credential'),
     ('crates/horizon-browser-mcp/src/model.rs', 'ActKind', 'horizon-browser', set(), 'browser_act'),
@@ -113,7 +115,9 @@ def check():
             continue
         for name in names:
             skill = SOURCES[relative]
-            if name.startswith('cloud_') or name == 'tailnet_api_credential':
+            if name == 'device_panel':
+                skill = 'horizon-device'
+            elif name.startswith('cloud_') or name == 'tailnet_api_credential':
                 skill = 'horizon-cloud'
             if name not in documents.get(skill, ''):
                 errors.append(f'{relative}: {name} missing from {skill}')

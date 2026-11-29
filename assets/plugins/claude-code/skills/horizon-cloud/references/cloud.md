@@ -941,7 +941,8 @@ reads or changes it, and agents work only with the repositories the cloud was gi
   from CI**: a setup agent writes `.horizon` from the repository's CI, Horizon proves
   the image on this computer (build, worker check, the CI jobs with localci, a fast
   rerun; a repository without GitHub Actions is proved with the commands its README or
-  build files give), and **Use this setup** commits it. No MCP tool starts a setup: ask the person
+  build files give), shows a desktop app live in a Device panel when the agent names
+  one, and **Use this setup** commits it. No MCP tool starts a setup: ask the person
   to open **New cloud** for the repository. It runs on Linux only. It needs a
   systemd user session: Horizon starts the agent in a systemd user scope that holds
   every process the agent starts, so it can end them all before it commits. On macOS

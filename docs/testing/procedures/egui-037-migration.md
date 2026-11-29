@@ -57,7 +57,15 @@ Use synthetic terminal content only. Keep private content outside the isolated d
 
    Result: Cloud controls, accessibility labels, and scroll positions pass their checks.
 
-3. Run the full local matrix from `AGENTS.md`.
+3. Run the device input tests:
+
+   ```sh
+   cargo test -p horizon-ui device_widget::tests::interact
+   ```
+
+   Result: Clicking outside the image releases held keys and ends keyboard capture.
+
+4. Run the full local matrix from `AGENTS.md`.
 
    Result: The blocking and strict tiers pass. Record advisory findings separately.
 
