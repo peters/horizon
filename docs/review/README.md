@@ -60,7 +60,7 @@ gives the untrusted input, the guarantee and the limit of each boundary.
    private file, a host file or a Docker host. Boundaries:
    `browser-profile-host`, `browser-remote-bridge`, `browser-remote-panel`,
    `standalone-remote-host`, `native-client-file`, `checkout-search`,
-   `docker-host-provider`, `device-key-input`.
+   `docker-host-provider`, `device-key-input`, `device-panel`.
 2. **Browser page input** — a page or an agent asks Horizon to attach a file,
    drop a file, answer a passkey request, save a download or judge a semantic
    action. Boundaries: `browser-webauthn`, `browser-semantic-actions`,

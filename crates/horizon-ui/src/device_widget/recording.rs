@@ -1,14 +1,18 @@
-//! A bounded native source sampler; encoding and finalization stay off the UI thread.
+//! A bounded native source sampler; directory management, encoding and
+//! finalization all stay off the UI thread.
+use std::collections::VecDeque;
 use std::sync::{
-    Arc,
+    Arc, Mutex, OnceLock, Weak,
     atomic::{AtomicBool, Ordering},
+    mpsc,
 };
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use appctl_vnc::Frame;
 use horizon_browser::{
-    BrowserVideoCaptureOptions, BrowserVideoQuality, FrameSlot, PixelVideoRecorder, VideoCaptureHandle,
+    BrowserVideoCapture, BrowserVideoCaptureOptions, BrowserVideoQuality, BrowserVideoState, FrameSlot,
+    PixelVideoRecorder, VideoCaptureHandle,
 };
 use horizon_core::browser::manifest::device::{Outcome, VideoAction, VideoRecording};
 
@@ -22,31 +26,100 @@ const MAX_DURATION: Duration = Duration::from_secs(300);
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_FILES: usize = 4;
 
+// Horizon's normal exit uses process::exit, which does not run destructors.
+static RECORDING_DIRECTORIES: Mutex<Vec<Weak<tempfile::TempDir>>> = Mutex::new(Vec::new());
+static CLEANUP_QUEUE: OnceLock<mpsc::Sender<Vec<Arc<tempfile::TempDir>>>> = OnceLock::new();
+
+pub(crate) fn clear_recordings() {
+    let directories: Vec<Arc<tempfile::TempDir>> = {
+        let mut live = RECORDING_DIRECTORIES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        live.drain(..).filter_map(|dir| dir.upgrade()).collect()
+    };
+    for directory in &directories {
+        remove_directory(directory);
+    }
+}
+
+fn register_directory(directory: &Arc<tempfile::TempDir>) {
+    let mut live = RECORDING_DIRECTORIES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    live.retain(|entry| entry.strong_count() > 0);
+    live.push(Arc::downgrade(directory));
+}
+
+fn remove_directory(directory: &tempfile::TempDir) {
+    if let Err(error) = std::fs::remove_dir_all(directory.path())
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, "could not remove private VNC recording directory");
+    }
+}
+
+fn enqueue_directory_cleanup(directories: Vec<Arc<tempfile::TempDir>>) {
+    if directories.is_empty() {
+        return;
+    }
+    let sender = CLEANUP_QUEUE.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Vec<Arc<tempfile::TempDir>>>();
+        if let Err(error) = std::thread::Builder::new()
+            .name("vnc-recording-cleanup".into())
+            .spawn(move || {
+                while let Ok(batch) = rx.recv() {
+                    for directory in &batch {
+                        remove_directory(directory);
+                    }
+                }
+            })
+        {
+            tracing::warn!(%error, "could not spawn VNC recording cleanup thread");
+        }
+        tx
+    });
+    let _ = sender.send(directories);
+}
+
 #[derive(Default)]
 pub(super) struct Recording {
     worker: Option<Worker>,
-    directories: std::collections::VecDeque<Arc<tempfile::TempDir>>,
+    directories: Arc<Mutex<VecDeque<Arc<tempfile::TempDir>>>>,
+    dropped: Arc<AtomicBool>,
     error: Option<String>,
 }
 
 impl Drop for Recording {
     fn drop(&mut self) {
+        self.dropped.store(true, Ordering::Release);
         self.stop();
-        // Unlink while the host still runs. Detached encoder threads are not
-        // guaranteed a destructor when the whole application exits.
-        for directory in &self.directories {
-            if let Err(error) = std::fs::remove_dir_all(directory.path())
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
-                tracing::warn!(%error, "could not remove private VNC recording directory");
-            }
-        }
+        // Queue directory unlinking off the UI thread while keeping weak
+        // handles registered for synchronous cleanup on normal host exit.
+        let retired: Vec<_> = {
+            let mut dirs = self
+                .directories
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            dirs.drain(..).collect()
+        };
+        enqueue_directory_cleanup(retired);
     }
+}
+
+enum WorkerSlot {
+    Starting {
+        width: u32,
+        height: u32,
+        fps: u32,
+        started_at_millis: i64,
+    },
+    Active(Arc<VideoCaptureHandle>),
+    Failed(String),
 }
 
 struct Worker {
     stop: Arc<AtomicBool>,
-    handle: Arc<VideoCaptureHandle>,
+    slot: Arc<Mutex<WorkerSlot>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -59,6 +132,14 @@ impl Drop for Worker {
     }
 }
 
+struct WorkerContext {
+    frames: Arc<FrameSlot>,
+    stop: Arc<AtomicBool>,
+    dropped: Arc<AtomicBool>,
+    directories: Arc<Mutex<VecDeque<Arc<tempfile::TempDir>>>>,
+    slot: Arc<Mutex<WorkerSlot>>,
+}
+
 impl Recording {
     pub(super) fn stop(&self) {
         if let Some(worker) = &self.worker {
@@ -68,12 +149,54 @@ impl Recording {
 
     fn status(&self) -> Result<VideoRecording, String> {
         let worker = self.worker.as_ref().ok_or("No VNC recording has been started")?;
-        let capture = worker.handle.snapshot().ok_or("No recording progress is available")?;
         let running = worker.thread.as_ref().is_some_and(|thread| !thread.is_finished());
-        Ok(VideoRecording {
-            finalizing: running && (worker.stop.load(Ordering::Acquire) || !capture.active),
-            capture,
-        })
+        let stop_requested = worker.stop.load(Ordering::Acquire);
+        let slot = worker.slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &*slot {
+            WorkerSlot::Starting {
+                width,
+                height,
+                fps,
+                started_at_millis,
+            } => {
+                let active = running && !stop_requested;
+                Ok(VideoRecording {
+                    finalizing: running && stop_requested,
+                    capture: BrowserVideoCapture {
+                        capture_id: "vnc".to_string(),
+                        path: String::new(),
+                        state: if active {
+                            BrowserVideoState::Recording
+                        } else {
+                            BrowserVideoState::Stopped
+                        },
+                        active,
+                        width: *width,
+                        height: *height,
+                        fps: *fps,
+                        effective_fps: 0.0,
+                        quality: BrowserVideoQuality::Unknown,
+                        frames_encoded: 0,
+                        frames_dropped: 0,
+                        frames_repeated: 0,
+                        frames_offered: 0,
+                        bytes_written: 0,
+                        file_limit_reached: false,
+                        encoder_failed: false,
+                        started_at_millis: *started_at_millis,
+                        elapsed_millis: 0,
+                    },
+                })
+            }
+            WorkerSlot::Active(handle) => {
+                let capture = handle.snapshot().ok_or("No recording progress is available")?;
+                Ok(VideoRecording {
+                    finalizing: running && (stop_requested || !capture.active),
+                    capture,
+                })
+            }
+            WorkerSlot::Failed(message) => Err(message.clone()),
+        }
     }
 
     fn start(&mut self, first: &Frame, source: impl Fn() -> Option<Arc<Frame>> + Send + 'static) -> Result<(), String> {
@@ -84,62 +207,121 @@ impl Recording {
         {
             return Err("A VNC recording is already active or finalizing".into());
         }
-        let directory = tempfile::Builder::new()
-            .prefix("appctl-vnc-video-")
-            .tempdir()
-            .map_err(|error| error.to_string())?;
-        let directory = Arc::new(directory);
-        let retained_directory = Arc::clone(&directory);
         let frames = Arc::new(FrameSlot::new());
-        if !publish(&frames, first) {
+        let Some((width, height)) = publish(&frames, first) else {
             return Err("The desktop dimensions exceed the recording limit".into());
-        }
-        let options = BrowserVideoCaptureOptions {
-            fps: VNC_FPS,
-            max_file_bytes: MAX_BYTES,
-            ..Default::default()
         };
-        let mut recorder = PixelVideoRecorder::start(directory.path(), "vnc", Arc::clone(&frames), &options)
-            .map_err(|error| error.message)?;
-        let handle = recorder.handle();
+        let started_at_millis = i64::try_from(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis(),
+        )
+        .unwrap_or(i64::MAX);
         let stop = Arc::new(AtomicBool::new(false));
-        let signal = Arc::clone(&stop);
-        let progress = Arc::clone(&handle);
-        let interval = Duration::from_secs_f64(1.0 / f64::from(options.fps));
+        let slot = Arc::new(Mutex::new(WorkerSlot::Starting {
+            width,
+            height,
+            fps: VNC_FPS,
+            started_at_millis,
+        }));
+        let context = WorkerContext {
+            frames,
+            stop: Arc::clone(&stop),
+            dropped: Arc::clone(&self.dropped),
+            directories: Arc::clone(&self.directories),
+            slot: Arc::clone(&slot),
+        };
         let thread = std::thread::Builder::new()
             .name("vnc-recording".into())
-            .spawn(move || {
-                let _retained_directory = retained_directory;
-                let started = Instant::now();
-                let mut previous = None;
-                while !signal.load(Ordering::Acquire) && started.elapsed() < MAX_DURATION {
-                    if progress.snapshot().is_none_or(|capture| !capture.active) {
-                        break;
-                    }
-                    let Some(image) = source() else {
-                        break;
-                    };
-                    if !publish_changed(&frames, &mut previous, image) {
-                        break;
-                    }
-                    std::thread::sleep(interval);
-                }
-                if let Err(error) = recorder.stop() {
-                    tracing::warn!(code = %error.code, "VNC recording finalization failed");
-                }
-            })
+            .spawn(move || run_worker(&context, source))
             .map_err(|error| error.to_string())?;
         self.worker = Some(Worker {
             stop,
-            handle,
+            slot,
             thread: Some(thread),
         });
-        self.directories.push_back(directory);
-        while self.directories.len() > MAX_FILES {
-            self.directories.pop_front();
-        }
         self.error = None;
         Ok(())
+    }
+}
+
+fn retain_recording_directory(
+    directory: &Arc<tempfile::TempDir>,
+    dropped: &AtomicBool,
+    directories: &Mutex<VecDeque<Arc<tempfile::TempDir>>>,
+) -> bool {
+    register_directory(directory);
+    let mut evicted = Vec::new();
+    let keep = {
+        let mut stored = directories.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if dropped.load(Ordering::Acquire) {
+            false
+        } else {
+            stored.push_back(Arc::clone(directory));
+            while stored.len() > MAX_FILES {
+                if let Some(oldest) = stored.pop_front() {
+                    evicted.push(oldest);
+                }
+            }
+            true
+        }
+    };
+    for oldest in &evicted {
+        remove_directory(oldest);
+    }
+    if !keep {
+        remove_directory(directory);
+    }
+    keep
+}
+
+fn run_worker(context: &WorkerContext, source: impl Fn() -> Option<Arc<Frame>>) {
+    if context.dropped.load(Ordering::Acquire) {
+        return;
+    }
+    let directory = match tempfile::Builder::new().prefix("appctl-vnc-video-").tempdir() {
+        Ok(directory) => Arc::new(directory),
+        Err(error) => {
+            *context.slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                WorkerSlot::Failed(error.to_string());
+            return;
+        }
+    };
+    if !retain_recording_directory(&directory, &context.dropped, &context.directories) {
+        return;
+    }
+    let options = BrowserVideoCaptureOptions {
+        fps: VNC_FPS,
+        max_file_bytes: MAX_BYTES,
+        ..Default::default()
+    };
+    let mut recorder = match PixelVideoRecorder::start(directory.path(), "vnc", Arc::clone(&context.frames), &options) {
+        Ok(recorder) => recorder,
+        Err(error) => {
+            *context.slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = WorkerSlot::Failed(error.message);
+            return;
+        }
+    };
+    let handle = recorder.handle();
+    *context.slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = WorkerSlot::Active(Arc::clone(&handle));
+    let interval = Duration::from_secs_f64(1.0 / f64::from(options.fps));
+    let started = Instant::now();
+    let mut previous = None;
+    while !context.stop.load(Ordering::Acquire) && started.elapsed() < MAX_DURATION {
+        if handle.snapshot().is_none_or(|capture| !capture.active) {
+            break;
+        }
+        let Some(image) = source() else {
+            break;
+        };
+        if !publish_changed(&context.frames, &mut previous, image) {
+            break;
+        }
+        std::thread::sleep(interval);
+    }
+    if let Err(error) = recorder.stop() {
+        tracing::warn!(code = %error.code, "VNC recording finalization failed");
     }
 }
 
@@ -147,20 +329,20 @@ fn publish_changed(frames: &FrameSlot, previous: &mut Option<Arc<Frame>>, image:
     if previous.as_ref().is_some_and(|last| Arc::ptr_eq(last, &image)) {
         return true;
     }
-    if !publish(frames, &image) {
+    if publish(frames, &image).is_none() {
         return false;
     }
     *previous = Some(image);
     true
 }
 
-fn publish(frames: &FrameSlot, image: &Frame) -> bool {
+fn publish(frames: &FrameSlot, image: &Frame) -> Option<(u32, u32)> {
     let [width, height] = image.size();
     let (Ok(width), Ok(height)) = (u32::try_from(width), u32::try_from(height)) else {
-        return false;
+        return None;
     };
     if u64::from(width) * u64::from(height) > 33_554_432 {
-        return false;
+        return None;
     }
     let rgb = image
         .rgba()
@@ -169,7 +351,7 @@ fn publish(frames: &FrameSlot, image: &Frame) -> bool {
         .iter()
         .flat_map(|&[r, g, b, _]| [r, g, b])
         .collect();
-    frames.store_rgb(width, height, rgb).is_some()
+    frames.store_rgb(width, height, rgb).map(|_| (width, height))
 }
 
 /// A short warning when the encoder could not write most of what the desktop
@@ -271,7 +453,6 @@ impl DeviceUiState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use horizon_browser::BrowserVideoState;
 
     fn frame() -> Frame {
         Frame::from_rgba([64, 64], &[255, 0, 0, 255].repeat(64 * 64)).expect("64 × 64 pixels")
@@ -280,7 +461,7 @@ mod tests {
     fn recording(quality: BrowserVideoQuality) -> VideoRecording {
         VideoRecording {
             finalizing: false,
-            capture: horizon_browser::BrowserVideoCapture {
+            capture: BrowserVideoCapture {
                 capture_id: "vnc".to_string(),
                 path: "/tmp/appctl-vnc-video-1/vnc.webm".to_string(),
                 state: BrowserVideoState::Stopped,
@@ -301,6 +482,14 @@ mod tests {
                 elapsed_millis: 10_000,
             },
         }
+    }
+
+    fn wait_until_removed(path: &std::path::Path) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while path.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        !path.exists()
     }
 
     #[test]
@@ -340,6 +529,11 @@ mod tests {
         assert!(recording.status().is_err());
         recording.start(&frame(), || Some(Arc::new(frame()))).expect("start");
         assert!(recording.start(&frame(), || Some(Arc::new(frame()))).is_err());
+        let start_deadline = Instant::now() + Duration::from_secs(10);
+        while recording.status().expect("status").capture.path.is_empty() {
+            assert!(Instant::now() < start_deadline, "encoder did not start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         std::thread::sleep(Duration::from_millis(350));
         recording.stop();
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -356,7 +550,7 @@ mod tests {
                 let bytes = std::fs::read(&path).expect("webm");
                 assert_eq!(&bytes[..4], &[0x1a, 0x45, 0xdf, 0xa3]);
                 drop(recording);
-                assert!(!std::path::Path::new(&path).exists());
+                assert!(wait_until_removed(std::path::Path::new(&path)));
                 break;
             }
             assert!(Instant::now() < deadline, "encoder did not stop");
@@ -379,12 +573,20 @@ mod tests {
         entered_rx
             .recv_timeout(Duration::from_secs(10))
             .expect("source entered");
-        let directory = recording.directories[0].path().to_path_buf();
+        let directory = recording
+            .directories
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)[0]
+            .path()
+            .to_path_buf();
         assert!(directory.exists());
         drop(recording);
-        let removed = !directory.exists();
+        let removed = wait_until_removed(&directory);
         let _ = release_tx.send(());
-        assert!(removed, "host shutdown must unlink private output before process exit");
+        assert!(
+            removed,
+            "background cleanup must unlink private output without waiting for the source"
+        );
     }
 
     #[test]

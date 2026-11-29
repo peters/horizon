@@ -270,10 +270,16 @@ fn pending_failure(
 fn device_viewer_requests() {
     if let Ok(requests) = manifest::device::claim(manifest::host_instance()) {
         for request in requests {
-            let outcome = manifest::device::Outcome::failed(
-                "viewer_requires_horizon",
-                "This worker has no Horizon window. Use device_doctor, device_screenshot and device_act here; use Add desktop viewer in the attached Horizon cloud to view this desktop.",
-            );
+            let outcome = match &request.operation {
+                manifest::device::Operation::BrowserScreenshot { .. } => manifest::device::Outcome::failed(
+                    "screenshot_requires_horizon",
+                    "This worker has no Horizon window to serve browser_screenshot.",
+                ),
+                _ => manifest::device::Outcome::failed(
+                    "viewer_requires_horizon",
+                    "This worker has no Horizon window. Use Add desktop viewer in the attached Horizon cloud to view this desktop.",
+                ),
+            };
             let _ = manifest::device::complete(&request, outcome);
         }
     }

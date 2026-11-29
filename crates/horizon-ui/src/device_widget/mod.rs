@@ -18,6 +18,7 @@ use egui::{ColorImage, Context, TextureHandle, TextureOptions, Ui};
 use horizon_core::{DeviceInput, DevicePanelState, browser::manifest::device::DeviceServerDetails};
 
 use picture::present_image;
+pub(crate) use recording::clear_recordings;
 use session::{Session, Status};
 
 /// How often a connected viewer that is not drawn (off canvas, hidden, behind
