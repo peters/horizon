@@ -2,6 +2,8 @@ mod bar;
 mod general;
 mod presets;
 mod remote_browsers;
+#[cfg(target_os = "linux")]
+mod remote_devices;
 mod remote_recovery;
 mod remote_usage;
 mod shortcuts;
@@ -30,6 +32,7 @@ enum SettingsTab {
     Shortcuts,
     Presets,
     RemoteBrowsers,
+    RemoteDevices,
     Yaml,
 }
 
@@ -40,6 +43,7 @@ impl SettingsTab {
             Self::Shortcuts => "Shortcuts",
             Self::Presets => "Presets",
             Self::RemoteBrowsers => "Remote browsers",
+            Self::RemoteDevices => "Remote Devices",
             Self::Yaml => "YAML",
         }
     }
@@ -49,6 +53,7 @@ impl SettingsTab {
         Self::Shortcuts,
         Self::Presets,
         Self::RemoteBrowsers,
+        Self::RemoteDevices,
         Self::Yaml,
     ];
 }
@@ -71,6 +76,8 @@ pub(super) struct SettingsEditor {
     credential_inputs: remote_browsers::CredentialInputs,
     portable_profile: remote_browsers::PortableProfilePanel,
     provider_usage: remote_usage::UsagePanels,
+    #[cfg(target_os = "linux")]
+    remote_devices: remote_devices::RemoteDevicesPanel,
 }
 
 impl SettingsEditor {
@@ -104,6 +111,8 @@ impl HorizonApp {
         if self.settings.is_some() {
             self.close_settings();
         } else {
+            #[cfg(target_os = "linux")]
+            self.casting.refresh_pairings();
             // The store is the only settings source: the editor shows the settings
             // of this run, never a YAML copy that the person exported or edited.
             let content = self.template_config_yaml();
@@ -117,6 +126,8 @@ impl HorizonApp {
                 credential_inputs: remote_browsers::CredentialInputs::default(),
                 portable_profile: remote_browsers::PortableProfilePanel::new(&self.config_path),
                 provider_usage: remote_usage::UsagePanels::default(),
+                #[cfg(target_os = "linux")]
+                remote_devices: remote_devices::RemoteDevicesPanel::default(),
             });
         }
     }
@@ -173,6 +184,22 @@ impl HorizonApp {
             configuration,
         };
 
+        #[cfg(target_os = "linux")]
+        if let Some(editor) = self.settings.as_mut() {
+            editor.remote_devices.loading = self.casting.pairing_loading();
+            editor.remote_devices.store_error = self.casting.pairing_error().map(str::to_owned);
+            editor.remote_devices.devices = self
+                .casting
+                .paired_devices()
+                .iter()
+                .map(|device| remote_devices::Device {
+                    id: device.id.clone(),
+                    name: device.name.clone(),
+                    available: self.casting.receiver_available(&device.id),
+                    busy: self.casting.receiver_busy(&device.id),
+                })
+                .collect();
+        }
         if let Some(editor) = self.settings.as_mut() {
             let action = render_settings_panel(
                 ui,
@@ -183,6 +210,45 @@ impl HorizonApp {
             );
             // A press in the bar is applied after the panel drew it.
             self.apply_settings_action(action);
+        }
+        #[cfg(target_os = "linux")]
+        self.apply_remote_device_action(ui.ctx());
+    }
+
+    #[cfg(target_os = "linux")]
+    fn apply_remote_device_action(&mut self, ctx: &egui::Context) {
+        let action = self
+            .settings
+            .as_mut()
+            .and_then(|editor| editor.remote_devices.action.take());
+        let Some(action) = action else {
+            return;
+        };
+        let error = match action {
+            remote_devices::Action::Refresh => {
+                self.casting.refresh_pairings();
+                if let Some(workspace) = self.board.active_workspace {
+                    self.cast_operation(
+                        workspace,
+                        &horizon_core::browser::manifest::cast::CastOperation::Discover,
+                        ctx,
+                    )
+                    .error
+                } else {
+                    None
+                }
+            }
+            remote_devices::Action::Forget(receiver_id) => self.forget_cast_pairing_for_ui(receiver_id),
+        };
+        if let Some(editor) = self.settings.as_mut() {
+            editor.remote_devices.error = error;
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(in crate::app) fn set_remote_device_error(&mut self, error: Option<String>) {
+        if let Some(editor) = self.settings.as_mut() {
+            editor.remote_devices.error = error;
         }
     }
 
@@ -412,6 +478,15 @@ fn render_settings_panel(
                 SettingsTab::Yaml => {
                     yaml_editor::render(ui, panel_state.config_path, &mut editor.buffer, available);
                 }
+                SettingsTab::RemoteDevices => {
+                    #[cfg(target_os = "linux")]
+                    egui::ScrollArea::vertical()
+                        .max_height(available.y)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| editor.remote_devices.render(ui));
+                    #[cfg(not(target_os = "linux"))]
+                    dim_label(ui, "Apple TV casting is currently available on Linux.");
+                }
                 tab => render_gui_tab(ui, tab, editor, credentials, allocations, available),
             }
             action
@@ -463,8 +538,8 @@ fn render_gui_tab(
                         provider_usage,
                     )
                 }
-                // Yaml is handled before this function is called.
-                SettingsTab::Yaml => return,
+                // Yaml and RemoteDevices are handled before this function is called.
+                SettingsTab::Yaml | SettingsTab::RemoteDevices => return,
             };
             if changed && let Ok(yaml) = config.to_yaml() {
                 *buffer = yaml;

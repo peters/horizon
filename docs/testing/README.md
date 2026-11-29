@@ -30,6 +30,7 @@ documents that are not yet STE.
 | [browser-passkey-bridge](procedures/browser-passkey-bridge.md) | Browser WebAuthn bridge to an external authenticator command | none |
 | [browser-recording](procedures/browser-recording.md) | Browser panel video and toolbar icons | none |
 | [browser-site-checks](procedures/browser-site-checks.md) | Browser key presses and page zoom for keyboard and reflow checks | none |
+| [cast-window-button](procedures/cast-window-button.md) | The whole-window Cast button in the root toolbar | none |
 | [remote-ios-click](procedures/remote-ios-click.md) | Trusted clicks and field entry on physical iOS browsers | paid device |
 | [device-panel-interact](procedures/device-panel-interact.md) | Device panel Interact toggle and keyboard/pointer isolation | none |
 | [device-panel-ssh-trust](procedures/device-panel-ssh-trust.md) | Device panel ssh route: untrusted host refusal, fingerprint comparison, trust and changed key | none |

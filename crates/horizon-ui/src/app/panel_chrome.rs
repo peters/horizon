@@ -29,6 +29,18 @@ pub(super) struct PanelChrome<'a> {
     pub session_id: Option<&'a str>,
 }
 
+impl PanelChrome<'_> {
+    /// Leftmost titlebar control: badges and the title stop left of this.
+    fn controls_anchor(&self) -> Rect {
+        if cfg!(target_os = "linux") {
+            // Reserve the casting control beside the close button.
+            self.close_rect.translate(egui::vec2(-26.0, 0.0))
+        } else {
+            self.close_rect
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct HistoryMeter {
     panel_id: PanelId,
@@ -204,7 +216,7 @@ pub(super) fn paint_panel_chrome(ui: &mut egui::Ui, chrome: PanelChrome<'_>) {
         paint_ssh_status_badge(
             &painter,
             chrome.titlebar_rect,
-            chrome.close_rect,
+            chrome.controls_anchor(),
             chrome.scrollback_limit > 0,
             status,
         );
@@ -217,7 +229,7 @@ pub(super) fn paint_panel_chrome(ui: &mut egui::Ui, chrome: PanelChrome<'_>) {
             HistoryMeter {
                 panel_id: chrome.panel_id,
                 titlebar_rect: chrome.titlebar_rect,
-                close_rect: chrome.close_rect,
+                close_rect: chrome.controls_anchor(),
                 accent,
                 history_size: chrome.history_size,
                 scrollback_limit: chrome.scrollback_limit,
@@ -307,7 +319,7 @@ fn session_badge_rect(chrome: &PanelChrome<'_>) -> Option<Rect> {
 /// Left edge of the titlebar's right-side badge cluster (history meter,
 /// SSH status).
 fn badges_left_boundary(chrome: &PanelChrome<'_>) -> f32 {
-    let anchor = chrome.close_rect;
+    let anchor = chrome.controls_anchor();
     let mut right = anchor.min.x - 12.0;
     if chrome.scrollback_limit > 0 {
         right = panel_history_badge_rect(chrome.titlebar_rect, anchor).min.x - 8.0;

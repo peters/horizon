@@ -1,8 +1,7 @@
 use std::path::Path;
 
 use super::{
-    AgentPluginHostLease, RETIRED_APP_TESTING_SKILL, RETIRED_CAST_SKILL, RETIRED_CLOUD_SKILL, RETIRED_OFFLOAD_SKILL,
-    RETIRED_SPEECH_SKILL,
+    AgentPluginHostLease, RETIRED_APP_TESTING_SKILL, RETIRED_CLOUD_SKILL, RETIRED_OFFLOAD_SKILL, RETIRED_SPEECH_SKILL,
     mcp_skills::{validate_retired_cloud_skill, validate_retired_speech_skill},
     retired_cloud_skill_cleanup_dirs, retired_speech_skill_cleanup_dirs, user_skill_cleanup_dirs,
     user_skill_lease_dirs,
@@ -105,7 +104,7 @@ fn retired_skill_is_removed_when_the_older_host_exits_before_the_cleanup_host() 
 }
 
 #[test]
-fn retired_cast_and_app_testing_skills_are_cleaned_from_codex_and_grok_homes() {
+fn retired_app_testing_skill_is_cleaned_from_codex_and_grok_homes() {
     let temp = tempfile::tempdir().expect("temp directory");
     let home = temp.path().join("home");
     let custom_codex = temp.path().join("codex-custom");
@@ -127,12 +126,10 @@ fn retired_cast_and_app_testing_skills_are_cleaned_from_codex_and_grok_homes() {
         let active = user_skill_lease_dirs(user_home, codex_home);
         let cleanup = user_skill_cleanup_dirs(user_home, grok_home, codex_home);
         for root in &expected_roots {
-            for skill in [RETIRED_CAST_SKILL, RETIRED_APP_TESTING_SKILL] {
-                let retired = root.join("skills").join(skill);
-                assert!(cleanup.contains(&retired));
-                assert!(!active.contains(&retired));
-                write_skill(&retired);
-            }
+            let retired = root.join("skills").join(RETIRED_APP_TESTING_SKILL);
+            assert!(cleanup.contains(&retired));
+            assert!(!active.contains(&retired));
+            write_skill(&retired);
             assert!(
                 !cleanup.contains(&root.join("skills").join(RETIRED_CLOUD_SKILL)),
                 "horizon-cloud must not be on the unguarded cleanup list"
@@ -147,10 +144,11 @@ fn retired_cast_and_app_testing_skills_are_cleaned_from_codex_and_grok_homes() {
             .bind_user_skills_with_cleanup(&active, &cleanup)
             .expect("skill leases");
         for root in &expected_roots {
-            for skill in [RETIRED_CAST_SKILL, RETIRED_APP_TESTING_SKILL] {
-                let retired = root.join("skills").join(skill);
-                assert!(!retired.exists(), "retired {skill} skill is removed at startup");
-            }
+            let retired = root.join("skills").join(RETIRED_APP_TESTING_SKILL);
+            assert!(
+                !retired.exists(),
+                "retired {RETIRED_APP_TESTING_SKILL} skill is removed at startup"
+            );
         }
         drop(lease);
     }

@@ -452,4 +452,4 @@ not OS acknowledgement. Capture claims ownership and refuses another live owner,
 human steering, or pending handoff. It changes no focus, visibility, or canvas.
 Copy needed evidence before panel close or host exit; only eight exports remain.
 
-Native VNC Device panels use `horizon-device`.
+Native VNC Device panels use `horizon-device`; Apple TV casting uses `horizon-cast`.

@@ -383,3 +383,30 @@ MCP and its owning host. `controller/provider_usage` is the MCP transport bounda
 shared core model. The CLI plan runner invokes the same public tool. Provider API
 and credential logic must not be copied into either transport or UI rendering.
 
+### Linux casting
+
+Long-term identities live in private per-device files managed by
+`castctl_airplay::PairingStore` (pinned from `peters/castctl`), separate from
+YAML and temporary PINs. Its file lease spans authentication, streaming and
+teardown; forgetting uses the same lease. Settings Remote Devices and MCP
+`paired`/`forget` share the host casting state, including busy checks and
+metadata refresh. The settings leaf module only renders metadata and collects
+actions.
+
+`castctl-airplay` owns receiver discovery, authenticated pairing, encrypted
+control and video, per-receiver reservations, and the bounded encoder worker.
+`horizon_core::browser::manifest::cast` defines the workspace-scoped
+request/result contract; `horizon-ui::mcp` exposes the public `cast` tool and
+`app::casting::claim` runs queue claims, answer writes/retries, and
+`paired`/`forget` pairing-file I/O on the `HostIo` coordination worker so
+blocking I/O never stalls the UI thread (while `app::device_request_pump` wakes
+for pending requests even without presented frames).
+`horizon-ui::app::casting` separates source validation and capture, picker
+rendering, and host request handling. `casting::popup` owns transient placement
+and exact-session close bindings. Picker/menu overlap pauses only the affected
+source; request and asynchronous frame delivery both recheck coverage. Session
+switches cancel and discard cast bindings; shutdown cancels workers before the
+host exits. Capture remains limited to fully visible, unobscured regions of the
+main Horizon render target. Runtime and build details are documented in
+[Linux casting](../casting.md).
+

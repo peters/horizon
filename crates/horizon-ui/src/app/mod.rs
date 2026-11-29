@@ -24,6 +24,8 @@ mod canvas;
 mod canvas_drag;
 mod canvas_gesture;
 mod canvas_scroll;
+#[cfg(target_os = "linux")]
+mod casting;
 mod detached_viewports;
 mod device_presentation;
 mod device_request_pump;
@@ -198,6 +200,8 @@ pub struct PanelRenderCaches {
 
 #[allow(clippy::struct_excessive_bools)]
 pub struct HorizonApp {
+    #[cfg(target_os = "linux")]
+    casting: casting::CastState,
     board: Board,
     panels_to_close: Vec<PanelId>,
     panels_to_restart: Vec<PanelId>,
@@ -400,6 +404,8 @@ impl eframe::App for HorizonApp {
         }
         self.update_ui(ui);
         self.render_saved_session_deletion_notice(ui.ctx());
+        #[cfg(target_os = "linux")]
+        self.cast_frame(ui.ctx());
         self.record_root_device_presentation(ui.ctx());
         // Immediate detached viewports have finished too. Reconcile once, even
         // when startup or session-switch overlays bypass panel rendering.

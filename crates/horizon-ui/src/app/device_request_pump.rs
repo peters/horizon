@@ -103,6 +103,10 @@ impl DeviceRequestBridge {
                 .store(installed.app.runtime_is_dirty(), Ordering::Relaxed);
         }
         installed.app.settle_device_reveals_without_frame();
+        #[cfg(target_os = "linux")]
+        installed
+            .app
+            .drain_cast_requests(&installed.ctx, self.root_override.as_deref());
         self.sync_held_reveals(&installed.app);
         self.sync_claim_pending(&installed.app);
         changed
@@ -308,10 +312,17 @@ fn device_requests_pending(root: Option<&Path>) -> std::io::Result<bool> {
         ),
         None => (device::has_pending(host), device::has_pending_browser_screenshot(host)),
     };
-    match (device_pending, screenshot_pending) {
-        (Ok(true), _) | (_, Ok(true)) => Ok(true),
-        (Err(error), _) | (_, Err(error)) => Err(error),
-        (Ok(false), Ok(false)) => Ok(false),
+    #[cfg(target_os = "linux")]
+    let cast_pending = match root {
+        Some(root) => manifest::cast::has_pending_at(root, host),
+        None => manifest::cast::has_pending(host),
+    };
+    #[cfg(not(target_os = "linux"))]
+    let cast_pending: std::io::Result<bool> = Ok(false);
+    match (device_pending, screenshot_pending, cast_pending) {
+        (Ok(true), _, _) | (_, Ok(true), _) | (_, _, Ok(true)) => Ok(true),
+        (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => Err(error),
+        (Ok(false), Ok(false), Ok(false)) => Ok(false),
     }
 }
 
@@ -399,5 +410,30 @@ mod tests {
         }
         assert!(!bridge.poll_on_ui_thread());
         assert!(!bridge.persist_pending.load(Ordering::Relaxed));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pending_queues_are_independent_of_sibling_storage_failures() {
+        for broken in ["cast-requests", "device-panel-requests"] {
+            let root = tempfile::tempdir().expect("runtime root");
+            std::fs::create_dir_all(root.path().join("runtime")).expect("runtime");
+            std::fs::write(root.path().join("runtime").join(broken), b"not a directory").expect("broken queue");
+            assert!(device_requests_pending(Some(root.path())).is_err());
+            let identity = manifest::AgentIdentity::new("horizon:agent", Some(manifest::host_instance()));
+            if broken == "cast-requests" {
+                device::enqueue_at(root.path(), identity, device::Operation::List, Duration::from_secs(5))
+                    .expect("device request");
+            } else {
+                manifest::cast::enqueue_at(
+                    root.path(),
+                    identity,
+                    manifest::cast::CastOperation::Status,
+                    Duration::from_secs(5),
+                )
+                .expect("cast request");
+            }
+            assert!(device_requests_pending(Some(root.path())).expect("sibling pending"));
+        }
     }
 }

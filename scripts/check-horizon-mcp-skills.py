@@ -10,6 +10,7 @@ SOURCES = {
 }
 TOOL = re.compile(r'#\[tool\(\s*name\s*=\s*"([^"]+)"')
 OPERATIONS = [
+    ('crates/horizon-core/src/browser/manifest/cast.rs', 'CastOperation', 'horizon-cast', set(), 'cast'),
     ('crates/horizon-core/src/browser/manifest/device.rs', 'Operation', 'horizon-device', set(), 'device_panel'),
     ('crates/horizon-core/src/browser/manifest/device.rs', 'VideoAction', 'horizon-device', set(), 'device_panel video'),
 ]
@@ -105,13 +106,19 @@ def check():
             continue
         for name in names:
             skill = SOURCES[relative]
-            if name == 'device_panel':
+            if name == 'cast':
+                skill = 'horizon-cast'
+            elif name == 'device_panel':
                 skill = 'horizon-device'
             if name not in documents.get(skill, ''):
                 errors.append(f'{relative}: {name} missing from {skill}')
             count += 1
     for source in SOURCES.keys() - discovered_sources:
         errors.append(f'{source}: coverage route no longer names an MCP server')
+    cast_document = documents.get('horizon-cast', '')
+    for name in enum_variants((ROOT / 'crates/horizon-core/src/browser/manifest/cast.rs').read_text(), 'CastSource'):
+        if f'`kind: {snake_case(name)}`' not in cast_document:
+            errors.append(f'CastSource.{name}: source kind missing from horizon-cast')
     for source, enum, skill, excluded, api in OPERATIONS:
         declarations = re.findall(r'`' + re.escape(api) + r'` operations are ([^.]+)\.', documents[skill])
         if len(declarations) != 1:

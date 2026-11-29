@@ -11,12 +11,11 @@ use serde::{Deserialize, Serialize};
 use browserctl_control::manifest::{AgentIdentity, now_millis, valid_host_instance};
 use browserctl_control::paths::{BrowserRuntimePaths, safe_local_id};
 
-mod queue;
-use queue::{
+use super::queue::{
     MAX_PENDING_REQUESTS, ManifestLock, prune_at, queue_lock_path, read_json, request_count, validate_actor,
     write_private_json,
 };
-pub use queue::{has_pending_browser_screenshot, has_pending_browser_screenshot_at};
+pub use super::queue::{has_pending_browser_screenshot, has_pending_browser_screenshot_at};
 
 /// Host coordination commands. Input belongs to the standalone device API.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]

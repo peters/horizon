@@ -1,10 +1,12 @@
 //! Horizon's stdio MCP server: composes `browserctl_mcp::HorizonBrowserMcp`
-//! (all `browser_*` tools) with Horizon's native VNC `device_panel` tool.
+//! (all `browser_*` tools) with Horizon's native VNC `device_panel` and
+//! Apple TV `cast` tools.
 
 use std::time::{Duration, Instant};
 
 use horizon_core::browser::manifest::{
     self, AgentIdentity, HOST_INSTANCE_ENV,
+    cast::{self, CastOperation, CastOutcome},
     device::{self, DevicePanelInput, Operation, Outcome},
 };
 use rmcp::{
@@ -20,9 +22,9 @@ use rmcp::{
 };
 
 const MAX_ACTOR_BYTES: usize = 128;
-const DEVICE_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-const DEVICE_RESPONSE_HEADROOM: Duration = Duration::from_secs(5);
-const DEVICE_POLL_INTERVAL: Duration = Duration::from_millis(50);
+const HOST_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const HOST_RESPONSE_HEADROOM: Duration = Duration::from_secs(5);
+const HOST_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Failure while serving MCP over the process standard streams.
 #[derive(Debug, thiserror::Error)]
@@ -33,7 +35,7 @@ pub(crate) enum StdioServerError {
     Join(#[from] tokio::task::JoinError),
 }
 
-/// Serve Horizon's agent MCP contract (`browser_*` + `device_panel`) over stdio.
+/// Serve Horizon's agent MCP contract (`browser_*`, `device_panel`, and `cast`) over stdio.
 pub(crate) async fn serve_stdio() -> Result<(), StdioServerError> {
     let service = HorizonMcpServer::from_environment()
         .serve(rmcp::transport::stdio())
@@ -48,7 +50,7 @@ struct HorizonMcpServer {
     browser: browserctl_mcp::HorizonBrowserMcp,
     actor: String,
     host_instance: Option<String>,
-    device_router: ToolRouter<Self>,
+    horizon_router: ToolRouter<Self>,
 }
 
 impl HorizonMcpServer {
@@ -65,7 +67,7 @@ impl HorizonMcpServer {
             browser: browserctl_mcp::HorizonBrowserMcp::from_environment(),
             actor,
             host_instance,
-            device_router: Self::tool_router(),
+            horizon_router: Self::tool_router(),
         }
     }
 
@@ -76,6 +78,18 @@ impl HorizonMcpServer {
 
 #[tool_router]
 impl HorizonMcpServer {
+    #[tool(
+        name = "cast",
+        description = "Cast a Horizon panel or workspace from the calling agent's workspace, or the main Horizon window, to a discovered modern Apple TV. Linux only. Discover is asynchronous: poll status for results. One session per TV; separate TVs may cast concurrently. Sources lists typed sources and requires_user_approval. The application source shares the main window and its own dialogs, excluding the desktop and detached windows. A workspace agent can start it only after the person grants that workspace access in the Cast picker; agents cannot grant themselves access. The grant is volatile and revocable. Revoke stops agent-controlled application casts. Paired lists remembered TVs, including offline devices, without keys. Forget deletes one receiver's saved pairing and is refused while that TV has an active session. Start reuses saved pairing; poll status and immediately notify the user when state is pin_required, then submit their onscreen code with pair. If saved pairing is rejected, explicitly forget it before starting a fresh pairing. Landscape and portrait are selected at start. Set resolution to 720p, 1080p (default), or 4k; status reports the selected resolution. Higher resolution cannot restore detail absent from the visible source. Stop is receiver-specific and idempotent. Socket transmission does not prove TV display. No desktop or arbitrary application capture."
+    )]
+    async fn cast(&self, Parameters(input): Parameters<CastOperation>) -> Result<Json<CastOutcome>, String> {
+        let outcome = dispatch_cast(self.identity(), input).await?;
+        if let Some(error) = &outcome.error {
+            return Err(error.clone());
+        }
+        Ok(Json(outcome))
+    }
+
     #[tool(
         name = "device_panel",
         description = "Manage native Device viewers in the calling agent's current Horizon workspace; they are read-only for agents (a person may turn Interact on in the UI, no operation can). Operations: create(endpoint,identity?,ssh?), list, inspect(panel_id), visibility(panel_id,visible), reveal(panel_id), reconnect(panel_id), screenshot(panel_id,copy_to_clipboard?), close(panel_id). Screenshot returns a private PNG of the full connected desktop, excluding local crop/scale controls, with dimensions; copy_to_clipboard defaults false and clipboard_requested reports native host dispatch only. The latest eight exports survive until panel close or normal host exit. Screenshots do not change visibility, focus, canvas or Interact; disconnected/stopped/no-frame viewers refuse capture. Optional identity contains creator-supplied machine_name, hostname, numeric ip_addresses and tailscale_name, not verified identity. Optional ssh {host,user?,port?} reaches endpoint on that host's loopback through an SSH tunnel (ssh -W) using the Horizon machine's own SSH configuration and keys; the host must already be trusted in known_hosts, and never pass credentials, key paths or ssh options. An untrusted host is a refusal, not an unreachable host: while connection is disconnected, connection_failure types it as host_not_trusted or host_key_changed, with the ssh host and port, the observed key type and SHA256 fingerprint when a probe saw one, and the action a person takes; the probe repeats the tunnel's own ssh configuration, so the fingerprint is the key ssh saw, and it is absent when a ProxyJump, ProxyCommand or HostKeyAlias keeps a direct probe from repeating that connection; no operation trusts a host, and Horizon accepts no key, fingerprint or ssh option. Inspect/list report ssh for tunnelled viewers. Inspect/list return identity and server details (name and desktop_size); server details are last-observed when disconnected and cleared on reconnect. Endpoints must be explicit numeric loopback addresses with nonzero ports. Create returns a stable id immediately, not proof of a live image: inspect connection, image_received, image_displayed and frame_sequence. Viewers that are not drawn (hidden, off canvas, behind a fullscreen panel) keep receiving and keep uploading about once a second, so image_received and frame_sequence stay live evidence while image_displayed is false; received_frame_sequence counts worker image updates independently of those uploads. Both reset on reconnect; neither is a heartbeat, so an unchanged desktop is not a connection failure. A viewer displayed earlier in this connection (last_displayed_age_millis present) that now reports not_rendered with exclusion outside_canvas was navigated away from by the person: keep testing and recording, do not pause, and do not reveal just to advance counters. Visible means host presentation state; image_displayed describes the latest completed UI frame. New hosts return diagnostics with decoded frames, sampling pause, frame ages and presentation reason. Static frames alone never prove a stalled stream. Reveal is for first presentation only: once this viewer has presented a non-discarded image, it returns navigation_preserved without changing visibility, fullscreen, focus or canvas, including after reconnect or ownership transfer. Restored viewers also return navigation_preserved when prior display history is unavailable: reconnect grants transport ownership, never navigation permission. Continue background testing and inspect; use the UI to return to the viewer. Never close/recreate a viewer to bypass this protection. The first Reveal brings an owned viewer into view without reconnecting or stealing keyboard focus, then answers once the host has drawn the connected image after the reveal (image_displayed true), or after at most three seconds with the observation explaining why not (presentation and diagnostics.host.exclusion); stopped or disconnected viewers answer at once. In the reveal answer image_displayed is true only for a draw after the reveal applied; presentation still describes the latest pass. A host that runs no UI frames cannot draw the viewer and answers when the bound expires. A drawn image proves presentation, not motion. Do not ask a human to verify visibility. Reconnect explicitly acquires an unowned/restored viewer; another owner's viewer cannot be mutated. Video records the full VNC desktop as private WebM: operation video with action start, status, or stop. It requires the exact owning agent for every action, continues offscreen, has no audio, targets 5 fps at the full desktop size, and stops on disconnect, after five minutes, or at 256 MiB. The host writes a frame only when the desktop changed, so a screen that changes less often keeps every state and reports a low effective_fps. recording.capture.quality is unknown, good, degraded or poor: degraded and poor mean the host wrote fewer of the states the desktop offered than it could, so a brief state can be absent, and that must be reported instead of claiming motion evidence. Stop is asynchronous; poll status until recording.capture.active and recording.finalizing are both false, then check encoder_failed, quality, frames_encoded and frames_offered before using the host-local path. Copy the file before panel close or four subsequent recordings. Close releases only the owned viewer connection and never terminates its target. Restores never reconnect automatically. Requires a supporting Horizon host; host response is bounded to 15 seconds. Native input is separate, through explicitly configured standalone device CLI/MCP targets."
@@ -97,8 +111,8 @@ impl ServerHandler for HorizonMcpServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        if request.name == "device_panel" {
-            self.device_router
+        if self.horizon_router.has_route(request.name.as_ref()) {
+            self.horizon_router
                 .call(ToolCallContext::new(self, request, context))
                 .await
         } else {
@@ -112,32 +126,98 @@ impl ServerHandler for HorizonMcpServer {
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         let mut result = self.browser.list_tools(request, context).await?;
-        result.tools.extend(self.device_router.list_all());
+        result.tools.extend(self.horizon_router.list_all());
         Ok(result)
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.device_router
+        self.horizon_router
             .get(name)
             .cloned()
             .or_else(|| self.browser.get_tool(name))
     }
 }
 
+async fn dispatch_cast(identity: AgentIdentity<'_>, operation: CastOperation) -> Result<CastOutcome, String> {
+    dispatch_cast_at(None, identity, operation, HOST_REQUEST_TIMEOUT, HOST_RESPONSE_HEADROOM).await
+}
+
+async fn dispatch_cast_at(
+    root: Option<&std::path::Path>,
+    identity: AgentIdentity<'_>,
+    operation: CastOperation,
+    request_timeout: Duration,
+    response_headroom: Duration,
+) -> Result<CastOutcome, String> {
+    if !cfg!(target_os = "linux") {
+        return Ok(CastOutcome::failed("Casting is supported on Linux only"));
+    }
+    let request = match root {
+        Some(root) => cast::enqueue_at(root, identity, operation, request_timeout),
+        None => cast::enqueue(identity, operation, request_timeout),
+    }
+    .map_err(|error| error.to_string())?;
+    let pending = PendingCastRequest {
+        root: root.map(std::path::Path::to_path_buf),
+        request,
+    };
+    let deadline = Instant::now() + request_timeout + response_headroom;
+    loop {
+        let result = match pending.root.as_deref() {
+            Some(root) => cast::take_result_at(root, &pending.request),
+            None => cast::take_result(&pending.request),
+        }
+        .map_err(|error| error.to_string())?;
+        if let Some(result) = result {
+            return Ok(result);
+        }
+        if Instant::now() >= deadline {
+            pending.cancel().map_err(|error| error.to_string())?;
+            return Ok(CastOutcome::failed(
+                "Host did not answer. Inspect status before retrying; the operation may have completed.",
+            ));
+        }
+        tokio::time::sleep(HOST_POLL_INTERVAL).await;
+    }
+}
+
+struct PendingCastRequest {
+    root: Option<std::path::PathBuf>,
+    request: cast::Request,
+}
+
+impl PendingCastRequest {
+    fn cancel(&self) -> std::io::Result<()> {
+        match self.root.as_deref() {
+            Some(root) => cast::cancel_at(root, &self.request),
+            None => cast::cancel(&self.request),
+        }
+    }
+}
+
+impl Drop for PendingCastRequest {
+    fn drop(&mut self) {
+        // Async cancellation and result-read failures must also remove unclaimed PINs.
+        if let Err(error) = self.cancel() {
+            tracing::warn!(%error, "could not remove pending casting request");
+        }
+    }
+}
+
 async fn dispatch_device_panel(identity: AgentIdentity<'_>, operation: Operation) -> Result<Outcome, String> {
     let started = Instant::now();
-    let request = device::enqueue(identity, operation, DEVICE_REQUEST_TIMEOUT).map_err(|error| error.to_string())?;
+    let request = device::enqueue(identity, operation, HOST_REQUEST_TIMEOUT).map_err(|error| error.to_string())?;
     loop {
         if let Some(result) = device::take_result(&request).map_err(|error| error.to_string())? {
             return Ok(result);
         }
-        if started.elapsed() >= DEVICE_REQUEST_TIMEOUT + DEVICE_RESPONSE_HEADROOM {
+        if started.elapsed() >= HOST_REQUEST_TIMEOUT + HOST_RESPONSE_HEADROOM {
             return Ok(Outcome::failed(
                 "host_timeout",
                 "The Horizon host did not answer within 15 seconds. List panels before retrying a mutation; it may have completed. Older hosts do not support device_panel.",
             ));
         }
-        tokio::time::sleep(DEVICE_POLL_INTERVAL).await;
+        tokio::time::sleep(HOST_POLL_INTERVAL).await;
     }
 }
 
@@ -176,11 +256,12 @@ mod tests {
         "browser_visibility",
         "browser_wait",
         "browser_zoom",
+        "cast",
         "device_panel",
     ];
 
     #[test]
-    fn server_exposes_browserctl_and_device_panel_contract() {
+    fn server_exposes_browserctl_device_panel_and_cast_contract() {
         let server = HorizonMcpServer::from_environment();
         assert_eq!(server.get_info().server_info.name, "horizon-browser");
         let browser_skill = include_str!(concat!(
@@ -191,23 +272,122 @@ mod tests {
             env!("OUT_DIR"),
             "/assets/plugins/codex/skills/horizon-device/SKILL.md"
         ));
+        let cast_skill = include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-cast/SKILL.md"
+        ));
         for name in EXPECTED_TOOLS {
             assert!(server.get_tool(name).is_some(), "missing MCP tool {name}");
-            let skill = if *name == "device_panel" {
-                device_skill
-            } else {
-                browser_skill
+            let skill = match *name {
+                "device_panel" => device_skill,
+                "cast" => cast_skill,
+                _ => browser_skill,
             };
             assert!(skill.contains(name), "bundled skill missing MCP tool {name}");
         }
         assert!(server.get_tool("nonexistent_tool").is_none());
 
-        let device_tools = server.device_router.list_all();
-        assert_eq!(device_tools.len(), 1);
-        assert_eq!(device_tools[0].name, "device_panel");
-        let schemas = serde_json::to_string(&device_tools).unwrap_or_default();
+        let mut horizon_tools: Vec<_> = server
+            .horizon_router
+            .list_all()
+            .into_iter()
+            .map(|tool| tool.name.into_owned())
+            .collect();
+        horizon_tools.sort();
+        assert_eq!(horizon_tools, vec!["cast", "device_panel"]);
+        let schemas = serde_json::to_string(&server.horizon_router.list_all()).unwrap_or_default();
         assert!(!schemas.contains("browser_ws"));
         assert!(!schemas.contains("manifest_path"));
         assert!(!schemas.contains("cdp_endpoint"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn cast_host_rejection_and_pair_timeout_cleanup() {
+        let root = tempfile::tempdir().expect("isolated root");
+        let host = manifest::host_instance().to_owned();
+        let identity = AgentIdentity::new("horizon:casting-client", Some(&host));
+
+        // Host rejection surfaces in CastOutcome::error.
+        let root_path = root.path().to_path_buf();
+        let host_clone = host.clone();
+        let responder = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let requests = cast::claim_at(&root_path, &host_clone).expect("claim cast request");
+                if let Some(request) = requests.first() {
+                    cast::complete_at(&root_path, request, CastOutcome::failed("Source outside workspace"))
+                        .expect("complete rejection");
+                    return;
+                }
+                assert!(Instant::now() < deadline, "no cast request reached host");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let rejected = dispatch_cast_at(
+            Some(root.path()),
+            identity,
+            CastOperation::Start {
+                receiver_id: "synthetic-tv".into(),
+                source: cast::CastSource::Panel { id: "foreign".into() },
+                orientation: cast::CastOrientation::Landscape,
+                resolution: cast::CastResolution::FullHd1080,
+            },
+            Duration::from_secs(2),
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("host outcome");
+        responder.join().expect("responder joined");
+        assert_eq!(rejected.error.as_deref(), Some("Source outside workspace"));
+
+        // Timeout cleans up an unclaimed Pair PIN from the queue directory.
+        let timed_out = dispatch_cast_at(
+            Some(root.path()),
+            identity,
+            CastOperation::Pair {
+                receiver_id: "synthetic-tv".into(),
+                pin: "1234".into(),
+            },
+            Duration::from_millis(50),
+            Duration::from_millis(50),
+        )
+        .await
+        .expect("timeout outcome");
+        assert!(
+            timed_out
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("Host did not answer")),
+            "{timed_out:?}"
+        );
+        let queue = root.path().join("runtime/cast-requests");
+        assert!(queue.is_dir(), "request was enqueued");
+        assert!(!std::fs::read_dir(queue).expect("queue").any(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".request.json")
+        }));
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[tokio::test]
+    async fn unsupported_casting_returns_error_without_enqueueing() {
+        let root = tempfile::tempdir().expect("isolated root");
+        let host = manifest::host_instance().to_owned();
+        let identity = AgentIdentity::new("horizon:casting-client", Some(&host));
+        let outcome = dispatch_cast_at(
+            Some(root.path()),
+            identity,
+            CastOperation::Status,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("unsupported outcome");
+        assert_eq!(outcome.error.as_deref(), Some("Casting is supported on Linux only"));
+        assert!(!root.path().join("runtime/cast-requests").exists());
     }
 }

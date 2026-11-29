@@ -98,6 +98,22 @@ guarantee that the code gives, and what the code does not guarantee.
     profile; a compromised remote machine can send any PNG as a frame; a process
     of the same operating-system user on the remote machine can write a request
     as any actor.
+- [`casting`](trust-boundaries/casting.md) (restored with `castctl-airplay`)
+  - Untrusted: the `cast` MCP requests of a workspace agent (`operation`,
+    `receiver_id`, `source`, `orientation`, `resolution`, `pin`) and
+    local-network receiver announcements/replies handled by `castctl-airplay`.
+  - Guarantees: Linux-only execution with non-Linux refusal before enqueueing;
+    workspace-scoped actor and host-instance queue isolation with
+    `MAX_PENDING_REQUESTS`; PIN zeroization on `Drop` and unclaimed request
+    cancellation on timeout or drop; typed `panel`, `workspace` and
+    `application` sources with volatile, user-only UI approval for agent
+    application capture; capture restricted to visible, unobscured regions of
+    the main Horizon window; private per-device pairing files without exposing
+    keys through `paired` and refusing `forget` while busy.
+  - Does not guarantee: frame counters prove transmission from Horizon rather
+    than physical TV display; another process of the same OS user can read
+    private queue/pairing files or write requests; receiver names are
+    network-supplied mDNS labels.
 - [`checkout-search`](trust-boundaries/checkout-search.md)
   - Untrusted: each home-folder entry and each Git metadata file, which can be a
     link, a loop, a pipe, a device, huge, or change while it is read.

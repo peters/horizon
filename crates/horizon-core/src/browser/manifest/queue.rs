@@ -1,5 +1,5 @@
-//! Shared private-file queue helpers for Horizon's Device panel coordination
-//! and browser screenshot queue polling.
+//! Shared private-file queue helpers for Horizon's Device panel coordination,
+//! casting coordination, and browser screenshot queue polling.
 
 use std::fs::{OpenOptions, TryLockError};
 use std::io;

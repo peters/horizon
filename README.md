@@ -105,6 +105,8 @@ Once that loop is familiar, the rest is optional: **New** in the sidebar for an 
 
 New here? [First steps](docs/first-steps.md) walks you from install to your first board, agent, and browser.
 
+- **Casting** — mirror a panel, a workspace, or the main window to a modern Apple TV. Linux only. See [Linux casting](docs/casting.md).
+
 ## Highlights
 
 <table>
@@ -208,7 +210,7 @@ Grab the latest release from [**Releases**](https://github.com/peters/horizon/re
 
 To update a downloaded copy, download the new release and replace the executable after you close Horizon. For package-manager installs, use the package manager's upgrade command. Horizon has no in-app updater.
 
-The latest release (v0.2.7, August 2026) predates browser panels and Device panels. Until the next release, [build from source](#build-from-source) to get them.
+The latest release (v0.2.7, August 2026) predates browser panels, Device panels, and casting. Until the next release, [build from source](#build-from-source) to get them.
 
 ### What works where
 
@@ -219,6 +221,7 @@ Horizon runs on Linux and macOS, and some features are Linux-only today:
 | Board, shell, browser and Device (VNC) panels | ✓ | ✓ |
 | Coding-agent panels | ✓ | ✓ |
 | Safari browser panels | — | ✓ |
+| Apple TV casting | ✓ | — |
 
 The full list, with the reason for each gap, is in [Platform support](docs/platform-support.md).
 

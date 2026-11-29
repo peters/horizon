@@ -17,7 +17,7 @@ workflow or document that causes a limit. The "Unknown" section lists the items
 that no test examines.
 
 The latest release, v0.2.7 from 2 August 2026, is older than this code. It
-does not have browser panels or Device panels. The
+does not have browser panels, Device panels, or casting. The
 tables describe a source build from `main`.
 
 Many functions work on Linux only. If you change the platform support of a
@@ -45,6 +45,7 @@ function, update this document in the same PR.
 | Passkey bridge in local Chromium and Firefox panels | Yes | Not tested |
 | BrowserStack browsers and phones | Yes | Yes |
 | Device panels (VNC viewer) | Yes | Yes |
+| Apple TV casting | Yes | No (note 3) |
 | Remote Hosts: SSH, VNC and Tailscale | Yes | Yes |
 | Native image paste into a terminal | Yes | Partial (note 2) |
 | Panel screenshot and image copy | Yes | Yes |
@@ -53,6 +54,9 @@ function, update this document in the same PR.
    (`crates/horizon-browser/src/webdriver/service.rs:60-62`).
 2. A file drop uses the usual window file drop. The native positioned image
    paste is a Linux function (`crates/horizon-ui/src/app/file_drop.rs`).
+3. Casting (`castctl-airplay`, casting UI, and the `cast` MCP tool) is
+   Linux-only (`crates/horizon-ui/src/app/casting/`,
+   `crates/horizon-ui/src/mcp.rs`). See [Linux casting](casting.md).
 
 A shell panel starts the program in the `SHELL` variable. Without `SHELL` it
 starts `/bin/zsh` on macOS and `/bin/bash` on Linux
@@ -74,8 +78,8 @@ through `$SHELL -ic` (`crates/horizon-core/src/panel/spawn.rs`).
 
 ## Agent skills
 
-Horizon installs the `horizon-browser` and `horizon-device` skills on both
-platforms.
+Horizon installs the `horizon-browser`, `horizon-cast`, and `horizon-device`
+skills on both platforms.
 
 ## Unknown
 
