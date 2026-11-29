@@ -13,10 +13,11 @@ mod grok_mcp;
 mod mcp_skills;
 mod user_skills;
 mod work_hooks;
+use mcp_skills::MACHINES_SKILL_FILES;
 use user_skills::{
-    HORIZON_BROWSER_SKILL, HORIZON_CAST_SKILL, HORIZON_DEVICE_SKILL, HORIZON_MOBILE_SKILL, RETIRED_APP_TESTING_SKILL,
-    RETIRED_CLOUD_SKILL, RETIRED_NOTIFY_SKILL, RETIRED_OFFLOAD_SKILL, RETIRED_SPEECH_SKILL, SkillRootLease,
-    bind_guarded_cleanup_skill_root, bind_prepared_skill_root, bind_skill_roots, release_skill_roots,
+    HORIZON_BROWSER_SKILL, HORIZON_CAST_SKILL, HORIZON_DEVICE_SKILL, HORIZON_MACHINES_SKILL, HORIZON_MOBILE_SKILL,
+    RETIRED_APP_TESTING_SKILL, RETIRED_CLOUD_SKILL, RETIRED_NOTIFY_SKILL, RETIRED_OFFLOAD_SKILL, RETIRED_SPEECH_SKILL,
+    SkillRootLease, bind_guarded_cleanup_skill_root, bind_prepared_skill_root, bind_skill_roots, release_skill_roots,
     remove_horizon_skill_dir,
 };
 
@@ -59,6 +60,55 @@ const CLAUDE_PLUGIN_FILES: &[EmbeddedFile] = &[
         content: include_str!(concat!(
             env!("OUT_DIR"),
             "/assets/plugins/claude-code/skills/horizon-device/SKILL.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "skills/horizon-machines/SKILL.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/claude-code/skills/horizon-machines/SKILL.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "skills/horizon-machines/references/aws.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/claude-code/skills/horizon-machines/references/aws.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "skills/horizon-machines/references/azure.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/claude-code/skills/horizon-machines/references/azure.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "skills/horizon-machines/references/gcp.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/claude-code/skills/horizon-machines/references/gcp.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "skills/horizon-machines/references/hetzner.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/claude-code/skills/horizon-machines/references/hetzner.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "skills/horizon-machines/references/runpod.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/claude-code/skills/horizon-machines/references/runpod.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "skills/horizon-machines/references/tailscale.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/claude-code/skills/horizon-machines/references/tailscale.md"
         )),
     },
     EmbeddedFile {
@@ -169,9 +219,10 @@ const MOBILE_SKILL_FILES: &[EmbeddedFile] = &[
     },
 ];
 
-const EXTRA_SKILLS: [(&str, &[EmbeddedFile]); 3] = [
+const EXTRA_SKILLS: [(&str, &[EmbeddedFile]); 4] = [
     (HORIZON_CAST_SKILL, CAST_SKILL_FILES),
     (HORIZON_DEVICE_SKILL, DEVICE_SKILL_FILES),
+    (HORIZON_MACHINES_SKILL, MACHINES_SKILL_FILES),
     (HORIZON_MOBILE_SKILL, MOBILE_SKILL_FILES),
 ];
 
@@ -181,6 +232,10 @@ fn validate_cast_skill(dir: &Path) -> io::Result<()> {
 
 fn validate_device_skill(dir: &Path) -> io::Result<()> {
     mcp_skills::validate_skill_files(dir, DEVICE_SKILL_FILES)
+}
+
+fn validate_machines_skill(dir: &Path) -> io::Result<()> {
+    mcp_skills::validate_skill_files(dir, MACHINES_SKILL_FILES)
 }
 
 fn validate_mobile_skill(dir: &Path) -> io::Result<()> {
@@ -334,6 +389,14 @@ impl AgentPluginHostLease {
             ".horizon-device-",
             DEVICE_SKILL_FILES,
             validate_device_skill,
+            browser_bound,
+        );
+        self.bind_grok_mcp_skill(
+            grok_root,
+            HORIZON_MACHINES_SKILL,
+            ".horizon-machines-",
+            MACHINES_SKILL_FILES,
+            validate_machines_skill,
             browser_bound,
         );
         self.bind_grok_mcp_skill(
@@ -794,11 +857,11 @@ mod tests {
 
     use super::{
         AgentMcpEntry, AgentPluginHostLease, BROWSER_SKILL_FILES, CAST_SKILL_FILES, DEVICE_SKILL_FILES, EmbeddedFile,
-        HORIZON_BROWSER_SKILL, HORIZON_CAST_SKILL, HORIZON_DEVICE_SKILL, HORIZON_MOBILE_SKILL, MOBILE_SKILL_FILES,
-        RETIRED_NOTIFY_SKILL, RETIRED_NOTIFY_SKILL_ROOTS, RETIRED_SPEECH_SKILL, abandoned_user_skill_dirs,
-        agent_plugin_host_lock_path, claude_mcp_config, install_agent_plugins_impl, open_lock_file,
-        prune_stale_agent_plugin_hosts, sync_file_if_changed, sync_leased_user_skills, sync_plugin_files,
-        user_skill_cleanup_dirs, user_skill_dir, user_skill_lease_dirs,
+        HORIZON_BROWSER_SKILL, HORIZON_CAST_SKILL, HORIZON_DEVICE_SKILL, HORIZON_MACHINES_SKILL, HORIZON_MOBILE_SKILL,
+        MACHINES_SKILL_FILES, MOBILE_SKILL_FILES, RETIRED_NOTIFY_SKILL, RETIRED_NOTIFY_SKILL_ROOTS,
+        RETIRED_SPEECH_SKILL, abandoned_user_skill_dirs, agent_plugin_host_lock_path, claude_mcp_config,
+        install_agent_plugins_impl, open_lock_file, prune_stale_agent_plugin_hosts, sync_file_if_changed,
+        sync_leased_user_skills, sync_plugin_files, user_skill_cleanup_dirs, user_skill_dir, user_skill_lease_dirs,
     };
 
     fn write_skill_dir(path: &Path, body: &str) {
@@ -822,9 +885,11 @@ mod tests {
         assert!(dirs.contains(&home.join(".codex/skills/horizon-browser")));
         assert!(dirs.contains(&home.join(".codex/skills/horizon-cast")));
         assert!(dirs.contains(&home.join(".codex/skills/horizon-device")));
+        assert!(dirs.contains(&home.join(".codex/skills/horizon-machines")));
         assert!(dirs.contains(&home.join(".codex/skills/horizon-mobile")));
         assert!(!dirs.contains(&home.join(".grok/skills/horizon-cast")));
         assert!(!dirs.contains(&home.join(".grok/skills/horizon-device")));
+        assert!(!dirs.contains(&home.join(".grok/skills/horizon-machines")));
         assert!(!dirs.contains(&home.join(".grok/skills/horizon-mobile")));
         assert!(!dirs.contains(&home.join(".codex/skills/horizon-speech")));
         assert!(!dirs.contains(&home.join(".claude/skills/horizon-speech")));
@@ -1025,6 +1090,13 @@ mod tests {
                 .exists()
         );
         assert!(claude_plugin_dir.join("skills/horizon-device/SKILL.md").exists());
+    }
+
+    fn assert_mobile_and_machines_skills_installed(
+        horizon_home: &HorizonHome,
+        claude_plugin_dir: &Path,
+        user_home: &Path,
+    ) {
         assert_installed_skill(
             &user_home.join(".codex/skills/horizon-mobile/SKILL.md"),
             MOBILE_SKILL_FILES[0].content,
@@ -1057,6 +1129,35 @@ mod tests {
         assert_skill_absent(
             &user_home.join(".agents/skills/horizon-mobile"),
             "horizon-mobile must not broadcast through ~/.agents/skills",
+        );
+        assert_installed_skill(
+            &user_home.join(".codex/skills/horizon-machines/SKILL.md"),
+            MACHINES_SKILL_FILES[0].content,
+        );
+        assert_installed_skill(
+            &user_home.join(".codex/skills/horizon-machines/references/hetzner.md"),
+            MACHINES_SKILL_FILES[4].content,
+        );
+        assert_installed_skill(
+            &user_home.join(".grok/skills/horizon-machines/SKILL.md"),
+            MACHINES_SKILL_FILES[0].content,
+        );
+        assert!(
+            horizon_home
+                .codex_integrations_dir()
+                .join(HORIZON_MACHINES_SKILL)
+                .join("references/tailscale.md")
+                .exists()
+        );
+        assert!(claude_plugin_dir.join("skills/horizon-machines/SKILL.md").exists());
+        assert!(
+            claude_plugin_dir
+                .join("skills/horizon-machines/references/runpod.md")
+                .exists()
+        );
+        assert_skill_absent(
+            &user_home.join(".agents/skills/horizon-machines"),
+            "horizon-machines must not broadcast through ~/.agents/skills",
         );
     }
 
@@ -1115,6 +1216,7 @@ mod tests {
             "browser MCP skill must not be exported to agents without Horizon MCP injection",
         );
         assert_cast_and_device_skills_installed(&horizon_home, &claude_plugin_dir, &user_home);
+        assert_mobile_and_machines_skills_installed(&horizon_home, &claude_plugin_dir, &user_home);
         assert!(
             user_home.join(".grok/skills/horizon-browser/SKILL.md").exists(),
             "Grok receives the matching browser MCP skill"

@@ -78,8 +78,8 @@ through `$SHELL -ic` (`crates/horizon-core/src/panel/spawn.rs`).
 
 ## Agent skills
 
-Horizon installs the `horizon-browser`, `horizon-cast`, `horizon-device`, and
-`horizon-mobile` skills on both platforms.
+Horizon installs the `horizon-browser`, `horizon-cast`, `horizon-device`,
+`horizon-machines`, and `horizon-mobile` skills on both platforms.
 
 ## Unknown
 

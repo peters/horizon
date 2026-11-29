@@ -1,0 +1,163 @@
+---
+name: horizon-machines
+description: >-
+  Rent, prepare, connect to, stop, and tear down remote Linux machines and GPU pods from your
+  own shell using the user's already-authenticated provider CLIs (hcloud, aws, gcloud, az,
+  runpodctl), and optionally join them to a Tailscale network. Use it when the person asks to
+  spin up a cloud VM or GPU pod, check or clean up rented machines, or attach a rented machine
+  to Tailscale. Never prints provider credentials, never modifies global CLI contexts, and
+  always confirms paid creation or deletion first.
+---
+
+# Horizon machines
+
+Use this skill to rent, prepare, manage, and delete remote Linux machines using
+the provider CLIs that the person already installed and authenticated on this
+computer.
+
+## The model
+
+- **User-authenticated CLIs only.** Every provider call uses the CLI already
+  authenticated by the person (`hcloud`, `aws`, `gcloud`, `az`, `runpodctl`).
+  Never ask the person to paste API keys, tokens, or passwords into chat, never
+  print credentials, and never modify global CLI defaults (`gcloud config set`,
+  `az account set`, `~/.aws/config`, `~/.aws/credentials`). Pass account,
+  project, subscription, region, and profile flags explicitly per command.
+- **Explicit approval before cost or deletion.** Always run read-only
+  preconditions first (CLI version, active account, available regions/types).
+  Present the exact provider, region/zone, machine type (vCPU, memory, GPU if
+  requested), estimated price when the CLI reports it (otherwise state that the
+  CLI returned no price), and resource name. Wait for explicit confirmation
+  before creating paid resources or deleting resources.
+- **Mandatory resource labels and naming.** Pick a lowercase machine name
+  matching `[a-z0-9-]{1,40}` with no leading or trailing `-` (for example
+  `build-1`). Tag every created resource with `horizon-managed=true` and
+  `horizon-machine=<name>` (or provider-equivalent name/description prefixes
+  where labels are unsupported, as each provider reference specifies) so a
+  later session can find and clean up every resource without touching unrelated
+  infrastructure.
+- **Per-machine SSH key and isolated known-hosts.** Never overwrite or reuse
+  the person's default `~/.ssh/id_*` keys, and never add a machine key to a
+  shared cloud account key list when avoidable. Generate one dedicated keypair
+  per machine:
+
+  ```sh
+  NAME=build-1
+  KEY_PATH="$HOME/.ssh/horizon-machine-$NAME"
+  KNOWN_HOSTS="$HOME/.ssh/horizon-machine-$NAME.known_hosts"
+  mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+  ssh-keygen -t ed25519 -N "" -C "horizon-machine-$NAME" -f "$KEY_PATH"
+  chmod 600 "$KEY_PATH"
+  ```
+
+  Always connect with `-i "$KEY_PATH" -o IdentitiesOnly=yes -o IdentityAgent=none`
+  and `-o UserKnownHostsFile="$KNOWN_HOSTS"`. Without `IdentitiesOnly=yes` and
+  `IdentityAgent=none`, a local SSH agent holding several keys exhausts
+  `MaxAuthTries` and fails with `Too many authentication failures`.
+  Delete `"$KEY_PATH"`, `"$KEY_PATH.pub"`, and `"$KNOWN_HOSTS"` after proving
+  that the remote machine and its cloud resources are deleted.
+- **Never edit `~/.ssh/config` unasked.** Report the exact `ssh` command (and,
+  if the person asks to add a host alias for Horizon's **Remote Hosts** panel,
+  show the `Host` block first before editing `~/.ssh/config`).
+
+## The flow
+
+### 1. Discover available CLIs (read-only)
+
+Check which provider CLIs are installed and signed in before suggesting a
+provider:
+
+| Provider | CLI | Read-only check | Reference |
+|---|---|---|---|
+| Hetzner Cloud | `hcloud` | `hcloud version && hcloud context active && hcloud server list --quiet` | [hetzner](references/hetzner.md) |
+| AWS EC2 | `aws` | `aws --profile <p> --region <r> sts get-caller-identity` + `--dry-run` probes | [aws](references/aws.md) |
+| Google Cloud | `gcloud` | `gcloud version && gcloud auth list --filter=status:ACTIVE --format="value(account)"` | [gcp](references/gcp.md) |
+| Azure | `az` | `az account show -o json --query "{name:name,id:id,state:state}"` | [azure](references/azure.md) |
+| RunPod | `runpodctl` | `runpodctl version && runpodctl user -o json` | [runpod](references/runpod.md) |
+
+If a CLI is missing or not signed in, tell the person which login command to run
+themselves (`hcloud context create`, `aws configure sso`, `gcloud auth login`,
+`az login`, or `runpodctl doctor`). Never run interactive login flows or capture
+credentials yourself.
+
+### 2. Inspect regions, types, and existing managed resources (read-only)
+
+Query available regions/zones, machine types, and any existing
+`horizon-managed=true` resources using the provider reference. Report what is
+already running before offering to rent anything new.
+
+### 3. Confirm, generate the per-machine key, and rent
+
+After the person confirms the provider, region/zone, machine type, and name:
+
+1. Generate the per-machine `ed25519` keypair (`~/.ssh/horizon-machine-<name>`).
+2. Create the firewall/security group allowing inbound `tcp/22` only (or use
+   provider-specific SSH port mapping on RunPod) and create the machine tagged
+   with `horizon-managed=true` and `horizon-machine=<name>`.
+3. Never create a second machine if a create call times out; inspect the
+   provider list first to recover the resource ID.
+
+### 4. Wait for SSH, verify security, and prepare `tmux`
+
+Poll SSH every 10 seconds for up to 3 minutes:
+
+```sh
+ssh -i "$KEY_PATH" -o IdentitiesOnly=yes -o IdentityAgent=none \
+    -o UserKnownHostsFile="$KNOWN_HOSTS" -o StrictHostKeyChecking=accept-new \
+    -o BatchMode=yes -o ConnectTimeout=10 <user>@<host> 'true'
+```
+
+Add `-p <port>` when the provider uses a non-default SSH port (such as RunPod).
+Once SSH answers:
+
+1. Verify password authentication is disabled (`sshd -T | grep -i passwordauthentication`
+   should report `no`; use `sudo -n` if not root).
+2. Check `command -v tmux`; install `tmux` via `apt-get` if absent so long
+   commands survive disconnects (`tmux new -A -s "$NAME"`).
+3. If the person asks to attach the machine to a Tailscale network, follow
+   [tailscale](references/tailscale.md). Never run `tailscale up`, `down`,
+   `login`, `logout`, `switch`, or `set` on the person's local computer.
+
+### 5. Narrow the SSH firewall (optional)
+
+When the person wants SSH restricted to their current public IP (or closed
+entirely after joining Tailscale), update the provider firewall rule to allow
+only `<current-ip>/32` (or remove the public `tcp/22` rule only **after**
+proving SSH works over the Tailscale address!).
+
+### 6. Stop, start, and delete with proof
+
+- **Stopping does not always stop billing.** Report the provider's exact stop
+  billing behavior (for example Hetzner keeps full billing while stopped; Azure
+  requires `az vm deallocate` rather than `stop`; AWS/GCP/Azure/RunPod still
+  bill attached disks/volumes/static IPs while stopped).
+- **Delete in dependency order** (compute before firewall/security group/key or
+  template) as documented in each provider reference.
+- **Prove cleanup before finishing.** Run the provider's post-delete list
+  queries to confirm zero remaining resources for `horizon-machine=<name>`, then
+  remove `"$KEY_PATH"`, `"$KEY_PATH.pub"`, and `"$KNOWN_HOSTS"`.
+
+## Safety and limits
+
+- Never create resources without `horizon-managed=true` and
+  `horizon-machine=<name>` (or the documented RunPod name/env tags).
+- Never touch or delete unlabelled resources owned by the person's account.
+- Never copy local `~/.ssh` private keys, `~/.aws`, `~/.config/gcloud`,
+  `~/.azure`, `.env` files, cookies, or keyrings onto a rented machine.
+- On quota or capacity errors (`QuotaExceeded`, `VcpuLimitExceeded`,
+  `InsufficientInstanceCapacity`, `ZONE_RESOURCE_POOL_EXHAUSTED`,
+  `SkuNotAvailable`), report the exact error and stop; do not retry in a loop or
+  silently switch regions.
+- Never guess prices. Show only prices returned by the CLI in the current run,
+  or state that the CLI did not report a price.
+
+## References
+
+| Reference | Contents |
+|---|---|
+| [hetzner](references/hetzner.md) | `hcloud` preconditions, regions/types, firewall + server create, stop/start, delete proof, and traps |
+| [aws](references/aws.md) | `aws ec2` dry-run permission preflight, default VPC create, stop/start, delete proof, and traps |
+| [gcp](references/gcp.md) | `gcloud compute` preconditions, zone/type selection, firewall + instance create, delete proof, and traps |
+| [azure](references/azure.md) | `az` subscription checks, Ubuntu 24.04 URN, resource-group create, deallocate, delete proof, and traps |
+| [runpod](references/runpod.md) | `runpodctl` pod/template workflow, per-pod SSH key injection, remapped SSH port, delete proof, and traps |
+| [tailscale](references/tailscale.md) | Joining a rented machine to Tailscale via OAuth `auth_keys` over stdin without leaking secrets |
