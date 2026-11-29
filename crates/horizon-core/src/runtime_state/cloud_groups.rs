@@ -33,5 +33,21 @@ pub(crate) fn workspace_ids(groups: &CloudGroupsState) -> impl Iterator<Item = &
         .filter_map(|group| group.get("workspace").and_then(serde_json::Value::as_str))
 }
 
+pub(crate) fn remove_workspace(groups: &mut CloudGroupsState, workspace: &str) {
+    groups.retain(|group| group.get("workspace").and_then(serde_json::Value::as_str) != Some(workspace));
+}
+
+pub(crate) fn remove_panel(groups: &mut CloudGroupsState, panel: &str) {
+    groups.retain_mut(|group| {
+        let Some(panels) = group.get_mut("panels").and_then(serde_json::Value::as_array_mut) else {
+            return true;
+        };
+        let before = panels.len();
+        panels.retain(|id| id.as_str() != Some(panel));
+        let removed_any = panels.len() < before;
+        !(removed_any && panels.is_empty())
+    });
+}
+
 #[cfg(test)]
 mod tests;

@@ -255,6 +255,9 @@ impl Board {
             .iter()
             .position(|panel| panel.id == id)
             .map(|index| self.panels.remove(index));
+        if let Some(panel) = &removed_panel {
+            cloud_groups::remove_panel(&mut self.cloud_groups, &panel.local_id);
+        }
         let ws_id = removed_panel.as_ref().map(|panel| panel.workspace_id);
         for ws in &mut self.workspaces {
             ws.remove_panel(id);
@@ -319,9 +322,12 @@ impl Board {
     }
 
     pub fn remove_workspace(&mut self, id: WorkspaceId) {
-        if self
-            .workspace(id)
-            .is_some_and(|workspace| cloud_groups::contains_workspace(&self.cloud_groups, &workspace.local_id))
+        let has_panels = self.workspace(id).is_some_and(|workspace| !workspace.panels.is_empty())
+            || self.panels.iter().any(|panel| panel.workspace_id == id);
+        if has_panels
+            && self
+                .workspace(id)
+                .is_some_and(|workspace| cloud_groups::contains_workspace(&self.cloud_groups, &workspace.local_id))
         {
             return;
         }
@@ -335,7 +341,7 @@ impl Board {
             .iter()
             .find(|ws| {
                 ws.id != id
-                    && !cloud_groups::contains_workspace(&self.cloud_groups, &ws.local_id)
+                    && (!has_panels || !cloud_groups::contains_workspace(&self.cloud_groups, &ws.local_id))
                     && self
                         .panels
                         .iter()
@@ -353,6 +359,7 @@ impl Board {
 
         if let Some(index) = self.workspaces.iter().position(|workspace| workspace.id == id) {
             let removed = self.workspaces.remove(index);
+            cloud_groups::remove_workspace(&mut self.cloud_groups, &removed.local_id);
             for panel_id in removed.panels {
                 self.assign_panel_to_workspace(panel_id, target_id);
             }

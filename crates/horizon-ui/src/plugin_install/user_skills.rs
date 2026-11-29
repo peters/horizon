@@ -112,7 +112,7 @@ fn claim_dir(claimed: &mut Vec<PathBuf>, dir: &Path) -> bool {
 }
 
 fn push_acquired(leases: &mut Vec<SkillRootLease>, host_id: &OsStr, skill_dir: &Path, install: bool) {
-    match acquire_skill_root(host_id, skill_dir.to_path_buf(), install, || Ok(())) {
+    match acquire_skill_root(host_id, skill_dir.to_path_buf(), install, None, || Ok(())) {
         Ok(lease) => leases.push(lease),
         Err(error) => {
             tracing::warn!(path = %skill_dir.display(), %error, "failed to lease Horizon skill root");
@@ -126,15 +126,22 @@ pub(super) fn bind_prepared_skill_root(
     cleanup_guard: SkillOwnershipCheck,
     prepare: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<SkillRootLease> {
-    let mut lease = acquire_skill_root(host_id, skill_dir, true, prepare)?;
-    lease.cleanup_guard = Some(cleanup_guard);
-    Ok(lease)
+    acquire_skill_root(host_id, skill_dir, true, Some(cleanup_guard), prepare)
+}
+
+pub(super) fn bind_guarded_cleanup_skill_root(
+    host_id: &OsStr,
+    skill_dir: PathBuf,
+    cleanup_guard: SkillOwnershipCheck,
+) -> io::Result<SkillRootLease> {
+    acquire_skill_root(host_id, skill_dir, false, Some(cleanup_guard), || Ok(()))
 }
 
 fn acquire_skill_root(
     host_id: &OsStr,
     skill_dir: PathBuf,
     install: bool,
+    cleanup_guard: Option<SkillOwnershipCheck>,
     prepare: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<SkillRootLease> {
     let coord_dir = skill_coord_dir(&skill_dir).ok_or_else(|| {
@@ -180,13 +187,17 @@ fn acquire_skill_root(
         None
     };
     // Cleanup-only roots may belong to an older running host. Keep its files
-    // until the last installing host exits, but remove abandoned copies at startup.
-    if !install && !another_live_host(&live_dir, &live_path)? {
+    // until the last installing host exits, but remove abandoned copies at startup
+    // once any ownership guard confirms the directory is still Horizon-owned.
+    if !install
+        && !another_live_host(&live_dir, &live_path)?
+        && cleanup_guard.is_none_or(|check| check(&skill_dir).is_ok())
+    {
         remove_horizon_skill_dir(&skill_dir);
     }
     drop(coord);
     Ok(SkillRootLease {
-        cleanup_guard: None,
+        cleanup_guard,
         skill_dir,
         install,
         live_path,

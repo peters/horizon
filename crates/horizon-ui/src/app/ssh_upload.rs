@@ -144,8 +144,7 @@ impl HorizonApp {
             self.ssh_upload_flow = Some(SshUploadFlow::failed(
                 viewport_id,
                 panel.display_title().into_owned(),
-                "Cloud workspaces are not supported in this Horizon build, so Horizon cannot send files to this panel."
-                    .into(),
+                "Cloud workspaces are retired in Horizon, so Horizon cannot send files to this panel.".into(),
             ));
             return true;
         }

@@ -390,10 +390,10 @@ fn placeholder_replay_bytes(title: &str, placeholder: Placeholder<'_>) -> Vec<u8
         ),
         Placeholder::Cloud(CloudWait::Unsupported) => format!(
             concat!(
-                "Cloud support is disabled in this Horizon build.\r\n\r\n",
+                "Cloud workspaces are retired in Horizon.\r\n\r\n",
                 "Panel: {title}\r\n",
-                "Remote processes continue independently.\r\n\r\n",
-                "Open this session in a Horizon build with cloud support to restore this panel.\r\n"
+                "Remote processes continue independently on the worker.\r\n\r\n",
+                "You can close this panel.\r\n"
             ),
             title = title
         ),

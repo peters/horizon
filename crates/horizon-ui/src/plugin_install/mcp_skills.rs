@@ -1,6 +1,32 @@
-use std::{io, path::Path};
+use std::{
+    collections::BTreeMap,
+    fmt::Write as _,
+    io,
+    path::{Component, Path},
+};
+
+use sha2::{Digest, Sha256};
 
 use super::EmbeddedFile;
+
+const OWNERSHIP_RECORD: &str = ".horizon-owned.json";
+const MAX_OWNERSHIP_RECORD_BYTES: u64 = 256 * 1024;
+const RETIRED_CLOUD_SKILL_DIGESTS: &[(&str, &str)] = &[
+    (
+        "SKILL.md",
+        "52db15bf97f72b28324c1cb9745fec70fe502d19c6b08631ae066b78c0c926cb",
+    ),
+    (
+        "references/cloud.md",
+        "092ac1c311c94bf7466c55259e0a51289a3c1bd9d48b5c6a8430c490b173c864",
+    ),
+];
+
+struct OwnershipRecord {
+    version: u32,
+    files: BTreeMap<String, String>,
+    pending: Option<BTreeMap<String, String>>,
+}
 
 pub(super) fn validate_skill_files(dir: &Path, files: &[EmbeddedFile]) -> io::Result<()> {
     match std::fs::symlink_metadata(dir) {
@@ -12,6 +38,154 @@ pub(super) fn validate_skill_files(dir: &Path, files: &[EmbeddedFile]) -> io::Re
     let mut found = 0;
     validate_entries(dir, dir, files, &mut found)?;
     if found == files.len() { Ok(()) } else { Err(unowned()) }
+}
+
+/// Confirm a retired `horizon-cloud` skill directory still matches Horizon's
+/// installed content (either its `.horizon-owned.json` record or the exact
+/// SHA-256 digests of the last bundled files) before startup/shutdown cleanup
+/// removes it. Any user edits, extra files, missing files, or symlinks refuse
+/// deletion so user-owned content is preserved.
+pub(super) fn validate_retired_cloud_skill(dir: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(dir) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return Err(unowned()),
+    }
+    if let Some(record) = read_ownership_record(dir)? {
+        let mut seen = Vec::new();
+        validate_recorded_entries(dir, dir, &record, &mut seen)?;
+        if record
+            .files
+            .keys()
+            .any(|name| !seen.contains(name) && record.pending.as_ref().is_none_or(|next| next.contains_key(name)))
+        {
+            return Err(unowned());
+        }
+        return Ok(());
+    }
+    let mut found = 0;
+    validate_digest_entries(dir, dir, RETIRED_CLOUD_SKILL_DIGESTS, &mut found)?;
+    if found == RETIRED_CLOUD_SKILL_DIGESTS.len() {
+        Ok(())
+    } else {
+        Err(unowned())
+    }
+}
+
+fn read_ownership_record(dir: &Path) -> io::Result<Option<OwnershipRecord>> {
+    let path = dir.join(OWNERSHIP_RECORD);
+    match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+        Ok(metadata) if metadata.is_file() && metadata.len() <= MAX_OWNERSHIP_RECORD_BYTES => {
+            let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?).map_err(io::Error::other)?;
+            let object = json.as_object().ok_or_else(unowned)?;
+            if object.len() != 3
+                || object
+                    .keys()
+                    .any(|key| !matches!(key.as_str(), "version" | "files" | "pending"))
+            {
+                return Err(unowned());
+            }
+            let record = OwnershipRecord {
+                version: json["version"]
+                    .as_u64()
+                    .and_then(|value| u32::try_from(value).ok())
+                    .ok_or_else(unowned)?,
+                files: serde_json::from_value(json["files"].clone()).map_err(io::Error::other)?,
+                pending: serde_json::from_value(json["pending"].clone()).map_err(io::Error::other)?,
+            };
+            if record.version != 1 || record.files.is_empty() {
+                return Err(unowned());
+            }
+            for name in record
+                .files
+                .keys()
+                .chain(record.pending.iter().flat_map(BTreeMap::keys))
+            {
+                if name == OWNERSHIP_RECORD
+                    || Path::new(name)
+                        .components()
+                        .any(|part| !matches!(part, Component::Normal(_)))
+                {
+                    return Err(unowned());
+                }
+            }
+            Ok(Some(record))
+        }
+        Ok(_) => Err(unowned()),
+    }
+}
+
+fn validate_recorded_entries(
+    root: &Path,
+    dir: &Path,
+    record: &OwnershipRecord,
+    seen: &mut Vec<String>,
+) -> io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+        if relative == Path::new(OWNERSHIP_RECORD) {
+            continue;
+        }
+        let kind = entry.file_type()?;
+        if kind.is_dir()
+            && record
+                .files
+                .keys()
+                .chain(record.pending.iter().flat_map(BTreeMap::keys))
+                .any(|name| Path::new(name).starts_with(relative))
+        {
+            validate_recorded_entries(root, &path, record, seen)?;
+        } else if kind.is_file() {
+            let name = relative.to_str().ok_or_else(unowned)?.replace('\\', "/");
+            let value = std::fs::read_to_string(&path)?;
+            if record.files.get(&name) != Some(&value)
+                && record.pending.as_ref().and_then(|files| files.get(&name)) != Some(&value)
+            {
+                return Err(unowned());
+            }
+            seen.push(name);
+        } else {
+            return Err(unowned());
+        }
+    }
+    Ok(())
+}
+
+fn validate_digest_entries(root: &Path, dir: &Path, files: &[(&str, &str)], found: &mut usize) -> io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() && files.iter().any(|(name, _)| Path::new(name).starts_with(relative)) {
+            validate_digest_entries(root, &path, files, found)?;
+        } else if kind.is_file() {
+            let Some((_, expected_hex)) = files.iter().find(|(name, _)| relative == Path::new(name)) else {
+                return Err(unowned());
+            };
+            if sha256_hex(&std::fs::read(&path)?) != *expected_hex {
+                return Err(unowned());
+            }
+            *found += 1;
+        } else {
+            return Err(unowned());
+        }
+    }
+    Ok(())
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
 }
 
 fn validate_entries(root: &Path, dir: &Path, files: &[EmbeddedFile], found: &mut usize) -> io::Result<()> {

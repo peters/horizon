@@ -242,7 +242,7 @@ impl PanelOptions {
 /// Why a restored member panel of a legacy cloud does not run its process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloudWait {
-    /// This build has no cloud support. Remote processes continue independently.
+    /// Cloud workspaces are retired. Remote processes continue independently on the worker.
     Unsupported,
 }
 
