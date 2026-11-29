@@ -44,10 +44,7 @@ impl PresetConfig {
     #[must_use]
     pub fn requires_workspace_cwd(&self) -> bool {
         // Browser and device viewers and the setup board need no working directory.
-        !matches!(
-            self.kind,
-            PanelKind::Ssh | PanelKind::Browser | PanelKind::Device | PanelKind::SetupBoard
-        )
+        !matches!(self.kind, PanelKind::Ssh | PanelKind::Browser | PanelKind::Device)
     }
 }
 

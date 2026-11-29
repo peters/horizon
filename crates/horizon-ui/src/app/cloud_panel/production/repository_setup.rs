@@ -14,7 +14,6 @@ use std::path::Path;
 mod accept;
 mod access;
 mod agent;
-mod board;
 mod bounded;
 mod build_on;
 mod builder;

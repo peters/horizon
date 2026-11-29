@@ -132,7 +132,6 @@ pub enum PanelContent {
     Editor(MarkdownEditor),
     GitChanges(DiffViewer),
     Usage(UsageDashboard),
-    SetupBoard(crate::SetupBoard),
     Browser(Box<BrowserPanelState>),
     Device(crate::DevicePanelState),
     /// The last screen of a parked cloud member, as passive text: no PTY, no grid.
@@ -148,7 +147,6 @@ impl PanelContent {
             | Self::Editor(_)
             | Self::GitChanges(_)
             | Self::Usage(_)
-            | Self::SetupBoard(_)
             | Self::Browser(_)
             | Self::Parked(_) => None,
         }
@@ -161,7 +159,6 @@ impl PanelContent {
             Self::Editor(_)
             | Self::GitChanges(_)
             | Self::Usage(_)
-            | Self::SetupBoard(_)
             | Self::Browser(_)
             | Self::Device(_)
             | Self::Parked(_) => None,
@@ -174,7 +171,6 @@ impl PanelContent {
             Self::Editor(_)
             | Self::GitChanges(_)
             | Self::Usage(_)
-            | Self::SetupBoard(_)
             | Self::Browser(_)
             | Self::Device(_)
             | Self::Parked(_) => None,
@@ -188,7 +184,6 @@ impl PanelContent {
             Self::Terminal(_)
             | Self::GitChanges(_)
             | Self::Usage(_)
-            | Self::SetupBoard(_)
             | Self::Browser(_)
             | Self::Device(_)
             | Self::Parked(_) => None,
@@ -201,7 +196,6 @@ impl PanelContent {
             Self::Terminal(_)
             | Self::GitChanges(_)
             | Self::Usage(_)
-            | Self::SetupBoard(_)
             | Self::Browser(_)
             | Self::Device(_)
             | Self::Parked(_) => None,
@@ -215,7 +209,6 @@ impl PanelContent {
             Self::Terminal(_)
             | Self::Editor(_)
             | Self::Usage(_)
-            | Self::SetupBoard(_)
             | Self::Browser(_)
             | Self::Device(_)
             | Self::Parked(_) => None,
@@ -228,25 +221,9 @@ impl PanelContent {
             Self::Terminal(_)
             | Self::Editor(_)
             | Self::Usage(_)
-            | Self::SetupBoard(_)
             | Self::Browser(_)
             | Self::Device(_)
             | Self::Parked(_) => None,
-        }
-    }
-
-    #[must_use]
-    pub fn setup_board(&self) -> Option<&crate::SetupBoard> {
-        match self {
-            Self::SetupBoard(board) => Some(board),
-            _ => None,
-        }
-    }
-
-    pub fn setup_board_mut(&mut self) -> Option<&mut crate::SetupBoard> {
-        match self {
-            Self::SetupBoard(board) => Some(board),
-            _ => None,
         }
     }
 
@@ -257,7 +234,6 @@ impl PanelContent {
             Self::Terminal(_)
             | Self::Editor(_)
             | Self::GitChanges(_)
-            | Self::SetupBoard(_)
             | Self::Browser(_)
             | Self::Device(_)
             | Self::Parked(_) => None,
@@ -270,7 +246,6 @@ impl PanelContent {
             Self::Terminal(_)
             | Self::Editor(_)
             | Self::GitChanges(_)
-            | Self::SetupBoard(_)
             | Self::Browser(_)
             | Self::Device(_)
             | Self::Parked(_) => None,
@@ -285,7 +260,6 @@ impl PanelContent {
             | Self::Editor(_)
             | Self::GitChanges(_)
             | Self::Usage(_)
-            | Self::SetupBoard(_)
             | Self::Device(_)
             | Self::Parked(_) => None,
         }
@@ -298,7 +272,6 @@ impl PanelContent {
             | Self::Editor(_)
             | Self::GitChanges(_)
             | Self::Usage(_)
-            | Self::SetupBoard(_)
             | Self::Device(_)
             | Self::Parked(_) => None,
         }

@@ -21,8 +21,6 @@ enum MenuChoice {
     #[cfg(feature = "cloud-workspaces")]
     NewCloud,
     #[cfg(feature = "cloud-workspaces")]
-    SetupBoard,
-    #[cfg(feature = "cloud-workspaces")]
     FitClouds,
 }
 
@@ -65,14 +63,6 @@ const MENU: &[MenuEntry] = &[
         detail: "Start a cloud worker in the current workspace",
         action: None,
         choice: MenuChoice::NewCloud,
-    },
-    #[cfg(feature = "cloud-workspaces")]
-    MenuEntry {
-        group: None,
-        title: "Setup board",
-        detail: "Every repository whose setup agent works on this computer",
-        action: None,
-        choice: MenuChoice::SetupBoard,
     },
     #[cfg(feature = "cloud-workspaces")]
     MenuEntry {
@@ -234,8 +224,6 @@ impl HorizonApp {
                     self.open_cloud_for_workspace(ctx, workspace);
                 }
             }
-            #[cfg(feature = "cloud-workspaces")]
-            MenuChoice::SetupBoard => self.open_setup_board(ctx, true),
             #[cfg(feature = "cloud-workspaces")]
             MenuChoice::FitClouds => self.cloud_overview(ctx),
         }

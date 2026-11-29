@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use serde_yaml::Value;
 
 /// Panel kinds that a later release removed, as they appear in YAML.
-const RETIRED: [&str; 1] = ["upkeep"];
+const RETIRED: [&str; 2] = ["upkeep", "setup_board"];
 
 const KIND: &str = "kind";
 
@@ -100,6 +100,22 @@ workspaces:
         assert!(!scrubbed.contains("upkeep"), "{scrubbed}");
         assert!(scrubbed.contains("name: Shell"), "{scrubbed}");
         assert!(scrubbed.contains("kind: shell"), "{scrubbed}");
+    }
+
+    #[test]
+    fn a_setup_board_panel_goes_and_the_others_stay() {
+        let content = "\
+workspaces:
+- name: Work
+  terminals:
+  - name: Setup board
+    kind: setup_board
+  - name: Shell
+    kind: shell
+";
+        let scrubbed = without_retired(content);
+        assert!(!scrubbed.contains("setup_board"), "{scrubbed}");
+        assert!(scrubbed.contains("name: Shell"), "{scrubbed}");
     }
 
     #[test]
