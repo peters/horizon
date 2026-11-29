@@ -294,7 +294,7 @@ def cmd_start(args) -> dict:
     return answer
 
 
-def node_row(node, platform: str) -> dict | None:
+def node_entry(node, platform: str) -> tuple[dict, str] | None:
     get = node.attrib.get
     if platform == 'ios':
         label = get('label') or get('value') or get('name') or ''
@@ -308,25 +308,39 @@ def node_row(node, platform: str) -> dict | None:
         tappable = get('clickable') == 'true'
         ident = get('resource-id') or ''
         shown = get('displayed', 'true') == 'true'
-    if not shown or not (label.strip() or (tappable and ident)):
+    full_text = label.strip()
+    if not shown or not (full_text or (tappable and ident)):
         return None
-    row = {'kind': kind, 'text': label.strip()[:80]}
+    row = {'kind': kind, 'text': full_text[:80]}
     if tappable:
         row['tap'] = True
     if ident and ident != label:
         row['id'] = ident[:80]
-    return row
+    return row, full_text
 
 
-def rows_of(source: str, platform: str) -> list[dict]:
+def entries_of(source: str, platform: str) -> list[tuple[dict, str]]:
     try:
         tree = ElementTree.fromstring(source)
     except ElementTree.ParseError as error:
         raise Failure(f'the screen XML could not be parsed: {scrub(str(error))}') from None
-    rows, seen = [], set()
+    entries, seen = [], set()
     for node in tree.iter():
-        row = node_row(node, platform)
-        if row and (key := (row['kind'], row['text'], row.get('id'))) not in seen:
+        entry = node_entry(node, platform)
+        if entry:
+            row, full_text = entry
+            key = (row['kind'], full_text, row.get('id'))
+            if key not in seen:
+                seen.add(key)
+                entries.append((row, full_text))
+    return entries
+
+
+def rows_of(source: str, platform: str) -> list[dict]:
+    rows, seen = [], set()
+    for row, _ in entries_of(source, platform):
+        key = (row['kind'], row['text'], row.get('id'))
+        if key not in seen:
             seen.add(key)
             rows.append(row)
     return rows
@@ -424,8 +438,8 @@ def cmd_wait(args) -> dict:
     started = time.monotonic()
     deadline = started + seconds
     while True:
-        for row in rows_of(wd('GET', '/source'), state['platform']):
-            if args.text in row['text']:
+        for row, full_text in entries_of(wd('GET', '/source'), state['platform']):
+            if args.text in full_text:
                 return {'found': True, 'row': row, 'seconds': round(time.monotonic() - started, 1)}
         if time.monotonic() >= deadline:
             raise Failure(f'no row holds {json.dumps(args.text)} after {seconds} seconds')

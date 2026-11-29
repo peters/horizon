@@ -659,6 +659,20 @@ class ActionTests(ToolTest):
         self.assertTrue(answer['found'])
         self.assertEqual(answer['row']['text'], 'Continue')
 
+    def test_a_wait_matches_text_past_the_80_character_row_cap(self):
+        long_text = ('By continuing you acknowledge the terms of service for this test environment. ' * 2) + 'I agree'
+        self.assertGreater(len(long_text), 120)
+        self.cloud.source = screen_of(
+            f'<android.widget.TextView class="android.widget.TextView" text="{long_text}" displayed="true"/>')
+        self.started()
+
+        code, answer, result = self.run_tool('wait', '--text', 'I agree', '--seconds', '5')
+
+        self.assertEqual(code, 0, result.stdout + result.stderr)
+        self.assertTrue(answer['found'])
+        self.assertEqual(len(answer['row']['text']), 80)
+        self.assertEqual(answer['row']['text'], long_text[:80])
+
     def test_a_wait_that_reaches_its_bound_is_one_error(self):
         self.started()
 
