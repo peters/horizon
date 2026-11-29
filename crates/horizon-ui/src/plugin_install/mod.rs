@@ -14,9 +14,10 @@ mod mcp_skills;
 mod user_skills;
 mod work_hooks;
 use user_skills::{
-    HORIZON_BROWSER_SKILL, HORIZON_CAST_SKILL, HORIZON_DEVICE_SKILL, RETIRED_APP_TESTING_SKILL, RETIRED_CLOUD_SKILL,
-    RETIRED_NOTIFY_SKILL, RETIRED_OFFLOAD_SKILL, RETIRED_SPEECH_SKILL, SkillRootLease, bind_guarded_cleanup_skill_root,
-    bind_prepared_skill_root, bind_skill_roots, release_skill_roots, remove_horizon_skill_dir,
+    HORIZON_BROWSER_SKILL, HORIZON_CAST_SKILL, HORIZON_DEVICE_SKILL, HORIZON_MOBILE_SKILL, RETIRED_APP_TESTING_SKILL,
+    RETIRED_CLOUD_SKILL, RETIRED_NOTIFY_SKILL, RETIRED_OFFLOAD_SKILL, RETIRED_SPEECH_SKILL, SkillRootLease,
+    bind_guarded_cleanup_skill_root, bind_prepared_skill_root, bind_skill_roots, release_skill_roots,
+    remove_horizon_skill_dir,
 };
 
 struct EmbeddedFile {
@@ -60,6 +61,41 @@ const CLAUDE_PLUGIN_FILES: &[EmbeddedFile] = &[
             "/assets/plugins/claude-code/skills/horizon-device/SKILL.md"
         )),
     },
+    EmbeddedFile {
+        relative_path: "skills/horizon-mobile/SKILL.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/claude-code/skills/horizon-mobile/SKILL.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "skills/horizon-mobile/references/android.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/claude-code/skills/horizon-mobile/references/android.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "skills/horizon-mobile/references/ios.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/claude-code/skills/horizon-mobile/references/ios.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "skills/horizon-mobile/references/provider.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/claude-code/skills/horizon-mobile/references/provider.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "skills/horizon-mobile/scripts/mobile_session.py",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/claude-code/skills/horizon-mobile/scripts/mobile_session.py"
+        )),
+    },
 ];
 
 const BROWSER_SKILL_FILES: &[EmbeddedFile] = &[EmbeddedFile {
@@ -95,12 +131,60 @@ const DEVICE_SKILL_FILES: &[EmbeddedFile] = &[EmbeddedFile {
     )),
 }];
 
+const MOBILE_SKILL_FILES: &[EmbeddedFile] = &[
+    EmbeddedFile {
+        relative_path: "SKILL.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-mobile/SKILL.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "references/android.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-mobile/references/android.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "references/ios.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-mobile/references/ios.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "references/provider.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-mobile/references/provider.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "scripts/mobile_session.py",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-mobile/scripts/mobile_session.py"
+        )),
+    },
+];
+
+const EXTRA_SKILLS: [(&str, &[EmbeddedFile]); 3] = [
+    (HORIZON_CAST_SKILL, CAST_SKILL_FILES),
+    (HORIZON_DEVICE_SKILL, DEVICE_SKILL_FILES),
+    (HORIZON_MOBILE_SKILL, MOBILE_SKILL_FILES),
+];
+
 fn validate_cast_skill(dir: &Path) -> io::Result<()> {
     mcp_skills::validate_skill_files(dir, CAST_SKILL_FILES)
 }
 
 fn validate_device_skill(dir: &Path) -> io::Result<()> {
     mcp_skills::validate_skill_files(dir, DEVICE_SKILL_FILES)
+}
+
+fn validate_mobile_skill(dir: &Path) -> io::Result<()> {
+    mcp_skills::validate_skill_files(dir, MOBILE_SKILL_FILES)
 }
 
 fn install_skill_dir(dir: &Path, staging_prefix: &str, files: &[EmbeddedFile]) -> io::Result<()> {
@@ -250,6 +334,14 @@ impl AgentPluginHostLease {
             ".horizon-device-",
             DEVICE_SKILL_FILES,
             validate_device_skill,
+            browser_bound,
+        );
+        self.bind_grok_mcp_skill(
+            grok_root,
+            HORIZON_MOBILE_SKILL,
+            ".horizon-mobile-",
+            MOBILE_SKILL_FILES,
+            validate_mobile_skill,
             browser_bound,
         );
     }
@@ -508,29 +600,22 @@ fn install_agent_plugins_impl(
     remove_horizon_skill_dir(&horizon_home.codex_integrations_dir().join(RETIRED_CLOUD_SKILL));
     remove_horizon_skill_dir(&horizon_home.codex_integrations_dir().join(RETIRED_SPEECH_SKILL));
     updated_files += sync_plugin_files(&horizon_home.codex_browser_skill_dir(), BROWSER_SKILL_FILES)?;
-    updated_files += sync_plugin_files(
-        &horizon_home.codex_integrations_dir().join(HORIZON_CAST_SKILL),
-        CAST_SKILL_FILES,
-    )?;
-    updated_files += sync_plugin_files(
-        &horizon_home.codex_integrations_dir().join(HORIZON_DEVICE_SKILL),
-        DEVICE_SKILL_FILES,
-    )?;
+    for (skill, files) in EXTRA_SKILLS {
+        updated_files += sync_plugin_files(&horizon_home.codex_integrations_dir().join(skill), files)?;
+    }
 
     if let Some(grok_root) = provider_home(grok_home, user_home, ".grok") {
         let browser_dir = grok_root.join("skills").join(HORIZON_BROWSER_SKILL);
-        let cast_dir = grok_root.join("skills").join(HORIZON_CAST_SKILL);
-        let device_dir = grok_root.join("skills").join(HORIZON_DEVICE_SKILL);
         if skill_dir_is_leased(lease, &browser_dir) {
             match grok_mcp::register(&grok_root, entry.browser_host) {
                 Ok(changed) => {
                     updated_files += usize::from(changed);
                     updated_files += sync_plugin_files(&browser_dir, BROWSER_SKILL_FILES)?;
-                    if skill_dir_is_leased(lease, &cast_dir) {
-                        updated_files += sync_plugin_files(&cast_dir, CAST_SKILL_FILES)?;
-                    }
-                    if skill_dir_is_leased(lease, &device_dir) {
-                        updated_files += sync_plugin_files(&device_dir, DEVICE_SKILL_FILES)?;
+                    for (skill, files) in EXTRA_SKILLS {
+                        let skill_dir = grok_root.join("skills").join(skill);
+                        if skill_dir_is_leased(lease, &skill_dir) {
+                            updated_files += sync_plugin_files(&skill_dir, files)?;
+                        }
                     }
                 }
                 Err(error) => {
@@ -541,16 +626,14 @@ fn install_agent_plugins_impl(
     }
     if let Some(codex_root) = provider_home(codex_home, user_home, ".codex") {
         let browser_dir = codex_root.join("skills").join(HORIZON_BROWSER_SKILL);
-        let cast_dir = codex_root.join("skills").join(HORIZON_CAST_SKILL);
-        let device_dir = codex_root.join("skills").join(HORIZON_DEVICE_SKILL);
         if skill_dir_is_leased(lease, &browser_dir) {
             updated_files += sync_plugin_files(&browser_dir, BROWSER_SKILL_FILES)?;
         }
-        if skill_dir_is_leased(lease, &cast_dir) {
-            updated_files += sync_plugin_files(&cast_dir, CAST_SKILL_FILES)?;
-        }
-        if skill_dir_is_leased(lease, &device_dir) {
-            updated_files += sync_plugin_files(&device_dir, DEVICE_SKILL_FILES)?;
+        for (skill, files) in EXTRA_SKILLS {
+            let skill_dir = codex_root.join("skills").join(skill);
+            if skill_dir_is_leased(lease, &skill_dir) {
+                updated_files += sync_plugin_files(&skill_dir, files)?;
+            }
         }
     }
 
@@ -565,8 +648,9 @@ fn user_skill_lease_dirs(user_home: Option<&Path>, codex_home: Option<&Path>) ->
     let mut dirs = Vec::new();
     if let Some(codex_root) = provider_home(codex_home, user_home, ".codex") {
         dirs.push(codex_root.join("skills").join(HORIZON_BROWSER_SKILL));
-        dirs.push(codex_root.join("skills").join(HORIZON_CAST_SKILL));
-        dirs.push(codex_root.join("skills").join(HORIZON_DEVICE_SKILL));
+        for (skill, _) in EXTRA_SKILLS {
+            dirs.push(codex_root.join("skills").join(skill));
+        }
     }
     dirs
 }
@@ -710,11 +794,11 @@ mod tests {
 
     use super::{
         AgentMcpEntry, AgentPluginHostLease, BROWSER_SKILL_FILES, CAST_SKILL_FILES, DEVICE_SKILL_FILES, EmbeddedFile,
-        HORIZON_BROWSER_SKILL, HORIZON_CAST_SKILL, HORIZON_DEVICE_SKILL, RETIRED_NOTIFY_SKILL,
-        RETIRED_NOTIFY_SKILL_ROOTS, RETIRED_SPEECH_SKILL, abandoned_user_skill_dirs, agent_plugin_host_lock_path,
-        claude_mcp_config, install_agent_plugins_impl, open_lock_file, prune_stale_agent_plugin_hosts,
-        sync_file_if_changed, sync_leased_user_skills, sync_plugin_files, user_skill_cleanup_dirs, user_skill_dir,
-        user_skill_lease_dirs,
+        HORIZON_BROWSER_SKILL, HORIZON_CAST_SKILL, HORIZON_DEVICE_SKILL, HORIZON_MOBILE_SKILL, MOBILE_SKILL_FILES,
+        RETIRED_NOTIFY_SKILL, RETIRED_NOTIFY_SKILL_ROOTS, RETIRED_SPEECH_SKILL, abandoned_user_skill_dirs,
+        agent_plugin_host_lock_path, claude_mcp_config, install_agent_plugins_impl, open_lock_file,
+        prune_stale_agent_plugin_hosts, sync_file_if_changed, sync_leased_user_skills, sync_plugin_files,
+        user_skill_cleanup_dirs, user_skill_dir, user_skill_lease_dirs,
     };
 
     fn write_skill_dir(path: &Path, body: &str) {
@@ -738,8 +822,10 @@ mod tests {
         assert!(dirs.contains(&home.join(".codex/skills/horizon-browser")));
         assert!(dirs.contains(&home.join(".codex/skills/horizon-cast")));
         assert!(dirs.contains(&home.join(".codex/skills/horizon-device")));
+        assert!(dirs.contains(&home.join(".codex/skills/horizon-mobile")));
         assert!(!dirs.contains(&home.join(".grok/skills/horizon-cast")));
         assert!(!dirs.contains(&home.join(".grok/skills/horizon-device")));
+        assert!(!dirs.contains(&home.join(".grok/skills/horizon-mobile")));
         assert!(!dirs.contains(&home.join(".codex/skills/horizon-speech")));
         assert!(!dirs.contains(&home.join(".claude/skills/horizon-speech")));
         assert!(!dirs.contains(&home.join(".agents/skills/horizon-browser")));
@@ -939,6 +1025,39 @@ mod tests {
                 .exists()
         );
         assert!(claude_plugin_dir.join("skills/horizon-device/SKILL.md").exists());
+        assert_installed_skill(
+            &user_home.join(".codex/skills/horizon-mobile/SKILL.md"),
+            MOBILE_SKILL_FILES[0].content,
+        );
+        assert_installed_skill(
+            &user_home.join(".codex/skills/horizon-mobile/scripts/mobile_session.py"),
+            MOBILE_SKILL_FILES[4].content,
+        );
+        assert_installed_skill(
+            &user_home.join(".grok/skills/horizon-mobile/SKILL.md"),
+            MOBILE_SKILL_FILES[0].content,
+        );
+        assert_installed_skill(
+            &user_home.join(".grok/skills/horizon-mobile/scripts/mobile_session.py"),
+            MOBILE_SKILL_FILES[4].content,
+        );
+        assert!(
+            horizon_home
+                .codex_integrations_dir()
+                .join(HORIZON_MOBILE_SKILL)
+                .join("scripts/mobile_session.py")
+                .exists()
+        );
+        assert!(claude_plugin_dir.join("skills/horizon-mobile/SKILL.md").exists());
+        assert!(
+            claude_plugin_dir
+                .join("skills/horizon-mobile/scripts/mobile_session.py")
+                .exists()
+        );
+        assert_skill_absent(
+            &user_home.join(".agents/skills/horizon-mobile"),
+            "horizon-mobile must not broadcast through ~/.agents/skills",
+        );
     }
 
     #[test]

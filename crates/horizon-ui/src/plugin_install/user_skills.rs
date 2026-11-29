@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 pub(super) const HORIZON_BROWSER_SKILL: &str = "horizon-browser";
 pub(super) const HORIZON_CAST_SKILL: &str = "horizon-cast";
 pub(super) const HORIZON_DEVICE_SKILL: &str = "horizon-device";
+pub(super) const HORIZON_MOBILE_SKILL: &str = "horizon-mobile";
 // Recognized only for migration cleanup; never installed by this version.
 pub(super) const RETIRED_NOTIFY_SKILL: &str = "horizon-notify";
 pub(super) const RETIRED_OFFLOAD_SKILL: &str = "horizon-offload";
@@ -264,6 +265,7 @@ pub(super) fn remove_horizon_skill_dir(path: &Path) {
         && name != HORIZON_BROWSER_SKILL
         && name != HORIZON_CAST_SKILL
         && name != HORIZON_DEVICE_SKILL
+        && name != HORIZON_MOBILE_SKILL
         && name != RETIRED_SPEECH_SKILL
         && name != RETIRED_OFFLOAD_SKILL
         && name != RETIRED_APP_TESTING_SKILL

@@ -141,6 +141,24 @@ guarantee that the code gives, and what the code does not guarantee.
     a probed host-key fingerprint must be verified out of band; a process of
     the same operating-system user can read private files or write requests;
     local view controls do not reduce VNC wire bandwidth.
+- [`mobile-session`](trust-boundaries/mobile-session.md)
+  - Untrusted: the phone screen XML and JSON responses from the device cloud,
+    the app file or upload URL, and CLI arguments (`--local`,
+    `--local-identifier`, selectors).
+  - Guarantees: XML parsed with `xml.etree.ElementTree` (no DTD/XXE) with
+    bounded rows (80 chars, 60 rows default) and `json.dumps` selector quoting;
+    multipart filenames sanitized and upload URLs checked for line breaks;
+    `./.mobile-session.json` created atomically with `O_CREAT | O_EXCL | O_NOFOLLOW`
+    at mode `0600` (symlinks refused on read/start) with no credentials stored;
+    `--local` / `--local-identifier` validated before calling the provider and
+    never spawn `BrowserStackLocal`; credentials read only from env vars and
+    scrubbed to `<hidden>` in all errors; non-2xx, invalid JSON, and malformed
+    XML return typed `{"error": ...}` answers.
+  - Does not guarantee: the provider and app see credentials and the uploaded
+    app; `HORIZON_MOBILE_HUB` / `HORIZON_MOBILE_API` test overrides are trusted
+    env inputs; an external `BrowserStackLocal` tunnel exposes local services
+    configured by the user; unstopped sessions bill device minutes until the 90
+    second idle timeout.
 
 ## Retired and extracted boundaries
 
