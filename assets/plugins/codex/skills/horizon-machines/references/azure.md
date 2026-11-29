@@ -123,12 +123,13 @@ az vm delete -g "$RG" -n "$RG-vm" --yes --subscription "$SUB"    # ~11 s, remove
 az group delete -n "$RG" --yes --subscription "$SUB"             # ~138 s                   (ran)
 ```
 
-Verify nothing remains:
+Verify nothing remains (query disks subscription-wide since `$RG` no longer
+exists after `az group delete`):
 
 ```sh
-az group exists -n "$RG" --subscription "$SUB"                             # false
-az resource list --tag "horizon-machine=$NAME" --subscription "$SUB" -o json # []
-az disk list -g "$RG" --subscription "$SUB"                                # []
+az group exists -n "$RG" --subscription "$SUB"                                                                      # false
+az resource list --tag "horizon-machine=$NAME" --subscription "$SUB" -o json                                        # []
+az disk list --subscription "$SUB" --query "[?tags.\"horizon-machine\"=='$NAME' || resourceGroup=='$RG']" -o json   # []
 ```
 
 Then remove `"$KEY_PATH"`, `"$KEY_PATH.pub"`, and `"$KNOWN_HOSTS"`.

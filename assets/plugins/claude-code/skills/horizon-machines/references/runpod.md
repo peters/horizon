@@ -51,10 +51,11 @@ price) or confirm CPU-pod uncertainty before creating.
 ## 3. Rent
 
 Do not upload a per-machine key to the shared account key list (`runpodctl ssh
-list-keys`). Inject the public key via a per-machine template start command:
+list-keys`). Inject the public key and disable SSH password authentication via a
+per-machine template start command:
 
 ```sh
-SCRIPT='mkdir -p /root/.ssh; chmod 700 /root/.ssh; printf "%s\n" "$HZ_PUBKEY" > /root/.ssh/authorized_keys; chmod 600 /root/.ssh/authorized_keys; export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y openssh-server tmux; mkdir -p /run/sshd; exec /usr/sbin/sshd -D -e'
+SCRIPT='mkdir -p /root/.ssh /etc/ssh/sshd_config.d /run/sshd; chmod 700 /root/.ssh; printf "%s\n" "$HZ_PUBKEY" > /root/.ssh/authorized_keys; chmod 600 /root/.ssh/authorized_keys; printf "PasswordAuthentication no\nKbdInteractiveAuthentication no\n" > /etc/ssh/sshd_config.d/01-horizon-no-password.conf; export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y openssh-server tmux; exec /usr/sbin/sshd -D -e'
 ENVJ=$(jq -nc --arg p "$PUBKEY" --arg m "$NAME" '{HZ_PUBKEY:$p,HORIZON_MANAGED:"true",HORIZON_MACHINE:$m}')
 TPL=$(runpodctl template create --name "$TPLNAME" --image ubuntu:24.04 --ports 22/tcp \
   --container-disk-in-gb 10 --env "$ENVJ" --docker-start-cmd "bash,-c,$SCRIPT" -o json | jq -r '.id')

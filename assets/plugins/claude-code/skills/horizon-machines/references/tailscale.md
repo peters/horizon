@@ -102,14 +102,21 @@ Do not print `$TS_TOKEN` or `$TS_KEY`.
 
 ## 4. Install Tailscale on the rented machine
 
+Minimal images (such as a RunPod `ubuntu:24.04` container) may not ship `curl`
+or `ca-certificates`, so ensure both exist before running the installer:
+
 ```sh
 ssh -i "$KEY_PATH" -o IdentitiesOnly=yes -o IdentityAgent=none \
     -o UserKnownHostsFile="$KNOWN_HOSTS" -o StrictHostKeyChecking=accept-new \
     -o BatchMode=yes -o ConnectTimeout=10 "root@$IP" \
-    'curl -fsSL https://tailscale.com/install.sh | sh && command -v tailscale'
+    'command -v curl >/dev/null 2>&1 || (export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y ca-certificates curl); curl -fsSL https://tailscale.com/install.sh | sh && command -v tailscale'
 ```
 
-For non-root users (`ubuntu`, `hz`, `azureuser`), run with `sudo -n sh`.
+For non-root users (`ubuntu`, `hz`, `azureuser`), prefix `apt-get` and `sh` with
+`sudo -n`. Add `-p "$PORT"` when the provider uses a remapped SSH port (such as
+RunPod). On containers without `systemd` or `/dev/net/tun` (such as RunPod
+pods), start `tailscaled --tun=userspace-networking` manually before running
+`tailscale up`.
 
 ## 5. Join over stdin and verify
 
@@ -129,13 +136,14 @@ printf '%s\n' "$TS_KEY" | ssh -i "$KEY_PATH" -o IdentitiesOnly=yes -o IdentityAg
 unset TS_KEY
 ```
 
-Verify the remote node's Tailscale IP and MagicDNS name:
+Verify the remote node's Tailscale IP and MagicDNS name by piping the JSON into
+local `jq` (so the remote machine does not need `jq` installed):
 
 ```sh
 ssh -i "$KEY_PATH" -o IdentitiesOnly=yes -o IdentityAgent=none \
     -o UserKnownHostsFile="$KNOWN_HOSTS" -o StrictHostKeyChecking=accept-new \
     -o BatchMode=yes -o ConnectTimeout=10 "root@$IP" \
-    'tailscale status --json | jq -r ".BackendState, .Self.DNSName, .TailscaleIPs[0]"'
+    'tailscale status --json' | jq -r '.BackendState, .Self.DNSName, .TailscaleIPs[0]'
 ```
 
 If this computer is on the same tailnet, prove SSH over the Tailscale address

@@ -30,10 +30,13 @@ AMI=$($AWS ec2 describe-images --owners 099720109477 \
 
 A 12-digit `account` and `arn` only prove authentication, not EC2 write
 permission. Probe every mutating action with `--dry-run` (`DryRunOperation` =
-allowed, `UnauthorizedOperation` = denied):
+allowed, `UnauthorizedOperation` = denied), using a throwaway temporary keypair
+so step 1 leaves nothing under `~/.ssh`:
 
 ```sh
-$AWS ec2 import-key-pair --key-name "$NAME-key" --public-key-material "fileb://$KEY_PATH.pub" --dry-run
+(PROBE_DIR=$(mktemp -d); trap 'rm -rf "$PROBE_DIR"' EXIT; \
+  ssh-keygen -q -t ed25519 -N "" -f "$PROBE_DIR/probe" && \
+  $AWS ec2 import-key-pair --key-name "$NAME-key" --public-key-material "fileb://$PROBE_DIR/probe.pub" --dry-run)
 $AWS ec2 create-security-group --group-name "$NAME-sg" --description probe --dry-run
 $AWS ec2 run-instances --image-id "$AMI" --instance-type "$TYPE" --count 1 --dry-run
 ```
