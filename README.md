@@ -32,15 +32,14 @@
   <a href="#configuration">Config</a> ·
   <a href="#browse-any-website">Browse</a> ·
   <a href="#watch-an-app-over-vnc">VNC</a> ·
-  <a href="#browser-panels">Browser reference</a> ·
-  <a href="#speech-input-opt-in">Speech</a>
+  <a href="#browser-panels">Browser reference</a>
 </p>
 
 ---
 
 ## Why Horizon?
 
-Tabbed terminals hide your work. Tiled terminals box you in. **Horizon gives you a canvas** — an infinite 2D surface where every terminal, agent, browser, VNC desktop, and editor lives as a panel you can place, resize, and group.
+Tabbed terminals hide your work. Tiled terminals box you in. **Horizon gives you a canvas** — an infinite 2D surface where every terminal, agent, browser, and VNC desktop lives as a panel you can place, resize, and group.
 
 Think of it as a whiteboard for live sessions, with a structured workflow on top: color-coded workspaces, preset panels, a command palette, and fit-to-workspace whenever you want a clean overview.
 
@@ -54,7 +53,7 @@ Horizon has five nouns. Everything else is a shortcut, a preset, or a panel kind
 |:-----|:-----------|:---------------|
 | **Canvas** | The infinite 2D surface | Drag empty canvas or swipe with two fingers to pan. Pinch or Ctrl+scroll to zoom. Minimap to jump. |
 | **Workspace** | A color-coded cluster with a shared working directory | Ctrl+double-click the canvas and pick a preset, or click **New** in the sidebar. Arrange with **Default** (free), **Rows**, **Cols**, or **Grid**. Detach it to its own window. |
-| **Panel** | One live surface inside a workspace | Shell, SSH, coding agent, browser, markdown, git, or usage. |
+| **Panel** | One live surface inside a workspace | Shell, SSH, coding agent, browser, command, or VNC device viewer. |
 | **Preset** | A named template for a new panel | Command palette, Ctrl+double-click, or **Ctrl+Shift+N** (first preset). |
 | **Session** | A saved board | Close Horizon and come back. **Ctrl+Shift+J** switches between saved boards. |
 
@@ -66,8 +65,7 @@ Session
     ├── Workspace "Backend"     cwd: ~/projects/api
     │     ├── Shell
     │     ├── Grok
-    │     ├── Browser  →  http://127.0.0.1:3000
-    │     └── Git Changes
+    │     └── Browser  →  http://127.0.0.1:3000
     └── Workspace "Frontend"    cwd: ~/projects/web
           ├── Shell
           └── Claude
@@ -83,9 +81,6 @@ Workspaces stay visible. There are no hidden tabs. If something is off-screen, p
 | `ssh` | Remote shell — usually from the Remote Hosts overlay |
 | `grok` · `claude` · `codex` · `open_code` · `gemini` · `kilo_code` · `pi` | First-class coding-agent TUIs, with session resume where the CLI supports it |
 | `browser` | Live Chromium, Firefox, or Safari on the canvas, shared with agents |
-| `editor` | Markdown split view (syntax + preview) |
-| `git_changes` | Changed files, diffs, and hunks for the workspace repo |
-| `usage` | Token spend across agent panels |
 | `command` | Run an arbitrary command as a panel |
 | `device` | Native VNC view of a loopback desktop, or of a remote desktop reached through an SSH tunnel (the host's key must already be trusted, for example by opening it over SSH once). Read-only until you turn **Interact** on, which sends your mouse and keyboard to that desktop |
 
@@ -96,7 +91,7 @@ Workspaces stay visible. There are no hidden tabs. If something is off-screen, p
 You do not need a config file to start. Launch Horizon, then:
 
 1. **Ctrl+double-click** empty canvas. A preset list appears. Pick **Shell** (or **Grok**, **Claude**, **Browser**, …). Shell and agent presets then ask for a working directory — that becomes the workspace cwd, and the first panel lands there.
-2. Press **Ctrl+Shift+N** for another panel of the first preset (Shell by default), or **Ctrl+Shift+K** and type a preset alias (`gb`, `cc`, `web`, `gc`).
+2. Press **Ctrl+Shift+N** for another panel of the first preset (Shell by default), or **Ctrl+Shift+K** and type a preset alias (`gb`, `cc`, `web`).
 3. On the workspace header, click **Rows**, **Cols**, or **Grid** when you want structure, or **Default** to drag freely.
 4. Press **Ctrl+Shift+9** to fit the workspace into view. Press **Ctrl+Shift+W** to jump back to it without changing zoom.
 5. Press **Ctrl+Shift+K** again. Type a workspace name, a panel title, `@` for panels only, or `>` for presets and actions.
@@ -145,27 +140,13 @@ Group related panels into **color-coded workspaces**. Auto-arrange with rows, co
 <td>
 
 ### AI Agent Panels
-First-class **Grok**, **Claude Code**, **Codex**, **OpenCode**, **Gemini CLI**, **KiloCode**, and **Pi** integration. Session persistence and resume work where the CLI supports it. Title bars show a **working** indicator and, when a session is bound, its id. A live **usage dashboard** tracks token spend.
+First-class **Grok**, **Claude Code**, **Codex**, **OpenCode**, **Gemini CLI**, **KiloCode**, and **Pi** integration. Session persistence and resume work where the CLI supports it. Title bars show a **working** indicator and, when a session is bound, its id.
 
 </td>
 <td>
 
 ### Live Browser
 Open any site in Chromium, Firefox, or Safari on this machine, or on a BrowserStack browser or phone you name in config. On this machine you and an agent share the page: navigate, inspect, click, fill, capture network traffic, and hand control back and forth. A BrowserStack panel shows the live page and takes the same navigate, click, and fill actions.
-
-</td>
-</tr>
-<tr>
-<td>
-
-### Git Integration
-A built-in **git status panel** watches the workspace repo. See changed files, inline diffs, and hunk-level detail without leaving the canvas.
-
-</td>
-<td>
-
-### Smart Detection
-**Click** an OSC 8 hyperlink to open it. **Ctrl+click** a URL or file path under the cursor. Horizon sees what the terminal prints and makes it interactive.
 
 </td>
 </tr>
@@ -182,33 +163,27 @@ Right-click a host for **Open over SSH** and **Save SSH shortcut**. A saved shor
 </td>
 <td>
 
-### Live Settings Editor
-**Ctrl+Shift+,** opens the config as a side panel with YAML highlighting and live preview. Toggle **light / dark / auto** themes; changes apply to the canvas behind the editor.
+### Smart Detection
+**Click** an OSC 8 hyperlink to open it. **Ctrl+click** a URL or file path under the cursor. Horizon sees what the terminal prints and makes it interactive.
 
 </td>
 </tr>
 <tr>
+<td>
+
+### Live Settings Editor
+**Ctrl+Shift+,** opens the config as a side panel with YAML highlighting and live preview. Toggle **light / dark / auto** themes; changes apply to the canvas behind the editor.
+
+</td>
 <td>
 
 ### Session Persistence
 Close Horizon, come back tomorrow. Sessions, panel layouts, canvas pan/zoom, and terminal history restore as you left them. **Ctrl+Shift+J** switches boards. An opt-in setting can line attached workspaces into a horizontal row in sidebar order after restore.
 
 </td>
-<td>
-
-### Markdown Editor
-Drop a `.md` file onto the canvas or create one from the palette. **Split view** with syntax highlighting and live preview, saved with **Ctrl+Shift+S**.
-
-</td>
 </tr>
 <tr>
-<td>
-
-### Speech Input
-Opt-in, on-device dictation into terminals and browser pages. Hold a push-to-talk key (default **F9**) or use the title-bar mic. Nothing leaves the machine.
-
-</td>
-<td>
+<td colspan="2">
 
 ### Audited Browser Automation
 Agents discover one MCP browser contract automatically. Every action is correlated in a redacted audit trail. The `horizon-browser` CLI runs prompt jobs and repeatable JSON plans.
@@ -233,8 +208,6 @@ Grab the latest release from [**Releases**](https://github.com/peters/horizon/re
 
 To update a downloaded copy, download the new release and replace the executable after you close Horizon. For package-manager installs, use the package manager's upgrade command. Horizon has no in-app updater.
 
-Release builds don't include [speech input](#speech-input-opt-in). Build from source if you want dictation.
-
 The latest release (v0.2.7, August 2026) predates browser panels and Device panels. Until the next release, [build from source](#build-from-source) to get them.
 
 ### What works where
@@ -246,7 +219,6 @@ Horizon runs on Linux and macOS, and some features are Linux-only today:
 | Board, shell, browser and Device (VNC) panels | ✓ | ✓ |
 | Coding-agent panels | ✓ | ✓ |
 | Safari browser panels | — | ✓ |
-| Global push-to-talk | X11 | ✓ |
 
 The full list, with the reason for each gap, is in [Platform support](docs/platform-support.md).
 
@@ -313,7 +285,6 @@ Most app shortcuts use **Ctrl+Shift** so they do not steal shell chords (Ctrl+C,
 | **F11** | Fullscreen the active panel |
 | **Escape** | Exit active panel fullscreen |
 | **Ctrl+Shift+F11** | Toggle window fullscreen |
-| **Ctrl+Shift+S** | Save the active Markdown editor |
 | **Ctrl+Shift+C** | Copy the current terminal selection |
 | **Ctrl+Shift+V** | Paste into the focused terminal |
 | **Ctrl+Shift+R** | Reconnect the focused disconnected SSH panel |
@@ -371,7 +342,6 @@ shortcuts:
   fullscreen_panel: F11
   exit_fullscreen_panel: Escape
   fullscreen_window: Ctrl+Shift+F11
-  save_editor: Ctrl+Shift+S
   search: Ctrl+Shift+F
 
 remote_hosts:
@@ -388,8 +358,6 @@ workspaces:
       - name: App
         kind: browser
         command: http://127.0.0.1:3000
-      - name: Git
-        kind: git_changes
 
   - name: Frontend
     cwd: ~/projects/web
@@ -432,15 +400,6 @@ presets:
   - name: Browser
     alias: web
     kind: browser
-  - name: Git Changes
-    alias: gc
-    kind: git_changes
-  - name: Markdown
-    alias: md
-    kind: editor
-  - name: Usage
-    alias: u
-    kind: usage
 
 features:
   # Optional: align attached workspaces whenever a session loads, including startup
@@ -455,7 +414,7 @@ features:
 
 Use key names like `Plus`, `Minus`, `Comma`, `Escape`, and `F11` in YAML instead of punctuation-only shortcut components such as `Ctrl++`.
 
-Fresh configs already ship the agent, browser, git, markdown, and usage presets above. Existing configs gain missing defaults through migration (Grok, Pi, Browser, and the others) without overwriting presets you renamed.
+Fresh configs already ship the shell, agent, and browser presets above. Existing configs gain missing defaults through migration (Grok, Pi, Browser, and the others) without overwriting presets you renamed.
 
 ### Remote provider profiles
 
@@ -761,75 +720,6 @@ workspaces:
 
 ---
 
-## Speech Input (opt-in)
-
-Dictate into a terminal, editor, or browser page. Terminal, Editor, and Browser panels get a mic button in the title bar (Git Changes and Usage do not). A Ventrilo-style **push-to-talk hotkey** (default `F9`, hold to record) dictates into the focused text-input panel. Audio is transcribed locally by [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) — nothing leaves the machine — and the text is inserted as if typed. Browser dictation targets the page element that currently owns DOM focus. Editor dictation inserts at the caret.
-
-Speech is a compile-time opt-in because it builds a native C++ inference library, so the release downloads and package-manager installs don't include it. You need **CMake and a C++ compiler**, plus on Linux the ALSA headers (`libasound2-dev` / `alsa-lib-devel`):
-
-```bash
-cargo speech          # alias for: cargo run --release --features speech  (CPU inference; Metal on macOS)
-cargo speech-cuda     # NVIDIA GPU inference (needs the CUDA toolkit)
-cargo speech-vulkan   # any GPU via Vulkan (needs the Vulkan SDK to build)
-```
-
-On Linux, capture routes through PulseAudio/PipeWire whenever that sound server is running, so the microphone stays shared with other apps. Without a sound server it falls back to raw ALSA, which claims the device exclusively.
-
-```yaml
-features:
-  speech:
-    enabled: true
-    model: /path/to/models/whisper-large-v3-Q8_0.gguf  # any transcribe.cpp GGUF
-    language: "no"       # ISO hint; "auto" detects. Supported set = the model's GGUF metadata
-    task: transcribe     # translate = speak any language, insert English text
-    backend: auto        # auto | cpu | cuda | vulkan | metal
-    input_device: ""     # microphone name; "" = system default
-    hotkey: "F9"         # push-to-talk; same syntax as the shortcuts table, "" disables
-    hotkey_mode: hold    # hold (Ventrilo-style) | toggle
-    preload: false       # true = load the model at startup
-    desktop_injection: false  # true = insert into another app (macOS or X11 Linux); no clipboard
-```
-
-The push-to-talk hotkey listens in focused Horizon windows, and panels in detached windows can also dictate via their title-bar mic button. A focused terminal, editor, or browser panel receives the transcript locally (PTY, caret, or page `insertText`). Git Changes and Usage have no text surface. With `desktop_injection: true`, the same hotkey is grabbed globally on macOS and X11 Linux. A focused Horizon window still receives the transcript locally, including when a global hotkey grab makes the toolkit briefly report the window as unfocused. On macOS, an external editable field is captured through Accessibility when recording starts and any later focus change discards the transcript. On Linux, insertion prefers the focused AT-SPI editable field when the transcript is ready; if the focused app does not expose one (Chromium, Electron, and Microsoft Teams typically do not), the transcript is typed through the accessibility key controller into the focused window. Classified password fields and visible selections are still refused. Both paths insert without reading or writing the clipboard, sending a paste shortcut, or pressing Return. Background push-to-talk is unavailable in a pure Wayland session.
-
-Recommended models (prebuilt GGUFs under [`handy-computer`](https://huggingface.co/handy-computer) on Hugging Face): `whisper-large-v3-turbo` (fast multilingual), `whisper-large-v3` (multilingual with a working `translate` task), `parakeet-tdt-0.6b-v3` (fast, 25 European languages). For Norwegian — including dialects — convert [NB-Whisper Large](https://huggingface.co/NbAiLab/nb-whisper-large) to GGUF per the transcribe.cpp docs and set `language: "no"` (or `"nn"`). NB-Whisper normalizes dialect speech into standard written Norwegian and ignores the `translate` task; spoken-Norwegian → English text needs stock `whisper-large-v3`.
-
-Settings → General → Features → **Speech Input** exposes all of this with a model-aware UI: languages from the GGUF metadata, a rebindable push-to-talk key, a microphone picker, and the actually-selected backend next to `auto`. Saved changes apply live.
-
-### Speech profiles: one key per language
-
-Each profile has its own model, language, output, and push-to-talk key. Hold **F1** for Norwegian, **F2** for English, **F3** to speak Norwegian and insert English. Models load lazily on first use unless `preload: true`.
-
-```yaml
-features:
-  speech:
-    enabled: true
-    backend: auto
-    hotkey_mode: hold
-    profiles:
-      - name: Norsk
-        model: ~/models/nb-whisper-large-Q8_0.gguf
-        language: "no"
-        task: transcribe
-        hotkey: F1
-        preload: true
-      - name: English
-        model: ~/models/whisper-large-v3-Q8_0.gguf
-        language: en
-        task: transcribe
-        hotkey: F2
-      - name: NO→EN
-        model: ~/models/whisper-large-v3-Q8_0.gguf
-        language: "no"
-        task: translate
-        target_language: en
-        hotkey: F3
-```
-
-Profile hotkeys are validated against each other and against every global shortcut. The mic button uses the last-used profile; with no `profiles:` list, the flat `model` / `language` / `hotkey` fields act as a single profile.
-
----
-
 ## Built With
 
 | | |
@@ -851,7 +741,7 @@ Manual smoke-test plans live under [**docs/testing**](docs/testing).
 ```bash
 cargo fmt --all -- --check
 cargo test --workspace
-cargo clippy --all-targets --features speech,trace-profiling -- -D warnings
+cargo clippy --all-targets --features trace-profiling -- -D warnings
 ```
 
 ---

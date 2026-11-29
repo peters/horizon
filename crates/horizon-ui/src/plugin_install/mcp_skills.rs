@@ -21,6 +21,16 @@ const RETIRED_CLOUD_SKILL_DIGESTS: &[(&str, &str)] = &[
         "092ac1c311c94bf7466c55259e0a51289a3c1bd9d48b5c6a8430c490b173c864",
     ),
 ];
+const RETIRED_SPEECH_SKILL_DIGESTS: &[(&str, &str)] = &[
+    (
+        "SKILL.md",
+        "525fc15a333b8c02467777de0c3d0204b9240cf33c126677b394734ca26b932b",
+    ),
+    (
+        "level.py",
+        "b54a9e13e385b7565614f49836b72cea5db24d1a56b9ff5581de3a6406903529",
+    ),
+];
 
 struct OwnershipRecord {
     version: u32,
@@ -41,11 +51,23 @@ pub(super) fn validate_skill_files(dir: &Path, files: &[EmbeddedFile]) -> io::Re
 }
 
 /// Confirm a retired `horizon-cloud` skill directory still matches Horizon's
-/// installed content (either its `.horizon-owned.json` record or the exact
-/// SHA-256 digests of the last bundled files) before startup/shutdown cleanup
-/// removes it. Any user edits, extra files, missing files, or symlinks refuse
-/// deletion so user-owned content is preserved.
+/// installed content before startup/shutdown cleanup removes it.
 pub(super) fn validate_retired_cloud_skill(dir: &Path) -> io::Result<()> {
+    validate_retired_skill(dir, RETIRED_CLOUD_SKILL_DIGESTS)
+}
+
+/// Confirm a retired `horizon-speech` skill directory still matches Horizon's
+/// installed content before startup/shutdown cleanup removes it.
+pub(super) fn validate_retired_speech_skill(dir: &Path) -> io::Result<()> {
+    validate_retired_skill(dir, RETIRED_SPEECH_SKILL_DIGESTS)
+}
+
+/// Confirm a retired skill directory still matches Horizon's installed content
+/// (either its `.horizon-owned.json` record or the exact SHA-256 digests of the
+/// last bundled files) before startup/shutdown cleanup removes it. Any user
+/// edits, extra files, missing files, or symlinks refuse deletion so user-owned
+/// content is preserved.
+fn validate_retired_skill(dir: &Path, digests: &[(&str, &str)]) -> io::Result<()> {
     match std::fs::symlink_metadata(dir) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
@@ -65,12 +87,8 @@ pub(super) fn validate_retired_cloud_skill(dir: &Path) -> io::Result<()> {
         return Ok(());
     }
     let mut found = 0;
-    validate_digest_entries(dir, dir, RETIRED_CLOUD_SKILL_DIGESTS, &mut found)?;
-    if found == RETIRED_CLOUD_SKILL_DIGESTS.len() {
-        Ok(())
-    } else {
-        Err(unowned())
-    }
+    validate_digest_entries(dir, dir, digests, &mut found)?;
+    if found == digests.len() { Ok(()) } else { Err(unowned()) }
 }
 
 fn read_ownership_record(dir: &Path) -> io::Result<Option<OwnershipRecord>> {

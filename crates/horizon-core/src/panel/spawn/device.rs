@@ -1,4 +1,4 @@
-use crate::{DeviceInput, DevicePanelState, DeviceViewTarget, Error, Result, SshConnection, editor::PanelContent};
+use crate::{DeviceInput, DevicePanelState, DeviceViewTarget, Error, Result, SshConnection, panel::PanelContent};
 
 use super::{Panel, PanelKind, StaticPanelSeed};
 

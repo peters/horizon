@@ -78,16 +78,16 @@ python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(*(c.execut
 
    Result: While the restart hold exists, the launcher does not start the candidate again.
 
-3. In the copy, replace the `terminals` list of the fixture workspace with six editor panels.
+3. In the copy, replace the `terminals` list of the fixture workspace with six shell panels.
 
    ```python
                    'terminals': [
-                       {'name': f'Editor {n}', 'kind': 'editor',
+                       {'name': f'Shell {n}', 'kind': 'shell',
                         'position': [40 + 560 * (n % 2), 60 + 300 * (n // 2)], 'size': [520, 260]}
                        for n in range(6)]}]}
    ```
 
-   Result: The board of the fixture has one workspace with six editor panels.
+   Result: The board of the fixture has one workspace with six shell panels.
 
 4. Start the persistent launcher with a new state directory.
 
@@ -119,14 +119,14 @@ python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(*(c.execut
 
    Result: The output is `1 6 1`.
 
-3. Move the panel Editor 0 to a new position with its title bar.
+3. Move the panel Shell 0 to a new position with its title bar.
 
    Result: The panel shows at the new position.
 
-4. Wait 2 seconds. Show the position of Editor 0 in the index.
+4. Wait 2 seconds. Show the position of Shell 0 in the index.
 
    ```sh
-   python3 -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute("select data from panels where name=?",("Editor 0",)).fetchone()[0])' <index>
+   python3 -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute("select data from panels where name=?",("Shell 0",)).fetchone()[0])' <index>
    ```
 
    Result: The `position` value is the new position.
@@ -135,7 +135,7 @@ python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(*(c.execut
 
 1. Record a screenshot of the board.
 
-   Result: The screenshot shows Editor 0 at its new position.
+   Result: The screenshot shows Shell 0 at its new position.
 
 2. Make the restart marker.
 
@@ -155,7 +155,7 @@ python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(*(c.execut
 
 5. Compare the board with the screenshot of step 1.
 
-   Result: The workspace and the six panels are the same. Editor 0 is at its new position.
+   Result: The workspace and the six panels are the same. Shell 0 is at its new position.
 
 ### 6.3 R03: A damaged index falls back to runtime.yaml
 
@@ -196,7 +196,7 @@ python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(*(c.execut
 
    Result: The board is the same. `<state>/horizon.log` contains `loading runtime.yaml of session`.
 
-6. Move the panel Editor 1 with its title bar. Wait 2 seconds.
+6. Move the panel Shell 1 with its title bar. Wait 2 seconds.
 
    Result: The panel shows at the new position.
 
@@ -236,7 +236,7 @@ python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(*(c.execut
 
    Result: The board is the same. The SHA-256 of `runtime.yaml` did not change.
 
-5. Move the panel Editor 2 with its title bar. Wait 2 seconds.
+5. Move the panel Shell 2 with its title bar. Wait 2 seconds.
 
    Result: `runtime.sqlite` exists again.
 

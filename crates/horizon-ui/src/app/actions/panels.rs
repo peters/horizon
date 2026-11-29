@@ -93,7 +93,6 @@ impl HorizonApp {
         });
         let teardown = self.board.close_panel_returning_teardown(panel_id);
         self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
-        self.panel_render_caches.editor_preview_cache.remove(&panel_id);
         self.panel_render_caches.browser_ui_state.remove(&panel_id);
         self.panel_render_caches.device_ui_state.remove(&panel_id);
         if let Some((local_id, transcript)) = transcript {
@@ -133,7 +132,6 @@ impl HorizonApp {
             self.panel_screen_rects.remove(panel_id);
             self.terminal_body_screen_rects.remove(panel_id);
             self.panel_render_caches.terminal_grid_cache.remove(panel_id);
-            self.panel_render_caches.editor_preview_cache.remove(panel_id);
             self.panel_render_caches.browser_ui_state.remove(panel_id);
             self.panel_render_caches.device_ui_state.remove(panel_id);
         }

@@ -350,7 +350,8 @@ mod tests {
     fn editor_panel_options(name: &str) -> PanelOptions {
         PanelOptions {
             name: Some(name.to_string()),
-            kind: PanelKind::Editor,
+            kind: PanelKind::Device,
+            command: Some("127.0.0.1:5900".to_string()),
             ..PanelOptions::default()
         }
     }

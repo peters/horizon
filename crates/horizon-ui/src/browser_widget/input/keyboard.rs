@@ -458,7 +458,6 @@ fn app_shortcut_press(
 ) -> bool {
     bindings
         .iter()
-        .filter(|binding| **binding != shortcuts.save_editor)
         .filter(|binding| exit_fullscreen_shortcut_active || **binding != shortcuts.exit_fullscreen_panel)
         .any(|binding| crate::app::shortcuts::shortcut_event_matches(event, *binding))
 }
@@ -691,7 +690,7 @@ mod tests {
         let global = crate::app::shortcut_inventory::global_shortcut_bindings(&shortcuts);
         let escape = press(Key::Escape, false);
         let fullscreen = press(Key::F11, false);
-        let save_editor = modified_press(
+        let unbound_save = modified_press(
             Key::S,
             Modifiers {
                 shift: true,
@@ -704,7 +703,7 @@ mod tests {
         assert!(app_shortcut_press(&fullscreen, &shortcuts, &global, false));
         assert!(!app_shortcut_press(&escape, &shortcuts, &global, false));
         assert!(app_shortcut_press(&escape, &shortcuts, &global, true));
-        assert!(!app_shortcut_press(&save_editor, &shortcuts, &global, false));
+        assert!(!app_shortcut_press(&unbound_save, &shortcuts, &global, false));
     }
 
     #[test]

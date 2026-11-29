@@ -74,7 +74,6 @@ fn migrate_v1_to_v2(config: &mut Config) {
     rewrite(&mut config.shortcuts.zoom_in, "Ctrl+Plus", "Ctrl+Shift+Plus");
     rewrite(&mut config.shortcuts.zoom_out, "Ctrl+Minus", "Ctrl+Shift+Minus");
     rewrite(&mut config.shortcuts.fullscreen_window, "Ctrl+F11", "Ctrl+Shift+F11");
-    rewrite(&mut config.shortcuts.save_editor, "Ctrl+S", "Ctrl+Shift+S");
 }
 
 /// v2 -> v3: add default `OpenCode` presets when they are missing.
@@ -345,7 +344,6 @@ presets:
         assert_eq!(config.shortcuts.zoom_in, "Ctrl+Shift+Plus");
         assert_eq!(config.shortcuts.zoom_out, "Ctrl+Shift+Minus");
         assert_eq!(config.shortcuts.fullscreen_window, "Ctrl+Shift+F11");
-        assert_eq!(config.shortcuts.save_editor, "Ctrl+Shift+S");
     }
 
     #[test]
@@ -357,7 +355,6 @@ presets:
         migrate_v1_to_v2(&mut config);
 
         assert_eq!(config.shortcuts.command_palette, "Alt+K");
-        assert_eq!(config.shortcuts.save_editor, "Ctrl+Shift+X");
     }
 
     #[test]

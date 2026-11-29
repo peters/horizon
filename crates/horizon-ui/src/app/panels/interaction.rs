@@ -95,14 +95,9 @@ impl HorizonApp {
         is_renaming: bool,
         drag_response: &egui::Response,
         close_response: &egui::Response,
-        mic_response: Option<&egui::Response>,
         resize_response: &egui::Response,
         outcome: &mut PanelUiOutcome,
     ) {
-        if mic_response.is_some_and(egui::Response::clicked) {
-            outcome.mic_clicked = true;
-            outcome.request_focus();
-        }
         if resize_response.drag_started() || resize_response.clicked() {
             outcome.request_focus();
         }
@@ -299,15 +294,6 @@ impl HorizonApp {
             }
             PanelFocusRequest::None => {}
         }
-        if outcome.mic_clicked
-            && let Some(speech) = self.speech.as_mut()
-        {
-            speech.toggle(panel_id);
-            // The hotkey handler already made its repaint decision this
-            // frame; keep frames coming so the new recording's pulse and
-            // polling start immediately.
-            ctx.request_repaint();
-        }
         if matches!(outcome.command, Some(PanelCommand::CreateWorkspace)) {
             self.workspace_creates.push(panel_id);
         }
@@ -428,7 +414,8 @@ mod tests {
 
     fn editor_panel_options() -> PanelOptions {
         PanelOptions {
-            kind: PanelKind::Editor,
+            kind: PanelKind::Device,
+            command: Some("127.0.0.1:5900".to_string()),
             ..PanelOptions::default()
         }
     }

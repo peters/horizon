@@ -212,10 +212,8 @@ fn remote_views_reject_local_content_factories_and_agent_bindings() {
         PanelKind::Gemini,
         PanelKind::KiloCode,
         PanelKind::Grok,
-        PanelKind::Editor,
-        PanelKind::GitChanges,
-        PanelKind::Usage,
         PanelKind::Browser,
+        PanelKind::Device,
     ] {
         let mut state = snapshot(OWNER);
         state.workspaces[0].panels[0].kind = kind;

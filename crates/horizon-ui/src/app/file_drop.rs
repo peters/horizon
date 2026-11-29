@@ -7,9 +7,6 @@ use horizon_core::{PanelId, PanelKind, WorkspaceId};
 use crate::input;
 
 mod browser;
-mod editor_panels;
-
-pub(in crate::app) use editor_panels::PendingEditorDrops;
 
 use super::HorizonApp;
 
@@ -21,8 +18,6 @@ enum FileDropScope {
 
 #[derive(Clone, Copy)]
 struct FileDropView {
-    canvas_rect: Rect,
-    workspace_id: Option<WorkspaceId>,
     fullscreen_panel: Option<PanelId>,
     scope: FileDropScope,
 }
@@ -52,17 +47,12 @@ impl TerminalDropTarget {
             Self::Explicit(panel_id) | Self::Fallback(panel_id) => panel_id,
         }
     }
-
-    const fn is_explicit(self) -> bool {
-        matches!(self, Self::Explicit(_))
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum FileDropHighlight {
     Panel(PanelId),
     Browser(PanelId),
-    Workspace(WorkspaceId),
 }
 
 impl HorizonApp {
@@ -86,37 +76,43 @@ impl HorizonApp {
     }
 
     pub(super) fn handle_root_file_drop(&mut self, ctx: &Context) {
-        let workspace_id = self.board.active_workspace;
         let fullscreen_panel = self
             .fullscreen_panel
             .filter(|panel_id| self.panel_is_in_root_viewport(*panel_id));
-        self.handle_file_drop_for_viewport(
-            ctx,
-            self.canvas_rect(ctx),
-            workspace_id,
-            fullscreen_panel,
-            FileDropScope::Root,
-        );
+        self.handle_file_drop_for_viewport(ctx, fullscreen_panel, FileDropScope::Root);
     }
 
-    pub(super) fn handle_workspace_file_drop(&mut self, ctx: &Context, workspace_id: WorkspaceId, canvas_rect: Rect) {
+    pub(super) fn handle_workspace_file_drop(&mut self, ctx: &Context, workspace_id: WorkspaceId, _canvas_rect: Rect) {
         let fullscreen_panel = self
             .fullscreen_panel
             .filter(|panel_id| self.panel_is_in_workspace(*panel_id, workspace_id));
-        self.handle_file_drop_for_viewport(
-            ctx,
-            canvas_rect,
-            Some(workspace_id),
-            fullscreen_panel,
-            FileDropScope::Workspace(workspace_id),
-        );
+        self.handle_file_drop_for_viewport(ctx, fullscreen_panel, FileDropScope::Workspace(workspace_id));
+    }
+
+    #[cfg(target_os = "linux")]
+    fn take_wayland_drops(
+        &self,
+        ctx: &Context,
+        viewport_id: egui::ViewportId,
+        dropped: Vec<egui::DroppedFileHandle>,
+    ) -> (Vec<(Vec<egui::DroppedFileHandle>, Pos2)>, Vec<egui::DroppedFileHandle>) {
+        if dropped.is_empty() || !self.observed_keyboard_inputs.is_wayland_backend() {
+            return (Vec::new(), dropped);
+        }
+        let batches = self
+            .observed_keyboard_inputs
+            .take_native_drop_batches(viewport_id, &dropped)
+            .into_iter()
+            .map(|(files, position)| (files, native_drop_position_points(ctx, position)))
+            .collect();
+        let mut remaining = dropped;
+        remaining.retain(|file| !crate::input::ObservedKeyboardInputs::is_native_drop_token(file.path()));
+        (batches, remaining)
     }
 
     fn handle_file_drop_for_viewport(
         &mut self,
         ctx: &Context,
-        canvas_rect: Rect,
-        workspace_id: Option<WorkspaceId>,
         fullscreen_panel: Option<PanelId>,
         scope: FileDropScope,
     ) {
@@ -130,45 +126,29 @@ impl HorizonApp {
         });
 
         let view = FileDropView {
-            canvas_rect,
-            workspace_id,
             fullscreen_panel,
             scope,
         };
         #[cfg(target_os = "linux")]
-        let dropped = if !dropped.is_empty() && self.observed_keyboard_inputs.is_wayland_backend() {
-            let batches = self
-                .observed_keyboard_inputs
-                .take_native_drop_batches(viewport_id, &dropped);
+        let dropped = {
+            let (batches, remaining) = self.take_wayland_drops(ctx, viewport_id, dropped);
+            let handled_wayland = !batches.is_empty();
             for (files, position) in batches {
-                self.handle_completed_file_drop(ctx, view, Some(native_drop_position_points(ctx, position)), &files);
+                self.handle_completed_file_drop(ctx, view, Some(position), &files);
             }
-            let mut remaining = dropped;
-            remaining.retain(|file| !crate::input::ObservedKeyboardInputs::is_native_drop_token(file.path()));
-            if remaining.is_empty() {
+            if handled_wayland && remaining.is_empty() {
                 self.clear_file_drop_state(ctx);
                 return;
             }
             remaining
-        } else {
-            dropped
         };
 
-        // Only query the native cursor during an active drag; on Linux this
-        // opens an X11 connection each call, so skip it when idle.
-        let native_pointer_pos = if hovered || !dropped.is_empty() {
-            native_file_drop_position(ctx)
-        } else {
-            None
-        };
-        let hover_pos = native_pointer_pos.or(pointer_pos);
-
-        if hovered && let Some(pos) = hover_pos {
+        if hovered && let Some(pos) = pointer_pos {
             self.file_hover_positions.insert(viewport_id, pos);
         }
 
         self.file_drop_highlight = if hovered {
-            self.compute_file_drop_highlight(ctx, hover_pos, fullscreen_panel, scope)
+            self.compute_file_drop_highlight(pointer_pos, fullscreen_panel, scope)
         } else {
             None
         };
@@ -177,9 +157,7 @@ impl HorizonApp {
             return;
         }
 
-        let screen_pos = native_pointer_pos
-            .or_else(|| self.file_hover_positions.remove(&viewport_id))
-            .or(pointer_pos);
+        let screen_pos = self.file_hover_positions.remove(&viewport_id).or(pointer_pos);
         self.handle_completed_file_drop(ctx, view, screen_pos, &dropped);
     }
 
@@ -191,33 +169,19 @@ impl HorizonApp {
         dropped: &[egui::DroppedFileHandle],
     ) {
         let FileDropView {
-            canvas_rect,
-            workspace_id,
             fullscreen_panel,
             scope,
         } = view;
         if self.handle_browser_file_drop(ctx, fullscreen_panel, screen_pos, scope, dropped) {
             return;
         }
-        let (editor_drops, non_editor_drops) = partition_dropped_files(dropped);
 
-        if let Some(target) =
-            self.terminal_drop_target(fullscreen_panel, screen_pos, scope, !non_editor_drops.is_empty())
-        {
-            let terminal_drops = match target {
-                TerminalDropTarget::Explicit(_) => dropped,
-                TerminalDropTarget::Fallback(_) => non_editor_drops.as_slice(),
-            };
+        if let Some(target) = self.terminal_drop_target(fullscreen_panel, screen_pos, scope, true) {
             let panel_id = target.panel_id();
-            let handled_terminal_drop = !terminal_drops.is_empty()
-                && (self.maybe_start_ssh_file_drop(panel_id, terminal_drops, ctx.viewport_id())
-                    || self.paste_dropped_paths_into_terminal(panel_id, terminal_drops, true));
-            if handled_terminal_drop && (target.is_explicit() || editor_drops.is_empty()) {
-                return;
+            if !self.maybe_start_ssh_file_drop(panel_id, dropped, ctx.viewport_id()) {
+                self.paste_dropped_paths_into_terminal(panel_id, dropped, true);
             }
         }
-
-        self.open_dropped_editor_files(ctx, canvas_rect, workspace_id, screen_pos, &editor_drops);
     }
 
     fn panel_is_in_root_viewport(&self, panel_id: PanelId) -> bool {
@@ -279,7 +243,6 @@ impl HorizonApp {
 
     fn compute_file_drop_highlight(
         &self,
-        ctx: &Context,
         hover_pos: Option<Pos2>,
         fullscreen_panel: Option<PanelId>,
         scope: FileDropScope,
@@ -291,17 +254,11 @@ impl HorizonApp {
                 .then_some(FileDropHighlight::Browser(panel));
         }
 
-        let all_editor = ctx.input(|input| {
-            let paths: Vec<_> = input.raw.hovered_files.iter().filter_map(|f| f.path.clone()).collect();
-            !paths.is_empty() && paths.iter().all(|p| is_editor_drop_path(p))
-        });
-
         // Fullscreen: only highlight if it is a droppable panel.
         if let Some(panel_id) = fullscreen_panel {
             return match self.panel_drop_hit(panel_id, scope) {
-                TerminalDropHit::Panel => Some(FileDropHighlight::Panel(panel_id)),
-                TerminalDropHit::Body if !all_editor => Some(FileDropHighlight::Panel(panel_id)),
-                _ => None,
+                TerminalDropHit::Panel | TerminalDropHit::Body => Some(FileDropHighlight::Panel(panel_id)),
+                TerminalDropHit::Ignore => None,
             };
         }
 
@@ -315,18 +272,8 @@ impl HorizonApp {
 
         if let Some(panel_id) = hovered_panel {
             match self.panel_drop_hit(panel_id, scope) {
-                TerminalDropHit::Panel => return Some(FileDropHighlight::Panel(panel_id)),
-                TerminalDropHit::Body if !all_editor => return Some(FileDropHighlight::Panel(panel_id)),
-                _ => {}
-            }
-        }
-
-        // Editor files over a workspace highlight the workspace.
-        if all_editor {
-            for &(ws_id, rect) in self.workspace_screen_rects.iter().rev() {
-                if rect.contains(hover_pos) {
-                    return Some(FileDropHighlight::Workspace(ws_id));
-                }
+                TerminalDropHit::Panel | TerminalDropHit::Body => return Some(FileDropHighlight::Panel(panel_id)),
+                TerminalDropHit::Ignore => {}
             }
         }
 
@@ -400,44 +347,6 @@ impl HorizonApp {
             }
         }
     }
-
-    fn open_dropped_editor_files(
-        &mut self,
-        ctx: &Context,
-        canvas_rect: Rect,
-        mut workspace_id: Option<WorkspaceId>,
-        screen_pos: Option<Pos2>,
-        dropped: &[egui::DroppedFileHandle],
-    ) {
-        if let Some(pos) = screen_pos {
-            for &(ws_id, rect) in self.workspace_screen_rects.iter().rev() {
-                if rect.contains(pos) {
-                    workspace_id = Some(ws_id);
-                    break;
-                }
-            }
-        }
-
-        let canvas_position = screen_pos.map(|pos| {
-            let pos = self.screen_to_canvas(canvas_rect, pos);
-            [pos.x, pos.y]
-        });
-
-        // The size of each panel comes from its file, which the coordination
-        // worker reads: the frame that takes the drop never waits for a large
-        // or missing file, and one panel per file opens on the frame that
-        // applies its size, in drop order.
-        for file in dropped {
-            let path = file.path().to_path_buf();
-            if !is_editor_drop_path(&path) {
-                continue;
-            }
-
-            let workspace_id = *workspace_id.get_or_insert_with(|| self.ensure_workspace_visible(ctx));
-            let name = path.file_name().map(|name| name.to_string_lossy().to_string());
-            self.queue_dropped_editor_file(path, workspace_id, canvas_position, name, ctx);
-        }
-    }
 }
 
 #[cfg(target_os = "linux")]
@@ -447,13 +356,6 @@ fn native_drop_position_points(ctx: &Context, [x, y]: [f64; 2]) -> Pos2 {
     // Convert Wayland logical coordinates to this viewport's egui points.
     #[allow(clippy::cast_possible_truncation)]
     egui::pos2(x as f32 * factor, y as f32 * factor)
-}
-
-fn is_editor_drop_path(path: &Path) -> bool {
-    matches!(
-        path.extension().and_then(|ext| ext.to_str()),
-        Some("md" | "markdown" | "txt" | "mdx")
-    )
 }
 
 fn select_terminal_drop_target(
@@ -516,23 +418,6 @@ fn select_terminal_drop_target(
         .map(TerminalDropTarget::Fallback)
 }
 
-fn partition_dropped_files(
-    dropped: &[egui::DroppedFileHandle],
-) -> (Vec<egui::DroppedFileHandle>, Vec<egui::DroppedFileHandle>) {
-    let mut editor_drops = Vec::new();
-    let mut non_editor_drops = Vec::new();
-
-    for file in dropped {
-        if is_editor_drop_path(file.path()) {
-            editor_drops.push(file.clone());
-        } else {
-            non_editor_drops.push(file.clone());
-        }
-    }
-
-    (editor_drops, non_editor_drops)
-}
-
 fn format_dropped_paths_for_terminal(dropped: &[egui::DroppedFileHandle]) -> Option<String> {
     let mut formatted = Vec::new();
 
@@ -581,40 +466,6 @@ impl egui::DroppedFile for ClipboardFile {
     }
 }
 
-fn native_file_drop_position(ctx: &Context) -> Option<Pos2> {
-    // XWayland's root coordinates do not describe a native Wayland surface.
-    #[cfg(target_os = "linux")]
-    if ctx
-        .data(|data| data.get_temp::<bool>(egui::Id::unique("native_wayland_input")))
-        .unwrap_or(false)
-    {
-        return None;
-    }
-    let inner_rect = ctx.input(|input| input.viewport().inner_rect)?;
-    let global_pos = native_cursor_position()?;
-    native_file_drop_local_pos(inner_rect, ctx.pixels_per_point(), global_pos)
-}
-
-fn native_file_drop_local_pos(inner_rect: Rect, pixels_per_point: f32, global_pos: Pos2) -> Option<Pos2> {
-    if !pixels_per_point.is_finite() || pixels_per_point <= 0.0 {
-        return None;
-    }
-
-    let global_pos = Pos2::new(global_pos.x / pixels_per_point, global_pos.y / pixels_per_point);
-    let local_pos = global_pos - inner_rect.min.to_vec2();
-
-    Rect::from_min_size(Pos2::ZERO, inner_rect.size())
-        .contains(local_pos)
-        .then_some(local_pos)
-}
-
-fn native_cursor_position() -> Option<Pos2> {
-    use egui::emath::Numeric as _;
-
-    let (x, y) = horizon_cursor::cursor_position()?;
-    Some(Pos2::new(f32::from_f64(f64::from(x)), f32::from_f64(f64::from(y))))
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -625,78 +476,72 @@ mod tests {
     use crate::app::test_support;
 
     use super::{
-        TerminalDropHit, TerminalDropRects, TerminalDropTarget, format_dropped_paths_for_terminal, is_editor_drop_path,
-        native_cursor_position, native_file_drop_local_pos, partition_dropped_files, select_terminal_drop_target,
+        TerminalDropHit, TerminalDropRects, TerminalDropTarget, format_dropped_paths_for_terminal,
+        select_terminal_drop_target,
     };
 
     #[cfg(target_os = "linux")]
     #[test]
     fn wayland_unmatched_real_paths_survive_synthetic_token_rejection() {
-        let (temp, ctx, mut app) = test_support::test_app_with_startup(horizon_core::StartupDecision::Ephemeral {
+        let (temp, ctx, app) = test_support::test_app_with_startup(horizon_core::StartupDecision::Ephemeral {
             runtime_state: Box::new(horizon_core::RuntimeState::default()),
         });
-        let real = temp.path().join("ordinary.md");
-        let native = temp.path().join("native.md");
+        let real = temp.path().join("ordinary.txt");
+        let native = temp.path().join("native.txt");
         std::fs::write(&real, "ordinary fallback").unwrap();
         std::fs::write(&native, "native input").unwrap();
         let observed = app.observed_keyboard_inputs.clone();
         observed.set_wayland_backend(true);
         observed.native_window_seen(10);
-        let token = observed.native_drop_position(10, [300.0, 200.0], vec![native]).unwrap();
-        ctx.input_mut(|input| {
-            input.raw.dropped_files = vec![
-                test_support::dropped_file("/.horizon-native-drop/999"),
-                test_support::dropped_file(real),
-                test_support::dropped_file(token),
-            ];
-        });
-        let before = app.board.panels.len();
-        app.handle_root_file_drop(&ctx);
-        // Each file is read on the coordination worker, so its panel opens on
-        // a later frame.
-        app.settle_browser_host_io();
-        assert_eq!(app.board.panels.len(), before + 2);
+        let token = observed
+            .native_drop_position(10, [300.0, 200.0], vec![native.clone()])
+            .unwrap();
+        let dropped = vec![
+            test_support::dropped_file("/.horizon-native-drop/999"),
+            test_support::dropped_file(real.clone()),
+            test_support::dropped_file(token),
+        ];
+        let (batches, remaining) = app.take_wayland_drops(&ctx, egui::ViewportId::ROOT, dropped);
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].0.len(), 1);
+        assert_eq!(batches[0].0[0].path(), native.as_path());
+        assert_eq!(batches[0].1, Pos2::new(300.0, 200.0));
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].path(), real.as_path());
     }
 
     #[test]
     #[cfg(target_os = "linux")]
-    fn concurrent_native_drops_in_one_raw_frame_open_five_files() {
-        let (temp, ctx, mut app) = test_support::test_app_with_startup(horizon_core::StartupDecision::Ephemeral {
+    fn concurrent_native_drops_in_one_raw_frame_keep_all_five_batches() {
+        let (temp, ctx, app) = test_support::test_app_with_startup(horizon_core::StartupDecision::Ephemeral {
             runtime_state: Box::new(horizon_core::RuntimeState::default()),
         });
         let paths: Vec<_> = (0..5)
-            .map(|index| temp.path().join(format!("file-{index}.md")))
+            .map(|index| temp.path().join(format!("file-{index}.txt")))
             .collect();
         for path in &paths {
-            std::fs::write(path, "synthetic editor drop").expect("fixture");
+            std::fs::write(path, "synthetic drop").expect("fixture");
         }
         let observed = app.observed_keyboard_inputs.clone();
         observed.set_wayland_backend(true);
         observed.native_window_seen(10);
         observed.native_focus(10, true);
         observed.native_recipient_publisher()(egui::ViewportId::ROOT, 1.0, None);
-        let tokens = paths
-            .into_iter()
+        let tokens: Vec<_> = paths
+            .iter()
             .map(|path| {
                 observed
-                    .native_drop_position(10, [300.0, 200.0], vec![path])
+                    .native_drop_position(10, [300.0, 200.0], vec![path.clone()])
                     .expect("admitted drop")
             })
             .map(test_support::dropped_file)
             .collect();
-        ctx.input_mut(|input| input.raw.dropped_files = tokens);
-        let before = app.board.panels.len();
-        app.handle_root_file_drop(&ctx);
-        // Each file is read on the coordination worker, so its panel opens on
-        // a later frame.
-        app.settle_browser_host_io();
-        assert_eq!(app.board.panels.len(), before + 5);
+        let (batches, remaining) = app.take_wayland_drops(&ctx, egui::ViewportId::ROOT, tokens.clone());
+        assert_eq!(batches.len(), 5);
+        assert!(remaining.is_empty());
         assert!(
             observed
-                .take_native_drop_batches(
-                    egui::ViewportId::ROOT,
-                    &ctx.input(|input| input.raw.dropped_files.clone())
-                )
+                .take_native_drop_batches(egui::ViewportId::ROOT, &tokens)
                 .is_empty()
         );
     }
@@ -717,16 +562,6 @@ mod tests {
         let payload = format_dropped_paths_for_terminal(&dropped).expect("payload");
 
         assert_eq!(payload, "'/tmp/hello world'\"'\"'s.png' ");
-    }
-
-    #[test]
-    fn editor_drop_detection_accepts_supported_extensions_only() {
-        assert!(is_editor_drop_path(std::path::Path::new("/tmp/note.md")));
-        assert!(is_editor_drop_path(std::path::Path::new("/tmp/draft.markdown")));
-        assert!(is_editor_drop_path(std::path::Path::new("/tmp/readme.txt")));
-        assert!(is_editor_drop_path(std::path::Path::new("/tmp/page.mdx")));
-        assert!(!is_editor_drop_path(std::path::Path::new("/tmp/image.png")));
-        assert!(!is_editor_drop_path(std::path::Path::new("/tmp/archive.tar.gz")));
     }
 
     fn hit_fn(ids: &[PanelId]) -> impl FnMut(PanelId) -> TerminalDropHit + '_ {
@@ -1045,38 +880,5 @@ mod tests {
         );
 
         assert_eq!(target, Some(TerminalDropTarget::Explicit(ssh)));
-    }
-
-    #[test]
-    fn partitioning_keeps_mixed_drops_available_for_editor_and_terminal_paths() {
-        let dropped = [
-            test_support::dropped_file("/tmp/note.md"),
-            test_support::dropped_file("/tmp/image.png"),
-        ];
-
-        let (editor_drops, non_editor_drops) = partition_dropped_files(&dropped);
-
-        assert_eq!(editor_drops.len(), 1);
-        assert_eq!(editor_drops[0].path(), std::path::Path::new("/tmp/note.md"));
-        assert_eq!(non_editor_drops.len(), 1);
-        assert_eq!(non_editor_drops[0].path(), std::path::Path::new("/tmp/image.png"));
-    }
-
-    #[test]
-    fn native_file_drop_position_converts_native_pixels_to_points() {
-        let inner_rect = Rect::from_min_size(Pos2::new(100.0, 50.0), egui::vec2(200.0, 100.0));
-        let local_pos = native_file_drop_local_pos(inner_rect, 2.0, Pos2::new(260.0, 140.0));
-
-        assert_eq!(local_pos, Some(Pos2::new(30.0, 20.0)));
-    }
-
-    #[test]
-    fn native_cursor_position_is_queryable_when_supported() {
-        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-        if std::env::var_os("DISPLAY").is_none() {
-            return;
-        }
-
-        let _ = native_cursor_position();
     }
 }

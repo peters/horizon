@@ -1,18 +1,12 @@
 #!/usr/bin/env bash
-# One platform test shard. On Linux, ui, libs, and speech run as separate jobs.
-# ui and speech share the OS cache entry, which only the speech job saves, and
-# only on main. A cold main entry is filled by building the whole workspace in
-# that job before the speech feature, so the saved target is not speech-only.
-# `libs` keeps its own entry and saves it itself: cargo resolves features per
-# selection, so the shared entry was a full match that still recompiled crates.
+# One platform test shard. On Linux and macOS, `ui` and `libs` run as separate
+# jobs over dedicated cache keys (`linux-test` / `linux-test-libs` and
+# `macos-test-ui` / `macos-test-libs`) so each shard restores and saves the
+# exact Cargo feature graph it compiles.
 #
 # `libs` runs the workspace selection excluding horizon-ui with `cargo nextest`,
 # which schedules the tests of every binary in one pool, and adds the doctests
 # that nextest cannot run.
-#
-# macOS runs libs and speech as two jobs over two cache keys. This shard set
-# skips the ui shard: speech runs the same horizon-ui tests with the feature on,
-# and the Linux ui job still tests the build without it.
 set -euo pipefail
 
 shard="${HORIZON_CI_SHARD:?HORIZON_CI_SHARD is required}"
@@ -67,27 +61,12 @@ run_libs() {
     return "$status"
 }
 
-run_speech() {
-    run_cargo test --locked -p horizon-ui --features speech
-}
-
 case "$shard" in
     ui)
         run_ui
         ;;
     libs)
         run_libs
-        ;;
-    speech)
-        # The Linux speech job saves `linux-test`, so only it must fill a cold
-        # one with the whole workspace. A macOS speech job saves only its own
-        # speech graph, so the workspace build there would be thrown away.
-        if [[ "${RUNNER_OS:?RUNNER_OS is required}" == "Linux" &&
-              "${GITHUB_REF:-}" == "refs/heads/main" &&
-              "${HORIZON_CI_CACHE_HIT:-}" != "true" ]]; then
-            run_cargo test --locked --workspace --no-run
-        fi
-        run_speech
         ;;
     *)
         printf 'Unknown CI test shard: %s\n' "$shard" >&2

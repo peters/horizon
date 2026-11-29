@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use serde_yaml::Value;
 
 /// Panel kinds that a later release removed, as they appear in YAML or JSON.
-const RETIRED: [&str; 2] = ["upkeep", "setup_board"];
+const RETIRED: [&str; 5] = ["upkeep", "setup_board", "editor", "git_changes", "usage"];
 
 const KIND: &str = "kind";
 

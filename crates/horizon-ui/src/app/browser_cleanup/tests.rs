@@ -67,16 +67,17 @@ fn host_poll_removes_ended_browsers_from_board_and_saved_state() {
 fn cleanup_clears_fullscreen_and_render_state_without_closing_other_panel_kinds() {
     let (_temp, mut app) = test_support::test_app();
     let workspace = app.board.create_workspace("Synthetic workspace");
-    let editor = app
+    let other = app
         .board
         .create_panel(
             PanelOptions {
-                kind: PanelKind::Editor,
+                kind: PanelKind::Device,
+                command: Some("127.0.0.1:5900".to_string()),
                 ..PanelOptions::default()
             },
             workspace,
         )
-        .expect("editor");
+        .expect("device panel");
     let stopped = browser(&mut app, workspace, 100, BrowserStatus::Stopped { code: Some(1) }, true);
     app.board.focus(stopped);
     app.fullscreen_panel = Some(stopped);
@@ -87,8 +88,8 @@ fn cleanup_clears_fullscreen_and_render_state_without_closing_other_panel_kinds(
     app.poll_browser_create_requests(&egui::Context::default());
 
     assert_eq!(app.fullscreen_panel, None);
-    assert_eq!(app.board.focused, Some(editor));
-    assert!(app.board.panel(editor).is_some());
+    assert_eq!(app.board.focused, Some(other));
+    assert!(app.board.panel(other).is_some());
     assert!(!app.panel_screen_rects.contains_key(&stopped));
     assert!(!app.terminal_body_screen_rects.contains_key(&stopped));
     assert!(!app.panel_render_caches.browser_ui_state.contains_key(&stopped));

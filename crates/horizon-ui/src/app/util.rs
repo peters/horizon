@@ -73,33 +73,6 @@ pub(super) fn format_relative_time(timestamp_millis: i64) -> String {
     format!("active {}d ago", age.as_secs() / (60 * 60 * 24))
 }
 
-/// The size of an editor panel whose file Horizon cannot read.
-pub(super) const EDITOR_PANEL_FALLBACK_SIZE: [f32; 2] = [520.0, 400.0];
-
-/// The size an editor panel needs for the text of `path`, which this call
-/// reads: it runs on the coordination worker, never on the UI thread.
-pub(super) fn editor_panel_size_for_file(path: &std::path::Path) -> [f32; 2] {
-    const CHAR_W: f32 = 8.0;
-    const LINE_H: f32 = 20.0;
-    const PAD: f32 = 80.0;
-    const MIN_W: f32 = 400.0;
-    const MIN_H: f32 = 280.0;
-    const MAX_W: f32 = 900.0;
-    const MAX_H: f32 = 800.0;
-
-    let Ok(content) = std::fs::read_to_string(path) else {
-        return EDITOR_PANEL_FALLBACK_SIZE;
-    };
-
-    let line_count = content.lines().count().max(1);
-    let max_line_len = content.lines().map(str::len).max().unwrap_or(40);
-
-    let w = (usize_to_f32(max_line_len) * CHAR_W + PAD).clamp(MIN_W, MAX_W);
-    let h = (usize_to_f32(line_count) * LINE_H + PAD).clamp(MIN_H, MAX_H);
-
-    [w, h]
-}
-
 pub(super) fn paint_canvas_glow(ui: &mut egui::Ui) {
     let rect = ui.max_rect();
     let painter = ui.painter();

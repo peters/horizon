@@ -11,15 +11,58 @@ use serde::Deserialize;
 use crate::agent_definition;
 use crate::agent_work::ResumePolicy;
 use crate::agents::{AGENT_WORKING_SCAN_ROWS, AgentStatus, is_agent_working_line};
-use crate::editor::{MarkdownEditor, PanelContent};
+use crate::browser::BrowserPanelState;
 use crate::error::Result;
-use crate::git_changes::DiffViewer;
 use crate::runtime_state::{AgentSessionBinding, PanelTemplateRef, RemoteWorkspaceReference};
 use crate::ssh::{SshConnection, SshConnectionStatus};
 use crate::terminal::Terminal;
-#[cfg(test)]
-use crate::usage_dashboard::UsageDashboard;
 use crate::workspace::WorkspaceId;
+
+pub enum PanelContent {
+    Terminal(Terminal),
+    Browser(Box<BrowserPanelState>),
+    Device(crate::DevicePanelState),
+}
+
+impl PanelContent {
+    #[must_use]
+    pub fn device(&self) -> Option<&crate::DevicePanelState> {
+        match self {
+            Self::Device(device) => Some(device),
+            Self::Terminal(_) | Self::Browser(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn terminal(&self) -> Option<&Terminal> {
+        match self {
+            Self::Terminal(t) => Some(t),
+            Self::Browser(_) | Self::Device(_) => None,
+        }
+    }
+
+    pub fn terminal_mut(&mut self) -> Option<&mut Terminal> {
+        match self {
+            Self::Terminal(t) => Some(t),
+            Self::Browser(_) | Self::Device(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn browser(&self) -> Option<&BrowserPanelState> {
+        match self {
+            Self::Browser(b) => Some(b),
+            Self::Terminal(_) | Self::Device(_) => None,
+        }
+    }
+
+    pub fn browser_mut(&mut self) -> Option<&mut BrowserPanelState> {
+        match self {
+            Self::Browser(b) => Some(b),
+            Self::Terminal(_) | Self::Device(_) => None,
+        }
+    }
+}
 
 use self::spawn::spawn_panel;
 #[cfg(test)]
@@ -55,9 +98,6 @@ pub enum PanelKind {
     Pi,
     Grok,
     Command,
-    Editor,
-    GitChanges,
-    Usage,
     Browser,
     Device,
 }
@@ -66,14 +106,6 @@ impl PanelKind {
     #[must_use]
     pub fn is_agent(self) -> bool {
         agent_definition(self).is_some()
-    }
-
-    /// Whether this panel owns a text-input surface that can receive typed
-    /// or dictated text. Terminal-backed panels write to their PTY; editor
-    /// panels insert at the caret; browser panels dispatch through CDP.
-    #[must_use]
-    pub const fn accepts_text_input(self) -> bool {
-        !matches!(self, Self::GitChanges | Self::Usage | Self::Device)
     }
 
     #[must_use]
@@ -96,9 +128,6 @@ impl PanelKind {
             Self::Shell => "Shell",
             Self::Ssh => "SSH",
             Self::Command => "Command",
-            Self::Editor => "Editor",
-            Self::GitChanges => "Git Changes",
-            Self::Usage => "Usage",
             Self::Browser => "Browser",
             Self::Device => "Device",
             Self::Codex | Self::Claude | Self::OpenCode | Self::Gemini | Self::KiloCode | Self::Pi | Self::Grok => {
@@ -349,17 +378,6 @@ impl Panel {
         self.agent_status
     }
 
-    /// Convenience accessor for the editor content (if this panel holds one).
-    #[must_use]
-    pub fn editor(&self) -> Option<&MarkdownEditor> {
-        self.content.editor()
-    }
-
-    /// Mutable accessor for the editor content.
-    pub fn editor_mut(&mut self) -> Option<&mut MarkdownEditor> {
-        self.content.editor_mut()
-    }
-
     /// Convenience accessor for the browser content (if this panel holds one).
     #[must_use]
     pub fn browser(&self) -> Option<&crate::browser::BrowserPanelState> {
@@ -394,7 +412,9 @@ impl Panel {
     /// The read-only device viewer target, when this is a device panel.
     #[must_use]
     pub fn device(&self) -> Option<&crate::DevicePanelState> {
-        self.content.device()
+        (self.kind == PanelKind::Device)
+            .then(|| self.content.device())
+            .flatten()
     }
 
     /// Supplied machine labels survive an inert cloud restore placeholder.
@@ -404,21 +424,10 @@ impl Panel {
             .and_then(|device| device.identity.as_ref())
             .or(self.disconnected_device_identity.as_ref())
     }
-
-    /// Convenience accessor for the git changes content (if this panel holds one).
-    #[must_use]
-    pub fn git_changes(&self) -> Option<&DiffViewer> {
-        self.content.git_changes()
-    }
-
-    /// Mutable accessor for the git changes content.
-    pub fn git_changes_mut(&mut self) -> Option<&mut DiffViewer> {
-        self.content.git_changes_mut()
-    }
 }
 
 impl Panel {
-    /// Spawn a new panel — either a PTY-backed terminal or a markdown editor.
+    /// Spawn a new panel — terminal, browser, or VNC device viewer.
     ///
     /// # Errors
     ///
@@ -705,8 +714,7 @@ impl Panel {
     pub fn request_shutdown(&mut self) {
         match &mut self.content {
             PanelContent::Terminal(terminal) => terminal.request_shutdown(),
-            PanelContent::Editor(editor) => editor.save_if_dirty(),
-            PanelContent::GitChanges(_) | PanelContent::Usage(_) | PanelContent::Device(_) => {}
+            PanelContent::Device(_) => {}
             PanelContent::Browser(browser) => browser.request_shutdown(),
         }
     }
@@ -726,11 +734,7 @@ impl Panel {
     pub fn wait_for_shutdown(&mut self, timeout: Duration) -> bool {
         match &mut self.content {
             PanelContent::Terminal(terminal) => terminal.wait_for_shutdown(timeout),
-            PanelContent::Editor(editor) => {
-                editor.save_if_dirty();
-                true
-            }
-            PanelContent::GitChanges(_) | PanelContent::Usage(_) | PanelContent::Device(_) => true,
+            PanelContent::Device(_) => true,
             PanelContent::Browser(browser) => browser.shutdown_with_timeout(timeout),
         }
     }
@@ -739,11 +743,7 @@ impl Panel {
     pub fn shutdown_with_timeout(&mut self, timeout: Duration) -> bool {
         match &mut self.content {
             PanelContent::Terminal(terminal) => terminal.shutdown_with_timeout(timeout),
-            PanelContent::Editor(editor) => {
-                editor.save_if_dirty();
-                true
-            }
-            PanelContent::GitChanges(_) | PanelContent::Usage(_) | PanelContent::Device(_) => true,
+            PanelContent::Device(_) => true,
             PanelContent::Browser(browser) => browser.shutdown_with_timeout(timeout),
         }
     }
@@ -839,9 +839,8 @@ mod tests {
 
     use super::{
         AGENT_PANEL_SCROLLBACK_LIMIT, AgentLaunchContext, AgentSessionBinding, AgentStatus,
-        DEFAULT_PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId, PanelKind, PanelLayout, PanelResume,
-        UsageDashboard, WorkspaceId, kitty_keyboard_for_kind, platform_default_shell, resolve_launch_command,
-        scrollback_limit_for_kind,
+        DEFAULT_PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId, PanelKind, PanelLayout, PanelResume, WorkspaceId,
+        kitty_keyboard_for_kind, platform_default_shell, resolve_launch_command, scrollback_limit_for_kind,
     };
     use crate::ssh::SshConnection;
 
@@ -852,13 +851,19 @@ mod tests {
             remote_workspace: None,
             title: title.to_string(),
             terminal_title: terminal_title.to_string(),
-            kind: PanelKind::Usage,
+            kind: PanelKind::Device,
             resume: PanelResume::Fresh,
             work_resume: crate::agent_work::ResumePolicy::default(),
             layout: PanelLayout::default(),
             visible: true,
             workspace_id: WorkspaceId(1),
-            content: PanelContent::Usage(UsageDashboard::new()),
+            content: PanelContent::Device(crate::DevicePanelState {
+                target: crate::DeviceViewTarget::parse("127.0.0.1:5900").expect("loopback target"),
+                input: crate::DeviceInput::default(),
+                identity: None,
+                connect_on_start: false,
+                ssh_tunnel: None,
+            }),
             transient: false,
             disconnected_browser_profile: None,
             disconnected_device_identity: None,
@@ -1049,23 +1054,6 @@ mod tests {
         assert!(PanelKind::Pi.is_agent());
         assert!(PanelKind::Pi.supports_session_binding());
         assert_eq!(PanelKind::Pi.display_name(), "Pi");
-    }
-
-    #[test]
-    fn text_panels_accept_dictation() {
-        for kind in [
-            PanelKind::Shell,
-            PanelKind::Ssh,
-            PanelKind::Codex,
-            PanelKind::Command,
-            PanelKind::Browser,
-            PanelKind::Editor,
-        ] {
-            assert!(kind.accepts_text_input(), "kind {kind:?} must accept text input");
-        }
-        for kind in [PanelKind::GitChanges, PanelKind::Usage] {
-            assert!(!kind.accepts_text_input(), "kind {kind:?} must reject text input");
-        }
     }
 
     #[test]

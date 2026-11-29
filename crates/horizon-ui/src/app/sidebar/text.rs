@@ -230,6 +230,6 @@ mod tests {
             panel_spoken(PanelKind::Claude, "Fix sync", true),
             "Claude: Fix sync, working"
         );
-        assert_eq!(panel_spoken(PanelKind::Editor, "notes.md", false), "Editor: notes.md");
+        assert_eq!(panel_spoken(PanelKind::Browser, "Docs", false), "Browser: Docs");
     }
 }

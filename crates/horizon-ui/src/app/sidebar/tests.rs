@@ -54,7 +54,7 @@ fn sidebar_entry(id: horizon_core::PanelId, is_focused: bool) -> SidebarPanelEnt
         id,
         title: "panel".to_string(),
         label: "panel".to_string(),
-        kind: horizon_core::PanelKind::Editor,
+        kind: horizon_core::PanelKind::Device,
         is_focused,
         working: false,
     }
@@ -63,8 +63,8 @@ fn sidebar_entry(id: horizon_core::PanelId, is_focused: bool) -> SidebarPanelEnt
 fn editor_panel_options(name: &str) -> horizon_core::PanelOptions {
     horizon_core::PanelOptions {
         name: Some(name.to_string()),
-        kind: horizon_core::PanelKind::Editor,
-        command: Some("seed".to_string()),
+        kind: horizon_core::PanelKind::Device,
+        command: Some("127.0.0.1:5900".to_string()),
         ..horizon_core::PanelOptions::default()
     }
 }

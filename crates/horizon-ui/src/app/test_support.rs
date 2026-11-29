@@ -90,7 +90,8 @@ pub(super) fn editor_panel_state(local_id: &str, position: [f32; 2]) -> PanelSta
     PanelState {
         local_id: local_id.to_string(),
         name: format!("{local_id} notes"),
-        kind: PanelKind::Editor,
+        kind: PanelKind::Device,
+        command: Some("127.0.0.1:5900".to_string()),
         position: Some(position),
         size: Some([320.0, 220.0]),
         ..PanelState::default()

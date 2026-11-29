@@ -709,11 +709,12 @@ mod tests {
     fn a_create_left_to_its_work_by_a_session_switch_is_not_one_of_the_restored_panel() {
         let (_temp, mut app) = test_app();
         let workspace = app.board.create_workspace("alpha");
-        let editor = PanelOptions {
-            kind: PanelKind::Editor,
+        let panel_options = PanelOptions {
+            kind: PanelKind::Device,
+            command: Some("127.0.0.1:5900".to_string()),
             ..PanelOptions::default()
         };
-        let panel = app.board.create_panel(editor, workspace).expect("panel");
+        let panel = app.board.create_panel(panel_options, workspace).expect("panel");
         let local_id = app.board.panel(panel).expect("panel").local_id.clone();
         let saved = horizon_core::RuntimeState::from_board(
             &app.board,

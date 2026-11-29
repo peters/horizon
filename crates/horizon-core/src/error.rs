@@ -17,14 +17,8 @@ pub enum Error {
     #[error("the board of session {session_id} is not one this Horizon can read: {reason}")]
     UnreadableBoard { session_id: String, reason: String },
 
-    #[error("Editor error: {0}")]
-    Editor(String),
-
     #[error("Browser error: {0}")]
     Browser(String),
-
-    #[error("Git error: {0}")]
-    Git(String),
 
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),

@@ -285,8 +285,9 @@ fn duplicated_sessions_regenerate_browser_artifact_ids() {
                 },
                 PanelState {
                     local_id: editor_id.clone(),
-                    name: "Editor".to_string(),
-                    kind: PanelKind::Editor,
+                    name: "Device".to_string(),
+                    kind: PanelKind::Device,
+                    command: Some("127.0.0.1:5900".to_string()),
                     ..PanelState::default()
                 },
             ],
@@ -311,8 +312,8 @@ fn duplicated_sessions_regenerate_browser_artifact_ids() {
         .expect("duplicated browser");
     let duplicated_editor = panels
         .iter()
-        .find(|panel| panel.kind == PanelKind::Editor)
-        .expect("duplicated editor");
+        .find(|panel| panel.kind == PanelKind::Device)
+        .expect("duplicated device");
 
     assert_ne!(duplicated_browser.local_id, browser_id);
     assert_eq!(duplicated_browser.browser_url.as_deref(), Some("https://example.com"));

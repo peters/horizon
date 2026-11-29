@@ -9,11 +9,7 @@ mod config_migration;
 pub mod config_store;
 mod device;
 pub mod dir_search;
-mod editor;
 mod error;
-pub mod git_changes;
-pub mod git_status;
-pub mod git_watcher;
 mod horizon_home;
 mod layout;
 mod local_store;
@@ -26,14 +22,9 @@ mod runtime_state;
 pub mod search;
 mod session_store;
 mod shortcuts;
-pub mod speech_config;
-pub use speech_config::validate_speech_hotkey;
-pub mod speech_model;
 mod ssh;
 mod terminal;
 mod transcript;
-mod usage_dashboard;
-mod usage_stats;
 mod util;
 mod view;
 mod workspace;
@@ -50,20 +41,16 @@ pub use board::{
 };
 pub use config::{
     AppearanceConfig, AppearanceTheme, BrowserHostConfig, Config, FeaturesConfig, OverlaysConfig, PresetConfig,
-    RemoteHostsConfig, ShortcutsConfig, SpeechBackend, SpeechConfig, SpeechHotkeyMode, SpeechProfile, SpeechTask,
-    TerminalConfig, WindowConfig, WorkspaceConfig, browser_host, browser_mcp_args, configure_browser_host,
+    RemoteHostsConfig, ShortcutsConfig, TerminalConfig, WindowConfig, WorkspaceConfig, browser_host, browser_mcp_args,
+    configure_browser_host,
 };
 pub use device::{DeviceInput, DevicePanelState, DeviceViewTarget};
-pub use editor::{MarkdownEditor, PanelContent, PreviewMode};
 pub use error::{Error, Result};
-pub use git_changes::DiffViewer;
-pub use git_status::{DiffHunk, DiffLine, DiffLineKind, FileChange, FileDiff, FileStatus, GitStatus};
-pub use git_watcher::GitWatcher;
 pub use horizon_home::{HorizonHome, HorizonHomeError, browser_mcp_executable};
 pub use local_store::{codex_home_dir, grok_home_dir, user_home_dir};
 pub use panel::{
-    CloudWait, DEFAULT_PANEL_SIZE, PANEL_SCROLLBACK_LIMIT, Panel, PanelId, PanelKind, PanelLayout, PanelOptions,
-    PanelResume, browser_actor,
+    CloudWait, DEFAULT_PANEL_SIZE, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId, PanelKind, PanelLayout,
+    PanelOptions, PanelResume, browser_actor,
 };
 pub use remote_hosts::{
     RemoteHost, RemoteHostCatalog, RemoteHostConnectionHistoryEntry, RemoteHostConnectionSummary, RemoteHostSources,
@@ -85,8 +72,6 @@ pub use shortcuts::{AppShortcuts, ShortcutBinding, ShortcutKey, ShortcutModifier
 pub use ssh::{DiscoveredSshHost, SshConnection, SshConnectionStatus, discover_ssh_hosts};
 pub use terminal::{ClipboardTarget, ClipboardWrite, Terminal, open_url};
 pub use transcript::PanelTranscript;
-pub use usage_dashboard::UsageDashboard;
-pub use usage_stats::{DailyUsage, ToolUsage, UsageSnapshot, format_cost, format_tokens};
 pub use util::truncate_chars;
 pub use view::{CanvasViewState, DEFAULT_CANVAS_ZOOM, MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM, clamp_canvas_zoom};
 pub use workspace::{WORKSPACE_COLORS, Workspace, WorkspaceId};

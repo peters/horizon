@@ -9,12 +9,13 @@ fn unchanged_picker_repaints_reuse_options_and_relevant_changes_rebuild_them() {
         .board
         .create_panel(
             horizon_core::PanelOptions {
-                kind: horizon_core::PanelKind::Editor,
+                kind: horizon_core::PanelKind::Device,
+                command: Some("127.0.0.1:5900".into()),
                 ..Default::default()
             },
             workspace,
         )
-        .expect("editor fixture");
+        .expect("panel fixture");
     app.board.panel_mut(owner).expect("panel").kind = horizon_core::PanelKind::Codex;
     let before = AgentSessionCatalog::pending_deletion_revision();
     assert!(app.picker_options_update(&ctx, owner).is_some());

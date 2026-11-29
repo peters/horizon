@@ -178,7 +178,6 @@ mod tests {
         )?;
         assert!(panel.terminal().is_none());
         assert!(panel.browser().is_none());
-        assert!(!panel.kind.accepts_text_input());
         assert!(!panel.kind.is_agent());
         assert_eq!(panel.launch_command.as_deref(), Some("127.0.0.1:5900"));
         assert!(panel.device().is_some_and(|device| device.connect_on_start));

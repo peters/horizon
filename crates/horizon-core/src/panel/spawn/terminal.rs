@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::agents::AgentStatus;
-use crate::editor::PanelContent;
 use crate::error::Result;
+use crate::panel::PanelContent;
 use crate::runtime_state::{AgentSessionBinding, PanelTemplateRef, RemoteWorkspaceReference, new_local_id};
 use crate::ssh::{SshConnection, SshConnectionStatus};
 use crate::terminal::{Terminal, TerminalSpawnOptions};

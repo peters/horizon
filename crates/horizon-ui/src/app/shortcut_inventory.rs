@@ -2,7 +2,7 @@ use horizon_core::{AppShortcuts, ShortcutBinding};
 
 use crate::terminal_widget::SSH_RECONNECT_SHORTCUT;
 
-const GLOBAL_SHORTCUT_COUNT: usize = 19;
+const GLOBAL_SHORTCUT_COUNT: usize = 18;
 
 pub(crate) fn global_shortcut_bindings(shortcuts: &AppShortcuts) -> [ShortcutBinding; GLOBAL_SHORTCUT_COUNT] {
     [
@@ -23,7 +23,6 @@ pub(crate) fn global_shortcut_bindings(shortcuts: &AppShortcuts) -> [ShortcutBin
         shortcuts.fullscreen_panel,
         shortcuts.exit_fullscreen_panel,
         shortcuts.fullscreen_window,
-        shortcuts.save_editor,
         shortcuts.search,
     ]
 }
@@ -81,16 +80,6 @@ mod tests {
                 ShortcutModifiers::MAC_CMD.plus(ShortcutModifiers::SHIFT),
                 ShortcutKey::Letter('R'),
             ),
-            ..horizon_core::AppShortcuts::default()
-        };
-
-        assert!(ssh_reconnect_shortcut_conflicts(&shortcuts));
-    }
-
-    #[test]
-    fn save_editor_shortcut_conflict_disables_local_ssh_reconnect() {
-        let shortcuts = horizon_core::AppShortcuts {
-            save_editor: SSH_RECONNECT_SHORTCUT,
             ..horizon_core::AppShortcuts::default()
         };
 

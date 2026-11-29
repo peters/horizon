@@ -264,13 +264,14 @@ fn sidebar_search_field_is_above_the_sidebar_and_accepts_pointer_input() {
         .board
         .create_panel(
             horizon_core::PanelOptions {
-                kind: horizon_core::PanelKind::Editor,
+                kind: horizon_core::PanelKind::Device,
+                command: Some("127.0.0.1:5900".into()),
                 name: Some("Movable".into()),
                 ..Default::default()
             },
             current,
         )
-        .expect("editor panel");
+        .expect("panel");
     let destination = app.board.create_workspace("Destination");
     app.board.focus(panel);
     app.sidebar_visible = true;

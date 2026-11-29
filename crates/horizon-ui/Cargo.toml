@@ -11,12 +11,6 @@ repository.workspace = true
 [features]
 default = []
 trace-profiling = ["horizon-core/trace-profiling", "profiling/profile-with-tracing"]
-# Opt-in speech input (mic button + push-to-talk hotkey). CPU-only inference
-# by default; add one of the GPU variants below to compile a GPU backend in.
-# Backend selection at runtime stays automatic with CPU fallback either way.
-speech = ["dep:transcribe-cpp", "dep:cpal"]
-speech-cuda = ["speech", "transcribe-cpp/cuda"]
-speech-vulkan = ["speech", "transcribe-cpp/vulkan"]
 
 [[bin]]
 name = "horizon"
@@ -33,7 +27,6 @@ thiserror.workspace = true
 horizon-browser-mcp.workspace = true
 horizon-core.workspace = true
 zeroize.workspace = true
-horizon-cursor.workspace = true
 eframe.workspace = true
 # `bytemuck` lets VNC pixels become a texture image without a copy.
 egui = { workspace = true, features = ["bytemuck"] }
@@ -51,11 +44,8 @@ toml_edit.workspace = true
 tempfile.workspace = true
 png.workspace = true
 alacritty_terminal.workspace = true
-egui_commonmark.workspace = true
 arboard.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "process", "sync"] }
-transcribe-cpp = { workspace = true, optional = true }
-cpal = { workspace = true, optional = true }
 
 [dev-dependencies]
 horizon-browser = { workspace = true, features = ["test-support"] }

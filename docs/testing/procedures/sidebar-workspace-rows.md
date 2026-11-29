@@ -42,7 +42,7 @@ the hovered or focused row.
 - A private configuration with `features: {sidebar_accordion: true}` and these
   workspaces:
   - `Checkout redesign`: a Claude Code panel that runs the script and works,
-    and an editor panel `notes.md`.
+    and a shell panel `shell`.
   - `billing-service`: a command panel that prints one line and waits.
   - `Horizon`: two Claude Code panels that work, one Claude Code panel that is
     idle, and a VNC viewer.
