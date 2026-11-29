@@ -101,7 +101,7 @@ python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(*(c.execut
 5. Do [S03](cloud-panels/s-test-fixture.md#63-s03--show-the-fixture-in-a-device-panel)
    and [S04](cloud-panels/s-test-fixture.md#64-s04--make-sure-that-the-frozen-candidate-runs).
 
-   Result: A Device panel shows a live view. The `horizon` child is the frozen candidate.
+   Result: A VNC viewer shows a live view. The `horizon` child is the frozen candidate.
 
 ## 6. Tasks
 
@@ -277,7 +277,7 @@ python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(*(c.execut
 
    Result: The candidate starts with `--ephemeral`. The output shows a `vnc_address`.
 
-2. Show the fixture in a Device panel. Move a panel with its title bar.
+2. Show the fixture in a VNC viewer. Move a panel with its title bar.
 
    Result: The panel shows at the new position.
 
@@ -305,9 +305,9 @@ python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(*(c.execut
 
    Result: The fixture stops its child processes.
 
-3. Close the Device panels of this run with `device_panel` operation `close`.
+3. Close any external VNC viewers opened for this run.
 
-   Result: No Device panel of this run stays open.
+   Result: No VNC viewer of this run stays open.
 
 4. Remove `<run>`.
 

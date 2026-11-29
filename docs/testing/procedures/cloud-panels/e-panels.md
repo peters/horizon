@@ -230,26 +230,7 @@ real request.
 
    Result: The label names the agent that controls the page.
 
-### 6.5 E05 — Open a live desktop viewer
-
-1. On the card of `smoke-a`, open the details with the chevron, click **Connections**
-   and then click **Add desktop viewer** in **Access**.
-
-   Result: A Device panel opens in the cloud and shows the worker desktop.
-
-2. In the Claude Code panel, ask the agent to take a device screenshot of the worker desktop.
-
-   Result: The agent reports a screenshot. The Device panel continues to show the desktop.
-
-3. Examine **Interact** in the Device panel.
-
-   Result: **Interact** is disabled. The panel shows `View only: the VNC server of this desktop ignores mouse and keyboard input`.
-
-4. Click on the image in the Device panel.
-
-   Result: The worker desktop does not change. The Device panel only shows the desktop.
-
-### 6.6 E06 — Open the Editor and Usage panels
+### 6.5 E06 — Open the Editor and Usage panels
 
 1. In `smoke-a`, open the panel picker as in E01.
 
@@ -324,9 +305,9 @@ real request.
 
    Result: The list contains `horizon-cloud-companions` and `horizon-local-network`.
 
-2. Examine the same list for the browser and desktop servers.
+2. Examine the same list for the browser server.
 
-   Result: The list contains `horizon-browser` and `horizon-device`.
+   Result: The list contains `horizon-browser`.
 
 3. In the Claude Code panel, type `/mcp`.
 

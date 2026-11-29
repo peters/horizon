@@ -288,7 +288,7 @@ GPU profile requires GPU capacity; a CPU result cannot qualify that lane.
 
 - For implementation work, create a focused branch in a separate worktree from fresh `origin/main` unless the user explicitly asks to use the current checkout. Keep unrelated files in the primary checkout untouched.
 - Apply [Validation by changed inputs](#validation-by-changed-inputs) before the PR opens and after each change.
-  Complete applicable local UI smoke, including the PR GIF described under [Isolated UI Testing Through Horizon Native VNC](#isolated-ui-testing-through-horizon-native-vnc), before the PR opens.
+  Complete applicable local UI smoke, including the PR GIF described under [Isolated UI Testing](#isolated-ui-testing), before the PR opens.
   Complete required cross-machine smoke before final readiness. Apply the same input comparison before reuse of smoke results.
 - Self-review the complete diff once, fix the findings and run the affected checks before the first push. Show the diff summary and relevant hunks to `peters`. After that, use the upstream automatic PR review and validate fixes without another full self-review round. Do not start a local review agent or CLI review.
 - The review reads the rules in `docs/review/`. [`docs/review/README.md`](docs/review/README.md) lists them: `review-scope.md` sets what a review reports, and each page in `trust-boundaries/` states the boundary of the subsystem that its `applyTo` globs match.
@@ -429,7 +429,7 @@ authorize real-TV use, change UI smoke requirements, or replace PR review/CI.
 
 ### Isolated UI Testing
 
-- Run interactive Horizon UI tests on a task-owned isolated desktop with private application state so automation cannot interfere with the developer's active desktop or Horizon sessions. Unit tests, headless integration tests, and static checks do not need an isolated desktop.
+- Run interactive Horizon UI tests on a task-owned isolated desktop with private application state so automation cannot interfere with the developer's active desktop or Horizon sessions. On Linux, use the [local isolated desktop fixture](scripts/device-smoke/README.md#isolated-desktop-fixture) (`python3 scripts/device-smoke/serve.py --native-view`) and connect an external VNC viewer to the `vnc_address` in `lab.json` when watching live. Unit tests, headless integration tests, and static checks do not need an isolated desktop.
 - Run parallel application scenarios on distinct task-owned displays, ports, private state, and evidence directories. Freeze candidate executables before launching and verify the actual application child PID and executable hash.
 - Keep internal application names, workflows, screenshots, videos, and operational details out of public issues, PRs, logs, and attachments. Public demonstrations use generic synthetic fixtures only.
 - Browser-page interaction uses the `horizon-browser` skill's public `browser_*` tools.

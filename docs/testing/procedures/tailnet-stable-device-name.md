@@ -65,7 +65,7 @@ address. Thus, cloud B reaches the server, but the public network does not.
 
 1. Start the candidate on an isolated desktop with a live view.
 
-   Result: The Device panel shows the candidate and the frames advance.
+   Result: The VNC viewer shows the candidate and the frames advance.
 
 2. In **New cloud**, select the test tailnet for cloud A on Hetzner.
 
@@ -283,7 +283,7 @@ address. Thus, cloud B reaches the server, but the public network does not.
 
    Result: The tailnet has no device from this run.
 
-5. Close the Device panel of this run and stop the fixture.
+5. Close the VNC viewer of this run and stop the fixture.
 
    Result: The candidate stops. The fixture removes its private state.
 

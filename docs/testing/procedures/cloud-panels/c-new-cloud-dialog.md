@@ -192,9 +192,9 @@ dialog is closed at the start of a task, do steps 1 to 3 of C04 first.
 
    Result: The candidate starts with an ephemeral session. The session is not saved.
 
-2. Open a Device panel for the `vnc_address` of the second fixture.
+2. Open a VNC viewer for the `vnc_address` of the second fixture.
 
-   Result: The Device panel shows a live view.
+   Result: The VNC viewer shows a live view.
 
 3. In the second fixture, open **Menu › Add cloud here**.
 
@@ -213,9 +213,9 @@ dialog is closed at the start of a task, do steps 1 to 3 of C04 first.
 
    Result: The board has no cloud `smoke-unsaved`.
 
-7. Close the Device panel of the second fixture.
+7. Close the VNC viewer of the second fixture.
 
-   Result: The Device panel closes. The second fixture continues.
+   Result: The VNC viewer closes. The second fixture continues.
 
 8. Stop the second fixture with Ctrl-C.
 

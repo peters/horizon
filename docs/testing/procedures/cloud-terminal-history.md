@@ -25,7 +25,7 @@ the panel.
   that attaches cloud panels through `horizon-worker-session`.
 - Platforms: Linux. Provider: Hetzner. RunPod is optional.
 - This procedure does not test these functions:
-  - Browser panels and Device panels of a cloud. They have no terminal.
+  - Browser panels of a cloud. They have no terminal.
   - The parking rules. The [park procedure](cloud-park-attach.md) tests them.
 
 ## 3. Safety
@@ -43,7 +43,7 @@ the panel.
 
 - A frozen Horizon candidate and its SHA-256.
 - The [local device smoke fixture](../../../scripts/device-smoke/README.md),
-  `scripts/device-smoke/serve.py`, with `--native-view`, and a Device panel
+  `scripts/device-smoke/serve.py`, with `--native-view`, and a VNC viewer
   that shows it.
 - A provider API key in the Cloud settings of the test account.
 - A synthetic repository with one commit and no `.horizon/cloud.yml`.
@@ -62,7 +62,7 @@ the panel.
 
 1. Start the fixture with the frozen candidate and a new state directory.
 
-   Result: The fixture output shows a `vnc_address`, and the Device panel shows
+   Result: The fixture output shows a `vnc_address`, and the VNC viewer shows
    a live view of the candidate.
 
 2. In a local shell panel of the fixture, type `seq 1 5000` and push Enter.
@@ -304,7 +304,7 @@ with synthetic agents.
    Result: The card shows that the worker and the managed storage are deleted.
    The provider console or API shows no server, volume or SSH key of the run.
 
-2. Close the Device panel. Stop the fixture with Ctrl+C in its terminal.
+2. Close the VNC viewer. Stop the fixture with Ctrl+C in its terminal.
 
    Result: The fixture stops its child processes and removes its target file.
 

@@ -55,7 +55,7 @@ items:
 - The [local device smoke fixture](../../../scripts/device-smoke/README.md)
   with `--native-view`.
 - A frozen candidate and its SHA-256.
-- A Device panel that shows a live view of the fixture.
+- A VNC viewer that shows a live view of the fixture.
 - A private evidence directory, `<evidence>`, outside the fixture state.
 - A private resource ledger.
 - A cloud settings file, `<settings>`, in the private home of the fixture, with
@@ -94,7 +94,7 @@ items:
 1. Start the fixture with the frozen candidate, a new state directory,
    `PATH=<no-docker-path>` and `DOCKER_HOST=unix:///nonexistent/docker.sock`.
 
-   Result: The Device panel shows the candidate on the isolated desktop.
+   Result: The VNC viewer shows the candidate on the isolated desktop.
 
 2. Start a recorder on the display of the fixture.
 

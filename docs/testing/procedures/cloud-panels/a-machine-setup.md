@@ -268,9 +268,9 @@ Do this task after B02. It needs the synthetic repository.
    Result: A second candidate starts with no cloud settings and a saved session.
    Step 4 needs the saved session.
 
-2. Open a Device panel for the `vnc_address` of the second fixture.
+2. Open a VNC viewer for the `vnc_address` of the second fixture.
 
-   Result: The Device panel shows a live view of the second fixture.
+   Result: The VNC viewer shows a live view of the second fixture.
 
 3. Copy the synthetic repository to the private home of the second fixture.
 
@@ -308,9 +308,9 @@ Do this task after B02. It needs the synthetic repository.
 
    Result: The form closes. No cloud starts. The board has no cloud `smoke-repair`.
 
-10. Close the Device panel of the second fixture.
+10. Close the VNC viewer of the second fixture.
 
-    Result: The Device panel closes. The second fixture continues.
+    Result: The VNC viewer closes. The second fixture continues.
 
 11. Stop the second fixture with Ctrl-C.
 

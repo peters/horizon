@@ -310,15 +310,11 @@ Do steps 8 to 15 for each cloud in the resource ledger that has an active resour
 
     Result: The list is the same as the baseline. Each device that the ledger does not record is unchanged.
 
-### 6.4 X04 — Close the Device panel and stop the fixture
+### 6.4 X04 — Close the VNC viewer and stop the fixture
 
-1. Send the `device_panel` operation `close` for the panel ID from task S03.
+1. Close the external VNC viewer from task S03.
 
-   ```json
-   {"operation":"close","panel_id":"<panel-id>"}
-   ```
-
-   Result: The Device panel closes. The fixture continues.
+   Result: The viewer closes. The fixture continues.
 
 2. Record the owned process IDs from `<state>/lab.json`.
 
@@ -360,23 +356,18 @@ Do steps 8 to 15 for each cloud in the resource ledger that has an active resour
 
    Result: If the output is empty, this task is complete. A run that stopped in A06 or C03 can leave one.
 
-9. For each listed directory, find its Device panel with the `device_panel` operation `list`.
+9. Close any external VNC viewer attached to a second fixture.
 
-   Result: You have the panel ID of the second fixture, if it has one. A
-   completed A06 or C03 closed its panel.
+   Result: No viewer for a second fixture stays open.
 
-10. If the second fixture has a Device panel, send the `device_panel` operation `close` for its panel ID.
-
-    Result: No Device panel of a second fixture stays open.
-
-11. If the second launcher still runs, press Ctrl-C in its terminal.
+10. If the second launcher still runs, press Ctrl-C in its terminal.
 
     Result: No second launcher runs. A completed A06 or C03 stopped its launcher.
 
     > **CAUTION:** DELETE ONLY THE LISTED DIRECTORIES OF THE SECOND FIXTURES. Other
     > directories can hold data of this run or of other people.
 
-12. Delete each listed directory.
+11. Delete each listed directory.
 
     ```sh
     rm -r <run>/fixture-repair <run>/fixture-unsaved 2>/dev/null; ls -d <run>/fixture-* 2>/dev/null

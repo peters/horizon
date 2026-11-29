@@ -94,8 +94,8 @@ pub(super) fn decode(rows: &BTreeMap<String, String>) -> Result<Config> {
         browser: section(rows, "browser")?.unwrap_or(browser),
         remote_hosts: section(rows, "remote_hosts")?.unwrap_or(remote_hosts),
         browser_host: section(rows, "browser_host")?.unwrap_or(browser_host),
-        presets: section(rows, "presets")?.unwrap_or(presets),
-        workspaces: section(rows, "workspaces")?.unwrap_or(workspaces),
+        presets: scrubbed_section(rows, "presets")?.unwrap_or(presets),
+        workspaces: scrubbed_section(rows, "workspaces")?.unwrap_or(workspaces),
     })
 }
 
@@ -108,6 +108,16 @@ fn section<T: DeserializeOwned>(rows: &BTreeMap<String, String>, name: &str) -> 
         return Ok(None);
     };
     serde_json::from_str(data)
+        .map(Some)
+        .map_err(|error| Error::State(format!("settings section {name} cannot be read: {error}")))
+}
+
+fn scrubbed_section<T: DeserializeOwned>(rows: &BTreeMap<String, String>, name: &str) -> Result<Option<T>> {
+    let Some(data) = rows.get(name) else {
+        return Ok(None);
+    };
+    let scrubbed = crate::retired_panel_kinds::without_retired_json(data);
+    serde_json::from_str(&scrubbed)
         .map(Some)
         .map_err(|error| Error::State(format!("settings section {name} cannot be read: {error}")))
 }
@@ -208,5 +218,31 @@ mod tests {
             "the error names the section: {error}"
         );
         assert!(section::<u32>(&stored, "version").is_ok(), "other sections still read");
+    }
+
+    #[test]
+    fn retired_device_presets_and_workspace_panels_are_dropped_on_decode() {
+        let config = Config::default();
+        let mut stored = rows(&config);
+        stored.insert(
+            "presets".to_string(),
+            r#"[{"name":"Lab VNC","kind":"device","command":"127.0.0.1:5900"},{"name":"Shell","kind":"shell"}]"#
+                .to_string(),
+        );
+        stored.insert(
+            "workspaces".to_string(),
+            r#"[{"name":"Work","terminals":[{"name":"Lab","kind":"device","command":"127.0.0.1:5900"},{"name":"Shell","kind":"shell"}]}]"#
+                .to_string(),
+        );
+
+        let decoded = decode(&stored).expect("retired device entries decode cleanly");
+
+        assert_eq!(decoded.presets.len(), 1);
+        assert_eq!(decoded.presets[0].name, "Shell");
+        assert_eq!(decoded.presets[0].kind, PanelKind::Shell);
+        assert_eq!(decoded.workspaces.len(), 1);
+        assert_eq!(decoded.workspaces[0].terminals.len(), 1);
+        assert_eq!(decoded.workspaces[0].terminals[0].name, "Shell");
+        assert_eq!(decoded.workspaces[0].terminals[0].kind, PanelKind::Shell);
     }
 }

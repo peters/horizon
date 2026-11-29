@@ -37,7 +37,7 @@ takes a pasted link. It also proves the keyboard: the arrow keys, **Enter** and
 ## 4. Equipment and preconditions
 
 - The [local device smoke fixture](../../../scripts/device-smoke/README.md)
-  with `--native-view`, and a Device panel with a live view of it.
+  with `--native-view`, and a VNC viewer with a live view of it.
 - A frozen candidate and its SHA-256.
 - In the private home of the fixture, `<home>`:
   - Git checkouts with an `origin` on github.com: `<home>/github/acme/web`
@@ -56,7 +56,7 @@ takes a pasted link. It also proves the keyboard: the arrow keys, **Enter** and
 
 1. Start the fixture with the frozen candidate and a new state directory.
 
-   Result: The Device panel shows the candidate on the isolated desktop.
+   Result: The VNC viewer shows the candidate on the isolated desktop.
 
 2. Click **Cloud** in the toolbar, then **Cloud** in the menu.
 

@@ -39,7 +39,7 @@ applies the origin rules, and that the panel shows a waiting request.
 - Network access to `https://webauthn.io`.
 - The fake authenticator. It is the live test executable of
   `crates/horizon-browser/tests/webauthn_live.rs`.
-- The fixture in `scripts/device-smoke/serve.py` and a live Device panel.
+- The fixture in `scripts/device-smoke/serve.py` and a live VNC viewer.
 
 ## 5. Setup
 
@@ -60,9 +60,9 @@ applies the origin rules, and that the panel shows a waiting request.
 
    Result: The fixture reports its display and `vnc_address`.
 
-4. Open a Device panel for the `vnc_address` with `device_panel`.
+4. Connect an external VNC viewer to `vnc_address` to watch the isolated desktop.
 
-   Result: The Device panel shows frames that advance.
+   Result: The VNC viewer shows frames that advance.
 
 5. Make a directory `authenticator` in the state directory of the fixture.
 
@@ -249,7 +249,7 @@ applies the origin rules, and that the panel shows a waiting request.
 
 ## 8. Cleanup
 
-1. Close the Device panel with `device_panel`.
+1. Close the external VNC viewer.
 2. Stop the fixture with its exact process ID.
 3. Remove the Keycloak container with `docker rm -f passkey-keycloak`.
 

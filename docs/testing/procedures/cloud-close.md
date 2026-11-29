@@ -79,9 +79,9 @@ The dialog shows **Checking the saved cloud record…** until a check finishes.
 
    Result: The fixture output shows a `vnc_address`.
 
-3. Open a Device panel with the `vnc_address`.
+3. Open a VNC viewer with the `vnc_address`.
 
-   Result: The Device panel shows a live view of the candidate.
+   Result: The VNC viewer shows a live view of the candidate.
 
 4. Find the Horizon process of the fixture. Compare the SHA-256 of
    `/proc/<pid>/exe` with the SHA-256 of the frozen candidate.
@@ -301,9 +301,9 @@ Use a new fixture for this task. Change only its private synthetic records.
 
    Result: The fixture stops its processes and removes its private data.
 
-2. Close the Device panel.
+2. Close the VNC viewer.
 
-   Result: The Device panel closes.
+   Result: The VNC viewer closes.
 
 ## 9. Record of results
 

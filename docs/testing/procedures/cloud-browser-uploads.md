@@ -173,7 +173,7 @@ that a person gives to it. It also makes sure of these conditions:
     ```
 
     Result: The fixture output shows a `display` and a `vnc_address`. In the
-    Device panel, the cloud `upload-demo` shows **Ready**. The SHA-256 of
+    VNC viewer, the cloud `upload-demo` shows **Ready**. The SHA-256 of
     `/proc/<pid>/exe` of the fixture Horizon is the value of the frozen
     candidate.
 

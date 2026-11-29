@@ -31,7 +31,7 @@ in an arranged cloud the panels must change places.
 
 - A frozen Horizon candidate and its SHA-256.
 - The local device fixture with `--native-view`.
-- A live Device panel in the current workspace.
+- A live VNC viewer in the current workspace.
 - `xdotool` on the fixture display.
 
 ## 5. Setup
@@ -40,7 +40,7 @@ in an arranged cloud the panels must change places.
 
    Result: The fixture prints a loopback VNC address and its X display.
 
-2. Open that address in a Device panel.
+2. Open that address in a VNC viewer.
 
    Result: The panel shows the isolated Horizon window.
 
@@ -131,7 +131,7 @@ stall gives one batch on your fixture.
 
 ## 8. Cleanup
 
-1. Close the Device panel. Stop the fixture processes that this run started.
+1. Close the VNC viewer. Stop the fixture processes that this run started.
 
    Result: The candidate process stops. The developer desktop does not change.
 

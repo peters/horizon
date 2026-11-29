@@ -178,3 +178,31 @@ fn a_saved_file_is_written_where_the_store_says() {
         None
     );
 }
+
+#[test]
+fn a_store_with_retired_device_presets_and_panels_loads_cleanly() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let store = store_in(root.path());
+    store.save(&Config::default(), None).expect("save");
+    let connection = rusqlite::Connection::open(store.path()).expect("open");
+    connection
+        .execute(
+            "UPDATE settings SET data = ?1 WHERE section = 'presets'",
+            [r#"[{"name":"Lab VNC","kind":"device","command":"127.0.0.1:5900"},{"name":"Shell","kind":"shell"}]"#],
+        )
+        .expect("inject retired device preset");
+    connection
+        .execute(
+            "UPDATE settings SET data = ?1 WHERE section = 'workspaces'",
+            [r#"[{"name":"Work","terminals":[{"name":"Lab","kind":"device","command":"127.0.0.1:5900"},{"name":"Shell","kind":"shell"}]}]"#],
+        )
+        .expect("inject retired device workspace panel");
+    drop(connection);
+
+    let stored = store.load().expect("store loads without damage").expect("exists");
+    assert_eq!(stored.config.presets.len(), 1);
+    assert_eq!(stored.config.presets[0].name, "Shell");
+    assert_eq!(stored.config.workspaces.len(), 1);
+    assert_eq!(stored.config.workspaces[0].terminals.len(), 1);
+    assert_eq!(stored.config.workspaces[0].terminals[0].name, "Shell");
+}

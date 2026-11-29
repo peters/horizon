@@ -216,7 +216,7 @@ offers no bulk stop, and that a parked cloud whose session ends goes to
 
    Result: The card shows that the worker and the managed storage are deleted.
 
-2. Close the Device panel. Stop the fixture with Ctrl+C in its terminal.
+2. Close the VNC viewer. Stop the fixture with Ctrl+C in its terminal.
 
    Result: The fixture stops its child processes and removes its target file.
 

@@ -31,7 +31,7 @@ No step publishes an image, rents a worker or revokes an installed host credenti
 ## 4. Equipment and preconditions
 
 - Candidate source and the supported Rust toolchain.
-- An owned native fixture and public Device panel for the UI lane.
+- An owned native fixture and external VNC viewer for the UI lane.
 - Private settings containing synthetic registry metadata. No compute key or real token.
 
 ## 5. Setup

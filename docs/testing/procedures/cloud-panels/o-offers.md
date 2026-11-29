@@ -112,7 +112,7 @@ a worker below the profile minimum cannot be selected.
    kill -STOP <child-pid>
    ```
 
-   Result: The Device panel shows a static image. Horizon sends no new prices to the worker.
+   Result: The VNC viewer shows a static image. Horizon sends no new prices to the worker.
 
 6. Wait 26 minutes.
 
@@ -124,7 +124,7 @@ a worker below the profile minimum cannot be selected.
    kill -CONT <child-pid>
    ```
 
-   Result: The Device panel shows frames that advance again.
+   Result: The VNC viewer shows frames that advance again.
 
 8. Examine the output in the worker shell.
 

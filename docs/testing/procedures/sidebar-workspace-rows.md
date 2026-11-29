@@ -37,7 +37,7 @@ the hovered or focused row.
 - A frozen candidate and its SHA-256.
 - The [local device smoke fixture](../../../scripts/device-smoke/README.md),
   `scripts/device-smoke/serve.py`, with `--native-view`, and a Horizon host
-  with a Device panel for the fixture.
+  with a VNC viewer for the fixture.
 - A script that acts as an agent. The script sets the terminal title to a
   spinner glyph and a task, for example `◐ Fix the sync timeout`. When it works,
   it shows a line such as `⠼ Working… (12s · esc to interrupt)` at the bottom
@@ -49,15 +49,15 @@ the hovered or focused row.
     and an editor panel `notes.md`.
   - `billing-service`: a command panel that prints one line and waits.
   - `Horizon`: two Claude Code panels that work, one Claude Code panel that is
-    idle, and a Device panel.
+    idle, and a VNC viewer.
   - Six or more other workspaces with one or two panels each.
 
 ## 5. Setup
 
 1. Start the fixture with the candidate and the private configuration. Open a
-   Device panel for its `vnc_address`.
+   VNC viewer for its `vnc_address`.
 
-   Result: The Device panel shows the fixture desktop. The Horizon window shows
+   Result: The VNC viewer shows the fixture desktop. The Horizon window shows
    the sidebar with the header **Workspaces** and the group **This PC**.
 
 ## 6. Tasks
@@ -208,9 +208,9 @@ the hovered or focused row.
    Result: The candidate process exits. Make sure that no process with the
    PID of the candidate remains.
 
-2. Close the Device panel with the `device_panel` operation `close`.
+2. Close the external VNC viewer.
 
-   Result: The Device panel goes away. The viewer connection closes.
+   Result: The VNC viewer goes away. The viewer connection closes.
 
 3. Stop the fixture with Ctrl+C in its terminal.
 

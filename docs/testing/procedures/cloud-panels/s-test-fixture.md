@@ -13,7 +13,7 @@ owner: peters
 ## 1. Purpose
 
 This area makes a frozen candidate and starts it in a persistent launcher. It
-also makes sure that a Device panel shows a live view and that the candidate
+also makes sure that a VNC viewer shows a live view and that the candidate
 child is the frozen candidate.
 
 ## 2. Applicability
@@ -81,33 +81,32 @@ child is the frozen candidate.
 
    Result: The builds of other worktrees cannot change the candidate.
 
-3. Build the candidate, the device tool, the browser CLI and the `cloud_deploy` example.
+3. Build the candidate, the browser CLI and the `cloud_deploy` example.
 
    ```sh
    cargo build -p horizon-ui --bin horizon
-   cargo build -p horizon-device --features cli
    cargo build -p horizon-browser-cli
    cargo build -p horizon-core --example cloud_deploy
    ```
 
-   Result: The four builds finish without an error.
+   Result: The three builds finish without an error.
 
-4. Copy the four executables to `<run>/bin`.
+4. Copy the three executables to `<run>/bin`.
 
    ```sh
-   cp "$CARGO_TARGET_DIR"/debug/{horizon,horizon-device,horizon-browser} "$CARGO_TARGET_DIR"/debug/examples/cloud_deploy <run>/bin/
+   cp "$CARGO_TARGET_DIR"/debug/{horizon,horizon-browser} "$CARGO_TARGET_DIR"/debug/examples/cloud_deploy <run>/bin/
    ```
 
-   Result: `<run>/bin` contains `horizon`, `horizon-device`, `horizon-browser` and
+   Result: `<run>/bin` contains `horizon`, `horizon-browser` and
    `cloud_deploy`.
 
 5. Record the SHA-256 of each copy.
 
    ```sh
-   (cd <run>/bin && sha256sum horizon horizon-device horizon-browser cloud_deploy > SHA256SUMS)
+   (cd <run>/bin && sha256sum horizon horizon-browser cloud_deploy > SHA256SUMS)
    ```
 
-   Result: `SHA256SUMS` has four lines.
+   Result: `SHA256SUMS` has three lines.
 
 6. Record the commit and the SHA-256 of `horizon` in `<evidence>/candidate.json`.
 
@@ -195,34 +194,21 @@ child is the frozen candidate.
    "saved"`. The fixture writes `lab.json` and `target.json` in `<state>`. If the
    start fails, use a new state directory for the next start.
 
-### 6.3 S03 — Show the fixture in a Device panel
+### 6.3 S03 — Show the fixture in a VNC viewer
 
 1. Read `vnc_address` from `<state>/lab.json`.
 
    Result: You have the VNC address of the fixture.
 
-2. Send the `device_panel` operation `list`.
+2. Connect an external VNC viewer to `vnc_address`.
 
-   Result: The answer lists the Device panels in your workspace.
+   Result: The viewer shows the isolated desktop with frames advancing.
 
-3. Send the `device_panel` operation `create` with the VNC address.
-
-   ```json
-   {"operation":"create","endpoint":"<vnc_address>"}
-   ```
-
-   Result: The answer gives a panel ID.
-
-4. Send the operation `inspect` for this panel ID three times, 2 seconds apart.
-
-   Result: Each answer shows `connection: "connected"`, `image_received` and
-   `image_displayed`. The `frame_sequence` value increases.
-
-5. Record the UTC time and the values of each inspection in the evidence.
+3. Record the UTC time and viewer observation in the evidence.
 
    Result: The evidence shows a live view.
 
-6. In the fixture terminal, examine the Docker daemon through the bound socket.
+4. In the fixture terminal, examine the Docker daemon through the bound socket.
 
    ```sh
    docker -H unix://<docker-socket> info --format '{{.SecurityOptions}}'
@@ -330,13 +316,13 @@ keeps the launcher and its state directory, so it needs no new keyring.
 
 7. Do S03 and S04 again.
 
-   Result: The Device panel shows a live view. The child has the frozen SHA-256.
+   Result: The VNC viewer shows a live view. The child has the frozen SHA-256.
 
 ## 7. Pass criteria
 
 - `SHA256SUMS` records the four frozen executables.
 - The candidate runs with `--saved-session` and with a private home.
-- Three inspections show a connected Device panel with a `frame_sequence`
+- Three inspections show a connected VNC viewer with a `frame_sequence`
   that increases.
 - The SHA-256 of `/proc/<child-pid>/exe` is the same as the frozen SHA-256.
 - The Secret Service stores and returns a test value without a password prompt.

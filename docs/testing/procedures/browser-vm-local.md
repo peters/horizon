@@ -15,7 +15,7 @@ owner: peters
 This procedure tests the local mode of the browser image.
 It proves that `horizon --browser-vm-local` runs the image with two loopback
 ports, that the profile host answers over SSH through the ssh entry that Horizon
-writes, that a Device panel shows the desktop, and that the state volume keeps
+writes, that a VNC viewer shows the desktop, and that the state volume keeps
 the files of the profiles across a stop and a start.
 
 ## 2. Applicability
@@ -50,8 +50,7 @@ the files of the profiles across a stop and a start.
 
 - A Linux computer with a working Docker daemon.
 - The repository at the commit under test.
-- A Horizon instance in the workspace of the person, with the tool
-  `device_panel`.
+- An external VNC viewer on this computer.
 - The names of this run. Use them in every step:
 
   ```sh
@@ -83,7 +82,7 @@ the files of the profiles across a stop and a start.
    Result: The command prints these lines:
    - `the container hz-bvm-$RUN runs`;
    - `the ssh target is horizon-browser-vm`;
-   - `the Device panel takes 127.0.0.1:$VNC_PORT`.
+   - `the VNC viewer takes 127.0.0.1:$VNC_PORT`.
 
 3. Read the ssh entry that Horizon wrote.
 
@@ -136,21 +135,17 @@ the files of the profiles across a stop and a start.
 
    Result: The directory holds `profile-host.json` and `browser-profiles`.
 
-### 6.3 LCL-VIEW: A Device panel shows the desktop
+### 6.3 LCL-VIEW: A VNC viewer shows the desktop
 
-1. Create a Device panel with the loopback endpoint.
+1. Connect an external VNC viewer to the loopback endpoint `127.0.0.1:$VNC_PORT`.
 
-   Use the tool `device_panel` with the operation `create` and the endpoint
-   `127.0.0.1:$VNC_PORT`.
+   Result: The viewer connects to the container desktop.
 
-   Result: The answer names a `panel_id` and `connection` becomes `connected`.
+2. Verify the desktop geometry (`1920x1080`) and display name (`:99`).
 
-2. Inspect the panel.
+   Result: The viewer shows the desktop of the container.
 
-   Result: `image_received` is true, `server.desktop_size` is `[1920, 1080]`,
-   and `server.name` ends with `:99`.
-
-3. Capture a screenshot of the panel.
+3. Capture a screenshot of the desktop.
 
    Result: The image shows the desktop of the container.
 
@@ -308,9 +303,9 @@ This task proves that a rented machine opens no SSH port.
 
 ## 8. Cleanup
 
-1. Close the Device panel of task LCL-VIEW.
+1. Close the VNC viewer of task LCL-VIEW.
 
-   Use the tool `device_panel` with the operation `close` and its `panel_id`.
+   Close the external VNC viewer.
 
    Result: The panel is absent from the answer of the operation `list`.
 

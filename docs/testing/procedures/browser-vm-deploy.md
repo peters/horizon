@@ -16,7 +16,7 @@ This procedure proves that an agent rents a browser machine from Horizon with on
 tool call. It proves that Horizon writes the ssh entry `horizon-browser-vm` and
 trusts the host keys of the machine, so every route reaches the machine with no
 copy of a key. It proves that the `Browser VM` section of the Settings window
-shows that machine, stops it, resumes it, opens its Device panel and writes the
+shows that machine, stops it, resumes it, and writes the
 settings entry `browser_host`. A person signs in to a site on the display of the
 machine one time, and a stop and a resume keep that sign-in. A delete from the
 Settings window removes the machine and the state volume.
@@ -163,13 +163,11 @@ Settings window removes the machine and the state volume.
    Horizon. The entry names the machine, so it also applies after a resume with
    a new address.
 
-4. Click `Open Device panel`.
+4. Connect an external VNC viewer to `127.0.0.1:5900` over `ssh -L 5900:127.0.0.1:5900 horizon-browser-vm`.
 
-   Result: A native Device panel named `Browser VM` shows `127.0.0.1:5900 via
-   root@horizon-browser-vm`, the connection state `Connected` and the VNC name of
-   the machine. The panel asks for no key and for no host key, because the entry
-   carries both. The desktop of the machine is a plain window manager until a
-   page opens there.
+   Result: The viewer shows the desktop of the machine without asking for a key
+   or host key, because the SSH entry carries both. The desktop of the machine
+   is a plain window manager until a page opens there.
 
 5. Click `Stop`.
 
@@ -210,16 +208,10 @@ Settings window removes the machine and the state volume.
 
 ### 6.3 D3: a person signs in one time
 
-1. Ask an agent to call `device_panel` with the ssh route of the answer.
+1. Connect an external VNC viewer over the SSH route of the answer (`ssh -L 5900:127.0.0.1:5900 horizon-browser-vm`).
 
-   ```json
-   {"ssh": {"host": "horizon-browser-vm", "user": "root", "vnc": "127.0.0.1:5900"}}
-   ```
-
-   Result: The panel shows the desktop of the machine and the connection state
-   `Connected`. The tool needs no key, because the entry carries the key that
-   the deploy installed and the host keys of the machine. `Open Device panel` in
-   the section opens the same route.
+   Result: The viewer shows the desktop of the machine. The SSH entry carries
+   the key that the deploy installed and the host keys of the machine.
 
 2. Ask an agent to open `SITE` on the browser host of the machine, so that its
    browser window appears on that desktop. The desktop has a window manager and
@@ -256,8 +248,8 @@ Settings window removes the machine and the state volume.
 
    Result: The answer holds a new `ssh_target` for a new address.
 
-4. Open the `device_panel` route of the new answer, and open `SITE` in the browser
-   of the desktop.
+4. Connect an external VNC viewer over the SSH route of the new answer, and open
+   `SITE` in the browser of the desktop.
 
    Result: The site shows the signed-in page without a new sign-in.
 
@@ -367,11 +359,9 @@ names one machine, so the record must own nothing before a container starts.
    Result: The line names the container `horizon-browser-vm-local` and the image
    `horizon-browser-vm-local:latest`.
 
-5. Open the display from the Settings window with `Open Device panel`.
+5. Connect an external VNC viewer directly to `127.0.0.1:5900`.
 
-   Result: The panel shows the desktop of the container, and the window opens no
-   ssh connection to `127.0.0.1:5900`, because the display of this computer needs
-   no ssh hop.
+   Result: The viewer shows the desktop of the container without an ssh hop.
 
 6. Ask the agent to call `browser_vm` with `{"operation": "stop"}`.
 
@@ -402,9 +392,9 @@ names one machine, so the record must own nothing before a container starts.
   host keys of the machine, and `ssh horizon-browser-vm` reaches the machine
   without a copy of a key and without a host-key step.
 - D2 shows the phase, the machine and the net hourly cost in the Settings window,
-  stops and resumes the machine there, opens the Device panel there and writes
+  stops and resumes the machine there, and writes
   the settings entry. A stop removes the ssh entry and a resume writes it again.
-- D3 signs in one time, and the Device panel shows the desktop.
+- D3 signs in one time through the VNC viewer on the machine's desktop.
 - D4 keeps the sign-in and the file across a stop and a resume.
 - D5 deletes the machine from the Settings window, and leaves no server and no
   volume in the Hetzner project.
@@ -427,9 +417,9 @@ names one machine, so the record must own nothing before a container starts.
 
    Result: Both commands print `[]`.
 
-3. Close the Device panel of the machine.
+3. Close the external VNC viewer.
 
-   Result: The panel closes. The machine is already gone.
+   Result: The viewer closes. The machine is already gone.
 
 4. Examine the ssh entry after the delete.
 

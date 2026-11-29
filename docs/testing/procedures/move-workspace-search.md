@@ -30,7 +30,7 @@ full-opacity accent ring.
 
 - A frozen candidate and its SHA-256.
 - The local device fixture with `--native-view`.
-- A live Device panel in the current workspace.
+- A live VNC viewer in the current workspace.
 - At least three workspaces. One workspace holds the panel for this run.
 
 ## 5. Setup
@@ -43,7 +43,7 @@ full-opacity accent ring.
 
    Result: The fixture prints a loopback VNC address.
 
-3. Open a Device panel on that address in the current workspace.
+3. Open a VNC viewer on that address in the current workspace.
 
    Result: The live view shows the isolated desktop. The frame sequence advances.
 

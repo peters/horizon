@@ -31,11 +31,11 @@ outcome. Native evidence covers Linux; other desktops need separate qualificatio
 
 ## 4. Equipment and preconditions
 
-- Frozen production Horizon, horizon-browser, cloud_deploy and horizon-device.
+- Frozen production Horizon, `horizon-browser`, and `cloud_deploy`.
 - Exact source tree, consumed hashes, dependency lock, flags and artifact hashes.
 - Existing trusted isolated X11/private-store equipment with an accepted-ID ledger.
 - Exact synthetic missing, personal-token and OAuth saved bindings, plus an independent enrollment key.
-- A public Device viewer with live frames and video; exact owned horizon-device local_x11 target for input.
+- An external VNC viewer with live frames and X11 input tooling scoped to the fixture display.
 
 Use at most three normal AGENT panels: an observer and two task shells. Declare
 frozen CLI tools as read-only launch inputs. Horizon supplies their live actor and

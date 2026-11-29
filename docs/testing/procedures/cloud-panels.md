@@ -59,8 +59,7 @@ resource, sends a secret or changes tailnet access.
 - A rootless Docker daemon with BuildKit and buildx that only this run uses. Record
   its socket, data root and process ID. A rootful daemon or the daemon of the
   operator is not permitted, because the cleanup stops this daemon and deletes its data.
-- A Horizon that runs on the host and can show a Device panel in the workspace
-  of the agent.
+- An external VNC viewer to watch the isolated desktop live.
   See the [device smoke fixture](../../../scripts/device-smoke/README.md).
 - Provider accounts that the operator owns:
   - A RunPod account with no Serverless endpoints.
@@ -159,7 +158,7 @@ change in the report as a deviation.
 
 1. Do the tasks of [area S](cloud-panels/s-test-fixture.md).
 
-   Result: The candidate runs in the persistent launcher. A Device panel shows a
+   Result: The candidate runs in the persistent launcher. A VNC viewer shows a
    live view.
 
    > **CAUTION:** ONLY THE OPERATOR WRITES THE HEADER FILES. Each file contains a

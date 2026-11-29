@@ -29,19 +29,18 @@ separate qualification. Use the merged status adapter from the current main base
 
 ## 4. Equipment and preconditions
 
-- Frozen production Horizon, `horizon-browser`, `cloud_deploy` and `horizon-device`.
+- Frozen production Horizon, `horizon-browser`, and `cloud_deploy`.
 - Exact current source hashes, dependency lock, flags, artifact hashes and ownership record.
 - Fresh input comparison after a base update. Earlier Remove evidence does not qualify changed executable inputs.
 - Existing trusted task equipment for a private synthetic store and isolated desktop.
 - Three exact synthetic saved IDs: missing, personal-token and OAuth API bindings.
 - Three synthetic enrollment-key bindings whose exact contents can be examined by the trusted fixture helper.
-- A public Device viewer with actual live frames and video.
+- An external VNC viewer with live frames and a desktop recorder scoped to the fixture display.
 - Trusted `timeout`, `flock` and `sleep` commands in the fixture terminal.
 - The existing regular file `/fixture/state/horizon/cloud/tailnets.lock`, owned by the fixture UID.
 
 The fixture is private equipment, not a product dependency or MCP evidence.
-The public viewer is read-only. Use the exact owned `horizon-device local_x11`
-target for native input. Do not forge actor stamps, host identity or runtime queues.
+Scope X11 input strictly to the fixture display and candidate PID. Do not forge actor stamps, host identity or runtime queues.
 Use at most three normal AGENT panels: an observer and two ordinary task shells.
 Horizon supplies their live host/actor bootstrap. Declare frozen CLI tools as
 exact read-only inputs before launch. A 30-minute native lane and 60-second CLI

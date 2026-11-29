@@ -25,7 +25,7 @@ It tests the release guard, toolbar, startup and saved state.
 
 - A Rust toolchain and the platform build prerequisites.
 - Python 3 and Bash for the release guard tests.
-- A task-owned isolated desktop and a live Horizon native VNC Device panel.
+- A task-owned isolated desktop and a live Horizon external VNC viewer.
 - A frozen candidate executable, its SHA256 hash and private application state.
 - Synthetic terminal content only.
 
@@ -41,9 +41,9 @@ It tests the release guard, toolbar, startup and saved state.
 
 3. On macOS, expose that session through VNC and the authorized SSH forwarding path.
 
-   Result: The native Device panel can reach that session. If no isolated target exists, record that platform as blocked.
+   Result: The external VNC viewer can reach that session. If no isolated target exists, record that platform as blocked.
 
-4. Create a native Device panel for that address.
+4. Create an external VNC viewer for that address.
 
    Result: The panel shows the candidate desktop.
 
@@ -117,7 +117,7 @@ It tests the release guard, toolbar, startup and saved state.
 - The release guard tests pass, including the missing-executable case.
 - No active Surge dependency, packaging step or updater remains.
 - Startup, toolbar actions, resize and saved workspace state work.
-- The native Device panel shows advancing frames during the UI run.
+- The external VNC viewer shows advancing frames during the UI run.
 - The recording shows the tested flow on the frozen candidate executable.
 
 ## 7. Cleanup
@@ -126,7 +126,7 @@ It tests the release guard, toolbar, startup and saved state.
 
    Result: The task-owned application exits.
 
-2. Close the task-owned Device panel.
+2. Close the external VNC viewer.
 
    Result: Other panels remain open.
 

@@ -45,7 +45,7 @@ dialog past the window.
 ## 4. Equipment and preconditions
 
 - A Linux computer with a working display, or an isolated desktop that you can
-  view through a Device panel.
+  view through a VNC viewer.
 - A Horizon binary of the candidate, built with the default features.
 - A private home and a private configuration:
   `HOME=<evidence>/home HORIZON_HOME=<evidence>/home/.horizon` with mode 700.

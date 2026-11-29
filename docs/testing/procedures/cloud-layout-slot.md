@@ -35,7 +35,7 @@ slots.
 - A frozen candidate and its SHA-256.
 - The [local device smoke fixture](../../../scripts/device-smoke/README.md) with
   `--native-view` and a saved session.
-- A Device panel that shows a live view of the fixture.
+- A VNC viewer that shows a live view of the fixture.
 - In the fixture: one workspace with two terminal panels and one cloud card
   that is not deployed. The cloud rents no compute.
 
@@ -132,7 +132,7 @@ slots.
 
    Result: The candidate process exits and the fixture harness completes.
 
-2. Close the Device panel with the `device_panel` operation `close`.
+2. Close the external VNC viewer.
 
    Result: The viewer closes. The developer desktop does not change.
 
