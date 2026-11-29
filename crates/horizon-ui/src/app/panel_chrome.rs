@@ -42,12 +42,7 @@ pub(super) struct MicControl {
 impl PanelChrome<'_> {
     /// Leftmost titlebar control: badges and the title stop left of this.
     fn controls_anchor(&self) -> Rect {
-        if cfg!(target_os = "linux") {
-            // Reserve the casting control beside the microphone.
-            self.close_rect.translate(egui::vec2(-52.0, 0.0))
-        } else {
-            self.mic.map_or(self.close_rect, |mic| mic.rect)
-        }
+        self.mic.map_or(self.close_rect, |mic| mic.rect)
     }
 }
 

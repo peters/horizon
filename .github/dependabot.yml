@@ -53,14 +53,6 @@ updates:
         patterns:
           - "x11rb*"
 
-  - package-ecosystem: pip
-    directory: "/auto/cast"
-    cooldown:
-      default-days: 3
-    schedule:
-      interval: daily
-      time: "04:00"
-
   - package-ecosystem: docker
     directory: "/examples/cloud-worker"
     cooldown:

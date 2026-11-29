@@ -98,10 +98,6 @@ impl DeviceRequestBridge {
             self.persist_pending
                 .store(installed.app.runtime_is_dirty(), Ordering::Relaxed);
         }
-        #[cfg(target_os = "linux")]
-        installed
-            .app
-            .drain_cast_requests(&installed.ctx, self.root_override.as_deref());
         self.sync_claim_pending(&installed.app);
         changed
     }
@@ -277,18 +273,9 @@ fn next_pump_wait(pending: bool, persist_pending: bool, persist_wait: Duration) 
 
 fn device_requests_pending(root: Option<&Path>) -> std::io::Result<bool> {
     let host = manifest::host_instance();
-    let screenshots = match root {
+    match root {
         Some(root) => screenshot::has_pending_at(root, host),
         None => screenshot::has_pending(host),
-    };
-    let cast = match root {
-        Some(root) => manifest::cast::has_pending_at(root, host),
-        None => manifest::cast::has_pending(host),
-    };
-    match (screenshots, cast) {
-        (Ok(true), _) | (_, Ok(true)) => Ok(true),
-        (Err(error), _) | (_, Err(error)) => Err(error),
-        _ => Ok(false),
     }
 }
 
@@ -384,39 +371,5 @@ mod tests {
         }
         assert!(!bridge.poll_on_ui_thread());
         assert!(!bridge.persist_pending.load(Ordering::Relaxed));
-    }
-
-    #[test]
-    fn pending_queues_are_independent_of_sibling_storage_failures() {
-        for broken in ["cast-requests", "browser-screenshot-requests"] {
-            let root = tempfile::tempdir().expect("runtime root");
-            std::fs::create_dir_all(root.path().join("runtime")).expect("runtime");
-            std::fs::write(root.path().join("runtime").join(broken), b"not a directory").expect("broken queue");
-            assert!(device_requests_pending(Some(root.path())).is_err());
-            let identity = manifest::AgentIdentity::new("horizon:agent", Some(manifest::host_instance()));
-            if broken == "cast-requests" {
-                screenshot::enqueue_at(
-                    root.path(),
-                    identity,
-                    screenshot::Operation::BrowserScreenshot {
-                        input: screenshot::ScreenshotInput {
-                            panel_id: "missing-panel".into(),
-                            copy_to_clipboard: false,
-                        },
-                    },
-                    Duration::from_secs(5),
-                )
-                .expect("screenshot request");
-            } else {
-                manifest::cast::enqueue_at(
-                    root.path(),
-                    identity,
-                    manifest::cast::CastOperation::Status,
-                    Duration::from_secs(5),
-                )
-                .expect("cast request");
-            }
-            assert!(device_requests_pending(Some(root.path())).expect("sibling pending"));
-        }
     }
 }

@@ -26,8 +26,6 @@ mod canvas;
 mod canvas_drag;
 mod canvas_gesture;
 mod canvas_scroll;
-#[cfg(target_os = "linux")]
-mod casting;
 mod cloud_offers;
 #[cfg(feature = "cloud-workspaces")]
 mod cloud_panel;
@@ -230,8 +228,6 @@ pub struct PanelRenderCaches {
 
 #[allow(clippy::struct_excessive_bools)]
 pub struct HorizonApp {
-    #[cfg(target_os = "linux")]
-    casting: casting::CastState,
     board: Board,
     #[cfg(feature = "cloud-workspaces")]
     cloud_prototype: cloud_panel::CloudPrototype,
@@ -476,8 +472,6 @@ impl eframe::App for HorizonApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.update_ui(ui);
         self.render_saved_session_deletion_notice(ui.ctx());
-        #[cfg(target_os = "linux")]
-        self.cast_frame(ui.ctx());
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

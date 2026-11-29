@@ -6,7 +6,7 @@ describes Horizon as it is on `main`. Some functions work on Linux only. Read
 
 The latest release is v0.2.7 from 2 August 2026. The `main` branch is more
 than 800 commits newer. The release does not have browser panels,
-clouds, tailnets or casting. Some steps in this guide can also be
+clouds or tailnets. Some steps in this guide can also be
 different in the release. To do all procedures in this guide, build from source.
 
 ## What Horizon does
@@ -25,7 +25,6 @@ These functions are available:
 | Browser panels | Chromium, Firefox or Safari on the board. You and an agent use the same page. | Linux and macOS. Safari on macOS only | No |
 | Remote Hosts | SSH panels for your hosts and Tailscale devices. | Linux and macOS | Yes |
 | Clouds | A remote worker with its own shell, agent and browser panels. | Linux and macOS | No |
-| Casting | A panel, a workspace or the window on an Apple TV. | Linux | No |
 | Speech | Dictation into terminals, editors and browser pages. | Source build only | Source build only |
 
 ## Select an install route
@@ -198,12 +197,6 @@ cargo speech-cuda     # NVIDIA GPU. Needs the CUDA toolkit.
 cargo speech-vulkan   # Any GPU with Vulkan. Needs the Vulkan SDK.
 ```
 
-To build with the NVENC encoder for casting on Linux, type this command:
-
-```bash
-cargo run --release --features cast-nvenc
-```
-
 ## Use the board
 
 On macOS, use Cmd instead of Ctrl in each step of this procedure. A shell
@@ -352,6 +345,5 @@ cost money. A deleted cloud costs nothing more.
 
 - [Platform support](platform-support.md)
 - [Cloud workspaces](cloud-workspaces.md)
-- [Casting](casting.md)
 - [Local Network Bridge](local-network-bridge.md)
 - [README](../README.md)

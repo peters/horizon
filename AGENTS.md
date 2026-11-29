@@ -181,8 +181,7 @@ localci skill install
   so localci does not run it. Install the packages that these steps name one
   time on your computer.
 - Some setup commands still run locally: `rustup component add` for rustfmt
-  and clippy, and a `pip install` into a temporary virtual environment for the
-  casting benchmark check.
+  and clippy.
 - localci runs only the jobs for your operating system. The macOS jobs run on
   GitHub, or on a computer with macOS.
 - Some cloud worker tests need root. A local run skips them with a warning.
@@ -390,15 +389,6 @@ Releases are tag-driven and documented in [`docs/release-flow.md`](docs/release-
 ### Release Notes
 
 When cutting a new release, generate concise release notes from the commits since the last tag (`git log <prev-tag>..HEAD --oneline --no-merges`). Group into **What's new** (features) and **Fixes** (bug fixes). Keep it scannable -- one line per item, no commit hashes. Pass the notes to `gh release create --notes --draft`.
-
-### Casting autoresearch
-
-For CPU, memory or GPU optimization of `horizon-cast`, start with
-[`auto/cast/program.md`](auto/cast/program.md) and its canonical `bench.sh`.
-Read the complete append-only experiment ledger before proposing a hypothesis.
-Compare same-machine warm baselines, preserve independent decode/quality and
-lifecycle gates, and record every keep/discard with evidence. This loop does not
-authorize real-TV use, change UI smoke requirements, or replace PR review/CI.
 
 ### Documentation Standard
 

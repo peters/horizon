@@ -9,46 +9,25 @@ pub(super) struct McpSkill {
     pub files: &'static [EmbeddedFile],
 }
 
-pub(super) const MCP_SKILLS: &[McpSkill] = &[
-    McpSkill {
-        name: "horizon-cast",
-        files: &[
-            EmbeddedFile {
-                relative_path: "SKILL.md",
-                content: include_str!(concat!(
-                    env!("OUT_DIR"),
-                    "/assets/plugins/codex/skills/horizon-cast/SKILL.md"
-                )),
-            },
-            EmbeddedFile {
-                relative_path: "references/casting.md",
-                content: include_str!(concat!(
-                    env!("OUT_DIR"),
-                    "/assets/plugins/codex/skills/horizon-cast/references/casting.md"
-                )),
-            },
-        ],
-    },
-    McpSkill {
-        name: "horizon-cloud",
-        files: &[
-            EmbeddedFile {
-                relative_path: "SKILL.md",
-                content: include_str!(concat!(
-                    env!("OUT_DIR"),
-                    "/assets/plugins/codex/skills/horizon-cloud/SKILL.md"
-                )),
-            },
-            EmbeddedFile {
-                relative_path: "references/cloud.md",
-                content: include_str!(concat!(
-                    env!("OUT_DIR"),
-                    "/assets/plugins/codex/skills/horizon-cloud/references/cloud.md"
-                )),
-            },
-        ],
-    },
-];
+pub(super) const MCP_SKILLS: &[McpSkill] = &[McpSkill {
+    name: "horizon-cloud",
+    files: &[
+        EmbeddedFile {
+            relative_path: "SKILL.md",
+            content: include_str!(concat!(
+                env!("OUT_DIR"),
+                "/assets/plugins/codex/skills/horizon-cloud/SKILL.md"
+            )),
+        },
+        EmbeddedFile {
+            relative_path: "references/cloud.md",
+            content: include_str!(concat!(
+                env!("OUT_DIR"),
+                "/assets/plugins/codex/skills/horizon-cloud/references/cloud.md"
+            )),
+        },
+    ],
+}];
 
 pub(super) fn is_mcp_skill(dir: &Path) -> bool {
     MCP_SKILLS
