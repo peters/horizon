@@ -112,7 +112,6 @@ New here? [First steps](docs/first-steps.md) walks you from install to your firs
 
 - **Cloud workspaces** — rent a RunPod or Hetzner worker and get its shell, agent, browser and Device panels on your board. Agents keep working when your laptop sleeps. Linux and macOS. See [Cloud workspaces](docs/cloud-workspaces.md).
 - **Local Network Bridge** — let a cloud reach devices on your home or office network. See [Local Network Bridge](docs/local-network-bridge.md).
-- **Casting** — show a panel, a workspace or the whole window on an Apple TV. Linux only. See [Casting](docs/casting.md).
 - **Agent-driven desktops** — agents click and type in an isolated X11 desktop while you watch it in a Device panel. Linux only. See [Watch an app over VNC](#watch-an-app-over-vnc).
 
 ## Highlights

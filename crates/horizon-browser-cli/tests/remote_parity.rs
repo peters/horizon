@@ -370,7 +370,6 @@ const PARITY_ROWS: &[(&str, Parity, &str)] = &[
 /// are outside this lane, so the parity table names them here and the epic keeps
 /// the question of a narrower `tools/list` for a later change.
 const APP_ONLY_TOOLS: &[&str] = &[
-    "cast",
     "cloud_agent_message",
     "cloud_agent_read",
     "cloud_companion_ensure_ready",

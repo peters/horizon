@@ -15,7 +15,6 @@ SOURCES = {
 TOOL = re.compile(r'#\[tool\(\s*name\s*=\s*"([^"]+)"')
 OPERATIONS = [
     ('crates/horizon-browser-control/src/manifest/image_destination.rs', 'Action', 'horizon-cloud', set(), 'cloud_image_destination'),
-    ('crates/horizon-browser-control/src/manifest/cast.rs', 'CastOperation', 'horizon-cast', set(), 'cast'),
     ('crates/horizon-browser-control/src/manifest/device.rs', 'Operation', 'horizon-device', {'BrowserScreenshot'}, 'device_panel'),
     ('crates/horizon-browser-control/src/manifest/device.rs', 'VideoAction', 'horizon-device', set(), 'device_panel video'),
     ('crates/horizon-browser-control/src/manifest/cloud_list.rs', 'CloudListOperation', 'horizon-cloud', {'Stop'}, 'cloud_list'),
@@ -121,9 +120,7 @@ def check():
             continue
         for name in names:
             skill = SOURCES[relative]
-            if name == 'cast':
-                skill = 'horizon-cast'
-            elif name == 'device_panel':
+            if name == 'device_panel':
                 skill = 'horizon-device'
             elif name.startswith('cloud_') or name == 'tailnet_api_credential':
                 skill = 'horizon-cloud'
@@ -151,10 +148,6 @@ def check():
     for term in ('set_personal_token', 'set_oauth', 'masked', 'Saved values never', 'Save API credential'):
         if term not in documents.get('horizon-cloud', ''):
             errors.append(f'horizon-cloud: native API entry policy missing {term}')
-    cast_document = documents.get('horizon-cast', '')
-    for name in enum_variants((ROOT / 'crates/horizon-browser-control/src/manifest/cast.rs').read_text(), 'CastSource'):
-        if f'`kind: {snake_case(name)}`' not in cast_document:
-            errors.append(f'CastSource.{name}: source kind missing from horizon-cast')
     for source, enum, skill, excluded, api in OPERATIONS:
         declarations = re.findall(r'`' + re.escape(api) + r'` operations are ([^.]+)\.', documents[skill])
         if len(declarations) != 1:

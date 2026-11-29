@@ -280,10 +280,6 @@ impl HorizonApp {
 
     fn begin_session_switch(&mut self, session: &ResolvedSession) {
         self.reset_native_file_input();
-        #[cfg(target_os = "linux")]
-        {
-            self.casting.reset_for_session_switch();
-        }
         // A New cloud dialog ends before the board is saved, so a workspace New workspace made
         // for a cloud that never came is not kept.
         #[cfg(feature = "cloud-workspaces")]

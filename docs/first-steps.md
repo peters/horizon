@@ -200,12 +200,6 @@ cargo speech-cuda     # NVIDIA GPU. Needs the CUDA toolkit.
 cargo speech-vulkan   # Any GPU with Vulkan. Needs the Vulkan SDK.
 ```
 
-To build with the NVENC encoder for casting on Linux, type this command:
-
-```bash
-cargo run --release --features cast-nvenc
-```
-
 ## Use the board
 
 On macOS, use Cmd instead of Ctrl in each step of this procedure. A shell

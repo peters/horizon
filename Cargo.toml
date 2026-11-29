@@ -7,9 +7,6 @@ members = [
     "crates/horizon-app-process",
     "crates/horizon-app-host",
 
-    "crates/horizon-cast",
-    "crates/horizon-chromecast",
-    "crates/horizon-media",
     "crates/horizon-cloud-worker",
     "crates/horizon-cloud-protocol",
     "crates/horizon-cloud",
@@ -57,18 +54,10 @@ horizon-app-runtime = { path = "crates/horizon-app-runtime", version = "0.2.7" }
 horizon-app-process = { path = "crates/horizon-app-process", version = "0.2.7" }
 horizon-app-host = { path = "crates/horizon-app-host", version = "0.2.7" }
 quick-xml = "0.42.0"
-# Binary property lists and SRP group arithmetic for modern casting.
-plist = "1.10.1"
-mdns-sd = "0.22.0"
-horizon-cast = { path = "crates/horizon-cast" }
-horizon-media = { path = "crates/horizon-media" }
 # Cast v2 receivers present self-signed TLS certificates on port 8009.
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12"] }
 rcgen = { version = "0.14.10", default-features = false, features = ["ring", "pem"] }
-crypto-bigint = { version = "0.7.5", default-features = false, features = ["zeroize"] }
 ring = "0.17.14"
-# AES-128 block cipher for Cast Streaming frame encryption (counter mode on top).
-aes = "0.9.3"
 ed25519-dalek = { version = "3.0.0", features = ["zeroize"] }
 horizon-cloud-protocol = { path = "crates/horizon-cloud-protocol", version = "0.2.7" }
 # Licensed decoder fixes shared by the native viewer and optional resize adapter.

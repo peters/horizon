@@ -333,18 +333,6 @@ impl HorizonApp {
         })
     }
 
-    /// Opens the drawer of cloud `issue` on its first tab, for the casting tests, which
-    /// build on Linux only.
-    #[cfg(all(test, target_os = "linux"))]
-    pub(in crate::app) fn open_cloud_drawer(&mut self, issue: u32) {
-        self.cloud_prototype
-            .production
-            .runtimes
-            .entry(issue)
-            .or_default()
-            .drawer = Some(Tab::default());
-    }
-
     pub(in crate::app::cloud_panel) fn render_production_runtimes(&mut self, ctx: &egui::Context) {
         self.ensure_cloud_provider_logo(ctx);
         let canvas = self.canvas_rect(ctx);
@@ -411,7 +399,6 @@ impl HorizonApp {
                     region_of: &region_of,
                     body,
                     fullscreen: fullscreen_active,
-                    cast: cfg!(target_os = "linux"),
                     teasers,
                 };
                 let response = drawer_area(ctx, &layer, group, runtime, context);
@@ -431,10 +418,6 @@ impl HorizonApp {
         }
         if let Some(id) = chosen.fullscreen {
             self.toggle_cloud_fullscreen(ctx, id);
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(id) = chosen.cast {
-            self.open_cloud_cast_picker(id, ctx);
         }
         if let Some((id, size)) = chosen.resize {
             self.resize_production_cloud(id, size);
@@ -460,7 +443,6 @@ struct Layer {
 struct Chosen {
     actions: Vec<(u32, Action)>,
     fullscreen: Option<u32>,
-    cast: Option<u32>,
     layout: Option<(u32, Option<horizon_core::WorkspaceLayout>)>,
     resize: Option<(u32, (u16, u16))>,
     /// A decision on an agent's GitHub access request: cloud, request, decision.
@@ -480,9 +462,6 @@ impl Chosen {
         }
         if response.fullscreen {
             self.fullscreen = Some(id);
-        }
-        if response.cast {
-            self.cast = Some(id);
         }
     }
 }

@@ -152,7 +152,7 @@ class DetectionTests(unittest.TestCase):
 
     def test_packaging_changes_build_the_browser_vm_image(self):
         for paths in [["packaging/browser-vm/Dockerfile"],
-                      ["packaging/browser-vm/entrypoint.sh", "docs/casting.md"],
+                      ["packaging/browser-vm/entrypoint.sh", "docs/first-steps.md"],
                       ["crates/horizon-browser-cli/src/main.rs"],
                       ["crates/horizon-browser/src/host.rs", "Cargo.lock"],
                       [".github/workflows/browser-vm-image.yml"],
@@ -184,7 +184,7 @@ class DetectionTests(unittest.TestCase):
                 self.assertEqual(self.detect(event="pull_request")["packaging_inputs"], "true")
 
     def test_a_push_builds_the_image_only_for_a_packaging_input(self):
-        self.commit("docs/casting.md")
+        self.commit("docs/first-steps.md")
         self.assertEqual(self.detect(event="push")["packaging_inputs"], "false")
         self.commit("packaging/browser-vm/Dockerfile")
         self.assertEqual(self.detect(event="push")["packaging_inputs"], "true")

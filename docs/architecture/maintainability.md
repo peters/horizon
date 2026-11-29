@@ -1193,26 +1193,6 @@ using the same capture path for MCP requests. Copy buttons acquire pixels only o
 click. Browser rendering resets preserve exports, while panel close and explicit
 host exit remove them.
 
-### Linux casting
-
-Long-term identities live in private per-device files managed by `horizon-cast::PairingStore`, separate from YAML and temporary PINs. Its file lease spans authentication, streaming and teardown; forgetting uses the same lease. Settings Remote Devices and MCP paired/forget share the host casting state, including busy checks and metadata refresh. The settings leaf module only renders metadata and collects actions.
-
-`horizon-cast` owns receiver discovery, authenticated pairing, encrypted control
-and video, per-receiver reservations, and the bounded encoder worker. It has no
-core or UI dependency. `horizon-browser-control::manifest::cast` defines the
-workspace-scoped request/result contract; the existing UI request pump claims
-it even without a presented frame. `horizon-ui::app::casting` separates source
-validation and capture, picker rendering, and host request handling. The focused
-`casting::popup` module owns transient placement and exact-session close bindings.
-Picker/menu overlap pauses only the affected source; request and asynchronous
-frame delivery both recheck coverage. UI and MCP
-share those operations. Session switches cancel and discard cast bindings;
-shutdown cancels workers before the host exits. Capture remains limited to
-fully visible, unobscured regions of the main Horizon render target. The bounded
-scaling worker wakes the host only after publishing a frame, so submission does
-not wait for the next capture timer. Runtime and measured performance boundaries
-are documented in [Linux casting](../casting.md).
-
 ## Native application testing
 
 `horizon-app-host::actor` owns upload leases, two device lanes, admission and

@@ -3,8 +3,6 @@
 use egui::{Align2, CursorIcon, FontId, Popup, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 use crate::app::HorizonApp;
-#[cfg(target_os = "linux")]
-use crate::app::root_chrome::ROOT_TOOLBAR_CAST_WIDTH;
 use crate::app::root_chrome::{
     ROOT_TOOLBAR_BUTTON_HEIGHT, ROOT_TOOLBAR_MENU_WIDTH, ROOT_TOOLBAR_NEW_CLOUD_COMPACT_WIDTH,
     ROOT_TOOLBAR_NEW_CLOUD_WIDTH, ToolbarAction,
@@ -140,30 +138,6 @@ impl HorizonApp {
         });
         if button.clicked() {
             self.create_new_workspace(ui.ctx(), NewWorkspace::Cloud, None);
-        }
-    }
-
-    /// Casts the whole Horizon window, every workspace and panel as it appears on screen, to
-    /// an Apple TV.
-    #[cfg(target_os = "linux")]
-    pub(super) fn render_toolbar_cast(&mut self, ui: &mut Ui) {
-        let on = self.application_cast_highlighted();
-        let (rect, button) = ui.allocate_exact_size(
-            Vec2::new(ROOT_TOOLBAR_CAST_WIDTH, ROOT_TOOLBAR_BUTTON_HEIGHT),
-            Sense::click(),
-        );
-        let button = button.on_hover_cursor(CursorIcon::PointingHand);
-        button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Cast the whole window"));
-        paint_framed_button(ui.painter(), rect, &button, on, |painter, ink| {
-            let icon = Rect::from_center_size(rect.center(), Vec2::splat(16.0));
-            crate::app::casting::paint_cast_icon(painter, icon, ink);
-        });
-        let button = button.on_hover_text(
-            "Cast the whole Horizon window, with every workspace and panel on screen, to your Apple TV. A click opens the Cast picker, and a click during the cast stops it. Shift-click or right-click opens the picker also during the cast.",
-        );
-        let chooser = ui.input(|input| input.modifiers.shift) || button.secondary_clicked();
-        if button.clicked() || button.secondary_clicked() {
-            self.toggle_application_cast(rect, ui.ctx(), chooser);
         }
     }
 

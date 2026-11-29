@@ -96,8 +96,6 @@ impl HorizonApp {
             zones.extend(self.settings_panel_rect(ctx, viewport));
             zones.extend(self.settings_bar_rect(ctx, viewport));
             zones.extend(self.cloud_drawer_screen_rects(ctx));
-            #[cfg(target_os = "linux")]
-            zones.extend(self.cast_control_screen_rects(ctx));
             return OverlayExclusion::new(zones);
         }
         let mut zones: Vec<_> = self.preset_picker_rect(ctx).into_iter().collect();
@@ -130,8 +128,6 @@ impl HorizonApp {
         }
         #[cfg(feature = "cloud-workspaces")]
         zones.extend(self.cloud_drawer_screen_rects(ctx));
-        #[cfg(target_os = "linux")]
-        zones.extend(self.cast_control_screen_rects(ctx));
 
         OverlayExclusion::new(zones)
     }
