@@ -87,9 +87,23 @@ Rules the configuration PR enforces:
   endpoint is allowed only for a self-hosted local grid and is labelled as such.
 - `capability_extensions` keys must be namespaced (`vendor:name`). Keys, or
   nested option keys, that duplicate a normalized field (browser, platform,
-  device name, OS version, real-device flag) or that carry a credential
+  device name, OS version, real-device flag, orientation, `local`,
+  `localIdentifier`) or that carry a credential
   (user, access key, password, token) are rejected by name; the adapter
   derives those capabilities from the normalized fields and the bindings.
+- `local` and `local_identifier` (optional target fields, default `local: false`,
+  omitted when false) route a `browserstack` target through an externally
+  started `BrowserStackLocal` tunnel by emitting `bstack:options.local: true`
+  and optional `bstack:options.localIdentifier`. `local: true` is refused on
+  non-`browserstack` adapters (`LocalUnsupportedByAdapter`); `local_identifier`
+  requires `local: true` (`LocalIdentifierRequiresLocal`) and must be 1–128
+  printable non-whitespace ASCII characters (`InvalidLocalIdentifier`). Neither
+  Horizon nor `browserctl` downloads, spawns, or manages `BrowserStackLocal`.
+  Because `local: true` lets agent-chosen URLs reach loopback and private
+  services exposed by the external tunnel, the option lives strictly in
+  user-configured target definitions — never in agent MCP arguments — and
+  targets without `local: true` never attach to a local tunnel. See
+  [`docs/review/trust-boundaries/remote-browser-sessions.md`](../review/trust-boundaries/remote-browser-sessions.md).
 - `device.kind: physical` is a Horizon requirement, not a WebDriver capability.
   The adapter maps it to the provider's real-device request; comparing the
   allocated device against the requirement (provider session evidence, the

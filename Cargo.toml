@@ -35,10 +35,10 @@ horizon-terminal = { path = "crates/horizon-terminal", version = "0.2.7" }
 horizon-browser-routines = { path = "crates/horizon-browser-routines", version = "0.2.7" }
 horizon-core = { path = "crates/horizon-core", version = "0.2.7" }
 horizon-wayland = { path = "crates/horizon-wayland", version = "0.2.7" }
-browserctl-protocol = { git = "https://github.com/peters/browserctl.git", rev = "86d85d7" }
-browserctl-core = { git = "https://github.com/peters/browserctl.git", rev = "86d85d7" }
-browserctl-control = { git = "https://github.com/peters/browserctl.git", rev = "86d85d7" }
-browserctl-mcp = { git = "https://github.com/peters/browserctl.git", rev = "86d85d7" }
+browserctl-protocol = { git = "https://github.com/peters/browserctl.git", rev = "9094c57" }
+browserctl-core = { git = "https://github.com/peters/browserctl.git", rev = "9094c57" }
+browserctl-control = { git = "https://github.com/peters/browserctl.git", rev = "9094c57" }
+browserctl-mcp = { git = "https://github.com/peters/browserctl.git", rev = "9094c57" }
 appctl-vnc = { git = "https://github.com/peters/appctl.git", rev = "23c7e60" }
 castctl-airplay = { git = "https://github.com/peters/castctl.git", rev = "cbda004" }
 bytemuck = { version = "1.25.2", features = ["extern_crate_alloc", "must_cast"] }

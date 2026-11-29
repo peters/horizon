@@ -46,6 +46,8 @@ fn local() -> RemoteBrowserConfig {
             platform_name: "iOS".to_string(),
             device: DeviceRequirement::default(),
             orientation: None,
+            local: false,
+            local_identifier: None,
             capability_extensions: BTreeMap::new(),
         },
     );

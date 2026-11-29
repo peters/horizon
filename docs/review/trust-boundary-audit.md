@@ -159,6 +159,24 @@ guarantee that the code gives, and what the code does not guarantee.
     env inputs; an external `BrowserStackLocal` tunnel exposes local services
     configured by the user; unstopped sessions bill device minutes until the 90
     second idle timeout.
+- [`remote-browser-sessions`](trust-boundaries/remote-browser-sessions.md)
+  - Untrusted: agent-supplied `target` names and navigated URLs, portable
+    remote-profile YAML imports, and remote WebDriver provider responses.
+  - Guarantees: `local` and `local_identifier` live only on user-configured
+    `RemoteTargetProfile` entries (never agent MCP inputs); `local: true` is
+    restricted to `adapter: browserstack` (`LocalUnsupportedByAdapter`),
+    `local_identifier` requires `local: true` (`LocalIdentifierRequiresLocal`)
+    and 1–128 printable non-whitespace ASCII characters
+    (`InvalidLocalIdentifier`), and raw `local` / `localIdentifier` inside
+    `capability_extensions` are rejected (`ConflictsWithNormalizedField`);
+    neither Horizon nor `browserctl` spawns or manages `BrowserStackLocal`;
+    portable imports stay bounded to 256 KiB and refuse credential bindings or
+    provider endpoint/authentication conflicts.
+  - Does not guarantee: a configured `local: true` target allows agent-chosen
+    URLs to reach loopback and private services exposed by the user's external
+    `BrowserStackLocal` process; portable imports may include targets with
+    `local: true` that the user must review before saving; another process of
+    the same OS user can read the settings store or local services.
 
 ## Retired and extracted boundaries
 

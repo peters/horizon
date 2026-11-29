@@ -267,6 +267,8 @@ pub(super) mod tests {
                 platform_name: "iOS".into(),
                 device: horizon_core::browser::remote::DeviceRequirement::default(),
                 orientation: None,
+                local: false,
+                local_identifier: None,
                 capability_extensions: BTreeMap::new(),
             },
         );
