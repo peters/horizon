@@ -110,7 +110,6 @@ New here? [First steps](docs/first-steps.md) walks you from install to your firs
 
 - **Cloud workspaces** — rent a RunPod or Hetzner worker and get its shell, agent and browser panels on your board. Agents keep working when your laptop sleeps. Linux and macOS. See [Cloud workspaces](docs/cloud-workspaces.md).
 - **Local Network Bridge** — let a cloud reach devices on your home or office network. See [Local Network Bridge](docs/local-network-bridge.md).
-- **Casting** — show a panel, a workspace or the whole window on an Apple TV. Linux only. See [Casting](docs/casting.md).
 
 ## Highlights
 
@@ -237,7 +236,7 @@ To update a downloaded copy, download the new release and replace the executable
 
 Release builds don't include [speech input](#speech-input-opt-in). Build from source if you want dictation.
 
-The latest release (v0.2.7, August 2026) predates browser panels, cloud workspaces and casting. Until the next release, [build from source](#build-from-source) to get them.
+The latest release (v0.2.7, August 2026) predates browser panels and cloud workspaces. Until the next release, [build from source](#build-from-source) to get them.
 
 ### What works where
 
@@ -249,7 +248,6 @@ Horizon runs on Linux and macOS, and some features are Linux-only today:
 | Coding-agent panels | ✓ | ✓ |
 | Safari browser panels | — | ✓ |
 | Cloud workspaces | ✓ | ✓ |
-| Apple TV casting | ✓ | — |
 | Global push-to-talk | X11 | ✓ |
 
 The full list, with the reason for each gap, is in [Platform support](docs/platform-support.md).

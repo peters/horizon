@@ -364,13 +364,12 @@ const PARITY_ROWS: &[(&str, Parity, &str)] = &[
 ];
 
 /// The tools of the same manifest that need the Horizon application, not a
-/// browser host: casting to a television, the cloud cards, the native Device
-/// panel, and the tailnet credential. A profile host advertises them today,
+/// browser host: the cloud cards and the tailnet credential. A profile host
+/// advertises them today,
 /// because the bridge relays `tools/list` unchanged, and a call refuses. They
 /// are outside this lane, so the parity table names them here and the epic keeps
 /// the question of a narrower `tools/list` for a later change.
 const APP_ONLY_TOOLS: &[&str] = &[
-    "cast",
     "cloud_agent_message",
     "cloud_agent_read",
     "cloud_companion_ensure_ready",

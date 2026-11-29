@@ -66,7 +66,7 @@ run_ui() {
 # horizon-cloud also keeps its own run, because one test asserts the behaviour
 # that the feature changes.
 libs_features() {
-    printf '%s' "horizon-cloud/exposure-firewall,horizon-core/one-service-gateway,horizon-core/cloud-exposure,horizon-chromecast/encoder"
+    printf '%s' "horizon-cloud/exposure-firewall,horizon-core/one-service-gateway,horizon-core/cloud-exposure"
 }
 
 # Each step returns its own status instead of aborting, so one failing command

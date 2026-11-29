@@ -86,12 +86,6 @@ jobs:
           python3 -O -B .horizon/test_collect_helper_notices.py -v
       - name: Isolated desktop session bus
         run: python3 -B -m unittest discover -s scripts/device-smoke/tests -v
-      - name: Casting benchmark integrity
-        run: |
-          cast_bench_venv=$(mktemp -d "$RUNNER_TEMP/cast-bench.XXXXXX")
-          python3 -m venv "$cast_bench_venv"
-          "$cast_bench_venv/bin/pip" install --disable-pip-version-check -r auto/cast/requirements.txt
-          "$cast_bench_venv/bin/python" -B -m unittest discover -s auto/cast -p 'test_*.py' -v
       - name: Horizon MCP skill coverage
         run: python3 -B scripts/check-horizon-mcp-skills.py
       - name: Maintainability
@@ -438,32 +432,6 @@ jobs:
           python3 -B scripts/publish-test-durations.py \
             --stream "$RUNNER_TEMP/nextest-libs.json" \
             --label "${{ matrix.name }} libs" >> "$GITHUB_STEP_SUMMARY"
-      # horizon-chromecast and horizon-media are standalone libraries that also
-      # target Apple mobile platforms; keep device and simulator builds compiling.
-      - name: Cross-build portable casting crates for Apple mobile targets
-        # Runs even when a test shard failed, so a test failure does not hide
-        # this check.
-        if: ${{ !cancelled() && startsWith(matrix.os, 'macos-') && matrix.shard == 'speech' }}
-        shell: bash
-        # This job saves the macOS cache entry. A separate target directory keeps
-        # the iOS builds and their host build scripts out of it.
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/apple-mobile-target
-        run: |
-          # A component download can fail on a network error, so try three times.
-          for attempt in 1 2 3; do
-            rustup target add aarch64-apple-ios aarch64-apple-ios-sim && break
-            if [ "$attempt" -eq 3 ]; then
-              echo "::error::rustup target add failed three times"
-              exit 1
-            fi
-            sleep $((attempt * 5))
-          done
-          for target in aarch64-apple-ios aarch64-apple-ios-sim; do
-            cargo build --locked -p horizon-media --all-features --target "$target"
-            cargo build --locked -p horizon-chromecast --target "$target"
-            cargo build --locked -p horizon-chromecast --no-default-features --target "$target"
-          done
       # The worker image scripts need util-linux flock and bash 4, so the
       # suite runs on the Linux libs-extra shard only. A skipped test fails the
       # step: the helper-gated contract tests and the git-lfs hydration tests skip

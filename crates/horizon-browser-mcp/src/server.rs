@@ -73,21 +73,6 @@ impl HorizonBrowserMcp {
 #[tool_router]
 impl HorizonBrowserMcp {
     #[tool(
-        name = "cast",
-        description = "Cast a Horizon panel, workspace or cloud card from the calling agent's workspace, or the main Horizon window, to a discovered modern Apple TV. Linux only. A workspace source includes its cloud cards; a cloud source (kind cloud, id as cloud_companions reports it) shows one cloud card with its panels and open drawer. Discover is asynchronous: poll status for results. One session per TV; separate TVs may cast concurrently. Sources lists typed sources and requires_user_approval. The application source shares the main window and its own dialogs, excluding the desktop and detached windows. A workspace agent can start it only after the person grants that workspace access in the Cast picker; agents cannot grant themselves access. The grant is volatile and revocable. Revoke stops agent-controlled application casts. Paired lists remembered TVs, including offline devices, without keys. Forget deletes one receiver's saved pairing and is refused while that TV has an active session. Start reuses saved pairing; poll status and immediately notify the user when state is pin_required, then submit their onscreen code with pair. If saved pairing is rejected, explicitly forget it before starting a fresh pairing. Landscape and portrait are selected at start. Set resolution to 720p, 1080p (default), or 4k; status reports the selected resolution. Higher resolution cannot restore detail absent from the visible source. Stop is receiver-specific and idempotent. Socket transmission does not prove TV display. No desktop or arbitrary application capture."
-    )]
-    async fn cast(
-        &self,
-        Parameters(input): Parameters<horizon_browser_control::manifest::cast::CastOperation>,
-    ) -> Result<Json<horizon_browser_control::manifest::cast::CastOutcome>, String> {
-        let outcome = self.controller.cast(input).await?;
-        if let Some(error) = &outcome.error {
-            return Err(error.clone());
-        }
-        Ok(Json(outcome))
-    }
-
-    #[tool(
         name = "browser_screenshot",
         description = "Capture the latest decoded viewport pixels of a ready browser panel in the calling agent's Horizon workspace. Returns a private PNG path and its original dimensions; this is a retained frame, not a fresh navigation or a full-page screenshot. Optional copy_to_clipboard (default false) also requests an image copy on the Horizon host clipboard; clipboard_requested reports dispatch, not OS acknowledgement. Requires a live Horizon host or a profile host, not a standalone browser. Acquires or renews the caller's browser claim and rechecks it at host dispatch and result delivery. Refuses another live owner, active human steering and pending handoff. Does not change focus, viewport, visibility or canvas. Keep sensitive screenshots private. The latest eight exports per panel survive until panel close or host exit."
     )]
@@ -1022,7 +1007,6 @@ mod tests {
                 "browser_vm",
                 "browser_wait",
                 "browser_zoom",
-                "cast",
                 "cloud_agent_message",
                 "cloud_agent_read",
                 "cloud_companion_ensure_ready",
@@ -1048,7 +1032,6 @@ mod tests {
         assert!(schemas.contains("cursor_lost"));
         assert!(schemas.contains("Done — hand back to agent"));
         assert!(schemas.contains("wait"));
-        assert!(schemas.contains("a cloud source (kind cloud"));
         assert!(!schemas.contains("browser_ws"));
         assert!(!schemas.contains("manifest_path"));
         assert!(!schemas.contains("cdp_endpoint"));
