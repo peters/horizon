@@ -1,5 +1,6 @@
 mod application;
 mod capture;
+mod claim;
 mod controls;
 mod notifications;
 mod popup;
@@ -13,6 +14,7 @@ use castctl_airplay::{CastSession, PairedDevice, PairingStore, Receiver};
 use horizon_core::WorkspaceId;
 use horizon_core::browser::manifest::cast::{CastOrientation, CastResolution, CastSource};
 use std::{
+    collections::BTreeSet,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -25,6 +27,9 @@ pub(super) struct CastState {
     paired_refresh: Option<mpsc::Receiver<Result<Vec<PairedDevice>, String>>>,
     paired_refresh_pending: bool,
     pairing_error: Option<String>,
+    /// Receivers whose saved pairing deletion is currently running on the coordination worker.
+    forgetting: BTreeSet<String>,
+    claim: claim::CastClaimState,
     receivers: Vec<Receiver>,
     discovery: Option<mpsc::Receiver<Result<Vec<Receiver>, String>>>,
     discovery_error: Option<String>,
@@ -116,25 +121,23 @@ impl CastState {
         self.receivers.iter().any(|receiver| receiver.id == id)
     }
     pub(super) fn receiver_busy(&self, id: &str) -> bool {
-        self.sessions
-            .iter()
-            .chain(&self.retiring)
-            .any(|session| session.receiver_id == id && !session.worker.finished())
+        self.forgetting.contains(id)
+            || self
+                .sessions
+                .iter()
+                .chain(&self.retiring)
+                .any(|session| session.receiver_id == id && !session.worker.finished())
     }
-    fn forget_pairing(&mut self, receiver_id: &str) -> Result<(), String> {
-        if self.receiver_busy(receiver_id) {
-            return Err("Stop this TV's session before forgetting its pairing".into());
-        }
-        PairingStore::new(self.pairing_directory.clone(), receiver_id.to_owned(), String::new())
-            .forget()
-            .map_err(|error| error.to_string())?;
+    pub(super) fn claims_outstanding(&self) -> bool {
+        self.claim.outstanding()
+    }
+    pub(super) fn apply_forgotten_pairing(&mut self, receiver_id: &str) {
         self.paired_receivers.retain(|receiver| receiver.id != receiver_id);
         // Discard a pre-delete snapshot so it cannot restore a forgotten row.
         self.paired_refresh = None;
         self.paired_refresh_pending = false;
         self.refresh_pairings();
         self.notice = None;
-        Ok(())
     }
     pub(super) fn stop_all(&mut self) {
         self.picker = None;

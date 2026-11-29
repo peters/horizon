@@ -49,6 +49,8 @@ impl HorizonApp {
         self.retire_pending_browser_closes_for_shutdown();
         self.retire_starting_browser_creates();
         self.refuse_claimed_device_requests();
+        #[cfg(target_os = "linux")]
+        self.refuse_claimed_cast_requests();
     }
 
     /// Claims the create, visibility and close requests of the agents on this

@@ -238,15 +238,15 @@ impl HorizonApp {
                     None
                 }
             }
-            remote_devices::Action::Forget(receiver_id) => {
-                self.cast_operation(
-                    self.board.active_workspace.unwrap_or(horizon_core::WorkspaceId(0)),
-                    &horizon_core::browser::manifest::cast::CastOperation::Forget { receiver_id },
-                    ctx,
-                )
-                .error
-            }
+            remote_devices::Action::Forget(receiver_id) => self.forget_cast_pairing_for_ui(receiver_id),
         };
+        if let Some(editor) = self.settings.as_mut() {
+            editor.remote_devices.error = error;
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(in crate::app) fn set_remote_device_error(&mut self, error: Option<String>) {
         if let Some(editor) = self.settings.as_mut() {
             editor.remote_devices.error = error;
         }

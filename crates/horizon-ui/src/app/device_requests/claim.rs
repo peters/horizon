@@ -215,11 +215,18 @@ impl HorizonApp {
         }
     }
 
-    /// Whether this host still owes an answer to a Device request a claim took.
-    /// The request watcher keeps waking while it does, so each answer lands
-    /// also when the host runs no frame.
+    /// Whether this host still owes an answer to a Device or casting request a
+    /// claim took. The request watcher keeps waking while it does, so each
+    /// answer lands also when the host runs no frame.
     pub(in crate::app) fn device_claims_outstanding(&self) -> bool {
-        self.device_claim.outstanding()
+        #[cfg(target_os = "linux")]
+        {
+            self.device_claim.outstanding() || self.casting.claims_outstanding()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.device_claim.outstanding()
+        }
     }
 }
 

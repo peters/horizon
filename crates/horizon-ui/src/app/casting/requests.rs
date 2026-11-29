@@ -1,13 +1,14 @@
 use super::{
-    super::{HorizonApp, browser_requests::actor_panel},
+    super::{HorizonApp, browser_request_claims::HOST_RETIRING, browser_requests::actor_panel},
     Session,
+    claim::{CastAnswer, ClaimedCastRequest},
 };
 use castctl_airplay::{CastSession, CastStatus, PairingStore};
 use horizon_core::WorkspaceId;
 use horizon_core::browser::manifest::{
     self,
     cast::{
-        self, CastOperation, CastOrientation, CastOutcome, CastReceiver, CastResolution, CastSessionInfo, CastSource,
+        CastOperation, CastOrientation, CastOutcome, CastReceiver, CastResolution, CastSessionInfo, CastSource,
         CastSourceInfo,
     },
 };
@@ -28,31 +29,163 @@ struct StartRequest<'a> {
 }
 
 impl HorizonApp {
+    /// Applies claimed cast requests, retries any cast answers whose worker
+    /// writes failed, and asks the coordination worker for newly queued
+    /// requests without blocking the UI thread.
     pub(in crate::app) fn drain_cast_requests(&mut self, ctx: &egui::Context, root: Option<&Path>) {
-        let requests = match root {
-            Some(root) => cast::claim_at(root, manifest::host_instance()),
-            None => cast::claim(manifest::host_instance()),
-        };
-        let Ok(requests) = requests else {
+        self.apply_browser_host_io();
+        for item in std::mem::take(&mut self.casting.claim.claimed) {
+            self.apply_claimed_cast_request(item, ctx);
+        }
+        self.retry_cast_answers();
+        self.claim_cast_requests(root);
+    }
+
+    fn apply_claimed_cast_request(&mut self, item: ClaimedCastRequest, ctx: &egui::Context) {
+        if item.request.deadline_at_millis <= manifest::now_millis() {
+            self.write_cast_answer(CastAnswer::new(
+                item.root,
+                item.request,
+                CastOutcome::failed("Request expired"),
+            ));
+            return;
+        }
+        let Some(actor) = actor_panel(&self.board, &item.request.actor) else {
+            self.write_cast_answer(CastAnswer::new(
+                item.root,
+                item.request,
+                CastOutcome::failed("Calling agent is no longer available"),
+            ));
             return;
         };
-        for request in requests {
-            let outcome = if request.deadline_at_millis <= manifest::now_millis() {
-                CastOutcome::failed("Request expired")
-            } else if let Some(actor) = actor_panel(&self.board, &request.actor) {
-                self.cast_operation(actor.workspace_id, &request.operation, ctx)
-            } else {
-                CastOutcome::failed("Calling agent is no longer available")
-            };
-            let result = match root {
-                Some(root) => cast::complete_at(root, &request, outcome),
-                None => cast::complete(&request, outcome),
-            };
-            if let Err(error) = result {
-                tracing::warn!(%error,"could not publish casting response");
+        let workspace = actor.workspace_id;
+        match &item.request.operation {
+            CastOperation::Paired => self.dispatch_paired_request(item, ctx),
+            CastOperation::Forget { receiver_id } => {
+                let receiver_id = receiver_id.clone();
+                self.dispatch_forget_request(item, receiver_id, ctx);
+            }
+            _ => {
+                let outcome = self.cast_operation(workspace, &item.request.operation, ctx);
+                self.write_cast_answer(CastAnswer::new(item.root, item.request, outcome));
             }
         }
     }
+
+    fn dispatch_paired_request(&mut self, item: ClaimedCastRequest, ctx: &egui::Context) {
+        let directory = self.casting.pairing_directory.clone();
+        let ctx = ctx.clone();
+        self.casting.claim.async_ops += 1;
+        self.browser_create_host.io.then(
+            move || PairingStore::list(&directory).map_err(|error| error.to_string()),
+            move |app, result| {
+                app.casting.claim.async_ops -= 1;
+                let error = match result {
+                    Some(Ok(receivers)) => {
+                        app.casting.paired_refresh = None;
+                        app.casting.paired_refresh_pending = false;
+                        app.casting.paired_receivers = receivers;
+                        app.casting.pairing_error = None;
+                        None
+                    }
+                    Some(Err(error)) => {
+                        app.casting.pairing_error = Some(error.clone());
+                        Some(error)
+                    }
+                    None => Some("Could not read saved pairings".into()),
+                };
+                app.finish_async_cast_request(item, &ctx, error);
+            },
+        );
+    }
+
+    fn dispatch_forget_request(&mut self, item: ClaimedCastRequest, receiver_id: String, ctx: &egui::Context) {
+        if self.casting.receiver_busy(&receiver_id) {
+            self.write_cast_answer(CastAnswer::new(
+                item.root,
+                item.request,
+                CastOutcome::failed("Stop this TV's session before forgetting its pairing"),
+            ));
+            return;
+        }
+        let directory = self.casting.pairing_directory.clone();
+        let ctx = ctx.clone();
+        self.casting.forgetting.insert(receiver_id.clone());
+        self.casting.claim.async_ops += 1;
+        let worker_receiver_id = receiver_id.clone();
+        self.browser_create_host.io.then(
+            move || {
+                PairingStore::new(directory, worker_receiver_id, String::new())
+                    .forget()
+                    .map_err(|error| error.to_string())
+            },
+            move |app, result| {
+                app.casting.claim.async_ops -= 1;
+                app.casting.forgetting.remove(&receiver_id);
+                let error = match result {
+                    Some(Ok(())) => {
+                        app.casting.apply_forgotten_pairing(&receiver_id);
+                        None
+                    }
+                    Some(Err(error)) => Some(error),
+                    None => Some("Could not forget saved pairing".into()),
+                };
+                app.finish_async_cast_request(item, &ctx, error);
+            },
+        );
+    }
+
+    fn finish_async_cast_request(&mut self, item: ClaimedCastRequest, ctx: &egui::Context, error: Option<String>) {
+        let outcome = if self.browser_host_retiring() {
+            CastOutcome::failed(HOST_RETIRING.1)
+        } else if let Some(actor) = actor_panel(&self.board, &item.request.actor) {
+            let mut snapshot = self.cast_snapshot(actor.workspace_id, ctx);
+            snapshot.error = error;
+            snapshot
+        } else {
+            CastOutcome::failed("Calling agent is no longer available")
+        };
+        ctx.request_repaint();
+        self.write_cast_answer(CastAnswer::new(item.root, item.request, outcome));
+    }
+
+    /// Starts forgetting one saved receiver pairing on the coordination worker
+    /// for UI controls. Returns an immediate error if that receiver is busy.
+    pub(in crate::app) fn forget_cast_pairing_for_ui(&mut self, receiver_id: String) -> Option<String> {
+        if self.casting.receiver_busy(&receiver_id) {
+            return Some("Stop this TV's session before forgetting its pairing".into());
+        }
+        let directory = self.casting.pairing_directory.clone();
+        self.casting.forgetting.insert(receiver_id.clone());
+        let worker_receiver_id = receiver_id.clone();
+        self.browser_create_host.io.then(
+            move || {
+                PairingStore::new(directory, worker_receiver_id, String::new())
+                    .forget()
+                    .map_err(|error| error.to_string())
+            },
+            move |app, result| {
+                app.casting.forgetting.remove(&receiver_id);
+                match result {
+                    Some(Ok(())) => {
+                        app.casting.apply_forgotten_pairing(&receiver_id);
+                        app.set_remote_device_error(None);
+                    }
+                    Some(Err(error)) => {
+                        app.set_remote_device_error(Some(error.clone()));
+                        app.casting.notify(error);
+                    }
+                    None => {
+                        let error = "Could not forget saved pairing".to_string();
+                        app.set_remote_device_error(Some(error.clone()));
+                        app.casting.notify(error);
+                    }
+                }
+            },
+        );
+        None
+    }
+
     pub(in crate::app) fn cast_operation(
         &mut self,
         workspace: WorkspaceId,
@@ -101,13 +234,12 @@ impl HorizonApp {
             match operation {
                 CastOperation::Discover => self.casting.discover(),
                 CastOperation::Sources | CastOperation::Status => {}
-                CastOperation::Paired => {
-                    self.casting.paired_refresh = None;
-                    self.casting.paired_refresh_pending = false;
-                    self.casting.paired_receivers =
-                        PairingStore::list(&self.casting.pairing_directory).map_err(|error| error.to_string())?;
+                CastOperation::Paired => self.casting.refresh_pairings(),
+                CastOperation::Forget { receiver_id } => {
+                    if let Some(error) = self.forget_cast_pairing_for_ui(receiver_id.clone()) {
+                        return Err(error);
+                    }
                 }
-                CastOperation::Forget { receiver_id } => self.casting.forget_pairing(receiver_id)?,
                 CastOperation::Start {
                     receiver_id,
                     source,
@@ -408,8 +540,8 @@ pub(super) mod tests {
             workspace,
             source: CastSource::Application {},
             receiver: Some(receiver.into()),
-            orientation: cast::CastOrientation::default(),
-            resolution: cast::CastResolution::default(),
+            orientation: CastOrientation::default(),
+            resolution: CastResolution::default(),
             pin: zeroize::Zeroizing::new(String::new()),
             position: None,
             binding: None,
@@ -451,8 +583,8 @@ pub(super) mod tests {
         let start = |id: &str| CastOperation::Start {
             receiver_id: id.into(),
             source: CastSource::Application {},
-            orientation: cast::CastOrientation::default(),
-            resolution: cast::CastResolution::default(),
+            orientation: CastOrientation::default(),
+            resolution: CastResolution::default(),
         };
         assert!(app.cast_user_operation(first, &start("manual"), &ctx).error.is_none());
         await_pairing(&app.casting.sessions[0].worker);
@@ -537,8 +669,8 @@ pub(super) mod tests {
         let start = CastOperation::Start {
             receiver_id: "removed-controller".into(),
             source: CastSource::Application {},
-            orientation: cast::CastOrientation::default(),
-            resolution: cast::CastResolution::default(),
+            orientation: CastOrientation::default(),
+            resolution: CastResolution::default(),
         };
         assert!(app.cast_operation(workspace, &start, &ctx).error.is_none());
         await_pairing(&app.casting.sessions[0].worker);
@@ -583,8 +715,8 @@ pub(super) mod tests {
         let start = CastOperation::Start {
             receiver_id: "not-discovered".into(),
             source: CastSource::Application {},
-            orientation: cast::CastOrientation::default(),
-            resolution: cast::CastResolution::default(),
+            orientation: CastOrientation::default(),
+            resolution: CastResolution::default(),
         };
         assert!(
             app.cast_operation(first, &start, &ctx)
@@ -638,14 +770,29 @@ pub(super) mod tests {
         let actor = format!("horizon:{}", app.board.panels[0].local_id);
         let root = tempfile::tempdir().expect("root");
         let identity = manifest::AgentIdentity::new(&actor, Some(manifest::host_instance()));
-        let request =
-            cast::enqueue_at(root.path(), identity, CastOperation::Sources, Duration::from_secs(5)).expect("enqueue");
+        let request = horizon_core::browser::manifest::cast::enqueue_at(
+            root.path(),
+            identity,
+            CastOperation::Sources,
+            Duration::from_secs(5),
+        )
+        .expect("enqueue");
         let bridge = DeviceRequestBridge::with_root(root.path().to_path_buf());
         bridge.install(app, ctx);
-        bridge.poll_on_ui_thread();
-        let response = cast::take_result_at(root.path(), &request)
-            .expect("result")
-            .expect("answer without frame");
+        let await_response = |request: &horizon_core::browser::manifest::cast::Request| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                bridge.poll_on_ui_thread();
+                if let Some(response) =
+                    horizon_core::browser::manifest::cast::take_result_at(root.path(), request).expect("result")
+                {
+                    return response;
+                }
+                assert!(std::time::Instant::now() < deadline, "answer without frame");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let response = await_response(&request);
         assert!(response.error.is_none());
         assert!(
             response
@@ -659,20 +806,13 @@ pub(super) mod tests {
                 .iter()
                 .any(|s| s.source == CastSource::Workspace { id: "second".into() })
         );
-        let outsider = cast::enqueue_at(
+        let outsider = horizon_core::browser::manifest::cast::enqueue_at(
             root.path(),
             manifest::AgentIdentity::new("horizon:missing-agent", Some(manifest::host_instance())),
             CastOperation::Sources,
             Duration::from_secs(5),
         )
         .expect("enqueue outsider");
-        bridge.poll_on_ui_thread();
-        assert!(
-            cast::take_result_at(root.path(), &outsider)
-                .expect("result")
-                .expect("answer")
-                .error
-                .is_some()
-        );
+        assert!(await_response(&outsider).error.is_some());
     }
 }

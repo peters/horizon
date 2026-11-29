@@ -397,7 +397,10 @@ actions.
 control and video, per-receiver reservations, and the bounded encoder worker.
 `horizon_core::browser::manifest::cast` defines the workspace-scoped
 request/result contract; `horizon-ui::mcp` exposes the public `cast` tool and
-`app::device_request_pump` claims requests even without a presented frame.
+`app::casting::claim` runs queue claims, answer writes/retries, and
+`paired`/`forget` pairing-file I/O on the `HostIo` coordination worker so
+blocking I/O never stalls the UI thread (while `app::device_request_pump` wakes
+for pending requests even without presented frames).
 `horizon-ui::app::casting` separates source validation and capture, picker
 rendering, and host request handling. `casting::popup` owns transient placement
 and exact-session close bindings. Picker/menu overlap pauses only the affected

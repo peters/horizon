@@ -100,7 +100,11 @@ impl HorizonApp {
             );
         }
         let active = !self.casting.finished();
-        if active || self.casting.discovery.is_some() || self.casting.paired_refresh.is_some() {
+        if active
+            || self.casting.discovery.is_some()
+            || self.casting.paired_refresh.is_some()
+            || self.casting.claims_outstanding()
+        {
             ctx.request_repaint_after(CAPTURE_INTERVAL);
         }
         if let Some(remaining) = self
