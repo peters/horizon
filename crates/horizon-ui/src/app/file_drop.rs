@@ -7,6 +7,7 @@ use horizon_core::{PanelId, PanelKind, WorkspaceId};
 use crate::input;
 
 mod browser;
+mod native_cursor;
 
 use super::HorizonApp;
 
@@ -143,12 +144,21 @@ impl HorizonApp {
             remaining
         };
 
-        if hovered && let Some(pos) = pointer_pos {
+        // Only query the native cursor during an active drag; on Linux this
+        // opens an X11 connection each call, so skip it when idle.
+        let native_pointer_pos = if hovered || !dropped.is_empty() {
+            native_file_drop_position(ctx)
+        } else {
+            None
+        };
+        let hover_pos = native_pointer_pos.or(pointer_pos);
+
+        if hovered && let Some(pos) = hover_pos {
             self.file_hover_positions.insert(viewport_id, pos);
         }
 
         self.file_drop_highlight = if hovered {
-            self.compute_file_drop_highlight(pointer_pos, fullscreen_panel, scope)
+            self.compute_file_drop_highlight(hover_pos, fullscreen_panel, scope)
         } else {
             None
         };
@@ -157,7 +167,9 @@ impl HorizonApp {
             return;
         }
 
-        let screen_pos = self.file_hover_positions.remove(&viewport_id).or(pointer_pos);
+        let screen_pos = native_pointer_pos
+            .or_else(|| self.file_hover_positions.remove(&viewport_id))
+            .or(pointer_pos);
         self.handle_completed_file_drop(ctx, view, screen_pos, &dropped);
     }
 
@@ -466,6 +478,40 @@ impl egui::DroppedFile for ClipboardFile {
     }
 }
 
+fn native_file_drop_position(ctx: &Context) -> Option<Pos2> {
+    // XWayland's root coordinates do not describe a native Wayland surface.
+    #[cfg(target_os = "linux")]
+    if ctx
+        .data(|data| data.get_temp::<bool>(egui::Id::unique("native_wayland_input")))
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let inner_rect = ctx.input(|input| input.viewport().inner_rect)?;
+    let global_pos = native_cursor_position()?;
+    native_file_drop_local_pos(inner_rect, ctx.pixels_per_point(), global_pos)
+}
+
+fn native_file_drop_local_pos(inner_rect: Rect, pixels_per_point: f32, global_pos: Pos2) -> Option<Pos2> {
+    if !pixels_per_point.is_finite() || pixels_per_point <= 0.0 {
+        return None;
+    }
+
+    let global_pos = Pos2::new(global_pos.x / pixels_per_point, global_pos.y / pixels_per_point);
+    let local_pos = global_pos - inner_rect.min.to_vec2();
+
+    Rect::from_min_size(Pos2::ZERO, inner_rect.size())
+        .contains(local_pos)
+        .then_some(local_pos)
+}
+
+fn native_cursor_position() -> Option<Pos2> {
+    use egui::emath::Numeric as _;
+
+    let (x, y) = native_cursor::cursor_position()?;
+    Some(Pos2::new(f32::from_f64(f64::from(x)), f32::from_f64(f64::from(y))))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -477,7 +523,7 @@ mod tests {
 
     use super::{
         TerminalDropHit, TerminalDropRects, TerminalDropTarget, format_dropped_paths_for_terminal,
-        select_terminal_drop_target,
+        native_cursor_position, native_file_drop_local_pos, select_terminal_drop_target,
     };
 
     #[cfg(target_os = "linux")]
@@ -880,5 +926,23 @@ mod tests {
         );
 
         assert_eq!(target, Some(TerminalDropTarget::Explicit(ssh)));
+    }
+
+    #[test]
+    fn native_file_drop_position_converts_native_pixels_to_points() {
+        let inner_rect = Rect::from_min_size(Pos2::new(100.0, 50.0), egui::vec2(200.0, 100.0));
+        let local_pos = native_file_drop_local_pos(inner_rect, 2.0, Pos2::new(260.0, 140.0));
+
+        assert_eq!(local_pos, Some(Pos2::new(30.0, 20.0)));
+    }
+
+    #[test]
+    fn native_cursor_position_is_queryable_when_supported() {
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if std::env::var_os("DISPLAY").is_none() {
+            return;
+        }
+
+        let _ = native_cursor_position();
     }
 }

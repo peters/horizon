@@ -52,8 +52,13 @@ horizon-browser = { workspace = true, features = ["test-support"] }
 appctl-vnc = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 x11rb.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
 wl-clipboard-rs.workspace = true
 smithay-clipboard = "0.7.3"
 horizon-wayland.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = "0.25"
