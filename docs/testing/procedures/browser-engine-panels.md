@@ -30,8 +30,7 @@ engine still needs `allow_additional`.
   `apt-get download x11vnc libvncserver1 libvncclient1` and `dpkg-deb -x`.
   On macOS, run the same steps in an isolated desktop session that you expose
   through VNC.
-- An agent panel in your own Horizon, which can call the `device_panel` tool.
-  You watch the candidate live through a native VNC Device panel.
+- An external VNC viewer to watch the isolated desktop live.
 - The steps use their own Xvfb display, not `scripts/device-smoke/serve.py`:
   Snap Chromium cannot start in the filesystem namespace of that fixture.
 - The candidate `horizon` binary.
@@ -87,13 +86,10 @@ engine still needs `allow_additional`.
 
    Result: `127.0.0.1:5941` accepts a VNC connection.
 
-5. From your agent panel, call `device_panel` with
-   `{"operation":"create","endpoint":"127.0.0.1:5941"}`, then
-   `{"operation":"inspect","panel_id":"<returned id>"}`.
+5. Connect an external VNC viewer to `127.0.0.1:5941`.
 
-   Result: `connection` is `connected`, `image_received` and `image_displayed`
-   are true, and `frame_sequence` increases while the display changes. Keep
-   this Device panel open and watch each task in it.
+   Result: The viewer shows the isolated desktop live. Keep this viewer open
+   and watch each task in it.
 
 6. Start the candidate:
    `env -u WAYLAND_DISPLAY -u HORIZON -u HORIZON_BROWSER_ACTOR HOME=<home folder> DISPLAY=:41 horizon --config <work>/config.yaml --ephemeral`.
@@ -173,9 +169,9 @@ engine still needs `allow_additional`.
 
    Result: The panels leave `browser_list`.
 
-2. Close the Device panel with `device_panel` `{"operation":"close","panel_id":"<id>"}`.
+2. Close the external VNC viewer.
 
-   Result: The Device panel leaves your workspace.
+   Result: The VNC viewer leaves your workspace.
 
 3. Stop the MCP client, the candidate, x11vnc, openbox, Xvfb and the page server.
 

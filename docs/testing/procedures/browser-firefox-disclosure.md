@@ -43,7 +43,7 @@ It also tests the disclosure status on the local picker and the remote identity 
 - For tasks 6.1 and 6.6, geckodriver 0.37 or newer.
 - Permission to bind a loopback port.
 - Permission to start a headless Firefox process.
-- For task 6.6, a frozen Horizon candidate, `horizon-device` from the same commit, `xdotool`, `jq`, and the local device fixture.
+- For task 6.6, a frozen Horizon candidate, `xdotool`, `import`, `jq`, an external VNC viewer, and the local isolated desktop fixture.
 
 ## 5. Setup
 
@@ -119,7 +119,8 @@ It also tests the disclosure status on the local picker and the remote identity 
 
 ### 6.6 SIGN-IN — Google checks the browser after Next
 
-`device_panel` is the view only. Send input with `horizon-device` on the fixture target.
+Watch the isolated desktop through an external VNC viewer and drive input with
+`xdotool` scoped to the fixture display (`DISPLAY` in `<state>/lab.json`).
 
 > **CAUTION:** THIS STEP ENABLES FIREFOX UI PRIVILEGES FOR ANY LOCAL CLIENT THAT REACHES THE DRIVER PORT. USE ONLY THE ISOLATED TEST SESSION.
 
@@ -144,57 +145,40 @@ It also tests the disclosure status on the local picker and the remote identity 
    Result: The command shows one process ID.
    `/proc/<pid>/exe` is the frozen candidate.
 
-3. Open that address with the public `device_panel` tool.
+3. Connect an external VNC viewer to the loopback `vnc_address` in `<state>/lab.json`.
 
-   Result: The Device panel shows the isolated desktop.
-   The panel does not accept input.
+   Result: The viewer shows the isolated desktop updating live.
 
-4. Inspect the Device panel twice, two seconds apart.
-
-   Result: The displayed frame advances.
-
-5. Define the input helpers. `<state>/target.json` names the fixture display.
+4. Define the input and screenshot helpers scoped to the fixture display from
+   `<state>/lab.json`.
 
    ```sh
-   device() { <bin>/horizon-device --target <state>/target.json "$@"; }
-   geometry() {
-     device screenshot --options '{"region":{"x":0,"y":0,"width":2,"height":2}}' \
-       | jq -c .result.geometry
-   }
-   send_type() {
-     jq -Rsc --argjson g "$(geometry)" '{geometry: $g, action: {kind: "type", text: .}}' \
-       | device act -
-   }
-   send_key() {
-     jq -nc --argjson g "$(geometry)" --arg k "$1" \
-       '{geometry: $g, action: {kind: "key", key: $k, modifiers: []}}' | device act -
-   }
-   send_click() {
-     jq -nc --argjson g "$(geometry)" --argjson x "$1" --argjson y "$2" \
-       '{geometry: $g, action: {kind: "click", at: {x: $x, y: $y}, button: "left"}}' \
-       | device act -
-   }
+   FIXTURE_DISPLAY=$(jq -r .display <state>/lab.json)
+   desktop_screenshot() { DISPLAY="$FIXTURE_DISPLAY" import -window root "$1"; }
+   send_type() { DISPLAY="$FIXTURE_DISPLAY" xdotool type --delay 20 --clearmodifiers -- "$(cat)"; }
+   send_key() { DISPLAY="$FIXTURE_DISPLAY" xdotool key --clearmodifiers "$1"; }
+   send_click() { DISPLAY="$FIXTURE_DISPLAY" xdotool mousemove --sync "$1" "$2" click 1; }
    ```
 
    Result: The helpers use the fixture display. They do not use the developer display.
 
-6. Focus the candidate window on the fixture display.
+5. Focus the candidate window on the fixture display.
 
    ```sh
-   DISPLAY=<display> xdotool search --pid <pid> --name '^Horizon$' windowactivate --sync
+   DISPLAY="$FIXTURE_DISPLAY" xdotool search --pid <pid> --name '^Horizon$' windowactivate --sync
    ```
 
    Result: The window for that process ID is focused.
 
-7. Capture the isolated desktop.
+6. Capture the isolated desktop.
 
    ```sh
-   device screenshot <evidence>/desktop.png
+   desktop_screenshot <evidence>/desktop.png
    ```
 
    Result: The image shows the Google email field and the X username field.
 
-8. Click the Google email field at its surface point.
+7. Click the Google email field at its surface point.
 
    ```sh
    send_click <email-x> <email-y>
@@ -202,7 +186,7 @@ It also tests the disclosure status on the local picker and the remote identity 
 
    Result: The email field has focus.
 
-9. Type the synthetic email.
+8. Type the synthetic email.
 
    ```sh
    printf '%s' 'not-a-real-person@example.com' | send_type
@@ -210,28 +194,28 @@ It also tests the disclosure status on the local picker and the remote identity 
 
    Result: The email field shows that text.
 
-10. Press Enter one time. This is the one Next action.
+9. Press Enter one time. This is the one Next action.
 
-    ```sh
-    send_key enter
-    ```
+   ```sh
+   send_key Return
+   ```
 
-    Result: The page shows "Couldn't find this account".
-    The page does not show "This browser or app may not be secure."
+   Result: The page shows "Couldn't find this account".
+   The page does not show "This browser or app may not be secure."
 
-11. Do not press Enter again.
+10. Do not press Enter again.
 
     Result: The password field stays empty.
 
-12. Capture the X login page.
+11. Capture the X login page.
 
     ```sh
-    device screenshot <evidence>/x-login.png
+    desktop_screenshot <evidence>/x-login.png
     ```
 
     Result: The image shows the username field.
 
-13. Click the X username field at its surface point.
+12. Click the X username field at its surface point.
 
     ```sh
     send_click <username-x> <username-y>
@@ -239,7 +223,7 @@ It also tests the disclosure status on the local picker and the remote identity 
 
     Result: The username field has focus.
 
-14. Type the synthetic username.
+13. Type the synthetic username.
 
     ```sh
     printf '%s' 'not-a-real-person' | send_type
@@ -247,7 +231,7 @@ It also tests the disclosure status on the local picker and the remote identity 
 
     Result: The username field shows that text.
 
-15. Leave the X login form as it is.
+14. Leave the X login form as it is.
 
     Result: The login form is still open. Continue stays unused.
 
@@ -271,7 +255,7 @@ It also tests the disclosure status on the local picker and the remote identity 
 ## 8. Cleanup
 
 1. Close the Firefox panel inside the isolated Horizon window.
-2. Close the Device panel with the `device_panel` operation `close`.
+2. Close the external VNC viewer.
 3. Stop the fixture processes that this run started.
 
    Result: The candidate process stops. The developer desktop does not change.

@@ -62,9 +62,9 @@ that Horizon cannot know says why, and that a Ready worker never shows
 
    Result: The fixture prints its manifest with `vnc_address`.
 
-2. Use `device_panel` to show the fixture desktop in a native Device panel.
+2. Connect an external VNC viewer to `vnc_address` from `lab.json` to watch the fixture desktop.
 
-   Result: The Device panel shows the fixture desktop. Its `frame_sequence`
+   Result: The VNC viewer shows the fixture desktop. Its `frame_sequence`
    advances.
 
 ## 6. Tasks

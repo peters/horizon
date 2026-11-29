@@ -339,7 +339,6 @@ impl HorizonApp {
             if let Some(panel) = self.board.panel_id_by_local_id(&local) {
                 self.board.close_panel(panel);
                 self.panel_render_caches.browser_ui_state.remove(&panel);
-                self.panel_render_caches.device_ui_state.remove(&panel);
                 self.panel_render_caches.terminal_grid_cache.remove(&panel);
             }
         }

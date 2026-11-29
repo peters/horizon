@@ -4,6 +4,7 @@ use toml_edit::{DocumentMut, Item, Table};
 
 const MANAGED: [&str; 6] = [
     "horizon-browser",
+    // Retired: kept so reconfiguring an existing worker removes stale entries.
     "horizon-device",
     "horizon-cloud-companions",
     "horizon-local-network",

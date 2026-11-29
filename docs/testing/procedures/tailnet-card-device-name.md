@@ -26,7 +26,7 @@ This procedure tests the device name and copy action in **Connections** >
 
 - A clean candidate worktree and its own Cargo target directory.
 - The [device smoke fixture](../../../scripts/device-smoke/README.md).
-- A live Device panel for the isolated desktop.
+- A live VNC viewer for the isolated desktop.
 - A frozen candidate and its SHA-256.
 - Private synthetic cloud records with no credentials or remote endpoints.
 
@@ -80,7 +80,7 @@ This procedure tests the device name and copy action in **Connections** >
 1. Start the frozen candidate with a saved synthetic cloud and an observed name
    such as `renamed-worker-1.example.ts.net`.
 
-   Result: The Device panel shows the candidate. Public inspections show advancing
+   Result: The VNC viewer shows the candidate. Public inspections show advancing
    frames while a fixture terminal changes.
 
 2. Open the cloud card's **Connections** tab.
@@ -132,4 +132,4 @@ The worker must have its existing `/usr/bin/python3`. If the read exceeds its
 Record the candidate SHA-256, task results, screenshots after launch and resize,
 three timestamped public viewer inspections, and a short video of the copy flow.
 Convert the video to a GIF for the PR. Use only synthetic names. Close only the
-owned candidate, fixture processes, and Device panel.
+owned candidate, fixture processes, and VNC viewer.

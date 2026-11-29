@@ -10,9 +10,9 @@ git -C /tmp/horizon-source remote add origin https://github.com/peters/horizon.g
 git -C /tmp/horizon-source fetch --depth 1 origin "$helper_revision"
 git -C /tmp/horizon-source checkout --detach FETCH_HEAD
 cd /tmp/horizon-source
-cargo build --locked --release --jobs 8 -p horizon-cloud-worker -p horizon-browser-cli -p horizon-device --features horizon-device/cli
+cargo build --locked --release --jobs 8 -p horizon-cloud-worker -p horizon-browser-cli
 mkdir -p /output/bin /output/share/licenses/horizon
-for binary in horizon-cloud-worker horizon-browser horizon-device; do
+for binary in horizon-cloud-worker horizon-browser; do
     install -m 755 "target/release/$binary" /output/bin/
     strip "/output/bin/$binary"
 done

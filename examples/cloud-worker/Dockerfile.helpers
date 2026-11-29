@@ -19,10 +19,10 @@ RUN git init -q /src && git -C /src fetch -q --depth 1 https://github.com/peters
 
 FROM source AS build
 RUN cd /src && GIT_LFS_SKIP_SMUDGE=1 RUSTUP_TOOLCHAIN=1.100.0 CARGO_HOME=/tmp/helper-cargo cargo build --locked --release \
-        -p horizon-cloud-worker -p horizon-browser-cli -p horizon-device --features horizon-device/cli \
+        -p horizon-cloud-worker -p horizon-browser-cli \
     && mkdir -p /output/usr/local/bin /output/usr/local/share/licenses/horizon \
     && install -m 755 -s target/release/horizon-cloud-worker target/release/horizon-browser \
-        target/release/horizon-device /output/usr/local/bin/ \
+        /output/usr/local/bin/ \
     && install -m 755 examples/cloud-worker/horizon-worker-* /output/usr/local/bin/ \
     && ln -s /usr/local/bin/horizon-worker-git-auth /output/usr/local/bin/gh \
     && install -m 644 LICENSE /output/usr/local/share/licenses/horizon/LICENSE \
@@ -62,7 +62,7 @@ RUN groupadd --gid 10001 horizon-agent \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /bin/bash horizon-agent
 RUN mkdir -p /etc/horizon-worker \
     && printf '%s\n' '{"agents":[],"browsers":[],"desktop":true}' > /etc/horizon-worker/capabilities.json \
-    && horizon-browser --version && horizon-device --help > /dev/null \
+    && horizon-browser --version \
     # With no command the worker prints its usage and exits 1; the exact line proves it loaded.
     && { horizon-cloud-worker 2>&1 || true; } | grep -q '^Cloud worker service: Usage: horizon-cloud-worker ' \
     && horizon-worker-check --git-auth

@@ -47,16 +47,16 @@ toolbar in a narrow window.
 - A frozen candidate and its SHA-256.
 - The [local device smoke fixture](../../../scripts/device-smoke/README.md),
   `scripts/device-smoke/serve.py`, with `--native-view`, and a Horizon host
-  with a Device panel for the fixture.
+  with a VNC viewer for the fixture.
 - `xdotool` and `import` (ImageMagick) for the fixture display.
 - No cloud account in the private state of the fixture.
 
 ## 5. Setup
 
-1. Start the fixture with the candidate. Open a Device panel for its
+1. Start the fixture with the candidate. Open a VNC viewer for its
    `vnc_address`.
 
-   Result: The Device panel shows the fixture desktop. The Horizon window shows
+   Result: The VNC viewer shows the fixture desktop. The Horizon window shows
    the toolbar with **Horizon**, the search field, the FPS meter,
    **+ New cloud** and **Menu**.
 
@@ -196,7 +196,7 @@ Give each result to the report with the task ID.
 ## 8. Cleanup
 
 1. Close the Horizon window of the fixture. Stop the fixture with SIGTERM on the
-   process ID of its `serve.py`. Close the Device panel.
+   process ID of its `serve.py`. Close the VNC viewer.
 
    Result: The fixture processes stop. Your own Horizon and terminals are not
    changed.

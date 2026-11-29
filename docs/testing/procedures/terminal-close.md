@@ -18,7 +18,7 @@ It separates caller response, native UI response and child process cleanup.
 ## 2. Applicability
 
 The unit fixture requires a Unix shell and SIGHUP.
-The native smoke requires Linux, X11 and the public `device_panel` tool.
+The isolated desktop smoke requires Linux, X11, and an external VNC viewer.
 The native smoke does not force the event loop handle to finish before terminal destruction.
 The deterministic unit fixture tests that condition.
 
@@ -35,7 +35,7 @@ Never stop a process after its identity changes.
 
 - A frozen candidate executable, its SHA-256 and source identity.
 - The isolated desktop launcher from `scripts/device-smoke/`.
-- The scoped `horizon-device` CLI and explicit target file.
+- X11 input tooling (`xdotool`) scoped to the fixture display.
 - A synthetic child that ignores SIGHUP and waits for a private release file.
 - A second terminal that prints a counter once each second.
 

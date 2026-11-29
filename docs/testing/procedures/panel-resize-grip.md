@@ -31,7 +31,7 @@ stays 32 screen points at each canvas zoom.
 
 - A frozen Horizon candidate and its SHA-256.
 - The local device fixture with `--native-view`.
-- A live Device panel in the current workspace.
+- A live VNC viewer in the current workspace.
 
 ## 5. Setup
 
@@ -39,7 +39,7 @@ stays 32 screen points at each canvas zoom.
 
    Result: The fixture prints a loopback VNC address.
 
-2. Open that address in a Device panel.
+2. Open that address in a VNC viewer.
 
    Result: The panel shows the isolated Horizon window.
 
@@ -107,7 +107,7 @@ stays 32 screen points at each canvas zoom.
 
 ## 8. Cleanup
 
-1. Close the Device panel. Stop the fixture processes that this run started.
+1. Close the VNC viewer. Stop the fixture processes that this run started.
 
    Result: The candidate process stops. The developer desktop does not change.
 

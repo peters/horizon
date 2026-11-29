@@ -30,8 +30,6 @@ const READ_INTERVAL: Duration = Duration::from_secs(2);
 pub(super) enum Action {
     /// One `browser_vm` request, from a button or from the fields of the section.
     Queue(BrowserVmRequest),
-    /// Open the Device panel of the ready machine for the one-time sign-in.
-    OpenDevicePanel,
 }
 
 /// What the section shows, and the fields a person rents with.
@@ -173,12 +171,6 @@ impl Panel {
         }
     }
 
-    /// Shows a refusal that this window produced itself, such as a Device panel that could
-    /// not open.
-    fn refuse(&mut self, text: String) {
-        self.error = Some(text);
-    }
-
     /// Reads the phase again after a run ended, so the phase it ended in shows.
     pub(in crate::app) fn read_again(&mut self) {
         self.last_read = None;
@@ -230,10 +222,6 @@ impl Panel {
 
     fn arm_delete(&mut self) {
         self.confirms_delete = true;
-    }
-
-    fn open_device_panel(&mut self) {
-        self.actions.push(Action::OpenDevicePanel);
     }
 
     fn cancel_delete(&mut self) {

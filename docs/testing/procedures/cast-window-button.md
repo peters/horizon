@@ -37,7 +37,7 @@ panel, a workspace or a cloud card.
 - A frozen candidate and its SHA-256.
 - The [local device smoke fixture](../../../scripts/device-smoke/README.md) with
   `--native-view`.
-- A Device panel that shows a live view of the fixture.
+- A VNC viewer that shows a live view of the fixture.
 - One Apple TV that the candidate can pair with. Steps that select a receiver
   need it.
 
@@ -205,7 +205,7 @@ panel, a workspace or a cloud card.
 
    Result: The candidate and the harness exit.
 
-3. Close the Device panel. Delete the state path of the fixture.
+3. Close the VNC viewer. Delete the state path of the fixture.
 
 ## 9. Record of results
 

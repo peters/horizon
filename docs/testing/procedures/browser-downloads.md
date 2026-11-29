@@ -33,7 +33,7 @@ download URL.
 
 ## 4. Equipment and preconditions
 
-- A task-owned isolated desktop that you watch in a live Device panel: a private
+- A task-owned isolated desktop that you watch in a live VNC viewer: a private
   Xvfb display, Openbox, and a loopback `x11vnc`. Do not use
   `scripts/device-smoke/serve.py` here: Snap Chromium refuses to start inside
   that fixture's filesystem namespace. A private display keeps the run isolated
@@ -74,8 +74,7 @@ download URL.
    Result: `127.0.0.1:<port>` accepts a VNC connection and the page server
    answers.
 
-2. Open a Device panel for that endpoint with `device_panel`, then show it with
-   `reveal`.
+2. Connect an external VNC viewer to `vnc_address` to watch the isolated desktop.
 
    Result: `connection` is `connected`, `image_displayed` is true, and
    `frame_sequence` increases. Keep this panel open and watch each task in it.
@@ -291,7 +290,7 @@ no file.
 
    Result: No process of this run stays.
 
-4. Close the task-owned Device panel.
+4. Close the external VNC viewer.
 
    Result: The viewer releases its connection.
 

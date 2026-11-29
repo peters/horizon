@@ -40,7 +40,7 @@ draft survives a quit and a session switch.
 
 ## 4. Equipment and preconditions
 
-- A Linux computer, a frozen candidate, the SHA-256 of the candidate, and a Device panel with a live view.
+- A Linux computer, a frozen candidate, the SHA-256 of the candidate, and a VNC viewer with a live view.
 - The [local device smoke fixture](../../../scripts/device-smoke/README.md) with `--native-view` and `--saved-session`.
 - A local login of Claude or Codex in the private home of the fixture, for the setup agent of the optional task ND-6.
   Docker on the host with about 10 GB of free disk makes its image build.
@@ -61,8 +61,8 @@ draft survives a quit and a session switch.
 
 1. Start the fixture with the frozen candidate, a new state directory and `--native-view --saved-session`.
    Result: The fixture output shows a `vnc_address`.
-2. Open a Device panel with the `vnc_address`.
-   Result: The Device panel shows a live view. `frame_sequence` increases while the desktop changes.
+2. Open a VNC viewer with the `vnc_address`.
+   Result: The VNC viewer shows a live view. `frame_sequence` increases while the desktop changes.
 3. Open **Menu** › **Sessions** › **Open New Session**.
    Result: The candidate shows a saved session.
 
@@ -218,7 +218,7 @@ the automated test that restores a parked draft into a fresh app covers it.
 2. Close the window of the candidate with the close button of its window manager.
    Result: The process of the candidate exits.
 4. Stop the fixture with Ctrl+C in its terminal.
-   Result: The display and the Device panel of the run stop.
+   Result: The display and the VNC viewer of the run stop.
 5. Remove the state directory, the frozen candidate and `<evidence>`.
    Result: The paths of this run are gone.
 

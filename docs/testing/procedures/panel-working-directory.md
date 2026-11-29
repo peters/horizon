@@ -37,7 +37,7 @@ panel cannot start and asks for a directory instead.
 - A Linux computer with the tools in
   [the local device smoke guide](../../../scripts/device-smoke/README.md):
   Xvfb, Openbox, x11vnc, bubblewrap, dbus-daemon, Python 3 and `xdotool`.
-- A Horizon host that can open a native Device panel. The person who runs the
+- A Horizon host that can open an external VNC viewer. The person who runs the
   procedure watches that panel.
 - One frozen candidate binary and its SHA-256 hash.
 
@@ -77,12 +77,10 @@ panel cannot start and asks for a directory instead.
    Result: The fixture prints one JSON manifest with `display`,
    `vnc_address` and `pids`.
 
-4. Read `lab.json` in the state directory and note the `vnc_address`. Create a
-   **Device panel** with the public `device_panel` tool at that endpoint. Call
-   `inspect` until the answer has `connection: "connected"`,
-   `image_received: true` and `image_displayed: true`.
+4. Read `lab.json` in the state directory and note the `vnc_address`. Connect
+   an external VNC viewer to that loopback endpoint.
 
-   Result: The person sees the isolated desktop in the Device panel.
+   Result: The person sees the isolated desktop updating live.
 
 5. Find the Horizon child of the fixture and compare its executable with the
    frozen hash.
@@ -192,8 +190,7 @@ panel cannot start and asks for a directory instead.
 
    Result: The fixture stops and removes `/tmp/panel-cwd-1/data`.
 
-2. Close the Device panel with the public `device_panel` tool, operation
-   `close`, only for the panel that this procedure made.
+2. Close the external VNC viewer for this procedure.
 
 3. Remove the frozen binary directory and the preset file.
 
@@ -212,6 +209,6 @@ panel cannot start and asks for a directory instead.
 
 ## 9. Report
 
-Record the candidate hash, the fixture display, the Device panel id, the result
+Record the candidate hash, the fixture display, the VNC viewer id, the result
 of each task and the log lines. Keep the screenshots and the video with the
 private evidence of the task.

@@ -63,9 +63,9 @@ command or the binary.
 
    Result: The fixture output shows a `vnc_address`.
 
-2. Open a Device panel with the `vnc_address`.
+2. Open a VNC viewer with the `vnc_address`.
 
-   Result: The Device panel shows a live view of the candidate.
+   Result: The VNC viewer shows a live view of the candidate.
 
 3. In the candidate, open **Menu › Cloud settings**.
 

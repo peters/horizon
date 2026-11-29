@@ -20,7 +20,7 @@ Restart Docker, asks before it restarts, and then offers Retry.
 
 - Candidate: a debug build of the pull request head.
 - Platforms: Linux with X11, in the isolated fixture of
-  [the device smoke runbook](../../../scripts/device-smoke/README.md#horizon-inside-a-native-vnc-device-panel).
+  [the device smoke runbook](../../../scripts/device-smoke/README.md#isolated-desktop-fixture).
 - This procedure does not test: a restart of a real Docker daemon, the macOS
   restart command, and `pkexec` password prompts. Unit tests in
   `docker_daemon/plan.rs` cover the platform decision for each setup.
@@ -37,7 +37,7 @@ Restart Docker, asks before it restarts, and then offers Retry.
 
 - The fixture prerequisites of the device smoke runbook: Xvfb, openbox, bwrap,
   dbus-daemon and x11vnc.
-- A Horizon host that shows a native Device panel in your workspace.
+- An external VNC viewer to watch the isolated desktop.
 - `ffmpeg` and ImageMagick `import` to record the GIF.
 
 ## 5. Setup
@@ -126,8 +126,8 @@ Restart Docker, asks before it restarts, and then offers Retry.
 
    Result: Restart Docker… can read which Docker the cloud uses.
 
-5. Create a Device panel on `vnc_address` with the public `device_panel` tool.
-   Examine `connection`, `image_displayed` and an advancing `frame_sequence`.
+5. Connect an external VNC viewer to `vnc_address` and confirm the isolated
+   desktop updates live.
 
    Result: The panel shows the fixture desktop live.
 
@@ -187,7 +187,7 @@ Restart Docker, asks before it restarts, and then offers Retry.
 
 ## 8. Cleanup
 
-1. Close the Device panel with `device_panel`.
+1. Close the external VNC viewer.
 
    Result: The panel leaves the workspace.
 

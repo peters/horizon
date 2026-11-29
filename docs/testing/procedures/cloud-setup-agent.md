@@ -229,7 +229,7 @@ setup** commits `.horizon` and reads it as the repository profile.
 
 3. Click **Show live preview**.
 
-   Result: The dialog closes. A Device panel named "gui-app preview" shows the
+   Result: The dialog closes. A VNC viewer named "gui-app preview" shows the
    xmessage window with the text "gui-app fixture". The address of the panel is on
    `127.0.0.1`.
 
@@ -593,7 +593,7 @@ The Setup board panel has been removed; saved boards with `kind: setup_board` dr
 
 5. Repeat steps 2 to 4 with the GUI fixture `<home>/smoke/gui-app`.
 
-   Result: The live preview opens in a Device panel on this computer and shows the app.
+   Result: The live preview opens in a VNC viewer on this computer and shows the app.
 
 6. Click **Stop** on both runs.
 
@@ -701,19 +701,19 @@ This step rents a Hetzner server for some minutes and costs a few cents.
    are in view, and no text is drawn over them. Make the window narrower: the list
    stays one line and does not push the buttons out of the card.
 
-3. If the setup shows a live preview, close its Device panel.
+3. If the setup shows a live preview, close its VNC viewer.
 
    Result: Within one minute, `docker ps` no longer lists the preview container of
    that setup. The card keeps its steps, its proof and its summary, and **Use this
    setup** still commits the setup.
 
 4. Start a new setup of the same repository, wait for the preview to open, and
-   click **Close** in the setup view without closing the Device panel.
+   click **Close** in the setup view without closing the VNC viewer.
 
-   Result: The Device panel stays on the board and its desktop stays live;
+   Result: The VNC viewer stays on the board and its desktop stays live;
    **docker ps** lists the preview container.
 
-5. Close that Device panel.
+5. Close that VNC viewer.
 
    Result: Within one minute, `docker ps` no longer lists the preview container.
 

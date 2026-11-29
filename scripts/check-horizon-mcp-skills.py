@@ -7,8 +7,6 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = {
     'crates/horizon-browser-mcp/src/server.rs': 'horizon-browser',
-    'crates/horizon-device/src/cli/mcp.rs': 'horizon-device',
-    'crates/horizon-app-host/src/mcp/mod.rs': 'horizon-app-testing',
     'crates/horizon-cloud-worker/src/companion_tools/mcp.rs': 'horizon-cloud',
     'crates/horizon-cloud-worker/src/local_network/mcp.rs': 'horizon-cloud',
 }
@@ -16,8 +14,6 @@ TOOL = re.compile(r'#\[tool\(\s*name\s*=\s*"([^"]+)"')
 OPERATIONS = [
     ('crates/horizon-browser-control/src/manifest/image_destination.rs', 'Action', 'horizon-cloud', set(), 'cloud_image_destination'),
     ('crates/horizon-browser-control/src/manifest/cast.rs', 'CastOperation', 'horizon-cast', set(), 'cast'),
-    ('crates/horizon-browser-control/src/manifest/device.rs', 'Operation', 'horizon-device', {'BrowserScreenshot'}, 'device_panel'),
-    ('crates/horizon-browser-control/src/manifest/device.rs', 'VideoAction', 'horizon-device', set(), 'device_panel video'),
     ('crates/horizon-browser-control/src/manifest/cloud_list.rs', 'CloudListOperation', 'horizon-cloud', {'Stop'}, 'cloud_list'),
     ('crates/horizon-browser-control/src/manifest/tailnet_credential.rs', 'CredentialOperation', 'horizon-cloud', set(), 'tailnet_api_credential'),
     ('crates/horizon-browser-mcp/src/model.rs', 'ActKind', 'horizon-browser', set(), 'browser_act'),
@@ -25,9 +21,6 @@ OPERATIONS = [
     ('crates/horizon-browser-mcp/src/model/video.rs', 'VideoOperation', 'horizon-browser', set(), 'browser_video'),
     ('crates/horizon-browser-mcp/src/model/http_auth.rs', 'HttpAuthOperation', 'horizon-browser', set(), 'browser_http_auth'),
     ('crates/horizon-browser-mcp/src/model/recovery.rs', 'RecoveryOperation', 'horizon-browser', set(), 'browser_remote_allocations'),
-    ('crates/horizon-app-host/src/mcp/model.rs', 'VideoOperation', 'horizon-app-testing', set(), 'app_video'),
-    ('crates/horizon-app-testing/src/recipe.rs', 'Action', 'horizon-app-testing', set(), 'native recipe'),
-    ('crates/horizon-device/src/model.rs', 'Action', 'horizon-device', set(), 'device_act'),
 ]
 
 
@@ -123,8 +116,6 @@ def check():
             skill = SOURCES[relative]
             if name == 'cast':
                 skill = 'horizon-cast'
-            elif name == 'device_panel':
-                skill = 'horizon-device'
             elif name.startswith('cloud_') or name == 'tailnet_api_credential':
                 skill = 'horizon-cloud'
             if name not in documents.get(skill, ''):
@@ -164,9 +155,6 @@ def check():
         for name in enum_variants((ROOT / source).read_text(), enum):
             if name not in excluded and snake_case(name) not in documented:
                 errors.append(f'{enum}.{name}: operation missing from {skill}')
-    standalone = ROOT / 'crates/horizon-device/skills/horizon-device/SKILL.md'
-    if standalone.read_bytes() != (codex / 'horizon-device/SKILL.md').read_bytes():
-        errors.append('standalone device skill differs from bundled skill')
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         return 1

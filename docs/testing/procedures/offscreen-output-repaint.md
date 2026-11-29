@@ -21,7 +21,7 @@ the panel shows its latest output when it comes back into view.
 - Use a Horizon candidate that contains this change. Use the `profiling`
   build profile for CPU values.
 - Platforms: Linux, with the local device fixture.
-- This procedure does not test browser panels, Device panels or detached
+- This procedure does not test browser panels, external VNC viewers or detached
   windows.
 
 ## 3. Safety
@@ -31,10 +31,9 @@ the panel shows its latest output when it comes back into view.
 ## 4. Equipment and preconditions
 
 - A frozen Horizon candidate and its SHA-256.
-- A frozen `horizon-device` from the same commit.
-- The local device fixture with `--native-view`. Read
+- The local isolated desktop fixture with `--native-view`. Read
   [the fixture guide](../../../scripts/device-smoke/README.md).
-- A live Device panel in the current workspace.
+- An external VNC viewer and `xdotool` scoped to the fixture display.
 
 ## 5. Setup
 
@@ -42,23 +41,21 @@ the panel shows its latest output when it comes back into view.
 
    ```sh
    cargo build --profile profiling --features trace-profiling
-   cargo build -p horizon-device --features cli
    ```
 
    Result: The build completes without errors.
 
-2. Copy `target/profiling/horizon` and `target/debug/horizon-device` to a new
-   directory. Record their SHA-256.
+2. Copy `target/profiling/horizon` to a new directory. Record its SHA-256.
 
-   Result: The directory contains the two files and `SHA256SUMS`.
+   Result: The directory contains the frozen binary and `SHA256SUMS`.
 
 3. Start the fixture with the frozen candidate and `--native-view`.
 
    Result: The fixture prints a loopback VNC address.
 
-4. Open that address in a Device panel.
+4. Connect an external VNC viewer to that address.
 
-   Result: The panel shows the isolated Horizon window with two terminal
+   Result: The viewer shows the isolated Horizon window with two terminal
    panels and the FPS meter in the top bar.
 
 5. Find the process ID of the Horizon child in the fixture process tree.
@@ -130,7 +127,7 @@ the panel shows its latest output when it comes back into view.
 
 ## 8. Cleanup
 
-1. Close the Device panel.
+1. Close the VNC viewer.
 
    Result: The panel closes. The fixture continues to run.
 

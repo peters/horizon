@@ -769,6 +769,5 @@ fn a_connected_ready_cloud_lists_its_actions_without_a_reconnect() {
         "a connected cloud needs no reconnect: {shown:?}"
     );
     let access = texts_on(&ctx, &mut runtime, access);
-    assert!(has(&access, "Add desktop viewer"), "{access:?}");
     assert!(has(&access, "Share local network"), "{access:?}");
 }

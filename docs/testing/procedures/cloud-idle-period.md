@@ -61,7 +61,7 @@ In this procedure, `<state root>` is the directory of one cloud.
 
 1. Start the fixture with the frozen candidate and a new state directory.
 
-   Result: The Device panel shows the candidate on the isolated desktop.
+   Result: The VNC viewer shows the candidate on the isolated desktop.
 
 ## 6. Tasks
 

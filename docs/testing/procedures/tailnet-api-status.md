@@ -44,11 +44,11 @@ Never pass an API secret to an MCP tool, worker, argv, environment or evidence l
 
 - A candidate checkout, its Rust toolchain and a source-owned build target.
 - A private evidence directory outside the checkout.
-- Frozen production `horizon`, `cloud_deploy` and `horizon-device` executables.
+- Frozen production `horizon` and `cloud_deploy` executables.
 - A build manifest that records their hashes, commit, dirty consumed inputs,
   dependency/toolchain versions and flags. A binary hash alone is not source proof.
 - A task-owned isolated Linux X11 desktop and private OS credential service.
-- A public live Device viewer and the exact owned `horizon-device` local X11 target.
+- An external VNC viewer and X11 input tooling (`xdotool`) scoped to the fixture display.
 - Three synthetic saved IDs with missing, personal-token and OAuth-client API kinds.
   Prepare them through the candidate's public `Store::save` and
   `Store::save_api_credential` APIs described in the
@@ -65,13 +65,12 @@ separate evidence. No preparation result replaces public MCP or native UI result
 ## 5. Setup
 
 1. Record the candidate source, complete consumed-input inventory and build commands.
-   Freeze the three production executables from those inputs.
+   Freeze the two production executables from those inputs.
 
    Result: Source and artifact evidence identify the exact first or final candidate.
 
 2. Prepare the private state/service and three synthetic saved rows. Record their
-   exact IDs and kinds without credential values. Confirm the native target with
-   the frozen `horizon-device` doctor command before using it.
+   exact IDs and kinds without credential values.
 
    Result: The candidate and CLI use the same declared cloud state root.
    No host credential service or paid resource is part of this lane.
@@ -113,14 +112,12 @@ separate evidence. No preparation result replaces public MCP or native UI result
 
 ### 6.3 S03 — Settings-closed MCP, actual CLI and visible rows
 
-1. Launch the frozen candidate in the owned desktop with Settings closed. Open a
-   public Device viewer for its actual VNC endpoint. Inspect three times, two
-   seconds apart, while visible output changes.
+1. Launch the frozen candidate in the owned desktop with Settings closed. Connect
+   an external VNC viewer to its VNC endpoint and confirm the isolated desktop
+   updates live.
 
-   Result: The panel reports connected, displayed and advancing real frames.
-   The viewer is read only. Follow the
-   [Device skill](../../../assets/plugins/codex/skills/horizon-device/SKILL.md)
-   for bounded native input through the exact local X11 target.
+   Result: The viewer shows the isolated desktop live. Scope any X11 input to the
+   fixture display and candidate PID.
 
 2. Start the frozen `horizon --browser-mcp` from a normal candidate **AGENT** panel.
    Initialize the public transport, list tools, then read `cloud_list` and

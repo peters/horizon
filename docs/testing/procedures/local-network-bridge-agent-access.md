@@ -41,7 +41,7 @@ the private control socket of the helper, and must not stop the bridge.
 ## 4. Equipment and preconditions
 
 - A frozen candidate of Horizon on the PC, with its commit and SHA-256.
-- An isolated desktop for the candidate, with a live view in a Device panel.
+- An isolated desktop for the candidate, with a live view in a VNC viewer.
 - A Ready cloud. The worker image contains the `horizon-cloud-worker` of the
   candidate commit. A Hetzner `cx23` profile with only an image is enough.
 - A router or other device on the local network with a web page on TCP port 80,

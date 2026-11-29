@@ -17,7 +17,7 @@ workflow or document that causes a limit. The "Unknown" section lists the items
 that no test examines.
 
 The latest release, v0.2.7 from 2 August 2026, is older than this code. It
-does not have browser panels, Device panels, clouds, tailnets or casting. The
+does not have browser panels, clouds, tailnets or casting. The
 tables describe a source build from `main`.
 
 Many functions work on Linux only. If you change the platform support of a
@@ -44,19 +44,13 @@ function, update this document in the same PR.
 | File drops into local Chromium and Firefox panels | Yes | Not tested |
 | Passkey bridge in local Chromium and Firefox panels | Yes | Not tested |
 | BrowserStack browsers and phones | Yes | Yes |
-| Device panels (VNC viewer) | Yes | Yes |
-| Agent input to an isolated desktop | Partial (note 2) | No (note 2) |
 | Remote Hosts: SSH and Tailscale | Yes | Yes |
-| Native image paste into a terminal | Yes | Partial (note 3) |
+| Native image paste into a terminal | Yes | Partial (note 2) |
 | Panel screenshot and image copy | Yes | Yes |
 
 1. Safari WebDriver is available only on macOS
    (`crates/horizon-browser/src/webdriver/service.rs:60-62`).
-2. The `horizon-device` CLI and MCP tools send input to a local X11 display only.
-   They do not work on Wayland without X11. On other platforms they return
-   `only local X11 is implemented` (`crates/horizon-device/src/lib.rs:97`).
-   The Device panel viewer works on both platforms.
-3. A file drop uses the usual window file drop. The native positioned image
+2. A file drop uses the usual window file drop. The native positioned image
    paste is a Linux function (`crates/horizon-ui/src/app/file_drop.rs`).
 
 A shell panel starts the program in the `SHELL` variable. Without `SHELL` it
@@ -115,10 +109,8 @@ through `$SHELL -ic` (`crates/horizon-core/src/panel/spawn.rs:616`).
 
 ## Agent skills
 
-Horizon installs the `horizon-browser`, `horizon-device` and `horizon-speech`
-skills on both platforms. The `horizon-device` skill tells agents to drive an
-isolated desktop. This part works on Linux with X11 only (note 2 under
-"Panels and the board").
+Horizon installs the `horizon-browser` and `horizon-speech` skills on both
+platforms.
 
 ## Unknown
 

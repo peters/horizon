@@ -32,7 +32,7 @@ trap cleanup EXIT
 # The artifact is FROM scratch, so the container is only created to copy files out.
 container=$(docker create --platform "$platform" "$helpers" /usr/local/bin/horizon-cloud-worker)
 mkdir "$work/bin"
-for helper in horizon-cloud-worker horizon-browser horizon-device; do
+for helper in horizon-cloud-worker horizon-browser; do
     docker cp "$container:/usr/local/bin/$helper" "$work/bin/$helper"
 done
 revision=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$helpers")

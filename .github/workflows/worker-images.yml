@@ -11,11 +11,10 @@ name: Worker images
 on:
   push:
     branches: [main]
-    # The three helper crates and every workspace crate they depend on.
+    # The two helper crates and every workspace crate they depend on.
     paths:
       - examples/cloud-worker/**
       - crates/horizon-cloud-worker/**
-      - crates/horizon-device/**
       - crates/horizon-browser-cli/**
       - crates/horizon-browser/**
       - crates/horizon-browser-control/**

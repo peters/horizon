@@ -49,7 +49,7 @@ person chooses.
 - A frozen candidate and its SHA-256.
 - The fixture `scripts/device-smoke/serve.py` with `--native-view` and
   `--saved-session`.
-- A Device panel that shows a live view of the isolated desktop.
+- A VNC viewer that shows a live view of the isolated desktop.
 - HTTPS access from the fixture to `prices.azure.com`. The Azure price list
   needs no credential.
 - A RunPod API key in **Cloud settings** of the fixture, or the key form in the
@@ -91,7 +91,7 @@ In this procedure, `$CLOUD` is the cloud settings folder of the fixture:
 
    Result: The fixture prints a manifest with `vnc_address`.
 
-2. Open a Device panel on `vnc_address`. Examine the viewer health.
+2. Open a VNC viewer on `vnc_address`. Examine the viewer health.
 
    Result: `image_received` and `image_displayed` are true. `frame_sequence`
    increases while the desktop changes.

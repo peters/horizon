@@ -21,7 +21,6 @@ It tests the camera, record, and stop icons, pause and resume, and the completed
 - Use Chromium on Linux, or Chrome on macOS.
 - Use a local page or a public fixture page.
 - This procedure does not test audio, canvas capture, or Safari.
-- Device panel video is in the VNC recording procedure.
 
 ## 3. Safety
 

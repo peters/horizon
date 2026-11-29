@@ -26,7 +26,7 @@ It checks file contents, selection, navigation, themes, and the public browser c
 
 ## 3. Equipment and preconditions
 
-- A task-owned isolated desktop with a live Device panel.
+- A task-owned isolated desktop with a live VNC viewer.
 - The candidate, Chromium, Firefox, a file manager, and a desktop recorder.
 - The fixture at `docs/testing/fixtures/browser-file-upload.html`.
 - A local HTTP server that serves the fixture on `localhost` or a loopback address.
@@ -40,7 +40,7 @@ It checks file contents, selection, navigation, themes, and the public browser c
 
    Result: The fixture reports its display and VNC endpoint.
 
-2. Open a Device panel for that endpoint with `device_panel`.
+2. Connect an external VNC viewer to `vnc_address` to watch the isolated desktop.
 
    Result: The panel shows changing frames from the isolated desktop.
 
@@ -246,7 +246,7 @@ It checks file contents, selection, navigation, themes, and the public browser c
 
    Result: The fixture stops only its owned processes.
 
-3. Close the task-owned Device panel.
+3. Close the external VNC viewer.
 
    Result: The viewer releases its connection.
 

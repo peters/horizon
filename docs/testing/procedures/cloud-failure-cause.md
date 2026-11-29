@@ -36,7 +36,7 @@ some lines.
 - A frozen debug candidate and its SHA-256.
 - The [local device smoke fixture](../../../scripts/device-smoke/README.md),
   `scripts/device-smoke/serve.py`, with `--native-view`.
-- A Horizon instance that can show a Device panel.
+- An external VNC viewer to watch the isolated desktop.
 - A private evidence directory, `<evidence>`, outside the fixture state.
 
 ## 5. Setup
@@ -51,9 +51,9 @@ some lines.
 
    Result: The fixture output shows a `vnc_address`.
 
-2. Open a Device panel with the `vnc_address`.
+2. Open a VNC viewer with the `vnc_address`.
 
-   Result: The Device panel shows a live view of the candidate.
+   Result: The VNC viewer shows a live view of the candidate.
 
 3. In the candidate, click the workspace **Synthetic failed clouds** in the
    minimap.
@@ -88,7 +88,7 @@ some lines.
    Result: The service notice and recovered build warning remain in the output.
    The service notice does not use the failure color.
 
-5. Close this fixture and its owned Device panel. Continue F01 and F02 with
+5. Close this fixture and its external VNC viewer. Continue F01 and F02 with
    `HORIZON_CLOUD_FAILURE_PREVIEW=1`.
 
    Result: The long readiness cause still comes from the failed readiness step.
@@ -187,9 +187,9 @@ some lines.
 
    Result: The fixture stops its own processes.
 
-2. Close the Device panel of this run.
+2. Close the VNC viewer of this run.
 
-   Result: The Device panel closes. Other panels do not change.
+   Result: The VNC viewer closes. Other panels do not change.
 
 ## 9. Record of results
 

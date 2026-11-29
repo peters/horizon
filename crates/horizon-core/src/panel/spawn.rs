@@ -1,4 +1,3 @@
-mod device;
 mod terminal;
 
 use terminal::spawn_terminal;
@@ -114,7 +113,6 @@ impl StaticPanelSeed {
             content,
             transient: false,
             disconnected_browser_profile: None,
-            disconnected_device_identity: None,
             cloud_wait: None,
             session_binding: None,
             template: self.template,
@@ -212,19 +210,6 @@ pub(super) fn spawn_panel(id: PanelId, workspace_id: WorkspaceId, mut opts: Pane
         PanelKind::Usage => {
             let seed = StaticPanelSeed::from_options(id, workspace_id, local_id, &mut opts);
             Ok(spawn_usage(seed))
-        }
-        PanelKind::Device => {
-            let command = opts.command.take();
-            let is_restore = opts.is_restore;
-            let seed = StaticPanelSeed::from_options(id, workspace_id, local_id, &mut opts);
-            device::spawn_device(
-                seed,
-                command.as_deref(),
-                is_restore,
-                opts.device_identity.take(),
-                opts.device_input,
-                opts.ssh_connection.take(),
-            )
         }
         PanelKind::Browser => {
             let command = opts.command.take();
@@ -545,7 +530,7 @@ pub(super) fn resolve_launch_command(
     launch: AgentLaunchContext<'_>,
 ) -> (String, Vec<String>) {
     match kind {
-        PanelKind::Editor | PanelKind::GitChanges | PanelKind::Usage | PanelKind::Browser | PanelKind::Device => {
+        PanelKind::Editor | PanelKind::GitChanges | PanelKind::Usage | PanelKind::Browser => {
             (String::new(), Vec::new())
         }
         PanelKind::Shell => {
@@ -851,7 +836,7 @@ pub(super) fn scrollback_limit_for_kind(kind: PanelKind) -> usize {
     } else {
         match kind {
             PanelKind::Shell | PanelKind::Ssh | PanelKind::Command => DEFAULT_PANEL_SCROLLBACK_LIMIT,
-            PanelKind::Editor | PanelKind::GitChanges | PanelKind::Usage | PanelKind::Browser | PanelKind::Device => 0,
+            PanelKind::Editor | PanelKind::GitChanges | PanelKind::Usage | PanelKind::Browser => 0,
             PanelKind::Codex
             | PanelKind::Claude
             | PanelKind::OpenCode

@@ -51,7 +51,7 @@ PRESET_RESUME_MODES = ('fresh', 'last')
 # board instead of the board the procedure tests.
 PANEL_KINDS = frozenset({
     'shell', 'ssh', 'codex', 'claude', 'open_code', 'gemini', 'kilo_code', 'pi', 'grok',
-    'command', 'editor', 'git_changes', 'usage', 'browser', 'device',
+    'command', 'editor', 'git_changes', 'usage', 'browser',
 })
 
 
@@ -164,7 +164,7 @@ def extra_column(placed):
     return right + 40
 
 
-def application_document(cwd, device_address=None, firefox_system_access=False, presets=None, extra_panels=None,
+def application_document(cwd, firefox_system_access=False, presets=None, extra_panels=None,
                          browser_host=None, browser_host_profile=None):
     """Disposable Horizon config. System access and a browser host stay off unless requested."""
     fixture = {
@@ -182,24 +182,19 @@ def application_document(cwd, device_address=None, firefox_system_access=False, 
     # The fixture keeps them in its own state directory instead, so a run leaves
     # nothing behind in the Downloads folder of the person or of a worker.
     browser = {'downloads_root': os.path.join(cwd, 'browser-downloads')}
-    if device_address:
-        fixture['workspaces'][0]['terminals'] = [
-            {'name': 'Native device view', 'kind': 'device', 'command': device_address,
-             'position': [40, 60], 'size': [1150, 780]}]
     if firefox_system_access:
         browser.update({'backend': 'firefox', 'firefox_system_access': True})
-        if not device_address:
-            fixture['workspaces'][0]['terminals'] = [
-                {'name': 'Google sign-in', 'kind': 'browser',
-                 'command': 'https://accounts.google.com/ServiceLogin?hl=en',
-                 'position': [40, 60], 'size': [700, 640]},
-                {'name': 'X login', 'kind': 'browser',
-                 'command': 'https://x.com/i/flow/login',
-                 'position': [760, 60], 'size': [680, 640]},
-                {'name': 'Live render heartbeat', 'command': '/usr/bin/python3',
-                 'args': ['-u', '-c', "import time\nprint('HORIZON DEBUG / noVNC LIVE VIEW')\nfor i in range(3600):\n print('Live frame heartbeat:', i, flush=True); time.sleep(1)"],
-                 'position': [40, 720], 'size': [550, 140]},
-            ]
+        fixture['workspaces'][0]['terminals'] = [
+            {'name': 'Google sign-in', 'kind': 'browser',
+             'command': 'https://accounts.google.com/ServiceLogin?hl=en',
+             'position': [40, 60], 'size': [700, 640]},
+            {'name': 'X login', 'kind': 'browser',
+             'command': 'https://x.com/i/flow/login',
+             'position': [760, 60], 'size': [680, 640]},
+            {'name': 'Live render heartbeat', 'command': '/usr/bin/python3',
+             'args': ['-u', '-c', "import time\nprint('HORIZON DEBUG / noVNC LIVE VIEW')\nfor i in range(3600):\n print('Live frame heartbeat:', i, flush=True); time.sleep(1)"],
+             'position': [40, 720], 'size': [550, 140]},
+        ]
     fixture['browser'] = browser
     if browser_host:
         # A browser host that a browser panel follows, so a procedure proves the
@@ -272,7 +267,6 @@ def main():
     parser.add_argument(
         '--screen', default='1600x1000',
         help='Size of the isolated desktop as WIDTHxHEIGHT, such as 2800x1000 for a wide screen')
-    parser.add_argument('--device-address', help='Read-only native Device panel endpoint inside the Horizon fixture')
     parser.add_argument(
         '--firefox-system-access', action='store_true',
         help='Set browser.firefox_system_access in the fixture config. Firefox disclosure procedure only.')
@@ -422,7 +416,7 @@ def main():
         presets = load_presets(args.presets) if args.presets else None
         extra_panels = load_panels(args.panels) if args.panels else None
         fixture = application_document(
-            str(data.resolve()), args.device_address, args.firefox_system_access, presets, extra_panels,
+            str(data.resolve()), args.firefox_system_access, presets, extra_panels,
             args.browser_host, args.browser_host_profile)
         config.write_text(json.dumps(fixture))  # JSON is a YAML subset.
         # All client helpers see the same masked home and private XDG paths.

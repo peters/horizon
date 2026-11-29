@@ -302,6 +302,7 @@ pub(in crate::app) struct DeviceRoute {
 impl DeviceRoute {
     /// Whether the display sits on the loopback of this computer, which a panel opens directly
     /// and with no ssh hop. A rented machine's display is on the loopback of that machine.
+    #[cfg(test)]
     pub(in crate::app) fn is_loopback(&self) -> bool {
         self.user.is_empty()
     }
@@ -361,9 +362,9 @@ fn describe(status: &Status) -> Value {
         };
         answer["person_step"] = json!(match status.vnc_address {
             Some(_) =>
-                "A person must sign in now: call device_panel with the loopback endpoint above, which is the display of the container on this computer, and sign in to the sites there. The state volume keeps those sign-ins across a stop and a start. An agent cannot do this step.",
+                "A person must sign in now: connect a VNC viewer to the loopback endpoint above, which is the display of the container on this computer, and sign in to the sites there. The state volume keeps those sign-ins across a stop and a start. An agent cannot do this step.",
             None =>
-                "A person must sign in now: call device_panel with the ssh route above, which is the ssh entry horizon-browser-vm that Horizon wrote, and sign in to the sites on the display of the machine. The entry names the key of the machine and the host keys that Horizon trusted, so the route needs no key and no host-key step of its own. The state volume keeps those sign-ins across a stop and a resume. An agent cannot do this step.",
+                "A person must sign in now: connect a VNC viewer over the ssh route above, which is the ssh entry horizon-browser-vm that Horizon wrote, and sign in to the sites on the display of the machine. The entry names the key of the machine and the host keys that Horizon trusted, so the route needs no key and no host-key step of its own. The state volume keeps those sign-ins across a stop and a resume. An agent cannot do this step.",
         });
         answer["browser_host"] = json!({
             "ssh_target": status.ssh_target,

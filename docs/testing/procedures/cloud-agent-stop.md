@@ -218,9 +218,9 @@ horizon-worker-tailnet agent tmux -L horizon-cloud
 1. Start the [local device smoke fixture](../../../scripts/device-smoke/README.md)
    with `--native-view` and the frozen candidate. Give the fixture home a cloud
    settings file with the Hetzner token. Watch the fixture in a native VNC
-   Device panel and start a recorder on its display.
+   VNC viewer and start a recorder on its display.
 
-   Result: The Device panel shows the candidate.
+   Result: The VNC viewer shows the candidate.
 
 2. In the candidate, make a new cloud with the profile `hetzner-agent`.
 

@@ -22,7 +22,7 @@ WORKER_SCRIPTS = (
 )
 TAILSCALE_INPUTS = ('build.sh', 'collect-notices.py', 'unix-proxy-v1.patch')
 CONTEXT_FILES = ('Dockerfile', '.dockerignore', *WORKER_SCRIPTS)
-HELPERS = ('horizon-cloud-worker', 'horizon-browser', 'horizon-device')
+HELPERS = ('horizon-cloud-worker', 'horizon-browser')
 
 
 def require_regular(path):

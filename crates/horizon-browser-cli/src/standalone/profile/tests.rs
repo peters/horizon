@@ -447,7 +447,7 @@ fn a_screenshot_is_a_private_png_and_only_the_newest_captures_stay() {
 
 #[test]
 fn only_the_live_owner_of_a_page_gets_its_screenshot() {
-    use horizon_browser_control::manifest::device::{Outcome, ScreenshotInput};
+    use horizon_browser_control::manifest::screenshot::{Outcome, ScreenshotInput};
     use horizon_browser_control::manifest::{AgentIdentity, BrowserManifest, ManifestOwner, ManifestWorkspace};
     let root = tempfile::tempdir().unwrap_or_else(|error| panic!("temp: {error}"));
     let (host, mine, other) = ("host-1", "horizon:example/ws/agent", "horizon:example/other/agent");
@@ -482,7 +482,6 @@ fn only_the_live_owner_of_a_page_gets_its_screenshot() {
                 assert!(capture.path.starts_with(super::capture::folder(root.path(), page)));
                 "screenshot".into()
             }
-            _ => "other".into(),
         }
     };
     assert_eq!(code(me, None, Some(&frame)), "browser_unavailable");

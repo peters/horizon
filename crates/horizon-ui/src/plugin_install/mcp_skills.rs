@@ -48,25 +48,6 @@ pub(super) const MCP_SKILLS: &[McpSkill] = &[
             },
         ],
     },
-    McpSkill {
-        name: "horizon-app-testing",
-        files: &[
-            EmbeddedFile {
-                relative_path: "SKILL.md",
-                content: include_str!(concat!(
-                    env!("OUT_DIR"),
-                    "/assets/plugins/codex/skills/horizon-app-testing/SKILL.md"
-                )),
-            },
-            EmbeddedFile {
-                relative_path: "references/native-apps.md",
-                content: include_str!(concat!(
-                    env!("OUT_DIR"),
-                    "/assets/plugins/codex/skills/horizon-app-testing/references/native-apps.md"
-                )),
-            },
-        ],
-    },
 ];
 
 pub(super) fn is_mcp_skill(dir: &Path) -> bool {

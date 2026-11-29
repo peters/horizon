@@ -28,126 +28,6 @@ fn launch(label: &str, connection: SshConnection, mode: RemoteConnectMode) -> Re
 }
 
 #[test]
-fn vnc_opens_a_tunnelled_device_panel_in_the_default_workspace() {
-    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
-    let connection = lab_connection();
-
-    let panel_id = app
-        .open_remote_host(
-            &ctx,
-            launch("lab", connection.clone(), RemoteConnectMode::Vnc),
-            &WorkspaceChoice::Default,
-        )
-        .expect("panel");
-
-    let workspace_id = app.board.panel_workspace_id(panel_id).expect("workspace");
-    assert_eq!(app.board.workspace(workspace_id).unwrap().name, "Remote Sessions");
-    let panel = app.board.panel(panel_id).unwrap();
-    assert_eq!(panel.kind, PanelKind::Device);
-    assert_eq!(panel.title, "lab");
-    let device = panel.device().expect("device state");
-    assert_eq!(device.ssh_tunnel.as_ref(), Some(&connection));
-    assert_eq!(device.target.address().to_string(), "127.0.0.1:5900");
-    assert!(device.connect_on_start);
-}
-
-#[test]
-fn the_configured_vnc_port_and_workspace_name_are_used() {
-    let mut config = Config::default();
-    config.remote_hosts.default_workspace = "Ops".into();
-    config.remote_hosts.vnc_port = 5901;
-    let (_temp, ctx, mut app) = test_app_with_config_and_startup(&config, ephemeral());
-
-    let panel_id = app
-        .open_remote_host(
-            &ctx,
-            launch("lab", lab_connection(), RemoteConnectMode::Vnc),
-            &WorkspaceChoice::Default,
-        )
-        .expect("panel");
-
-    let workspace_id = app.board.panel_workspace_id(panel_id).expect("workspace");
-    assert_eq!(app.board.workspace(workspace_id).unwrap().name, "Ops");
-    let device = app.board.panel(panel_id).unwrap().device().expect("device state");
-    assert_eq!(device.target.address().to_string(), "127.0.0.1:5901");
-}
-
-#[test]
-fn per_host_ports_and_a_typed_port_override_the_global_vnc_port() {
-    let mut config = Config::default();
-    config.remote_hosts.vnc_port = 5901;
-    config.remote_hosts.vnc_ports.insert("lab".into(), 5902);
-    config.remote_hosts.vnc_ports.insert("db.example".into(), 5903);
-    let (_temp, ctx, mut app) = test_app_with_config_and_startup(&config, ephemeral());
-    let target = |app: &crate::app::HorizonApp, panel_id| {
-        let panel = app.board.panel(panel_id).unwrap();
-        panel.device().expect("device state").target.address().to_string()
-    };
-
-    let by_label = app
-        .open_remote_host(
-            &ctx,
-            launch("lab", lab_connection(), RemoteConnectMode::Vnc),
-            &WorkspaceChoice::Default,
-        )
-        .expect("panel");
-    assert_eq!(target(&app, by_label), "127.0.0.1:5902", "the label's entry wins");
-
-    let db = SshConnection {
-        host: "db.example".into(),
-        ..SshConnection::default()
-    };
-    let by_host = app
-        .open_remote_host(
-            &ctx,
-            launch("db", db.clone(), RemoteConnectMode::Vnc),
-            &WorkspaceChoice::Default,
-        )
-        .expect("panel");
-    assert_eq!(
-        target(&app, by_host),
-        "127.0.0.1:5903",
-        "the SSH host name is the fallback key"
-    );
-
-    let mut typed = launch("lab", lab_connection(), RemoteConnectMode::Vnc);
-    typed.vnc_port = Some(5999);
-    let overridden = app
-        .open_remote_host(&ctx, typed, &WorkspaceChoice::Default)
-        .expect("panel");
-    assert_eq!(
-        target(&app, overridden),
-        "127.0.0.1:5999",
-        "a typed :port beats the map"
-    );
-
-    let unlisted = app
-        .open_remote_host(
-            &ctx,
-            launch("web", db, RemoteConnectMode::Vnc),
-            &WorkspaceChoice::Default,
-        )
-        .expect("panel");
-    assert_eq!(target(&app, unlisted), "127.0.0.1:5903");
-    let other = SshConnection {
-        host: "web.example".into(),
-        ..SshConnection::default()
-    };
-    let global = app
-        .open_remote_host(
-            &ctx,
-            launch("web", other, RemoteConnectMode::Vnc),
-            &WorkspaceChoice::Default,
-        )
-        .expect("panel");
-    assert_eq!(
-        target(&app, global),
-        "127.0.0.1:5901",
-        "no entry falls back to vnc_port"
-    );
-}
-
-#[test]
 fn ssh_opens_in_the_chosen_existing_workspace_and_reuses_the_default_one() {
     let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
     let ops = app.board.create_workspace("Ops");
@@ -175,7 +55,7 @@ fn ssh_opens_in_the_chosen_existing_workspace_and_reuses_the_default_one() {
     let third = app
         .open_remote_host(
             &ctx,
-            launch("lab", lab_connection(), RemoteConnectMode::Vnc),
+            launch("lab", lab_connection(), RemoteConnectMode::Ssh),
             &WorkspaceChoice::Existing(WorkspaceId(999)),
         )
         .expect("panel");
@@ -222,7 +102,7 @@ fn setting_the_default_workspace_rewrites_the_config_and_applies_it() {
     let panel_id = app
         .open_remote_host(
             &ctx,
-            launch("lab", lab_connection(), RemoteConnectMode::Vnc),
+            launch("lab", lab_connection(), RemoteConnectMode::Ssh),
             &WorkspaceChoice::Default,
         )
         .expect("panel");
@@ -384,7 +264,7 @@ fn legacy_remote_workspaces_are_neither_listed_nor_used_as_destinations() {
     let by_default = app
         .open_remote_host(
             &ctx,
-            launch("lab", lab_connection(), RemoteConnectMode::Vnc),
+            launch("lab", lab_connection(), RemoteConnectMode::Ssh),
             &WorkspaceChoice::Default,
         )
         .expect("panel");
@@ -397,24 +277,16 @@ fn legacy_remote_workspaces_are_neither_listed_nor_used_as_destinations() {
             workspace.remote_workspace.is_none(),
             "a fresh local default was created"
         );
-        assert!(
-            app.board.panel(panel_id).unwrap().device().is_some()
-                || app.board.panel(panel_id).unwrap().kind == PanelKind::Ssh
-        );
+        assert_eq!(app.board.panel(panel_id).unwrap().kind, PanelKind::Ssh);
     }
 }
 
 #[test]
 fn saving_shortcuts_stores_presets_the_palette_can_create_anywhere() {
-    let mut config = Config::default();
-    config.remote_hosts.vnc_port = 5901;
+    let config = Config::default();
     let (_temp, _ctx, mut app) = test_app_with_config_and_startup(&config, ephemeral());
     let presets_before = app.template_config.presets.len();
 
-    assert_eq!(
-        app.save_remote_host_shortcut(launch("lab", lab_connection(), RemoteConnectMode::Vnc)),
-        Some("VNC: lab".to_string())
-    );
     assert_eq!(
         app.save_remote_host_shortcut(launch(" lab ", lab_connection(), RemoteConnectMode::Ssh)),
         Some("SSH: lab".to_string())
@@ -430,32 +302,7 @@ fn saving_shortcuts_stores_presets_the_palette_can_create_anywhere() {
 
     app.wait_for_settings_io();
     let saved = Config::load(Some(&app.config_path)).expect("config reloads");
-    assert_eq!(saved.presets.len(), presets_before + 2);
-    let vnc = saved
-        .presets
-        .iter()
-        .find(|preset| preset.name == "VNC: lab")
-        .expect("vnc preset");
-    assert_eq!(vnc.kind, PanelKind::Device);
-    assert_eq!(vnc.command.as_deref(), Some("127.0.0.1:5901"));
-    assert_eq!(vnc.ssh_connection.as_ref(), Some(&lab_connection()));
-
-    let mut typed = launch("lab", lab_connection(), RemoteConnectMode::Vnc);
-    typed.vnc_port = Some(5999);
-    assert_eq!(app.save_remote_host_shortcut(typed), Some("VNC: lab".to_string()));
-    app.wait_for_settings_io();
-    let saved = Config::load(Some(&app.config_path)).expect("config reloads");
-    let vnc = saved
-        .presets
-        .iter()
-        .find(|preset| preset.name == "VNC: lab")
-        .expect("vnc preset");
-    assert_eq!(
-        vnc.command.as_deref(),
-        Some("127.0.0.1:5999"),
-        "a typed :port is frozen into the re-saved shortcut"
-    );
-    assert_eq!(saved.presets.len(), presets_before + 2, "re-saving replaces the preset");
+    assert_eq!(saved.presets.len(), presets_before + 1);
     let ssh = saved
         .presets
         .iter()
@@ -463,8 +310,9 @@ fn saving_shortcuts_stores_presets_the_palette_can_create_anywhere() {
         .expect("ssh preset");
     assert_eq!(ssh.kind, PanelKind::Ssh);
     assert_eq!(ssh.command, None);
+    assert_eq!(ssh.ssh_connection.as_ref(), Some(&lab_connection()));
     assert!(
-        app.presets.iter().any(|preset| preset.name == "VNC: lab"),
+        app.presets.iter().any(|preset| preset.name == "SSH: lab"),
         "applied live"
     );
 
@@ -474,38 +322,18 @@ fn saving_shortcuts_stores_presets_the_palette_can_create_anywhere() {
         ..lab_connection()
     };
     assert_eq!(
-        app.save_remote_host_shortcut(launch("lab", as_root.clone(), RemoteConnectMode::Vnc)),
-        Some("VNC: lab".to_string())
+        app.save_remote_host_shortcut(launch("lab", as_root.clone(), RemoteConnectMode::Ssh)),
+        Some("SSH: lab".to_string())
     );
     app.wait_for_settings_io();
     let saved = Config::load(Some(&app.config_path)).expect("config reloads");
-    assert_eq!(saved.presets.len(), presets_before + 2);
-    let vnc = saved
+    assert_eq!(saved.presets.len(), presets_before + 1);
+    let ssh = saved
         .presets
         .iter()
-        .find(|preset| preset.name == "VNC: lab")
-        .expect("vnc preset");
-    assert_eq!(vnc.ssh_connection.as_ref(), Some(&as_root));
-}
-
-#[test]
-fn saving_a_shortcut_keeps_the_settings_of_the_run() {
-    let (_temp, _ctx, mut app) = test_app_with_startup(ephemeral());
-    app.template_config.remote_hosts.vnc_port = 5999;
-
-    assert_eq!(
-        app.save_remote_host_shortcut(launch("lab", lab_connection(), RemoteConnectMode::Vnc)),
-        Some("VNC: lab".to_string())
-    );
-    app.wait_for_settings_io();
-    let saved = Config::load(Some(&app.config_path)).expect("settings reload");
-    assert_eq!(saved.remote_hosts.vnc_port, 5999, "the earlier setting survives");
-    let vnc = saved
-        .presets
-        .iter()
-        .find(|preset| preset.name == "VNC: lab")
-        .expect("vnc preset");
-    assert_eq!(vnc.command.as_deref(), Some("127.0.0.1:5999"));
+        .find(|preset| preset.name == "SSH: lab")
+        .expect("ssh preset");
+    assert_eq!(ssh.ssh_connection.as_ref(), Some(&as_root));
 }
 
 mod picker_in_full_app {

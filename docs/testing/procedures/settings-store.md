@@ -39,7 +39,7 @@ does not replace the settings of a person with defaults.
 
 - A frozen candidate `<bin>/horizon` and its SHA-256. Use the
   [device smoke fixture](../../../scripts/device-smoke/README.md) notes.
-- A running Device panel for the fixture display. The person watches the
+- A running VNC viewer for the fixture display. The person watches the
   window there.
 
 These names apply in the steps:
@@ -82,7 +82,7 @@ These names apply in the steps:
      --native-view --state <state>
    ```
 
-   Result: The output shows `vnc_address` and `display`. The Device panel shows
+   Result: The output shows `vnc_address` and `display`. The VNC viewer shows
    the Horizon window with the same board as your own window: the same
    workspaces, the same panels and the same settings.
 
@@ -326,5 +326,5 @@ These names apply in the steps:
 
 1. Stop the candidate and the fixture, and remove only `<run>`.
 
-   Result: The Device panel of this run is closed. Your own Horizon and desktop
+   Result: The VNC viewer of this run is closed. Your own Horizon and desktop
    did not change.

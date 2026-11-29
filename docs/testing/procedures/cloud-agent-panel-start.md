@@ -65,9 +65,9 @@ permission error. It also makes sure of these conditions:
 
    Result: The fixture output shows a `vnc_address`.
 
-2. Open a Device panel with the `vnc_address`.
+2. Open a VNC viewer with the `vnc_address`.
 
-   Result: The Device panel shows a live view of the candidate.
+   Result: The VNC viewer shows a live view of the candidate.
 
 3. In the candidate, open **Menu › Cloud settings**.
 
@@ -272,9 +272,9 @@ Give each task an ID. A report uses the ID to give a result.
 
    Result: The cloud is not on the board.
 
-4. Close the Device panel of this run.
+4. Close the VNC viewer of this run.
 
-   Result: The Device panel closes. The fixture continues.
+   Result: The VNC viewer closes. The fixture continues.
 
 5. Stop the fixture with Ctrl-C.
 

@@ -51,17 +51,17 @@ same actor created, and that it reports what the provider shows.
 - An MCP client for the Horizon browser MCP tools.
 - Two agent panels in the same workspace, to test the lease in both directions.
 - A test Horizon that you start only through the local smoke fixture with
-  `--native-view`, and watch live in a native VNC Device panel, as
-  [the fixture guide](../../../scripts/device-smoke/README.md#horizon-inside-a-native-vnc-device-panel)
+  `--native-view`, and watch live with an external VNC viewer, as
+  [the fixture guide](../../../scripts/device-smoke/README.md#isolated-desktop-fixture)
   describes.
 
 ## 5. Setup
 
 1. Start the candidate build through the fixture, and open the workspace with the
-   two agent panels. Watch the desktop live in the native VNC Device panel.
+   two agent panels. Watch the desktop live in the external VNC viewer.
 
    Result: Both agent panels are live, and the cloud list of that workspace is
-   visible in the Device panel.
+   visible in the VNC viewer.
 
 2. From the first agent panel, call `cloud_create` with `operation submit`, a
    lowercase UUID `operation_id`, the absolute `repository` and

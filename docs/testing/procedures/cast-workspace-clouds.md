@@ -36,7 +36,7 @@ that workspace, and that a cast of one cloud card shows only that card.
 - A frozen candidate and its SHA-256.
 - The [local device smoke fixture](../../../scripts/device-smoke/README.md) with
   `--native-view` and a saved session.
-- A Device panel that shows a live view of the fixture.
+- A VNC viewer that shows a live view of the fixture.
 - In the fixture: workspace A with one terminal and one cloud card that is not
   deployed. A cloud that is not deployed rents no compute.
 - One Apple TV that the candidate can pair with.
@@ -114,7 +114,7 @@ that workspace, and that a cast of one cloud card shows only that card.
 
 ## 8. Cleanup
 
-1. Stop each cast. Close the Device panel. Stop the fixture processes that this
+1. Stop each cast. Close the VNC viewer. Stop the fixture processes that this
    run started.
 
    Result: The receiver shows no Horizon content. The developer desktop does

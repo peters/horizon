@@ -860,17 +860,6 @@ impl HorizonApp {
                 options.cwd = None;
                 return Ok(());
             }
-            if options.kind == PanelKind::Device {
-                let desktop = runtime
-                    .desktop
-                    .as_ref()
-                    .ok_or(cloud_runtime::Error::Invalid("Desktop tunnel is connecting"))?;
-                options.command = Some(desktop.endpoint.to_string());
-                options.device_input = desktop.input;
-                options.local_id = Some(id);
-                options.cwd = None;
-                return Ok(());
-            }
             let agent = match options.kind {
                 PanelKind::Codex => "codex",
                 PanelKind::Claude => "claude",

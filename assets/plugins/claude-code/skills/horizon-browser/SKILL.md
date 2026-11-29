@@ -5,9 +5,6 @@ description: Control, inspect, or audit Horizon browser panels through public br
 
 # Horizon browser control
 
-Native VNC Device panels, simulators, and isolated desktop tests use the
-`horizon-device` skill. The workflow below applies to browser pages.
-
 Use the `browser_*` MCP tools as the only agent-facing browser contract. Do
 not inspect Horizon runtime files, connect to raw CDP/BiDi/WebDriver endpoints,
 or invoke a browser-control CLI. If the MCP tools are unavailable, report that
@@ -477,15 +474,13 @@ Copy needed evidence before panel close or host exit; only eight exports remain.
 - `stop` releases the server and keeps the state volume, so the sign-ins stay.
   `resume` rents a new server on that volume. `delete` removes the server and
   the volume, and it is the only operation that removes a sign-in.
-- A `ready` answer holds `ssh_target` (`horizon-browser-vm`), a route for the
-  native Device panel and a `person_step`. Horizon writes the ssh entry
-  `horizon-browser-vm` into the ssh configuration of the person, so that entry
-  names the machine with the key of the deploy and the host keys that Horizon
-  trusted. Every route that runs `ssh horizon-browser-vm` then reaches the
-  machine, with no copy of a key and no manual host-key step. A person must sign
-  in: open the panel as the `horizon-device` skill describes, with the `ssh`
-  route of the answer, and ask the person to sign in to the sites on the
-  display. An agent cannot do that step.
+- A `ready` answer holds `ssh_target` (`horizon-browser-vm`) and a
+  `person_step`. Horizon writes the ssh entry `horizon-browser-vm` into the ssh
+  configuration of the person, so that entry names the machine with the key of
+  the deploy and the host keys that Horizon trusted. Every route that runs
+  `ssh horizon-browser-vm` then reaches the machine, with no copy of a key and
+  no manual host-key step. A person must sign in on the machine's display over
+  the ssh route; an agent cannot do that step.
 - The `ssh_target` is the `browser_host` entry of the Settings window. It
   applies at the next start of Horizon. A `stop` removes the ssh entry and a
   `resume` writes it again, so the entry survives a new address of the machine.
@@ -498,9 +493,8 @@ Copy needed evidence before panel close or host exit; only eight exports remain.
 - `provider: local` runs the same image in a container on this computer instead
   of renting a machine. A local `deploy` names no image, server type, location
   or volume: Horizon owns the container name, the image tag and the ports, both
-  of which it publishes on `127.0.0.1` only. The answer holds `vnc_address` and
-  a Device panel `endpoint` for that loopback address, because this computer's
-  display needs no ssh hop; the ssh entry `horizon-browser-vm` is still written,
+  of which it publishes on `127.0.0.1` only. The answer holds `vnc_address` for
+  that loopback display, and the ssh entry `horizon-browser-vm` is still written,
   so a browser that reaches the container over ssh names the same target. A
   `stop` keeps the state volume and the container key, and a `delete` removes
   the container and keeps the volume, because the volume holds the sign-ins.
@@ -514,4 +508,3 @@ Copy needed evidence before panel close or host exit; only eight exports remain.
   run keeps its record, so you retry or delete it, and never rent twice.
 
 Casting uses `horizon-cast`. Cloud offers and companions use `horizon-cloud`.
-Native iOS and Android sessions use `horizon-app-testing`.

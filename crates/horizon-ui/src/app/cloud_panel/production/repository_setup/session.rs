@@ -482,50 +482,13 @@ impl HorizonApp {
         {
             self.close_panel(old);
         }
-        // The desktop counts as shown once its panel exists, so a failed creation is
-        // tried again on the next frame.
         let Some(endpoint) = endpoint else {
             if let Some(run) = self.cloud_prototype.production.setup_run_mut(key) {
                 run.preview_shown = None;
             }
             return;
         };
-        let Some(run) = self.cloud_prototype.production.setup_run(key) else {
-            return;
-        };
-        // Beside the agent, or where the person works when the agent is gone.
-        let Some(workspace) = self
-            .board
-            .panel(run.panel)
-            .map(|panel| panel.workspace_id)
-            .or(self.board.active_workspace)
-        else {
-            return;
-        };
-        let name = run
-            .repository
-            .file_name()
-            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-        let created = self.board.create_panel(
-            PanelOptions {
-                name: Some(format!("{name} preview")),
-                name_is_custom: Some(true),
-                kind: PanelKind::Device,
-                command: Some(endpoint.clone()),
-                // Large enough to see the app beside the connection details.
-                size: Some(PREVIEW_PANEL_SIZE),
-                ..PanelOptions::default()
-            },
-            workspace,
-        );
-        if let Ok(panel) = created
-            && let Some(run) = self.cloud_prototype.production.setup_run_mut(key)
-        {
-            // Never saved: after a restart its desktop is gone.
-            if let Some(created) = self.board.panel_mut(panel) {
-                created.transient = true;
-            }
-            run.preview_panel = Some(panel);
+        if let Some(run) = self.cloud_prototype.production.setup_run_mut(key) {
             run.preview_shown = Some(endpoint);
         }
     }
@@ -782,9 +745,6 @@ const NO_SCOPE: &str = "The setup agent needs a systemd user session (systemd-ru
 
 /// The longest Horizon's exit waits for setup runs to end; the window does not draw meanwhile.
 const EXIT_WAIT: Duration = Duration::from_secs(20);
-
-/// The size of the Device panel that shows a live preview.
-const PREVIEW_PANEL_SIZE: [f32; 2] = [1040.0, 960.0];
 
 /// The name of a setup agent's hidden panel.
 const PANEL_NAME: &str = "Cloud repository setup";

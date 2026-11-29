@@ -35,7 +35,7 @@ the scrollback chords do not take keys from the program in the terminal.
 - An image file with the PNG format, for example in `/tmp`.
 - A text editor and the program `less` in the guest system.
 - A task-owned isolated desktop, as the
-  [local smoke fixture](../../../scripts/device-smoke/README.md#horizon-inside-a-native-vnc-device-panel)
+  [local smoke fixture](../../../scripts/device-smoke/README.md#isolated-desktop-fixture)
   starts it. The fixture gives a private `HOME` and a private `/tmp`.
 
 ## 5. Setup
@@ -44,7 +44,7 @@ the scrollback chords do not take keys from the program in the terminal.
 
    Result: the fixture writes `lab.json` with a `display` and a `vnc_address`.
 
-2. Make the Device panel for `vnc_address` visible in your workspace.
+2. Make the VNC viewer for `vnc_address` visible in your workspace.
 
    Result: the panel shows the Horizon window of the fixture.
 

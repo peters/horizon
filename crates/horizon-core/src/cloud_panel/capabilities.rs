@@ -33,15 +33,7 @@ impl CloudGroup {
             }
             PanelKind::Grok if !capabilities.permits_agent("grok") => Some("Grok is disabled by this cloud profile"),
             PanelKind::Browser if !capabilities.browser_tools() => Some("Browsers are disabled by this cloud profile"),
-            PanelKind::Device if !capabilities.desktop => {
-                Some("Desktop viewing and control are disabled by this cloud profile")
-            }
-            PanelKind::Codex
-            | PanelKind::Claude
-            | PanelKind::Grok
-            | PanelKind::Shell
-            | PanelKind::Browser
-            | PanelKind::Device => None,
+            PanelKind::Codex | PanelKind::Claude | PanelKind::Grok | PanelKind::Shell | PanelKind::Browser => None,
             _ => Some("This panel type cannot run inside a cloud"),
         }
     }
@@ -100,18 +92,10 @@ mod tests {
             profile,
             placement: crate::cloud_panel::Placement::default(),
         });
-        for kind in [
-            PanelKind::Codex,
-            PanelKind::Claude,
-            PanelKind::Grok,
-            PanelKind::Browser,
-            PanelKind::Device,
-        ] {
+        for kind in [PanelKind::Codex, PanelKind::Claude, PanelKind::Grok, PanelKind::Browser] {
             assert!(group.unavailable_panel_reason(kind).is_some());
         }
         assert!(group.unavailable_panel_reason(PanelKind::Shell).is_none());
-        group.remote.as_mut().unwrap().profile.capabilities.desktop = true;
-        assert!(group.unavailable_panel_reason(PanelKind::Device).is_none());
         assert!(group.unavailable_panel_reason(PanelKind::Browser).is_some());
     }
 }

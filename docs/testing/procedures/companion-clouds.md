@@ -47,7 +47,7 @@ companion cloud. It also makes sure of these conditions:
 
 - A frozen candidate and its SHA-256.
 - The fixture `scripts/device-smoke/serve.py` with `--native-view`.
-- A Device panel that shows a live view of the isolated desktop.
+- A VNC viewer that shows a live view of the isolated desktop.
 - A provider API key from the secret store of the test account.
 - Two test repositories on GitHub with synthetic content:
   - The source repository. In this procedure, `example/source`.
@@ -66,9 +66,9 @@ companion cloud. It also makes sure of these conditions:
 
    Result: The fixture output shows a `vnc_address`.
 
-2. Open a Device panel with the `vnc_address`.
+2. Open a VNC viewer with the `vnc_address`.
 
-   Result: The Device panel shows a live view of the candidate.
+   Result: The VNC viewer shows a live view of the candidate.
 
 3. In the candidate, open **Menu › Cloud settings**.
 
@@ -397,7 +397,7 @@ Do these steps in the shell panel of task K5.
 
 5. Stop the fixture.
 
-   Result: The fixture process stops and its Device panel shows no image.
+   Result: The fixture process stops and its VNC viewer shows no image.
 
 ## 9. Record of results
 

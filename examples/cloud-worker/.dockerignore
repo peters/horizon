@@ -34,7 +34,6 @@
 bin/**
 !bin/horizon-cloud-worker
 !bin/horizon-browser
-!bin/horizon-device
 
 !tailscale/
 tailscale/**

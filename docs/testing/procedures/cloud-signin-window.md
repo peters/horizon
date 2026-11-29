@@ -36,7 +36,7 @@ Do not write a token, a password or a sign-in code in the report.
 ## 4. Equipment and preconditions
 
 - A Linux computer with a display, and a build of the candidate.
-- `x11vnc` for the view-only desktop, and a Horizon native VNC Device panel to watch it.
+- `x11vnc` for the view-only desktop, and a Horizon external VNC viewer to watch it.
 - A GitHub App in the Horizon cloud settings, and a disposable repository that the App
   is installed on.
 - One configured compute provider account.
@@ -51,7 +51,7 @@ Do not write a token, a password or a sign-in code in the report.
 
    Result: The board opens, and `HORIZON_HOME` points at the private directory.
 
-3. Open the native VNC Device panel on the loopback port.
+3. Open the external VNC viewer on the loopback port.
 
    Result: The panel shows the board. `image_displayed` is true and `frame_sequence`
    increases.
@@ -134,7 +134,7 @@ Do not write a token, a password or a sign-in code in the report.
 
    Result: The provider account shows no server and no volume for the test cloud.
 
-2. Close the Device panel, stop `x11vnc`, and stop the private display.
+2. Close the VNC viewer, stop `x11vnc`, and stop the private display.
 
    Result: No test process stays alive, and the developer's own Horizon stays untouched.
 

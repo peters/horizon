@@ -31,7 +31,7 @@ to a real account, change installed credentials, start a worker or allocate comp
 ## 4. Equipment and preconditions
 
 - A frozen candidate binary, its SHA-256 and source input inventory.
-- A task-owned native desktop and public Horizon Device panel in the current workspace.
+- A task-owned native desktop and external VNC viewer in the current workspace.
 - Private application state and a real synthetic Git checkout with a committed build
   profile that omits `image`.
 - Synthetic account metadata and registry bindings. No provider keys, real registry

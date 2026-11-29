@@ -511,11 +511,11 @@ also makes sure that agents can start and stop a companion cloud through MCP.
    kill -STOP <child-pid>
    ```
 
-   Result: The Device panel shows a static image. The candidate sends no update to the workers.
+   Result: The VNC viewer shows a static image. The candidate sends no update to the workers.
 
 8. Wait 90 seconds.
 
-   Result: The watchdog continues the candidate. The `frame_sequence` of the Device panel increases again.
+   Result: The watchdog continues the candidate. The `frame_sequence` of the VNC viewer increases again.
 
 9. Examine the output of the command of step 4 in the worker shell.
 

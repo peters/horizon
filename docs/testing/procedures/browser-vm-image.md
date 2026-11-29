@@ -46,8 +46,8 @@ sign-in of that profile after a restart of the container.
 - A Linux computer with a working Docker daemon.
 - The repository at the commit under test.
 - A free TCP port on the loopback for VNC, for example `5995`.
-- A Horizon instance with a Device panel that you can create.
-- An SSH server on the Docker host, for the Device panel.
+- An external VNC viewer on your workstation.
+- An SSH server on the Docker host, for forwarding the VNC port.
 
 ## 5. Setup
 
@@ -153,17 +153,12 @@ This task needs no local build. Do it on a pull request that changes
 
    Result: The output holds the one line `5900/tcp -> 127.0.0.1:5995`.
 
-### 6.5 BVM-VIEW: A Device panel shows the desktop
+### 6.5 BVM-VIEW: A VNC viewer shows the desktop
 
-1. In Horizon, create a Device panel with the SSH route to the Docker host and
-   the VNC target `127.0.0.1:5995`.
+1. Connect an external VNC viewer over SSH to the Docker host's loopback VNC
+   target `127.0.0.1:5995`.
 
-   Result: The Device panel shows a black desktop of 1920 by 1080 pixels.
-
-2. Examine the connection of the Device panel.
-
-   Result: The panel reports a connection, a received image, a displayed image
-   and a frame sequence that increases.
+   Result: The viewer shows a black desktop of 1920 by 1080 pixels.
 
 ### 6.6 BVM-PAGE: A browser profile opens a page
 
@@ -194,7 +189,7 @@ This task needs no local build. Do it on a pull request that changes
    Result: The answer holds a panel with the ID `profile-probe-` and 12
    hexadecimal digits, the backend `chromium` and `visible` set to true.
 
-4. Look at the Device panel of task BVM-VIEW.
+4. Look at the VNC viewer of task BVM-VIEW.
 
    Result: A Chromium window shows the page `Example Domain`.
 
@@ -308,7 +303,7 @@ This task needs no local build. Do it on a pull request that changes
 - The profile host writes `profile-host.json` in the state volume.
 - The published VNC port answers with the protocol version, and it is the only
   port.
-- A Device panel shows the desktop of the image.
+- A VNC viewer shows the desktop of the image.
 - A page of the profile `probe` opens in a Chromium window.
 - A cookie of the profile stays after a restart of the container, and the host
   instance does not change.
@@ -329,9 +324,9 @@ This task needs no local build. Do it on a pull request that changes
    Result: The command `docker volume ls` shows no volume with the name of the
    run.
 
-2. Close the Device panel of task BVM-VIEW.
+2. Close the VNC viewer of task BVM-VIEW.
 
-   Result: The panel leaves the board. The other panels of the board stay.
+   Result: The viewer closes.
 
 3. Remove the image of the run.
 
@@ -345,5 +340,5 @@ This task needs no local build. Do it on a pull request that changes
 ## 9. Record of results
 
 Put the results in the pull request that changes the image.
-Keep the screenshots of the Device panel and the log files out of the
+Keep the screenshots of the desktop and the log files out of the
 repository.

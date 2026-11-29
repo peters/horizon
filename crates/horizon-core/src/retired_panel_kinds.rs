@@ -8,8 +8,8 @@ use std::borrow::Cow;
 
 use serde_yaml::Value;
 
-/// Panel kinds that a later release removed, as they appear in YAML.
-const RETIRED: [&str; 2] = ["upkeep", "setup_board"];
+/// Panel kinds that a later release removed, as they appear in YAML or JSON.
+const RETIRED: [&str; 3] = ["upkeep", "setup_board", "device"];
 
 const KIND: &str = "kind";
 
@@ -25,6 +25,22 @@ pub(crate) fn without_retired(content: &str) -> Cow<'_, str> {
         return Cow::Borrowed(content);
     }
     match serde_yaml::to_string(&value) {
+        Ok(scrubbed) => Cow::Owned(scrubbed),
+        Err(_) => Cow::Borrowed(content),
+    }
+}
+
+/// JSON counterpart of [`without_retired`] for sections stored in `settings.sqlite`.
+///
+/// Unparseable JSON comes back unchanged so the typed parse reports the problem in its own terms.
+pub(crate) fn without_retired_json(content: &str) -> Cow<'_, str> {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(content) else {
+        return Cow::Borrowed(content);
+    };
+    if !drop_json_entries(&mut value) {
+        return Cow::Borrowed(content);
+    }
+    match serde_json::to_string(&value) {
         Ok(scrubbed) => Cow::Owned(scrubbed),
         Err(_) => Cow::Borrowed(content),
     }
@@ -56,6 +72,38 @@ fn drop_entries(value: &mut Value) -> bool {
 fn is_retired(item: &Value) -> bool {
     item.get(KIND)
         .and_then(Value::as_str)
+        .is_some_and(|kind| RETIRED.contains(&kind))
+}
+
+/// Remove the retired entries from every array in a JSON value. Returns whether it removed one.
+fn drop_json_entries(value: &mut serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(mapping) => {
+            let mut removed = false;
+            for entry in mapping.values_mut() {
+                removed |= drop_json_entries(entry);
+            }
+            removed
+        }
+        serde_json::Value::Array(items) => {
+            let before = items.len();
+            items.retain(|item| !is_retired_json(item));
+            let mut removed = items.len() != before;
+            for item in items.iter_mut() {
+                removed |= drop_json_entries(item);
+            }
+            removed
+        }
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::String(_) => false,
+    }
+}
+
+fn is_retired_json(item: &serde_json::Value) -> bool {
+    item.get(KIND)
+        .and_then(serde_json::Value::as_str)
         .is_some_and(|kind| RETIRED.contains(&kind))
 }
 
@@ -103,6 +151,26 @@ workspaces:
     }
 
     #[test]
+    fn a_device_panel_and_preset_go_and_the_others_stay() {
+        let content = "\
+presets:
+- name: Lab VNC
+  kind: device
+- name: Shell
+  kind: shell
+workspaces:
+- name: Work
+  panels:
+  - kind: device
+  - kind: shell
+";
+        let scrubbed = without_retired(content);
+        assert!(!scrubbed.contains("device"), "{scrubbed}");
+        assert!(scrubbed.contains("name: Shell"), "{scrubbed}");
+        assert!(scrubbed.contains("kind: shell"), "{scrubbed}");
+    }
+
+    #[test]
     fn a_setup_board_panel_goes_and_the_others_stay() {
         let content = "\
 workspaces:
@@ -128,5 +196,26 @@ workspaces:
     fn content_that_is_not_yaml_comes_back_untouched() {
         let content = "workspaces: [unclosed\n";
         assert!(matches!(without_retired(content), Cow::Borrowed(_)), "no rewrite");
+    }
+
+    #[test]
+    fn json_device_and_upkeep_entries_go_and_the_others_stay() {
+        let content =
+            r#"[{"name":"Lab VNC","kind":"device"},{"name":"Upkeep","kind":"upkeep"},{"name":"Shell","kind":"shell"}]"#;
+        let scrubbed = without_retired_json(content);
+        assert!(!scrubbed.contains("device"), "{scrubbed}");
+        assert!(!scrubbed.contains("upkeep"), "{scrubbed}");
+        assert!(scrubbed.contains("Shell"), "{scrubbed}");
+    }
+
+    #[test]
+    fn json_without_retired_kinds_or_malformed_comes_back_untouched() {
+        let clean = r#"[{"name":"Shell","kind":"shell"}]"#;
+        assert!(matches!(without_retired_json(clean), Cow::Borrowed(_)), "no rewrite");
+        let malformed = "[{\"name\":";
+        assert!(
+            matches!(without_retired_json(malformed), Cow::Borrowed(_)),
+            "malformed json left to typed parser"
+        );
     }
 }

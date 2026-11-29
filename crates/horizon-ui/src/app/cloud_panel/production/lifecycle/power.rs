@@ -23,7 +23,6 @@ pub(super) fn power_result(
         Action::Delete => deployment::terminate(root, settings, cancel, emit).map(|()| Event::deleted()),
         Action::Resize(_)
         | Action::Deploy
-        | Action::Desktop
         | Action::Remove
         | Action::Reconcile
         | Action::PreviewRebuild

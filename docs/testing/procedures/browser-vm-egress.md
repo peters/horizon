@@ -66,8 +66,8 @@ It records what the tools and the person see when the proxy is not available.
   mobile hotspot gives the second address.
 - A public page that shows the address of its client. This procedure uses
   `https://ifconfig.me/ip`.
-- A Horizon instance with a Device panel that you can create.
-- An SSH server on the Docker host, for the Device panel.
+- An external VNC viewer on your workstation.
+- An SSH server on the Docker host, for forwarding the VNC port.
 
 ## 5. Setup
 
@@ -161,13 +161,12 @@ It records what the tools and the person see when the proxy is not available.
 
 ## 6. Tasks
 
-### 6.1 EG-VIEW: A Device panel shows the desktop
+### 6.1 EG-VIEW: A VNC viewer shows the desktop
 
-1. Create a Device panel in Horizon with the SSH route to the Docker host and
-   the VNC target `127.0.0.1:5996`.
+1. Connect an external VNC viewer over SSH to the Docker host's loopback VNC
+   target `127.0.0.1:5996`.
 
-   Result: The panel shows the desktop of the image, and the frame sequence
-   increases.
+   Result: The viewer shows the desktop of the image.
 
 ### 6.2 EG-BASE: A profile without a proxy shows the address of the browser machine
 
@@ -211,7 +210,7 @@ It records what the tools and the person see when the proxy is not available.
    Result: The answer holds the public address of the Docker host. Record it as
    the address of the browser machine.
 
-6. Look at the Device panel of task EG-VIEW.
+6. Look at the VNC viewer of task EG-VIEW.
 
    Result: The Chromium window shows the page with the address as a line of
    text.
@@ -268,7 +267,7 @@ the network of the Docker host, so the container start needs no option for it.
    Result: The answer holds the public address of the home machine. It differs
    from the address of task EG-BASE.
 
-4. Look at the Device panel of task EG-VIEW.
+4. Look at the VNC viewer of task EG-VIEW.
 
    Result: The Chromium window shows the page with the address of the home
    machine.
@@ -321,7 +320,7 @@ that profile.
    `the egress proxy socks5://100.64.0.10:1080 did not answer within 2000 ms`,
    and the answer holds no page state, because no page opened.
 
-3. Look at the Device panel of task EG-VIEW.
+3. Look at the VNC viewer of task EG-VIEW.
 
    Result: The Chromium window shows a blank page. The page does not load.
 
@@ -442,12 +441,12 @@ that the proxy accepts and then cannot reach keeps its own answer: the code
 
    Result: `docker volume ls` and `docker image ls` show no name of the run.
 
-8. Close the Device panel of task EG-VIEW.
+8. Close the VNC viewer of task EG-VIEW.
 
-   Result: The panel leaves the board. The other panels of the board stay.
+   Result: The viewer closes.
 
 ## 9. Record of results
 
 Put the results in the pull request that changes the image.
-Keep the screenshots of the Device panel and the log files out of the
+Keep the screenshots of the desktop and the log files out of the
 repository.

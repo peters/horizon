@@ -31,10 +31,8 @@ grip keeps its own area.
 ## 4. Equipment and preconditions
 
 - A frozen Horizon candidate and its SHA-256.
-- The local device fixture with `--native-view`.
-- A live Device panel in the current workspace.
-- The `horizon-device` binary of the same candidate, to drive the isolated
-  desktop.
+- The local isolated desktop fixture with `--native-view`.
+- An external VNC viewer and `xdotool` scoped to the fixture display.
 
 ## 5. Setup
 
@@ -42,9 +40,9 @@ grip keeps its own area.
 
    Result: The fixture prints a loopback VNC address.
 
-2. Open that address in a Device panel.
+2. Connect an external VNC viewer to that address.
 
-   Result: The panel shows the isolated Horizon window.
+   Result: The viewer shows the isolated Horizon window.
 
 3. In the input terminal of the isolated Horizon, run `seq 1 200`.
 
@@ -116,7 +114,7 @@ grip keeps its own area.
 
 ## 8. Cleanup
 
-1. Close the Device panel. Stop the fixture processes that this run started.
+1. Close the VNC viewer. Stop the fixture processes that this run started.
 
    Result: The candidate process stops. The developer desktop does not change.
 

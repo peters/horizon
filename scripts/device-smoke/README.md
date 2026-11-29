@@ -1,4 +1,4 @@
-# Local device smoke
+# Local isolated desktop smoke fixture
 
 The public fixture demonstrates Horizon using only disposable terminals and
 synthetic text. Keep application-specific scenarios, screenshots, recordings,
@@ -8,28 +8,24 @@ This workflow is Linux-only; native macOS qualification is deferred.
 Build from the intended worktree using its own Cargo target directory. Do not
 build different worktrees into the same target directory during qualification:
 stale local dependency artifacts can make a candidate differ from its source.
-Finish both builds, then freeze the executables before starting a fixture:
+Finish the build, then freeze the executable before starting a fixture:
 
 ```sh
 export CARGO_TARGET_DIR="$PWD/target/device-smoke"
-cargo build -p horizon-device --features cli
 cargo build -p horizon-ui --bin horizon
 smoke_bin=$(mktemp -d /tmp/horizon-smoke-bin.XXXXXX)
 cp "$CARGO_TARGET_DIR/debug/horizon" "$smoke_bin/horizon"
-cp "$CARGO_TARGET_DIR/debug/horizon-device" "$smoke_bin/horizon-device"
-sha256sum "$smoke_bin/horizon" "$smoke_bin/horizon-device" > "$smoke_bin/SHA256SUMS"
+sha256sum "$smoke_bin/horizon" > "$smoke_bin/SHA256SUMS"
 ```
 
 Reuse the same `smoke_bin` directory in every terminal used for this run.
-Do not overwrite the frozen copies while their fixtures are alive.
+Do not overwrite the frozen copy while its fixtures are alive.
 
-For the required native workflow, prerequisites are Xvfb, Openbox, x11vnc,
-bubblewrap (`bwrap`), `dbus-daemon` and Python 3. `xinput` is needed for cancellation checks.
-The device library build needs libxkbcommon. The scripts do not install
-prerequisites. An optional `--tools ROOT` accepts unpacked Debian tools under
-`ROOT/usr`.
+Prerequisites are Xvfb, Openbox, x11vnc, bubblewrap (`bwrap`), `dbus-daemon`,
+and Python 3. The scripts do not install prerequisites. An optional
+`--tools ROOT` accepts unpacked Debian tools under `ROOT/usr`.
 
-## Horizon inside a native VNC Device panel
+## Isolated desktop fixture
 
 Start an isolated target desktop in a terminal and leave the fixture running:
 
@@ -69,28 +65,25 @@ of the earlier run.
 > **CAUTION:** A reused private home holds the credentials, sessions and records
 > of the earlier run. Delete the state path when the task ends.
 
-Pass `--firefox-system-access` only
-with the Firefox disclosure procedure. The flag sets `browser.backend` to
-`firefox` and `browser.firefox_system_access` to true. It also opens the
-Google sign-in page and the X login page. Other runs leave that field false.
-Mozilla documents the matching geckodriver flag as full system access for
-clients that reach the fixture driver port.
+Pass `--firefox-system-access` only with the Firefox disclosure procedure. The
+flag sets `browser.backend` to `firefox` and `browser.firefox_system_access` to
+true. It also opens the Google sign-in page and the X login page. Other runs
+leave that field false. Mozilla documents the matching geckodriver flag as full
+system access for clients that reach the fixture driver port.
 
-The harness atomically allocates an
-unused Xvfb display of the `--screen` size, disables MIT-SHM and starts its own
-window manager.
-It launches an ephemeral Horizon with a heartbeat terminal and a plain Bash input
-terminal. Pass `--saved-session` to keep the session of the fixture in its private
-home instead, which starting a cloud needs: a cloud card belongs to a saved
-session, so a lane that rents a worker reports
+The harness atomically allocates an unused Xvfb display of the `--screen` size,
+disables MIT-SHM and starts its own window manager. It launches an ephemeral
+Horizon with a heartbeat terminal and a plain Bash input terminal. Pass
+`--saved-session` to keep the session of the fixture in its private home
+instead, which starting a cloud needs: a cloud card belongs to a saved session,
+so a lane that rents a worker reports
 `Open a saved session from Sessions before starting a cloud` without the flag.
 The flag changes no file outside the fixture. A filesystem namespace masks the
-developer's home with private state
-for this child; it does not change the real HOME value or existing sessions.
-The harness removes `HORIZON_HOME` from the child environment, so the fixture
-keeps its state in `.horizon` of the masked home.
-The same namespace gives namespaced processes a private writable `/tmp` and a
-session bus at the standard `/run/user/<uid>/bus` path, backed by fixture
+developer's home with private state for this child; it does not change the real
+HOME value or existing sessions. The harness removes `HORIZON_HOME` from the
+child environment, so the fixture keeps its state in `.horizon` of the masked
+home. The same namespace gives namespaced processes a private writable `/tmp`
+and a session bus at the standard `/run/user/<uid>/bus` path, backed by fixture
 runtime, so native applications and `dbus-run-session` can bind sockets. Host
 `/tmp/.X11-unix` is re-bound read-only when bwrap starts, after Xvfb has created
 it, so the fixture X server stays reachable even if that directory was missing
@@ -121,19 +114,17 @@ the child PID and hash with the evidence. Do not infer the running version from
 the current build output path, process name, or successful build alone.
 
 Independent application fixtures may run in parallel when requested. Give each
-its own state directory, private config/home, display, device target and viewer
-ports; keep an explicit owner and PID-to-target mapping. This harness allocates
-its own display and ports. It launches Horizon only; other applications require
-an equivalent isolated launcher. Never share targets or geometry between agents.
+its own state directory, private config/home, display, and viewer ports; keep an
+explicit owner and PID-to-display mapping. This harness allocates its own
+display and ports. It launches Horizon only; other applications require an
+equivalent isolated launcher.
 
-With `--native-view`, the printed manifest and `lab.json` contain `vnc_address`,
-the display and owned process IDs; `viewer_url` is null. This mode starts no
-noVNC assets, websockify or browser. The harness still supports its legacy web
-mode, which additionally requires noVNC assets and Python websockify, but always
-pass `--native-view` for interactive testing under `AGENTS.md`. Its legacy help
-and heartbeat labels still mention noVNC even in native mode; those labels do
-not establish which viewer is running. Verify the flag, manifest and owned
-processes when collecting evidence.
+With `--native-view`, the printed manifest and `lab.json` contain `vnc_address`
+(read-only loopback `x11vnc`), `display`, and owned process IDs; `viewer_url` is
+null. Connect an external VNC viewer to `vnc_address` to watch the isolated
+desktop live, and drive UI input with X11 tooling (such as `xdotool` or an
+external controller) explicitly scoped to `DISPLAY=<display>` and the candidate
+PID.
 
 `--presets FILE` sets the New Workspace presets of the fixture from a JSON list
 with the fields of `presets:` in the configuration, for example two presets of
@@ -151,13 +142,13 @@ the test.
 
 `--panels FILE` opens extra workspace panels at start from a JSON list of
 terminal entries, so a procedure that needs an agent panel, a scripted client or
-another command keeps the same viewer and needs no click. An entry without a
-`position` is placed in a column to the right of every panel the fixture places,
-including the board that `--firefox-system-access` replaces. The fixture checks
-the file before it starts Horizon, the same way `TerminalConfig` reads it: a
-panel needs a string `name`, a `kind` from the panel kinds, string `command`,
-`cwd` and `args` items, two numbers for `position` and `size`, and a `resume`
-value Horizon reads. Any other value stops the fixture with an error.
+another command needs no manual click. An entry without a `position` is placed
+in a column to the right of every panel the fixture places, including the board
+that `--firefox-system-access` replaces. The fixture checks the file before it
+starts Horizon, the same way `TerminalConfig` reads it: a panel needs a string
+`name`, a `kind` from the panel kinds, string `command`, `cwd` and `args` items,
+two numbers for `position` and `size`, and a `resume` value Horizon reads. Any
+other value stops the fixture with an error.
 
 `--ssh-config FILE` and `--ssh-identity FILE` give the app in the fixture an
 SSH configuration and an identity, so a feature that names a host over SSH can
@@ -204,190 +195,10 @@ needs `--browser-host`. The target is one name that `ssh` resolves, such as an
 SSH config alias; the fixture does not start the host. Leave both out to keep
 the local browser.
 
-Use the public `device_panel` tool exposed by Horizon's MCP server to create a
-**visible native Device panel in the calling agent's current workspace**. The
-agent must be launched inside a supporting Horizon host. Read the endpoint from
-this fixture's `lab.json`; the following port is only an example:
-
-```json
-{"operation":"list"}
-{"operation":"create","endpoint":"127.0.0.1:5900"}
-{"operation":"inspect","panel_id":"<returned id>"}
-```
-
-Check `connection: "connected"`, `image_received`, `image_displayed`, and an
-advancing `frame_sequence` during changing target output. Creation returns
-immediately; `visible` alone does not prove that an image is on screen. On
-`host_timeout`, list before retrying a mutation. Restored viewers need an explicit
-`reconnect`; only operate on task-owned panels. See the
-[native lifecycle contract](../../crates/horizon-browser-mcp/README.md#native-device-viewer-lifecycle).
-
-If the tool, host support or visible native panel is unavailable, report the
-blocked lane. Do not open noVNC, modify private runtime files, restart an active
-session or automate the developer's desktop. Screenshots and recordings are
-supporting evidence, not a replacement for the user's live panel. Device CLI/MCP
-controls the isolated target; the panel is a read-only viewer.
-
-### Automatic viewer health check
-
-The agent performs this procedure through the public `device_panel` tool. Never
-ask a person whether the panel is visible or updating. Preserve the observations,
-decisions and attempted operations with the task's private smoke evidence.
-
-1. Inspect the exact task-owned viewer at least three times, two seconds apart.
-   Record UTC timestamps, panel identity, connection, visibility, ownership,
-   `image_received`, `image_displayed` and `frame_sequence`. Record whether target
-   output is independently known to be changing, static or unknown. A fixture's
-   existing heartbeat is suitable; do not drive an unverified interactive UI just
-   to manufacture changing content.
-2. If hidden, request `visibility(true)` once. If stopped or disconnected,
-   reconnect once, provided the task owns the viewer. An unowned/restored viewer
-   needs an explicit task ownership record before acquisition. Never mutate a
-   viewer owned by another agent. If a mutation times out, list/inspect before
-   deciding whether any further action is safe.
-3. Repeat the bounded observations after recovery. Never compare frame counters
-   across reconnects. A connected, visible panel that remains unpresented is a
-   presentation problem, not evidence that another reconnect will help. On hosts
-   advertising `reveal`, call it once only if the owned viewer has never
-   presented an image. Hosts return `navigation_preserved` after the first
-   non-discarded displayed image, even after reconnect or ownership transfer.
-   Restored viewers also preserve saved navigation when past display history
-   is unavailable; reconnect only acquires the transport.
-   Continue testing and inspection; never close/recreate the viewer to bypass
-   the guard. The first Reveal changes
-   canvas presentation, preserves keyboard focus and does not reconnect; new
-   hosts answer once the viewer was drawn after the reveal, or after at most
-   three seconds with `presentation` and `diagnostics.host.exclusion` naming the
-   blocked reason. A host running no UI frames answers when that bound expires.
-   Inspect again for advancing frames. Older hosts may lack this
-   operation; record `presentation_unverified` and the unsupported capability.
-   Do not enter a reconnect/recreate loop or request manual confirmation.
-   New hosts report `diagnostics`: the connection generation, decoded-frame
-   counter and age, sampling pause and a presentation reason. `not_rendered`
-   plus `sampling_paused` explains an offscreen viewer; it is not a transport
-   failure. `awaiting_frame` and `clipped` identify different presentation gaps.
-   A decoded frame is not an uploaded or displayed image. Missing diagnostics
-   mean an older host, not a healthy or failed connection.
-   `last_uploaded_age_millis` independently dates the last received-frame texture
-   submission, matching `frame_sequence`; it is not a GPU completion timestamp.
-   Repainting or cropping retained pixels does not refresh this age. Reconnect
-   clears it even if an old texture remains visible. Older hosts can omit it.
-   When `diagnostics.host` is available, retain its viewport, exclusion,
-   render-time `canvas`, `canvas_after_pass`, view revision and Reveal counters.
-   A changed camera can explain why the next pass differs without attributing
-   navigation to an actor. An unapplied Reveal request is distinct from a later
-   camera change. Host evidence is a UI-pass observation: reject discarded
-   passes as presentation proof, and do not compare viewport-local pass numbers
-   across windows. Missing detached canvas is intentionally unknown, not root
-   geometry. Continue to require actual displayed advancing frames.
-4. Report the strongest evidence actually observed. Connected plus received plus
-   displayed with an advancing sequence during known changing output establishes
-   live presentation for that observation window. Displayed static content
-   establishes presentation only. Unchanged counters with static/unknown output
-   are inconclusive about transport freshness. A known-changing target without
-   advancement is `freshness_unverified`; a failed connection is
-   `connection_unavailable`; unavailable MCP/host support is `host_unavailable`.
-5. Keep a single recovery budget for the incident, including resumed agent turns:
-   at most one visibility request, one reveal and one justified reconnect, followed by a
-   recorded outcome. Further recovery requires new diagnostic evidence. A
-   blocked native lane does not block headless checks, and it never authorizes a
-   restart of the user's Horizon or automation of their desktop. A viewer that
-   was displayed earlier in the connection (`last_displayed_age_millis` present
-   under the same `connection_generation`) and now reports `not_rendered` with
-   `outside_canvas` while uploads or reception keep advancing was navigated away
-   from by the person: keep the interactive test and its recording running, do
-   not pause the lane, and do not spend the reveal budget just to advance
-   counters. A person can return to the viewer through the UI.
-
-`image_received` and `frame_sequence` retain their original texture-upload
-meaning for compatibility. The separate decoded-frame counter is available only
-when the host returns diagnostics. `image_displayed` refers to the last completed
-UI frame. Validate the running host's advertised capabilities; a new client or
-updated instructions do not upgrade an older running host.
-
-### Exercise the isolated target
-
-Use the target configuration to observe the disposable desktop:
-
-```sh
-python3 scripts/device-smoke/client.py --binary "$smoke_bin/horizon-device" \
-  --target /tmp/horizon-device-target/target.json --mode cli \
-  --output /tmp/horizon-device-observation
-```
-
-Inspect `00.png`, identify the input terminal and focus it with an action using
-fresh screenshot geometry. Run the same synthetic flow through CLI and MCP:
-enter `echo DeviceSmoke_ÆØÅ`, press Enter, and verify every character and the
-printed output. `client.py` accepts either `--actions` containing a JSON action
-array or `--actions-file FILE`; it captures fresh geometry before each action,
-then saves screenshots and `report.json`. Reobserve after moving or resizing a
-window instead of reusing old coordinates.
-
-Exercise click, drag, scroll and modifier release against this disposable desktop:
-
-```sh
-HORIZON_DEVICE_TEST_TARGET=/tmp/horizon-device-target/target.json \
-  cargo test -p horizon-device --features cli --test x11_live -- --ignored
-python3 scripts/device-smoke/edges.py --binary "$smoke_bin/horizon-device" \
-  --target /tmp/horizon-device-target/target.json
-```
-
-The native test requires a suitable disposable input window and changes its
-focus/input state. Follow its preconditions; do not point it at an active desktop.
-
-## Native Device panel inside the isolated fixture
-
-The product viewer is Rust TCP → patched `vnc-rs` → egui. It does not need noVNC,
-websockify or a browser engine to display VNC. The target still needs a VNC server.
-This MVP accepts explicit numeric loopback addresses and a nonzero port, with no
-credentials. It does not create tunnels or manage remote hosts.
-
-Keep the target fixture running. Start a second isolated Horizon whose Device
-panel points at that target's direct VNC endpoint:
-
-```sh
-device_vnc_address=$(python3 -c 'import json; print(json.load(open("/tmp/horizon-device-target/lab.json"))["vnc_address"])')
-python3 scripts/device-smoke/serve.py --horizon "$smoke_bin/horizon" \
-  --native-view --device-address "$device_vnc_address" --state /tmp/horizon-device-viewer
-```
-
-Create a native Device panel in the current user's Horizon workspace pointing
-at the second fixture's `vnc_address`, and verify its live image. The test chain is:
-
-`current Horizon → native Device panel → isolated Horizon → native Device panel → isolated Horizon target`
-
-The generated private config uses `kind: device` and the existing `command` field
-for the VNC endpoint. It does not modify default presets or the developer's
-configuration. Restored Device panels stay stopped until **Reconnect** is
-selected, because a saved local port may have been reused by another server.
-
-Use the viewer fixture's `target.json` for Fit, panel resize, detach, fullscreen
-and Reconnect actions. Use the target fixture's `target.json` for terminal input.
-Each desktop has its own coordinates and geometry revision. Clicking or typing
-on the native Device image must not forward input to its target.
-
-Acceptance checks:
-
-- Observe the heartbeat and synthetic terminal input in the native panel.
-- Resize/Fit, detach/reattach and fullscreen the viewer; confirm target geometry
-  is unchanged and repaint continues in the correct viewport.
-- Confirm the image remains read-only using both target pixels and pointer state.
-- Exercise manual reconnect, task-owned VNC failure/recovery and stopped restore.
-- Close the Device panel and verify its connection closes while the target stays
-  alive. Close the isolated Horizon normally and verify its harness succeeds.
-- Stop each remaining owned fixture, verify its children exited and its target
-  config expired, and retain only approved evidence.
-
-Both fixtures use `--native-view`. x11vnc remains loopback-only and read-only.
-The viewer fixture must itself be watched live in the current user's native
-Device panel; inspecting a screenshot of that fixture is not enough.
-
 ## Horizon on a cloud worker desktop
 
-Use this mode only in an agent session on a Horizon cloud worker. There, the
-fixture display above has no viewer: `device_panel` refuses with
-`viewer_requires_horizon`. The only viewer is **Add desktop viewer** on the
-cloud card. It shows the worker desktop `:99`.
+Use this mode only in an agent session on a Horizon cloud worker to launch a
+debug Horizon on the worker desktop `:99` with private state.
 
 Run the command in the checkout or worktree that you want to build:
 
@@ -428,8 +239,8 @@ The debug Horizon gets a changed environment:
   `HORIZON_BROWSER_ROOT`, `HORIZON_DEVICE_ACTOR`, `HORIZON_CLOUD_ACTOR` and
   `HORIZON_GPU_LOCK`. Without them, the debug app does not act as a worker
   client. It also removes `ANTHROPIC_API_KEY`, `ANTHROPIC_WORKSPACE_ID`,
-  `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_OAUTH_TOKEN` and `WAYLAND_DISPLAY`. The manifest lists the
-  removed names, never their values.
+  `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_OAUTH_TOKEN` and `WAYLAND_DISPLAY`.
+  The manifest lists the removed names, never their values.
 - `HORIZON_AGENT_INTEGRATIONS` is `off`. The debug app does not install agent
   skills, plugins, MCP registrations or a desktop entry in `HOME`, and takes no
   skill leases there. The worker's own agents use those folders. Claude Code
@@ -458,13 +269,8 @@ The manifest has these fields:
 | `build` | The target directory, the build log, the seconds and the priority. `null` with `--horizon`. |
 | `removed_environment` | The names that the command removed. |
 
-Ask the person to open **Add desktop viewer** on the cloud card. Agents cannot
-create this viewer. The worker desktop is shared by all sessions on the worker.
-It is not task-owned, so other windows can show on it. The cloud desktop is
-read-only by decision (#1508): the person can watch the debug app but cannot
-click in it. For evidence, use `device_screenshot` with the target
-`cloud-desktop`. To make sure that the launch did not change the browser
-service's root, examine it:
+To make sure that the launch did not change the browser service's root, examine
+it:
 
 ```sh
 find /workspace/home -newermt "<started_at>" -not -path '/workspace/home/.horizon/*'
@@ -528,16 +334,16 @@ deletes it. Then the next build starts cold.
 ## Video evidence and cleanup
 
 For visible feature additions or behavior changes, record a short clip directly
-from the task-owned isolated desktop. The native panel does not expose video
-recording, and `browser_video` records browser pages only. Do not start noVNC to
-obtain a recording.
+from the task-owned isolated desktop (`DISPLAY=<display>`). `browser_video`
+records browser pages only.
 
 1. Select a native recorder explicitly scoped to the fixture's display and
    private evidence directory. Verify it can capture that display before relying
    on it. This fixture disables MIT-SHM; do not assume any particular X11 recorder
    works, or that process liveness proves it is capturing frames.
-2. Start before the interaction, perform the synthetic flow through device
-   CLI/MCP, verify the application result, then stop and finalize the recording.
+2. Start before the interaction, perform the synthetic flow scoped to the
+   fixture display and candidate PID, verify the application result, then stop
+   and finalize the recording.
 3. Play back or decode representative frames before, during and after the flow.
    Check that changes and movement are visible. Record the candidate hash,
    scenario, duration and available frame/drop statistics with the evidence.
@@ -549,25 +355,11 @@ Keep evidence private until publication is authorized. Only generic Horizon
 fixtures and synthetic content are eligible for a public demonstration; inspect
 the actual frames before any separately authorized publication.
 
-Close the test application normally and confirm it exited, then close its
-owned viewer with `device_panel` operation `close`. Closing the viewer only
-releases the VNC connection; it does not stop the fixture. Ctrl-C stops only the
-harness's owned children, expires `target.json` and removes private application
-state. A run with `--reuse-state` keeps that state instead, so a later run can
-start in it. Logs and evidence remain: the first run writes `<name>.log`, and a
-later run in the same state writes `<name>.2.log`, `<name>.3.log` and so on, so no
-run truncates the log of another. Normal application exit also completes
-the harness; unexpected child failure fails it and triggers cleanup.
-
-## Agent registration
-
-```sh
-python3 scripts/device-smoke/register.py --binary "$smoke_bin/horizon-device" \
-  --lab /tmp/horizon-device-viewer --project /tmp/horizon-device-agent
-```
-
-Registration writes new project-local CLI/MCP configurations and the device skill;
-it refuses to replace existing files. `--target FILE` also supports control
-without a viewer. Start a fresh agent in the project; existing agents are never
-restarted or hot-reloaded. Registration neither creates a native panel nor grants
-additional control authorization. The target expires when its fixture stops.
+Close the test application normally and confirm it exited, then close any
+external VNC viewer. Ctrl-C stops only the harness's owned children, expires
+`target.json`, and removes private application state. A run with `--reuse-state`
+keeps that state instead, so a later run can start in it. Logs and evidence
+remain: the first run writes `<name>.log`, and a later run in the same state
+writes `<name>.2.log`, `<name>.3.log` and so on, so no run truncates the log of
+another. Normal application exit also completes the harness; unexpected child
+failure fails it and triggers cleanup.

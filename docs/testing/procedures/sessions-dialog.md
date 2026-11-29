@@ -36,7 +36,7 @@ says so in its question before it removes that session.
 
 - A frozen candidate and its SHA-256.
 - The [fixture](../../../scripts/device-smoke/README.md).
-- A Device panel that shows a live view of the isolated desktop.
+- A VNC viewer that shows a live view of the isolated desktop.
 - A state path that this task owns.
 - These fixture arguments:
   - `--native-view`
@@ -50,9 +50,9 @@ says so in its question before it removes that session.
 
    Result: The fixture prints a manifest with a `vnc_address`.
 
-2. Open that `vnc_address` in a Device panel.
+2. Open that `vnc_address` in a VNC viewer.
 
-   Result: The Device panel shows the candidate window.
+   Result: The VNC viewer shows the candidate window.
 
 3. Close the candidate window with the close button of the window manager.
 
@@ -102,9 +102,9 @@ says so in its question before it removes that session.
 
    Result: The fixture prints a manifest with a new `vnc_address`.
 
-9. Open that `vnc_address` in a Device panel.
+9. Open that `vnc_address` in a VNC viewer.
 
-   Result: The Device panel shows the candidate window.
+   Result: The VNC viewer shows the candidate window.
 
 ## 6. Tasks
 
@@ -196,9 +196,9 @@ says so in its question before it removes that session.
 
    Result: The fixture prints a manifest with a `vnc_address`.
 
-2. Open that `vnc_address` in a Device panel.
+2. Open that `vnc_address` in a VNC viewer.
 
-   Result: The Device panel shows the candidate window.
+   Result: The VNC viewer shows the candidate window.
 
 3. Open **Menu** › **Sessions**.
 
@@ -233,9 +233,9 @@ says so in its question before it removes that session.
 
    Result: The candidate and the fixture stop.
 
-2. Close the task-owned Device panel.
+2. Close the external VNC viewer.
 
-   Result: The Device panel releases its connection.
+   Result: The VNC viewer releases its connection.
 
 > **CAUTION:** REMOVE ONLY THE STATE PATH AND THE FROZEN CANDIDATE OF THIS
 > TASK. The state path holds the private home and the saved sessions of this

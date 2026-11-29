@@ -1,7 +1,7 @@
 # Worker image contract v1
 
 Copy these files into a dedicated build context. Put the matching built
-`horizon-browser`, `horizon-cloud-worker` and `horizon-device` (`--features cli`) executables under `bin/`.
+`horizon-browser` and `horizon-cloud-worker` executables under `bin/`.
 Build with Docker/BuildKit for linux/amd64 or linux/arm64, with executables of the same
 architecture (see [Architectures](#architectures)). The image contains no repository files
 or credentials. Agent login uses each actual CLI and stores its supported state
@@ -363,7 +363,7 @@ tag to it. The image is an index for `linux/amd64` and `linux/arm64`, and
 [Architectures](#architectures)). Runs are queued, not cancelled, but when several
 such commits land while one run is publishing, only the newest of them is built, so
 not every commit gets its own tag. The image holds `horizon-cloud-worker`,
-`horizon-browser`, `horizon-device`, every `horizon-worker-*` script, the `gh` link
+`horizon-browser`, every `horizon-worker-*` script, the `gh` link
 to `horizon-worker-git-auth`, and the patched `tailscale` and `tailscaled` binaries
 under `/usr/local/bin`. Under `/usr/local/share/licenses/` it holds the Horizon
 license, a `SOURCE` file naming the commit, the notices and provenance of every
@@ -1700,11 +1700,7 @@ process groups without replacing them. Stale readiness records
 are rejected after a restart or PID reuse. The `x11-utils` desktop dependency
 provides the bounded X display and window-manager probes. Display startup has a
 30-second deadline and tool configuration has a 120-second deadline; failure
-invalidates readiness and ends the worker. Tool configuration writes the desktop
-target of the `horizon-device` MCP server, `cloud-desktop`, to
-`/workspace/device/target.json`. `horizon-device` creates its lock, controller
-record and resize markers next to that file, so with agent isolation the folder
-belongs to the agent account; `/workspace` itself belongs to root. Application readiness
+invalidates readiness and ends the worker. Application readiness
 and the first displayed frame are separate measurements. Record first and cached
 build/push durations with cache conditions, compressed manifest layer sizes, exact
 digests, fresh worker Ready, app readiness/first frame and same-worker reconnect.

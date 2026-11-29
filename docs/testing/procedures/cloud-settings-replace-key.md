@@ -38,7 +38,7 @@ or change size after it opens.
   with `--native-view`.
 - A frozen candidate and its SHA-256.
 - A private evidence directory, `<evidence>`, outside the fixture state.
-- A Device panel that shows a live view of the fixture.
+- A VNC viewer that shows a live view of the fixture.
 - No real credentials. The fake key files contain text such as
   `rpa_FAKEKEYFORSMOKE`.
 
@@ -195,9 +195,9 @@ or change size after it opens.
 
    Result: The recording is complete and plays back.
 
-2. Close the Device panel of this run.
+2. Close the VNC viewer of this run.
 
-   Result: The Device panel closes. The fixture continues.
+   Result: The VNC viewer closes. The fixture continues.
 
 3. Stop the fixture with Ctrl-C.
 

@@ -24,7 +24,7 @@ waits while you are in another workspace.
 - Candidate: a build that parks cloud terminals.
 - Platforms: Linux. Provider: Hetzner. RunPod is optional.
 - This procedure does not test these functions:
-  - Browser panels and Device panels of a cloud. Horizon does not park them.
+  - Browser panels of a cloud. Horizon does not park them.
   - The stop and the resume of a worker. The
     [stopped panel procedure](cloud-stopped-panel-restore.md) tests them.
 
@@ -70,9 +70,9 @@ waits while you are in another workspace.
 
    Result: The fixture output shows a `vnc_address`.
 
-2. Open a Device panel with the `vnc_address`.
+2. Open a VNC viewer with the `vnc_address`.
 
-   Result: The Device panel shows a live view of the candidate.
+   Result: The VNC viewer shows a live view of the candidate.
 
 3. Open **Sessions** and click **Open New Session**.
 
@@ -194,7 +194,7 @@ waits while you are in another workspace.
 
    Result: The card shows that the worker and the managed storage are deleted.
 
-2. Close the Device panel. Stop the fixture with Ctrl+C in its terminal.
+2. Close the VNC viewer. Stop the fixture with Ctrl+C in its terminal.
 
    Result: The fixture stops its child processes and removes its target file.
 

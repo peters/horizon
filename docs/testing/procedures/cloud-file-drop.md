@@ -91,9 +91,9 @@ local paths.
    Result: The fixture output shows a `display` and a `vnc_address`. Record the
    `display` as `<display>`.
 
-4. Open a Device panel with the `vnc_address`.
+4. Open a VNC viewer with the `vnc_address`.
 
-   Result: The Device panel shows a live view of the candidate.
+   Result: The VNC viewer shows a live view of the candidate.
 
 5. Find the Horizon process of the fixture. Compare the SHA-256 of
    `/proc/<pid>/exe` with the SHA-256 of the frozen candidate.
@@ -405,9 +405,9 @@ task, before you start the next one.
 
    Result: The cloud is not on the board.
 
-10. Close the Device panel of the second fixture.
+10. Close the VNC viewer of the second fixture.
 
-    Result: The Device panel closes.
+    Result: The VNC viewer closes.
 
 11. Stop the second fixture with Ctrl-C.
 
@@ -427,9 +427,9 @@ task, before you start the next one.
 
 ## 8. Cleanup
 
-1. Close the Device panel of the stand-in fixture.
+1. Close the VNC viewer of the stand-in fixture.
 
-   Result: The Device panel closes. The fixture continues.
+   Result: The VNC viewer closes. The fixture continues.
 
 2. Stop the stand-in fixture with SIGTERM on the exact PID of the `serve.py` that
    step 3 of section 5 started.

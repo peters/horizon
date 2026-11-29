@@ -178,7 +178,7 @@ Use `smoke-a`.
 
 4. Do task S03 step 4 of [area S](s-test-fixture.md) again.
 
-   Result: The Device panel shows a live view of the new candidate window.
+   Result: The VNC viewer shows a live view of the new candidate window.
 
 5. Do task S04 of area S again.
 

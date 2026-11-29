@@ -42,7 +42,7 @@ narrow window. The dialog must not move or change size after it opens.
 
 - A frozen candidate and its SHA-256.
 - The fixture `scripts/device-smoke/serve.py` with `--native-view`.
-- A Device panel that shows a live view of the isolated desktop.
+- A VNC viewer that shows a live view of the isolated desktop.
 - A RunPod API key from the secret store of the test account.
 - A repository with a `.horizon/cloud.yml` file and a CPU profile.
 - `xdotool` on the host, for task C5.
@@ -58,9 +58,9 @@ narrow window. The dialog must not move or change size after it opens.
 
    Result: The fixture output shows a `vnc_address`.
 
-2. Open a Device panel with the `vnc_address`.
+2. Open a VNC viewer with the `vnc_address`.
 
-   Result: The Device panel shows a live view of the candidate.
+   Result: The VNC viewer shows a live view of the candidate.
 
 3. In the candidate, open **Menu › Cloud settings**.
 
@@ -245,9 +245,9 @@ fixture opens the candidate window at 1480 × 900 pixels.
 
    Result: The dialog closes. No cloud starts.
 
-2. Close the Device panel.
+2. Close the VNC viewer.
 
-   Result: The Device panel closes. The fixture continues.
+   Result: The VNC viewer closes. The fixture continues.
 
 3. Stop the fixture with Ctrl+C.
 

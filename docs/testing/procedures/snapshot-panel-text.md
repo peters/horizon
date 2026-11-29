@@ -51,19 +51,9 @@ The output of that process must not change the panel.
    On Linux and macOS, `a_live_terminal_shows_what_its_process_prints_over_the_replay` also passes.
    That test shows that the same process clears a live terminal.
 
-### 5.2 SNAP-UI: Restore failure placeholder
-
-1. Run the Device panel restore test.
-
-   ```bash
-   cargo test -p horizon-ui app::device_tests::invalid_restored_device_displays_its_failure_transcript
-   ```
-
-   Result: The test passes. The painted panel shows "Device panel requires".
-
 ## 6. Pass criteria
 
-- SNAP-CORE and SNAP-UI pass on each platform in the candidate run.
+- SNAP-CORE passes on each platform in the candidate run.
 
 ## 7. Cleanup
 
@@ -73,4 +63,4 @@ The output of that process must not change the panel.
 
 ## 8. Record of results
 
-Put the results in the pull request. CI runs both tasks on Linux and macOS.
+Put the results in the pull request. CI runs this task on Linux and macOS.

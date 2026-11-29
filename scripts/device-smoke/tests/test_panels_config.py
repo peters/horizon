@@ -84,6 +84,7 @@ class PanelsConfigTests(unittest.TestCase):
             ({'name': 5}, 'needs a name that is a string'),
             ({'name': 'Agent', 'kind': 3}, 'is not a panel kind'),
             ({'name': 'Agent', 'kind': 'agent'}, 'is not a panel kind'),
+            ({'name': 'Agent', 'kind': 'device'}, 'is not a panel kind'),
             ({'name': 'Agent', 'kind': 'Codex'}, 'is not a panel kind'),
             ({'name': 'Agent', 'args': 'x'}, 'args must be a list of strings'),
             ({'name': 'Agent', 'args': ['-c', 1]}, 'args must be a list of strings'),

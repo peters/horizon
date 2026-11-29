@@ -134,13 +134,7 @@ pub(in crate::app::cloud_panel::production::cards) fn access(
         return None;
     }
     // A held share shows while disconnected; the desktop viewer needs the connection.
-    let desktop = (runtime.connected_and_ready()
-        && section::row(ui, "Desktop", "Open the worker's desktop in a viewer panel.", |ui| {
-            super::super::desktop_button(ui, runtime)
-        }))
-    .then_some(Action::Desktop);
-    ui.add_space(4.0);
-    super::super::super::local_network::show(ui, runtime).or(desktop)
+    super::super::super::local_network::show(ui, runtime)
 }
 
 fn tailnet_device(ui: &mut egui::Ui, device: &horizon_core::cloud_runtime::tailnet::DeviceName) {

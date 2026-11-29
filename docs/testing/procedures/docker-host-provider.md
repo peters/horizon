@@ -50,7 +50,7 @@ the cloud's own container and volume.
   password prompt. On that host, the SSH user has access to Docker, and
   `docker` is at a known absolute path.
 - For tasks D6 to D9: the isolated Horizon desktop of
-  [the device-smoke runbook](../../../scripts/device-smoke/README.md#horizon-inside-a-native-vnc-device-panel).
+  [the device-smoke runbook](../../../scripts/device-smoke/README.md#isolated-desktop-fixture).
 - Network access to `ghcr.io` to pull the public worker base image.
 
 ## 5. Setup
@@ -211,7 +211,7 @@ In each command, `cloud_deploy` stands for `"$cloud_deploy"` from setup step 2.
 1. Run `cargo build -p horizon-ui --bin horizon`. Start that binary with
    `python3 scripts/device-smoke/serve.py --horizon "$CARGO_TARGET_DIR/debug/horizon"
    --native-view --state $S`, where `$S` is a new directory outside your home
-   (the fixture masks the home), and show it in a native VNC Device panel.
+   (the fixture masks the home), and show it in an external VNC viewer.
    Inside the fixture, your home is `$S/data/home`. Run
    `mkdir -p -m 700 $S/data/home/.horizon/cloud`, then make a key there with
    `ssh-keygen -t ed25519 -N '' -f $S/data/home/.horizon/cloud/worker_ed25519`.
