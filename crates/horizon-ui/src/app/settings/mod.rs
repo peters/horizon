@@ -1,6 +1,4 @@
 mod bar;
-#[cfg(feature = "cloud-workspaces")]
-pub(in crate::app) mod browser_vm;
 mod general;
 mod presets;
 mod remote_browsers;
@@ -37,11 +35,7 @@ enum SettingsTab {
     Shortcuts,
     Presets,
     RemoteBrowsers,
-    #[cfg(feature = "cloud-workspaces")]
-    BrowserVm,
     Yaml,
-    #[cfg(feature = "cloud-workspaces")]
-    Tailnets,
 }
 
 impl SettingsTab {
@@ -51,11 +45,7 @@ impl SettingsTab {
             Self::Shortcuts => "Shortcuts",
             Self::Presets => "Presets",
             Self::RemoteBrowsers => "Remote browsers",
-            #[cfg(feature = "cloud-workspaces")]
-            Self::BrowserVm => "Browser VM",
             Self::Yaml => "YAML",
-            #[cfg(feature = "cloud-workspaces")]
-            Self::Tailnets => "Tailnets",
         }
     }
 
@@ -64,11 +54,7 @@ impl SettingsTab {
         Self::Shortcuts,
         Self::Presets,
         Self::RemoteBrowsers,
-        #[cfg(feature = "cloud-workspaces")]
-        Self::BrowserVm,
         Self::Yaml,
-        #[cfg(feature = "cloud-workspaces")]
-        Self::Tailnets,
     ];
 }
 
@@ -90,18 +76,9 @@ pub(super) struct SettingsEditor {
     credential_inputs: remote_browsers::CredentialInputs,
     portable_profile: remote_browsers::PortableProfilePanel,
     provider_usage: remote_usage::UsagePanels,
-    #[cfg(feature = "cloud-workspaces")]
-    pub(in crate::app) browser_vm: browser_vm::Panel,
-    #[cfg(feature = "cloud-workspaces")]
-    tailnets: super::tailnets::State,
 }
 
 impl SettingsEditor {
-    #[cfg(feature = "cloud-workspaces")]
-    pub(in crate::app) fn tailnet_status_state(&mut self) -> &mut super::tailnets::State {
-        &mut self.tailnets
-    }
-
     /// Adopt config text that was just written to disk by another path, so
     /// the YAML buffer, the saved baseline and the GUI tabs' parsed snapshot
     /// all describe the file again.
@@ -136,10 +113,6 @@ impl HorizonApp {
             // of this run, never a YAML copy that the person exported or edited.
             let content = self.template_config_yaml();
             let editing_config = Config::from_yaml(&content).ok();
-            #[cfg(feature = "cloud-workspaces")]
-            let mut tailnets = super::tailnets::State::default();
-            #[cfg(feature = "cloud-workspaces")]
-            self.cloud_prototype.reopen_tailnets(&mut tailnets);
             self.settings = Some(SettingsEditor {
                 original: content.clone(),
                 buffer: content,
@@ -149,10 +122,6 @@ impl HorizonApp {
                 credential_inputs: remote_browsers::CredentialInputs::default(),
                 portable_profile: remote_browsers::PortableProfilePanel::new(&self.config_path),
                 provider_usage: remote_usage::UsagePanels::default(),
-                #[cfg(feature = "cloud-workspaces")]
-                browser_vm: browser_vm::Panel::default(),
-                #[cfg(feature = "cloud-workspaces")]
-                tailnets,
             });
         }
     }
@@ -198,9 +167,6 @@ impl HorizonApp {
             return;
         };
         let (status_text, status_color) = settings_status(&editor.status);
-        #[cfg(feature = "cloud-workspaces")]
-        let configuration = editor.active_tab != SettingsTab::Tailnets || has_changes;
-        #[cfg(not(feature = "cloud-workspaces"))]
         let configuration = true;
         let config_path = self.config_path.display().to_string();
         let panel_state = PanelState {
@@ -212,8 +178,6 @@ impl HorizonApp {
             configuration,
         };
 
-        #[cfg(feature = "cloud-workspaces")]
-        self.refresh_browser_vm_settings(ui.ctx());
         if let Some(editor) = self.settings.as_mut() {
             let action = render_settings_panel(
                 ui,
@@ -222,14 +186,10 @@ impl HorizonApp {
                 &mut self.speech_model_info_cache,
                 &mut self.remote_browser_credentials,
                 &mut self.browser_create_host.remote_allocations,
-                #[cfg(feature = "cloud-workspaces")]
-                &mut self.browser_create_host.provider_usage.tailnet_credentials,
             );
             // A press in the bar is applied after the panel drew it.
             self.apply_settings_action(action);
         }
-        #[cfg(feature = "cloud-workspaces")]
-        self.apply_browser_vm_settings(ui.ctx());
     }
 
     fn apply_live_preview(&mut self, config: &Config) {
@@ -238,12 +198,10 @@ impl HorizonApp {
     }
 
     fn close_settings(&mut self) {
-        if let Some(editor) = self.settings.take() {
-            #[cfg(feature = "cloud-workspaces")]
-            self.cloud_prototype.reload_tailnets(editor.tailnets);
-            if let Ok(config) = Config::from_yaml(&editor.original) {
-                self.apply_live_preview(&config);
-            }
+        if let Some(editor) = self.settings.take()
+            && let Ok(config) = Config::from_yaml(&editor.original)
+        {
+            self.apply_live_preview(&config);
         }
     }
 
@@ -450,7 +408,6 @@ fn render_settings_panel(
     model_info_cache: &mut speech::SpeechModelInfoCache,
     credentials: &mut CredentialWorkbench,
     allocations: &mut horizon_core::browser::remote_recovery::RemoteAllocations,
-    #[cfg(feature = "cloud-workspaces")] requests: &mut super::tailnets::requests::Requests,
 ) -> SettingsAction {
     let viewport_width = util::viewport_local_rect(ui).width();
     let default_width = settings_panel_default_width(viewport_width);
@@ -492,12 +449,6 @@ fn render_settings_panel(
 
             let available = ui.available_size() - Vec2::new(0.0, 8.0);
             match editor.active_tab {
-                #[cfg(feature = "cloud-workspaces")]
-                SettingsTab::Tailnets => {
-                    egui::ScrollArea::vertical()
-                        .max_height(available.y)
-                        .show(ui, |ui| editor.tailnets.settings(ui, requests));
-                }
                 SettingsTab::Yaml => {
                     yaml_editor::render(ui, panel_state.config_path, &mut editor.buffer, available);
                 }
@@ -523,8 +474,6 @@ fn render_gui_tab(
         portable_profile,
         provider_usage,
         buffer,
-        #[cfg(feature = "cloud-workspaces")]
-        browser_vm,
         ..
     } = editor;
     let Some(config) = editing_config else {
@@ -555,12 +504,8 @@ fn render_gui_tab(
                         provider_usage,
                     )
                 }
-                #[cfg(feature = "cloud-workspaces")]
-                SettingsTab::BrowserVm => browser_vm::render(ui, config, browser_vm),
                 // Yaml is handled before this function is called.
                 SettingsTab::Yaml => return,
-                #[cfg(feature = "cloud-workspaces")]
-                SettingsTab::Tailnets => return,
             };
             if changed && let Ok(yaml) = config.to_yaml() {
                 *buffer = yaml;

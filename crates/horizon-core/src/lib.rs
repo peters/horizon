@@ -4,11 +4,6 @@ pub mod agent_work;
 mod agents;
 mod board;
 pub mod browser;
-pub mod cloud_list;
-#[cfg(feature = "cloud-workspaces")]
-pub mod cloud_panel;
-#[cfg(feature = "cloud-workspaces")]
-pub mod cloud_runtime;
 mod config;
 mod config_migration;
 pub mod config_store;
@@ -68,7 +63,7 @@ pub use horizon_home::{HorizonHome, HorizonHomeError, browser_mcp_executable};
 pub use local_store::{codex_home_dir, grok_home_dir, user_home_dir};
 pub use panel::{
     CloudWait, DEFAULT_PANEL_SIZE, PANEL_SCROLLBACK_LIMIT, Panel, PanelId, PanelKind, PanelLayout, PanelOptions,
-    PanelResume, ParkedScreen, browser_actor,
+    PanelResume, browser_actor,
 };
 pub use remote_hosts::{
     RemoteHost, RemoteHostCatalog, RemoteHostConnectionHistoryEntry, RemoteHostConnectionSummary, RemoteHostSources,
@@ -82,8 +77,6 @@ pub use runtime_state::{
     live_claude_session_ids, new_local_id, reserve_saved_session_deletions, saved_session_deletion_pending,
 };
 pub use search::{PanelSearchResult, SearchMatch, SearchOptions, SearchResults, search_board};
-#[cfg(feature = "cloud-workspaces")]
-pub use session_store::{CloudPanelStatus, ParkedPanel};
 pub use session_store::{
     ResolvedSession, SessionDeletionNotice, SessionLease, SessionOpenDisposition, SessionStore, SessionSummary,
     StartupChooser, StartupDecision, StartupPromptReason,

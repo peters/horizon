@@ -2,10 +2,6 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-mod checkouts;
-
-pub use checkouts::{Checkout, checkout_in, checkouts, may_look_in, spawn_checkouts};
-
 /// Directories that are never useful to enter.
 const SKIP_NAMES: &[&str] = &[
     "node_modules",

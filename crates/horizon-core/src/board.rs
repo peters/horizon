@@ -5,11 +5,7 @@ mod geometry;
 mod shutdown;
 mod workspaces;
 
-pub(crate) use geometry::panel_visual_rect;
-
 pub use arrangement::WorkspaceAlignment;
-#[cfg(feature = "cloud-workspaces")]
-pub(crate) use arrangement::{Slot, arranged_panel_layout};
 use shutdown::FORCED_BROWSER_SHUTDOWN_WAIT;
 pub use shutdown::{ForcedBrowserShutdownStatus, OrphanedRemoteHold, ShutdownProgress};
 
@@ -195,13 +191,8 @@ impl Board {
             for panel_state in &workspace_state.panels {
                 let options = panel_restore_options(panel_state, transcript_root, &state.browser);
                 if crate::runtime_state::cloud_groups::managed_member(&state.cloud_groups, &panel_state.local_id) {
-                    let wait = if cfg!(feature = "cloud-workspaces") {
-                        crate::CloudWait::Reconnecting
-                    } else {
-                        crate::CloudWait::Unsupported
-                    };
                     board.create_panel_with(options, ws_id, |id, workspace, opts| {
-                        Panel::cloud_placeholder(id, workspace, opts, wait)
+                        Panel::cloud_placeholder(id, workspace, opts, crate::CloudWait::Unsupported)
                     })?;
                     continue;
                 }
@@ -237,14 +228,12 @@ impl Board {
             board.focused = board.panels.iter().find(|panel| panel.visible).map(|panel| panel.id);
         }
 
-        board.cloud_groups = state.cloud_groups.clone();
+        board.cloud_groups.clone_from(&state.cloud_groups);
         for local_id in crate::runtime_state::cloud_groups::workspace_ids(&state.cloud_groups) {
             if let Some(workspace) = board.workspace_id_by_local_id(local_id) {
                 board.retained_empty_workspaces.insert(workspace);
             }
         }
-        #[cfg(feature = "cloud-workspaces")]
-        board.place_slot_clouds();
         Ok(board)
     }
 

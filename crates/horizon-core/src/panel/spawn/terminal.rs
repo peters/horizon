@@ -288,19 +288,6 @@ fn resolve_spawn_launch(
     opts: &PanelOptions,
     transcript: Option<&PanelTranscript>,
 ) -> ResolvedTerminalLaunch {
-    #[cfg(feature = "cloud-workspaces")]
-    if opts.cloud_connection.is_some() {
-        let program = opts.command.clone().unwrap_or_else(|| "ssh".into());
-        let (program, launch_args) = transcript.map_or_else(
-            || (program.clone(), opts.args.clone()),
-            |transcript| transcript.wrap_launch_command(program.clone(), opts.args.clone()),
-        );
-        return ResolvedTerminalLaunch {
-            session_binding: None,
-            program,
-            launch_args,
-        };
-    }
     resolve_terminal_launch(
         id,
         opts.kind,
@@ -377,14 +364,6 @@ pub(in crate::panel) fn placeholder_terminal(
     )
 }
 
-/// The rows that a placeholder for `placeholder` shows, as text.
-pub(in crate::panel) fn placeholder_lines(title: &str, placeholder: Placeholder<'_>) -> Vec<String> {
-    String::from_utf8_lossy(&placeholder_replay_bytes(title, placeholder))
-        .split("\r\n")
-        .map(str::to_owned)
-        .collect()
-}
-
 fn placeholder_replay_bytes(title: &str, placeholder: Placeholder<'_>) -> Vec<u8> {
     match placeholder {
         Placeholder::RestoreFailure(error_message) => format!(
@@ -409,38 +388,12 @@ fn placeholder_replay_bytes(title: &str, placeholder: Placeholder<'_>) -> Vec<u8
             path = path,
             reason = reason
         ),
-        Placeholder::Cloud(CloudWait::Reconnecting) => format!(
-            concat!(
-                "Horizon is reconnecting the cloud of this panel.\r\n\r\n",
-                "Panel: {title}\r\n",
-                "Remote processes continue independently.\r\n\r\n",
-                "The panel comes back when the cloud is ready.\r\n"
-            ),
-            title = title
-        ),
-        Placeholder::Cloud(CloudWait::Stopped) => format!(
-            concat!(
-                "The cloud of this panel is stopped.\r\n\r\n",
-                "Panel: {title}\r\n\r\n",
-                "Choose Resume worker on the cloud card to restore this panel.\r\n"
-            ),
-            title = title
-        ),
-        Placeholder::Cloud(CloudWait::Parked) => format!(
-            concat!(
-                "This panel is parked.\r\n\r\n",
-                "Panel: {title}\r\n",
-                "Its agent continues on the worker.\r\n\r\n",
-                "The panel attaches again when it comes into view.\r\n"
-            ),
-            title = title
-        ),
         Placeholder::Cloud(CloudWait::Unsupported) => format!(
             concat!(
-                "Cloud support is disabled in this Horizon build.\r\n\r\n",
+                "Cloud workspaces are retired in Horizon.\r\n\r\n",
                 "Panel: {title}\r\n",
-                "Remote processes continue independently.\r\n\r\n",
-                "Open this session in a Horizon build with cloud support to restore this panel.\r\n"
+                "Remote processes continue independently on the worker.\r\n\r\n",
+                "You can close this panel.\r\n"
             ),
             title = title
         ),

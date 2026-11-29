@@ -280,10 +280,6 @@ impl HorizonApp {
 
     fn begin_session_switch(&mut self, session: &ResolvedSession) {
         self.reset_native_file_input();
-        // A New cloud dialog ends before the board is saved, so a workspace New workspace made
-        // for a cloud that never came is not kept.
-        #[cfg(feature = "cloud-workspaces")]
-        self.close_cloud_creation_for_session_switch();
         let _ = self.auto_save_runtime_state();
         // Panel ids restart from 1 in the next board; a transcript finishing
         // after the switch must not inject into an unrelated same-id panel,
@@ -442,8 +438,6 @@ impl HorizonApp {
     }
 
     fn finish_session_switch(&mut self) {
-        #[cfg(feature = "cloud-workspaces")]
-        self.end_cloud_repository_setup();
         self.git_watchers.clear();
         self.release_active_session_lease();
         self.active_session = None;

@@ -13,33 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci-cargo-test-shard.sh"
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
-# The opt-in features of the cloud, gateway and encoder lanes build together.
-FEATURES = (
-    "horizon-cloud/exposure-firewall,horizon-core/one-service-gateway,"
-    "horizon-core/cloud-exposure"
-)
-# The shipped horizon-cloud build, without an opt-in feature.
-DEFAULT_CLOUD = "cargo test --locked -p horizon-cloud"
 # nextest runs the workspace selection and keeps its libtest-json stream for the
 # duration gate; libtest keeps the doctests, which nextest cannot run.
 STREAM = "/tmp/nextest-libs.json"
-NEXTEST = (f"cargo nextest run --locked --workspace --exclude horizon-ui "
-           f"--features {FEATURES} --message-format libtest-json-plus > {STREAM}")
-DOCTESTS = f"cargo test --locked --workspace --exclude horizon-ui --features {FEATURES} --doc"
+NEXTEST = f"cargo nextest run --locked --workspace --exclude horizon-ui --message-format libtest-json-plus > {STREAM}"
+DOCTESTS = "cargo test --locked --workspace --exclude horizon-ui --doc"
 NEXTEST_ARGS = NEXTEST.split(" > ")[0]
 DURATION_GATE = f"python3 -B scripts/check-test-durations.py --stream {STREAM}"
-EXAMPLE = (
-    "cargo test --locked -p horizon-core --example cloud_deploy -- tailnets:: "
-    "tests::malformed_selection_arguments_never_create_cloud_paths"
-)
-PRODUCER = (
-    "cargo test --locked -p horizon-cloud-worker --features trusted-tcp-producer "
-    "trusted_tcp_producer::"
-)
-GATE = (
-    "cargo test --locked -p horizon-cloud-worker --features trusted-exposure-gate "
-    "exposure_gate::"
-)
 
 
 def shard_commands(shard, runner_os, *, ref="", cache_hit=""):
@@ -70,15 +50,12 @@ class ShardCommandTests(unittest.TestCase):
     def test_ui_and_libs_select_disjoint_packages(self):
         ui = shard_commands("ui", "Linux")
         libs = shard_commands("libs", "macOS")
-        extra = shard_commands("libs-extra", "macOS")
         self.assertEqual(ui.returncode, 0, ui.stderr)
         self.assertEqual(libs.returncode, 0, libs.stderr)
-        self.assertEqual(extra.returncode, 0, extra.stderr)
         self.assertEqual(ui.stdout.splitlines(), ["cargo test --locked -p horizon-ui"])
         self.assertEqual(libs.stdout.splitlines(), [NEXTEST, DOCTESTS, DURATION_GATE])
-        self.assertEqual(extra.stdout.splitlines(), [DEFAULT_CLOUD, EXAMPLE])
 
-    def test_cloud_gateway_and_encoder_features_build_once_on_each_platform(self):
+    def test_libs_shard_runs_nextest_doctests_and_duration_gate(self):
         for runner_os in ["Linux", "macOS"]:
             with self.subTest(runner_os=runner_os):
                 result = shard_commands("libs", runner_os)
@@ -87,104 +64,6 @@ class ShardCommandTests(unittest.TestCase):
                 self.assertEqual(lines.count(NEXTEST), 1)
                 self.assertEqual(lines.count(DOCTESTS), 1)
                 self.assertEqual(lines.count(DURATION_GATE), 1)
-                # A per-lane build of one package would rebuild every crate, so
-                # no lane may name these features outside the workspace run.
-                self.assertNotIn("-p horizon-core --lib --features", result.stdout)
-                self.assertNotIn("-p horizon-cloud --features", result.stdout)
-                self.assertNotIn("-p horizon-chromecast --features", result.stdout)
-                # The single-package shard never repeats the workspace selection.
-                extra = shard_commands("libs-extra", runner_os)
-                self.assertEqual(extra.returncode, 0, extra.stderr)
-                self.assertNotIn("--workspace", extra.stdout)
-
-    def test_shipped_horizon_cloud_build_keeps_its_own_run(self):
-        # One horizon-cloud test asserts the default-build behaviour that
-        # exposure-firewall changes, so the feature build cannot replace it.
-        for runner_os in ["Linux", "macOS"]:
-            with self.subTest(runner_os=runner_os):
-                extra = shard_commands("libs-extra", runner_os)
-                self.assertEqual(extra.returncode, 0, extra.stderr)
-                self.assertEqual(extra.stdout.splitlines().count(DEFAULT_CLOUD), 1)
-                features = shard_commands("libs", runner_os)
-                self.assertEqual(features.returncode, 0, features.stderr)
-                self.assertNotIn(DEFAULT_CLOUD + "\n", features.stdout)
-
-    def test_cloud_deploy_example_runs_once_on_each_platform(self):
-        for runner_os in ["Linux", "macOS"]:
-            with self.subTest(runner_os=runner_os):
-                result = shard_commands("libs-extra", runner_os)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout.splitlines().count(EXAMPLE), 1)
-
-    def test_enabled_producer_runs_only_in_linux_libs_extra(self):
-        for shard, runner_os, count in [
-            ("libs-extra", "Linux", 1), ("libs-extra", "macOS", 0),
-            ("libs", "Linux", 0), ("ui", "Linux", 0),
-            ("speech", "Linux", 0), ("speech", "macOS", 0),
-        ]:
-            with self.subTest(shard=shard, runner_os=runner_os):
-                result = shard_commands(shard, runner_os)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout.splitlines().count(PRODUCER), count)
-
-    def test_producer_failure_keeps_the_later_checks_and_fails_linux(self):
-        env = os.environ.copy()
-        env.update(HORIZON_CI_SHARD="libs-extra", RUNNER_OS="Linux")
-        env.pop("HORIZON_CI_SHARD_DRY_RUN", None)
-        with tempfile.TemporaryDirectory() as bin_dir:
-            log = Path(bin_dir) / "calls"
-            fake = Path(bin_dir) / "cargo"
-            fake.write_text(
-                "#!/usr/bin/env bash\n"
-                f"echo \"$*\" >> {log}\n"
-                "[[ \"$*\" == *'--features trusted-tcp-producer trusted_tcp_producer::'* ]] && exit 101\n"
-                "exit 0\n"
-            )
-            fake.chmod(0o755)
-            env["PATH"] = f"{bin_dir}:{env['PATH']}"
-            result = subprocess.run(["bash", str(SCRIPT)], cwd=ROOT, env=env,
-                                    capture_output=True, text=True, check=False)
-            calls = log.read_text().splitlines()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(
-            calls,
-            [command.removeprefix("cargo ") for command in [DEFAULT_CLOUD, PRODUCER, GATE, EXAMPLE]],
-        )
-
-    def test_trusted_gate_runs_once_only_in_linux_libs_extra(self):
-        for shard, runner_os, count in [
-            ("libs-extra", "Linux", 1), ("libs-extra", "macOS", 0),
-            ("libs", "Linux", 0), ("ui", "Linux", 0),
-            ("speech", "Linux", 0), ("speech", "macOS", 0),
-        ]:
-            with self.subTest(shard=shard, runner_os=runner_os):
-                result = shard_commands(shard, runner_os)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout.splitlines().count(GATE), count)
-
-    def test_trusted_gate_failure_preserves_later_checks_and_fails_linux(self):
-        env = os.environ.copy()
-        env.update(HORIZON_CI_SHARD="libs-extra", RUNNER_OS="Linux")
-        env.pop("HORIZON_CI_SHARD_DRY_RUN", None)
-        with tempfile.TemporaryDirectory() as bin_dir:
-            log = Path(bin_dir) / "calls"
-            fake = Path(bin_dir) / "cargo"
-            fake.write_text(
-                "#!/usr/bin/env bash\n"
-                f"echo \"$*\" >> {log}\n"
-                "[[ \"$*\" == *'--features trusted-exposure-gate exposure_gate::'* ]] && exit 101\n"
-                "exit 0\n"
-            )
-            fake.chmod(0o755)
-            env["PATH"] = f"{bin_dir}:{env['PATH']}"
-            result = subprocess.run(["bash", str(SCRIPT)], cwd=ROOT, env=env,
-                                    capture_output=True, text=True, check=False)
-            calls = log.read_text().splitlines()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(
-            calls,
-            [command.removeprefix("cargo ") for command in [DEFAULT_CLOUD, PRODUCER, GATE, EXAMPLE]],
-        )
 
     def test_speech_shard_runs_the_speech_tests(self):
         for runner_os in ["Linux", "macOS"]:
@@ -224,41 +103,36 @@ class ShardCommandTests(unittest.TestCase):
         )
 
     def test_libs_failure_keeps_the_remaining_checks(self):
-        cases = [
-            ("libs", "macOS", f"--exclude horizon-ui --features {FEATURES}", [NEXTEST_ARGS, DOCTESTS]),
-            ("libs-extra", "macOS", "-p horizon-cloud", [DEFAULT_CLOUD, EXAMPLE]),
-            ("libs-extra", "macOS", "--example cloud_deploy", [DEFAULT_CLOUD, EXAMPLE]),
-        ]
-        for shard, runner_os, failing_flag, expected in cases:
-            with self.subTest(shard=shard, failing_flag=failing_flag):
-                env = os.environ.copy()
-                env.update(HORIZON_CI_SHARD=shard, RUNNER_OS=runner_os)
-                env.pop("HORIZON_CI_SHARD_DRY_RUN", None)
-                with tempfile.TemporaryDirectory() as bin_dir:
-                    log = Path(bin_dir) / "calls"
-                    fake = Path(bin_dir) / "cargo"
-                    # A failing libs command cannot hide the remaining checks.
-                    fake.write_text(
-                        "#!/usr/bin/env bash\n"
-                        f"echo \"$*\" >> {log}\n"
-                        f"[[ \"$*\" == *'{failing_flag}'* ]] && exit 101\n"
-                        "exit 0\n"
-                    )
-                    fake.chmod(0o755)
-                    env["PATH"] = f"{bin_dir}:{env['PATH']}"
-                    result = subprocess.run(["bash", str(SCRIPT)], cwd=ROOT, env=env,
-                                            capture_output=True, text=True, check=False)
-                    calls = log.read_text().splitlines()
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(
-                    calls,
-                    [command.removeprefix("cargo ") for command in expected],
-                )
+        env = os.environ.copy()
+        env.update(HORIZON_CI_SHARD="libs", RUNNER_OS="macOS")
+        env.pop("HORIZON_CI_SHARD_DRY_RUN", None)
+        with tempfile.TemporaryDirectory() as bin_dir:
+            log = Path(bin_dir) / "calls"
+            fake = Path(bin_dir) / "cargo"
+            # A failing libs command cannot hide the remaining checks.
+            fake.write_text(
+                "#!/usr/bin/env bash\n"
+                f"echo \"$*\" >> {log}\n"
+                "[[ \"$*\" == *'--exclude horizon-ui --message-format'* ]] && exit 101\n"
+                "exit 0\n"
+            )
+            fake.chmod(0o755)
+            env["PATH"] = f"{bin_dir}:{env['PATH']}"
+            result = subprocess.run(["bash", str(SCRIPT)], cwd=ROOT, env=env,
+                                    capture_output=True, text=True, check=False)
+            calls = log.read_text().splitlines()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(
+            calls,
+            [command.removeprefix("cargo ") for command in [NEXTEST_ARGS, DOCTESTS]],
+        )
 
     def test_unknown_shard_fails(self):
-        result = shard_commands("every", "Linux")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Unknown CI test shard", result.stderr)
+        for shard in ["every", "libs-extra"]:
+            with self.subTest(shard=shard):
+                result = shard_commands(shard, "Linux")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Unknown CI test shard", result.stderr)
 
 
 class WorkflowShardTests(unittest.TestCase):
@@ -276,10 +150,8 @@ class WorkflowShardTests(unittest.TestCase):
             {
                 ("Linux x64", "ui"),
                 ("Linux x64", "libs"),
-                ("Linux x64", "libs-extra"),
                 ("Linux x64", "speech"),
                 ("macOS arm64", "libs"),
-                ("macOS arm64", "libs-extra"),
                 ("macOS arm64", "speech"),
             },
         )
@@ -313,10 +185,8 @@ class WorkflowShardTests(unittest.TestCase):
             {
                 ("ui", "linux-test"),
                 ("libs", "linux-test-libs"),
-                ("libs-extra", "linux-test"),
                 ("speech", "linux-test"),
                 ("libs", "macos-test-libs"),
-                ("libs-extra", "macos-test-libs"),
                 ("speech", "macos-test-speech"),
             },
         )

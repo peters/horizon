@@ -1,13 +1,31 @@
 use std::path::Path;
 
 use super::{
-    AgentPluginHostLease, RETIRED_APP_TESTING_SKILL, RETIRED_CAST_SKILL, RETIRED_OFFLOAD_SKILL,
-    user_skill_cleanup_dirs, user_skill_lease_dirs,
+    AgentPluginHostLease, RETIRED_APP_TESTING_SKILL, RETIRED_CAST_SKILL, RETIRED_CLOUD_SKILL, RETIRED_OFFLOAD_SKILL,
+    mcp_skills::validate_retired_cloud_skill, retired_cloud_skill_cleanup_dirs, user_skill_cleanup_dirs,
+    user_skill_lease_dirs,
 };
 
 fn write_skill(dir: &Path) {
     std::fs::create_dir_all(dir).expect("skill directory");
     std::fs::write(dir.join("SKILL.md"), "retired instructions").expect("skill file");
+}
+
+fn write_owned_cloud_skill(dir: &Path) {
+    let skill = "# Horizon Cloud\n";
+    let reference = "# Cloud Reference\n";
+    std::fs::create_dir_all(dir.join("references")).expect("references directory");
+    std::fs::write(dir.join("SKILL.md"), skill).expect("skill file");
+    std::fs::write(dir.join("references/cloud.md"), reference).expect("reference file");
+    let record = serde_json::json!({
+        "version": 1,
+        "files": {
+            "SKILL.md": skill,
+            "references/cloud.md": reference,
+        },
+        "pending": null
+    });
+    std::fs::write(dir.join(".horizon-owned.json"), record.to_string()).expect("ownership record");
 }
 
 #[test]
@@ -113,6 +131,10 @@ fn retired_cast_and_app_testing_skills_are_cleaned_from_codex_and_grok_homes() {
                 assert!(!active.contains(&retired));
                 write_skill(&retired);
             }
+            assert!(
+                !cleanup.contains(&root.join("skills").join(RETIRED_CLOUD_SKILL)),
+                "horizon-cloud must not be on the unguarded cleanup list"
+            );
         }
         let mut lease = AgentPluginHostLease::acquire(temp.path().join("hosts/retired-cleanup")).expect("host lease");
         lease
@@ -126,4 +148,148 @@ fn retired_cast_and_app_testing_skills_are_cleaned_from_codex_and_grok_homes() {
         }
         drop(lease);
     }
+}
+
+#[test]
+fn retired_cloud_skill_removes_unmodified_horizon_owned_copies_only() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let home = temp.path().join("home");
+    let custom_codex = temp.path().join("codex-custom");
+    let custom_grok = temp.path().join("grok-custom");
+    for (user_home, grok_home, codex_home, expected_roots) in [
+        (
+            Some(home.as_path()),
+            None,
+            None,
+            vec![home.join(".codex"), home.join(".grok")],
+        ),
+        (
+            Some(home.as_path()),
+            Some(custom_grok.as_path()),
+            Some(custom_codex.as_path()),
+            vec![custom_codex.clone(), custom_grok.clone()],
+        ),
+    ] {
+        let guarded = retired_cloud_skill_cleanup_dirs(user_home, grok_home, codex_home);
+        for root in &expected_roots {
+            let retired = root.join("skills").join(RETIRED_CLOUD_SKILL);
+            assert!(guarded.contains(&retired));
+            write_owned_cloud_skill(&retired);
+        }
+        let mut lease =
+            AgentPluginHostLease::acquire(temp.path().join("hosts/retired-cloud-owned")).expect("host lease");
+        lease
+            .bind_guarded_cleanup_skills(&guarded, validate_retired_cloud_skill)
+            .expect("guarded cleanup leases");
+        for root in &expected_roots {
+            let retired = root.join("skills").join(RETIRED_CLOUD_SKILL);
+            assert!(
+                !retired.exists(),
+                "unmodified Horizon-owned horizon-cloud skill is removed at startup"
+            );
+        }
+        drop(lease);
+    }
+}
+
+#[test]
+fn retired_cloud_skill_preserves_user_authored_modified_and_symlinked_copies() {
+    let temp = tempfile::tempdir().expect("temp directory");
+
+    // 1. User-authored horizon-cloud directory (no ownership record, custom content).
+    let authored_root = temp.path().join("authored-codex");
+    let authored_dir = authored_root.join("skills").join(RETIRED_CLOUD_SKILL);
+    std::fs::create_dir_all(&authored_dir).expect("authored dir");
+    std::fs::write(authored_dir.join("SKILL.md"), "my personal cloud notes").expect("authored skill");
+    let guarded = retired_cloud_skill_cleanup_dirs(None, None, Some(&authored_root));
+    let mut lease = AgentPluginHostLease::acquire(temp.path().join("hosts/authored")).expect("host lease");
+    lease
+        .bind_guarded_cleanup_skills(&guarded, validate_retired_cloud_skill)
+        .expect("guarded cleanup");
+    assert_eq!(
+        std::fs::read_to_string(authored_dir.join("SKILL.md")).expect("preserved at startup"),
+        "my personal cloud notes"
+    );
+    drop(lease);
+    assert_eq!(
+        std::fs::read_to_string(authored_dir.join("SKILL.md")).expect("preserved after drop"),
+        "my personal cloud notes"
+    );
+
+    // 2. User-edited SKILL.md inside a previously Horizon-owned directory.
+    let edited_root = temp.path().join("edited-grok");
+    let edited_dir = edited_root.join("skills").join(RETIRED_CLOUD_SKILL);
+    write_owned_cloud_skill(&edited_dir);
+    std::fs::write(edited_dir.join("SKILL.md"), "# User edited\n").expect("edited skill");
+    let guarded = retired_cloud_skill_cleanup_dirs(None, Some(&edited_root), None);
+    let mut lease = AgentPluginHostLease::acquire(temp.path().join("hosts/edited")).expect("host lease");
+    lease
+        .bind_guarded_cleanup_skills(&guarded, validate_retired_cloud_skill)
+        .expect("guarded cleanup");
+    assert_eq!(
+        std::fs::read_to_string(edited_dir.join("SKILL.md")).expect("edited preserved at startup"),
+        "# User edited\n"
+    );
+    drop(lease);
+    assert_eq!(
+        std::fs::read_to_string(edited_dir.join("SKILL.md")).expect("edited preserved after drop"),
+        "# User edited\n"
+    );
+
+    // 3. Extra user file inside a previously Horizon-owned directory.
+    let extra_root = temp.path().join("extra-codex");
+    let extra_dir = extra_root.join("skills").join(RETIRED_CLOUD_SKILL);
+    write_owned_cloud_skill(&extra_dir);
+    std::fs::write(extra_dir.join("notes.md"), "keep me").expect("extra file");
+    let guarded = retired_cloud_skill_cleanup_dirs(None, None, Some(&extra_root));
+    let mut lease = AgentPluginHostLease::acquire(temp.path().join("hosts/extra")).expect("host lease");
+    lease
+        .bind_guarded_cleanup_skills(&guarded, validate_retired_cloud_skill)
+        .expect("guarded cleanup");
+    assert!(extra_dir.join("notes.md").is_file());
+    drop(lease);
+    assert!(extra_dir.join("notes.md").is_file());
+
+    // 4. Symlinked horizon-cloud directory must never be deleted or followed.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let sym_root = temp.path().join("sym-codex");
+        let outside = temp.path().join("outside-cloud");
+        write_owned_cloud_skill(&outside);
+        let skills_dir = sym_root.join("skills");
+        std::fs::create_dir_all(&skills_dir).expect("skills dir");
+        let link = skills_dir.join(RETIRED_CLOUD_SKILL);
+        symlink(&outside, &link).expect("symlink");
+        let guarded = retired_cloud_skill_cleanup_dirs(None, None, Some(&sym_root));
+        let mut lease = AgentPluginHostLease::acquire(temp.path().join("hosts/sym")).expect("host lease");
+        lease
+            .bind_guarded_cleanup_skills(&guarded, validate_retired_cloud_skill)
+            .expect("guarded cleanup");
+        assert!(std::fs::symlink_metadata(&link).is_ok());
+        assert!(outside.join("SKILL.md").is_file());
+        drop(lease);
+        assert!(std::fs::symlink_metadata(&link).is_ok());
+        assert!(outside.join("SKILL.md").is_file());
+    }
+}
+
+#[test]
+fn retired_cloud_skill_cleanup_respects_older_live_host_lease() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let root = temp.path().join("live-codex");
+    let retired = root.join("skills").join(RETIRED_CLOUD_SKILL);
+    let mut old = AgentPluginHostLease::acquire(temp.path().join("hosts/old-cloud")).expect("old host");
+    old.bind_user_skills(std::slice::from_ref(&retired))
+        .expect("old skill lease");
+    write_owned_cloud_skill(&retired);
+    let mut new = AgentPluginHostLease::acquire(temp.path().join("hosts/new-cloud")).expect("new host");
+    let guarded = retired_cloud_skill_cleanup_dirs(None, None, Some(&root));
+    new.bind_guarded_cleanup_skills(&guarded, validate_retired_cloud_skill)
+        .expect("guarded cleanup");
+    assert!(retired.join("SKILL.md").is_file());
+    drop(new);
+    assert!(retired.join("SKILL.md").is_file());
+    drop(old);
+    assert!(!retired.exists());
 }

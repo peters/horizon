@@ -69,12 +69,6 @@ impl HorizonApp {
         let Some(workspace) = self.board.workspace(workspace_id) else {
             return false;
         };
-        #[cfg(feature = "cloud-workspaces")]
-        if self.cloud_prototype.groups.contains_workspace(&workspace.local_id)
-            || self.board.cloud_groups.contains_workspace(&workspace.local_id)
-        {
-            return false;
-        }
         !self.detached_workspaces.contains_key(&workspace.local_id)
     }
 
@@ -628,9 +622,6 @@ fn detached_viewport_builder(
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "cloud-workspaces")]
-    mod cloud;
-
     use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};

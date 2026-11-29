@@ -1172,33 +1172,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
-name = "curve25519-dalek"
-version = "5.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
-dependencies = [
- "cfg-if",
- "cpufeatures",
- "curve25519-dalek-derive",
- "digest",
- "fiat-crypto",
- "rustc_version",
- "subtle",
- "zeroize",
-]
-
-[[package]]
-name = "curve25519-dalek-derive"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f46882e17999c6cc590af592290432be3bce0428cb0d5f8b6715e4dc7b383eb3"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "darling"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1344,28 +1317,6 @@ checksum = "31bcbef0d4263a63eb32c4834e5d711613035ce1333468e107d928923e21e6e2"
 dependencies = [
  "bytemuck",
  "emath",
-]
-
-[[package]]
-name = "ed25519"
-version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29fcf32e6c73d1079f83ab4d782de2d81620346a5f38c6237a86a22f8368980a"
-dependencies = [
- "signature",
-]
-
-[[package]]
-name = "ed25519-dalek"
-version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
-dependencies = [
- "curve25519-dalek",
- "ed25519",
- "sha2",
- "subtle",
- "zeroize",
 ]
 
 [[package]]
@@ -1754,22 +1705,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.8",
-]
-
-[[package]]
-name = "fiat-crypto"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
-
-[[package]]
-name = "filetime"
-version = "0.2.29"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c287a33c7f0a620c38e641e7f60827713987b3c0f26e8ddc9462cc69cf75759"
-dependencies = [
- "cfg-if",
- "libc",
 ]
 
 [[package]]
@@ -2374,109 +2309,34 @@ dependencies = [
 ]
 
 [[package]]
-name = "horizon-cloud"
-version = "0.2.7"
-dependencies = [
- "apple-native-keyring-store",
- "base64 0.23.1",
- "ed25519-dalek",
- "keyring-core",
- "ring",
- "schemars",
- "serde",
- "serde_json",
- "serde_yaml",
- "tempfile",
- "thiserror 2.0.21",
- "time",
- "unicode-general-category",
- "ureq",
- "uuid",
- "zbus-secret-service-keyring-store",
- "zeroize",
-]
-
-[[package]]
-name = "horizon-cloud-protocol"
-version = "0.2.7"
-dependencies = [
- "horizon-cloud",
- "ring",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "horizon-cloud-worker"
-version = "0.2.7"
-dependencies = [
- "base64 0.23.1",
- "horizon-browser",
- "horizon-browser-control",
- "horizon-browser-protocol",
- "horizon-cloud",
- "horizon-cloud-protocol",
- "png",
- "ring",
- "rmcp",
- "rustix 1.1.6",
- "schemars",
- "serde",
- "serde_json",
- "sha2",
- "socket2",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml_edit",
- "zeroize",
-]
-
-[[package]]
 name = "horizon-core"
 version = "0.2.7"
 dependencies = [
  "alacritty_terminal",
  "apple-native-keyring-store",
- "atomicwrites",
  "base64 0.23.1",
  "comrak",
- "ed25519-dalek",
- "flate2",
  "git2",
  "horizon-browser",
  "horizon-browser-control",
  "horizon-browser-protocol",
  "horizon-browser-routines",
- "horizon-cloud",
- "horizon-cloud-protocol",
  "horizon-terminal",
- "if-addrs",
  "keyring-core",
  "libc",
  "profiling",
- "ring",
- "rmcp",
  "rusqlite",
  "rustix 1.1.6",
  "secret-service",
  "security-framework",
- "semver",
  "serde",
  "serde_json",
  "serde_yaml",
  "sha2",
- "simple-dns",
- "socket2",
- "tar",
  "tempfile",
  "thiserror 2.0.21",
  "time",
- "tokio",
  "tracing",
- "ureq",
  "url",
  "uuid",
  "zbus-secret-service-keyring-store",
@@ -2516,7 +2376,6 @@ dependencies = [
  "eframe",
  "egui",
  "egui_commonmark",
- "git2",
  "horizon-browser",
  "horizon-browser-mcp",
  "horizon-core",
@@ -2526,12 +2385,10 @@ dependencies = [
  "png",
  "profiling",
  "rusqlite",
- "rustix 1.1.6",
  "serde_json",
  "serde_yaml",
  "sha2",
  "smithay-clipboard",
- "tar",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -2718,16 +2575,6 @@ checksum = "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
-]
-
-[[package]]
-name = "if-addrs"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0a05c691e1fae256cf7013d99dad472dc52d5543322761f83ec8d47eab40d2b"
-dependencies = [
- "libc",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4869,12 +4716,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "signature"
-version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
-
-[[package]]
 name = "simd-adler32"
 version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4904,15 +4745,6 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
-
-[[package]]
-name = "simple-dns"
-version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8aea2b78df6bbe38fb98d2c8140ada65fb63a314246a0c38626140dd21c69ff7"
-dependencies = [
- "bitflags 2.13.1",
-]
 
 [[package]]
 name = "siphasher"
@@ -5112,17 +4944,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "tar"
-version = "0.4.46"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840"
-dependencies = [
- "filetime",
- "libc",
- "xattr",
 ]
 
 [[package]]
@@ -6542,16 +6363,6 @@ name = "x11rb-protocol"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "acf4d1bc32aa46eec18caa634ec3cf4c05bfa151f12b93b510b15190f69a1ca8"
-
-[[package]]
-name = "xattr"
-version = "1.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32e45ad4206f6d2479085147f02bc2ef834ac85886624a23575ae137c8aa8156"
-dependencies = [
- "libc",
- "rustix 1.1.6",
-]
 
 [[package]]
 name = "xcursor"

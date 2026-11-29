@@ -1,43 +1,26 @@
-//! Preserve cloud metadata even in builds that cannot operate cloud workers.
-#[cfg(feature = "cloud-workspaces")]
-pub type CloudGroupsState = crate::cloud_panel::CloudGroups;
-#[cfg(not(feature = "cloud-workspaces"))]
+//! Preserve opaque legacy cloud metadata in persisted session state so
+//! cloud-member panels stay inert on restore instead of running remote
+//! commands locally.
+
 pub type CloudGroupsState = Vec<serde_json::Value>;
 
 pub(crate) fn managed_member(groups: &CloudGroupsState, panel: &str) -> bool {
-    #[cfg(feature = "cloud-workspaces")]
-    {
-        groups
-            .0
-            .iter()
-            .any(|group| group.remote.is_some() && group.panels.iter().any(|id| id == panel))
-    }
-    #[cfg(not(feature = "cloud-workspaces"))]
-    {
-        groups.iter().any(|group| {
-            group.get("remote").is_some_and(|remote| !remote.is_null())
-                && group
-                    .get("panels")
-                    .and_then(serde_json::Value::as_array)
-                    .is_some_and(|panels| panels.iter().any(|id| id.as_str() == Some(panel)))
-        })
-    }
-}
-
-pub(crate) fn contains_panel(groups: &CloudGroupsState, panel: &str) -> bool {
-    #[cfg(feature = "cloud-workspaces")]
-    {
-        groups.0.iter().any(|group| group.panels.iter().any(|id| id == panel))
-    }
-    #[cfg(not(feature = "cloud-workspaces"))]
-    {
-        groups.iter().any(|group| {
-            group
+    groups.iter().any(|group| {
+        group.get("remote").is_some_and(|remote| !remote.is_null())
+            && group
                 .get("panels")
                 .and_then(serde_json::Value::as_array)
                 .is_some_and(|panels| panels.iter().any(|id| id.as_str() == Some(panel)))
-        })
-    }
+    })
+}
+
+pub(crate) fn contains_panel(groups: &CloudGroupsState, panel: &str) -> bool {
+    groups.iter().any(|group| {
+        group
+            .get("panels")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|panels| panels.iter().any(|id| id.as_str() == Some(panel)))
+    })
 }
 
 pub(crate) fn contains_workspace(groups: &CloudGroupsState, workspace: &str) -> bool {
@@ -45,17 +28,26 @@ pub(crate) fn contains_workspace(groups: &CloudGroupsState, workspace: &str) -> 
 }
 
 pub(crate) fn workspace_ids(groups: &CloudGroupsState) -> impl Iterator<Item = &str> {
-    #[cfg(feature = "cloud-workspaces")]
-    {
-        groups.0.iter().map(|group| group.workspace.as_str())
-    }
-    #[cfg(not(feature = "cloud-workspaces"))]
-    {
-        groups
-            .iter()
-            .filter_map(|group| group.get("workspace").and_then(serde_json::Value::as_str))
-    }
+    groups
+        .iter()
+        .filter_map(|group| group.get("workspace").and_then(serde_json::Value::as_str))
 }
 
-#[cfg(all(test, not(feature = "cloud-workspaces")))]
+pub(crate) fn remove_workspace(groups: &mut CloudGroupsState, workspace: &str) {
+    groups.retain(|group| group.get("workspace").and_then(serde_json::Value::as_str) != Some(workspace));
+}
+
+pub(crate) fn remove_panel(groups: &mut CloudGroupsState, panel: &str) {
+    groups.retain_mut(|group| {
+        let Some(panels) = group.get_mut("panels").and_then(serde_json::Value::as_array_mut) else {
+            return true;
+        };
+        let before = panels.len();
+        panels.retain(|id| id.as_str() != Some(panel));
+        let removed_any = panels.len() < before;
+        !(removed_any && panels.is_empty())
+    });
+}
+
+#[cfg(test)]
 mod tests;

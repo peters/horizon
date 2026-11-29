@@ -11,8 +11,7 @@ use super::{
     WorkspaceAction, WorkspaceInteraction, WorkspaceVisual,
 };
 
-/// A workspace with panels has the toolbar, even when they are all hidden. So does one
-/// that holds only cloud cards, since they take layout slots.
+/// A workspace with panels has the toolbar, even when they are all hidden.
 pub(super) fn should_show_workspace_layout_toolbar(workspace: &WorkspaceVisual) -> bool {
     workspace.panel_count > 0 || !workspace.is_empty
 }
@@ -61,12 +60,8 @@ pub(super) fn render_workspace_layout_toolbar(
     action
 }
 
-/// Shared segmented layout controls for workspaces and cloud groups.
-pub(in crate::app) fn workspace_layout_buttons(
-    ui: &mut egui::Ui,
-    selected: &mut Option<WorkspaceLayout>,
-    color: egui::Color32,
-) -> bool {
+/// Segmented layout controls for workspaces.
+fn workspace_layout_buttons(ui: &mut egui::Ui, selected: &mut Option<WorkspaceLayout>, color: egui::Color32) -> bool {
     let mut changed = false;
     ui.spacing_mut().item_spacing.x = WORKSPACE_LAYOUT_BUTTON_SPACING;
     for layout in std::iter::once(None).chain(WorkspaceLayout::ALL.into_iter().map(Some)) {
@@ -218,8 +213,7 @@ fn render_detach_button(ui: &mut egui::Ui, workspace: &WorkspaceVisual) -> bool 
                 ))
                 .corner_radius(8),
         )
-        .on_hover_text("Open in a separate window")
-        .on_disabled_hover_text("Cloud workspaces stay in the main window. Use the cloud's Full screen action.");
+        .on_hover_text("Open in a separate window");
     response.clicked()
 }
 

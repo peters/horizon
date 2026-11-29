@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use egui::Context;
-use horizon_core::{ClipboardTarget, CloudWait, GitWatcher, PanelId, PanelKind, WorkspaceId};
+use horizon_core::{ClipboardTarget, GitWatcher, PanelId, PanelKind, WorkspaceId};
 
 use super::super::input;
 use crate::primary_selection::PrimarySelectionPaste;
@@ -24,8 +24,6 @@ impl HorizonApp {
 
         // Keep the viewport alive while we flush state and stop PTY-backed panels.
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-        #[cfg(feature = "cloud-workspaces")]
-        self.save_cloud_prototype();
         self.begin_shutdown();
     }
 
@@ -69,8 +67,6 @@ impl HorizonApp {
         // Releases and asynchronous speech work must continue through dialogs.
         self.handle_speech_input(ctx);
         if !input_blocked {
-            #[cfg(feature = "cloud-workspaces")]
-            self.handle_cloud_fullscreen_exit(ctx);
             self.handle_fullscreen_toggle(ctx);
             self.handle_shortcuts(ctx);
             self.handle_root_file_drop(ctx);
@@ -78,7 +74,7 @@ impl HorizonApp {
         }
         let had_panel_output = self.drain_panel_output();
         self.forward_terminal_clipboard_writes(ctx);
-        let browser_create_activity = self.poll_browser_create_requests(ctx) | self.poll_cloud_offers(ctx);
+        let browser_create_activity = self.poll_browser_create_requests(ctx);
         let device_activity = self.poll_device_panel_requests(ctx);
 
         self.animate_pan(ctx);
@@ -89,17 +85,6 @@ impl HorizonApp {
         self.poll_config_reload();
 
         had_panel_output || browser_create_activity || device_activity
-    }
-
-    pub(super) fn cloud_creation_open(&self) -> bool {
-        #[cfg(feature = "cloud-workspaces")]
-        {
-            self.cloud_prototype.creation_open()
-        }
-        #[cfg(not(feature = "cloud-workspaces"))]
-        {
-            false
-        }
     }
 
     /// Drain terminal and browser events, promoting persistence-relevant
@@ -160,20 +145,13 @@ impl HorizonApp {
         }
     }
 
-    /// Writes a middle-click paste to its terminal. A parked cloud member takes no
-    /// input: the paste brings it into use, so it attaches at once, and is not sent.
-    /// Sent later, it could reach a program whose terminal modes are not set yet.
+    /// Writes a middle-click paste to its terminal.
     pub(super) fn deliver_primary_paste(&mut self, paste: &PrimarySelectionPaste) {
         let Some(panel) = self.board.panel_mut(paste.panel_id) else {
             return;
         };
-        match panel.cloud_wait() {
-            None => {}
-            Some(CloudWait::Parked) => {
-                self.board.focus(paste.panel_id);
-                return;
-            }
-            Some(_) => return,
+        if panel.cloud_wait().is_some() {
+            return;
         }
         let Some(mode) = panel.terminal().map(horizon_core::Terminal::mode) else {
             return;
@@ -301,20 +279,8 @@ impl HorizonApp {
 
     #[profiling::function]
     pub(super) fn normalize_workspace_state(&mut self, ctx: &Context) {
-        // A card that a saved record brings back holds its empty workspace, so it comes before
-        // the cleanup that would take the workspace away. A worker thread reads the records, so
-        // the cleanup waits the frames of that read instead of the frame waiting for the file.
-        #[cfg(feature = "cloud-workspaces")]
-        let records_wait = {
-            self.restore_cloud_drafts(ctx);
-            self.cloud_drafts_hold_workspaces() && !self.board.workspaces.is_empty()
-        };
-        #[cfg(not(feature = "cloud-workspaces"))]
-        let records_wait = false;
         let count_before = self.board.workspaces.len();
-        if !records_wait {
-            self.board.remove_empty_workspaces();
-        }
+        self.board.remove_empty_workspaces();
         let count_after = self.board.workspaces.len();
         let detached_before = self.detached_workspaces.len();
         self.detached_workspaces
@@ -350,19 +316,11 @@ impl HorizonApp {
     #[profiling::function]
     pub(super) fn apply_pending_workspace_changes(&mut self) {
         for panel_id in std::mem::take(&mut self.workspace_creates) {
-            #[cfg(feature = "cloud-workspaces")]
-            if self.cloud_prototype.groups.contains_panel(&self.board, panel_id) {
-                continue;
-            }
             let name = format!("Workspace {}", self.board.workspaces.len() + 1);
             let workspace_id = self.board.create_workspace(&name);
             self.assign_panel_workspace_and_mark_dirty(panel_id, workspace_id);
         }
         for (panel_id, workspace_id) in std::mem::take(&mut self.workspace_assignments) {
-            #[cfg(feature = "cloud-workspaces")]
-            if self.cloud_prototype.groups.contains_panel(&self.board, panel_id) {
-                continue;
-            }
             self.assign_panel_workspace_and_mark_dirty(panel_id, workspace_id);
         }
     }
@@ -378,8 +336,6 @@ impl HorizonApp {
     #[profiling::function]
     pub(super) fn render_active_view(&mut self, ui: &mut egui::Ui, root_interaction_suppressed: bool) {
         self.process_pending_detached_reattach(ui.ctx());
-        #[cfg(feature = "cloud-workspaces")]
-        self.prepare_cloud_prototype(ui.ctx());
         self.apply_pending_root_device_reveal(ui.ctx());
 
         if self.fullscreen_panel.is_some() {
@@ -389,8 +345,6 @@ impl HorizonApp {
             // viewport that is not shown during a pass, so they must keep
             // rendering while a panel is fullscreen in the root window.
             self.render_detached_viewports(ui);
-            #[cfg(feature = "cloud-workspaces")]
-            self.render_cloud_dialogs(ui.ctx());
             return;
         }
 
@@ -400,19 +354,7 @@ impl HorizonApp {
             self.render_settings(ui);
         }
 
-        #[cfg(feature = "cloud-workspaces")]
-        if self.render_fullscreen_cloud(ui) {
-            reset_canvas_scroll(ui.ctx());
-            self.render_detached_viewports(ui);
-            self.render_cloud_dialogs(ui.ctx());
-            return;
-        }
-        let mut workspace_bounds = self.board.workspace_bounds_map();
-        #[cfg(feature = "cloud-workspaces")]
-        self.cloud_prototype
-            .groups
-            .extend_workspace_bounds(&self.board, &mut workspace_bounds);
-        let workspace_bounds = &mut workspace_bounds;
+        let workspace_bounds = self.board.workspace_bounds_map();
         if !root_interaction_suppressed && !self.host_dialog_open() {
             self.handle_canvas_pan(ui);
         } else {
@@ -423,28 +365,16 @@ impl HorizonApp {
         self.render_sidebar(ui);
         self.render_canvas(ui);
         let overlay_zones = self.overlay_exclusion_zones(ui);
-        self.render_workspace_backgrounds(ui, workspace_bounds, &overlay_zones);
+        self.render_workspace_backgrounds(ui, &workspace_bounds, &overlay_zones);
         self.render_browser_connector_lines(ui.ctx(), self.canvas_rect(ui.ctx()), None);
-        #[cfg(feature = "cloud-workspaces")]
-        self.render_cloud_frames(ui.ctx());
         self.render_empty_state_card(ui);
         if !self.host_dialog_open() {
             self.handle_canvas_double_click(ui);
         }
-        // A header action just ran (Expand shows a closing cloud's members again): none of them
-        // may render over the disposal, not even for one frame.
-        #[cfg(feature = "cloud-workspaces")]
-        self.hide_closing_cloud_panels();
         self.render_panels(ui);
-        #[cfg(feature = "cloud-workspaces")]
-        self.render_cloud_resize_handles(ui.ctx());
-        #[cfg(feature = "cloud-workspaces")]
-        self.render_cloud_ownership(ui.ctx());
         self.render_file_drop_highlight(ui);
         self.render_preset_picker(ui);
-        self.render_minimap(ui, workspace_bounds);
-        #[cfg(feature = "cloud-workspaces")]
-        self.render_cloud_controls(ui.ctx());
+        self.render_minimap(ui, &workspace_bounds);
         self.render_canvas_hud(ui);
         self.render_detached_viewports(ui);
     }

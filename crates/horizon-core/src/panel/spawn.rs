@@ -2,7 +2,7 @@ mod device;
 mod terminal;
 
 use terminal::spawn_terminal;
-pub(super) use terminal::{Placeholder, placeholder_lines, placeholder_panel, placeholder_terminal};
+pub(super) use terminal::{Placeholder, placeholder_panel, placeholder_terminal};
 #[cfg(test)]
 use terminal::{disconnected_snapshot_launch_command, prepare_transcript_restore};
 
@@ -230,8 +230,6 @@ pub(super) fn spawn_panel(id: PanelId, workspace_id: WorkspaceId, mut opts: Pane
             let command = opts.command.take();
             let browser_config = opts.browser_config.take();
             let follows_browser_host = opts.follows_browser_host;
-            #[cfg(feature = "cloud-workspaces")]
-            let cloud_target = opts.remote_target.clone();
             let remote = match (opts.remote_session.take(), opts.remote_target.take()) {
                 (Some(request), _) => BrowserSpawnMode::Remote(Box::new(request)),
                 (None, Some(target)) => BrowserSpawnMode::RestoredRemote(target),
@@ -241,11 +239,6 @@ pub(super) fn spawn_panel(id: PanelId, workspace_id: WorkspaceId, mut opts: Pane
             // it. The host of today's settings does not decide a saved panel, and a
             // live page cannot move between machines.
             let remote = restored_browser_mode(remote, opts.browser_host.take())?;
-            #[cfg(feature = "cloud-workspaces")]
-            let remote = opts
-                .cloud_connection
-                .take()
-                .map_or(remote, |connection| BrowserSpawnMode::Cloud(connection, cloud_target));
             let remote = browser_spawn_mode(remote, crate::browser_host(), follows_browser_host)?;
             let seed = StaticPanelSeed::from_options(id, workspace_id, local_id, &mut opts);
             spawn_browser(seed, command, browser_config, remote)
@@ -410,8 +403,6 @@ enum BrowserSpawnMode {
     /// The browser host and profile that served a panel in a previous run. It
     /// comes back on that host, as a page cannot move between machines.
     RestoredHost(crate::browser::RemoteHostBackend),
-    #[cfg(feature = "cloud-workspaces")]
-    Cloud(crate::cloud_runtime::ssh::Connection, Option<String>),
 }
 
 /// The backend of a new browser panel: the browser host that the settings name,
@@ -487,14 +478,6 @@ fn spawn_browser(
     });
     let browser_config = browser_config.unwrap_or_default();
     let browser = match mode {
-        #[cfg(feature = "cloud-workspaces")]
-        BrowserSpawnMode::Cloud(connection, target) => crate::browser::BrowserPanelState::start_cloud(
-            seed.local_id.clone(),
-            connection,
-            target,
-            initial_url.clone(),
-            &browser_config,
-        )?,
         BrowserSpawnMode::Local(session_id) => crate::browser::BrowserPanelState::start_with_session(
             seed.local_id.clone(),
             &browser_config,

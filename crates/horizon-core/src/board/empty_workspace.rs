@@ -12,8 +12,8 @@ impl Board {
         self.workspaces.len() > 1 && self.workspace_holds_nothing(id)
     }
 
-    /// Whether `id` holds nothing at all: no panel, no cloud and no remote workspace. A new
-    /// cloud fills such a workspace before it makes another one.
+    /// Whether `id` holds nothing at all: no panel and no remote workspace.
+    /// Retired legacy cloud entries do not block removal once all panels are closed.
     #[must_use]
     pub fn workspace_holds_nothing(&self, id: WorkspaceId) -> bool {
         let Some(workspace) = self.workspace(id) else {
@@ -23,13 +23,10 @@ impl Board {
         workspace.remote_workspace.is_none()
             && workspace.panels.is_empty()
             && !self.panels.iter().any(|panel| panel.workspace_id == id)
-            && !cloud_groups::contains_workspace(&self.cloud_groups, &workspace.local_id)
     }
 
-    /// Removes `id` when it has no panel, no cloud and no remote workspace, and returns
-    /// whether it did. Unlike
-    /// [`Board::remove_workspace`] it needs no other ordinary workspace to take its panels,
-    /// so it also works on a board of clouds; the board still keeps one workspace.
+    /// Removes `id` when it has no panel and no remote workspace, dropping any
+    /// retired legacy cloud metadata for it, and returns whether it did.
     pub fn remove_empty_workspace(&mut self, id: WorkspaceId) -> bool {
         if !self.can_remove_empty_workspace(id) {
             return false;
@@ -37,7 +34,8 @@ impl Board {
         let Some(index) = self.workspaces.iter().position(|workspace| workspace.id == id) else {
             return false;
         };
-        self.workspaces.remove(index);
+        let removed = self.workspaces.remove(index);
+        cloud_groups::remove_workspace(&mut self.cloud_groups, &removed.local_id);
         self.retained_empty_workspaces.remove(&id);
         if self.active_workspace == Some(id) {
             self.active_workspace = self.workspaces.first().map(|workspace| workspace.id);
@@ -85,29 +83,6 @@ mod tests {
             .unwrap(),
         );
         assert!(!board.remove_empty_workspace(remote));
-    }
-
-    #[cfg(feature = "cloud-workspaces")]
-    #[test]
-    fn beside_only_clouds_an_empty_workspace_still_goes() {
-        let mut board = Board::new();
-        let cloud = board.create_workspace("cloud");
-        let local = board.workspace(cloud).unwrap().local_id.clone();
-        board.cloud_groups.0.push(crate::cloud_panel::CloudGroup::new(
-            1,
-            "Cloud".into(),
-            local,
-            "/synthetic".into(),
-            [0.0, 0.0],
-        ));
-        let empty = board.create_workspace("empty");
-        board.remove_workspace(empty);
-        assert!(
-            board.workspace(empty).is_some(),
-            "remove_workspace needs an ordinary workspace"
-        );
-        assert!(board.remove_empty_workspace(empty));
-        assert!(!board.remove_empty_workspace(cloud), "a cloud's workspace stays");
     }
 }
 

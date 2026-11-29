@@ -20,15 +20,10 @@ mod browser_remote_slots;
 mod browser_request_claims;
 mod browser_requests;
 mod browser_visibility_requests;
-#[cfg(feature = "cloud-workspaces")]
-mod browser_vm_requests;
 mod canvas;
 mod canvas_drag;
 mod canvas_gesture;
 mod canvas_scroll;
-mod cloud_offers;
-#[cfg(feature = "cloud-workspaces")]
-mod cloud_panel;
 mod detached_viewports;
 mod device_presentation;
 mod device_request_pump;
@@ -59,8 +54,6 @@ mod sidebar;
 pub(crate) mod speech;
 mod ssh_upload;
 mod startup_session;
-#[cfg(feature = "cloud-workspaces")]
-mod tailnets;
 #[cfg(test)]
 mod test_support;
 mod transcript_deletes;
@@ -102,15 +95,9 @@ const SIDEBAR_WIDTH: f32 = 210.0;
 const PANEL_TITLEBAR_HEIGHT: f32 = 34.0;
 const PANEL_PADDING: f32 = 8.0;
 const PANEL_MIN_SIZE: [f32; 2] = [320.0, 220.0];
-#[cfg(feature = "cloud-workspaces")]
-const RESIZE_HANDLE_SIZE: f32 = 18.0;
 const WS_BG_PAD: f32 = 16.0;
 const WS_TITLE_HEIGHT: f32 = 38.0;
 const WS_EMPTY_SIZE: [f32; 2] = [304.0, 154.0];
-/// The frame of the workspace New cloud made to hold its form: the form's widest width plus its
-/// margins, and room for its heading, body and action bar.
-#[cfg(feature = "cloud-workspaces")]
-const WS_CLOUD_FORM_SIZE: [f32; 2] = [1244.0, 820.0];
 const WS_LABEL_HEIGHT: f32 = 30.0;
 const WS_LABEL_MIN_WIDTH: f32 = 110.0;
 const WS_LABEL_MAX_WIDTH: f32 = 260.0;
@@ -238,8 +225,6 @@ pub struct PanelRenderCaches {
 #[allow(clippy::struct_excessive_bools)]
 pub struct HorizonApp {
     board: Board,
-    #[cfg(feature = "cloud-workspaces")]
-    cloud_prototype: cloud_panel::CloudPrototype,
     panels_to_close: Vec<PanelId>,
     panels_to_restart: Vec<PanelId>,
     workspace_assignments: Vec<(PanelId, WorkspaceId)>,
@@ -302,7 +287,7 @@ pub struct HorizonApp {
     held_navigation_keys: Vec<horizon_core::ShortcutBinding>,
     sidebar_visible: bool,
     sidebar_drag_workspace: Option<WorkspaceId>,
-    /// The rows of the sidebar's cloud list, read at most once a second.
+    /// Cached sidebar status rows, refreshed at most once a second.
     sidebar_list: sidebar::ListCache,
     minimap_visible: bool,
     hud_visible: bool,
@@ -410,22 +395,11 @@ impl HorizonApp {
 
         if self.shutdown_progress.is_some() {
             self.render_shutdown_overlay(ui);
-            #[cfg(feature = "cloud-workspaces")]
-            if !self.finish_cloud_companion_shutdown(ctx) {
-                self.render_cloud_companion_shutdown(ctx);
-                return;
-            }
             self.poll_shutdown_progress();
             return;
         }
 
         let switching_session = self.poll_session_switch(ctx);
-        #[cfg(feature = "cloud-workspaces")]
-        self.sync_cloud_companion_session(ctx);
-        // Before the session chooser and any session: a billed builder left by a crash.
-        // Never in tests, which must not touch the real cloud root.
-        #[cfg(all(feature = "cloud-workspaces", not(test)))]
-        self.recover_rented_builder(ctx);
         if switching_session {
             self.refresh_active_session_lease();
             self.render_session_switch_overlay(ui);
@@ -554,29 +528,6 @@ impl eframe::App for HorizonApp {
 
     fn on_exit(&mut self) {
         self.abandon_device_reveals("Horizon is exiting");
-        #[cfg(feature = "cloud-workspaces")]
-        {
-            let ctx = egui::Context::default();
-            if !self.finish_cloud_companion_shutdown(&ctx) {
-                tracing::info!("waiting for companion access removals to be saved before exit");
-            }
-            while !self.finish_cloud_companion_shutdown(&ctx) {
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            // A cloud session save that keeps failing must not keep Horizon open. The limit
-            // counts from the start of a shutdown that already waited for it.
-            let started = self
-                .shutdown_progress
-                .as_ref()
-                .map_or_else(std::time::Instant::now, horizon_core::ShutdownProgress::started_at);
-            let deadline = started + Duration::from_secs(10);
-            while !Self::cloud_sessions_recorded() && std::time::Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            if !Self::cloud_sessions_recorded() {
-                tracing::warn!("exiting while a cloud panel session is not yet in its cloud record");
-            }
-        }
         self.run_exit_cleanup();
         // macOS can leave Horizon running as a windowless app after eframe
         // has already torn down the viewport, so terminate explicitly.

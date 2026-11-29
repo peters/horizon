@@ -22,8 +22,6 @@ use index_file::{IndexChange, IndexFile};
 use model::{ProfileSnapshot, SessionIndex, SessionMeta, StoredSession};
 
 pub use deletion_notice::SessionDeletionNotice;
-#[cfg(feature = "cloud-workspaces")]
-pub use runtime_index::{CloudPanelStatus, ParkedPanel};
 
 pub use model::{
     ResolvedSession, SessionLease, SessionOpenDisposition, SessionSummary, StartupChooser, StartupDecision,

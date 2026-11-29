@@ -108,10 +108,7 @@ Once that loop is familiar, the rest is optional: **New** in the sidebar for an 
 
 ## More to explore
 
-New here? [First steps](docs/first-steps.md) walks you from install to your first board, agent, browser and cloud.
-
-- **Cloud workspaces** — rent a RunPod or Hetzner worker and get its shell, agent and browser panels on your board. Agents keep working when your laptop sleeps. Linux and macOS. See [Cloud workspaces](docs/cloud-workspaces.md).
-- **Local Network Bridge** — let a cloud reach devices on your home or office network. See [Local Network Bridge](docs/local-network-bridge.md).
+New here? [First steps](docs/first-steps.md) walks you from install to your first board, agent, and browser.
 
 ## Highlights
 
@@ -238,7 +235,7 @@ To update a downloaded copy, download the new release and replace the executable
 
 Release builds don't include [speech input](#speech-input-opt-in). Build from source if you want dictation.
 
-The latest release (v0.2.7, August 2026) predates browser panels, Device panels and cloud workspaces. Until the next release, [build from source](#build-from-source) to get them.
+The latest release (v0.2.7, August 2026) predates browser panels and Device panels. Until the next release, [build from source](#build-from-source) to get them.
 
 ### What works where
 
@@ -249,7 +246,6 @@ Horizon runs on Linux and macOS, and some features are Linux-only today:
 | Board, shell, browser and Device (VNC) panels | ✓ | ✓ |
 | Coding-agent panels | ✓ | ✓ |
 | Safari browser panels | — | ✓ |
-| Cloud workspaces | ✓ | ✓ |
 | Global push-to-talk | X11 | ✓ |
 
 The full list, with the reason for each gap, is in [Platform support](docs/platform-support.md).
@@ -514,7 +510,7 @@ docker run --rm \
 
 ### State folder
 
-Horizon keeps its settings store, sessions, browser profiles, cloud settings and runtime files in `~/.horizon`. Set `HORIZON_HOME` to an absolute path to keep them in another folder instead, for example to run a second Horizon that cannot touch your usual one:
+Horizon keeps its settings store, sessions, browser profiles and runtime files in `~/.horizon`. Set `HORIZON_HOME` to an absolute path to keep them in another folder instead, for example to run a second Horizon that cannot touch your usual one:
 
 ```bash
 HORIZON_HOME=/path/to/private-horizon horizon

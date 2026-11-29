@@ -11,13 +11,12 @@ use horizon_core::{
 
 mod grok_mcp;
 mod mcp_skills;
-mod owned_skills;
 mod user_skills;
 mod work_hooks;
 use user_skills::{
     HORIZON_BROWSER_SKILL, HORIZON_DEVICE_SKILL, HORIZON_SPEECH_SKILL, RETIRED_APP_TESTING_SKILL, RETIRED_CAST_SKILL,
-    RETIRED_NOTIFY_SKILL, RETIRED_OFFLOAD_SKILL, SkillRootLease, bind_prepared_skill_root, bind_skill_roots,
-    release_skill_roots, remove_horizon_skill_dir,
+    RETIRED_CLOUD_SKILL, RETIRED_NOTIFY_SKILL, RETIRED_OFFLOAD_SKILL, SkillRootLease, bind_guarded_cleanup_skill_root,
+    bind_prepared_skill_root, bind_skill_roots, release_skill_roots, remove_horizon_skill_dir,
 };
 
 struct EmbeddedFile {
@@ -184,6 +183,22 @@ impl AgentPluginHostLease {
         Ok(())
     }
 
+    fn bind_guarded_cleanup_skills(&mut self, dirs: &[PathBuf], guard: fn(&Path) -> io::Result<()>) -> io::Result<()> {
+        let host_id = self
+            .host_dir
+            .file_name()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "agent plugin host directory has no name"))?;
+        for dir in dirs {
+            match bind_guarded_cleanup_skill_root(host_id, dir.clone(), guard) {
+                Ok(lease) => self.skill_roots.push(lease),
+                Err(error) => {
+                    tracing::warn!(path = %dir.display(), %error, "failed to bind retired skill cleanup root");
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn bind_grok_device_skill(&mut self, grok_root: &Path, browser_bound: bool) {
         let Some(host_id) = self.host_dir.file_name() else {
             return;
@@ -276,18 +291,17 @@ pub(crate) fn install_agent_plugins(
     if let Err(error) = lease.bind_user_skills_with_cleanup(&user_skill_dirs, &extra_cleanup) {
         tracing::warn!(%error, "failed to bind Horizon skill root leases");
     }
+    let retired_cloud_dirs =
+        retired_cloud_skill_cleanup_dirs(user_home.as_deref(), grok_home.as_deref(), codex_home.as_deref());
+    if let Err(error) = lease.bind_guarded_cleanup_skills(&retired_cloud_dirs, mcp_skills::validate_retired_cloud_skill)
+    {
+        tracing::warn!(%error, "failed to bind retired cloud skill cleanup");
+    }
     if let Some(root) = provider_home(grok_home.as_deref(), user_home.as_deref(), ".grok") {
         match grok_mcp::bind_browser_skill(&root, manifest::host_instance().as_ref(), browser_host) {
             Ok(roots) => {
                 lease.skill_roots.extend(roots);
                 lease.bind_grok_device_skill(&root, true);
-                let dirs = mcp_skills::MCP_SKILLS
-                    .iter()
-                    .map(|skill| root.join("skills").join(skill.name))
-                    .collect::<Vec<_>>();
-                lease
-                    .skill_roots
-                    .extend(bind_skill_roots(manifest::host_instance().as_ref(), &dirs, &[]));
             }
             Err(error) => {
                 tracing::warn!(%error, "Grok browser integration unavailable; preserving existing settings");
@@ -449,6 +463,7 @@ fn install_agent_plugins_impl(
     remove_horizon_skill_dir(&horizon_home.codex_integrations_dir().join(RETIRED_NOTIFY_SKILL));
     remove_horizon_skill_dir(&horizon_home.codex_integrations_dir().join(RETIRED_CAST_SKILL));
     remove_horizon_skill_dir(&horizon_home.codex_integrations_dir().join(RETIRED_APP_TESTING_SKILL));
+    remove_horizon_skill_dir(&horizon_home.codex_integrations_dir().join(RETIRED_CLOUD_SKILL));
     updated_files += sync_plugin_files(&horizon_home.codex_browser_skill_dir(), BROWSER_SKILL_FILES)?;
     updated_files += sync_plugin_files(
         &horizon_home.codex_integrations_dir().join(HORIZON_DEVICE_SKILL),
@@ -492,15 +507,6 @@ fn install_agent_plugins_impl(
         }
     }
 
-    updated_files += mcp_skills::sync_mcp_skills(
-        horizon_home,
-        claude_plugin_dir,
-        user_home,
-        grok_home,
-        codex_home,
-        lease,
-        entry.browser_host,
-    )?;
     Ok(updated_files)
 }
 
@@ -514,11 +520,6 @@ fn user_skill_lease_dirs(user_home: Option<&Path>, codex_home: Option<&Path>) ->
         dirs.push(codex_root.join("skills").join(HORIZON_BROWSER_SKILL));
         dirs.push(codex_root.join("skills").join(HORIZON_DEVICE_SKILL));
         dirs.push(codex_root.join("skills").join(HORIZON_SPEECH_SKILL));
-        dirs.extend(
-            mcp_skills::MCP_SKILLS
-                .iter()
-                .map(|skill| codex_root.join("skills").join(skill.name)),
-        );
     }
     dirs
 }
@@ -544,6 +545,24 @@ fn user_skill_cleanup_dirs(
         dirs.push(root.join("skills").join(RETIRED_OFFLOAD_SKILL));
         dirs.push(root.join("skills").join(RETIRED_CAST_SKILL));
         dirs.push(root.join("skills").join(RETIRED_APP_TESTING_SKILL));
+    }
+    dirs
+}
+
+fn retired_cloud_skill_cleanup_dirs(
+    user_home: Option<&Path>,
+    grok_home: Option<&Path>,
+    codex_home: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(root) = provider_home(grok_home, user_home, ".grok") {
+        dirs.push(root.join("skills").join(RETIRED_CLOUD_SKILL));
+    }
+    if let Some(root) = provider_home(codex_home, user_home, ".codex") {
+        let dir = root.join("skills").join(RETIRED_CLOUD_SKILL);
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
     }
     dirs
 }

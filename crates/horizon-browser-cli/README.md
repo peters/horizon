@@ -510,8 +510,7 @@ combination offered by the configured account. For example:
 Results contain up to 50 combinations, `total`, and `next_offset`. Pass a returned
 `target` to `browser_create` without `backend`. Existing named targets also work.
 Discovery does not allocate a device or reserve capacity. Account access and
-availability are verified when creating the session. Cloud workers use only their
-repository-declared, locally granted account and keep operating after disconnect.
+availability are verified when creating the session.
 
 Concurrent requests for the same account share one lookup. Reading the
 credential (for example waiting on an OS keychain prompt), the provider request
@@ -536,15 +535,6 @@ plan runner. Use `--timeout-millis <1..60000>` (default 15000) to bound measured
 acknowledgement and `--output <REPORT.json|->` to choose the JSON report location.
 A timeout may follow a device mutation; inspect current state before retrying.
 Create-time orientation is available in the MCP plans below.
-
-## Cloud list
-
-From a Horizon agent panel, `horizon-browser cloud list` reads the clouds of
-your workspace through the `cloud_list` MCP tool and the durable plan runner.
-`horizon-browser cloud attach|park <CLOUD-ID>` acts on one cloud from that list,
-as the sidebar does: attach moves the person's view to the cloud, and park parks a
-cloud that is out of view. Horizon refuses each other case. Use `--output <REPORT.json|->` to choose the JSON report
-location. Outside a Horizon panel, the command fails.
 
 ## Remote orientation plans
 

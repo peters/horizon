@@ -496,33 +496,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "cloud-workspaces")]
-    #[test]
-    fn a_cloud_prototype_restore_applies_the_outcomes_of_the_old_board_before_it_replaces_it() {
-        let (_temp, mut app) = crate::app::test_support::test_app();
-        let (release, released) = channel::<()>();
-        let (seen, applied) = channel();
-        app.browser_create_host.io.then(
-            move || {
-                let _ = released.recv();
-            },
-            move |app: &mut HorizonApp, _| seen.send(app.browser_host_retiring()).unwrap(),
-        );
-        let releasing = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            release.send(()).unwrap();
-        });
-        app.restore_cloud_prototype_board(&horizon_core::RuntimeState::default())
-            .expect("restored board");
-        releasing.join().unwrap();
-        assert_eq!(
-            applied.try_iter().collect::<Vec<_>>(),
-            [true],
-            "the outcome applied as retiring the old board, before the restored one replaced it"
-        );
-        assert!(!app.browser_host_retiring());
-    }
-
     #[test]
     fn dropping_waits_for_the_work_already_asked_for() {
         let mut io = HostIo::default();

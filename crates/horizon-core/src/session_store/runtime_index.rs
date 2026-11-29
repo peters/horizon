@@ -13,8 +13,6 @@
 //! migrates; if not, it is damaged too.
 mod rows;
 mod schema;
-#[cfg(feature = "cloud-workspaces")]
-mod status;
 #[cfg(test)]
 mod tests;
 
@@ -34,9 +32,6 @@ use crate::error::{Error, Result};
 use crate::runtime_state::{PanelState, RuntimeState, WorkspaceState};
 use rows::{BoardRows, Encoded, Format};
 use schema::{check_header, header};
-
-#[cfg(feature = "cloud-workspaces")]
-pub use status::{CloudPanelStatus, ParkedPanel};
 
 /// Marks the file as a Horizon runtime index ("HRZI").
 const APPLICATION_ID: i32 = 0x4852_5a49;

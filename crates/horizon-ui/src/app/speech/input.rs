@@ -410,8 +410,6 @@ impl HorizonApp {
     fn speech_gated_press_surface(&self, ctx: &Context, search_capturing: bool) -> &'static str {
         if super::super::panels::focused_session_picker_panel(ctx).is_some() {
             "the session picker is open"
-        } else if self.cloud_creation_open() {
-            "the cloud creation dialog is open"
         } else if self.browser_file_chooser_open() {
             "the browser file chooser is open"
         } else {

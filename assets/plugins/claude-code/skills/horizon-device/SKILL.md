@@ -131,8 +131,7 @@ restart active sessions, or automate the developer's desktop.
 ## Read-only boundary and external input
 
 The native Device panel is read-only for agents: a person may turn its Interact
-toggle on in the UI, but no tool operation can. A cloud desktop viewer offers no
-Interact, because the worker's VNC server ignores input by design.
+toggle on in the UI, but no tool operation can.
 
 Horizon bundles only the VNC viewer panel (`device_panel`); native desktop input
 and mobile device automation live in separate standalone tools (such as

@@ -108,27 +108,3 @@ fn queued_incompatible_remote_move_does_not_schedule_autosave() {
     assert!(!app.runtime_is_dirty());
     assert_eq!(app.board.panel_workspace_id(panel), Some(source));
 }
-
-#[cfg(feature = "cloud-workspaces")]
-#[test]
-fn queued_move_to_cloud_workspace_does_not_schedule_autosave() {
-    let (_temp, mut app, _path) = persistent_app();
-    let panel = app.board.panel_id_by_local_id("source-panel").expect("panel");
-    let source = app.board.panel_workspace_id(panel).expect("source");
-    let target = app.board.workspace_id_by_local_id("target").expect("target");
-    let local_id = app.board.workspace(target).expect("workspace").local_id.clone();
-    app.board
-        .cloud_groups
-        .0
-        .push(horizon_core::cloud_panel::CloudGroup::new(
-            1,
-            "Cloud".into(),
-            local_id,
-            std::path::PathBuf::new(),
-            [0.0, 0.0],
-        ));
-    app.workspace_assignments.push((panel, target));
-    app.apply_pending_workspace_changes();
-    assert!(!app.runtime_is_dirty());
-    assert_eq!(app.board.panel_workspace_id(panel), Some(source));
-}
