@@ -136,7 +136,7 @@ pub(super) fn footer(ui: &mut egui::Ui, form: &Production) -> Footer {
         } else if finished {
             "Use this setup commits the files in .horizon and reads them as this repository's profile."
         } else {
-            "Close keeps the agent working. The setup board shows it with every other setup."
+            "Close keeps the agent working. Reopen New cloud for the repository to see it."
         };
         ui.label(RichText::new(hint).size(13.0).color(theme::FG_SOFT()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

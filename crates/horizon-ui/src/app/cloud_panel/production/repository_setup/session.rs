@@ -789,7 +789,7 @@ const PREVIEW_PANEL_SIZE: [f32; 2] = [1040.0, 960.0];
 /// The name of a setup agent's hidden panel.
 const PANEL_NAME: &str = "Cloud repository setup";
 
-/// The local workspace of the setup agents and the setup board.
+/// The local workspace of the setup agents.
 pub(super) const WORKSPACE: &str = "Cloud setup";
 
 impl HorizonApp {
