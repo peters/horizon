@@ -122,8 +122,8 @@ keys means empty result, not an error):
 
 ```sh
 $G compute instances list --filter="labels.horizon-machine=$NAME" --format="value(name,zone,status)"
-$G compute disks list --filter="name~$NAME" --format="value(name,zone,status)"
-$G compute firewall-rules list --filter="name~$TAG" --format="value(name)"
+$G compute disks list --filter="name=$NAME" --format="value(name,zone,status)"
+$G compute firewall-rules list --filter="name=$FW" --format="value(name)"
 ```
 
 Then remove `"$KEY_PATH"`, `"$KEY_PATH.pub"`, and `"$KNOWN_HOSTS"`.

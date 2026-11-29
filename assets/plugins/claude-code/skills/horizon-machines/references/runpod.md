@@ -118,10 +118,10 @@ Verify both are gone (`--all` includes stopped pods; wait ~3 s and recheck if
 eventually consistent):
 
 ```sh
-runpodctl pod list --all -o json | jq -e --arg m "$NAME" \
-  '([..|objects|select(has("desiredStatus"))|select((.name // "")|contains($m))]|length) == 0'
-runpodctl template list --type user -o json | jq -e --arg m "$NAME" \
-  '([..|objects|select((.name? // "")|contains($m))]|length) == 0'
+runpodctl pod list --all -o json | jq -e --arg id "$POD" --arg pod "$PODNAME" \
+  '([..|objects|select(has("desiredStatus"))|select(.id == $id or .name == $pod)]|length) == 0'
+runpodctl template list --type user -o json | jq -e --arg id "$TPL" --arg tpl "$TPLNAME" \
+  '([..|objects|select(has("id"))|select(.id == $id or .name == $tpl)]|length) == 0'
 ```
 
 Then remove `"$KEY_PATH"`, `"$KEY_PATH.pub"`, and `"$KNOWN_HOSTS"`.
