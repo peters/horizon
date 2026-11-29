@@ -135,16 +135,13 @@ draft survives a quit and a session switch.
    Result: The last line of the form says `Close returns to the workspace. Show agent keeps Escape for an interrupt.` The footer shows **Close**.
 5. Click **Close**.
    Result: The form is out of view. The card says `Its setup agent is working; the agent's panel stays open`.
-6. Open **Menu** › **Setup board**.
-   Result: After 30 seconds the list shows one setup for `setup-app`, and the agent kept working.
-7. Press Escape to close the setup board.
-8. Click **Continue** on the card.
+6. Wait 30 seconds, then click **Continue** on the card.
    Result: The form shows again, with the progress of the same agent.
-9. Click **Show agent**.
+7. Click **Show agent**.
    Result: The panel of the agent opens with the keyboard focus in its terminal.
-10. Press Escape in the terminal of the agent.
+8. Press Escape in the terminal of the agent.
    Result: The terminal of the agent shows an interrupt, and the form stays in view.
-11. Click **Close** in the footer of the setup view. Count the workspaces in the sidebar. Make a note of the count.
+9. Click **Close** in the footer of the setup view. Count the workspaces in the sidebar. Make a note of the count.
    Result: The form is out of view, and the card shows the setup status.
 
 ### 6.7 ND-7 — The toolbar and the menu reopen the parked draft
@@ -214,13 +211,11 @@ the automated test that restores a parked draft into a fresh app covers it.
 
 ## 8. Cleanup
 
-1. Open **Menu** › **Setup board**.
+1. Reopen **New cloud** for `setup-app` and stop the setup run.
 
    > **CAUTION:** END ONLY THE SETUP RUN THAT THIS RUN STARTED. A run of another folder can commit work that a person did not save.
 
-2. End the setup run of `setup-app`.
-   Result: The list is empty.
-3. Close the window of the candidate with the close button of its window manager.
+2. Close the window of the candidate with the close button of its window manager.
    Result: The process of the candidate exits.
 4. Stop the fixture with Ctrl+C in its terminal.
    Result: The display and the Device panel of the run stop.

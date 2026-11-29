@@ -40,7 +40,6 @@ enum Status {
     Renting(setup_builder::Stage),
     Ready {
         builder: setup_builder::Builder,
-        since: Instant,
     },
     Returning,
     Failed {
@@ -232,30 +231,6 @@ impl Builder {
         }
     }
 
-    /// One line about the builder for the setup board: what runs and what it costs, or
-    /// what happens to it. None while there is no builder and nothing failed.
-    pub(in crate::app::cloud_panel::production) fn line(&self) -> Option<(String, bool)> {
-        match &self.status {
-            Status::Claiming | Status::Idle | Status::Elsewhere { .. } => None,
-            Status::Ready { builder, since } => {
-                let minutes = since.elapsed().as_secs() / 60;
-                let idle = self.unused_since.map_or(String::new(), |unused| {
-                    let left = IDLE_RETURN.saturating_sub(unused.elapsed()).as_secs().div_ceil(60);
-                    format!(", deleted in {left} min unless a setup uses it")
-                });
-                Some((
-                    format!(
-                        "Rented builder {} in {}: €{:.3} an hour, running {minutes} min{idle}",
-                        builder.server_type, builder.location, builder.hourly_eur
-                    ),
-                    false,
-                ))
-            }
-            Status::Returning => Some(("Deleting the rented builder".to_owned(), false)),
-            _ => self.waiting(),
-        }
-    }
-
     /// Stops a renting and deletes the builder as Horizon exits, waiting up to
     /// [`EXIT_WAIT`] in all. A builder still there after that is deleted at the next start.
     pub(in crate::app::cloud_panel::production) fn give_back_for_exit(&mut self) {
@@ -346,10 +321,7 @@ impl Builder {
                 }
                 Outcome::Rented(Ok(builder)) => {
                     self.failures = 0;
-                    self.status = Status::Ready {
-                        builder,
-                        since: Instant::now(),
-                    };
+                    self.status = Status::Ready { builder };
                 }
                 Outcome::Rented(Err((reason, left))) => {
                     self.failures += 1;
@@ -470,7 +442,6 @@ mod tests {
         assert!(builder.job.is_none(), "no cloud root, no claim");
         settle(&mut builder, false, root.path(), &ctx);
         assert!(matches!(builder.status, Status::Idle));
-        assert!(builder.line().is_none());
         assert!(builder.owner.is_none(), "without a builder the claim goes");
         assert!(setup_builder::claim(root.path()).unwrap().is_some());
     }
