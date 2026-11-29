@@ -165,6 +165,24 @@ guarantee that the code gives, and what the code does not guarantee.
     size is not enforced; the capacity check is a reading that can be 30 seconds
     old; a person or a program with Docker access on the host can read, change
     or remove the worker.
+- [`device-panel`](trust-boundaries/device-panel.md) (added after this audit,
+  with #2084)
+  - Untrusted: the `device_panel` requests of a workspace agent (`endpoint`,
+    `ssh` route, `identity` labels) and the RFB frames, server name and desktop
+    size of an arbitrary VNC server decoded by `appctl-vnc`.
+  - Guarantees: endpoints are numeric loopback addresses with nonzero ports;
+    `ssh.host` (at most 253 chars) and `ssh.user` (at most 64 chars) reject
+    leading `-`, `%`, `@`, whitespace and shell metacharacters, and `ssh -W`
+    pins `-o StrictHostKeyChecking=yes` with no operation trusting host keys or
+    passing credentials; agents cannot enable Interact or mutate another
+    owner's viewer; restored viewers stay stopped and `reveal` preserves
+    navigation after first display; framebuffers, screenshots (8 max, 8,294,400
+    pixels) and recordings (4 max, 5 fps, 300 s, 256 MiB, file I/O off the UI
+    thread) are bounded and cleaned on close and normal exit.
+  - Does not guarantee: `identity` labels are creator-supplied and unverified;
+    a probed host-key fingerprint must be verified out of band; a process of
+    the same operating-system user can read private files or write requests;
+    local view controls do not reduce VNC wire bandwidth.
 
 ### Browser page input
 

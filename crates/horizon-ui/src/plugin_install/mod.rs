@@ -15,9 +15,9 @@ mod owned_skills;
 mod user_skills;
 mod work_hooks;
 use user_skills::{
-    HORIZON_BROWSER_SKILL, HORIZON_SPEECH_SKILL, RETIRED_APP_TESTING_SKILL, RETIRED_CAST_SKILL, RETIRED_DEVICE_SKILL,
-    RETIRED_NOTIFY_SKILL, RETIRED_OFFLOAD_SKILL, SkillRootLease, bind_skill_roots, release_skill_roots,
-    remove_horizon_skill_dir,
+    HORIZON_BROWSER_SKILL, HORIZON_DEVICE_SKILL, HORIZON_SPEECH_SKILL, RETIRED_APP_TESTING_SKILL, RETIRED_CAST_SKILL,
+    RETIRED_NOTIFY_SKILL, RETIRED_OFFLOAD_SKILL, SkillRootLease, bind_prepared_skill_root, bind_skill_roots,
+    release_skill_roots, remove_horizon_skill_dir,
 };
 
 struct EmbeddedFile {
@@ -38,6 +38,13 @@ const CLAUDE_PLUGIN_FILES: &[EmbeddedFile] = &[
         content: include_str!(concat!(
             env!("OUT_DIR"),
             "/assets/plugins/claude-code/skills/horizon-browser/SKILL.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "skills/horizon-device/SKILL.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/claude-code/skills/horizon-device/SKILL.md"
         )),
     },
     EmbeddedFile {
@@ -80,6 +87,30 @@ const SPEECH_SKILL_FILES: &[EmbeddedFile] = &[
         )),
     },
 ];
+
+const DEVICE_SKILL_FILES: &[EmbeddedFile] = &[EmbeddedFile {
+    relative_path: "SKILL.md",
+    content: include_str!(concat!(
+        env!("OUT_DIR"),
+        "/assets/plugins/codex/skills/horizon-device/SKILL.md"
+    )),
+}];
+
+fn validate_device_skill(dir: &Path) -> io::Result<()> {
+    mcp_skills::validate_skill_files(dir, DEVICE_SKILL_FILES)
+}
+
+fn install_device_skill(dir: &Path) -> io::Result<()> {
+    if dir.try_exists()? {
+        return Ok(());
+    }
+    let parent = dir
+        .parent()
+        .ok_or_else(|| io::Error::other("skill directory has no parent"))?;
+    let staging = tempfile::Builder::new().prefix(".horizon-device-").tempdir_in(parent)?;
+    sync_plugin_files(staging.path(), DEVICE_SKILL_FILES)?;
+    std::fs::rename(staging.path(), dir)
+}
 
 /// `$HOME`-relative skill roots that held `horizon-notify` while it was
 /// installed. The skill is retired; each copy is removed once no older Horizon
@@ -151,6 +182,25 @@ impl AgentPluginHostLease {
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "agent plugin host directory has no name"))?;
         self.skill_roots = bind_skill_roots(host_id, dirs, extra_cleanup);
         Ok(())
+    }
+
+    fn bind_grok_device_skill(&mut self, grok_root: &Path, browser_bound: bool) {
+        let Some(host_id) = self.host_dir.file_name() else {
+            return;
+        };
+        let device_dir = grok_root.join("skills").join(HORIZON_DEVICE_SKILL);
+        match bind_prepared_skill_root(host_id, device_dir.clone(), validate_device_skill, || {
+            if browser_bound {
+                validate_device_skill(&device_dir)?;
+                install_device_skill(&device_dir)?;
+            }
+            Ok(())
+        }) {
+            Ok(device_lease) => self.skill_roots.push(device_lease),
+            Err(error) => {
+                tracing::warn!(path = %device_dir.display(), %error, "Grok device skill unavailable; preserving existing content");
+            }
+        }
     }
 
     fn covers_skill_dir(&self, skill_dir: &Path) -> bool {
@@ -230,6 +280,7 @@ pub(crate) fn install_agent_plugins(
         match grok_mcp::bind_browser_skill(&root, manifest::host_instance().as_ref(), browser_host) {
             Ok(roots) => {
                 lease.skill_roots.extend(roots);
+                lease.bind_grok_device_skill(&root, true);
                 let dirs = mcp_skills::MCP_SKILLS
                     .iter()
                     .map(|skill| root.join("skills").join(skill.name))
@@ -240,6 +291,7 @@ pub(crate) fn install_agent_plugins(
             }
             Err(error) => {
                 tracing::warn!(%error, "Grok browser integration unavailable; preserving existing settings");
+                lease.bind_grok_device_skill(&root, false);
             }
         }
     }
@@ -274,6 +326,7 @@ pub(crate) fn release_held_agent_plugin_host() {
 
 pub(crate) fn exit_after_releasing_plugins(code: i32) -> ! {
     crate::screenshot::clear_exports();
+    crate::device_widget::clear_recordings();
     release_held_agent_plugin_host();
     std::process::exit(code);
 }
@@ -395,9 +448,12 @@ fn install_agent_plugins_impl(
     )?);
     remove_horizon_skill_dir(&horizon_home.codex_integrations_dir().join(RETIRED_NOTIFY_SKILL));
     remove_horizon_skill_dir(&horizon_home.codex_integrations_dir().join(RETIRED_CAST_SKILL));
-    remove_horizon_skill_dir(&horizon_home.codex_integrations_dir().join(RETIRED_DEVICE_SKILL));
     remove_horizon_skill_dir(&horizon_home.codex_integrations_dir().join(RETIRED_APP_TESTING_SKILL));
     updated_files += sync_plugin_files(&horizon_home.codex_browser_skill_dir(), BROWSER_SKILL_FILES)?;
+    updated_files += sync_plugin_files(
+        &horizon_home.codex_integrations_dir().join(HORIZON_DEVICE_SKILL),
+        DEVICE_SKILL_FILES,
+    )?;
     updated_files += sync_plugin_files(
         &horizon_home.codex_integrations_dir().join(HORIZON_SPEECH_SKILL),
         SPEECH_SKILL_FILES,
@@ -405,11 +461,15 @@ fn install_agent_plugins_impl(
 
     if let Some(grok_root) = provider_home(grok_home, user_home, ".grok") {
         let browser_dir = grok_root.join("skills").join(HORIZON_BROWSER_SKILL);
+        let device_dir = grok_root.join("skills").join(HORIZON_DEVICE_SKILL);
         if skill_dir_is_leased(lease, &browser_dir) {
             match grok_mcp::register(&grok_root, entry.browser_host) {
                 Ok(changed) => {
                     updated_files += usize::from(changed);
                     updated_files += sync_plugin_files(&browser_dir, BROWSER_SKILL_FILES)?;
+                    if skill_dir_is_leased(lease, &device_dir) {
+                        updated_files += sync_plugin_files(&device_dir, DEVICE_SKILL_FILES)?;
+                    }
                 }
                 Err(error) => {
                     tracing::warn!(%error, "Grok browser integration unavailable; preserving existing settings");
@@ -419,9 +479,13 @@ fn install_agent_plugins_impl(
     }
     if let Some(codex_root) = provider_home(codex_home, user_home, ".codex") {
         let browser_dir = codex_root.join("skills").join(HORIZON_BROWSER_SKILL);
+        let device_dir = codex_root.join("skills").join(HORIZON_DEVICE_SKILL);
         let speech_dir = codex_root.join("skills").join(HORIZON_SPEECH_SKILL);
         if skill_dir_is_leased(lease, &browser_dir) {
             updated_files += sync_plugin_files(&browser_dir, BROWSER_SKILL_FILES)?;
+        }
+        if skill_dir_is_leased(lease, &device_dir) {
+            updated_files += sync_plugin_files(&device_dir, DEVICE_SKILL_FILES)?;
         }
         if skill_dir_is_leased(lease, &speech_dir) {
             updated_files += sync_plugin_files(&speech_dir, SPEECH_SKILL_FILES)?;
@@ -448,6 +512,7 @@ fn user_skill_lease_dirs(user_home: Option<&Path>, codex_home: Option<&Path>) ->
     let mut dirs = Vec::new();
     if let Some(codex_root) = provider_home(codex_home, user_home, ".codex") {
         dirs.push(codex_root.join("skills").join(HORIZON_BROWSER_SKILL));
+        dirs.push(codex_root.join("skills").join(HORIZON_DEVICE_SKILL));
         dirs.push(codex_root.join("skills").join(HORIZON_SPEECH_SKILL));
         dirs.extend(
             mcp_skills::MCP_SKILLS
@@ -472,14 +537,12 @@ fn user_skill_cleanup_dirs(
     if let Some(root) = provider_home(grok_home, user_home, ".grok") {
         dirs.push(root.join("skills").join(RETIRED_NOTIFY_SKILL));
         dirs.push(root.join("skills").join(RETIRED_CAST_SKILL));
-        dirs.push(root.join("skills").join(RETIRED_DEVICE_SKILL));
         dirs.push(root.join("skills").join(RETIRED_APP_TESTING_SKILL));
     }
     if let Some(root) = provider_home(codex_home, user_home, ".codex") {
         dirs.push(root.join("skills").join(RETIRED_NOTIFY_SKILL));
         dirs.push(root.join("skills").join(RETIRED_OFFLOAD_SKILL));
         dirs.push(root.join("skills").join(RETIRED_CAST_SKILL));
-        dirs.push(root.join("skills").join(RETIRED_DEVICE_SKILL));
         dirs.push(root.join("skills").join(RETIRED_APP_TESTING_SKILL));
     }
     dirs
@@ -565,11 +628,12 @@ mod tests {
     use horizon_core::HorizonHome;
 
     use super::{
-        AgentMcpEntry, AgentPluginHostLease, BROWSER_SKILL_FILES, EmbeddedFile, HORIZON_BROWSER_SKILL,
-        HORIZON_SPEECH_SKILL, RETIRED_DEVICE_SKILL, RETIRED_NOTIFY_SKILL, RETIRED_NOTIFY_SKILL_ROOTS,
-        SPEECH_SKILL_FILES, abandoned_user_skill_dirs, agent_plugin_host_lock_path, claude_mcp_config,
-        install_agent_plugins_impl, open_lock_file, prune_stale_agent_plugin_hosts, sync_file_if_changed,
-        sync_leased_user_skills, sync_plugin_files, user_skill_cleanup_dirs, user_skill_dir, user_skill_lease_dirs,
+        AgentMcpEntry, AgentPluginHostLease, BROWSER_SKILL_FILES, DEVICE_SKILL_FILES, EmbeddedFile,
+        HORIZON_BROWSER_SKILL, HORIZON_DEVICE_SKILL, HORIZON_SPEECH_SKILL, RETIRED_NOTIFY_SKILL,
+        RETIRED_NOTIFY_SKILL_ROOTS, SPEECH_SKILL_FILES, abandoned_user_skill_dirs, agent_plugin_host_lock_path,
+        claude_mcp_config, install_agent_plugins_impl, open_lock_file, prune_stale_agent_plugin_hosts,
+        sync_file_if_changed, sync_leased_user_skills, sync_plugin_files, user_skill_cleanup_dirs, user_skill_dir,
+        user_skill_lease_dirs,
     };
 
     fn write_skill_dir(path: &Path, body: &str) {
@@ -591,7 +655,7 @@ mod tests {
         let abandoned = abandoned_user_skill_dirs(home);
 
         assert!(dirs.contains(&home.join(".codex/skills/horizon-browser")));
-        assert!(!dirs.contains(&home.join(".codex/skills/horizon-device")));
+        assert!(dirs.contains(&home.join(".codex/skills/horizon-device")));
         assert!(!dirs.contains(&home.join(".grok/skills/horizon-device")));
         assert!(dirs.contains(&home.join(".codex/skills/horizon-speech")));
         assert!(!dirs.contains(&home.join(".claude/skills/horizon-speech")));
@@ -806,13 +870,13 @@ mod tests {
             &user_home.join(".kilocode/skills/horizon-browser/SKILL.md"),
             "browser MCP skill must not be exported to agents without Horizon MCP injection",
         );
-        assert_skill_absent(
+        assert_installed_skill(
             &user_home.join(".codex/skills/horizon-device/SKILL.md"),
-            "retired device skill must not be installed",
+            DEVICE_SKILL_FILES[0].content,
         );
-        assert_skill_absent(
+        assert_installed_skill(
             &user_home.join(".grok/skills/horizon-device/SKILL.md"),
-            "retired device skill must not be installed",
+            DEVICE_SKILL_FILES[0].content,
         );
         assert!(
             user_home.join(".grok/skills/horizon-browser/SKILL.md").exists(),
@@ -825,13 +889,14 @@ mod tests {
                 .exists()
         );
         assert!(
-            !horizon_home
+            horizon_home
                 .codex_integrations_dir()
-                .join(RETIRED_DEVICE_SKILL)
+                .join(HORIZON_DEVICE_SKILL)
+                .join("SKILL.md")
                 .exists()
         );
         assert!(!claude_plugin_dir.join("skills/horizon-notify").exists());
-        assert!(!claude_plugin_dir.join("skills/horizon-device").exists());
+        assert!(claude_plugin_dir.join("skills/horizon-device/SKILL.md").exists());
         assert_browser_skill_contents();
         let mcp_config = std::fs::read_to_string(claude_plugin_dir.join(".mcp.json"))
             .expect("Claude MCP config should be installed");

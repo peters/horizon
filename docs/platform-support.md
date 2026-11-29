@@ -17,7 +17,7 @@ workflow or document that causes a limit. The "Unknown" section lists the items
 that no test examines.
 
 The latest release, v0.2.7 from 2 August 2026, is older than this code. It
-does not have browser panels, clouds or tailnets. The
+does not have browser panels, Device panels, clouds or tailnets. The
 tables describe a source build from `main`.
 
 Many functions work on Linux only. If you change the platform support of a
@@ -44,7 +44,8 @@ function, update this document in the same PR.
 | File drops into local Chromium and Firefox panels | Yes | Not tested |
 | Passkey bridge in local Chromium and Firefox panels | Yes | Not tested |
 | BrowserStack browsers and phones | Yes | Yes |
-| Remote Hosts: SSH and Tailscale | Yes | Yes |
+| Device panels (VNC viewer) | Yes | Yes |
+| Remote Hosts: SSH, VNC and Tailscale | Yes | Yes |
 | Native image paste into a terminal | Yes | Partial (note 2) |
 | Panel screenshot and image copy | Yes | Yes |
 
@@ -99,8 +100,8 @@ through `$SHELL -ic` (`crates/horizon-core/src/panel/spawn.rs:616`).
 
 ## Agent skills
 
-Horizon installs the `horizon-browser` and `horizon-speech` skills on both
-platforms.
+Horizon installs the `horizon-browser`, `horizon-device`, `horizon-cloud` and
+`horizon-speech` skills on both platforms.
 
 ## Unknown
 

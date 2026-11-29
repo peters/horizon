@@ -875,61 +875,88 @@ mod tests {
     #[test]
     fn agent_child_creation_preserves_presets_and_neighbors_inside_cloud_bounds() {
         for preset in horizon_core::WorkspaceLayout::ALL {
-            let kind = PanelKind::Browser;
-            let (temp, mut app) = test_app();
-            let ws = app.board.create_workspace_at("Cloud", [0.0, 0.0]);
-            let editor = |position| PanelOptions {
-                kind: PanelKind::Editor,
-                position: Some(position),
-                size: Some([120.0, 100.0]),
-                ..PanelOptions::default()
-            };
-            let actor = app.board.create_panel(editor([14.0, 84.0]), ws).unwrap();
-            let ordinary = app.board.create_panel(editor([20.0, 1100.0]), ws).unwrap();
-            let local = app.board.workspace(ws).unwrap().local_id.clone();
-            let mut group = CloudGroup::new(1, "Cloud".into(), local, temp.path().into(), [0.0, 0.0]);
-            // Manual placement, so the child keeps the cloud's next free slot.
-            group.layout = None;
-            group.size = [1800.0, 900.0];
-            group.attach(&mut app.board, actor);
-            app.cloud_prototype.groups = CloudGroups(vec![group]);
-            app.sync_board_cloud_groups();
-            app.board.arrange_workspace(ws, preset);
-            let frame = app.board.workspace_frame_rect(ws).unwrap();
-            let neighbor = app.board.create_workspace_at("Neighbor", [frame[2] + 64.0, 0.0]);
-            let before = app.board.panel(ordinary).unwrap().layout;
-            let neighbor_before = app.board.workspace(neighbor).unwrap().position;
-            let expected = app.cloud_prototype.groups.0[0].next_position(&app.board);
-            let child = app
-                .create_agent_child_panel(
-                    PanelOptions {
-                        kind,
-                        command: Some("about:blank".into()),
-                        ..PanelOptions::default()
-                    },
-                    ws,
-                    actor,
-                )
-                .unwrap();
-            assert_eq!(app.board.workspace(ws).unwrap().layout, Some(preset));
-            assert_eq!(
-                app.board.panel(ordinary).unwrap().layout.position.map(f32::to_bits),
-                before.position.map(f32::to_bits)
-            );
-            assert_eq!(
-                app.board.panel(ordinary).unwrap().layout.size.map(f32::to_bits),
-                before.size.map(f32::to_bits)
-            );
-            assert_eq!(
-                app.board.workspace(neighbor).unwrap().position.map(f32::to_bits),
-                neighbor_before.map(f32::to_bits)
-            );
-            assert_eq!(
-                app.board.panel(child).unwrap().layout.position.map(f32::to_bits),
-                expected.map(f32::to_bits)
-            );
-            assert!(app.cloud_prototype.groups.contains_panel(&app.board, child));
-            assert!(app.board.cloud_groups.contains_panel(&app.board, child));
+            for kind in [PanelKind::Browser, PanelKind::Device] {
+                let (temp, mut app) = test_app();
+                let ws = app.board.create_workspace_at("Cloud", [0.0, 0.0]);
+                let editor = |position| PanelOptions {
+                    kind: PanelKind::Editor,
+                    position: Some(position),
+                    size: Some([120.0, 100.0]),
+                    ..PanelOptions::default()
+                };
+                let actor = app.board.create_panel(editor([14.0, 84.0]), ws).unwrap();
+                let ordinary = app.board.create_panel(editor([20.0, 1100.0]), ws).unwrap();
+                let local = app.board.workspace(ws).unwrap().local_id.clone();
+                let mut group = CloudGroup::new(1, "Cloud".into(), local, temp.path().into(), [0.0, 0.0]);
+                // Manual placement, so the child keeps the cloud's next free slot.
+                group.layout = None;
+                group.size = [1800.0, 900.0];
+                group.attach(&mut app.board, actor);
+                app.cloud_prototype.groups = CloudGroups(vec![group]);
+                app.sync_board_cloud_groups();
+                app.board.arrange_workspace(ws, preset);
+                let frame = app.board.workspace_frame_rect(ws).unwrap();
+                let neighbor = app.board.create_workspace_at("Neighbor", [frame[2] + 64.0, 0.0]);
+                let before = app.board.panel(ordinary).unwrap().layout;
+                let neighbor_before = app.board.workspace(neighbor).unwrap().position;
+                let expected = app.cloud_prototype.groups.0[0].next_position(&app.board);
+                let child = app
+                    .create_agent_child_panel(
+                        PanelOptions {
+                            kind,
+                            command: Some(
+                                if kind == PanelKind::Device {
+                                    "127.0.0.1:5900"
+                                } else {
+                                    "about:blank"
+                                }
+                                .into(),
+                            ),
+                            ..PanelOptions::default()
+                        },
+                        ws,
+                        actor,
+                    )
+                    .unwrap();
+                assert_eq!(app.board.workspace(ws).unwrap().layout, Some(preset));
+                assert_eq!(
+                    app.board.panel(ordinary).unwrap().layout.position.map(f32::to_bits),
+                    before.position.map(f32::to_bits)
+                );
+                assert_eq!(
+                    app.board.panel(ordinary).unwrap().layout.size.map(f32::to_bits),
+                    before.size.map(f32::to_bits)
+                );
+                assert_eq!(
+                    app.board.workspace(neighbor).unwrap().position.map(f32::to_bits),
+                    neighbor_before.map(f32::to_bits)
+                );
+                assert_eq!(
+                    app.board.panel(child).unwrap().layout.position.map(f32::to_bits),
+                    expected.map(f32::to_bits)
+                );
+                assert!(app.cloud_prototype.groups.contains_panel(&app.board, child));
+                assert!(app.board.cloud_groups.contains_panel(&app.board, child));
+                let count = app.board.panels.len();
+                assert!(
+                    app.create_agent_child_panel(
+                        PanelOptions {
+                            kind: PanelKind::Device,
+                            command: Some("invalid-endpoint".into()),
+                            ..PanelOptions::default()
+                        },
+                        ws,
+                        actor
+                    )
+                    .is_err()
+                );
+                assert_eq!(app.board.panels.len(), count);
+                assert_eq!(app.board.workspace(ws).unwrap().layout, Some(preset));
+                assert_eq!(
+                    app.board.workspace(neighbor).unwrap().position.map(f32::to_bits),
+                    neighbor_before.map(f32::to_bits)
+                );
+            }
         }
     }
     #[test]
@@ -1019,8 +1046,8 @@ mod tests {
                 }
                 app.create_agent_child_panel(
                     PanelOptions {
-                        kind: PanelKind::Browser,
-                        command: Some("about:blank".into()),
+                        kind: PanelKind::Device,
+                        command: Some("127.0.0.1:5900".into()),
                         ..PanelOptions::default()
                     },
                     ws,

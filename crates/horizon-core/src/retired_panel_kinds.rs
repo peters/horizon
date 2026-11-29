@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use serde_yaml::Value;
 
 /// Panel kinds that a later release removed, as they appear in YAML or JSON.
-const RETIRED: [&str; 3] = ["upkeep", "setup_board", "device"];
+const RETIRED: [&str; 2] = ["upkeep", "setup_board"];
 
 const KIND: &str = "kind";
 
@@ -151,26 +151,6 @@ workspaces:
     }
 
     #[test]
-    fn a_device_panel_and_preset_go_and_the_others_stay() {
-        let content = "\
-presets:
-- name: Lab VNC
-  kind: device
-- name: Shell
-  kind: shell
-workspaces:
-- name: Work
-  panels:
-  - kind: device
-  - kind: shell
-";
-        let scrubbed = without_retired(content);
-        assert!(!scrubbed.contains("device"), "{scrubbed}");
-        assert!(scrubbed.contains("name: Shell"), "{scrubbed}");
-        assert!(scrubbed.contains("kind: shell"), "{scrubbed}");
-    }
-
-    #[test]
     fn a_setup_board_panel_goes_and_the_others_stay() {
         let content = "\
 workspaces:
@@ -199,11 +179,10 @@ workspaces:
     }
 
     #[test]
-    fn json_device_and_upkeep_entries_go_and_the_others_stay() {
-        let content =
-            r#"[{"name":"Lab VNC","kind":"device"},{"name":"Upkeep","kind":"upkeep"},{"name":"Shell","kind":"shell"}]"#;
+    fn json_setup_board_and_upkeep_entries_go_and_the_others_stay() {
+        let content = r#"[{"name":"Setup","kind":"setup_board"},{"name":"Upkeep","kind":"upkeep"},{"name":"Shell","kind":"shell"}]"#;
         let scrubbed = without_retired_json(content);
-        assert!(!scrubbed.contains("device"), "{scrubbed}");
+        assert!(!scrubbed.contains("setup_board"), "{scrubbed}");
         assert!(!scrubbed.contains("upkeep"), "{scrubbed}");
         assert!(scrubbed.contains("Shell"), "{scrubbed}");
     }

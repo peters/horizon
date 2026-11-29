@@ -180,7 +180,7 @@ fn a_saved_file_is_written_where_the_store_says() {
 }
 
 #[test]
-fn a_store_with_retired_device_presets_and_panels_loads_cleanly() {
+fn a_store_with_retired_setup_board_presets_and_panels_loads_cleanly() {
     let root = tempfile::tempdir().expect("temp dir");
     let store = store_in(root.path());
     store.save(&Config::default(), None).expect("save");
@@ -188,15 +188,15 @@ fn a_store_with_retired_device_presets_and_panels_loads_cleanly() {
     connection
         .execute(
             "UPDATE settings SET data = ?1 WHERE section = 'presets'",
-            [r#"[{"name":"Lab VNC","kind":"device","command":"127.0.0.1:5900"},{"name":"Shell","kind":"shell"}]"#],
+            [r#"[{"name":"Setup","kind":"setup_board"},{"name":"Shell","kind":"shell"}]"#],
         )
-        .expect("inject retired device preset");
+        .expect("inject retired setup_board preset");
     connection
         .execute(
             "UPDATE settings SET data = ?1 WHERE section = 'workspaces'",
-            [r#"[{"name":"Work","terminals":[{"name":"Lab","kind":"device","command":"127.0.0.1:5900"},{"name":"Shell","kind":"shell"}]}]"#],
+            [r#"[{"name":"Work","terminals":[{"name":"Setup","kind":"setup_board"},{"name":"Shell","kind":"shell"}]}]"#],
         )
-        .expect("inject retired device workspace panel");
+        .expect("inject retired setup_board workspace panel");
     drop(connection);
 
     let stored = store.load().expect("store loads without damage").expect("exists");

@@ -221,21 +221,20 @@ mod tests {
     }
 
     #[test]
-    fn retired_device_presets_and_workspace_panels_are_dropped_on_decode() {
+    fn retired_setup_board_presets_and_workspace_panels_are_dropped_on_decode() {
         let config = Config::default();
         let mut stored = rows(&config);
         stored.insert(
             "presets".to_string(),
-            r#"[{"name":"Lab VNC","kind":"device","command":"127.0.0.1:5900"},{"name":"Shell","kind":"shell"}]"#
-                .to_string(),
+            r#"[{"name":"Setup","kind":"setup_board"},{"name":"Shell","kind":"shell"}]"#.to_string(),
         );
         stored.insert(
             "workspaces".to_string(),
-            r#"[{"name":"Work","terminals":[{"name":"Lab","kind":"device","command":"127.0.0.1:5900"},{"name":"Shell","kind":"shell"}]}]"#
+            r#"[{"name":"Work","terminals":[{"name":"Setup","kind":"setup_board"},{"name":"Shell","kind":"shell"}]}]"#
                 .to_string(),
         );
 
-        let decoded = decode(&stored).expect("retired device entries decode cleanly");
+        let decoded = decode(&stored).expect("retired setup_board entries decode cleanly");
 
         assert_eq!(decoded.presets.len(), 1);
         assert_eq!(decoded.presets[0].name, "Shell");

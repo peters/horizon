@@ -980,19 +980,19 @@ mod tests {
             }]
         };
 
-        let mut presets = vec![preset("Browser: lab", PanelKind::Browser, Some("https://example.com"))];
+        let mut presets = vec![preset("VNC: lab", PanelKind::Device, Some("127.0.0.1:5900"))];
         merge_discovered_ssh_presets(&mut presets, discovered());
         assert_eq!(
             presets.iter().map(|preset| preset.name.as_str()).collect::<Vec<_>>(),
-            vec!["Browser: lab", "SSH: lab"],
-            "a non-SSH preset is a different panel from the discovered terminal"
+            vec!["VNC: lab", "SSH: lab"],
+            "a Device preset is a different panel from the discovered terminal"
         );
 
         let mut presets = vec![preset("Lab shell", PanelKind::Ssh, None)];
         merge_discovered_ssh_presets(&mut presets, discovered());
         assert_eq!(presets.len(), 1, "an SSH preset for the same target still stands in");
 
-        let mut presets = vec![preset("ssh: LAB", PanelKind::Browser, Some("https://example.com"))];
+        let mut presets = vec![preset("ssh: LAB", PanelKind::Device, Some("127.0.0.1:5900"))];
         merge_discovered_ssh_presets(&mut presets, discovered());
         assert_eq!(
             presets.len(),

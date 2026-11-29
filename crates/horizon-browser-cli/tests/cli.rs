@@ -906,7 +906,7 @@ fn mcp_subcommand_negotiates_and_publishes_the_browser_contract() {
         "method": "tools/list",
         "params": {}
     }));
-    assert_eq!(tools["result"]["tools"].as_array().map(Vec::len), Some(41));
+    assert_eq!(tools["result"]["tools"].as_array().map(Vec::len), Some(42));
     assert!(tools.to_string().contains("browser_downloads"));
     assert!(tools.to_string().contains("cloud_create"));
     assert!(tools.to_string().contains("cloud_delete"));

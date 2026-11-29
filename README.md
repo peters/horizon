@@ -31,6 +31,7 @@
   <a href="#keyboard-and-mouse">Shortcuts</a> ·
   <a href="#configuration">Config</a> ·
   <a href="#browse-any-website">Browse</a> ·
+  <a href="#watch-an-app-over-vnc">VNC</a> ·
   <a href="#browser-panels">Browser reference</a> ·
   <a href="#speech-input-opt-in">Speech</a>
 </p>
@@ -39,7 +40,7 @@
 
 ## Why Horizon?
 
-Tabbed terminals hide your work. Tiled terminals box you in. **Horizon gives you a canvas** — an infinite 2D surface where every terminal, agent, browser, and editor lives as a panel you can place, resize, and group.
+Tabbed terminals hide your work. Tiled terminals box you in. **Horizon gives you a canvas** — an infinite 2D surface where every terminal, agent, browser, VNC desktop, and editor lives as a panel you can place, resize, and group.
 
 Think of it as a whiteboard for live sessions, with a structured workflow on top: color-coded workspaces, preset panels, a command palette, and fit-to-workspace whenever you want a clean overview.
 
@@ -86,6 +87,7 @@ Workspaces stay visible. There are no hidden tabs. If something is off-screen, p
 | `git_changes` | Changed files, diffs, and hunks for the workspace repo |
 | `usage` | Token spend across agent panels |
 | `command` | Run an arbitrary command as a panel |
+| `device` | Native VNC view of a loopback desktop, or of a remote desktop reached through an SSH tunnel (the host's key must already be trusted, for example by opening it over SSH once). Read-only until you turn **Interact** on, which sends your mouse and keyboard to that desktop |
 
 ---
 
@@ -100,7 +102,7 @@ You do not need a config file to start. Launch Horizon, then:
 5. Press **Ctrl+Shift+K** again. Type a workspace name, a panel title, `@` for panels only, or `>` for presets and actions.
 6. Close Horizon. Reopen it tomorrow — the session, layout, canvas pan/zoom, and terminal history are still there.
 
-Once that loop is familiar, the rest is optional: **New** in the sidebar for an empty workspace, **Ctrl+Shift+H** for SSH/Tailscale hosts, the workspace **Detach** control for a dedicated window, a [Browser panel](#browse-any-website) for any site on this machine or on BrowserStack, or Settings (**Ctrl+Shift+,**) to change settings in YAML form with the canvas still visible behind it.
+Once that loop is familiar, the rest is optional: **New** in the sidebar for an empty workspace, **Ctrl+Shift+H** for SSH/Tailscale hosts, the workspace **Detach** control for a dedicated window, a [Browser panel](#browse-any-website) for any site on this machine or on BrowserStack, a [Device panel](#watch-an-app-over-vnc) for each VNC desktop you want to watch, or Settings (**Ctrl+Shift+,**) to change settings in YAML form with the canvas still visible behind it.
 
 ---
 
@@ -236,7 +238,7 @@ To update a downloaded copy, download the new release and replace the executable
 
 Release builds don't include [speech input](#speech-input-opt-in). Build from source if you want dictation.
 
-The latest release (v0.2.7, August 2026) predates browser panels and cloud workspaces. Until the next release, [build from source](#build-from-source) to get them.
+The latest release (v0.2.7, August 2026) predates browser panels, Device panels and cloud workspaces. Until the next release, [build from source](#build-from-source) to get them.
 
 ### What works where
 
@@ -244,7 +246,7 @@ Horizon runs on Linux and macOS, and some features are Linux-only today:
 
 | | Linux | macOS |
 |:--|:--|:--|
-| Board, shell and browser panels | ✓ | ✓ |
+| Board, shell, browser and Device (VNC) panels | ✓ | ✓ |
 | Coding-agent panels | ✓ | ✓ |
 | Safari browser panels | — | ✓ |
 | Cloud workspaces | ✓ | ✓ |
@@ -739,6 +741,26 @@ cargo build -p horizon-browser-cli
 target/debug/horizon-browser "Go to example.com, extract the heading, save to heading.txt"
 target/debug/horizon-browser run browser-job.json --output browser-report.json
 target/debug/horizon-browser mcp --backend firefox --visible
+```
+
+---
+
+## Watch an app over VNC
+
+A Device panel (`kind: device`) connects to a loopback VNC server or to a remote desktop reached through an SSH tunnel (`ssh -W`), powered by `appctl-vnc` from [`peters/appctl`](https://github.com/peters/appctl).
+
+1. Start a VNC server on `127.0.0.1:5900` (or `[::1]:5900`) that accepts shared connections without a VNC password. For a remote machine, press **Ctrl+Shift+H**, switch to **VNC**, and open the host — Horizon runs `ssh -W 127.0.0.1:<port>` and requires the host key to already be trusted in `known_hosts`.
+2. The picture starts read-only. Turn **Interact** on in the panel you want to drive, then click the image. Your mouse and keyboard go to that desktop until you click outside the image or turn **Interact** off. Agents leave **Interact** off.
+3. **View controls** on the panel choose **Fit** or **1:1**, a crop, and local frame-rate and image-size limits. After Horizon restarts, a restored Device panel stays disconnected until you press **Reconnect**.
+4. An agent in the workspace can open and inspect viewers with the `device_panel` MCP tool (`create`, `list`, `inspect`, `screenshot`, `video`, `visibility`, `reveal`, `reconnect`, `close`). Standalone desktop input and native app testing live in [`peters/appctl`](https://github.com/peters/appctl).
+
+```yaml
+workspaces:
+  - name: App under test
+    terminals:
+      - name: Desktop
+        kind: device
+        command: 127.0.0.1:5900
 ```
 
 ---

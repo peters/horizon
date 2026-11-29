@@ -141,13 +141,13 @@ impl RemoteHost {
         }
         self.holds.answer();
         self.usage.answer(&self.config, &self.host, &self.actor);
-        if let Ok(requests) = manifest::screenshot::claim(&self.host) {
+        if let Ok(requests) = manifest::device::claim(&self.host) {
             for request in requests {
-                let outcome = manifest::screenshot::Outcome::failed(
-                    "screenshot_requires_horizon",
-                    "A standalone remote host does not support browser_screenshot.",
+                let outcome = manifest::device::Outcome::failed(
+                    "viewer_requires_horizon",
+                    "A standalone host has no Horizon window to show a device viewer.",
                 );
-                let _ = manifest::screenshot::complete(&request, outcome);
+                let _ = manifest::device::complete(&request, outcome);
             }
         }
     }

@@ -61,6 +61,7 @@ pub enum PanelKind {
     GitChanges,
     Usage,
     Browser,
+    Device,
 }
 
 impl PanelKind {
@@ -74,7 +75,7 @@ impl PanelKind {
     /// panels insert at the caret; browser panels dispatch through CDP.
     #[must_use]
     pub const fn accepts_text_input(self) -> bool {
-        !matches!(self, Self::GitChanges | Self::Usage)
+        !matches!(self, Self::GitChanges | Self::Usage | Self::Device)
     }
 
     #[must_use]
@@ -101,6 +102,7 @@ impl PanelKind {
             Self::GitChanges => "Git Changes",
             Self::Usage => "Usage",
             Self::Browser => "Browser",
+            Self::Device => "Device",
             Self::Codex | Self::Claude | Self::OpenCode | Self::Gemini | Self::KiloCode | Self::Pi | Self::Grok => {
                 unreachable!()
             }
@@ -135,6 +137,8 @@ impl Default for PanelLayout {
 }
 
 pub struct PanelOptions {
+    pub device_identity: Option<crate::browser::manifest::device::DeviceIdentity>,
+    pub device_input: crate::DeviceInput,
     pub name: Option<String>,
     /// Whether `name` was explicitly chosen by the user. `None` preserves
     /// the legacy behavior of treating every supplied name as custom.
@@ -191,6 +195,8 @@ pub struct PanelOptions {
 impl Default for PanelOptions {
     fn default() -> Self {
         Self {
+            device_identity: None,
+            device_input: crate::DeviceInput::default(),
             name: None,
             name_is_custom: None,
             command: None,
@@ -278,6 +284,7 @@ pub struct Panel {
     pub content: PanelContent,
     /// Preserve browser identity while an inert restore placeholder awaits its remote worker.
     pub(crate) disconnected_browser_profile: Option<crate::runtime_state::BrowserProfileState>,
+    pub(crate) disconnected_device_identity: Option<crate::browser::manifest::device::DeviceIdentity>,
     /// What this panel says while its cloud does not run it; `None` for any other panel.
     cloud_wait: Option<CloudWait>,
     pub session_binding: Option<AgentSessionBinding>,
@@ -404,6 +411,20 @@ impl Panel {
         self.content.browser_mut()
     }
 
+    /// The read-only device viewer target, when this is a device panel.
+    #[must_use]
+    pub fn device(&self) -> Option<&crate::DevicePanelState> {
+        self.content.device()
+    }
+
+    /// Supplied machine labels survive an inert cloud restore placeholder.
+    #[must_use]
+    pub fn device_identity(&self) -> Option<&crate::browser::manifest::device::DeviceIdentity> {
+        self.device()
+            .and_then(|device| device.identity.as_ref())
+            .or(self.disconnected_device_identity.as_ref())
+    }
+
     /// Convenience accessor for the git changes content (if this panel holds one).
     #[must_use]
     pub fn git_changes(&self) -> Option<&DiffViewer> {
@@ -444,6 +465,7 @@ impl Panel {
             content,
             transient: false,
             disconnected_browser_profile: None,
+            disconnected_device_identity: None,
             cloud_wait: None,
             session_binding: None,
             template: None,
@@ -735,7 +757,10 @@ impl Panel {
         match &mut self.content {
             PanelContent::Terminal(terminal) => terminal.request_shutdown(),
             PanelContent::Editor(editor) => editor.save_if_dirty(),
-            PanelContent::GitChanges(_) | PanelContent::Usage(_) | PanelContent::Parked(_) => {}
+            PanelContent::GitChanges(_)
+            | PanelContent::Usage(_)
+            | PanelContent::Device(_)
+            | PanelContent::Parked(_) => {}
             PanelContent::Browser(browser) => browser.request_shutdown(),
         }
     }
@@ -759,7 +784,10 @@ impl Panel {
                 editor.save_if_dirty();
                 true
             }
-            PanelContent::GitChanges(_) | PanelContent::Usage(_) | PanelContent::Parked(_) => true,
+            PanelContent::GitChanges(_)
+            | PanelContent::Usage(_)
+            | PanelContent::Device(_)
+            | PanelContent::Parked(_) => true,
             PanelContent::Browser(browser) => browser.shutdown_with_timeout(timeout),
         }
     }
@@ -772,7 +800,10 @@ impl Panel {
                 editor.save_if_dirty();
                 true
             }
-            PanelContent::GitChanges(_) | PanelContent::Usage(_) | PanelContent::Parked(_) => true,
+            PanelContent::GitChanges(_)
+            | PanelContent::Usage(_)
+            | PanelContent::Device(_)
+            | PanelContent::Parked(_) => true,
             PanelContent::Browser(browser) => browser.shutdown_with_timeout(timeout),
         }
     }
@@ -890,6 +921,7 @@ mod tests {
             content: PanelContent::Usage(UsageDashboard::new()),
             transient: false,
             disconnected_browser_profile: None,
+            disconnected_device_identity: None,
             cloud_wait: None,
             session_binding: None,
             template: None,

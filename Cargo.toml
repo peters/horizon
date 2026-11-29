@@ -52,6 +52,8 @@ horizon-browser-routines = { path = "crates/horizon-browser-routines", version =
 horizon-core = { path = "crates/horizon-core", version = "0.2.7" }
 horizon-cursor = { path = "crates/horizon-cursor", version = "0.2.7" }
 horizon-wayland = { path = "crates/horizon-wayland", version = "0.2.7" }
+appctl-vnc = { git = "https://github.com/peters/appctl.git", rev = "23c7e60" }
+bytemuck = { version = "1.25.2", features = ["extern_crate_alloc", "must_cast"] }
 thiserror = "2.0.20"
 tracing = "0.1.44"
 # Chrome DevTools Protocol transport for browser panels. Plain ws:// to

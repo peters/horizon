@@ -86,8 +86,11 @@ shell commands, files, or other MCP servers.
   `remote_device` (model, OS version, hardware evidence), classic
   `WebDriver` and no network capture.
 - `browser_screenshot` captures the latest decoded viewport frame of a ready
-  browser panel. The camera icon on a browser panel copies the same source
-  pixels directly as an image to the host clipboard.
+  browser panel, and `device_panel` with `operation: screenshot` captures the
+  full source desktop of a connected native VNC viewer. The camera icon on a
+  browser or Device panel copies the same source pixels directly as an image to the host clipboard.
+  On a Device panel that camera, and the record icon, stay dim until the current session has a desktop frame.
+  Native Fit, crop, scale and 1:1 controls do not alter the captured desktop.
   MCP requests accept `panel_id` and optional `copy_to_clipboard` (default false).
   Results return a private PNG `path`, original `width`/`height`, and
   `clipboard_requested` (dispatch only, not an OS acknowledgement). These are
@@ -457,6 +460,195 @@ session creation does. A local standalone browser host has no remote-provider
 configuration. CLI plans invoke the same tool; see the
 [CLI usage example](../horizon-browser-cli/README.md#shared-remote-provider-usage).
 
+## Native Device viewer lifecycle
+
+New hosts include optional `diagnostics.host` in the same `device_panel` list and
+inspect responses (and the CLI plan runner's MCP results). It records the
+render-time canvas separately from `canvas_after_pass`, because minimap or
+attention navigation may change the next view after panels were drawn. Canvas
+bounds use viewport points. `viewport` distinguishes root and detached windows;
+an unrendered detached viewport reports no canvas instead of borrowing root or
+stale geometry. `exclusion` follows actual visibility, fullscreen and canvas
+clipping decisions; unknown omissions remain `unclassified`.
+
+`reveal_requests` counts accepted requests for this viewer;
+`applied_reveal_request` identifies the latest request actually applied to its
+canvas. Superseded requests can remain unapplied. `view_revision` counts observed
+viewport/canvas changes without identifying who caused them.
+`view_changed_since_reveal` means the current view differs from the applied view;
+moving away and back resets it. It is null when the required observations are
+missing. Counters are transient and reset with the viewer state.
+
+`reveal` is only for the first successful presentation of a viewer. After a
+non-discarded image has been displayed, further agent reveals return
+`navigation_preserved` immediately and leave visibility, workspace collapse,
+fullscreen, keyboard focus and canvas position unchanged. This protection
+survives reconnect and ownership transfer. Restored viewers preserve the saved
+canvas even when previous presentation history is unavailable: reconnect grants
+transport ownership, never navigation permission. A person can bring the viewer back
+through the UI. Continue background testing and inspection, and never
+close/recreate the viewer to bypass the guard.
+
+The first `reveal` answers after the host has drawn the connected image in a frame
+completed after the reveal reached the canvas, so its `image_displayed` is
+presentation evidence for that reveal. When that does not happen within three
+seconds, it answers with the latest observation instead: `presentation` and
+`host.exclusion` name what kept the viewer off screen (for example another
+panel fullscreen or the viewer outside the canvas), and `applied_reveal_request`
+shows whether the reveal reached the canvas at all. In a reveal answer,
+`image_displayed` is true only for a draw after the reveal applied: a timed-out
+or superseded answer reports false even when an earlier pass drew the viewer,
+while `presentation` still describes the latest pass. Stopped and disconnected
+viewers answer with the request, because waiting cannot draw them. A viewer closed
+while its reveal is held answers `panel_unavailable` in the same host frame, and a
+reveal superseded by another viewer's before it reached the canvas answers on the
+next host frame. A pass egui discarded is not
+presentation evidence. A session switch or host exit answers held reveals with
+`panel_unavailable`. A host that runs no UI frames cannot draw
+the viewer; it still answers when the bound expires, and omits `host` when no
+pass has run since the viewer was created.
+
+Host context describes an egui UI pass, not operating-system presentation.
+`ui_pass` is viewport-local; `discarded` samples `will_discard` at callback
+completion, before end-pass plugins. Neither host context, an applied Reveal nor
+a canvas intersection replaces `image_displayed` and advancing frame evidence.
+Older hosts omit `host`; missing context is not a diagnosis.
+
+The compact viewer summary selects the supplied machine name, hostname,
+Tailscale name, server-advertised VNC name, then local endpoint. Expand
+**Connection details** for selectable supplied labels, the local endpoint,
+server name and desktop resolution. Unknown fields are omitted.
+
+Inspect/list expose the same observed information in `server.name` and
+`server.desktop_size` (`[width, height]`). Server labels are bounded to 256
+characters and control/bidi-formatting characters are flattened. Observations remain labelled as last
+connection data after disconnect, clear on reconnect and are never persisted.
+Supplied labels persist but are not verified by the server; loopback does not
+identify the remote host and no SSH/Tailscale discovery or tunnel is created.
+
+
+Creation accepts optional creator-supplied host labels:
+
+```json
+{"operation":"create","endpoint":"127.0.0.1:5900","identity":{"machine_name":"Lab workstation","hostname":"lab-host","ip_addresses":["192.0.2.10","2001:db8::10"],"tailscale_name":"lab-host.example.ts.net"}}
+```
+
+Labels are plain text, trimmed, and limited to 256 characters each. Control and
+Unicode bidi-formatting characters are rejected; up to 16
+numeric IPv4/IPv6 addresses are accepted. Empty labels become absent values. Create,
+list and inspect return the supplied identity separately from the local VNC
+endpoint. These labels are not verified by VNC and never change routing or
+initiate host discovery. Existing endpoint-only callers remain supported.
+Supplied identity persists with the panel. Restored viewers remain stopped until
+explicitly reconnected; saved labels do not verify the machine now behind a reused port.
+The standalone device CLI controls an explicitly configured target; viewer
+creation and identity are exposed through `device_panel` on the browser MCP.
+
+
+`device_panel` manages native VNC viewers in the caller's current Horizon
+workspace. It does not forward input or provision a desktop: a person can turn
+the viewer's Interact toggle on in the UI, but no tool operation can. Use the
+standalone device CLI/MCP with an explicitly configured isolated target for input.
+
+```json
+{"operation":"create","endpoint":"127.0.0.1:5900"}
+{"operation":"create","endpoint":"127.0.0.1:5900","ssh":{"host":"lab","user":"deploy","port":2222}}
+{"operation":"list"}
+{"operation":"inspect","panel_id":"<returned id>"}
+{"operation":"visibility","panel_id":"<returned id>","visible":false}
+{"operation":"reconnect","panel_id":"<returned id>"}
+{"operation":"close","panel_id":"<returned id>"}
+```
+
+With `ssh`, `endpoint` is the VNC address as seen from that SSH host and
+Horizon reaches it through `ssh -W` using its own SSH configuration and keys;
+the host must already be trusted in `known_hosts` (strict host-key checking is
+pinned for these routes regardless of `ssh_config`). `host` is required, `user`
+and `port` optional, and labels are limited to letters, digits, `.`, `_`, `-`
+(plus `:` in an IPv6 host), at most 253 and 64 characters. Credentials, key
+paths and ssh options are never accepted. `list` and `inspect` report `ssh`
+for tunnelled viewers.
+
+An untrusted host is a refusal, not an unreachable host. While `connection` is
+`disconnected`, `connection_failure` types the cause that Horizon can name:
+
+```json
+{"connection":"disconnected",
+ "connection_error":"early end of stream; ssh: No ED25519 host key is known for [lab]:2222 and you have requested strict checking.; Host key verification failed. (…)",
+ "connection_failure":{"code":"host_not_trusted",
+   "ssh_host_key":{"host":"lab","port":2222,
+     "observed":{"key_type":"ssh-ed25519","sha256":"SHA256:uepeq...2PAo"}},
+   "action":"[lab]:2222 is not in known_hosts; the host presented ssh-ed25519 SHA256:uepeq...2PAo; a person verifies that fingerprint with the machine out of band, adds the key with standard ssh tooling, then reconnects"}}
+```
+
+`code` is `host_not_trusted` when ssh holds no `known_hosts` entry for the
+host, and `host_key_changed` when `known_hosts` holds a different key. Both
+need a person, not a retry. `connection_error` keeps the text that a person
+reads. `ssh_host_key.observed` is the key that the host presented to an
+unauthenticated probe (`ssh-keyscan`). The probe first asks the tunnel's own
+`ssh` for its configuration, so it contacts the host name and port that ssh
+resolved, not the route's words, and `action` names that endpoint when it
+differs. Observed is absent when Horizon cannot repeat the connection: a
+`ProxyJump` or `ProxyCommand` sends it through another machine, `HostKeyAlias`
+renames the key, or the probe could not run. `action` then says which of these
+applies. Observing a key is not verification: an impostor answers with its own
+key.
+
+The trust step stays with the person. Read the host key from the machine
+itself, for example through its own control plane or its console, compare it
+with `observed.sha256`, then add it to the Horizon machine's `known_hosts` with
+the standard ssh tooling. `ssh-keyscan` alone does not verify a host. Horizon
+writes nothing to `known_hosts`, accepts no key, fingerprint or ssh option in
+any operation, and no operation trusts a host for an agent. When the person
+reports that the host is trusted, call `reconnect` and inspect again.
+
+A failure that Horizon cannot type, such as an unreachable host or an ssh
+configuration problem, leaves `connection_failure` absent. `connection_error`
+alone stands in that case. A bare `Host key verification failed.` also stays
+untyped, because it can mean an entry that a person changed or revoked.
+
+Creation returns a stable id immediately. Inspect `connection`,
+`image_received`, `image_displayed`, and `frame_sequence` before claiming live
+image evidence. `visible` is the panel's presentation setting; the image can
+still be off canvas or clipped. `image_displayed` describes the last completed
+UI frame and requires a connected image intersecting the drawing clip. An old
+texture after a disconnect is not a live image. The frame sequence counts
+uploaded images in the current connection and resets on explicit reconnect.
+
+Viewers that are not drawn (hidden, off canvas, behind a fullscreen panel)
+continue receiving at their configured refresh rate and upload the latest
+received frame about once a second instead of at the stream rate, so
+`image_received`, `frame_sequence` and `last_uploaded_age_millis` stay live
+evidence and the retained image is current when the person comes back.
+`received_frame_sequence` counts worker-published image updates independently of
+those uploads. Both advance without the viewer being drawn and reset on
+reconnect; inspection does not consume the pending image. Revealing a viewer
+displays the latest retained image, even if the desktop has since become static.
+Older hosts omit `received_frame_sequence`, which new clients deserialize as
+zero, and pause uploads while a viewer is not drawn: neither alone establishes
+failed reception. Neither counter is a connection heartbeat. An unchanged
+desktop can keep both stationary; use connection errors to identify failures,
+and require `image_displayed` separately when proving a live visible view. A
+viewer that was displayed earlier in the connection (`last_displayed_age_millis`
+present) and now reports `not_rendered` with `outside_canvas` was navigated away
+from by the person: keep testing and recording, do not pause the lane, and do
+not reveal again just to advance counters.
+
+
+All operations require a Horizon-injected caller and host identity. Discovery
+and inspection are workspace-scoped. Only the creator/owner may change visibility
+or close a viewer. Explicit reconnect can acquire an unowned viewer, including a
+restored one; it never steals another agent's viewer. Restore remains stopped.
+Closing releases the viewer connection without terminating its target. Ownership
+is session-local and is not persisted across application restarts.
+
+Endpoints accept numeric loopback addresses and nonzero ports only, including
+`[::1]:5900`; hostnames, remote addresses, URLs and commands are refused. Host
+requests expire before dispatch after 10 seconds; the MCP wait is bounded to 15
+seconds. On `host_timeout`, list before retrying a mutation because it may have
+completed without a delivered result. Hosts predating this API return that
+bounded timeout and require a normal application upgrade to gain the capability.
+
 ## Remote device orientation
 
 `browser_create` accepts optional `orientation: "portrait" | "landscape"`
@@ -488,3 +680,48 @@ retrying. Remote viewports still refuse arbitrary `browser_resize` dimensions
 with `remote_viewport_fixed`. The host and MCP executable must both include
 orientation support; all remote creates use a separate versioned queue, including configured orientation without a per-call override so an
 older host cannot silently ignore the override.
+
+### Native VNC video recording
+
+`device_panel` supports `{"operation":"video","panel_id":"<owned id>","action":"start"}`,
+with `status` and `stop` as the other actions. Every action requires the exact
+owning agent in the same workspace. Reconnect explicitly to acquire an unowned
+viewer before capture. There is no new CLI command.
+
+The host records the full decoded desktop as AV1 WebM with a target of 5 fps,
+including while hidden or off canvas. View crop and scale do not affect
+recording; audio is not captured. Recording stops on disconnect, reconnect,
+panel close, after five minutes, or at the encoder's 256 MiB limit. Restoring a
+session never resumes a recording. The Horizon app always includes the encoder.
+The standalone browser library separately supports builds without its
+video-capture feature.
+
+The target is the rate the host attempts, not a guarantee. A desktop is
+re-encoded as a whole frame, so the achievable rate depends on the build and the
+desktop pixels. With the default compression on a 48-thread reference host, a
+1600 × 900 desktop recorded about 6 fps for continuous screen-like motion in a
+release build and about 3 fps in a debug build; noisy full-frame motion and
+larger desktops record less. Ask for motion evidence at a smaller desktop, or
+report the measured rate.
+
+The host writes a frame only when the desktop changed. An unchanged desktop is
+held by the timestamp of the frame before it, so a screen that changes three
+times a second writes three frames a second instead of ten identical ones.
+`effective_fps` counts written frames, `frames_repeated` counts scheduled
+samples whose pixels had not changed, and `frames_offered` counts the distinct
+desktop states the encoder saw, including the states it replaced before it
+could write them.
+
+Stop requests background finalization. Poll until `recording.capture.active`
+and `recording.finalizing` are both false. Then read `recording.capture.quality`
+before using `recording.capture.path`, a private file on the Horizon host.
+`quality` is `unknown`, `good`, `degraded` or `poor`. The host grades written
+frames against the frames it could write, capped by the requested rate:
+`good` keeps at least four of every five, `degraded` keeps two to four, and
+`poor` keeps fewer than two. `degraded` and `poor` mean a short desktop state
+can be absent, so report that instead of claiming the recording shows motion.
+`unknown` means no frame was written yet, or an older host without the coverage
+counter. Also check `encoder_failed` and `frames_encoded`. The path is not a
+remotely downloadable URL. Save a copy before closing the panel or making four
+subsequent recordings. The Device panel uses a record icon, a stop icon, and a
+clipboard icon for the same recorder. Hover text names those actions.

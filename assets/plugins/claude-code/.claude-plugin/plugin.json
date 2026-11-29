@@ -1,7 +1,7 @@
 {
     "name": "horizon",
     "version": "0.1.0",
-    "description": "Horizon MCP skills for browsers, cloud companions and network access, and local speech diagnostics.",
+    "description": "Horizon MCP skills for browsers, native VNC viewers, cloud companions and network access, and local speech diagnostics.",
     "mcpServers": "./.mcp.json",
     "author": {
         "name": "Horizon"

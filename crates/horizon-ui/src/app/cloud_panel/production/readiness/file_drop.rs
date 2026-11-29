@@ -9,7 +9,7 @@ impl HorizonApp {
     /// the local behavior; otherwise the bound worker session, or why the drop must stop.
     pub(in crate::app) fn cloud_file_drop_target(&self, panel_id: PanelId) -> Option<CloudDropTarget> {
         let panel = self.board.panel(panel_id)?;
-        if panel.kind == PanelKind::Browser {
+        if matches!(panel.kind, PanelKind::Browser | PanelKind::Device) {
             return None;
         }
         let group = self
