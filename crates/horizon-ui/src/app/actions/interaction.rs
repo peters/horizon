@@ -295,38 +295,14 @@ impl HorizonApp {
                     .map(|(id, _)| *id)
             })
         });
-        // Runtime cards share the Middle layer with unfocused panels. Focused
-        // panels are Foreground; otherwise use egui's persisted area ordering
-        // for overlaps rather than inferring it from rendering call order.
-        #[cfg(feature = "cloud-workspaces")]
-        let cloud_runtime = pointer_position.and_then(|position| {
-            self.cloud_runtime_under_pointer(ctx, position).filter(|issue| {
-                // An open drawer lies over the cloud's own panels, focused or not.
-                ctx.layer_id_at(position)
-                    .is_some_and(|layer| layer.id == egui::Id::unique(("cloud-drawer", *issue)))
-                    || !panel_under_pointer.is_some_and(|panel| {
-                        self.board.focused == Some(panel)
-                            || ctx
-                                .layer_id_at(position)
-                                .is_some_and(|layer| layer.id == egui::Id::unique(("panel", panel.0)))
-                    })
-            })
-        });
-        #[cfg(not(feature = "cloud-workspaces"))]
-        let cloud_runtime: Option<u32> = None;
-        let scroll_target = cloud_runtime.map_or_else(
-            || panel_under_pointer.map_or(ScrollTarget::Canvas, ScrollTarget::Panel),
-            ScrollTarget::Surface,
-        );
+        let scroll_target = panel_under_pointer.map_or(ScrollTarget::Canvas, ScrollTarget::Panel);
         let terminal_under_pointer = panel_under_pointer.filter(|panel| {
-            cloud_runtime.is_none() && {
-                panel_geometry.iter().any(|(id, geometry)| {
-                    id == panel
-                        && geometry
-                            .terminal_body_screen_rect
-                            .is_some_and(|body| pointer_position.is_some_and(|position| body.contains(position)))
-                })
-            }
+            panel_geometry.iter().any(|(id, geometry)| {
+                id == panel
+                    && geometry
+                        .terminal_body_screen_rect
+                        .is_some_and(|body| pointer_position.is_some_and(|position| body.contains(position)))
+            })
         });
         let cell_size = crate::terminal_widget::wheel_cell_size(ctx);
         let mut pending_scrollback = None;

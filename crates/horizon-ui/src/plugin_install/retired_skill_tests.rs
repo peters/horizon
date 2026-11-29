@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use super::{
-    AgentPluginHostLease, RETIRED_APP_TESTING_SKILL, RETIRED_CAST_SKILL, RETIRED_OFFLOAD_SKILL,
+    AgentPluginHostLease, RETIRED_APP_TESTING_SKILL, RETIRED_CAST_SKILL, RETIRED_CLOUD_SKILL, RETIRED_OFFLOAD_SKILL,
     user_skill_cleanup_dirs, user_skill_lease_dirs,
 };
 
@@ -107,7 +107,7 @@ fn retired_cast_and_app_testing_skills_are_cleaned_from_codex_and_grok_homes() {
         let active = user_skill_lease_dirs(user_home, codex_home);
         let cleanup = user_skill_cleanup_dirs(user_home, grok_home, codex_home);
         for root in &expected_roots {
-            for skill in [RETIRED_CAST_SKILL, RETIRED_APP_TESTING_SKILL] {
+            for skill in [RETIRED_CAST_SKILL, RETIRED_APP_TESTING_SKILL, RETIRED_CLOUD_SKILL] {
                 let retired = root.join("skills").join(skill);
                 assert!(cleanup.contains(&retired));
                 assert!(!active.contains(&retired));
@@ -119,7 +119,7 @@ fn retired_cast_and_app_testing_skills_are_cleaned_from_codex_and_grok_homes() {
             .bind_user_skills_with_cleanup(&active, &cleanup)
             .expect("skill leases");
         for root in &expected_roots {
-            for skill in [RETIRED_CAST_SKILL, RETIRED_APP_TESTING_SKILL] {
+            for skill in [RETIRED_CAST_SKILL, RETIRED_APP_TESTING_SKILL, RETIRED_CLOUD_SKILL] {
                 let retired = root.join("skills").join(skill);
                 assert!(!retired.exists(), "retired {skill} skill is removed at startup");
             }

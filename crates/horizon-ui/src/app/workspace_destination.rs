@@ -26,23 +26,15 @@ impl HorizonApp {
         panel_id: PanelId,
         current: WorkspaceId,
     ) -> Option<WorkspaceId> {
-        #[cfg(feature = "cloud-workspaces")]
-        let can_move = !self.cloud_prototype.groups.contains_panel(&self.board, panel_id);
-        #[cfg(not(feature = "cloud-workspaces"))]
-        let can_move = true;
         let remote = self
             .board
             .panel(panel_id)
             .and_then(horizon_core::Panel::remote_workspace);
         render_destination_search(ui, launcher, &self.board.workspaces, current, |workspace| {
-            let allowed = can_move
-                && workspace
-                    .remote_workspace
-                    .as_ref()
-                    .is_none_or(|reference| Some(reference) == remote);
-            #[cfg(feature = "cloud-workspaces")]
-            let allowed = allowed && !self.cloud_prototype.groups.contains_workspace(&workspace.local_id);
-            allowed
+            workspace
+                .remote_workspace
+                .as_ref()
+                .is_none_or(|reference| Some(reference) == remote)
         })
     }
 }

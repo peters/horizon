@@ -54,7 +54,6 @@ impl HorizonApp {
                     workspace.detached || workspace.capabilities.can_detach,
                     Button::new(egui::RichText::new(detach_label).size(12.0).color(theme::FG_SOFT())).frame(false),
                 )
-                .on_disabled_hover_text("Cloud workspaces stay in the main window. Use the cloud's Full screen action.")
                 .clicked()
             {
                 if workspace.detached {
@@ -76,9 +75,7 @@ impl HorizonApp {
                     )
                     .frame(false),
                 )
-                .on_disabled_hover_text(
-                    "This workspace holds a panel, a cloud or a remote workspace, or it is the last one.",
-                )
+                .on_disabled_hover_text("This workspace holds a panel or a remote workspace, or it is the last one.")
                 .clicked()
             {
                 actions.remove_empty_workspace = Some(workspace.id);

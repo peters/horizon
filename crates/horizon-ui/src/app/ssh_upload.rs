@@ -1,5 +1,3 @@
-#[cfg(feature = "cloud-workspaces")]
-mod cloud;
 mod destination_picker;
 mod render;
 mod worker;
@@ -18,9 +16,6 @@ use self::worker::{
     UploadWorkerHandle, build_local_upload_files, spawn_preparation, start_upload,
 };
 use super::HorizonApp;
-
-#[cfg(feature = "cloud-workspaces")]
-pub(super) use cloud::{CloudDrop, CloudDropTarget};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UploadTransportChoice {
@@ -58,9 +53,6 @@ pub(super) struct SshUploadFlow {
     upload_handle: Option<UploadWorkerHandle>,
     upload_snapshot: Option<UploadSnapshot>,
     upload_started_at: Option<Instant>,
-    /// Set for a drop on a cloud panel, which uploads to its worker session.
-    #[cfg(feature = "cloud-workspaces")]
-    cloud: Option<cloud::CloudUpload>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,8 +91,6 @@ impl SshUploadFlow {
             upload_handle: None,
             upload_snapshot: None,
             upload_started_at: None,
-            #[cfg(feature = "cloud-workspaces")]
-            cloud: None,
         }
     }
 
@@ -126,8 +116,6 @@ impl SshUploadFlow {
             upload_handle: None,
             upload_snapshot: None,
             upload_started_at: None,
-            #[cfg(feature = "cloud-workspaces")]
-            cloud: None,
         }
     }
 }
@@ -150,17 +138,14 @@ impl HorizonApp {
             );
             return true;
         }
-        #[cfg(feature = "cloud-workspaces")]
-        if self.maybe_start_cloud_file_drop(panel_id, dropped, viewport_id) {
-            return true;
-        }
         if let Some(panel) = self.board.panel(panel_id).filter(|panel| panel.cloud_wait().is_some()) {
-            // A cloud member that does not run its session: its process is on a worker,
-            // so a local path would name a file that the session cannot read.
+            // A legacy cloud member has no local session; never treat a drop on it
+            // as a local path or SSH upload.
             self.ssh_upload_flow = Some(SshUploadFlow::failed(
                 viewport_id,
                 panel.display_title().into_owned(),
-                "This panel is not attached to its cloud session, so Horizon cannot send files to it. Drop the files again when the panel shows its session.".into(),
+                "Cloud workspaces are not supported in this Horizon build, so Horizon cannot send files to this panel."
+                    .into(),
             ));
             return true;
         }
@@ -216,8 +201,6 @@ impl HorizonApp {
 
     pub(super) fn poll_ssh_upload_flow(&mut self) {
         let mut remembered_destination = None;
-        #[cfg(feature = "cloud-workspaces")]
-        let mut cloud_delivery = None;
 
         if let Some(flow) = self.ssh_upload_flow.as_mut() {
             if let Some(rx) = flow.preparation_rx.take() {
@@ -253,10 +236,6 @@ impl HorizonApp {
                 if let Some(result) = finished_result {
                     flow.upload_started_at = None;
                     match result {
-                        #[cfg(feature = "cloud-workspaces")]
-                        Ok(outcome) if !outcome.cancelled && flow.cloud.is_some() => {
-                            cloud_delivery = Some(outcome);
-                        }
                         Ok(outcome) => {
                             if !outcome.cancelled && matches!(flow.transport_choice, UploadTransportChoice::Ssh) {
                                 remembered_destination =
@@ -276,10 +255,6 @@ impl HorizonApp {
 
         if let Some((key, path)) = remembered_destination {
             self.ssh_upload_destinations.insert(key, path);
-        }
-        #[cfg(feature = "cloud-workspaces")]
-        if let Some(outcome) = cloud_delivery {
-            self.finish_cloud_upload(outcome);
         }
     }
 
@@ -309,17 +284,12 @@ impl HorizonApp {
                 && let Some(handle) = &flow.upload_handle
             {
                 handle.cancel();
-                #[cfg(feature = "cloud-workspaces")]
-                flow.note_cloud_cancel();
             }
             if actions.contains(&UploadUiAction::BackToReady) {
                 flow.mode = UploadMode::Ready;
                 flow.upload_snapshot = None;
                 flow.upload_handle = None;
                 flow.upload_started_at = None;
-                // A cloud drop has no destination to choose: it tries the same session again.
-                #[cfg(feature = "cloud-workspaces")]
-                flow.start_cloud_upload();
             }
             if actions.contains(&UploadUiAction::StartUpload) {
                 start_flow_upload(flow);

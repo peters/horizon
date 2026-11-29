@@ -23,8 +23,6 @@ use super::view::canvas_scene_transform;
 use super::{HorizonApp, PANEL_PADDING, PANEL_TITLEBAR_HEIGHT, RenameEditAction};
 
 mod resize;
-#[cfg(feature = "cloud-workspaces")]
-pub(in crate::app) use resize::paint_grip;
 
 mod interaction;
 pub(super) use interaction::ArrangedPanelDrag;
@@ -248,9 +246,6 @@ fn show_panel_body_contents(
             )
             .show(ui, body_context.browser_events, is_focused, interactive)
         }
-        _ if panel.parked_screen().is_some() => panel
-            .parked_screen()
-            .is_some_and(|screen| crate::terminal_widget::parked::show(ui, screen, interactive)),
         _ => TerminalView::new(
             panel,
             body_context.terminal_grid_cache,
@@ -307,13 +302,7 @@ impl HorizonApp {
         self.board
             .panels
             .iter()
-            .filter(|panel| {
-                #[cfg(feature = "cloud-workspaces")]
-                if visible_workspace.is_none() && !self.cloud_panel_is_in_view(&panel.local_id) {
-                    return false;
-                }
-                panel.visible
-            })
+            .filter(|panel| panel.visible)
             .filter(|panel| match visible_workspace {
                 Some(workspace_id) => panel.workspace_id == workspace_id,
                 None => !self.workspace_is_detached(panel.workspace_id),
@@ -339,9 +328,7 @@ impl HorizonApp {
             ),
             canvas_rect,
         )?;
-        // A parked member has no terminal, but its last screen and status strip fill the body.
-        let has_body = panel.terminal().is_some() || panel.parked_screen().is_some();
-        let terminal_body_screen_rect = has_body.then_some(()).and_then(|()| {
+        let terminal_body_screen_rect = panel.terminal().is_some().then_some(()).and_then(|()| {
             let panel_rect = Rect::from_min_size(canvas_position, canvas_size);
             let body_rect = PanelFrame::new(panel_rect).body;
             clip_screen_rect_to_canvas(
@@ -364,13 +351,7 @@ impl HorizonApp {
         let Some(panel_id) = self.fullscreen_panel else {
             return;
         };
-        if !self.board.panel(panel_id).is_some_and(|panel| {
-            #[cfg(feature = "cloud-workspaces")]
-            if !self.cloud_panel_is_in_view(&panel.local_id) {
-                return false;
-            }
-            panel.visible
-        }) {
+        if !self.board.panel(panel_id).is_some_and(|panel| panel.visible) {
             self.fullscreen_panel = None;
             return;
         }
@@ -396,11 +377,6 @@ impl HorizonApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(theme::PANEL_BG()))
             .show(ui, |ui| {
-                #[cfg(feature = "cloud-workspaces")]
-                if let Some(label) = self.cloud_ownership_label(panel_id) {
-                    ui.label(egui::RichText::new(label).color(theme::PALETTE_CYAN()));
-                    ui.add_space(4.0);
-                }
                 let rect = ui.available_rect_before_wrap();
                 let body_rect = Rect::from_min_max(
                     Pos2::new(rect.min.x + PANEL_PADDING, rect.min.y + PANEL_PADDING),
@@ -495,13 +471,7 @@ impl HorizonApp {
             self.board
                 .panels
                 .iter()
-                .filter(|panel| {
-                    #[cfg(feature = "cloud-workspaces")]
-                    if !self.cloud_panel_is_in_view(&panel.local_id) {
-                        return false;
-                    }
-                    panel.visible && !self.workspace_is_detached(panel.workspace_id)
-                })
+                .filter(|panel| panel.visible && !self.workspace_is_detached(panel.workspace_id))
                 .enumerate()
                 .map(|(index, panel)| (panel.id, index)),
         );
@@ -622,10 +592,6 @@ impl HorizonApp {
         let mut outcome = PanelUiOutcome::default();
         let interactive =
             !self.canvas_pan_input_claimed && !scope.host_dialog_open && session_picker_panel(ctx).is_none();
-        #[cfg(feature = "cloud-workspaces")]
-        let browser_canvas_zoom_active = scope.detached || self.cloud_prototype.fullscreen.is_none();
-        #[cfg(not(feature = "cloud-workspaces"))]
-        let browser_canvas_zoom_active = true;
         let local_ssh_reconnect_enabled = self.local_ssh_reconnect_shortcut_enabled();
         let browser_shortcuts = (snapshot.kind == PanelKind::Browser).then(|| self.shortcuts.clone());
         // Browser input suppresses app shortcuts that this viewport actually
@@ -844,11 +810,7 @@ impl HorizonApp {
                                     browser_shortcut_bindings,
                                     browser_frame_has_pointer_button: scope.frame_has_pointer_button,
                                     browser_fullscreen_active: false,
-                                    browser_zoom_wheel_owner: if browser_canvas_zoom_active {
-                                        crate::browser_widget::ZoomWheelOwner::App
-                                    } else {
-                                        crate::browser_widget::ZoomWheelOwner::Page
-                                    },
+                                    browser_zoom_wheel_owner: crate::browser_widget::ZoomWheelOwner::App,
                                     terminal_scrollbar_bottom_clearance,
                                 },
                             ) {

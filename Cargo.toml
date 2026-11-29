@@ -1,9 +1,6 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/horizon-cloud-worker",
-    "crates/horizon-cloud-protocol",
-    "crates/horizon-cloud",
     "crates/horizon-browser",
     "crates/horizon-browser-cli",
     "crates/horizon-browser-control",
@@ -40,8 +37,6 @@ assert_is_empty = "allow"
 
 [workspace.dependencies]
 ring = "0.17.14"
-ed25519-dalek = { version = "3.0.0", features = ["zeroize"] }
-horizon-cloud-protocol = { path = "crates/horizon-cloud-protocol", version = "0.2.7" }
 # The click targets and the search of a terminal grid, usable by any UI or server.
 horizon-terminal = { path = "crates/horizon-terminal", version = "0.2.7" }
 horizon-browser = { path = "crates/horizon-browser", version = "0.2.7" }
@@ -66,7 +61,6 @@ png = "0.18.1"
 # x86_64 video builds require NASM; encoding runs on a dedicated thread.
 rav1e = { version = "0.8.1", default-features = false, features = ["asm", "threading"] }
 base64 = "0.23.1"
-flate2 = "1.1.10"
 # Selenium remote file transfer uses a one-file ZIP envelope.
 zip = { version = "9.0.0", default-features = false }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
@@ -74,7 +68,6 @@ profiling = "1.0.18"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_yaml = "0.9.34"
 serde_json = "1.0.151"
-semver = "1.0.28"
 # Preserve user-owned Grok settings and detect MCP table collisions before registration.
 toml_edit = "0.25.15"
 url = "2.5.8"
@@ -115,10 +108,6 @@ wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
 # Wayland socket.
 wayland-server = "0.31.14"
 tempfile = "3.27.0"
-# Cloud source material archives, streamed from verified LFS objects.
-tar = "0.4.46"
-# Unicode categories for git-lfs pattern validation, matching the worker's Python check.
-unicode-general-category = "1.1.0"
 # Browser manifests need replace-existing semantics without exposing a gap to
 # lock-free readers.
 atomicwrites = "0.4.4"
@@ -126,14 +115,6 @@ rusqlite = { version = "0.43.0", features = ["bundled"] }
 libc = "0.2.189"
 rustix = { version = "1.1.4", features = ["fs", "process"] }
 uuid = { version = "1.24.1", features = ["serde", "v4"] }
-# Interface addresses and netmasks on Linux, macOS and Windows without unsafe
-# code in Horizon crates; Local Network Bridge derives its scope from them.
-if-addrs = "0.15.0"
-# DNS wire format for Local Network Bridge's one-shot mDNS/DNS-SD queries; a
-# parser and builder only, with no daemon or responder.
-simple-dns = "0.13.0"
-# Selects the bridged interface for Local Network Bridge's multicast queries.
-socket2 = "0.6.5"
 git2 = { version = "0.21", default-features = false }
 sha2 = { version = "0.11.0", default-features = false }
 regex = "1.13.1"
@@ -173,12 +154,6 @@ strip = true
 # from 109 s to 168 s for that 9.5 minute saving. See
 # docs/testing/reports/2026-10-24-test-suite-durations.md.
 opt-level = 1
-
-[profile.test.package.curve25519-dalek]
-opt-level = 3
-
-[profile.test.package.ed25519-dalek]
-opt-level = 3
 
 [profile.test.package.ring]
 opt-level = 3

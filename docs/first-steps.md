@@ -5,8 +5,8 @@ describes Horizon as it is on `main`. Some functions work on Linux only. Read
 [the platform support](platform-support.md) before you start.
 
 The latest release is v0.2.7 from 2 August 2026. The `main` branch is more
-than 800 commits newer. The release does not have browser panels, Device
-panels, clouds or tailnets. Some steps in this guide can also be
+than 800 commits newer. The release does not have browser panels or Device
+panels. Some steps in this guide can also be
 different in the release. To do all procedures in this guide, build from source.
 
 ## What Horizon does
@@ -25,7 +25,6 @@ These functions are available:
 | Browser panels | Chromium, Firefox or Safari on the board. You and an agent use the same page. | Linux and macOS. Safari on macOS only | No |
 | Device panels | A VNC view of a desktop on this computer or on an SSH host. | Linux and macOS | No |
 | Remote Hosts | SSH and VNC panels for your hosts and Tailscale devices. | Linux and macOS | Yes |
-| Clouds | A remote worker with its own shell, agent, browser and Device panels. | Linux and macOS | No |
 | Speech | Dictation into terminals, editors and browser pages. | Source build only | Source build only |
 
 ## Select an install route
@@ -259,92 +258,7 @@ Chromium browser. A usual macOS installation has only Safari.
 Horizon gives the `horizon-browser` MCP tools automatically to Claude Code,
 Codex and Grok panels.
 
-## Start a first cloud
-
-Clouds work on Linux and macOS, with a source build from `main`. Read
-[Cloud workspaces](cloud-workspaces.md) for the full setup.
-
-> **CAUTION:** STOP OR DELETE EACH CLOUD THAT YOU DO NOT USE. A running worker
-> and a stopped volume continue to cost money.
-
-> **CAUTION:** DO NOT PUT AN API KEY IN A LOG, AN ISSUE OR A REPOSITORY. Horizon
-> keeps keys in private files and in the system credential store.
-
-A first cloud needs these items today:
-
-| Item | Need | Where |
-|---|---|---|
-| RunPod API key or Hetzner API token | Required | **Menu > Cloud settings** |
-| Worker image in a registry | Required, except for quick start. Quick start uses the public base image on RunPod. | Build it from [`examples/cloud-worker`](../examples/cloud-worker/README.md) |
-| Git and OpenSSH | Required | This computer |
-| Docker with buildx | Required, except for quick start. Quick start does not use Docker. | This computer |
-| `.horizon/cloud.yml` in the selected commit | Required, except for quick start or an image-only profile in the working copy | The repository. **New cloud** can open a setup agent that writes it. See [Repository setup](cloud-workspaces.md#repository-setup-and-deployment) |
-| Registry push and pull logins | Required for a private image | **Cloud settings > Container registry** |
-| Agent API key, ChatGPT sign-in for Codex, or a setup token or sign-in on the worker for Claude | One for each agent | **Cloud settings** |
-| Tailscale auth key | Optional | **Settings > Tailnets** |
-| Git push credential for the worker | Optional | `~/.horizon/cloud/settings.json` |
-
-Horizon makes the SSH identity for the worker. **Cloud settings** does not
-test a key when you save it. **New cloud** uses the key to get the live worker
-catalog. If it cannot get the catalog, you cannot start the cloud.
-
-Deploy sends committed source only. Horizon does not fetch your local clone
-from `origin` before deploy. Commit and update the branch before you start.
-
-1. Open a workspace in a Git repository.
-2. Click **Menu** in the toolbar.
-3. Click **Add cloud here**.
-
-   Result: The **Where is your code?** step opens.
-
-4. If the code is on a Git server, paste the repository link.
-5. If the code is on this computer, type its name or its path.
-
-   Result: The results list the checkouts on this computer and, with GitHub
-   connected, your GitHub repositories.
-
-6. If you typed a name or a path, press **Enter** on the result.
-
-   Result: The results go away and the dialog reads the repository.
-
-7. If the dialog shows **No cloud setup yet**, click **Start on the base image**
-   in the **Quick start** card.
-
-   Result: The dialog shows the profile `quick-start`. See
-   [Quick start](cloud-workspaces.md#quick-start).
-
-8. Select a worker in the catalog.
-
-   Result: The summary shows the compute price for each hour and an estimated
-   cost for the run. The default run time is one hour.
-
-9. Click **Start cloud**.
-
-   Result: The cloud card shows each stage with its time.
-
-## Stop or delete the first cloud
-
-A stopped worker keeps its workspace storage, and the storage continues to
-cost money. A deleted cloud costs nothing more.
-
-> **CAUTION:** DELETE ONLY A CLOUD THAT YOU DO NOT NEED. Delete removes the
-> worker, the workspace storage and all work on it. You cannot undo it.
-
-1. On the cloud card, click **Manage…**.
-2. If you want to use the cloud again later, click **Stop worker…**.
-3. If you clicked **Stop worker…**, click **Stop worker** to confirm.
-
-   Result: The worker stops. The workspace storage stays.
-
-4. If you do not need the cloud, click **Delete cloud resources…**.
-5. If you clicked **Delete cloud resources…**, click **Delete resources
-   permanently** to confirm.
-
-   Result: The card shows **Deleted**.
-
 ## Get help
 
 - [Platform support](platform-support.md)
-- [Cloud workspaces](cloud-workspaces.md)
-- [Local Network Bridge](local-network-bridge.md)
 - [README](../README.md)

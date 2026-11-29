@@ -398,8 +398,6 @@ impl PanelState {
                 .and_then(|profile| profile.remote_target.clone()),
             browser_host: self.browser_profile.as_ref().and_then(|profile| profile.host.clone()),
             transcript_root: None,
-            #[cfg(feature = "cloud-workspaces")]
-            cloud_connection: None,
             restore_as_disconnected_snapshot: false,
             is_restore: true,
             launch_wrapper: Vec::new(),

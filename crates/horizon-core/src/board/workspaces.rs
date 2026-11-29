@@ -9,40 +9,6 @@ use super::arrangement::rects_overlap;
 use super::{Board, WorkspaceDockSide, vec2_eq};
 
 impl Board {
-    #[cfg(feature = "cloud-workspaces")]
-    pub fn retain_workspace_when_empty(&mut self, id: WorkspaceId) {
-        if self.workspace(id).is_some() {
-            self.retained_empty_workspaces.insert(id);
-        }
-    }
-
-    /// Stop keeping `id` when empty once no cloud on this board uses it. It
-    /// then behaves like any workspace: it stays while it holds a panel,
-    /// hidden ones included, and is removed by the next
-    /// [`Self::remove_empty_workspaces`] or when its last panel closes. The
-    /// caller keeps the hold for work the board does not track, such as a
-    /// pending cloud creation.
-    ///
-    /// When the released workspace is empty, active and nothing is focused,
-    /// its removal takes the selection with it, so focus moves as when a
-    /// focused last panel closes. Returns whether a hold was released, so the
-    /// caller can schedule the cleanup frame.
-    #[cfg(feature = "cloud-workspaces")]
-    pub fn release_empty_workspace_retention(&mut self, id: WorkspaceId) -> bool {
-        let Some(workspace) = self.workspace(id) else {
-            return false;
-        };
-        if cloud_groups::contains_workspace(&self.cloud_groups, &workspace.local_id) {
-            return false;
-        }
-        let leaves_board = workspace.panels.is_empty() && workspace.remote_workspace.is_none();
-        let released = self.retained_empty_workspaces.remove(&id);
-        if leaves_board && self.active_workspace == Some(id) && self.focused.is_none() {
-            self.focus_most_recent_panel();
-        }
-        released
-    }
-
     /// Focus the most recently created remaining panel and activate its
     /// workspace; used when the focused panel or selected workspace goes away.
     fn focus_most_recent_panel(&mut self) {
@@ -123,37 +89,6 @@ impl Board {
     /// Returns an error if the underlying PTY-backed panel cannot be spawned.
     pub fn create_panel(&mut self, opts: PanelOptions, workspace: WorkspaceId) -> Result<PanelId> {
         self.create_panel_with(opts, workspace, Panel::spawn)
-    }
-
-    /// Spawn a cloud member without applying workspace layout or collisions.
-    /// The caller must attach membership and resolve the final cloud geometry
-    /// before publishing the board; temporary free-panel bounds must not move
-    /// neighboring workspaces.
-    ///
-    /// # Errors
-    /// Returns a spawn error without changing the workspace preset or geometry.
-    pub fn create_panel_preserving_workspace_layout(
-        &mut self,
-        opts: PanelOptions,
-        workspace: WorkspaceId,
-    ) -> Result<PanelId> {
-        self.create_panel_with_layout(opts, workspace, false, Panel::spawn)
-    }
-
-    /// Add a parked cloud member: a placeholder that runs nothing and does not
-    /// take the focus. Layout rules are as for
-    /// [`Self::create_panel_preserving_workspace_layout`].
-    ///
-    /// # Errors
-    /// Returns an error if the placeholder terminal cannot be created.
-    pub fn create_parked_cloud_member(&mut self, opts: PanelOptions, workspace: WorkspaceId) -> Result<PanelId> {
-        let (focused, active) = (self.focused, self.active_workspace);
-        let id = self.create_panel_with_layout(opts, workspace, false, |id, workspace, opts| {
-            Panel::cloud_placeholder(id, workspace, opts, crate::panel::CloudWait::Parked)
-        })?;
-        self.focused = focused;
-        self.active_workspace = active;
-        Ok(id)
     }
 
     pub(super) fn create_failed_restore_panel(
@@ -714,26 +649,7 @@ impl Board {
             }
         }
 
-        // Collision uses the workspace frame immediately, before the UI
-        // reconciles its cloud snapshot. Move the board's cloud with the
-        // workspace so that frame does not span the cloud's old position.
-        #[cfg(feature = "cloud-workspaces")]
-        self.translate_cloud_groups_with_workspace(id, delta);
-
         positions_changed
-    }
-
-    #[cfg(feature = "cloud-workspaces")]
-    fn translate_cloud_groups_with_workspace(&mut self, id: WorkspaceId, delta: [f32; 2]) {
-        let Some(local_id) = self.workspace(id).map(|workspace| workspace.local_id.clone()) else {
-            return;
-        };
-        for group in &mut self.cloud_groups.0 {
-            if group.workspace != local_id {
-                continue;
-            }
-            group.translate_with_workspace(delta);
-        }
     }
 
     /// Translate a workspace and push any colliding workspaces further along

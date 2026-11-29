@@ -112,20 +112,6 @@ fn board() -> RuntimeState {
     state
 }
 
-#[cfg(feature = "cloud-workspaces")]
-fn add_cloud(state: &mut RuntimeState, workspace: &str) {
-    let mut group = crate::cloud_panel::CloudGroup::new(
-        104,
-        "Synthetic cloud".into(),
-        workspace.into(),
-        "/synthetic/repository".into(),
-        [24.0, 128.0],
-    );
-    group.panels = vec!["editor".into()];
-    state.cloud_groups.0.push(group);
-}
-
-#[cfg(not(feature = "cloud-workspaces"))]
 fn add_cloud(state: &mut RuntimeState, workspace: &str) {
     state.cloud_groups.push(serde_json::json!({
         "issue": 104,
@@ -494,73 +480,4 @@ fn deleting_a_session_closes_and_removes_its_index() {
     fixture.store.delete_session(&session).expect("delete session");
 
     assert!(!fixture.home.session_dir(&session).exists());
-}
-
-#[cfg(feature = "cloud-workspaces")]
-#[test]
-fn cloud_panels_keep_their_park_state_and_last_status_line() {
-    use std::time::Duration;
-
-    use crate::cloud_runtime::session_status::{SessionActivity, SessionStatus};
-    use crate::{CloudPanelStatus, ParkedPanel};
-
-    let fixture = Fixture::new();
-    let mut state = board();
-    let session = fixture.create(state.clone());
-    let read = SessionStatus {
-        id: "synthetic-session".into(),
-        activity: SessionActivity::Exited(Some(2)),
-        quiet_for: Some(Duration::from_secs(30)),
-        lines: vec!["first line".into(), "last line".into()],
-    };
-    let record = |panels: &[ParkedPanel<'_>]| {
-        fixture
-            .store
-            .record_cloud_panels(&session, panels)
-            .expect("record cloud panels");
-    };
-
-    record(&[
-        ParkedPanel {
-            local_id: "editor",
-            parked: true,
-            status: Some(&read),
-        },
-        ParkedPanel {
-            local_id: "shell",
-            parked: true,
-            status: None,
-        },
-    ]);
-    record(&[ParkedPanel {
-        local_id: "editor",
-        parked: false,
-        status: None,
-    }]);
-
-    let statuses = fixture.store.cloud_panel_statuses(&session).expect("statuses");
-    assert_eq!(statuses.len(), 2);
-    let CloudPanelStatus {
-        panel_local_id,
-        parked,
-        activity,
-        quiet_for,
-        last_line,
-        read_at,
-    } = &statuses[0];
-    assert_eq!(panel_local_id, "editor");
-    assert!(!parked);
-    assert_eq!(*activity, Some(SessionActivity::Exited(Some(2))));
-    assert_eq!(*quiet_for, Some(Duration::from_secs(30)));
-    assert_eq!(last_line.as_deref(), Some("last line"));
-    assert!(read_at.is_some());
-    assert!(statuses[1].parked);
-    assert_eq!(statuses[1].activity, None);
-
-    state.workspaces[0].panels.remove(0);
-    fixture.store.save_runtime_state(&session, &state).expect("save");
-
-    let statuses = fixture.store.cloud_panel_statuses(&session).expect("statuses");
-    assert_eq!(statuses.len(), 1, "a panel that left the board keeps no status");
-    assert_eq!(statuses[0].panel_local_id, "editor");
 }

@@ -437,7 +437,6 @@ pub enum HostViewport {
 pub enum HostExclusion {
     Hidden,
     OtherPanelFullscreen,
-    OtherCloudFullscreen,
     OutsideCanvas,
     HostOverlay,
     DetachedViewportNotRendered,

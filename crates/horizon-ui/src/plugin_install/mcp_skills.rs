@@ -1,49 +1,6 @@
 use std::{io, path::Path};
 
-use horizon_core::HorizonHome;
-
-use super::{AgentPluginHostLease, EmbeddedFile, provider_home, skill_dir_is_leased, sync_plugin_files};
-
-pub(super) struct McpSkill {
-    pub name: &'static str,
-    pub files: &'static [EmbeddedFile],
-}
-
-pub(super) const MCP_SKILLS: &[McpSkill] = &[McpSkill {
-    name: "horizon-cloud",
-    files: &[
-        EmbeddedFile {
-            relative_path: "SKILL.md",
-            content: include_str!(concat!(
-                env!("OUT_DIR"),
-                "/assets/plugins/codex/skills/horizon-cloud/SKILL.md"
-            )),
-        },
-        EmbeddedFile {
-            relative_path: "references/cloud.md",
-            content: include_str!(concat!(
-                env!("OUT_DIR"),
-                "/assets/plugins/codex/skills/horizon-cloud/references/cloud.md"
-            )),
-        },
-    ],
-}];
-
-pub(super) fn is_mcp_skill(dir: &Path) -> bool {
-    MCP_SKILLS
-        .iter()
-        .any(|skill| dir.file_name().is_some_and(|name| name == skill.name))
-}
-
-pub(super) fn validate_mcp_skill(dir: &Path) -> io::Result<()> {
-    let skill = MCP_SKILLS
-        .iter()
-        .find(|skill| dir.file_name().is_some_and(|name| name == skill.name));
-    let Some(skill) = skill else {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Unknown Horizon MCP skill"));
-    };
-    super::owned_skills::validate(dir, skill.files)
-}
+use super::EmbeddedFile;
 
 pub(super) fn validate_skill_files(dir: &Path, files: &[EmbeddedFile]) -> io::Result<()> {
     match std::fs::symlink_metadata(dir) {
@@ -91,88 +48,43 @@ fn unowned() -> io::Error {
     )
 }
 
-fn check_managed_entries(dir: &Path) -> io::Result<()> {
-    match std::fs::symlink_metadata(dir) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-        Ok(metadata) if metadata.is_dir() => {}
-        Ok(_) => return Err(unowned()),
-    }
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            check_managed_entries(&entry.path())?;
-        } else if !kind.is_file() {
-            return Err(unowned());
-        }
-    }
-    Ok(())
-}
-
-fn prune_managed_entries(root: &Path, dir: &Path, files: &[EmbeddedFile]) -> io::Result<usize> {
-    let mut removed = 0;
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let relative = path.strip_prefix(root).map_err(io::Error::other)?;
-        if entry.file_type()?.is_dir() {
-            removed += prune_managed_entries(root, &path, files)?;
-            if !files
-                .iter()
-                .any(|file| Path::new(file.relative_path).starts_with(relative))
-            {
-                std::fs::remove_dir(&path)?;
-                removed += 1;
-            }
-        } else if !files.iter().any(|file| relative == Path::new(file.relative_path)) {
-            std::fs::remove_file(&path)?;
-            removed += 1;
-        }
-    }
-    Ok(removed)
-}
-
-// Private integration caches belong to Horizon and predate ownership records.
-// User skill roots use the recorded-byte guard instead of this cache policy.
-fn sync_managed_skill_files(dir: &Path, files: &[EmbeddedFile]) -> io::Result<usize> {
-    super::user_skills::with_skill_root_lock(dir, || {
-        check_managed_entries(dir)?;
-        let updated = sync_plugin_files(dir, files)?;
-        Ok(updated + prune_managed_entries(dir, dir, files)?)
-    })
-}
-
-pub(super) fn sync_mcp_skills(
-    horizon_home: &HorizonHome,
-    claude_plugin_dir: &Path,
-    user_home: Option<&Path>,
-    grok_home: Option<&Path>,
-    codex_home: Option<&Path>,
-    lease: Option<&AgentPluginHostLease>,
-    browser_host: Option<&horizon_core::BrowserHostConfig>,
-) -> io::Result<usize> {
-    let mut updated = 0;
-    let grok_root = provider_home(grok_home, user_home, ".grok")
-        .filter(|root| super::grok_mcp::register(root, browser_host).is_ok());
-    let codex_root = provider_home(codex_home, user_home, ".codex");
-    for skill in MCP_SKILLS {
-        updated += sync_managed_skill_files(&claude_plugin_dir.join("skills").join(skill.name), skill.files)?;
-        updated += sync_managed_skill_files(&horizon_home.codex_integrations_dir().join(skill.name), skill.files)?;
-        for root in [codex_root.as_ref(), grok_root.as_ref()].into_iter().flatten() {
-            let dir = root.join("skills").join(skill.name);
-            if !skill_dir_is_leased(lease, &dir) {
-                continue;
-            }
-            if let Err(error) = super::owned_skills::validate(&dir, skill.files) {
-                tracing::warn!(path = %dir.display(), %error, "MCP skill unavailable; preserving existing content");
-                continue;
-            }
-            updated += super::owned_skills::sync(&dir, skill.files)?;
-        }
-    }
-    Ok(updated)
-}
-
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+
+    const SAMPLE: &[EmbeddedFile] = &[
+        EmbeddedFile {
+            relative_path: "SKILL.md",
+            content: "sample skill",
+        },
+        EmbeddedFile {
+            relative_path: "references/guide.md",
+            content: "sample guide",
+        },
+    ];
+
+    #[test]
+    fn preserves_custom_partial_and_symlinked_skill_trees() {
+        let temp = tempfile::tempdir().expect("temp");
+        let dir = temp.path().join("sample-skill");
+        assert!(validate_skill_files(&dir, SAMPLE).is_ok());
+        super::super::sync_plugin_files(&dir, SAMPLE).expect("install");
+        assert!(validate_skill_files(&dir, SAMPLE).is_ok());
+        std::fs::write(dir.join("notes.md"), "user notes").expect("custom file");
+        assert!(validate_skill_files(&dir, SAMPLE).is_err());
+        std::fs::remove_file(dir.join("notes.md")).expect("remove fixture notes");
+        std::fs::write(dir.join("references/guide.md"), "user reference").expect("custom reference");
+        assert!(validate_skill_files(&dir, SAMPLE).is_err());
+        std::fs::remove_file(dir.join("references/guide.md")).expect("partial fixture");
+        assert!(validate_skill_files(&dir, SAMPLE).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let outside = temp.path().join("outside.md");
+            std::fs::write(&outside, SAMPLE[1].content).expect("outside");
+            symlink(&outside, dir.join("references/guide.md")).expect("symlink");
+            assert!(validate_skill_files(&dir, SAMPLE).is_err());
+            assert_eq!(std::fs::read_to_string(outside).expect("unchanged"), SAMPLE[1].content);
+        }
+    }
+}

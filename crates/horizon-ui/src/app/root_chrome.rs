@@ -11,9 +11,6 @@ const ROOT_TOOLBAR_CLUSTER_GAP: f32 = 12.0;
 const ROOT_TOOLBAR_SEARCH_MIN_WIDTH: f32 = 180.0;
 const ROOT_TOOLBAR_SEARCH_MAX_WIDTH: f32 = 420.0;
 pub(super) const ROOT_TOOLBAR_FPS_WIDTH: f32 = 72.0;
-/// "+ New cloud"; the compact form drops "New".
-pub(super) const ROOT_TOOLBAR_NEW_CLOUD_WIDTH: f32 = 108.0;
-pub(super) const ROOT_TOOLBAR_NEW_CLOUD_COMPACT_WIDTH: f32 = 82.0;
 pub(super) const ROOT_TOOLBAR_MENU_WIDTH: f32 = 82.0;
 const ROOT_TOOLBAR_NAME_WIDTH: f32 = 72.0;
 const ROOT_TOOLBAR_TAGLINE_WIDTH: f32 = 152.0;
@@ -26,8 +23,6 @@ pub(super) const SIDEBAR_MIN_WIDTH: f32 = 168.0;
 pub(super) enum ToolbarAction {
     QuickNav,
     RemoteHosts,
-    #[cfg(feature = "cloud-workspaces")]
-    Cloud,
     Sessions,
     Settings,
 }
@@ -35,11 +30,6 @@ pub(super) enum ToolbarAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ToolbarItem {
     FpsMeter,
-    /// The primary New cloud button, which makes a workspace with a cloud; `compact` drops
-    /// the word "New".
-    NewCloud {
-        compact: bool,
-    },
     Menu,
 }
 
@@ -47,8 +37,6 @@ impl ToolbarItem {
     fn estimated_width(self) -> f32 {
         match self {
             Self::FpsMeter => ROOT_TOOLBAR_FPS_WIDTH,
-            Self::NewCloud { compact: false } => ROOT_TOOLBAR_NEW_CLOUD_WIDTH,
-            Self::NewCloud { compact: true } => ROOT_TOOLBAR_NEW_CLOUD_COMPACT_WIDTH,
             Self::Menu => ROOT_TOOLBAR_MENU_WIDTH,
         }
     }
@@ -84,17 +72,12 @@ pub(super) fn root_toolbar_layout(viewport: Rect) -> RootToolbarLayout {
         ),
     );
 
-    // (tagline, fps meter, compact New cloud), from roomiest to tightest.
-    let states = [
-        (true, true, false),
-        (false, true, false),
-        (false, false, false),
-        (false, false, true),
-    ];
-    let mut fallback = layout_candidate(viewport, content_rect, false, false, true);
+    // (tagline, fps meter), from roomiest to tightest.
+    let states = [(true, true), (false, true), (false, false)];
+    let mut fallback = layout_candidate(viewport, content_rect, false, false);
 
-    for (show_tagline, show_fps, compact) in states {
-        let candidate = layout_candidate(viewport, content_rect, show_tagline, show_fps, compact);
+    for (show_tagline, show_fps) in states {
+        let candidate = layout_candidate(viewport, content_rect, show_tagline, show_fps);
         if candidate.search_available >= ROOT_TOOLBAR_SEARCH_MIN_WIDTH {
             return candidate.layout;
         }
@@ -104,13 +87,7 @@ pub(super) fn root_toolbar_layout(viewport: Rect) -> RootToolbarLayout {
     fallback.layout
 }
 
-fn layout_candidate(
-    viewport: Rect,
-    content_rect: Rect,
-    show_tagline: bool,
-    show_fps: bool,
-    compact: bool,
-) -> RootToolbarCandidate {
+fn layout_candidate(viewport: Rect, content_rect: Rect, show_tagline: bool, show_fps: bool) -> RootToolbarCandidate {
     let brand_width = ROOT_TOOLBAR_NAME_WIDTH
         + if show_tagline {
             ROOT_TOOLBAR_BUTTON_GAP + ROOT_TOOLBAR_TAGLINE_WIDTH
@@ -119,12 +96,9 @@ fn layout_candidate(
         };
     let brand_rect = Rect::from_min_size(content_rect.min, Vec2::new(brand_width, content_rect.height()));
 
-    let mut visible_items = Vec::with_capacity(4);
+    let mut visible_items = Vec::with_capacity(2);
     if show_fps {
         visible_items.push(ToolbarItem::FpsMeter);
-    }
-    if cfg!(feature = "cloud-workspaces") {
-        visible_items.push(ToolbarItem::NewCloud { compact });
     }
     visible_items.push(ToolbarItem::Menu);
 
@@ -187,8 +161,6 @@ mod tests {
 
         assert!(layout.show_tagline);
         assert!(layout.visible_items.contains(&ToolbarItem::FpsMeter));
-        #[cfg(feature = "cloud-workspaces")]
-        assert!(layout.visible_items.contains(&ToolbarItem::NewCloud { compact: false }));
         assert!(layout.search_rect.width() >= 180.0);
     }
 
@@ -196,7 +168,7 @@ mod tests {
     fn toolbar_hides_tagline_before_the_fps_meter() {
         // The window cannot go below 800 pixels, so this layout is a guard for the order
         // of the fallbacks rather than a state that a window reaches.
-        let viewport = Rect::from_min_max(Pos2::ZERO, Pos2::new(700.0, 768.0));
+        let viewport = Rect::from_min_max(Pos2::ZERO, Pos2::new(560.0, 768.0));
         let layout = root_toolbar_layout(viewport);
 
         assert!(!layout.show_tagline);
@@ -205,13 +177,9 @@ mod tests {
     }
 
     #[test]
-    fn toolbar_keeps_the_new_cloud_button_and_the_menu_at_every_width() {
+    fn toolbar_keeps_the_menu_at_every_width() {
         for width in [760.0, 800.0, 900.0, 1024.0, 1280.0] {
             let layout = root_toolbar_layout(Rect::from_min_max(Pos2::ZERO, Pos2::new(width, 768.0)));
-            let count =
-                |wanted: fn(&ToolbarItem) -> bool| layout.visible_items.iter().filter(|item| wanted(item)).count();
-            let clouds = count(|item| matches!(item, ToolbarItem::NewCloud { .. }));
-            assert_eq!(clouds, usize::from(cfg!(feature = "cloud-workspaces")), "{width}");
             assert!(layout.search_rect.width() >= 180.0, "{width}");
             assert_eq!(layout.visible_items.last(), Some(&ToolbarItem::Menu), "{width}");
             assert!(layout.brand_rect.max.x <= layout.search_rect.min.x);

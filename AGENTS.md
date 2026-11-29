@@ -184,16 +184,7 @@ localci skill install
   and clippy.
 - localci runs only the jobs for your operating system. The macOS jobs run on
   GitHub, or on a computer with macOS.
-- Some cloud worker tests need root. A local run skips them with a warning.
-  GitHub CI runs them.
 - A local result does not replace the CI result on GitHub.
-
-### Cloud Development Profiles
-
-The repository's `.horizon/cloud.yml` defines CPU and GPU development profiles.
-Use [the cloud development guide](.horizon/README.md) for image prerequisites,
-isolated build caches, validation commands and native smoke requirements. The
-GPU profile requires GPU capacity; a CPU result cannot qualify that lane.
 
 ### Feature skills
 
@@ -275,7 +266,7 @@ GPU profile requires GPU capacity; a CPU result cannot qualify that lane.
 - Before you keep a large feature together, try a feature flag: land its parts in serial PRs, for example the engine before its UI and the UI before the commit path, behind a flag that stays off until the last part merges. Large diffs make the PR review slow to converge. Each round reviews part of the diff and finds new items in code that did not change.
 - Start a stacked PR only when its base is ready to merge. Each change to the base costs a rebase and a new review of every PR on it.
 - Before the first review of work that reads untrusted input or crosses a trust boundary, write the boundary down in the docs: what is untrusted, what the change guarantees and what it does not. The review rules are in `docs/review/`, which is their only home. [`docs/review/README.md`](docs/review/README.md) gives the review scope and states which trust boundary a changed file routes to. Keep the boundary in step with that rule, so each review examines the same boundary.
-- When correctness depends on real inputs, such as real repositories, devices or providers, run the real-input check on the first reviewable head and again on the final head, not only at the end. For the setup agent, that is the real-repository [setup gate](docs/testing/procedures/cloud-setup-gate.md).
+- When correctness depends on real inputs, such as real repositories, devices or providers, run the real-input check on the first reviewable head and again on the final head, not only at the end.
 - Migrate only the call sites required by the acceptance criteria. Treat similar pre-existing code as follow-up work.
 - Fix only problems that the PR introduces or worsens, acceptance-criteria violations, security or data-loss risks, and merge blockers in the same PR.
 - Keep self-review findings local and deduplicated. Do not publish automated self-review findings unless the user explicitly requests them; this does not replace the automatic PR review below.

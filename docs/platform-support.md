@@ -17,7 +17,7 @@ workflow or document that causes a limit. The "Unknown" section lists the items
 that no test examines.
 
 The latest release, v0.2.7 from 2 August 2026, is older than this code. It
-does not have browser panels, Device panels, clouds or tailnets. The
+does not have browser panels or Device panels. The
 tables describe a source build from `main`.
 
 Many functions work on Linux only. If you change the platform support of a
@@ -59,15 +59,6 @@ starts `/bin/zsh` on macOS and `/bin/bash` on Linux
 (`crates/horizon-core/src/panel/spawn.rs:647-651`). Horizon starts each agent
 through `$SHELL -ic` (`crates/horizon-core/src/panel/spawn.rs:616`).
 
-## Clouds
-
-| Function | Linux | macOS |
-|---|---|---|
-| Clouds: deploy, stop, resume, delete | Yes | Yes |
-| Tailnets | Yes | Yes |
-| Local Network Bridge | Yes | Yes |
-| Credential store for tailnet auth keys | Secret Service | Keychain |
-
 ## Speech
 
 | Function | Linux | macOS |
@@ -100,7 +91,7 @@ through `$SHELL -ic` (`crates/horizon-core/src/panel/spawn.rs:616`).
 
 ## Agent skills
 
-Horizon installs the `horizon-browser`, `horizon-device`, `horizon-cloud` and
+Horizon installs the `horizon-browser`, `horizon-device` and
 `horizon-speech` skills on both platforms.
 
 ## Unknown

@@ -1,5 +1,3 @@
-mod cloud_park;
-pub use cloud_park::ParkedScreen;
 mod lifecycle;
 mod spawn;
 mod work_resume;
@@ -170,8 +168,6 @@ pub struct PanelOptions {
     /// it: a page that an agent asks for, a page of a local profile that a panel
     /// duplicates and a saved panel keep the backend that their caller chose.
     pub follows_browser_host: bool,
-    #[cfg(feature = "cloud-workspaces")]
-    pub cloud_connection: Option<crate::cloud_runtime::ssh::Connection>,
     /// Run the browser panel at a remote grid with this prepared request
     /// instead of launching a local browser.
     pub remote_session: Option<horizon_browser::RemoteSessionRequest>,
@@ -218,8 +214,6 @@ impl Default for PanelOptions {
             browser_config: None,
             browser_session_id: None,
             follows_browser_host: false,
-            #[cfg(feature = "cloud-workspaces")]
-            cloud_connection: None,
             remote_session: None,
             remote_target: None,
             browser_host: None,
@@ -241,29 +235,15 @@ fn panel_runs_a_local_process(kind: PanelKind) -> bool {
 impl PanelOptions {
     #[must_use]
     pub(crate) fn runs_a_local_process(&self) -> bool {
-        if !panel_runs_a_local_process(self.kind) {
-            return false;
-        }
-        #[cfg(feature = "cloud-workspaces")]
-        if self.cloud_connection.is_some() {
-            return false;
-        }
-        true
+        panel_runs_a_local_process(self.kind)
     }
 }
 
-/// Why a restored member panel of a cloud does not run its process.
+/// Why a restored member panel of a legacy cloud does not run its process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloudWait {
-    /// Horizon reconnects the cloud. Remote processes continue independently.
-    Reconnecting,
-    /// The worker of the cloud is stopped. Resume worker restores the panel.
-    Stopped,
     /// This build has no cloud support. Remote processes continue independently.
     Unsupported,
-    /// Out of view for a while, so Horizon detached it. Its agent continues in tmux on
-    /// the worker, and the panel attaches again when it comes into view.
-    Parked,
 }
 
 pub struct Panel {
@@ -501,7 +481,7 @@ impl Panel {
         )
     }
 
-    /// Build a placeholder for a restored member of a cloud that does not run it yet.
+    /// Build a placeholder for a restored member of a legacy cloud that does not run locally.
     ///
     /// # Errors
     ///
@@ -514,38 +494,7 @@ impl Panel {
     ) -> Result<Self> {
         let mut panel = spawn::placeholder_panel(id, workspace_id, opts, spawn::Placeholder::Cloud(wait))?;
         panel.cloud_wait = Some(wait);
-        // A parked member keeps no terminal, also one restored as parked.
-        if wait == CloudWait::Parked {
-            panel.show_parked_placeholder();
-        }
         Ok(panel)
-    }
-
-    /// Makes a cloud placeholder say `wait` when it says something else. Every other
-    /// panel stays as it is, also a cloud member that runs again.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the new placeholder terminal cannot be created.
-    pub fn show_cloud_wait(&mut self, wait: CloudWait) -> Result<bool> {
-        if self.cloud_wait.is_none_or(|shown| shown == wait) {
-            return Ok(false);
-        }
-        let size = self
-            .terminal()
-            .map(|terminal| (terminal.rows(), terminal.cols()))
-            .or_else(|| self.parked_screen().map(ParkedScreen::size));
-        let Some((rows, cols)) = size else {
-            return Ok(false);
-        };
-        let replacement = spawn::placeholder_terminal(self, rows, cols, spawn::Placeholder::Cloud(wait))?;
-        if let PanelContent::Terminal(mut old) =
-            std::mem::replace(&mut self.content, PanelContent::Terminal(replacement))
-        {
-            old.request_shutdown();
-        }
-        self.cloud_wait = Some(wait);
-        Ok(true)
     }
 
     /// Follow the new directory of this workspace.
@@ -757,10 +706,7 @@ impl Panel {
         match &mut self.content {
             PanelContent::Terminal(terminal) => terminal.request_shutdown(),
             PanelContent::Editor(editor) => editor.save_if_dirty(),
-            PanelContent::GitChanges(_)
-            | PanelContent::Usage(_)
-            | PanelContent::Device(_)
-            | PanelContent::Parked(_) => {}
+            PanelContent::GitChanges(_) | PanelContent::Usage(_) | PanelContent::Device(_) => {}
             PanelContent::Browser(browser) => browser.request_shutdown(),
         }
     }
@@ -784,10 +730,7 @@ impl Panel {
                 editor.save_if_dirty();
                 true
             }
-            PanelContent::GitChanges(_)
-            | PanelContent::Usage(_)
-            | PanelContent::Device(_)
-            | PanelContent::Parked(_) => true,
+            PanelContent::GitChanges(_) | PanelContent::Usage(_) | PanelContent::Device(_) => true,
             PanelContent::Browser(browser) => browser.shutdown_with_timeout(timeout),
         }
     }
@@ -800,10 +743,7 @@ impl Panel {
                 editor.save_if_dirty();
                 true
             }
-            PanelContent::GitChanges(_)
-            | PanelContent::Usage(_)
-            | PanelContent::Device(_)
-            | PanelContent::Parked(_) => true,
+            PanelContent::GitChanges(_) | PanelContent::Usage(_) | PanelContent::Device(_) => true,
             PanelContent::Browser(browser) => browser.shutdown_with_timeout(timeout),
         }
     }

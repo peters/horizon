@@ -86,29 +86,6 @@ mod tests {
         );
         assert!(!board.remove_empty_workspace(remote));
     }
-
-    #[cfg(feature = "cloud-workspaces")]
-    #[test]
-    fn beside_only_clouds_an_empty_workspace_still_goes() {
-        let mut board = Board::new();
-        let cloud = board.create_workspace("cloud");
-        let local = board.workspace(cloud).unwrap().local_id.clone();
-        board.cloud_groups.0.push(crate::cloud_panel::CloudGroup::new(
-            1,
-            "Cloud".into(),
-            local,
-            "/synthetic".into(),
-            [0.0, 0.0],
-        ));
-        let empty = board.create_workspace("empty");
-        board.remove_workspace(empty);
-        assert!(
-            board.workspace(empty).is_some(),
-            "remove_workspace needs an ordinary workspace"
-        );
-        assert!(board.remove_empty_workspace(empty));
-        assert!(!board.remove_empty_workspace(cloud), "a cloud's workspace stays");
-    }
 }
 
 #[cfg(test)]
