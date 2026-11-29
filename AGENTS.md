@@ -181,8 +181,7 @@ localci skill install
   so localci does not run it. Install the packages that these steps name one
   time on your computer.
 - Some setup commands still run locally: `rustup component add` for rustfmt
-  and clippy, and a `pip install` into a temporary virtual environment for the
-  casting benchmark check.
+  and clippy.
 - localci runs only the jobs for your operating system. The macOS jobs run on
   GitHub, or on a computer with macOS.
 - Some cloud worker tests need root. A local run skips them with a warning.
