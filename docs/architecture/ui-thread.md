@@ -121,10 +121,7 @@ times and does not apply an old result.
   shows **Preparing** and offers no action.
 - Give each request a generation number. Increase it when the person makes a
   new choice, or when the board or session changes. Drop a result whose
-  generation is not the current one. Examples: `choose` and `report` in
-  [`cards/docker.rs`](../../crates/horizon-ui/src/app/cloud_panel/production/cards/docker.rs),
-  and `drain_capture_events` in
-  [`speech/engine.rs`](../../crates/horizon-ui/src/app/speech/engine.rs).
+  generation is not the current one.
 - Record which session or board started the work. `poll_cloud_creation`
   cancels the work when the active session is not the session that started it.
 - A fence tells a worker thread to wait for earlier work on its own thread. The

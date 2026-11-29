@@ -1,38 +1,21 @@
-//! Lightweight platform cursor query, desktop text injection, and global hotkeys.
+//! Global screen-space cursor query for OS file-drop targeting on X11 and macOS.
 //!
-//! Cursor position returns global (screen-space) coordinates without requiring
-//! special permissions.  On macOS this deliberately avoids the Accessibility
-//! subsystem — only Core Graphics is used.
-
-#![forbid(unsafe_code)]
-
-mod accessibility;
-mod hotkey;
-mod inject;
-mod os_focus;
-
-pub use accessibility::{
-    accessibility_permission_granted, capture_focused_accessible_target, insert_text_into_focused_accessible,
-    insert_text_into_focused_accessible_for_window, release_focused_accessible_target,
-    request_accessibility_permission,
-};
-pub use hotkey::{GlobalHotkeys, Hotkey, HotkeyError, HotkeyEvent, HotkeyKey};
-pub use inject::InjectError;
-pub use os_focus::{current_input_focus_window, current_process_has_os_focus, current_process_has_os_focus_fresh};
+//! During an OS drag-and-drop, winit does not deliver `CursorMoved` events to
+//! the drop target on X11 (XDND) or macOS (`draggingUpdated`), so egui's
+//! pointer retains its pre-drag coordinates. Querying the native cursor while a
+//! drag is active lets Horizon highlight and target the panel actually under
+//! the pointer without requiring macOS Accessibility permissions.
 
 /// Query the current global cursor position in screen (root-window)
-/// coordinates.  Returns `None` when the platform backend is
-/// unavailable (e.g. no X11 display on a Wayland-only session).
+/// coordinates. Returns `None` when the platform backend is unavailable.
 #[must_use]
-pub fn cursor_position() -> Option<(i32, i32)> {
+pub(super) fn cursor_position() -> Option<(i32, i32)> {
     platform::cursor_position()
 }
 
-// ---- platform backends ------------------------------------------------
-
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod platform {
-    pub(crate) fn cursor_position() -> Option<(i32, i32)> {
+    pub(super) fn cursor_position() -> Option<(i32, i32)> {
         use x11rb::connection::Connection as _;
         use x11rb::protocol::xproto::ConnectionExt as _;
 
@@ -57,7 +40,7 @@ mod platform {
         }
     }
 
-    pub(crate) fn cursor_position() -> Option<(i32, i32)> {
+    pub(super) fn cursor_position() -> Option<(i32, i32)> {
         use core_graphics::event::CGEvent;
         use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 
@@ -84,7 +67,7 @@ mod platform {
 
 #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos")))]
 mod platform {
-    pub(crate) fn cursor_position() -> Option<(i32, i32)> {
+    pub(super) fn cursor_position() -> Option<(i32, i32)> {
         None
     }
 }

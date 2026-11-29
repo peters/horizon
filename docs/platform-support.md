@@ -56,25 +56,8 @@ function, update this document in the same PR.
 
 A shell panel starts the program in the `SHELL` variable. Without `SHELL` it
 starts `/bin/zsh` on macOS and `/bin/bash` on Linux
-(`crates/horizon-core/src/panel/spawn.rs:647-651`). Horizon starts each agent
-through `$SHELL -ic` (`crates/horizon-core/src/panel/spawn.rs:616`).
-
-## Speech
-
-| Function | Linux | macOS |
-|---|---|---|
-| Speech in a release build | No (note 1) | No (note 1) |
-| Speech in a source build, CPU | Yes | Yes |
-| Speech in a source build, GPU | CUDA or Vulkan | Metal. Vulkan not tested |
-| Push-to-talk in Horizon windows | Yes | Yes |
-| Global push-to-talk and text in other applications | X11 only (note 2) | Yes (note 2) |
-
-1. The release workflow builds with the default features only
-   (`.github/workflows/release.yml:176`). Speech is an opt-in feature. To get
-   speech, build from source with `cargo speech`. See the README.
-2. The global hotkey exists for X11 Linux and macOS only
-   (`crates/horizon-cursor/src/hotkey.rs:136,547`). macOS asks for the
-   Accessibility permission.
+(`crates/horizon-core/src/panel/spawn.rs`). Horizon starts each agent
+through `$SHELL -ic` (`crates/horizon-core/src/panel/spawn.rs`).
 
 ## Install and update
 
@@ -91,11 +74,11 @@ through `$SHELL -ic` (`crates/horizon-core/src/panel/spawn.rs:616`).
 
 ## Agent skills
 
-Horizon installs the `horizon-browser`, `horizon-device` and
-`horizon-speech` skills on both platforms.
+Horizon installs the `horizon-browser` and `horizon-device` skills on both
+platforms.
 
 ## Unknown
 
 These items have no test and no clear code limit:
 
-- Speech with Vulkan on macOS.
+- File drops and passkey bridge in local Chromium and Firefox panels on macOS.

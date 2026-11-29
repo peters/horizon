@@ -2,7 +2,9 @@ use std::path::Path;
 
 use super::{
     AgentPluginHostLease, RETIRED_APP_TESTING_SKILL, RETIRED_CAST_SKILL, RETIRED_CLOUD_SKILL, RETIRED_OFFLOAD_SKILL,
-    mcp_skills::validate_retired_cloud_skill, retired_cloud_skill_cleanup_dirs, user_skill_cleanup_dirs,
+    RETIRED_SPEECH_SKILL,
+    mcp_skills::{validate_retired_cloud_skill, validate_retired_speech_skill},
+    retired_cloud_skill_cleanup_dirs, retired_speech_skill_cleanup_dirs, user_skill_cleanup_dirs,
     user_skill_lease_dirs,
 };
 
@@ -134,6 +136,10 @@ fn retired_cast_and_app_testing_skills_are_cleaned_from_codex_and_grok_homes() {
             assert!(
                 !cleanup.contains(&root.join("skills").join(RETIRED_CLOUD_SKILL)),
                 "horizon-cloud must not be on the unguarded cleanup list"
+            );
+            assert!(
+                !cleanup.contains(&root.join("skills").join(RETIRED_SPEECH_SKILL)),
+                "horizon-speech must not be on the unguarded cleanup list"
             );
         }
         let mut lease = AgentPluginHostLease::acquire(temp.path().join("hosts/retired-cleanup")).expect("host lease");
@@ -292,4 +298,106 @@ fn retired_cloud_skill_cleanup_respects_older_live_host_lease() {
     assert!(retired.join("SKILL.md").is_file());
     drop(old);
     assert!(!retired.exists());
+}
+
+fn write_owned_speech_skill(dir: &Path) {
+    let skill = "# Horizon Speech\n";
+    let script = "print('level')\n";
+    std::fs::create_dir_all(dir).expect("speech skill directory");
+    std::fs::write(dir.join("SKILL.md"), skill).expect("skill file");
+    std::fs::write(dir.join("level.py"), script).expect("helper script");
+    let record = serde_json::json!({
+        "version": 1,
+        "files": {
+            "SKILL.md": skill,
+            "level.py": script,
+        },
+        "pending": null
+    });
+    std::fs::write(dir.join(".horizon-owned.json"), record.to_string()).expect("ownership record");
+}
+
+#[test]
+fn retired_speech_skill_removes_unmodified_horizon_owned_copies_only() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let home = temp.path().join("home");
+    let custom_codex = temp.path().join("codex-custom");
+    let custom_grok = temp.path().join("grok-custom");
+    for (user_home, grok_home, codex_home, expected_roots) in [
+        (
+            Some(home.as_path()),
+            None,
+            None,
+            vec![home.join(".codex"), home.join(".grok")],
+        ),
+        (
+            Some(home.as_path()),
+            Some(custom_grok.as_path()),
+            Some(custom_codex.as_path()),
+            vec![custom_codex.clone(), custom_grok.clone()],
+        ),
+    ] {
+        let guarded = retired_speech_skill_cleanup_dirs(user_home, grok_home, codex_home);
+        for root in &expected_roots {
+            let retired = root.join("skills").join(RETIRED_SPEECH_SKILL);
+            assert!(guarded.contains(&retired));
+            write_owned_speech_skill(&retired);
+        }
+        let mut lease =
+            AgentPluginHostLease::acquire(temp.path().join("hosts/retired-speech-owned")).expect("host lease");
+        lease
+            .bind_guarded_cleanup_skills(&guarded, validate_retired_speech_skill)
+            .expect("guarded cleanup leases");
+        for root in &expected_roots {
+            let retired = root.join("skills").join(RETIRED_SPEECH_SKILL);
+            assert!(
+                !retired.exists(),
+                "unmodified Horizon-owned horizon-speech skill is removed at startup"
+            );
+        }
+        drop(lease);
+    }
+}
+
+#[test]
+fn retired_speech_skill_preserves_user_authored_and_edited_copies() {
+    let temp = tempfile::tempdir().expect("temp directory");
+
+    let authored_root = temp.path().join("authored-codex");
+    let authored_dir = authored_root.join("skills").join(RETIRED_SPEECH_SKILL);
+    std::fs::create_dir_all(&authored_dir).expect("authored dir");
+    std::fs::write(authored_dir.join("SKILL.md"), "my custom speech skill").expect("authored skill");
+    let guarded = retired_speech_skill_cleanup_dirs(None, None, Some(&authored_root));
+    let mut lease = AgentPluginHostLease::acquire(temp.path().join("hosts/speech-authored")).expect("host lease");
+    lease
+        .bind_guarded_cleanup_skills(&guarded, validate_retired_speech_skill)
+        .expect("guarded cleanup");
+    assert_eq!(
+        std::fs::read_to_string(authored_dir.join("SKILL.md")).expect("preserved at startup"),
+        "my custom speech skill"
+    );
+    drop(lease);
+    assert_eq!(
+        std::fs::read_to_string(authored_dir.join("SKILL.md")).expect("preserved after drop"),
+        "my custom speech skill"
+    );
+
+    let edited_root = temp.path().join("edited-codex");
+    let edited_dir = edited_root.join("skills").join(RETIRED_SPEECH_SKILL);
+    write_owned_speech_skill(&edited_dir);
+    std::fs::write(edited_dir.join("level.py"), "print('user edit')\n").expect("edited helper");
+    let guarded = retired_speech_skill_cleanup_dirs(None, None, Some(&edited_root));
+    let mut lease = AgentPluginHostLease::acquire(temp.path().join("hosts/speech-edited")).expect("host lease");
+    lease
+        .bind_guarded_cleanup_skills(&guarded, validate_retired_speech_skill)
+        .expect("guarded cleanup");
+    assert_eq!(
+        std::fs::read_to_string(edited_dir.join("level.py")).expect("edited preserved"),
+        "print('user edit')\n"
+    );
+    drop(lease);
+    assert_eq!(
+        std::fs::read_to_string(edited_dir.join("level.py")).expect("edited preserved after drop"),
+        "print('user edit')\n"
+    );
 }

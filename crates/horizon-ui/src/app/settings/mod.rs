@@ -5,11 +5,6 @@ mod remote_browsers;
 mod remote_recovery;
 mod remote_usage;
 mod shortcuts;
-mod speech;
-#[cfg(test)]
-pub(in crate::app) use speech::ClipboardCapture;
-pub(in crate::app) use speech::PendingCapture;
-pub(in crate::app) use speech::SpeechModelInfoCache;
 #[cfg(test)]
 mod tests;
 mod yaml_editor;
@@ -183,7 +178,6 @@ impl HorizonApp {
                 ui,
                 panel_state,
                 editor,
-                &mut self.speech_model_info_cache,
                 &mut self.remote_browser_credentials,
                 &mut self.browser_create_host.remote_allocations,
             );
@@ -325,40 +319,7 @@ impl HorizonApp {
         }
     }
 
-    /// Whether the settings General tab — which hosts the speech hotkey
-    /// binders (flat editor and per-profile rows alike) — is currently open.
-    /// Used to auto-disarm a stale capture.
-    pub(super) fn settings_speech_tab_open(&self) -> bool {
-        self.settings.as_ref().is_some_and(|editor| {
-            editor.active_tab == SettingsTab::General
-                && editor
-                    .editing_config
-                    .as_ref()
-                    .is_some_and(|config| config.features.speech.enabled)
-        })
-    }
-
     pub(super) fn apply_runtime_config(&mut self, config: &Config) {
-        // Speech applies live: rebuild the subsystem whenever its config
-        // changed (drops any in-flight recording, which is acceptable for a
-        // settings change). Covers both settings saves and file reloads.
-        if self.template_config.features.speech != config.features.speech {
-            // Retire the old system BEFORE constructing the replacement: an
-            // assignment's RHS runs first, and `from_config` can start
-            // loading immediately (preloaded profiles), so the old workers
-            // must already be registered as retiring or a preloader sails
-            // past the retirement guard and loads beside a still-resident
-            // model.
-            self.speech = None;
-            self.reset_speech_global_hotkeys();
-            self.speech = super::speech::SpeechSystem::from_config(&config.features.speech);
-            // Held bindings persist until their release is consumed (kitty
-            // release safety); only stop-attribution is reset.
-            self.speech_engaged_profile = None;
-            self.speech_escape_cancelled = false;
-            tracing::info!("speech configuration changed; speech system rebuilt");
-            self.sync_speech_global_hotkeys();
-        }
         if self.template_config.browser.remote != config.browser.remote {
             self.remote_browser_credentials
                 .load_environment_bindings(&config.browser.remote);
@@ -405,7 +366,6 @@ fn render_settings_panel(
     ui: &mut egui::Ui,
     panel_state: PanelState<'_>,
     editor: &mut SettingsEditor,
-    model_info_cache: &mut speech::SpeechModelInfoCache,
     credentials: &mut CredentialWorkbench,
     allocations: &mut horizon_core::browser::remote_recovery::RemoteAllocations,
 ) -> SettingsAction {
@@ -452,7 +412,7 @@ fn render_settings_panel(
                 SettingsTab::Yaml => {
                     yaml_editor::render(ui, panel_state.config_path, &mut editor.buffer, available);
                 }
-                tab => render_gui_tab(ui, tab, editor, model_info_cache, credentials, allocations, available),
+                tab => render_gui_tab(ui, tab, editor, credentials, allocations, available),
             }
             action
         })
@@ -463,7 +423,6 @@ fn render_gui_tab(
     ui: &mut egui::Ui,
     tab: SettingsTab,
     editor: &mut SettingsEditor,
-    model_info_cache: &mut speech::SpeechModelInfoCache,
     credentials: &mut CredentialWorkbench,
     allocations: &mut horizon_core::browser::remote_recovery::RemoteAllocations,
     available: Vec2,
@@ -490,7 +449,7 @@ fn render_gui_tab(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let changed = match tab {
-                SettingsTab::General => general::render(ui, config, model_info_cache),
+                SettingsTab::General => general::render(ui, config),
                 SettingsTab::Shortcuts => shortcuts::render(ui, config),
                 SettingsTab::Presets => presets::render(ui, config),
                 SettingsTab::RemoteBrowsers => {

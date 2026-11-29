@@ -103,7 +103,7 @@ fn board() -> RuntimeState {
         focused_panel_local_id: Some("agent".into()),
         workspaces: vec![
             workspace("first", vec![panel("shell", PanelKind::Shell), agent]),
-            workspace("second", vec![panel("editor", PanelKind::Editor)]),
+            workspace("second", vec![panel("device", PanelKind::Device)]),
             workspace("empty", Vec::new()),
         ],
         ..RuntimeState::default()
@@ -117,7 +117,7 @@ fn add_cloud(state: &mut RuntimeState, workspace: &str) {
         "issue": 104,
         "workspace": workspace,
         "environment": {"id": "issue-104", "image": "synthetic", "connection": "LocalPrototype"},
-        "panels": ["editor"],
+        "panels": ["device"],
     }));
 }
 

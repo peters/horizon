@@ -762,15 +762,22 @@ fn fewer_than_two_attached_workspaces_are_stable_no_ops() {
 
     run_frame_at_configured_size(&ctx, &mut app);
     let later = app.board.create_workspace_at("later", [900.0, 700.0]);
-    app.board
+    let later_panel = app
+        .board
         .create_panel(
             horizon_core::PanelOptions {
-                kind: PanelKind::Editor,
+                kind: PanelKind::Device,
+                command: Some("127.0.0.1:5900".to_string()),
                 ..horizon_core::PanelOptions::default()
             },
             later,
         )
-        .expect("later editor panel");
+        .expect("later panel");
+    if let Some(panel) = app.board.panel_mut(later_panel)
+        && let horizon_core::PanelContent::Device(device) = &mut panel.content
+    {
+        device.connect_on_start = false;
+    }
     let later_position = app.board.workspace(later).expect("later workspace").position;
     run_frame_at_configured_size(&ctx, &mut app);
 

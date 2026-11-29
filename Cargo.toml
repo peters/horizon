@@ -8,7 +8,6 @@ members = [
     "crates/horizon-browser-protocol",
     "crates/horizon-browser-routines",
     "crates/horizon-core",
-    "crates/horizon-cursor",
     "crates/horizon-terminal",
     "crates/horizon-ui",
     "crates/horizon-wayland",
@@ -45,7 +44,6 @@ horizon-browser-mcp = { path = "crates/horizon-browser-mcp", version = "0.2.7" }
 horizon-browser-protocol = { path = "crates/horizon-browser-protocol", version = "0.2.7" }
 horizon-browser-routines = { path = "crates/horizon-browser-routines", version = "0.2.7" }
 horizon-core = { path = "crates/horizon-core", version = "0.2.7" }
-horizon-cursor = { path = "crates/horizon-cursor", version = "0.2.7" }
 horizon-wayland = { path = "crates/horizon-wayland", version = "0.2.7" }
 appctl-vnc = { git = "https://github.com/peters/appctl.git", rev = "23c7e60" }
 bytemuck = { version = "1.25.2", features = ["extern_crate_alloc", "must_cast"] }
@@ -93,7 +91,6 @@ egui = "0.37.0"
 # Feature-only dependency: eframe/egui-wgpu keep using wgpu 30, so Horizon must
 # unify the native backend features here when eframe default features are disabled.
 wgpu = { version = "30.0.0", default-features = false, features = ["std", "vulkan", "gles", "metal", "dx12"] }
-egui_commonmark = { version = "0.26.0", default-features = false, features = ["pulldown_cmark"] }
 winit = "0.30.13"
 # XInput 2.4 supplies Linux trackpad pinch events missing from winit 0.30.
 x11rb = { version = "0.14.0", features = ["xinput"] }
@@ -119,21 +116,7 @@ git2 = { version = "0.21", default-features = false }
 sha2 = { version = "0.11.0", default-features = false }
 regex = "1.13.1"
 arboard = "3.6.1"
-atspi = { version = "0.30.0", default-features = false, features = ["connection", "proxies", "tokio", "zbus"] }
 tokio = { version = "1.53.1", features = ["rt", "macros", "time"] }
-axuielement = { version = "0.10.0", default-features = false, features = ["async"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSRunningApplication", "libc"] }
-global-hotkey = "0.10.0"
-# Speech input (opt-in `speech` feature): local ASR via transcribe.cpp. The
-# -sys crate vendors the whole C++ tree, so cargo builds it from source —
-# needs only CMake + a C++ compiler, no git submodules.
-transcribe-cpp = "0.4.0"
-# The `pulseaudio` feature (Linux-only effect) adds cpal's PulseAudio host, which
-# `default_host()` prefers over raw ALSA when a PulseAudio/PipeWire (pipewire-pulse)
-# server socket exists. Capture then shares the microphone with every other app
-# (Discord, calls, ...) instead of failing with a busy raw-ALSA device; without a
-# sound server it falls back to raw ALSA exactly as before.
-cpal = { version = "0.18.2", features = ["pulseaudio"] }
 
 [profile.release]
 # Thin LTO: fat LTO's whole-program codegen dominated release builds

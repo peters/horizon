@@ -25,15 +25,14 @@ These functions are available:
 | Browser panels | Chromium, Firefox or Safari on the board. You and an agent use the same page. | Linux and macOS. Safari on macOS only | No |
 | Device panels | A VNC view of a desktop on this computer or on an SSH host. | Linux and macOS | No |
 | Remote Hosts | SSH and VNC panels for your hosts and Tailscale devices. | Linux and macOS | Yes |
-| Speech | Dictation into terminals, editors and browser pages. | Source build only | Source build only |
 
 ## Select an install route
 
-| Route | Use it when | Speech |
-|---|---|---|
-| Release binary | You want to start quickly, and v0.2.7 has the functions that you need. | No |
-| Homebrew (macOS, Linux x64) | You use Homebrew. | No |
-| Source build | You want the functions in this guide, speech or GPU encoder features. | Yes, with a feature |
+| Route | Use it when |
+|---|---|
+| Release binary | You want to start quickly, and v0.2.7 has the functions that you need. |
+| Homebrew (macOS, Linux x64) | You use Homebrew. |
+| Source build | You want the functions in this guide. |
 
 Release builds use the default features. All release routes install v0.2.7.
 
@@ -183,19 +182,6 @@ Start Horizon from the new installation to make sure you use the new executable.
 
 If the build stops with a missing font, do step 6 again. On Linux, a
 `pkg-config` or linker error usually tells you that a `-dev` package is missing.
-
-### Speech and GPU features
-
-Speech needs CMake and a C++ compiler. Linux also needs the ALSA headers. The
-build does not find a GPU toolkit automatically.
-
-To build with speech, type one of these commands:
-
-```bash
-cargo speech          # CPU. Metal on macOS.
-cargo speech-cuda     # NVIDIA GPU. Needs the CUDA toolkit.
-cargo speech-vulkan   # Any GPU with Vulkan. Needs the Vulkan SDK.
-```
 
 ## Use the board
 

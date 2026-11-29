@@ -65,42 +65,15 @@ class ShardCommandTests(unittest.TestCase):
                 self.assertEqual(lines.count(DOCTESTS), 1)
                 self.assertEqual(lines.count(DURATION_GATE), 1)
 
-    def test_speech_shard_runs_the_speech_tests(self):
+    def test_ui_shard_runs_horizon_ui_on_both_platforms(self):
         for runner_os in ["Linux", "macOS"]:
             with self.subTest(runner_os=runner_os):
-                result = shard_commands("speech", runner_os, ref="refs/pull/1/merge", cache_hit="true")
+                result = shard_commands("ui", runner_os, ref="refs/heads/main", cache_hit="false")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(
                     result.stdout.splitlines(),
-                    ["cargo test --locked -p horizon-ui --features speech"],
+                    ["cargo test --locked -p horizon-ui"],
                 )
-
-    def test_cold_main_speech_shard_builds_the_whole_workspace_first(self):
-        cold = shard_commands("speech", "Linux", ref="refs/heads/main", cache_hit="false")
-        warm = shard_commands("speech", "Linux", ref="refs/heads/main", cache_hit="true")
-        self.assertEqual(cold.returncode, 0, cold.stderr)
-        self.assertEqual(warm.returncode, 0, warm.stderr)
-        self.assertEqual(
-            cold.stdout.splitlines(),
-            [
-                "cargo test --locked --workspace --no-run",
-                "cargo test --locked -p horizon-ui --features speech",
-            ],
-        )
-        self.assertEqual(
-            warm.stdout.splitlines(),
-            ["cargo test --locked -p horizon-ui --features speech"],
-        )
-
-    def test_macos_speech_shard_never_fills_the_entry_it_cannot_save(self):
-        # The libs job saves the macOS entry, so a cold macOS speech job must not
-        # pay for a workspace build that nothing keeps.
-        cold = shard_commands("speech", "macOS", ref="refs/heads/main", cache_hit="false")
-        self.assertEqual(cold.returncode, 0, cold.stderr)
-        self.assertEqual(
-            cold.stdout.splitlines(),
-            ["cargo test --locked -p horizon-ui --features speech"],
-        )
 
     def test_libs_failure_keeps_the_remaining_checks(self):
         env = os.environ.copy()
@@ -128,7 +101,7 @@ class ShardCommandTests(unittest.TestCase):
         )
 
     def test_unknown_shard_fails(self):
-        for shard in ["every", "libs-extra"]:
+        for shard in ["every", "libs-extra", "speech"]:
             with self.subTest(shard=shard):
                 result = shard_commands(shard, "Linux")
                 self.assertNotEqual(result.returncode, 0)
@@ -150,9 +123,8 @@ class WorkflowShardTests(unittest.TestCase):
             {
                 ("Linux x64", "ui"),
                 ("Linux x64", "libs"),
-                ("Linux x64", "speech"),
                 ("macOS arm64", "libs"),
-                ("macOS arm64", "speech"),
+                ("macOS arm64", "ui"),
             },
         )
         # Exactly one job per cache key saves the entry it restores. A second
@@ -170,24 +142,21 @@ class WorkflowShardTests(unittest.TestCase):
         self.assertEqual(
             savers,
             {
+                ("Linux x64", "ui"),
                 ("Linux x64", "libs"),
-                ("Linux x64", "speech"),
                 ("macOS arm64", "libs"),
-                ("macOS arm64", "speech"),
+                ("macOS arm64", "ui"),
             },
         )
-        # A shard that resolves its own feature selection keeps its own key, so
-        # the entry it restores was filled by that same selection. Compare the
-        # parsed values, because `linux-test` is a prefix of `linux-test-libs`
-        # and a substring check cannot tell the shared key from the dedicated one.
+        # Each shard keeps its own key so the entry it restores was filled by
+        # that same package selection.
         self.assertEqual(
             {(entry["shard"], entry["cache_key"]) for entry in entries},
             {
                 ("ui", "linux-test"),
                 ("libs", "linux-test-libs"),
-                ("speech", "linux-test"),
                 ("libs", "macos-test-libs"),
-                ("speech", "macos-test-speech"),
+                ("ui", "macos-test-ui"),
             },
         )
         self.assertIn("key: ${{ matrix.cache_key }}", rust)

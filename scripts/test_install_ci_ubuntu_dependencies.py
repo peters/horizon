@@ -176,8 +176,7 @@ class WorkflowTests(unittest.TestCase):
         jobs = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|\Z)", workflow, re.M | re.S))
         prefix = "bash scripts/install-ci-ubuntu-dependencies.sh "
         expected = {
-            "clippy": [["libasound2-dev", "pkg-config"]],
-            "rust-test": [["libasound2-dev", "pkg-config"], ["openssh-server"]],
+            "rust-test": [["openssh-server"]],
         }
         sites = sum(len(commands) for commands in expected.values())
         self.assertEqual(workflow.count(prefix), sites)
@@ -189,15 +188,11 @@ class WorkflowTests(unittest.TestCase):
             with self.subTest(job=name):
                 commands = re.findall(r"run: " + re.escape(prefix) + r"([^\n]+)", jobs[name])
                 self.assertEqual([shlex.split(command) for command in commands], packages)
-                if name == "rust-test":
-                    self.assertIn(
-                        "- if: ${{ !env.LOCALCI && matrix.os == 'ubuntu-latest' && matrix.shard == 'speech'"
-                        " && env.HORIZON_CI_SKIP_SPEECH != 'true' }}\n"
-                        "        run: " + prefix,
-                        jobs[name],
-                    )
-                else:
-                    self.assertIn("runs-on: ubuntu-latest", jobs[name])
+                self.assertIn(
+                    "- if: ${{ !env.LOCALCI && matrix.os == 'ubuntu-latest' && matrix.shard == 'libs' }}\n"
+                    "        run: " + prefix,
+                    jobs[name],
+                )
         self.assertIn(
             "python3 -B scripts/test_install_ci_ubuntu_dependencies.py -v", jobs["repo-checks"]
         )
@@ -206,9 +201,7 @@ class WorkflowTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         sites = workflow.count("run: bash scripts/install-ci-video-build-tools.sh")
         guarded = re.findall(
-            # The Linux speech leg also skips it on a pull request without speech inputs.
-            r"- name: Install video assembler\n\s+if: \$\{\{ !env\.LOCALCI"
-            r"(?: && env\.HORIZON_CI_SKIP_SPEECH != 'true')? \}\}\n(?:\s+shell: bash\n)?"
+            r"- name: Install video assembler\n\s+if: \$\{\{ !env\.LOCALCI \}\}\n(?:\s+shell: bash\n)?"
             r"\s+run: bash scripts/install-ci-video-build-tools\.sh",
             workflow,
         )

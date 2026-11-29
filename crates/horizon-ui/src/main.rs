@@ -11,8 +11,6 @@ mod command_palette;
 mod command_registry;
 mod device_widget;
 mod dir_picker;
-mod editor_widget;
-mod git_changes_widget;
 mod icon_button;
 mod input;
 #[cfg(any(test, target_os = "linux"))]
@@ -29,7 +27,6 @@ mod terminal_widget;
 mod test_egui;
 mod text;
 mod theme;
-mod usage_widget;
 
 use std::fmt::Write as _;
 use std::path::PathBuf;

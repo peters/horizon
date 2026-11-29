@@ -394,24 +394,26 @@ fn a_transient_panel_is_not_saved() {
     let kept = board
         .create_panel(
             PanelOptions {
-                kind: PanelKind::Editor,
+                kind: PanelKind::Device,
+                command: Some("127.0.0.1:5900".to_string()),
                 local_id: Some("kept".to_string()),
                 ..PanelOptions::default()
             },
             workspace,
         )
-        .expect("editor panel");
+        .expect("device panel");
     let hidden = board
         .create_panel(
             PanelOptions {
-                kind: PanelKind::Editor,
+                kind: PanelKind::Device,
+                command: Some("127.0.0.1:5900".to_string()),
                 local_id: Some("hidden-task".to_string()),
                 visible: false,
                 ..PanelOptions::default()
             },
             workspace,
         )
-        .expect("editor panel");
+        .expect("device panel");
     board.panel_mut(hidden).expect("hidden panel").transient = true;
 
     let state = RuntimeState::from_board(&board, WindowConfig::default(), CanvasViewState::default());

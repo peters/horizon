@@ -1,8 +1,7 @@
-use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use egui::Context;
-use horizon_core::{ClipboardTarget, GitWatcher, PanelId, PanelKind, WorkspaceId};
+use horizon_core::{ClipboardTarget, PanelId, WorkspaceId};
 
 use super::super::input;
 use crate::primary_selection::PrimarySelectionPaste;
@@ -36,7 +35,6 @@ impl HorizonApp {
             self.theme_applied = true;
             self.panel_render_caches.terminal_grid_cache.clear();
             self.canvas_grid_cache = CanvasGridCache::default();
-            self.panel_render_caches.editor_preview_cache.clear();
             for state in self.panel_render_caches.browser_ui_state.values_mut() {
                 state.reset_rendering();
             }
@@ -63,10 +61,6 @@ impl HorizonApp {
             self.clear_file_drop_state(ctx);
         } else {
             self.sync_panel_focus_from_pointer_press(ctx);
-        }
-        // Releases and asynchronous speech work must continue through dialogs.
-        self.handle_speech_input(ctx);
-        if !input_blocked {
             self.handle_fullscreen_toggle(ctx);
             self.handle_shortcuts(ctx);
             self.handle_root_file_drop(ctx);
@@ -81,7 +75,6 @@ impl HorizonApp {
         self.maybe_refresh_session_catalog(ctx);
         self.poll_remote_hosts_refresh();
         self.poll_ssh_upload_flow();
-        self.poll_git_watchers();
         self.poll_config_reload();
 
         had_panel_output || browser_create_activity || device_activity
@@ -161,53 +154,6 @@ impl HorizonApp {
     }
 
     #[profiling::function]
-    fn poll_git_watchers(&mut self) {
-        // Collect which workspaces need watchers (have GitChanges panels).
-        let mut workspaces_needing_watchers: HashMap<WorkspaceId, Option<std::path::PathBuf>> = HashMap::new();
-        for panel in &self.board.panels {
-            if panel.kind == PanelKind::GitChanges {
-                let cwd = panel
-                    .launch_cwd
-                    .clone()
-                    .or_else(|| self.board.workspace(panel.workspace_id).and_then(|ws| ws.cwd.clone()));
-                workspaces_needing_watchers.entry(panel.workspace_id).or_insert(cwd);
-            }
-        }
-
-        // Start watchers for workspaces that need them.
-        for (workspace_id, cwd) in &workspaces_needing_watchers {
-            if !self.git_watchers.contains_key(workspace_id)
-                && let Some(path) = cwd
-            {
-                tracing::info!(workspace = workspace_id.0, path = %path.display(), "starting git watcher");
-                self.git_watchers.insert(*workspace_id, GitWatcher::start(path.clone()));
-            }
-        }
-
-        // Poll existing watchers and push updates to panels.
-        let updates: Vec<(WorkspaceId, std::sync::Arc<horizon_core::GitStatus>)> = self
-            .git_watchers
-            .iter()
-            .filter_map(|(ws_id, watcher)| watcher.try_recv().map(|status| (*ws_id, status)))
-            .collect();
-
-        for (workspace_id, status) in updates {
-            for panel in &mut self.board.panels {
-                if panel.workspace_id == workspace_id
-                    && panel.kind == PanelKind::GitChanges
-                    && let Some(viewer) = panel.content.git_changes_mut()
-                {
-                    viewer.update(std::sync::Arc::clone(&status));
-                }
-            }
-        }
-
-        // Remove watchers for workspaces that no longer have GitChanges panels.
-        self.git_watchers
-            .retain(|ws_id, _| workspaces_needing_watchers.contains_key(ws_id));
-    }
-
-    #[profiling::function]
     fn poll_config_reload(&mut self) {
         // Skip while settings editor is open (it manages its own save/reload).
         if self.settings.is_some() {
@@ -241,9 +187,6 @@ impl HorizonApp {
     }
 
     pub(super) fn queue_panel_restart(&mut self, panel_id: PanelId) {
-        if self.cancel_speech_target(panel_id) {
-            tracing::info!(panel_id = panel_id.0, "active dictation cancelled before panel restart");
-        }
         if !self.panels_to_restart.contains(&panel_id) {
             self.panels_to_restart.push(panel_id);
         }
@@ -257,7 +200,6 @@ impl HorizonApp {
             self.panel_screen_rects.remove(&panel_id);
             self.terminal_body_screen_rects.remove(&panel_id);
             self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
-            self.panel_render_caches.editor_preview_cache.remove(&panel_id);
             self.panel_render_caches.browser_ui_state.remove(&panel_id);
             self.panel_render_caches.device_ui_state.remove(&panel_id);
             if self.renaming_panel == Some(panel_id) {
@@ -270,7 +212,6 @@ impl HorizonApp {
                 tracing::error!(panel_id = panel_id.0, %error, "failed to restart panel");
             } else {
                 self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
-                self.panel_render_caches.editor_preview_cache.remove(&panel_id);
                 self.panel_render_caches.browser_ui_state.remove(&panel_id);
                 self.panel_render_caches.device_ui_state.remove(&panel_id);
             }
@@ -387,7 +328,6 @@ impl HorizonApp {
         workspace_count_before: usize,
         panel_count_before: usize,
     ) {
-        self.cancel_unattended_recording();
         self.render_dir_picker(ctx);
         self.render_command_palette(ctx);
         self.render_remote_hosts_overlay(ctx);
@@ -453,20 +393,13 @@ mod startup_organization_tests;
 
 #[cfg(test)]
 mod tests {
-    use crate::test_egui::DiscardTextures;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
-    #[cfg(feature = "speech")]
-    use std::time::Duration;
 
     use egui::Context;
-    #[cfg(feature = "speech")]
-    use horizon_core::PanelId;
 
-    #[cfg(feature = "speech")]
-    use crate::app::HeldSpeechBinding;
     use crate::app::test_support::test_app;
 
     #[test]
@@ -483,210 +416,6 @@ mod tests {
         app.finalize_frame(&ctx, false, 0, 0);
 
         assert!(repaint_requests.load(Ordering::Relaxed) > 0);
-    }
-
-    #[cfg(feature = "speech")]
-    #[test]
-    fn empty_board_keeps_polling_preloads_and_publishes_success_in_the_drain_frame() {
-        let ctx = Context::default();
-        let (_temp, mut app) = test_app();
-        let (speech, channels) = crate::app::speech::SpeechSystem::with_test_preload();
-        app.speech = Some(speech);
-        app.theme_applied = true;
-        // Viewport settling has its own wall-clock tests. Keep this test scoped
-        // to the speech preload deadline instead of coupling it to that timer.
-        app.root_viewport_stabilizer = None;
-        assert!(app.board.panels.is_empty());
-
-        let mut frame = eframe::Frame::_new_kittest();
-        // Warm the context once; a context's first pass requests an immediate
-        // repaint for its own initialization, which masks later deadlines.
-        // Honor immediate follow-up passes like an integration backend until
-        // the app exposes its next delayed deadline.
-        let mut repaint_delay = Duration::ZERO;
-        for _ in 0..32 {
-            let output = ctx
-                .run_ui(egui::RawInput::default(), |ui| {
-                    eframe::App::ui(&mut app, ui, &mut frame);
-                })
-                .discard_textures();
-            repaint_delay = output
-                .viewport_output
-                .get(&egui::ViewportId::ROOT)
-                .expect("root viewport output")
-                .repaint_delay;
-            if !repaint_delay.is_zero() {
-                break;
-            }
-        }
-
-        assert!(
-            app.speech
-                .as_ref()
-                .is_some_and(super::super::speech::SpeechSystem::has_pending_preloads)
-        );
-        assert!(!repaint_delay.is_zero());
-        assert!(repaint_delay <= crate::app::speech::SPEECH_POLL_INTERVAL);
-
-        channels.complete_preload("Metal");
-        let _ = ctx
-            .run_ui(egui::RawInput::default(), |ui| {
-                eframe::App::ui(&mut app, ui, &mut frame);
-            })
-            .discard_textures();
-
-        assert!(
-            !app.speech
-                .as_ref()
-                .is_some_and(super::super::speech::SpeechSystem::has_pending_preloads)
-        );
-        assert_eq!(
-            ctx.data(|data| data.get_temp::<String>(egui::Id::unique("speech_active_backend"))),
-            Some("Metal".to_string())
-        );
-    }
-
-    #[cfg(feature = "speech")]
-    #[test]
-    fn startup_chooser_drains_and_renders_preload_failure() {
-        use horizon_core::{StartupChooser, StartupPromptReason};
-
-        let ctx = Context::default();
-        let (_temp, mut app) = test_app();
-        app.startup_chooser = Some(crate::app::StartupChooserState::new(StartupChooser {
-            reason: StartupPromptReason::LiveConflict,
-            config_path: "/tmp/horizon-config.yaml".to_string(),
-            sessions: Vec::new(),
-        }));
-        let (speech, channels) = crate::app::speech::SpeechSystem::with_test_preload();
-        app.speech = Some(speech);
-        channels.fail_preload("model not found");
-
-        let mut frame = eframe::Frame::_new_kittest();
-        let _ = ctx
-            .run_ui(egui::RawInput::default(), |ui| {
-                eframe::App::ui(&mut app, ui, &mut frame);
-            })
-            .discard_textures();
-
-        assert!(app.startup_chooser.is_some());
-        assert!(app.speech_notice.as_ref().is_some_and(|notice| {
-            notice.error && notice.message.contains("profile 1") && notice.message.contains("model not found")
-        }));
-        assert!(
-            !app.speech
-                .as_ref()
-                .is_some_and(super::super::speech::SpeechSystem::has_pending_preloads)
-        );
-    }
-
-    #[cfg(feature = "speech")]
-    #[test]
-    fn startup_loading_view_drains_and_renders_preload_failure() {
-        let ctx = Context::default();
-        let (_temp, mut app) = test_app();
-        let (bootstrap_tx, bootstrap_rx) = std::sync::mpsc::channel();
-        app.startup_receiver = Some(bootstrap_rx);
-        let (speech, channels) = crate::app::speech::SpeechSystem::with_test_preload();
-        app.speech = Some(speech);
-        channels.fail_preload("invalid model");
-
-        let mut frame = eframe::Frame::_new_kittest();
-        let _ = ctx
-            .run_ui(egui::RawInput::default(), |ui| {
-                eframe::App::ui(&mut app, ui, &mut frame);
-            })
-            .discard_textures();
-
-        assert!(app.startup_receiver.is_some());
-        assert!(app.speech_notice.as_ref().is_some_and(|notice| {
-            notice.error && notice.message.contains("profile 1") && notice.message.contains("invalid model")
-        }));
-        assert!(
-            !app.speech
-                .as_ref()
-                .is_some_and(super::super::speech::SpeechSystem::has_pending_preloads)
-        );
-        drop(bootstrap_tx);
-    }
-
-    #[test]
-    fn long_speech_notice_stays_within_a_narrow_viewport() {
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(880.0, 632.0));
-        let ctx = Context::default();
-        let (_temp, mut app) = test_app();
-        app.show_speech_notice(
-            "Speech input error: preloading the `Default` speech model failed: \
-             failed to load a model from a deliberately long temporary path because the file was not found",
-            true,
-        );
-        let _ = ctx
-            .run_ui(
-                egui::RawInput {
-                    screen_rect: Some(screen),
-                    ..egui::RawInput::default()
-                },
-                |ui| app.render_speech_notice(ui),
-            )
-            .discard_textures();
-        let output = ctx
-            .run_ui(
-                egui::RawInput {
-                    screen_rect: Some(screen),
-                    ..egui::RawInput::default()
-                },
-                |ui| app.render_speech_notice(ui),
-            )
-            .discard_textures();
-        let bounds = output
-            .shapes
-            .iter()
-            .map(|shape| shape.shape.visual_bounding_rect())
-            .filter(|bounds| bounds.is_finite() && bounds.is_positive())
-            .reduce(egui::Rect::union)
-            .expect("speech notice should paint");
-
-        assert!(screen.expand(1.0).contains_rect(bounds), "notice bounds {bounds:?}");
-    }
-
-    #[cfg(feature = "speech")]
-    #[test]
-    fn panel_restart_cancels_only_targeted_speech_and_retains_held_binding() {
-        let (_temp, mut app) = test_app();
-        let target = PanelId(7);
-        let other = PanelId(8);
-        let chord = horizon_core::ShortcutBinding::parse("F1").expect("valid test shortcut");
-        let (mut speech, channels) = crate::app::speech::SpeechSystem::with_test_bindings(&["F1"]);
-        speech.start(crate::app::speech::SpeechSink::Panel(target), 0);
-        assert!(channels.capture_start_requested());
-        app.speech = Some(speech);
-        app.speech_engaged_profile = Some(0);
-        app.speech_held_bindings.push(HeldSpeechBinding::new(chord));
-
-        app.queue_panel_restart(other);
-
-        assert_eq!(
-            app.speech
-                .as_ref()
-                .and_then(super::super::speech::SpeechSystem::active_target),
-            Some(target)
-        );
-        assert_eq!(app.speech_engaged_profile, Some(0));
-
-        app.queue_panel_restart(target);
-        app.queue_panel_restart(target);
-
-        assert!(
-            app.speech
-                .as_ref()
-                .and_then(super::super::speech::SpeechSystem::active_target)
-                .is_none()
-        );
-        assert!(app.speech_engaged_profile.is_none());
-        assert_eq!(app.panels_to_restart, vec![other, target]);
-        assert_eq!(app.speech_held_bindings.len(), 1);
-        assert_eq!(app.speech_held_bindings[0].binding, chord);
-        assert!(app.speech_held_bindings[0].release_deadline.is_none());
     }
 }
 

@@ -30,12 +30,11 @@ enum EditableShortcut {
     FullscreenPanel,
     ExitFullscreen,
     FullscreenWindow,
-    SaveEditor,
     SearchTerminals,
 }
 
 impl EditableShortcut {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 18] = [
         Self::CommandPalette,
         Self::NewTerminal,
         Self::FocusWorkspace,
@@ -53,7 +52,6 @@ impl EditableShortcut {
         Self::FullscreenPanel,
         Self::ExitFullscreen,
         Self::FullscreenWindow,
-        Self::SaveEditor,
         Self::SearchTerminals,
     ];
 
@@ -76,7 +74,6 @@ impl EditableShortcut {
             Self::FullscreenPanel => "Fullscreen Panel",
             Self::ExitFullscreen => "Exit Fullscreen",
             Self::FullscreenWindow => "Fullscreen Window",
-            Self::SaveEditor => "Save Editor",
             Self::SearchTerminals => "Search Terminals",
         }
     }
@@ -100,7 +97,6 @@ impl EditableShortcut {
             Self::FullscreenPanel => &mut shortcuts.fullscreen_panel,
             Self::ExitFullscreen => &mut shortcuts.exit_fullscreen_panel,
             Self::FullscreenWindow => &mut shortcuts.fullscreen_window,
-            Self::SaveEditor => &mut shortcuts.save_editor,
             Self::SearchTerminals => &mut shortcuts.search,
         }
     }

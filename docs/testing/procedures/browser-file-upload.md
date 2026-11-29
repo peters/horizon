@@ -138,7 +138,7 @@ It checks file contents, selection, navigation, themes, and the public browser c
 
 5. Drop a file onto a browser toolbar or the area outside the page image.
 
-   Result: The browser reports an error and no terminal or editor receives the file.
+   Result: The browser reports an error and no terminal receives the file.
 
 6. Drop a file into an open picker.
 
@@ -231,7 +231,7 @@ It checks file contents, selection, navigation, themes, and the public browser c
 ## 6. Pass criteria
 
 - P01 through P07 pass on each tested platform and backend.
-- Baseline terminal and editor file drops remain unchanged.
+- Baseline terminal file drops remain unchanged.
 - The page receives exact synthetic file names and sizes. Each full-content SHA-256 digest matches the expected digest from the local utility.
 - Record unavailable platform lanes separately.
 - This change adds no persistent settings or migration.

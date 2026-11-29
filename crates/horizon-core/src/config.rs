@@ -9,7 +9,6 @@ use crate::error::{Error, Result};
 use crate::horizon_home::HorizonHome;
 use crate::panel::{PanelKind, PanelResume};
 use crate::shortcuts::{AppShortcuts, ShortcutBinding};
-pub use crate::speech_config::{SpeechBackend, SpeechConfig, SpeechHotkeyMode, SpeechProfile, SpeechTask};
 use crate::ssh::{DiscoveredSshHost, SshConnection, discover_ssh_hosts};
 
 mod browser_host;
@@ -142,7 +141,6 @@ pub struct ShortcutsConfig {
     pub fullscreen_panel: String,
     pub exit_fullscreen_panel: String,
     pub fullscreen_window: String,
-    pub save_editor: String,
     pub search: String,
 }
 
@@ -166,7 +164,6 @@ impl Default for ShortcutsConfig {
             fullscreen_panel: "F11".to_string(),
             exit_fullscreen_panel: "Escape".to_string(),
             fullscreen_window: "Ctrl+Shift+F11".to_string(),
-            save_editor: "Ctrl+Shift+S".to_string(),
             search: "Ctrl+Shift+F".to_string(),
         }
     }
@@ -200,7 +197,6 @@ impl ShortcutsConfig {
             fullscreen_panel: parse_shortcut("fullscreen_panel", &self.fullscreen_panel)?,
             exit_fullscreen_panel: parse_shortcut("exit_fullscreen_panel", &self.exit_fullscreen_panel)?,
             fullscreen_window: parse_shortcut("fullscreen_window", &self.fullscreen_window)?,
-            save_editor: parse_shortcut("save_editor", &self.save_editor)?,
             search: parse_shortcut("search", &self.search)?,
         };
 
@@ -222,7 +218,6 @@ impl ShortcutsConfig {
             ("fullscreen_panel", shortcuts.fullscreen_panel),
             ("exit_fullscreen_panel", shortcuts.exit_fullscreen_panel),
             ("fullscreen_window", shortcuts.fullscreen_window),
-            ("save_editor", shortcuts.save_editor),
             ("search", shortcuts.search),
         ])?;
 
@@ -252,7 +247,6 @@ pub struct FeaturesConfig {
     #[serde(alias = "organize_workspaces_on_startup")]
     pub organize_workspaces_on_session_load: bool,
     pub sidebar_accordion: bool,
-    pub speech: SpeechConfig,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -544,8 +538,6 @@ impl Config {
 
     #[must_use]
     pub fn expand_tilde(s: &str) -> PathBuf {
-        // Single implementation shared with speech model paths, so every
-        // path-taking config field expands `~` identically.
         crate::dir_search::expand_tilde(s)
     }
 
@@ -570,8 +562,7 @@ impl Config {
             .remote
             .validate_definition()
             .map_err(|error| Error::Config(format!("browser.remote: {error}")))?;
-        let shortcuts = self.shortcuts.resolve()?;
-        crate::speech_config::validate_speech(&self.features.speech, &shortcuts)?;
+        let _shortcuts = self.shortcuts.resolve()?;
         self.remote_hosts.validate()?;
         self.browser_host.validate()?;
         validate_ssh_connections(&self.presets, &self.workspaces)?;
@@ -1004,9 +995,20 @@ mod tests {
     #[test]
     fn a_config_that_still_names_a_removed_panel_kind_keeps_the_rest() {
         let yaml = "\
+features:
+  speech:
+    enabled: true
+shortcuts:
+  save_editor: Ctrl+S
 presets:
   - name: Upkeep
     kind: upkeep
+  - name: Markdown
+    kind: editor
+  - name: Git Changes
+    kind: git_changes
+  - name: Usage
+    kind: usage
   - name: Shell
     alias: sh
     kind: shell
@@ -1015,12 +1017,21 @@ workspaces:
     terminals:
       - name: Upkeep
         kind: upkeep
+      - name: Notes
+        kind: editor
+      - name: Diff
+        kind: git_changes
+      - name: Usage
+        kind: usage
   - name: Work
     terminals:
       - name: Shell
         kind: shell
 ";
         let config = Config::from_yaml(yaml).expect("a removed panel kind must not refuse the whole config");
+        config
+            .validate()
+            .expect("legacy speech/editor fields must remain valid after deserialization");
         assert_eq!(
             config
                 .presets
@@ -1028,7 +1039,7 @@ workspaces:
                 .map(|preset| preset.name.as_str())
                 .collect::<Vec<_>>(),
             vec!["Shell"],
-            "the preset of the removed kind goes; the others stay"
+            "the presets of removed kinds go; the others stay"
         );
         assert_eq!(
             config
@@ -1037,7 +1048,7 @@ workspaces:
                 .map(|workspace| (workspace.name.as_str(), workspace.terminals.len()))
                 .collect::<Vec<_>>(),
             vec![("Upkeep", 0), ("Work", 1)],
-            "the terminal of the removed kind goes; the workspace keeps its other content"
+            "the terminals of removed kinds go; the workspace keeps its other content"
         );
     }
 

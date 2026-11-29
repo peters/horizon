@@ -265,14 +265,7 @@ pub const fn agent_definition(kind: PanelKind) -> Option<AgentDefinition> {
         PanelKind::KiloCode => Some(KILO_CODE),
         PanelKind::Pi => Some(PI),
         PanelKind::Grok => Some(GROK),
-        PanelKind::Shell
-        | PanelKind::Ssh
-        | PanelKind::Command
-        | PanelKind::Editor
-        | PanelKind::GitChanges
-        | PanelKind::Usage
-        | PanelKind::Browser
-        | PanelKind::Device => None,
+        PanelKind::Shell | PanelKind::Ssh | PanelKind::Command | PanelKind::Browser | PanelKind::Device => None,
     }
 }
 

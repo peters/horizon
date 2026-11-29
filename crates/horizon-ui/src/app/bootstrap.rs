@@ -12,7 +12,7 @@ use horizon_core::{
 
 use super::{
     BrowserCreateHostState, CanvasGridCache, CanvasPanSpaceKeyState, FrameStats, HorizonApp, PanelRenderCaches,
-    StartupChooserState, file_drop::PendingEditorDrops, resolve_shortcuts, settings, speech, util,
+    StartupChooserState, resolve_shortcuts, util,
 };
 use crate::command_registry::{self, CommandEntry};
 use crate::input;
@@ -141,14 +141,6 @@ impl HorizonApp {
             config_path,
             transcript_root: None,
             template_config: config.clone(),
-            speech: speech::SpeechSystem::from_config(&config.features.speech),
-            speech_global_hotkeys: None, speech_global_hotkeys_tried: false, speech_global_hotkeys_suspended: false, speech_global_events_pending: Vec::new(),
-            speech_held_bindings: Vec::new(),
-            speech_engaged_profile: None,
-            speech_escape_cancelled: false, speech_escape_release_pending: false,
-            speech_escape_release_deadline: None,
-            speech_notice: None,
-            any_viewport_focused: true,
             shortcuts,
             presets: config.resolved_presets(),
             window_config: config.window.clone(),
@@ -170,7 +162,6 @@ impl HorizonApp {
             last_panel_output_at: Some(Instant::now()), browser_create_host: BrowserCreateHostState::default(),
             settings: None, settings_io: super::settings_io::SettingsIo::new(), settings_reload_pending: false,
             remote_browser_credentials: spawn_remote_browser_credentials(config),
-            speech_model_info_cache: settings::SpeechModelInfoCache::new(),
             session_manager: None,
             canvas_gesture: super::canvas_gesture::CanvasGesture::default(), pending_preset_pick: None,
             press_frame: super::press_frame::PressFrame::default(),
@@ -183,7 +174,6 @@ impl HorizonApp {
             root_viewport_stabilizer: None,
             file_hover_positions: HashMap::new(),
             file_drop_highlight: None,
-            pending_editor_drops: PendingEditorDrops::default(),
             ssh_upload_flow: None,
             ssh_upload_destinations: HashMap::new(),
             canvas_view: CanvasViewState::default(),
@@ -196,7 +186,6 @@ impl HorizonApp {
             ime_commit_normalizer: input::ImeCommitNormalizer::default(),
             frame_keyboard_events: HashMap::new(),
             terminal_keyboard_events: Vec::new(),
-            git_watchers: HashMap::new(),
             terminal_body_screen_rects: HashMap::new(),
             primary_selection: PrimarySelection::new(),
             clipboard_images: crate::clipboard_image::ClipboardImages::new(),

@@ -51,7 +51,7 @@ PRESET_RESUME_MODES = ('fresh', 'last')
 # board instead of the board the procedure tests.
 PANEL_KINDS = frozenset({
     'shell', 'ssh', 'codex', 'claude', 'open_code', 'gemini', 'kilo_code', 'pi', 'grok',
-    'command', 'editor', 'git_changes', 'usage', 'browser', 'device',
+    'command', 'browser', 'device',
 })
 
 

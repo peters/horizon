@@ -226,9 +226,6 @@ pub struct PanelState {
     pub size: Option<[f32; 2]>,
     pub session_binding: Option<AgentSessionBinding>,
     pub template: Option<PanelTemplateRef>,
-    /// Scratch editor buffer content (persisted for file-less editors).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub editor_content: Option<String>,
     /// Profile root used when this Browser panel was launched. The outer
     /// option distinguishes a legacy snapshot from a panel launched with the
     /// default root, represented by `Some(BrowserProfileState { root: None })`.
@@ -329,7 +326,6 @@ impl PanelState {
                 ssh_connection,
             }),
             device_identity: None,
-            editor_content: None,
             browser_profile: None,
             browser_url: None,
         }
@@ -426,7 +422,6 @@ impl Default for PanelState {
             session_binding: None,
             template: None,
             device_identity: None,
-            editor_content: None,
             browser_profile: None,
             browser_url: None,
         }

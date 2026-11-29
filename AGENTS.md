@@ -45,7 +45,7 @@ Pre-built binaries are attached to GitHub releases. Prefer the latest **non-prer
 | macOS arm64 | `horizon-osx-arm64.tar.gz` | Single `horizon` binary — extract and make executable |
 | macOS x64 | `horizon-osx-x64.tar.gz` | Single `horizon` binary — extract and make executable |
 
-No Rust toolchain or system headers are needed for this path. Release binaries are built with the default features, so they have no speech input. Many functions work on Linux only; read [the platform support](docs/platform-support.md) before you promise a function to a user. [First steps](docs/first-steps.md) is the user guide for the first start.
+No Rust toolchain or system headers are needed for this path. Many functions work on Linux only; read [the platform support](docs/platform-support.md) before you promise a function to a user. [First steps](docs/first-steps.md) is the user guide for the first start.
 
 ### Option B — Build from source
 
@@ -59,7 +59,6 @@ No Rust toolchain or system headers are needed for this path. Release binaries a
   - Arch: `sudo pacman -S --needed base-devel wayland libxkbcommon vulkan-icd-loader cmake nasm`
 - **macOS:** Xcode Command Line Tools (`xcode-select --install`). Metal ships with the OS.
 - **AV1 recording on x86_64:** NASM ≥ 2.15 must be on `PATH` for rav1e's runtime-dispatched assembly kernels. The Linux commands above include it; on Intel macOS use `brew install nasm`. ARM64 uses the platform C compiler's assembler. Builds without `video-capture` do not require NASM.
-- **Speech input (`--features speech`, opt-in):** additionally needs **CMake** and a **C++ compiler** (to build the vendored transcribe.cpp), plus on Linux the ALSA headers (`libasound2-dev`/`alsa-lib-devel`) for microphone capture. The default build does not require these.
 
 #### Build & Run
 
@@ -76,8 +75,7 @@ cargo run --release
 ```bash
 cargo fmt --all -- --check
 cargo test --workspace
-cargo test --workspace --features speech   # speech tier (needs CMake + ALSA headers)
-cargo clippy --all-targets --features speech,trace-profiling -- -D warnings
+cargo clippy --all-targets --features trace-profiling -- -D warnings
 ```
 
 If any step fails, read the error, fix the prerequisite, and retry. On Linux, missing system headers are the most common issue — look for `pkg-config` or linker errors and install the corresponding `-dev` package.
@@ -151,15 +149,10 @@ Use `localci` for equivalent workflow steps, or run these commands directly. Do 
 ```bash
 cargo fmt --all -- --check
 ./scripts/check-maintainability.sh
-# `--features speech` is the widest runner-buildable set (GPU features need
-# machine toolchains and add no Rust surface; needs libasound2-dev on Linux).
-# horizon-ui declares the feature, so every other crate builds identically
-# with and without it and the feature pass only needs that crate.
 RUSTFLAGS="-D warnings" cargo test --workspace
-RUSTFLAGS="-D warnings" cargo test -p horizon-ui --features speech
-cargo clippy --all-targets --features speech,trace-profiling -- -D warnings
-cargo clippy --workspace --lib --bins --examples --features speech -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
-cargo clippy --workspace --all-targets --features speech -- -D warnings -W clippy::pedantic
+cargo clippy --all-targets --features trace-profiling -- -D warnings
+cargo clippy --workspace --lib --bins --examples -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
+cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic
 ```
 
 ### Local CI with localci
@@ -244,8 +237,8 @@ localci skill install
 
 | Tier | Command | Status |
 |------|---------|--------|
-| Blocking | `cargo clippy --all-targets --features speech,trace-profiling -- -D warnings` | Must pass |
-| Strict | `cargo clippy --workspace --lib --bins --examples --features speech -- -D warnings -D clippy::unwrap_used -D clippy::expect_used` | Must pass |
+| Blocking | `cargo clippy --all-targets --features trace-profiling -- -D warnings` | Must pass |
+| Strict | `cargo clippy --workspace --lib --bins --examples -- -D warnings -D clippy::unwrap_used -D clippy::expect_used` | Must pass |
 | Pedantic | `cargo clippy ... -W clippy::pedantic` | Advisory (will promote) |
 
 ### Commit Guidelines
@@ -447,16 +440,6 @@ Multi-machine validation (e.g. macOS/Metal on one box, Linux/CUDA on another) is
 - Prefer repeatable native-window assertions over visual guesswork: sample outer window position before, during, and after drag/resize to confirm the window moves monotonically and does not snap back, alternate between coordinates, or keep replaying a saved restore position
 - Validate the exact branch or commit that will be pushed. If you use a merge-test worktree or disposable checkout for diagnosis, rerun the decisive smoke pass in the final branch/worktree before concluding the PR is fixed
 - Window titles may lag behind state changes or differ across restore paths. When automating detached-window tests, identify the root and detached windows by PID plus non-root window membership rather than by title string alone when possible
-
-### Speech-to-Text Smoke Testing
-
-- On Linux with PipeWire/PulseAudio, prefer a deterministic synthetic-voice smoke over recording the room: select the monitor source for the output sink (for example `Monitor of <sink>`) as `features.speech.input_device`, then play a known phrase through that sink while holding the configured speech hotkey. Confirm the monitor source exists with `pactl list short sources` or CPAL device enumeration; do not change the user's default source or sink just to make the test work
-- Use an isolated temporary config outside the repository and launch the exact candidate with `--config <temp-config> --ephemeral`. Unset `HORIZON` for the child process and define an explicit disposable terminal such as `/bin/bash --noprofile --norc`; otherwise a smoke launch from an active agent environment can inherit or resume an unrelated session
-- Use a task-owned virtual display and lightweight window manager as described under Isolated UI Testing so focus and hotkey automation cannot interfere with the user's desktop. Allocate an unused display atomically, and stop only the display and window-manager processes created for the test
-- Scope desktop automation to the exact Horizon PID and its non-root window. Focus only the disposable transcript terminal, press the configured hotkey down, run a blocking synthesizer command such as `spd-say -w "alpha bravo charlie, final marker zephyr"`, and release the hotkey only after synthesis finishes. Never target Horizon windows by application name when another Horizon process may be running
-- Make the final words unique and assert that the inserted transcript includes the tail marker, not merely the beginning. Cover a short utterance, a normal 3–5 second utterance, an 8–10 second utterance, rapid release, and cancellation; the tail assertion is required because buffered capture regressions can look like successful partial transcription
-- Capture proof of the recording state and the completed transcript, inspect the image, and correlate it with logs for the selected input device, negotiated sample rate/channel count, submitted duration, and transcription result. Treat output-device routing and audible playback as test preconditions rather than silently changing the user's audio setup
-- Close the exact smoke-test window through its normal window-manager close path, verify that the candidate process exited, and remove the temporary config and proof artifacts. Never stop, signal, or reuse a pre-existing Horizon process for this test
 
 ### Performance Profiling
 

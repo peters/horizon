@@ -1,26 +1,15 @@
-use crate::editor::{MarkdownEditor, PanelContent};
 use crate::error::{Error, Result};
 use crate::runtime_state::claude_session_transcript_exists;
 use crate::ssh::SshConnectionStatus;
 use crate::terminal::{Terminal, TerminalSpawnOptions};
-use crate::usage_dashboard::UsageDashboard;
 
 use super::spawn::{
     AgentLaunchContext, agent_env, current_unix_millis, kitty_keyboard_for_kind, resolve_launch_command,
     scrollback_limit_for_kind,
 };
-use super::{DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, Panel, PanelKind};
+use super::{DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, Panel, PanelContent, PanelKind};
 
 impl Panel {
-    /// The content a board panel restarts with: the usage dashboard starts empty.
-    /// `None` for any other panel.
-    fn fresh_board_content(&self) -> Option<PanelContent> {
-        match &self.content {
-            PanelContent::Usage(_) => Some(PanelContent::Usage(UsageDashboard::new())),
-            _ => None,
-        }
-    }
-
     /// Restart panel content while keeping the same identity and layout.
     /// Terminal agent panels resume their existing session. Browser panels
     /// only schedule an asynchronous relaunch; `Ok(())` confirms that the
@@ -29,39 +18,23 @@ impl Panel {
     ///
     /// # Errors
     ///
-    /// Returns an error if a terminal cannot be spawned, a file-backed editor
-    /// cannot be reopened, or a retired remote task is requested. Continuation
-    /// also refuses stale authorization, unverifiable saved history or launch
-    /// ownership, and incomplete shutdown of the previous process.
+    /// Returns an error if a terminal cannot be spawned or a retired remote
+    /// task is requested. Continuation also refuses stale authorization,
+    /// unverifiable saved history or launch ownership, and incomplete shutdown
+    /// of the previous process.
     pub fn restart(&mut self) -> Result<()> {
         if self.remote_workspace.is_some() {
             return Err(Error::State(
                 "Remote development has been removed. Restart cannot run this retired task locally.".into(),
             ));
         }
-        if let PanelContent::GitChanges(_) = &self.content {
-            return Ok(());
-        }
-
         if let PanelContent::Browser(browser) = &mut self.content {
             browser.relaunch();
             return Ok(());
         }
 
-        if let Some(fresh) = self.fresh_board_content() {
-            self.content = fresh;
-            return Ok(());
-        }
-
         let work_brief = self.requested_work_brief()?;
         let Some(terminal) = self.content.terminal_mut() else {
-            // Editor panels don't restart — just reload from disk if file-backed.
-            if let Some(editor) = self.content.editor_mut()
-                && let Some(path) = editor.file_path.clone()
-                && path.exists()
-            {
-                *editor = MarkdownEditor::open(path)?;
-            }
             return Ok(());
         };
 

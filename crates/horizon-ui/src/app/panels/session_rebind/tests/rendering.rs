@@ -56,7 +56,8 @@ fn idle_picker_requests_a_provider_refresh_without_recent_panel_output() {
         .board
         .create_panel(
             horizon_core::PanelOptions {
-                kind: PanelKind::Editor,
+                kind: PanelKind::Device,
+                command: Some("127.0.0.1:5900".into()),
                 ..Default::default()
             },
             workspace,
@@ -73,7 +74,7 @@ fn idle_picker_requests_a_provider_refresh_without_recent_panel_output() {
         })
         .discard_textures();
     assert!(
-        app.session_catalog_refresh.providers.contains_key(&PanelKind::Editor),
+        app.session_catalog_refresh.providers.contains_key(&PanelKind::Device),
         "an open picker refreshes independently of panel output"
     );
     assert!(app.session_catalog_refresh.receiver.is_none());
@@ -88,14 +89,20 @@ fn outside_click_dismisses_picker_without_closing_the_underlying_panel() {
         .board
         .create_panel(
             horizon_core::PanelOptions {
-                kind: PanelKind::Editor,
+                kind: PanelKind::Device,
+                command: Some("127.0.0.1:5900".into()),
                 position: Some([20.0, 100.0]),
                 size: Some([300.0, 200.0]),
                 ..Default::default()
             },
             workspace,
         )
-        .expect("editor panel");
+        .expect("panel");
+    if let Some(panel) = app.board.panel_mut(panel)
+        && let horizon_core::PanelContent::Device(device) = &mut panel.content
+    {
+        device.connect_on_start = false;
+    }
     let raw = || RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 900.0))),
         ..Default::default()
@@ -150,12 +157,18 @@ fn panel_rendering_keeps_the_picker_visible_while_its_body_is_suppressed() {
         .board
         .create_panel(
             horizon_core::PanelOptions {
-                kind: PanelKind::Editor,
+                kind: PanelKind::Device,
+                command: Some("127.0.0.1:5900".into()),
                 ..Default::default()
             },
             workspace,
         )
-        .expect("editor panel");
+        .expect("panel");
+    if let Some(panel) = app.board.panel_mut(panel)
+        && let horizon_core::PanelContent::Device(device) = &mut panel.content
+    {
+        device.connect_on_start = false;
+    }
     for frame_index in 0..3 {
         let output = ctx
             .run_ui(
@@ -561,7 +574,8 @@ fn open_picker_prioritizes_provider_refresh_after_full_scan_failure() {
             .board
             .create_panel(
                 horizon_core::PanelOptions {
-                    kind: PanelKind::Editor,
+                    kind: PanelKind::Device,
+                    command: Some("127.0.0.1:5900".into()),
                     ..Default::default()
                 },
                 workspace,
@@ -631,21 +645,21 @@ fn pending_provider_and_full_scans_do_not_block_other_provider_completion() {
     let (full_tx, full_rx) = std::sync::mpsc::channel();
     app.session_catalog_refresh.providers.insert(PanelKind::Claude, slow_rx);
     app.session_catalog_refresh.receiver = Some(full_rx);
-    app.refresh_session_catalog_for_picker(&ctx, PanelKind::Editor);
+    app.refresh_session_catalog_for_picker(&ctx, PanelKind::Device);
     assert!(app.session_catalog_refresh.providers.contains_key(&PanelKind::Claude));
-    assert!(app.session_catalog_refresh.providers.contains_key(&PanelKind::Editor));
+    assert!(app.session_catalog_refresh.providers.contains_key(&PanelKind::Device));
     let (fast_tx, fast_rx) = std::sync::mpsc::channel();
-    app.session_catalog_refresh.providers.insert(PanelKind::Editor, fast_rx);
+    app.session_catalog_refresh.providers.insert(PanelKind::Device, fast_rx);
     fast_tx
         .send(Ok(horizon_core::AgentSessionCatalog::default()))
         .expect("fast result");
     app.maybe_refresh_session_catalog(&ctx);
     assert!(app.session_catalog_refresh.providers.contains_key(&PanelKind::Claude));
-    assert!(!app.session_catalog_refresh.providers.contains_key(&PanelKind::Editor));
+    assert!(!app.session_catalog_refresh.providers.contains_key(&PanelKind::Device));
     assert!(
         app.session_catalog_refresh
             .picker_times
-            .contains_key(&PanelKind::Editor)
+            .contains_key(&PanelKind::Device)
     );
     assert!(app.session_catalog_refresh.receiver.is_some());
     full_tx

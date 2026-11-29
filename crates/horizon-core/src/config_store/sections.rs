@@ -226,15 +226,15 @@ mod tests {
         let mut stored = rows(&config);
         stored.insert(
             "presets".to_string(),
-            r#"[{"name":"Setup","kind":"setup_board"},{"name":"Shell","kind":"shell"}]"#.to_string(),
+            r#"[{"name":"Setup","kind":"setup_board"},{"name":"Markdown","kind":"editor"},{"name":"Git Changes","kind":"git_changes"},{"name":"Usage","kind":"usage"},{"name":"Shell","kind":"shell"}]"#.to_string(),
         );
         stored.insert(
             "workspaces".to_string(),
-            r#"[{"name":"Work","terminals":[{"name":"Setup","kind":"setup_board"},{"name":"Shell","kind":"shell"}]}]"#
+            r#"[{"name":"Work","terminals":[{"name":"Setup","kind":"setup_board"},{"name":"Notes","kind":"editor"},{"name":"Diff","kind":"git_changes"},{"name":"Usage","kind":"usage"},{"name":"Shell","kind":"shell"}]}]"#
                 .to_string(),
         );
 
-        let decoded = decode(&stored).expect("retired setup_board entries decode cleanly");
+        let decoded = decode(&stored).expect("retired panel entries decode cleanly");
 
         assert_eq!(decoded.presets.len(), 1);
         assert_eq!(decoded.presets[0].name, "Shell");

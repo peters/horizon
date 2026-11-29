@@ -451,7 +451,7 @@ fn a_saved_viewer_preserves_navigation_after_real_restore_and_ownership_acquisit
     app.canvas_view.set_pan_offset([20_000.0, 5_000.0]);
     for panel in &mut app.board.panels {
         if panel.device().is_none() {
-            panel.kind = PanelKind::Editor;
+            panel.kind = PanelKind::Device;
         }
     }
     let saved = RuntimeState::from_board(&app.board, horizon_core::WindowConfig::default(), app.canvas_view);

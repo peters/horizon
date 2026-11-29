@@ -51,7 +51,6 @@ mod settings_io;
 pub(crate) mod shortcut_inventory;
 pub(crate) mod shortcuts;
 mod sidebar;
-pub(crate) mod speech;
 mod ssh_upload;
 mod startup_session;
 #[cfg(test)]
@@ -71,9 +70,9 @@ use std::time::{Duration, Instant};
 
 use egui::{Color32, Pos2, Rect, Vec2, ViewportId};
 use horizon_core::{
-    AgentSessionCatalog, AppShortcuts, AppearanceTheme, Board, CanvasViewState, Config, GitWatcher, PanelId,
-    PresetConfig, RemoteHostCatalog, ResolvedSession, RuntimeState, SessionLease, SessionStore, ShortcutBinding,
-    ShutdownProgress, StartupChooser, WindowConfig, WorkspaceId,
+    AgentSessionCatalog, AppShortcuts, AppearanceTheme, Board, CanvasViewState, Config, PanelId, PresetConfig,
+    RemoteHostCatalog, ResolvedSession, RuntimeState, SessionLease, SessionStore, ShutdownProgress, StartupChooser,
+    WindowConfig, WorkspaceId,
 };
 
 use self::browser_requests::BrowserCreateHostState;
@@ -82,7 +81,6 @@ pub(crate) use self::device_request_pump::{BridgeApp, DeviceRequestBridge, is_de
 use super::command_palette::CommandPalette;
 use super::command_registry::CommandEntry;
 use super::dir_picker::DirPicker;
-use super::editor_widget::MarkdownPreviewCache;
 use super::input;
 use super::primary_selection::PrimarySelection;
 use super::remote_hosts_overlay::RemoteHostsOverlay;
@@ -187,29 +185,6 @@ impl DetachedWorkspaceViewportState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct HeldSpeechBinding {
-    binding: ShortcutBinding,
-    release_deadline: Option<Instant>,
-}
-
-impl HeldSpeechBinding {
-    const fn new(binding: ShortcutBinding) -> Self {
-        Self {
-            binding,
-            release_deadline: None,
-        }
-    }
-}
-
-/// Transient dictation feedback shown bottom-center: outcomes that would
-/// otherwise be invisible (ignored presses, empty transcripts, errors).
-struct SpeechNotice {
-    message: String,
-    error: bool,
-    shown_at: Instant,
-}
-
 /// Per-panel UI caches that survive across frames.
 #[derive(Default)]
 pub struct PanelRenderCaches {
@@ -219,7 +194,6 @@ pub struct PanelRenderCaches {
     pub(crate) terminal_grid_cache: HashMap<PanelId, TerminalGridCache>,
     pub(crate) browser_ui_state: HashMap<PanelId, crate::browser_widget::BrowserUiState>,
     pub(crate) device_ui_state: HashMap<PanelId, crate::device_widget::DeviceUiState>,
-    pub(crate) editor_preview_cache: HashMap<PanelId, MarkdownPreviewCache>,
 }
 
 #[allow(clippy::struct_excessive_bools)]
@@ -243,29 +217,6 @@ pub struct HorizonApp {
     ime_commit_normalizer: input::ImeCommitNormalizer,
     frame_keyboard_events: HashMap<ViewportId, Vec<input::FrameKeyEvent>>,
     terminal_keyboard_events: Vec<input::TerminalInputEvent>,
-    speech: Option<speech::SpeechSystem>,
-    speech_global_hotkeys: Option<horizon_cursor::GlobalHotkeys>,
-    speech_global_hotkeys_tried: bool,
-    speech_global_hotkeys_suspended: bool,
-    speech_global_events_pending: Vec<horizon_cursor::HotkeyEvent>,
-    /// Every push-to-talk chord currently held (used to keep their key
-    /// events, repeats, and releases out of the terminal input stream —
-    /// multiple profile keys can be down simultaneously).
-    speech_held_bindings: Vec<HeldSpeechBinding>,
-    /// The profile whose chord press started the active hold-mode recording;
-    /// releases only stop a recording when set (a no-op press must not stop a
-    /// mic-button recording).
-    speech_engaged_profile: Option<usize>,
-    /// Escape was consumed to cancel a recording this frame.
-    speech_escape_cancelled: bool,
-    /// The cancel-Escape's release has not yet been seen; it must also be
-    /// kept out of the terminal stream (kitty release reporting).
-    speech_escape_release_pending: bool,
-    speech_escape_release_deadline: Option<Instant>,
-    speech_notice: Option<SpeechNotice>,
-    /// Whether any Horizon viewport (root or detached) reported focus this
-    /// frame; evaluated at end of frame to cancel unattended recordings.
-    any_viewport_focused: bool,
     panel_screen_rects: HashMap<PanelId, Rect>,
     terminal_body_screen_rects: HashMap<PanelId, Rect>,
     panel_screen_order: Vec<PanelId>,
@@ -326,7 +277,6 @@ pub struct HorizonApp {
     settings_io: SettingsIo,
     /// A reload is in flight, so the window does not ask for another one.
     settings_reload_pending: bool,
-    speech_model_info_cache: settings::SpeechModelInfoCache,
     /// Session-only and OS-store provider credentials for remote browser targets.
     remote_browser_credentials: horizon_core::remote_browser_credential::CredentialWorkbench,
     session_manager: Option<RuntimeSessionManagerState>,
@@ -344,11 +294,8 @@ pub struct HorizonApp {
     root_viewport_stabilizer: Option<root_viewport::RootViewportStabilizer>,
     file_hover_positions: HashMap<ViewportId, Pos2>,
     file_drop_highlight: Option<file_drop::FileDropHighlight>,
-    /// Dropped editor files whose size read runs on the coordination worker.
-    pending_editor_drops: file_drop::PendingEditorDrops,
     ssh_upload_flow: Option<ssh_upload::SshUploadFlow>,
     ssh_upload_destinations: HashMap<String, String>,
-    git_watchers: HashMap<WorkspaceId, GitWatcher>,
     config_last_mtime: Option<std::time::SystemTime>,
     config_last_check: Option<Instant>,
     shutdown_progress: Option<ShutdownProgress>,
@@ -407,15 +354,11 @@ impl HorizonApp {
         }
 
         if !self.prepare_frame(ui) {
-            self.poll_speech_runtime(ctx, Vec::new());
-            self.render_speech_notice(ctx);
             return;
         }
 
         if self.startup_chooser.is_some() {
-            self.poll_speech_runtime(ctx, Vec::new());
             self.render_startup_chooser(ui);
-            self.render_speech_notice(ctx);
             return;
         }
 
@@ -444,7 +387,6 @@ impl HorizonApp {
         if block_root_interaction {
             Self::render_root_viewport_stabilizing_overlay(ctx);
         }
-        self.render_speech_notice(ctx);
         self.finalize_frame(ctx, had_panel_output, workspace_count_before, panel_count_before);
         // Last, after every phase that can move or hide a panel this frame.
         self.restamp_browser_manifests_for_placement();
@@ -491,10 +433,8 @@ impl eframe::App for HorizonApp {
                         if ctx.input(|input| input.focused) {
                             let target = target
                                 .filter(|(_, widget)| {
-                                    !super::app::shortcuts::hotkey_capture_active(ctx)
-                                        && ctx
-                                            .memory(egui::Memory::focused)
-                                            .is_none_or(|focused| focused == *widget)
+                                    ctx.memory(egui::Memory::focused)
+                                        .is_none_or(|focused| focused == *widget)
                                 })
                                 .map(|(panel, _)| panel);
                             let scale = ctx.input(|input| input.viewport().native_pixels_per_point.unwrap_or(1.0));

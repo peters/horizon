@@ -297,7 +297,8 @@ mod tests {
         let detached = board.create_workspace("detached");
         // Renderability depends on board membership, not an interactive PTY.
         let options = || PanelOptions {
-            kind: PanelKind::Editor,
+            kind: PanelKind::Device,
+            command: Some("127.0.0.1:5900".to_string()),
             ..PanelOptions::default()
         };
         let attached_panel = board.create_panel(options(), attached).expect("attached panel");
@@ -372,8 +373,8 @@ mod tests {
         let attached_panel = board
             .create_panel(
                 PanelOptions {
-                    kind: PanelKind::Editor,
-                    command: Some("attached.md".to_string()),
+                    kind: PanelKind::Device,
+                    command: Some("127.0.0.1:5900".to_string()),
                     ..PanelOptions::default()
                 },
                 attached,
@@ -382,8 +383,8 @@ mod tests {
         board
             .create_panel(
                 PanelOptions {
-                    kind: PanelKind::Editor,
-                    command: Some("detached.md".to_string()),
+                    kind: PanelKind::Device,
+                    command: Some("127.0.0.1:5901".to_string()),
                     ..PanelOptions::default()
                 },
                 detached,

@@ -30,10 +30,10 @@ No UI layout or input behavior changes in this feature.
    Result: Each shipped tool has a skill route. Operation lists name the exact API.
    Both bundles have the same files. Each reference has a valid link and embedded asset.
 
-2. Examine the three skill entry points under `assets/plugins/codex/skills/`.
+2. Examine the two skill entry points under `assets/plugins/codex/skills/`.
 
-   Result: Browser, device viewer, and speech tasks have clear routes.
-   Standalone servers have explicit setup requirements. Speech uses local diagnostics.
+   Result: Browser and device viewer tasks have clear routes.
+   Standalone servers have explicit setup requirements.
 
 ### 3.2 INSTALL — Examine isolated installation
 
@@ -53,7 +53,7 @@ No UI layout or input behavior changes in this feature.
 
 1. Run the full pre-push matrix in `AGENTS.md` in this checkout.
 
-   Result: Format, maintainability, workspace tests, speech tests, and required
+   Result: Format, maintainability, workspace tests, and required
    Clippy tiers pass. Record advisory findings separately.
 
 ### 3.4 LOCAL — Refresh authorized installed copies

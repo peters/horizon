@@ -1,4 +1,4 @@
-use egui::{Color32, Context, CornerRadius, Order, Stroke, StrokeKind};
+use egui::{Context, CornerRadius, Order, Stroke, StrokeKind};
 
 use crate::theme;
 
@@ -27,14 +27,6 @@ impl HorizonApp {
                 .get(&panel_id)
                 .copied()
                 .map(|rect| (rect, theme::ACCENT(), CornerRadius::same(16))),
-            FileDropHighlight::Workspace(workspace_id) => self
-                .workspace_screen_rects
-                .iter()
-                .find(|(id, _)| *id == workspace_id)
-                .map(|(_, rect)| {
-                    let accent = workspace_accent(&self.board, workspace_id);
-                    (*rect, accent, CornerRadius::same(20))
-                }),
         }) else {
             return;
         };
@@ -62,12 +54,4 @@ impl HorizonApp {
                 }
             });
     }
-}
-
-fn workspace_accent(board: &horizon_core::Board, workspace_id: horizon_core::WorkspaceId) -> Color32 {
-    board
-        .workspaces
-        .iter()
-        .find(|ws| ws.id == workspace_id)
-        .map_or(theme::ACCENT(), |ws| theme::workspace_accent(ws.color_idx))
 }

@@ -14,20 +14,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 use crate::agents::AgentStatus;
-use crate::editor::{MarkdownEditor, PanelContent};
 use crate::error::Result;
-use crate::git_changes::DiffViewer;
 use crate::horizon_home::HorizonHome;
 use crate::runtime_state::{AgentSessionBinding, PanelTemplateRef, claude_session_transcript_exists, new_local_id};
 use crate::ssh::SshConnection;
 use crate::transcript::PanelTranscript;
-use crate::usage_dashboard::UsageDashboard;
 use crate::workspace::WorkspaceId;
 use crate::{AgentIntegrationKind, AgentResumeMode, agent_definition};
 
 use super::{
-    AGENT_PANEL_SCROLLBACK_LIMIT, DEFAULT_PANEL_SCROLLBACK_LIMIT, DEFAULT_PANEL_SIZE, Panel, PanelId, PanelKind,
-    PanelLayout, PanelOptions, PanelResume,
+    AGENT_PANEL_SCROLLBACK_LIMIT, DEFAULT_PANEL_SCROLLBACK_LIMIT, DEFAULT_PANEL_SIZE, Panel, PanelContent, PanelId,
+    PanelKind, PanelLayout, PanelOptions, PanelResume,
 };
 
 struct StaticPanelSeed {
@@ -199,20 +196,6 @@ pub(super) fn spawn_panel(id: PanelId, workspace_id: WorkspaceId, mut opts: Pane
     let local_id = opts.local_id.clone().unwrap_or_else(new_local_id);
 
     match opts.kind {
-        PanelKind::Editor => {
-            let command = opts.command.take();
-            let seed = StaticPanelSeed::from_options(id, workspace_id, local_id, &mut opts);
-            spawn_editor(seed, command)
-        }
-        PanelKind::GitChanges => {
-            let cwd = opts.cwd.take();
-            let seed = StaticPanelSeed::from_options(id, workspace_id, local_id, &mut opts);
-            Ok(spawn_git_changes(seed, cwd))
-        }
-        PanelKind::Usage => {
-            let seed = StaticPanelSeed::from_options(id, workspace_id, local_id, &mut opts);
-            Ok(spawn_usage(seed))
-        }
         PanelKind::Device => {
             let command = opts.command.take();
             let is_restore = opts.is_restore;
@@ -324,71 +307,6 @@ fn log_terminal_launch(id: PanelId, trace: &TerminalLaunchTrace<'_>) {
         cmd = %trace.cmd,
         "launching agent panel"
     );
-}
-
-fn spawn_editor(mut seed: StaticPanelSeed, command: Option<String>) -> Result<Panel> {
-    let editor = if let Some(ref path_str) = command {
-        let path = PathBuf::from(path_str);
-        if path.exists() {
-            MarkdownEditor::open(path)?
-        } else {
-            let mut editor = MarkdownEditor::scratch();
-            editor.file_path = Some(path);
-            editor
-        }
-    } else {
-        MarkdownEditor::scratch()
-    };
-
-    let (title, has_custom_name) = seed.take_title(|| {
-        command
-            .as_deref()
-            .and_then(|path| {
-                PathBuf::from(path)
-                    .file_name()
-                    .map(|name| name.to_string_lossy().to_string())
-            })
-            .unwrap_or_else(|| "Markdown".to_string())
-    });
-
-    tracing::info!("created editor panel '{}' (id={})", title, seed.id.0);
-
-    Ok(seed.into_panel(
-        title,
-        PanelKind::Editor,
-        PanelContent::Editor(editor),
-        command,
-        None,
-        has_custom_name,
-    ))
-}
-
-fn spawn_git_changes(mut seed: StaticPanelSeed, cwd: Option<PathBuf>) -> Panel {
-    let (title, has_custom_name) = seed.take_title(|| "Git Changes".to_string());
-    tracing::info!("created git changes panel '{}' (id={})", title, seed.id.0);
-
-    seed.into_panel(
-        title,
-        PanelKind::GitChanges,
-        PanelContent::GitChanges(DiffViewer::new()),
-        None,
-        cwd,
-        has_custom_name,
-    )
-}
-
-fn spawn_usage(mut seed: StaticPanelSeed) -> Panel {
-    let (title, has_custom_name) = seed.take_title(|| "Usage".to_string());
-    tracing::info!("created usage panel '{}' (id={})", title, seed.id.0);
-
-    seed.into_panel(
-        title,
-        PanelKind::Usage,
-        PanelContent::Usage(UsageDashboard::new()),
-        None,
-        None,
-        has_custom_name,
-    )
 }
 
 /// Where a browser panel's session runs.
@@ -528,9 +446,7 @@ pub(super) fn resolve_launch_command(
     launch: AgentLaunchContext<'_>,
 ) -> (String, Vec<String>) {
     match kind {
-        PanelKind::Editor | PanelKind::GitChanges | PanelKind::Usage | PanelKind::Browser | PanelKind::Device => {
-            (String::new(), Vec::new())
-        }
+        PanelKind::Browser | PanelKind::Device => (String::new(), Vec::new()),
         PanelKind::Shell => {
             let use_login_shell = command.is_none() && PLATFORM_USES_LOGIN_SHELL;
             let program = command.unwrap_or_else(default_shell);
@@ -834,7 +750,7 @@ pub(super) fn scrollback_limit_for_kind(kind: PanelKind) -> usize {
     } else {
         match kind {
             PanelKind::Shell | PanelKind::Ssh | PanelKind::Command => DEFAULT_PANEL_SCROLLBACK_LIMIT,
-            PanelKind::Editor | PanelKind::GitChanges | PanelKind::Usage | PanelKind::Browser | PanelKind::Device => 0,
+            PanelKind::Browser | PanelKind::Device => 0,
             PanelKind::Codex
             | PanelKind::Claude
             | PanelKind::OpenCode
@@ -893,14 +809,9 @@ mod tests {
             ..PanelOptions::default()
         };
         let shell = PanelOptions::default();
-        let editor = PanelOptions {
-            kind: PanelKind::Editor,
-            ..PanelOptions::default()
-        };
 
         assert!(!ssh.runs_a_local_process(), "an SSH panel runs its shell elsewhere");
         assert!(shell.runs_a_local_process(), "a shell runs in its directory here");
-        assert!(editor.runs_a_local_process(), "an editor has no remote shell to reach");
     }
 
     #[test]

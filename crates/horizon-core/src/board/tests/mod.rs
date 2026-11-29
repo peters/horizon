@@ -16,7 +16,8 @@ fn shell_panel_options() -> PanelOptions {
 
 fn editor_panel_options() -> PanelOptions {
     PanelOptions {
-        kind: PanelKind::Editor,
+        kind: PanelKind::Device,
+        command: Some("127.0.0.1:5900".to_string()),
         ..PanelOptions::default()
     }
 }
