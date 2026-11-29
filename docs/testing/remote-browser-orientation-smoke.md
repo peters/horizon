@@ -192,8 +192,8 @@ identity and refusal evidence before closing the owned session.
    A typed stale event must invalidate even when a replacement reuses its ID;
    unknown errors and unsupported or malformed names must not renew the reference.
    Test delayed URL/name/find components under one original bound.
-   Run `cargo test -p horizon-browser webdriver::session::document` and
-   `node --test scripts/browser-smoke/*.test.cjs`. A retained root that remains
+   In a checkout of `peters/browserctl` at the pinned revision, run
+   `cargo test -p browserctl-core webdriver::session::document`. A retained root that remains
    connected after reparenting or same-Node adoption can stay valid. These are
    explicit classic-protocol limits, not qualified isolation guarantees; new
    providers must document their lifecycle semantics.

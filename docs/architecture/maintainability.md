@@ -301,7 +301,7 @@ one independently testable outcome.
 
 ### Shared Chromium lifecycle
 
-`horizon-browser::session::SharedBrowserSession` provides an opt-in process and
+`browserctl_core::session::SharedBrowserSession` provides an opt-in process and
 profile group. Each driver owns its own page target and connection. Reservations
 cover queued startup, and page lifecycle controls cannot terminate a live sibling.
 Final release retires the process before profile cleanup; failed startup retains

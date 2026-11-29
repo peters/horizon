@@ -1,14 +1,14 @@
 # Browser panel validation gate
 
-This is the durable test gate for Horizon's first-party browser panel, the
-`horizon-browser` engine, and the `horizon-browser` MCP contract. Use the gate
-selector below for focused changes. Run every lane for a full Linux or macOS
-browser validation.
+This is the durable test gate for Horizon's browser panel integration (consuming
+`peters/browserctl` crates pinned in `Cargo.toml`) and the `horizon-browser` MCP
+contract served by `horizon --browser-mcp`. Use the gate selector below for
+focused changes. Run every lane for a full Linux or macOS browser validation.
 
 The deterministic site and MCP client live under
 `scripts/browser-smoke/`. They are repository test infrastructure, not a
-second browser-control API and not part of the future `horizon-browser` crate
-package. Agents must control live panels only through the public MCP tools.
+second browser-control API. Agents must control live panels only through the
+public MCP tools.
 
 Historical evidence is recorded separately in
 [`2026-08-26-horizon-browser-panel-smoke.md`](2026-08-26-horizon-browser-panel-smoke.md).
@@ -23,8 +23,8 @@ cumulative.
 | Change | Required smoke lanes |
 | --- | --- |
 | Documentation or fixture text only | Fixture self-check; validate every command or selector changed |
-| `crates/horizon-browser-mcp/**`, agent registration, bundled skills, coordination manifests, audit | MCP contract on one available backend; real bundled-agent discovery and actor forwarding; audit/redaction; handoff/hand-back |
-| `crates/horizon-browser-cli/**` or CLI plan/report behavior | CLI unit/integration tests; stdout and private-file reports; standalone stdio negotiation; visible CLI-driven panel lane |
+| `crates/horizon-ui/src/mcp.rs`, agent registration, bundled skills, coordination manifests, audit | MCP contract on one available backend; real bundled-agent discovery and actor forwarding; audit/redaction; handoff/hand-back |
+| `peters/browserctl` pinned revision or CLI plan/report behavior | Engine/CLI unit and integration tests in `peters/browserctl` at the pinned rev; standalone stdio negotiation; visible Horizon panel lane |
 | Semantic snapshot/query/ref or action model | MCP contract on Chromium and Firefox; Safari on macOS if shared WebDriver code changed |
 | Click, pointer, keyboard, IME, wheel, scrollbar, focus, or viewport input | Physical input + MCP input on every affected backend; no-manual-resize regression; resize/fit |
 | `cdp.rs`, `websocket.rs`, Chromium process/frames/input | Chromium protocol, visual, navigation, input, failure, cleanup; performance if frame delivery changed |
@@ -55,27 +55,22 @@ Run in the exact checkout and commit that will be pushed:
 cargo fmt --all -- --check
 ./scripts/check-maintainability.sh
 ./scripts/check-version-sync.sh
-RUSTFLAGS="-D warnings" cargo test --workspace
-RUSTFLAGS="-D warnings" cargo test --workspace --features speech
-cargo clippy --all-targets --features speech,trace-profiling -- -D warnings
-cargo clippy --workspace --lib --bins --examples --features speech -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
-cargo clippy --workspace --all-targets --features speech -- -D warnings -W clippy::pedantic
+python3 -B scripts/check-horizon-mcp-skills.py
+RUSTFLAGS="-D warnings" cargo test --locked --workspace
+cargo clippy --locked --all-targets --features trace-profiling -- -D warnings
+cargo clippy --locked --workspace --lib --bins --examples -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
+cargo clippy --locked --workspace --all-targets -- -D warnings -W clippy::pedantic
 ```
 
-For package-boundary changes, also run:
+For `peters/browserctl` dependency-pin or crate-boundary changes, also run:
 
 ```bash
-cargo doc -p horizon-browser --no-deps
-./scripts/check-browser-packaging.sh
-cargo package -p horizon-browser --locked --no-verify
-cargo check -p horizon-browser --target x86_64-apple-darwin
+cargo check --locked --workspace --all-targets
 ```
 
-The targets and their linkers/toolchains must already be installed. A clean
-`--no-verify` package dry-run is required until `horizon-browser-protocol` is
-on crates.io. Do not publish the crate. Recorded sizes, cold start, and
-compile-graph numbers live in
-[`docs/architecture/browser-packaging.md`](../architecture/browser-packaging.md).
+Run standalone engine/CLI package and rustdoc checks (`cargo test --workspace`,
+`cargo doc --no-deps`) in a checkout of `peters/browserctl` at the revision
+pinned in Horizon's `Cargo.toml`.
 
 ### G1 — deterministic fixture and MCP contract
 
@@ -171,18 +166,19 @@ before changing anything.
 
 ### G1a — command-line plan and standalone MCP lane
 
-Run this lane for `horizon-browser-cli`, MCP launch plumbing, or plan/report
-changes. It proves the CLI remains a client of the one MCP contract rather than
-becoming a parallel browser API.
+Run this lane in a checkout of `peters/browserctl` at the revision pinned in
+Horizon's `Cargo.toml` when changing CLI plan/report behavior or MCP launch
+plumbing. It proves the standalone CLI remains a client of the one MCP contract
+rather than becoming a parallel browser API.
 
-1. Run `cargo test -p horizon-browser-cli`.
-2. Pipe a one-step `browser_list` plan through stdin. Require parseable JSON on
+1. Run `cargo test -p browserctl-cli` in `peters/browserctl` at the pinned revision.
+2. Pipe a one-step `browser_list` plan through stdin to `browserctl run`. Require parseable JSON on
    stdout, no diagnostics on stdout, and a zero exit code.
 3. Run the same plan with `--output`. Require empty stdout, equivalent JSON in
    the file, and mode `0600` on Unix.
-4. Launch `horizon-browser mcp`, complete MCP initialization, list tools,
-   and require the same tool names, schemas, instructions, and endpoint
-   redaction as `horizon-browser-mcp`.
+4. Launch `horizon --browser-mcp`, complete MCP initialization, list tools,
+   and confirm the `browser_*` tools match `browserctl-mcp` alongside Horizon's
+   `device_panel` tool with endpoint redaction intact.
 5. Launch an exact, isolated Horizon candidate with a visible browser panel.
    Drive that panel only with a CLI plan containing `browser_list`, navigation,
    query or snapshot, a visible action, verification, and `browser_audit`.
