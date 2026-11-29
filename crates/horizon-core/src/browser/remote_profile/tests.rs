@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use horizon_browser::remote::{
+use browserctl_core::remote::{
     ControlEndpoint, CredentialBinding, CredentialReference, CredentialStoreKind, DeviceRequirement, RemoteAdapterKind,
     RemoteAuthentication, RemoteBrowserConfig, RemoteConfigError, RemoteProviderProfile, RemoteSessionLimits,
     RemoteTargetProfile,

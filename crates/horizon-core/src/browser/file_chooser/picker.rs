@@ -21,7 +21,7 @@ pub struct FilePickerState {
     pub selected: Vec<PathBuf>,
     pub show_hidden: bool,
     multiple: bool,
-    accept: horizon_browser::FileAcceptPolicy,
+    accept: browserctl_core::FileAcceptPolicy,
     /// `false` for a relayed request: its transfer thread checks the files,
     /// so the UI thread reads no file metadata for a drop on the picker.
     check_files: bool,
@@ -35,7 +35,7 @@ impl FilePickerState {
             selected: Vec::new(),
             show_hidden: false,
             multiple,
-            accept: horizon_browser::FileAcceptPolicy::new(accept),
+            accept: browserctl_core::FileAcceptPolicy::new(accept),
             check_files: true,
         }
     }
@@ -83,7 +83,7 @@ impl FilePickerState {
         if let Some(index) = self.selected.iter().position(|selected| selected == path) {
             self.selected.remove(index);
         } else {
-            if self.multiple && self.selected.len() >= horizon_browser::MAX_ATTACHMENT_FILES {
+            if self.multiple && self.selected.len() >= browserctl_core::MAX_ATTACHMENT_FILES {
                 return Err(FileSelectionError::TooManyFiles);
             }
             if !self.multiple {
@@ -116,7 +116,7 @@ impl FilePickerState {
             .filter(|path| !self.selected.contains(path))
             .collect::<std::collections::HashSet<_>>()
             .len();
-        if self.multiple && self.selected.len() + new_count > horizon_browser::MAX_ATTACHMENT_FILES {
+        if self.multiple && self.selected.len() + new_count > browserctl_core::MAX_ATTACHMENT_FILES {
             return Err(FileSelectionError::TooManyFiles);
         }
         if !self.multiple {

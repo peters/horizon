@@ -598,7 +598,7 @@ mod tests {
             .publish_backend_capabilities_for_tests(disclosure_capabilities(
                 BackendKind::FirefoxBidi,
                 true,
-                horizon_browser::AutomationDisclosureStatus::CommonSignalsMinimized,
+                browserctl_core::AutomationDisclosureStatus::CommonSignalsMinimized,
             ));
         local
     }
@@ -610,7 +610,7 @@ mod tests {
             .publish_backend_capabilities_for_tests(disclosure_capabilities(
                 BackendKind::ChromiumCdp,
                 false,
-                horizon_browser::AutomationDisclosureStatus::UnsupportedByBackend,
+                browserctl_core::AutomationDisclosureStatus::UnsupportedByBackend,
             ));
         remote
     }
@@ -618,11 +618,11 @@ mod tests {
     fn disclosure_capabilities(
         backend: BackendKind,
         bidi: bool,
-        automation_disclosure: horizon_browser::AutomationDisclosureStatus,
-    ) -> horizon_browser::ActiveBackendCapabilities {
-        horizon_browser::ActiveBackendCapabilities {
+        automation_disclosure: browserctl_core::AutomationDisclosureStatus,
+    ) -> browserctl_core::ActiveBackendCapabilities {
+        browserctl_core::ActiveBackendCapabilities {
             backend,
-            capabilities: horizon_browser::BackendCapabilities::remote_session(),
+            capabilities: browserctl_core::BackendCapabilities::remote_session(),
             bidi,
             automation_disclosure,
         }
@@ -689,11 +689,11 @@ mod tests {
         let remote = BrowserPanelState::inert_remote("ios_phone", "browserstack");
         remote
             .frame_slot
-            .publish_backend_capabilities_for_tests(horizon_browser::ActiveBackendCapabilities {
+            .publish_backend_capabilities_for_tests(browserctl_core::ActiveBackendCapabilities {
                 backend: BackendKind::ChromiumCdp,
-                capabilities: horizon_browser::BackendCapabilities::remote_session(),
+                capabilities: browserctl_core::BackendCapabilities::remote_session(),
                 bidi: false,
-                automation_disclosure: horizon_browser::AutomationDisclosureStatus::UnsupportedByBackend,
+                automation_disclosure: browserctl_core::AutomationDisclosureStatus::UnsupportedByBackend,
             });
         assert!(
             hover_shows_status(remote, "unsupported_by_backend", 720.0),
@@ -772,14 +772,14 @@ mod tests {
     #[test]
     fn long_remote_identity_is_single_line_truncated_with_room_for_the_url() {
         let mut remote = BrowserPanelState::inert_remote("target", "provider");
-        remote.apply_remote_session_event_for_tests(horizon_browser::RemoteSessionEvent::DeviceIdentity {
+        remote.apply_remote_session_event_for_tests(browserctl_core::RemoteSessionEvent::DeviceIdentity {
             label: "target".into(),
-            identity: horizon_browser::RemoteDeviceIdentity {
+            identity: browserctl_core::RemoteDeviceIdentity {
                 browser_name: Some("safari".into()),
                 model: Some("iPhone 16 Pro Max with a very long provider-reported device name".into()),
                 os_name: Some("iOS".into()),
                 os_version: Some("18.5".into()),
-                ..horizon_browser::RemoteDeviceIdentity::default()
+                ..browserctl_core::RemoteDeviceIdentity::default()
             },
         });
         remote.owner = Some("Test owner".into());

@@ -870,7 +870,7 @@ fn normalized_ssh_target(connection: &SshConnection) -> String {
 
 fn config_candidates() -> Vec<PathBuf> {
     config_candidates_with_env(
-        horizon_browser_control::paths::configured_home(),
+        browserctl_control::paths::configured_home(),
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
         std::env::var_os("HOME").map(PathBuf::from),
     )

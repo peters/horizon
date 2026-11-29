@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver};
 mod picker;
 pub use picker::{FilePickerState, FileSelectionError};
 
-pub use horizon_browser::{FileChooserAnswer, FileChooserHandle, FileChooserRequest};
+pub use browserctl_core::{FileChooserAnswer, FileChooserHandle, FileChooserRequest};
 
 #[derive(Debug)]
 pub struct DirectoryEntry {

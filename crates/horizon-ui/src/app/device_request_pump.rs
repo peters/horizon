@@ -301,9 +301,17 @@ fn next_pump_wait(pending: bool, persist_pending: bool, persist_wait: Duration) 
 
 fn device_requests_pending(root: Option<&Path>) -> std::io::Result<bool> {
     let host = manifest::host_instance();
-    match root {
-        Some(root) => device::has_pending_at(root, host),
-        None => device::has_pending(host),
+    let (device_pending, screenshot_pending) = match root {
+        Some(root) => (
+            device::has_pending_at(root, host),
+            device::has_pending_browser_screenshot_at(root, host),
+        ),
+        None => (device::has_pending(host), device::has_pending_browser_screenshot(host)),
+    };
+    match (device_pending, screenshot_pending) {
+        (Ok(true), _) | (_, Ok(true)) => Ok(true),
+        (Err(error), _) | (_, Err(error)) => Err(error),
+        (Ok(false), Ok(false)) => Ok(false),
     }
 }
 

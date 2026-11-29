@@ -140,7 +140,7 @@ fn moving_a_restored_panel_cannot_retarget_an_earlier_orphan() {
         RemoteAllocation::unresolved_for_test("http://127.0.0.1:1", "retired-private").expect("allocation");
     allocation.mark_published();
     allocation.expect_workspace(&workspace);
-    allocation.retain_scope(horizon_browser::RemoteAllocationScope {
+    allocation.retain_scope(browserctl_core::RemoteAllocationScope {
         admission_fallback: false,
         host: manifest::host_instance().into(),
         workspace: Some(workspace.clone()),
@@ -230,7 +230,7 @@ fn moving_then_bulk_closing_refreshes_the_remote_allocation_scope() {
         original_local
     );
     let retain = |snapshot: manifest::BrowserManifest| {
-        allocation.retain_scope(horizon_browser::RemoteAllocationScope {
+        allocation.retain_scope(browserctl_core::RemoteAllocationScope {
             admission_fallback: false,
             host: snapshot.host.expect("host"),
             workspace: snapshot.workspace.map(|workspace| workspace.local_id),

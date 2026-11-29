@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use horizon_browser_protocol::BackendKind;
+use browserctl_protocol::BackendKind;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

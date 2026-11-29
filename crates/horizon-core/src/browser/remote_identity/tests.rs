@@ -1,4 +1,4 @@
-use horizon_browser::{
+use browserctl_core::{
     BackendKind, DeviceEvidenceSource, RemoteDeviceIdentity, RemoteReleaseOutcome, RemoteSessionEvent,
     RemoteSessionRequest, remote::DeviceRequirement,
 };
@@ -9,8 +9,8 @@ use crate::browser::{BrowserConfig, BrowserPanelState};
 
 fn requested() -> RemoteIdentityDisplay {
     RemoteIdentityDisplay::requested(&RemoteSessionRequest {
-        adapter: horizon_browser::remote::RemoteAdapterKind::Webdriver,
-        recovery: horizon_browser::RemoteAllocation::default(),
+        adapter: browserctl_core::remote::RemoteAdapterKind::Webdriver,
+        recovery: browserctl_core::RemoteAllocation::default(),
         endpoint: "https://example.test".into(),
         authorization: None,
         capabilities: json!({"browserName": "MicrosoftEdge", "platformName": "Windows"}),
@@ -56,7 +56,7 @@ fn mobile_identity_uses_friendly_names_and_preserves_the_entire_device_name() {
         os_name: Some("ios".into()),
         os_version: Some("18.5".into()),
         model: Some(model.into()),
-        hardware: Some(horizon_browser::DeviceEvidence::Physical),
+        hardware: Some(browserctl_core::DeviceEvidence::Physical),
         ..RemoteDeviceIdentity::default()
     });
     assert_eq!(display.label(), format!("BrowserStack · Safari · {model} · iOS 18.5"));

@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-browser-control/src/manifest/device.rs,crates/horizon-core/src/device.rs,crates/horizon-ui/src/device_widget/**,crates/horizon-ui/src/app/device_requests.rs,crates/horizon-ui/src/app/device_requests/**,crates/horizon-ui/src/app/device_presentation.rs,crates/horizon-ui/src/app/device_reveal_wait.rs"
+applyTo: "crates/horizon-core/src/browser/manifest/device.rs,crates/horizon-core/src/browser/manifest/device/**,crates/horizon-core/src/device.rs,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/device_widget/**,crates/horizon-ui/src/app/device_requests.rs,crates/horizon-ui/src/app/device_requests/**,crates/horizon-ui/src/app/device_presentation.rs,crates/horizon-ui/src/app/device_reveal_wait.rs"
 ---
 
 # Native VNC Device panel
@@ -21,7 +21,7 @@ Both inputs are untrusted.
   (`127.0.0.1` or `[::1]`) and a nonzero port, with no DNS lookup and no
   default port.
 - **Validated SSH route with strict host-key checking.** `SshRoute::normalize`
-  in `crates/horizon-browser-control/src/manifest/device.rs` trims `host` (at
+  in `crates/horizon-core/src/browser/manifest/device.rs` trims `host` (at
   most 253 characters, `SshRoute::MAX_HOST_CHARS`) and `user` (at most 64
   characters, `SshRoute::MAX_USER_CHARS`), rejects empty values, rejects a
   leading `-`, rejects any character outside ASCII letters, digits, `.`, `_`
@@ -41,8 +41,9 @@ Both inputs are untrusted.
   send pointer or keyboard input through `device_panel`. Only a person can
   toggle **Interact** in the UI (`crates/horizon-ui/src/device_widget/`).
 - **Workspace ownership and navigation protection.** Requests are scoped to the
-  calling agent's workspace and host instance; `DevicePanelInput` rejects
-  internal `BrowserScreenshot` deserialization. Another owner's viewer cannot be
+  calling agent's workspace and host instance (`crates/horizon-ui/src/mcp.rs`).
+  Browser screenshots use `browserctl-control`'s separate screenshot queue and
+  cannot be deserialized through `DevicePanelInput`. Another owner's viewer cannot be
   mutated. Restored viewers stay stopped until explicitly reconnected. `reveal`
   applies only before the viewer has presented a non-discarded image; later
   reveals return `navigation_preserved`.

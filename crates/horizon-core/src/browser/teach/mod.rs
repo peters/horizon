@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use horizon_browser::BackendKind;
-use horizon_browser::{TeachFingerprint, TeachObservation};
+use browserctl_core::BackendKind;
+use browserctl_core::{TeachFingerprint, TeachObservation};
 use horizon_browser_routines::{
     Assertion, CredentialMode, CredentialPolicy, FieldClassification, MutationClass, RecordedAction, RecordedKind,
     RoutineDefinition, RoutineError, RoutineRegistry, RoutineStep, SCHEMA_VERSION, SemanticRecording, TargetCandidate,
@@ -500,13 +500,13 @@ fn fingerprint_is_focused_text(fingerprint: &TeachFingerprint) -> bool {
         .candidates
         .iter()
         .any(|candidate| match &candidate.identity {
-            horizon_browser::TeachTargetCandidate::RoleName { role, .. } => {
+            browserctl_core::TeachTargetCandidate::RoleName { role, .. } => {
                 matches!(
                     role.to_ascii_lowercase().as_str(),
                     "textbox" | "searchbox" | "combobox" | "spinbutton"
                 )
             }
-            horizon_browser::TeachTargetCandidate::LabelControl { control, .. } => {
+            browserctl_core::TeachTargetCandidate::LabelControl { control, .. } => {
                 let control = control.to_ascii_lowercase();
                 control.contains("input") || control.contains("textarea") || control.contains("textbox")
             }

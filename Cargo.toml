@@ -1,11 +1,6 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/horizon-browser",
-    "crates/horizon-browser-cli",
-    "crates/horizon-browser-control",
-    "crates/horizon-browser-mcp",
-    "crates/horizon-browser-protocol",
     "crates/horizon-browser-routines",
     "crates/horizon-core",
     "crates/horizon-terminal",
@@ -35,32 +30,21 @@ struct_excessive_bools = "allow"
 assert_is_empty = "allow"
 
 [workspace.dependencies]
-ring = "0.17.14"
 # The click targets and the search of a terminal grid, usable by any UI or server.
 horizon-terminal = { path = "crates/horizon-terminal", version = "0.2.7" }
-horizon-browser = { path = "crates/horizon-browser", version = "0.2.7" }
-horizon-browser-control = { path = "crates/horizon-browser-control", version = "0.2.7" }
-horizon-browser-mcp = { path = "crates/horizon-browser-mcp", version = "0.2.7" }
-horizon-browser-protocol = { path = "crates/horizon-browser-protocol", version = "0.2.7" }
 horizon-browser-routines = { path = "crates/horizon-browser-routines", version = "0.2.7" }
 horizon-core = { path = "crates/horizon-core", version = "0.2.7" }
 horizon-wayland = { path = "crates/horizon-wayland", version = "0.2.7" }
+browserctl-protocol = { git = "https://github.com/peters/browserctl.git", rev = "86d85d7" }
+browserctl-core = { git = "https://github.com/peters/browserctl.git", rev = "86d85d7" }
+browserctl-control = { git = "https://github.com/peters/browserctl.git", rev = "86d85d7" }
+browserctl-mcp = { git = "https://github.com/peters/browserctl.git", rev = "86d85d7" }
 appctl-vnc = { git = "https://github.com/peters/appctl.git", rev = "23c7e60" }
 bytemuck = { version = "1.25.2", features = ["extern_crate_alloc", "must_cast"] }
 thiserror = "2.0.20"
 tracing = "0.1.44"
-# Chrome DevTools Protocol transport for browser panels. Plain ws:// to
-# 127.0.0.1, so no TLS features are needed.
-tungstenite = "0.30.0"
-# JPEG decoder for CDP screencast frames (change-driven video stream).
-zune-jpeg = "0.5.15"
 png = "0.18.1"
-# AV1 encoder for browser-panel WebM export, with runtime-dispatched SIMD.
-# x86_64 video builds require NASM; encoding runs on a dedicated thread.
-rav1e = { version = "0.8.1", default-features = false, features = ["asm", "threading"] }
 base64 = "0.23.1"
-# Selenium remote file transfer uses a one-file ZIP envelope.
-zip = { version = "9.0.0", default-features = false }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 profiling = "1.0.18"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -76,9 +60,6 @@ secret-service = { version = "5.2.0", default-features = false, features = ["rt-
 apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
 # Used by the macOS keychain adapter to classify locked-keychain OSStatus values.
 security-framework = "3.7.0"
-same-file = "1.0"
-mime_guess = "2.0"
-ureq = { version = "3.4.0", default-features = false, features = ["json", "rustls"] }
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
 rmcp = { version = "3.5.0", default-features = false, features = ["macros", "server", "transport-io"] }
 schemars = "1.2.2"

@@ -26,7 +26,7 @@ pub enum ForcedBrowserShutdownStatus {
 pub struct OrphanedRemoteHold {
     pub provider: String,
     pub quota_key: Option<String>,
-    pub recovery: Option<horizon_browser::RemoteAllocation>,
+    pub recovery: Option<browserctl_core::RemoteAllocation>,
 }
 
 /// Tracks the progress of an asynchronous panel shutdown.
@@ -117,7 +117,7 @@ impl ShutdownProgress {
             !hold
                 .recovery
                 .as_ref()
-                .is_some_and(horizon_browser::RemoteAllocation::is_released)
+                .is_some_and(browserctl_core::RemoteAllocation::is_released)
         });
         signals.retain(|signal| {
             if signal.is_complete() {
@@ -161,7 +161,7 @@ impl ShutdownProgress {
                     && !held
                         .recovery
                         .as_ref()
-                        .is_some_and(horizon_browser::RemoteAllocation::is_released)
+                        .is_some_and(browserctl_core::RemoteAllocation::is_released)
             })
             .count();
         in_flight + finished
@@ -416,7 +416,7 @@ mod tests {
     fn recovered_holds_are_pruned_and_shutdown_handoff_preserves_identity() {
         let mut board = crate::Board::new();
         for _ in 0..140 {
-            let allocation = horizon_browser::RemoteAllocation::default();
+            let allocation = browserctl_core::RemoteAllocation::default();
             allocation.cancel_before_launch();
             board.unreleased_remote_holds.push(super::super::UnreleasedRemoteHold {
                 provider: "grid".into(),
@@ -424,7 +424,7 @@ mod tests {
                 recovery: Some(allocation),
             });
         }
-        let unresolved = horizon_browser::RemoteAllocation::default();
+        let unresolved = browserctl_core::RemoteAllocation::default();
         board.unreleased_remote_holds.push(super::super::UnreleasedRemoteHold {
             provider: "grid".into(),
             quota_key: Some("quota".into()),
@@ -443,7 +443,7 @@ mod tests {
 
     #[test]
     fn unreleased_holds_survive_the_teardowns_and_reach_the_host() {
-        use horizon_browser::RemoteReleaseOutcome;
+        use browserctl_core::RemoteReleaseOutcome;
 
         let progress = ShutdownProgress::new(
             2,

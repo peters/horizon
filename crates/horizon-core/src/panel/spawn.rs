@@ -313,7 +313,7 @@ fn log_terminal_launch(id: PanelId, trace: &TerminalLaunchTrace<'_>) {
 enum BrowserSpawnMode {
     Local(Option<String>),
     /// A prepared remote request: allocate at the grid instead of launching.
-    Remote(Box<horizon_browser::RemoteSessionRequest>),
+    Remote(Box<browserctl_core::RemoteSessionRequest>),
     /// A remote panel from a previous run; it comes back stopped.
     RestoredRemote(String),
     /// The browser host of another machine that the settings name.

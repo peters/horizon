@@ -5,7 +5,7 @@ use crate::compile::{CompiledAction, ResumePolicy};
 use crate::recording::{MutationClass, NavigationTemplate, PathSegment};
 use crate::value::ValueSource;
 use crate::{RoutineError, SCHEMA_VERSION};
-use horizon_browser_protocol::BackendKind;
+use browserctl_protocol::BackendKind;
 use uuid::Uuid;
 
 pub(crate) fn sample_definition() -> RoutineDefinition {

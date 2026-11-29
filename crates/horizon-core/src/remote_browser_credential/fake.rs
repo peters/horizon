@@ -3,7 +3,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use horizon_browser::remote::CredentialStoreKind;
+use browserctl_core::remote::CredentialStoreKind;
 use zeroize::Zeroizing;
 
 use super::{CredentialLocator, RemoteCredentialError, RemoteCredentialStore, Sealed, SecretSink, validate_secret};

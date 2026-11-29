@@ -1,6 +1,6 @@
 //! Cached, human-readable session identity; requested settings never become evidence.
 
-use horizon_browser::{DeviceEvidence, DeviceEvidenceSource, RemoteDeviceIdentity, RemoteSessionRequest};
+use browserctl_core::{DeviceEvidence, DeviceEvidenceSource, RemoteDeviceIdentity, RemoteSessionRequest};
 
 /// Presentation text built when session evidence changes, not every frame.
 #[derive(Debug)]

@@ -1,7 +1,7 @@
 //! Small rules about one page that the panel and its chrome share: the title
 //! that a URL gives, and whether a command can navigate from inside the page.
 
-use horizon_browser::BrowserCommand;
+use browserctl_core::BrowserCommand;
 
 /// Short human-facing title for a URL (hostname, or a non-empty fallback).
 #[must_use]
@@ -38,7 +38,7 @@ pub(super) fn command_may_navigate(command: &BrowserCommand) -> bool {
             | BrowserCommand::Forward
             | BrowserCommand::Reload
             | BrowserCommand::Input(
-                horizon_browser::BrowserInput::MousePress { .. } | horizon_browser::BrowserInput::KeyDown { .. }
+                browserctl_core::BrowserInput::MousePress { .. } | browserctl_core::BrowserInput::KeyDown { .. }
             )
     )
 }

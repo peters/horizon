@@ -56,7 +56,7 @@ impl BrowserPanelState {
             self.orientation.error = Some("orientation_unsupported: local browsers use viewport resize".into());
             return;
         }
-        let action_id = horizon_browser_protocol::new_action_id();
+        let action_id = browserctl_protocol::new_action_id();
         if self.try_send(BrowserCommand::Orientation {
             action_id: action_id.clone(),
             orientation,

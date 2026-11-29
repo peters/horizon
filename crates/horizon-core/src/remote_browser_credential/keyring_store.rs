@@ -1,7 +1,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use horizon_browser::remote::CredentialStoreKind;
+use browserctl_core::remote::CredentialStoreKind;
 use keyring_core::{CredentialStore, Entry, Error as KeyringError};
 
 use zeroize::Zeroizing;

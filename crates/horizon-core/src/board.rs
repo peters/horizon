@@ -116,7 +116,7 @@ pub struct Board {
 pub(crate) struct UnreleasedRemoteHold {
     pub(crate) provider: String,
     pub(crate) quota_key: Option<String>,
-    pub(crate) recovery: Option<horizon_browser::RemoteAllocation>,
+    pub(crate) recovery: Option<browserctl_core::RemoteAllocation>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -432,7 +432,7 @@ impl Board {
                     && !held
                         .recovery
                         .as_ref()
-                        .is_some_and(horizon_browser::RemoteAllocation::is_released)
+                        .is_some_and(browserctl_core::RemoteAllocation::is_released)
             })
             .count();
         live_count + retired_count + unreleased_count
@@ -446,7 +446,7 @@ impl Board {
             !hold
                 .recovery
                 .as_ref()
-                .is_some_and(horizon_browser::RemoteAllocation::is_released)
+                .is_some_and(browserctl_core::RemoteAllocation::is_released)
         });
         let (complete, pending): (Vec<_>, Vec<_>) = self
             .retired_browser_shutdown_signals

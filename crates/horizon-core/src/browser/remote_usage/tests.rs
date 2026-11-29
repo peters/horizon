@@ -1,10 +1,10 @@
 use super::*;
-use horizon_browser::remote::RemoteAdapterKind;
+use browserctl_core::remote::RemoteAdapterKind;
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 
 use crate::remote_browser_credential::FakeCredentialStore;
-use horizon_browser::remote::{
+use browserctl_core::remote::{
     ControlEndpoint, CredentialBinding, CredentialReference, RemoteAuthentication, RemoteSessionLimits,
 };
 
@@ -437,7 +437,7 @@ fn duplicate_environment_references_resolve_from_the_original_binding() {
     binding.store = CredentialStoreKind::Environment;
     binding.slot = Some("HORIZON_USAGE_DUPLICATE_TEST".into());
     let mut credentials = credentials();
-    credentials.load_environment_bindings(&horizon_browser::remote::RemoteBrowserConfig {
+    credentials.load_environment_bindings(&browserctl_core::remote::RemoteBrowserConfig {
         providers: [("cloud".into(), profile.clone())].into(),
         ..Default::default()
     });

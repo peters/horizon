@@ -2,7 +2,7 @@
 //! with, the configured target it runs at, and whether the provider still
 //! holds the session. Local panels never enter this module.
 
-use horizon_browser::{BackendKind, BrowserConfig, RemoteSessionRequest, normalize_navigation_target};
+use browserctl_core::{BackendKind, BrowserConfig, RemoteSessionRequest, normalize_navigation_target};
 
 use super::{
     BrowserDrainOutput, BrowserPanelState, BrowserStatus, RemoteIdentityDisplay, retain_effective_profile_root,
@@ -14,7 +14,7 @@ pub(super) struct RemoteLifecycle {
     /// exactly once: Retry would bypass the host's provider limit, so a
     /// stopped panel needs a new create, which goes through that check.
     request: Option<RemoteSessionRequest>,
-    recovery: Option<horizon_browser::RemoteAllocation>,
+    recovery: Option<browserctl_core::RemoteAllocation>,
     /// Configured remote target name.
     target: String,
     /// Configured provider the session was (or is being) allocated at.
@@ -68,12 +68,12 @@ impl RemoteFailure {
     };
 
     /// The typed failure for a provider refusal, by what it was about.
-    const fn for_refusal(refusal: horizon_browser::AllocationRefusal) -> Self {
+    const fn for_refusal(refusal: browserctl_core::AllocationRefusal) -> Self {
         match refusal {
-            horizon_browser::AllocationRefusal::Authentication => Self::AUTHENTICATION_FAILED,
-            horizon_browser::AllocationRefusal::Entitlement => Self::NOT_ENTITLED,
-            horizon_browser::AllocationRefusal::DeviceUnavailable => Self::DEVICE_UNAVAILABLE,
-            horizon_browser::AllocationRefusal::Other => Self::ALLOCATION_FAILED,
+            browserctl_core::AllocationRefusal::Authentication => Self::AUTHENTICATION_FAILED,
+            browserctl_core::AllocationRefusal::Entitlement => Self::NOT_ENTITLED,
+            browserctl_core::AllocationRefusal::DeviceUnavailable => Self::DEVICE_UNAVAILABLE,
+            browserctl_core::AllocationRefusal::Other => Self::ALLOCATION_FAILED,
         }
     }
     const ALLOCATION_UNKNOWN: Self = Self {
@@ -169,7 +169,7 @@ impl BrowserPanelState {
 
     /// The exact allocation belonging to this panel instance; restored panels have none.
     #[must_use]
-    pub fn remote_allocation(&self) -> Option<&horizon_browser::RemoteAllocation> {
+    pub fn remote_allocation(&self) -> Option<&browserctl_core::RemoteAllocation> {
         self.remote.as_ref().and_then(|remote| remote.recovery.as_ref())
     }
 
@@ -239,7 +239,7 @@ impl BrowserPanelState {
                 && !remote
                     .recovery
                     .as_ref()
-                    .is_some_and(horizon_browser::RemoteAllocation::is_released)
+                    .is_some_and(browserctl_core::RemoteAllocation::is_released)
         })
     }
 
@@ -251,8 +251,8 @@ impl BrowserPanelState {
         let mut state = Self::inert();
         state.status = BrowserStatus::Ready;
         state.remote = Some(RemoteLifecycle::live(RemoteSessionRequest {
-            adapter: horizon_browser::remote::RemoteAdapterKind::Webdriver,
-            recovery: horizon_browser::RemoteAllocation::default(),
+            adapter: browserctl_core::remote::RemoteAdapterKind::Webdriver,
+            recovery: browserctl_core::RemoteAllocation::default(),
             endpoint: "https://grid.example.net/wd/hub".to_string(),
             authorization: None,
             capabilities: serde_json::json!({}),
@@ -263,8 +263,8 @@ impl BrowserPanelState {
             provider: provider.to_string(),
             quota_key: provider.to_string(),
             browser: BackendKind::ChromiumCdp,
-            device: horizon_browser::remote::DeviceRequirement::default(),
-            evidence: horizon_browser::DeviceEvidenceSource::Capabilities,
+            device: browserctl_core::remote::DeviceRequirement::default(),
+            evidence: browserctl_core::DeviceEvidenceSource::Capabilities,
         }));
         state
     }
@@ -318,17 +318,17 @@ impl BrowserPanelState {
     /// Feed one lifecycle event to the panel, for host tests of the typed
     /// outcomes it derives.
     #[doc(hidden)]
-    pub fn apply_remote_session_event_for_tests(&mut self, event: horizon_browser::RemoteSessionEvent) {
+    pub fn apply_remote_session_event_for_tests(&mut self, event: browserctl_core::RemoteSessionEvent) {
         let mut output = BrowserDrainOutput::default();
         self.apply_remote_session_event(event, &mut output);
     }
 
     pub(super) fn apply_remote_session_event(
         &mut self,
-        event: horizon_browser::RemoteSessionEvent,
+        event: browserctl_core::RemoteSessionEvent,
         output: &mut BrowserDrainOutput,
     ) {
-        use horizon_browser::{RemoteExpiry, RemoteReleaseOutcome, RemoteSessionEvent};
+        use browserctl_core::{RemoteExpiry, RemoteReleaseOutcome, RemoteSessionEvent};
         // Only a positive answer frees the provider's slot: an allocation the
         // provider refused (the driver reports an allocated-then-unreleased
         // session as AllocationUnknown, never as AllocationFailed), or a
@@ -435,7 +435,7 @@ impl BrowserPanelState {
 mod tests {
     #[test]
     fn orientation_rejection_retains_unconfirmed_capacity_and_its_typed_code() {
-        use horizon_browser::{RemoteReleaseOutcome, RemoteSessionEvent};
+        use browserctl_core::{RemoteReleaseOutcome, RemoteSessionEvent};
         let mut state = super::BrowserPanelState::inert_remote("tablet", "grid");
         state.apply_remote_session_event_for_tests(RemoteSessionEvent::OrientationRejected {
             label: "tablet".into(),
@@ -528,7 +528,7 @@ mod tests {
 
     #[test]
     fn device_events_record_the_verified_identity_or_a_typed_rejection() {
-        use horizon_browser::{DeviceEvidence, RemoteDeviceIdentity, RemoteReleaseOutcome, RemoteSessionEvent};
+        use browserctl_core::{DeviceEvidence, RemoteDeviceIdentity, RemoteReleaseOutcome, RemoteSessionEvent};
 
         let mut state = BrowserPanelState::inert_remote("ios_phone", "grid");
         let mut output = super::super::BrowserDrainOutput::default();
@@ -602,7 +602,7 @@ mod tests {
             RemoteSessionEvent::AllocationFailed {
                 label: "ios_phone".into(),
                 reason: "no device available".into(),
-                refusal: horizon_browser::AllocationRefusal::DeviceUnavailable,
+                refusal: browserctl_core::AllocationRefusal::DeviceUnavailable,
             },
             &mut output,
         );
@@ -612,11 +612,11 @@ mod tests {
         );
         for (refusal, code) in [
             (
-                horizon_browser::AllocationRefusal::Authentication,
+                browserctl_core::AllocationRefusal::Authentication,
                 "remote_authentication_failed",
             ),
-            (horizon_browser::AllocationRefusal::Entitlement, "remote_not_entitled"),
-            (horizon_browser::AllocationRefusal::Other, "remote_allocation_failed"),
+            (browserctl_core::AllocationRefusal::Entitlement, "remote_not_entitled"),
+            (browserctl_core::AllocationRefusal::Other, "remote_allocation_failed"),
         ] {
             let mut panel = BrowserPanelState::inert_remote("ios_phone", "grid");
             panel.apply_remote_session_event(

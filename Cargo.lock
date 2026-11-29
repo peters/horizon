@@ -553,6 +553,77 @@ dependencies = [
 ]
 
 [[package]]
+name = "browserctl-control"
+version = "0.1.0"
+source = "git+https://github.com/peters/browserctl.git?rev=86d85d7#86d85d7dffb33dae5316e8ab090eec72a1734b58"
+dependencies = [
+ "atomicwrites",
+ "base64 0.23.1",
+ "browserctl-core",
+ "libc",
+ "same-file",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "browserctl-core"
+version = "0.1.0"
+source = "git+https://github.com/peters/browserctl.git?rev=86d85d7#86d85d7dffb33dae5316e8ab090eec72a1734b58"
+dependencies = [
+ "base64 0.23.1",
+ "browserctl-protocol",
+ "mime_guess",
+ "png",
+ "rav1e",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "tracing",
+ "tungstenite",
+ "ureq",
+ "url",
+ "uuid",
+ "zip",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "browserctl-mcp"
+version = "0.1.0"
+source = "git+https://github.com/peters/browserctl.git?rev=86d85d7#86d85d7dffb33dae5316e8ab090eec72a1734b58"
+dependencies = [
+ "base64 0.23.1",
+ "browserctl-control",
+ "browserctl-core",
+ "rmcp",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "browserctl-protocol"
+version = "0.1.0"
+source = "git+https://github.com/peters/browserctl.git?rev=86d85d7#86d85d7dffb33dae5316e8ab090eec72a1734b58"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "built"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1871,104 +1942,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "horizon-browser"
-version = "0.2.7"
-dependencies = [
- "base64 0.23.1",
- "horizon-browser-protocol",
- "mime_guess",
- "png",
- "rav1e",
- "ring",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "tungstenite",
- "ureq",
- "url",
- "uuid",
- "zip",
- "zune-jpeg",
-]
-
-[[package]]
-name = "horizon-browser-cli"
-version = "0.2.7"
-dependencies = [
- "horizon-browser",
- "horizon-browser-control",
- "horizon-browser-mcp",
- "horizon-browser-protocol",
- "png",
- "rmcp",
- "serde",
- "serde_json",
- "serde_yaml",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "horizon-browser-control"
-version = "0.2.7"
-dependencies = [
- "atomicwrites",
- "base64 0.23.1",
- "horizon-browser",
- "libc",
- "same-file",
- "schemars",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "horizon-browser-mcp"
-version = "0.2.7"
-dependencies = [
- "base64 0.23.1",
- "horizon-browser",
- "horizon-browser-control",
- "rmcp",
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "horizon-browser-protocol"
-version = "0.2.7"
-dependencies = [
- "serde",
- "serde_json",
- "url",
-]
-
-[[package]]
 name = "horizon-browser-routines"
 version = "0.2.7"
 dependencies = [
  "atomicwrites",
- "horizon-browser-protocol",
+ "browserctl-protocol",
  "rustix 1.1.6",
  "serde",
  "serde_json",
@@ -1986,10 +1964,10 @@ dependencies = [
  "alacritty_terminal",
  "apple-native-keyring-store",
  "base64 0.23.1",
+ "browserctl-control",
+ "browserctl-core",
+ "browserctl-protocol",
  "git2",
- "horizon-browser",
- "horizon-browser-control",
- "horizon-browser-protocol",
  "horizon-browser-routines",
  "horizon-terminal",
  "keyring-core",
@@ -1997,6 +1975,7 @@ dependencies = [
  "profiling",
  "rusqlite",
  "rustix 1.1.6",
+ "schemars",
  "secret-service",
  "security-framework",
  "serde",
@@ -2028,18 +2007,20 @@ dependencies = [
  "alacritty_terminal",
  "appctl-vnc",
  "arboard",
+ "browserctl-core",
+ "browserctl-mcp",
  "bytemuck",
  "core-graphics 0.25.0",
  "eframe",
  "egui",
- "horizon-browser",
- "horizon-browser-mcp",
  "horizon-core",
  "horizon-wayland",
  "libc",
  "png",
  "profiling",
+ "rmcp",
  "rusqlite",
+ "schemars",
  "serde_json",
  "serde_yaml",
  "sha2",
@@ -3818,7 +3799,6 @@ dependencies = [
  "sha2",
  "thiserror 2.0.21",
  "tokio",
- "tokio-stream",
  "tokio-util",
  "tracing",
  "unicode-general-category",

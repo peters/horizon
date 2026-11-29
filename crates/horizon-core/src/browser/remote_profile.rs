@@ -12,7 +12,7 @@ use std::fmt;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 
-use horizon_browser::remote::{ImportSummary, RemoteBrowserConfig, RemoteConfigError};
+use browserctl_core::remote::{ImportSummary, RemoteBrowserConfig, RemoteConfigError};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;

@@ -1,10 +1,10 @@
 //! Account-bound discovery without credential-store or network work on the render thread.
 use super::remote_usage::PreparedUsage;
 use crate::remote_browser_credential::CredentialWorkbench;
-pub use horizon_browser::provider_catalog::{
+pub use browserctl_core::provider_catalog::{
     CatalogCache, CatalogDevice, CatalogError, CatalogPage, CatalogQuery, target_provider,
 };
-use horizon_browser::{provider_catalog, remote::RemoteProviderProfile};
+use browserctl_core::{provider_catalog, remote::RemoteProviderProfile};
 
 pub fn refresh(
     cache: &mut CatalogCache,
@@ -40,7 +40,7 @@ fn start(
 mod tests {
     use super::*;
     use crate::remote_browser_credential::FakeCredentialStore;
-    use horizon_browser::provider_catalog::CatalogStage;
+    use browserctl_core::provider_catalog::CatalogStage;
     use std::{sync::mpsc::channel, time::Duration};
 
     #[test]

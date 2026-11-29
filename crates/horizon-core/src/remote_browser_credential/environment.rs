@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use horizon_browser::remote::CredentialStoreKind;
+use browserctl_core::remote::CredentialStoreKind;
 use zeroize::Zeroizing;
 
 use super::{CredentialLocator, RemoteCredentialError, RemoteCredentialStore, Sealed, SecretSink, validate_secret};
@@ -97,7 +97,7 @@ impl Drop for EnvironmentCredentialStore {
 mod tests {
     use std::collections::BTreeMap;
 
-    use horizon_browser::remote::{
+    use browserctl_core::remote::{
         ControlEndpoint, CredentialBinding, CredentialReference, CredentialStoreKind, RemoteAdapterKind,
         RemoteAuthentication, RemoteBrowserConfig, RemoteProviderProfile, RemoteSessionLimits,
     };

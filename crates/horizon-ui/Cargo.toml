@@ -20,11 +20,13 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
-horizon-browser.workspace = true
+browserctl-core.workspace = true
 appctl-vnc.workspace = true
 bytemuck.workspace = true
 thiserror.workspace = true
-horizon-browser-mcp.workspace = true
+browserctl-mcp.workspace = true
+rmcp.workspace = true
+schemars.workspace = true
 horizon-core.workspace = true
 zeroize.workspace = true
 eframe.workspace = true
@@ -48,7 +50,7 @@ arboard.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "process", "sync"] }
 
 [dev-dependencies]
-horizon-browser = { workspace = true, features = ["test-support"] }
+browserctl-core = { workspace = true, features = ["test-support"] }
 appctl-vnc = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
 

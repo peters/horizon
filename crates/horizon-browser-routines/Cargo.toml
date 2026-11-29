@@ -14,7 +14,7 @@ workspace = true
 
 [dependencies]
 atomicwrites.workspace = true
-horizon-browser-protocol.workspace = true
+browserctl-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

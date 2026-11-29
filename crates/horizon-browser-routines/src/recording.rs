@@ -1,4 +1,4 @@
-use horizon_browser_protocol::{SelectorState, redact_url};
+use browserctl_protocol::{SelectorState, redact_url};
 use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -487,7 +487,7 @@ mod tests {
         assert_eq!(navigate.validate(), Err(RoutineError::MissingNavigation));
         assert_eq!(
             navigate.url_pattern,
-            horizon_browser_protocol::redact_url("https://reports.example/app?session=1")
+            browserctl_protocol::redact_url("https://reports.example/app?session=1")
         );
     }
 

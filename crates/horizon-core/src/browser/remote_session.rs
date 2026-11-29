@@ -6,8 +6,8 @@
 
 use std::sync::Arc;
 
-use horizon_browser::remote::{RemoteBrowserConfig, RemoteConfigError};
-use horizon_browser::{RemoteAuthorizationHeader, RemoteSessionRequest};
+use browserctl_core::remote::{RemoteBrowserConfig, RemoteConfigError};
+use browserctl_core::{RemoteAuthorizationHeader, RemoteSessionRequest};
 
 use crate::remote_browser_credential::{CredentialStores, ResolveError, resolve_authorization};
 
@@ -63,7 +63,7 @@ pub fn build_remote_session_request(
             provider: target.provider.clone(),
         })?
         .map(Arc::new);
-    horizon_browser::remote_config::configured_remote_request(
+    browserctl_core::remote_config::configured_remote_request(
         provider,
         target,
         target_name,
@@ -73,15 +73,15 @@ pub fn build_remote_session_request(
     .map_err(RemoteRequestError::Definition)
 }
 
-pub use horizon_browser::remote_config::browser_family;
+pub use browserctl_core::remote_config::browser_family;
 
 #[cfg(test)]
 mod tests {
-    use horizon_browser::remote::{DeviceKind, ExtensionProblem};
-    use horizon_browser::{BackendKind, DeviceEvidenceSource};
+    use browserctl_core::remote::{DeviceKind, ExtensionProblem};
+    use browserctl_core::{BackendKind, DeviceEvidenceSource};
     use std::{collections::BTreeMap, time::Duration};
 
-    use horizon_browser::remote::{
+    use browserctl_core::remote::{
         ControlEndpoint, CredentialBinding, CredentialReference, CredentialStoreKind, RemoteAdapterKind,
         RemoteAuthentication, RemoteProviderProfile, RemoteSessionLimits, RemoteTargetProfile,
     };
@@ -137,7 +137,7 @@ mod tests {
                 provider: "grid".into(),
                 browser_name: "safari".into(),
                 platform_name: "ios".into(),
-                device: horizon_browser::remote::DeviceRequirement {
+                device: browserctl_core::remote::DeviceRequirement {
                     kind: DeviceKind::Physical,
                     model: Some("iPhone 16".into()),
                     os_version: Some("18".into()),

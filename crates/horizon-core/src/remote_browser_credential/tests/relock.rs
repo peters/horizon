@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use horizon_browser::remote::{ControlEndpoint, CredentialReference, CredentialStoreKind};
+use browserctl_core::remote::{ControlEndpoint, CredentialReference, CredentialStoreKind};
 
 use super::{basic_profile, wait_until};
 use crate::remote_browser_credential::{
