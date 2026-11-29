@@ -301,6 +301,14 @@ release before creating again, and inspect the page before retrying a runtime
 timeout because the device may already have rotated. Remote resize remains
 `remote_viewport_fixed`; orientation does not emulate arbitrary dimensions.
 
+For a configured BrowserStack target that must reach a service on this computer
+or private network, the user configures `local: true` (and optional
+`local_identifier: "<id>"`, 1–128 printable non-whitespace ASCII characters) on
+the target profile and starts `BrowserStackLocal` externally. Select that
+configured `target` by name in `browser_create`; agents never pass tunnel flags
+or raw `bstack:options.local` / `localIdentifier` capabilities, and Horizon
+never spawns or manages `BrowserStackLocal`.
+
 For responsive layouts, inspect the panel's `resize` capability, then call
 `browser_resize` with `panel_id`, `width` and `height` (320-8000 CSS pixels per
 axis). Chromium and local Firefox support this; Safari returns

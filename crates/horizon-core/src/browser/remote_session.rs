@@ -143,6 +143,8 @@ mod tests {
                     os_version: Some("18".into()),
                 },
                 orientation: None,
+                local: false,
+                local_identifier: None,
                 capability_extensions: extensions,
             },
         );
@@ -284,5 +286,39 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn browserstack_local_target_options_flow_into_bstack_options_and_validate() {
+        let mut config = config();
+        config.providers.get_mut("grid").expect("provider").adapter = RemoteAdapterKind::Browserstack;
+        let target = config.targets.get_mut("ios_phone").expect("target");
+        target.local = true;
+        target.local_identifier = Some("dev-tunnel_1".into());
+
+        let mut session = SessionCredentialStore::new();
+        session.put(&locator(&config, "user"), b"alice").expect("user");
+        let mut keychain = FakeCredentialStore::new();
+        keychain.put(&locator(&config, "key"), b"s3cret").expect("key");
+        let stores = CredentialStores {
+            session: &session,
+            os_keychain: Some(&keychain),
+            environment: None,
+        };
+        let request = build_remote_session_request(&config, "ios_phone", &stores).expect("request");
+        assert_eq!(request.capabilities["bstack:options"]["local"], json!(true));
+        assert_eq!(
+            request.capabilities["bstack:options"]["localIdentifier"],
+            json!("dev-tunnel_1")
+        );
+
+        let mut invalid = config.clone();
+        invalid.providers.get_mut("grid").expect("provider").adapter = RemoteAdapterKind::Webdriver;
+        assert_eq!(
+            build_remote_session_request(&invalid, "ios_phone", &stores).expect_err("webdriver rejects local"),
+            RemoteRequestError::Definition(RemoteConfigError::LocalUnsupportedByAdapter {
+                target: "ios_phone".into()
+            })
+        );
     }
 }
