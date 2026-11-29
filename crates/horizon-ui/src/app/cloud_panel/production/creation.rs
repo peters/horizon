@@ -116,14 +116,9 @@ enum RepositoryAction {
 }
 
 impl HorizonApp {
-    /// Closes the dialog. A setup of its repository goes on after it, so the setup
-    /// board shows it with the others.
-    pub(in crate::app) fn close_cloud_creation_to_board(&mut self, ctx: &Context) {
-        let setup = super::repository_setup::running_here(&self.cloud_prototype.production);
+    /// Closes the dialog.
+    pub(in crate::app) fn close_cloud_creation_to_board(&mut self, _ctx: &Context) {
         self.close_cloud_creation();
-        if setup {
-            self.open_setup_board(ctx, true);
-        }
     }
 
     /// Draws the New cloud form on the workspace that holds the draft, or parks the draft.

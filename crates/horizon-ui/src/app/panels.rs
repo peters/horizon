@@ -8,7 +8,6 @@ use super::super::editor_widget::{MarkdownEditorView, MarkdownPreviewCache};
 use super::super::git_changes_widget::GitChangesView;
 use super::super::input::TerminalInputEvent;
 use super::super::primary_selection::PrimarySelection;
-use super::super::setup_board_widget::SetupBoardView;
 use super::super::terminal_widget::{
     TerminalGridCache, TerminalKeyboardContext, TerminalSelectionDragState, TerminalView,
 };
@@ -226,7 +225,6 @@ fn show_panel_body_contents(
         ),
         PanelKind::GitChanges => GitChangesView::new(panel).show(ui, is_focused),
         PanelKind::Usage => UsageDashboardView::new(panel).show(ui, is_focused),
-        PanelKind::SetupBoard => SetupBoardView::new(panel).show(ui, is_focused, interactive),
         PanelKind::Browser => {
             let (Some(state), Some(shortcuts)) = (body_context.browser_ui_state, body_context.browser_shortcuts) else {
                 ui.centered_and_justified(|ui| ui.label("Browser state unavailable"));

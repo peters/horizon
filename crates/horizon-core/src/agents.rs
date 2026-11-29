@@ -271,8 +271,7 @@ pub const fn agent_definition(kind: PanelKind) -> Option<AgentDefinition> {
         | PanelKind::Editor
         | PanelKind::GitChanges
         | PanelKind::Usage
-        | PanelKind::Browser
-        | PanelKind::SetupBoard => None,
+        | PanelKind::Browser => None,
     }
 }
 

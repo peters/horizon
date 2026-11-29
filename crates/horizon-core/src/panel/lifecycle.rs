@@ -12,12 +12,11 @@ use super::spawn::{
 use super::{DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, Panel, PanelKind};
 
 impl Panel {
-    /// The content a board panel restarts with: the usage dashboard starts empty, and the
-    /// setup board gets its rows from the app on the next frame. `None` for any other panel.
+    /// The content a board panel restarts with: the usage dashboard starts empty.
+    /// `None` for any other panel.
     fn fresh_board_content(&self) -> Option<PanelContent> {
         match &self.content {
             PanelContent::Usage(_) => Some(PanelContent::Usage(UsageDashboard::new())),
-            PanelContent::SetupBoard(_) => Some(PanelContent::SetupBoard(crate::SetupBoard::default())),
             _ => None,
         }
     }

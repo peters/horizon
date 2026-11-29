@@ -564,39 +564,9 @@ checked on the cloud card, and an agent panel in the same workspace.
 
    Result: Horizon starts.
 
-### 6.22 S22 — The setup board
+### 6.22 S22 — Retired (Setup board removed)
 
-1. Start the setup agent on two copies of the fixture without `.horizon`, as in S20.
-
-   Result: The **Setup board** panel opens in the workspace of the setup agents. It has
-   one row for each copy, with the name, the path, a segment for each step and the
-   running step.
-
-2. Wait until a proof of one copy waits for a build slot, as in S21.
-
-   Result: Its row says **Waiting for a build slot** and names the other copy. Its
-   **Build image** segment is yellow.
-
-3. On the row of the first copy, click **Open in New cloud**.
-
-   Result: **New cloud** opens and shows the steps of the first copy.
-
-4. Click **Close**.
-
-   Result: The dialog closes and the canvas shows the setup board.
-
-5. On the row of the second copy, click **Open agent**.
-
-   Result: The agent panel of the second copy shows.
-
-6. On the row of the second copy, click **Stop**.
-
-   Result: The agent of the second copy stops and its row goes. The first copy keeps
-   its row.
-
-7. Close the setup board. Open **Menu** and click **Setup board**.
-
-   Result: The setup board opens again with the row of the first copy.
+The Setup board panel has been removed; saved boards with `kind: setup_board` drop that entry on load via `retired_panel_kinds`.
 
 ### 6.23 S23 — Build on a Docker host
 
@@ -613,8 +583,7 @@ checked on the cloud card, and an agent panel in the same workspace.
 
 3. Click the name of the host, then start the setup agent.
 
-   Result: The agent starts on this computer. The setup board row says **builds on**
-   and the name of the host.
+   Result: The agent starts on this computer and runs its proof on the selected host.
 
 4. Wait until the proof ends.
 
@@ -687,11 +656,10 @@ This step rents a Hetzner server for some minutes and costs a few cents.
 2. Open **New cloud** for a copy of the fixture without `.horizon`, click **Rented
    builder** and start the setup agent.
 
-   Result: The setup board shows **Renting a builder** under its header, then the
-   rented server type, its location and its price per hour. The type is one of the
-   types in Cloud settings. When the first type is refused, as when the project's
-   shared cores are in use, the builder is the next type and not a failure. In the
-   Hetzner console a server named `horizon-cloud-setup-builder-<id>` runs.
+   Result: In the Hetzner console a server named `horizon-cloud-setup-builder-<id>` runs
+   with one of the server types allowed in Cloud settings. When the first type is refused,
+   as when the project's shared cores are all in use, the builder uses the next type and
+   does not fail.
 
 3. Wait until the proof ends.
 
@@ -704,13 +672,13 @@ This step rents a Hetzner server for some minutes and costs a few cents.
 
 5. Click **Stop** on both runs and wait 10 minutes.
 
-   Result: The board says **Deleting the rented builder**, then shows no builder line.
-   The Hetzner console lists neither the server nor the SSH key
+   Result: The Hetzner console lists neither the server nor the SSH key
    `horizon-cloud-setup-builder-<id>`, and the Cloud settings folder has no
    `setup-builder.json`.
 
-6. Start a setup with **Rented builder**, wait until the builder line shows a price,
-   and end Horizon with `kill -9`. Start Horizon again.
+6. Start a setup with **Rented builder**, wait until the Hetzner console shows the
+   running server `horizon-cloud-setup-builder-<id>`, and end Horizon with `kill -9`.
+   Start Horizon again.
 
    > **CAUTION:** AFTER `kill -9` THE BUILDER STAYS BILLED UNTIL HORIZON STARTS AGAIN.
    > Start Horizon again at once, with the same Cloud settings folder.

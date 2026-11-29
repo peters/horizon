@@ -258,7 +258,7 @@ impl State {
             if self.rentable {
                 let rented = dialog_hover::text(
                     chip(ui, "Rented builder", self.chosen == Some(Choice::Rented)),
-                    "Horizon rents a Hetzner server with Docker for the proof, shares it among the setups that build on it and deletes it 10 minutes after the last one. Its cost shows on the setup board. The agent still runs here.",
+                    "Horizon rents a Hetzner server with Docker for the proof, shares it among the setups that build on it and deletes it 10 minutes after the last one. The agent still runs here.",
                 );
                 if rented.clicked() {
                     pick = Some(Some(Choice::Rented));

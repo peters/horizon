@@ -320,7 +320,7 @@ Only **Cancel** discards a draft. When you cancel **New cloud** for a workspace 
 on the board. One draft exists at a time: **+ New cloud**, **Menu > Add cloud here**
 and **New Cloud** on the empty canvas open a parked draft again. To start a cloud
 for another repository, cancel the draft first. A setup agent keeps working after
-**Cancel**; the **Setup board** shows it.
+**Cancel**; reopen **New cloud** for that repository to see it again.
 
 When cloud workspaces are not ready on this computer, **+ New cloud** is dimmed.
 
@@ -857,26 +857,11 @@ outlives **Close** while its Device panel is open; closing that panel ends the
 desktop, so no container runs where nobody watches it.
 
 Several repositories can be set up at the same time, each with its own agent. Click
-**Close** while a setup works, cancel the draft, and start the setup of another
-repository from the **Setup board**, with **Set up a repository**. The first agent
-keeps working. **New cloud** shows the setup of the repository that it opens for, so
-open it for the first repository to see that setup again.
-
-The **Setup board** panel shows every setup in one place. It opens with the first setup,
-beside the setup agents in a local workspace (the active one, else a workspace named
-**Cloud setup**), and **Close** in the setup view shows it.
-**Menu** > **Setup board** opens it too. Each row shows the repository, a segment for
-each step, and what the setup does now: the running step, **Waiting for a build
-slot** with the setups that build, a failed step, or **Ready** with the agent's
-summary. **Open agent** shows the agent's panel. **Open in New cloud** (**Use in New
-cloud** once the setup is ready) opens **New cloud** for that repository, with its
-steps, the agent's terminal and **Use this setup**. **Stop** stops the setup.
-**Set up a repository** opens **New cloud** to start another one. The rows are made
-again from the setups that run, so after a restart the board is empty until a new
-setup starts. One
-repository has one setup at a time: a second setup of the same folder, also through
-a link to it, is refused until the first one stops. A message about a setup, for
-example why **Use this setup** did not commit, shows under the steps of that setup.
+**Close** while a setup works, cancel the draft, and open **New cloud** for another
+repository. The first agent keeps working. **New cloud** shows the setup of the
+repository that it opens for, so open it for the first repository to see that setup
+again. One repository has one setup at a time: a second setup of the same folder, also
+through a link to it, is refused until the first one stops.
 
 The image build, the CI in the image and the fast rerun are the heavy part of a setup.
 Horizon runs them for a limited number of setups at the same time on one Docker: one
@@ -897,8 +882,7 @@ the bundle, the restored packages and the Rust git clones to the host, as it cop
 them into a container on this computer. A live preview is brought back to this
 computer through a second SSH forward of its port. A Docker host has build slots of its
 own. A proof of a GPU profile fails on a Docker host, and a desktop preview that needs
-`/dev/kvm` is skipped there; choose **This computer** for them. The setup board names
-the host of each setup that builds on one.
+`/dev/kvm` is skipped there; choose **This computer** for them.
 
 **Rented builder** shows in **Build on** when Hetzner is connected in Cloud settings.
 Horizon rents one Hetzner server with Docker for the setups that build on it, so a
@@ -919,14 +903,13 @@ reached as a Docker host is, through an SSH forward of its Docker socket.
   the builder. Its proofs also pull images without Horizon's ghcr.io login, since that
   login can publish packages; a setup whose image builds on a private ghcr.io base needs
   **This computer** or a Docker host of yours.
-- The setup board shows the builder's server type, location, price per hour and how
-  long it runs. A builder that no setup has used for 10 minutes is deleted, and so is
+- A builder that no setup has used for 10 minutes is deleted, and so is
   the builder as Horizon exits. A setup still uses it while it is not ready, while a
   proof runs and while its desktop preview starts or runs; a preview that failed or was
   skipped does not keep it.
 - A journal in the Cloud settings folder names the server from before the create
   request until Horizon proved it gone. A deletion that fails is tried again every 2
-  minutes, and the setup board says so. If Horizon ends before it could delete the
+  minutes. If Horizon ends before it could delete the
   builder, the next start deletes it. Until then the server is billed by Hetzner. The
   journal keeps a fingerprint of the Hetzner token the builder was rented with, never
   the token. With another token, such as a new token of the same project, Horizon
