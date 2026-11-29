@@ -41,13 +41,13 @@ The test does not use the developer's browser session.
 
 ## 5. Setup
 
-1. Open a shell in the candidate checkout.
+1. Open a shell in a checkout of `peters/browserctl` at the revision pinned in Horizon's `Cargo.toml`.
    On Linux, if Firefox uses Snap, set `TMPDIR` to a private directory below the home directory.
    The directory must not have a name that starts with a dot.
    Firefox and geckodriver must both have access to it.
-2. On Linux, run `cargo test -p horizon-browser-mcp --test cross_origin_frames_live -- --ignored --nocapture`.
+2. On Linux, run `cargo test -p browserctl-mcp --test cross_origin_frames_live -- --ignored --nocapture`.
    The run includes the frame-verification test of task 6.7.
-3. On macOS, run `cargo test -p horizon-browser-mcp --test cross_origin_frames_live mcp_safari_preserves_top_level_input_and_frame_boundaries -- --ignored --nocapture`.
+3. On macOS, run `cargo test -p browserctl-mcp --test cross_origin_frames_live mcp_safari_preserves_top_level_input_and_frame_boundaries -- --ignored --nocapture`.
    Run the selected test alone. Each test uses its own coordination root.
 
    Result: The test starts an isolated MCP process for each browser session.
@@ -77,7 +77,7 @@ On Linux, use tasks 6.1 through 6.7. On macOS, use tasks 6.6 and 6.8.
    A new query returns a new valid reference.
    Each backend repeats the reload three times.
    A new query also invalidates a reference from the previous snapshot.
-2. Run `cargo test -p horizon-browser multi_frame_scan_rejects_an_earlier_child_invalidated_during_a_later_scan`.
+2. In `peters/browserctl` at the pinned revision, run `cargo test -p browserctl-core multi_frame_scan_rejects_an_earlier_child_invalidated_during_a_later_scan`.
 
    Result: Each protocol fixture scans one child before it scans another child.
    The first child changes or is removed during the second scan.
@@ -87,12 +87,12 @@ On Linux, use tasks 6.1 through 6.7. On macOS, use tasks 6.6 and 6.8.
    Navigation, context removal and detach events for unrelated pages do not interrupt the scan.
    The Chromium fixture also sends destruction events for isolated execution contexts in parent and child sessions.
    These events do not interrupt the scan.
-3. Run `cargo test -p horizon-browser scans_enable_once_and_failed_evaluations_recheck_the_route`.
+3. Run `cargo test -p browserctl-core scans_enable_once_and_failed_evaluations_recheck_the_route`.
 
    Result: A child detach during runtime activation returns `stale_reference`.
    An activation failure with no document change returns `frame_unavailable`.
 
-4. Run `cargo test -p horizon-browser retirement_handles_deep_trees_and_cycles_without_touching_siblings`.
+4. Run `cargo test -p browserctl-core retirement_handles_deep_trees_and_cycles_without_touching_siblings`.
 
    Result: The fixture removes 10,000 nested sessions and their default contexts.
    A sibling remains tracked. Cycles do not duplicate retired sessions.

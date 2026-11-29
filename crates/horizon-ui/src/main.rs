@@ -16,6 +16,7 @@ mod input;
 #[cfg(any(test, target_os = "linux"))]
 mod linux_desktop;
 mod loading_spinner;
+mod mcp;
 mod native_app;
 mod plugin_install;
 mod primary_selection;
@@ -223,16 +224,14 @@ fn run_browser_mcp_server(mode: BrowserMcpMode) {
         BrowserMcpMode::Local => {
             let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build();
             match runtime {
-                Ok(runtime) => runtime
-                    .block_on(horizon_browser_mcp::serve_stdio())
-                    .map_err(|error| error.to_string()),
+                Ok(runtime) => runtime.block_on(mcp::serve_stdio()).map_err(|error| error.to_string()),
                 Err(error) => Err(format!("could not start browser MCP runtime: {error}")),
             }
         }
         // The bridge owns the standard streams of this process and starts no
         // browser of this computer, so it needs no runtime of its own.
         BrowserMcpMode::Remote { target, profile } => {
-            horizon_browser_mcp::remote::serve(&target, profile.as_deref()).map_err(|error| error.to_string())
+            browserctl_mcp::remote::serve(&target, profile.as_deref()).map_err(|error| error.to_string())
         }
     };
     if let Err(error) = result {

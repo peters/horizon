@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
-use horizon_browser::remote::{CredentialStoreKind, RemoteProviderProfile};
+use browserctl_core::remote::{CredentialStoreKind, RemoteProviderProfile};
 
 use crate::remote_browser_credential::{
     CredentialLocator, CredentialStores, CredentialWorkbench, KeyringCredentialStore, ProviderAuthorization,
@@ -33,8 +33,8 @@ impl Drop for UsageWorkerPermit<'_> {
     }
 }
 
-pub use horizon_browser::provider_usage::{ProviderUsage, UsageError};
-use horizon_browser::provider_usage::{UsageAdapter, fetch_usage};
+pub use browserctl_core::provider_usage::{ProviderUsage, UsageError};
+use browserctl_core::provider_usage::{UsageAdapter, fetch_usage};
 
 /// One configured provider's last successful snapshot and bounded refresh worker.
 #[derive(Default)]

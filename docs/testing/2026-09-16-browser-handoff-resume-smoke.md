@@ -27,7 +27,9 @@ These prove the resume path the TUIs actually call.
 
 ### A1. Wait-until-hand-back (automated)
 
-Already covered by `cargo test -p horizon-browser-mcp --test workspace_scope`:
+Engine/MCP workspace-scope and CLI plan handoff tests run in `peters/browserctl`
+at the revision pinned in Horizon's `Cargo.toml` (`cargo test -p browserctl-mcp
+--test workspace_scope` and `cargo test -p browserctl-cli`):
 
 - `browser_handoff` with default `wait` blocks until `handoff.done` is set,
   then returns `handoff_pending: false`.
@@ -35,13 +37,11 @@ Already covered by `cargo test -p horizon-browser-mcp --test workspace_scope`:
   pending** so a later hand-back still works.
 - `wait: false` still returns immediately (workspace-scope and CLI plan tests).
 
-Re-run after any fix:
+Re-run the Horizon-side launch/plugin tests after any fix:
 
 ```bash
-cargo test -p horizon-browser-mcp --test workspace_scope -- --nocapture
 cargo test -p horizon-core panel::spawn::tests::default_codex_launch -- --nocapture
 cargo test -p horizon-ui plugin_install -- --nocapture
-cargo test -p horizon-browser-cli successive_process_local_runs run_waits_for_hand_back grok_home_contains_only -- --nocapture
 ```
 
 Expected: Codex launch args include `tool_timeout_sec=3660`. Claude plugin

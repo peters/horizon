@@ -50,8 +50,8 @@ env:
 # the cheaper tradeoff here. The Report rust-cache status steps surface
 # HIT/MISS from the action's cache-hit output in the job summary.
 # Entry count is part of the budget: jobs that build the same graph share one
-# runner (the three Clippy tiers, both browser-engine feature sets) instead of
-# keeping a near-duplicate cache each.
+# runner (the three Clippy tiers) instead of keeping a near-duplicate cache
+# each.
 # The two macOS release Artifacts entries save about once a night (see
 # macos-release-builds.yml), not on every merge. Eviction between nights
 # makes that build cold, which still fits its timeout.
@@ -86,8 +86,6 @@ jobs:
         run: ./scripts/check-maintainability.sh
       - name: Version Sync
         run: ./scripts/check-version-sync.sh
-      - name: Browser client dependency boundary
-        run: python3 scripts/check-browser-client-dependencies.py
       - name: Verify CI change detection
         run: python3 -B scripts/test_detect_ci_build_inputs.py -v
       - name: Verify the nightly macOS release builds watcher
@@ -133,43 +131,6 @@ jobs:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: ./scripts/detect-ci-build-inputs.sh "$EVENT_NAME" "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
-
-  # Both feature sets share one runner: each finished in well under a minute,
-  # the boundary and geometry checks above them are identical, and a second
-  # matrix leg bought a duplicate cache entry for a near-identical graph.
-  browser-engine:
-    name: Browser engine
-    needs: changes
-    # A pull request that changes only documentation or other workflows skips
-    # this job (see Detect changed inputs). Anything but an explicit false runs
-    # it: when that job fails, its output is empty and this job still runs.
-    if: ${{ !cancelled() && needs.changes.outputs.rust_inputs != 'false' }}
-    runs-on: ubuntu-latest
-    # Two sequential feature sets, with headroom for a cold cache.
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: browser-engine
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Verify dependency boundary
-        run: python3 scripts/check-browser-engine-dependencies.py
-      - name: Test browser script regressions
-        run: node --test scripts/browser-smoke/*.test.cjs
-      - name: Install video assembler
-        if: ${{ !env.LOCALCI }}
-        run: bash scripts/install-ci-video-build-tools.sh
-      - name: Test and lint standalone engine
-        run: |
-          for engine_features in "" video-capture; do
-            selected=()
-            if [ -n "$engine_features" ]; then
-              selected=(--features "$engine_features")
-            fi
-            cargo test --locked -p horizon-browser --no-default-features "${selected[@]}"
-            cargo clippy --locked -p horizon-browser --all-targets --no-default-features "${selected[@]}" -- -D warnings
-          done
 
   browser-harness-tests:
     name: Browser harness tests

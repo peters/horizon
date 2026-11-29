@@ -8,7 +8,7 @@ use crate::recording::{
 };
 use crate::value::{CredentialFieldKind, FieldClassification, ValueSource};
 use crate::{RoutineError, SCHEMA_VERSION};
-use horizon_browser_protocol::SelectorState;
+use browserctl_protocol::SelectorState;
 use uuid::Uuid;
 
 fn origin() -> Origin {

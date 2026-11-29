@@ -27,7 +27,9 @@ ring, and the reflow of a page at a high zoom.
 
 ## 3. Equipment and preconditions
 
-- The candidate `horizon-browser` binary, Chromium, Firefox and geckodriver.
+- The candidate `browserctl` binary built from `peters/browserctl` at the
+  revision pinned in Horizon's `Cargo.toml` (or a live Horizon host with
+  `horizon --browser-mcp`), plus Chromium, Firefox and geckodriver.
 - The fixture at `docs/testing/fixtures/browser-keyboard.html`.
 - A stdio MCP client, for example a short script that sends JSON-RPC lines.
 - An empty folder for the home folder of the MCP server. It keeps the browser
@@ -40,8 +42,8 @@ ring, and the reflow of a page at a high zoom.
 
    Result: `http://127.0.0.1:18731/browser-keyboard.html` returns the fixture.
 
-2. From the MCP client, start the candidate MCP server:
-   `env -u HORIZON -u HORIZON_BROWSER_ACTOR HOME=<empty folder> horizon-browser mcp --standalone --backend chromium`.
+2. From the MCP client, start the candidate standalone MCP server from `peters/browserctl`:
+   `env -u HORIZON -u HORIZON_BROWSER_ACTOR HOME=<empty folder> browserctl mcp --standalone --backend chromium`.
    Remove all `CLAUDE_CODE_*` variables from its environment too.
 
    Result: After `initialize`, `browser_list` shows one `standalone-` panel.

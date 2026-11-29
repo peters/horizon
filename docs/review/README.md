@@ -52,17 +52,19 @@ applyTo: "crates/horizon-core/src/dir_search.rs,crates/horizon-core/src/dir_sear
 
 ## The boundary groups
 
-The active boundaries divide into two groups. The group shows the neighbours of
-a subsystem, not the crate that holds it. [`trust-boundary-audit.md`](trust-boundary-audit.md)
-gives the untrusted input, the guarantee and the limit of each boundary.
+The active boundaries in this repository belong to one group. The group shows
+the neighbours of a subsystem, not the crate that holds it.
+[`trust-boundary-audit.md`](trust-boundary-audit.md) gives the untrusted input,
+the guarantee and the limit of each boundary.
 
 1. **Local host and private files** — a program on this computer reads a
    private file, a host file or a VNC stream. Boundaries:
-   `browser-profile-host`, `browser-remote-bridge`, `browser-remote-panel`,
-   `standalone-remote-host`, `checkout-search`, `device-panel`.
-2. **Browser page input** — a page or an agent asks Horizon to answer a passkey
-   request, save a download or judge a semantic action. Boundaries:
-   `browser-webauthn`, `browser-semantic-actions`, `browser-downloads`.
+   `browser-remote-bridge`, `browser-remote-panel`, `checkout-search`,
+   `device-panel`.
+
+The standalone browser engine, MCP and CLI boundaries (`browser-profile-host`,
+`standalone-remote-host`, `browser-webauthn`, `browser-semantic-actions` and
+`browser-downloads`) moved with those crates to `peters/browserctl`.
 
 ## Checks
 

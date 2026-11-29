@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use horizon_browser::remote::{CredentialReference, CredentialStoreKind};
+use browserctl_core::remote::{CredentialReference, CredentialStoreKind};
 use zeroize::Zeroizing;
 
 use super::{CredentialLocator, RemoteCredentialError, RemoteCredentialStore, Sealed, SecretSink};
@@ -68,8 +68,8 @@ impl RemoteCredentialStore for ReadCredentialStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use horizon_browser::remote::{ControlEndpoint, CredentialBinding};
-    use horizon_browser_control::remote_authorization::header_safe_value;
+    use browserctl_control::remote_authorization::header_safe_value;
+    use browserctl_core::remote::{ControlEndpoint, CredentialBinding};
 
     fn locator() -> CredentialLocator {
         let endpoint = ControlEndpoint::parse("https://grid.example.net/wd/hub").expect("endpoint");

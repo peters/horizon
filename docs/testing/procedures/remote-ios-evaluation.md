@@ -19,7 +19,8 @@ bound covers the whole evaluation.
 
 ## 2. Applicability
 
-- Candidate: a `horizon-browser` build with the evaluation contract of
+- Candidate: a `horizon` or `browserctl` build using the pinned `peters/browserctl`
+  revision with the evaluation contract of
   [the remote browser document](../../architecture/remote-browser-sessions.md#evaluation-contract).
 - Platforms: the host can run on any supported platform. The browser must run on
   the selected physical device.
@@ -36,7 +37,8 @@ bound covers the whole evaluation.
 
 ## 4. Equipment and preconditions
 
-- The frozen candidate `horizon-browser` binary, with its SHA-256 recorded.
+- The frozen candidate `browserctl` binary from `peters/browserctl` (at the
+  revision pinned in Horizon's `Cargo.toml`), with its SHA-256 recorded.
 - One remote provider account, with its username and access key in two private
   files. The mode of each file is 0600.
 - One host file that names one provider, the Safari and Chrome targets of the
@@ -49,21 +51,18 @@ bound covers the whole evaluation.
 
 ## 5. Setup
 
-1. Run the page-script check.
+1. In a checkout of `peters/browserctl` at the revision pinned in Horizon's `Cargo.toml`, run the engine evaluation unit tests:
 
    ```bash
-   node --test scripts/browser-smoke/evaluation_handshake.test.cjs
+   cargo test -p browserctl-core --lib
    ```
 
-   Result: The ten checks pass. The expression runs once, a rejection reason
-   that cannot be printed is still reported, an await without the kept promise
-   reports a lost document, and a page that keeps the promise global gives a
-   typed failure.
+   Result: The unit tests pass, including evaluation handshake and script-bound coverage.
 
-2. Start the standalone remote host of the candidate.
+2. Start the standalone remote host of the candidate from `peters/browserctl`.
 
    ```bash
-   horizon-browser mcp --standalone --config <host file>
+   browserctl mcp --standalone --config <host file>
    ```
 
    Result: The host answers `initialize`. `browser_provider_usage` shows the
@@ -154,10 +153,10 @@ bound covers the whole evaluation.
 
 ### 6.3 RIE-DESKTOP: Local desktop engine
 
-1. Run the regression checks of the crate.
+1. In `peters/browserctl` at the pinned revision, run the regression checks of the crate:
 
    ```bash
-   cargo test -p horizon-browser --lib
+   cargo test -p browserctl-core --lib
    ```
 
    Result: The tests pass. `a_reported_script_bound_keeps_the_plain_sync_script`

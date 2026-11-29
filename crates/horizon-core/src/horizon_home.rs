@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use horizon_browser_control::paths::RuntimePathError;
-pub(crate) use horizon_browser_control::paths::safe_local_id;
+use browserctl_control::paths::RuntimePathError;
+pub(crate) use browserctl_control::paths::safe_local_id;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HorizonHome {
@@ -30,7 +30,7 @@ impl HorizonHome {
     /// The home from `HORIZON_HOME`, else `.horizon` in the user's home directory.
     #[must_use]
     pub fn resolve() -> Self {
-        Self::from_root(horizon_browser_control::paths::default_horizon_root())
+        Self::from_root(browserctl_control::paths::default_horizon_root())
     }
 
     /// Resolve the home of a process that keeps its state there. A `HORIZON_HOME` override
@@ -47,7 +47,7 @@ impl HorizonHome {
     }
 
     fn override_root() -> Result<Option<PathBuf>, HorizonHomeError> {
-        Ok(horizon_browser_control::paths::home_override()?)
+        Ok(browserctl_control::paths::home_override()?)
     }
 
     fn prepare_with(override_root: Option<PathBuf>) -> Result<Self, HorizonHomeError> {

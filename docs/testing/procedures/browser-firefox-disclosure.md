@@ -65,7 +65,9 @@ It also tests the disclosure status on the local picker and the remote identity 
 
 > **CAUTION:** THIS STEP ENABLES FIREFOX UI PRIVILEGES FOR ANY LOCAL CLIENT THAT REACHES THE DRIVER PORT. USE ONLY THE ISOLATED TEST SESSION.
 
-1. Run `cargo test -p horizon-browser --test firefox_native_flag_live -- --ignored --nocapture`.
+Run tasks 6.1 through 6.5 in a checkout of `peters/browserctl` at the revision pinned in Horizon's `Cargo.toml`.
+
+1. Run `cargo test -p browserctl-core --test firefox_native_flag_live -- --ignored --nocapture`.
 
    Result: The test passes. The page title is `false native`.
    The live test sets `firefox_system_access` to true.
@@ -75,7 +77,7 @@ It also tests the disclosure status on the local picker and the remote identity 
 
 ### 6.2 LAUNCH-POLICY — Both disclosure policies
 
-1. Run `cargo test -p horizon-browser --lib firefox_screenshot_session_keeps_scrollbars_visible`.
+1. Run `cargo test -p browserctl-core --lib firefox_screenshot_session_keeps_scrollbars_visible`.
 
    Result: A minimize session does not ask for `--allow-system-access`.
    The same session asks for that argument when `firefox_system_access` is true.
@@ -83,7 +85,7 @@ It also tests the disclosure status on the local picker and the remote identity 
    Firefox options do not include `-remote-allow-system-access`.
    This test does not start geckodriver.
 
-2. Run `cargo test -p horizon-browser --lib older_geckodriver_can_start_without_system_access`.
+2. Run `cargo test -p browserctl-core --lib older_geckodriver_can_start_without_system_access`.
 
    Result: The test passes.
    The test matches `unexpected argument '--allow-system-access'`.
@@ -96,7 +98,7 @@ It also tests the disclosure status on the local picker and the remote identity 
 
 ### 6.3 SHARED-CLEAR — One clear for a shared process
 
-1. Run `cargo test -p horizon-browser --lib shared_process_clears_the_native_automation_flag_once`.
+1. Run `cargo test -p browserctl-core --lib shared_process_clears_the_native_automation_flag_once`.
 
    Result: The session transport gets the chrome switch, the flag script, and the content switch one time.
    A second call does not send those commands.
@@ -104,7 +106,7 @@ It also tests the disclosure status on the local picker and the remote identity 
 
 ### 6.4 FALLBACK — Preload when the chrome context is absent
 
-1. Run `cargo test -p horizon-browser --lib shared_process_uses_the_preload_fallback_when_chrome_context_is_unavailable`.
+1. Run `cargo test -p browserctl-core --lib shared_process_uses_the_preload_fallback_when_chrome_context_is_unavailable`.
 
    Result: The chrome switch fails.
    The clear returns the session to the content context.
@@ -112,7 +114,7 @@ It also tests the disclosure status on the local picker and the remote identity 
 
 ### 6.5 UNSAFE — Stop a session stuck in the chrome context
 
-1. Run `cargo test -p horizon-browser --lib shared_process_rejects_a_session_stuck_in_chrome_context`.
+1. Run `cargo test -p browserctl-core --lib shared_process_rejects_a_session_stuck_in_chrome_context`.
 
    Result: The clear returns an error.
    The clear does not mark the process as cleared.

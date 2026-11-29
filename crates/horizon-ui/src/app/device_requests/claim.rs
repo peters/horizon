@@ -10,16 +10,46 @@ use std::time::Instant;
 
 use horizon_core::browser::manifest::{
     self,
-    device::{self, Outcome, Request},
+    device::{self, Outcome},
+    screenshot,
 };
 
 use super::super::HorizonApp;
 use super::super::answer_retries::{RefusedAnswer, RefusedAnswers};
 use super::super::browser_request_claims::HOST_RETIRING;
 
-/// The refusal of a request whose deadline passed before Horizon applied it.
+/// The refusal of a Device request whose deadline passed before Horizon applied it.
 pub(super) fn request_expired() -> Outcome {
     Outcome::failed("request_expired", "Device panel request expired before dispatch")
+}
+
+/// The refusal of a browser screenshot request whose deadline passed before dispatch.
+pub(super) fn browser_screenshot_expired() -> Outcome {
+    Outcome::failed("request_expired", "Browser screenshot request expired before dispatch")
+}
+
+/// Which coordination queue produced a claimed request so its answer returns to
+/// the matching queue.
+#[derive(Clone)]
+pub(in crate::app) enum ClaimedPayload {
+    Device(device::Request),
+    BrowserScreenshot(screenshot::Request),
+}
+
+impl ClaimedPayload {
+    pub(in crate::app) fn request_id(&self) -> &str {
+        match self {
+            Self::Device(request) => &request.request_id,
+            Self::BrowserScreenshot(request) => &request.request_id,
+        }
+    }
+
+    pub(in crate::app) fn deadline_at_millis(&self) -> i64 {
+        match self {
+            Self::Device(request) => request.deadline_at_millis,
+            Self::BrowserScreenshot(request) => request.deadline_at_millis,
+        }
+    }
 }
 
 /// A request a claim took. Its file is gone, so this host keeps the request
@@ -27,7 +57,7 @@ pub(super) fn request_expired() -> Outcome {
 pub(in crate::app) struct ClaimedRequest {
     /// The queue the request came from; its answer is published there.
     pub(in crate::app) root: Option<PathBuf>,
-    pub(in crate::app) request: Request,
+    pub(in crate::app) payload: ClaimedPayload,
     /// The manifest a browser capture judges, read by the claim job so no frame
     /// reads it. A request that captures no browser panel carries none.
     pub(in crate::app) browser_manifest: Option<manifest::BrowserManifest>,
@@ -36,7 +66,7 @@ pub(in crate::app) struct ClaimedRequest {
 /// One answer to a claimed request, and the queue it goes to.
 pub(in crate::app) struct DeviceAnswer {
     root: Option<PathBuf>,
-    request: Request,
+    payload: ClaimedPayload,
     outcome: Outcome,
 }
 
@@ -45,17 +75,21 @@ impl ClaimedRequest {
     fn refused(&self, outcome: Outcome) -> DeviceAnswer {
         DeviceAnswer {
             root: self.root.clone(),
-            request: self.request.clone(),
+            payload: self.payload.clone(),
             outcome,
         }
     }
 }
 
 impl DeviceAnswer {
-    pub(in crate::app) fn new(root: Option<&Path>, request: Request, outcome: Outcome) -> Self {
+    pub(in crate::app) fn new(root: Option<&Path>, request: device::Request, outcome: Outcome) -> Self {
+        Self::for_payload(root, ClaimedPayload::Device(request), outcome)
+    }
+
+    pub(in crate::app) fn for_payload(root: Option<&Path>, payload: ClaimedPayload, outcome: Outcome) -> Self {
         Self {
             root: root.map(Path::to_path_buf),
-            request,
+            payload,
             outcome,
         }
     }
@@ -131,13 +165,13 @@ impl HorizonApp {
     /// the request's deadline. Two writes of one result envelope answer the
     /// same request once, because the agent removes the result it takes.
     pub(in crate::app) fn write_device_answer(&mut self, answer: DeviceAnswer) {
-        let request_id = answer.request.request_id.clone();
-        let deadline_at_millis = answer.request.deadline_at_millis;
-        let writing = answer.request.clone();
+        let request_id = answer.payload.request_id().to_owned();
+        let deadline_at_millis = answer.payload.deadline_at_millis();
+        let writing = answer.payload.clone();
         let (root, outcome) = (answer.root.clone(), answer.outcome.clone());
         self.device_claim.writing += 1;
         self.browser_create_host.io.then(
-            move || complete_device_request(root.as_deref(), &writing, outcome),
+            move || complete_claimed_request(root.as_deref(), &writing, outcome),
             move |app, written| {
                 app.device_claim.writing -= 1;
                 if matches!(written, Some(Ok(()))) {
@@ -169,8 +203,11 @@ impl HorizonApp {
     /// `host_shutdown`, or with `request_expired` when its deadline passed.
     pub(in crate::app) fn refuse_claimed_device_requests(&mut self) {
         for request in std::mem::take(&mut self.device_claim.claimed) {
-            let refusal = if request.request.deadline_at_millis <= manifest::now_millis() {
-                request_expired()
+            let refusal = if request.payload.deadline_at_millis() <= manifest::now_millis() {
+                match request.payload {
+                    ClaimedPayload::Device(_) => request_expired(),
+                    ClaimedPayload::BrowserScreenshot(_) => browser_screenshot_expired(),
+                }
             } else {
                 Outcome::failed(HOST_RETIRING.0, HOST_RETIRING.1)
             };
@@ -190,27 +227,43 @@ impl HorizonApp {
 /// leaves its requests for a later tick.
 fn claim_requests(root: Option<&Path>) -> Vec<ClaimedRequest> {
     let host = manifest::host_instance();
-    let claimed = match root {
+    let mut results = Vec::new();
+    let device_claimed = match root {
         Some(root) => device::claim_at(root, host),
         None => device::claim(host),
     };
-    match claimed {
-        Ok(requests) => requests
-            .into_iter()
-            .map(|request| {
+    match device_claimed {
+        Ok(requests) => {
+            results.extend(requests.into_iter().map(|request| ClaimedRequest {
+                root: root.map(Path::to_path_buf),
+                payload: ClaimedPayload::Device(request),
+                browser_manifest: None,
+            }));
+        }
+        Err(error) => {
+            tracing::warn!(%error, "could not poll Device panel requests");
+        }
+    }
+    let screenshot_claimed = match root {
+        Some(root) => screenshot::claim_at(root, host),
+        None => screenshot::claim(host),
+    };
+    match screenshot_claimed {
+        Ok(requests) => {
+            results.extend(requests.into_iter().map(|request| {
                 let browser_manifest = claimed_browser_manifest(root, &request);
                 ClaimedRequest {
                     root: root.map(Path::to_path_buf),
-                    request,
+                    payload: ClaimedPayload::BrowserScreenshot(request),
                     browser_manifest,
                 }
-            })
-            .collect(),
+            }));
+        }
         Err(error) => {
-            tracing::warn!(%error, "could not poll Device panel requests");
-            Vec::new()
+            tracing::warn!(%error, "could not poll browser screenshot requests");
         }
     }
+    results
 }
 
 /// The manifest that judges a browser capture, read in the claim job so no
@@ -219,21 +272,40 @@ fn claim_requests(root: Option<&Path>) -> Vec<ClaimedRequest> {
 /// `panel_unavailable`.
 pub(in crate::app) fn claimed_browser_manifest(
     root: Option<&Path>,
-    request: &Request,
+    request: &screenshot::Request,
 ) -> Option<manifest::BrowserManifest> {
-    let device::Operation::BrowserScreenshot { input } = &request.operation else {
-        return None;
-    };
+    let screenshot::Operation::BrowserScreenshot { input } = &request.operation;
     match root {
         Some(root) => manifest::read_at(&manifest::manifest_path_for_root(root, &input.panel_id)),
         None => manifest::read(&input.panel_id),
     }
 }
 
-/// Writes the result envelope of one request.
-fn complete_device_request(root: Option<&Path>, request: &Request, outcome: Outcome) -> std::io::Result<()> {
-    match root {
-        Some(root) => device::complete_at(root, request, outcome),
-        None => device::complete(request, outcome),
+/// Writes the result envelope of one request to its originating queue.
+fn complete_claimed_request(root: Option<&Path>, payload: &ClaimedPayload, outcome: Outcome) -> std::io::Result<()> {
+    match payload {
+        ClaimedPayload::Device(request) => match root {
+            Some(root) => device::complete_at(root, request, outcome),
+            None => device::complete(request, outcome),
+        },
+        ClaimedPayload::BrowserScreenshot(request) => {
+            let outcome = match outcome {
+                Outcome::Screenshot { capture } => screenshot::Outcome::Screenshot {
+                    capture: screenshot::Screenshot {
+                        panel_id: capture.panel_id,
+                        path: capture.path,
+                        width: capture.width,
+                        height: capture.height,
+                        clipboard_requested: capture.clipboard_requested,
+                    },
+                },
+                Outcome::Failed { code, message } => screenshot::Outcome::Failed { code, message },
+                _ => screenshot::Outcome::failed("host_error", "Unexpected outcome for browser screenshot"),
+            };
+            match root {
+                Some(root) => screenshot::complete_at(root, request, outcome),
+                None => screenshot::complete(request, outcome),
+            }
+        }
     }
 }

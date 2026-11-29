@@ -20,11 +20,11 @@ mod workbench;
 
 use std::fmt;
 
-use horizon_browser::remote::{
+use browserctl_control::remote_authorization::{CredentialValueError, authorization_header, header_safe_value};
+use browserctl_core::remote::{
     ControlEndpoint, CredentialBinding, CredentialReference, CredentialStoreKind, RemoteBrowserConfig,
     RemoteProviderProfile,
 };
-use horizon_browser_control::remote_authorization::{CredentialValueError, authorization_header, header_safe_value};
 use zeroize::Zeroizing;
 
 pub use environment::EnvironmentCredentialStore;
@@ -37,7 +37,7 @@ pub use workbench::{
     credential_destination,
 };
 
-pub use horizon_browser_control::remote_authorization::MAX_SECRET_BYTES;
+pub use browserctl_control::remote_authorization::MAX_SECRET_BYTES;
 
 mod private {
     /// Sealing supertrait: only this crate's stores and sinks exist.
@@ -369,7 +369,7 @@ impl SecretSink for HeaderSafeSink {
 }
 
 pub(crate) fn validate_secret(bytes: &[u8]) -> Result<(), RemoteCredentialError> {
-    horizon_browser_control::remote_authorization::validate_secret(bytes).map_err(Into::into)
+    browserctl_control::remote_authorization::validate_secret(bytes).map_err(Into::into)
 }
 
 #[cfg(test)]

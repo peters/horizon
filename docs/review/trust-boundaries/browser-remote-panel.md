@@ -11,9 +11,9 @@ that host. The design is in the module comment of
 `docs/testing/procedures/remote-browser-panel.md`.
 
 This boundary adds one client to the channel of
-`docs/review/trust-boundaries/browser-remote-bridge.md`. That page owns the SSH
+`docs/review/trust-boundaries/browser-remote-bridge.md`. That channel owns the SSH
 transport, the probe of the record of the host and the command line of the remote
-server, in `crates/horizon-browser-control/src/remote_host.rs`. This page adds the
+server (`browserctl-control::remote_host` in `peters/browserctl`). This page adds the
 rules of the panel that uses that channel.
 
 ## Trusted: the SSH target and the actor

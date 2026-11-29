@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 pub use super::manifest::recovery::RemoteAllocationSummary;
 use super::remote_slots::SlotLease;
-use horizon_browser::RemoteAllocation;
+use browserctl_core::RemoteAllocation;
 
 pub struct HeldRemoteAllocation {
     pub allocation: RemoteAllocation,
@@ -105,7 +105,7 @@ impl RemoteAllocations {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use horizon_browser::RemoteRecoveryStatus;
+    use browserctl_core::RemoteRecoveryStatus;
 
     #[test]
     fn a_published_retired_allocation_requires_final_scope_and_history_is_bounded() {

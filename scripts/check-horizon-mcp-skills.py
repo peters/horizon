@@ -6,17 +6,12 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = {
-    'crates/horizon-browser-mcp/src/server.rs': 'horizon-browser',
+    'crates/horizon-ui/src/mcp.rs': 'horizon-device',
 }
 TOOL = re.compile(r'#\[tool\(\s*name\s*=\s*"([^"]+)"')
 OPERATIONS = [
-    ('crates/horizon-browser-control/src/manifest/device.rs', 'Operation', 'horizon-device', {'BrowserScreenshot'}, 'device_panel'),
-    ('crates/horizon-browser-control/src/manifest/device.rs', 'VideoAction', 'horizon-device', set(), 'device_panel video'),
-    ('crates/horizon-browser-mcp/src/model.rs', 'ActKind', 'horizon-browser', set(), 'browser_act'),
-    ('crates/horizon-browser-mcp/src/model/network.rs', 'NetworkOperation', 'horizon-browser', set(), 'browser_network'),
-    ('crates/horizon-browser-mcp/src/model/video.rs', 'VideoOperation', 'horizon-browser', set(), 'browser_video'),
-    ('crates/horizon-browser-mcp/src/model/http_auth.rs', 'HttpAuthOperation', 'horizon-browser', set(), 'browser_http_auth'),
-    ('crates/horizon-browser-mcp/src/model/recovery.rs', 'RecoveryOperation', 'horizon-browser', set(), 'browser_remote_allocations'),
+    ('crates/horizon-core/src/browser/manifest/device.rs', 'Operation', 'horizon-device', set(), 'device_panel'),
+    ('crates/horizon-core/src/browser/manifest/device.rs', 'VideoAction', 'horizon-device', set(), 'device_panel video'),
 ]
 
 

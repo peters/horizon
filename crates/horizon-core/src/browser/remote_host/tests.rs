@@ -9,7 +9,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use horizon_browser::{BrowserCommand, BrowserInput, BrowserKey, BrowserModifiers};
+use browserctl_core::{BrowserCommand, BrowserInput, BrowserKey, BrowserModifiers};
 use serde_json::{Value, json};
 
 use super::view::{HostChannel, HostOpener, HostPage, HostView};
@@ -412,7 +412,7 @@ fn a_pointer_position_is_refused_with_a_typed_reason_and_the_panel_names_the_dev
     let click = BrowserCommand::Input(BrowserInput::MousePress {
         x: 30.0,
         y: 40.0,
-        button: horizon_browser::BrowserButton::Left,
+        button: browserctl_core::BrowserButton::Left,
         click_count: 1,
         buttons: 1,
         modifiers: BrowserModifiers::none(),
@@ -644,7 +644,7 @@ fn a_local_panel_keeps_its_own_backend_and_capabilities() {
         panel.remote_host_refusal(&BrowserCommand::Input(BrowserInput::MousePress {
             x: 1.0,
             y: 1.0,
-            button: horizon_browser::BrowserButton::Left,
+            button: browserctl_core::BrowserButton::Left,
             click_count: 1,
             buttons: 1,
             modifiers: BrowserModifiers::none(),
@@ -664,7 +664,7 @@ fn a_local_panel_keeps_its_own_backend_and_capabilities() {
 fn the_actor_of_the_person_is_a_horizon_identity_that_no_agent_uses() {
     assert_eq!(PANEL_ACTOR, "horizon:person:browser-panel");
     assert!(
-        horizon_browser_control::manifest::actor_is_workspace_scoped(PANEL_ACTOR),
+        browserctl_control::manifest::actor_is_workspace_scoped(PANEL_ACTOR),
         "a profile host takes only a horizon identity"
     );
     let agent = "horizon:workspace-a/agent-1";

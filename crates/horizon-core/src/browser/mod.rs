@@ -24,15 +24,15 @@ pub mod remote_catalog;
 pub mod remote_profile;
 pub mod remote_recovery;
 pub mod remote_session;
-pub use horizon_browser_control::remote_release;
-pub use horizon_browser_control::remote_slots;
+pub use browserctl_control::remote_release;
+pub use browserctl_control::remote_slots;
 pub mod remote_usage;
 mod shared_session;
 pub mod teach;
 
-pub use horizon_browser::remote;
-pub use horizon_browser::remote_config;
-pub use horizon_browser::{cdp, frames, input, process, session};
+pub use browserctl_core::remote;
+pub use browserctl_core::remote_config;
+pub use browserctl_core::{cdp, frames, input, process, session};
 use remote::RemoteOrientationView;
 pub use remote_session::{RemoteRequestError, browser_family, build_remote_session_request};
 pub use teach::{ReviewRow, TeachMode};
@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 
 use std::sync::Arc;
 
-pub use horizon_browser::{
+pub use browserctl_core::{
     ActiveBackendCapabilities, AllocationRefusal, AutomationDisclosurePolicy, AutomationDisclosureStatus,
     BackendAvailability, BackendCapabilities, BackendKind, BrowserBounds, BrowserButton, BrowserCommand, BrowserConfig,
     BrowserEditCommand, BrowserEvent, BrowserEventWaker, BrowserInput, BrowserKey, BrowserModifiers, BrowserSession,
@@ -394,7 +394,7 @@ impl BrowserPanelState {
                 remote.as_ref().map(|request| request.recovery.clone()),
             ))),
             capture_directory: Some(capture_directory),
-            video: Arc::new(horizon_browser::VideoCaptureHandle::default()),
+            video: Arc::new(browserctl_core::VideoCaptureHandle::default()),
             remote,
         };
         let recovery = session_config.remote.as_ref().map(|request| request.recovery.clone());
@@ -919,7 +919,7 @@ fn retain_effective_profile_root(config: &mut BrowserConfig, default_root: &Path
     true
 }
 
-pub use horizon_browser::provider_catalog;
+pub use browserctl_core::provider_catalog;
 
 #[cfg(test)]
 mod tests {

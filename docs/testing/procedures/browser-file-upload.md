@@ -220,7 +220,7 @@ It checks file contents, selection, navigation, themes, and the public browser c
 
 ### 5.7 P07 — CLI plan dispatch without a live browser
 
-1. Run `cargo test -p horizon-browser-cli drop_files_plan_dispatches_the_public_action_with_synthetic_bytes`.
+1. In a checkout of `peters/browserctl` at the revision pinned in Horizon's `Cargo.toml`, run `cargo test -p browserctl-cli drop_files_plan_dispatches_the_public_action_with_synthetic_bytes`.
 
    Result: The CLI plan sends one `drop_files` action through public MCP to a mock host. The host checks its selector and synthetic file bytes. The structured report contains the mock action acknowledgement.
 

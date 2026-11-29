@@ -75,15 +75,28 @@ impl HorizonApp {
         self.apply_browser_host_io();
         let claimed = std::mem::take(&mut self.device_claim.claimed);
         let changed = !claimed.is_empty();
-        for request in claimed {
-            let root = request.root.as_deref();
-            let outcome = self.apply_device_request_at(&request.request, ctx, request.browser_manifest.as_ref());
-            // A reveal waits for the pass that draws the viewer, and the
-            // request pump answers it, also when the host runs no frame.
-            let Some(outcome) = self.defer_device_reveal(&request.request, outcome, root) else {
-                continue;
-            };
-            self.write_device_answer(claim::DeviceAnswer::new(root, request.request, outcome));
+        for claimed_request in claimed {
+            let root = claimed_request.root.as_deref();
+            match claimed_request.payload {
+                claim::ClaimedPayload::Device(request) => {
+                    let outcome = self.apply_device_request_at(&request, ctx);
+                    // A reveal waits for the pass that draws the viewer, and the
+                    // request pump answers it, also when the host runs no frame.
+                    let Some(outcome) = self.defer_device_reveal(&request, outcome, root) else {
+                        continue;
+                    };
+                    self.write_device_answer(claim::DeviceAnswer::new(root, request, outcome));
+                }
+                claim::ClaimedPayload::BrowserScreenshot(request) => {
+                    let outcome =
+                        self.apply_browser_screenshot_request(&request, ctx, claimed_request.browser_manifest.as_ref());
+                    self.write_device_answer(claim::DeviceAnswer::for_payload(
+                        root,
+                        claim::ClaimedPayload::BrowserScreenshot(request),
+                        outcome,
+                    ));
+                }
+            }
         }
         changed | self.retry_device_answers()
     }
@@ -92,17 +105,11 @@ impl HorizonApp {
     /// does. Tests use it to judge one operation without a queue.
     #[cfg(test)]
     fn apply_device_request(&mut self, request: &Request, ctx: &Context) -> Outcome {
-        self.apply_device_request_at(request, ctx, None)
+        self.apply_device_request_at(request, ctx)
     }
 
-    /// Applies one request. A browser capture judges the manifest that the
-    /// claim read on the coordination worker.
-    fn apply_device_request_at(
-        &mut self,
-        request: &Request,
-        ctx: &Context,
-        browser_manifest: Option<&manifest::BrowserManifest>,
-    ) -> Outcome {
+    /// Applies one `device_panel` request.
+    fn apply_device_request_at(&mut self, request: &Request, ctx: &Context) -> Outcome {
         if request.host_instance != manifest::host_instance() {
             return Outcome::failed("wrong_host", "Request belongs to another Horizon host");
         }
@@ -137,11 +144,36 @@ impl HorizonApp {
                 }
             }
             Operation::Screenshot { input } => self.capture_panel(input, actor, &request.actor, ctx, false, None),
-            Operation::BrowserScreenshot { input } => {
-                self.capture_panel(input, actor, &request.actor, ctx, true, browser_manifest)
-            }
             operation => self.change_device_viewer(operation, actor, &request.actor, ctx),
         }
+    }
+
+    /// Applies one `browser_screenshot` request. Judges the manifest that the
+    /// claim read on the coordination worker.
+    fn apply_browser_screenshot_request(
+        &mut self,
+        request: &manifest::screenshot::Request,
+        ctx: &Context,
+        browser_manifest: Option<&manifest::BrowserManifest>,
+    ) -> Outcome {
+        if request.host_instance != manifest::host_instance() {
+            return Outcome::failed("wrong_host", "Request belongs to another Horizon host");
+        }
+        if request.deadline_at_millis <= manifest::now_millis() {
+            return claim::browser_screenshot_expired();
+        }
+        let Some(actor) = actor_panel(&self.board, &request.actor) else {
+            return Outcome::failed(
+                "caller_unavailable",
+                "The calling agent panel is no longer in this host",
+            );
+        };
+        let manifest::screenshot::Operation::BrowserScreenshot { input } = &request.operation;
+        let input = device::ScreenshotInput {
+            panel_id: input.panel_id.clone(),
+            copy_to_clipboard: input.copy_to_clipboard,
+        };
+        self.capture_panel(&input, actor, &request.actor, ctx, true, browser_manifest)
     }
 
     fn capture_panel(
@@ -607,15 +639,18 @@ mod tests {
         panel.visible = false;
         let local = panel.local_id.clone();
         app.board.panels.push(panel);
-        let capture_request = request(
-            &app,
-            Operation::BrowserScreenshot {
-                input: device::ScreenshotInput {
+        let capture_request = manifest::screenshot::Request {
+            request_id: "req".into(),
+            actor: format!("horizon:{}", app.board.panels[0].local_id),
+            host_instance: manifest::host_instance().into(),
+            deadline_at_millis: manifest::now_millis() + 60_000,
+            operation: manifest::screenshot::Operation::BrowserScreenshot {
+                input: manifest::screenshot::ScreenshotInput {
                     panel_id: local.clone(),
                     copy_to_clipboard: true,
                 },
             },
-        );
+        };
         let path = manifest::manifest_path_for_root(temp.path(), &local);
         let live = manifest::BrowserManifest {
             panel_local_id: local,
@@ -665,7 +700,7 @@ mod tests {
         ctx: &Context,
         root: &Path,
         id: PanelId,
-        capture_request: &Request,
+        capture_request: &manifest::screenshot::Request,
         path: &Path,
         mut live: manifest::BrowserManifest,
     ) {
@@ -746,7 +781,7 @@ mod tests {
         app: &mut HorizonApp,
         ctx: &Context,
         root: &Path,
-        request: &Request,
+        request: &manifest::screenshot::Request,
         path: &Path,
         baseline: &manifest::BrowserManifest,
     ) {
@@ -855,9 +890,14 @@ mod tests {
 
     /// Applies a browser capture as a frame does after its claim: the claim job
     /// read the manifest on the coordination worker.
-    fn capture_after_claim_read(app: &mut HorizonApp, ctx: &Context, root: &Path, request: &Request) -> Outcome {
+    fn capture_after_claim_read(
+        app: &mut HorizonApp,
+        ctx: &Context,
+        root: &Path,
+        request: &manifest::screenshot::Request,
+    ) -> Outcome {
         let live = claim::claimed_browser_manifest(Some(root), request);
-        app.apply_device_request_at(request, ctx, live.as_ref())
+        app.apply_browser_screenshot_request(request, ctx, live.as_ref())
     }
 
     fn one(outcome: Outcome) -> PanelState {

@@ -199,7 +199,7 @@ pub struct PanelOptions {
     pub follows_browser_host: bool,
     /// Run the browser panel at a remote grid with this prepared request
     /// instead of launching a local browser.
-    pub remote_session: Option<horizon_browser::RemoteSessionRequest>,
+    pub remote_session: Option<browserctl_core::RemoteSessionRequest>,
     /// Configured remote target name for a browser panel restored from a
     /// previous run; it comes back stopped because its session ended then.
     pub remote_target: Option<String>,

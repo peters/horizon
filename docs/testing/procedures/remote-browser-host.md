@@ -18,7 +18,9 @@ local connect client.
 
 ## 2. Applicability
 
-- Candidate: a build of `horizon` and `horizon-browser` from this branch or later.
+- Candidate: a build of `horizon` from this branch or later, plus the remote
+  profile-host binary (`browserctl` / `horizon-browser`) built from
+  `peters/browserctl` at the revision pinned in Horizon's `Cargo.toml`.
 - Platforms: Linux on the computer of the person. macOS uses the same commands.
 - This procedure does not test: a browser panel of the remote host, the egress
   profile, and the deploy entry. Later pulls of #1780 add them.
@@ -147,10 +149,12 @@ local connect client.
 
 ### 6.4 R4 — the parity test
 
+Run the parity tests in a checkout of `peters/browserctl` at the revision pinned in Horizon's `Cargo.toml`:
+
 1. Run the parity test on the computer that answers `ssh`:
 
    ```bash
-   cargo test -p horizon-browser-cli --test remote_parity -- --nocapture
+   cargo test -p browserctl-cli --test remote_parity -- --nocapture
    ```
 
    Result: `a_profile_host_over_ssh_advertises_the_same_capabilities_as_a_local_connect_client`
@@ -165,12 +169,10 @@ local connect client.
 3. Run the test on a machine where the transport must answer.
 
    ```bash
-   HORIZON_BROWSER_REMOTE_REQUIRED=1 cargo test -p horizon-browser-cli --test remote_parity
+   HORIZON_BROWSER_REMOTE_REQUIRED=1 cargo test -p browserctl-cli --test remote_parity
    ```
 
-   Result: an unreachable target fails the test with the reason. The CI transport
-   lane sets this variable on the Linux libs shard, where
-   `scripts/ci-ssh-transport.sh` starts a loopback `sshd`.
+   Result: an unreachable target fails the test with the reason.
 
 ### 6.5 R5 — a refusal names its reason
 
@@ -231,11 +233,11 @@ local connect client.
 
 ### 6.8 R7 — a sign-in stays over a restart
 
-1. In the remote page, sign in to a test site, or run the existing profile-host
-   test:
+1. In the remote page, sign in to a test site, or run the profile-host test in
+   `peters/browserctl` at the pinned revision:
 
    ```bash
-   cargo test -p horizon-browser-cli --test standalone_profile two_actors_share -- --ignored
+   cargo test -p browserctl-cli --test standalone_profile two_actors_share -- --ignored
    ```
 
    Result: the test passes; the page shows the cookie again after a restart of

@@ -1,5 +1,5 @@
 use super::TeachMode;
-use horizon_browser::{
+use browserctl_core::{
     RankedCandidate, TeachFingerprint, TeachFrameContext, TeachFrameLink, TeachObservation, TeachTargetCandidate,
 };
 use horizon_browser_routines::RoutineError;
@@ -38,7 +38,7 @@ fn captured_clicks_are_previewed_and_failed_observations_do_not_record() {
     let mut teach = TeachMode::start_in(
         temp.path().join("routines"),
         "monthly",
-        horizon_browser::BackendKind::ChromiumCdp,
+        browserctl_core::BackendKind::ChromiumCdp,
     )
     .expect("start");
     teach.ingest(TeachObservation::Captured(fingerprint()));
@@ -68,7 +68,7 @@ fn focused_text_fingerprints_are_not_recorded_as_clicks() {
     let mut teach = TeachMode::start_in(
         temp.path().join("routines"),
         "monthly",
-        horizon_browser::BackendKind::ChromiumCdp,
+        browserctl_core::BackendKind::ChromiumCdp,
     )
     .expect("start");
     let mut focused = fingerprint();
@@ -94,7 +94,7 @@ fn stopped_session_compiles_and_saves_after_review() {
     let mut teach = TeachMode::start_in(
         temp.path().join("routines"),
         "monthly",
-        horizon_browser::BackendKind::ChromiumCdp,
+        browserctl_core::BackendKind::ChromiumCdp,
     )
     .expect("start");
     teach.ingest(TeachObservation::Captured(fingerprint()));
@@ -150,7 +150,7 @@ fn unique_css_fallback_can_be_selected_and_non_unique_is_rejected() {
     let mut teach = TeachMode::start_in(
         temp.path().join("routines"),
         "monthly",
-        horizon_browser::BackendKind::ChromiumCdp,
+        browserctl_core::BackendKind::ChromiumCdp,
     )
     .expect("start");
     teach.ingest(TeachObservation::Captured(css_fingerprint()));
@@ -164,7 +164,7 @@ fn unique_css_fallback_can_be_selected_and_non_unique_is_rejected() {
     let mut other = TeachMode::start_in(
         temp.path().join("other"),
         "other",
-        horizon_browser::BackendKind::ChromiumCdp,
+        browserctl_core::BackendKind::ChromiumCdp,
     )
     .expect("start");
     other.ingest(TeachObservation::Captured(duplicate_role_fingerprint()));

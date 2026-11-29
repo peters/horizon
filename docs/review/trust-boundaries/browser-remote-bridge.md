@@ -1,18 +1,15 @@
 ---
-applyTo: "crates/horizon-browser-mcp/src/remote.rs,crates/horizon-browser-mcp/src/remote/**,crates/horizon-browser-control/src/remote_host.rs,crates/horizon-browser-control/src/remote_host/**,crates/horizon-browser-cli/tests/remote_parity.rs,crates/horizon-core/src/config/browser_host.rs"
+applyTo: "crates/horizon-core/src/config/browser_host.rs,crates/horizon-ui/src/mcp.rs"
 ---
 
 # Trust boundary of the remote browser bridge
 
 A bridge gives the agents of this computer the profile host of another machine
-through one SSH transport. The design is in the section "Remote host bridge" of
-`crates/horizon-browser-cli/README.md` and in the module comment of
-`crates/horizon-browser-mcp/src/remote.rs`.
-
-The SSH transport itself is `crates/horizon-browser-control/src/remote_host.rs`,
+through one SSH transport. The bridge (`browserctl-mcp::remote`) and the SSH
+transport (`browserctl-control::remote_host`) live in `peters/browserctl`,
 because a browser panel of Horizon reaches a profile host through the same
-record, the same remote command and the same bounded `ssh` calls. The bridge is
-one client of that channel and the panel is the other.
+record, the same remote command and the same bounded `ssh` calls. Horizon validates
+the `browser_host` setting and wires the agent MCP entries.
 
 ## What the bridge does not offer
 

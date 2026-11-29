@@ -18,7 +18,7 @@ ARTIFACTS_WORKFLOW = ROOT / ".github" / "workflows" / "release-artifacts.yml"
 RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 NIGHTLY_WORKFLOW = ROOT / ".github" / "workflows" / "macos-release-builds.yml"
 MACOS_PLATFORMS = ["macos-arm64", "macos-x64"]
-RUST_JOBS = ["browser-engine", "clippy", "rust-test"]
+RUST_JOBS = ["clippy", "rust-test"]
 ZERO_SHA = "0" * 40
 
 GIT_ENV = {

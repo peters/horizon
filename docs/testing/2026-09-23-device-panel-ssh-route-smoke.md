@@ -14,7 +14,7 @@ Public evidence must use only the synthetic fixtures from
 ## Lane A — unit (no live viewer)
 
 ```sh
-cargo test -p horizon-browser-control device
+cargo test -p horizon-core browser::manifest::device
 cargo test -p horizon-ui --bin horizon device_requests
 ```
 

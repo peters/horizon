@@ -33,7 +33,7 @@ mod tests;
 
 use std::io;
 
-use horizon_browser::{BrowserCommand, BrowserEventWaker};
+use browserctl_core::{BrowserCommand, BrowserEventWaker};
 
 use super::{BrowserDrainOutput, BrowserPanelState, BrowserStatus};
 use view::{HostChannel, HostOpener, HostPage, HostView};
@@ -87,8 +87,8 @@ impl RemoteHostFailure {
     /// deadline means that this computer could not reach or not use the host;
     /// a deadline has its own code, because the host may still be starting.
     #[must_use]
-    pub fn for_channel_error(error: &horizon_browser_control::remote_host::RemoteChannelError) -> Self {
-        use horizon_browser_control::remote_host::RemoteChannelError;
+    pub fn for_channel_error(error: &browserctl_control::remote_host::RemoteChannelError) -> Self {
+        use browserctl_control::remote_host::RemoteChannelError;
         match error {
             RemoteChannelError::NoAnswer { .. } => Self::NO_ANSWER,
             RemoteChannelError::ActorMissing
@@ -154,7 +154,7 @@ impl RemoteHostBackend {
     /// an option of its own.
     pub fn new(ssh_target: impl Into<String>, profile: Option<String>) -> crate::error::Result<Self> {
         let ssh_target = ssh_target.into().trim().to_string();
-        if !horizon_browser_control::remote_host::valid_target(&ssh_target) {
+        if !browserctl_control::remote_host::valid_target(&ssh_target) {
             return Err(crate::error::Error::Config(format!(
                 "`{ssh_target}` is not one SSH name without a leading dash, a space or a control character"
             )));
@@ -180,7 +180,7 @@ impl RemoteHostBackend {
 }
 
 /// The channel of a browser host that Horizon starts with `ssh`.
-struct SshChannel(horizon_browser_control::remote_host::RemoteChannel);
+struct SshChannel(browserctl_control::remote_host::RemoteChannel);
 
 /// The opener of a view: it reads the record of the host and starts the MCP
 /// server of that host. It runs on the worker thread of the view, never on the
@@ -188,7 +188,7 @@ struct SshChannel(horizon_browser_control::remote_host::RemoteChannel);
 /// host that drops packets.
 fn ssh_opener(target: String) -> HostOpener {
     Box::new(move || {
-        horizon_browser_control::remote_host::RemoteChannel::open(&target, PANEL_ACTOR)
+        browserctl_control::remote_host::RemoteChannel::open(&target, PANEL_ACTOR)
             .map(|channel| Box::new(SshChannel(channel)) as Box<dyn HostChannel>)
             .map_err(|error| {
                 tracing::warn!(target, %error, "the browser host of a panel is unavailable");
@@ -232,7 +232,7 @@ impl BrowserPanelState {
         state.config = config.clone();
         state.status = BrowserStatus::Starting;
         state.loading = true;
-        let requested_url = initial_url.map(|url| horizon_browser::normalize_navigation_target(&url));
+        let requested_url = initial_url.map(|url| browserctl_core::normalize_navigation_target(&url));
         state.requested_url.clone_from(&requested_url);
         state.remote_status = Some(format!("page of the browser host {} over SSH", backend.ssh_target()));
         let page = HostPage {
@@ -300,7 +300,7 @@ impl BrowserPanelState {
         }
         match command {
             BrowserCommand::Input(
-                horizon_browser::BrowserInput::MousePress { .. } | horizon_browser::BrowserInput::MouseRelease { .. },
+                browserctl_core::BrowserInput::MousePress { .. } | browserctl_core::BrowserInput::MouseRelease { .. },
             ) => Some(RemoteHostRefusal::Pointer),
             BrowserCommand::DropFiles { .. }
             | BrowserCommand::Video { .. }
@@ -329,8 +329,8 @@ impl BrowserPanelState {
     /// not: its content viewport can be pinned, and the profile of the host
     /// outlives the panel.
     #[must_use]
-    pub fn remote_host_capabilities(&self) -> horizon_browser::BackendCapabilities {
-        let mut capabilities = horizon_browser::BackendCapabilities::remote_session();
+    pub fn remote_host_capabilities(&self) -> browserctl_core::BackendCapabilities {
+        let mut capabilities = browserctl_core::BackendCapabilities::remote_session();
         capabilities.viewport = true;
         capabilities.persistent_profile = true;
         capabilities

@@ -72,7 +72,7 @@ pub enum CompiledAction {
     },
     Wait {
         selector: String,
-        state: horizon_browser_protocol::SelectorState,
+        state: browserctl_protocol::SelectorState,
     },
     Reload,
     Back,

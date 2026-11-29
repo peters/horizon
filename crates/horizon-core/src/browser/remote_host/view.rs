@@ -16,7 +16,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use horizon_browser::{BackendKind, BrowserCommand, BrowserEventWaker, FrameSlot};
+use browserctl_core::{BackendKind, BrowserCommand, BrowserEventWaker, FrameSlot};
 
 use super::client::{ClientError, McpClient};
 use super::input::translate;

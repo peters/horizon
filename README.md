@@ -554,10 +554,10 @@ browser:
 
 `device.kind: any` skips the physical-or-emulated check. A model or OS version on the target is still checked against BrowserStack's session record. `windows_chrome` is a desktop browser because it names Chrome on Windows and leaves the phone model empty. `device.kind: physical` requires a real device, and Horizon keeps that panel only when the session record confirms it. Match `browser_name`, `platform_name`, `os_version`, and `model` to a combination your BrowserStack account offers. Two targets on this provider share the account. Each OS-store binding on one endpoint needs its own slot; Horizon rejects a repeated slot at that endpoint. A second provider on the same endpoint shares a username or access key when both bindings use `store: session` and the same reference name. Each distinct OS-store slot holds its own secret.
 
-An agent panel in the workspace opens the target. Ask it for the page. It calls `browser_create` with `target` set to `windows_chrome` or `ios_phone` and `url` set to the address. Codex, Claude, and default Grok panels already have that tool. A shell panel does not: it has no browser identity, so `browser_create` from a shell cannot use this board's providers. The same call as a checked plan, run from the agent panel after `cargo build -p horizon-browser-cli`:
+An agent panel in the workspace opens the target. Ask it for the page. It calls `browser_create` with `target` set to `windows_chrome` or `ios_phone` and `url` set to the address. Codex, Claude, and default Grok panels already have that tool. A shell panel does not: it has no browser identity, so `browser_create` from a shell cannot use this board's providers. The same call can also be run as a checked plan with the standalone [`peters/browserctl`](https://github.com/peters/browserctl) CLI:
 
 ```bash
-target/debug/horizon-browser run open-site.json
+browserctl run open-site.json
 ```
 
 ```json
@@ -585,7 +585,7 @@ Local Chromium and Firefox panels also capture network traffic, record a WebM, a
 
 ## Browser Panels
 
-Browser panels render a real browser on the canvas through the first-party `horizon-browser` engine. [Browse any website](#browse-any-website) is the short path. This section is the engine, the profile, and the agent contract. Add a panel from the **Browser** (`web`) preset, or declare it in a workspace — `command` is the initial URL:
+Browser panels render a real browser on the canvas through the browser engine in [`peters/browserctl`](https://github.com/peters/browserctl) (`browserctl-core`, `browserctl-protocol`, `browserctl-control`, and `browserctl-mcp`). [Browse any website](#browse-any-website) is the short path. This section is the engine, the profile, and the agent contract. Add a panel from the **Browser** (`web`) preset, or declare it in a workspace — `command` is the initial URL:
 
 ```yaml
 workspaces:
@@ -687,16 +687,9 @@ Horizon-launched Codex, Claude, and default-command Grok agents receive the bund
 
 OpenCode, Gemini CLI, KiloCode, and Pi still need dedicated browser integration. Each must forward the calling panel and host identity, load the shared handoff instructions, and allow the full human wait without changing provider authentication or session history.
 
-MCP is the only agent-facing browser contract. Audit journals live under `~/.horizon/audit/browsers/` and redact credentials, query values, and typed text (stored as a character count). See the [browser crate README](crates/horizon-browser/README.md) for backend and embedding details.
+MCP is the only agent-facing browser contract. Audit journals live under `~/.horizon/audit/browsers/` and redact credentials, query values, and typed text (stored as a character count). Horizon embeds `browserctl-mcp` alongside its native `device_panel` tool in `horizon --browser-mcp`.
 
-For scripts, [`horizon-browser-cli`](crates/horizon-browser-cli/README.md) exposes the same MCP tools three ways: a quoted goal (Grok if present, otherwise Codex), a deterministic `run` plan, or `mcp` as a standalone stdio server. Deterministic `run` jobs remain model-free and atomically publish a private job id, validated plan, and deadline-bound prepared lifecycle state together; runs that reach plan execution also persist a final report. After plan validation, durable preparation and MCP execution share a 30-minute default action deadline that can be changed with `--timeout`; timed-out reports preserve completed steps. Ctrl-C remains active while plan input is open and through preparation, MCP work, and final report delivery; it exits with code 130, gives durable cancellation a bounded flush grace, and cannot be trapped by blocked report output. An in-flight mutation is never claimed safe to replay.
-
-```bash
-cargo build -p horizon-browser-cli
-target/debug/horizon-browser "Go to example.com, extract the heading, save to heading.txt"
-target/debug/horizon-browser run browser-job.json --output browser-report.json
-target/debug/horizon-browser mcp --backend firefox --visible
-```
+For scripts and headless standalone CLI usage (quoted goals, deterministic `run` plans, or a standalone stdio MCP server), install [`peters/browserctl`](https://github.com/peters/browserctl).
 
 ---
 

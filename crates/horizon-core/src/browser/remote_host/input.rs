@@ -6,7 +6,7 @@
 //! and a navigation cross it, and a pointer position does not, so this module
 //! names that difference instead of dropping the command.
 
-use horizon_browser::{
+use browserctl_core::{
     BrowserCommand, BrowserEditCommand, BrowserInput, BrowserKey, BrowserKeyChord, BrowserModifiers,
 };
 

@@ -56,106 +56,20 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   Linux-only and returns `None` off Wayland, so X11 sessions keep the XInput
   bridge and macOS keeps winit's native pinch.
 
-### `horizon-browser-protocol`
+### External Browser Engine (`peters/browserctl`)
 
-- Owns the small serialized contract shared by browser engines and clients:
-  backend identifiers/capabilities, input and command values, validated agent
-  actions, semantic results, bounded network records, video-capture options,
-  and redacted audit entries.
-- Depends only on serialization support plus `url` for endpoint
-  canonicalization. It must not acquire process, socket, async-runtime,
-  image-decoder, filesystem-coordination, MCP, `horizon-core`, or UI
-  dependencies.
-- `remote` owns the `browser.remote` configuration contract: `provider`
-  (validated control endpoint, tagged authentication, credential bindings as
-  references only, bounded limits), `target` (normalized device requirement and
-  namespaced capability extensions), `error` (identifier-only messages), and
-  the orchestrating module for validation, portable export and import. It
-  holds no credential values, transport, allocation or store access.
-- Contains no host policy. Browser launch, persistence, authentication,
-  retention, steering ownership, backend input serialization, and presentation
-  remain in their owning crates.
-
-### `horizon-browser`
-
-- `semantic.rs` owns document references and their invalidation.
-  `session/semantic/frames.rs` and `webdriver/session/semantic/frames.rs` own
-  child-frame scans and native input. Frame routes stay private to the engine.
-  These modules share the node limit across documents and bound each scan.
-- `file_chooser` owns manual upload requests and answers shared with the host.
-  The CDP and BiDi session leaf modules bind each request to its original input
-  and retire stale requests. `horizon-core::browser::file_chooser` performs bounded
-  directory reads off the render thread. Its `picker` leaf owns file filtering,
-  selection, and validation. `horizon-ui::browser_widget::file_chooser` uses the
-  shared `dir_picker::modal` for the host dialog. Public panel metadata reports support and pending
-  selection without exposing selected paths.
-- `webauthn` owns the passkey bridge: `origin` (origin and `rp_id` rules,
-  `clientDataJSON`), `request` (the command contract), `command` (the
-  supervised process) and `page.js`. The CDP and BiDi leaf modules
-  `session::webauthn` and `webdriver::session::webauthn` resolve the caller's
-  origin from the browser and deliver replies. The host UI reads only
-  `FrameSlot::passkey_pending`.
-- `session::file_drop` sends native Chromium file drops. The WebDriver
-  `session::file_drop` leaf delivers local Firefox file drops. The UI
-  `app::file_drop::browser` leaf routes desktop drops to page coordinates.
-  CLI and MCP attachment actions share authorization and private file staging
-  in `horizon-browser-control`.
-- Owns browser processes, CDP/WebDriver/BiDi transports, frame delivery,
-  optional WebM page-pixel recording (`video/`, enabled by `video-capture`), and
-  deterministic shutdown. Default builds omit the AV1 encoder; Horizon and its
-  CLI/MCP consumers explicitly enable recording. The standalone CI feature
-  matrix guards both configurations against host dependencies.
-  It consumes and re-exports the lightweight protocol
-  values, and must not depend on `horizon-core`, `horizon-ui`, a GUI toolkit,
-  or an async runtime.
-- Host-specific IPC, authentication, persistence, and retention stay outside
-  the crate behind `BrowserCoordination`.
-- `session.rs` orchestrates the Chromium driver; command dispatch, event
-  transitions, host coordination, lifecycle, startup, shutdown, and agent
-  navigation settlement (`session/navigation.rs`) belong in focused
-  `session/` leaves. The backend-neutral pending-navigation state machine
-  lives in `navigation.rs` so both drivers settle the same typed outcome.
-  Selector waits follow the same shape: the backend-neutral `PendingWait`
-  state machine lives in `wait.rs`, and each driver's observation loop glue
-  in `session/wait.rs` and `webdriver/session/wait.rs`.
-  `session/viewport.rs` owns explicit CSS viewport policy and bounded resize
-  observation. Host sizes are remembered while pinned; reset resumes the latest
-  host size. Firefox driver glue lives in `webdriver/session/viewport.rs`. Each
-  backend observes from its driver loop, and `FrameSlot` exposes the explicit
-  target so renderers can gate pointer input on matching frames.
-- `webdriver/session/startup.rs` owns local and remote allocation and BiDi setup.
-- `webdriver/session.rs` orchestrates Firefox and Safari. Host coordination
-  belongs in `webdriver/session/coordination.rs`, synchronous navigation
-  outcomes in `webdriver/session/navigation.rs`, session creation and
-  capabilities in `webdriver/session/handshake.rs`, the BiDi link (calls,
-  event draining, subscriptions, preload) in `webdriver/session/bidi.rs`,
-  adaptive screenshot cadence and page-scroll sampling in
-  `webdriver/session/frames.rs`, and HTTP, action translation, and
-  service/process responsibilities stay in their existing WebDriver leaves.
-- `webdriver/transport.rs` defines the classic command contract
-  (`ClassicTransport`) and request-path rules. `webdriver/http.rs` remains the
-  loopback-only client for local drivers; `webdriver/remote_http.rs` is the
-  separate authenticated HTTPS client for hosted grids (one credential bound
-  to one origin, no redirects, bounded bodies, `ureq` with rustls) and maps
-  failures onto the same `HttpError` shapes. Neither client knows about
-  sessions, panels or providers.
-
-### `horizon-browser-control`
-
-- Owns filesystem browser discovery, ownership leases, handoff, action/result
-  queues, host-routed create/close/visibility requests, workspace authorization,
-  and redacted audit storage. The `manifest/` leaves preserve the existing
-  transaction and retention boundaries.
-- `paths.rs` owns the shared default coordination root and canonical identifier
-  encoding. Core keeps its app-specific paths while using that same resolver and
-  encoder. Explicit path constructors do not override global coordination APIs.
-- Depends on the browser engine and small filesystem/serialization helpers.
-  It must not depend on core, UI, terminal state, MCP, or agent runtimes. Provider
-  credential stores, Teach, and host panel state stay outside this crate.
-- `remote_authorization` forms the provider authorization header from bound values
-  that a host's own stores supply, and `remote_slots` owns the cross-instance
-  provider slot leases and their quota key. Every host uses these two modules, so
-  a host without core forms the same header and counts the same slots.
+- The browser protocol, engine, filesystem coordinator, MCP server, and
+  standalone CLI live in the standalone `peters/browserctl` repository
+  (`browserctl-protocol`, `browserctl-core`, `browserctl-control`, and
+  `browserctl-mcp`), consumed as pinned Git dependencies.
+- `horizon-core::browser::manifest` re-exports `browserctl_control::manifest`
+  and adds Horizon's `device` manifest queue (`browser/manifest/device.rs`) for
+  native VNC Device panels.
+- `horizon-ui/src/mcp.rs` composes `browserctl_mcp::HorizonBrowserMcp` with
+  Horizon's `device_panel` tool so `horizon --browser-mcp` serves both
+  `browser_*` and `device_panel` over stdio.
+- `horizon-browser-routines` remains a local workspace crate for Teach-mode
+  recording and compiling, depending only on `browserctl-protocol`.
 
 ### `horizon-core`
 
@@ -188,8 +102,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   The bounded regression for this case lives in `terminal/lifecycle/tests.rs`.
 - `browser/mod.rs` maps engine sessions/events into Horizon panel state and
   retry/teardown behavior. `browser/manifest.rs` reexports the shared
-  `horizon-browser-control::manifest` implementation so existing host callers
-  retain identical types, locks, and process identity.
+  `browserctl_control::manifest` implementation alongside Horizon's `device`
+  manifest module so existing host callers retain identical types, locks, and
+  process identity.
 - `runtime_state.rs` should stay focused on persisted board/window orchestration.
   Persisted workspace, panel, template, and session-binding models live in
   `runtime_state/models.rs`, with board/workspace and panel persistence tests in
@@ -233,7 +148,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   store, the launch-time environment snapshot (`environment`), the `keyring-core`
   adapter (`keyring_store`), the fake store seam,
   and the resolver that turns bindings into one origin-bound authorization
-  header through `horizon-browser-control::remote_authorization`. It never serializes values, never writes a secret back into the
+  header through `browserctl_control::remote_authorization`. It never serializes values, never writes a secret back into the
   process environment, and holds no transport, allocation or UI code. `workbench`
   runs OS-store operations on a worker thread with a presence cache the UI
   reads, so a locked store or an unlock prompt never blocks the render loop.
@@ -248,29 +163,6 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   hover details from provider evidence, keeping requested settings separate.
   Remote lifecycle transitions clear the evidence; the UI only sizes and
   truncates the cached label.
-
-### `horizon-browser-cli`
-
-- Owns deterministic browser plans, bounded execution control, durable job
-  lifecycle, explicit resume policy, and user-facing reports.
-- `job/agent.rs` selects and invokes the optional local prompt-job adapter
-  (Grok headless or Codex `exec`); MCP actions stay on the existing contract.
-- `run_state.rs` coordinates lifecycle metadata and exclusive resume leases.
-  Large verified step results live in immutable files managed by
-  `run_state/checkpoint_artifacts.rs`; `state.json` retains only compact result
-  references so intent updates never rewrite prior payloads.
-- `standalone/lease.rs` records keep-alive host identity, process-start identity,
-  and creation order so resume can reconnect to the newest live browser or fail
-  closed after a crash or PID reuse.
-- `variables.rs` validates bounded plan literals; `project.rs` writes optional
-  JSON/CSV projections of prior structured results.
-- Browser performance acceptance for #324 is the combined G1 WebSocket fixture
-  plus G1b five-minute E24 observation, recorded in
-  [`docs/architecture/browser-performance-acceptance.md`](browser-performance-acceptance.md).
-- Browser packaging measurements, public-API/semver expectations, and
-  publish-flag/package-content checks live in
-  [`docs/architecture/browser-packaging.md`](browser-packaging.md) and
-  `scripts/check-browser-packaging.sh`. No crate is published from that check.
 
 ### `horizon-ui`
 
@@ -373,14 +265,13 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 ## File Size Policy
 
 The automated line-limit and `too_many_lines` suppression checks cover
-`horizon-browser-protocol`, `horizon-browser`, `horizon-core`,
+`horizon-browser-routines`, `horizon-core`,
 `horizon-terminal`, and `horizon-ui`; extracting a new crate is
 not an escape hatch for oversized modules.
 
 - Start splitting a Rust source file before it reaches roughly 600 lines.
 - CI fails non-test Rust source files above 1000 lines in:
-  - `crates/horizon-browser-protocol/src`
-  - `crates/horizon-browser/src`
+  - `crates/horizon-browser-routines/src`
   - `crates/horizon-core/src`
   - `crates/horizon-terminal/src`
   - `crates/horizon-ui/src`
@@ -410,7 +301,7 @@ one independently testable outcome.
 
 ### Shared Chromium lifecycle
 
-`horizon-browser::session::SharedBrowserSession` provides an opt-in process and
+`browserctl_core::session::SharedBrowserSession` provides an opt-in process and
 profile group. Each driver owns its own page target and connection. Reservations
 cover queued startup, and page lifecycle controls cannot terminate a live sibling.
 Final release retires the process before profile cleanup; failed startup retains

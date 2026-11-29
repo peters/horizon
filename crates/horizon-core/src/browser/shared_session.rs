@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use horizon_browser::session::{SharedBrowserSession, SharedSessionGroup};
+use browserctl_core::session::{SharedBrowserSession, SharedSessionGroup};
 
 use super::{BackendKind, BrowserConfig, BrowserPanelState, BrowserStatus};
 use crate::panel::{PanelKind, PanelOptions};
@@ -65,7 +65,7 @@ impl BrowserPanelState {
         if profile_id != self.panel_local_id {
             directory = directory
                 .join("panels")
-                .join(horizon_browser_control::paths::safe_local_id(&self.panel_local_id));
+                .join(browserctl_control::paths::safe_local_id(&self.panel_local_id));
         }
         directory.join("captures")
     }
@@ -165,7 +165,7 @@ mod tests {
         };
         let group = acquire(&config, "source");
         let weak = Arc::downgrade(&group);
-        let signal = horizon_browser::session::BrowserShutdownSignal::completed().with_shared_profile_cleanup(group);
+        let signal = browserctl_core::session::BrowserShutdownSignal::completed().with_shared_profile_cleanup(group);
         let reacquired = acquire(&config, "source");
         assert!(Arc::ptr_eq(
             &weak.upgrade().expect("cleanup retains group"),
@@ -181,7 +181,7 @@ mod tests {
         let root = tempfile::tempdir().expect("profiles");
         let mut source = panel(root.path(), "source", "source");
         let (completion, receiver) = std::sync::mpsc::channel();
-        source.teardown_signal = Some(Box::new(horizon_browser::session::BrowserShutdownSignal::for_test(
+        source.teardown_signal = Some(Box::new(browserctl_core::session::BrowserShutdownSignal::for_test(
             receiver,
         )));
         source.switch_backend(BackendKind::FirefoxBidi);
@@ -210,7 +210,7 @@ mod tests {
             duplicate.panel_local_id = "duplicate".into();
             duplicate.shared_session = Some(acquire(&duplicate.config, "source"));
             let (completion, receiver) = std::sync::mpsc::channel();
-            duplicate.teardown_signal = Some(Box::new(horizon_browser::session::BrowserShutdownSignal::for_test(
+            duplicate.teardown_signal = Some(Box::new(browserctl_core::session::BrowserShutdownSignal::for_test(
                 receiver,
             )));
             let shutdown = duplicate.close_permanently();
@@ -313,7 +313,7 @@ mod tests {
         assert_eq!(shared_path.file_name().expect("capture name"), "captures");
         assert_eq!(
             shared_path.parent().expect("panel").file_name().expect("id"),
-            horizon_browser_control::paths::safe_local_id("duplicate").as_str()
+            browserctl_control::paths::safe_local_id("duplicate").as_str()
         );
         original.shared_session = None;
         original.config.backend = BackendKind::FirefoxBidi;

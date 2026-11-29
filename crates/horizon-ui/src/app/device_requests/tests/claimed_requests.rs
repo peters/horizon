@@ -4,7 +4,7 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use super::super::claim::ClaimedRequest;
+use super::super::claim::{ClaimedPayload, ClaimedRequest};
 use super::*;
 use horizon_core::{
     Panel, PanelContent,
@@ -174,7 +174,7 @@ fn two_claimed_requests_apply_in_claim_order() {
             .iter()
             .map(|request| ClaimedRequest {
                 root: Some(root.path().to_path_buf()),
-                request: request.clone(),
+                payload: ClaimedPayload::Device(request.clone()),
                 browser_manifest: None,
             })
             .collect();
@@ -363,17 +363,19 @@ fn a_fifo_backed_manifest_read_does_not_stall_the_frame_that_claims() {
         .status()
         .expect("mkfifo runs");
     assert!(made.success());
-    let queued = enqueue(
+    let actor = format!("horizon:{}", app.board.panels[0].local_id);
+    let queued = manifest::screenshot::enqueue_at(
         root.path(),
-        &app,
-        Operation::BrowserScreenshot {
-            input: device::ScreenshotInput {
+        manifest::AgentIdentity::new(&actor, Some(manifest::host_instance())),
+        manifest::screenshot::Operation::BrowserScreenshot {
+            input: manifest::screenshot::ScreenshotInput {
                 panel_id: local,
                 copy_to_clipboard: false,
             },
         },
         Duration::from_secs(5),
-    );
+    )
+    .expect("enqueue browser screenshot");
     // The read waits until the test releases it, so a frame that reads the
     // manifest itself waits for the release and fails the bound below.
     let (release, released) = mpsc::channel::<()>();
@@ -404,10 +406,21 @@ fn a_fifo_backed_manifest_read_does_not_stall_the_frame_that_claims() {
     );
     assert!(held, "the claim job reads the manifest on the coordination worker");
 
-    let outcome = answer(root.path(), &queued, || settle(&mut app, &ctx));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let outcome = loop {
+        settle(&mut app, &ctx);
+        if let Some(outcome) = manifest::screenshot::take_result_at(root.path(), &queued).expect("result") {
+            break outcome;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the browser screenshot request was never answered"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    };
     writer.join().expect("the writer ends");
     assert!(
-        matches!(&outcome, Outcome::Failed { code, .. } if code == "browser_unavailable"),
+        matches!(&outcome, manifest::screenshot::Outcome::Failed { code, .. } if code == "browser_unavailable"),
         "a claim job that reads no manifest still refuses the capture: {outcome:?}"
     );
 }

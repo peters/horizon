@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use appctl_vnc::Frame;
-use horizon_browser::{
+use browserctl_core::{
     BrowserVideoCapture, BrowserVideoCaptureOptions, BrowserVideoQuality, BrowserVideoState, FrameSlot,
     PixelVideoRecorder, VideoCaptureHandle,
 };

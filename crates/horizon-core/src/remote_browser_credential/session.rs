@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use horizon_browser::remote::CredentialStoreKind;
+use browserctl_core::remote::CredentialStoreKind;
 
 use zeroize::Zeroizing;
 
