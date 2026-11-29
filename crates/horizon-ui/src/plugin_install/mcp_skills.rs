@@ -9,6 +9,58 @@ use sha2::{Digest, Sha256};
 
 use super::EmbeddedFile;
 
+pub(super) const MACHINES_SKILL_FILES: &[EmbeddedFile] = &[
+    EmbeddedFile {
+        relative_path: "SKILL.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-machines/SKILL.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "references/aws.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-machines/references/aws.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "references/azure.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-machines/references/azure.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "references/gcp.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-machines/references/gcp.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "references/hetzner.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-machines/references/hetzner.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "references/runpod.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-machines/references/runpod.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "references/tailscale.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-machines/references/tailscale.md"
+        )),
+    },
+];
+
 const OWNERSHIP_RECORD: &str = ".horizon-owned.json";
 const MAX_OWNERSHIP_RECORD_BYTES: u64 = 256 * 1024;
 const RETIRED_CLOUD_SKILL_DIGESTS: &[(&str, &str)] = &[

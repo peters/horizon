@@ -1,7 +1,7 @@
 {
     "name": "horizon",
     "version": "0.1.0",
-    "description": "Horizon MCP skills for browsers, casting, native VNC viewers, and mobile app testing.",
+    "description": "Horizon skills for browsers, casting, native VNC viewers, mobile app testing, and remote machines.",
     "mcpServers": "./.mcp.json",
     "author": {
         "name": "Horizon"
