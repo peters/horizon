@@ -14,7 +14,7 @@ owner: peters
 
 This procedure makes sure that a person can start and stop a cast of the whole
 Horizon window from the root toolbar, without first opening the picker of a
-panel, a workspace or a cloud card.
+panel or a workspace.
 
 ## 2. Applicability
 
@@ -22,9 +22,8 @@ panel, a workspace or a cloud card.
   the application cast source.
 - Platforms: Linux, with the local device fixture and one Apple TV on the same
   network.
-- This procedure does not test: panel, workspace and cloud casts, which
-  [the workspace procedure](cast-workspace-clouds.md) covers; pairing; encoder
-  selection; the MCP and CLI operations, which the unit tests cover.
+- This procedure does not test: pairing, encoder selection, or the `cast` MCP
+  operations, which unit tests cover.
 
 ## 3. Safety
 
@@ -56,8 +55,7 @@ panel, a workspace or a cloud card.
 
 ### 6.1 BTN — The button is in the root toolbar
 
-1. Look at the right side of the root toolbar, between the New cloud button and
-   **Menu**.
+1. Look at the right side of the root toolbar, immediately left of **Menu**.
 
    Result: A cast icon is present. The icon is the same glyph that a panel shows.
 
@@ -196,7 +194,7 @@ panel, a workspace or a cloud card.
   session state.
 - A picker that covers the window pauses the picture and does not stop the
   session.
-- No step changes another workspace, panel or cloud.
+- No step changes another workspace or panel.
 
 ## 8. Cleanup
 

@@ -280,6 +280,8 @@ impl HorizonApp {
 
     fn begin_session_switch(&mut self, session: &ResolvedSession) {
         self.reset_native_file_input();
+        #[cfg(target_os = "linux")]
+        self.casting.reset_for_session_switch();
         let _ = self.auto_save_runtime_state();
         self.retire_browser_requests();
         // The switch overlay hides every viewer until the old board is gone.

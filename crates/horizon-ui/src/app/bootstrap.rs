@@ -110,6 +110,7 @@ impl HorizonApp {
         }: AppBootstrap,
     ) -> Self {
         Self {
+            #[cfg(target_os = "linux")] casting: super::casting::CastState::new(session_store.home().root().join("cast-pairings")),
             board,
             panels_to_close: Vec::new(), panels_to_restart: Vec::new(),
             workspace_assignments: Vec::new(), workspace_creates: Vec::new(),

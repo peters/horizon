@@ -86,6 +86,11 @@ impl HorizonApp {
                 for item in &layout.visible_items {
                     match *item {
                         ToolbarItem::FpsMeter => self.render_toolbar_fps_meter(ui),
+                        // Casting is Linux-only, so no other build lists this item.
+                        #[cfg(target_os = "linux")]
+                        ToolbarItem::Cast => self.render_toolbar_cast(ui),
+                        #[cfg(not(target_os = "linux"))]
+                        ToolbarItem::Cast => {}
                         ToolbarItem::Menu => self.render_toolbar_menu(ui),
                     }
                 }

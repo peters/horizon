@@ -12,6 +12,8 @@ const ROOT_TOOLBAR_SEARCH_MIN_WIDTH: f32 = 180.0;
 const ROOT_TOOLBAR_SEARCH_MAX_WIDTH: f32 = 420.0;
 pub(super) const ROOT_TOOLBAR_FPS_WIDTH: f32 = 72.0;
 pub(super) const ROOT_TOOLBAR_MENU_WIDTH: f32 = 82.0;
+/// The whole-window Cast icon button; casting is Linux-only.
+pub(super) const ROOT_TOOLBAR_CAST_WIDTH: f32 = 34.0;
 const ROOT_TOOLBAR_NAME_WIDTH: f32 = 72.0;
 const ROOT_TOOLBAR_TAGLINE_WIDTH: f32 = 152.0;
 const SIDEBAR_WIDTH_RATIO: f32 = 0.18;
@@ -30,6 +32,8 @@ pub(super) enum ToolbarAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ToolbarItem {
     FpsMeter,
+    /// Casts the whole Horizon window. Only a Linux build puts it in the toolbar.
+    Cast,
     Menu,
 }
 
@@ -37,6 +41,7 @@ impl ToolbarItem {
     fn estimated_width(self) -> f32 {
         match self {
             Self::FpsMeter => ROOT_TOOLBAR_FPS_WIDTH,
+            Self::Cast => ROOT_TOOLBAR_CAST_WIDTH,
             Self::Menu => ROOT_TOOLBAR_MENU_WIDTH,
         }
     }
@@ -96,9 +101,12 @@ fn layout_candidate(viewport: Rect, content_rect: Rect, show_tagline: bool, show
         };
     let brand_rect = Rect::from_min_size(content_rect.min, Vec2::new(brand_width, content_rect.height()));
 
-    let mut visible_items = Vec::with_capacity(2);
+    let mut visible_items = Vec::with_capacity(3);
     if show_fps {
         visible_items.push(ToolbarItem::FpsMeter);
+    }
+    if cfg!(target_os = "linux") {
+        visible_items.push(ToolbarItem::Cast);
     }
     visible_items.push(ToolbarItem::Menu);
 
@@ -185,6 +193,25 @@ mod tests {
             assert!(layout.brand_rect.max.x <= layout.search_rect.min.x);
             assert!(layout.search_rect.max.x <= layout.actions_rect.min.x);
             assert!((layout.search_rect.center().y - TOOLBAR_HEIGHT * 0.5).abs() <= f32::EPSILON);
+        }
+    }
+
+    #[test]
+    fn toolbar_puts_the_cast_button_directly_before_the_menu() {
+        for width in [800.0, 1024.0, 1440.0] {
+            let layout = root_toolbar_layout(Rect::from_min_max(Pos2::ZERO, Pos2::new(width, 768.0)));
+            let menu = layout
+                .visible_items
+                .iter()
+                .position(|item| *item == ToolbarItem::Menu)
+                .expect("the menu");
+            let before = menu.checked_sub(1).map(|index| layout.visible_items[index]);
+            if cfg!(target_os = "linux") {
+                assert_eq!(before, Some(ToolbarItem::Cast), "{width}");
+                assert!(layout.search_rect.width() >= 180.0, "{width}");
+            } else {
+                assert_ne!(before, Some(ToolbarItem::Cast), "{width}");
+            }
         }
     }
 }

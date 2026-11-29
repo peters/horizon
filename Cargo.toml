@@ -40,6 +40,7 @@ browserctl-core = { git = "https://github.com/peters/browserctl.git", rev = "86d
 browserctl-control = { git = "https://github.com/peters/browserctl.git", rev = "86d85d7" }
 browserctl-mcp = { git = "https://github.com/peters/browserctl.git", rev = "86d85d7" }
 appctl-vnc = { git = "https://github.com/peters/appctl.git", rev = "23c7e60" }
+castctl-airplay = { git = "https://github.com/peters/castctl.git", rev = "cbda004" }
 bytemuck = { version = "1.25.2", features = ["extern_crate_alloc", "must_cast"] }
 thiserror = "2.0.20"
 tracing = "0.1.44"

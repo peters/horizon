@@ -111,6 +111,9 @@ impl HorizonApp {
             zones.push(rect);
         }
 
+        #[cfg(target_os = "linux")]
+        zones.extend(self.cast_control_screen_rects(ctx));
+
         OverlayExclusion::new(zones)
     }
 

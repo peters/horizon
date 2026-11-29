@@ -59,8 +59,8 @@ the guarantee and the limit of each boundary.
 
 1. **Local host and private files** — a program on this computer reads a
    private file, a host file or a VNC stream. Boundaries:
-   `browser-remote-bridge`, `browser-remote-panel`, `checkout-search`,
-   `device-panel`.
+   `browser-remote-bridge`, `browser-remote-panel`, `casting`,
+   `checkout-search`, `device-panel`.
 
 The standalone browser engine, MCP and CLI boundaries (`browser-profile-host`,
 `standalone-remote-host`, `browser-webauthn`, `browser-semantic-actions` and

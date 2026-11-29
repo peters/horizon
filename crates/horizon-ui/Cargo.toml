@@ -11,6 +11,7 @@ repository.workspace = true
 [features]
 default = []
 trace-profiling = ["horizon-core/trace-profiling", "profiling/profile-with-tracing"]
+cast-nvenc = ["castctl-airplay/nvenc"]
 
 [[bin]]
 name = "horizon"
@@ -61,6 +62,7 @@ x11rb.workspace = true
 wl-clipboard-rs.workspace = true
 smithay-clipboard = "0.7.3"
 horizon-wayland.workspace = true
+castctl-airplay.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.25"
