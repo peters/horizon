@@ -25,6 +25,7 @@ fn shell_panel_state(local_id: &str, cwd: Option<&std::path::Path>) -> PanelStat
         session_binding: None,
         template: None,
         editor_content: None,
+        device_identity: None,
         browser_profile: None,
         browser_url: None,
     }

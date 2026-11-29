@@ -405,8 +405,8 @@ fn the_section_draws_the_phase_the_cost_and_the_sign_in_of_a_ready_machine() {
         );
     }
     assert!(
-        !disabled(&shown, "Use this host for new panels"),
-        "the sign-in host switch is offered: {shown:?}"
+        !disabled(&shown, "Open Device panel"),
+        "the sign-in is offered: {shown:?}"
     );
     assert!(
         !disabled(&shown, "Use this host for new panels"),

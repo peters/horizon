@@ -95,6 +95,10 @@ documents that are not yet STE.
 | [tailnet-api-entry](procedures/tailnet-api-entry.md) | Masked owner API entry/replacement with metadata-only CLI/MCP requests | none |
 | [tailnet-api-status](procedures/tailnet-api-status.md) | Nonsecret API credential status in Settings, CLI and cached MCP discovery | none |
 | [worker-github-chain](procedures/worker-github-chain.md) | Worker GitHub access with a token chain that refreshes on the worker | none |
+| [device-panel-interact](procedures/device-panel-interact.md) | Device panel Interact toggle and keyboard/pointer isolation | none |
+| [device-panel-ssh-trust](procedures/device-panel-ssh-trust.md) | Device panel ssh route: untrusted host refusal, fingerprint comparison, trust and changed key | none |
+| [device-smoke-extra-panels](procedures/device-smoke-extra-panels.md) | Extra panel fixture configuration for isolated desktop smoke runs | none |
+| [vnc-recording](procedures/vnc-recording.md) | Device panel video | none |
 
 ## Reports
 

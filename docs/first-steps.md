@@ -5,14 +5,14 @@ describes Horizon as it is on `main`. Some functions work on Linux only. Read
 [the platform support](platform-support.md) before you start.
 
 The latest release is v0.2.7 from 2 August 2026. The `main` branch is more
-than 800 commits newer. The release does not have browser panels,
-clouds or tailnets. Some steps in this guide can also be
+than 800 commits newer. The release does not have browser panels, Device
+panels, clouds or tailnets. Some steps in this guide can also be
 different in the release. To do all procedures in this guide, build from source.
 
 ## What Horizon does
 
-Horizon shows all of your terminals, coding agents and browsers on one board.
-The board is a large surface that you can pan and zoom.
+Horizon shows all of your terminals, coding agents, browsers and remote
+desktops on one board. The board is a large surface that you can pan and zoom.
 A workspace is a group of panels with one working directory. Horizon saves the
 board when you close it.
 
@@ -23,8 +23,9 @@ These functions are available:
 | Shell panels | A terminal in the workspace directory. | Linux and macOS | Yes |
 | Agent panels | Claude Code, Codex, Grok and other coding agents in a panel. | Linux and macOS | Yes |
 | Browser panels | Chromium, Firefox or Safari on the board. You and an agent use the same page. | Linux and macOS. Safari on macOS only | No |
-| Remote Hosts | SSH panels for your hosts and Tailscale devices. | Linux and macOS | Yes |
-| Clouds | A remote worker with its own shell, agent and browser panels. | Linux and macOS | No |
+| Device panels | A VNC view of a desktop on this computer or on an SSH host. | Linux and macOS | No |
+| Remote Hosts | SSH and VNC panels for your hosts and Tailscale devices. | Linux and macOS | Yes |
+| Clouds | A remote worker with its own shell, agent, browser and Device panels. | Linux and macOS | No |
 | Speech | Dictation into terminals, editors and browser pages. | Source build only | Source build only |
 
 ## Select an install route

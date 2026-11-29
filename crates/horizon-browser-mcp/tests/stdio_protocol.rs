@@ -199,6 +199,24 @@ fn assert_output_schemas_describe_objects(tools: &Value) {
     }
 }
 
+fn assert_device_panel_contract(tools: &Value) {
+    assert!(
+        !listed_tool(tools, "device_panel")["inputSchema"]
+            .to_string()
+            .contains("browser_screenshot")
+    );
+    let device = listed_tool(tools, "device_panel").to_string();
+    for field in ["identity", "machine_name", "hostname", "ip_addresses", "tailscale_name"] {
+        assert!(device.contains(field), "missing Device identity field {field}");
+    }
+    for operation in ["create", "list", "inspect", "visibility", "reconnect", "close"] {
+        assert!(
+            device.contains(operation),
+            "missing Device lifecycle operation {operation}"
+        );
+    }
+}
+
 /// The rented browser machine: its operations, the digest it needs, and the step where
 /// a person signs in on the display.
 fn assert_browser_vm_contract(tools: &Value) {
@@ -212,7 +230,13 @@ fn assert_browser_vm_contract(tools: &Value) {
         assert!(schema.contains(operation), "browser_vm offers no {operation}");
     }
     let description = machine["description"].as_str().unwrap();
-    for claim in ["A person must sign in", "sha256", "ccx13", "state volume"] {
+    for claim in [
+        "device_panel",
+        "A person must sign in",
+        "sha256",
+        "ccx13",
+        "state volume",
+    ] {
         assert!(description.contains(claim), "browser_vm description lacks {claim}");
     }
 }
@@ -495,11 +519,12 @@ fn assert_credential_request_contract(tools: &Value) {
 
 fn assert_listed_tools_keep_the_browser_contract(tools: &Value) {
     let encoded_tools = tools.to_string();
-    assert_eq!(tools["result"]["tools"].as_array().map(Vec::len), Some(41));
+    assert_eq!(tools["result"]["tools"].as_array().map(Vec::len), Some(42));
     assert_credential_request_contract(tools);
     assert_download_fetch_contract(tools);
     assert_output_schemas_describe_objects(tools);
     assert_catalog_contract(tools);
+    assert_device_panel_contract(tools);
     assert_provider_tools_contract(tools);
     assert_companion_tools_contract(tools);
     assert_create_tool_contract(tools);

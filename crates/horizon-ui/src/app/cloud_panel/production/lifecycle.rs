@@ -11,6 +11,7 @@ pub(super) enum Action {
     Stop,
     Resume,
     Delete,
+    Desktop,
     Remove,
     RevokeBrowserstack,
     Reconcile,

@@ -87,9 +87,9 @@ struct Observed {
     live: bool,
 }
 
-/// Panels that a cloud can park: terminals, not browsers.
+/// Panels that a cloud can park: terminals, not browsers or desktops.
 fn parks(kind: PanelKind) -> bool {
-    kind != PanelKind::Browser
+    !matches!(kind, PanelKind::Browser | PanelKind::Device)
 }
 
 impl HorizonApp {

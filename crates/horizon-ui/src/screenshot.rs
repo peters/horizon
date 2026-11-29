@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use egui::{ColorImage, Context, Ui};
-use horizon_core::browser::{BrowserPanelState, BrowserStatus, manifest::screenshot::Screenshot};
+use horizon_core::browser::{BrowserPanelState, BrowserStatus, manifest::device::Screenshot};
 
 const MAX_PIXELS: usize = 8_294_400;
 const MAX_EXPORTS: usize = 8;

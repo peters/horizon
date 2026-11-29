@@ -1,10 +1,11 @@
-//! Overlay controls: the destination workspace picker and the per-host
-//! context menu.
+//! Overlay controls: the SSH/VNC mode toggle, the destination workspace
+//! picker and the per-host context menu.
 use egui::{Button, CornerRadius, FontId, Popup, PopupKind, Response, RichText, Ui, Vec2};
 
 use super::{RemoteConnectMode, WorkspaceChoice, WorkspaceOption};
 use crate::theme;
 
+const MODE_BUTTON_SIZE: Vec2 = Vec2::new(44.0, 22.0);
 const DESTINATION_WIDTH: f32 = 190.0;
 const ROW_MENU_WIDTH: f32 = 200.0;
 
@@ -17,15 +18,19 @@ pub(super) enum RowMenuChoice {
 }
 
 impl RowMenuChoice {
-    const ALL: [Self; 2] = [
+    const ALL: [Self; 4] = [
         Self::Open(RemoteConnectMode::Ssh),
+        Self::Open(RemoteConnectMode::Vnc),
         Self::SaveShortcut(RemoteConnectMode::Ssh),
+        Self::SaveShortcut(RemoteConnectMode::Vnc),
     ];
 
     pub(super) const fn label(self) -> &'static str {
         match self {
             Self::Open(RemoteConnectMode::Ssh) => "Open over SSH",
+            Self::Open(RemoteConnectMode::Vnc) => "Open over VNC",
             Self::SaveShortcut(RemoteConnectMode::Ssh) => "Save SSH shortcut",
+            Self::SaveShortcut(RemoteConnectMode::Vnc) => "Save VNC shortcut",
         }
     }
 
@@ -176,6 +181,38 @@ pub(super) fn cycle_destination(destination: &mut WorkspaceChoice, entries: &[De
     destination.clone_from(&entries[next].choice);
 }
 
+pub(super) fn render_mode_toggle(ui: &mut Ui, mode: &mut RemoteConnectMode) -> bool {
+    let mut changed = false;
+    ui.spacing_mut().item_spacing.x = 2.0;
+    for candidate in [RemoteConnectMode::Ssh, RemoteConnectMode::Vnc] {
+        let selected = *mode == candidate;
+        let (fill, color) = if selected {
+            (theme::ACCENT(), theme::BG())
+        } else {
+            (theme::alpha(theme::PANEL_BG_ALT(), 170), theme::FG_SOFT())
+        };
+        let response = ui
+            .add(
+                Button::new(
+                    RichText::new(candidate.label())
+                        .font(FontId::proportional(11.5))
+                        .strong()
+                        .color(color),
+                )
+                .fill(fill)
+                .selected(selected)
+                .corner_radius(CornerRadius::same(6))
+                .min_size(MODE_BUTTON_SIZE),
+            )
+            .on_hover_text(candidate.hint());
+        if response.clicked() && !selected {
+            *mode = candidate;
+            changed = true;
+        }
+    }
+    changed
+}
+
 pub(super) fn render_destination_picker(
     ui: &mut Ui,
     destination: &mut WorkspaceChoice,
@@ -255,10 +292,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn row_menu_lists_open_and_save_for_ssh() {
+    fn row_menu_lists_open_and_save_for_both_modes() {
         assert_eq!(
             RowMenuChoice::ALL.map(RowMenuChoice::label),
-            ["Open over SSH", "Save SSH shortcut"]
+            [
+                "Open over SSH",
+                "Open over VNC",
+                "Save SSH shortcut",
+                "Save VNC shortcut"
+            ]
         );
     }
 

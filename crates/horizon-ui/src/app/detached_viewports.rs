@@ -234,6 +234,7 @@ impl HorizonApp {
         self.render_detached_toolbar(ui, workspace_id, workspace_local_id, &workspace_name);
 
         let canvas_rect = detached_canvas_rect(ctx);
+        self.apply_pending_device_reveal(workspace_local_id, canvas_rect);
         if self
             .detached_workspaces
             .get_mut(workspace_local_id)
@@ -246,6 +247,7 @@ impl HorizonApp {
         self.render_canvas(ui);
         self.render_detached_workspace_backgrounds(ctx, &workspace_bounds, canvas_rect, workspace_id);
         self.render_browser_connector_lines(ctx, canvas_rect, Some(workspace_id));
+        self.record_detached_device_presentation(workspace_id, canvas_rect);
         self.render_panels_for_workspace(ctx, workspace_id);
         let session_picker_open = session_picker_open
             || super::panels::session_picker_panel(ctx).is_some_and(|panel| self.board.panel(panel).is_some());
@@ -270,6 +272,7 @@ impl HorizonApp {
             ctx.request_repaint();
         }
 
+        self.finish_detached_device_presentation(ctx, workspace_id, canvas_rect);
         self.persist_detached_viewport_state(workspace_local_id);
 
         self.canvas_view = saved_canvas_view;

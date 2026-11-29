@@ -4,12 +4,13 @@
 //! Navigation glyphs on the same row stay 13 points. The button label is
 //! the accessibility name. The caller supplies the hover text.
 
-use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Response, Role, Stroke, Ui, Vec2, WidgetInfo};
+use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Response, Role, Stroke, StrokeKind, Ui, Vec2, WidgetInfo};
 
 use crate::theme;
 
 const BUTTON_SIZE: f32 = 22.0;
 const ICON_SIZE: f32 = 16.0;
+const MARK_STROKE: f32 = 1.35;
 
 pub(crate) fn icon_button(
     ui: &mut Ui,
@@ -34,6 +35,10 @@ pub(crate) fn icon_button(
     let icon = Rect::from_center_size(response.rect.center(), Vec2::splat(ICON_SIZE));
     draw(ui.painter(), icon, color);
     response
+}
+
+fn mark(color: Color32) -> Stroke {
+    Stroke::new(MARK_STROKE, color)
 }
 
 fn at(rect: Rect, x: f32, y: f32) -> Pos2 {
@@ -62,4 +67,15 @@ pub(crate) fn paint_record(painter: &Painter, rect: Rect, enabled: bool) {
 pub(crate) fn paint_stop(painter: &Painter, rect: Rect, color: Color32) {
     let square = Rect::from_center_size(rect.center(), Vec2::splat(7.4));
     painter.rect_filled(square, CornerRadius::same(2), color);
+}
+
+/// Clipboard, for copying the private recording path.
+pub(crate) fn paint_clipboard(painter: &Painter, rect: Rect, color: Color32) {
+    let body = Rect::from_min_max(at(rect, 2.05, 3.7), at(rect, 13.95, 15.15));
+    painter.rect_stroke(body, CornerRadius::same(2), mark(color), StrokeKind::Inside);
+    let clip = Rect::from_center_size(at(rect, 8.0, 3.85), Vec2::new(5.4, 3.4));
+    painter.rect_filled(clip, CornerRadius::same(1), color);
+    let line = Stroke::new(1.2, color);
+    painter.line_segment([at(rect, 4.55, 8.35), at(rect, 11.45, 8.35)], line);
+    painter.line_segment([at(rect, 4.55, 11.05), at(rect, 9.25, 11.05)], line);
 }

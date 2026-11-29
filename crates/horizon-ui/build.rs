@@ -21,11 +21,13 @@ const ASSETS: &[&str] = &[
     "plugins/claude-code/skills/horizon-browser/SKILL.md",
     "plugins/claude-code/skills/horizon-cloud/SKILL.md",
     "plugins/claude-code/skills/horizon-cloud/references/cloud.md",
+    "plugins/claude-code/skills/horizon-device/SKILL.md",
     "plugins/claude-code/skills/horizon-speech/SKILL.md",
     "plugins/claude-code/skills/horizon-speech/level.py",
     "plugins/codex/skills/horizon-browser/SKILL.md",
     "plugins/codex/skills/horizon-cloud/SKILL.md",
     "plugins/codex/skills/horizon-cloud/references/cloud.md",
+    "plugins/codex/skills/horizon-device/SKILL.md",
     "plugins/codex/skills/horizon-speech/SKILL.md",
     "plugins/codex/skills/horizon-speech/level.py",
 ];

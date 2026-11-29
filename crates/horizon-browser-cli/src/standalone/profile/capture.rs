@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use horizon_browser::FrameData;
 use horizon_browser_control::manifest::{
     self, AgentIdentity, BrowserManifest,
-    screenshot::{Outcome, Screenshot, ScreenshotInput},
+    device::{Outcome, Screenshot, ScreenshotInput},
 };
 use horizon_browser_control::paths::safe_local_id;
 
