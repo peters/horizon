@@ -15,8 +15,9 @@ mod owned_skills;
 mod user_skills;
 mod work_hooks;
 use user_skills::{
-    HORIZON_BROWSER_SKILL, HORIZON_DEVICE_SKILL, HORIZON_SPEECH_SKILL, RETIRED_NOTIFY_SKILL, RETIRED_OFFLOAD_SKILL,
-    SkillRootLease, bind_prepared_skill_root, bind_skill_roots, release_skill_roots, remove_horizon_skill_dir,
+    HORIZON_BROWSER_SKILL, HORIZON_DEVICE_SKILL, HORIZON_SPEECH_SKILL, RETIRED_CAST_SKILL, RETIRED_NOTIFY_SKILL,
+    RETIRED_OFFLOAD_SKILL, SkillRootLease, bind_prepared_skill_root, bind_skill_roots, release_skill_roots,
+    remove_horizon_skill_dir,
 };
 
 struct EmbeddedFile {
@@ -532,10 +533,12 @@ fn user_skill_cleanup_dirs(
     }
     if let Some(root) = provider_home(grok_home, user_home, ".grok") {
         dirs.push(root.join("skills").join(RETIRED_NOTIFY_SKILL));
+        dirs.push(root.join("skills").join(RETIRED_CAST_SKILL));
     }
     if let Some(root) = provider_home(codex_home, user_home, ".codex") {
         dirs.push(root.join("skills").join(RETIRED_NOTIFY_SKILL));
         dirs.push(root.join("skills").join(RETIRED_OFFLOAD_SKILL));
+        dirs.push(root.join("skills").join(RETIRED_CAST_SKILL));
     }
     dirs
 }

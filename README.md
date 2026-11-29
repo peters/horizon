@@ -243,7 +243,7 @@ To update a downloaded copy, download the new release and replace the executable
 
 Release builds don't include [speech input](#speech-input-opt-in). Build from source if you want dictation.
 
-The latest release (v0.2.7, August 2026) predates browser panels, Device panels, cloud workspaces and casting. Until the next release, [build from source](#build-from-source) to get them.
+The latest release (v0.2.7, August 2026) predates browser panels, Device panels and cloud workspaces. Until the next release, [build from source](#build-from-source) to get them.
 
 ### What works where
 
@@ -256,7 +256,6 @@ Horizon runs on Linux and macOS, and some features are Linux-only today:
 | Safari browser panels | — | ✓ |
 | Cloud workspaces | ✓ | ✓ |
 | Agent-driven desktops | X11 | — |
-| Apple TV casting | ✓ | — |
 | Global push-to-talk | X11 | ✓ |
 
 The full list, with the reason for each gap, is in [Platform support](docs/platform-support.md).

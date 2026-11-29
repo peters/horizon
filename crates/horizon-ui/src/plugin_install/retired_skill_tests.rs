@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use super::{AgentPluginHostLease, RETIRED_OFFLOAD_SKILL, user_skill_cleanup_dirs, user_skill_lease_dirs};
+use super::{
+    AgentPluginHostLease, RETIRED_CAST_SKILL, RETIRED_OFFLOAD_SKILL, user_skill_cleanup_dirs, user_skill_lease_dirs,
+};
 
 fn write_skill(dir: &Path) {
     std::fs::create_dir_all(dir).expect("skill directory");
@@ -79,4 +81,44 @@ fn retired_skill_is_removed_when_the_older_host_exits_before_the_cleanup_host() 
         "the last installing host leaving removes the retired copy while the cleanup host runs on"
     );
     drop(new);
+}
+
+#[test]
+fn retired_cast_skill_is_cleaned_from_codex_and_grok_homes() {
+    let temp = tempfile::tempdir().expect("temp directory");
+    let home = temp.path().join("home");
+    let custom_codex = temp.path().join("codex-custom");
+    let custom_grok = temp.path().join("grok-custom");
+    for (user_home, grok_home, codex_home, expected_roots) in [
+        (
+            Some(home.as_path()),
+            None,
+            None,
+            vec![home.join(".codex"), home.join(".grok")],
+        ),
+        (
+            Some(home.as_path()),
+            Some(custom_grok.as_path()),
+            Some(custom_codex.as_path()),
+            vec![custom_codex.clone(), custom_grok.clone()],
+        ),
+    ] {
+        let active = user_skill_lease_dirs(user_home, codex_home);
+        let cleanup = user_skill_cleanup_dirs(user_home, grok_home, codex_home);
+        for root in &expected_roots {
+            let retired = root.join("skills").join(RETIRED_CAST_SKILL);
+            assert!(cleanup.contains(&retired));
+            assert!(!active.contains(&retired));
+            write_skill(&retired);
+        }
+        let mut lease = AgentPluginHostLease::acquire(temp.path().join("hosts/cast-cleanup")).expect("host lease");
+        lease
+            .bind_user_skills_with_cleanup(&active, &cleanup)
+            .expect("skill leases");
+        for root in &expected_roots {
+            let retired = root.join("skills").join(RETIRED_CAST_SKILL);
+            assert!(!retired.exists(), "retired horizon-cast skill is removed at startup");
+        }
+        drop(lease);
+    }
 }

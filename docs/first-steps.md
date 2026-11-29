@@ -27,7 +27,6 @@ These functions are available:
 | Agent input to an isolated desktop | An agent clicks and types on an Xvfb desktop for an application test. | Linux with X11 | No |
 | Remote Hosts | SSH panels for your hosts and Tailscale devices. | Linux and macOS | Yes |
 | Clouds | A remote worker with its own shell, agent, browser and Device panels. | Linux and macOS | No |
-| Casting | A panel, a workspace or the window on an Apple TV. | Linux | No |
 | Speech | Dictation into terminals, editors and browser pages. | Source build only | Source build only |
 
 ## Select an install route
@@ -353,6 +352,5 @@ cost money. A deleted cloud costs nothing more.
 
 - [Platform support](platform-support.md)
 - [Cloud workspaces](cloud-workspaces.md)
-- [Casting](casting.md)
 - [Local Network Bridge](local-network-bridge.md)
 - [README](../README.md)

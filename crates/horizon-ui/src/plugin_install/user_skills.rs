@@ -16,6 +16,7 @@ pub(super) const HORIZON_SPEECH_SKILL: &str = "horizon-speech";
 // Recognized only for migration cleanup; never installed by this version.
 pub(super) const RETIRED_NOTIFY_SKILL: &str = "horizon-notify";
 pub(super) const RETIRED_OFFLOAD_SKILL: &str = "horizon-offload";
+pub(super) const RETIRED_CAST_SKILL: &str = "horizon-cast";
 const LEASES_DIR: &str = ".horizon-leases";
 
 type SkillOwnershipCheck = fn(&Path) -> io::Result<()>;
@@ -269,6 +270,7 @@ pub(super) fn remove_horizon_skill_dir(path: &Path) {
         && name != HORIZON_DEVICE_SKILL
         && name != HORIZON_SPEECH_SKILL
         && name != RETIRED_OFFLOAD_SKILL
+        && name != RETIRED_CAST_SKILL
         && !super::mcp_skills::is_mcp_skill(path)
     {
         return;
