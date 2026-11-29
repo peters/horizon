@@ -672,13 +672,13 @@ This step rents a Hetzner server for some minutes and costs a few cents.
 
 5. Click **Stop** on both runs and wait 10 minutes.
 
-   Result: The board says **Deleting the rented builder**, then shows no builder line.
-   The Hetzner console lists neither the server nor the SSH key
+   Result: The Hetzner console lists neither the server nor the SSH key
    `horizon-cloud-setup-builder-<id>`, and the Cloud settings folder has no
    `setup-builder.json`.
 
-6. Start a setup with **Rented builder**, wait until the builder line shows a price,
-   and end Horizon with `kill -9`. Start Horizon again.
+6. Start a setup with **Rented builder**, wait until the Hetzner console shows the
+   running server `horizon-cloud-setup-builder-<id>`, and end Horizon with `kill -9`.
+   Start Horizon again.
 
    > **CAUTION:** AFTER `kill -9` THE BUILDER STAYS BILLED UNTIL HORIZON STARTS AGAIN.
    > Start Horizon again at once, with the same Cloud settings folder.
