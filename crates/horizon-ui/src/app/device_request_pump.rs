@@ -57,6 +57,10 @@ pub(crate) struct DeviceRequestBridge {
     /// Set while the main window is hidden in keep-running mode so the watcher
     /// keeps refreshing the session lease without waiting for a frame.
     keep_running_hidden: Arc<AtomicBool>,
+    /// Set once irreversible process shutdown begins (`HorizonApp::is_shutting_down`)
+    /// so the watcher unpublishes this host's live-host lease off the UI thread
+    /// without dropping it during transient session switches.
+    host_shutting_down: Arc<AtomicBool>,
     /// Set by the watcher when a fresh `.request` file appears in
     /// `<home>/runtime/window-wake/`. Consumed on the UI thread without I/O.
     wake_file_seen: Arc<AtomicBool>,
@@ -89,6 +93,7 @@ impl DeviceRequestBridge {
             reveals_pending: Arc::new(AtomicBool::new(false)),
             claim_pending: Arc::new(AtomicBool::new(false)),
             keep_running_hidden: Arc::new(AtomicBool::new(false)),
+            host_shutting_down: Arc::new(AtomicBool::new(false)),
             wake_file_seen: Arc::new(AtomicBool::new(false)),
             wake_claim_pending: Arc::new(AtomicBool::new(false)),
             watcher: Mutex::new(None),
@@ -142,9 +147,11 @@ impl DeviceRequestBridge {
     fn sync_keep_running(&self, app: &HorizonApp) {
         let hidden = app.is_hidden_keep_running();
         let wake_in_flight = app.window_wake_in_flight();
+        let shutting_down = app.is_shutting_down();
         let hidden_changed = self.keep_running_hidden.swap(hidden, Ordering::Relaxed) != hidden;
         let wake_changed = self.wake_claim_pending.swap(wake_in_flight, Ordering::Relaxed) != wake_in_flight;
-        if hidden_changed || wake_changed {
+        let shutting_down_changed = self.host_shutting_down.swap(shutting_down, Ordering::Release) != shutting_down;
+        if hidden_changed || wake_changed || shutting_down_changed {
             self.wake_watcher();
         }
     }
@@ -188,34 +195,43 @@ impl DeviceRequestBridge {
     }
 
     pub(crate) fn start_watcher(&self, proxy: EventLoopProxy<UserEvent>) {
+        self.spawn_watcher(move || {
+            proxy
+                .send_event(UserEvent::RequestRepaint {
+                    viewport_id: ViewportId::ROOT,
+                    when: Instant::now(),
+                    cumulative_pass_nr: DEVICE_QUEUE_WAKE_PASS,
+                })
+                .is_ok()
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_test_watcher(&self, send_wake: impl Fn() -> bool + Send + 'static) {
+        self.spawn_watcher(send_wake);
+    }
+
+    fn spawn_watcher(&self, send_wake: impl Fn() -> bool + Send + 'static) {
         let mut watcher = lock(&self.watcher);
-        if watcher.is_some() || self.stop.load(Ordering::Relaxed) {
+        if watcher.is_some() || self.stop.load(Ordering::Acquire) {
             return;
         }
-        let stop = Arc::clone(&self.stop);
-        let persist_pending = Arc::clone(&self.persist_pending);
-        let reveals_pending = Arc::clone(&self.reveals_pending);
-        let claim_pending = Arc::clone(&self.claim_pending);
-        let keep_running_hidden = Arc::clone(&self.keep_running_hidden);
-        let wake_file_seen = Arc::clone(&self.wake_file_seen);
-        let wake_claim_pending = Arc::clone(&self.wake_claim_pending);
-        let home_root = Arc::clone(&self.home_root);
-        let root_override = self.root_override.clone();
         let watcher_state = WatcherState {
-            stop,
-            persist_pending,
-            reveals_pending,
-            claim_pending,
-            keep_running_hidden,
-            wake_file_seen,
-            wake_claim_pending,
-            home_root,
-            root_override,
+            stop: Arc::clone(&self.stop),
+            persist_pending: Arc::clone(&self.persist_pending),
+            reveals_pending: Arc::clone(&self.reveals_pending),
+            claim_pending: Arc::clone(&self.claim_pending),
+            keep_running_hidden: Arc::clone(&self.keep_running_hidden),
+            host_shutting_down: Arc::clone(&self.host_shutting_down),
+            wake_file_seen: Arc::clone(&self.wake_file_seen),
+            wake_claim_pending: Arc::clone(&self.wake_claim_pending),
+            home_root: Arc::clone(&self.home_root),
+            root_override: self.root_override.clone(),
         };
         match thread::Builder::new()
             .name("horizon-device-requests".to_owned())
             .spawn(move || {
-                watch_device_requests(&watcher_state, &proxy);
+                watch_device_requests(&watcher_state, &send_wake);
             }) {
             Ok(handle) => *watcher = Some(handle),
             Err(error) => tracing::error!(%error, "could not start Device request watcher"),
@@ -223,7 +239,7 @@ impl DeviceRequestBridge {
     }
 
     pub(crate) fn stop_watcher(&self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.stop.store(true, Ordering::Release);
         let handle = lock(&self.watcher).take();
         if let Some(handle) = handle {
             handle.thread().unpark();
@@ -306,16 +322,38 @@ struct WatcherState {
     reveals_pending: Arc<AtomicBool>,
     claim_pending: Arc<AtomicBool>,
     keep_running_hidden: Arc<AtomicBool>,
+    host_shutting_down: Arc<AtomicBool>,
     wake_file_seen: Arc<AtomicBool>,
     wake_claim_pending: Arc<AtomicBool>,
     home_root: Arc<Mutex<Option<PathBuf>>>,
     root_override: Option<PathBuf>,
 }
 
-fn watch_device_requests(state: &WatcherState, proxy: &EventLoopProxy<UserEvent>) {
+fn acquire_live_host_lease(root_override: Option<&Path>) -> Option<manifest::live_host::LiveHostLease> {
+    let result = match root_override {
+        Some(root) => manifest::live_host::LiveHostLease::acquire_at(root, manifest::host_instance()),
+        None => manifest::live_host::LiveHostLease::acquire(manifest::host_instance()),
+    };
+    match result {
+        Ok(lease) => Some(lease),
+        Err(error) => {
+            tracing::warn!(%error, "could not publish live-host lease");
+            None
+        }
+    }
+}
+
+fn watch_device_requests(state: &WatcherState, send_wake: &impl Fn() -> bool) {
+    let mut live_host_lease = (!state.stop.load(Ordering::Acquire)
+        && !state.host_shutting_down.load(Ordering::Acquire))
+    .then(|| acquire_live_host_lease(state.root_override.as_deref()))
+    .flatten();
     let mut persist_wait = PERSIST_WAIT_MIN;
     let mut last_hidden_heartbeat = Instant::now();
-    while !state.stop.load(Ordering::Relaxed) {
+    while !state.stop.load(Ordering::Acquire) {
+        if state.host_shutting_down.load(Ordering::Acquire) {
+            live_host_lease = None;
+        }
         let reveals = state.reveals_pending.load(Ordering::Relaxed);
         let claims = state.claim_pending.load(Ordering::Relaxed);
         let wake_claims = state.wake_claim_pending.load(Ordering::Relaxed);
@@ -352,21 +390,14 @@ fn watch_device_requests(state: &WatcherState, proxy: &EventLoopProxy<UserEvent>
         if hidden_heartbeat_due {
             last_hidden_heartbeat = Instant::now();
         }
-        if (pending || persist || hidden_heartbeat_due)
-            && proxy
-                .send_event(UserEvent::RequestRepaint {
-                    viewport_id: ViewportId::ROOT,
-                    when: Instant::now(),
-                    cumulative_pass_nr: DEVICE_QUEUE_WAKE_PASS,
-                })
-                .is_err()
-        {
+        if (pending || persist || hidden_heartbeat_due) && !send_wake() {
             return;
         }
         let (wait, next_persist_wait) = next_pump_wait(pending, persist, persist_wait);
         persist_wait = next_persist_wait;
         thread::park_timeout(wait);
     }
+    drop(live_host_lease);
 }
 
 /// How long to sleep, and the backoff to use after a persistence-only wake.
@@ -513,5 +544,101 @@ mod tests {
             }
             assert!(device_requests_pending(Some(root.path())).expect("sibling pending"));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn live_host_lease_survives_session_switch_and_releases_on_shutdown() {
+        use horizon_core::browser::manifest::live_host::{LiveHostResolution, resolve_at};
+
+        fn wait_until(mut cond: impl FnMut() -> bool, message: &str) {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !cond() {
+                assert!(Instant::now() < deadline, "{message}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        let root = tempfile::tempdir().expect("temp dir");
+        let default_state = horizon_core::RuntimeState::default;
+        let (_temp, ctx, mut app) =
+            super::super::test_support::test_app_with_startup(horizon_core::StartupDecision::Ephemeral {
+                runtime_state: Box::new(default_state()),
+            });
+        let first = app
+            .session_store
+            .create_session_from_runtime(default_state())
+            .expect("first");
+        let second = app
+            .session_store
+            .create_session_from_runtime(default_state())
+            .expect("second");
+        app.activate_persistent_session(&first);
+        app.root_viewport_stabilizer = None;
+
+        let bridge = DeviceRequestBridge::with_root(root.path().to_path_buf());
+        bridge.install(app, ctx);
+        bridge.start_test_watcher(|| true);
+
+        let expected = LiveHostResolution::Single(manifest::host_instance().to_owned());
+        wait_until(|| resolve_at(root.path()) == expected, "worker never published lease");
+
+        {
+            let mut guard = lock(&bridge.installed);
+            let installed = guard.as_mut().expect("installed");
+            installed.app.retire_browser_requests();
+            installed.app.pending_session_switch = Some(super::super::PendingSessionSwitch {
+                shutdown_progress: installed.app.board.begin_async_shutdown(),
+                target: Some(second.clone()),
+            });
+            assert!(installed.app.browser_host_retiring() && !installed.app.is_shutting_down());
+        }
+        bridge.poll_on_ui_thread();
+        bridge.wake_watcher();
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(resolve_at(root.path()), expected);
+
+        {
+            let mut guard = lock(&bridge.installed);
+            let installed = guard.as_mut().expect("installed");
+            wait_until(
+                || !installed.app.poll_session_switch(&installed.ctx),
+                "switch did not settle",
+            );
+            assert!(!installed.app.browser_host_retiring());
+            assert_eq!(
+                installed.app.active_session.as_ref().map(|s| s.session_id.as_str()),
+                Some(second.session_id.as_str())
+            );
+        }
+        bridge.poll_on_ui_thread();
+        assert_eq!(resolve_at(root.path()), expected);
+
+        let actor = manifest::live_host::external_actor_with_nonce("aabbccdd").expect("external actor");
+        let id = manifest::AgentIdentity::new(&actor, Some(manifest::host_instance()));
+        let req =
+            device::enqueue_at(root.path(), id, device::Operation::List, Duration::from_secs(5)).expect("enqueue");
+        let mut outcome = None;
+        wait_until(
+            || {
+                bridge.poll_on_ui_thread();
+                outcome = device::take_result_at(root.path(), &req).expect("take result");
+                outcome.is_some()
+            },
+            "post-switch request timed out",
+        );
+        assert!(matches!(outcome, Some(device::Outcome::Panels { .. })));
+
+        lock(&bridge.installed)
+            .as_mut()
+            .expect("installed")
+            .app
+            .begin_shutdown();
+        bridge.poll_on_ui_thread();
+        wait_until(
+            || resolve_at(root.path()) == LiveHostResolution::NoneRunning,
+            "lease stayed live",
+        );
+        bridge.stop_watcher();
     }
 }

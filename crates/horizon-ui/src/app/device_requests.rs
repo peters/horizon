@@ -4,19 +4,42 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::{
-    PanelId, PanelKind, PanelOptions, SshConnection,
+    PanelId, PanelKind, PanelOptions, SshConnection, WorkspaceId,
     browser::manifest::{
         self,
         device::{self, Operation, Outcome, PanelState, Request},
     },
 };
 
-use super::{
-    HorizonApp,
-    browser_requests::{ActorPanel, actor_panel},
-};
+use super::{HorizonApp, browser_requests::actor_panel};
 
 pub(in crate::app) mod claim;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum HostCaller {
+    Panel {
+        panel_id: PanelId,
+        workspace_id: WorkspaceId,
+    },
+    External {
+        workspace_id: Option<WorkspaceId>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum HostCallerError {
+    CallerUnavailable,
+    SessionNotOpen,
+}
+
+impl HostCaller {
+    fn caller_panel_id(self) -> Option<PanelId> {
+        match self {
+            Self::Panel { panel_id, .. } => Some(panel_id),
+            Self::External { .. } => None,
+        }
+    }
+}
 
 /// Options every MCP-created SSH route carries: the host must already be
 /// trusted, whatever the machine's SSH configuration says.
@@ -108,6 +131,64 @@ impl HorizonApp {
         self.apply_device_request_at(request, ctx)
     }
 
+    pub(in crate::app) fn resolve_host_caller(&self, actor: &str) -> Result<HostCaller, HostCallerError> {
+        if let Some(panel) = actor_panel(&self.board, actor) {
+            return Ok(HostCaller::Panel {
+                panel_id: panel.panel_id,
+                workspace_id: panel.workspace_id,
+            });
+        }
+        if let Some(panel_key) = manifest::live_host::parse_session_panel_actor(actor) {
+            return self
+                .board
+                .panels
+                .iter()
+                .find(|panel| {
+                    matches!(panel.kind, PanelKind::Shell | PanelKind::Command)
+                        && manifest::live_host::panel_actor_key(&panel.local_id) == panel_key
+                })
+                .map(|panel| HostCaller::Panel {
+                    panel_id: panel.id,
+                    workspace_id: panel.workspace_id,
+                })
+                .ok_or(HostCallerError::CallerUnavailable);
+        }
+        if manifest::live_host::is_external_actor(actor) {
+            if self.startup_chooser.is_some() {
+                return Err(HostCallerError::SessionNotOpen);
+            }
+            let workspace_id = self
+                .board
+                .active_workspace
+                .filter(|id| self.board.workspace(*id).is_some())
+                .or_else(|| {
+                    self.board
+                        .focused
+                        .and_then(|panel_id| self.board.panel_workspace_id(panel_id))
+                })
+                .or_else(|| self.board.workspaces.first().map(|workspace| workspace.id));
+            return Ok(HostCaller::External { workspace_id });
+        }
+        Err(HostCallerError::CallerUnavailable)
+    }
+
+    fn device_panel_owned_by(&self, id: PanelId, owner: &str) -> bool {
+        self.panel_render_caches
+            .device_ui_state
+            .get(&id)
+            .and_then(|state| state.owner.as_deref())
+            == Some(owner)
+    }
+
+    fn device_panel_in_caller_scope(&self, panel: &horizon_core::Panel, caller: HostCaller, owner: &str) -> bool {
+        match caller {
+            HostCaller::Panel { workspace_id, .. } => panel.workspace_id == workspace_id,
+            HostCaller::External { workspace_id } => {
+                Some(panel.workspace_id) == workspace_id || self.device_panel_owned_by(panel.id, owner)
+            }
+        }
+    }
+
     /// Applies one `device_panel` request.
     fn apply_device_request_at(&mut self, request: &Request, ctx: &Context) -> Outcome {
         if request.host_instance != manifest::host_instance() {
@@ -116,24 +197,35 @@ impl HorizonApp {
         if request.deadline_at_millis <= manifest::now_millis() {
             return claim::request_expired();
         }
-        let Some(actor) = actor_panel(&self.board, &request.actor) else {
-            return Outcome::failed(
-                "caller_unavailable",
-                "The calling agent panel is no longer in this host",
-            );
+        let caller = match self.resolve_host_caller(&request.actor) {
+            Ok(caller) => caller,
+            Err(HostCallerError::SessionNotOpen) => {
+                return Outcome::failed(
+                    "session_not_open",
+                    "Select or create a session in the Horizon window before using device_panel",
+                );
+            }
+            Err(HostCallerError::CallerUnavailable) => {
+                return Outcome::failed(
+                    "caller_unavailable",
+                    "The calling agent panel is no longer in this host",
+                );
+            }
         };
         match &request.operation {
             Operation::Create {
                 endpoint,
                 identity,
                 ssh,
-            } => self.create_device_viewer(endpoint, identity.clone(), ssh.clone(), actor, &request.actor, ctx),
+            } => self.create_device_viewer(endpoint, identity.clone(), ssh.clone(), caller, &request.actor, ctx),
             Operation::List => {
                 let ids: Vec<_> = self
                     .board
                     .panels
                     .iter()
-                    .filter(|panel| panel.workspace_id == actor.workspace_id && panel.device().is_some())
+                    .filter(|panel| {
+                        panel.device().is_some() && self.device_panel_in_caller_scope(panel, caller, &request.actor)
+                    })
                     .map(|panel| panel.id)
                     .collect();
                 Outcome::Panels {
@@ -143,8 +235,8 @@ impl HorizonApp {
                         .collect(),
                 }
             }
-            Operation::Screenshot { input } => self.capture_panel(input, actor, &request.actor, ctx, false, None),
-            operation => self.change_device_viewer(operation, actor, &request.actor, ctx),
+            Operation::Screenshot { input } => self.capture_panel(input, caller, &request.actor, ctx, false, None),
+            operation => self.change_device_viewer(operation, caller, &request.actor, ctx),
         }
     }
 
@@ -168,29 +260,35 @@ impl HorizonApp {
                 "The calling agent panel is no longer in this host",
             );
         };
+        let caller = HostCaller::Panel {
+            panel_id: actor.panel_id,
+            workspace_id: actor.workspace_id,
+        };
         let manifest::screenshot::Operation::BrowserScreenshot { input } = &request.operation;
         let input = device::ScreenshotInput {
             panel_id: input.panel_id.clone(),
             copy_to_clipboard: input.copy_to_clipboard,
         };
-        self.capture_panel(&input, actor, &request.actor, ctx, true, browser_manifest)
+        self.capture_panel(&input, caller, &request.actor, ctx, true, browser_manifest)
     }
 
     fn capture_panel(
         &mut self,
         input: &device::ScreenshotInput,
-        actor: ActorPanel,
+        caller: HostCaller,
         owner: &str,
         ctx: &Context,
         browser: bool,
         live: Option<&manifest::BrowserManifest>,
     ) -> Outcome {
-        let Some(panel) = self
-            .board
-            .panels
-            .iter()
-            .find(|panel| panel.local_id == input.panel_id && panel.workspace_id == actor.workspace_id)
-        else {
+        let Some(panel) = self.board.panels.iter().find(|panel| {
+            panel.local_id == input.panel_id
+                && if browser {
+                    matches!(caller, HostCaller::Panel { workspace_id, .. } if panel.workspace_id == workspace_id)
+                } else {
+                    self.device_panel_in_caller_scope(panel, caller, owner)
+                }
+        }) else {
             return Outcome::failed("panel_unavailable", "Panel is unavailable in this workspace");
         };
         let id = panel.id;
@@ -251,7 +349,7 @@ impl HorizonApp {
         endpoint: &str,
         mut identity: Option<device::DeviceIdentity>,
         mut ssh: Option<device::SshRoute>,
-        actor: ActorPanel,
+        caller: HostCaller,
         owner: &str,
         ctx: &Context,
     ) -> Outcome {
@@ -285,7 +383,16 @@ impl HorizonApp {
             ..PanelOptions::default()
         };
         let focused = self.board.focused;
-        let Ok(id) = self.create_agent_child_panel(options, actor.workspace_id, actor.panel_id) else {
+        let created = match caller {
+            HostCaller::Panel { panel_id, workspace_id } => {
+                self.create_agent_child_panel(options, workspace_id, panel_id)
+            }
+            HostCaller::External { workspace_id } => {
+                let workspace_id = workspace_id.unwrap_or_else(|| self.ensure_workspace_visible(ctx));
+                self.board.create_panel(options, workspace_id)
+            }
+        };
+        let Ok(id) = created else {
             return Outcome::failed(
                 "invalid_endpoint",
                 "Device viewer requires a numeric loopback address and nonzero port",
@@ -301,13 +408,14 @@ impl HorizonApp {
             state.reconnect(ctx, device);
         }
         self.mark_runtime_dirty();
+        ctx.request_repaint();
         self.single_device_observation(id, owner)
     }
 
     fn change_device_viewer(
         &mut self,
         operation: &Operation,
-        actor: ActorPanel,
+        caller: HostCaller,
         owner: &str,
         ctx: &Context,
     ) -> Outcome {
@@ -326,10 +434,11 @@ impl HorizonApp {
         let Some(panel) = self
             .board
             .panel(id)
-            .filter(|panel| panel.workspace_id == actor.workspace_id)
+            .filter(|panel| self.device_panel_in_caller_scope(panel, caller, owner))
         else {
             return Outcome::failed("panel_unavailable", "Device panel is unavailable in this workspace");
         };
+        let panel_workspace_id = panel.workspace_id;
         let Some(device) = panel.device().cloned() else {
             return Outcome::failed("not_device_panel", "Target is not a native Device viewer");
         };
@@ -355,10 +464,14 @@ impl HorizonApp {
                 if !visible && self.fullscreen_panel == Some(id) {
                     self.fullscreen_panel = None;
                 }
-                if !visible && self.board.focused.is_none() {
-                    self.board.focus(actor.panel_id);
+                if !visible
+                    && self.board.focused.is_none()
+                    && let Some(panel_id) = caller.caller_panel_id()
+                {
+                    self.board.focus(panel_id);
                 }
                 self.mark_runtime_dirty();
+                ctx.request_repaint();
             }
             Operation::Reveal { .. } => {
                 if self.device_reveal_navigation_preserved(id) {
@@ -367,7 +480,7 @@ impl HorizonApp {
                         "This viewer is restored or was already presented. Continue background inspection and testing; use the UI to bring it back into view.",
                     );
                 }
-                self.reveal_device_viewer(ctx, id, actor);
+                self.reveal_device_viewer(ctx, id, panel_workspace_id);
             }
             Operation::Close { panel_id } => {
                 if self.fullscreen_panel == Some(id) {
@@ -377,10 +490,11 @@ impl HorizonApp {
                 let _ = self.close_panel_returning_teardown(id);
                 // Dropping DeviceUiState joins the worker and releases its socket.
                 self.panel_render_caches.device_ui_state.remove(&id);
-                if focused {
-                    self.board.focus(actor.panel_id);
+                if focused && let Some(panel_id) = caller.caller_panel_id() {
+                    self.board.focus(panel_id);
                 }
                 self.mark_runtime_dirty();
+                ctx.request_repaint();
                 return Outcome::Closed {
                     panel_id: panel_id.clone(),
                 };
@@ -411,7 +525,7 @@ impl HorizonApp {
                 .is_some_and(crate::device_widget::DeviceUiState::presented_once)
     }
 
-    fn reveal_device_viewer(&mut self, ctx: &Context, id: PanelId, actor: ActorPanel) {
+    fn reveal_device_viewer(&mut self, ctx: &Context, id: PanelId, workspace_id: WorkspaceId) {
         self.panel_render_caches
             .device_ui_state
             .entry(id)
@@ -421,12 +535,12 @@ impl HorizonApp {
         let focused = self.board.focused;
         let active_workspace = self.board.active_workspace;
         self.board.set_panel_visible(id, true);
-        if let Some(workspace) = self.board.workspace_mut(actor.workspace_id) {
+        if let Some(workspace) = self.board.workspace_mut(workspace_id) {
             workspace.collapsed = false;
         }
         let local = self
             .board
-            .workspace(actor.workspace_id)
+            .workspace(workspace_id)
             .map(|workspace| workspace.local_id.clone());
         let focused = if let Some(state) = local.and_then(|local| self.detached_workspaces.get_mut(&local)) {
             // The detached viewport applies this using its own geometry next frame.
@@ -1325,5 +1439,115 @@ mod tests {
             );
         }
         assert_eq!(app.board.panels.len(), count, "a refused route creates nothing");
+    }
+
+    #[test]
+    fn shell_panel_and_external_callers_place_viewers_in_scope_and_isolate_ownership() {
+        let (_temp, ctx, mut app) = app();
+        // Second workspace holds a local Shell panel, while the first workspace stays active.
+        app.board.panels[1].kind = PanelKind::Shell;
+        let first_ws = app.board.panels[0].workspace_id;
+        let second_ws = app.board.panels[1].workspace_id;
+        app.board.active_workspace = Some(first_ws);
+
+        let shell_actor_a = manifest::live_host::session_panel_actor(
+            &manifest::live_host::panel_actor(&app.board.panels[1].local_id),
+            "sessa",
+        )
+        .unwrap();
+        let shell_actor_b = manifest::live_host::session_panel_actor(
+            &manifest::live_host::panel_actor(&app.board.panels[1].local_id),
+            "sessb",
+        )
+        .unwrap();
+        let shell_create = Request {
+            request_id: "shell-create".into(),
+            actor: shell_actor_a.clone(),
+            host_instance: manifest::host_instance().into(),
+            deadline_at_millis: manifest::now_millis() + 10_000,
+            operation: Operation::Create {
+                endpoint: "127.0.0.1:5901".into(),
+                identity: None,
+                ssh: None,
+            },
+        };
+        let shell_viewer = one(app.apply_device_request(&shell_create, &ctx));
+        let shell_viewer_id = app.board.panel_id_by_local_id(&shell_viewer.panel_id).unwrap();
+        assert_eq!(
+            app.board.panel(shell_viewer_id).unwrap().workspace_id,
+            second_ws,
+            "a Shell panel places its viewer in its own workspace, not the active workspace"
+        );
+        // A second MCP session inside the same Shell panel sees the viewer but cannot close it.
+        let shell_close_other = Request {
+            actor: shell_actor_b,
+            operation: Operation::Close {
+                panel_id: shell_viewer.panel_id.clone(),
+            },
+            ..shell_create.clone()
+        };
+        assert!(
+            matches!(app.apply_device_request(&shell_close_other, &ctx), Outcome::Failed { code, .. } if code == "not_owner")
+        );
+
+        // External desktop MCP session creates in the active workspace (first_ws) and stays isolated.
+        let ext_one = "horizon:external:extone";
+        let ext_two = "horizon:external:exttwo";
+        let ext_create = Request {
+            request_id: "ext-create".into(),
+            actor: ext_one.into(),
+            host_instance: manifest::host_instance().into(),
+            deadline_at_millis: manifest::now_millis() + 10_000,
+            operation: Operation::Create {
+                endpoint: "127.0.0.1:5902".into(),
+                identity: None,
+                ssh: None,
+            },
+        };
+        let ext_viewer = one(app.apply_device_request(&ext_create, &ctx));
+        let ext_viewer_id = app.board.panel_id_by_local_id(&ext_viewer.panel_id).unwrap();
+        assert_eq!(app.board.panel(ext_viewer_id).unwrap().workspace_id, first_ws);
+
+        // Another external MCP session cannot close ext_one's viewer or reach second_ws's viewer.
+        let ext_two_close_ext = Request {
+            actor: ext_two.into(),
+            operation: Operation::Close {
+                panel_id: ext_viewer.panel_id.clone(),
+            },
+            ..ext_create.clone()
+        };
+        assert!(
+            matches!(app.apply_device_request(&ext_two_close_ext, &ctx), Outcome::Failed { code, .. } if code == "not_owner")
+        );
+        let ext_two_inspect_shell = Request {
+            actor: ext_two.into(),
+            operation: Operation::Inspect {
+                panel_id: shell_viewer.panel_id,
+            },
+            ..ext_create.clone()
+        };
+        assert!(
+            matches!(app.apply_device_request(&ext_two_inspect_shell, &ctx), Outcome::Failed { code, .. } if code == "panel_unavailable")
+        );
+
+        // Switching the active workspace does not break ext_one's inspection or close of its owned viewer.
+        app.board.active_workspace = Some(second_ws);
+        let ext_one_inspect = Request {
+            operation: Operation::Inspect {
+                panel_id: ext_viewer.panel_id.clone(),
+            },
+            ..ext_create.clone()
+        };
+        assert!(one(app.apply_device_request(&ext_one_inspect, &ctx)).owned_by_caller);
+        let ext_one_close = Request {
+            operation: Operation::Close {
+                panel_id: ext_viewer.panel_id,
+            },
+            ..ext_create
+        };
+        assert!(matches!(
+            app.apply_device_request(&ext_one_close, &ctx),
+            Outcome::Closed { .. }
+        ));
     }
 }

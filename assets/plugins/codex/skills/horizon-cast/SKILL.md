@@ -6,7 +6,9 @@ description: Cast Horizon panels, workspaces, or its main window to Apple TV thr
 # Horizon casting
 
 Use the public `cast` tool on the Horizon browser MCP server (`--browser-mcp`).
-The calling agent must run in a Horizon workspace on Linux.
+Requires Linux and a running Horizon host: an agent in a Horizon panel uses that
+panel's workspace, and an external local MCP session uses the active workspace
+when one Horizon window runs in the same Horizon home.
 Read [the casting reference](references/casting.md) before receiver or session operations.
 Use the current tool schema for arguments. If the tool or supporting host is absent,
 report the missing capability. Do not use private runtime files or another capture path.

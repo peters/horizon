@@ -1,18 +1,19 @@
 ---
-applyTo: "crates/horizon-core/src/browser/manifest/device.rs,crates/horizon-core/src/browser/manifest/device/**,crates/horizon-core/src/device.rs,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/device_widget/**,crates/horizon-ui/src/app/device_requests.rs,crates/horizon-ui/src/app/device_requests/**,crates/horizon-ui/src/app/device_presentation.rs,crates/horizon-ui/src/app/device_reveal_wait.rs"
+applyTo: "crates/horizon-core/src/browser/manifest/device.rs,crates/horizon-core/src/browser/manifest/device/**,crates/horizon-core/src/browser/manifest/live_host.rs,crates/horizon-core/src/device.rs,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/device_widget/**,crates/horizon-ui/src/app/device_requests.rs,crates/horizon-ui/src/app/device_requests/**,crates/horizon-ui/src/app/device_request_pump.rs,crates/horizon-ui/src/app/device_presentation.rs,crates/horizon-ui/src/app/device_reveal_wait.rs"
 ---
 
 # Native VNC Device panel
 
-Two inputs cross this boundary:
+Three inputs cross this boundary:
 
-- The `device_panel` request of a workspace agent, including `endpoint`,
-  optional `ssh` route (`host`, `user`, `port`), optional `identity` labels and
-  lifecycle actions.
-- The RFB stream of an arbitrary VNC server decoded by `appctl-vnc`, including
-  decoded frames, the server name and desktop dimensions.
+- The `device_panel` request of a caller, which contains `endpoint`, optional
+  `ssh` route (`host`, `user`, `port`), optional `identity` labels and lifecycle
+  actions.
+- Each live-host lease file in `<horizon-home>/runtime/live-hosts/`.
+- The RFB stream of an arbitrary VNC server decoded by `appctl-vnc`, which
+  contains decoded frames, the server name and desktop dimensions.
 
-Both inputs are untrusted.
+All three inputs are untrusted.
 
 ## What Horizon guarantees
 
@@ -40,13 +41,29 @@ Both inputs are untrusted.
 - **Read-only boundary for agents.** Agents can never turn **Interact** on or
   send pointer or keyboard input through `device_panel`. Only a person can
   toggle **Interact** in the UI (`crates/horizon-ui/src/device_widget/`).
-- **Workspace ownership and navigation protection.** Requests are scoped to the
-  calling agent's workspace and host instance (`crates/horizon-ui/src/mcp.rs`).
-  Browser screenshots use `browserctl-control`'s separate screenshot queue and
-  cannot be deserialized through `DevicePanelInput`. Another owner's viewer cannot be
-  mutated. Restored viewers stay stopped until explicitly reconnected. `reveal`
-  applies only before the viewer has presented a non-discarded image; later
-  reveals return `navigation_preserved`.
+- **Workspace ownership, live-host discovery and navigation protection.** Agent
+  panels (`HORIZON_BROWSER_ACTOR`) and local `Shell` or `Command` panels
+  (`HORIZON_PANEL_ACTOR`) receive `HORIZON_BROWSER_HOST_INSTANCE` at launch and
+  resolve to their own workspace (`crates/horizon-ui/src/mcp.rs`,
+  `crates/horizon-ui/src/app/device_requests.rs`). An external local MCP session
+  without a Horizon panel actor reads `<horizon-home>/runtime/live-hosts/`
+  (`crates/horizon-core/src/browser/manifest/live_host.rs`): the folder must be a
+  private `0700` directory owned by `geteuid()`, each record is opened with
+  `O_NOFOLLOW | O_NONBLOCK`, checked as a `0600` regular file of at most
+  `MAX_RECORD_BYTES` (`4_096`) with `RECORD_VERSION` (`1`) and
+  `deny_unknown_fields`, and checked for process liveness (`test_kill_process`,
+  plus non-zombie state and `/proc/<pid>/stat` start ticks on Linux). External
+  sessions adopt the host only when one live Horizon window exists, receive a
+  per-process `horizon:external:<nonce>` actor in the active workspace, and fail
+  closed with `host_unavailable` or `ambiguous_host` when zero or multiple
+  windows run. `DeviceRequestBridge`
+  (`crates/horizon-ui/src/app/device_request_pump.rs`) writes the lease at
+  watcher start and removes it off the UI thread when shutdown starts or the
+  watcher stops. Browser screenshots use `browserctl-control`'s separate
+  screenshot queue and cannot deserialize through `DevicePanelInput`. Another
+  owner's viewer cannot be changed. Restored viewers stay stopped until
+  explicitly reconnected. `reveal` applies only before the viewer presents a
+  non-discarded image; later reveals return `navigation_preserved`.
 - **Bounded frames, exports and recordings.** `appctl-vnc` bounds decoded
   framebuffers to 8,294,400 pixels (3840 × 2160). Viewer screenshots are bounded
   to 8,294,400 pixels and at most 8 private PNG exports per panel. Viewer WebM

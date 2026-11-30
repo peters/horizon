@@ -99,17 +99,20 @@ guarantee that the code gives, and what the code does not guarantee.
     of the same operating-system user on the remote machine can write a request
     as any actor.
 - [`casting`](trust-boundaries/casting.md) (restored with `castctl-airplay`)
-  - Untrusted: the `cast` MCP requests of a workspace agent (`operation`,
-    `receiver_id`, `source`, `orientation`, `resolution`, `pin`) and
-    local-network receiver announcements/replies handled by `castctl-airplay`.
-  - Guarantees: Linux-only execution with non-Linux refusal before enqueueing;
+  - Untrusted: the `cast` MCP requests of a caller (`operation`, `receiver_id`,
+    `source`, `orientation`, `resolution`, `pin`), `<horizon-home>/runtime/live-hosts/`
+    lease files, and local-network receiver announcements/replies handled by
+    `castctl-airplay`.
+  - Guarantees: Linux-only execution with non-Linux refusal before queueing;
     workspace-scoped actor and host-instance queue isolation with
-    `MAX_PENDING_REQUESTS`; PIN zeroization on `Drop` and unclaimed request
-    cancellation on timeout or drop; typed `panel`, `workspace` and
-    `application` sources with volatile, user-only UI approval for agent
-    application capture; capture restricted to visible, unobscured regions of
-    the main Horizon window; private per-device pairing files without exposing
-    keys through `paired` and refusing `forget` while busy.
+    `MAX_PENDING_REQUESTS`, plus private `0700`/`0600` `O_NOFOLLOW` single-live-host
+    lease verification for external MCP sessions (refused when zero or multiple
+    windows run); PIN zeroization on `Drop` and unclaimed request cancellation on
+    timeout or drop; typed `panel`, `workspace` and `application` sources with
+    volatile, user-only UI approval for agent application capture; capture
+    restricted to visible, unobscured regions of the main Horizon window; private
+    per-device pairing files without exposing keys through `paired` and refusing
+    `forget` while busy.
   - Does not guarantee: frame counters prove transmission from Horizon rather
     than physical TV display; another process of the same OS user can read
     private queue/pairing files or write requests; receiver names are
@@ -125,14 +128,18 @@ guarantee that the code gives, and what the code does not guarantee.
     check and its open can still be opened; a checkout can claim any origin.
 - [`device-panel`](trust-boundaries/device-panel.md) (added after this audit,
   with #2084)
-  - Untrusted: the `device_panel` requests of a workspace agent (`endpoint`,
-    `ssh` route, `identity` labels) and the RFB frames, server name and desktop
-    size of an arbitrary VNC server decoded by `appctl-vnc`.
+  - Untrusted: the `device_panel` requests of a caller (`endpoint`, `ssh` route,
+    `identity` labels), `<horizon-home>/runtime/live-hosts/` lease files, and the
+    RFB frames, server name and desktop size of an arbitrary VNC server decoded
+    by `appctl-vnc`.
   - Guarantees: endpoints are numeric loopback addresses with nonzero ports;
     `ssh.host` (at most 253 chars) and `ssh.user` (at most 64 chars) reject
     leading `-`, `%`, `@`, whitespace and shell metacharacters, and `ssh -W`
     pins `-o StrictHostKeyChecking=yes` with no operation trusting host keys or
-    passing credentials; agents cannot enable Interact or mutate another
+    passing credentials; board panels use injected host/workspace identity and
+    external MCP sessions verify one live host in `<horizon-home>/runtime/live-hosts/`
+    with per-session `horizon:external:<nonce>` ownership (refused when zero or
+    multiple windows run); agents cannot enable Interact or change another
     owner's viewer; restored viewers stay stopped and `reveal` preserves
     navigation after first display; framebuffers, screenshots (8 max, 8,294,400
     pixels) and recordings (4 max, 5 fps, 300 s, 256 MiB, file I/O off the UI

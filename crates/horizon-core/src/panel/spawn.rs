@@ -674,9 +674,29 @@ pub(super) fn agent_env(kind: PanelKind, local_id: &str, uses_default_command: b
         env.insert("HORIZON".to_string(), "1".to_string());
         env.insert("HORIZON_BROWSER_ACTOR".to_string(), browser_actor(local_id));
         env.insert(
+            crate::browser::manifest::live_host::PANEL_ACTOR_ENV.to_string(),
+            String::new(),
+        );
+        env.insert(
             crate::browser::manifest::HOST_INSTANCE_ENV.to_string(),
             crate::browser::manifest::host_instance().to_string(),
         );
+    } else if matches!(kind, PanelKind::Shell | PanelKind::Command) {
+        env.insert("HORIZON".to_string(), "1".to_string());
+        env.insert(
+            crate::browser::manifest::live_host::PANEL_ACTOR_ENV.to_string(),
+            crate::browser::manifest::live_host::panel_actor(local_id),
+        );
+        env.insert(
+            crate::browser::manifest::HOST_INSTANCE_ENV.to_string(),
+            crate::browser::manifest::host_instance().to_string(),
+        );
+    } else {
+        env.insert(
+            crate::browser::manifest::live_host::PANEL_ACTOR_ENV.to_string(),
+            String::new(),
+        );
+        env.insert(crate::browser::manifest::HOST_INSTANCE_ENV.to_string(), String::new());
     }
     if kind == PanelKind::Grok {
         let command = uses_default_command
@@ -867,6 +887,38 @@ mod tests {
             assert_eq!(shell_env.get(key).map(String::as_str), Some(""));
         }
         assert!(!shell_env.contains_key("HORIZON_BROWSER_ACTOR"));
+        assert_eq!(
+            shell_env
+                .get(crate::browser::manifest::live_host::PANEL_ACTOR_ENV)
+                .map(String::as_str),
+            Some("horizon:panel:panel-42")
+        );
+        assert_eq!(
+            shell_env
+                .get(crate::browser::manifest::HOST_INSTANCE_ENV)
+                .map(String::as_str),
+            Some(crate::browser::manifest::host_instance())
+        );
+        let command_env = agent_env(PanelKind::Command, "cmd-7", true);
+        assert_eq!(
+            command_env
+                .get(crate::browser::manifest::live_host::PANEL_ACTOR_ENV)
+                .map(String::as_str),
+            Some("horizon:panel:cmd-7")
+        );
+        let ssh_env = agent_env(PanelKind::Ssh, "ssh-1", true);
+        assert_eq!(
+            ssh_env
+                .get(crate::browser::manifest::live_host::PANEL_ACTOR_ENV)
+                .map(String::as_str),
+            Some("")
+        );
+        assert_eq!(
+            ssh_env
+                .get(crate::browser::manifest::HOST_INSTANCE_ENV)
+                .map(String::as_str),
+            Some("")
+        );
         assert_eq!(browser_actor(&"x".repeat(512)).len(), 24);
     }
 

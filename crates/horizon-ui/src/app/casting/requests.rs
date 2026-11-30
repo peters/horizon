@@ -1,5 +1,9 @@
 use super::{
-    super::{HorizonApp, browser_request_claims::HOST_RETIRING, browser_requests::actor_panel},
+    super::{
+        HorizonApp,
+        browser_request_claims::HOST_RETIRING,
+        device_requests::{HostCaller, HostCallerError},
+    },
     Session,
     claim::{CastAnswer, ClaimedCastRequest},
 };
@@ -41,6 +45,24 @@ impl HorizonApp {
         self.claim_cast_requests(root);
     }
 
+    fn resolve_cast_workspace(&self, actor: &str) -> Result<WorkspaceId, &'static str> {
+        match self.resolve_host_caller(actor) {
+            Ok(
+                HostCaller::Panel { workspace_id, .. }
+                | HostCaller::External {
+                    workspace_id: Some(workspace_id),
+                },
+            ) => Ok(workspace_id),
+            Ok(HostCaller::External { workspace_id: None }) => {
+                Err("Create a workspace in the Horizon window before using cast")
+            }
+            Err(HostCallerError::SessionNotOpen) => {
+                Err("Select or create a session in the Horizon window before using cast")
+            }
+            Err(HostCallerError::CallerUnavailable) => Err("Calling agent is no longer available"),
+        }
+    }
+
     fn apply_claimed_cast_request(&mut self, item: ClaimedCastRequest, ctx: &egui::Context) {
         if item.request.deadline_at_millis <= manifest::now_millis() {
             self.write_cast_answer(CastAnswer::new(
@@ -50,15 +72,13 @@ impl HorizonApp {
             ));
             return;
         }
-        let Some(actor) = actor_panel(&self.board, &item.request.actor) else {
-            self.write_cast_answer(CastAnswer::new(
-                item.root,
-                item.request,
-                CastOutcome::failed("Calling agent is no longer available"),
-            ));
-            return;
+        let workspace = match self.resolve_cast_workspace(&item.request.actor) {
+            Ok(workspace) => workspace,
+            Err(message) => {
+                self.write_cast_answer(CastAnswer::new(item.root, item.request, CastOutcome::failed(message)));
+                return;
+            }
         };
-        let workspace = actor.workspace_id;
         match &item.request.operation {
             CastOperation::Paired => self.dispatch_paired_request(item, ctx),
             CastOperation::Forget { receiver_id } => {
@@ -138,12 +158,15 @@ impl HorizonApp {
     fn finish_async_cast_request(&mut self, item: ClaimedCastRequest, ctx: &egui::Context, error: Option<String>) {
         let outcome = if self.browser_host_retiring() {
             CastOutcome::failed(HOST_RETIRING.1)
-        } else if let Some(actor) = actor_panel(&self.board, &item.request.actor) {
-            let mut snapshot = self.cast_snapshot(actor.workspace_id, ctx);
-            snapshot.error = error;
-            snapshot
         } else {
-            CastOutcome::failed("Calling agent is no longer available")
+            match self.resolve_cast_workspace(&item.request.actor) {
+                Ok(workspace) => {
+                    let mut snapshot = self.cast_snapshot(workspace, ctx);
+                    snapshot.error = error;
+                    snapshot
+                }
+                Err(message) => CastOutcome::failed(message),
+            }
         };
         ctx.request_repaint();
         self.write_cast_answer(CastAnswer::new(item.root, item.request, outcome));
@@ -814,5 +837,36 @@ pub(super) mod tests {
         )
         .expect("enqueue outsider");
         assert!(await_response(&outsider).error.is_some());
+
+        // External MCP caller scopes to the active workspace without granting application approval.
+        let external = horizon_core::browser::manifest::cast::enqueue_at(
+            root.path(),
+            manifest::AgentIdentity::new("horizon:external:extsession1", Some(manifest::host_instance())),
+            CastOperation::Sources,
+            Duration::from_secs(5),
+        )
+        .expect("enqueue external");
+        let external_sources = await_response(&external);
+        assert!(external_sources.error.is_none());
+        assert!(
+            external_sources
+                .sources
+                .iter()
+                .any(|s| s.source == CastSource::Workspace { id: "second".into() }),
+            "external caller resolves to the active workspace: {external_sources:?}"
+        );
+        assert!(
+            !external_sources
+                .sources
+                .iter()
+                .any(|s| s.source == CastSource::Workspace { id: "first".into() })
+        );
+        assert!(
+            external_sources
+                .sources
+                .iter()
+                .find(|s| matches!(s.source, CastSource::Application {}))
+                .is_some_and(|s| s.requires_user_approval)
+        );
     }
 }

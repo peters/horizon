@@ -1,28 +1,36 @@
 ---
-applyTo: "crates/horizon-core/src/browser/manifest/cast.rs,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/app/casting/**,crates/horizon-ui/src/app/settings/remote_devices.rs"
+applyTo: "crates/horizon-core/src/browser/manifest/cast.rs,crates/horizon-core/src/browser/manifest/live_host.rs,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/app/casting/**,crates/horizon-ui/src/app/settings/remote_devices.rs"
 ---
 
 # Linux casting
 
-Two inputs cross this boundary:
+Three inputs cross this boundary:
 
-- The `cast` request of a workspace agent, including `operation`, `receiver_id`,
+- The `cast` request of a caller, which contains `operation`, `receiver_id`,
   `source`, `orientation`, `resolution` and pairing `pin`.
+- Each live-host lease file in `<horizon-home>/runtime/live-hosts/`.
 - Local-network receiver advertisements and protocol replies processed by
   `castctl-airplay`.
 
-Both inputs are untrusted.
+All three inputs are untrusted.
 
 ## What Horizon guarantees
 
 - **Linux only.** Non-Linux builds refuse `cast` calls in
-  `crates/horizon-ui/src/mcp.rs` (`dispatch_cast_at`) before enqueueing any
-  request file and omit the Linux casting UI.
-- **Workspace-scoped agent identity and bounded queue.** `enqueue_at` in
-  `crates/horizon-core/src/browser/manifest/cast.rs` requires a Horizon-injected
-  workspace-scoped actor and valid `host_instance`, enforces
+  `crates/horizon-ui/src/mcp.rs` (`dispatch_cast_for_at` and `dispatch_cast_at`)
+  before any file is queued, and omit the Linux casting UI.
+- **Workspace-scoped agent identity, live-host discovery and bounded queue.**
+  `enqueue_at` in `crates/horizon-core/src/browser/manifest/cast.rs` requires a
+  workspace-scoped `horizon:` actor and a valid `host_instance`, enforces
   `MAX_PENDING_REQUESTS`, and isolates requests and results by `request_id`,
-  `actor` and `host_instance`.
+  `actor` and `host_instance`. Board agent panels and local `Shell` or `Command`
+  panels use their injected host instance and resolve to their own workspace; an
+  external local MCP session without a panel actor adopts the single live host
+  from the private `0700` `<horizon-home>/runtime/live-hosts/` directory (checked
+  with `O_NOFOLLOW | O_NONBLOCK`, `0600` regular-file ownership,
+  `MAX_RECORD_BYTES` and process liveness in
+  `crates/horizon-core/src/browser/manifest/live_host.rs`) and refuses when zero
+  or multiple Horizon windows run.
 - **PIN handling and cancellation.** `CastOperation::Pair` zeroizes `pin` on
   `Drop` and omits it from `Debug`. `PendingCastRequest` in
   `crates/horizon-ui/src/mcp.rs` cancels any unclaimed request file (including

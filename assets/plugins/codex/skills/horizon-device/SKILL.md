@@ -22,10 +22,13 @@ Use the public `device_panel` MCP tool for viewer lifecycle. Call
 `operation: "list"` to discover panels in the caller's workspace. Create a
 task-owned viewer with `operation: "create"` and the fixture's numeric loopback
 `endpoint` (IP and nonzero port); retain its returned `panel_id`. This requires
-a Horizon-launched agent and a supporting host. The tool does not provision a
-desktop or forward input. The source checkout's `scripts/device-smoke/README.md`
-describes the isolated fixture; launch it with `--native-view` and use its
-`vnc_address`, not a browser URL.
+a supporting Horizon host: an agent in a Horizon panel (agent, Shell, or
+Command) uses that panel's workspace and host, and an external local MCP session
+uses the active workspace when one Horizon window runs in the same Horizon home
+(when multiple Horizon windows run, start the agent inside the target window).
+The tool does not provision a desktop or forward input. The source checkout's
+`scripts/device-smoke/README.md` describes the isolated fixture; launch it with
+`--native-view` and use its `vnc_address`, not a browser URL.
 
 A VNC server on another machine's loopback is reached with optional `ssh` in
 create: `{ "host": "lab", "user": "deploy", "port": 2222 }` (user and port

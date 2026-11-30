@@ -31,13 +31,16 @@ pub(super) const HOST_RETIRING: (&str, &str) = (
 );
 
 impl HorizonApp {
+    /// Whether the process is shutting down, rather than replacing its board
+    /// for a session switch.
+    pub(super) const fn is_shutting_down(&self) -> bool {
+        self.shutdown_progress.is_some() || self.exit_cleanup_complete
+    }
+
     /// Whether the board is being torn down, for an exit or a session switch:
     /// no request applies to it any more.
     pub(super) fn browser_host_retiring(&self) -> bool {
-        self.shutdown_progress.is_some()
-            || self.pending_session_switch.is_some()
-            || self.exit_cleanup_complete
-            || self.browser_create_host.io.applying_stale()
+        self.is_shutting_down() || self.pending_session_switch.is_some() || self.browser_create_host.io.applying_stale()
     }
 
     /// Ends what the board was asked for before an exit or a session switch
