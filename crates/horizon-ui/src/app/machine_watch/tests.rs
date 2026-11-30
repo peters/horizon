@@ -1,0 +1,495 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use egui::RawInput;
+use horizon_core::machine_watch::{MachineWatch, MachineWatchLink, WatchRefusal, WatchedAgentState};
+use horizon_core::notify::{Notice, Sink};
+use horizon_core::{
+    NotificationSetting, PanelKind, RemoteHost, RemoteHostSources, RemoteHostStatus, RuntimeState, SshConnection,
+    SshConnectionStatus, StartupDecision,
+};
+
+use crate::app::notify::Notifications;
+use crate::app::test_support::{raw_input, run_app_frame_with_input, test_app_with_startup};
+
+use super::MachineWatchController;
+
+#[derive(Clone, Default)]
+struct RecordingSink(Arc<Mutex<Vec<String>>>);
+
+impl RecordingSink {
+    fn notices(&self) -> Vec<String> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl Sink for RecordingSink {
+    fn send(&self, notice: Notice) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).push(notice.body);
+    }
+}
+
+fn ephemeral() -> StartupDecision {
+    StartupDecision::Ephemeral {
+        runtime_state: Box::new(RuntimeState::default()),
+    }
+}
+
+fn registered_host(name: &str) -> RemoteHost {
+    RemoteHost {
+        label: name.to_owned(),
+        ssh_connection: SshConnection {
+            host: "127.0.0.1".to_owned(),
+            port: Some(2222),
+            user: Some("root".to_owned()),
+            identity_file: Some("/tmp/fake-key".to_owned()),
+            extra_args: vec![
+                "-o".to_owned(),
+                "IdentitiesOnly=yes".to_owned(),
+                "-o".to_owned(),
+                "IdentityAgent=none".to_owned(),
+                "-o".to_owned(),
+                "UserKnownHostsFile=/tmp/fake-kh".to_owned(),
+            ],
+            ..SshConnection::default()
+        },
+        sources: RemoteHostSources {
+            machines_file: true,
+            ssh_config: false,
+            tailscale: false,
+        },
+        status: RemoteHostStatus::Online,
+        last_seen_secs: None,
+        os: None,
+        hostname: None,
+        tags: Vec::new(),
+        ips: Vec::new(),
+        default_folder: Some("/workspace/repo".to_owned()),
+        machine_facts: None,
+    }
+}
+
+fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if cond() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+#[test]
+fn zero_threads_and_zero_repaints_when_catalog_has_no_registered_machines() {
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    let repaints = Arc::new(AtomicUsize::new(0));
+    let repaints_cb = Arc::clone(&repaints);
+    ctx.set_request_repaint_callback(move |_| {
+        repaints_cb.fetch_add(1, Ordering::Relaxed);
+    });
+
+    app.poll_machine_watch(&ctx);
+    app.poll_machine_watch(&ctx);
+
+    assert!(app.machine_watch.worker.is_none());
+    assert_eq!(app.machine_watch.watch.active_reader_count(), 0);
+    assert_eq!(repaints.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn open_watched_machine_session_attaches_once_and_re_focuses_on_second_click() {
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+    app.remote_hosts_catalog.hosts.push(registered_host("gpu-box"));
+
+    assert!(app.open_watched_machine_session("gpu-box", "Bad Name", &ctx).is_none());
+
+    let first = app
+        .open_watched_machine_session("gpu-box", "build", &ctx)
+        .expect("opens new tmux attach panel");
+    assert_eq!(app.board.panels.len(), 1);
+    let panel = app.board.panel(first).expect("panel");
+    assert_eq!(panel.kind, PanelKind::Ssh);
+    assert_eq!(panel.machine(), Some("gpu-box"));
+    assert_eq!(panel.machine_session(), None);
+    assert!(panel.attaches_a_tmux_session());
+    assert_eq!(
+        panel.ssh_connection.as_ref().and_then(|c| c.remote_command.as_deref()),
+        Some("tmux -u new-session -A -s build \\; set-option status off")
+    );
+    assert!(app.open_machine_sessions_for("gpu-box").contains("build"));
+
+    // Create another workspace/panel and shift focus away, then re-click `build`.
+    let second_ws = app.board.create_workspace("other");
+    let other_panel = app
+        .board
+        .create_panel(
+            horizon_core::PanelOptions {
+                kind: PanelKind::Device,
+                command: Some("127.0.0.1:5900".to_owned()),
+                ..horizon_core::PanelOptions::default()
+            },
+            second_ws,
+        )
+        .expect("other panel");
+    app.board.focus(other_panel);
+    assert_eq!(app.board.focused, Some(other_panel));
+
+    let focused = app
+        .open_watched_machine_session("gpu-box", "build", &ctx)
+        .expect("focuses existing panel");
+    assert_eq!(focused, first);
+    assert_eq!(app.board.panels.len(), 2, "must not open a duplicate panel");
+    assert_eq!(app.board.focused, Some(first));
+}
+
+#[cfg(unix)]
+fn write_mock_ssh_script(dir: &std::path::Path, trigger_path: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let script_path = dir.join("mock-ssh.sh");
+    std::fs::write(
+        &script_path,
+        format!(
+            r"#!/bin/sh
+cat >/dev/null
+printf 'HZ\t1\nS\tagent-unattached\nS\tagent-attached\n'
+printf 'P\t%%0\tagent-unattached\tclaude\t/workspace/a\t\tworking\n'
+printf 'P\t%%1\tagent-attached\tclaude\t/workspace/b\t\tworking\nZ\n'
+while [ ! -f '{trigger}' ]; do sleep 0.05; done
+printf 'HZ\t1\nS\tagent-unattached\nS\tagent-attached\n'
+printf 'P\t%%0\tagent-unattached\tclaude\t/workspace/a\t\tblocked\n'
+printf 'P\t%%1\tagent-attached\tclaude\t/workspace/b\t\tblocked\nZ\n'
+exec sleep 30
+",
+            trigger = trigger_path.display()
+        ),
+    )
+    .expect("write mock ssh");
+    std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    script_path
+}
+
+#[cfg(unix)]
+#[test]
+fn unfocused_notifications_fire_for_unattached_sessions_skip_attached_and_run_in_undrawn_pass() {
+    let (temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+
+    let trigger_path = temp.path().join("trigger");
+    let script_path = write_mock_ssh_script(temp.path(), &trigger_path);
+
+    let watch = Arc::new(MachineWatch::with_program_and_delay(
+        script_path.display().to_string(),
+        |_| Duration::from_millis(50),
+    ));
+    let sink = RecordingSink::default();
+    app.notifications = Notifications::with_sink(Box::new(sink.clone()));
+    app.machine_watch = MachineWatchController::with_watch(Arc::clone(&watch));
+    app.remote_hosts_catalog.hosts.push(registered_host("gpu-box"));
+
+    // Attach a local panel to `agent-attached` so only `agent-unattached` notifies.
+    let _attached = app
+        .open_watched_machine_session("gpu-box", "agent-attached", &ctx)
+        .expect("attach panel");
+
+    // Run one normal frame so `undrawn` records its frame mark.
+    let mut frame_input = raw_input([1200.0, 800.0], None);
+    frame_input.focused = false;
+    let _ = run_app_frame_with_input(&ctx, &mut app, frame_input);
+
+    wait_until("initial Working snapshot arrives", || {
+        watch.snapshot().machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Connected)
+    });
+    app.poll_machine_watch(&ctx);
+    assert!(sink.notices().is_empty());
+
+    // Now trigger both sessions to `blocked` (NeedsYou) while the window is
+    // unfocused and undrawn (logic_pass).
+    std::fs::write(&trigger_path, b"go").expect("trigger");
+    wait_until("NeedsYou snapshot arrives", || {
+        watch
+            .snapshot()
+            .sessions("gpu-box")
+            .iter()
+            .find(|s| s.name == "agent-unattached")
+            .and_then(|s| s.agent.as_ref())
+            .is_some_and(|a| a.state == WatchedAgentState::NeedsYou)
+    });
+
+    // Run undrawn logic pass with unfocused input.
+    let unfocused = RawInput {
+        focused: false,
+        time: Some(ctx.input(|i| i.time)),
+        ..RawInput::default()
+    };
+    let _ = ctx.run_logic(&unfocused, |ctx| app.logic_pass(ctx));
+    assert!(
+        app.notifications.waiting(),
+        "undrawn logic_pass must queue notification for unattached watched agent"
+    );
+
+    // Flush the 2s notification group window.
+    let future = Instant::now() + horizon_core::notify::GROUP + Duration::from_millis(50);
+    app.notifications.poll(false, future, &ctx);
+    assert_eq!(
+        sink.notices(),
+        vec!["gpu-box \u{00B7} agent-unattached needs you".to_owned()],
+        "must notify for unattached session and suppress duplicate for attached session"
+    );
+
+    // Turning off `watch_machine_sessions` stops all readers cleanly.
+    app.template_config.features.watch_machine_sessions = false;
+    app.poll_machine_watch(&ctx);
+    wait_until("readers stopped when feature disabled", || {
+        watch.active_reader_count() == 0 && watch.snapshot().machines.is_empty()
+    });
+
+    // NotificationSetting::Off suppresses remote notifications even when unfocused.
+    app.template_config.features.notifications = NotificationSetting::Off;
+    app.note_panel_changes(
+        vec![(
+            "gpu-box \u{00B7} agent-unattached".to_owned(),
+            horizon_core::ChangeKind::NeedsYou,
+        )],
+        &ctx,
+    );
+    assert!(!app.notifications.waiting());
+}
+
+#[cfg(unix)]
+fn write_reconnect_ssh_script(
+    dir: &std::path::Path,
+    drop_trigger: &std::path::Path,
+    reconnect_trigger: &std::path::Path,
+) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let script_path = dir.join("mock-reconnect-ssh.sh");
+    let count_path = dir.join("connect-count");
+    std::fs::write(
+        &script_path,
+        format!(
+            r"#!/bin/sh
+cat >/dev/null
+if [ ! -f '{count}' ]; then
+  printf '1' > '{count}'
+  printf 'HZ\t1\nS\tblocked-job\nS\tworking-job\n'
+  printf 'P\t%%0\tblocked-job\tclaude\t/workspace/a\t\tblocked\n'
+  printf 'P\t%%1\tworking-job\tcodex\t/workspace/b\t{spinner} Working | b\t\nZ\n'
+  while [ ! -f '{drop}' ]; do sleep 0.02; done
+  exit 255
+fi
+while [ ! -f '{reconnect}' ]; do sleep 0.02; done
+printf 'HZ\t1\nS\tblocked-job\nS\tworking-job\n'
+printf 'P\t%%0\tblocked-job\tclaude\t/workspace/a\t\tblocked\n'
+printf 'P\t%%1\tworking-job\tcodex\t/workspace/b\tb\t\nZ\n'
+exec sleep 30
+",
+            count = count_path.display(),
+            spinner = '\u{280B}',
+            drop = drop_trigger.display(),
+            reconnect = reconnect_trigger.display(),
+        ),
+    )
+    .expect("write reconnect mock ssh");
+    std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    script_path
+}
+
+#[cfg(unix)]
+#[test]
+fn reconnect_after_offline_deduplicates_needs_you_and_notifies_working_to_done_once() {
+    let (temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+
+    let drop_trigger = temp.path().join("drop");
+    let reconnect_trigger = temp.path().join("reconnect");
+    let script_path = write_reconnect_ssh_script(temp.path(), &drop_trigger, &reconnect_trigger);
+
+    let watch = Arc::new(MachineWatch::with_program_and_delay(
+        script_path.display().to_string(),
+        |_| Duration::from_millis(40),
+    ));
+    let sink = RecordingSink::default();
+    app.notifications = Notifications::with_sink(Box::new(sink.clone()));
+    app.machine_watch = MachineWatchController::with_watch(Arc::clone(&watch));
+    app.remote_hosts_catalog.hosts.push(registered_host("gpu-box"));
+
+    let mut unfocused_frame = raw_input([1200.0, 800.0], None);
+    unfocused_frame.focused = false;
+    let _ = run_app_frame_with_input(&ctx, &mut app, unfocused_frame);
+
+    wait_until("initial blocked and working sessions arrive", || {
+        watch.snapshot().machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Connected)
+    });
+    app.poll_machine_watch(&ctx);
+    let flush_1 = Instant::now() + horizon_core::notify::GROUP + Duration::from_millis(50);
+    app.notifications.poll(false, flush_1, &ctx);
+    assert_eq!(
+        sink.notices(),
+        vec!["gpu-box \u{00B7} blocked-job needs you".to_owned()],
+        "initial NeedsYou notifies once"
+    );
+
+    // Drop the SSH connection so the machine transitions to Offline.
+    std::fs::write(&drop_trigger, b"drop").expect("drop trigger");
+    wait_until("machine transitions to Offline", || {
+        watch.snapshot().machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Offline)
+    });
+    app.poll_machine_watch(&ctx);
+    assert!(watch.snapshot().sessions("gpu-box").is_empty());
+
+    // Reconnect: blocked-job is still NeedsYou (must NOT re-notify), while
+    // working-job finished offline (must transition to Done and notify once).
+    std::fs::write(&reconnect_trigger, b"reconnect").expect("reconnect trigger");
+    wait_until("machine reconnects with Done working-job", || {
+        let snap = watch.snapshot();
+        snap.machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Connected)
+            && snap
+                .sessions("gpu-box")
+                .iter()
+                .find(|s| s.name == "working-job")
+                .and_then(|s| s.agent.as_ref())
+                .is_some_and(|a| a.state == WatchedAgentState::Done)
+    });
+    app.poll_machine_watch(&ctx);
+    let flush_2 = flush_1 + horizon_core::notify::GROUP + Duration::from_millis(50);
+    app.notifications.poll(false, flush_2, &ctx);
+    assert_eq!(
+        sink.notices(),
+        vec![
+            "gpu-box \u{00B7} blocked-job needs you".to_owned(),
+            "gpu-box \u{00B7} working-job is done".to_owned(),
+        ],
+        "reconnect must not duplicate NeedsYou and must emit Done once for working-job"
+    );
+}
+
+#[cfg(unix)]
+fn write_refusal_retry_ssh_script(
+    dir: &std::path::Path,
+    attempts_path: &std::path::Path,
+    release_second_path: &std::path::Path,
+) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let script_path = dir.join("mock-refusal-retry-ssh.sh");
+    std::fs::write(
+        &script_path,
+        format!(
+            r#"#!/bin/sh
+cat >/dev/null
+printf 'x\n' >> '{attempts}'
+n=$(wc -l < '{attempts}' | tr -d ' ')
+if [ "$n" = "2" ]; then
+  while [ ! -f '{release}' ]; do sleep 0.02; done
+fi
+printf 'Permission denied (publickey).\n' >&2
+exit 255
+"#,
+            attempts = attempts_path.display(),
+            release = release_second_path.display(),
+        ),
+    )
+    .expect("write refusal retry mock ssh");
+    std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    script_path
+}
+
+#[cfg(unix)]
+fn attempt_count(path: &std::path::Path) -> usize {
+    std::fs::read_to_string(path).map_or(0, |contents| contents.lines().count())
+}
+
+#[cfg(unix)]
+#[test]
+fn permanent_refusal_retries_only_once_while_same_ssh_panel_stays_connected() {
+    let (temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+
+    let attempts_path = temp.path().join("attempts");
+    let release_second = temp.path().join("release-second");
+    let script_path = write_refusal_retry_ssh_script(temp.path(), &attempts_path, &release_second);
+
+    let watch = Arc::new(MachineWatch::with_program_and_delay(
+        script_path.display().to_string(),
+        |_| Duration::from_millis(25),
+    ));
+    app.machine_watch = MachineWatchController::with_watch(Arc::clone(&watch));
+    app.remote_hosts_catalog.hosts.push(registered_host("gpu-box"));
+
+    let panel_id = app
+        .open_watched_machine_session("gpu-box", "shell", &ctx)
+        .expect("open ssh panel");
+    app.board.panel_mut(panel_id).expect("ssh panel").ssh_status = Some(SshConnectionStatus::Connecting);
+
+    app.poll_machine_watch(&ctx);
+    wait_until("initial AuthFailed refusal", || {
+        watch.snapshot().machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Refused(WatchRefusal::AuthFailed))
+    });
+    app.poll_machine_watch(&ctx);
+    assert_eq!(attempt_count(&attempts_path), 1);
+    assert!(app.machine_watch.retried_refusals.is_empty());
+
+    // Once the interactive SSH panel connects, the controller retries exactly once.
+    app.board.panel_mut(panel_id).expect("ssh panel").ssh_status = Some(SshConnectionStatus::Connected);
+    app.poll_machine_watch(&ctx);
+    wait_until("retry transitions to Connecting", || {
+        attempt_count(&attempts_path) == 2
+            && watch.snapshot().machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Connecting)
+    });
+
+    // Polling while the retry is in flight (`Connecting`) must keep the retry guard.
+    app.poll_machine_watch(&ctx);
+    app.poll_machine_watch(&ctx);
+    assert!(app.machine_watch.retried_refusals.contains("gpu-box"));
+
+    // Letting the retry fail back to `Refused(AuthFailed)` must NOT re-trigger while
+    // the same SSH panel stays `Connected`.
+    std::fs::write(&release_second, b"go").expect("release second attempt");
+    wait_until("second attempt fails back to AuthFailed", || {
+        watch.snapshot().machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Refused(WatchRefusal::AuthFailed))
+    });
+    for _ in 0..5 {
+        app.poll_machine_watch(&ctx);
+    }
+    std::thread::sleep(Duration::from_millis(150));
+    app.poll_machine_watch(&ctx);
+    assert_eq!(
+        attempt_count(&attempts_path),
+        2,
+        "Refused -> Retry -> Connecting -> Refused while the same panel stays connected must send only one Retry"
+    );
+
+    // Disconnecting the SSH panel clears the guard; reconnecting arms one fresh retry.
+    app.board.panel_mut(panel_id).expect("ssh panel").ssh_status = Some(SshConnectionStatus::Disconnected);
+    app.poll_machine_watch(&ctx);
+    assert!(!app.machine_watch.retried_refusals.contains("gpu-box"));
+
+    let version_before = watch.snapshot().version;
+    app.board.panel_mut(panel_id).expect("ssh panel").ssh_status = Some(SshConnectionStatus::Connected);
+    app.poll_machine_watch(&ctx);
+    wait_until("third attempt runs after panel disconnect and reconnect", || {
+        let snap = watch.snapshot();
+        snap.version >= version_before + 2
+            && attempt_count(&attempts_path) == 3
+            && snap.machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Refused(WatchRefusal::AuthFailed))
+    });
+    for _ in 0..3 {
+        app.poll_machine_watch(&ctx);
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    app.poll_machine_watch(&ctx);
+    assert_eq!(
+        attempt_count(&attempts_path),
+        3,
+        "re-armed retry must also fire at most once while connected"
+    );
+}

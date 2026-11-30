@@ -631,3 +631,32 @@ fn general_tab_renders_desktop_notifications_and_missing_program_note() {
     let parsed = Config::from_yaml(editor_yaml).expect("valid yaml");
     assert_eq!(parsed.features.notifications, horizon_core::NotificationSetting::Off);
 }
+
+#[test]
+fn general_tab_toggles_watch_machine_sessions_setting() {
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+    let viewport = [1200.0_f32, 1400.0];
+
+    assert!(app.template_config.features.watch_machine_sessions);
+
+    app.toggle_settings();
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let output = window_frame(&ctx, &mut app, viewport, Vec::new());
+
+    let toggle = find_text(&output, "Watch remote tmux sessions").expect("watch toggle");
+    let _ = window_frame(
+        &ctx,
+        &mut app,
+        viewport,
+        vec![egui::Event::PointerMoved(toggle.center())],
+    );
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(toggle.center()));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+
+    assert!(!app.template_config.features.watch_machine_sessions);
+    let editor_yaml = &app.settings.as_ref().expect("settings open").buffer;
+    let parsed = Config::from_yaml(editor_yaml).expect("valid yaml");
+    assert!(!parsed.features.watch_machine_sessions);
+}

@@ -130,6 +130,29 @@ impl HorizonApp {
         }
     }
 
+    /// Queues desktop notifications for pre-labeled `(label, ChangeKind)`
+    /// transitions (such as watched remote `tmux` agent sessions) while no
+    /// Horizon window has desktop focus.
+    pub(in crate::app) fn note_panel_changes(
+        &mut self,
+        changes: impl IntoIterator<Item = (String, ChangeKind)>,
+        ctx: &egui::Context,
+    ) {
+        let setting = self.template_config.features.notifications;
+        if !setting.speaks() || window_in_front(ctx) {
+            return;
+        }
+        let now = Instant::now();
+        for (panel, kind) in changes {
+            let change = Change {
+                panel,
+                workspace: None,
+                kind,
+            };
+            self.notifications.note_change(change, setting, now);
+        }
+    }
+
     /// The name of the workspace of `panel`, when the panel is on the board.
     fn workspace_name(&self, panel: PanelId) -> Option<String> {
         let workspace = self.board.panel_workspace_id(panel)?;

@@ -176,6 +176,28 @@ guarantee that the code gives, and what the code does not guarantee.
     a probed host-key fingerprint must be verified out of band; a process of
     the same operating-system user can read private files or write requests;
     local view controls do not reduce VNC wire bandwidth.
+- [`machine-watch`](trust-boundaries/machine-watch.md)
+  - Untrusted: every stdout and stderr byte returned by the per-machine `ssh`
+    watcher child, including `tmux` session names, pane commands, folders,
+    titles, `@horizon_state` values, `ps` command lines, and bottom screen rows.
+  - Guarantees: `WatchTarget` pins `BatchMode=yes`, `ConnectTimeout=10`,
+    `ServerAliveInterval=15`, `ServerAliveCountMax=3`, omits `-t`, pins `-i` /
+    `IdentitiesOnly=yes` / `IdentityAgent=none` / `UserKnownHostsFile`, rejects
+    unsafe SSH options, invokes the single word `sh` (`REMOTE_PROGRAM`), and
+    streams constant `REMOTE_TEXT` on stdin; `parse_report` and the reader
+    enforce `WATCH_FORMAT_VERSION` (`1`), `MAX_LINE_BYTES` (`8192`),
+    `MAX_REPORT_BYTES` (`262144`), `MAX_REPORT_LINES` (`768`), `MAX_SESSIONS`
+    (`64`), `MAX_PANES` (`64`), `MAX_ROWS` (`6`), `MAX_COMMAND_LINES` (`3`),
+    `MAX_WATCHED_MACHINES` (`8`), and `MAX_REFUSAL_BYTES` (`1024`), dropping
+    malformed reports whole and malformed session names via
+    `validate_session_name`; raw screen rows, titles, and `ps` args never enter
+    `MachineWatchSnapshot`; reconcile and teardown (`STOP_TIMEOUT = 5` s) stay
+    off the UI thread; 1-click attach uses only the validated session name in
+    `tmux -u new-session -A -s <session> \; set-option status off`; unfocused
+    remote notifications flow through `HorizonApp::note_panel_changes`.
+  - Does not guarantee: truthfulness of remote state claims, visibility of
+    processes outside `tmux`, latency below `WATCH_INTERVAL_SECS` (`2` s), or
+    isolation from another same-user local process.
 - [`mobile-session`](trust-boundaries/mobile-session.md)
   - Untrusted: the phone screen XML and JSON responses from the device cloud,
     the app file or upload URL, and CLI arguments (`--local`,
