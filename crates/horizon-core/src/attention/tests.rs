@@ -173,6 +173,42 @@ fn title_claims_drive_attention_and_yield_to_hook_ledgers() {
 }
 
 #[test]
+fn title_exit_and_empty_title_clear_pending_settle() {
+    const LAUNCH: i64 = 1_000;
+    let mut board = AttentionBoard::default();
+    board.observe_title("exiting", LAUNCH, TitleState::Plain, LAUNCH + 1);
+    board.observe_title("exiting", LAUNCH, TitleState::Working, LAUNCH + 10);
+    board.observe_title("exiting", LAUNCH, TitleState::Plain, LAUNCH + 20);
+    assert!(board.has_pending_settle());
+
+    // Child exits 50ms into the 400ms settle window while focused: pending
+    // settle clears immediately and focused exit settles to Idle.
+    assert!(board.note_title_exit("exiting", true, LAUNCH + 70));
+    assert!(!board.has_pending_settle());
+    assert_eq!(board.state("exiting"), Attention::Idle);
+
+    // Unfocused exit closes an open turn into Done and clears pending settle.
+    board.observe_title("unfocused", LAUNCH, TitleState::Plain, LAUNCH + 1);
+    board.observe_title("unfocused", LAUNCH, TitleState::Working, LAUNCH + 10);
+    board.observe_title("unfocused", LAUNCH, TitleState::Plain, LAUNCH + 20);
+    assert!(board.has_pending_settle());
+    assert!(board.note_title_exit("unfocused", false, LAUNCH + 50));
+    assert!(!board.has_pending_settle());
+    assert_eq!(board.state("unfocused"), Attention::Done);
+
+    // Empty title while child stays alive still finishes settling at 400ms.
+    board.observe_title("cleared", LAUNCH, TitleState::Plain, LAUNCH + 1);
+    board.observe_title("cleared", LAUNCH, TitleState::Working, LAUNCH + 10);
+    board.observe_title("cleared", LAUNCH, TitleState::Plain, LAUNCH + 20);
+    assert!(board.has_pending_settle());
+    assert!(!board.settle_title("cleared", false, LAUNCH + 100));
+    assert!(board.has_pending_settle());
+    assert!(board.settle_title("cleared", false, LAUNCH + 20 + TITLE_SETTLE_MILLIS));
+    assert!(!board.has_pending_settle());
+    assert_eq!(board.state("cleared"), Attention::Done);
+}
+
+#[test]
 fn heaviest_waiting_summary_and_jump_ordering_prioritize_needs_you_then_oldest_done() {
     assert_eq!(
         Attention::heaviest([Attention::Idle, Attention::Working, Attention::Background]),

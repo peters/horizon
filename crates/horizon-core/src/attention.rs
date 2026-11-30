@@ -312,6 +312,50 @@ impl AttentionBoard {
         self.state(panel) != before
     }
 
+    /// Advances an existing plain-title settle window when `panel` temporarily
+    /// reports an empty terminal title without changing the claimed title state.
+    pub fn settle_title(&mut self, panel: &str, focused: bool, now_millis: i64) -> bool {
+        let before = self.state(panel);
+        let outcome = self.panels.get_mut(panel).and_then(|held| {
+            if held.hooked || !held.title.claim.settle(now_millis) || !held.title.claim.answers() {
+                return None;
+            }
+            let (turn_state, ended_at) = ledger_outcome(held.title.claim.ledger());
+            Some((turn_state, ended_at, held.title.claim.ledger().background_tasks))
+        });
+        if let Some((turn_state, ended_at, background_tasks)) = outcome {
+            if let Some(held) = self.panels.get_mut(panel) {
+                held.apply(turn_state, ended_at, background_tasks);
+            }
+            if focused {
+                let _ = self.note_focused(panel, now_millis);
+            }
+        }
+        self.state(panel) != before
+    }
+
+    /// Clears any pending title settle window and closes any open title turn
+    /// when the child process of `panel` exits.
+    pub fn note_title_exit(&mut self, panel: &str, focused: bool, now_millis: i64) -> bool {
+        let before = self.state(panel);
+        let outcome = self.panels.get_mut(panel).and_then(|held| {
+            if held.hooked || !held.title.claim.close_on_exit(now_millis) || !held.title.claim.answers() {
+                return None;
+            }
+            let (turn_state, ended_at) = ledger_outcome(held.title.claim.ledger());
+            Some((turn_state, ended_at, held.title.claim.ledger().background_tasks))
+        });
+        if let Some((turn_state, ended_at, background_tasks)) = outcome {
+            if let Some(held) = self.panels.get_mut(panel) {
+                held.apply(turn_state, ended_at, background_tasks);
+            }
+            if focused {
+                let _ = self.note_focused(panel, now_millis);
+            }
+        }
+        self.state(panel) != before
+    }
+
     /// Records the working indicator of a panel whose launch has no active
     /// ledger or title claim.
     pub fn observe_working(&mut self, panel: &str, working: bool, focused: bool, now_millis: i64) -> bool {

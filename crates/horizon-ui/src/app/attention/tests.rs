@@ -7,6 +7,7 @@ use horizon_core::{Attention, PanelId, PanelKind, PanelOptions, Waiting};
 use crate::app::test_support::{
     raw_input, run_app_frame, run_app_frame_with_input, test_app, test_app_with_config_and_startup,
 };
+use crate::test_egui::DiscardTextures;
 
 const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -416,4 +417,105 @@ fn background_worker_poll_publishes_hook_changes_without_ui_frames() {
         app.apply_attention_reads(&ctx);
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn exiting_codex_panel_within_settle_window_clears_pending_settle_without_repaint_loop() {
+    let (temp, ctx, mut app) = test_app_with_config_and_startup(
+        &horizon_core::Config::default(),
+        horizon_core::StartupDecision::Ephemeral {
+            runtime_state: Box::new(horizon_core::RuntimeState::default()),
+        },
+    );
+    let spin_gate = temp.path().join("spin");
+    let plain_gate = temp.path().join("plain");
+    let exit_gate = temp.path().join("exit");
+    let script = temp.path().join("codex-exit.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '\\033]0;repo\\007'\nwhile [ ! -f '{}' ]; do sleep 0.01; done\nprintf '\\033]0;\\342\\240\\213 repo\\007'\nwhile [ ! -f '{}' ]; do sleep 0.01; done\nprintf '\\033]0;repo\\007'\nwhile [ ! -f '{}' ]; do sleep 0.01; done\n",
+            spin_gate.display(),
+            plain_gate.display(),
+            exit_gate.display(),
+        ),
+    )
+    .expect("script");
+
+    let workspace = app.board.create_workspace("a");
+    let codex = app
+        .board
+        .create_panel(
+            PanelOptions {
+                name: Some("Codex".to_owned()),
+                kind: PanelKind::Codex,
+                command: Some("/bin/sh".to_owned()),
+                args: vec![script.display().to_string()],
+                ..PanelOptions::default()
+            },
+            workspace,
+        )
+        .expect("codex panel");
+    let local = local_id(&app, codex);
+    app.board.focused = Some(codex);
+
+    let wait_title = |app: &mut crate::app::HorizonApp, expected: &str| {
+        let deadline = Instant::now() + PATIENCE;
+        while app.board.panel(codex).expect("panel").terminal_title != expected {
+            assert!(Instant::now() < deadline, "timed out waiting for title {expected:?}");
+            let _ = app.board.process_output();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    wait_title(&mut app, "repo");
+    app.refresh_attention(&ctx);
+
+    std::fs::write(&spin_gate, b"1").expect("spin gate");
+    wait_title(&mut app, "\u{280b} repo");
+    app.refresh_attention(&ctx);
+    assert_eq!(app.panel_attention(&local), Attention::Working);
+
+    std::fs::write(&plain_gate, b"1").expect("plain gate");
+    wait_title(&mut app, "repo");
+    app.refresh_attention(&ctx);
+    assert!(
+        app.attention.has_pending_settle(),
+        "plain title during open turn arms settle timer"
+    );
+
+    // Child exits immediately (< 400ms settle window).
+    std::fs::write(&exit_gate, b"1").expect("exit gate");
+    let exit_deadline = Instant::now() + PATIENCE;
+    while !app.board.panel(codex).expect("panel").child_exited() {
+        assert!(Instant::now() < exit_deadline, "timed out waiting for child exit");
+        let _ = app.board.process_output();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    app.refresh_attention(&ctx);
+    assert!(
+        !app.attention.has_pending_settle(),
+        "child exit must clear pending settle immediately"
+    );
+    assert_eq!(app.panel_attention(&local), Attention::Idle);
+
+    // Subsequent idle frames must settle to no scheduled 400ms repaint loop.
+    let idle_ctx = egui::Context::default();
+    let mut repaint_delay = Duration::ZERO;
+    for _ in 0..8 {
+        let output = idle_ctx
+            .run_ui(egui::RawInput::default(), |_ui| {
+                app.refresh_attention(&idle_ctx);
+            })
+            .discard_textures();
+        repaint_delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        if !repaint_delay.is_zero() {
+            break;
+        }
+    }
+    assert!(
+        repaint_delay > Duration::from_secs(10),
+        "exited Codex panel must not schedule 400ms repaints (got {repaint_delay:?})"
+    );
 }

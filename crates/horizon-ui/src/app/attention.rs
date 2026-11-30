@@ -114,6 +114,12 @@ impl AttentionState {
         self.in_flight
     }
 
+    /// Whether any title-tracked panel currently has an unsettled plain title.
+    #[cfg(test)]
+    pub(in crate::app) fn has_pending_settle(&self) -> bool {
+        self.states.has_pending_settle()
+    }
+
     /// Active quiet notice text, if still before its expiry deadline.
     pub(in crate::app) fn active_notice(&self, now: Instant) -> Option<&str> {
         self.notice
@@ -402,7 +408,22 @@ impl HorizonApp {
         let focused = self.focused_panel_local_id();
         let mut changed = false;
         for panel in &self.board.panels {
-            if !title_reports_state(panel.kind) || panel.child_exited() || panel.terminal_title.is_empty() {
+            if !title_reports_state(panel.kind) {
+                continue;
+            }
+            let is_focused = focused.as_deref() == Some(panel.local_id.as_str());
+            if panel.child_exited() {
+                changed |= self
+                    .attention
+                    .states
+                    .note_title_exit(&panel.local_id, is_focused, now_millis);
+                continue;
+            }
+            if panel.terminal_title.is_empty() {
+                changed |= self
+                    .attention
+                    .states
+                    .settle_title(&panel.local_id, is_focused, now_millis);
                 continue;
             }
             let claimed = title_state(panel.kind, &panel.terminal_title);
@@ -410,7 +431,7 @@ impl HorizonApp {
                 self.attention
                     .states
                     .observe_title(&panel.local_id, panel.launched_at_millis, claimed, now_millis);
-            if focused.as_deref() == Some(panel.local_id.as_str()) {
+            if is_focused {
                 changed |= self.attention.states.note_focused(&panel.local_id, now_millis);
             }
         }

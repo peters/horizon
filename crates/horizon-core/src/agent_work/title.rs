@@ -183,6 +183,17 @@ impl TitleClaim {
         true
     }
 
+    /// Clears any pending plain-title settle timer and closes an open turn as
+    /// [`TurnState::Interrupted`] when the child process exits.
+    pub fn close_on_exit(&mut self, now_millis: i64) -> bool {
+        let had_pending = self.plain_since_millis.take().is_some();
+        if !self.open() {
+            return had_pending;
+        }
+        self.end(TurnState::Interrupted, now_millis);
+        true
+    }
+
     fn become_ready(&mut self, now_millis: i64) {
         if self.ready {
             return;
