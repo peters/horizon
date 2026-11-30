@@ -119,7 +119,7 @@ page scroll, the navigation and the fixed limit of the pointer.
 
 ### 6.2 R2 — a person creates a panel on the host
 
-1. Double-click on empty canvas space inside a workspace.
+1. Press Ctrl and double-click an empty position inside a workspace.
 
    Result: the picker `New Terminal` opens.
 
@@ -138,9 +138,13 @@ page scroll, the navigation and the fixed limit of the pointer.
    Result: the first line is
    `To click this page, open the machine's display in a device panel.` The second
    line is `This panel keeps the browser host that it was created with; a new
-   panel follows the settings.`
+   panel follows the settings.` No local upload advice line appears.
 
-5. A test creates the same panel without the settings entry:
+5. Drag a corner of the panel to make the panel smaller.
+
+   Result: the panel shows no error line, and it scales the page into the area.
+
+6. A test creates the same panel without the settings entry:
 
    ```rust
    let backend = RemoteHostBackend::new("<SSH-TARGET>", Some("mail".to_string()))?;
@@ -150,7 +154,7 @@ page scroll, the navigation and the fixed limit of the pointer.
    Result: `panel.is_remote_host()` is true, and `panel.remote_host_target()`
    gives the SSH target.
 
-6. Call `panel.drain_events()` until `panel.status` is `BrowserStatus::Ready`.
+7. Call `panel.drain_events()` until `panel.status` is `BrowserStatus::Ready`.
 
    Result: `panel.frame_slot.latest()` gives a decoded PNG, and `panel.backend()`
    is the engine of the profile of the host.

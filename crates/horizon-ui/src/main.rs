@@ -50,6 +50,10 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     init_tracing();
+    // Every mode below opens files: a terminal its PTY, a browser host link the
+    // pipes of its `ssh` child, a browser panel more. macOS gives this process
+    // 256 of them, so the limit is raised once here, before the first mode opens one.
+    let _ = horizon_core::raise_limit();
 
     let horizon_home = match HorizonHome::prepare() {
         Ok(home) => home,

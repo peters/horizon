@@ -53,6 +53,20 @@ pub const POINTER_NOTE: &str = "To click this page, open the machine's display i
 pub const KEPT_HOST_NOTE: &str =
     "This panel keeps the browser host that it was created with; a new panel follows the settings.";
 
+/// Narrowest one axis of a browser host content viewport, in CSS pixels.
+/// Matches the `browser_resize` contract enforced by `browserctl-protocol`.
+pub const MIN_VIEWPORT_AXIS: u32 = 320;
+/// Widest one axis of a browser host content viewport, in CSS pixels.
+/// Matches the `browser_resize` contract enforced by `browserctl-protocol`.
+pub const MAX_VIEWPORT_AXIS: u32 = 8_000;
+
+/// `size` with each axis held to [`MIN_VIEWPORT_AXIS`]`..=`[`MAX_VIEWPORT_AXIS`],
+/// the range that a browser host resize accepts.
+#[must_use]
+pub fn clamp_viewport(size: [u32; 2]) -> [u32; 2] {
+    size.map(|axis| axis.clamp(MIN_VIEWPORT_AXIS, MAX_VIEWPORT_AXIS))
+}
+
 /// Why a panel backed by a browser host stopped, as a typed code and a fixed
 /// message. The detail of the host stays in the panel note.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -259,6 +273,20 @@ impl BrowserPanelState {
     #[must_use]
     pub fn is_remote_host(&self) -> bool {
         self.remote_host.is_some()
+    }
+
+    /// The content viewport that this panel asks for a page area of `area`. The
+    /// contract of a browser host takes each axis only between
+    /// [`MIN_VIEWPORT_AXIS`] and [`MAX_VIEWPORT_AXIS`], so a panel of a host
+    /// holds its request to that range and the body scales the frame that comes
+    /// back into the area. A local page takes the area as it is.
+    #[must_use]
+    pub fn requested_viewport(&self, area: (u32, u32)) -> (u32, u32) {
+        if !self.is_remote_host() {
+            return area;
+        }
+        let [width, height] = clamp_viewport([area.0, area.1]);
+        (width, height)
     }
 
     /// The SSH target of the browser host of this panel.

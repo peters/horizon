@@ -3,7 +3,7 @@ use crate::dir_picker::{DirPicker, DirPickerPurpose};
 use horizon_core::{PanelId, PanelOptions, PanelResume, PanelTranscript, PresetConfig, WorkspaceId};
 
 use super::support::preset_panel_options;
-use super::{add_panel_position, inherit_workspace_cwd, workspace_cwd};
+use super::{add_panel_position, workspace_cwd};
 
 /// Newly added agent panels always start a new session. `resume: last` on a
 /// preset only governs how existing panels reconnect when they are restored.
@@ -29,8 +29,8 @@ impl HorizonApp {
         mut options: PanelOptions,
         workspace_id: WorkspaceId,
     ) -> horizon_core::Result<PanelId> {
-        let workspace_cwd = workspace_cwd(&self.board, workspace_id);
-        inherit_workspace_cwd(&mut options, workspace_cwd.as_ref());
+        // The board gives a panel without a directory of its own the directory of
+        // its workspace, on every path that creates one.
         normalize_new_panel_resume(&mut options);
         options.transcript_root.clone_from(&self.transcript_root);
         self.board.create_panel(options, workspace_id)
