@@ -142,6 +142,7 @@ pub struct ShortcutsConfig {
     pub exit_fullscreen_panel: String,
     pub fullscreen_window: String,
     pub search: String,
+    pub next_attention: String,
 }
 
 impl Default for ShortcutsConfig {
@@ -165,6 +166,7 @@ impl Default for ShortcutsConfig {
             exit_fullscreen_panel: "Escape".to_string(),
             fullscreen_window: "Ctrl+Shift+F11".to_string(),
             search: "Ctrl+Shift+F".to_string(),
+            next_attention: "Ctrl+Shift+G".to_string(),
         }
     }
 }
@@ -198,6 +200,7 @@ impl ShortcutsConfig {
             exit_fullscreen_panel: parse_shortcut("exit_fullscreen_panel", &self.exit_fullscreen_panel)?,
             fullscreen_window: parse_shortcut("fullscreen_window", &self.fullscreen_window)?,
             search: parse_shortcut("search", &self.search)?,
+            next_attention: parse_shortcut("next_attention", &self.next_attention)?,
         };
 
         validate_distinct_shortcuts([
@@ -219,6 +222,7 @@ impl ShortcutsConfig {
             ("exit_fullscreen_panel", shortcuts.exit_fullscreen_panel),
             ("fullscreen_window", shortcuts.fullscreen_window),
             ("search", shortcuts.search),
+            ("next_attention", shortcuts.next_attention),
         ])?;
 
         Ok(shortcuts)

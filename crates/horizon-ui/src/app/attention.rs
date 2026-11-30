@@ -1,0 +1,587 @@
+//! The attention state of each agent panel of the board.
+//!
+//! Work ledgers live in the Horizon home, so one ordered worker thread reads
+//! and removes them: a frame reads only the value that the last completed read
+//! published, and the screen working-indicator fallback reads only in-memory
+//! terminal state. A read runs at most every [`INTERVAL`], and the worker asks
+//! for a repaint only when its read differs from the previous one.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
+use std::time::{Duration, Instant};
+
+use horizon_core::agent_work::{TITLE_SETTLE_MILLIS, TurnLedger, WorkStore, title_reports_state, title_state};
+use horizon_core::{Attention, AttentionBoard, AttentionTarget, PanelId, current_unix_millis};
+
+use crate::theme;
+
+use super::HorizonApp;
+
+/// How often the work ledgers of the agent panels are read at most.
+const INTERVAL: Duration = Duration::from_millis(500);
+
+/// How long the quiet notice stays visible when no agent waits.
+const NOTICE_DURATION: Duration = Duration::from_secs(4);
+
+/// What the jump shortcut says when no agent panel waits for the person.
+pub(in crate::app) const NOBODY_WAITS: &str = "No agent needs you.";
+
+/// The ledgers of one read: panel id, persistent local id, and the stored
+/// ledger when that launch registered one.
+pub(in crate::app) type AttentionRead = Vec<(PanelId, String, Option<TurnLedger>)>;
+
+enum AttentionJob {
+    Watch {
+        generation: u64,
+        panels: Vec<(PanelId, String)>,
+        wake: egui::Context,
+    },
+    Forget(String),
+    ResetCache,
+}
+
+struct AttentionResult {
+    generation: u64,
+    entries: AttentionRead,
+}
+
+/// The attention states of the agent panels, the worker that reads their
+/// ledgers, and the look of the person.
+#[derive(Default)]
+pub(in crate::app) struct AttentionState {
+    states: AttentionBoard,
+    worker: Option<AttentionWorker>,
+    generation: u64,
+    watched_panels: Vec<(PanelId, String)>,
+    indicator_checked_at: Option<Instant>,
+    in_flight: bool,
+    focused: Option<PanelId>,
+    known_panels: HashSet<String>,
+    last_panel_count: usize,
+    wake: Option<egui::Context>,
+    version: u64,
+    notice: Option<(String, Instant)>,
+}
+
+impl AttentionState {
+    /// Starts tracking agent attention for `home` on one worker thread.
+    pub(in crate::app) fn new(home: &Path) -> Self {
+        Self {
+            states: AttentionBoard::default(),
+            worker: AttentionWorker::start(home),
+            ..Self::default()
+        }
+    }
+
+    /// Resets in-memory board tracking when the session/board is replaced,
+    /// discarding any in-flight read from the previous board without deleting
+    /// persistent work records on disk.
+    pub(in crate::app) fn reset_board(&mut self) {
+        self.states = AttentionBoard::default();
+        self.generation = self.generation.wrapping_add(1);
+        self.watched_panels.clear();
+        self.indicator_checked_at = None;
+        self.in_flight = false;
+        self.focused = None;
+        self.known_panels.clear();
+        self.last_panel_count = 0;
+        self.notice = None;
+        self.count_change();
+        if let Some(worker) = &self.worker {
+            let _ = worker.jobs.send(AttentionJob::ResetCache);
+        }
+    }
+
+    /// The state of the agent panel whose local id is `panel`.
+    pub(in crate::app) fn state(&self, panel: &str) -> Attention {
+        self.states.state(panel)
+    }
+
+    /// When the turn of `panel` reached its state, oldest first.
+    pub(in crate::app) fn since_millis(&self, panel: &str) -> i64 {
+        self.states.since_millis(panel)
+    }
+
+    /// Monotonic counter incremented whenever any panel's attention changes.
+    pub(in crate::app) fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// Whether a ledger read is currently running on the worker thread.
+    #[cfg(test)]
+    pub(in crate::app) fn reads(&self) -> bool {
+        self.in_flight
+    }
+
+    /// Whether any title-tracked panel currently has an unsettled plain title.
+    #[cfg(test)]
+    pub(in crate::app) fn has_pending_settle(&self) -> bool {
+        self.states.has_pending_settle()
+    }
+
+    /// Active quiet notice text, if still before its expiry deadline.
+    pub(in crate::app) fn active_notice(&self, now: Instant) -> Option<&str> {
+        self.notice
+            .as_ref()
+            .and_then(|(text, until)| (now < *until).then_some(text.as_str()))
+    }
+
+    fn count_change(&mut self) {
+        self.version = self.version.wrapping_add(1);
+    }
+}
+
+struct AttentionWorker {
+    jobs: Sender<AttentionJob>,
+    reads: Receiver<AttentionResult>,
+}
+
+impl AttentionWorker {
+    fn start(home: &Path) -> Option<Self> {
+        let store = WorkStore::new(home);
+        let (jobs, received) = channel::<AttentionJob>();
+        let (reads, read) = channel::<AttentionResult>();
+        let spawned = std::thread::Builder::new()
+            .name("agent-attention".into())
+            .spawn(move || run_worker(&store, &received, &reads));
+        match spawned {
+            Ok(_) => Some(Self { jobs, reads: read }),
+            Err(error) => {
+                tracing::warn!(%error, "the attention read of the agent panels runs on no worker");
+                None
+            }
+        }
+    }
+
+    fn watch(&self, generation: u64, panels: Vec<(PanelId, String)>, wake: egui::Context) -> bool {
+        self.jobs
+            .send(AttentionJob::Watch {
+                generation,
+                panels,
+                wake,
+            })
+            .is_ok()
+    }
+
+    fn forget(&self, local_id: String) {
+        let _ = self.jobs.send(AttentionJob::Forget(local_id));
+    }
+
+    fn take(&self) -> Result<Option<AttentionResult>, ()> {
+        match self.reads.try_recv() {
+            Ok(read) => Ok(Some(read)),
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => Err(()),
+        }
+    }
+}
+
+struct WatchedBoard {
+    generation: u64,
+    panels: Vec<(PanelId, String)>,
+    wake: egui::Context,
+}
+
+fn poll_watched(
+    store: &WorkStore,
+    watched: &WatchedBoard,
+    last_ledgers: &mut HashMap<String, Option<TurnLedger>>,
+    reads: &Sender<AttentionResult>,
+    force_reply: bool,
+) -> bool {
+    let entries: AttentionRead = watched
+        .panels
+        .iter()
+        .map(|(panel, local_id)| {
+            let ledger = store.read_report(local_id).ok().flatten().map(|record| record.ledger);
+            (*panel, local_id.clone(), ledger)
+        })
+        .collect();
+    let differed = entries.len() != last_ledgers.len()
+        || entries
+            .iter()
+            .any(|(_, local_id, ledger)| last_ledgers.get(local_id) != Some(ledger));
+    last_ledgers.clear();
+    for (_, local_id, ledger) in &entries {
+        last_ledgers.insert(local_id.clone(), ledger.clone());
+    }
+    if differed || force_reply {
+        if reads
+            .send(AttentionResult {
+                generation: watched.generation,
+                entries,
+            })
+            .is_err()
+        {
+            return false;
+        }
+        if differed {
+            watched.wake.request_repaint();
+        }
+    }
+    true
+}
+
+fn run_worker(store: &WorkStore, received: &Receiver<AttentionJob>, reads: &Sender<AttentionResult>) {
+    let mut last_ledgers: HashMap<String, Option<TurnLedger>> = HashMap::new();
+    let mut watched: Option<WatchedBoard> = None;
+    loop {
+        let next_job = if watched.as_ref().is_some_and(|board| !board.panels.is_empty()) {
+            match received.recv_timeout(INTERVAL) {
+                Ok(job) => Some(job),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        } else {
+            let Ok(job) = received.recv() else {
+                return;
+            };
+            Some(job)
+        };
+
+        match next_job {
+            Some(AttentionJob::Watch {
+                generation,
+                panels,
+                wake,
+            }) => {
+                let board = WatchedBoard {
+                    generation,
+                    panels,
+                    wake,
+                };
+                if !board.panels.is_empty() && !poll_watched(store, &board, &mut last_ledgers, reads, true) {
+                    return;
+                }
+                watched = Some(board);
+            }
+            Some(AttentionJob::Forget(local_id)) => {
+                last_ledgers.remove(&local_id);
+                if let Some(board) = &mut watched {
+                    board.panels.retain(|(_, id)| id != &local_id);
+                }
+                if let Err(error) = store.forget(&local_id) {
+                    tracing::debug!(%error, "the work record of a closed panel stays");
+                }
+            }
+            Some(AttentionJob::ResetCache) => {
+                last_ledgers.clear();
+                watched = None;
+            }
+            None => {
+                if let Some(board) = &watched
+                    && !board.panels.is_empty()
+                    && !poll_watched(store, board, &mut last_ledgers, reads, false)
+                {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+impl HorizonApp {
+    /// Refreshes the attention states of the agent panels on this board.
+    pub(in crate::app) fn refresh_attention(&mut self, ctx: &egui::Context) {
+        if self.attention.wake.is_none() {
+            self.attention.wake = Some(ctx.clone());
+        }
+        self.apply_attention_reads(ctx);
+        let now = Instant::now();
+        if self.attention.notice.as_ref().is_some_and(|(_, until)| now >= *until) {
+            self.attention.notice = None;
+        }
+
+        let now_millis = current_unix_millis();
+        if self.observe_agent_claims(now_millis) {
+            self.attention.count_change();
+            ctx.request_repaint();
+        }
+        if self.attention.states.has_pending_settle() {
+            ctx.request_repaint_after(Duration::from_millis(TITLE_SETTLE_MILLIS.cast_unsigned()));
+        }
+
+        let focus_changed = self.attention.focused != self.board.focused;
+        if focus_changed {
+            self.attention.focused = self.board.focused;
+            if let Some(local_id) = self.focused_panel_local_id()
+                && self.attention.states.note_look(&local_id, now_millis)
+            {
+                self.attention.count_change();
+                ctx.request_repaint();
+            }
+        }
+
+        let panel_count_changed = self.board.panels.len() != self.attention.last_panel_count;
+        let indicator_due = self
+            .attention
+            .indicator_checked_at
+            .is_none_or(|checked| now.duration_since(checked) >= INTERVAL);
+        if focus_changed || panel_count_changed || indicator_due {
+            self.attention.last_panel_count = self.board.panels.len();
+            self.attention.indicator_checked_at = Some(now);
+            if self.observe_agent_indicators(now_millis) {
+                self.attention.count_change();
+                ctx.request_repaint();
+            }
+        }
+
+        if self.attention.notice.is_some() && !self.attention_targets().is_empty() {
+            self.attention.notice = None;
+        }
+
+        let panels = self.agent_panel_ids();
+        if panels == self.attention.watched_panels {
+            return;
+        }
+        self.attention.watched_panels.clone_from(&panels);
+        let Some(worker) = &self.attention.worker else {
+            return;
+        };
+        let has_panels = !panels.is_empty();
+        if worker.watch(self.attention.generation, panels, ctx.clone()) {
+            self.attention.in_flight = has_panels;
+        }
+    }
+
+    fn agent_panel_ids(&self) -> Vec<(PanelId, String)> {
+        self.board
+            .panels
+            .iter()
+            .filter(|panel| panel.kind.is_agent() && !panel.child_exited())
+            .map(|panel| (panel.id, panel.local_id.clone()))
+            .collect()
+    }
+
+    /// Drains any completed worker read on the UI thread without blocking.
+    pub(in crate::app) fn apply_attention_reads(&mut self, ctx: &egui::Context) {
+        let Some(worker) = &self.attention.worker else {
+            return;
+        };
+        let mut latest = None;
+        loop {
+            match worker.take() {
+                Ok(Some(result)) => {
+                    if result.generation == self.attention.generation {
+                        self.attention.in_flight = false;
+                        latest = Some(result.entries);
+                    }
+                }
+                Ok(None) => break,
+                Err(()) => {
+                    tracing::warn!("the attention worker ended; the agent panels keep the state they have");
+                    self.attention.worker = None;
+                    self.attention.in_flight = false;
+                    break;
+                }
+            }
+        }
+        if let Some(read) = latest {
+            let _ = self.apply_attention_values(read, ctx);
+        }
+    }
+
+    /// Applies one batch of ledger observations and requests a repaint only
+    /// when at least one panel's attention state changed.
+    pub(in crate::app) fn apply_attention_values(&mut self, read: AttentionRead, ctx: &egui::Context) -> bool {
+        let now_millis = current_unix_millis();
+        let focused = self.focused_panel_local_id();
+        let mut changed = false;
+        for (_, local_id, ledger) in read {
+            let Some(ledger) = ledger else {
+                continue;
+            };
+            changed |= self.attention.states.observe_ledger(&local_id, &ledger, now_millis);
+            if focused.as_deref() == Some(local_id.as_str()) {
+                changed |= self.attention.states.note_focused(&local_id, now_millis);
+            }
+        }
+        if changed {
+            self.attention.count_change();
+            ctx.request_repaint();
+        }
+        changed
+    }
+
+    fn observe_agent_claims(&mut self, now_millis: i64) -> bool {
+        let focused = self.focused_panel_local_id();
+        let mut changed = false;
+        for panel in &self.board.panels {
+            if !title_reports_state(panel.kind) {
+                continue;
+            }
+            let is_focused = focused.as_deref() == Some(panel.local_id.as_str());
+            if panel.child_exited() {
+                changed |= self
+                    .attention
+                    .states
+                    .note_title_exit(&panel.local_id, is_focused, now_millis);
+                continue;
+            }
+            if panel.terminal_title.is_empty() {
+                changed |= self
+                    .attention
+                    .states
+                    .settle_title(&panel.local_id, is_focused, now_millis);
+                continue;
+            }
+            let claimed = title_state(panel.kind, &panel.terminal_title);
+            changed |=
+                self.attention
+                    .states
+                    .observe_title(&panel.local_id, panel.launched_at_millis, claimed, now_millis);
+            if is_focused {
+                changed |= self.attention.states.note_focused(&panel.local_id, now_millis);
+            }
+        }
+        changed
+    }
+
+    fn observe_agent_indicators(&mut self, now_millis: i64) -> bool {
+        let focused = self.focused_panel_local_id();
+        let mut changed = false;
+        let mut live_agents = HashSet::new();
+        for panel in &self.board.panels {
+            if !panel.kind.is_agent() {
+                continue;
+            }
+            live_agents.insert(panel.local_id.clone());
+            let is_focused = focused.as_deref() == Some(panel.local_id.as_str());
+            let working = !panel.child_exited() && panel.agent_status() == horizon_core::AgentStatus::Working;
+            changed |= self
+                .attention
+                .states
+                .observe_working(&panel.local_id, working, is_focused, now_millis);
+        }
+        for closed in self.attention.known_panels.difference(&live_agents) {
+            if self.attention.state(closed) != Attention::Idle {
+                changed = true;
+            }
+            self.attention.states.forget(closed);
+            if let Some(worker) = &self.attention.worker {
+                worker.forget(closed.clone());
+            }
+        }
+        self.attention.known_panels = live_agents;
+        self.attention
+            .states
+            .retain(|local_id| self.attention.known_panels.contains(local_id));
+        changed
+    }
+
+    fn focused_panel_local_id(&self) -> Option<String> {
+        self.board
+            .focused
+            .and_then(|panel| self.board.panel(panel))
+            .map(|panel| panel.local_id.clone())
+    }
+
+    /// Records that the person explicitly looked at `local_id`.
+    pub(in crate::app) fn note_attention_look(&mut self, local_id: &str) -> bool {
+        let changed = self.attention.states.note_look(local_id, current_unix_millis());
+        if changed {
+            self.attention.count_change();
+            if let Some(ctx) = &self.attention.wake {
+                ctx.request_repaint();
+            }
+        }
+        changed
+    }
+
+    /// Records that the person clicked or jumped to `panel`.
+    pub(in crate::app) fn note_panel_attention_look(&mut self, panel: PanelId) {
+        let Some(local_id) = self.board.panel(panel).map(|panel| panel.local_id.clone()) else {
+            return;
+        };
+        self.note_attention_look(&local_id);
+    }
+
+    /// Marks an idle agent panel unread.
+    pub(in crate::app) fn mark_panel_unread(&mut self, panel: PanelId) {
+        let Some(local_id) = self.board.panel(panel).map(|panel| panel.local_id.clone()) else {
+            return;
+        };
+        if !self.attention.states.mark_unread(&local_id) {
+            return;
+        }
+        self.attention.count_change();
+        if let Some(ctx) = &self.attention.wake {
+            ctx.request_repaint();
+        }
+    }
+
+    /// The stored attention state of `local_id`.
+    pub(in crate::app) fn panel_attention(&self, local_id: &str) -> Attention {
+        self.attention.state(local_id)
+    }
+
+    /// The visible attention state of `panel`, treating non-agent or exited
+    /// panels as [`Attention::Idle`].
+    pub(in crate::app) fn panel_attention_of(&self, panel: &horizon_core::Panel) -> Attention {
+        if !panel.kind.is_agent() || panel.child_exited() {
+            return Attention::Idle;
+        }
+        self.panel_attention(&panel.local_id)
+    }
+
+    /// Waiting agent panels eligible for the jump shortcut.
+    pub(in crate::app) fn attention_targets(&self) -> Vec<AttentionTarget> {
+        self.board
+            .panels
+            .iter()
+            .filter_map(|panel| {
+                let attention = self.panel_attention_of(panel);
+                attention.waits().then_some(AttentionTarget {
+                    panel: panel.id,
+                    attention,
+                    since_millis: self.attention.since_millis(&panel.local_id),
+                })
+            })
+            .collect()
+    }
+
+    /// Jumps to the agent panel that has waited longest in `Needs you` (or
+    /// `Done` when none is `Needs you`), or shows a quiet notice when no agent
+    /// waits.
+    pub(in crate::app) fn go_to_next_attention(&mut self, ctx: &egui::Context) {
+        if let Some(panel) = horizon_core::next_attention_target(&self.attention_targets(), self.board.focused) {
+            self.note_panel_attention_look(panel);
+            self.reveal_selected_panel(ctx, panel);
+        } else {
+            self.attention.notice = Some((NOBODY_WAITS.to_owned(), Instant::now() + NOTICE_DURATION));
+            ctx.request_repaint();
+            ctx.request_repaint_after(NOTICE_DURATION);
+        }
+    }
+
+    /// Renders a quiet status pill near the top of the canvas when the sidebar
+    /// is hidden and [`Self::go_to_next_attention`] reported that no agent waits.
+    pub(in crate::app) fn render_attention_notice_pill(&self, ctx: &egui::Context) {
+        if self.sidebar_visible {
+            return;
+        }
+        let Some(text) = self.attention.active_notice(Instant::now()) else {
+            return;
+        };
+        let canvas = self.canvas_rect(ctx);
+        let anchor = egui::pos2(canvas.center().x, canvas.min.y + 10.0);
+        egui::Area::new(egui::Id::unique("attention_notice_pill"))
+            .anchor(egui::Align2::CENTER_TOP, anchor.to_vec2())
+            .interactable(false)
+            .order(egui::Order::Tooltip)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(theme::PANEL_BG())
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE()))
+                    .corner_radius(8)
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.label(egui::RichText::new(text).size(12.0).color(theme::FG_SOFT()));
+                    });
+            });
+    }
+}
+
+#[cfg(test)]
+mod tests;

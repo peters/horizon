@@ -1,3 +1,4 @@
+use serde::de::{Deserializer, IgnoredAny};
 use serde::{Deserialize, Serialize};
 
 use super::TurnState;
@@ -6,17 +7,44 @@ use super::TurnState;
 #[derive(Clone, Debug, Deserialize)]
 pub struct HookEvent {
     pub session_id: String,
-    #[serde(default, alias = "turn_id")]
+    #[serde(default, alias = "turn_id", deserialize_with = "optional")]
     pub prompt_id: Option<String>,
     pub hook_event_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "optional")]
     pub reason: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "optional")]
     pub source: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "optional")]
     pub tool_name: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "optional")]
     pub tool_use_id: Option<String>,
+    /// The background work that the agent still runs when its turn ends. An
+    /// adapter that cannot count it sends nothing.
+    #[serde(default, deserialize_with = "background_count")]
+    pub background_tasks: Option<u32>,
+}
+
+/// An optional field of the input. A shape that this version does not read is
+/// treated as absent rather than rejecting the whole lifecycle event.
+fn optional<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(T::deserialize(value).ok())
+}
+
+/// The background work of a stopped turn: a count, or a list of tasks whose
+/// length is the count.
+fn background_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Reported {
+        Count(u32),
+        Tasks(Vec<IgnoredAny>),
+    }
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(Reported::deserialize(value).ok().map(|reported| match reported {
+        Reported::Count(count) => count,
+        Reported::Tasks(tasks) => u32::try_from(tasks.len()).unwrap_or(u32::MAX),
+    }))
 }
 
 /// A matching Stop closes only its own prompt. Missing identifiers never
@@ -31,6 +59,10 @@ pub struct TurnLedger {
     pub ended_at_millis: Option<i64>,
     pub deliberate_exit: bool,
     pub generation: u64,
+    /// The background work that the agent reported when its turn ended, so a
+    /// panel whose agent still works in the background stays marked.
+    #[serde(default)]
+    pub background_tasks: u32,
     pub(super) pending_questions: Vec<String>,
     pub(super) turn_closed: bool,
     #[serde(default = "legacy_stop_review")]
@@ -53,6 +85,14 @@ fn legacy_stop_review() -> StopReview {
 }
 
 impl TurnLedger {
+    /// Whether an event of this launch has advanced the ledger. A launch whose
+    /// hooks never run keeps a record that answers `false`, and its panel keeps
+    /// the state of its terminal screen.
+    #[must_use]
+    pub fn heard_an_event(&self) -> bool {
+        self.updated_at_millis != 0
+    }
+
     /// Apply one event from the owning session. Unsupported events and stale
     /// prompt events cannot clear a permission/question blocker.
     pub fn apply(&mut self, event: &HookEvent, now_millis: i64) {
@@ -74,6 +114,7 @@ impl TurnLedger {
                 self.deliberate_exit = false;
                 self.turn_closed = false;
                 self.stop_review = StopReview::Clear;
+                self.background_tasks = 0;
             }
             "UserPromptSubmit" => {
                 self.prompt_id = event.prompt_id.clone().filter(|id| !id.is_empty());
@@ -87,6 +128,7 @@ impl TurnLedger {
                 self.deliberate_exit = false;
                 self.turn_closed = false;
                 self.stop_review = StopReview::Clear;
+                self.background_tasks = 0;
             }
             "SessionEnd" => {
                 self.ended_at_millis = Some(now_millis);
@@ -97,10 +139,12 @@ impl TurnLedger {
                 if self.stop_review != StopReview::Vetoed {
                     self.stop_review = StopReview::Clear;
                 }
+                self.background_tasks = event.background_tasks.unwrap_or(0);
                 self.close_turn(TurnState::Finished);
             }
             "StopFailure" => {
                 self.stop_review = StopReview::Vetoed;
+                self.background_tasks = 0;
                 self.close_turn(TurnState::Failed);
             }
             "Interrupt" => {
@@ -180,7 +224,33 @@ mod tests {
             source: None,
             tool_name: None,
             tool_use_id: None,
+            background_tasks: None,
         }
+    }
+
+    #[test]
+    fn a_stop_keeps_the_background_work_that_the_agent_reported() {
+        let mut ledger = TurnLedger::default();
+        assert!(!ledger.heard_an_event());
+        ledger.apply(&event("UserPromptSubmit", Some("p")), 1);
+        assert!(ledger.heard_an_event());
+        let mut stop = event("Stop", Some("p"));
+        stop.background_tasks = Some(2);
+        ledger.apply(&stop, 2);
+        assert_eq!(ledger.state, TurnState::Finished);
+        assert_eq!(ledger.background_tasks, 2);
+        ledger.apply(&event("UserPromptSubmit", Some("q")), 3);
+        assert_eq!(ledger.background_tasks, 0);
+        let parsed: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "q",
+            "hook_event_name": "Stop",
+            "background_tasks": [{"id": "bg-1"}, {"id": "bg-2"}],
+            "tool_name": {"unexpected": true}
+        }))
+        .expect("list of tasks");
+        assert_eq!(parsed.background_tasks, Some(2));
+        assert_eq!(parsed.tool_name, None);
     }
 
     #[test]

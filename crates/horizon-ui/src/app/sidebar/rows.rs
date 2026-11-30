@@ -3,6 +3,7 @@
 //! chevron for collapsible panel rows.
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, WidgetInfo, pos2, vec2};
+use horizon_core::Attention;
 
 use crate::theme;
 
@@ -34,6 +35,15 @@ const BAR_SIDE: f32 = 3.0;
 const BAR_INSET: f32 = 10.0;
 const BAR_RADIUS: u8 = 3;
 const HOVER_ALPHA: u8 = 128;
+
+/// Color of the workspace row's attention word and dot.
+pub(super) fn attention_color(attention: Attention) -> Color32 {
+    match attention {
+        Attention::NeedsYou => theme::PALETTE_YELLOW(),
+        Attention::Done | Attention::Working | Attention::Background => theme::ACCENT(),
+        Attention::Idle => theme::FG_SOFT(),
+    }
+}
 
 /// The card of a row: the row without horizontal sidebar inset.
 pub(super) fn card(row: Rect) -> Rect {
@@ -157,22 +167,28 @@ fn paint_text(
     name_right: f32,
     line_right: f32,
 ) -> TextLayout {
+    let attention = workspace.row.attention;
     let name_width = (name_right - text_left).max(1.0);
     let line_width = (line_right - text_left).max(1.0);
-    let name_color = if workspace.is_active || workspace.row.working {
+    let name_color = if workspace.is_active || attention.shows_badge() {
         theme::FG()
     } else {
         theme::blend(theme::FG(), theme::FG_SOFT(), 0.35)
     };
     let name = text::line(ui, &workspace.name, NAME_SIZE, SEMIBOLD, name_color, name_width);
 
-    let working_word = workspace.row.working.then(|| {
+    let state_word = attention.workspace_word().map(|word| {
+        let color = attention_color(attention);
         let word_room = (line_width - WORD_DOT_SIDE - WORD_DOT_GAP).max(1.0);
-        text::line(ui, "working", WORD_SIZE, text::REGULAR, theme::ACCENT(), word_room)
+        (
+            word,
+            color,
+            text::line(ui, word, WORD_SIZE, text::REGULAR, color, word_room),
+        )
     });
-    let word_width = working_word
-        .as_ref()
-        .map_or(0.0, |galley| WORD_DOT_SIDE + WORD_DOT_GAP + galley.size().x + WORD_GAP);
+    let word_width = state_word.as_ref().map_or(0.0, |(_, _, galley)| {
+        WORD_DOT_SIDE + WORD_DOT_GAP + galley.size().x + WORD_GAP
+    });
     let facts = workspace.row.facts();
     let facts_width = line_width - word_width;
     let line = (!facts.is_empty() && facts_width >= MIN_FACTS_WIDTH)
@@ -182,7 +198,7 @@ fn paint_text(
     let second_height = line
         .as_ref()
         .map_or(0.0, |galley| galley.size().y)
-        .max(working_word.as_ref().map_or(0.0, |galley| galley.size().y));
+        .max(state_word.as_ref().map_or(0.0, |(_, _, galley)| galley.size().y));
     let gap = if second_height > 0.0 { 2.0 } else { 0.0 };
     let top = card.center().y - (name_height + gap + second_height) / 2.0;
 
@@ -190,8 +206,8 @@ fn paint_text(
     ui.painter().galley(pos2(text_left, top), name, name_color);
 
     let second_center = top + name_height + gap + second_height / 2.0;
-    if let Some(galley) = working_word {
-        paint_working_word(ui, workspace.id.0, galley, text_left, second_center);
+    if let Some((word, color, galley)) = state_word {
+        paint_state_word(ui, workspace.id.0, word, color, galley, text_left, second_center);
     }
     let line_elided = line.as_ref().is_some_and(|galley| galley.elided);
     if let Some(galley) = line {
@@ -210,14 +226,15 @@ fn paint_text(
     }
 }
 
-fn paint_working_word(
+fn paint_state_word(
     ui: &egui::Ui,
     workspace_id: u64,
+    word: &'static str,
+    color: Color32,
     galley: std::sync::Arc<egui::Galley>,
     left: f32,
     center_y: f32,
 ) {
-    let color = theme::ACCENT();
     let word_left = left + WORD_DOT_SIDE + WORD_DOT_GAP;
     let right = word_left + galley.size().x;
     let half = galley.size().y / 2.0;
@@ -226,10 +243,10 @@ fn paint_working_word(
     ui.painter().galley(pos2(word_left, center_y - half), galley, color);
     let response = ui.interact(
         Rect::from_min_max(pos2(left, center_y - half), pos2(right, center_y + half)),
-        ui.make_persistent_id(("sidebar_ws_working_word", workspace_id)),
+        ui.make_persistent_id(("sidebar_ws_attention_word", workspace_id)),
         Sense::hover(),
     );
-    response.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, "working"));
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, word));
 }
 
 fn paint_detached_badge(
@@ -276,15 +293,16 @@ pub(super) fn paint_workspace_drop_indicator(
 #[cfg(test)]
 mod tests {
     use egui::pos2;
+    use horizon_core::{Attention, Waiting};
 
-    use super::{ROW_HEIGHT, active_bar, card, card_fill, paint, text_right, tile_rect};
+    use super::{ROW_HEIGHT, active_bar, attention_color, card, card_fill, paint, text_right, tile_rect};
     use crate::app::sidebar::WorkspaceSidebarEntry;
     use crate::app::sidebar::fold::Mark;
     use crate::app::sidebar::list::WorkspaceRow;
     use crate::test_egui::DiscardTextures;
     use crate::theme;
 
-    fn sample_entry(active: bool, working: bool, panels: usize) -> WorkspaceSidebarEntry {
+    fn sample_entry(active: bool, attention: Attention, panels: usize) -> WorkspaceSidebarEntry {
         WorkspaceSidebarEntry {
             id: horizon_core::WorkspaceId(3),
             local_id: "local-3".to_owned(),
@@ -300,7 +318,8 @@ mod tests {
             },
             panels: Vec::new(),
             row: WorkspaceRow {
-                working,
+                attention,
+                waiting: Waiting::default(),
                 panel_count: panels,
                 machine: None,
             },
@@ -326,6 +345,14 @@ mod tests {
         assert!((bar.width() - 3.0).abs() < f32::EPSILON);
         assert!((bar.min.y - 110.0).abs() < f32::EPSILON);
         assert!((bar.max.y - 136.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn attention_word_colors_distinguish_needs_you_warning_from_accent() {
+        assert_eq!(attention_color(Attention::NeedsYou), theme::PALETTE_YELLOW());
+        assert_eq!(attention_color(Attention::Done), theme::ACCENT());
+        assert_eq!(attention_color(Attention::Working), theme::ACCENT());
+        assert_eq!(attention_color(Attention::Background), theme::ACCENT());
     }
 
     #[test]
@@ -355,7 +382,7 @@ mod tests {
                 },
                 |ui| {
                     let row = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(210.0, ROW_HEIGHT));
-                    let entry = sample_entry(true, true, 2);
+                    let entry = sample_entry(true, Attention::NeedsYou, 2);
                     parts = Some(paint(ui, row, &entry, Mark::Open, false, false));
                 },
             )

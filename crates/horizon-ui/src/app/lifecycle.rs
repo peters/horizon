@@ -64,6 +64,7 @@ impl HorizonApp {
     #[profiling::function]
     pub(super) fn process_frame_inputs(&mut self, ctx: &Context) -> bool {
         self.poll_saved_session_deletion(ctx);
+        self.apply_attention_reads(ctx);
         self.filter_held_navigation_keys(ctx);
         let input_blocked = self.host_dialog_open()
             || super::panels::session_picker_panel(ctx).is_some_and(|panel| self.board.panel(panel).is_some());
@@ -290,6 +291,7 @@ impl HorizonApp {
     pub(super) fn render_active_view(&mut self, ui: &mut egui::Ui, root_interaction_suppressed: bool) {
         self.process_pending_detached_reattach(ui.ctx());
         self.apply_pending_root_device_reveal(ui.ctx());
+        self.refresh_attention(ui.ctx());
 
         if self.fullscreen_panel.is_some() {
             reset_canvas_scroll(ui.ctx());
@@ -315,6 +317,7 @@ impl HorizonApp {
         }
         self.render_toolbar(ui);
         self.render_work_resume_banner(ui);
+        self.render_attention_notice_pill(ui.ctx());
         self.render_sidebar(ui);
         let canvas_origin = self.canvas_rect(ui.ctx()).min;
         let beside = self.settings.as_ref().and_then(|editor| editor.panel_rect);

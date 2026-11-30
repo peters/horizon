@@ -209,6 +209,7 @@ impl HorizonApp {
         self.pending_startup_runtime_state_changed = false;
         self.startup_receiver = needs_bootstrap.then(|| Self::spawn_startup_bootstrap(runtime_state.clone()));
         if self.startup_receiver.is_some() {
+            self.attention.reset_board();
             self.board = Board::new();
         } else {
             self.restore_startup_runtime_state(runtime_state);
@@ -437,6 +438,7 @@ impl HorizonApp {
     fn restore_startup_runtime_state(&mut self, runtime_state: &horizon_core::RuntimeState) {
         self.reset_native_file_input();
         self.browser_create_host.io.replace_board();
+        self.attention.reset_board();
         // Restore browser panels with the *current* browser config: a
         // persisted state predating the `browser` field carries none, and
         // `--config <path>` users' settings must always win.

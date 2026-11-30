@@ -1,5 +1,6 @@
 mod actions;
 mod answer_retries;
+mod attention;
 mod bootstrap;
 mod browser_cleanup;
 mod browser_close_requests;
@@ -252,6 +253,8 @@ pub struct HorizonApp {
     sidebar_list: sidebar::ListCache,
     /// Per-run sidebar chrome state (workspace fold expansion and cached caption counts).
     sidebar_chrome: sidebar::SidebarChrome,
+    /// Attention states of the agent panels, polled off the UI thread.
+    attention: attention::AttentionState,
     minimap_visible: bool,
     hud_visible: bool,
     renaming_workspace: Option<WorkspaceId>,
