@@ -32,10 +32,12 @@ documents that are not yet STE.
 | [browser-site-checks](procedures/browser-site-checks.md) | Browser key presses and page zoom for keyboard and reflow checks | none |
 | [cast-window-button](procedures/cast-window-button.md) | The whole-window Cast button in the root toolbar | none |
 | [remote-ios-click](procedures/remote-ios-click.md) | Trusted clicks and field entry on physical iOS browsers | paid device |
+| [desktop-notifications](procedures/desktop-notifications.md) | Desktop notifications for unfocused agent transitions and Settings controls | none |
 | [device-panel-interact](procedures/device-panel-interact.md) | Device panel Interact toggle and keyboard/pointer isolation | none |
 | [device-panel-ssh-trust](procedures/device-panel-ssh-trust.md) | Device panel ssh route: untrusted host refusal, fingerprint comparison, trust and changed key | none |
 | [device-smoke-extra-panels](procedures/device-smoke-extra-panels.md) | Extra panel fixture configuration for isolated desktop smoke runs | none |
 | [horizon-mcp-skills](procedures/horizon-mcp-skills.md) | Horizon MCP skill coverage and installation | none |
+| [keep-running-when-closed](procedures/keep-running-when-closed.md) | Main-window close modal, hidden keep-running mode, and second-start wake | none |
 | [settings-panel](procedures/settings-panel.md) | Settings panel layout | none |
 | [sidebar-workspace-rows](procedures/sidebar-workspace-rows.md) | The workspace and panel rows of the sidebar | none |
 | [toolbar-menu](procedures/toolbar-menu.md) | The toolbar Menu | none |

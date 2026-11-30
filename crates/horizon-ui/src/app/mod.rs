@@ -42,6 +42,7 @@ mod keep_running;
 mod lifecycle;
 mod minimap;
 mod navigation_input;
+mod notify;
 mod panel_chrome;
 mod panels;
 mod persistence;
@@ -62,6 +63,7 @@ mod startup_session;
 #[cfg(test)]
 mod test_support;
 mod transcript_deletes;
+mod undrawn;
 pub(crate) mod util;
 mod view;
 mod work_resume;
@@ -83,7 +85,9 @@ use horizon_core::{
 
 use self::browser_requests::BrowserCreateHostState;
 use self::canvas::CanvasGridCache;
-pub(crate) use self::device_request_pump::{BridgeApp, DeviceRequestBridge, is_device_queue_wake};
+pub(crate) use self::device_request_pump::{
+    BridgeApp, DEVICE_QUEUE_WAKE_PASS, DeviceRequestBridge, TERMINAL_WAKE_PASS, is_wake,
+};
 use super::command_palette::CommandPalette;
 use super::command_registry::CommandEntry;
 use super::dir_picker::DirPicker;
@@ -134,6 +138,12 @@ use self::settings_io::SettingsIo;
 struct ActiveSession {
     session_id: String,
     lease: Option<SessionLease>,
+    /// Answers of lease writes and removals queued on the session writer.
+    lease_answers: Vec<Receiver<std::result::Result<(), String>>>,
+    /// Whether the newest answer from the session writer confirmed the lease is
+    /// in its file. A second start reads that file, so only then can it find
+    /// and wake this window.
+    lease_written: bool,
     last_lease_refresh: Option<Instant>,
     persistent: bool,
 }
@@ -244,6 +254,11 @@ pub struct HorizonApp {
     canvas_grid_cache: CanvasGridCache,
     canvas_backdrop_cache: canvas_backdrop::BackdropCache,
     frame_stats: FrameStats,
+    /// Shared callback asking this window for frames or undrawn passes on terminal events.
+    output_wake: horizon_core::OutputWake,
+    /// Frame tracking for `App::logic` passes that run when the window draws no frame.
+    undrawn: undrawn::Undrawn,
+    notifications: notify::Notifications,
     workspace_screen_rects: Vec<(WorkspaceId, Rect)>,
     fullscreen_panel: Option<PanelId>,
     held_navigation_keys: Vec<horizon_core::ShortcutBinding>,
@@ -373,6 +388,7 @@ impl HorizonApp {
         let switching_session = self.poll_session_switch(ctx);
         if switching_session {
             self.refresh_active_session_lease();
+            self.poll_lease_answers();
             self.render_session_switch_overlay(ui);
             return;
         }
@@ -393,6 +409,7 @@ impl HorizonApp {
         }
 
         let (workspace_count_before, panel_count_before) = (self.board.workspaces.len(), self.board.panels.len());
+        self.undrawn.note_frame(ctx);
         let had_panel_output = self.process_frame_inputs(ctx);
         self.apply_panel_transitions();
         self.normalize_workspace_state(ctx);
@@ -419,10 +436,7 @@ impl HorizonApp {
 
 impl eframe::App for HorizonApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.poll_window_wake(ctx, false);
-        if self.keep_running.hidden {
-            self.keep_lease_of_hidden_window(ctx);
-        }
+        self.logic_pass(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

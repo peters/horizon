@@ -388,6 +388,13 @@ impl Panel {
         self.agent_status
     }
 
+    pub fn set_agent_status(&mut self, status: AgentStatus) {
+        self.agent_status = status;
+        if status == AgentStatus::Working {
+            self.last_output_at_millis = Some(current_unix_millis());
+        }
+    }
+
     /// Convenience accessor for the browser content (if this panel holds one).
     #[must_use]
     pub fn browser(&self) -> Option<&crate::browser::BrowserPanelState> {
@@ -584,6 +591,16 @@ impl Panel {
     /// Drain pending terminal events. Returns `true` if any output was processed.
     #[profiling::function]
     pub fn process_output(&mut self) -> PanelProcessOutput {
+        self.process_output_with(true)
+    }
+
+    pub(crate) fn attach_output_wake(&self, wake: &crate::terminal::OutputWake) {
+        if let Some(terminal) = self.terminal() {
+            terminal.attach_output_wake(wake);
+        }
+    }
+
+    pub(crate) fn process_output_with(&mut self, track_cwd: bool) -> PanelProcessOutput {
         if let Some(browser) = self.content.browser_mut() {
             let browser_output = browser.drain_events();
             // Feed page titles into the same runtime-title channel the
@@ -604,7 +621,7 @@ impl Panel {
             };
         }
 
-        let should_track_live_cwd = matches!(self.kind, PanelKind::Shell | PanelKind::Command);
+        let should_track_live_cwd = track_cwd && matches!(self.kind, PanelKind::Shell | PanelKind::Command);
         let Some(terminal) = self.content.terminal_mut() else {
             self.had_recent_output = false;
             return PanelProcessOutput::default();

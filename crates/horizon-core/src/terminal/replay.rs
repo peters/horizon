@@ -131,7 +131,7 @@ mod tests {
         let term = Arc::new(FairMutex::new(Term::new(
             config,
             &dimensions,
-            TerminalEventProxy::new(event_tx, TerminalSshTrust::default()),
+            TerminalEventProxy::new(event_tx, Arc::default(), TerminalSshTrust::default()),
         )));
 
         (term, event_rx)

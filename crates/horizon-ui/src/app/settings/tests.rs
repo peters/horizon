@@ -575,3 +575,59 @@ fn escape_respects_focused_canvas_panel_and_inline_rename_while_settings_open() 
     assert!((app.template_config.overlays.minimap_width - saved_width).abs() < f32::EPSILON);
     assert_eq!(app.board.focused, Some(panel_id));
 }
+
+#[test]
+fn general_tab_renders_desktop_notifications_and_missing_program_note() {
+    #[derive(Default)]
+    struct MissingSink;
+    impl horizon_core::notify::Sink for MissingSink {
+        fn send(&self, _notice: horizon_core::Notice) {}
+        fn available(&self) -> Option<bool> {
+            Some(false)
+        }
+    }
+
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+    app.notifications = crate::app::notify::Notifications::with_sink(Box::new(MissingSink));
+    let viewport = [1200.0_f32, 1400.0];
+
+    app.toggle_settings();
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let output = window_frame(&ctx, &mut app, viewport, Vec::new());
+
+    assert!(find_text(&output, "Desktop notifications").is_some());
+    for setting in horizon_core::NotificationSetting::VALUES {
+        assert!(
+            find_text(&output, setting.label()).is_some(),
+            "missing radio label: {}",
+            setting.label()
+        );
+    }
+    let expected_missing = horizon_core::notify::missing_sentence(horizon_core::notify::System::of_this_computer());
+    assert!(
+        painted_texts(&output)
+            .iter()
+            .any(|(text, _)| text.contains(&expected_missing)),
+        "missing program sentence ({expected_missing}) must render when sink reports missing binary"
+    );
+
+    let off_label = find_text(&output, horizon_core::NotificationSetting::Off.label()).expect("Off radio");
+    let _ = window_frame(
+        &ctx,
+        &mut app,
+        viewport,
+        vec![egui::Event::PointerMoved(off_label.center())],
+    );
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(off_label.center()));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+
+    assert_eq!(
+        app.template_config.features.notifications,
+        horizon_core::NotificationSetting::Off
+    );
+    let editor_yaml = &app.settings.as_ref().expect("settings open").buffer;
+    let parsed = Config::from_yaml(editor_yaml).expect("valid yaml");
+    assert_eq!(parsed.features.notifications, horizon_core::NotificationSetting::Off);
+}

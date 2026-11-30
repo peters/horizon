@@ -246,6 +246,42 @@ fn only_an_explicit_removal_takes_a_session_whose_board_this_horizon_cannot_read
 }
 
 #[test]
+fn the_session_writer_writes_and_removes_leases_in_order() {
+    let root_dir = test_root("lease-on-the-writer");
+    let home = HorizonHome::from_root(root_dir.path().to_path_buf());
+    let store = SessionStore::new(home.clone(), home.config_path());
+    let created = store.create_new_session(&Config::default()).expect("create session");
+    let lease_path = home.session_lease_path(&created.session_id);
+    let mut lease = store.new_lease(&created.session_id);
+
+    let written = store.queue_lease(lease.clone());
+    assert!(
+        written
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .is_ok_and(|answer| answer.is_ok()),
+        "the writer answered the write of the lease"
+    );
+    let first: crate::SessionLease = serde_json::from_str(&std::fs::read_to_string(&lease_path).expect("the lease"))
+        .expect("the lease of the session");
+    assert_eq!(first.session_id, created.session_id);
+
+    lease.heartbeat();
+    let order = [store.queue_lease(lease), store.queue_lease_release(&created.session_id)];
+    for answer in order {
+        assert!(
+            answer
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .is_ok_and(|answer| answer.is_ok()),
+            "the writer answered the write and the removal of the lease"
+        );
+    }
+    assert!(
+        !lease_path.exists(),
+        "the removal of the lease is the last write of the session"
+    );
+}
+
+#[test]
 fn delete_session_rejects_live_sessions() {
     let root_dir = test_root("delete-live-store");
     let root = root_dir.path().to_path_buf();

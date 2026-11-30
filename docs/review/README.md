@@ -60,8 +60,9 @@ the guarantee and the limit of each boundary.
 1. **Local host and private files** — a program on this computer reads a
    private file, a host file or a VNC stream. Boundaries:
    `agent-work-ledger`, `browser-remote-bridge`, `browser-remote-panel`,
-   `casting`, `checkout-search`, `device-panel`, `mobile-session`,
-   `remote-browser-sessions`, `remote-machine-panels`, `window-wake`.
+   `casting`, `checkout-search`, `desktop-notifications`, `device-panel`,
+   `mobile-session`, `remote-browser-sessions`, `remote-machine-panels`,
+   `window-wake`.
 
 The standalone browser engine, MCP and CLI boundaries (`browser-profile-host`,
 `standalone-remote-host`, `browser-webauthn`, `browser-semantic-actions` and

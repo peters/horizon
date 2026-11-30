@@ -6,7 +6,7 @@ how to move it to a worker thread. Use it when you write or review code in
 
 ## How eframe and egui run
 
-Horizon draws its window with eframe and egui 0.36 (see `Cargo.lock`). The
+Horizon draws its window with eframe and egui 0.37 (see `Cargo.lock`). The
 facts below come from the source of that version.
 
 - One thread runs the window. `main` calls `run_native_with_keyboard_observer`
@@ -16,10 +16,12 @@ facts below come from the source of that version.
   is one call of `Context::run_ui`. It usually has one pass. When code calls
   `request_discard`, egui discards the pass and runs one more, up to
   `Options::max_passes` (2 by default). Thus, one frame can call `App::ui` two
-  times. In eframe 0.36, `App::update` is replaced by `App::logic` and
-  `App::ui`. Horizon does not implement `logic`. eframe runs `BridgeApp`
+  times. eframe calls `App::logic` before each call of `App::ui`, and it calls
+  `logic` alone for a window that draws no frame:
+  [the pass of a window that draws no frame](#the-pass-of-a-window-that-draws-no-frame)
+  is below. eframe runs `BridgeApp`
   ([`device_request_pump.rs`](../../crates/horizon-ui/src/app/device_request_pump.rs)),
-  which locks a mutex and calls `ui` of `HorizonApp`
+  which locks a mutex and calls `logic` and `ui` of `HorizonApp`
   ([`app/mod.rs`](../../crates/horizon-ui/src/app/mod.rs)).
 - egui is an immediate mode library. Each frame lays out, reads input for and
   paints the full interface again. egui keeps no widget objects between frames.
@@ -37,6 +39,47 @@ facts below come from the source of that version.
 - `egui::Context` is cheap to clone: each clone refers to the same data. It is
   `Send + Sync`. A worker thread can keep a clone and call
   `request_repaint()`. eframe then wakes the UI thread.
+
+## The pass of a window that draws no frame
+
+A window that the desktop does not show gets no frame. On Wayland, a redraw
+waits for a frame callback, and the compositor sends none for a surface that it
+does not present. A hidden or minimized window gets no frame either. The work
+below needs no paint step, so Horizon runs it in `App::logic`
+(`HorizonApp::logic_pass` in
+[`app/undrawn.rs`](../../crates/horizon-ui/src/app/undrawn.rs)).
+
+- **eframe calls `logic` in place of a frame.** When code asks for a repaint
+  and no frame runs, eframe runs a pass that calls only `logic`. On Wayland,
+  eframe runs that pass 250 ms after the request (`MISSED_REDRAW_TIMEOUT`). For
+  a window that winit reports as minimized or hidden, eframe runs it at once
+  and at most once per 100 ms.
+- **The pass before a frame returns at once.** `logic` also runs before each
+  `ui`. `logic_pass` checks that `cumulative_frame_nr` increased since the last
+  `ui` while `input.time` stayed unchanged, so no work runs twice in one shown
+  frame.
+- **What runs in `logic_pass`.**
+  1. Attach `OutputWake` to each terminal that has none yet.
+  2. Apply finished outcomes of `HostIo` (`apply_browser_host_io`).
+  3. Poll claimed `window_wake` requests and, while hidden, queue the 2 s
+     session lease heartbeat (`keep_lease_of_hidden_window`) and apply finished
+     lease answers from the session writer.
+  4. Drain unread terminal events (`process_unread_output`) so terminal queries
+     receive answers, titles and exit statuses update, and OSC 52 clipboard
+     text stays queued until a drawn frame. Undrawn passes do not query child
+     working directories (`current_cwd`).
+  5. Refresh agent attention states and send due desktop notifications
+     (`refresh_attention`), scheduling one 600 ms follow-up after terminal
+     output, a 400 ms settle wake only while a plain title settles, and one
+     100 ms follow-up while an initial agent work-ledger read runs.
+- **Bounded fast wake for terminal events.** Waiting 250 ms on Wayland stalls
+  programs that query the terminal. `AtOnce` sends `TERMINAL_WAKE_PASS` through
+  the winit `EventLoopProxy`, and `user_event` in
+  [`native_app.rs`](../../crates/horizon-ui/src/native_app.rs) runs
+  `DeviceRequestBridge::pass_on_ui_thread` directly on the UI thread. A credit
+  bucket (`CALL_MS = 16`, `AHEAD_MS = 128`) allows an initial burst of 8 calls
+  and then bounds wakes to roughly 60 per second; when full, `ctx.request_repaint()`
+  falls back to eframe.
 
 ## Work that must not run on the UI thread
 
@@ -139,6 +182,17 @@ start one thread for each write.
   [`workbench.rs`](../../crates/horizon-core/src/remote_browser_credential/workbench.rs)
   owns the OS credential store on one thread. The UI sends commands, and
   `poll` reads the events.
+- `SessionStore` in
+  [`session_store/writer.rs`](../../crates/horizon-core/src/session_store/writer.rs)
+  writes saved boards and session lease heartbeats or releases in order on one
+  worker thread. `ActiveSession` marks a lease as held (`lease_written`) only
+  after a write succeeds and clears it if a write or heartbeat fails.
+- `DesktopSink` in
+  [`notify/sink.rs`](../../crates/horizon-core/src/notify/sink.rs) resolves and
+  starts `notify-send` or `osascript` on its `"desktop-notification"` worker
+  thread with a 5 s timeout, and `AttentionState` in
+  [`app/attention.rs`](../../crates/horizon-ui/src/app/attention.rs) reads
+  `WorkStore` turn ledgers on its `"agent-attention"` worker thread.
 - `HostIo` in
   [`browser_host_io.rs`](../../crates/horizon-ui/src/app/browser_host_io.rs)
   does the work on the browser coordination files. #1489 added its first jobs.
@@ -385,10 +439,6 @@ This work still runs on the UI thread. Do not copy it into new code.
   [`app/lifecycle.rs`](../../crates/horizon-ui/src/app/lifecycle.rs) calls,
   reads the metadata of the config file at most every 2 s. When the file
   changed, it also reads and parses the config on the UI thread.
-- `refresh_active_session_lease`, which `finalize_frame` calls, writes and
-  renames the lease file of a saved session at most every 2 s
-  (`refresh_lease` in
-  [`lease.rs`](../../crates/horizon-core/src/session_store/lease.rs)).
 - `Choices::set` writes and renames its file on the UI thread. A worker thread
   makes the file durable
   ([#1491](https://github.com/peters/horizon/pull/1491)). With **Keep my choice

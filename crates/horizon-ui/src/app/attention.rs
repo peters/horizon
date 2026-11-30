@@ -57,6 +57,7 @@ pub(in crate::app) struct AttentionState {
     indicator_checked_at: Option<Instant>,
     in_flight: bool,
     focused: Option<PanelId>,
+    window_in_front: bool,
     known_panels: HashSet<String>,
     last_panel_count: usize,
     wake: Option<egui::Context>,
@@ -70,6 +71,7 @@ impl AttentionState {
         Self {
             states: AttentionBoard::default(),
             worker: AttentionWorker::start(home),
+            window_in_front: true,
             ..Self::default()
         }
     }
@@ -109,7 +111,6 @@ impl AttentionState {
     }
 
     /// Whether a ledger read is currently running on the worker thread.
-    #[cfg(test)]
     pub(in crate::app) fn reads(&self) -> bool {
         self.in_flight
     }
@@ -294,15 +295,20 @@ impl HorizonApp {
         }
 
         let now_millis = current_unix_millis();
-        if self.observe_agent_claims(now_millis) {
+        let (claims_changed, claim_moves) = self.observe_agent_claims(ctx, now_millis);
+        if claims_changed {
             self.attention.count_change();
             ctx.request_repaint();
+            self.note_changed_panels(claim_moves, ctx);
         }
         if self.attention.states.has_pending_settle() {
             ctx.request_repaint_after(Duration::from_millis(TITLE_SETTLE_MILLIS.cast_unsigned()));
         }
 
-        let focus_changed = self.attention.focused != self.board.focused;
+        let in_front = super::notify::window_in_front(ctx);
+        let came_to_front = in_front && !self.attention.window_in_front;
+        self.attention.window_in_front = in_front;
+        let focus_changed = in_front && self.attention.focused != self.board.focused;
         if focus_changed {
             self.attention.focused = self.board.focused;
             if let Some(local_id) = self.focused_panel_local_id()
@@ -311,17 +317,30 @@ impl HorizonApp {
                 self.attention.count_change();
                 ctx.request_repaint();
             }
+        } else if came_to_front
+            && let Some(local_id) = self.focused_panel_local_id()
+            && self.attention.states.note_focused(&local_id, now_millis)
+        {
+            self.attention.count_change();
+            ctx.request_repaint();
+        }
+
+        let (indicators_changed, indicator_moves) = self.observe_working_indicators(ctx, now_millis);
+        if indicators_changed {
+            self.attention.count_change();
+            ctx.request_repaint();
+            self.note_changed_panels(indicator_moves, ctx);
         }
 
         let panel_count_changed = self.board.panels.len() != self.attention.last_panel_count;
-        let indicator_due = self
+        let prune_due = self
             .attention
             .indicator_checked_at
             .is_none_or(|checked| now.duration_since(checked) >= INTERVAL);
-        if focus_changed || panel_count_changed || indicator_due {
+        if panel_count_changed || prune_due {
             self.attention.last_panel_count = self.board.panels.len();
             self.attention.indicator_checked_at = Some(now);
-            if self.observe_agent_indicators(now_millis) {
+            if self.prune_closed_agent_panels() {
                 self.attention.count_change();
                 ctx.request_repaint();
             }
@@ -330,6 +349,8 @@ impl HorizonApp {
         if self.attention.notice.is_some() && !self.attention_targets().is_empty() {
             self.attention.notice = None;
         }
+
+        self.notifications.decide(self.board.workspaces.len() > 1, now, ctx);
 
         let panels = self.agent_panel_ids();
         if panels == self.attention.watched_panels {
@@ -352,6 +373,18 @@ impl HorizonApp {
             .filter(|panel| panel.kind.is_agent() && !panel.child_exited())
             .map(|panel| (panel.id, panel.local_id.clone()))
             .collect()
+    }
+
+    /// Whether any live agent panel without a hook ledger or title claim holds
+    /// a screen working indicator that could expire if output stops.
+    pub(in crate::app) fn has_unobserved_working_agent(&self) -> bool {
+        self.board.panels.iter().any(|panel| {
+            panel.kind.is_agent()
+                && !panel.child_exited()
+                && panel.agent_status() == horizon_core::AgentStatus::Working
+                && !self.attention.states.from_ledger(&panel.local_id)
+                && !self.attention.states.from_title(&panel.local_id)
+        })
     }
 
     /// Drains any completed worker read on the UI thread without blocking.
@@ -386,74 +419,125 @@ impl HorizonApp {
     /// when at least one panel's attention state changed.
     pub(in crate::app) fn apply_attention_values(&mut self, read: AttentionRead, ctx: &egui::Context) -> bool {
         let now_millis = current_unix_millis();
-        let focused = self.focused_panel_local_id();
+        let focused = self.focused_panel_local_id_in_front(ctx);
         let mut changed = false;
+        let mut moved = Vec::new();
         for (_, local_id, ledger) in read {
             let Some(ledger) = ledger else {
                 continue;
             };
-            changed |= self.attention.states.observe_ledger(&local_id, &ledger, now_millis);
+            let mut panel_changed = self.attention.states.observe_ledger(&local_id, &ledger, now_millis);
             if focused.as_deref() == Some(local_id.as_str()) {
-                changed |= self.attention.states.note_focused(&local_id, now_millis);
+                panel_changed |= self.attention.states.note_focused(&local_id, now_millis);
+            }
+            if panel_changed {
+                changed = true;
+                moved.push(local_id);
             }
         }
         if changed {
             self.attention.count_change();
             ctx.request_repaint();
         }
+        self.note_changed_panels(moved, ctx);
         changed
     }
 
-    fn observe_agent_claims(&mut self, now_millis: i64) -> bool {
-        let focused = self.focused_panel_local_id();
+    /// Queues desktop notifications for panels in `moved` whose visible
+    /// attention state now waits while no Horizon window has desktop focus.
+    fn note_changed_panels(&mut self, moved: Vec<String>, ctx: &egui::Context) {
+        if moved.is_empty() {
+            return;
+        }
+        let panels: Vec<(String, Attention)> = moved
+            .into_iter()
+            .filter_map(|local_id| {
+                let panel = self.board.panels.iter().find(|panel| panel.local_id == local_id)?;
+                let attention = self.panel_attention_of(panel);
+                Some((local_id, attention))
+            })
+            .collect();
+        self.note_attention_changes(panels, ctx);
+    }
+
+    fn observe_agent_claims(&mut self, ctx: &egui::Context, now_millis: i64) -> (bool, Vec<String>) {
+        let focused = self.focused_panel_local_id_in_front(ctx);
         let mut changed = false;
+        let mut moved = Vec::new();
         for panel in &self.board.panels {
             if !title_reports_state(panel.kind) {
                 continue;
             }
             let is_focused = focused.as_deref() == Some(panel.local_id.as_str());
             if panel.child_exited() {
-                changed |= self
+                if self
                     .attention
                     .states
-                    .note_title_exit(&panel.local_id, is_focused, now_millis);
+                    .note_title_exit(&panel.local_id, is_focused, now_millis)
+                {
+                    changed = true;
+                    moved.push(panel.local_id.clone());
+                }
                 continue;
             }
             if panel.terminal_title.is_empty() {
-                changed |= self
+                if self
                     .attention
                     .states
-                    .settle_title(&panel.local_id, is_focused, now_millis);
+                    .settle_title(&panel.local_id, is_focused, now_millis)
+                {
+                    changed = true;
+                    moved.push(panel.local_id.clone());
+                }
                 continue;
             }
             let claimed = title_state(panel.kind, &panel.terminal_title);
-            changed |=
+            let mut panel_changed =
                 self.attention
                     .states
                     .observe_title(&panel.local_id, panel.launched_at_millis, claimed, now_millis);
             if is_focused {
-                changed |= self.attention.states.note_focused(&panel.local_id, now_millis);
+                panel_changed |= self.attention.states.note_focused(&panel.local_id, now_millis);
+            }
+            if panel_changed {
+                changed = true;
+                moved.push(panel.local_id.clone());
             }
         }
-        changed
+        (changed, moved)
     }
 
-    fn observe_agent_indicators(&mut self, now_millis: i64) -> bool {
-        let focused = self.focused_panel_local_id();
+    fn observe_working_indicators(&mut self, ctx: &egui::Context, now_millis: i64) -> (bool, Vec<String>) {
+        let focused = self.focused_panel_local_id_in_front(ctx);
         let mut changed = false;
-        let mut live_agents = HashSet::new();
+        let mut moved = Vec::new();
         for panel in &self.board.panels {
             if !panel.kind.is_agent() {
                 continue;
             }
-            live_agents.insert(panel.local_id.clone());
             let is_focused = focused.as_deref() == Some(panel.local_id.as_str());
             let working = !panel.child_exited() && panel.agent_status() == horizon_core::AgentStatus::Working;
-            changed |= self
+            if self
                 .attention
                 .states
-                .observe_working(&panel.local_id, working, is_focused, now_millis);
+                .observe_working(&panel.local_id, working, is_focused, now_millis)
+            {
+                changed = true;
+                moved.push(panel.local_id.clone());
+            }
         }
+        (changed, moved)
+    }
+
+    fn prune_closed_agent_panels(&mut self) -> bool {
+        let mut changed = false;
+        let live_agents: HashSet<String> = self
+            .board
+            .panels
+            .iter()
+            .filter(|panel| panel.kind.is_agent())
+            .map(|panel| panel.local_id.clone())
+            .collect();
         for closed in self.attention.known_panels.difference(&live_agents) {
             if self.attention.state(closed) != Attention::Idle {
                 changed = true;
@@ -468,6 +552,12 @@ impl HorizonApp {
             .states
             .retain(|local_id| self.attention.known_panels.contains(local_id));
         changed
+    }
+
+    fn focused_panel_local_id_in_front(&self, ctx: &egui::Context) -> Option<String> {
+        super::notify::window_in_front(ctx)
+            .then(|| self.focused_panel_local_id())
+            .flatten()
     }
 
     fn focused_panel_local_id(&self) -> Option<String> {

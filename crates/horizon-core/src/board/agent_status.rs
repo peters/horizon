@@ -16,6 +16,16 @@ impl Board {
             update_panel_agent_status(panel, WORKING_STALE_AFTER);
         }
     }
+
+    /// Expires stale `Working` status using in-memory output timestamps only,
+    /// without touching quiet terminals in an undrawn pass.
+    pub(super) fn expire_stale_agent_status(&mut self) {
+        for panel in self.panels.iter_mut().filter(|panel| panel.kind.is_agent()) {
+            if panel.agent_status == AgentStatus::Working && !panel.had_recent_output_within(WORKING_STALE_AFTER) {
+                panel.agent_status = AgentStatus::Idle;
+            }
+        }
+    }
 }
 
 fn update_panel_agent_status(panel: &mut Panel, stale_after: Duration) {

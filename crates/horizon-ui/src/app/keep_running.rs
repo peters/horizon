@@ -19,6 +19,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use egui::{Context, ViewportCommand};
+use horizon_core::notify::Notice;
 use horizon_core::window_wake::{self, Answer, KEEP_RUNNING_OFF, WINDOW_BUSY, WakeRequest};
 use horizon_core::{RunningPrograms, WindowCloseSetting, WorkspaceId};
 
@@ -27,6 +28,10 @@ use super::HorizonApp;
 /// Repaint/heartbeat cadence while the main window is hidden so the active
 /// session lease stays fresh (leases expire after 15 s without refresh).
 const LEASE_KEEPALIVE: Duration = Duration::from_secs(2);
+
+/// One-time desktop notification sent on the first hide of a run.
+const NOTICE: &str = "Horizon keeps running. Start Horizon again to show its window, and choose Quit Horizon in its \
+                      menu to end it.";
 
 /// Outcome chosen by the user in the close/quit confirmation modal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +71,8 @@ pub(in crate::app) struct KeepRunning {
     pub(in crate::app) hidden: bool,
     /// Active close or quit confirmation dialog, if any.
     pub(in crate::app) ask: Option<CloseAsk>,
+    /// Whether the first-hide desktop notification has already been sent in this run.
+    told: bool,
 }
 
 enum WakeJob {
@@ -200,12 +207,12 @@ fn run_wake_worker(job_rx: &Receiver<WakeJob>, result_tx: &Sender<Vec<WakeReques
 }
 
 impl HorizonApp {
-    /// Whether this window holds a live persistent session lease that a second
-    /// `horizon` start can discover to wake it.
+    /// Whether this window holds a confirmed persistent session lease on disk
+    /// that a second `horizon` start can discover to wake it.
     pub(in crate::app) fn holds_session_lease(&self) -> bool {
         self.active_session
             .as_ref()
-            .is_some_and(|session| session.persistent && session.lease.is_some())
+            .is_some_and(|session| session.persistent && session.lease_written)
     }
 
     /// Whether the platform toolkit supports hiding and re-showing the main
@@ -333,7 +340,14 @@ impl HorizonApp {
         ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         self.keep_running.hidden = true;
+        if !self.keep_running.told {
+            self.keep_running.told = true;
+            self.notifications.show(Notice::new(NOTICE));
+        }
         self.keep_lease_of_hidden_window(ctx);
+        // Schedule an immediate logic pass so `undrawn` arms terminal wakes as
+        // soon as the window stops presenting.
+        ctx.request_repaint();
     }
 
     /// Shows and focuses the main window again (e.g., on a second start).
@@ -347,6 +361,7 @@ impl HorizonApp {
     /// Keeps the session lease alive while the main window is hidden.
     pub(in crate::app) fn keep_lease_of_hidden_window(&mut self, ctx: &Context) {
         self.refresh_active_session_lease();
+        self.poll_lease_answers();
         ctx.request_repaint_after(LEASE_KEEPALIVE);
     }
 

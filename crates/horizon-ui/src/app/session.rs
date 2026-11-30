@@ -146,15 +146,15 @@ impl HorizonApp {
         self.release_active_session_lease();
         self.transcript_root = Some(session.transcript_root.clone());
         self.startup_chooser = None;
+        // The lease is written on the session writer thread, and its answer
+        // establishes `lease_written` on a later frame or pass.
+        let lease = self.session_store.new_lease(&session.session_id);
+        let answer = self.session_store.queue_lease(lease.clone());
         self.active_session = Some(ActiveSession {
             session_id: session.session_id.clone(),
-            lease: match self.session_store.acquire_lease(&session.session_id) {
-                Ok(lease) => Some(lease),
-                Err(error) => {
-                    tracing::warn!("failed to acquire session lease: {error}");
-                    None
-                }
-            },
+            lease: Some(lease),
+            lease_answers: vec![answer],
+            lease_written: false,
             last_lease_refresh: Some(Instant::now()),
             persistent: true,
         });
@@ -166,6 +166,8 @@ impl HorizonApp {
         self.active_session = Some(ActiveSession {
             session_id: "ephemeral".to_string(),
             lease: None,
+            lease_answers: Vec::new(),
+            lease_written: false,
             last_lease_refresh: None,
             persistent: false,
         });
@@ -211,6 +213,7 @@ impl HorizonApp {
         if self.startup_receiver.is_some() {
             self.attention.reset_board();
             self.board = Board::new();
+            self.board.attach_output_wake(&self.output_wake);
         } else {
             self.restore_startup_runtime_state(runtime_state);
         }
@@ -343,6 +346,7 @@ impl HorizonApp {
         }
 
         self.refresh_active_session_lease();
+        self.poll_lease_answers();
         if let Some(action) = render_loading_view(ui, self.startup_bootstrap_failure.as_ref()) {
             self.handle_startup_bootstrap_failure(action);
             ui.request_repaint();
@@ -449,6 +453,7 @@ impl HorizonApp {
                 tracing::error!("failed to restore runtime state: {error}");
                 Board::new()
             });
+        self.board.attach_output_wake(&self.output_wake);
         // The restored board carries the panels it saved again: a transcript
         // delete queued before the restore removes nothing.
         self.keep_restored_transcripts();
@@ -475,24 +480,57 @@ impl HorizonApp {
             return;
         }
 
-        match self.session_store.refresh_lease(lease) {
-            Ok(()) => active_session.last_lease_refresh = Some(Instant::now()),
-            Err(error) => tracing::warn!("failed to refresh session lease: {error}"),
-        }
+        // The heartbeat moves in memory; the file write runs on the session
+        // writer thread and reports back through `lease_answers`.
+        lease.heartbeat();
+        let answer = self.session_store.queue_lease(lease.clone());
+        active_session.lease_answers.push(answer);
+        active_session.last_lease_refresh = Some(Instant::now());
+    }
+
+    /// Applies the answers of lease writes finished by the session writer.
+    /// `lease_written` becomes `true` only after a write succeeded and drops to
+    /// `false` if a write or heartbeat failed or the lease was released.
+    pub(super) fn poll_lease_answers(&mut self) {
+        let Some(active_session) = self.active_session.as_mut() else {
+            return;
+        };
+        let kept = active_session.lease.is_some();
+        let mut written = active_session.lease_written;
+        active_session
+            .lease_answers
+            .retain_mut(|answer| match answer.try_recv() {
+                Ok(Ok(())) => {
+                    written = kept;
+                    false
+                }
+                Ok(Err(reason)) => {
+                    tracing::warn!(reason, "the lease of this session was not written");
+                    written = false;
+                    false
+                }
+                Err(TryRecvError::Empty) => true,
+                Err(TryRecvError::Disconnected) => {
+                    tracing::warn!("the session writer stopped before it wrote the lease of this session");
+                    written = false;
+                    false
+                }
+            });
+        active_session.lease_written = written;
     }
 
     pub(super) fn release_active_session_lease(&mut self) {
         let Some(active_session) = self.active_session.as_mut() else {
             return;
         };
-        if !active_session.persistent {
+        if !active_session.persistent || active_session.lease.is_none() {
             return;
         }
 
-        if let Err(error) = self.session_store.release_lease(&active_session.session_id) {
-            tracing::warn!("failed to release session lease: {error}");
-        }
+        let answer = self.session_store.queue_lease_release(&active_session.session_id);
+        active_session.lease_answers.push(answer);
         active_session.lease = None;
+        active_session.lease_written = false;
         active_session.last_lease_refresh = None;
     }
 

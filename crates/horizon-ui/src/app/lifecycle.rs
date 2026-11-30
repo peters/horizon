@@ -63,6 +63,7 @@ impl HorizonApp {
 
     #[profiling::function]
     pub(super) fn process_frame_inputs(&mut self, ctx: &Context) -> bool {
+        self.board.attach_output_wake(&self.output_wake);
         self.poll_saved_session_deletion(ctx);
         self.apply_attention_reads(ctx);
         self.filter_held_navigation_keys(ctx);
@@ -102,6 +103,12 @@ impl HorizonApp {
     /// for the answer before it sends its next query.
     pub(super) fn drain_panel_output(&mut self) -> bool {
         let panel_output = self.board.process_output();
+        self.note_panel_output(panel_output)
+    }
+
+    /// Applies render-cache invalidation and dirty-state tracking for panel
+    /// output drained in a frame or in an undrawn pass.
+    pub(super) fn note_panel_output(&mut self, panel_output: horizon_core::BoardProcessOutput) -> bool {
         let mut on_screen_terminal_output = false;
         if panel_output.activity.terminal {
             // Output can arrive while a panel is culled. Invalidate now, before
@@ -356,6 +363,7 @@ impl HorizonApp {
         self.dispatch_session_kills();
         self.sync_window_config(ctx);
         self.refresh_active_session_lease();
+        self.poll_lease_answers();
 
         if (self.board.workspaces.len() != workspace_count_before || self.board.panels.len() != panel_count_before)
             && !self.auto_save_runtime_state()

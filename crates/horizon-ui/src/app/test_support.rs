@@ -134,6 +134,28 @@ pub(super) fn wait_for_session_saves(app: &HorizonApp) {
     );
 }
 
+/// Waits until the session writer finished every queued lease write or release
+/// and applies the answers to `app.active_session`.
+pub(super) fn wait_for_lease_writes(app: &mut HorizonApp) {
+    wait_for_session_saves(app);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        app.poll_lease_answers();
+        if app
+            .active_session
+            .as_ref()
+            .is_none_or(|session| session.lease_answers.is_empty())
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the session writer did not answer a lease write"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
 /// Ends the program of every panel on `app`'s board so dropped whole-app test
 /// fixtures do not leave `script` recorders or stand-in programs running.
 pub(super) fn end_board_programs(app: &mut HorizonApp) {

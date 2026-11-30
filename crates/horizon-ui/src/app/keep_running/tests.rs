@@ -15,6 +15,7 @@ fn persistent_test_app() -> (tempfile::TempDir, crate::app::HorizonApp) {
         .create_new_session(&app.template_config)
         .expect("persistent session");
     app.activate_persistent_session(&session);
+    crate::app::test_support::wait_for_lease_writes(&mut app);
     assert!(app.holds_session_lease());
     (temp, app)
 }
@@ -469,4 +470,96 @@ fn settings_disables_keep_running_without_session_lease_and_preserves_stored_val
         WindowCloseSetting::KeepRunning,
         "stored preference must not be overwritten"
     );
+}
+
+#[test]
+fn first_hide_sends_one_notice_per_run_even_when_notifications_are_off() {
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    #[derive(Clone, Default)]
+    struct Recorder(Arc<Mutex<Vec<String>>>);
+    impl horizon_core::notify::Sink for Recorder {
+        fn send(&self, notice: horizon_core::Notice) {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner).push(notice.body);
+        }
+    }
+
+    let (_temp, mut app) = persistent_test_app();
+    let recorder = Recorder::default();
+    app.notifications = crate::app::notify::Notifications::with_sink(Box::new(recorder.clone()));
+    app.template_config.features.notifications = horizon_core::NotificationSetting::Off;
+    let ctx = Context::default();
+
+    app.hide_main_window(&ctx);
+    app.show_main_window(&ctx);
+    app.hide_main_window(&ctx);
+
+    let sent = recorder.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("Horizon keeps running."));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lease_that_the_session_writer_did_not_write_is_no_lease() {
+    let (_temp, mut app) = test_app();
+    let session = app
+        .session_store
+        .create_new_session(&app.template_config)
+        .expect("persistent session");
+    let lease_path = app.session_store.home().session_lease_path(&session.session_id);
+
+    // Block `<lease>.tmp` with a directory before activating so the initial lease write fails.
+    let tmp_blocker = lease_path.with_extension("tmp");
+    std::fs::create_dir_all(&tmp_blocker).expect("create blocker dir");
+
+    app.activate_persistent_session(&session);
+    assert!(
+        !app.holds_session_lease(),
+        "lease must not be considered held before the writer finishes"
+    );
+    crate::app::test_support::wait_for_lease_writes(&mut app);
+    assert!(
+        !app.holds_session_lease(),
+        "failed lease write must leave holds_session_lease false"
+    );
+
+    // Even with KeepRunning configured, unconfirmed lease downgrades to Ask without hide option.
+    app.template_config.features.when_window_closes = WindowCloseSetting::KeepRunning;
+    let ws = app.board.create_workspace("work");
+    spawn_live_command_panel(&mut app, ws);
+    let ctx = Context::default();
+    app.close_main_window(&ctx);
+    assert!(!app.keep_running.hidden);
+    assert!(app.keep_running.ask.is_some());
+    let _ = run_close_modal(&mut app, &ctx, Vec::new());
+    let output = run_close_modal(&mut app, &ctx, Vec::new());
+    let texts = rendered_texts(&output);
+    assert!(!texts.iter().any(|text| text == "Keep running in the background"));
+    app.answer_close_ask(&ctx, CloseAnswer::Cancel);
+
+    // Unblock `<lease>.tmp` and let the next heartbeat write succeed.
+    std::fs::remove_dir_all(&tmp_blocker).expect("remove blocker dir");
+    app.active_session.as_mut().expect("active").last_lease_refresh = None;
+    app.refresh_active_session_lease();
+    crate::app::test_support::wait_for_lease_writes(&mut app);
+    assert!(app.holds_session_lease());
+
+    // Now block a subsequent heartbeat and verify holds_session_lease becomes false again.
+    std::fs::create_dir_all(&tmp_blocker).expect("recreate blocker dir");
+    app.active_session.as_mut().expect("active").last_lease_refresh = None;
+    app.refresh_active_session_lease();
+    crate::app::test_support::wait_for_lease_writes(&mut app);
+    assert!(!app.holds_session_lease());
+
+    std::fs::remove_dir_all(&tmp_blocker).expect("cleanup blocker dir");
+    app.active_session.as_mut().expect("active").last_lease_refresh = None;
+    app.refresh_active_session_lease();
+    crate::app::test_support::wait_for_lease_writes(&mut app);
+    assert!(app.holds_session_lease());
+
+    app.release_active_session_lease();
+    assert!(!app.holds_session_lease());
+    crate::app::test_support::wait_for_lease_writes(&mut app);
+    assert!(!lease_path.exists());
 }

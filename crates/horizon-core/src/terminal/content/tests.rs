@@ -97,7 +97,7 @@ fn test_term(rows: u16, cols: u16) -> Term<TerminalEventProxy> {
     Term::new(
         config,
         &dimensions,
-        TerminalEventProxy::new(event_tx, TerminalSshTrust::default()),
+        TerminalEventProxy::new(event_tx, std::sync::Arc::default(), TerminalSshTrust::default()),
     )
 }
 
