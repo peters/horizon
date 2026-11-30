@@ -190,12 +190,14 @@ impl HorizonApp {
         let saved_panel_screen_order = std::mem::take(&mut self.panel_screen_order);
         let saved_panels_to_close = std::mem::take(&mut self.panels_to_close);
         let saved_workspace_screen_rects = std::mem::take(&mut self.workspace_screen_rects);
+        let saved_canvas_backdrop_cache = std::mem::take(&mut self.canvas_backdrop_cache);
         if !self.restore_detached_viewport_state(workspace_local_id) {
             self.panel_screen_rects = saved_panel_screen_rects;
             self.terminal_body_screen_rects = saved_terminal_body_screen_rects;
             self.panel_screen_order = saved_panel_screen_order;
             self.panels_to_close = saved_panels_to_close;
             self.workspace_screen_rects = saved_workspace_screen_rects;
+            self.canvas_backdrop_cache = saved_canvas_backdrop_cache;
             return;
         }
 
@@ -264,6 +266,7 @@ impl HorizonApp {
         self.terminal_body_screen_rects = saved_terminal_body_screen_rects;
         self.panel_screen_order = saved_panel_screen_order;
         self.workspace_screen_rects = saved_workspace_screen_rects;
+        self.canvas_backdrop_cache = saved_canvas_backdrop_cache;
     }
 
     fn fit_detached_canvas_view_once(&mut self, ctx: &Context, workspace_id: WorkspaceId, workspace_local_id: &str) {
@@ -392,6 +395,7 @@ impl HorizonApp {
         self.panel_screen_rects = std::mem::take(&mut detached_state.panel_screen_rects);
         self.terminal_body_screen_rects = std::mem::take(&mut detached_state.terminal_body_screen_rects);
         self.panel_screen_order = std::mem::take(&mut detached_state.panel_screen_order);
+        self.canvas_backdrop_cache = std::mem::take(&mut detached_state.canvas_backdrop_cache);
         true
     }
 
@@ -409,6 +413,7 @@ impl HorizonApp {
         detached_state.panel_screen_rects = std::mem::take(&mut self.panel_screen_rects);
         detached_state.terminal_body_screen_rects = std::mem::take(&mut self.terminal_body_screen_rects);
         detached_state.panel_screen_order = std::mem::take(&mut self.panel_screen_order);
+        detached_state.canvas_backdrop_cache = std::mem::take(&mut self.canvas_backdrop_cache);
     }
 
     fn render_panels_for_workspace(&mut self, ctx: &Context, workspace_id: WorkspaceId) {
@@ -939,5 +944,41 @@ mod tests {
         assert!(!frames_overlap(detached_frame, workspace_frame(&app, left)));
         assert!(!frames_overlap(detached_frame, workspace_frame(&app, right)));
         assert!(app.runtime_dirty_since.is_some());
+    }
+
+    #[test]
+    fn root_and_detached_viewports_keep_independent_backdrop_caches() {
+        use egui::{Pos2, Rect, Vec2};
+
+        let (_temp, _ctx, mut app) = reattach_test_app(false);
+        let detached_id = workspace_id(&app, "detached");
+        let local_id = app
+            .board
+            .workspace(detached_id)
+            .expect("detached workspace")
+            .local_id
+            .clone();
+        let root_rect = Rect::from_min_size(Pos2::new(210.0, 46.0), Vec2::new(1200.0, 800.0));
+        let detached_rect = Rect::from_min_size(Pos2::new(0.0, 46.0), Vec2::new(900.0, 620.0));
+        let _held = crate::test_egui::with_theme(crate::theme::ResolvedTheme::Dark);
+
+        for _ in 0..3 {
+            let _ = app.canvas_backdrop_cache.shapes(root_rect, 1.0);
+            let saved_root = std::mem::take(&mut app.canvas_backdrop_cache);
+            assert!(app.restore_detached_viewport_state(&local_id));
+            let _ = app.canvas_backdrop_cache.shapes(detached_rect, 1.0);
+            app.persist_detached_viewport_state(&local_id);
+            app.canvas_backdrop_cache = saved_root;
+        }
+
+        assert_eq!(app.canvas_backdrop_cache.build_count(), 1);
+        assert_eq!(
+            app.detached_workspaces
+                .get(&local_id)
+                .expect("detached state")
+                .canvas_backdrop_cache
+                .build_count(),
+            1
+        );
     }
 }

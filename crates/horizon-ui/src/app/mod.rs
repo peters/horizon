@@ -169,6 +169,7 @@ struct DetachedWorkspaceViewportState {
     panel_screen_rects: HashMap<PanelId, Rect>,
     terminal_body_screen_rects: HashMap<PanelId, Rect>,
     panel_screen_order: Vec<PanelId>,
+    canvas_backdrop_cache: canvas_backdrop::BackdropCache,
 }
 
 impl DetachedWorkspaceViewportState {
@@ -184,6 +185,7 @@ impl DetachedWorkspaceViewportState {
             panel_screen_rects: HashMap::new(),
             terminal_body_screen_rects: HashMap::new(),
             panel_screen_order: Vec::new(),
+            canvas_backdrop_cache: canvas_backdrop::BackdropCache::default(),
         }
     }
 }

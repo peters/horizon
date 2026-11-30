@@ -36,6 +36,9 @@ impl HorizonApp {
             self.panel_render_caches.terminal_grid_cache.clear();
             self.canvas_grid_cache = CanvasGridCache::default();
             self.canvas_backdrop_cache.forget();
+            for detached in self.detached_workspaces.values_mut() {
+                detached.canvas_backdrop_cache.forget();
+            }
             for state in self.panel_render_caches.browser_ui_state.values_mut() {
                 state.reset_rendering();
             }

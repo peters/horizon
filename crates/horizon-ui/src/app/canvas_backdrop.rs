@@ -263,7 +263,7 @@ impl BackdropKey {
 /// The shapes depend on nothing else: the pan offset and the zoom of the canvas
 /// do not move them, so a frame where none of the three changed paints the shapes
 /// of the frame before and builds nothing.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct BackdropCache {
     key: Option<BackdropKey>,
     shapes: Vec<Shape>,
@@ -291,6 +291,11 @@ impl BackdropCache {
     pub(super) fn forget(&mut self) {
         self.key = None;
         self.shapes.clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn build_count(&self) -> u32 {
+        self.builds
     }
 }
 
