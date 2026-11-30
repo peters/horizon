@@ -478,8 +478,8 @@ Rules of thumb:
 | 18 | Focus ring around a focused panel |
 | 16 | Terminal panel body and titlebar, large form dialogs' modal frame, egui windows, file-drop highlight on a panel |
 | 14 | Search dropdown (15 for its outer ring), upload dialog, session manager card |
-| 12 | Default widget radius in the egui style, overlay input wells, summary cards, sidebar workspace rows |
-| 10 | Buttons (primary, chrome, danger, 40 px dialog buttons), section cards, selector cards, workspace labels, pills, toolbar search input shell |
+| 12 | Default widget radius in the egui style, overlay input wells, summary cards |
+| 10 | Buttons (primary, chrome, danger, 40 px dialog buttons), section cards, selector cards, workspace labels, sidebar workspace rows, pills, toolbar search input shell |
 | 8 | Tabs, chips, toggle buttons, status frames, palette rows, preset cards |
 | 6 | Search result rows |
 | 4 | Key-hint chips, checkbox box |
@@ -507,7 +507,7 @@ Fixed metrics:
 |---|---|
 | Root toolbar height | 46 |
 | Toolbar buttons | 30 high, 8 gap, 14 horizontal padding |
-| Sidebar width | 210 default, 168 minimum |
+| Sidebar width | 210 fixed |
 | Panel titlebar height | 34 |
 | Panel padding | 8 |
 | Panel resize handle | 32 screen points, independent of canvas zoom (bounded by panel extent). The painted mark is six dots in the corner. Those dots keep the same screen size when the corner can hold them. The square is the hit target and has no fill. A terminal scrollbar stops above this square, so the foot of its track stays reachable. A panel too short for both keeps a 24 point track and gives the gap up. |
@@ -786,23 +786,32 @@ outline).
 - Workspace labels on the canvas use `blend(PANEL_BG_ALT, accent, t)`
   with `t` = 0.08 rest, 0.14 active, 0.18 hover, 0.22 dragging, radius 10, and a
   1 px accent outline (alpha 90 rest, 160 active or hover).
-- Sidebar workspace rows are cards with an 8 px inset and radius 12. The active
-  workspace has a `PANEL_BG_ALT` card with a 1 px accent outline (alpha 120).
-  Hover is `alpha(PANEL_BG_ALT, 170)` and dragging is
-  `blend(PANEL_BG_ALT, accent, 0.22)`. A row is 50 high, or 38 for a compact
-  parked row.
-- Each workspace row has a tile in the workspace accent: 30 x 30 (26 x 26 for a
-  compact row), radius 9, fill `blend(PANEL_BG_ALT, accent, 0.26)` or 0.42 for
-  the active workspace. The tile shows the first letters of the first two words
-  of the name in Inter weight 700. A status badge sits on the lower-right
-  corner of the tile with a 2 px ring in the surface color. An idle workspace
-  has no badge, so activity stands out.
-- The workspace name is Inter 13.5 at weight 620 (`FG`, or a blend toward
-  `FG_SOFT` for an idle, inactive row). The status line is 12, in `FG_SOFT`
-  blended 0.14 toward `BG_ELEVATED`, with terminal padding folded to single
-  spaces. The panel count is JetBrains Mono 11 in a fixed right column.
-- Group headers are sentence case, Inter 12 at weight 620 in `FG_SOFT`, with the
-  count in JetBrains Mono 11 `FG_DIM` and the summary at the right.
+- The sidebar stays fixed at 210 wide across window sizes. Its header is an
+  uppercase tracked `WORKSPACES` caption (Inter 10 at weight 620, 1.1 extra
+  letter spacing, `FG_DIM`), a monospace workspace count beside it, and
+  right-aligned 22 x 22 vector icon controls (radius 7) for New workspace (`+`)
+  and Fit active workspace (`Fit`).
+- Sidebar workspace rows are 46 high with an 8 px horizontal card inset and
+  radius 10. At rest an inactive row has no card fill; hover is
+  `alpha(PANEL_BG_ALT, 128)`, dragging is `blend(PANEL_BG_ALT, accent, 0.22)`,
+  and the active workspace uses a subtle workspace tint (`alpha(accent, 23)`)
+  paired with a 3 px left-edge accent bar (`alpha(accent, 220)`, 10 px vertical
+  inset).
+- Each workspace row has a 30 x 30 tile in the workspace accent, radius 9, fill
+  `blend(PANEL_BG_ALT, accent, 0.26)` or 0.42 for the active workspace, showing
+  the first letters of the first two words in Inter weight 700.
+- The workspace name is Inter 13 at weight 620 (`FG` when active or working,
+  otherwise a 0.35 blend toward `FG_SOFT`). Beneath it sits a factual second
+  line (Inter 11.5 in `FG_SOFT` blended 0.14 toward `BG_ELEVATED`) showing the
+  panel count (`1 panel`, `N panels`, or empty so the name centers vertically)
+  and, when an agent is working, an accent dot and `working` word in front of
+  it — never scraped terminal screen text.
+- Workspaces start folded so a multi-workspace board stays at one row per
+  workspace. Hovering a workspace with panels reveals a right-edge fold chevron
+  (`>` / `v`, 18 x 18 hit target) that expands or folds its panel rows without
+  changing the active workspace; the chevron stays visible while open. When
+  Accordion Sidebar is enabled, expanding one workspace folds any other open
+  workspace.
 - Panel rows hang from a 1 px tree guide (`BORDER_STRONG` alpha 200) under the
   tile. An agent row shows the agent's task (its terminal title without the
   spinner) next to the kind label. The focused row is

@@ -131,6 +131,7 @@ impl HorizonApp {
             sidebar_visible: true,
             sidebar_drag_workspace: None,
             sidebar_list: super::sidebar::ListCache::default(),
+            sidebar_chrome: super::sidebar::SidebarChrome::default(),
             minimap_visible: true,
             hud_visible: false,
             renaming_workspace: None,

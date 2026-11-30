@@ -1,8 +1,12 @@
-use super::{
-    SidebarPanelEntry, SidebarWorkspaceInsert, sidebar_workspace_drop_should_dock, sidebar_workspace_insert_dock_side,
-    sidebar_workspace_shows_panels,
-};
+use egui::epaint::Shape;
 use horizon_core::WorkspaceDockSide;
+
+use crate::test_egui::DiscardTextures;
+
+use super::{
+    SidebarActions, SidebarPanelEntry, SidebarWorkspaceInsert, sidebar_workspace_drop_should_dock,
+    sidebar_workspace_insert_dock_side,
+};
 
 #[test]
 fn sidebar_drop_docks_attached_workspace_against_attached_target() {
@@ -31,20 +35,10 @@ fn sidebar_insert_side_maps_to_expected_dock_side() {
     );
 }
 
-#[test]
-fn sidebar_keeps_panels_expanded_when_accordion_is_disabled() {
-    assert!(sidebar_workspace_shows_panels(false, false));
-    assert!(sidebar_workspace_shows_panels(true, false));
-}
-
-#[test]
-fn sidebar_hides_panels_for_inactive_workspaces_when_accordion_is_enabled() {
-    assert!(!sidebar_workspace_shows_panels(false, true));
-}
-
-#[test]
-fn sidebar_shows_panels_for_the_active_workspace_when_accordion_is_enabled() {
-    assert!(sidebar_workspace_shows_panels(true, true));
+fn open_fold(app: &mut crate::app::HorizonApp, workspace: horizon_core::WorkspaceId) {
+    let local_id = app.board.workspace(workspace).expect("workspace").local_id.clone();
+    let accordion = app.template_config.features.sidebar_accordion;
+    app.sidebar_chrome.folds.toggle(&local_id, accordion);
 }
 
 // `is_focused` is decorative in these tests: the reveal helpers read the
@@ -154,50 +148,7 @@ fn workspace_row_reveal_gate_covers_accordion_and_panel_count() {
 }
 
 #[test]
-fn the_new_window_badge_gives_way_to_the_name_at_the_minimum_sidebar() {
-    use super::rows::name_right;
-    // The minimum sidebar is 168 wide: the name starts at 64 and the first line ends at 150.
-    let (right, badge) = name_right(64.0, 150.0, Some(7.0), Some(58.0));
-    assert!(!badge, "a narrow row keeps the room for the name");
-    assert!((right - 135.0).abs() <= f32::EPSILON);
-    // The default sidebar is 210 wide: the badge fits and the name keeps 49.
-    let (right, badge) = name_right(64.0, 192.0, Some(7.0), Some(58.0));
-    assert!(badge);
-    assert!((right - 113.0).abs() <= f32::EPSILON);
-    // Without a count or a badge the name runs to the right edge.
-    assert_eq!(name_right(64.0, 192.0, None, None), (192.0, false));
-}
-
-#[test]
-fn the_badge_ring_takes_the_color_of_the_card_in_every_state() {
-    use super::rows::{card_fill, row_surface};
-    use crate::theme;
-    let accent = egui::Color32::from_rgb(137, 180, 250);
-    assert_eq!(
-        row_surface(card_fill(accent, false, false, false)),
-        theme::BG_ELEVATED()
-    );
-    assert_eq!(
-        row_surface(card_fill(accent, true, false, false)),
-        theme::PANEL_BG_ALT()
-    );
-    let hovered = row_surface(card_fill(accent, false, true, false));
-    assert_eq!(
-        hovered,
-        theme::composite_over(theme::BG_ELEVATED(), theme::alpha(theme::PANEL_BG_ALT(), 170))
-    );
-    assert_ne!(hovered, theme::BG_ELEVATED());
-    assert_eq!(
-        row_surface(card_fill(accent, true, true, true)),
-        theme::blend(theme::PANEL_BG_ALT(), accent, 0.22)
-    );
-}
-
-#[test]
 fn keyboard_focus_on_a_panel_row_shows_its_close_button() {
-    use crate::test_egui::DiscardTextures;
-    use egui::epaint::Shape;
-
     let (_temp, mut app) = crate::app::test_support::test_app();
     app.template_config.features.sidebar_accordion = true;
     let workspace = app.board.create_workspace("Quiet zone");
@@ -211,6 +162,7 @@ fn keyboard_focus_on_a_panel_row_shows_its_close_button() {
         .expect("panel");
     app.board.active_workspace = Some(workspace);
     app.board.focus(first);
+    open_fold(&mut app, workspace);
     let ctx = egui::Context::default();
     let frame = |app: &mut crate::app::HorizonApp| {
         let input = crate::app::test_support::raw_input([1400.0, 900.0], None);
@@ -275,12 +227,136 @@ fn the_snapshot_labels_only_the_panel_rows_that_show() {
             .collect::<Vec<_>>()
     };
 
-    app.template_config.features.sidebar_accordion = true;
-    assert_eq!(labels(&app, shown), ["first"]);
-    assert_eq!(labels(&app, hidden), [""], "a collapsed workspace builds no labels");
+    // Workspaces start folded, so no row builds a panel label until opened.
+    assert_eq!(labels(&app, shown), [""]);
+    assert_eq!(labels(&app, hidden), [""], "a folded workspace builds no labels");
 
+    open_fold(&mut app, shown);
+    assert_eq!(labels(&app, shown), ["first"]);
+    assert_eq!(labels(&app, hidden), [""], "the other workspace stays folded");
+
+    // With accordion disabled, both workspaces can stay expanded together.
     app.template_config.features.sidebar_accordion = false;
-    assert_eq!(labels(&app, hidden), ["second"], "flat rows all show");
+    open_fold(&mut app, hidden);
+    assert_eq!(labels(&app, shown), ["first"]);
+    assert_eq!(labels(&app, hidden), ["second"]);
+
+    // With accordion enabled, toggling another workspace folds all others.
+    app.template_config.features.sidebar_accordion = true;
+    let shown_local = app.board.workspace(shown).expect("workspace").local_id.clone();
+    app.apply_sidebar_actions(
+        &egui::Context::default(),
+        &SidebarActions {
+            toggle_fold: Some(shown_local.clone()),
+            ..Default::default()
+        },
+    );
+    // `shown` was open, so toggling it closes it; toggle again to open exclusively.
+    assert_eq!(labels(&app, shown), [""]);
+    app.apply_sidebar_actions(
+        &egui::Context::default(),
+        &SidebarActions {
+            toggle_fold: Some(shown_local),
+            ..Default::default()
+        },
+    );
+    assert_eq!(labels(&app, shown), ["first"]);
+    assert_eq!(labels(&app, hidden), [""], "accordion folds the other workspace");
+}
+
+#[test]
+fn clicking_fold_chevron_toggles_panels_without_changing_active_workspace() {
+    let (_temp, mut app) = crate::app::test_support::test_app();
+    let active = app.board.create_workspace("Active");
+    let other = app.board.create_workspace("Other");
+    app.board
+        .create_panel(editor_panel_options("alpha"), active)
+        .expect("panel");
+    app.board
+        .create_panel(editor_panel_options("beta"), other)
+        .expect("panel");
+    app.board.active_workspace = Some(active);
+    let other_local = app.board.workspace(other).expect("workspace").local_id.clone();
+
+    let ctx = egui::Context::default();
+    let run = |app: &mut crate::app::HorizonApp, events: Vec<egui::Event>| {
+        let mut input = crate::app::test_support::raw_input([1200.0, 800.0], None);
+        input.events = events;
+        ctx.run_ui(input, |ui| app.render_sidebar(ui.ctx())).discard_textures()
+    };
+
+    // Prime area geometry and locate the "Other" workspace row.
+    run(&mut app, Vec::new());
+    let output = run(&mut app, Vec::new());
+    let other_y = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            Shape::Text(text) if text.galley.job.text == "Other" => Some(text.pos.y + text.galley.size().y * 0.5),
+            _ => None,
+        })
+        .expect("Other workspace text");
+
+    // Hover and click the fold chevron at the right edge of the 210 pt sidebar.
+    let chevron_pos = egui::pos2(crate::app::SIDEBAR_WIDTH - 15.0, other_y + 6.0);
+    run(&mut app, vec![egui::Event::PointerMoved(chevron_pos)]);
+    run(
+        &mut app,
+        vec![
+            egui::Event::PointerMoved(chevron_pos),
+            egui::Event::PointerButton {
+                pos: chevron_pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: chevron_pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+
+    assert!(app.sidebar_chrome.folds.is_open(&other_local));
+    assert_eq!(
+        app.board.active_workspace,
+        Some(active),
+        "folding must not change the active workspace"
+    );
+}
+
+#[test]
+fn sidebar_keeps_fixed_width_and_caption_at_narrow_viewport() {
+    let (_temp, mut app) = crate::app::test_support::test_app();
+    let workspace = app.board.create_workspace("Checkout");
+    app.board
+        .create_panel(editor_panel_options("shell"), workspace)
+        .expect("panel");
+
+    let ctx = egui::Context::default();
+    let render = |app: &mut crate::app::HorizonApp| {
+        let input = crate::app::test_support::raw_input([800.0, 600.0], None);
+        ctx.run_ui(input, |ui| app.render_sidebar(ui.ctx())).discard_textures()
+    };
+    let _ = render(&mut app);
+    let output = render(&mut app);
+
+    let texts: Vec<String> = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            Shape::Text(text) => Some(text.galley.job.text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(texts.iter().any(|text| text == "WORKSPACES"), "texts: {texts:?}");
+    assert!(texts.iter().any(|text| text == "1"), "count shown: {texts:?}");
+    assert!(texts.iter().any(|text| text == "1 panel"), "factual line: {texts:?}");
+
+    let canvas = app.canvas_rect(&ctx);
+    assert!((canvas.min.x - crate::app::SIDEBAR_WIDTH).abs() <= f32::EPSILON);
 }
 
 #[test]
@@ -316,7 +392,7 @@ fn an_empty_workspace_is_removed_from_its_row_and_the_last_one_stays() {
 
     app.apply_sidebar_actions(
         &egui::Context::default(),
-        &super::SidebarActions {
+        &SidebarActions {
             remove_empty_workspace: Some(empty),
             ..Default::default()
         },

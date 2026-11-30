@@ -1,3 +1,5 @@
+mod caption;
+mod fold;
 mod list;
 mod menus;
 mod new_workspace;
@@ -9,28 +11,36 @@ mod toolbar;
 
 pub(in crate::app) use list::ListCache;
 
+/// Per-run state owned by the sidebar chrome (collapsible workspace folds and
+/// cached caption count strings).
+#[derive(Default)]
+pub(in crate::app) struct SidebarChrome {
+    pub(super) folds: fold::Folds,
+    pub(super) counts: caption::Counts,
+}
+
 use std::collections::HashMap;
 
-use egui::{Align, Color32, Context, CornerRadius, CursorIcon, Id, Layout, Order, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Color32, Context, CornerRadius, CursorIcon, Id, Order, Pos2, Rect, Sense, Stroke, Vec2};
 use horizon_core::{PanelId, PanelKind, WorkspaceDockSide, WorkspaceId, WorkspaceLayout};
 
 use crate::theme;
 
 use self::list::WorkspaceRow;
-use super::root_chrome::effective_sidebar_width;
 use super::util;
 use super::workspace::WorkspaceLayoutCapabilities;
-use super::{HorizonApp, TOOLBAR_HEIGHT};
+use super::{HorizonApp, SIDEBAR_WIDTH, TOOLBAR_HEIGHT};
 
 struct WorkspaceSidebarEntry {
     id: WorkspaceId,
+    local_id: String,
     name: String,
     color: Color32,
     is_active: bool,
     detached: bool,
     capabilities: WorkspaceLayoutCapabilities,
     panels: Vec<SidebarPanelEntry>,
-    /// Whether an agent is working and the workspace's latest terminal status line.
+    /// Factual workspace status (agent activity and panel count).
     row: WorkspaceRow,
 }
 
@@ -47,10 +57,11 @@ struct SidebarPanelEntry {
     working: bool,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct SidebarActions {
     create_workspace: bool,
     fit_active_workspace: bool,
+    toggle_fold: Option<String>,
     workspace_drop: Option<SidebarWorkspaceDropAction>,
     focus_panel: Option<PanelId>,
     pan_to_panel: Option<PanelId>,
@@ -99,9 +110,15 @@ impl HorizonApp {
 
         let viewport = util::viewport_local_rect(ctx);
         let sidebar_origin = Pos2::new(viewport.min.x, viewport.min.y + TOOLBAR_HEIGHT);
-        let sidebar_width = effective_sidebar_width(viewport.width());
+        let sidebar_width = SIDEBAR_WIDTH;
         let sidebar_size = Vec2::new(sidebar_width, viewport.height() - TOOLBAR_HEIGHT);
         self.refresh_sidebar_rows(std::time::Instant::now());
+        self.sidebar_chrome.folds.retain_existing(|local_id| {
+            self.board
+                .workspaces
+                .iter()
+                .any(|workspace| workspace.local_id == local_id)
+        });
         let workspace_data = self.sidebar_workspace_data();
         let mut actions = SidebarActions::default();
 
@@ -118,7 +135,6 @@ impl HorizonApp {
     }
 
     fn sidebar_workspace_data(&self) -> Vec<WorkspaceSidebarEntry> {
-        let accordion = self.template_config.features.sidebar_accordion;
         // One pass over the panels: rows read their panel from here, never by a
         // lookup on the board.
         let panels_by_id = self
@@ -133,7 +149,7 @@ impl HorizonApp {
             .iter()
             .map(|workspace| {
                 let is_active = self.board.active_workspace == Some(workspace.id);
-                let shows_panels = sidebar_workspace_shows_panels(is_active, accordion);
+                let shows_panels = self.sidebar_chrome.folds.is_open(&workspace.local_id);
                 let panels = workspace
                     .panels
                     .iter()
@@ -143,6 +159,7 @@ impl HorizonApp {
 
                 WorkspaceSidebarEntry {
                     id: workspace.id,
+                    local_id: workspace.local_id.clone(),
                     name: workspace.name.clone(),
                     color: theme::workspace_accent(workspace.color_idx),
                     is_active,
@@ -196,8 +213,7 @@ impl HorizonApp {
         workspace_data: &[WorkspaceSidebarEntry],
         actions: &mut SidebarActions,
     ) {
-        self.render_sidebar_header(ui, actions);
-        ui.add_space(10.0);
+        self.render_sidebar_header(ui, workspace_data.len(), actions);
 
         let available = ui.available_height();
         let mut drag_state = SidebarWorkspaceDragState::default();
@@ -224,44 +240,23 @@ impl HorizonApp {
         ui.add_space(8.0);
     }
 
-    fn render_sidebar_header(&mut self, ui: &mut egui::Ui, actions: &mut SidebarActions) {
-        ui.add_space(16.0);
-        ui.horizontal(|ui| {
-            ui.add_space(18.0);
-            ui.label(text::line(
-                ui,
-                "Workspaces",
-                13.0,
-                text::SEMIBOLD,
-                theme::FG_SOFT(),
-                120.0,
-            ));
-            ui.add_space(6.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(12.0);
-                let fit = ui
-                    .add_enabled(
-                        self.has_attached_workspace(),
-                        util::chrome_button("Fit").min_size(Vec2::new(42.0, 24.0)),
-                    )
-                    .on_hover_text(
-                        self.shortcuts
-                            .fit_active_workspace
-                            .display_label(util::primary_shortcut_label()),
-                    );
-                if fit.clicked() {
-                    actions.fit_active_workspace = true;
-                }
-
-                if ui
-                    .add(util::chrome_button("New").min_size(Vec2::new(46.0, 24.0)))
-                    .on_hover_text("Create a new empty workspace.")
-                    .clicked()
-                {
-                    actions.create_workspace = true;
-                }
-            });
-        });
+    fn render_sidebar_header(&mut self, ui: &mut egui::Ui, workspace_count: usize, actions: &mut SidebarActions) {
+        let has_attached = self.has_attached_workspace();
+        let fit_shortcut = self
+            .shortcuts
+            .fit_active_workspace
+            .display_label(util::primary_shortcut_label());
+        let fit_hover = format!("{} ({fit_shortcut})", caption::FIT_HOVER);
+        let controls = [
+            caption::Control::new(caption::Glyph::Fit, caption::FIT_HOVER, &fit_hover, has_attached),
+            caption::Control::new(caption::Glyph::Plus, caption::NEW_HOVER, caption::NEW_HOVER, true),
+        ];
+        let count = self.sidebar_chrome.counts.text(caption::WORKSPACES, workspace_count);
+        match caption::group(ui, caption::WORKSPACES, Some(count), &controls) {
+            Some(caption::Press::Plus) => actions.create_workspace = true,
+            Some(caption::Press::Fit) => actions.fit_active_workspace = true,
+            None => {}
+        }
     }
 
     fn render_sidebar_workspace(
@@ -275,31 +270,57 @@ impl HorizonApp {
         ui.add_space(2.0);
 
         let row_rect = ui.allocate_space(Vec2::new(ui.available_width(), rows::ROW_HEIGHT)).1;
-        let mut click_target_hovered = ui.rect_contains_pointer(row_rect);
-        let surface = rows::paint_workspace_row_bg(
+        let hovered = ui.rect_contains_pointer(row_rect);
+        let open = self.sidebar_chrome.folds.is_open(&workspace.local_id);
+        let mark = fold::Mark::of(open, hovered, !workspace.panels.is_empty());
+        let parts = rows::paint(
             ui,
             row_rect,
-            workspace.color,
-            workspace.is_active,
-            click_target_hovered,
+            workspace,
+            mark,
+            hovered,
             self.sidebar_drag_workspace == Some(workspace.id),
         );
+        // The fold chevron is its own press target so clicking it only expands
+        // or folds panel rows without activating or dragging the workspace row.
+        if let Some(rect) = parts.fold
+            && fold::render(ui, rect, &workspace.local_id, mark)
+        {
+            actions.toggle_fold = Some(workspace.local_id.clone());
+        }
+
+        let click_right = parts.fold.map_or(row_rect.max.x, |rect| rect.min.x);
+        let click_rect = Rect::from_min_max(row_rect.min, Pos2::new(click_right, row_rect.max.y));
         let row_response = ui.interact(
-            row_rect,
+            click_rect,
             ui.make_persistent_id(("sidebar_ws_click", workspace.id.0)),
             Sense::click_and_drag(),
         );
         row_response.widget_info(|| {
-            let panels = accordion.then_some(workspace.panels.len());
+            let panels = (!workspace.panels.is_empty()).then_some(workspace.panels.len());
             let spoken = text::workspace_spoken(&workspace.name, panels, workspace.detached);
             egui::WidgetInfo::labeled(egui::Role::Button, true, spoken)
         });
-        // The tile, name and line tooltips go after the row: egui hovers a widget that
-        // only senses hover when it lies above the row's click target.
-        let tile_response = rows::paint_workspace_row_contents(ui, row_rect, workspace, accordion, surface);
-        click_target_hovered |= row_response.hovered() || tile_response.hovered();
+        // Full-text tooltip when the row elides the workspace name or second
+        // line. Registered after the row click target so hover-only sensing
+        // works above the row.
+        if parts.name_elided || parts.line_elided {
+            let facts = workspace.row.facts();
+            let tooltip = match (parts.name_elided, parts.line_elided) {
+                (true, true) if !facts.is_empty() => format!("{}\n{facts}", workspace.name),
+                (true, _) => workspace.name.clone(),
+                (false, _) => facts,
+            };
+            ui.interact(
+                parts.text,
+                ui.make_persistent_id(("sidebar_ws_text", workspace.id.0)),
+                Sense::hover(),
+            )
+            .on_hover_text(tooltip);
+        }
         let row_clicked = row_response.clicked();
-        self.handle_sidebar_workspace_drag(ui, workspace, row_rect, &row_response, drag_state, click_target_hovered);
+        let drag_hovered = hovered && ui.rect_contains_pointer(click_rect);
+        self.handle_sidebar_workspace_drag(ui, workspace, row_rect, &row_response, drag_state, drag_hovered);
 
         if row_clicked {
             // With the accordion the panel rows are collapsed, so selecting a
@@ -316,7 +337,7 @@ impl HorizonApp {
         }
         Self::show_workspace_context_menu(&row_response, workspace, actions);
 
-        if sidebar_workspace_shows_panels(workspace.is_active, accordion) {
+        if open {
             ui.add_space(2.0);
             let count = workspace.panels.len();
             for (index, panel) in workspace.panels.iter().enumerate() {
@@ -496,6 +517,11 @@ impl HorizonApp {
         if actions.fit_active_workspace {
             let _ = self.fit_active_workspace(ctx);
         }
+        if let Some(local_id) = actions.toggle_fold.as_deref() {
+            let accordion = self.template_config.features.sidebar_accordion;
+            self.sidebar_chrome.folds.toggle(local_id, accordion);
+            ctx.request_repaint();
+        }
         let workspace_collision_ids = self.workspace_collision_scope(None);
         let workspace_drop_target = actions.workspace_drop.map(|drop| {
             let moved = if sidebar_workspace_drop_should_dock(self.workspace_is_detached(drop.target_workspace_id)) {
@@ -602,10 +628,6 @@ fn sidebar_workspace_insert_dock_side(insert: SidebarWorkspaceInsert) -> Workspa
 
 fn sidebar_workspace_drop_should_dock(target_detached: bool) -> bool {
     !target_detached
-}
-
-fn sidebar_workspace_shows_panels(is_active: bool, accordion: bool) -> bool {
-    is_active || !accordion
 }
 
 #[cfg(test)]

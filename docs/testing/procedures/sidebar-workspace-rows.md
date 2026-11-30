@@ -1,6 +1,6 @@
 ---
 procedure: sidebar-workspace-rows
-feature: The workspace and panel rows of the sidebar
+feature: The calm sidebar header, workspace rows, fold chevrons, and panel rows
 platforms: [linux]
 cost: none
 destructive: no
@@ -12,15 +12,15 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure makes sure that each workspace row in the sidebar shows a tile in
-the workspace color with the initials of its name, and a status badge only when
-the workspace is not idle. It also makes sure that the panel rows of the active
-workspace show the task of an agent, a working dot, and a close button only on
-the hovered or focused row.
+This procedure makes sure that the sidebar keeps a fixed 210 px width with a
+tracked `WORKSPACES` caption, workspace count, and vector icon controls (`+`
+and `Fit`), that each workspace row displays a tile with initials, a left-edge
+active bar, a factual second line without scraped terminal output, and a
+hover/open fold chevron that expands or folds its panel rows cleanly.
 
 ## 2. Applicability
 
-- Candidate: a build that shows workspace tiles in the sidebar.
+- Candidate: a build with the calm sidebar layout.
 - Platforms: Linux.
 
 ## 3. Safety
@@ -34,183 +34,142 @@ the hovered or focused row.
 - The [local device smoke fixture](../../../scripts/device-smoke/README.md),
   `scripts/device-smoke/serve.py`, with `--native-view`, and a Horizon host
   with a VNC viewer for the fixture.
-- A script that acts as an agent. The script sets the terminal title to a
-  spinner glyph and a task, for example `◐ Fix the sync timeout`. When it works,
-  it shows a line such as `⠼ Working… (12s · esc to interrupt)` at the bottom
-  of its screen and changes the spinner glyph each 250 ms. When it is idle, it
-  shows `> Ask me to do anything` and stops.
-- A private configuration with `features: {sidebar_accordion: true}` and these
-  workspaces:
-  - `Checkout redesign`: a Claude Code panel that runs the script and works,
-    and a shell panel `shell`.
-  - `billing-service`: a command panel that prints one line and waits.
-  - `Horizon`: two Claude Code panels that work, one Claude Code panel that is
-    idle, and a VNC viewer.
-  - Six or more other workspaces with one or two panels each.
+- A private configuration with multiple workspaces:
+  - `Checkout redesign`: two panels (for example a shell and an agent/command).
+  - `billing-service`: one panel that prints output and waits.
+  - `Horizon`: three or more panels.
+  - Several additional workspaces so the list can scroll on a shorter window.
 
 ## 5. Setup
 
 1. Start the fixture with the candidate and the private configuration. Open a
    VNC viewer for its `vnc_address`.
 
-   Result: The VNC viewer shows the fixture desktop. The Horizon window shows
-   the sidebar with the header **Workspaces** and the group **This PC**.
+   Result: The Horizon window shows the fixed 210 px sidebar on the left with
+   the uppercase `WORKSPACES` caption, the workspace count beside it, and the
+   right-aligned `+` and `Fit` icon buttons. All workspace rows start folded.
 
 ## 6. Tasks
 
-### 6.1 TILES: Workspace rows
+### 6.1 HEADER: Caption and icon controls
 
-1. Look at the row of `billing-service`.
+1. Look at the top of the sidebar at normal width and after narrowing the
+   window to 800 px wide.
 
-   Result: The row shows a tile with `BS` in the workspace color, the name in
-   bold text and, under the name, the line that the panel printed. The panel
-   count `1` is in the right column. The tile has no badge.
+   Result: The sidebar stays 210 px wide. `WORKSPACES`, the workspace count,
+   `+`, and `Fit` remain on one line without clipping or wrapping.
 
-2. Look at the row of `Checkout redesign`.
+2. Hover `+` and click it.
 
-   Result: The tile shows `CR` and a green badge on its lower-right corner. The
-   line under the name shows the working line of the agent.
+   Result: Hovering shows the tooltip `New workspace` and highlights the icon
+   button. Clicking creates a new empty workspace and increments the caption
+   count.
 
-3. Look at the counts of all rows.
+### 6.2 ROWS: Calm workspace rows and active state
 
-   Result: All counts are in one column at the right edge of the rows.
+1. Look at `billing-service` while it is inactive and has printed terminal
+   output.
 
-4. Look at the group header.
+   Result: The row has no card border at rest, shows a `BS` tile in the
+   workspace color, the workspace name, and the factual second line `1 panel`
+   (no scraped terminal screen text).
 
-   Result: The header shows `This PC` in sentence case, the count of the
-   workspaces and, at the right, `live`.
+2. Click `Horizon`.
 
-### 6.2 ACTIVE: Select a workspace
+   Result: `Horizon` becomes the active workspace with a subtle workspace-tinted
+   card and a 3 px accent bar flush against the left edge of the sidebar. Its
+   panel rows remain folded until its fold chevron is clicked.
 
-1. Click the row of `Horizon`.
+### 6.3 FOLD: Expand and fold panel rows
 
-   Result: The row becomes a card with an outline in the workspace color. Four
-   panel rows show under it. A tree line connects them to the tile.
+1. Hover an inactive workspace row that has panels (`Checkout redesign`).
 
-2. Look at the panel rows of the agents.
+   Result: A muted hover fill appears and a right-edge `>` chevron appears.
 
-   Result: Each row shows `CC` and the task of the agent, for example
-   `Fix recurring sync timeout`. The rows do not repeat the agent name and do
-   not show a spinner glyph. The rows of the working agents show a green dot at the right.
+2. Click the `>` chevron on `Checkout redesign`.
 
-### 6.3 PANEL: Hover and focus a panel
+   Result: The chevron flips to `v` and stays visible, and the workspace's panel
+   rows expand beneath it with a tree guide from the tile. The active workspace
+   does not change.
 
-1. Move the pointer on the second panel row. This row is a working agent and
-   is not the focused row.
+3. Click the `v` chevron again.
 
-   Result: The row becomes lighter. A close button (×) replaces the green dot.
+   Result: The panel rows collapse and the chevron hides when the pointer leaves
+   the row.
 
-2. Move the pointer away from the row.
+4. Enable **Accordion Sidebar** in Settings, expand `Checkout redesign`, then
+   expand `Horizon`.
 
-   Result: The close button goes away. The green dot shows again.
+   Result: Expanding `Horizon` automatically folds `Checkout redesign`.
 
-3. Click the third panel row.
+### 6.4 PANEL: Hover and focus a panel row
 
-   Result: The row becomes the focused row, with a tint of the workspace color
-   and a close button. The canvas shows the panel.
+1. Expand a workspace with two or more panels. Move the pointer onto an
+   unfocused panel row, then move it away.
 
-4. Push Tab until a panel row that is not focused has the keyboard focus.
+   Result: Hovering shows the row close button (`×`); leaving hides it again.
 
-   Result: The row shows its close button while it has the keyboard focus.
+2. Move keyboard focus onto a non-focused panel row with `Tab`.
 
-5. If the computer has a touch screen, tap the right end of a panel row that is
-   not focused and that you did not touch before. If not, use a script that
-   moves the pointer and clicks in one step, for example
-   `xdotool mousemove <x> <y> click 1` on the fixture display.
+   Result: The focused row shows its close button while it holds keyboard focus.
 
-   Result: The row becomes the focused row. The panel stays open. The close
-   button closes a panel only when it showed before the press.
+### 6.5 SCROLL AND THEME: Scrolling and Light/Dark appearance
 
-### 6.4 SCROLL: A long list
+1. Reduce the window height below the workspace list and scroll with the mouse
+   wheel over the sidebar.
 
-1. Make the Horizon window less high than the list. Turn the mouse wheel on the
-   sidebar.
+   Result: The `WORKSPACES` header stays pinned while the workspace list scrolls
+   smoothly.
 
-   Result: The list scrolls. The rows keep their tiles, names and counts.
+2. Switch Appearance between Dark and Light in Settings.
 
-### 6.5 LIGHT: Light theme
+   Result: Caption, tiles, active bar, hover fills, fold chevrons, and panel
+   rows remain crisp and readable in both themes.
 
-1. Set the appearance to light and restart the fixture.
+### 6.6 DETACHED AND TOOLTIPS: Elided names and detached workspaces
 
-   Result: The tiles, the badges, the names and the lines are easy to read on
-   the light surface.
+1. Right-click `billing-service` and choose **Open in New Window**, then inspect
+   its row in the main window.
 
-### 6.6 NARROW: A narrow sidebar
+   Result: The row shows the `NEW WINDOW` badge without clipping the workspace
+   name at 210 px.
 
-1. Hold the pointer on a workspace name that ends with `…`, then on a status
-   line that ends with `…`, then on a panel row that ends with `…`.
+2. Hover a workspace with a name long enough to end with `…`.
 
-   Result: Each time, a tooltip shows the full text.
-
-2. Right-click the row of `billing-service` and click **Open in New Window**.
-   Look at its row in the main window.
-
-   Result: The row shows the `NEW WINDOW` badge before the panel count.
-
-3. Make the Horizon window 900 pixels wide or less. The sidebar becomes 168
-   pixels wide.
-
-   Result: The row of `billing-service` shows no `NEW WINDOW` badge. The name
-   keeps its room. The group header summary becomes shorter or goes away; it
-   does not go to a second line.
-
-4. Hold the pointer on the tile of `billing-service`.
-
-   Result: The tooltip shows `Idle` and `In a new window`.
-
-5. Right-click the row of `billing-service` and click **Move to Main Window**.
-   Make the Horizon window wide again.
-
-   Result: The workspace is back in the main window. The row shows no badge.
+   Result: A tooltip shows the full workspace name.
 
 ### 6.7 SCREEN READER: Spoken names
 
-1. Start a screen reader on the fixture desktop, for example Orca. Move the
+1. Start a screen reader on the fixture desktop, for example Orca, and move
    keyboard focus through the sidebar.
 
-   Result: A workspace row says its name and its panel count, for example
-   `Horizon, 4 panels`. A row in a new window also says `in a new window`.
-
-2. Move the focus to the panel rows of `Horizon`.
-
-   Result: Each row says the kind and the label, for example
-   `Claude: Fix recurring sync timeout, working`. The close button says
-   `Close panel`.
-
-3. Move the focus to the group header.
-
-   Result: The header says the group name and its count, for example
-   `This PC 13`. The summary `live` is read too. On a narrow sidebar where the
-   summary does not show, the header says the summary after the count.
+   Result: The caption controls announce `New workspace` and
+   `Fit active workspace`. Each workspace row announces its name, its panel
+   count when non-empty (for example `Horizon, 4 panels`), and `in a new window`
+   when detached. Fold chevrons announce `Show panels` or `Hide panels`. Panel
+   rows announce their kind, label, and `working` when active; panel close
+   buttons announce `Close panel`.
 
 ## 7. Pass criteria
 
-- 6.1 shows a tile with initials on each row and a badge only on a working row.
-- 6.2 shows the active card, the tree line and the agent tasks.
-- 6.3 shows the close button only on the hovered or focused row, and a tap on
-  a hidden close button focuses the row and does not close the panel.
-- 6.4 scrolls the list.
-- 6.5 keeps the rows readable in the light theme.
-- 6.6 shows the full text of a cut name, line or title on hover, and moves the
-  `NEW WINDOW` badge to the tile tooltip on a narrow sidebar.
-- 6.7 gives each row, panel row and header a spoken name with the facts that
-  the row shows.
+- 6.1 keeps the sidebar fixed at 210 px with `WORKSPACES`, count, `+`, and `Fit`
+  unclipped at 800 px width.
+- 6.2 renders calm 46 px workspace rows with left-edge active bar and factual
+  panel-count second line (no terminal screen scraping).
+- 6.3 expands and folds panel rows via the hover/open chevron without changing
+  the active workspace, and enforces single-open behavior under Accordion
+  Sidebar.
+- 6.4 shows panel close buttons only on hover/focus.
+- 6.5 scrolls smoothly under the pinned header and stays readable in Light and
+  Dark themes.
+- 6.6 displays `NEW WINDOW` cleanly and reveals elided names on hover.
+- 6.7 gives caption controls, workspace rows, fold chevrons, and panel rows
+  accurate spoken names.
 
 ## 8. Cleanup
 
-1. Close Horizon normally in the fixture, for example with the window close
-   button.
-
-   Result: The candidate process exits. Make sure that no process with the
-   PID of the candidate remains.
-
-2. Close the external VNC viewer.
-
-   Result: The VNC viewer goes away. The viewer connection closes.
-
-3. Stop the fixture with Ctrl+C in its terminal.
-
-   Result: The fixture stops its child processes and removes its target file.
+1. Close Horizon normally in the fixture and verify the candidate PID exits.
+2. Close any external VNC viewer and stop `serve.py` with `Ctrl+C`.
 
 ## 9. Record of results
 

@@ -248,6 +248,8 @@ pub struct HorizonApp {
     sidebar_drag_workspace: Option<WorkspaceId>,
     /// Cached sidebar status rows, refreshed at most once a second.
     sidebar_list: sidebar::ListCache,
+    /// Per-run sidebar chrome state (workspace fold expansion and cached caption counts).
+    sidebar_chrome: sidebar::SidebarChrome,
     minimap_visible: bool,
     hud_visible: bool,
     renaming_workspace: Option<WorkspaceId>,
