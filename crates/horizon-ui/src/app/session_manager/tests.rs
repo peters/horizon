@@ -3,7 +3,8 @@ use horizon_core::{CanvasViewState, Config, RuntimeState, StartupDecision, Windo
 use super::super::HorizonApp;
 use super::super::session_manager::{SessionSwitchShutdownState, session_switch_shutdown_state};
 use super::super::test_support::{
-    editor_workspace_state, raw_input, run_app_frame_with_input, test_app_with_config_and_startup,
+    TestWindow, drawn_texts, editor_workspace_state, raw_input, run_app_frame_with_input,
+    test_app_with_config_and_startup,
 };
 
 fn runtime_with_staggered_workspaces(prefix: &str) -> RuntimeState {
@@ -109,8 +110,11 @@ fn persistent_session_switch_waits_for_viewport_before_finalizing_target() {
     assert!(temp.path().join(".horizon").exists());
 }
 
+/// The view of the target session is kept as it was saved while the window
+/// settles. The window that the target session saved is not taken: a switch
+/// inside one window keeps the size and the place of that window.
 #[test]
-fn persisted_target_view_and_window_are_protected_during_session_switch() {
+fn the_saved_view_of_the_target_is_protected_and_the_window_stays_during_session_switch() {
     let config = Config::default();
     let (_temp, ctx, mut app) = test_app_with_config_and_startup(
         &config,
@@ -133,14 +137,20 @@ fn persisted_target_view_and_window_are_protected_during_session_switch() {
         .expect("target persistent session");
     let target_before = std::fs::read(&target.runtime_state_path).expect("target runtime before switch");
 
+    let geometry = |window: &WindowConfig| (window.width, window.height, window.x, window.y);
+    let window = geometry(&app.window_config);
+
     app.activate_runtime_session(&ctx, &target);
     let _ = run_app_frame_with_input(&ctx, &mut app, raw_input([900.0, 700.0], None));
 
     assert!(app.root_viewport_stabilizer.is_some());
     assert!(!app.startup_workspace_organization_pending);
     assert!(app.initial_pan_done);
-    assert!((app.window_config.width - 1800.0).abs() <= 0.01);
-    assert!((app.window_config.height - 1100.0).abs() <= 0.01);
+    assert_eq!(
+        geometry(&app.window_config),
+        window,
+        "the switch keeps the window of before it"
+    );
     assert_eq!(
         std::fs::read(&target.runtime_state_path).expect("target runtime while pending"),
         target_before
@@ -148,8 +158,11 @@ fn persisted_target_view_and_window_are_protected_during_session_switch() {
 
     let _ = run_app_frame_with_input(&ctx, &mut app, raw_input([1800.0, 1100.0], Some([10.0, 20.0])));
     assert!(app.root_viewport_stabilizer.is_some());
-    assert_eq!(app.window_config.x, Some(120.0));
-    assert_eq!(app.window_config.y, Some(80.0));
+    assert_eq!(
+        geometry(&app.window_config),
+        window,
+        "a frame of a window that still settles changes nothing"
+    );
     assert_eq!(
         std::fs::read(&target.runtime_state_path).expect("target runtime while stale position is observed"),
         target_before
@@ -288,5 +301,89 @@ fn the_session_card_stays_above_the_backdrop_after_a_backdrop_dismissal() {
         layer.expect("a layer under the card").id,
         egui::Id::unique("session_manager_modal"),
         "the reopened card must sit above the backdrop"
+    );
+}
+
+fn geometry_commands(output: &egui::FullOutput) -> Vec<egui::ViewportCommand> {
+    output
+        .viewport_output
+        .values()
+        .flat_map(|viewport| viewport.commands.iter())
+        .filter(|command| {
+            matches!(
+                command,
+                egui::ViewportCommand::InnerSize(_) | egui::ViewportCommand::OuterPosition(_)
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_new_session_of_the_sessions_overlay_keeps_the_size_of_the_window() {
+    const SIZE: [f32; 2] = [1100.0, 700.0];
+    let mut window = TestWindow::new(SIZE, vec![editor_workspace_state("old", [40.0, 40.0])]);
+    let settings = window.app.template_config.window.clone();
+    assert!(
+        (settings.width - SIZE[0]).abs() > 100.0 && (settings.height - SIZE[1]).abs() > 100.0,
+        "the window of the test is not the window of the settings: {settings:?}"
+    );
+    assert!(
+        (window.app.window_config.width - SIZE[0]).abs() <= 1.0,
+        "the frames before the switch read the size of the window: {:?}",
+        window.app.window_config
+    );
+
+    window.app.toggle_session_manager();
+    for _ in 0..3 {
+        let _ = window.frame(Vec::new());
+    }
+    let drawn = drawn_texts(&window.frame(Vec::new()));
+    let button = drawn
+        .iter()
+        .find(|entry| entry.text == "Open New Session")
+        .unwrap_or_else(|| panic!("the overlay draws its button: {drawn:?}"))
+        .rect
+        .center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: button,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+
+    let mut commands = Vec::new();
+    let mut events = vec![
+        vec![egui::Event::PointerMoved(button)],
+        vec![press(true)],
+        vec![press(false)],
+    ];
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while window.app.board.workspace_id_by_local_id("old").is_some() || window.app.session_manager.is_some() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the new session replaces the board of the old one"
+        );
+        let output = window.frame(if events.is_empty() {
+            Vec::new()
+        } else {
+            events.remove(0)
+        });
+        commands.extend(geometry_commands(&output));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    window.app.root_viewport_stabilizer = None;
+    for _ in 0..3 {
+        commands.extend(geometry_commands(&window.frame(Vec::new())));
+    }
+
+    assert!(
+        commands.is_empty(),
+        "a switch inside one window sends the window no size and no place: {commands:?}"
+    );
+    let kept = &window.app.window_config;
+    assert!(
+        (kept.width - SIZE[0]).abs() <= 1.0 && (kept.height - SIZE[1]).abs() <= 1.0,
+        "the new session keeps the size of the window that shows it: {kept:?}"
     );
 }

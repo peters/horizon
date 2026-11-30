@@ -217,6 +217,55 @@ impl Terminal {
         self.wait_for_shutdown(timeout)
     }
 
+    /// Ends the process group of this terminal with bounded `SIGTERM` and
+    /// `SIGKILL` steps after closing the terminal.
+    ///
+    /// A session recorder such as `script` ignores the hangup of a dropped
+    /// terminal and waits for the child under it. Callers without a board
+    /// (such as test fixtures) use this off the UI thread so neither process
+    /// outlives the panel.
+    pub(crate) fn end_program(&mut self, name: &str) {
+        let already_done = self.child_exited || self.shutdown_complete.load(Ordering::Acquire);
+        let child_pid = self.child_pid;
+        #[cfg(target_os = "linux")]
+        let child_start_time = self.child_start_time;
+
+        self.request_shutdown();
+        self.release_when_exited();
+
+        if already_done {
+            return;
+        }
+        let Some(pid) = child_pid else {
+            return;
+        };
+
+        #[cfg(unix)]
+        {
+            let still_running = || {
+                !self.shutdown_complete.load(Ordering::Acquire)
+                    && child_process_running(
+                        pid,
+                        #[cfg(target_os = "linux")]
+                        child_start_time,
+                    )
+            };
+            if !still_running() {
+                return;
+            }
+            if !signal_process_group(pid, rustix::process::Signal::TERM, "SIGTERM", name) {
+                return;
+            }
+            if wait_until_ended(still_running, END_AFTER_TERM) {
+                return;
+            }
+            if still_running() {
+                let _ = signal_process_group(pid, rustix::process::Signal::KILL, "SIGKILL", name);
+                let _ = wait_until_ended(still_running, END_AFTER_KILL);
+            }
+        }
+    }
+
     /// Preparation, cancellation and final evidence stay inside the existing
     /// asynchronous shutdown budget; the UI never waits for repository I/O.
     pub(crate) fn begin_work_shutdown(&mut self, completed: &Arc<AtomicUsize>) -> bool {
@@ -310,6 +359,71 @@ impl Drop for Terminal {
         // synchronously wait for the child, so join and destruction stay on a worker.
         self.release_when_exited();
     }
+}
+
+#[cfg(unix)]
+const END_AFTER_TERM: Duration = Duration::from_millis(1500);
+#[cfg(unix)]
+const END_AFTER_KILL: Duration = Duration::from_millis(500);
+#[cfg(unix)]
+const END_POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+#[cfg(unix)]
+fn wait_until_ended(mut still_running: impl FnMut() -> bool, within: Duration) -> bool {
+    let deadline = std::time::Instant::now() + within;
+    loop {
+        if !still_running() {
+            return true;
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        std::thread::sleep(END_POLL_INTERVAL.min(deadline.saturating_duration_since(now)));
+    }
+}
+
+#[cfg(unix)]
+fn child_process_running(pid: u32, #[cfg(target_os = "linux")] expected_start_time: Option<u64>) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    if expected_start_time.is_none() || process_start_time(pid) != expected_start_time || process_is_zombie(pid) {
+        return false;
+    }
+    let Some(raw_pid) = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw) else {
+        return false;
+    };
+    matches!(
+        rustix::process::test_kill_process(raw_pid),
+        Ok(()) | Err(rustix::io::Errno::PERM)
+    )
+}
+
+#[cfg(unix)]
+fn signal_process_group(pid: u32, signal: rustix::process::Signal, step: &'static str, name: &str) -> bool {
+    let Some(raw_pid) = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw) else {
+        return false;
+    };
+    match rustix::process::kill_process_group(raw_pid, signal) {
+        Ok(()) => {
+            tracing::debug!(panel = %name, step, pid, "signaled terminal process group");
+            true
+        }
+        Err(error) => {
+            tracing::debug!(panel = %name, step, pid, %error, "terminal process group already gone");
+            false
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn process_is_zombie(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| stat.rsplit_once(')')?.1.split_whitespace().next().map(str::to_owned))
+        .is_some_and(|state| state == "Z")
 }
 
 #[cfg(target_os = "linux")]

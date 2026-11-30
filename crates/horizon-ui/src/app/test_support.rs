@@ -133,3 +133,89 @@ pub(super) fn wait_for_session_saves(app: &HorizonApp) {
         "the session writer did not save the board"
     );
 }
+
+/// Ends the program of every panel on `app`'s board so dropped whole-app test
+/// fixtures do not leave `script` recorders or stand-in programs running.
+pub(super) fn end_board_programs(app: &mut HorizonApp) {
+    for panel in &mut app.board.panels {
+        panel.end_program();
+    }
+}
+
+/// One text painted in a frame, with its bounding box and elision state.
+#[derive(Clone, Debug)]
+pub(super) struct DrawnText {
+    pub(super) text: String,
+    pub(super) rect: Rect,
+    pub(super) cut: bool,
+}
+
+/// Every text painted in `output`.
+pub(super) fn drawn_texts(output: &egui::FullOutput) -> Vec<DrawnText> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<DrawnText>) {
+        match shape {
+            egui::Shape::Text(text) => out.push(DrawnText {
+                text: text.galley.text().to_owned(),
+                rect: Rect::from_min_size(text.pos, text.galley.size()),
+                cut: text.galley.elided,
+            }),
+            egui::Shape::Vec(inner) => inner.iter().for_each(|shape| walk(shape, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in &output.shapes {
+        walk(&clipped.shape, &mut out);
+    }
+    out
+}
+
+/// Whole-app test window of one viewport size, with automatic panel teardown on drop.
+pub(super) struct TestWindow {
+    pub(super) ctx: Context,
+    pub(super) app: HorizonApp,
+    pub(super) size: [f32; 2],
+    pub(super) time: f64,
+    pub(super) _temp: TempDir,
+}
+
+impl TestWindow {
+    pub(super) fn new(size: [f32; 2], workspaces: Vec<WorkspaceState>) -> Self {
+        let (temp, ctx, app) = test_app_with_startup(StartupDecision::Ephemeral {
+            runtime_state: Box::new(RuntimeState {
+                workspaces,
+                ..RuntimeState::default()
+            }),
+        });
+        let mut window = Self {
+            ctx,
+            app,
+            size,
+            time: 1.0,
+            _temp: temp,
+        };
+        window.app.theme_applied = true;
+        window.app.initial_pan_done = true;
+        window.app.startup_workspace_organization_pending = false;
+        window.app.root_viewport_stabilizer = None;
+        window.ctx.enable_accesskit();
+        for _ in 0..3 {
+            let _ = window.frame(Vec::new());
+        }
+        window
+    }
+
+    pub(super) fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
+        self.time += 0.016;
+        let mut input = raw_input(self.size, None);
+        input.time = Some(self.time);
+        input.events = events;
+        run_app_frame_with_input(&self.ctx, &mut self.app, input)
+    }
+}
+
+impl Drop for TestWindow {
+    fn drop(&mut self) {
+        end_board_programs(&mut self.app);
+    }
+}
