@@ -64,8 +64,9 @@ None of the steps deletes data, rents compute or changes access.
 
 2. Read the left edge of the panel.
 
-   Result: The panel takes about 30 percent of the window width. The canvas
-   keeps the rest.
+   Result: In a window that is 1480 points wide or wider, the panel takes
+   about 30 percent of the window width. In a narrower window the panel is 444
+   points wide. The canvas keeps the rest.
 
 ### 6.2 S2 — The YAML tab keeps the panel width
 
@@ -104,8 +105,28 @@ None of the steps deletes data, rents compute or changes access.
    the Settings bar. The value alone is only a live preview.
 
    Result: The control answers. The bar shows `Revert` while the value is not
-   saved, and `Saving` and then `Saved` after the click. The panel width does
-   not change.
+   saved, without shifting `Save`, `Reset Defaults`, or `Close`. After `Save`,
+   the bar shows `Saving` and then `Saved`. The panel width does not change.
+
+3. Switch **Theme** between `Dark` and `Light`.
+
+   Result: Panel background, inputs, checkboxes, and dropdowns all switch in
+   the same frame without mixed dark/light widgets.
+
+4. Resize the window to 800 x 600 pixels and select each tab in turn.
+
+   Result: The panel is 444 points wide with its right edge aligned to the
+   window edge. All six tabs fit on one row inside the panel, and wheel
+   scrolling over the Settings pane scrolls Settings rather than any panel
+   behind it.
+
+5. Change a field, press `Escape`, and reopen Settings.
+
+   Result: `Escape` closes Settings and discards the unsaved draft, matching
+   `Close`. When a dropdown, Command Palette, inline rename field, text input,
+   or focused terminal/browser panel owns keyboard focus, `Escape` goes to that
+   target first and keeps Settings open with its unsaved draft intact. Clicking
+   back inside Settings returns focus so `Escape` closes it.
 
 ## 7. Cleanup
 
@@ -119,6 +140,11 @@ None of the steps deletes data, rents compute or changes access.
 
 ## 8. Pass criteria
 
-- The panel keeps its width on every tab, with long lines in the editor.
-- Wide content scrolls inside the panel in both directions.
-- The canvas stays visible beside the panel at every window size.
+- The panel keeps its width on every tab, with long lines in the editor, and
+  all six tabs stay on one row at 800 x 600.
+- Wide content scrolls inside the panel in both directions, and wheel scrolling
+  over Settings never scrolls a terminal behind it.
+- The canvas stays visible beside the panel and stops cleanly at its left edge.
+- Theme changes update both the panel surfaces and widget visuals in one frame.
+- `Save`, `Reset Defaults`, and `Close` keep fixed positions when `Revert`
+  appears, and `Escape` closes Settings and discards unsaved edits.

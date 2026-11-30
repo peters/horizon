@@ -19,39 +19,53 @@ pub(super) fn render(
         .frame(
             egui::Frame::default()
                 .fill(theme::BG_ELEVATED())
-                .inner_margin(Margin::symmetric(24, 8))
+                .inner_margin(Margin::symmetric(12, 8))
                 .stroke(Stroke::new(1.0_f32, theme::alpha(theme::BORDER_SUBTLE(), 100))),
         )
         .show(ui, |ui| {
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                if !status_text.is_empty() {
-                    ui.label(egui::RichText::new(status_text).color(status_color).size(12.0));
+            ui.spacing_mut().item_spacing.x = 6.0;
+            // Place footer buttons from the right edge first so the status line
+            // truncates into the remaining width instead of colliding with them.
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add(
+                        Button::new(egui::RichText::new("Close").size(12.0).color(theme::FG_SOFT()))
+                            .fill(theme::PANEL_BG_ALT())
+                            .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE()))
+                            .corner_radius(8),
+                    )
+                    .clicked()
+                {
+                    action = SettingsAction::Close;
                 }
-                if !is_valid {
-                    ui.label(
-                        egui::RichText::new("Invalid config")
-                            .color(theme::PALETTE_RED())
-                            .size(12.0),
-                    );
+                if configuration {
+                    // Revert keeps its slot while there are no unsaved edits so
+                    // Save, Reset Defaults, and Close stay in fixed positions.
+                    if ui.add_visible(has_changes, chrome_button("Revert")).clicked() {
+                        action = SettingsAction::Revert;
+                    }
+                    if ui.add(chrome_button("Reset Defaults")).clicked() {
+                        action = SettingsAction::ResetDefaults;
+                    }
+                    if ui.add(primary_button("Save")).clicked() {
+                        action = SettingsAction::Save;
+                    }
                 }
 
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if configuration && ui.add(primary_button("Save")).clicked() {
-                        action = SettingsAction::Save;
-                    } else if configuration && ui.add(chrome_button("Reset Defaults")).clicked() {
-                        action = SettingsAction::ResetDefaults;
-                    } else if configuration && has_changes && ui.add(chrome_button("Revert")).clicked() {
-                        action = SettingsAction::Revert;
-                    } else if ui
-                        .add(
-                            Button::new(egui::RichText::new("Close").size(12.0).color(theme::FG_SOFT()))
-                                .fill(theme::PANEL_BG_ALT())
-                                .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE()))
-                                .corner_radius(8),
-                        )
-                        .clicked()
-                    {
-                        action = SettingsAction::Close;
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let (label, color, hover) = if is_valid {
+                        (status_text, status_color, status_text)
+                    } else {
+                        let detail = if status_text.is_empty() {
+                            "Invalid config"
+                        } else {
+                            status_text
+                        };
+                        ("Invalid config", theme::PALETTE_RED(), detail)
+                    };
+                    if !label.is_empty() {
+                        ui.add(egui::Label::new(egui::RichText::new(label).color(color).size(12.0)).truncate())
+                            .on_hover_text(hover);
                     }
                 });
             });

@@ -104,8 +104,11 @@ impl HorizonApp {
     }
 
     #[profiling::function]
-    pub(super) fn render_canvas(&mut self, ui: &mut egui::Ui, canvas_origin: Pos2) {
-        let rect = canvas_paint_rect(ui.available_rect_before_wrap(), canvas_origin);
+    pub(super) fn render_canvas(&mut self, ui: &mut egui::Ui, canvas_origin: Pos2, beside: Option<Rect>) {
+        // The canvas paints only in the rectangle that the Settings panel leaves,
+        // whatever the panel's content asked for: the panel draws first and
+        // answers its rectangle, and no painting of the canvas starts inside it.
+        let rect = canvas_paint_rect(ui.available_rect_before_wrap(), canvas_origin, beside);
         if !rect.is_positive() {
             return;
         }
@@ -239,18 +242,19 @@ fn should_show_empty_state_card(workspace_count: usize, panel_count: usize, fixe
 }
 
 /// The visible rectangle that the canvas paints in: what `ui` has left under
-/// the toolbar and beside the sidebar.
+/// the toolbar, beside the sidebar, and never inside a side panel beside it.
 ///
 /// Both the toolbar and the sidebar of the root window are overlays, so the
 /// room that `ui` offers starts at the top-left corner of the window. Clamping
-/// the origin to `canvas_origin` keeps the Dusk horizon height, glow center,
-/// and edge fades aligned to the visible canvas.
-fn canvas_paint_rect(available: Rect, canvas_origin: Pos2) -> Rect {
+/// the origin to `canvas_origin` and stopping at `beside` keeps the Dusk
+/// horizon height, glow center, and edge fades aligned to the visible canvas.
+fn canvas_paint_rect(available: Rect, canvas_origin: Pos2, beside: Option<Rect>) -> Rect {
     let min = Pos2::new(
         available.min.x.max(canvas_origin.x),
         available.min.y.max(canvas_origin.y),
     );
-    Rect::from_min_max(min, available.max)
+    let max_x = beside.map_or(available.max.x, |panel| available.max.x.min(panel.min.x));
+    Rect::from_min_max(min, Pos2::new(max_x, available.max.y))
 }
 
 fn paint_dot_grid(ui: &mut egui::Ui, canvas_view: horizon_core::CanvasViewState, cache: &mut CanvasGridCache) {
@@ -408,14 +412,26 @@ mod tests {
         let origin = Pos2::new(210.0, 46.0);
 
         for available in [full_window, under_toolbar] {
-            let painted = canvas_paint_rect(available, origin);
+            let painted = canvas_paint_rect(available, origin, None);
             assert_eq!(painted.min, origin);
             assert_eq!(painted.max, available.max);
+        }
+
+        // The canvas stops at the left edge of the Settings panel even if a
+        // tab reported wider content than the panel reserved.
+        let reserved = Rect::from_min_max(Pos2::new(1036.0, 0.0), Pos2::new(1480.0, 900.0));
+        let overflowing = Rect::from_min_max(Pos2::new(1036.0, 0.0), Pos2::new(1536.0, 900.0));
+        for panel in [reserved, overflowing] {
+            let painted = canvas_paint_rect(full_window, origin, Some(panel));
+            assert_eq!(painted.min, origin);
+            assert_eq!(painted.max, Pos2::new(panel.min.x, full_window.max.y));
         }
 
         // When the right edge closes in past the sidebar, the result is non-positive
         // so the caller skips painting instead of inverting geometry.
         let narrow = Rect::from_min_max(Pos2::ZERO, Pos2::new(180.0, 900.0));
-        assert!(!canvas_paint_rect(narrow, origin).is_positive());
+        assert!(!canvas_paint_rect(narrow, origin, None).is_positive());
+        let wider_panel = Rect::from_min_max(Pos2::new(120.0, 0.0), Pos2::new(1480.0, 900.0));
+        assert!(!canvas_paint_rect(full_window, origin, Some(wider_panel)).is_positive());
     }
 }

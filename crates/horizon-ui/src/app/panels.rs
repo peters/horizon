@@ -536,7 +536,28 @@ impl HorizonApp {
 
         // The area must stay interactable: since egui 0.36, non-interactable
         // layers are skipped by hit-testing, which makes every widget inside
-        // (titlebar drag, close, resize handles) click-through.
+        // (titlebar drag, close, resize handles) click-through. It is not
+        // interactable while the Settings pane owns the pointer, so the pane
+        // receives wheel scrolls, clicks, and scrollbar drags; a drag that
+        // started on the canvas and passes over the pane stays interactable
+        // until release.
+        let pane_owns_pointer = !scope.detached
+            && self
+                .settings
+                .as_ref()
+                .and_then(|editor| editor.panel_rect)
+                .is_some_and(|pane| {
+                    ctx.input(|input| {
+                        let pointer_in_pane = input
+                            .pointer
+                            .interact_pos()
+                            .or_else(|| input.pointer.hover_pos())
+                            .is_some_and(|position| pane.contains(position));
+                        let drag_from_canvas = (input.pointer.any_down() || input.pointer.any_released())
+                            && input.pointer.press_origin().is_none_or(|origin| !pane.contains(origin));
+                        pointer_in_pane && !drag_from_canvas
+                    })
+                });
         egui::Area::new(Id::unique(("panel", panel_id.0)))
             .fixed_pos(snapshot.canvas_position)
             .clip_to_canvas(canvas_layer_clip)
@@ -545,6 +566,7 @@ impl HorizonApp {
             } else {
                 Order::Middle
             })
+            .interactable(!pane_owns_pointer)
             .show(ctx, |ui| {
                 self.apply_canvas_layer_transform(ui, canvas_rect);
                 let (panel_rect, _) = ui.allocate_exact_size(snapshot.canvas_size, Sense::hover());

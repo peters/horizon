@@ -32,6 +32,11 @@ impl HorizonApp {
         let resolved_theme = theme::resolve_theme(self.appearance_theme, ui.system_theme());
         if !self.theme_applied || resolved_theme != self.resolved_theme {
             self.resolved_theme = theme::apply(ui, self.appearance_theme);
+            // The root ui of this frame took the style of the theme that ran until
+            // this call, and every widget of the frame inherits it: the panel would
+            // already stand in the new theme around fields, check boxes and text
+            // boxes of the old one. Give this frame's ui the new theme visuals too.
+            ui.style_mut().visuals = theme::visuals_of(self.resolved_theme);
             self.theme_applied = true;
             self.panel_render_caches.terminal_grid_cache.clear();
             self.canvas_grid_cache = CanvasGridCache::default();
@@ -309,7 +314,8 @@ impl HorizonApp {
         self.render_work_resume_banner(ui);
         self.render_sidebar(ui);
         let canvas_origin = self.canvas_rect(ui.ctx()).min;
-        self.render_canvas(ui, canvas_origin);
+        let beside = self.settings.as_ref().and_then(|editor| editor.panel_rect);
+        self.render_canvas(ui, canvas_origin, beside);
         let overlay_zones = self.overlay_exclusion_zones(ui);
         self.render_workspace_backgrounds(ui, &workspace_bounds, &overlay_zones);
         self.render_browser_connector_lines(ui.ctx(), self.canvas_rect(ui.ctx()), None);
