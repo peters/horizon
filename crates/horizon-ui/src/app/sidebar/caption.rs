@@ -29,6 +29,7 @@ const FIT_SIDE: f32 = 10.0;
 const FIT_ARM: f32 = 3.0;
 
 pub(in crate::app) const WORKSPACES: &str = "WORKSPACES";
+pub(in crate::app) const MACHINES: &str = "MACHINES";
 pub(super) const NEW_HOVER: &str = "New workspace";
 pub(super) const FIT_HOVER: &str = "Fit active workspace";
 

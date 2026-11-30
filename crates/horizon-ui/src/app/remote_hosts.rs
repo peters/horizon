@@ -211,6 +211,70 @@ impl HorizonApp {
             .collect()
     }
 
+    /// Apply a freshly discovered catalog and request a repaint so the sidebar
+    /// and overlay reflect changes immediately.
+    pub(in crate::app) fn apply_refreshed_remote_hosts_catalog(
+        &mut self,
+        ctx: &egui::Context,
+        catalog: RemoteHostCatalog,
+    ) {
+        // Discard any older in-flight background discovery so a stale snapshot
+        // cannot overwrite a fresher catalog produced after a machines.json write.
+        self.remote_hosts_refresh_rx = None;
+        self.remote_hosts_refresh_in_flight = false;
+        self.remote_hosts_catalog = catalog;
+        self.remote_hosts_last_refresh = Some(Instant::now());
+        ctx.request_repaint();
+    }
+
+    /// Replace only `machines.json` entries in place when full SSH/Tailscale
+    /// discovery fails, discarding any older in-flight background discovery.
+    pub(in crate::app) fn apply_registered_machines_fallback(
+        &mut self,
+        ctx: &egui::Context,
+        machines: Vec<horizon_core::RegisteredMachine>,
+    ) {
+        self.remote_hosts_refresh_rx = None;
+        self.remote_hosts_refresh_in_flight = false;
+        self.remote_hosts_catalog.replace_registered_machines(machines, None);
+        self.remote_hosts_last_refresh = Some(Instant::now());
+        ctx.request_repaint();
+    }
+
+    /// Remove a registered machine from `machines.json` on the background
+    /// coordination worker and refresh the live catalog without UI-thread I/O.
+    pub(in crate::app) fn remove_registered_machine_async(&mut self, ctx: &egui::Context, name: String) {
+        let home = self.session_store.home().clone();
+        let ctx = ctx.clone();
+        self.browser_create_host.io.then(
+            move || {
+                let outcome = horizon_core::machines_file::remove_registered_machine(&home.machines_path(), &name);
+                match outcome {
+                    Ok((_removed, machines)) => {
+                        let discovered = horizon_core::discover_remote_hosts_for_home(None, &home);
+                        Ok((machines, discovered))
+                    }
+                    Err(error) => Err(error.to_string()),
+                }
+            },
+            move |app, result| match result {
+                Some(Ok((_machines, Ok(catalog)))) => {
+                    app.apply_refreshed_remote_hosts_catalog(&ctx, catalog);
+                }
+                Some(Ok((machines, Err(error)))) => {
+                    tracing::warn!(%error, "remote host discovery failed after sidebar machine removal; updating registered machines in place");
+                    app.apply_registered_machines_fallback(&ctx, machines);
+                }
+                Some(Err(error)) => {
+                    tracing::warn!(%error, "could not remove registered machine from machines.json");
+                }
+                None => {
+                    tracing::warn!("sidebar machine removal worker panicked");
+                }
+            },
+        );
+    }
+
     fn dismiss_remote_hosts_overlay(&mut self, ctx: &egui::Context) {
         if self.remote_hosts_overlay.take().is_some() {
             ctx.memory_mut(egui::Memory::stop_text_input);

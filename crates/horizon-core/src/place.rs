@@ -581,6 +581,7 @@ mod tests {
                 tags: Vec::new(),
                 ips: Vec::new(),
                 default_folder: Some("/workspace/repo".to_owned()),
+                machine_facts: None,
             }],
             refreshed_at: None,
         }

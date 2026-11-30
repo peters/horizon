@@ -213,17 +213,26 @@ guarantee that the code gives, and what the code does not guarantee.
     `local: true` that the user must review before saving; another process of
     the same OS user can read the settings store or local services.
 - [`remote-machine-panels`](trust-boundaries/remote-machine-panels.md)
-  - Untrusted: `<home>/machines.json` metadata and JSON fields, SSH/Tailscale
+  - Untrusted: `<home>/machines.json` metadata and JSON fields, `machine` MCP
+    inputs and `<runtime-root>/runtime/machine-requests/` files, SSH/Tailscale
     host discovery strings, persisted `WorkspacePlace` / `SshConnection` state,
     and `ssh` child exit codes.
-  - Guarantees: `<home>/machines.json` opens with `O_NOFOLLOW` + `fstat` regular
-    user-owned `0600` (`mode & 0o077 == 0`) checks capped at
+  - Guarantees: `<home>/machines.json` reads and atomic locked `0600` writes
+    refuse symlinked parent folders and use `O_NOFOLLOW` + `O_NONBLOCK` +
+    `fstat` regular user-owned `0600` (`mode & 0o077 == 0`) checks capped at
     `MAX_MACHINES_FILE_BYTES` (`65_536`) and `MAX_REGISTERED_MACHINES` (`64`)
-    with `deny_unknown_fields`; host, user, local key/known-hosts paths, remote
-    folder, and `hz-` `tmux` session names reject leading `-`, control/NUL
-    bytes, option delimiters (`=`, `,`), `..` segments, and shell metacharacters
-    with single-quote POSIX escaping; `identity_file` pins `IdentitiesOnly=yes`
-    and `IdentityAgent=none`; catalog discovery and bounded `SessionKill`
+    with `deny_unknown_fields`; `runtime/machine-requests/` enforces `0700`
+    owner-only directory, `0600` atomic files, `MAX_MACHINE_IPC_BYTES`
+    (`131_072`), `MAX_PENDING_REQUESTS` (`32`), host/actor binding, and
+    single-live-host routing (`open` refuses `host_unavailable` /
+    `ambiguous_host` / `session_not_open`, while `set`/`remove`/`list` fall back
+    atomically with `live_host_notified: false`); host, user, local
+    key/known-hosts paths, remote folder, display facts, port, and `tmux`
+    session names reject leading `-`, control/NUL bytes, option delimiters
+    (`=`, `,`), `..` segments, and shell metacharacters with single-quote POSIX
+    escaping; `identity_file` pins `IdentitiesOnly=yes` and
+    `IdentityAgent=none`; catalog discovery, `machines.json` I/O, IPC queue
+    claims/answers, sidebar removals, and bounded `SessionKill`
     (`SESSION_KILL_TIMEOUT = 10` s, `MAX_INFLIGHT_SESSION_KILLS = 8`) run off
     the UI thread.
   - Does not guarantee: protection against another local process of the same OS

@@ -153,9 +153,13 @@ impl DeviceRequestBridge {
         if installed.app.is_hidden_keep_running() {
             installed.app.keep_lease_of_hidden_window(&installed.ctx);
         }
-        let changed = installed
+        let device_changed = installed
             .app
             .drain_device_panel_requests(&installed.ctx, self.root_override.as_deref());
+        let machine_changed = installed
+            .app
+            .drain_machine_requests(&installed.ctx, self.root_override.as_deref());
+        let changed = device_changed || machine_changed;
         if changed || self.persist_pending.load(Ordering::Relaxed) {
             installed.app.save_runtime_after_device_request();
             self.persist_pending
@@ -447,6 +451,14 @@ fn next_pump_wait(pending: bool, persist_pending: bool, persist_wait: Duration) 
     }
 }
 
+fn watch_machine_requests(root: Option<&Path>) -> std::io::Result<bool> {
+    let host = manifest::host_instance();
+    match root {
+        Some(root) => manifest::machine::has_pending_at(root, host),
+        None => manifest::machine::has_pending(host),
+    }
+}
+
 fn device_requests_pending(root: Option<&Path>) -> std::io::Result<bool> {
     let host = manifest::host_instance();
     let (device_pending, screenshot_pending) = match root {
@@ -456,6 +468,7 @@ fn device_requests_pending(root: Option<&Path>) -> std::io::Result<bool> {
         ),
         None => (device::has_pending(host), device::has_pending_browser_screenshot(host)),
     };
+    let machine_pending = watch_machine_requests(root);
     #[cfg(target_os = "linux")]
     let cast_pending = match root {
         Some(root) => manifest::cast::has_pending_at(root, host),
@@ -463,10 +476,10 @@ fn device_requests_pending(root: Option<&Path>) -> std::io::Result<bool> {
     };
     #[cfg(not(target_os = "linux"))]
     let cast_pending: std::io::Result<bool> = Ok(false);
-    match (device_pending, screenshot_pending, cast_pending) {
-        (Ok(true), _, _) | (_, Ok(true), _) | (_, _, Ok(true)) => Ok(true),
-        (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => Err(error),
-        (Ok(false), Ok(false), Ok(false)) => Ok(false),
+    match (device_pending, screenshot_pending, machine_pending, cast_pending) {
+        (Ok(true), _, _, _) | (_, Ok(true), _, _) | (_, _, Ok(true), _) | (_, _, _, Ok(true)) => Ok(true),
+        (Err(error), _, _, _) | (_, Err(error), _, _) | (_, _, Err(error), _) | (_, _, _, Err(error)) => Err(error),
+        (Ok(false), Ok(false), Ok(false), Ok(false)) => Ok(false),
     }
 }
 
@@ -562,7 +575,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn pending_queues_are_independent_of_sibling_storage_failures() {
-        for broken in ["cast-requests", "device-panel-requests"] {
+        for broken in ["cast-requests", "device-panel-requests", "machine-requests"] {
             let root = tempfile::tempdir().expect("runtime root");
             std::fs::create_dir_all(root.path().join("runtime")).expect("runtime");
             std::fs::write(root.path().join("runtime").join(broken), b"not a directory").expect("broken queue");
@@ -571,6 +584,14 @@ mod tests {
             if broken == "cast-requests" {
                 device::enqueue_at(root.path(), identity, device::Operation::List, Duration::from_secs(5))
                     .expect("device request");
+            } else if broken == "device-panel-requests" {
+                manifest::machine::enqueue_at(
+                    root.path(),
+                    identity,
+                    manifest::machine::MachineOperation::List,
+                    Duration::from_secs(5),
+                )
+                .expect("machine request");
             } else {
                 manifest::cast::enqueue_at(
                     root.path(),

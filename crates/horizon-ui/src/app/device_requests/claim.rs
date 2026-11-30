@@ -221,11 +221,11 @@ impl HorizonApp {
     pub(in crate::app) fn device_claims_outstanding(&self) -> bool {
         #[cfg(target_os = "linux")]
         {
-            self.device_claim.outstanding() || self.casting.claims_outstanding()
+            self.device_claim.outstanding() || self.casting.claims_outstanding() || self.machine_claim.outstanding()
         }
         #[cfg(not(target_os = "linux"))]
         {
-            self.device_claim.outstanding()
+            self.device_claim.outstanding() || self.machine_claim.outstanding()
         }
     }
 }

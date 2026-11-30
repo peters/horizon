@@ -396,6 +396,7 @@ mod tests {
                     tags: Vec::new(),
                     ips: Vec::new(),
                     default_folder: Some("/workspace/repo".into()),
+                    machine_facts: None,
                 }],
                 refreshed_at: None,
             };
@@ -475,6 +476,7 @@ mod tests {
                     tags: Vec::new(),
                     ips: Vec::new(),
                     default_folder: None,
+                    machine_facts: None,
                 }],
                 refreshed_at: None,
             };

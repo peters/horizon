@@ -588,6 +588,7 @@ mod tests {
             tags: Vec::new(),
             ips: Vec::new(),
             default_folder: None,
+            machine_facts: None,
         };
         assert_eq!(
             host_row_id(&host("live-a", Some(22429))),

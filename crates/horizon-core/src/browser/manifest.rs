@@ -4,5 +4,6 @@
 pub mod cast;
 pub mod device;
 pub mod live_host;
+pub mod machine;
 mod queue;
 pub use browserctl_control::manifest::*;

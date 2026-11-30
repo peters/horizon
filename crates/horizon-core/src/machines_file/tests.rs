@@ -1,0 +1,329 @@
+use std::path::Path;
+
+use super::{
+    MAX_REGISTERED_MACHINES, MachineFacts, RegisteredMachine, load_registered_machines, parse_registered_machines,
+    posix_quote, remove_registered_machine, save_registered_machines, upsert_registered_machine,
+    validate_local_ssh_path, validate_machine_name, validate_remote_folder, validate_session_name, validate_ssh_host,
+    validate_ssh_user,
+};
+
+fn sample_machine(name: &str, host: &str) -> RegisteredMachine {
+    RegisteredMachine {
+        name: name.to_owned(),
+        host: host.to_owned(),
+        user: Some("root".to_owned()),
+        port: Some(22022),
+        identity_file: Some("~/.ssh/horizon-machine-gpu-box".to_owned()),
+        known_hosts_file: Some("~/.ssh/horizon-machine-gpu-box.known_hosts".to_owned()),
+        folder: Some("/workspace/app".to_owned()),
+        provider: Some("RunPod".to_owned()),
+        size: Some("NVIDIA A40".to_owned()),
+        place: Some("EU-SE-1".to_owned()),
+        price_per_hour: Some("$0.59/h".to_owned()),
+    }
+}
+
+#[test]
+fn parses_valid_list_and_builds_isolated_ssh_connection() {
+    let machines = parse_registered_machines(
+        br#"[
+          {
+            "name": "gpu-box",
+            "host": "203.0.113.42",
+            "user": "root",
+            "port": 22022,
+            "identity_file": "~/.ssh/horizon-machine-gpu-box",
+            "known_hosts_file": "~/.ssh/horizon-machine-gpu-box.known_hosts",
+            "folder": "/workspace/app",
+            "provider": "RunPod",
+            "size": "NVIDIA A40",
+            "place": "EU-SE-1",
+            "price_per_hour": "0.40 USD"
+          }
+        ]"#,
+    )
+    .expect("valid machines.json");
+
+    assert_eq!(machines.len(), 1);
+    let machine = &machines[0];
+    let conn = machine.to_ssh_connection(Some(Path::new("/tmp/home")));
+    assert_eq!(conn.host, "203.0.113.42");
+    assert_eq!(conn.user.as_deref(), Some("root"));
+    assert_eq!(conn.port, Some(22022));
+    assert_eq!(
+        conn.identity_file.as_deref(),
+        Some("/tmp/home/.ssh/horizon-machine-gpu-box")
+    );
+    assert_eq!(
+        conn.extra_args,
+        vec![
+            "-o",
+            "IdentitiesOnly=yes",
+            "-o",
+            "IdentityAgent=none",
+            "-o",
+            "UserKnownHostsFile=/tmp/home/.ssh/horizon-machine-gpu-box.known_hosts",
+        ]
+    );
+    assert_eq!(
+        machine.display_tags(),
+        vec!["RunPod", "NVIDIA A40", "EU-SE-1", "0.40 USD/h"]
+    );
+}
+
+#[test]
+fn rejects_option_injection_whitespace_control_chars_and_duplicates() {
+    assert!(validate_machine_name("-bad").is_err());
+    assert!(validate_machine_name("bad name").is_err());
+    assert!(validate_ssh_host("-oProxyCommand=evil").is_err());
+    assert!(validate_ssh_host("user@host").is_err());
+    assert!(validate_ssh_host("host%n").is_err());
+    assert!(validate_ssh_host("host name").is_err());
+    assert!(validate_ssh_user("-oEvil").is_err());
+    assert!(validate_ssh_user("root@evil").is_err());
+    assert!(validate_local_ssh_path("relative/key", "identity_file").is_err());
+    assert!(validate_local_ssh_path("/tmp/key with space", "identity_file").is_err());
+    assert!(validate_local_ssh_path("/tmp/../etc/passwd", "identity_file").is_err());
+    assert!(validate_remote_folder("relative/dir").is_err());
+    assert!(validate_remote_folder("-oEvil").is_err());
+    assert!(validate_remote_folder("/tmp/line\nbreak").is_err());
+    assert!(validate_session_name("-s").is_err());
+    assert!(validate_session_name("UpperCase").is_err());
+
+    let dup = br#"[{"name":"a","host":"1.2.3.4"},{"name":"A","host":"1.2.3.5"}]"#;
+    assert!(parse_registered_machines(dup).is_err());
+
+    let unknown_field = br#"[{"name":"a","host":"1.2.3.4","proxy_command":"evil"}]"#;
+    assert!(parse_registered_machines(unknown_field).is_err());
+}
+
+#[test]
+fn posix_quote_escapes_embedded_single_quotes() {
+    assert_eq!(posix_quote("/workspace/my 'dir'"), "'/workspace/my '\\''dir'\\'''");
+}
+
+#[test]
+fn machine_facts_formats_second_line_and_price() {
+    let full = MachineFacts {
+        provider: Some("RunPod".into()),
+        size: Some("NVIDIA A40".into()),
+        place: Some("EU-SE-1".into()),
+        price_per_hour: Some("$0.59/h".into()),
+    };
+    assert_eq!(full.second_line("127.0.0.1"), "NVIDIA A40 \u{00b7} EU-SE-1");
+    assert_eq!(full.price_label().as_deref(), Some("$0.59/h"));
+
+    let size_only = MachineFacts {
+        size: Some("cx22".into()),
+        price_per_hour: Some("$0.01".into()),
+        ..MachineFacts::default()
+    };
+    assert_eq!(size_only.second_line("127.0.0.1"), "cx22");
+    assert_eq!(size_only.price_label().as_deref(), Some("$0.01/h"));
+
+    let provider_only = MachineFacts {
+        provider: Some("Hetzner".into()),
+        ..MachineFacts::default()
+    };
+    assert_eq!(provider_only.second_line("10.0.0.2"), "Hetzner");
+
+    let empty = MachineFacts::default();
+    assert_eq!(empty.second_line("10.0.0.2"), "10.0.0.2");
+    assert_eq!(empty.price_label(), None);
+}
+
+#[test]
+fn upsert_save_and_remove_roundtrip_and_enforce_validators() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("nested").join("machines.json");
+
+    // Remove on missing file/parent creates nothing and reports removed = false.
+    let (removed, list) = remove_registered_machine(&path, "gpu-box").expect("remove missing");
+    assert!(!removed);
+    assert!(list.is_empty());
+    assert!(!path.exists());
+
+    // Upsert creates private parent and 0600 machines.json.
+    let first = sample_machine("gpu-box", "203.0.113.10");
+    let saved = upsert_registered_machine(&path, first.clone()).expect("upsert first");
+    assert_eq!(saved, vec![first.clone()]);
+    assert_eq!(load_registered_machines(&path).expect("reload"), saved);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let file_mode = std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
+        let dir_mode = std::fs::metadata(path.parent().expect("parent"))
+            .expect("dir meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(file_mode, 0o600);
+        assert_eq!(dir_mode, 0o700);
+    }
+
+    // Case-insensitive upsert updates in place instead of creating duplicates.
+    let mut updated = first;
+    updated.name = "GPU-BOX".to_owned();
+    updated.host = "203.0.113.11".to_owned();
+    updated.place = Some("  US-TX-3  ".to_owned());
+    let after_update = upsert_registered_machine(&path, updated).expect("upsert update");
+    assert_eq!(after_update.len(), 1);
+    assert_eq!(after_update[0].name, "GPU-BOX");
+    assert_eq!(after_update[0].host, "203.0.113.11");
+    assert_eq!(after_update[0].place.as_deref(), Some("US-TX-3"));
+
+    // Invalid inputs are rejected without altering the file.
+    let mut bad_port = sample_machine("bad-port", "127.0.0.1");
+    bad_port.port = Some(0);
+    assert!(upsert_registered_machine(&path, bad_port).is_err());
+    assert!(remove_registered_machine(&path, "-bad").is_err());
+
+    let duplicate_list = vec![
+        sample_machine("box-a", "127.0.0.1"),
+        sample_machine("BOX-A", "127.0.0.2"),
+    ];
+    assert!(save_registered_machines(&path, &duplicate_list).is_err());
+
+    // Add second machine, remove first, verify second survives.
+    let second = sample_machine("build-1", "203.0.113.12");
+    let both = upsert_registered_machine(&path, second.clone()).expect("upsert second");
+    assert_eq!(both.len(), 2);
+
+    let (removed_first, remaining) = remove_registered_machine(&path, "gpu-box").expect("remove first");
+    assert!(removed_first);
+    assert_eq!(remaining, vec![second]);
+
+    let (removed_again, remaining_again) = remove_registered_machine(&path, "gpu-box").expect("remove absent");
+    assert!(!removed_again);
+    assert_eq!(remaining_again.len(), 1);
+}
+
+#[test]
+fn rejects_exceeding_max_registered_machines_and_max_file_bytes() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("machines.json");
+
+    let max_list: Vec<RegisteredMachine> = (0..MAX_REGISTERED_MACHINES)
+        .map(|i| RegisteredMachine {
+            name: format!("box-{i}"),
+            host: "127.0.0.1".to_owned(),
+            user: None,
+            port: None,
+            identity_file: None,
+            known_hosts_file: None,
+            folder: None,
+            provider: None,
+            size: None,
+            place: None,
+            price_per_hour: None,
+        })
+        .collect();
+    save_registered_machines(&path, &max_list).expect("exactly MAX_REGISTERED_MACHINES");
+
+    let extra = RegisteredMachine {
+        name: "box-overflow".to_owned(),
+        host: "127.0.0.1".to_owned(),
+        user: None,
+        port: None,
+        identity_file: None,
+        known_hosts_file: None,
+        folder: None,
+        provider: None,
+        size: None,
+        place: None,
+        price_per_hour: None,
+    };
+    assert!(upsert_registered_machine(&path, extra).is_err());
+
+    // 64 entries with maximum-length fields exceed MAX_MACHINES_FILE_BYTES.
+    let long_path = format!("/{}", "a".repeat(500));
+    let bloated: Vec<RegisteredMachine> = (0..MAX_REGISTERED_MACHINES)
+        .map(|i| RegisteredMachine {
+            name: format!("big-{i}"),
+            host: "127.0.0.1".to_owned(),
+            user: Some("root".to_owned()),
+            port: Some(22),
+            identity_file: Some(long_path.clone()),
+            known_hosts_file: Some(long_path.clone()),
+            folder: Some(long_path.clone()),
+            provider: Some("Provider".to_owned()),
+            size: Some("Size".to_owned()),
+            place: Some("Place".to_owned()),
+            price_per_hour: Some("$1.00/h".to_owned()),
+        })
+        .collect();
+    assert!(save_registered_machines(&path, &bloated).is_err());
+}
+
+#[test]
+fn concurrent_upserts_serialize_without_losing_entries() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("machines.json");
+
+    let handles: Vec<_> = (0..8)
+        .map(|index| {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                upsert_registered_machine(&path, sample_machine(&format!("worker-{index}"), "127.0.0.1"))
+                    .expect("concurrent upsert");
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().expect("worker joined");
+    }
+
+    let machines = load_registered_machines(&path).expect("reload after concurrent upserts");
+    assert_eq!(machines.len(), 8);
+}
+
+#[cfg(unix)]
+#[test]
+fn load_and_write_enforce_private_regular_file_without_symlinks() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let missing = temp.path().join("machines.json");
+    assert!(load_registered_machines(&missing).expect("missing is empty").is_empty());
+
+    let file = temp.path().join("machines.json");
+    std::fs::write(&file, br#"[{"name":"box-1","host":"127.0.0.1"}]"#).expect("write");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("chmod 644");
+    assert!(
+        load_registered_machines(&file).is_err(),
+        "0644 must be rejected on load"
+    );
+    assert!(
+        save_registered_machines(&file, &[sample_machine("box-1", "127.0.0.1")]).is_err(),
+        "0644 target must be rejected on save"
+    );
+    assert!(
+        upsert_registered_machine(&file, sample_machine("box-2", "127.0.0.1")).is_err(),
+        "0644 target must be rejected on upsert"
+    );
+
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("chmod 600");
+    assert_eq!(load_registered_machines(&file).expect("0600 accepted").len(), 1);
+
+    let link = temp.path().join("link.json");
+    std::os::unix::fs::symlink(&file, &link).expect("symlink");
+    assert!(load_registered_machines(&link).is_err(), "symlink rejected on load");
+    assert!(
+        save_registered_machines(&link, &[sample_machine("box-1", "127.0.0.1")]).is_err(),
+        "symlink rejected on save"
+    );
+    assert!(
+        upsert_registered_machine(&link, sample_machine("box-2", "127.0.0.1")).is_err(),
+        "symlink rejected on upsert"
+    );
+
+    // Symlinked parent directory must be refused on both load and write.
+    let real_dir = temp.path().join("real-dir");
+    std::fs::create_dir(&real_dir).expect("real dir");
+    let linked_dir = temp.path().join("linked-dir");
+    std::os::unix::fs::symlink(&real_dir, &linked_dir).expect("symlink dir");
+    let through_link = linked_dir.join("machines.json");
+    assert!(load_registered_machines(&through_link).is_err());
+    assert!(save_registered_machines(&through_link, &[]).is_err());
+    assert!(upsert_registered_machine(&through_link, sample_machine("box-3", "127.0.0.1")).is_err());
+}

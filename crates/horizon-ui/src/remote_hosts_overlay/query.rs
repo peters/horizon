@@ -242,6 +242,7 @@ mod tests {
             tags: tags.iter().map(ToString::to_string).collect(),
             ips: ips.iter().map(ToString::to_string).collect(),
             default_folder: None,
+            machine_facts: None,
         }
     }
 }

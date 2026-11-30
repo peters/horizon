@@ -51,12 +51,17 @@ fn format(size: f32, weight: f32, color: Color32) -> TextFormat {
 
 /// One line of monospace text, for counts and kind labels.
 pub(super) fn mono(ui: &egui::Ui, text: &str, size: f32, color: Color32) -> Arc<Galley> {
+    mono_line(ui, text, size, color, f32::INFINITY)
+}
+
+/// One line of monospace text cut with an ellipsis at `max_width`.
+pub(super) fn mono_line(ui: &egui::Ui, text: &str, size: f32, color: Color32, max_width: f32) -> Arc<Galley> {
     let format = TextFormat {
         font_id: FontId::monospace(size),
         color,
         ..Default::default()
     };
-    layout(ui, text, format, f32::INFINITY)
+    layout(ui, text, format, max_width)
 }
 
 fn layout(ui: &egui::Ui, text: &str, format: TextFormat, max_width: f32) -> Arc<Galley> {
