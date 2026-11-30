@@ -496,3 +496,73 @@ fn theme_dropdown_opens_above_settings_pane_with_panel_behind() {
         "clicking Light in theme dropdown updates theme immediately"
     );
 }
+
+#[test]
+fn escape_respects_focused_canvas_panel_and_inline_rename_while_settings_open() {
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+    let viewport = [1200.0_f32, 640.0];
+
+    let ws = app.board.create_workspace("work");
+    let panel_id = app
+        .board
+        .create_panel(
+            horizon_core::PanelOptions {
+                name: Some("editor".to_string()),
+                kind: horizon_core::PanelKind::Device,
+                command: Some("127.0.0.1:5900".to_string()),
+                position: Some([40.0, 40.0]),
+                size: Some([360.0, 260.0]),
+                ..horizon_core::PanelOptions::default()
+            },
+            ws,
+        )
+        .expect("create panel");
+    app.board.focus(panel_id);
+
+    // Opening Settings moves focus off the root panel; an unsaved draft is active.
+    app.toggle_settings();
+    assert_eq!(app.board.focused, None);
+    let saved_width = app.template_config.overlays.minimap_width;
+    let mut draft = app.template_config.clone();
+    draft.overlays.minimap_width = saved_width + 40.0;
+    if let Some(editor) = app.settings.as_mut() {
+        editor.buffer = draft.to_yaml().expect("yaml");
+    }
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+
+    // Focusing the panel while Settings is open keeps Escape on the panel (e.g. vim)
+    // without closing Settings or discarding its unsaved draft.
+    app.board.focus(panel_id);
+    press_key(&ctx, &mut app, viewport, egui::Key::Escape);
+    assert!(
+        app.settings.is_some(),
+        "Escape must not close Settings while a root canvas panel has focus"
+    );
+    assert!(
+        (app.template_config.overlays.minimap_width - (saved_width + 40.0)).abs() < f32::EPSILON,
+        "unsaved Settings draft stays intact while panel handles Escape"
+    );
+
+    // Clicking back inside Settings returns keyboard focus to Settings.
+    let pane = app.settings.as_ref().and_then(|e| e.panel_rect).expect("panel_rect");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(pane.center()));
+    assert_eq!(app.board.focused, None);
+
+    // An active inline rename also takes Escape before Settings.
+    app.renaming_panel = Some(panel_id);
+    press_key(&ctx, &mut app, viewport, egui::Key::Escape);
+    assert!(
+        app.settings.is_some(),
+        "Escape must not close Settings while a panel rename is active"
+    );
+    app.renaming_panel = None;
+
+    // Now that Settings owns focus again, Escape closes it, discards the draft,
+    // and restores focus to the previously focused panel.
+    press_key(&ctx, &mut app, viewport, egui::Key::Escape);
+    assert!(app.settings.is_none());
+    assert!((app.template_config.overlays.minimap_width - saved_width).abs() < f32::EPSILON);
+    assert_eq!(app.board.focused, Some(panel_id));
+}

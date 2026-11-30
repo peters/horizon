@@ -131,6 +131,22 @@ impl HorizonApp {
         ))
     }
 
+    pub(in crate::app) fn root_panel_focused(&self) -> bool {
+        self.board.focused.is_some_and(|panel_id| {
+            self.board
+                .panel(panel_id)
+                .is_some_and(|panel| !self.workspace_is_detached(panel.workspace_id))
+        })
+    }
+
+    pub(in crate::app) fn take_root_panel_focus(&mut self) -> Option<PanelId> {
+        if self.root_panel_focused() {
+            self.board.focused.take()
+        } else {
+            None
+        }
+    }
+
     pub(in crate::app) fn sync_panel_focus_from_pointer_press(&mut self, ctx: &Context) {
         let Some(pointer_pos) = ctx.input(|input| {
             input.events.iter().rev().find_map(|event| match event {
@@ -145,6 +161,24 @@ impl HorizonApp {
         }) else {
             return;
         };
+
+        let viewport = viewport_local_rect(ctx);
+        if self
+            .settings_panel_rect_for_layout(viewport)
+            .is_some_and(|rect| rect.contains(pointer_pos))
+        {
+            // Clicking back into Settings moves keyboard ownership off any
+            // focused root canvas panel so Escape and shortcuts apply to Settings.
+            if self.root_panel_focused() {
+                self.board.focused = None;
+                ctx.memory_mut(|memory| {
+                    if let Some(id) = memory.focused() {
+                        memory.surrender_focus(id);
+                    }
+                });
+            }
+            return;
+        }
 
         if self.overlay_exclusion_zones(ctx).contains(pointer_pos) {
             return;

@@ -123,8 +123,10 @@ None of the steps deletes data, rents compute or changes access.
 5. Change a field, press `Escape`, and reopen Settings.
 
    Result: `Escape` closes Settings and discards the unsaved draft, matching
-   `Close`. When a dropdown or Command Palette is open, `Escape` closes that
-   popup or overlay first and keeps Settings open.
+   `Close`. When a dropdown, Command Palette, inline rename field, text input,
+   or focused terminal/browser panel owns keyboard focus, `Escape` goes to that
+   target first and keeps Settings open with its unsaved draft intact. Clicking
+   back inside Settings returns focus so `Escape` closes it.
 
 ## 7. Cleanup
 

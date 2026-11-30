@@ -13,7 +13,7 @@ mod yaml_editor;
 
 use egui::{Color32, Margin, Pos2, Rect, Stroke, Vec2};
 use horizon_core::remote_browser_credential::CredentialWorkbench;
-use horizon_core::{Config, ShortcutBinding, ShortcutKey, ShortcutModifiers};
+use horizon_core::{Config, PanelId, ShortcutBinding, ShortcutKey, ShortcutModifiers};
 
 use super::settings_io::SettingsReply;
 use super::util;
@@ -82,6 +82,8 @@ pub(super) struct SettingsEditor {
     pub(super) original: String,
     pub(super) status: SettingsStatus,
     pub(super) panel_rect: Option<Rect>,
+    previous_focused: Option<PanelId>,
+    pending_focus_clear: bool,
     active_tab: SettingsTab,
     editing_config: Option<Config>,
     credential_inputs: remote_browsers::CredentialInputs,
@@ -128,11 +130,14 @@ impl HorizonApp {
             // of this run, never a YAML copy that the person exported or edited.
             let content = self.template_config_yaml();
             let editing_config = Config::from_yaml(&content).ok();
+            let previous_focused = self.take_root_panel_focus();
             self.settings = Some(SettingsEditor {
                 original: content.clone(),
                 buffer: content,
                 status: SettingsStatus::None,
                 panel_rect: None,
+                previous_focused,
+                pending_focus_clear: previous_focused.is_some(),
                 active_tab: SettingsTab::General,
                 editing_config,
                 credential_inputs: remote_browsers::CredentialInputs::default(),
@@ -153,11 +158,28 @@ impl HorizonApp {
     }
 
     pub(super) fn render_settings(&mut self, ui: &mut egui::Ui) {
-        // Escape does what Close does: the panel closes and its draft is dropped.
-        // A dialog above the panel and an open popup/dropdown of the panel take
-        // the key first.
+        if let Some(editor) = self.settings.as_mut()
+            && std::mem::take(&mut editor.pending_focus_clear)
+        {
+            ui.ctx().memory_mut(|memory| {
+                if let Some(id) = memory.focused() {
+                    memory.surrender_focus(id);
+                }
+            });
+        }
+
+        // Escape does what Close does while Settings owns keyboard focus: the
+        // panel closes and its draft is dropped. A dialog/overlay above the
+        // canvas, an open popup/dropdown, a session picker, an active text
+        // edit, an inline rename field, or a focused root canvas panel (e.g.
+        // vim in a terminal or a browser page) takes Escape first.
         if self.no_window_above_the_canvas()
             && !egui::Popup::is_any_open(ui.ctx())
+            && super::panels::session_picker_panel(ui.ctx()).is_none()
+            && self.renaming_panel.is_none()
+            && self.renaming_workspace.is_none()
+            && !self.root_panel_focused()
+            && !ui.ctx().egui_wants_keyboard_input()
             && ui.input(|input| input.key_pressed(egui::Key::Escape))
         {
             self.close_settings();
@@ -283,10 +305,19 @@ impl HorizonApp {
     }
 
     fn close_settings(&mut self) {
-        if let Some(editor) = self.settings.take()
-            && let Ok(config) = Config::from_yaml(&editor.original)
-        {
-            self.apply_live_preview(&config);
+        if let Some(editor) = self.settings.take() {
+            if let Ok(config) = Config::from_yaml(&editor.original) {
+                self.apply_live_preview(&config);
+            }
+            if self.board.focused.is_none()
+                && let Some(panel_id) = editor.previous_focused
+                && self
+                    .board
+                    .panel(panel_id)
+                    .is_some_and(|panel| !self.workspace_is_detached(panel.workspace_id))
+            {
+                self.board.focus(panel_id);
+            }
         }
     }
 
