@@ -1,6 +1,7 @@
 mod caption;
 mod fold;
 mod list;
+mod machines;
 mod menus;
 mod new_workspace;
 mod panel_rows;
@@ -23,6 +24,7 @@ pub(in crate::app) struct SidebarChrome {
 use std::collections::HashMap;
 
 use egui::{Color32, Context, CornerRadius, CursorIcon, Id, Order, Pos2, Rect, Sense, Stroke, Vec2};
+use horizon_core::browser::manifest::machine::MachinePanelPreset;
 use horizon_core::{Attention, PanelId, PanelKind, WorkspaceDockSide, WorkspaceId, WorkspaceLayout, WorkspacePlace};
 
 use crate::theme;
@@ -77,6 +79,9 @@ struct SidebarActions {
     clear_layout: Option<WorkspaceId>,
     arrange_layout: Option<(WorkspaceId, WorkspaceLayout)>,
     set_workspace_place: Option<(WorkspaceId, WorkspacePlace)>,
+    open_machine_tmux: Option<(String, MachinePanelPreset)>,
+    place_active_workspace_on_machine: Option<String>,
+    remove_machine: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -273,6 +278,8 @@ impl HorizonApp {
                 for workspace in workspace_data {
                     self.render_sidebar_workspace(ui, workspace, actions, &mut drag_state);
                 }
+
+                self.render_sidebar_machines(ui, actions);
             });
 
         if drag_state.drop_requested {
@@ -641,6 +648,22 @@ impl HorizonApp {
             && self.board.set_workspace_place(workspace_id, place.clone())
         {
             self.mark_runtime_dirty();
+        }
+        if let Some((ref machine_name, preset)) = actions.open_machine_tmux {
+            if let Some(host) = self.remote_hosts_catalog.find(machine_name).cloned() {
+                let workspace_id = self.resolve_active_local_workspace(ctx, None);
+                if let Err(error) = self.open_machine_tmux_panel(ctx, &host, preset, None, workspace_id, false) {
+                    tracing::error!(%error, machine = %machine_name, ?preset, "failed to open machine tmux panel from sidebar");
+                }
+            } else {
+                tracing::warn!(machine = %machine_name, "machine not found in remote host catalog");
+            }
+        }
+        if let Some(ref machine_name) = actions.place_active_workspace_on_machine {
+            self.place_active_workspace_on_machine(ctx, machine_name.clone());
+        }
+        if let Some(ref machine_name) = actions.remove_machine {
+            self.remove_registered_machine_async(ctx, machine_name.clone());
         }
         self.finish_sidebar_fold_updates(ctx, actions.select_workspace.is_some());
     }

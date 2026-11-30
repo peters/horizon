@@ -3,17 +3,46 @@ name: horizon-machines
 description: >-
   Rent, prepare, connect to, stop, and tear down remote Linux machines and GPU pods from your
   own shell using the user's already-authenticated provider CLIs (hcloud, aws, gcloud, az,
-  runpodctl), and optionally join them to a Tailscale network. Use it when the person asks to
-  spin up a cloud VM or GPU pod, check or clean up rented machines, or attach a rented machine
-  to Tailscale. Never prints provider credentials, never modifies global CLI contexts, and
-  always confirms paid creation or deletion first.
+  runpodctl), manage Horizon's live Machines sidebar and remote tmux panels through the public
+  machine MCP tool, and optionally join machines to a Tailscale network. Use it when the person
+  asks to spin up a cloud VM or GPU pod, check or clean up rented machines, open a machine panel
+  in Horizon, or attach a rented machine to Tailscale. Never prints provider credentials, never
+  modifies global CLI contexts, and always confirms paid creation or deletion first.
 ---
 
 # Horizon machines
 
-Use this skill to rent, prepare, manage, and delete remote Linux machines using
-the provider CLIs that the person already installed and authenticated on this
-computer.
+Use this skill to rent, prepare, register, open, and delete remote Linux
+machines using the provider CLIs that the person already installed and
+authenticated on this computer, together with Horizon's public `machine` MCP
+tool (`--browser-mcp`).
+
+## The `machine` MCP tool
+
+`machine` operations are `set`, `remove`, `list`, and `open`.
+
+- **`set`** registers or updates a machine in
+  `${HORIZON_HOME:-$HOME/.horizon}/machines.json` (mode `0600`) with fields
+  `name`, `host`, and optional `user`, `port`, `identity_file`,
+  `known_hosts_file`, `folder`, `provider`, `size`, `place`, and
+  `price_per_hour`.
+- **`remove`** removes a registered machine by `name` from `machines.json`.
+- **`list`** returns all registered machines from `machines.json`.
+- **`open`** focuses an existing SSH panel matching `(name, session)` or opens
+  a new `tmux` SSH panel in the active workspace (`preset` defaults to `shell`
+  and accepts `shell`, `claude`, `codex`, `open_code`, `agy`, `kilo_code`,
+  `pi`, `grok`; set `place_workspace: true` to place the active workspace on
+  that machine; `session` must match `[a-z0-9_-]+`).
+
+When an agent runs inside a Horizon panel or when one Horizon window runs in
+the same Horizon home, `set`, `remove`, and `list` notify the live Horizon host
+so the sidebar **Machines** section, workspace **Place** menu, and **Remote
+Hosts** overlay update immediately (`live_host_notified: true`). When zero or
+multiple Horizon windows run, `set`, `remove`, and `list` still update
+`machines.json` atomically (`live_host_notified: false`), while `open` refuses
+with `host_unavailable` or `ambiguous_host`. Never pass credentials or secrets
+through `machine`; pass only per-machine key file paths and isolated
+`known_hosts` paths.
 
 ## The model
 
@@ -56,9 +85,10 @@ computer.
   `MaxAuthTries` and fails with `Too many authentication failures`.
   Delete `"$KEY_PATH"`, `"$KEY_PATH.pub"`, and `"$KNOWN_HOSTS"` after proving
   that the remote machine and its cloud resources are deleted.
-- **Never edit `~/.ssh/config` unasked.** Register managed machines in
-  `${HORIZON_HOME:-$HOME/.horizon}/machines.json` (mode `0600`) so Horizon's
-  workspace **Place** menu and **Remote Hosts** overlay discover them without
+- **Never edit `~/.ssh/config` unasked.** Register managed machines through the
+  `machine` MCP tool (or atomic `0600` `${HORIZON_HOME:-$HOME/.horizon}/machines.json`
+  when Horizon MCP is not connected) so Horizon's sidebar **Machines** section,
+  workspace **Place** menu, and **Remote Hosts** overlay discover them without
   touching `~/.ssh/config`. Report the exact `ssh` command, and if the person
   asks for a shell `Host` alias in `~/.ssh/config`, show the block first before
   editing.
@@ -86,8 +116,10 @@ credentials yourself.
 ### 2. Inspect regions, types, and existing managed resources (read-only)
 
 Query available regions/zones, machine types, and any existing
-`horizon-managed=true` resources using the provider reference. Report what is
-already running before offering to rent anything new.
+`horizon-managed=true` resources using the provider reference. Call `machine`
+with `operation: "list"` (or inspect `machines.json`) to see what Horizon
+already tracks. Report what is already running before offering to rent anything
+new.
 
 ### 3. Confirm, generate the per-machine key, and rent
 
@@ -100,7 +132,7 @@ After the person confirms the provider, region/zone, machine type, and name:
 3. Never create a second machine if a create call times out; inspect the
    provider list first to recover the resource ID.
 
-### 4. Wait for SSH, verify security, and prepare `tmux`
+### 4. Wait for SSH, verify security, prepare `tmux`, and register in Horizon
 
 Poll SSH every 10 seconds for up to 3 minutes:
 
@@ -120,29 +152,34 @@ Once SSH answers:
 3. If the person asks to attach the machine to a Tailscale network, follow
    [tailscale](references/tailscale.md). Never run `tailscale up`, `down`,
    `login`, `logout`, `switch`, or `set` on the person's local computer.
-4. Register or update the machine in `${HORIZON_HOME:-$HOME/.horizon}/machines.json`
-   (mode `0600`, written atomically via a `0600` temp file in the same folder)
-   so it appears immediately in Horizon's workspace **Place** menu and
-   **Remote Hosts** overlay:
+4. Register or update the machine using the `machine` MCP tool so it appears
+   immediately in Horizon's sidebar **Machines** section, workspace **Place**
+   menu, and **Remote Hosts** overlay:
 
    ```json
-   [
-     {
-       "name": "build-1",
-       "host": "<ip-or-tailscale-host>",
-       "user": "<user>",
-       "port": 22,
-       "identity_file": "/home/<me>/.ssh/horizon-machine-build-1",
-       "known_hosts_file": "/home/<me>/.ssh/horizon-machine-build-1.known_hosts",
-       "provider": "<provider>",
-       "size": "<machine-type>",
-       "place": "<region-or-zone>"
-     }
-   ]
+   {
+     "operation": "set",
+     "name": "build-1",
+     "host": "<ip-or-tailscale-host>",
+     "user": "<user>",
+     "port": 22,
+     "identity_file": "/home/<me>/.ssh/horizon-machine-build-1",
+     "known_hosts_file": "/home/<me>/.ssh/horizon-machine-build-1.known_hosts",
+     "provider": "<provider>",
+     "size": "<machine-type>",
+     "place": "<region-or-zone>"
+   }
    ```
 
-   Include `"folder"` (single clean POSIX path) or `"price_per_hour"` only when
-   known; preserve any other entries already in `machines.json`.
+   Include `"folder"` (single clean absolute POSIX path) or `"price_per_hour"`
+   only when known. If the person asks to open a panel on the machine right
+   away, call `machine` with `operation: "open"` (`name`, optional `session`,
+   `preset`, and `place_workspace`).
+
+   **Fallback when Horizon MCP is not connected:** write or update
+   `${HORIZON_HOME:-$HOME/.horizon}/machines.json` (mode `0600`, written
+   atomically via a `0600` temp file in the same folder + rename), preserving
+   all other entries already in `machines.json`.
 
 ### 5. Narrow the SSH firewall (optional)
 
@@ -161,9 +198,10 @@ proving SSH works over the Tailscale address!).
   template) as documented in each provider reference.
 - **Prove cleanup before finishing.** Run the provider's post-delete list
   queries to confirm zero remaining resources for `horizon-machine=<name>`,
-  remove the machine's entry from `${HORIZON_HOME:-$HOME/.horizon}/machines.json`
-  (preserving `0600` permissions via atomic rename), and remove `"$KEY_PATH"`,
-  `"$KEY_PATH.pub"`, and `"$KNOWN_HOSTS"`.
+  unregister the machine using `machine` with `operation: "remove"` and
+  `name: "<name>"` (falling back to an atomic `0600` edit of
+  `${HORIZON_HOME:-$HOME/.horizon}/machines.json` when Horizon MCP is not
+  connected), and remove `"$KEY_PATH"`, `"$KEY_PATH.pub"`, and `"$KNOWN_HOSTS"`.
 
 ## Safety and limits
 

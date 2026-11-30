@@ -1,18 +1,25 @@
-//! Validated reader for `<horizon_home>/machines.json` and shared SSH/tmux
-//! token validators for remote machine panels.
+//! Validated reader and atomic writer for `<horizon_home>/machines.json` and
+//! shared SSH/tmux token validators for remote machine panels.
 //!
 //! `machines.json` is an optional user-owned (`0600`) JSON file under the
 //! Horizon home listing rented or registered Linux machines. Every field is
-//! untrusted local file input and is checked before it can reach an `ssh`
-//! argument vector or a remote `tmux` command string.
+//! untrusted local file or MCP input and is checked before it can reach disk,
+//! an `ssh` argument vector, or a remote `tmux` command string.
+
+mod io;
+#[cfg(test)]
+mod tests;
 
 use std::collections::HashSet;
 use std::path::Path;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::ssh::SshConnection;
+
+use self::io::{MachinesFileLock, read_private_machines_bytes, write_private_machines_bytes};
 
 /// Maximum size in bytes accepted for `machines.json`.
 pub const MAX_MACHINES_FILE_BYTES: u64 = 64 * 1024;
@@ -29,67 +36,82 @@ pub const MAX_PATH_CHARS: usize = 512;
 /// Maximum character length of a display fact (`provider`, `size`, `place`, `price_per_hour`).
 pub const MAX_FACT_CHARS: usize = 64;
 
-/// A validated machine entry loaded from `<horizon_home>/machines.json`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// A validated machine entry stored in `<horizon_home>/machines.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RegisteredMachine {
     pub name: String,
     pub host: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity_file: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known_hosts_file: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price_per_hour: Option<String>,
+}
+
+/// Display metadata carried by a registered machine from `machines.json`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MachineFacts {
+    pub provider: Option<String>,
+    pub size: Option<String>,
+    pub place: Option<String>,
+    pub price_per_hour: Option<String>,
+}
+
+impl MachineFacts {
+    /// Secondary display line for a sidebar machine row: `size · place` when
+    /// present, otherwise `provider`, otherwise `fallback_host`.
+    #[must_use]
+    pub fn second_line(&self, fallback_host: &str) -> String {
+        match (self.size.as_deref(), self.place.as_deref()) {
+            (Some(size), Some(place)) => format!("{size} \u{00b7} {place}"),
+            (Some(size), None) => size.to_owned(),
+            (None, Some(place)) => place.to_owned(),
+            (None, None) => self.provider.clone().unwrap_or_else(|| fallback_host.to_owned()),
+        }
+    }
+
+    /// Hourly price label formatted with a `/h` suffix when absent.
+    #[must_use]
+    pub fn price_label(&self) -> Option<String> {
+        self.price_per_hour.as_deref().map(format_price_per_hour)
+    }
+}
+
+/// Format an hourly price fact without duplicating an existing `/h` or `/hr` suffix.
+#[must_use]
+pub fn format_price_per_hour(price: &str) -> String {
+    if price.ends_with("/h") || price.ends_with("/hr") {
+        price.to_owned()
+    } else {
+        format!("{price}/h")
+    }
 }
 
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum MachinesFileEnvelope {
-    List(Vec<RawRegisteredMachine>),
+    List(Vec<RegisteredMachine>),
     Object(MachinesObjectEnvelope),
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MachinesObjectEnvelope {
-    machines: Vec<RawRegisteredMachine>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawRegisteredMachine {
-    name: String,
-    host: String,
-    #[serde(default)]
-    user: Option<String>,
-    #[serde(default)]
-    port: Option<u16>,
-    #[serde(default)]
-    identity_file: Option<String>,
-    #[serde(default)]
-    known_hosts_file: Option<String>,
-    #[serde(default)]
-    folder: Option<String>,
-    #[serde(default)]
-    provider: Option<String>,
-    #[serde(default)]
-    size: Option<String>,
-    #[serde(default)]
-    place: Option<String>,
-    #[serde(default)]
-    price_per_hour: Option<String>,
+    machines: Vec<RegisteredMachine>,
 }
 
 impl RegisteredMachine {
@@ -125,6 +147,17 @@ impl RegisteredMachine {
         }
     }
 
+    /// Structured display facts for the sidebar `Machines` section.
+    #[must_use]
+    pub fn facts(&self) -> MachineFacts {
+        MachineFacts {
+            provider: self.provider.clone(),
+            size: self.size.clone(),
+            place: self.place.clone(),
+            price_per_hour: self.price_per_hour.clone(),
+        }
+    }
+
     /// Readable metadata tags displayed and searched in the Remote Hosts overlay.
     #[must_use]
     pub fn display_tags(&self) -> Vec<String> {
@@ -135,11 +168,7 @@ impl RegisteredMachine {
             }
         }
         if let Some(price) = self.price_per_hour.as_deref() {
-            if price.ends_with("/h") || price.ends_with("/hr") {
-                tags.push(price.to_string());
-            } else {
-                tags.push(format!("{price}/h"));
-            }
+            tags.push(format_price_per_hour(price));
         }
         tags
     }
@@ -154,8 +183,8 @@ impl RegisteredMachine {
 ///
 /// # Errors
 ///
-/// Returns an error if the file is a symlink, not private, too large, invalid
-/// JSON, exceeds [`MAX_REGISTERED_MACHINES`], or has any invalid field.
+/// Returns an error if the parent or file is a symlink, not private, too large,
+/// invalid JSON, exceeds [`MAX_REGISTERED_MACHINES`], or has any invalid field.
 pub fn load_registered_machines(path: &Path) -> Result<Vec<RegisteredMachine>> {
     let Some(bytes) = read_private_machines_bytes(path)? else {
         return Ok(Vec::new());
@@ -182,63 +211,48 @@ pub fn parse_registered_machines(bytes: &[u8]) -> Result<Vec<RegisteredMachine>>
         MachinesFileEnvelope::List(items) => items,
         MachinesFileEnvelope::Object(wrapper) => wrapper.machines,
     };
-    if raw_list.len() > MAX_REGISTERED_MACHINES {
-        return Err(Error::State(format!(
-            "machines.json lists {} machines (maximum {MAX_REGISTERED_MACHINES})",
-            raw_list.len()
-        )));
-    }
-
-    let mut seen_names = HashSet::with_capacity(raw_list.len());
-    let mut machines = Vec::with_capacity(raw_list.len());
-    for raw in &raw_list {
-        let machine = validate_raw_machine(raw)?;
-        let key = machine.name.to_ascii_lowercase();
-        if !seen_names.insert(key) {
-            return Err(Error::State(format!(
-                "duplicate machine name '{}' in machines.json",
-                machine.name
-            )));
-        }
-        machines.push(machine);
-    }
-    Ok(machines)
+    validate_registered_machines(&raw_list)
 }
 
-fn validate_raw_machine(raw: &RawRegisteredMachine) -> Result<RegisteredMachine> {
-    let name = validate_machine_name(&raw.name)?;
-    let host = validate_ssh_host(&raw.host)?;
-    let user = raw.user.as_deref().map(validate_ssh_user).transpose()?;
-    if raw.port == Some(0) {
+/// Validate a single [`RegisteredMachine`] against every field validator.
+///
+/// # Errors
+///
+/// Returns `Error::State` when any field fails validation.
+pub fn validate_registered_machine(machine: &RegisteredMachine) -> Result<RegisteredMachine> {
+    let name = validate_machine_name(&machine.name)?;
+    let host = validate_ssh_host(&machine.host)?;
+    let user = machine.user.as_deref().map(validate_ssh_user).transpose()?;
+    if machine.port == Some(0) {
         return Err(Error::State(format!("machine '{name}' has invalid port 0")));
     }
-    let identity_file = raw
+    let identity_file = machine
         .identity_file
         .as_deref()
         .map(|value| validate_local_ssh_path(value, "identity_file"))
         .transpose()?;
-    let known_hosts_file = raw
+    let known_hosts_file = machine
         .known_hosts_file
         .as_deref()
         .map(|value| validate_local_ssh_path(value, "known_hosts_file"))
         .transpose()?;
-    let folder = raw.folder.as_deref().map(validate_remote_folder).transpose()?;
-    let provider = raw
+    let folder = machine.folder.as_deref().map(validate_remote_folder).transpose()?;
+    let provider = machine
         .provider
         .as_deref()
         .map(|value| validate_fact(value, "provider"))
         .transpose()?;
-    let size = raw
+    let size = machine
         .size
         .as_deref()
         .map(|value| validate_fact(value, "size"))
         .transpose()?;
-    let place = raw
+    let place = machine
         .place
         .as_deref()
         .map(|value| validate_fact(value, "place"))
         .transpose()?;
-    let price_per_hour = raw
+    let price_per_hour = machine
         .price_per_hour
         .as_deref()
         .map(|value| validate_fact(value, "price_per_hour"))
@@ -248,7 +262,7 @@ fn validate_raw_machine(raw: &RawRegisteredMachine) -> Result<RegisteredMachine>
         name,
         host,
         user,
-        port: raw.port,
+        port: machine.port,
         identity_file,
         known_hosts_file,
         folder,
@@ -257,6 +271,168 @@ fn validate_raw_machine(raw: &RawRegisteredMachine) -> Result<RegisteredMachine>
         place,
         price_per_hour,
     })
+}
+
+/// Validate a list of registered machines, enforcing [`MAX_REGISTERED_MACHINES`]
+/// and case-insensitive unique machine names.
+///
+/// # Errors
+///
+/// Returns `Error::State` if the list exceeds [`MAX_REGISTERED_MACHINES`],
+/// contains duplicate names, or has any invalid machine field.
+pub fn validate_registered_machines(machines: &[RegisteredMachine]) -> Result<Vec<RegisteredMachine>> {
+    if machines.len() > MAX_REGISTERED_MACHINES {
+        return Err(Error::State(format!(
+            "machines.json lists {} machines (maximum {MAX_REGISTERED_MACHINES})",
+            machines.len()
+        )));
+    }
+    let mut seen_names = HashSet::with_capacity(machines.len());
+    let mut validated = Vec::with_capacity(machines.len());
+    for raw in machines {
+        let machine = validate_registered_machine(raw)?;
+        let key = machine.name.to_ascii_lowercase();
+        if !seen_names.insert(key) {
+            return Err(Error::State(format!(
+                "duplicate machine name '{}' in machines.json",
+                machine.name
+            )));
+        }
+        validated.push(machine);
+    }
+    Ok(validated)
+}
+
+/// Atomically save a validated list of registered machines to `path`.
+///
+/// Enforces every field validator, [`MAX_REGISTERED_MACHINES`],
+/// [`MAX_MACHINES_FILE_BYTES`], symlink refusal, private `0600` temp-file
+/// creation, `sync_all`, file locking, and atomic rename.
+///
+/// # Errors
+///
+/// Returns an error if validation fails, the serialized JSON exceeds
+/// [`MAX_MACHINES_FILE_BYTES`], a symlink or non-private file is encountered,
+/// or disk I/O fails.
+pub fn save_registered_machines(path: &Path, machines: &[RegisteredMachine]) -> Result<()> {
+    let encoded = encode_registered_machines(machines)?;
+    let _lock = MachinesFileLock::acquire(path, true)?;
+    write_private_machines_bytes(path, &encoded)
+}
+
+/// Atomically insert or update `machine` in `path`, returning the full
+/// validated list after saving.
+///
+/// Matching is case-insensitive on `machine.name`; an existing match is
+/// replaced in place.
+///
+/// # Errors
+///
+/// Returns an error if `machine` or an existing file fails validation, the list
+/// would exceed [`MAX_REGISTERED_MACHINES`] or [`MAX_MACHINES_FILE_BYTES`], or
+/// private file invariants or I/O fail.
+pub fn upsert_registered_machine(path: &Path, machine: RegisteredMachine) -> Result<Vec<RegisteredMachine>> {
+    let machine = validate_owned_registered_machine(machine)?;
+    let _lock = MachinesFileLock::acquire(path, true)?;
+    let mut machines = load_registered_machines(path)?;
+    if let Some(existing) = machines
+        .iter_mut()
+        .find(|existing| existing.name.eq_ignore_ascii_case(&machine.name))
+    {
+        *existing = machine;
+    } else {
+        if machines.len() >= MAX_REGISTERED_MACHINES {
+            return Err(Error::State(format!(
+                "machines.json already has {MAX_REGISTERED_MACHINES} machines (maximum {MAX_REGISTERED_MACHINES})"
+            )));
+        }
+        machines.push(machine);
+    }
+    let encoded = encode_registered_machines(&machines)?;
+    write_private_machines_bytes(path, &encoded)?;
+    Ok(machines)
+}
+
+fn validate_owned_registered_machine(mut machine: RegisteredMachine) -> Result<RegisteredMachine> {
+    let _ = validate_machine_name(&machine.name)?;
+    let _ = validate_ssh_host(&machine.host)?;
+    if let Some(user) = machine.user.as_deref() {
+        let _ = validate_ssh_user(user)?;
+    }
+    if machine.port == Some(0) {
+        return Err(Error::State(format!("machine '{}' has invalid port 0", machine.name)));
+    }
+    if let Some(identity_file) = machine.identity_file.as_deref() {
+        let _ = validate_local_ssh_path(identity_file, "identity_file")?;
+    }
+    if let Some(known_hosts_file) = machine.known_hosts_file.as_deref() {
+        let _ = validate_local_ssh_path(known_hosts_file, "known_hosts_file")?;
+    }
+    if let Some(folder) = machine.folder.as_deref() {
+        let _ = validate_remote_folder(folder)?;
+    }
+    machine.provider = machine
+        .provider
+        .as_deref()
+        .map(|value| validate_fact(value, "provider"))
+        .transpose()?;
+    machine.size = machine
+        .size
+        .as_deref()
+        .map(|value| validate_fact(value, "size"))
+        .transpose()?;
+    machine.place = machine
+        .place
+        .as_deref()
+        .map(|value| validate_fact(value, "place"))
+        .transpose()?;
+    machine.price_per_hour = machine
+        .price_per_hour
+        .as_deref()
+        .map(|value| validate_fact(value, "price_per_hour"))
+        .transpose()?;
+    Ok(machine)
+}
+
+/// Atomically remove the machine named `name` (case-insensitive) from `path`,
+/// returning `(removed, remaining_machines)`.
+///
+/// A missing file returns `Ok((false, Vec::new()))` without creating a file.
+///
+/// # Errors
+///
+/// Returns an error if `name` is invalid or if an existing file violates
+/// privacy, symlink, or JSON validation rules.
+pub fn remove_registered_machine(path: &Path, name: &str) -> Result<(bool, Vec<RegisteredMachine>)> {
+    let checked_name = validate_machine_name(name)?;
+    let Some(_lock) = MachinesFileLock::acquire(path, false)? else {
+        return Ok((false, Vec::new()));
+    };
+    let Some(bytes) = read_private_machines_bytes(path)? else {
+        return Ok((false, Vec::new()));
+    };
+    let mut machines = parse_registered_machines(&bytes)?;
+    let before = machines.len();
+    machines.retain(|existing| !existing.name.eq_ignore_ascii_case(&checked_name));
+    let removed = machines.len() != before;
+    if removed {
+        let encoded = encode_registered_machines(&machines)?;
+        write_private_machines_bytes(path, &encoded)?;
+    }
+    Ok((removed, machines))
+}
+
+fn encode_registered_machines(machines: &[RegisteredMachine]) -> Result<Vec<u8>> {
+    let validated = validate_registered_machines(machines)?;
+    let mut encoded = serde_json::to_vec_pretty(&validated)
+        .map_err(|error| Error::State(format!("could not encode machines.json: {error}")))?;
+    encoded.push(b'\n');
+    if encoded.len() as u64 > MAX_MACHINES_FILE_BYTES {
+        return Err(Error::State(format!(
+            "machines.json exceeds maximum size of {MAX_MACHINES_FILE_BYTES} bytes"
+        )));
+    }
+    Ok(encoded)
 }
 
 /// Validate a machine name (`[a-zA-Z0-9._-]+`, no leading `-` or `.`).
@@ -428,7 +604,13 @@ pub fn validate_session_name(value: &str) -> Result<String> {
     Ok(value.to_string())
 }
 
-fn validate_fact(value: &str, field: &str) -> Result<String> {
+/// Validate a short display fact (`provider`, `size`, `place`, `price_per_hour`).
+///
+/// # Errors
+///
+/// Returns `Error::State` when the trimmed value is empty, exceeds
+/// [`MAX_FACT_CHARS`], or contains control characters.
+pub fn validate_fact(value: &str, field: &str) -> Result<String> {
     let trimmed = value.trim();
     let count = trimmed.chars().count();
     if count == 0 || count > MAX_FACT_CHARS {
@@ -468,197 +650,4 @@ fn expand_path_with_home(path: &str, home_dir: Option<&Path>) -> String {
         }
     }
     path.to_string()
-}
-
-#[cfg(unix)]
-fn read_private_machines_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
-    use std::io::Read as _;
-    use std::os::unix::fs::MetadataExt as _;
-
-    use rustix::fs::{Mode, OFlags};
-    use rustix::io::Errno;
-
-    let fd = match rustix::fs::open(path, OFlags::RDONLY | OFlags::NOFOLLOW, Mode::empty()) {
-        Ok(fd) => fd,
-        Err(Errno::NOENT) => return Ok(None),
-        Err(Errno::LOOP) => {
-            return Err(Error::State(format!(
-                "machines.json at {} must not be a symbolic link",
-                path.display()
-            )));
-        }
-        Err(error) => {
-            return Err(Error::State(format!(
-                "could not open machines.json at {}: {error}",
-                path.display()
-            )));
-        }
-    };
-    let file = std::fs::File::from(fd);
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Err(Error::State(format!(
-            "machines.json at {} is not a regular file",
-            path.display()
-        )));
-    }
-    if metadata.uid() != rustix::process::geteuid().as_raw() {
-        return Err(Error::State(format!(
-            "machines.json at {} belongs to another user",
-            path.display()
-        )));
-    }
-    if metadata.mode() & 0o077 != 0 {
-        return Err(Error::State(format!(
-            "machines.json at {} is readable or writable by group/others; use chmod 600",
-            path.display()
-        )));
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_MACHINES_FILE_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_MACHINES_FILE_BYTES {
-        return Err(Error::State(format!(
-            "machines.json at {} exceeds {MAX_MACHINES_FILE_BYTES} bytes",
-            path.display()
-        )));
-    }
-    Ok(Some(bytes))
-}
-
-#[cfg(not(unix))]
-fn read_private_machines_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
-    use std::io::Read as _;
-
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Err(Error::State(format!(
-            "machines.json at {} is not a regular file",
-            path.display()
-        )));
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_MACHINES_FILE_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_MACHINES_FILE_BYTES {
-        return Err(Error::State(format!(
-            "machines.json at {} exceeds {MAX_MACHINES_FILE_BYTES} bytes",
-            path.display()
-        )));
-    }
-    Ok(Some(bytes))
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    use super::{
-        load_registered_machines, parse_registered_machines, posix_quote, validate_local_ssh_path,
-        validate_machine_name, validate_remote_folder, validate_session_name, validate_ssh_host, validate_ssh_user,
-    };
-
-    #[test]
-    fn parses_valid_list_and_builds_isolated_ssh_connection() {
-        let machines = parse_registered_machines(
-            br#"[
-              {
-                "name": "gpu-box",
-                "host": "203.0.113.42",
-                "user": "root",
-                "port": 22022,
-                "identity_file": "~/.ssh/horizon-machine-gpu-box",
-                "known_hosts_file": "~/.ssh/horizon-machine-gpu-box.known_hosts",
-                "folder": "/workspace/app",
-                "provider": "RunPod",
-                "size": "NVIDIA A40",
-                "place": "EU-SE-1",
-                "price_per_hour": "0.40 USD"
-              }
-            ]"#,
-        )
-        .expect("valid machines.json");
-
-        assert_eq!(machines.len(), 1);
-        let machine = &machines[0];
-        let conn = machine.to_ssh_connection(Some(Path::new("/tmp/home")));
-        assert_eq!(conn.host, "203.0.113.42");
-        assert_eq!(conn.user.as_deref(), Some("root"));
-        assert_eq!(conn.port, Some(22022));
-        assert_eq!(
-            conn.identity_file.as_deref(),
-            Some("/tmp/home/.ssh/horizon-machine-gpu-box")
-        );
-        assert_eq!(
-            conn.extra_args,
-            vec![
-                "-o",
-                "IdentitiesOnly=yes",
-                "-o",
-                "IdentityAgent=none",
-                "-o",
-                "UserKnownHostsFile=/tmp/home/.ssh/horizon-machine-gpu-box.known_hosts",
-            ]
-        );
-        assert_eq!(
-            machine.display_tags(),
-            vec!["RunPod", "NVIDIA A40", "EU-SE-1", "0.40 USD/h"]
-        );
-    }
-
-    #[test]
-    fn rejects_option_injection_whitespace_control_chars_and_duplicates() {
-        assert!(validate_machine_name("-bad").is_err());
-        assert!(validate_machine_name("bad name").is_err());
-        assert!(validate_ssh_host("-oProxyCommand=evil").is_err());
-        assert!(validate_ssh_host("user@host").is_err());
-        assert!(validate_ssh_host("host%n").is_err());
-        assert!(validate_ssh_host("host name").is_err());
-        assert!(validate_ssh_user("-oEvil").is_err());
-        assert!(validate_ssh_user("root@evil").is_err());
-        assert!(validate_local_ssh_path("relative/key", "identity_file").is_err());
-        assert!(validate_local_ssh_path("/tmp/key with space", "identity_file").is_err());
-        assert!(validate_local_ssh_path("/tmp/../etc/passwd", "identity_file").is_err());
-        assert!(validate_remote_folder("relative/dir").is_err());
-        assert!(validate_remote_folder("-oEvil").is_err());
-        assert!(validate_remote_folder("/tmp/line\nbreak").is_err());
-        assert!(validate_session_name("-s").is_err());
-        assert!(validate_session_name("UpperCase").is_err());
-
-        let dup = br#"[{"name":"a","host":"1.2.3.4"},{"name":"A","host":"1.2.3.5"}]"#;
-        assert!(parse_registered_machines(dup).is_err());
-
-        let unknown_field = br#"[{"name":"a","host":"1.2.3.4","proxy_command":"evil"}]"#;
-        assert!(parse_registered_machines(unknown_field).is_err());
-    }
-
-    #[test]
-    fn posix_quote_escapes_embedded_single_quotes() {
-        assert_eq!(posix_quote("/workspace/my 'dir'"), "'/workspace/my '\\''dir'\\'''");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn load_enforces_private_regular_file_without_symlinks() {
-        use std::os::unix::fs::PermissionsExt as _;
-
-        let temp = tempfile::tempdir().expect("tempdir");
-        let missing = temp.path().join("machines.json");
-        assert!(load_registered_machines(&missing).expect("missing is empty").is_empty());
-
-        let file = temp.path().join("machines.json");
-        std::fs::write(&file, br#"[{"name":"box-1","host":"127.0.0.1"}]"#).expect("write");
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("chmod 644");
-        assert!(load_registered_machines(&file).is_err(), "0644 must be rejected");
-
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("chmod 600");
-        assert_eq!(load_registered_machines(&file).expect("0600 accepted").len(), 1);
-
-        let link = temp.path().join("link.json");
-        std::os::unix::fs::symlink(&file, &link).expect("symlink");
-        assert!(load_registered_machines(&link).is_err(), "symlink must be rejected");
-    }
 }

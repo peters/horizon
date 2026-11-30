@@ -82,6 +82,7 @@ impl HorizonApp {
         self.forward_terminal_clipboard_writes(ctx);
         let browser_create_activity = self.poll_browser_create_requests(ctx);
         let device_activity = self.poll_device_panel_requests(ctx);
+        let machine_activity = self.poll_machine_requests(ctx);
 
         self.animate_pan(ctx);
         self.maybe_refresh_session_catalog(ctx);
@@ -90,7 +91,7 @@ impl HorizonApp {
         self.poll_ssh_upload_flow();
         self.poll_config_reload();
 
-        had_panel_output || browser_create_activity || device_activity
+        had_panel_output || browser_create_activity || device_activity || machine_activity
     }
 
     /// Drain terminal and browser events, promoting persistence-relevant

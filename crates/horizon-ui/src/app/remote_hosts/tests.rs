@@ -578,6 +578,7 @@ mod picker_in_full_app {
                 tags: Vec::new(),
                 ips: Vec::new(),
                 default_folder: None,
+                machine_facts: None,
             }],
             refreshed_at: None,
         };
@@ -642,6 +643,7 @@ fn open_remote_host_tmux_skips_session_numbers_held_by_moved_panels() {
         tags: Vec::new(),
         ips: Vec::new(),
         default_folder: None,
+        machine_facts: None,
     };
 
     let first_id = app

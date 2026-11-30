@@ -1502,6 +1502,7 @@ mod tests {
             tags: Vec::new(),
             ips: Vec::new(),
             default_folder: None,
+            machine_facts: None,
         }
     }
 }

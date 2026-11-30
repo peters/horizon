@@ -40,6 +40,7 @@ mod file_drop_highlight;
 mod frame_stats;
 mod keep_running;
 mod lifecycle;
+mod machine_requests;
 mod minimap;
 mod navigation_input;
 mod notify;
@@ -251,6 +252,8 @@ pub struct HorizonApp {
     /// those, but the answers to the old board's requests must still be
     /// written, and an answer that is in flight must not lose its count.
     pub(in crate::app) device_claim: device_requests::claim::DeviceClaimState,
+    /// Claimed `machine` MCP requests, background catalog/file jobs, and pending answers.
+    pub(in crate::app) machine_claim: machine_requests::MachineClaimState,
     canvas_grid_cache: CanvasGridCache,
     canvas_backdrop_cache: canvas_backdrop::BackdropCache,
     frame_stats: FrameStats,

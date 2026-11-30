@@ -1,0 +1,595 @@
+//! Live **`MACHINES`** section of the sidebar, showing entries registered in
+//! `<horizon_home>/machines.json` from `self.remote_hosts_catalog`.
+//!
+//! Hidden whenever zero registered machines exist so the sidebar stays uncluttered
+//! by default. Each row exposes a clean sub-row seam ([`render_machine_sub_rows`])
+//! and anchor geometry ([`dot_center`]) so session sub-rows can hang directly
+//! beneath each machine row.
+
+use egui::{Button, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, WidgetInfo, pos2};
+use horizon_core::browser::manifest::machine::MachinePanelPreset;
+use horizon_core::{PanelId, PanelKind, RemoteHost, SshConnectionStatus};
+
+use crate::theme;
+
+use super::super::HorizonApp;
+use super::{SidebarActions, caption, rows, text};
+
+/// Height of one machine row in the sidebar.
+pub(super) const ROW_HEIGHT: f32 = 40.0;
+const PADDING: f32 = 10.0;
+const BOX_SIDE: f32 = 24.0;
+const BOX_RADIUS: u8 = 7;
+const DOT_RADIUS: f32 = 4.0;
+const CARD_RADIUS: u8 = 10;
+const HOVER_ALPHA: u8 = 128;
+const NAME_SIZE: f32 = 12.5;
+const LINE_SIZE: f32 = 10.5;
+
+/// Live connection state summarized across all open SSH panels for one machine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) enum MachineState {
+    #[default]
+    Closed,
+    Connecting,
+    Reconnecting,
+    Connected,
+    Disconnected,
+}
+
+impl MachineState {
+    /// Accessible and hover text describing this connection state.
+    #[must_use]
+    pub(in crate::app) const fn spoken(self) -> &'static str {
+        match self {
+            Self::Closed => "no terminal open",
+            Self::Connecting => "connecting",
+            Self::Reconnecting => "reconnecting",
+            Self::Connected => "connected",
+            Self::Disconnected => "disconnected",
+        }
+    }
+
+    /// Filled status dot color, or `None` for the muted outline dot of `Closed`.
+    fn fill_color(self) -> Option<Color32> {
+        match self {
+            Self::Closed => None,
+            Self::Connected => Some(theme::PALETTE_GREEN()),
+            Self::Connecting | Self::Reconnecting => Some(theme::PALETTE_YELLOW()),
+            Self::Disconnected => Some(theme::PALETTE_RED()),
+        }
+    }
+}
+
+/// Snapshot of one registered machine row for the current sidebar frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct MachineSidebarRow {
+    pub(in crate::app) name: String,
+    pub(in crate::app) second_line: String,
+    pub(in crate::app) price: Option<String>,
+    pub(in crate::app) state: MachineState,
+    pub(in crate::app) panel: Option<PanelId>,
+}
+
+/// Indicator box at the left of a machine card (`24x24`, `10` px inset).
+pub(super) fn indicator_rect(card: Rect) -> Rect {
+    Rect::from_min_size(
+        pos2(card.min.x + PADDING, card.center().y - BOX_SIDE / 2.0),
+        Vec2::splat(BOX_SIDE),
+    )
+}
+
+/// Anchor center of a machine row's indicator, aligned with nested session guides.
+#[allow(dead_code)]
+pub(super) fn dot_center(card: Rect) -> Pos2 {
+    indicator_rect(card).center()
+}
+
+/// What a left-click on a machine row triggers: focus its open panel or open a
+/// new `tmux` Shell panel in the active workspace.
+pub(super) fn machine_click(row: &MachineSidebarRow, actions: &mut SidebarActions) {
+    match row.panel {
+        Some(panel_id) => {
+            actions.focus_panel = Some(panel_id);
+            actions.pan_to_panel = Some(panel_id);
+        }
+        None => {
+            actions.open_machine_tmux = Some((row.name.clone(), MachinePanelPreset::Shell));
+        }
+    }
+}
+
+impl HorizonApp {
+    /// Collects sidebar rows for machines originating from `<horizon_home>/machines.json`.
+    pub(super) fn sidebar_machine_rows(&self) -> Vec<MachineSidebarRow> {
+        self.remote_hosts_catalog
+            .hosts
+            .iter()
+            .filter(|host| host.sources.machines_file)
+            .map(|host| self.build_machine_sidebar_row(host))
+            .collect()
+    }
+
+    fn build_machine_sidebar_row(&self, host: &RemoteHost) -> MachineSidebarRow {
+        let (state, panel) = self.machine_connection_state(&host.label);
+        let fallback_host = host.ssh_connection.display_label();
+        let second_line = host
+            .machine_facts
+            .as_ref()
+            .map_or_else(|| fallback_host.clone(), |facts| facts.second_line(&fallback_host));
+        let price = host
+            .machine_facts
+            .as_ref()
+            .and_then(horizon_core::MachineFacts::price_label);
+
+        MachineSidebarRow {
+            name: host.label.clone(),
+            second_line,
+            price,
+            state,
+            panel,
+        }
+    }
+
+    fn machine_connection_state(&self, machine_name: &str) -> (MachineState, Option<PanelId>) {
+        let mut saw_connected = false;
+        let mut saw_connecting = false;
+        let mut saw_reconnecting = false;
+        let mut saw_disconnected = false;
+        let mut preferred_panel = None;
+        let mut connected_panel = None;
+        let mut first_panel = None;
+
+        for panel in &self.board.panels {
+            if panel.kind != PanelKind::Ssh
+                || !panel
+                    .machine()
+                    .is_some_and(|machine| machine.eq_ignore_ascii_case(machine_name))
+            {
+                continue;
+            }
+            if first_panel.is_none() {
+                first_panel = Some(panel.id);
+            }
+            if self.board.focused == Some(panel.id) {
+                preferred_panel = Some(panel.id);
+            }
+            match panel.ssh_status() {
+                Some(SshConnectionStatus::Connected) => {
+                    saw_connected = true;
+                    if connected_panel.is_none() {
+                        connected_panel = Some(panel.id);
+                    }
+                }
+                Some(SshConnectionStatus::Connecting) => saw_connecting = true,
+                Some(SshConnectionStatus::Reconnecting) => saw_reconnecting = true,
+                Some(SshConnectionStatus::Disconnected) | None => saw_disconnected = true,
+            }
+        }
+
+        let state = if saw_connected {
+            MachineState::Connected
+        } else if saw_connecting {
+            MachineState::Connecting
+        } else if saw_reconnecting {
+            MachineState::Reconnecting
+        } else if saw_disconnected {
+            MachineState::Disconnected
+        } else {
+            MachineState::Closed
+        };
+        let panel = preferred_panel.or(connected_panel).or(first_panel);
+        (state, panel)
+    }
+
+    /// Renders the **`MACHINES`** section below workspaces whenever at least one
+    /// machine from `machines.json` is registered in `self.remote_hosts_catalog`.
+    pub(super) fn render_sidebar_machines(&mut self, ui: &mut egui::Ui, actions: &mut SidebarActions) {
+        let rows = self.sidebar_machine_rows();
+        if rows.is_empty() {
+            return;
+        }
+        let count = self.sidebar_chrome.counts.text(caption::MACHINES, rows.len());
+        let _ = caption::group(ui, caption::MACHINES, Some(count), &[]);
+        for row in &rows {
+            render_sidebar_machine_row(ui, row, actions);
+        }
+    }
+}
+
+/// Renders one machine row, its context menu, and its sub-row seam.
+fn render_sidebar_machine_row(ui: &mut egui::Ui, row: &MachineSidebarRow, actions: &mut SidebarActions) {
+    let row_rect = ui.allocate_space(Vec2::new(ui.available_width(), ROW_HEIGHT)).1;
+    let card = rows::card(row_rect);
+    let hovered = ui.rect_contains_pointer(row_rect);
+    if hovered {
+        ui.painter()
+            .rect_filled(card, CARD_RADIUS, theme::alpha(theme::PANEL_BG_ALT(), HOVER_ALPHA));
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+
+    let (name_elided, line_elided) = paint_machine_row(ui, card, row);
+    let response = ui.interact(
+        row_rect,
+        ui.make_persistent_id(("sidebar_machine", row.name.as_str())),
+        Sense::click(),
+    );
+    let spoken = format!("{}, {}", row.name, row.state.spoken());
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &spoken));
+    let tooltip = if name_elided || line_elided {
+        format!("{}\n{}\n{}", row.name, row.second_line, row.state.spoken())
+    } else {
+        spoken
+    };
+    let response = response.on_hover_text(tooltip);
+
+    if response.clicked() {
+        machine_click(row, actions);
+    }
+    show_machine_context_menu(&response, row, actions);
+    render_machine_sub_rows(ui, card, row, actions);
+    ui.add_space(2.0);
+}
+
+/// Extension seam rendered directly underneath each machine row (for nested
+/// `tmux` session rows).
+fn render_machine_sub_rows(_ui: &mut egui::Ui, _card: Rect, _row: &MachineSidebarRow, _actions: &mut SidebarActions) {}
+
+fn paint_machine_row(ui: &egui::Ui, card: Rect, row: &MachineSidebarRow) -> (bool, bool) {
+    let box_rect = indicator_rect(card);
+    paint_machine_indicator(ui.painter(), box_rect, row.state);
+
+    let text_left = box_rect.max.x + PADDING;
+    let text_right = card.max.x - PADDING;
+    let max_width = (text_right - text_left).max(1.0);
+
+    let price = row
+        .price
+        .as_deref()
+        .map(|price| text::mono_line(ui, price, LINE_SIZE, theme::FG_SOFT(), max_width));
+    let price_width = price.as_ref().map_or(0.0, |galley| galley.size().x + 6.0);
+    let name_width = (text_right - text_left - price_width).max(1.0);
+
+    let name = text::line(ui, &row.name, NAME_SIZE, text::SEMIBOLD, theme::FG(), name_width);
+    let second = (!row.second_line.is_empty()).then(|| {
+        text::line(
+            ui,
+            &row.second_line,
+            LINE_SIZE,
+            text::REGULAR,
+            text::secondary(),
+            max_width,
+        )
+    });
+
+    let name_height = name.size().y;
+    let second_height = second.as_ref().map_or(0.0, |galley| galley.size().y);
+    let gap = if second_height > 0.0 { 2.0 } else { 0.0 };
+    let top = card.center().y - (name_height + gap + second_height) / 2.0;
+
+    let name_elided = name.elided;
+    let line_elided = second.as_ref().is_some_and(|galley| galley.elided);
+    let painter = ui.painter();
+    painter.galley(pos2(text_left, top), name, theme::FG());
+    if let Some(price) = price {
+        painter.galley(
+            pos2(text_right - price.size().x, top + (name_height - price.size().y) / 2.0),
+            price,
+            theme::FG_SOFT(),
+        );
+    }
+    if let Some(second) = second {
+        painter.galley(pos2(text_left, top + name_height + gap), second, text::secondary());
+    }
+    (name_elided, line_elided)
+}
+
+fn paint_machine_indicator(painter: &egui::Painter, rect: Rect, state: MachineState) {
+    painter.rect_filled(rect, BOX_RADIUS, theme::alpha(theme::PANEL_BG_ALT(), 120));
+    painter.rect_stroke(
+        rect,
+        BOX_RADIUS,
+        Stroke::new(1.0_f32, theme::BORDER_SUBTLE()),
+        StrokeKind::Inside,
+    );
+    let center = rect.center();
+    if let Some(fill) = state.fill_color() {
+        painter.circle_filled(center, DOT_RADIUS, fill);
+    } else {
+        painter.circle_stroke(center, DOT_RADIUS, Stroke::new(1.5_f32, theme::FG_DIM()));
+    }
+}
+
+fn show_machine_context_menu(response: &egui::Response, row: &MachineSidebarRow, actions: &mut SidebarActions) {
+    let popup = egui::Popup::context_menu(response)
+        .kind(egui::PopupKind::Tooltip)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    let popup_layer = egui::LayerId::new(egui::Order::Tooltip, popup.get_id());
+    let shown = popup.show(|ui| {
+        ui.set_min_width(185.0);
+        for (label, preset) in [
+            ("Open tmux Shell", MachinePanelPreset::Shell),
+            ("Open Claude Code in tmux", MachinePanelPreset::Claude),
+            ("Open Codex in tmux", MachinePanelPreset::Codex),
+        ] {
+            if ui
+                .add(Button::new(egui::RichText::new(label).size(12.0).color(theme::FG_SOFT())).frame(false))
+                .clicked()
+            {
+                actions.open_machine_tmux = Some((row.name.clone(), preset));
+                ui.close();
+            }
+        }
+        if ui
+            .add(
+                Button::new(
+                    egui::RichText::new("Place active workspace here")
+                        .size(12.0)
+                        .color(theme::FG_SOFT()),
+                )
+                .frame(false),
+            )
+            .clicked()
+        {
+            actions.place_active_workspace_on_machine = Some(row.name.clone());
+            ui.close();
+        }
+        ui.separator();
+        if ui
+            .add(
+                Button::new(
+                    egui::RichText::new("Remove machine")
+                        .size(12.0)
+                        .color(theme::PALETTE_RED()),
+                )
+                .frame(false),
+            )
+            .clicked()
+        {
+            actions.remove_machine = Some(row.name.clone());
+            ui.close();
+        }
+    });
+    if shown.is_some() {
+        response
+            .ctx
+            .memory_mut(|memory| memory.areas_mut().set_sublayer(response.layer_id, popup_layer));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::epaint::Shape;
+    use horizon_core::browser::manifest::machine::MachinePanelPreset;
+    use horizon_core::{
+        MachineFacts, PanelKind, PanelOptions, RegisteredMachine, RemoteHost, RemoteHostCatalog, RemoteHostSources,
+        RemoteHostStatus, SshConnection, WorkspacePlace,
+    };
+
+    use super::{MachineSidebarRow, MachineState, machine_click};
+    use crate::app::sidebar::SidebarActions;
+    use crate::app::test_support::{raw_input, test_app};
+    use crate::test_egui::DiscardTextures;
+    use crate::theme;
+
+    fn registered_host(name: &str, size: Option<&str>, place: Option<&str>, price: Option<&str>) -> RemoteHost {
+        RemoteHost {
+            label: name.to_owned(),
+            ssh_connection: SshConnection {
+                host: "127.0.0.1".to_owned(),
+                port: Some(1),
+                user: Some("root".to_owned()),
+                ..SshConnection::default()
+            },
+            sources: RemoteHostSources {
+                machines_file: true,
+                ssh_config: false,
+                tailscale: false,
+            },
+            status: RemoteHostStatus::Unknown,
+            last_seen_secs: None,
+            os: None,
+            hostname: None,
+            tags: Vec::new(),
+            ips: Vec::new(),
+            default_folder: Some("/workspace".to_owned()),
+            machine_facts: Some(MachineFacts {
+                provider: Some("RunPod".to_owned()),
+                size: size.map(str::to_owned),
+                place: place.map(str::to_owned),
+                price_per_hour: price.map(str::to_owned),
+            }),
+        }
+    }
+
+    fn rendered_texts(ctx: &egui::Context, app: &mut crate::app::HorizonApp) -> Vec<String> {
+        let mut output = None;
+        for _ in 0..2 {
+            let input = raw_input([1400.0, 900.0], None);
+            output = Some(ctx.run_ui(input, |ui| app.render_sidebar(ui.ctx())).discard_textures());
+        }
+        output
+            .expect("rendered frame")
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                Shape::Text(text) => Some(text.galley.job.text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn hides_machines_section_when_no_registered_machines_exist() {
+        let (_temp, mut app) = test_app();
+        let _ = app.board.create_workspace("Work");
+        // SSH-config host alone must NOT show the MACHINES sidebar section.
+        app.remote_hosts_catalog = RemoteHostCatalog {
+            hosts: vec![RemoteHost {
+                label: "ssh-only".to_owned(),
+                ssh_connection: SshConnection {
+                    host: "10.0.0.5".to_owned(),
+                    ..SshConnection::default()
+                },
+                sources: RemoteHostSources {
+                    machines_file: false,
+                    ssh_config: true,
+                    tailscale: false,
+                },
+                status: RemoteHostStatus::Unknown,
+                last_seen_secs: None,
+                os: None,
+                hostname: None,
+                tags: Vec::new(),
+                ips: Vec::new(),
+                default_folder: None,
+                machine_facts: None,
+            }],
+            refreshed_at: None,
+        };
+        let ctx = egui::Context::default();
+        let texts = rendered_texts(&ctx, &mut app);
+        assert!(!texts.iter().any(|t| t == "MACHINES"), "unexpected MACHINES: {texts:?}");
+    }
+
+    #[test]
+    fn renders_registered_machine_name_facts_and_price_in_sidebar() {
+        let (_temp, mut app) = test_app();
+        let _ = app.board.create_workspace("Work");
+        app.remote_hosts_catalog = RemoteHostCatalog {
+            hosts: vec![registered_host(
+                "gpu-box",
+                Some("NVIDIA A40"),
+                Some("EU-SE-1"),
+                Some("$0.59/h"),
+            )],
+            refreshed_at: None,
+        };
+        let ctx = egui::Context::default();
+        let texts = rendered_texts(&ctx, &mut app);
+        assert!(texts.iter().any(|t| t == "MACHINES"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "gpu-box"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "NVIDIA A40 \u{00b7} EU-SE-1"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "$0.59/h"), "{texts:?}");
+    }
+
+    #[test]
+    fn left_click_opens_shell_when_closed_or_focuses_open_panel() {
+        let closed = MachineSidebarRow {
+            name: "build-1".into(),
+            second_line: "cx22 \u{00b7} fsn1".into(),
+            price: None,
+            state: MachineState::Closed,
+            panel: None,
+        };
+        let mut actions = SidebarActions::default();
+        machine_click(&closed, &mut actions);
+        assert_eq!(
+            actions.open_machine_tmux,
+            Some(("build-1".into(), MachinePanelPreset::Shell))
+        );
+        assert!(actions.focus_panel.is_none());
+
+        let open = MachineSidebarRow {
+            panel: Some(horizon_core::PanelId(7)),
+            state: MachineState::Connected,
+            ..closed
+        };
+        let mut actions = SidebarActions::default();
+        machine_click(&open, &mut actions);
+        assert_eq!(actions.focus_panel, Some(horizon_core::PanelId(7)));
+        assert_eq!(actions.pan_to_panel, Some(horizon_core::PanelId(7)));
+        assert!(actions.open_machine_tmux.is_none());
+    }
+
+    #[test]
+    fn status_colors_and_actions_place_and_remove_machine_off_ui_thread() {
+        assert_eq!(MachineState::Closed.fill_color(), None);
+        assert_eq!(MachineState::Connected.fill_color(), Some(theme::PALETTE_GREEN()));
+        assert_eq!(MachineState::Connecting.fill_color(), Some(theme::PALETTE_YELLOW()));
+        assert_eq!(MachineState::Reconnecting.fill_color(), Some(theme::PALETTE_YELLOW()));
+        assert_eq!(MachineState::Disconnected.fill_color(), Some(theme::PALETTE_RED()));
+
+        let (_temp, mut app) = test_app();
+        let ctx = egui::Context::default();
+        let ws = app.board.create_workspace("Work");
+        app.board.active_workspace = Some(ws);
+        let machines_path = app.session_store.home().machines_path();
+        horizon_core::machines_file::upsert_registered_machine(
+            &machines_path,
+            RegisteredMachine {
+                name: "gpu-box".into(),
+                host: "127.0.0.1".into(),
+                user: Some("root".into()),
+                port: Some(1),
+                identity_file: None,
+                known_hosts_file: None,
+                folder: None,
+                provider: Some("RunPod".into()),
+                size: Some("NVIDIA A40".into()),
+                place: Some("EU-SE-1".into()),
+                price_per_hour: Some("$0.59/h".into()),
+            },
+        )
+        .expect("seed machines.json");
+        app.remote_hosts_catalog = RemoteHostCatalog {
+            hosts: vec![registered_host(
+                "gpu-box",
+                Some("NVIDIA A40"),
+                Some("EU-SE-1"),
+                Some("$0.59/h"),
+            )],
+            refreshed_at: None,
+        };
+
+        // An SSH panel tied to gpu-box changes the row state from Closed.
+        let mut ssh_opts = PanelOptions {
+            name: Some("gpu-box".into()),
+            kind: PanelKind::Ssh,
+            ssh_connection: Some(SshConnection {
+                host: "127.0.0.1".into(),
+                port: Some(1),
+                extra_args: vec!["-o".into(), "BatchMode=yes".into()],
+                ..SshConnection::default()
+            }),
+            machine: Some("gpu-box".into()),
+            ..PanelOptions::default()
+        };
+        ssh_opts.machine_session = Some("hz-12345678-1".into());
+        let panel_id = app.board.create_panel(ssh_opts, ws).expect("ssh panel");
+        let rows = app.sidebar_machine_rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].panel, Some(panel_id));
+        assert_ne!(rows[0].state, MachineState::Closed);
+
+        // Place active workspace action updates workspace place.
+        app.apply_sidebar_actions(
+            &ctx,
+            &SidebarActions {
+                place_active_workspace_on_machine: Some("gpu-box".into()),
+                ..SidebarActions::default()
+            },
+        );
+        assert_eq!(
+            app.board.workspace(ws).map(|w| w.place.clone()),
+            Some(WorkspacePlace::Machine("gpu-box".into()))
+        );
+
+        // Remove machine action updates machines.json and catalog off the UI thread.
+        app.apply_sidebar_actions(
+            &ctx,
+            &SidebarActions {
+                remove_machine: Some("gpu-box".into()),
+                ..SidebarActions::default()
+            },
+        );
+        app.settle_browser_host_io();
+        assert!(app.sidebar_machine_rows().is_empty());
+        assert!(
+            horizon_core::machines_file::load_registered_machines(&machines_path)
+                .expect("reload")
+                .is_empty()
+        );
+        app.board.shutdown_terminal_panels();
+    }
+}

@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::board::Board;
 use crate::error::{Error, Result};
 use crate::horizon_home::HorizonHome;
-use crate::machines_file::{RegisteredMachine, load_registered_machines};
+use crate::machines_file::{MachineFacts, RegisteredMachine, load_registered_machines};
 use crate::panel::PanelKind;
 use crate::ssh::{DiscoveredSshHost, SshConnection, SshConnectionStatus, discover_ssh_hosts};
 
@@ -65,6 +65,7 @@ pub struct RemoteHost {
     pub tags: Vec<String>,
     pub ips: Vec<String>,
     pub default_folder: Option<String>,
+    pub machine_facts: Option<MachineFacts>,
 }
 
 impl RemoteHost {
@@ -76,6 +77,34 @@ impl RemoteHost {
     #[must_use]
     pub fn display_target(&self) -> String {
         self.ssh_connection.display_label()
+    }
+
+    /// Reconstruct the [`RegisteredMachine`] view when this host originated from
+    /// `<horizon_home>/machines.json`.
+    #[must_use]
+    pub fn to_registered_machine(&self) -> Option<RegisteredMachine> {
+        if !self.sources.machines_file {
+            return None;
+        }
+        let known_hosts_file = self.ssh_connection.extra_args.windows(2).find_map(|pair| {
+            (pair[0] == "-o")
+                .then(|| pair[1].strip_prefix("UserKnownHostsFile=").map(str::to_owned))
+                .flatten()
+        });
+        let facts = self.machine_facts.as_ref();
+        Some(RegisteredMachine {
+            name: self.label.clone(),
+            host: self.ssh_connection.host.clone(),
+            user: self.ssh_connection.user.clone(),
+            port: self.ssh_connection.port,
+            identity_file: self.ssh_connection.identity_file.clone(),
+            known_hosts_file,
+            folder: self.default_folder.clone(),
+            provider: facts.and_then(|info| info.provider.clone()),
+            size: facts.and_then(|info| info.size.clone()),
+            place: facts.and_then(|info| info.place.clone()),
+            price_per_hour: facts.and_then(|info| info.price_per_hour.clone()),
+        })
     }
 }
 
@@ -92,6 +121,35 @@ impl RemoteHostCatalog {
             .iter()
             .find(|host| host.label == label)
             .or_else(|| self.hosts.iter().find(|host| host.label.eq_ignore_ascii_case(label)))
+    }
+
+    /// Replace all `machines.json` entries in place while preserving any
+    /// already-discovered SSH config and Tailscale hosts.
+    pub fn replace_registered_machines(
+        &mut self,
+        registered_machines: Vec<RegisteredMachine>,
+        home_dir: Option<&Path>,
+    ) {
+        let mut hosts = Vec::new();
+        let mut indices_by_target = HashMap::new();
+        seed_registered_machine_hosts(registered_machines, home_dir, &mut hosts, &mut indices_by_target);
+
+        for existing in std::mem::take(&mut self.hosts) {
+            if existing.sources.machines_file {
+                continue;
+            }
+            if hosts
+                .iter()
+                .any(|registered| registered.label.eq_ignore_ascii_case(&existing.label))
+            {
+                continue;
+            }
+            hosts.push(existing);
+        }
+
+        sort_remote_hosts(&mut hosts);
+        self.hosts = hosts;
+        self.refreshed_at = Some(SystemTime::now());
     }
 }
 
@@ -248,6 +306,7 @@ fn seed_registered_machine_hosts(
         let ssh_connection = machine.to_ssh_connection(home_dir);
         let target_key = normalized_host_key(&ssh_connection.host);
         let tags = machine.display_tags();
+        let machine_facts = Some(machine.facts());
         indices_by_target.entry(target_key).or_default().push(index);
         hosts.push(RemoteHost {
             label: machine.name,
@@ -264,6 +323,7 @@ fn seed_registered_machine_hosts(
             tags,
             ips: Vec::new(),
             default_folder: machine.folder,
+            machine_facts,
         });
     }
 }
@@ -303,6 +363,7 @@ fn build_remote_host_catalog_with_machines(
             tags: Vec::new(),
             ips: Vec::new(),
             default_folder: None,
+            machine_facts: None,
         });
     }
 
@@ -346,9 +407,19 @@ fn build_remote_host_catalog_with_machines(
             tags: node.tags,
             ips: node.ips,
             default_folder: None,
+            machine_facts: None,
         });
     }
 
+    sort_remote_hosts(&mut hosts);
+
+    RemoteHostCatalog {
+        hosts,
+        refreshed_at: Some(SystemTime::now()),
+    }
+}
+
+fn sort_remote_hosts(hosts: &mut [RemoteHost]) {
     hosts.sort_by(|left, right| {
         remote_host_sort_rank(left)
             .cmp(&remote_host_sort_rank(right))
@@ -360,11 +431,6 @@ fn build_remote_host_catalog_with_machines(
                     .cmp(&right.ssh_connection.display_label().to_ascii_lowercase())
             })
     });
-
-    RemoteHostCatalog {
-        hosts,
-        refreshed_at: Some(SystemTime::now()),
-    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -890,6 +956,7 @@ mod tests {
             tags: Vec::new(),
             ips: Vec::new(),
             default_folder: None,
+            machine_facts: None,
         }
     }
 

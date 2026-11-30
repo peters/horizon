@@ -1,7 +1,7 @@
-//! Turning an overlay choice into a panel in the right workspace.
+//! Turning an overlay, sidebar, or MCP machine choice into a panel in the right workspace.
 use horizon_core::{
-    PanelId, PanelKind, PanelOptions, PlaceWorkspace, RemoteHost, RemoteHostsConfig, SshConnection, WorkspaceId,
-    WorkspaceLayout, WorkspacePlace,
+    PanelId, PanelKind, PanelOptions, PlaceWorkspace, RemoteHost, RemoteHostsConfig, SshConnection,
+    SshConnectionStatus, WorkspaceId, WorkspaceLayout, WorkspacePlace, browser::manifest::machine::MachinePanelPreset,
 };
 
 use crate::app::HorizonApp;
@@ -114,6 +114,166 @@ impl HorizonApp {
         }
         let _ = self.focus_workspace_visible(ctx, workspace_id, false);
         workspace_id
+    }
+
+    /// Resolve a local workspace for a machine action, preferring `preferred`,
+    /// then the active workspace, then the first local workspace, creating one
+    /// when the board has none.
+    pub(in crate::app) fn resolve_active_local_workspace(
+        &mut self,
+        ctx: &egui::Context,
+        preferred: Option<WorkspaceId>,
+    ) -> WorkspaceId {
+        if let Some(id) = preferred
+            && self
+                .board
+                .workspace(id)
+                .is_some_and(|workspace| workspace.remote_workspace.is_none())
+        {
+            return id;
+        }
+        if let Some(id) = self.board.active_workspace
+            && self
+                .board
+                .workspace(id)
+                .is_some_and(|workspace| workspace.remote_workspace.is_none())
+        {
+            return id;
+        }
+        if let Some(workspace) = self
+            .board
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.remote_workspace.is_none())
+        {
+            return workspace.id;
+        }
+        if self.board.workspaces.is_empty() {
+            let id = self.ensure_workspace_visible(ctx);
+            self.mark_runtime_dirty();
+            return id;
+        }
+        let id = self.create_workspace_visible(ctx, "Workspace 1");
+        self.mark_runtime_dirty();
+        id
+    }
+
+    /// Find an open SSH panel for `machine_name` (and optional `session`),
+    /// preferring the focused panel, then a connected panel in `preferred_workspace`,
+    /// then any panel in `preferred_workspace`, then any connected panel.
+    pub(in crate::app) fn find_open_machine_panel(
+        &self,
+        machine_name: &str,
+        session: Option<&str>,
+        preferred_workspace: Option<WorkspaceId>,
+    ) -> Option<PanelId> {
+        let matching: Vec<_> = self
+            .board
+            .panels
+            .iter()
+            .filter(|panel| {
+                panel.kind == PanelKind::Ssh
+                    && panel
+                        .machine()
+                        .is_some_and(|machine| machine.eq_ignore_ascii_case(machine_name))
+                    && session.is_none_or(|wanted| panel.machine_session() == Some(wanted))
+            })
+            .collect();
+
+        if let Some(focused) = self.board.focused
+            && matching.iter().any(|panel| panel.id == focused)
+        {
+            return Some(focused);
+        }
+        if let Some(workspace_id) = preferred_workspace {
+            if let Some(panel) = matching.iter().find(|panel| {
+                panel.workspace_id == workspace_id && panel.ssh_status() == Some(SshConnectionStatus::Connected)
+            }) {
+                return Some(panel.id);
+            }
+            if let Some(panel) = matching.iter().find(|panel| panel.workspace_id == workspace_id) {
+                return Some(panel.id);
+            }
+        }
+        matching
+            .iter()
+            .find(|panel| panel.ssh_status() == Some(SshConnectionStatus::Connected))
+            .or_else(|| matching.first())
+            .map(|panel| panel.id)
+    }
+
+    /// Open a persistent `tmux` SSH panel on `host` in `workspace_id`, optionally
+    /// targeting a validated explicit `session` and placing the workspace on `host`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the workspace is missing, session/host validation fails,
+    /// or panel spawning fails.
+    pub(in crate::app) fn open_machine_tmux_panel(
+        &mut self,
+        ctx: &egui::Context,
+        host: &RemoteHost,
+        preset: MachinePanelPreset,
+        session: Option<&str>,
+        workspace_id: WorkspaceId,
+        place_workspace: bool,
+    ) -> horizon_core::Result<(PanelId, String)> {
+        let local_id = self
+            .board
+            .workspace(workspace_id)
+            .map(|ws| ws.local_id.clone())
+            .ok_or_else(|| horizon_core::Error::State("destination workspace no longer exists".into()))?;
+        let kind = preset.panel_kind();
+        let mut options = self
+            .presets
+            .iter()
+            .find(|configured| configured.kind == kind)
+            .map_or_else(
+                || PanelOptions {
+                    name: Some(preset.label().to_owned()),
+                    kind,
+                    command: horizon_core::agent_definition(kind).map(|def| def.default_command.to_owned()),
+                    ..PanelOptions::default()
+                },
+                |configured| {
+                    let mut options = configured.to_panel_options(&self.template_config.browser);
+                    options.name = Some(configured.name.clone());
+                    options
+                },
+            );
+        let session_name = if let Some(explicit) = session {
+            horizon_core::machines_file::validate_session_name(explicit)?
+        } else {
+            let taken = self.board.managed_tmux_sessions();
+            let taken_refs: Vec<&str> = taken.iter().map(String::as_str).collect();
+            horizon_core::next_session(&PlaceWorkspace {
+                local_id: &local_id,
+                sessions: &taken_refs,
+            })
+        };
+        horizon_core::apply_host_tmux_to_options(&mut options, host, &session_name)?;
+        let panel_id = self.create_panel_with_options(options, workspace_id)?;
+        if place_workspace {
+            let _ = self
+                .board
+                .set_workspace_place(workspace_id, WorkspacePlace::Machine(host.label.clone()));
+        }
+        self.reveal_new_panel(ctx, workspace_id, panel_id);
+        self.mark_runtime_dirty();
+        ctx.request_repaint();
+        Ok((panel_id, session_name))
+    }
+
+    /// Place the active local workspace (creating one if empty) on `machine_name`.
+    pub(in crate::app) fn place_active_workspace_on_machine(&mut self, ctx: &egui::Context, machine_name: String) {
+        let workspace_id = self.resolve_active_local_workspace(ctx, None);
+        if self
+            .board
+            .set_workspace_place(workspace_id, WorkspacePlace::Machine(machine_name))
+        {
+            self.mark_runtime_dirty();
+        }
+        ctx.request_repaint();
     }
 
     fn resolve_remote_destination(&mut self, ctx: &egui::Context, destination: &WorkspaceChoice) -> WorkspaceId {

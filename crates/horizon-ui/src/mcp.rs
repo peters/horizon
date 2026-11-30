@@ -1,6 +1,6 @@
 //! Horizon's stdio MCP server: composes `browserctl_mcp::HorizonBrowserMcp`
-//! (all `browser_*` tools) with Horizon's native VNC `device_panel` and
-//! Apple TV `cast` tools.
+//! (all `browser_*` tools) with Horizon's native VNC `device_panel`, Apple TV
+//! `cast`, and remote SSH/tmux `machine` tools.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -10,6 +10,7 @@ use horizon_core::browser::manifest::{
     cast::{self, CastOperation, CastOutcome},
     device::{self, DevicePanelInput, Operation, Outcome},
     live_host::{self, LiveHostResolution, PANEL_ACTOR_ENV},
+    machine::{self, MachineOperation, MachineOutcome},
 };
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt as _,
@@ -163,6 +164,14 @@ impl HorizonMcpServer {
         dispatch_device_panel_for(&self.caller, input.into_operation())
             .await
             .map(Json)
+    }
+
+    #[tool(
+        name = "machine",
+        description = "Register, list, remove, and open remote SSH/tmux machines in Horizon without editing ~/.ssh/config. Operations: set(name,host,user?,port?,identity_file?,known_hosts_file?,folder?,provider?,size?,place?,price_per_hour?), remove(name), list, open(name,session?,preset?,place_workspace?). When a single live Horizon host runs in this Horizon home (or the caller runs inside a Horizon panel), set, remove, and list route to the live host to atomically update <horizon_home>/machines.json (0600) and refresh the sidebar Machines section immediately (live_host_notified: true); open focuses an existing SSH panel for the machine/session or opens a new tmux SSH panel in the active workspace (optionally placing the workspace on that machine when place_workspace is true; preset defaults to shell and supports shell, claude, codex, open_code, agy, kilo_code, pi, grok; session must match [a-z0-9_-]+). When zero or multiple Horizon windows run, set, remove, and list execute atomically against <horizon_home>/machines.json directly (live_host_notified: false), while open refuses with host_unavailable or ambiguous_host. Never pass credentials or secrets; use per-machine SSH key paths and isolated known_hosts files."
+    )]
+    async fn machine(&self, Parameters(input): Parameters<MachineOperation>) -> Result<Json<MachineOutcome>, String> {
+        dispatch_machine_for(&self.caller, input).await.map(Json)
     }
 }
 
@@ -369,6 +378,132 @@ fn valid_actor(actor: &str) -> bool {
     !actor.trim().is_empty() && actor.len() <= MAX_ACTOR_BYTES && !actor.chars().any(char::is_control)
 }
 
+async fn dispatch_machine_for(
+    caller: &McpCallerIdentity,
+    operation: MachineOperation,
+) -> Result<MachineOutcome, String> {
+    dispatch_machine_for_at(None, caller, operation, HOST_REQUEST_TIMEOUT, HOST_RESPONSE_HEADROOM).await
+}
+
+pub(crate) async fn dispatch_machine_for_at(
+    root: Option<&Path>,
+    caller: &McpCallerIdentity,
+    operation: MachineOperation,
+    request_timeout: Duration,
+    response_headroom: Duration,
+) -> Result<MachineOutcome, String> {
+    let op_name = operation.operation_name();
+    if let Err(error) = operation.validate() {
+        return Ok(MachineOutcome::failed(
+            op_name,
+            "invalid_input",
+            error.to_string(),
+            false,
+        ));
+    }
+
+    let machines_path = root.map_or_else(
+        || horizon_core::HorizonHome::resolve().machines_path(),
+        |dir| horizon_core::HorizonHome::from_root(dir.to_path_buf()).machines_path(),
+    );
+
+    let (actor, host) = match caller.resolve_at(root) {
+        Ok(resolved) => resolved,
+        Err(CallerResolutionError::MissingInjectedHost) => {
+            return Ok(MachineOutcome::failed(
+                op_name,
+                "host_identity_missing",
+                "machine requires HORIZON_BROWSER_HOST_INSTANCE when a Horizon panel actor is set",
+                false,
+            ));
+        }
+        Err(CallerResolutionError::NoRunningHost) => {
+            if matches!(operation, MachineOperation::Open { .. }) {
+                return Ok(MachineOutcome::failed(
+                    "open",
+                    "host_unavailable",
+                    "machine open requires a running Horizon window in this Horizon home, or an agent launched inside Horizon",
+                    false,
+                ));
+            }
+            return tokio::task::spawn_blocking(move || {
+                machine::execute_machines_file_operation(&machines_path, &operation, false)
+            })
+            .await
+            .map_err(|error| error.to_string());
+        }
+        Err(CallerResolutionError::MultipleRunningHosts) => {
+            if matches!(operation, MachineOperation::Open { .. }) {
+                return Ok(MachineOutcome::failed(
+                    "open",
+                    "ambiguous_host",
+                    "Multiple Horizon windows are running in this Horizon home; launch the agent inside the target Horizon window to use machine open",
+                    false,
+                ));
+            }
+            return tokio::task::spawn_blocking(move || {
+                machine::execute_machines_file_operation(&machines_path, &operation, false)
+            })
+            .await
+            .map_err(|error| error.to_string());
+        }
+    };
+
+    let identity = AgentIdentity::new(&actor, Some(&host));
+    let request = match root {
+        Some(root) => machine::enqueue_at(root, identity, operation, request_timeout),
+        None => machine::enqueue(identity, operation, request_timeout),
+    }
+    .map_err(|error| error.to_string())?;
+    let pending = PendingMachineRequest {
+        root: root.map(Path::to_path_buf),
+        request,
+    };
+    let deadline = Instant::now() + request_timeout + response_headroom;
+    loop {
+        let result = match pending.root.as_deref() {
+            Some(root) => machine::take_result_at(root, &pending.request),
+            None => machine::take_result(&pending.request),
+        }
+        .map_err(|error| error.to_string())?;
+        if let Some(result) = result {
+            return Ok(result);
+        }
+        if Instant::now() >= deadline {
+            pending.cancel().map_err(|error| error.to_string())?;
+            return Ok(MachineOutcome::failed(
+                op_name,
+                "host_timeout",
+                "The Horizon host did not answer within 15 seconds. Run machine list before retrying a mutation; it may have completed.",
+                false,
+            ));
+        }
+        tokio::time::sleep(HOST_POLL_INTERVAL).await;
+    }
+}
+
+struct PendingMachineRequest {
+    root: Option<std::path::PathBuf>,
+    request: machine::Request,
+}
+
+impl PendingMachineRequest {
+    fn cancel(&self) -> std::io::Result<()> {
+        match self.root.as_deref() {
+            Some(root) => machine::cancel_at(root, &self.request),
+            None => machine::cancel(&self.request),
+        }
+    }
+}
+
+impl Drop for PendingMachineRequest {
+    fn drop(&mut self) {
+        if let Err(error) = self.cancel() {
+            tracing::warn!(%error, "could not remove pending machine request");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,6 +537,7 @@ mod tests {
         "browser_zoom",
         "cast",
         "device_panel",
+        "machine",
     ];
 
     #[test]
@@ -420,11 +556,16 @@ mod tests {
             env!("OUT_DIR"),
             "/assets/plugins/codex/skills/horizon-cast/SKILL.md"
         ));
+        let machines_skill = include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-machines/SKILL.md"
+        ));
         for name in EXPECTED_TOOLS {
             assert!(server.get_tool(name).is_some(), "missing MCP tool {name}");
             let skill = match *name {
                 "device_panel" => device_skill,
                 "cast" => cast_skill,
+                "machine" => machines_skill,
                 _ => browser_skill,
             };
             assert!(skill.contains(name), "bundled skill missing MCP tool {name}");
@@ -438,7 +579,7 @@ mod tests {
             .map(|tool| tool.name.into_owned())
             .collect();
         horizon_tools.sort();
-        assert_eq!(horizon_tools, vec!["cast", "device_panel"]);
+        assert_eq!(horizon_tools, vec!["cast", "device_panel", "machine"]);
         let schemas = serde_json::to_string(&server.horizon_router.list_all()).unwrap_or_default();
         assert!(!schemas.contains("browser_ws"));
         assert!(!schemas.contains("manifest_path"));
@@ -628,5 +769,136 @@ mod tests {
         .expect("unsupported outcome");
         assert_eq!(outcome.error.as_deref(), Some("Casting is supported on Linux only"));
         assert!(!root.path().join("runtime/cast-requests").exists());
+    }
+
+    #[cfg(unix)]
+    fn sample_machine_set_op() -> MachineOperation {
+        MachineOperation::Set {
+            name: "gpu-box".into(),
+            host: "203.0.113.10".into(),
+            user: Some("root".into()),
+            port: Some(22022),
+            identity_file: None,
+            known_hosts_file: None,
+            folder: Some("/workspace".into()),
+            provider: Some("RunPod".into()),
+            size: Some("NVIDIA A40".into()),
+            place: Some("EU-SE-1".into()),
+            price_per_hour: Some("$0.59/h".into()),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn machine_dispatch_falls_back_atomically_when_zero_or_multiple_hosts() {
+        let root = tempfile::tempdir().expect("isolated root");
+        let caller = McpCallerIdentity::from_env_values(None, None, None, "machnonce");
+        let open_gpu = || MachineOperation::Open {
+            name: "gpu-box".into(),
+            session: None,
+            preset: None,
+            place_workspace: None,
+        };
+
+        // Zero running hosts: Set works atomically (live_host_notified: false); Open refuses host_unavailable.
+        let set_offline = dispatch_machine_for_at(
+            Some(root.path()),
+            &caller,
+            sample_machine_set_op(),
+            Duration::from_secs(2),
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("offline set");
+        assert!(set_offline.ok && !set_offline.live_host_notified);
+        assert_eq!(set_offline.machines.as_ref().map(Vec::len), Some(1));
+        assert!(!root.path().join("runtime/machine-requests").exists());
+
+        let open_offline = dispatch_machine_for_at(
+            Some(root.path()),
+            &caller,
+            open_gpu(),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("offline open");
+        assert_eq!(open_offline.code.as_deref(), Some("host_unavailable"));
+
+        // Multiple running hosts: Open refuses ambiguous_host; Remove executes atomically directly.
+        let lease_one = live_host::LiveHostLease::acquire_at(root.path(), "host-one").expect("lease one");
+        let lease_two = live_host::LiveHostLease::acquire_at(root.path(), "host-two").expect("lease two");
+        let open_ambiguous = dispatch_machine_for_at(
+            Some(root.path()),
+            &caller,
+            open_gpu(),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("ambiguous open");
+        assert_eq!(open_ambiguous.code.as_deref(), Some("ambiguous_host"));
+
+        let remove_multi = dispatch_machine_for_at(
+            Some(root.path()),
+            &caller,
+            MachineOperation::Remove { name: "gpu-box".into() },
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("multi-host remove");
+        assert!(remove_multi.ok && !remove_multi.live_host_notified);
+        assert_eq!(remove_multi.machines.as_ref().map(Vec::len), Some(0));
+        drop((lease_one, lease_two));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn machine_dispatch_routes_to_single_live_host_and_rejects_invalid_input() {
+        let root = tempfile::tempdir().expect("isolated root");
+        let caller = McpCallerIdentity::from_env_values(None, None, None, "machlive");
+
+        let invalid = dispatch_machine_for_at(
+            Some(root.path()),
+            &caller,
+            MachineOperation::Remove { name: "-evil".into() },
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("invalid input");
+        assert!(!invalid.ok);
+        assert_eq!(invalid.code.as_deref(), Some("invalid_input"));
+
+        let lease = live_host::LiveHostLease::acquire_at(root.path(), "host-one").expect("lease");
+        let root_path = root.path().to_path_buf();
+        let responder = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let requests = machine::claim_at(&root_path, "host-one").expect("claim");
+                if let Some(req) = requests.first() {
+                    let machines_path = horizon_core::HorizonHome::from_root(root_path.clone()).machines_path();
+                    let outcome = machine::execute_machines_file_operation(&machines_path, &req.operation, true);
+                    machine::complete_at(&root_path, req, outcome).expect("complete");
+                    return;
+                }
+                assert!(Instant::now() < deadline, "no machine request reached host-one");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let live_set = dispatch_machine_for_at(
+            Some(root.path()),
+            &caller,
+            sample_machine_set_op(),
+            Duration::from_secs(2),
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("live set");
+        responder.join().expect("responder joined");
+        assert!(live_set.ok && live_set.live_host_notified);
+        assert_eq!(live_set.machines.as_ref().map(Vec::len), Some(1));
+        drop(lease);
     }
 }
