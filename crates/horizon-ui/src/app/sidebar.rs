@@ -272,7 +272,11 @@ impl HorizonApp {
         let row_rect = ui.allocate_space(Vec2::new(ui.available_width(), rows::ROW_HEIGHT)).1;
         let hovered = ui.rect_contains_pointer(row_rect);
         let open = self.sidebar_chrome.folds.is_open(&workspace.local_id);
-        let mark = fold::Mark::of(open, hovered, !workspace.panels.is_empty());
+        let foldable = !workspace.panels.is_empty();
+        let row_id = ui.make_persistent_id(("sidebar_ws_click", workspace.id.0));
+        let fold_focused = foldable && ui.memory(|memory| memory.has_focus(fold::id(&workspace.local_id)));
+        let row_focused = ui.memory(|memory| memory.has_focus(row_id));
+        let mark = fold::Mark::of(open, hovered || fold_focused || row_focused, foldable);
         let parts = rows::paint(
             ui,
             row_rect,
@@ -281,21 +285,11 @@ impl HorizonApp {
             hovered,
             self.sidebar_drag_workspace == Some(workspace.id),
         );
-        // The fold chevron is its own press target so clicking it only expands
-        // or folds panel rows without activating or dragging the workspace row.
-        if let Some(rect) = parts.fold
-            && fold::render(ui, rect, &workspace.local_id, mark)
-        {
-            actions.toggle_fold = Some(workspace.local_id.clone());
-        }
 
-        let click_right = parts.fold.map_or(row_rect.max.x, |rect| rect.min.x);
+        let fold_rect = foldable.then(|| parts.fold.unwrap_or_else(|| fold::rect(row_rect)));
+        let click_right = fold_rect.map_or(row_rect.max.x, |rect| rect.min.x);
         let click_rect = Rect::from_min_max(row_rect.min, Pos2::new(click_right, row_rect.max.y));
-        let row_response = ui.interact(
-            click_rect,
-            ui.make_persistent_id(("sidebar_ws_click", workspace.id.0)),
-            Sense::click_and_drag(),
-        );
+        let row_response = ui.interact(click_rect, row_id, Sense::click_and_drag());
         row_response.widget_info(|| {
             let panels = (!workspace.panels.is_empty()).then_some(workspace.panels.len());
             let spoken = text::workspace_spoken(&workspace.name, panels, workspace.detached);
@@ -317,6 +311,14 @@ impl HorizonApp {
                 Sense::hover(),
             )
             .on_hover_text(tooltip);
+        }
+        // Register the fold control after the workspace row (left-to-right Tab
+        // and screen-reader order) for every foldable workspace even while its
+        // glyph is hidden at rest, so keyboard users can focus and toggle it.
+        if let Some(rect) = fold_rect
+            && fold::render(ui, rect, &workspace.local_id, mark)
+        {
+            actions.toggle_fold = Some(workspace.local_id.clone());
         }
         let row_clicked = row_response.clicked();
         let drag_hovered = hovered && ui.rect_contains_pointer(click_rect);

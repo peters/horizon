@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use egui::{Pos2, Rect, Sense, Stroke, WidgetInfo, pos2};
+use egui::{Id, Pos2, Rect, Sense, Stroke, StrokeKind, WidgetInfo, pos2};
 
 use crate::theme;
 
@@ -79,6 +79,12 @@ impl Mark {
     }
 }
 
+/// Stable widget id for a workspace row's fold control so keyboard focus can
+/// be inspected before painting the row and targeted by tests.
+pub(super) fn id(key: &str) -> Id {
+    Id::unique(("sidebar_workspace_fold", key))
+}
+
 /// Fold chevron hitbox at the right edge of a workspace row.
 pub(super) fn rect(row: Rect) -> Rect {
     Rect::from_min_size(
@@ -87,29 +93,42 @@ pub(super) fn rect(row: Rect) -> Rect {
     )
 }
 
-/// Draws the fold chevron and returns whether it was activated this frame.
+/// Registers the fold control for keyboard/screen-reader reachability, paints
+/// its chevron while visible or keyboard-focused, and returns whether it was
+/// activated this frame.
 pub(super) fn render(ui: &egui::Ui, rect: Rect, key: &str, mark: Mark) -> bool {
-    let response = ui.interact(
-        rect,
-        ui.make_persistent_id(("sidebar_workspace_fold", key)),
-        Sense::click(),
-    );
-    let color = if response.hovered() {
+    let response = ui.interact(rect, id(key), Sense::click());
+    let focused = response.has_focus();
+    let effective_mark = if focused && mark == Mark::Hidden {
+        Mark::Folded
+    } else {
+        mark
+    };
+    let color = if response.hovered() || focused {
         theme::FG()
     } else {
         theme::FG_DIM()
     };
-    paint(ui, rect.center(), mark, color);
-    let words = mark.words();
+    if focused {
+        ui.painter()
+            .rect_stroke(rect, 5, Stroke::new(1.0_f32, theme::ACCENT()), StrokeKind::Inside);
+    }
+    paint(ui, rect.center(), effective_mark, color);
+    let words = effective_mark.words();
     response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, words));
-    if response.hovered() {
+    if effective_mark.shows() && response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let response = response.on_hover_text(words);
+    let response = if effective_mark.shows() {
+        response.on_hover_text(words)
+    } else {
+        response
+    };
     // When a folded chevron appears on the same frame the pointer arrives, a
     // fast click can press and release inside one frame before egui knows the
     // widget. Check pointer containment so an occluded chevron never fires.
-    response.clicked() || (mark == Mark::Folded && ui.rect_contains_pointer(rect) && press_and_release_here(ui, rect))
+    response.clicked()
+        || (effective_mark == Mark::Folded && ui.rect_contains_pointer(rect) && press_and_release_here(ui, rect))
 }
 
 fn press_and_release_here(ui: &egui::Ui, rect: Rect) -> bool {

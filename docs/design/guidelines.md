@@ -807,11 +807,12 @@ outline).
   and, when an agent is working, an accent dot and `working` word in front of
   it — never scraped terminal screen text.
 - Workspaces start folded so a multi-workspace board stays at one row per
-  workspace. Hovering a workspace with panels reveals a right-edge fold chevron
-  (`>` / `v`, 18 x 18 hit target) that expands or folds its panel rows without
-  changing the active workspace; the chevron stays visible while open. When
-  Accordion Sidebar is enabled, expanding one workspace folds any other open
-  workspace.
+  workspace. Every workspace with panels registers a right-edge fold chevron
+  button (`>` / `v`, 18 x 18 hit target) for keyboard and screen-reader access,
+  and paints it while the row or chevron is hovered, keyboard-focused, or open.
+  Activating the chevron expands or folds panel rows without changing the active
+  workspace. When Accordion Sidebar is enabled, expanding one workspace folds
+  any other open workspace.
 - Panel rows hang from a 1 px tree guide (`BORDER_STRONG` alpha 200) under the
   tile. An agent row shows the agent's task (its terminal title without the
   spinner) next to the kind label. The focused row is

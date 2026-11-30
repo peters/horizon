@@ -328,6 +328,85 @@ fn clicking_fold_chevron_toggles_panels_without_changing_active_workspace() {
 }
 
 #[test]
+fn keyboard_only_tab_and_enter_expands_and_folds_without_pointer_hover() {
+    let (_temp, mut app) = crate::app::test_support::test_app();
+    let active = app.board.create_workspace("Active");
+    let other = app.board.create_workspace("Other");
+    app.board
+        .create_panel(editor_panel_options("alpha"), active)
+        .expect("panel");
+    app.board
+        .create_panel(editor_panel_options("beta"), other)
+        .expect("panel");
+    app.board.active_workspace = Some(active);
+    let other_local = app.board.workspace(other).expect("workspace").local_id.clone();
+    let other_fold_id = super::fold::id(&other_local);
+
+    let ctx = egui::Context::default();
+    let run = |app: &mut crate::app::HorizonApp, events: Vec<egui::Event>| {
+        let mut input = crate::app::test_support::raw_input([1200.0, 800.0], None);
+        input.events = events;
+        ctx.run_ui(input, |ui| app.render_sidebar(ui.ctx())).discard_textures()
+    };
+    let key_press = |key: egui::Key| {
+        vec![
+            egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    };
+
+    // Prime widget registration with no pointer events at all.
+    run(&mut app, Vec::new());
+    run(&mut app, Vec::new());
+    assert!(!app.sidebar_chrome.folds.is_open(&other_local));
+
+    // Tab through sidebar controls until the folded workspace's chevron gains focus.
+    let mut reached_fold = false;
+    for _ in 0..12 {
+        run(&mut app, key_press(egui::Key::Tab));
+        if ctx.memory(|memory| memory.has_focus(other_fold_id)) {
+            reached_fold = true;
+            break;
+        }
+    }
+    assert!(
+        reached_fold,
+        "Tab must reach the fold button of a folded workspace without pointer hover"
+    );
+
+    // Press Enter to expand its panel rows.
+    run(&mut app, key_press(egui::Key::Enter));
+    assert!(app.sidebar_chrome.folds.is_open(&other_local));
+    assert_eq!(
+        app.board.active_workspace,
+        Some(active),
+        "expanding via keyboard must not change the active workspace"
+    );
+    let output = run(&mut app, Vec::new());
+    let has_beta = output.shapes.iter().any(|shape| match &shape.shape {
+        Shape::Text(text) => text.galley.job.text == "beta",
+        _ => false,
+    });
+    assert!(has_beta, "expanded panel row must render after keyboard open");
+
+    // Press Space while still focused to fold it back closed.
+    run(&mut app, key_press(egui::Key::Space));
+    assert!(!app.sidebar_chrome.folds.is_open(&other_local));
+}
+
+#[test]
 fn sidebar_keeps_fixed_width_and_caption_at_narrow_viewport() {
     let (_temp, mut app) = crate::app::test_support::test_app();
     let workspace = app.board.create_workspace("Checkout");
