@@ -806,13 +806,14 @@ outline).
   panel count (`1 panel`, `N panels`, or empty so the name centers vertically)
   and, when an agent is working, an accent dot and `working` word in front of
   it — never scraped terminal screen text.
-- Workspaces start folded so a multi-workspace board stays at one row per
-  workspace. Every workspace with panels registers a right-edge fold chevron
-  button (`>` / `v`, 18 x 18 hit target) for keyboard and screen-reader access,
-  and paints it while the row or chevron is hovered, keyboard-focused, or open.
-  Activating the chevron expands or folds panel rows without changing the active
-  workspace. When Accordion Sidebar is enabled, expanding one workspace folds
-  any other open workspace.
+- With **Accordion Sidebar** off, workspaces with panels start expanded unless
+  the user folds them with the chevron. With **Accordion Sidebar** on, Horizon
+  expands the active workspace automatically when the active workspace changes
+  and folds all other workspaces. Every workspace with panels registers a
+  right-edge fold chevron button (`>` / `v`, 18 x 18 hit target) for keyboard
+  and screen-reader access. The row paints `v` when open, and paints `>` when
+  hovered, keyboard-focused, or when the active workspace is folded. The chevron
+  expands or folds panel rows without a change to the active workspace.
 - Panel rows hang from a 1 px tree guide (`BORDER_STRONG` alpha 200) under the
   tile. An agent row shows the agent's task (its terminal title without the
   spinner) next to the kind label. The focused row is
