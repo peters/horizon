@@ -179,7 +179,7 @@ impl HorizonApp {
             && self.renaming_panel.is_none()
             && self.renaming_workspace.is_none()
             && !self.root_panel_focused()
-            && !ui.ctx().egui_wants_keyboard_input()
+            && !ui.ctx().text_edit_focused()
             && ui.input(|input| input.key_pressed(egui::Key::Escape))
         {
             self.close_settings();

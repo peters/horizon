@@ -495,6 +495,15 @@ fn theme_dropdown_opens_above_settings_pane_with_panel_behind() {
         AppearanceTheme::Light,
         "clicking Light in theme dropdown updates theme immediately"
     );
+
+    // Selecting from the ComboBox leaves the dropdown button focused, not a
+    // text edit, so Escape still closes Settings and discards the draft.
+    press_key(&ctx, &mut app, viewport, egui::Key::Escape);
+    assert!(
+        app.settings.is_none(),
+        "Escape closes Settings after selecting from the theme dropdown"
+    );
+    assert_eq!(app.appearance_theme, AppearanceTheme::Auto);
 }
 
 #[test]
