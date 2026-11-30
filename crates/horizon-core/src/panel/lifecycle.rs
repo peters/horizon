@@ -120,4 +120,19 @@ impl Panel {
         tracing::info!("restarted panel '{}' (id={})", self.title, self.id.0);
         Ok(())
     }
+
+    /// Ends the program of this panel and the processes that it started, with
+    /// the bounded `SIGTERM` and `SIGKILL` steps of a terminal close.
+    ///
+    /// This waits up to those bounds, so callers on the UI thread must not
+    /// call it; use [`Self::request_shutdown`] on the UI thread instead.
+    pub fn end_program(&mut self) {
+        match &mut self.content {
+            PanelContent::Terminal(terminal) => terminal.end_program(&self.title),
+            PanelContent::Device(_) => {}
+            PanelContent::Browser(browser) => {
+                let _ = browser.shutdown_with_timeout(std::time::Duration::from_secs(2));
+            }
+        }
+    }
 }

@@ -22,9 +22,9 @@ says so in its question before it removes that session.
 - Candidate: each candidate that changes the Sessions dialog, its backdrop or
   `SessionStore::delete_session`.
 - Platforms: Linux, with the fixture.
-- This procedure does not test: the switch between sessions, the browser
-  profile cleanup of a board that the candidate can read, and the cloud cards
-  of a session.
+- This procedure tests the candidate window of a new session. It does not test
+  the other parts of a switch between sessions, or the browser profile cleanup
+  of a board that the candidate can read.
 
 ## 3. Safety
 
@@ -216,6 +216,23 @@ says so in its question before it removes that session.
 
    Result: The dialog closes.
 
+### 6.5 NEW — A new session keeps the candidate window
+
+1. Make the candidate window larger than its size at the start, and move it.
+
+   Result: The candidate window has a new size and a new position.
+
+2. Record the size and the position of the candidate window.
+
+   Result: You have the size and the position from before the switch.
+
+3. Open **Menu** › **Sessions**, and click **Open New Session**.
+
+   Result: The dialog closes and the candidate window shows the board of a new
+   session. The candidate window keeps the size and the position that you
+   recorded. Only the start of the candidate takes the window size from the
+   saved session or from the settings.
+
 ## 7. Pass criteria
 
 - In tasks 6.1 and 6.2, the dialog is bright above a dim board each time that
@@ -226,6 +243,8 @@ says so in its question before it removes that session.
 - In task 6.3, the dialog removes the session and its session folder, and it
   shows no error text.
 - In task 6.4, **Close** and **Escape** close the dialog.
+- In task 6.5, the candidate window of the new session keeps the size and the
+  position from before the switch.
 
 ## 8. Cleanup
 

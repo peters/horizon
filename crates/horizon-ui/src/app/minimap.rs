@@ -80,6 +80,20 @@ impl HorizonApp {
     }
 }
 
+/// Whether a canvas shows a map of `outer` points with its frame: the map takes
+/// at most a third of the width and half of the height of the canvas. On a smaller
+/// canvas the map covers the workspace line and the panels that it is a map of,
+/// so it leaves, and it comes back when the canvas grows.
+///
+/// Two maps of width beside the map are the room of a jump for a panel of the
+/// default size: on a narrower canvas such a panel has no place beside the map,
+/// and the map would cover a part of a panel that the person uses. The rule is
+/// one comparison of a frame, so the map does not come and go while the canvas
+/// moves under it.
+pub(in crate::app) fn minimap_fits(canvas: Rect, outer: Vec2) -> bool {
+    canvas.width() >= 3.0 * outer.x && canvas.height() >= 2.0 * outer.y
+}
+
 fn minimap_model(
     app: &HorizonApp,
     canvas_rect: Rect,
@@ -380,5 +394,116 @@ mod tests {
                 Pos2::new(16.0 + WS_EMPTY_SIZE[0] * 0.5, 26.0 + WS_EMPTY_SIZE[1] * 0.25)
             )
         );
+    }
+
+    fn draws_the_minimap(output: &egui::FullOutput) -> bool {
+        let update = output
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .expect("the window tells its controls");
+        update
+            .nodes
+            .iter()
+            .any(|(_, node)| node.label() == Some("Workspace minimap"))
+    }
+
+    fn window_with_default_panel(size: [f32; 2]) -> (crate::app::test_support::TestWindow, horizon_core::PanelId) {
+        let mut window = crate::app::test_support::TestWindow::new(size, Vec::new());
+        let workspace = window.app.board.create_workspace("Lane");
+        let panel = window
+            .app
+            .board
+            .create_panel(
+                horizon_core::PanelOptions {
+                    name: Some("Atlas checkout redesign lane".to_owned()),
+                    kind: horizon_core::PanelKind::Device,
+                    command: Some("127.0.0.1:5900".to_owned()),
+                    ..horizon_core::PanelOptions::default()
+                },
+                workspace,
+            )
+            .expect("the panel of the test");
+        window.app.board.focused = None;
+        (window, panel)
+    }
+
+    fn panel_rect(window: &crate::app::test_support::TestWindow, panel: horizon_core::PanelId) -> Rect {
+        let layout = &window.app.board.panel(panel).expect("the panel").layout;
+        let canvas = window.app.canvas_rect(&window.ctx);
+        let min = window.app.canvas_to_screen(canvas, Pos2::from(layout.position));
+        Rect::from_min_size(min, window.app.canvas_size_to_screen(Vec2::from(layout.size)))
+    }
+
+    #[test]
+    fn the_minimap_leaves_a_small_canvas_and_comes_back_on_a_large_one() {
+        let mut window = crate::app::test_support::TestWindow::new(
+            [800.0, 600.0],
+            vec![crate::app::test_support::editor_workspace_state("beta", [520.0, 80.0])],
+        );
+        for (size, shows) in [
+            ([800.0, 600.0], false),
+            ([1280.0, 800.0], true),
+            ([800.0, 600.0], false),
+            ([1024.0, 640.0], false),
+            ([1206.0, 640.0], true),
+        ] {
+            window.size = size;
+            let _ = window.frame(Vec::new());
+            let output = window.frame(Vec::new());
+            assert_eq!(
+                draws_the_minimap(&output),
+                shows,
+                "the minimap of a window of {size:?} on the canvas {:?}",
+                window.app.canvas_rect(&window.ctx)
+            );
+            assert_eq!(
+                window.app.minimap_overlay_rect(&window.ctx).is_some(),
+                shows,
+                "the room that the canvas keeps free for the minimap at {size:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_minimap_leaves_a_canvas_with_no_room_for_a_panel_beside_it() {
+        for size in [[1024.0, 640.0], [1100.0, 700.0]] {
+            let (mut window, panel) = window_with_default_panel(size);
+            let canvas = window.app.canvas_rect(&window.ctx);
+            let layout = window.app.board.panel(panel).expect("the panel").layout;
+            window.app.canvas_view.set_zoom(1.0);
+            window.app.canvas_view.set_pan_offset([
+                canvas.width() - 24.0 - layout.position[0] - layout.size[0],
+                canvas.height() - 24.0 - layout.position[1] - layout.size[1],
+            ]);
+            let _ = window.frame(Vec::new());
+            let output = window.frame(Vec::new());
+            let (canvas, shown) = (window.app.canvas_rect(&window.ctx), panel_rect(&window, panel));
+            assert!(
+                canvas.contains_rect(shown),
+                "the panel {shown:?} stands whole in the canvas {canvas:?} at {size:?}"
+            );
+            let map = window.app.minimap_overlay_rect(&window.ctx);
+            assert!(
+                !draws_the_minimap(&output) && map.is_none(),
+                "the minimap {map:?} covers the panel {shown:?} on the canvas {canvas:?} at {size:?}"
+            );
+        }
+        for size in [[1206.0, 640.0], [1280.0, 800.0]] {
+            let (mut window, panel) = window_with_default_panel(size);
+            let ctx = window.ctx.clone();
+            window.app.reveal_selected_panel(&ctx, panel);
+            let _ = window.frame(Vec::new());
+            let output = window.frame(Vec::new());
+            let (canvas, shown) = (window.app.canvas_rect(&window.ctx), panel_rect(&window, panel));
+            let map = window
+                .app
+                .minimap_overlay_rect(&window.ctx)
+                .unwrap_or_else(|| panic!("the canvas {canvas:?} of {size:?} shows the minimap"));
+            assert!(
+                draws_the_minimap(&output) && canvas.contains_rect(shown) && !map.intersects(shown),
+                "a jump shows the panel {shown:?} whole and clear of the minimap {map:?} at {size:?}"
+            );
+        }
     }
 }

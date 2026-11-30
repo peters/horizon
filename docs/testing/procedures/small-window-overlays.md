@@ -1,0 +1,129 @@
+---
+procedure: small-window-overlays
+feature: The minimap and the work-review card in small candidate windows
+platforms: [linux]
+cost: none
+destructive: no
+secrets: none
+owner: peters
+---
+
+# Small-window overlays test procedure
+
+## 1. Purpose
+
+This procedure makes sure that the minimap leaves a narrow board so it does not
+cover a panel. It also makes sure that **Review work before continuing (1)**
+keeps one compact row for each panel at `800 x 600`.
+
+## 2. Applicability
+
+- Candidate: each candidate that changes `minimap.rs` or `work_resume.rs`.
+- Platforms: Linux, with the fixture.
+- This procedure does not test: detached workspace windows or actual agent
+  continuation runs.
+
+## 3. Equipment and preconditions
+
+- A frozen candidate and its SHA-256.
+- The [fixture](../../../scripts/device-smoke/README.md).
+- A VNC viewer that shows a live view of the isolated desktop.
+- A state path that this task owns.
+
+## 4. Setup
+
+1. Make a synthetic stand-in script `claude` in `<state>/bin/claude` that
+   prints one line and waits on standard input.
+
+   Result: `<state>/bin/claude` is executable and sends nothing to a network.
+
+2. Write a saved session under `<state>/data/home/.horizon/sessions` with one
+   workspace and one `Claude` panel whose `work_resume.enabled` value is `true`.
+
+   Result: The private home holds one restored agent panel without continuation
+   evidence.
+
+3. Start the fixture with `--native-view`, `--saved-session`, `--reuse-state`,
+   `PATH=<state>/bin:/usr/bin:/bin`, the frozen candidate and the state path.
+
+   Result: The fixture prints a manifest with a `vnc_address`.
+
+4. Open that `vnc_address` in a VNC viewer.
+
+   Result: The VNC viewer shows the candidate window with one workspace and one
+   panel on the board.
+
+## 5. Tasks
+
+### 5.1 MAP — The minimap hides on a narrow board and returns on a wide board
+
+1. Set the candidate window size to `1280 x 800`.
+
+   Result: The minimap shows in the lower right corner of the board. The panel
+   has room beside the minimap.
+
+2. Set the candidate window size to `1024 x 640`.
+
+   Result: The board shows no minimap. Nothing covers the workspace header or
+   any part of the panel.
+
+3. Set the candidate window size to `800 x 600`.
+
+   Result: The board shows no minimap.
+
+4. Set the candidate window size to `1280 x 800` again.
+
+   Result: The minimap shows in the lower right corner of the board again. With
+   the default settings, the minimap shows only when the board is at least
+   `996 x 384` points.
+
+### 5.2 BANNER — The work-review card keeps one row for each panel
+
+1. Set the candidate window size to `800 x 600`.
+
+   Result: **Review work before continuing (1)** shows at the top of the board.
+
+2. Examine the row under **Review work before continuing (1)**.
+
+   Result: The panel name, `Automatic continuation is not verified for this
+   session.` and **Resume work** stand on one row. **Resume work** stays at the
+   right end of the row, and the card height fits its heading and one row.
+
+3. Move the pointer onto the shortened reason text that ends with `…`.
+
+   Result: A tooltip shows the full sentence `Automatic continuation is not
+   verified for this session.`.
+
+## 6. Pass criteria
+
+- In task 5.1, the minimap hides at `800 x 600` and `1024 x 640`, and it shows
+  again at `1280 x 800` without covering the panel.
+- In task 5.2, the panel name, the reason text and **Resume work** stay on one
+  row at `800 x 600`, and the tooltip shows the full reason text.
+
+## 7. Cleanup
+
+1. Close the candidate window with the close button of the window manager.
+
+   Result: The candidate and the fixture stop.
+
+2. Close the external VNC viewer.
+
+   Result: The VNC viewer releases its connection.
+
+> **CAUTION:** REMOVE ONLY THE STATE PATH AND THE FROZEN CANDIDATE OF THIS
+> TASK. If you remove another path, another run loses its state.
+
+3. Remove the state path of this task.
+
+   Result: The state path is gone.
+
+4. Remove the frozen candidate of this run.
+
+   Result: The frozen candidate is gone.
+
+## 8. Record of results
+
+If the run must be kept, write a report in `docs/testing/reports/` with
+[the report template](../reports/TEMPLATE.md). If not, put the results in the
+pull request. Keep private evidence out of the repository.
