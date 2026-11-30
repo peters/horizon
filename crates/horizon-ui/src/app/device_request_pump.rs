@@ -25,6 +25,11 @@ use super::HorizonApp;
 /// wake instead of scheduling a redraw Wayland would drop.
 pub(crate) const DEVICE_QUEUE_WAKE_PASS: u64 = u64::MAX;
 
+/// Pass number for an immediate terminal-event wake while the window draws
+/// nothing (`undrawn`). Handled directly on the UI thread without waiting for
+/// eframe's 250 ms repaint fallback.
+pub(crate) const TERMINAL_WAKE_PASS: u64 = u64::MAX - 1;
+
 const IDLE_WAIT: Duration = Duration::from_millis(100);
 const PENDING_WAIT: Duration = Duration::from_millis(50);
 const PERSIST_WAIT_MIN: Duration = Duration::from_millis(200);
@@ -38,6 +43,7 @@ struct InstalledHost {
 
 pub(crate) struct DeviceRequestBridge {
     installed: Mutex<Option<InstalledHost>>,
+    proxy: Mutex<Option<EventLoopProxy<UserEvent>>>,
     /// `None` follows the process runtime root. Tests pin a directory.
     root_override: Option<PathBuf>,
     /// `HorizonHome` root observed by the watcher for window-wake requests.
@@ -86,6 +92,7 @@ impl DeviceRequestBridge {
     fn build(root_override: Option<PathBuf>, home_root: Option<PathBuf>) -> Self {
         Self {
             installed: Mutex::new(None),
+            proxy: Mutex::new(None),
             root_override,
             home_root: Arc::new(Mutex::new(home_root)),
             stop: Arc::new(AtomicBool::new(false)),
@@ -107,7 +114,28 @@ impl DeviceRequestBridge {
                 *home = Some(app.session_store.home().root().to_path_buf());
             }
         }
+        if let Some(proxy) = lock(&self.proxy).clone() {
+            app.pass_at_once(Arc::new(move || {
+                let _ = proxy.send_event(wake_event(TERMINAL_WAKE_PASS));
+            }));
+        }
         *lock(&self.installed) = Some(InstalledHost { app, ctx });
+    }
+
+    /// Runs the undrawn pass requested by a terminal with [`TERMINAL_WAKE_PASS`].
+    pub(crate) fn pass_on_ui_thread(&self) {
+        let mut installed = lock(&self.installed);
+        if let Some(installed) = installed.as_mut() {
+            installed.app.pass_now(&installed.ctx);
+            self.sync_keep_running(&installed.app);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_app<R>(&self, f: impl FnOnce(&mut HorizonApp) -> R) -> R {
+        let mut installed = lock(&self.installed);
+        let installed = installed.as_mut().expect("installed app");
+        f(&mut installed.app)
     }
 
     /// Asks the coordination worker for waiting Device requests, applies the
@@ -195,15 +223,14 @@ impl DeviceRequestBridge {
     }
 
     pub(crate) fn start_watcher(&self, proxy: EventLoopProxy<UserEvent>) {
-        self.spawn_watcher(move || {
-            proxy
-                .send_event(UserEvent::RequestRepaint {
-                    viewport_id: ViewportId::ROOT,
-                    when: Instant::now(),
-                    cumulative_pass_nr: DEVICE_QUEUE_WAKE_PASS,
-                })
-                .is_ok()
-        });
+        *lock(&self.proxy) = Some(proxy.clone());
+        if let Some(installed) = lock(&self.installed).as_ref() {
+            let terminal_proxy = proxy.clone();
+            installed.app.pass_at_once(Arc::new(move || {
+                let _ = terminal_proxy.send_event(wake_event(TERMINAL_WAKE_PASS));
+            }));
+        }
+        self.spawn_watcher(move || proxy.send_event(wake_event(DEVICE_QUEUE_WAKE_PASS)).is_ok());
     }
 
     #[cfg(test)]
@@ -305,14 +332,22 @@ impl eframe::App for BridgeApp {
     }
 }
 
-pub(crate) fn is_device_queue_wake(event: &UserEvent) -> bool {
+fn wake_event(pass: u64) -> UserEvent {
+    UserEvent::RequestRepaint {
+        viewport_id: ViewportId::ROOT,
+        when: Instant::now(),
+        cumulative_pass_nr: pass,
+    }
+}
+
+pub(crate) fn is_wake(event: &UserEvent, pass: u64) -> bool {
     matches!(
         event,
         UserEvent::RequestRepaint {
-            cumulative_pass_nr: DEVICE_QUEUE_WAKE_PASS,
+            cumulative_pass_nr,
             viewport_id,
             ..
-        } if *viewport_id == ViewportId::ROOT
+        } if *cumulative_pass_nr == pass && *viewport_id == ViewportId::ROOT
     )
 }
 
@@ -444,19 +479,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_sentinel_pass_is_a_device_queue_wake() {
-        let wake = UserEvent::RequestRepaint {
-            viewport_id: ViewportId::ROOT,
-            when: Instant::now(),
-            cumulative_pass_nr: DEVICE_QUEUE_WAKE_PASS,
-        };
-        assert!(is_device_queue_wake(&wake));
+    fn only_the_matching_sentinel_pass_is_a_wake() {
+        let device_wake = wake_event(DEVICE_QUEUE_WAKE_PASS);
+        assert!(is_wake(&device_wake, DEVICE_QUEUE_WAKE_PASS));
+        assert!(!is_wake(&device_wake, TERMINAL_WAKE_PASS));
+
+        let terminal_wake = wake_event(TERMINAL_WAKE_PASS);
+        assert!(is_wake(&terminal_wake, TERMINAL_WAKE_PASS));
+        assert!(!is_wake(&terminal_wake, DEVICE_QUEUE_WAKE_PASS));
+
         let repaint = UserEvent::RequestRepaint {
             viewport_id: ViewportId::ROOT,
             when: Instant::now(),
             cumulative_pass_nr: 3,
         };
-        assert!(!is_device_queue_wake(&repaint));
+        assert!(!is_wake(&repaint, DEVICE_QUEUE_WAKE_PASS));
+        assert!(!is_wake(&repaint, TERMINAL_WAKE_PASS));
     }
 
     #[test]

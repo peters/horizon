@@ -50,9 +50,11 @@ see or write the folder.
    the home has a live session lease and neither `--ephemeral`, `--new-session`,
    nor `--blank` was passed. It waits at most `CALLER_WAIT` (`5` seconds),
    cleans up its own files, and exits `0` only on `Answer::Shown`. A window
-   without a held session lease does not claim wake requests. A visible window
-   configured with `Quit` answers `Answer::Refused` (`KEEP_RUNNING_OFF`) so the
-   caller opens its own window.
+   without a confirmed session lease written on disk by the session writer does
+   not hide and does not claim wake requests; if a lease write or heartbeat
+   fails, `holds_session_lease` becomes `false` until a later write succeeds. A
+   visible window configured with `Quit` answers `Answer::Refused`
+   (`KEEP_RUNNING_OFF`) so the caller opens its own window.
 6. **No wake directory I/O on the UI thread.** `has_pending` runs on the
    `DeviceRequestBridge` watcher thread and notifies the UI thread with an
    atomic flag; `claim`, `answer` and `prune` run on the background

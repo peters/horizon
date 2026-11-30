@@ -138,6 +138,12 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   filesystem work outside the UI shutdown path.
 - `local_store.rs` centralizes agent-store environment paths and read-only
   SQLite opening so discovery, validation, and usage reporting agree.
+- `notify.rs` owns desktop notification setting models, panel and workspace
+  name cleaning, and single-line text construction, with rate bounds in
+  `notify/bounds.rs` and off-thread `notify-send` / `osascript` execution in
+  `notify/sink.rs`.
+- `terminal/wake.rs` tracks unread terminal event bits and wakes the UI only
+  on the first unread event while the window draws no frame.
 - Shared domain helpers belong here when both core and UI need them.
 - If a UI feature needs to reconstruct runtime state, sync template-backed
   workspace metadata, or format panel/workspace domain labels, prefer adding a
@@ -228,6 +234,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   - `canvas_drag`: viewport-local ownership for primary drags starting on empty canvas
   - `lifecycle`: frame orchestration and repaint pacing, with application-exit
     ownership and persistence sequencing in `lifecycle/shutdown.rs`
+  - `notify`: desktop-focus observation and grouped desktop notice scheduling
+    for `Attention` transitions from `app/attention.rs`
   - `panel_chrome`: panel titlebar chrome, badges, and rename UI
   - `panels`: panel-area orchestration and body rendering, with gesture and
     context-menu handling and outcome application in `panels/interaction.rs`
@@ -251,6 +259,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     result types in `session/types.rs` and loading/recovery rendering in
     `session/loading.rs`
   - `persistence`: runtime/config save glue
+  - `undrawn`: `eframe::App::logic` background pass for hidden, minimized, or
+    unpresented windows and bounded `TERMINAL_WAKE_PASS` proxy wakes
   - `view`: canvas pan/zoom state, coordinate transforms, and focus-to-bounds helpers
   - `workspace`: workspace frame orchestration and rename/drag UI, with
     paint/render/toolbar helpers split into `workspace/`

@@ -1,6 +1,6 @@
 ---
 procedure: keep-running-when-closed
-feature: Main-window close confirmation, hidden keep-running mode, and second-start wake
+feature: Main-window close modal, hidden keep-running mode, and second-start wake
 platforms: [linux, macos]
 cost: none
 destructive: no
@@ -12,150 +12,148 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure verifies what closing the main window does for all three values
-of `features.when_window_closes` (`Ask`, `Keep Horizon running`, `Quit
-Horizon`), verifies `Menu > Quit Horizon`, verifies waking a hidden window from
-a second `horizon` start, verifies the over-window confirmation when closing all
-panels of a workspace, and verifies that a window without a session lease never
-hides.
+This procedure tests what main-window close does for all three values of
+`features.when_window_closes` (`Ask`, `Keep Horizon running`, and
+`Quit Horizon`). It also tests `Menu > Quit Horizon`, the one-time hide notice,
+terminal query answers while hidden, second-start window wake, workspace panel
+close prompts, and ephemeral windows without a session lease.
 
 ## 2. Applicability
 
-- Candidate: any build with `features.when_window_closes` and `window_wake`.
-- Platforms: Linux on X11, Linux on Wayland, and macOS. On Wayland, window
-  hiding is unsupported, so closing the window exits Horizon without asking.
+- Candidate: any build with `features.when_window_closes`, `window_wake`,
+  `notify`, and `undrawn`.
+- Platforms: Linux on X11, Linux on Wayland, and macOS. On Wayland, window hide
+  is unsupported, so main-window close exits Horizon without a prompt.
 
 ## 3. Safety
 
-> **CAUTION:** Steps that select **End them and quit**, **Quit**, **Quit
-> Horizon**, or **Close all panels** end running terminal and agent programs in
-> Horizon. Run this procedure only in an isolated test home or when no
-> unsaved work is open.
+> **CAUTION:** DO NOT CLICK **End them and quit**, **Quit**, **Quit Horizon**,
+> OR **Close all panels** IN A REAL WORK SESSION. THOSE ACTIONS STOP LOCAL
+> TERMINAL AND AGENT PROGRAMS. RUN THIS PROCEDURE ONLY IN A PRIVATE
+> `HORIZON_HOME`.
 
 ## 4. Equipment and preconditions
 
-- A frozen candidate binary and its SHA-256.
-- An isolated desktop fixture (`scripts/device-smoke/serve.py --native-view`
-  with `--saved-session` for persistent-session steps, and without
-  `--saved-session` for the ephemeral-window step) or a local desktop with a
-  private `HORIZON_HOME`.
+- A frozen candidate `horizon` binary and its SHA-256 digest.
+- An isolated X11 desktop (`Xvfb` and `openbox`) or a local desktop with a
+  private `HORIZON_HOME` and a stand-in `notify-send` log when you test on
+  Linux.
 
 ## 5. Setup
 
-1. Start Horizon with a persistent session (`--saved-session` in the fixture)
-   and open Settings (`Menu > Settings`).
+1. Start Horizon with a saved session in the private `HORIZON_HOME`, then open
+   `Menu > Settings`.
 
-   Result: Under **General > Features**, **When the window is closed** shows
-   three radio options (`Ask`, `Keep Horizon running`, `Quit Horizon`) with
-   **Ask** selected.
+   Result: Under `General > Features`, `When the window is closed` shows three
+   options (`Ask`, `Keep Horizon running`, and `Quit Horizon`) with `Ask`
+   selected.
 
 ## 6. Tasks
 
-### 6.1 KR-1 — Ask mode with no running programs
+### 6.1 KR-1 — Ask mode with zero local programs
 
-1. Close all terminal panels so no local program runs, then click the window
+1. Close all terminal panels so zero local programs run, then click the window
    close button.
 
-   Result: Horizon exits immediately with no dialog.
+   Result: Horizon exits at once with no modal.
 
-### 6.2 KR-2 — Close confirmation with running programs
+### 6.2 KR-2 — Close modal with active programs
 
-1. Start Horizon again with at least one running terminal panel, then click the
-   window close button.
+1. Start Horizon again with one active terminal panel, then click the window
+   close button.
 
-   Result: The window stays open and the **Close Horizon?** modal appears above
-   the toolbar and sidebar, showing the running-program count, accent primary
-   button **Keep running in the background** with its help line, red **End them
-   and quit**, plain **Cancel**, and **Remember this choice**.
+   Result: The window stays open and the `Close Horizon?` modal opens above the
+   toolbar and sidebar with `Keep running in the background`, `End them and
+   quit`, `Cancel`, and `Remember this choice`.
 
-2. Press `Escape` (or click **Cancel** or outside the modal).
+2. Press `Escape`.
 
    Result: The modal closes, the window stays open, and the terminal program
-   keeps running.
+   stays alive.
 
-### 6.3 KR-3 — Keep running hidden and wake on second start
+### 6.3 KR-3 — Hide notice, hidden terminal query answer, and wake on second start
 
-1. Click the window close button again and press `Enter` (or click **Keep
-   running in the background**).
+1. Click the window close button again and press `Enter`.
 
-   Result: The main window hides while the Horizon process and its terminal
-   programs remain running.
+   Result: The main window hides, the Horizon process stays alive, and one
+   desktop notice states `Horizon keeps running. Start Horizon again to show
+   its window, and choose Quit Horizon in its menu to end it.`
 
-2. Launch `horizon` a second time against the same `HORIZON_HOME`.
+2. Send a cursor-position query (`ESC [ 6 n`) from a program in the hidden
+   terminal panel.
+
+   Result: Horizon answers the terminal query within 250 ms while the window
+   stays hidden.
+
+3. Start `horizon` a second time with the same `HORIZON_HOME`.
 
    Result: The second process prints `Horizon shows its window.` and exits with
-   status `0`. The hidden main window reappears and raises to the front with
-   the terminal program still running.
+   code `0`. The main window shows and takes focus with the terminal panel
+   intact.
 
-### 6.4 KR-4 — Remember this choice and Settings radio values
+4. Hide the main window a second time in the same Horizon run.
 
-1. Close the main window, check **Remember this choice**, and click **Keep
-   running in the background**. Wake the window with a second start and open
-   Settings.
+   Result: The main window hides and sends no second keep-running hide notice.
 
-   Result: **When the window is closed** is now set to **Keep Horizon running**.
-   Closing the window hides immediately without asking.
+### 6.4 KR-4 — Remember choice and Settings values
 
-2. Switch **When the window is closed** to **Quit Horizon** and save. Close the
-   main window while a terminal program runs.
+1. Wake the window, click the window close button, select `Remember this
+   choice`, and click `Keep running in the background`. Wake the window again
+   and open Settings.
 
-   Result: Horizon exits immediately without showing a dialog.
+   Result: `When the window is closed` shows `Keep Horizon running`, and later
+   window closes hide without a modal.
+
+2. Select `Quit Horizon`, click `Save`, and close the main window while a
+   terminal program runs.
+
+   Result: Horizon exits at once with no modal.
 
 ### 6.5 KR-5 — Menu Quit Horizon
 
-1. Start Horizon with a running terminal panel, open **Menu**, and click **Quit
-   Horizon**.
+1. Start Horizon with an active terminal panel, open `Menu`, and click `Quit
+   Horizon`.
 
-   Result: The modal shows `End 1 program and quit?` (or the running count),
-   red **Quit**, and plain **Cancel** (no **Keep running** button). Pressing
-   `Enter` does nothing; clicking **Quit** ends Horizon.
+   Result: The modal shows `End 1 program and quit?`, red `Quit`, and plain
+   `Cancel`. `Enter` does not quit; `Quit` stops Horizon.
 
-### 6.6 KR-6 — Ephemeral window without a session lease
+### 6.6 KR-6 — Window without a confirmed session lease
 
-1. Start Horizon with `--ephemeral` and a running terminal panel. Open Settings
-   and inspect **When the window is closed**.
+1. Start Horizon with `--ephemeral` and an active terminal panel, then open
+   Settings.
 
-   Result: **Keep Horizon running** is disabled with the explanation that this
-   window cannot be shown again by a new start. Any previously saved setting
-   remains unchanged.
+   Result: `Keep Horizon running` is disabled with the note that a new start
+   cannot show this window again. The stored setting value does not change.
 
-2. Close the main window while the terminal program runs.
+2. Click the window close button while the terminal program runs.
 
-   Result: The **Close Horizon?** modal shows only **End them and quit** and
-   **Cancel** (no **Keep running in the background** or **Remember this
-   choice**), and pressing `Enter` does nothing.
+   Result: The `Close Horizon?` modal shows only `End them and quit` and
+   `Cancel`, and `Enter` does not quit.
 
-### 6.7 KR-7 — Close all panels confirmation
+### 6.7 KR-7 — Close all panels modal
 
-1. Right-click a workspace with one or more panels in the sidebar and click
-   **Close All Panels**.
+1. Open the context menu of a workspace with panels in the sidebar and click
+   `Close All Panels`.
 
-   Result: An over-window modal asks `Close N panels in <name>?` above the
-   toolbar and sidebar. Clicking **Cancel** or pressing `Escape` keeps all
-   panels open; clicking **Close all panels** closes them.
+   Result: An over-window modal asks `Close N panels in <name>?`. `Escape`
+   keeps every panel open; `Close all panels` closes them.
 
 ## 7. Pass criteria
 
-- 6.1 exits without asking when zero local programs run.
-- 6.2 shows the **Close Horizon?** modal above chrome and cancels cleanly on
-  `Escape`/Cancel/backdrop.
-- 6.3 hides the window on `Enter`, keeps terminals alive, and restores the
-  window cleanly on a second `horizon` start (`Horizon shows its window.`, exit
-  status `0`).
-- 6.4 persists **Remember this choice** and honors **Keep Horizon running** and
-  **Quit Horizon**.
-- 6.5 asks on **Menu > Quit Horizon** while programs run and never quits on
-  `Enter`.
-- 6.6 prevents `--ephemeral` windows from hiding or selecting **Keep Horizon
-  running** while preserving the stored preference.
-- 6.7 confirms **Close All Panels** over the window without destroying panels on
-  `Escape` or `Enter`.
+- Every task from 6.1 through 6.7 produces its stated result.
+- The first hide of a run sends one hide notice, and a second hide of the same
+  run sends none.
+- Hidden terminal panels receive answers to terminal queries without a visible
+  frame.
+- Windows without a confirmed session lease on disk never hide.
 
 ## 8. Cleanup
 
-1. Quit the test Horizon process and stop the isolated desktop fixture.
+1. Quit the test Horizon process and stop the isolated desktop processes.
+
+   Result: All test processes exit and the session lease file is removed.
 
 ## 9. Record of results
 
-Record test evidence in the pull request body (or under `docs/testing/reports/`
-for retained runs).
+Record test evidence in the pull request body, or write a report in
+`docs/testing/reports/` when the run must be kept.

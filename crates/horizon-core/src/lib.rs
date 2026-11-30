@@ -15,6 +15,7 @@ mod horizon_home;
 mod layout;
 mod local_store;
 pub mod machines_file;
+pub mod notify;
 mod open_files;
 mod opencode_paths;
 mod panel;
@@ -37,14 +38,14 @@ mod workspace;
 
 pub use agents::{
     AgentDefinition, AgentIntegrationKind, AgentPromptMode, AgentResumeMode, AgentSessionValidationMode, AgentStatus,
-    agent_definition, all_agent_kinds, is_agent_working_line,
+    WORKING_STALE_AFTER, agent_definition, all_agent_kinds, is_agent_working_line,
 };
 pub use alacritty_terminal::index::Side as TerminalSide;
 pub use alacritty_terminal::selection::SelectionType;
 pub use attention::{Attention, AttentionBoard, AttentionTarget, Waiting, current_unix_millis, next_attention_target};
 pub use board::{
-    Board, ForcedBrowserShutdownStatus, OrphanedRemoteHold, ShutdownProgress, WorkspaceAlignment, WorkspaceDockSide,
-    WorkspaceLayout,
+    Board, BoardProcessOutput, ForcedBrowserShutdownStatus, OrphanedRemoteHold, ShutdownProgress, WorkspaceAlignment,
+    WorkspaceDockSide, WorkspaceLayout,
 };
 pub use config::{
     AppearanceConfig, AppearanceTheme, BrowserHostConfig, Config, FeaturesConfig, OverlaysConfig, PresetConfig,
@@ -55,6 +56,7 @@ pub use device::{DeviceInput, DevicePanelState, DeviceViewTarget};
 pub use error::{Error, Result};
 pub use horizon_home::{HorizonHome, HorizonHomeError, browser_mcp_executable};
 pub use local_store::{codex_home_dir, grok_home_dir, user_home_dir};
+pub use notify::{Change, ChangeKind, Notice, NotificationSetting};
 pub use open_files::{OpenFileLimit, raise_limit};
 pub use panel::{
     CloudWait, DEFAULT_PANEL_SIZE, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId, PanelKind, PanelLayout,
@@ -84,7 +86,7 @@ pub use session_store::{
 };
 pub use shortcuts::{AppShortcuts, ShortcutBinding, ShortcutKey, ShortcutModifiers};
 pub use ssh::{DiscoveredSshHost, SshConnection, SshConnectionStatus, discover_ssh_hosts};
-pub use terminal::{ClipboardTarget, ClipboardWrite, Terminal, open_url};
+pub use terminal::{ClipboardTarget, ClipboardWrite, OutputWake, Terminal, Wake, open_url};
 pub use transcript::PanelTranscript;
 pub use util::truncate_chars;
 pub use view::{CanvasViewState, DEFAULT_CANVAS_ZOOM, MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM, clamp_canvas_zoom};

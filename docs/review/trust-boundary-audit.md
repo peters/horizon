@@ -139,6 +139,21 @@ guarantee that the code gives, and what the code does not guarantee.
   - Does not guarantee: one `read_dir`, `metadata` or open on a mount that hangs
     can block that background thread; a file swapped for a pipe between its
     check and its open can still be opened; a checkout can claim any origin.
+- [`desktop-notifications`](trust-boundaries/desktop-notifications.md)
+  - Untrusted: agent-controlled terminal titles and user-supplied panel or
+    workspace names passed into desktop notifications.
+  - Guarantees: direct `Command::new` execution of `notify-send` or `osascript`
+    with no shell, `--` option termination (and `argv` parameter passing in
+    AppleScript), control-character removal and `MAX_NAME_CHARS` (`60`) length
+    cap, `&`/`<`/`>` markup escaping on Linux, no prompt/tool/transcript text,
+    focus suppression plus `GROUP` (`2` s), `SPACING` (`2` s) and `CAPACITY`
+    (`20` per `600` s) rate bounds with `SILENCE` cap, and off-UI-thread
+    execution with a minimal environment and `BOUND` (`5` s) kill/reap
+    timeout.
+  - Does not guarantee: whether the desktop notification daemon displays or
+    mutes the notice, literal `&amp;`/`&lt;`/`&gt;` display on non-markup Linux
+    servers, truthfulness of agent-chosen titles within `60` chars, or notices
+    sent directly by other same-user processes.
 - [`device-panel`](trust-boundaries/device-panel.md) (added after this audit,
   with #2084)
   - Untrusted: the `device_panel` requests of a caller (`endpoint`, `ssh` route,

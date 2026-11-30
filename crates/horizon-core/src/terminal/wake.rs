@@ -1,0 +1,139 @@
+//! Terminal wake state for drawn keystroke echoes and undrawn window passes.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+
+/// Why a terminal asks for the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wake {
+    /// The echo of a key press of a person arrived, which the next frame shows.
+    Echo,
+    /// The program sent an event that the window reads: output, a question,
+    /// a title, a status or its end. A frame reads it on its poll, so only a
+    /// window that draws no frame needs this wake.
+    Event,
+}
+
+/// The callback that asks the window for the frame that shows new output, or
+/// for the pass that reads an event.
+pub type OutputWake = Arc<dyn Fn(Wake) + Send + Sync>;
+
+/// One terminal's share of that callback, whether an echo still waits, and
+/// whether an event waits that the window did not read.
+#[derive(Default)]
+pub(crate) struct OutputWakeState {
+    drawn: AtomicBool,
+    armed: AtomicBool,
+    unread: AtomicBool,
+    callback: OnceLock<OutputWake>,
+}
+
+impl OutputWakeState {
+    /// Takes the wake of the window. The first callback stays, because a panel
+    /// keeps the viewport that drew it.
+    pub(crate) fn attach(&self, wake: &OutputWake) {
+        if self.callback.get().is_none() && self.callback.set(Arc::clone(wake)).is_ok() && self.unread() {
+            // An event arrived before the terminal had a wake to call.
+            wake(Wake::Event);
+        }
+    }
+
+    /// The program sent an event that the window reads. The first one since
+    /// the window read the terminal asks, and the later ones wait with it.
+    pub(crate) fn wake_on_event(&self) {
+        if !self.unread.swap(true, Ordering::AcqRel)
+            && let Some(wake) = self.callback.get()
+        {
+            wake(Wake::Event);
+        }
+    }
+
+    /// Whether an event waits that the window did not read.
+    pub(crate) fn unread(&self) -> bool {
+        self.unread.load(Ordering::Acquire)
+    }
+
+    /// The window reads the events now, and says so before it takes them.
+    pub(crate) fn note_read(&self) {
+        self.unread.store(false, Ordering::Release);
+    }
+
+    /// Output arrived from the PTY while an echo was armed for a drawn panel.
+    pub(crate) fn wake_on_output(&self) {
+        if !self.armed.swap(false, Ordering::AcqRel) || !self.drawn.load(Ordering::Acquire) {
+            return;
+        }
+        if let Some(wake) = self.callback.get() {
+            wake(Wake::Echo);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_drawn(&self, drawn: bool) {
+        self.drawn.store(drawn, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn arm(&self) {
+        if self.drawn.load(Ordering::Acquire) {
+            self.armed.store(true, Ordering::Release);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::{OutputWake, OutputWakeState, Wake};
+
+    fn counting_wake() -> (Arc<AtomicUsize>, OutputWake) {
+        let count = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&count);
+        let wake: OutputWake = Arc::new(move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+        (count, wake)
+    }
+
+    #[test]
+    fn unread_events_coalesce_until_read_and_fire_on_late_attach() {
+        let state = OutputWakeState::default();
+        state.wake_on_event();
+        assert!(state.unread());
+
+        let (count, wake) = counting_wake();
+        state.attach(&wake);
+        assert_eq!(count.load(Ordering::Relaxed), 1, "late attach reports waiting event");
+
+        state.wake_on_event();
+        assert_eq!(count.load(Ordering::Relaxed), 1, "coalesced until note_read");
+
+        state.note_read();
+        assert!(!state.unread());
+        state.wake_on_event();
+        assert_eq!(count.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn echo_wake_fires_once_when_drawn_and_armed() {
+        let state = OutputWakeState::default();
+        let (count, wake) = counting_wake();
+        let echo_seen = Arc::new(AtomicUsize::new(0));
+        let echo_counter = Arc::clone(&echo_seen);
+        let typed_wake: OutputWake = Arc::new(move |cause| {
+            if cause == Wake::Echo {
+                echo_counter.fetch_add(1, Ordering::Relaxed);
+            }
+            wake(cause);
+        });
+        state.attach(&typed_wake);
+        state.set_drawn(true);
+        state.arm();
+        state.wake_on_output();
+        state.wake_on_output();
+        assert_eq!(echo_seen.load(Ordering::Relaxed), 1);
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+    }
+}

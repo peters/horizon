@@ -1,5 +1,5 @@
 use egui::Ui;
-use horizon_core::{AppearanceTheme, Config, WindowCloseSetting};
+use horizon_core::{AppearanceTheme, Config, NotificationSetting, WindowCloseSetting};
 
 use crate::theme;
 
@@ -8,13 +8,19 @@ use crate::theme;
 pub(super) const CANNOT_HIDE: &str =
     "This window cannot be shown again by a new start, so it cannot keep running hidden.";
 
+#[derive(Clone, Copy)]
+pub(super) struct GeneralView<'a> {
+    pub(super) cannot_hide_window: bool,
+    pub(super) missing_notification_program: Option<&'a str>,
+}
+
 /// Render the General settings tab: window dimensions, feature toggles,
 /// and overlay sizes.  Returns `true` when any value was modified.
-pub(super) fn render(ui: &mut Ui, config: &mut Config, cannot_hide_window: bool) -> bool {
+pub(super) fn render(ui: &mut Ui, config: &mut Config, view: GeneralView<'_>) -> bool {
     let mut changed = false;
     changed |= render_window_section(ui, config);
     changed |= render_appearance_section(ui, config);
-    changed |= render_features_section(ui, config, cannot_hide_window);
+    changed |= render_features_section(ui, config, view);
     changed |= render_overlays_section(ui, config);
     changed
 }
@@ -101,7 +107,7 @@ fn render_appearance_section(ui: &mut Ui, config: &mut Config) -> bool {
     changed
 }
 
-fn render_features_section(ui: &mut Ui, config: &mut Config, cannot_hide_window: bool) -> bool {
+fn render_features_section(ui: &mut Ui, config: &mut Config, view: GeneralView<'_>) -> bool {
     let mut changed = false;
     super::section_heading(ui, "Features");
     super::section_card(ui, |ui| {
@@ -131,7 +137,10 @@ fn render_features_section(ui: &mut Ui, config: &mut Config, cannot_hide_window:
         );
 
         ui.add_space(10.0);
-        changed |= render_window_close_row(ui, config, cannot_hide_window);
+        changed |= render_window_close_row(ui, config, view.cannot_hide_window);
+
+        ui.add_space(10.0);
+        changed |= render_notification_row(ui, config, view);
     });
     changed
 }
@@ -158,6 +167,33 @@ fn render_window_close_row(ui: &mut Ui, config: &mut Config, cannot_hide: bool) 
     );
     if cannot_hide {
         super::dim_label(ui, CANNOT_HIDE);
+    }
+    changed
+}
+
+fn render_notification_row(ui: &mut Ui, config: &mut Config, view: GeneralView<'_>) -> bool {
+    let mut changed = false;
+    ui.label(
+        egui::RichText::new("Desktop notifications")
+            .color(theme::FG_SOFT())
+            .size(12.0),
+    );
+    for setting in NotificationSetting::VALUES {
+        changed |= ui
+            .radio_value(
+                &mut config.features.notifications,
+                setting,
+                egui::RichText::new(setting.label()).color(theme::FG()).size(12.0),
+            )
+            .changed();
+    }
+    super::dim_label(
+        ui,
+        "One notification when an agent needs you or is done, while no Horizon window has the focus. \
+         The sidebar still shows every state.",
+    );
+    if let Some(sentence) = view.missing_notification_program {
+        super::dim_label(ui, sentence);
     }
     changed
 }

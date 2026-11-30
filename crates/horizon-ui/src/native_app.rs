@@ -357,10 +357,15 @@ impl ApplicationHandler<UserEvent> for KeyboardAwareApp<'_> {
         }
         #[cfg(target_os = "linux")]
         self.drain_pinch(event_loop);
-        // Not a repaint. Claiming here runs while Wayland is withholding
-        // `RedrawRequested` for an unpresented surface.
-        if crate::app::is_device_queue_wake(&event) {
+        // Not a repaint. Claiming or running an undrawn terminal pass here
+        // runs while Wayland is withholding `RedrawRequested` for an
+        // unpresented surface or while the window is hidden or minimized.
+        if crate::app::is_wake(&event, crate::app::DEVICE_QUEUE_WAKE_PASS) {
             self.device_requests.poll_on_ui_thread();
+            return;
+        }
+        if crate::app::is_wake(&event, crate::app::TERMINAL_WAKE_PASS) {
+            self.device_requests.pass_on_ui_thread();
             return;
         }
         self.inner.user_event(event_loop, event);

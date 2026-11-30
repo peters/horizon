@@ -223,6 +223,7 @@ impl HorizonApp {
         let configuration = true;
         let config_path = self.config_path.display().to_string();
         let cannot_hide_window = !self.can_hide_main_window();
+        let missing_notification_program = self.notifications.missing_program_sentence();
         let panel_state = PanelState {
             config_path: &config_path,
             status_text: &status_text,
@@ -230,7 +231,10 @@ impl HorizonApp {
             is_valid,
             has_changes,
             configuration,
-            cannot_hide_window,
+            general_view: general::GeneralView {
+                cannot_hide_window,
+                missing_notification_program: missing_notification_program.as_deref(),
+            },
         };
 
         #[cfg(target_os = "linux")]
@@ -493,7 +497,7 @@ struct PanelState<'a> {
     is_valid: bool,
     has_changes: bool,
     configuration: bool,
-    cannot_hide_window: bool,
+    general_view: general::GeneralView<'a>,
 }
 
 fn render_settings_panel(
@@ -560,7 +564,7 @@ fn render_settings_panel(
                     credentials,
                     allocations,
                     available,
-                    panel_state.cannot_hide_window,
+                    panel_state.general_view,
                 ),
             }
             action
@@ -575,7 +579,7 @@ fn render_gui_tab(
     credentials: &mut CredentialWorkbench,
     allocations: &mut horizon_core::browser::remote_recovery::RemoteAllocations,
     available: Vec2,
-    cannot_hide_window: bool,
+    general_view: general::GeneralView<'_>,
 ) {
     let SettingsEditor {
         editing_config,
@@ -599,7 +603,7 @@ fn render_gui_tab(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let changed = match tab {
-                SettingsTab::General => general::render(ui, config, cannot_hide_window),
+                SettingsTab::General => general::render(ui, config, general_view),
                 SettingsTab::Shortcuts => shortcuts::render(ui, config),
                 SettingsTab::Presets => presets::render(ui, config),
                 SettingsTab::RemoteBrowsers => {

@@ -277,6 +277,7 @@ fn failed_startup_bootstrap_keeps_a_slow_repaint() {
 fn failed_startup_bootstrap_refreshes_a_persistent_session_lease() {
     let ctx = Context::default();
     let (temp, mut app, _runtime_path) = test_persistent_recovery_app(RuntimeState::default());
+    crate::app::test_support::wait_for_lease_writes(&mut app);
     let session_id = app
         .active_session
         .as_ref()
@@ -299,6 +300,7 @@ fn failed_startup_bootstrap_refreshes_a_persistent_session_lease() {
             assert!(!app.prepare_startup_bootstrap(ui));
         })
         .discard_textures();
+    crate::app::test_support::wait_for_lease_writes(&mut app);
 
     let after: SessionLease = serde_yaml::from_str(&std::fs::read_to_string(lease_path).expect("read refreshed lease"))
         .expect("parse refreshed lease");

@@ -5,6 +5,7 @@ mod replay;
 mod resize;
 mod selection;
 mod support;
+mod wake;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -35,6 +36,8 @@ use self::resize::{queue_debounced_pty_resize, should_debounce_pty_resize};
 use self::support::default_terminal_rgb;
 pub use self::support::open_url;
 use self::support::{ColorLookup, current_cwd_for_pid, replay_terminal_bytes};
+use self::wake::OutputWakeState;
+pub use self::wake::{OutputWake, Wake};
 
 type TerminalPty = tty::Pty;
 
@@ -117,6 +120,7 @@ impl RuntimeTitle {
 #[derive(Clone)]
 struct TerminalEventProxy {
     event_tx: mpsc::Sender<Event>,
+    output_wake: Arc<OutputWakeState>,
     /// Forwards only `Event::Exit`, for a scratch grid whose other events describe
     /// output nobody sees.
     exit_only: bool,
@@ -131,17 +135,19 @@ struct TerminalSshTrust {
 }
 
 impl TerminalEventProxy {
-    fn new(event_tx: mpsc::Sender<Event>, ssh_trust: TerminalSshTrust) -> Self {
+    fn new(event_tx: mpsc::Sender<Event>, output_wake: Arc<OutputWakeState>, ssh_trust: TerminalSshTrust) -> Self {
         Self {
             event_tx,
+            output_wake,
             exit_only: false,
             _ssh_trust: ssh_trust,
         }
     }
 
-    fn exit_only(event_tx: mpsc::Sender<Event>) -> Self {
+    fn exit_only(event_tx: mpsc::Sender<Event>, output_wake: Arc<OutputWakeState>) -> Self {
         Self {
             event_tx,
+            output_wake,
             exit_only: true,
             _ssh_trust: TerminalSshTrust::default(),
         }
@@ -153,7 +159,12 @@ impl EventListener for TerminalEventProxy {
         if self.exit_only && !matches!(event, Event::Exit) {
             return;
         }
+        if matches!(event, Event::Wakeup) {
+            self.output_wake.wake_on_output();
+        }
         let _ = self.event_tx.send(event);
+        // The event is in the channel before the wake that asks for its reader.
+        self.output_wake.wake_on_event();
     }
 }
 
@@ -190,6 +201,7 @@ pub struct Terminal {
     pub(crate) work_continuation: crate::agent_work::WorkContinuation,
     shutdown_complete: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) work_owner: Option<Arc<crate::agent_work::WorkOwner>>,
+    output_wake: Arc<OutputWakeState>,
     term: Arc<FairMutex<Term<TerminalEventProxy>>>,
     event_sender: EventLoopSender,
     event_rx: mpsc::Receiver<Event>,
@@ -527,7 +539,11 @@ mod tests {
         Arc::new(FairMutex::new(Term::new(
             config,
             &dimensions,
-            TerminalEventProxy::new(event_tx, TerminalSshTrust::default()),
+            TerminalEventProxy::new(
+                event_tx,
+                Arc::new(super::OutputWakeState::default()),
+                TerminalSshTrust::default(),
+            ),
         )))
     }
 

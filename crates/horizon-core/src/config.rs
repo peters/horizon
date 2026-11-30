@@ -252,6 +252,7 @@ pub struct FeaturesConfig {
     pub organize_workspaces_on_session_load: bool,
     pub sidebar_accordion: bool,
     pub when_window_closes: crate::WindowCloseSetting,
+    pub notifications: crate::notify::NotificationSetting,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

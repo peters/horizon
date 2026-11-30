@@ -182,8 +182,8 @@ impl HorizonApp {
         }
         let _ = self.drain_panel_output();
         let _ = self.auto_save_runtime_state();
-        self.flush_session_saves_for_exit();
         self.release_active_session_lease();
+        self.flush_session_saves_for_exit();
     }
 
     /// Queues the last save once, then holds the exit on each frame until the session
@@ -198,6 +198,7 @@ impl HorizonApp {
             // is known to be finished.
             let _ = self.drain_panel_output();
             let _ = self.auto_save_runtime_state();
+            self.release_active_session_lease();
             *self.exit_save_deadline.insert(Instant::now() + MAX_SHUTDOWN_WAIT)
         };
         if !self.session_store.runtime_states_pending() {

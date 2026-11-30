@@ -21,6 +21,7 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::panel::{Panel, PanelId, PanelKind, PanelOptions, PanelProcessActivity, PanelProcessOutput};
 use crate::runtime_state::{PanelState, RuntimeState};
+use crate::terminal::{OutputWake, Terminal};
 use crate::workspace::{Workspace, WorkspaceId};
 
 const PANEL_CHROME_PAD: f32 = 8.0;
@@ -113,6 +114,8 @@ pub struct Board {
     hidden_for_disposal: HashSet<PanelId>,
     pub focused: Option<PanelId>,
     pub active_workspace: Option<WorkspaceId>,
+    /// Window wake callback shared with every terminal panel on the board.
+    output_wake: Option<OutputWake>,
     next_panel_id: u64,
     next_workspace_id: u64,
 }
@@ -147,6 +150,7 @@ impl Board {
             hidden_for_disposal: HashSet::new(),
             focused: None,
             active_workspace: None,
+            output_wake: None,
             next_panel_id: 1,
             next_workspace_id: 1,
         }
@@ -318,7 +322,11 @@ impl Board {
             .iter_mut()
             .find(|p| p.id == id)
             .ok_or_else(|| Error::Pty(format!("panel {} not found", id.0)))?;
-        panel.restart()
+        panel.restart()?;
+        if let Some(wake) = &self.output_wake {
+            panel.attach_output_wake(wake);
+        }
+        Ok(())
     }
 
     pub fn shutdown_terminal_panels(&mut self) {
@@ -474,26 +482,57 @@ impl Board {
         }
     }
 
+    /// Attaches the window wake callback to all terminal panels and retains it
+    /// for panels created later in this session.
+    pub fn attach_output_wake(&mut self, wake: &OutputWake) {
+        self.output_wake = Some(Arc::clone(wake));
+        for panel in &self.panels {
+            panel.attach_output_wake(wake);
+        }
+    }
+
     /// Drain pending output from all panels. Returns `true` if any panel had activity.
     #[profiling::function]
     pub fn process_output(&mut self) -> BoardProcessOutput {
         self.sweep_retired_browser_shutdowns();
+        self.process_panels(false)
+    }
+
+    /// Takes the events of the terminals whose program sent one, for a window
+    /// that draws no frame. A panel with no event costs one load. A copy that
+    /// a program asked for stays with its terminal until a frame takes it, so
+    /// nothing reaches the clipboard here.
+    pub fn process_unread_output(&mut self) -> BoardProcessOutput {
+        self.process_panels(true)
+    }
+
+    fn process_panels(&mut self, unread_only: bool) -> BoardProcessOutput {
         let mut output = BoardProcessOutput::default();
         for panel in &mut self.panels {
-            let panel_output: PanelProcessOutput = panel.process_output();
+            if unread_only && !panel.terminal().is_some_and(Terminal::has_unread_event) {
+                continue;
+            }
+            let panel_output: PanelProcessOutput = panel.process_output_with(!unread_only);
             output.activity.terminal |= panel_output.activity.terminal;
             output.activity.browser |= panel.visible && panel_output.activity.browser;
             output.activity.answered_query |= panel_output.activity.answered_query;
             output.cwd_changed |= panel_output.cwd_changed;
             output.persisted_state_changed |= panel_output.persisted_state_changed;
-            if let Some(terminal) = panel.terminal_mut() {
+            if !unread_only && let Some(terminal) = panel.terminal_mut() {
                 self.pending_clipboard_writes.extend(terminal.take_clipboard_writes());
+            }
+            if unread_only && panel.kind.is_agent() && panel_output.activity.terminal {
+                panel.agent_status = panel.detect_agent_status();
             }
         }
         // Working-status refresh runs every frame: the per-panel check is a
         // cheap timestamp compare for quiet panels, and the screen scan only
         // happens for panels with new output this frame.
-        self.update_agent_status();
+        if unread_only {
+            self.expire_stale_agent_status();
+        } else {
+            self.update_agent_status();
+        }
         output
     }
 

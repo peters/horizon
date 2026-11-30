@@ -34,6 +34,8 @@ struct AppBootstrap {
     config_last_mtime: Option<std::time::SystemTime>,
     shortcuts: AppShortcuts,
     action_commands_cache: Vec<CommandEntry>,
+    output_wake: horizon_core::OutputWake,
+    undrawn: super::undrawn::Undrawn,
 }
 
 impl HorizonApp {
@@ -45,14 +47,16 @@ impl HorizonApp {
         startup: StartupDecision,
         observed_keyboard_inputs: input::ObservedKeyboardInputs,
     ) -> Self {
-        Self::new_with_egui_context(
+        let mut app = Self::new_with_egui_context(
             &cc.egui_ctx,
             config,
             config_path,
             session_store,
             startup,
             observed_keyboard_inputs,
-        )
+        );
+        app.notifications.use_desktop_sink();
+        app
     }
 
     pub(super) fn new_with_egui_context(
@@ -67,11 +71,14 @@ impl HorizonApp {
         let action_commands_cache = command_registry::action_commands(&shortcuts, util::primary_shortcut_label());
         pin_chrome_to_native_display_scale(egui_ctx);
         egui_ctx.set_fonts(configure_fonts());
-        let board = Board::new();
+        let mut board = Board::new();
         let resolved_theme = theme::resolve_theme(config.appearance.theme, egui_ctx.system_theme());
         theme::set_theme(resolved_theme);
 
         let config_last_mtime = super::util::settings_mtime(&config_path);
+        let undrawn = super::undrawn::Undrawn::default();
+        let output_wake = undrawn.wake(egui_ctx);
+        board.attach_output_wake(&output_wake);
 
         let bootstrap = AppBootstrap {
             config_path,
@@ -82,6 +89,8 @@ impl HorizonApp {
             config_last_mtime,
             shortcuts,
             action_commands_cache,
+            output_wake,
+            undrawn,
         };
         let mut app = Self::initial_state(config, bootstrap);
         app.restore_saved_session_deletion_notice();
@@ -107,6 +116,8 @@ impl HorizonApp {
             config_last_mtime,
             shortcuts,
             action_commands_cache,
+            output_wake,
+            undrawn,
         }: AppBootstrap,
     ) -> Self {
         let attention = super::attention::AttentionState::new(session_store.home().root());
@@ -127,6 +138,8 @@ impl HorizonApp {
             canvas_grid_cache: CanvasGridCache::default(),
             canvas_backdrop_cache: super::canvas_backdrop::BackdropCache::default(),
             frame_stats: FrameStats::default(),
+            output_wake, undrawn,
+            notifications: super::notify::Notifications::default(),
             workspace_screen_rects: Vec::new(),
             fullscreen_panel: None, held_navigation_keys: Vec::new(),
             sidebar_visible: true,

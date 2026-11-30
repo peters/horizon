@@ -1,7 +1,8 @@
 use super::{
-    Arc, AtomicUsize, Cow, Duration, Error, EventLoop, FairMutex, Msg, Ordering, PendingClipboard, PtyOptions,
-    ReplayRestoreState, Result, Shell, Term, Terminal, TerminalDimensions, TerminalEventProxy, TerminalSpawnOptions,
-    TerminalSshTrust, WindowSize, drain_replay_events, mpsc, replay_terminal_bytes, term, tty,
+    Arc, AtomicUsize, Cow, Duration, Error, EventLoop, FairMutex, Msg, Ordering, OutputWake, OutputWakeState,
+    PendingClipboard, PtyOptions, ReplayRestoreState, Result, Shell, Term, Terminal, TerminalDimensions,
+    TerminalEventProxy, TerminalSpawnOptions, TerminalSshTrust, WindowSize, drain_replay_events, mpsc,
+    replay_terminal_bytes, term, tty,
 };
 
 impl Terminal {
@@ -48,7 +49,8 @@ impl Terminal {
         };
         let replay_bytes = options.replay_bytes;
         let (event_tx, event_rx) = mpsc::channel();
-        let event_loop_proxy = TerminalEventProxy::new(event_tx, trust);
+        let output_wake = Arc::new(OutputWakeState::default());
+        let event_loop_proxy = TerminalEventProxy::new(event_tx, Arc::clone(&output_wake), trust);
         let term_proxy = event_loop_proxy.clone();
 
         // A terminal holds files, so the limit allows one before it starts.
@@ -82,7 +84,7 @@ impl Terminal {
                     ..term::Config::default()
                 },
                 &dimensions,
-                TerminalEventProxy::exit_only(event_loop_proxy.event_tx.clone()),
+                TerminalEventProxy::exit_only(event_loop_proxy.event_tx.clone(), Arc::clone(&output_wake)),
             ))),
         };
         let event_loop = EventLoop::new(pty_term, event_loop_proxy, pty, true, false)
@@ -94,6 +96,7 @@ impl Terminal {
             work_owner: None,
             shutdown_complete: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             work_continuation: crate::agent_work::WorkContinuation::default(),
+            output_wake,
             term,
             event_sender,
             event_rx,
@@ -121,6 +124,19 @@ impl Terminal {
     #[must_use]
     pub fn pending_work_resume(&self) -> Option<crate::agent_work::AskReason> {
         self.work_continuation.pending()
+    }
+
+    /// Attaches the window wake callback so new terminal events can schedule an
+    /// undrawn pass when the window draws no frame.
+    pub fn attach_output_wake(&self, wake: &OutputWake) {
+        self.output_wake.attach(wake);
+    }
+
+    /// Whether the program sent an event that [`Self::process_events`] did not
+    /// take yet: output, a question, a title, or its end.
+    #[must_use]
+    pub fn has_unread_event(&self) -> bool {
+        self.output_wake.unread()
     }
 
     pub fn write_input(&self, bytes: &[u8]) {
