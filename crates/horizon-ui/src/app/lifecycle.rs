@@ -35,6 +35,10 @@ impl HorizonApp {
             self.theme_applied = true;
             self.panel_render_caches.terminal_grid_cache.clear();
             self.canvas_grid_cache = CanvasGridCache::default();
+            self.canvas_backdrop_cache.forget();
+            for detached in self.detached_workspaces.values_mut() {
+                detached.canvas_backdrop_cache.forget();
+            }
             for state in self.panel_render_caches.browser_ui_state.values_mut() {
                 state.reset_rendering();
             }
@@ -304,7 +308,8 @@ impl HorizonApp {
         self.render_toolbar(ui);
         self.render_work_resume_banner(ui);
         self.render_sidebar(ui);
-        self.render_canvas(ui);
+        let canvas_origin = self.canvas_rect(ui.ctx()).min;
+        self.render_canvas(ui, canvas_origin);
         let overlay_zones = self.overlay_exclusion_zones(ui);
         self.render_workspace_backgrounds(ui, &workspace_bounds, &overlay_zones);
         self.render_browser_connector_lines(ui.ctx(), self.canvas_rect(ui.ctx()), None);

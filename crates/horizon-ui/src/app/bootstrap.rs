@@ -124,6 +124,7 @@ impl HorizonApp {
             panel_render_caches: PanelRenderCaches::default(),
             device_claim: super::device_requests::claim::DeviceClaimState::default(),
             canvas_grid_cache: CanvasGridCache::default(),
+            canvas_backdrop_cache: super::canvas_backdrop::BackdropCache::default(),
             frame_stats: FrameStats::default(),
             workspace_screen_rects: Vec::new(),
             fullscreen_panel: None, held_navigation_keys: Vec::new(),

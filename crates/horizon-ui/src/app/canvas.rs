@@ -2,9 +2,9 @@ use egui::{Align, Context, Id, Layout, Margin, Mesh, Order, Pos2, Rect, Shape, S
 
 use crate::theme;
 
-use super::HorizonApp;
 use super::root_chrome::effective_sidebar_width;
-use super::util::{format_grid_position, paint_canvas_glow, rounded_i32, viewport_local_rect};
+use super::util::{format_grid_position, rounded_i32, viewport_local_rect};
+use super::{HorizonApp, canvas_backdrop};
 
 const GRID_SPACING: f32 = 22.0;
 const GRID_DOT_DIAMETER: f32 = 2.3;
@@ -104,13 +104,20 @@ impl HorizonApp {
     }
 
     #[profiling::function]
-    pub(super) fn render_canvas(&mut self, ui: &mut egui::Ui) {
-        egui::CentralPanel::default()
-            .frame(egui::Frame::default().fill(theme::BG()))
-            .show(ui, |ui| {
-                paint_canvas_glow(ui);
-                paint_dot_grid(ui, self.canvas_view, &mut self.canvas_grid_cache);
-            });
+    pub(super) fn render_canvas(&mut self, ui: &mut egui::Ui, canvas_origin: Pos2) {
+        let rect = canvas_paint_rect(ui.available_rect_before_wrap(), canvas_origin);
+        if !rect.is_positive() {
+            return;
+        }
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+            ui.shrink_clip_rect(rect);
+            egui::CentralPanel::default()
+                .frame(egui::Frame::default().fill(theme::BG()))
+                .show(ui, |ui| {
+                    canvas_backdrop::paint(ui, &mut self.canvas_backdrop_cache, rect);
+                    paint_dot_grid(ui, self.canvas_view, &mut self.canvas_grid_cache);
+                });
+        });
     }
 
     pub(super) fn render_empty_state_card(&mut self, ctx: &Context) {
@@ -231,6 +238,21 @@ fn should_show_empty_state_card(workspace_count: usize, panel_count: usize, fixe
     fixed_overlays_visible && workspace_count == 0 && panel_count == 0
 }
 
+/// The visible rectangle that the canvas paints in: what `ui` has left under
+/// the toolbar and beside the sidebar.
+///
+/// Both the toolbar and the sidebar of the root window are overlays, so the
+/// room that `ui` offers starts at the top-left corner of the window. Clamping
+/// the origin to `canvas_origin` keeps the Dusk horizon height, glow center,
+/// and edge fades aligned to the visible canvas.
+fn canvas_paint_rect(available: Rect, canvas_origin: Pos2) -> Rect {
+    let min = Pos2::new(
+        available.min.x.max(canvas_origin.x),
+        available.min.y.max(canvas_origin.y),
+    );
+    Rect::from_min_max(min, available.max)
+}
+
 fn paint_dot_grid(ui: &mut egui::Ui, canvas_view: horizon_core::CanvasViewState, cache: &mut CanvasGridCache) {
     let rect = ui.max_rect();
     let layout = dot_grid_layout(canvas_view);
@@ -318,8 +340,8 @@ mod tests {
     use horizon_core::CanvasViewState;
 
     use super::{
-        CanvasGridCacheKey, GRID_SPACING, MIN_GRID_SCREEN_SPACING, dot_grid_axis_count, dot_grid_layout,
-        should_show_empty_state_card,
+        CanvasGridCacheKey, GRID_SPACING, MIN_GRID_SCREEN_SPACING, canvas_paint_rect, dot_grid_axis_count,
+        dot_grid_layout, should_show_empty_state_card,
     };
 
     #[test]
@@ -377,5 +399,23 @@ mod tests {
         assert!(!should_show_empty_state_card(1, 0, true));
         assert!(!should_show_empty_state_card(1, 1, true));
         assert!(!should_show_empty_state_card(0, 0, false));
+    }
+
+    #[test]
+    fn canvas_paint_rect_starts_under_toolbar_and_beside_sidebar() {
+        let full_window = Rect::from_min_max(Pos2::ZERO, Pos2::new(1480.0, 900.0));
+        let under_toolbar = Rect::from_min_max(Pos2::new(0.0, 46.0), Pos2::new(1480.0, 900.0));
+        let origin = Pos2::new(210.0, 46.0);
+
+        for available in [full_window, under_toolbar] {
+            let painted = canvas_paint_rect(available, origin);
+            assert_eq!(painted.min, origin);
+            assert_eq!(painted.max, available.max);
+        }
+
+        // When the right edge closes in past the sidebar, the result is non-positive
+        // so the caller skips painting instead of inverting geometry.
+        let narrow = Rect::from_min_max(Pos2::ZERO, Pos2::new(180.0, 900.0));
+        assert!(!canvas_paint_rect(narrow, origin).is_positive());
     }
 }

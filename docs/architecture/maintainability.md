@@ -219,6 +219,11 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     the coordination worker, and the allocation each applied lease is recorded
     in until its release is established
   - `canvas`: canvas rendering and HUD
+  - `canvas_backdrop`: the backdrop of the canvas. It holds the numbers of the
+    design (the stops of the sky, the ellipse of the glow and the ramp of the
+    horizon line), the shapes for a rectangle and the cache of those shapes,
+    keyed by the rectangle, the pixels per point and the theme. The tokens of
+    its colours are in `theme.rs`; `canvas` paints it and clips it to the canvas.
   - `canvas_scroll`: viewport-local scroll gesture ownership and canvas event consumption
   - `canvas_drag`: viewport-local ownership for primary drags starting on empty canvas
   - `lifecycle`: frame orchestration and repaint pacing, with application-exit

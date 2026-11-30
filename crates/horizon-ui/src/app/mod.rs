@@ -21,6 +21,7 @@ mod browser_request_claims;
 mod browser_requests;
 mod browser_visibility_requests;
 mod canvas;
+mod canvas_backdrop;
 mod canvas_drag;
 mod canvas_gesture;
 mod canvas_scroll;
@@ -168,6 +169,7 @@ struct DetachedWorkspaceViewportState {
     panel_screen_rects: HashMap<PanelId, Rect>,
     terminal_body_screen_rects: HashMap<PanelId, Rect>,
     panel_screen_order: Vec<PanelId>,
+    canvas_backdrop_cache: canvas_backdrop::BackdropCache,
 }
 
 impl DetachedWorkspaceViewportState {
@@ -183,6 +185,7 @@ impl DetachedWorkspaceViewportState {
             panel_screen_rects: HashMap::new(),
             terminal_body_screen_rects: HashMap::new(),
             panel_screen_order: Vec::new(),
+            canvas_backdrop_cache: canvas_backdrop::BackdropCache::default(),
         }
     }
 }
@@ -236,6 +239,7 @@ pub struct HorizonApp {
     /// written, and an answer that is in flight must not lose its count.
     pub(in crate::app) device_claim: device_requests::claim::DeviceClaimState,
     canvas_grid_cache: CanvasGridCache,
+    canvas_backdrop_cache: canvas_backdrop::BackdropCache,
     frame_stats: FrameStats,
     workspace_screen_rects: Vec<(WorkspaceId, Rect)>,
     fullscreen_panel: Option<PanelId>,
