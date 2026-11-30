@@ -47,10 +47,13 @@ pub(super) fn translate(command: &BrowserCommand, panel_id: &str) -> Result<Vec<
         BrowserCommand::Reload => vec![HostAction::act(panel_id, serde_json::json!({ "action": "reload" }))],
         BrowserCommand::Back => vec![HostAction::act(panel_id, serde_json::json!({ "action": "back" }))],
         BrowserCommand::Forward => vec![HostAction::act(panel_id, serde_json::json!({ "action": "forward" }))],
-        BrowserCommand::SetViewport { width, height } => vec![HostAction {
-            tool: "browser_resize",
-            arguments: serde_json::json!({ "panel_id": panel_id, "width": width, "height": height }),
-        }],
+        BrowserCommand::SetViewport { width, height } => {
+            let [width, height] = super::clamp_viewport([*width, *height]);
+            vec![HostAction {
+                tool: "browser_resize",
+                arguments: serde_json::json!({ "panel_id": panel_id, "width": width, "height": height }),
+            }]
+        }
         BrowserCommand::Input(input) => input_actions(input, panel_id)?,
         BrowserCommand::Stop => Vec::new(),
         BrowserCommand::DropFiles { .. }

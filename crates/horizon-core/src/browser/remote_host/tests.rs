@@ -13,7 +13,10 @@ use browserctl_core::{BrowserCommand, BrowserInput, BrowserKey, BrowserModifiers
 use serde_json::{Value, json};
 
 use super::view::{HostChannel, HostOpener, HostPage, HostView};
-use super::{PANEL_ACTOR, POINTER_NOTE, RemoteHostFailure, RemoteHostRefusal, RemoteHostSlot};
+use super::{
+    MAX_VIEWPORT_AXIS, MIN_VIEWPORT_AXIS, PANEL_ACTOR, POINTER_NOTE, RemoteHostFailure, RemoteHostRefusal,
+    RemoteHostSlot, clamp_viewport,
+};
 use crate::browser::{BackendKind, BrowserConfig, BrowserPanelState, BrowserStatus};
 
 /// A 1x1 PNG, as a screenshot result inlines it.
@@ -200,6 +203,20 @@ fn panel_with_slow_opener(delay: Duration, failure: RemoteHostFailure) -> Browse
         view: Some(view),
         target: "127.0.0.1".to_string(),
         profile: Some("mail".to_string()),
+        failure: None,
+    });
+    state
+}
+
+/// A panel that reports a browser host and holds no channel, so a test of the
+/// panel itself needs no peer and no engine.
+fn host_panel_without_channel() -> BrowserPanelState {
+    let mut state = BrowserPanelState::inert();
+    state.panel_local_id = "panel-mail".to_string();
+    state.remote_host = Some(RemoteHostSlot {
+        view: None,
+        target: "127.0.0.1".to_string(),
+        profile: None,
         failure: None,
     });
     state
@@ -720,5 +737,78 @@ fn a_replacement_channel_closes_the_page_of_the_old_one_before_it_creates_its_ow
     assert!(
         closed < second_create,
         "the old page closes before the new one is created: {calls:?}"
+    );
+}
+
+#[test]
+fn contract_viewport_bounds_match_browserctl_protocol_resize_validation() {
+    let resize = |viewport: Option<[u32; 2]>| browserctl_protocol::BrowserControlAction::Resize {
+        viewport,
+        timeout_millis: 1_000,
+    };
+    for (viewport, valid) in [
+        (None, true),
+        (Some([MIN_VIEWPORT_AXIS - 1, 600]), false),
+        (Some([MIN_VIEWPORT_AXIS, MIN_VIEWPORT_AXIS]), true),
+        (Some([900, 600]), true),
+        (Some([MAX_VIEWPORT_AXIS, MAX_VIEWPORT_AXIS]), true),
+        (Some([MAX_VIEWPORT_AXIS + 1, 600]), false),
+    ] {
+        assert_eq!(resize(viewport).validate().is_ok(), valid, "{viewport:?}");
+    }
+    assert_eq!(clamp_viewport([177, 110]), [MIN_VIEWPORT_AXIS, MIN_VIEWPORT_AXIS]);
+    assert_eq!(clamp_viewport([900, 600]), [900, 600]);
+    assert_eq!(clamp_viewport([12_000, 9_000]), [MAX_VIEWPORT_AXIS, MAX_VIEWPORT_AXIS]);
+}
+
+#[test]
+fn a_panel_of_a_host_asks_the_smallest_viewport_that_its_contract_accepts() {
+    assert_eq!(
+        host_panel_without_channel().requested_viewport((177, 110)),
+        (MIN_VIEWPORT_AXIS, MIN_VIEWPORT_AXIS),
+        "an area below the range asks for the narrowest axis, and the panel scales the frame down"
+    );
+}
+
+#[test]
+fn a_panel_of_a_host_asks_its_own_area_inside_the_range_of_the_contract() {
+    assert_eq!(host_panel_without_channel().requested_viewport((900, 600)), (900, 600));
+}
+
+#[test]
+fn a_panel_of_a_host_asks_the_largest_viewport_that_its_contract_accepts() {
+    assert_eq!(
+        host_panel_without_channel().requested_viewport((12_000, 9_000)),
+        (MAX_VIEWPORT_AXIS, MAX_VIEWPORT_AXIS),
+        "an area above the range asks for the widest axis"
+    );
+}
+
+#[test]
+fn a_local_panel_asks_the_size_of_its_area_as_it_is() {
+    assert_eq!(
+        BrowserPanelState::inert().requested_viewport((177, 110)),
+        (177, 110),
+        "a local page takes the size of the panel body without a range of the contract"
+    );
+}
+
+#[test]
+fn a_resize_below_the_contract_range_is_clamped_before_it_reaches_the_host() {
+    let script = Script::new();
+    let mut panel = panel(&script);
+    assert_eq!(settled(&mut panel), BrowserStatus::Ready);
+    assert!(panel.try_send(BrowserCommand::SetViewport {
+        width: 177,
+        height: 110,
+    }));
+    script.wait_for("browser_resize");
+    assert_eq!(
+        script.arguments("browser_resize"),
+        Some(json!({
+            "panel_id": PAGE,
+            "width": MIN_VIEWPORT_AXIS,
+            "height": MIN_VIEWPORT_AXIS,
+        }))
     );
 }

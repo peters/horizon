@@ -51,6 +51,8 @@ impl Terminal {
         let event_loop_proxy = TerminalEventProxy::new(event_tx, trust);
         let term_proxy = event_loop_proxy.clone();
 
+        // A terminal holds files, so the limit allows one before it starts.
+        let _ = crate::open_files::raise_limit();
         tty::setup_env();
 
         let pty_options = PtyOptions {

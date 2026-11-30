@@ -22,8 +22,9 @@ pub struct BodyOutput {
 }
 
 /// Draw the body and return its separate layout and image geometry. The full
-/// layout size drives Chrome's responsive viewport; the letterboxed image
-/// rect is only for painting and pointer-coordinate mapping.
+/// layout size drives the responsive viewport of the page, held to the range that
+/// the backend accepts; the letterboxed image rect is only for painting and
+/// pointer-coordinate mapping.
 pub fn show_body(
     ui: &mut Ui,
     panel_id: horizon_core::PanelId,
@@ -45,7 +46,8 @@ pub fn show_body(
     }
     // egui layout sizes are finite and non-negative.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let viewport_size = (available.width().round() as u32, available.height().round() as u32);
+    let viewport_size =
+        browser.requested_viewport((available.width().round() as u32, available.height().round() as u32));
     let Some(data) = browser.frame_slot.latest() else {
         // No frame: the placeholder owns the body. It must be drawn before
         // allocating the body rect — allocating first would push the

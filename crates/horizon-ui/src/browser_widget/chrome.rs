@@ -106,9 +106,11 @@ pub fn show(
         ui.label(RichText::new(note).size(10.5).color(theme::FG_SOFT()));
     }
 
-    if matches!(browser.status, horizon_core::browser::BrowserStatus::Ready)
-        && !browser.frame_slot.file_chooser().supported()
-    {
+    if upload_note_applies(
+        matches!(browser.status, horizon_core::browser::BrowserStatus::Ready),
+        browser.frame_slot.file_chooser().supported(),
+        browser.is_remote_host(),
+    ) {
         let message = "Manual upload selection is unavailable. Use local Chromium, or update local Firefox to a build with file-dialog support.";
         ui.label(RichText::new(message).size(10.5).color(theme::PALETTE_YELLOW()));
     }
@@ -118,6 +120,13 @@ pub fn show(
     }
     clicked |= crate::browser_widget::teach::show(ui, browser, interactive);
     (url_focused, clicked)
+}
+
+/// Whether a ready page shows why it takes no file from this computer. A page of
+/// a browser host takes files on the machine of the host, so the advice about the
+/// engine of this computer is not about it.
+fn upload_note_applies(ready: bool, file_dialog_supported: bool, remote_host: bool) -> bool {
+    ready && !file_dialog_supported && !remote_host
 }
 
 fn remote_identity_header(
@@ -540,8 +549,56 @@ fn handoff_banner(ui: &mut Ui, browser: &mut BrowserPanelState, reason: &str, in
 mod tests {
     use horizon_core::browser::{BackendKind, BrowserPanelState, BrowserStatus};
 
-    use super::{backend_picker, nav_widget_info, picker_enabled, sync_url_buffer};
+    use super::{backend_picker, nav_widget_info, picker_enabled, sync_url_buffer, upload_note_applies};
     use crate::test_egui::DiscardTextures;
+
+    #[test]
+    fn the_upload_advice_of_the_local_engine_stays_off_a_page_of_a_browser_host() {
+        assert!(
+            upload_note_applies(true, false, false),
+            "a local page without a file dialog keeps the advice"
+        );
+        assert!(
+            !upload_note_applies(true, false, true),
+            "a page of a browser host takes its files on the machine of the host"
+        );
+        assert!(
+            !upload_note_applies(true, true, false),
+            "a page that takes files needs no advice"
+        );
+        assert!(
+            !upload_note_applies(false, false, false),
+            "a page that is not ready takes no files yet"
+        );
+
+        let mut local = BrowserPanelState::inert();
+        local.status = BrowserStatus::Ready;
+        let local_notes = notes_of(&mut local);
+        assert!(
+            local_notes
+                .iter()
+                .any(|note| note.contains("Manual upload selection is unavailable")),
+            "a ready local page without file-dialog support renders the advice: {local_notes:?}"
+        );
+
+        let backend = horizon_core::browser::RemoteHostBackend::new("browser-vm", Some("mail".to_string()))
+            .expect("one SSH name");
+        let mut remote = BrowserPanelState::start_remote_host(
+            "panel-upload-advice",
+            &horizon_core::browser::BrowserConfig::default(),
+            None,
+            &backend,
+        );
+        remote.status = BrowserStatus::Ready;
+        let remote_notes = notes_of(&mut remote);
+        assert!(
+            !remote_notes
+                .iter()
+                .any(|note| note.contains("Manual upload selection is unavailable")),
+            "a ready browser host panel omits the local engine upload advice: {remote_notes:?}"
+        );
+        remote.stop();
+    }
 
     #[test]
     fn a_remote_panel_shows_session_state_without_changing_its_backend() {
