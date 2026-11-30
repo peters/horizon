@@ -62,6 +62,7 @@ struct SidebarActions {
     create_workspace: bool,
     fit_active_workspace: bool,
     toggle_fold: Option<String>,
+    select_workspace: Option<WorkspaceId>,
     workspace_drop: Option<SidebarWorkspaceDropAction>,
     focus_panel: Option<PanelId>,
     pan_to_panel: Option<PanelId>,
@@ -103,6 +104,39 @@ impl HorizonApp {
             .any(|workspace| !self.workspace_is_detached(workspace.id))
     }
 
+    fn active_workspace_local_id(&self) -> Option<&str> {
+        let active_id = self.board.active_workspace?;
+        self.board
+            .workspace(active_id)
+            .map(|workspace| workspace.local_id.as_str())
+    }
+
+    fn workspace_is_open(&self, local_id: &str, has_panels: bool, active_local_id: Option<&str>) -> bool {
+        has_panels
+            && self.sidebar_chrome.folds.is_open(
+                local_id,
+                active_local_id,
+                self.template_config.features.sidebar_accordion,
+            )
+    }
+
+    fn sync_sidebar_folds(&mut self) -> bool {
+        let workspaces = &self.board.workspaces;
+        self.sidebar_chrome
+            .folds
+            .retain_existing(|local_id| workspaces.iter().any(|workspace| workspace.local_id == local_id));
+        let active_id = self.board.active_workspace;
+        let active_local_id = active_id.and_then(|id| {
+            self.board
+                .workspaces
+                .iter()
+                .find(|workspace| workspace.id == id)
+                .map(|workspace| workspace.local_id.as_str())
+        });
+        let accordion = self.template_config.features.sidebar_accordion;
+        self.sidebar_chrome.folds.sync(active_local_id, accordion)
+    }
+
     pub(in crate::app) fn render_sidebar(&mut self, ctx: &Context) {
         if !self.sidebar_visible {
             return;
@@ -113,12 +147,7 @@ impl HorizonApp {
         let sidebar_width = SIDEBAR_WIDTH;
         let sidebar_size = Vec2::new(sidebar_width, viewport.height() - TOOLBAR_HEIGHT);
         self.refresh_sidebar_rows(std::time::Instant::now());
-        self.sidebar_chrome.folds.retain_existing(|local_id| {
-            self.board
-                .workspaces
-                .iter()
-                .any(|workspace| workspace.local_id == local_id)
-        });
+        let _ = self.sync_sidebar_folds();
         let workspace_data = self.sidebar_workspace_data();
         let mut actions = SidebarActions::default();
 
@@ -135,6 +164,7 @@ impl HorizonApp {
     }
 
     fn sidebar_workspace_data(&self) -> Vec<WorkspaceSidebarEntry> {
+        let active_local_id = self.active_workspace_local_id();
         // One pass over the panels: rows read their panel from here, never by a
         // lookup on the board.
         let panels_by_id = self
@@ -149,7 +179,11 @@ impl HorizonApp {
             .iter()
             .map(|workspace| {
                 let is_active = self.board.active_workspace == Some(workspace.id);
-                let shows_panels = self.sidebar_chrome.folds.is_open(&workspace.local_id);
+                let has_panels = workspace
+                    .panels
+                    .iter()
+                    .any(|panel_id| panels_by_id.contains_key(panel_id));
+                let shows_panels = self.workspace_is_open(&workspace.local_id, has_panels, active_local_id);
                 let panels = workspace
                     .panels
                     .iter()
@@ -271,12 +305,13 @@ impl HorizonApp {
 
         let row_rect = ui.allocate_space(Vec2::new(ui.available_width(), rows::ROW_HEIGHT)).1;
         let hovered = ui.rect_contains_pointer(row_rect);
-        let open = self.sidebar_chrome.folds.is_open(&workspace.local_id);
         let foldable = !workspace.panels.is_empty();
+        let open = self.workspace_is_open(&workspace.local_id, foldable, self.active_workspace_local_id());
         let row_id = ui.make_persistent_id(("sidebar_ws_click", workspace.id.0));
         let fold_focused = foldable && ui.memory(|memory| memory.has_focus(fold::id(&workspace.local_id)));
         let row_focused = ui.memory(|memory| memory.has_focus(row_id));
-        let mark = fold::Mark::of(open, hovered || fold_focused || row_focused, foldable);
+        let highlighted = hovered || fold_focused || row_focused;
+        let mark = fold::Mark::of(open, fold::reveal_folded(workspace.is_active, highlighted), foldable);
         let parts = rows::paint(
             ui,
             row_rect,
@@ -325,6 +360,7 @@ impl HorizonApp {
         self.handle_sidebar_workspace_drag(ui, workspace, row_rect, &row_response, drag_state, drag_hovered);
 
         if row_clicked {
+            actions.select_workspace = Some(workspace.id);
             // With the accordion the panel rows are collapsed, so selecting a
             // workspace reveals its selected panel instead of panning to the
             // whole workspace. Single-panel workspaces behave the same in
@@ -521,34 +557,15 @@ impl HorizonApp {
         }
         if let Some(local_id) = actions.toggle_fold.as_deref() {
             let accordion = self.template_config.features.sidebar_accordion;
-            self.sidebar_chrome.folds.toggle(local_id, accordion);
+            let active_local_id = self.active_workspace_local_id().map(str::to_owned);
+            self.sidebar_chrome
+                .folds
+                .toggle(local_id, active_local_id.as_deref(), accordion);
             ctx.request_repaint();
         }
-        let workspace_collision_ids = self.workspace_collision_scope(None);
-        let workspace_drop_target = actions.workspace_drop.map(|drop| {
-            let moved = if sidebar_workspace_drop_should_dock(self.workspace_is_detached(drop.target_workspace_id)) {
-                self.board.move_workspace_beside_in_scope(
-                    drop.dragged_workspace_id,
-                    drop.target_workspace_id,
-                    sidebar_workspace_insert_dock_side(drop.insert),
-                    &workspace_collision_ids,
-                )
-            } else {
-                false
-            };
-            let reordered = match drop.insert {
-                SidebarWorkspaceInsert::Before => self
-                    .board
-                    .move_workspace_before(drop.dragged_workspace_id, drop.target_workspace_id),
-                SidebarWorkspaceInsert::After => self
-                    .board
-                    .move_workspace_after(drop.dragged_workspace_id, drop.target_workspace_id),
-            };
-            if moved || reordered {
-                self.mark_runtime_dirty();
-            }
-            drop.dragged_workspace_id
-        });
+        let workspace_drop_target = actions
+            .workspace_drop
+            .map(|drop| self.apply_sidebar_workspace_drop(drop));
         if let Some(panel_id) = actions.focus_panel {
             self.board.focus(panel_id);
         }
@@ -556,13 +573,9 @@ impl HorizonApp {
         let pan_to_panel_workspace = actions
             .pan_to_panel
             .and_then(|panel_id| self.board.panel(panel_id).map(|panel| panel.workspace_id));
-        let pan_workspace_id = if workspace_drop_target.is_some() {
-            workspace_drop_target
-        } else if pan_to_panel_workspace.is_some() {
-            pan_to_panel_workspace
-        } else {
-            actions.pan_to_workspace
-        };
+        let pan_workspace_id = workspace_drop_target
+            .or(pan_to_panel_workspace)
+            .or(actions.pan_to_workspace);
         if let Some(workspace_id) = pan_workspace_id {
             if actions.pan_to_panel.is_none() {
                 self.board.focus_workspace(workspace_id);
@@ -611,6 +624,47 @@ impl HorizonApp {
         {
             self.board.arrange_workspace(workspace_id, layout);
             self.mark_runtime_dirty();
+        }
+        self.finish_sidebar_fold_updates(ctx, actions.select_workspace.is_some());
+    }
+
+    fn apply_sidebar_workspace_drop(&mut self, drop: SidebarWorkspaceDropAction) -> WorkspaceId {
+        let workspace_collision_ids = self.workspace_collision_scope(None);
+        let moved = if sidebar_workspace_drop_should_dock(self.workspace_is_detached(drop.target_workspace_id)) {
+            self.board.move_workspace_beside_in_scope(
+                drop.dragged_workspace_id,
+                drop.target_workspace_id,
+                sidebar_workspace_insert_dock_side(drop.insert),
+                &workspace_collision_ids,
+            )
+        } else {
+            false
+        };
+        let reordered = match drop.insert {
+            SidebarWorkspaceInsert::Before => self
+                .board
+                .move_workspace_before(drop.dragged_workspace_id, drop.target_workspace_id),
+            SidebarWorkspaceInsert::After => self
+                .board
+                .move_workspace_after(drop.dragged_workspace_id, drop.target_workspace_id),
+        };
+        if moved || reordered {
+            self.mark_runtime_dirty();
+        }
+        drop.dragged_workspace_id
+    }
+
+    fn finish_sidebar_fold_updates(&mut self, ctx: &Context, selected_workspace_row: bool) {
+        if selected_workspace_row {
+            let accordion = self.template_config.features.sidebar_accordion;
+            let active_local_id = self.active_workspace_local_id().map(str::to_owned);
+            self.sidebar_chrome
+                .folds
+                .expand_active(active_local_id.as_deref(), accordion);
+            ctx.request_repaint();
+        }
+        if self.sync_sidebar_folds() {
+            ctx.request_repaint();
         }
     }
 }

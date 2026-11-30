@@ -1,10 +1,11 @@
 //! Collapsible fold state for workspace panel rows and the chevron control
 //! that expands or folds them.
 //!
-//! Workspaces start folded so a board with many workspaces stays calm at one
-//! row per workspace. Fold state lives per workspace `local_id` for the current
-//! run. When the accordion setting is enabled, expanding one workspace folds
-//! every other workspace.
+//! When the accordion setting is disabled, workspaces with panels start
+//! expanded unless folded via their chevron. When the accordion setting is
+//! enabled, switching the active workspace expands that workspace and folds all
+//! others, while clicking a chevron still collapses or expands a workspace
+//! manually until the active workspace changes again.
 
 use std::collections::BTreeSet;
 
@@ -19,31 +20,124 @@ const HALF: f32 = 2.5;
 pub(in crate::app) const SHOW: &str = "Show panels";
 pub(in crate::app) const HIDE: &str = "Hide panels";
 
-/// Per-run expanded workspace `local_id`s.
+/// Per-run fold state for workspace panel rows in flat and accordion modes.
 #[derive(Default)]
 pub(in crate::app) struct Folds {
-    open: BTreeSet<String>,
+    /// Workspaces manually collapsed via their chevron while `accordion` is `false`.
+    folded: BTreeSet<String>,
+    /// Last active workspace observed while `accordion` is `true`.
+    accordion_active: TrackedActive,
+    /// Manual chevron override within the current `accordion_active` epoch.
+    accordion_override: AccordionOverride,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum TrackedActive {
+    #[default]
+    Unsynced,
+    Synced(Option<String>),
+}
+
+impl TrackedActive {
+    fn matches(&self, active_local_id: Option<&str>) -> bool {
+        matches!(self, Self::Synced(current) if current.as_deref() == active_local_id)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum AccordionOverride {
+    /// Expand the active workspace and fold all others.
+    #[default]
+    FollowActive,
+    /// User manually collapsed the open workspace via its chevron; all workspaces
+    /// stay folded until a chevron is clicked or the active workspace changes.
+    Collapsed,
+    /// User manually expanded a workspace via its chevron; that workspace stays
+    /// open exclusively until folded or the active workspace changes.
+    Open(String),
 }
 
 impl Folds {
-    pub(in crate::app) fn is_open(&self, local_id: &str) -> bool {
-        self.open.contains(local_id)
+    pub(in crate::app) fn is_open(&self, local_id: &str, active_local_id: Option<&str>, accordion: bool) -> bool {
+        if !accordion {
+            return !self.folded.contains(local_id);
+        }
+        if !self.accordion_active.matches(active_local_id) {
+            return active_local_id == Some(local_id);
+        }
+        match &self.accordion_override {
+            AccordionOverride::FollowActive => active_local_id == Some(local_id),
+            AccordionOverride::Collapsed => false,
+            AccordionOverride::Open(open_id) => open_id == local_id,
+        }
     }
 
-    pub(in crate::app) fn toggle(&mut self, local_id: &str, accordion: bool) {
-        if self.open.remove(local_id) {
+    /// Synchronizes accordion state with the current active workspace, automatically
+    /// expanding the new active workspace whenever `active_local_id` changes.
+    pub(in crate::app) fn sync(&mut self, active_local_id: Option<&str>, accordion: bool) -> bool {
+        if !accordion {
+            let changed = !matches!(self.accordion_active, TrackedActive::Unsynced);
+            self.accordion_active = TrackedActive::Unsynced;
+            self.accordion_override = AccordionOverride::FollowActive;
+            return changed;
+        }
+        if !self.accordion_active.matches(active_local_id) {
+            self.accordion_active = TrackedActive::Synced(active_local_id.map(str::to_owned));
+            self.accordion_override = AccordionOverride::FollowActive;
+            return true;
+        }
+        false
+    }
+
+    /// Expands the active workspace in accordion mode (for example when clicking a
+    /// workspace row in the sidebar), leaving flat-mode manual folds untouched.
+    pub(in crate::app) fn expand_active(&mut self, active_local_id: Option<&str>, accordion: bool) {
+        if !accordion {
             return;
         }
-        if accordion {
-            self.open.clear();
+        self.accordion_active = TrackedActive::Synced(active_local_id.map(str::to_owned));
+        self.accordion_override = AccordionOverride::FollowActive;
+    }
+
+    pub(in crate::app) fn toggle(&mut self, local_id: &str, active_local_id: Option<&str>, accordion: bool) {
+        self.sync(active_local_id, accordion);
+        if !accordion {
+            if !self.folded.remove(local_id) {
+                self.folded.insert(local_id.to_owned());
+            }
+            return;
         }
-        self.open.insert(local_id.to_owned());
+        if self.is_open(local_id, active_local_id, true) {
+            self.accordion_override = AccordionOverride::Collapsed;
+        } else if active_local_id == Some(local_id) {
+            self.accordion_override = AccordionOverride::FollowActive;
+        } else {
+            self.accordion_override = AccordionOverride::Open(local_id.to_owned());
+        }
     }
 
     /// Drops fold entries for workspaces that no longer exist on the board.
     pub(in crate::app) fn retain_existing(&mut self, mut exists: impl FnMut(&str) -> bool) {
-        self.open.retain(|local_id| exists(local_id));
+        self.folded.retain(|local_id| exists(local_id));
+        if let TrackedActive::Synced(Some(active)) = &self.accordion_active
+            && !exists(active)
+        {
+            self.accordion_active = TrackedActive::Unsynced;
+            self.accordion_override = AccordionOverride::FollowActive;
+        }
+        if let AccordionOverride::Open(open_id) = &self.accordion_override
+            && !exists(open_id)
+        {
+            self.accordion_override = AccordionOverride::FollowActive;
+        }
     }
+}
+
+/// Whether a folded workspace row should still paint its `>` chevron: either
+/// while hovered/focused, or when it is the active workspace (so a manually
+/// collapsed active workspace always shows how to re-open its panel rows).
+pub(super) const fn reveal_folded(is_active: bool, highlighted: bool) -> bool {
+    is_active || highlighted
 }
 
 /// Visual state of a workspace row's fold chevron.
@@ -55,12 +149,12 @@ pub(super) enum Mark {
 }
 
 impl Mark {
-    pub(super) const fn of(open: bool, hovered: bool, foldable: bool) -> Self {
+    pub(super) const fn of(open: bool, reveal_when_folded: bool, foldable: bool) -> Self {
         if !foldable {
             Self::Hidden
         } else if open {
             Self::Open
-        } else if hovered {
+        } else if reveal_when_folded {
             Self::Folded
         } else {
             Self::Hidden
@@ -124,11 +218,10 @@ pub(super) fn render(ui: &egui::Ui, rect: Rect, key: &str, mark: Mark) -> bool {
     } else {
         response
     };
-    // When a folded chevron appears on the same frame the pointer arrives, a
-    // fast click can press and release inside one frame before egui knows the
-    // widget. Check pointer containment so an occluded chevron never fires.
-    response.clicked()
-        || (effective_mark == Mark::Folded && ui.rect_contains_pointer(rect) && press_and_release_here(ui, rect))
+    // When a chevron appears or is clicked in a single frame, a fast press and
+    // release can arrive before egui's multi-frame click state settles. Check
+    // pointer containment so an occluded chevron never fires.
+    response.clicked() || (effective_mark.shows() && ui.rect_contains_pointer(rect) && press_and_release_here(ui, rect))
 }
 
 fn press_and_release_here(ui: &egui::Ui, rect: Rect) -> bool {
@@ -185,42 +278,85 @@ fn paint(ui: &egui::Ui, center: Pos2, mark: Mark, color: egui::Color32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Folds, HIDE, Mark, SHOW};
+    use super::{Folds, HIDE, Mark, SHOW, reveal_folded};
 
     #[test]
-    fn workspaces_start_folded_and_toggle_cleanly() {
+    fn non_accordion_workspaces_start_expanded_and_remember_manual_folds() {
         let mut folds = Folds::default();
-        assert!(!folds.is_open("a"));
+        assert!(folds.is_open("a", Some("a"), false));
+        assert!(folds.is_open("b", Some("a"), false));
 
-        folds.toggle("a", false);
-        assert!(folds.is_open("a"));
+        folds.toggle("a", Some("a"), false);
+        assert!(!folds.is_open("a", Some("a"), false));
+        assert!(folds.is_open("b", Some("a"), false));
 
-        folds.toggle("a", false);
-        assert!(!folds.is_open("a"));
+        folds.toggle("a", Some("a"), false);
+        assert!(folds.is_open("a", Some("a"), false));
     }
 
     #[test]
-    fn accordion_keeps_one_workspace_expanded_at_a_time() {
+    fn accordion_follows_active_workspace_and_allows_manual_chevron_override() {
         let mut folds = Folds::default();
-        folds.toggle("a", true);
-        folds.toggle("b", true);
-        assert!(!folds.is_open("a"));
-        assert!(folds.is_open("b"));
+        assert!(folds.is_open("a", Some("a"), true));
+        assert!(!folds.is_open("b", Some("a"), true));
 
-        folds.toggle("a", false);
-        assert!(folds.is_open("a") && folds.is_open("b"));
+        // Manually collapse the active workspace; it stays collapsed while active
+        // remains "a".
+        folds.toggle("a", Some("a"), true);
+        assert!(!folds.is_open("a", Some("a"), true));
+        assert!(!folds.sync(Some("a"), true));
+        assert!(!folds.is_open("a", Some("a"), true));
 
+        // Manually re-open the active workspace via its chevron.
+        folds.toggle("a", Some("a"), true);
+        assert!(folds.is_open("a", Some("a"), true));
+
+        // Manually expand inactive workspace "b" via its chevron; "a" folds while
+        // active workspace remains "a".
+        folds.toggle("b", Some("a"), true);
+        assert!(!folds.is_open("a", Some("a"), true));
+        assert!(folds.is_open("b", Some("a"), true));
+
+        // Clicking workspace row "a" expands active workspace "a" again.
+        folds.expand_active(Some("a"), true);
+        assert!(folds.is_open("a", Some("a"), true));
+        assert!(!folds.is_open("b", Some("a"), true));
+
+        // Collapse "a" manually, then switch active workspace to "b": "b" expands
+        // automatically, and switching back to "a" expands "a" automatically.
+        folds.toggle("a", Some("a"), true);
+        assert!(!folds.is_open("a", Some("a"), true));
+        assert!(folds.sync(Some("b"), true));
+        assert!(folds.is_open("b", Some("b"), true));
+        assert!(!folds.is_open("a", Some("b"), true));
+        assert!(folds.sync(Some("a"), true));
+        assert!(folds.is_open("a", Some("a"), true));
+        assert!(!folds.is_open("b", Some("a"), true));
+    }
+
+    #[test]
+    fn retain_existing_cleans_up_removed_workspaces_in_both_modes() {
+        let mut folds = Folds::default();
+        folds.toggle("a", Some("a"), false);
+        folds.toggle("b", Some("a"), false);
         folds.retain_existing(|id| id == "b");
-        assert!(!folds.is_open("a") && folds.is_open("b"));
+        assert!(folds.is_open("a", Some("b"), false));
+        assert!(!folds.is_open("b", Some("b"), false));
+
+        folds.toggle("c", Some("b"), true);
+        assert!(folds.is_open("c", Some("b"), true));
+        folds.retain_existing(|id| id == "b");
+        assert!(folds.is_open("b", Some("b"), true));
     }
 
     #[test]
-    fn fold_mark_visibility_follows_open_hover_and_foldable_state() {
-        assert_eq!(Mark::of(false, false, true), Mark::Hidden);
-        assert_eq!(Mark::of(false, true, true), Mark::Folded);
-        assert_eq!(Mark::of(true, false, true), Mark::Open);
-        assert_eq!(Mark::of(true, true, true), Mark::Open);
-        assert_eq!(Mark::of(false, true, false), Mark::Hidden);
+    fn fold_mark_visibility_follows_open_active_hover_and_foldable_state() {
+        assert_eq!(Mark::of(false, reveal_folded(false, false), true), Mark::Hidden);
+        assert_eq!(Mark::of(false, reveal_folded(false, true), true), Mark::Folded);
+        assert_eq!(Mark::of(false, reveal_folded(true, false), true), Mark::Folded);
+        assert_eq!(Mark::of(true, reveal_folded(false, false), true), Mark::Open);
+        assert_eq!(Mark::of(true, reveal_folded(true, true), true), Mark::Open);
+        assert_eq!(Mark::of(false, reveal_folded(true, true), false), Mark::Hidden);
         assert!(Mark::Folded.shows() && Mark::Open.shows());
         assert!(!Mark::Hidden.shows());
         assert_eq!(Mark::Folded.words(), SHOW);

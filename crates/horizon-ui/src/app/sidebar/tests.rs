@@ -35,10 +35,9 @@ fn sidebar_insert_side_maps_to_expected_dock_side() {
     );
 }
 
-fn open_fold(app: &mut crate::app::HorizonApp, workspace: horizon_core::WorkspaceId) {
-    let local_id = app.board.workspace(workspace).expect("workspace").local_id.clone();
-    let accordion = app.template_config.features.sidebar_accordion;
-    app.sidebar_chrome.folds.toggle(&local_id, accordion);
+fn is_workspace_open(app: &crate::app::HorizonApp, workspace: horizon_core::WorkspaceId) -> bool {
+    let ws = app.board.workspace(workspace).expect("workspace");
+    app.workspace_is_open(&ws.local_id, !ws.panels.is_empty(), app.active_workspace_local_id())
 }
 
 // `is_focused` is decorative in these tests: the reveal helpers read the
@@ -162,7 +161,6 @@ fn keyboard_focus_on_a_panel_row_shows_its_close_button() {
         .expect("panel");
     app.board.active_workspace = Some(workspace);
     app.board.focus(first);
-    open_fold(&mut app, workspace);
     let ctx = egui::Context::default();
     let frame = |app: &mut crate::app::HorizonApp| {
         let input = crate::app::test_support::raw_input([1400.0, 900.0], None);
@@ -216,6 +214,8 @@ fn the_snapshot_labels_only_the_panel_rows_that_show() {
         .create_panel(editor_panel_options("second"), hidden)
         .expect("panel");
     app.board.active_workspace = Some(shown);
+    let shown_local = app.board.workspace(shown).expect("workspace").local_id.clone();
+    let hidden_local = app.board.workspace(hidden).expect("workspace").local_id.clone();
     let labels = |app: &crate::app::HorizonApp, workspace| {
         app.sidebar_workspace_data()
             .into_iter()
@@ -227,23 +227,36 @@ fn the_snapshot_labels_only_the_panel_rows_that_show() {
             .collect::<Vec<_>>()
     };
 
-    // Workspaces start folded, so no row builds a panel label until opened.
-    assert_eq!(labels(&app, shown), [""]);
-    assert_eq!(labels(&app, hidden), [""], "a folded workspace builds no labels");
-
-    open_fold(&mut app, shown);
-    assert_eq!(labels(&app, shown), ["first"]);
-    assert_eq!(labels(&app, hidden), [""], "the other workspace stays folded");
-
-    // With accordion disabled, both workspaces can stay expanded together.
+    // With accordion disabled, workspaces with panels start expanded until folded.
     app.template_config.features.sidebar_accordion = false;
-    open_fold(&mut app, hidden);
     assert_eq!(labels(&app, shown), ["first"]);
     assert_eq!(labels(&app, hidden), ["second"]);
 
-    // With accordion enabled, toggling another workspace folds all others.
+    app.apply_sidebar_actions(
+        &egui::Context::default(),
+        &SidebarActions {
+            toggle_fold: Some(hidden_local),
+            ..Default::default()
+        },
+    );
+    assert_eq!(labels(&app, shown), ["first"]);
+    assert_eq!(labels(&app, hidden), [""], "a folded workspace builds no labels");
+
+    // With accordion enabled, the active workspace expands automatically and
+    // inactive workspaces fold.
     app.template_config.features.sidebar_accordion = true;
-    let shown_local = app.board.workspace(shown).expect("workspace").local_id.clone();
+    assert_eq!(labels(&app, shown), ["first"]);
+    assert_eq!(labels(&app, hidden), [""], "accordion folds inactive workspaces");
+
+    // Switching the active workspace expands the newly active workspace.
+    app.board.active_workspace = Some(hidden);
+    assert_eq!(labels(&app, shown), [""]);
+    assert_eq!(labels(&app, hidden), ["second"]);
+
+    // Switching back and manually collapsing the active workspace hides its labels
+    // until re-opened or until active workspace changes.
+    app.board.active_workspace = Some(shown);
+    assert_eq!(labels(&app, shown), ["first"]);
     app.apply_sidebar_actions(
         &egui::Context::default(),
         &SidebarActions {
@@ -251,8 +264,10 @@ fn the_snapshot_labels_only_the_panel_rows_that_show() {
             ..Default::default()
         },
     );
-    // `shown` was open, so toggling it closes it; toggle again to open exclusively.
     assert_eq!(labels(&app, shown), [""]);
+    assert!(!app.sync_sidebar_folds(), "manual collapse persists while active");
+    assert_eq!(labels(&app, shown), [""]);
+
     app.apply_sidebar_actions(
         &egui::Context::default(),
         &SidebarActions {
@@ -261,12 +276,13 @@ fn the_snapshot_labels_only_the_panel_rows_that_show() {
         },
     );
     assert_eq!(labels(&app, shown), ["first"]);
-    assert_eq!(labels(&app, hidden), [""], "accordion folds the other workspace");
+    assert_eq!(labels(&app, hidden), [""]);
 }
 
 #[test]
 fn clicking_fold_chevron_toggles_panels_without_changing_active_workspace() {
     let (_temp, mut app) = crate::app::test_support::test_app();
+    app.template_config.features.sidebar_accordion = true;
     let active = app.board.create_workspace("Active");
     let other = app.board.create_workspace("Other");
     app.board
@@ -276,7 +292,6 @@ fn clicking_fold_chevron_toggles_panels_without_changing_active_workspace() {
         .create_panel(editor_panel_options("beta"), other)
         .expect("panel");
     app.board.active_workspace = Some(active);
-    let other_local = app.board.workspace(other).expect("workspace").local_id.clone();
 
     let ctx = egui::Context::default();
     let run = |app: &mut crate::app::HorizonApp, events: Vec<egui::Event>| {
@@ -288,6 +303,8 @@ fn clicking_fold_chevron_toggles_panels_without_changing_active_workspace() {
     // Prime area geometry and locate the "Other" workspace row.
     run(&mut app, Vec::new());
     let output = run(&mut app, Vec::new());
+    assert!(is_workspace_open(&app, active));
+    assert!(!is_workspace_open(&app, other));
     let other_y = output
         .shapes
         .iter()
@@ -319,7 +336,8 @@ fn clicking_fold_chevron_toggles_panels_without_changing_active_workspace() {
         ],
     );
 
-    assert!(app.sidebar_chrome.folds.is_open(&other_local));
+    assert!(is_workspace_open(&app, other));
+    assert!(!is_workspace_open(&app, active));
     assert_eq!(
         app.board.active_workspace,
         Some(active),
@@ -330,6 +348,7 @@ fn clicking_fold_chevron_toggles_panels_without_changing_active_workspace() {
 #[test]
 fn keyboard_only_tab_and_enter_expands_and_folds_without_pointer_hover() {
     let (_temp, mut app) = crate::app::test_support::test_app();
+    app.template_config.features.sidebar_accordion = true;
     let active = app.board.create_workspace("Active");
     let other = app.board.create_workspace("Other");
     app.board
@@ -370,7 +389,8 @@ fn keyboard_only_tab_and_enter_expands_and_folds_without_pointer_hover() {
     // Prime widget registration with no pointer events at all.
     run(&mut app, Vec::new());
     run(&mut app, Vec::new());
-    assert!(!app.sidebar_chrome.folds.is_open(&other_local));
+    assert!(is_workspace_open(&app, active));
+    assert!(!is_workspace_open(&app, other));
 
     // Tab through sidebar controls until the folded workspace's chevron gains focus.
     let mut reached_fold = false;
@@ -388,7 +408,7 @@ fn keyboard_only_tab_and_enter_expands_and_folds_without_pointer_hover() {
 
     // Press Enter to expand its panel rows.
     run(&mut app, key_press(egui::Key::Enter));
-    assert!(app.sidebar_chrome.folds.is_open(&other_local));
+    assert!(is_workspace_open(&app, other));
     assert_eq!(
         app.board.active_workspace,
         Some(active),
@@ -403,7 +423,193 @@ fn keyboard_only_tab_and_enter_expands_and_folds_without_pointer_hover() {
 
     // Press Space while still focused to fold it back closed.
     run(&mut app, key_press(egui::Key::Space));
-    assert!(!app.sidebar_chrome.folds.is_open(&other_local));
+    assert!(!is_workspace_open(&app, other));
+}
+
+#[test]
+fn accordion_expands_on_workspace_row_click_and_keeps_collapsed_active_chevron_visible() {
+    let (_temp, mut app) = crate::app::test_support::test_app();
+    app.template_config.features.sidebar_accordion = true;
+    let alpha = app.board.create_workspace("Alpha");
+    let beta = app.board.create_workspace("Beta");
+    let one = app
+        .board
+        .create_panel(editor_panel_options("one"), alpha)
+        .expect("panel");
+    app.board
+        .create_panel(editor_panel_options("two"), beta)
+        .expect("panel");
+    app.board.focus(one);
+
+    let ctx = egui::Context::default();
+    let run = |app: &mut crate::app::HorizonApp, events: Vec<egui::Event>| {
+        let mut input = crate::app::test_support::raw_input([1200.0, 800.0], None);
+        input.events = events;
+        ctx.run_ui(input, |ui| app.render_sidebar(ui.ctx())).discard_textures()
+    };
+    let click_at = |pos: egui::Pos2| {
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    };
+    let has_text = |output: &egui::FullOutput, target: &str| {
+        output.shapes.iter().any(|shape| match &shape.shape {
+            Shape::Text(text) => text.galley.job.text == target,
+            _ => false,
+        })
+    };
+    let text_center = |output: &egui::FullOutput, target: &str| {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                Shape::Text(text) if text.galley.job.text == target => Some(text.pos + text.galley.size() * 0.5),
+                _ => None,
+            })
+            .expect(target)
+    };
+    let has_chevron_near_y = |output: &egui::FullOutput, row_y: f32| {
+        let band = egui::Rect::from_min_max(
+            egui::pos2(crate::app::SIDEBAR_WIDTH - 28.0, row_y - 16.0),
+            egui::pos2(crate::app::SIDEBAR_WIDTH, row_y + 16.0),
+        );
+        output.shapes.iter().any(|shape| match &shape.shape {
+            Shape::LineSegment { points, .. } => band.contains(points[0]) && band.contains(points[1]),
+            _ => false,
+        })
+    };
+
+    // Frame 1: Alpha starts active with its panel row visible; Beta starts folded.
+    run(&mut app, Vec::new());
+    let output = run(&mut app, Vec::new());
+    assert!(has_text(&output, "one"));
+    assert!(!has_text(&output, "two"));
+
+    // Click Beta's workspace row: Beta becomes active and expands "two"; Alpha folds.
+    let beta_row_pos = text_center(&output, "Beta");
+    run(&mut app, click_at(beta_row_pos));
+    let output = run(&mut app, Vec::new());
+    assert_eq!(app.board.active_workspace, Some(beta));
+    assert!(!has_text(&output, "one"));
+    assert!(has_text(&output, "two"));
+
+    // Click Beta's fold chevron, then move the pointer away from the sidebar:
+    // Beta collapses manually and its chevron stays visible at rest, while
+    // folded inactive Alpha hides its chevron at rest.
+    let beta_y = text_center(&output, "Beta").y + 6.0;
+    let beta_chevron = egui::pos2(crate::app::SIDEBAR_WIDTH - 15.0, beta_y);
+    run(&mut app, click_at(beta_chevron));
+    let output = run(&mut app, vec![egui::Event::PointerMoved(egui::pos2(600.0, 400.0))]);
+    assert!(!has_text(&output, "two"));
+    let alpha_y = text_center(&output, "Alpha").y + 6.0;
+    let beta_y = text_center(&output, "Beta").y + 6.0;
+    assert!(
+        has_chevron_near_y(&output, beta_y),
+        "manually collapsed active workspace must keep its chevron visible"
+    );
+    assert!(
+        !has_chevron_near_y(&output, alpha_y),
+        "inactive folded workspace keeps its chevron hidden at rest"
+    );
+
+    // Click Beta's visible chevron again: Beta re-opens its panel rows.
+    let beta_chevron = egui::pos2(crate::app::SIDEBAR_WIDTH - 15.0, beta_y);
+    run(&mut app, click_at(beta_chevron));
+    let output = run(&mut app, Vec::new());
+    assert!(has_text(&output, "two"));
+}
+
+#[test]
+fn non_accordion_expands_workspaces_by_default_and_preserves_manual_folds() {
+    let (_temp, mut app) = crate::app::test_support::test_app();
+    app.template_config.features.sidebar_accordion = false;
+    let alpha = app.board.create_workspace("Alpha");
+    let beta = app.board.create_workspace("Beta");
+    let one = app
+        .board
+        .create_panel(editor_panel_options("one"), alpha)
+        .expect("panel");
+    app.board
+        .create_panel(editor_panel_options("two"), beta)
+        .expect("panel");
+    app.board.focus(one);
+
+    let ctx = egui::Context::default();
+    let run = |app: &mut crate::app::HorizonApp, events: Vec<egui::Event>| {
+        let mut input = crate::app::test_support::raw_input([1200.0, 800.0], None);
+        input.events = events;
+        ctx.run_ui(input, |ui| app.render_sidebar(ui.ctx())).discard_textures()
+    };
+    let click_at = |pos: egui::Pos2| {
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    };
+    let has_text = |output: &egui::FullOutput, target: &str| {
+        output.shapes.iter().any(|shape| match &shape.shape {
+            Shape::Text(text) => text.galley.job.text == target,
+            _ => false,
+        })
+    };
+    let text_center = |output: &egui::FullOutput, target: &str| {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                Shape::Text(text) if text.galley.job.text == target => Some(text.pos + text.galley.size() * 0.5),
+                _ => None,
+            })
+            .expect(target)
+    };
+
+    // Both workspaces with panels start expanded when accordion is off.
+    run(&mut app, Vec::new());
+    let output = run(&mut app, Vec::new());
+    assert!(has_text(&output, "one"));
+    assert!(has_text(&output, "two"));
+
+    // Fold Beta via its chevron: Beta hides "two" while Alpha stays open.
+    let beta_chevron = egui::pos2(crate::app::SIDEBAR_WIDTH - 15.0, text_center(&output, "Beta").y + 6.0);
+    run(&mut app, click_at(beta_chevron));
+    let output = run(&mut app, Vec::new());
+    assert!(has_text(&output, "one"));
+    assert!(!has_text(&output, "two"));
+
+    // Clicking Beta's row focuses Beta without undoing the manual fold in flat mode.
+    run(&mut app, click_at(text_center(&output, "Beta")));
+    let output = run(&mut app, Vec::new());
+    assert_eq!(app.board.active_workspace, Some(beta));
+    assert!(!has_text(&output, "two"));
+
+    // Clicking Beta's chevron again re-expands "two".
+    let beta_chevron = egui::pos2(crate::app::SIDEBAR_WIDTH - 15.0, text_center(&output, "Beta").y + 6.0);
+    run(&mut app, click_at(beta_chevron));
+    let output = run(&mut app, Vec::new());
+    assert!(has_text(&output, "two"));
 }
 
 #[test]
