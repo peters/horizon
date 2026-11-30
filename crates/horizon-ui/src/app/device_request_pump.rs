@@ -57,11 +57,15 @@ pub(crate) struct DeviceRequestBridge {
     /// Set while the main window is hidden in keep-running mode so the watcher
     /// keeps refreshing the session lease without waiting for a frame.
     keep_running_hidden: Arc<AtomicBool>,
+    /// Set once shutdown begins so the watcher immediately unpublishes this
+    /// host's live-host lease off the UI thread.
+    host_retiring: Arc<AtomicBool>,
     /// Set by the watcher when a fresh `.request` file appears in
     /// `<home>/runtime/window-wake/`. Consumed on the UI thread without I/O.
     wake_file_seen: Arc<AtomicBool>,
     /// Set while the off-thread window-wake worker has a claim in flight.
     wake_claim_pending: Arc<AtomicBool>,
+    live_host_lease: Arc<Mutex<Option<manifest::live_host::LiveHostLease>>>,
     watcher: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -89,8 +93,10 @@ impl DeviceRequestBridge {
             reveals_pending: Arc::new(AtomicBool::new(false)),
             claim_pending: Arc::new(AtomicBool::new(false)),
             keep_running_hidden: Arc::new(AtomicBool::new(false)),
+            host_retiring: Arc::new(AtomicBool::new(false)),
             wake_file_seen: Arc::new(AtomicBool::new(false)),
             wake_claim_pending: Arc::new(AtomicBool::new(false)),
+            live_host_lease: Arc::new(Mutex::new(None)),
             watcher: Mutex::new(None),
         }
     }
@@ -142,9 +148,11 @@ impl DeviceRequestBridge {
     fn sync_keep_running(&self, app: &HorizonApp) {
         let hidden = app.is_hidden_keep_running();
         let wake_in_flight = app.window_wake_in_flight();
+        let retiring = app.browser_host_retiring();
         let hidden_changed = self.keep_running_hidden.swap(hidden, Ordering::Relaxed) != hidden;
         let wake_changed = self.wake_claim_pending.swap(wake_in_flight, Ordering::Relaxed) != wake_in_flight;
-        if hidden_changed || wake_changed {
+        let retiring_changed = self.host_retiring.swap(retiring, Ordering::Relaxed) != retiring;
+        if hidden_changed || wake_changed || retiring_changed {
             self.wake_watcher();
         }
     }
@@ -187,18 +195,32 @@ impl DeviceRequestBridge {
         self.claim_pending.load(Ordering::Relaxed)
     }
 
+    pub(crate) fn publish_live_host_lease(&self) {
+        let lease = match self.root_override.as_deref() {
+            Some(root) => manifest::live_host::LiveHostLease::acquire_at(root, manifest::host_instance()),
+            None => manifest::live_host::LiveHostLease::acquire(manifest::host_instance()),
+        };
+        match lease {
+            Ok(lease) => *lock(&self.live_host_lease) = Some(lease),
+            Err(error) => tracing::warn!(%error, "could not publish live-host lease"),
+        }
+    }
+
     pub(crate) fn start_watcher(&self, proxy: EventLoopProxy<UserEvent>) {
         let mut watcher = lock(&self.watcher);
         if watcher.is_some() || self.stop.load(Ordering::Relaxed) {
             return;
         }
+        self.publish_live_host_lease();
         let stop = Arc::clone(&self.stop);
         let persist_pending = Arc::clone(&self.persist_pending);
         let reveals_pending = Arc::clone(&self.reveals_pending);
         let claim_pending = Arc::clone(&self.claim_pending);
         let keep_running_hidden = Arc::clone(&self.keep_running_hidden);
+        let host_retiring = Arc::clone(&self.host_retiring);
         let wake_file_seen = Arc::clone(&self.wake_file_seen);
         let wake_claim_pending = Arc::clone(&self.wake_claim_pending);
+        let live_host_lease = Arc::clone(&self.live_host_lease);
         let home_root = Arc::clone(&self.home_root);
         let root_override = self.root_override.clone();
         let watcher_state = WatcherState {
@@ -207,8 +229,10 @@ impl DeviceRequestBridge {
             reveals_pending,
             claim_pending,
             keep_running_hidden,
+            host_retiring,
             wake_file_seen,
             wake_claim_pending,
+            live_host_lease,
             home_root,
             root_override,
         };
@@ -218,7 +242,10 @@ impl DeviceRequestBridge {
                 watch_device_requests(&watcher_state, &proxy);
             }) {
             Ok(handle) => *watcher = Some(handle),
-            Err(error) => tracing::error!(%error, "could not start Device request watcher"),
+            Err(error) => {
+                drop(lock(&self.live_host_lease).take());
+                tracing::error!(%error, "could not start Device request watcher");
+            }
         }
     }
 
@@ -229,6 +256,7 @@ impl DeviceRequestBridge {
             handle.thread().unpark();
             let _ = handle.join();
         }
+        drop(lock(&self.live_host_lease).take());
     }
 }
 
@@ -306,16 +334,30 @@ struct WatcherState {
     reveals_pending: Arc<AtomicBool>,
     claim_pending: Arc<AtomicBool>,
     keep_running_hidden: Arc<AtomicBool>,
+    host_retiring: Arc<AtomicBool>,
     wake_file_seen: Arc<AtomicBool>,
     wake_claim_pending: Arc<AtomicBool>,
+    live_host_lease: Arc<Mutex<Option<manifest::live_host::LiveHostLease>>>,
     home_root: Arc<Mutex<Option<PathBuf>>>,
     root_override: Option<PathBuf>,
 }
 
+struct ReleaseLeaseOnDrop<'a>(&'a Mutex<Option<manifest::live_host::LiveHostLease>>);
+
+impl Drop for ReleaseLeaseOnDrop<'_> {
+    fn drop(&mut self) {
+        drop(lock(self.0).take());
+    }
+}
+
 fn watch_device_requests(state: &WatcherState, proxy: &EventLoopProxy<UserEvent>) {
+    let _release_lease = ReleaseLeaseOnDrop(&state.live_host_lease);
     let mut persist_wait = PERSIST_WAIT_MIN;
     let mut last_hidden_heartbeat = Instant::now();
     while !state.stop.load(Ordering::Relaxed) {
+        if state.host_retiring.load(Ordering::Relaxed) {
+            drop(lock(&state.live_host_lease).take());
+        }
         let reveals = state.reveals_pending.load(Ordering::Relaxed);
         let claims = state.claim_pending.load(Ordering::Relaxed);
         let wake_claims = state.wake_claim_pending.load(Ordering::Relaxed);
