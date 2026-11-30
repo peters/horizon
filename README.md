@@ -79,7 +79,7 @@ Workspaces stay visible. There are no hidden tabs. If something is off-screen, p
 |:-----|:-------------|
 | `shell` | Login shell in the workspace directory |
 | `ssh` | Remote shell — usually from the Remote Hosts overlay |
-| `grok` · `claude` · `codex` · `open_code` · `gemini` · `kilo_code` · `pi` | First-class coding-agent TUIs, with session resume where the CLI supports it |
+| `grok` · `claude` · `codex` · `open_code` · `agy` · `kilo_code` · `pi` | First-class coding-agent TUIs, with session resume where the CLI supports it |
 | `browser` | Live Chromium, Firefox, or Safari on the canvas, shared with agents |
 | `command` | Run an arbitrary command as a panel |
 | `device` | Native VNC view of a loopback desktop, or of a remote desktop reached through an SSH tunnel (the host's key must already be trusted, for example by opening it over SSH once). Read-only until you turn **Interact** on, which sends your mouse and keyboard to that desktop |
@@ -142,7 +142,7 @@ Group related panels into **color-coded workspaces**. Auto-arrange with rows, co
 <td>
 
 ### AI Agent Panels
-First-class **Grok**, **Claude Code**, **Codex**, **OpenCode**, **Gemini CLI**, **KiloCode**, and **Pi** integration. Session persistence and resume work where the CLI supports it. Title bars show a **working** indicator and, when a session is bound, its id.
+First-class **Grok**, **Claude Code**, **Codex**, **OpenCode**, **Agy**, **KiloCode**, and **Pi** integration. Session persistence and resume work where the CLI supports it. Title bars show a **working** indicator and, when a session is bound, its id.
 
 </td>
 <td>
@@ -391,9 +391,9 @@ presets:
   - name: OpenCode
     alias: oc
     kind: open_code
-  - name: Gemini CLI
-    alias: gm
-    kind: gemini
+  - name: Agy
+    alias: ag
+    kind: agy
   - name: KiloCode
     alias: kc
     kind: kilo_code
@@ -688,7 +688,7 @@ full set of rules are in
 
 Horizon-launched Codex, Claude, and default-command Grok agents receive the bundled `horizon-browser` MCP server automatically. Grok defaults to `--no-leader` so browser identity stays local to its panel (an explicit `--leader` remains an opt-out from this isolation); its existing login, home, session history, and permission settings are retained. Horizon adds an environment-based `horizon-browser` entry to Grok's config only when that name is unused, and preserves an existing custom entry or browser skill. Outside Horizon, that entry has no executable and cannot start a server; Grok may report it as an inactive configuration error. Custom-command Grok presets manage their own integration. Agents start with `browser_list` and use `browser_create` to open a visible browser in their own workspace when none exists. They reuse that panel for iframe, popup, dialog, and consent flows. A fresh user page action pauses the agent queue for five seconds; an explicit handoff keeps it paused until you select **Done — hand back to agent**. `browser_handoff` waits for that click before returning, so any MCP client — Codex, Claude, Grok, or `horizon-browser` CLI — resumes in the same turn.
 
-OpenCode, Gemini CLI, KiloCode, and Pi still need dedicated browser integration. Each must forward the calling panel and host identity, load the shared handoff instructions, and allow the full human wait without changing provider authentication or session history.
+OpenCode, Agy, KiloCode, and Pi still need dedicated browser integration. Each must forward the calling panel and host identity, load the shared handoff instructions, and allow the full human wait without changing provider authentication or session history.
 
 MCP is the only agent-facing browser contract. Audit journals live under `~/.horizon/audit/browsers/` and redact credentials, query values, and typed text (stored as a character count). Horizon embeds `browserctl-mcp` alongside its native `device_panel` tool in `horizon --browser-mcp`.
 

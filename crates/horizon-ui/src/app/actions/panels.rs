@@ -214,6 +214,7 @@ mod tests {
             PanelKind::Claude,
             PanelKind::Codex,
             PanelKind::OpenCode,
+            PanelKind::Agy,
             PanelKind::Pi,
             PanelKind::Grok,
         ] {

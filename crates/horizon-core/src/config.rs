@@ -20,7 +20,7 @@ pub use presets::PresetConfig;
 use presets::default_presets;
 pub(crate) use presets::{
     default_claude_preset, default_codex_preset, default_kilo_preset, default_opencode_preset,
-    insert_missing_browser_preset, insert_missing_gemini_presets, insert_missing_grok_presets,
+    insert_missing_agy_presets, insert_missing_browser_preset, insert_missing_grok_presets,
     insert_missing_kilo_presets, insert_missing_opencode_presets, insert_missing_pi_presets,
 };
 pub use remote_hosts::RemoteHostsConfig;
@@ -1153,6 +1153,23 @@ workspaces:
         assert_eq!(pi_presets[0].command, None);
         assert!(pi_presets[0].args.is_empty());
         assert_eq!(pi_presets[0].resume, super::PanelResume::Fresh);
+    }
+
+    #[test]
+    fn default_config_includes_one_agy_preset() {
+        let config = Config::default();
+        let agy_presets: Vec<_> = config
+            .presets
+            .iter()
+            .filter(|preset| preset.kind == PanelKind::Agy)
+            .collect();
+
+        assert_eq!(agy_presets.len(), 1);
+        assert_eq!(agy_presets[0].name, "Agy");
+        assert_eq!(agy_presets[0].alias.as_deref(), Some("ag"));
+        assert_eq!(agy_presets[0].command, None);
+        assert!(agy_presets[0].args.is_empty());
+        assert_eq!(agy_presets[0].resume, super::PanelResume::Fresh);
     }
 
     #[test]

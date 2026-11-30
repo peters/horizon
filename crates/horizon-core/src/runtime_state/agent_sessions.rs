@@ -13,6 +13,7 @@ use crate::util::truncate_chars;
 
 use super::{AgentSessionBinding, PanelKind, RuntimeState, normalize_cwd};
 
+mod agy;
 mod codex;
 mod deletion;
 pub use deletion::{
@@ -42,7 +43,7 @@ pub struct AgentSessionBootstrapCatalog {
 }
 
 impl AgentSessionCatalog {
-    /// Load recent Claude, Codex, `OpenCode`, Pi, and Grok sessions from their local stores.
+    /// Load recent Claude, Codex, `OpenCode`, Agy, Pi, and Grok sessions from their local stores.
     ///
     /// # Errors
     ///
@@ -52,6 +53,7 @@ impl AgentSessionCatalog {
             load_claude_sessions,
             || codex::load_sessions(&HashSet::new(), true),
             load_opencode_sessions,
+            agy::load_agy_sessions,
             || Ok(load_pi_sessions()),
             grok::load_grok_sessions,
         )
@@ -66,6 +68,7 @@ impl AgentSessionCatalog {
             PanelKind::Claude => load_claude_sessions()?,
             PanelKind::Codex => codex::load_sessions(&HashSet::new(), true)?.sessions,
             PanelKind::OpenCode => load_opencode_sessions()?,
+            PanelKind::Agy => agy::load_agy_sessions()?,
             PanelKind::Pi => load_pi_sessions(),
             PanelKind::Grok => grok::load_grok_sessions()?,
             _ => Vec::new(),
@@ -105,6 +108,7 @@ impl AgentSessionCatalog {
         let has_claude_panels = Self::has_provider_panel(runtime_state, PanelKind::Claude);
         let has_codex_panels = Self::has_provider_panel(runtime_state, PanelKind::Codex);
         let has_opencode_panels = Self::has_provider_panel(runtime_state, PanelKind::OpenCode);
+        let has_agy_panels = Self::has_provider_panel(runtime_state, PanelKind::Agy);
         let has_pi_panels = Self::has_provider_panel(runtime_state, PanelKind::Pi);
         let has_grok_panels = Self::has_provider_panel(runtime_state, PanelKind::Grok);
 
@@ -114,6 +118,9 @@ impl AgentSessionCatalog {
         }
         if has_opencode_panels {
             extend_best_effort(&mut sessions, "OpenCode", load_opencode_sessions());
+        }
+        if has_agy_panels {
+            extend_best_effort(&mut sessions, "Agy", agy::load_agy_sessions());
         }
         if has_pi_panels {
             extend_best_effort(&mut sessions, "Pi", Ok(load_pi_sessions()));
@@ -159,12 +166,14 @@ impl AgentSessionCatalog {
         claude: impl FnOnce() -> Result<Vec<AgentSessionRecord>>,
         codex: impl FnOnce() -> Result<codex::CodexSessions>,
         opencode: impl FnOnce() -> Result<Vec<AgentSessionRecord>>,
+        agy: impl FnOnce() -> Result<Vec<AgentSessionRecord>>,
         pi: impl FnOnce() -> Result<Vec<AgentSessionRecord>>,
         grok: impl FnOnce() -> Result<Vec<AgentSessionRecord>>,
     ) -> Result<Self> {
         let mut sessions = claude()?;
         let codex = codex()?;
         sessions.extend(opencode()?);
+        sessions.extend(agy()?);
         sessions.extend(pi()?);
         sessions.extend(grok()?);
         Ok(Self::from_provider_sessions(sessions, &codex))

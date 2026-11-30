@@ -93,7 +93,7 @@ pub enum PanelKind {
     Codex,
     Claude,
     OpenCode,
-    Gemini,
+    Agy,
     KiloCode,
     Pi,
     Grok,
@@ -130,7 +130,7 @@ impl PanelKind {
             Self::Command => "Command",
             Self::Browser => "Browser",
             Self::Device => "Device",
-            Self::Codex | Self::Claude | Self::OpenCode | Self::Gemini | Self::KiloCode | Self::Pi | Self::Grok => {
+            Self::Codex | Self::Claude | Self::OpenCode | Self::Agy | Self::KiloCode | Self::Pi | Self::Grok => {
                 unreachable!()
             }
         }
@@ -630,7 +630,7 @@ impl Panel {
 
     /// The agent session this panel is currently bound to, if any — either
     /// the captured session binding or an explicit `resume: session` setting.
-    /// Kinds without exact session binding (`Shell`, `Gemini`, `KiloCode`, …)
+    /// Kinds without exact session binding (`Shell`, `KiloCode`, …)
     /// never report one, even when a `resume: session` is configured.
     #[must_use]
     pub fn session_id(&self) -> Option<&str> {
@@ -921,7 +921,7 @@ mod tests {
 
     #[test]
     fn session_id_is_none_for_kinds_without_exact_binding() {
-        for kind in [PanelKind::Shell, PanelKind::Gemini, PanelKind::KiloCode] {
+        for kind in [PanelKind::Shell, PanelKind::KiloCode] {
             let mut panel = test_panel("Agent", "", false);
             panel.kind = kind;
             panel.resume = PanelResume::Session {
@@ -1309,12 +1309,12 @@ mod tests {
     }
 
     #[test]
-    fn gemini_panels_start_without_implicit_resume_flags() {
+    fn agy_fresh_without_binding_starts_without_resume_flag() {
         let (_program, args) = resolve_launch_command(
             None,
             vec!["--model".to_string(), "gemini-2.5-pro".to_string()],
             None,
-            PanelKind::Gemini,
+            PanelKind::Agy,
             AgentLaunchContext {
                 resume: &PanelResume::Fresh,
                 session_binding: None,
@@ -1323,13 +1323,30 @@ mod tests {
             },
         );
 
+        assert_eq!(args, vec!["-ic".to_string(), "agy --model gemini-2.5-pro".to_string()]);
+    }
+
+    #[test]
+    fn agy_session_resume_uses_resume_flag_before_custom_args() {
+        let binding = AgentSessionBinding::new(PanelKind::Agy, "conv-42".to_string(), None, None, None);
+        let (_program, args) = resolve_launch_command(
+            None,
+            vec!["--mode".to_string(), "auto".to_string()],
+            None,
+            PanelKind::Agy,
+            AgentLaunchContext {
+                resume: &PanelResume::Session {
+                    session_id: "conv-42".to_string(),
+                },
+                session_binding: Some(&binding),
+                should_resume_binding: true,
+                is_restore: false,
+            },
+        );
+
         assert_eq!(args.len(), 2);
         assert_eq!(args[0], "-ic");
-        assert!(args[1].contains("gemini"));
-        assert!(args[1].contains("--model"));
-        assert!(!args[1].contains("resume"));
-        assert!(!args[1].contains("--session"));
-        assert!(!args[1].contains("--continue"));
+        assert_eq!(args[1], "agy --resume conv-42 --mode auto");
     }
 
     #[test]
@@ -1416,10 +1433,7 @@ mod tests {
             scrollback_limit_for_kind(PanelKind::OpenCode),
             AGENT_PANEL_SCROLLBACK_LIMIT
         );
-        assert_eq!(
-            scrollback_limit_for_kind(PanelKind::Gemini),
-            AGENT_PANEL_SCROLLBACK_LIMIT
-        );
+        assert_eq!(scrollback_limit_for_kind(PanelKind::Agy), AGENT_PANEL_SCROLLBACK_LIMIT);
         assert_eq!(
             scrollback_limit_for_kind(PanelKind::KiloCode),
             AGENT_PANEL_SCROLLBACK_LIMIT
@@ -1433,7 +1447,7 @@ mod tests {
         assert!(!kitty_keyboard_for_kind(PanelKind::Codex));
         assert!(kitty_keyboard_for_kind(PanelKind::Claude));
         assert!(kitty_keyboard_for_kind(PanelKind::OpenCode));
-        assert!(!kitty_keyboard_for_kind(PanelKind::Gemini));
+        assert!(kitty_keyboard_for_kind(PanelKind::Agy));
         assert!(kitty_keyboard_for_kind(PanelKind::KiloCode));
         assert!(kitty_keyboard_for_kind(PanelKind::Pi));
         assert!(!kitty_keyboard_for_kind(PanelKind::Grok));

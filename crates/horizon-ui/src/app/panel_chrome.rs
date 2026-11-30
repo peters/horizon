@@ -107,7 +107,7 @@ pub(super) fn panel_kind_icon(kind: PanelKind, workspace_color: Color32, focused
         PanelKind::Codex
         | PanelKind::Claude
         | PanelKind::OpenCode
-        | PanelKind::Gemini
+        | PanelKind::Agy
         | PanelKind::KiloCode
         | PanelKind::Pi
         | PanelKind::Grok => {

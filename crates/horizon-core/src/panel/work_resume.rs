@@ -32,7 +32,12 @@ impl Panel {
             || !self.launch_args.is_empty()
             || !matches!(
                 self.kind,
-                PanelKind::Claude | PanelKind::Codex | PanelKind::OpenCode | PanelKind::Pi | PanelKind::Grok
+                PanelKind::Claude
+                    | PanelKind::Codex
+                    | PanelKind::OpenCode
+                    | PanelKind::Agy
+                    | PanelKind::Pi
+                    | PanelKind::Grok
             )
             || self
                 .session_binding
@@ -118,6 +123,8 @@ impl Panel {
             saved_pi_history(&binding.session_id).is_some()
         } else if self.kind == PanelKind::Grok {
             saved_grok_history(&binding.session_id).is_some()
+        } else if self.kind == PanelKind::Agy {
+            saved_agy_history(&binding.session_id).is_some()
         } else {
             // Scope discovery to this provider and preserve the confirmed exact
             // ID; bootstrap aliases must never silently retarget a continuation.
@@ -491,6 +498,35 @@ fn saved_grok_history(session_id: &str) -> Option<()> {
         _ => false,
     }
     .then_some(())
+}
+
+fn saved_agy_history(session_id: &str) -> Option<()> {
+    use std::path::{Component, Path};
+
+    let mut components = Path::new(session_id).components();
+    if !matches!(components.next(), Some(Component::Normal(_)))
+        || components.next().is_some()
+        || session_id.contains(['/', '\\'])
+    {
+        return None;
+    }
+    let connection = crate::local_store::open_read_only_sqlite(&crate::local_store::agy_sessions_db_path()?).ok()?;
+    let rows: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM conversation_summaries
+             WHERE conversation_id = ?1 AND parent_conversation_id = '' AND nesting_depth = 0",
+            [session_id],
+            |row| row.get(0),
+        )
+        .ok()?;
+    if rows != 1 {
+        return None;
+    }
+    let conversations = crate::local_store::agy_home_dir()?.join("conversations");
+    let db = conversations.join(format!("{session_id}.db"));
+    let pb = conversations.join(format!("{session_id}.pb"));
+    let has_nonempty_file = |path: &Path| path.metadata().is_ok_and(|meta| meta.is_file() && meta.len() > 0);
+    (has_nonempty_file(&db) || has_nonempty_file(&pb)).then_some(())
 }
 
 fn saved_pi_history(session_id: &str) -> Option<()> {

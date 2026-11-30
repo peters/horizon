@@ -466,7 +466,7 @@ pub(super) fn resolve_launch_command(
         PanelKind::Codex
         | PanelKind::Claude
         | PanelKind::OpenCode
-        | PanelKind::Gemini
+        | PanelKind::Agy
         | PanelKind::KiloCode
         | PanelKind::Pi
         | PanelKind::Grok => resolve_agent_launch_command(command, args, kind, launch),
@@ -754,7 +754,7 @@ pub(super) fn scrollback_limit_for_kind(kind: PanelKind) -> usize {
             PanelKind::Codex
             | PanelKind::Claude
             | PanelKind::OpenCode
-            | PanelKind::Gemini
+            | PanelKind::Agy
             | PanelKind::KiloCode
             | PanelKind::Pi
             | PanelKind::Grok => unreachable!(),
