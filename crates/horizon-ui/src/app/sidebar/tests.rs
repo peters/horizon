@@ -49,7 +49,7 @@ fn sidebar_entry(id: horizon_core::PanelId, is_focused: bool) -> SidebarPanelEnt
         label: "panel".to_string(),
         kind: horizon_core::PanelKind::Device,
         is_focused,
-        working: false,
+        attention: horizon_core::Attention::Idle,
     }
 }
 

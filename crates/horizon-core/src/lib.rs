@@ -2,6 +2,7 @@
 
 pub mod agent_work;
 mod agents;
+mod attention;
 mod board;
 pub mod browser;
 mod config;
@@ -40,6 +41,7 @@ pub use agents::{
 };
 pub use alacritty_terminal::index::Side as TerminalSide;
 pub use alacritty_terminal::selection::SelectionType;
+pub use attention::{Attention, AttentionBoard, AttentionTarget, Waiting, current_unix_millis, next_attention_target};
 pub use board::{
     Board, ForcedBrowserShutdownStatus, OrphanedRemoteHold, ShutdownProgress, WorkspaceAlignment, WorkspaceDockSide,
     WorkspaceLayout,

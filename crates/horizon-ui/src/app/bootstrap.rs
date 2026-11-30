@@ -109,6 +109,7 @@ impl HorizonApp {
             action_commands_cache,
         }: AppBootstrap,
     ) -> Self {
+        let attention = super::attention::AttentionState::new(session_store.home().root());
         Self {
             #[cfg(target_os = "linux")] casting: super::casting::CastState::new(session_store.home().root().join("cast-pairings")),
             board,
@@ -132,6 +133,7 @@ impl HorizonApp {
             sidebar_drag_workspace: None,
             sidebar_list: super::sidebar::ListCache::default(),
             sidebar_chrome: super::sidebar::SidebarChrome::default(),
+            attention,
             minimap_visible: true,
             hud_visible: false,
             renaming_workspace: None,

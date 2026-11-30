@@ -1,7 +1,9 @@
 //! The panel rows under a workspace: a tree guide from the workspace tile, the
-//! kind label, the panel's title and, at the right, a working dot or the close
-//! button while the row is hovered or focused.
+//! kind label, the panel's title, its attention state word, and a status dot or
+//! the close button while the row is hovered or focused.
+
 use egui::{Rect, Stroke, Vec2, pos2};
+use horizon_core::Attention;
 
 use crate::app::panels::panel_kind_icon;
 use crate::theme;
@@ -12,6 +14,10 @@ use super::{SidebarPanelEntry, WorkspaceSidebarEntry};
 
 pub(super) const PANEL_ROW_HEIGHT: f32 = 30.0;
 const CLOSE_SIDE: f32 = 20.0;
+const STATE_WIDTH: f32 = 120.0;
+const STATE_GAP: f32 = 6.0;
+const STATE_SIZE: f32 = 9.5;
+const STATE_SHARE: f32 = 0.5;
 
 /// The close button of a panel row, at the right of its card.
 pub(super) fn close_rect(row: Rect) -> Rect {
@@ -27,6 +33,16 @@ pub(super) struct PanelRowState {
     pub close: Option<bool>,
     /// The last row ends the tree guide.
     pub last: bool,
+}
+
+fn title_and_state(right: f32, title_left: f32, state_width: f32) -> Option<(f32, f32, f32)> {
+    if state_width <= 0.0 {
+        return None;
+    }
+    let room = (right - title_left).max(0.0);
+    let width = state_width.min(room * STATE_SHARE);
+    let state_left = right - width;
+    Some(((state_left - STATE_GAP).max(title_left), state_left, width))
 }
 
 /// Paints a panel row. Returns whether the title was cut to fit.
@@ -67,24 +83,54 @@ pub(super) fn paint_panel_row(
     } else {
         theme::FG_SOFT()
     };
-    let title = text::line(ui, label, 12.5, text::MEDIUM, color, card.max.x - 26.0 - title_left);
+    let word = panel.attention.word();
+    let word_color = match panel.attention {
+        Attention::NeedsYou => theme::PALETTE_YELLOW(),
+        Attention::Done => theme::ACCENT(),
+        Attention::Working | Attention::Background => {
+            if panel.is_focused {
+                theme::FG_SOFT()
+            } else {
+                text::secondary()
+            }
+        }
+        Attention::Idle => text::secondary(),
+    };
+    let state_width = word.map_or(0.0, |text_word| {
+        text::line(ui, text_word, STATE_SIZE, text::REGULAR, word_color, STATE_WIDTH)
+            .size()
+            .x
+    });
+    let right_limit = card.max.x - 26.0;
+    let state_room = title_and_state(right_limit, title_left, state_width);
+    let title_right = state_room.map_or(right_limit, |room| room.0);
+    let title = text::line(ui, label, 12.5, text::MEDIUM, color, title_right - title_left);
     let title_elided = title.elided;
     painter.galley(pos2(title_left, center_y - title.size().y / 2.0), title, color);
 
+    if let (Some(text_word), Some((_, state_left, room))) = (word, state_room) {
+        let galley = text::line(ui, text_word, STATE_SIZE, text::REGULAR, word_color, room);
+        painter.galley(pos2(state_left, center_y - galley.size().y / 2.0), galley, word_color);
+    }
+
     let mark = close_rect(row).center();
-    match close {
-        Some(close_hovered) => {
-            let color = if close_hovered { theme::FG() } else { theme::FG_DIM() };
-            if close_hovered {
-                painter.circle_filled(mark, CLOSE_SIDE / 2.0 - 1.0, theme::alpha(theme::BORDER_STRONG(), 160));
-            }
-            let cross = text::line(ui, "\u{00D7}", 15.0, text::REGULAR, color, CLOSE_SIDE);
-            painter.galley(mark - cross.size() / 2.0, cross, color);
+    if let Some(close_hovered) = close {
+        let cross_color = if close_hovered { theme::FG() } else { theme::FG_DIM() };
+        if close_hovered {
+            painter.circle_filled(mark, CLOSE_SIDE / 2.0 - 1.0, theme::alpha(theme::BORDER_STRONG(), 160));
         }
-        None if panel.working => {
-            painter.circle_filled(mark, 3.0, theme::PALETTE_GREEN());
+        let cross = text::line(ui, "\u{00D7}", 15.0, text::REGULAR, cross_color, CLOSE_SIDE);
+        painter.galley(mark - cross.size() / 2.0, cross, cross_color);
+    } else {
+        let dot_color = match panel.attention {
+            Attention::NeedsYou => Some(theme::PALETTE_YELLOW()),
+            Attention::Done => Some(theme::ACCENT()),
+            Attention::Working | Attention::Background => Some(theme::PALETTE_GREEN()),
+            Attention::Idle => None,
+        };
+        if let Some(dot) = dot_color {
+            painter.circle_filled(mark, 3.0, dot);
         }
-        None => {}
     }
     title_elided
 }

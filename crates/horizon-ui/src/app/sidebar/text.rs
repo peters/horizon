@@ -5,7 +5,8 @@ use std::sync::Arc;
 use egui::epaint::text::VariationCoords;
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{Color32, FontId, Galley, TextFormat};
-use horizon_core::{PanelKind, PresetConfig, agent_definition};
+use horizon_core::agent_work::title_name;
+use horizon_core::{Attention, PanelKind, PresetConfig, agent_definition};
 
 use crate::theme;
 
@@ -106,7 +107,10 @@ pub(super) fn panel_label(
     terminal_title: &str,
 ) -> String {
     if kind.is_agent() {
-        let task = fold_whitespace(terminal_title.trim_start_matches(is_title_symbol));
+        let task = match title_name(kind, terminal_title) {
+            Some(name) => fold_whitespace(name),
+            None => fold_whitespace(terminal_title.trim_start_matches(is_title_symbol)),
+        };
         if !task.is_empty() {
             return match own_name {
                 Some(name) if name != terminal_title => format!("{} \u{00B7} {task}", fold_whitespace(name)),
@@ -127,35 +131,41 @@ pub(super) fn name_labels_agent(kind: PanelKind, name: &str, name_is_custom: boo
             .any(|preset| preset.kind == kind && preset.name.eq_ignore_ascii_case(name))
 }
 
-/// What a screen reader says for a workspace row: its name, the panel count that
-/// the row shows (`panels`, accordion only) and whether it is in a new window.
-pub(super) fn workspace_spoken(name: &str, panels: Option<usize>, detached: bool) -> String {
-    let mut spoken = match panels {
-        Some(1) => format!("{name}, 1 panel"),
-        Some(count) => format!("{name}, {count} panels"),
-        None => name.to_owned(),
-    };
+/// What a screen reader says for a workspace row: its name, attention state,
+/// panel count, and whether it is in a new window.
+pub(super) fn workspace_spoken(name: &str, attention: Attention, panels: Option<usize>, detached: bool) -> String {
+    let mut spoken = name.to_owned();
+    if let Some(state) = attention.spoken() {
+        spoken.push_str(", ");
+        spoken.push_str(&state.to_lowercase());
+    }
+    match panels {
+        Some(1) => spoken.push_str(", 1 panel"),
+        Some(count) => {
+            spoken.push_str(", ");
+            spoken.push_str(&count.to_string());
+            spoken.push_str(" panels");
+        }
+        None => {}
+    }
     if detached {
         spoken.push_str(", in a new window");
     }
     spoken
 }
 
-/// What a screen reader says for a panel row: the kind, the label and, for an
-/// agent that works, that it works.
-pub(super) fn panel_spoken(kind: PanelKind, label: &str, working: bool) -> String {
-    let mut spoken = format!("{}: {label}", kind.display_name());
-    if working {
-        spoken.push_str(", working");
+/// What a screen reader says for a panel row: the kind, the label, and any
+/// active attention state.
+pub(super) fn panel_spoken(kind: PanelKind, label: &str, attention: Attention) -> String {
+    match attention.spoken() {
+        Some(word) => format!("{}: {label}, {}", kind.display_name(), word.to_lowercase()),
+        None => format!("{}: {label}", kind.display_name()),
     }
-    spoken
 }
 
 #[cfg(test)]
 mod tests {
-    use horizon_core::PanelKind;
-
-    use horizon_core::PresetConfig;
+    use horizon_core::{Attention, PanelKind, PresetConfig};
 
     use super::{fold_whitespace, initials, name_labels_agent, panel_label, panel_spoken, workspace_spoken};
 
@@ -239,17 +249,53 @@ mod tests {
     }
 
     #[test]
-    fn a_screen_reader_hears_what_the_rows_show() {
-        assert_eq!(workspace_spoken("Horizon", Some(4), false), "Horizon, 4 panels");
+    fn codex_state_titles_keep_a_steady_folder_label() {
         assert_eq!(
-            workspace_spoken("Docs", Some(1), true),
+            panel_label(
+                PanelKind::Codex,
+                None,
+                "Codex \u{2014} title",
+                "[ ! ] Action Required | Create a file | work"
+            ),
+            "work"
+        );
+        assert_eq!(
+            panel_label(
+                PanelKind::Codex,
+                Some("Backend"),
+                "Backend \u{2014} work",
+                "[ ! ] Action Required | Create a file | work"
+            ),
+            "Backend \u{00B7} work"
+        );
+    }
+
+    #[test]
+    fn a_screen_reader_hears_what_the_rows_show() {
+        assert_eq!(
+            workspace_spoken("Horizon", Attention::NeedsYou, Some(4), false),
+            "Horizon, needs you, 4 panels"
+        );
+        assert_eq!(
+            workspace_spoken("Docs", Attention::Idle, Some(1), true),
             "Docs, 1 panel, in a new window"
         );
-        assert_eq!(workspace_spoken("Docs", None, false), "Docs");
+        assert_eq!(workspace_spoken("Docs", Attention::Idle, None, false), "Docs");
         assert_eq!(
-            panel_spoken(PanelKind::Claude, "Fix sync", true),
+            panel_spoken(PanelKind::Claude, "Fix sync", Attention::Working),
             "Claude: Fix sync, working"
         );
-        assert_eq!(panel_spoken(PanelKind::Browser, "Docs", false), "Browser: Docs");
+        assert_eq!(
+            panel_spoken(PanelKind::Claude, "Fix sync", Attention::NeedsYou),
+            "Claude: Fix sync, needs you"
+        );
+        assert_eq!(
+            panel_spoken(PanelKind::Claude, "Fix sync", Attention::Background),
+            "Claude: Fix sync, works in the background"
+        );
+        assert_eq!(
+            panel_spoken(PanelKind::Browser, "Docs", Attention::Idle),
+            "Browser: Docs"
+        );
     }
 }

@@ -233,6 +233,7 @@ pub struct AppShortcuts {
     pub exit_fullscreen_panel: ShortcutBinding,
     pub fullscreen_window: ShortcutBinding,
     pub search: ShortcutBinding,
+    pub next_attention: ShortcutBinding,
 }
 
 impl Default for AppShortcuts {
@@ -257,6 +258,7 @@ impl Default for AppShortcuts {
             exit_fullscreen_panel: ShortcutBinding::new(ShortcutModifiers::NONE, ShortcutKey::Escape),
             fullscreen_window: ShortcutBinding::new(ps, ShortcutKey::Function(11)),
             search: ShortcutBinding::new(ps, ShortcutKey::Letter('F')),
+            next_attention: ShortcutBinding::new(ps, ShortcutKey::Letter('G')),
         }
     }
 }
@@ -505,6 +507,10 @@ mod tests {
         );
         assert_eq!(shortcuts.zoom_in, ShortcutBinding::new(primary, ShortcutKey::Plus));
         assert_eq!(shortcuts.zoom_out, ShortcutBinding::new(primary, ShortcutKey::Minus));
+        assert_eq!(
+            shortcuts.next_attention,
+            ShortcutBinding::new(ps, ShortcutKey::Letter('G'))
+        );
     }
 
     #[test]

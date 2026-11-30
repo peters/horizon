@@ -103,7 +103,7 @@ impl WorkLaunch<'_> {
         let mut plan = StartupPlan::prepare(self, is_restore, unambiguous && owned.is_some());
         plan.owner = self.attach(owned.as_deref(), args, env);
         plan.state.own_process(args, owned.as_deref());
-        plan.seed_if_attached(plan.owner.is_some(), args);
+        plan.seed_if_attached(plan.owner.is_some() && self.continues_work(), args);
         plan
     }
 }

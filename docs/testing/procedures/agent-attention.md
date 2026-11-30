@@ -1,0 +1,211 @@
+---
+procedure: agent-attention
+feature: Agent attention states, sidebar badges, Mark as unread, and jump shortcut
+platforms: [linux]
+cost: none
+destructive: no
+secrets: none
+owner: peters
+---
+
+# Agent attention test procedure
+
+## 1. Purpose
+
+This procedure proves that Horizon shows `Needs you`, `Done`, `Working`, and
+`Background` on agent panel rows and workspace rows in the sidebar. It also
+proves that `Ctrl+Shift+G` jumps to the agent panel that has waited longest,
+that a look clears `Done`, and that **Mark as unread** marks an idle agent
+panel.
+
+## 2. Applicability
+
+- Candidate: a Linux source build or release build with agent attention.
+- Platforms: Linux on an isolated desktop. Automated unit tests cover the shared
+  Unix logic for Linux and macOS.
+- This procedure does not test: paid cloud providers or real model API keys. All
+  steps use synthetic stand-in scripts.
+
+## 3. Safety
+
+> **CAUTION:** USE ONLY SYNTHETIC CONTENT AND GENERIC WORKSPACE NAMES. Evidence
+> from this run can appear in a public pull request.
+
+## 4. Equipment and preconditions
+
+- A frozen candidate and its SHA-256.
+- An isolated desktop with `Xvfb`, `openbox`, `xdotool`, `import`, and `ffmpeg`,
+  or the fixture `scripts/device-smoke/serve.py` with `--native-view`.
+- A private home and a synthetic configuration file with two workspaces:
+  - `Alpha`: one stand-in `Claude` panel that emits lifecycle events through
+    `<candidate> --agent-work-hook`, and one stand-in `Codex` panel that writes
+    terminal state titles.
+  - `Beta`: one `Shell` panel.
+
+## 5. Setup
+
+1. Freeze the candidate in a task-owned directory and record its SHA-256.
+
+   Result: The hash of the frozen candidate is recorded for the run.
+
+2. Start the isolated desktop and start the candidate with the private home, the
+   synthetic configuration, and `--ephemeral`.
+
+   Result: The candidate window opens with the 210 px sidebar on the left. Both
+   `Alpha` and `Beta` appear under `WORKSPACES`.
+
+3. Make sure the panel rows of `Alpha` are open beneath its workspace row (if
+   `Alpha` is folded, click its fold chevron `>`).
+
+   Result: The panel rows of `Alpha` open beneath its workspace row. Both agent
+   rows are idle and show no state word.
+
+## 6. Tasks
+
+### 6.1 A1 — Working, Needs you, and Done from lifecycle hooks
+
+1. Click `Beta` so the `Claude` panel in `Alpha` does not hold keyboard focus.
+
+   Result: `Beta` becomes the active workspace.
+
+2. Send a `UserPromptSubmit` hook event for the `Claude` panel.
+
+   Result: Within one second, the `Claude` panel row shows **Working** and a
+   green dot. The `Alpha` workspace row shows an accent dot and `working` before
+   its panel count.
+
+3. Send a `PermissionRequest` hook event for the same turn.
+
+   Result: The `Claude` panel row shows **Needs you** in warning yellow. The
+   `Alpha` workspace row shows a yellow dot and `needs you`.
+
+4. Click the `Claude` panel row in the sidebar.
+
+   Result: Keyboard focus moves to the `Claude` panel, and **Needs you** stays
+   visible because the question is still open.
+
+5. Click `Beta`, send `PostToolUse` for that tool ID, and then send `Stop` for
+   the turn.
+
+   Result: The `Claude` panel row changes to **Working**, and then to **Done**
+   in the accent color. The `Alpha` workspace row shows `done`.
+
+### 6.2 A2 — Background work and failed turns
+
+1. Send `UserPromptSubmit` and then `Stop` with `background_tasks` set to `2` on
+   the `Claude` panel while `Beta` holds focus.
+
+   Result: The `Claude` panel row shows **Background**, and `Alpha` shows
+   `background`.
+
+2. Send `UserPromptSubmit` and then `StopFailure` on the `Claude` panel while
+   `Beta` holds focus.
+
+   Result: The `Claude` panel row shows **Needs you**.
+
+3. Click the `Claude` panel row in the sidebar.
+
+   Result: Focus moves to the `Claude` panel, and **Needs you** clears because a
+   failed turn has no open question.
+
+### 6.3 A3 — Terminal title states on a Codex panel
+
+1. Click `Beta`, and make the stand-in `Codex` panel write a plain ready title
+   followed by `\u{280b} repo`.
+
+   Result: The `Codex` panel row shows the steady label `repo` and the word
+   **Working**.
+
+2. Make the stand-in `Codex` panel write
+   `[ ! ] Action Required | Run check | repo`.
+
+   Result: The `Codex` panel row keeps the steady label `repo` and shows
+   **Needs you**.
+
+3. Make the stand-in `Codex` panel write the plain title `repo`, and wait one
+   second.
+
+   Result: After the 400 ms settle window, the `Codex` panel row shows **Done**.
+
+### 6.4 A4 — Jump shortcut and quiet notice
+
+1. Put the `Codex` panel in **Done** and the `Claude` panel in **Needs you**,
+   then focus the `Shell` panel in `Beta`.
+
+   Result: `Alpha` shows `needs you`, and `Beta` is active.
+
+2. Press `Ctrl+Shift+G`.
+
+   Result: Horizon switches to `Alpha`, pans to the `Claude` panel (`Needs you`
+   ranks ahead of `Done`), and gives it keyboard focus.
+
+3. Press `Ctrl+Shift+G` a second time.
+
+   Result: Horizon advances past the focused `Claude` panel to the `Codex`
+   panel, and clears **Done** on the `Codex` panel.
+
+4. Clear the open question on the `Claude` panel, click its row to clear its
+   `Done` state, and press `Ctrl+Shift+G`.
+
+   Result: Focus does not move, and the sidebar shows the quiet line
+   **No agent needs you.** for four seconds.
+
+5. Open Quick Nav with `Ctrl+Shift+K` and run **Next Agent That Needs You**.
+
+   Result: The command runs the same jump action as `Ctrl+Shift+G`.
+
+### 6.5 A5 — Mark as unread and theme check
+
+1. Right-click an idle agent panel row in the sidebar and click
+   **Mark as unread**.
+
+   Result: The panel row shows **Done**, and its workspace row shows `done`.
+
+2. Click that panel row, then right-click the panel titlebar on the board and
+   click **Mark as unread**.
+
+   Result: The first click clears **Done**, and the titlebar menu marks the
+   panel **Done** again for more than one second even while the panel stays
+   focused.
+
+3. Open **Settings** and switch **Theme** between **Dark** and **Light**.
+
+   Result: Workspace rows, panel rows, and state words remain readable in both
+   themes.
+
+4. Close one agent panel from its row close button `×`.
+
+   Result: The panel closes while the window stays responsive, and its work
+   record file under `<private home>/.horizon/agent-work` is removed.
+
+## 7. Pass criteria
+
+- 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
+  preserves open questions across focus changes.
+- 6.2 shows `Background` when background tasks remain, and clears failed
+  `Needs you` states when the operator looks at the panel.
+- 6.3 derives `Working`, `Needs you`, and `Done` from `Codex` state titles
+  without label jitter.
+- 6.4 jumps to `Needs you` before `Done`, cycles across panels that wait, and
+  shows `No agent needs you.` when none wait.
+- 6.5 supports **Mark as unread** from both menus, keeps readable contrast in
+  Dark and Light themes, and removes closed-panel work records off the UI
+  thread.
+
+## 8. Cleanup
+
+1. Close the candidate window normally and make sure the candidate process
+   stops.
+
+   Result: No Horizon process from the run remains on the isolated desktop.
+
+2. Stop the isolated desktop processes and remove temporary test folders that do
+   not hold required evidence.
+
+   Result: Only task-owned evidence files remain.
+
+## 9. Record of results
+
+If the run must be kept, write a report in `docs/testing/reports/` with
+[the report template](../reports/TEMPLATE.md). If not, put the results in the
+pull request. Keep private evidence out of the repository.

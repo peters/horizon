@@ -23,7 +23,7 @@ pub(in crate::app) struct SidebarChrome {
 use std::collections::HashMap;
 
 use egui::{Color32, Context, CornerRadius, CursorIcon, Id, Order, Pos2, Rect, Sense, Stroke, Vec2};
-use horizon_core::{PanelId, PanelKind, WorkspaceDockSide, WorkspaceId, WorkspaceLayout, WorkspacePlace};
+use horizon_core::{Attention, PanelId, PanelKind, WorkspaceDockSide, WorkspaceId, WorkspaceLayout, WorkspacePlace};
 
 use crate::theme;
 
@@ -56,7 +56,7 @@ struct SidebarPanelEntry {
     label: String,
     kind: PanelKind,
     is_focused: bool,
-    working: bool,
+    attention: Attention,
 }
 
 #[derive(Default)]
@@ -224,7 +224,7 @@ impl HorizonApp {
             label,
             kind: panel.kind,
             is_focused: self.board.focused == Some(panel.id),
-            working: panel.agent_status() == horizon_core::AgentStatus::Working,
+            attention: self.panel_attention_of(panel),
         }
     }
 
@@ -252,6 +252,13 @@ impl HorizonApp {
         actions: &mut SidebarActions,
     ) {
         self.render_sidebar_header(ui, workspace_data.len(), actions);
+        if let Some(notice) = self.attention.active_notice(std::time::Instant::now()) {
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                ui.label(egui::RichText::new(notice).size(11.5).color(text::secondary()));
+            });
+            ui.add_space(4.0);
+        }
 
         let available = ui.available_height();
         let mut drag_state = SidebarWorkspaceDragState::default();
@@ -331,17 +338,16 @@ impl HorizonApp {
         let row_response = ui.interact(click_rect, row_id, Sense::click_and_drag());
         row_response.widget_info(|| {
             let panels = (!workspace.panels.is_empty()).then_some(workspace.panels.len());
-            let spoken = text::workspace_spoken(&workspace.name, panels, workspace.detached);
+            let spoken = text::workspace_spoken(&workspace.name, workspace.row.attention, panels, workspace.detached);
             egui::WidgetInfo::labeled(egui::Role::Button, true, spoken)
         });
-        // Full-text tooltip when the row elides the workspace name or second
-        // line. Registered after the row click target so hover-only sensing
-        // works above the row.
-        if parts.name_elided || parts.line_elided {
-            let facts = workspace.row.facts();
-            let tooltip = match (parts.name_elided, parts.line_elided) {
-                (true, true) if !facts.is_empty() => format!("{}\n{facts}", workspace.name),
-                (true, _) => workspace.name.clone(),
+        // Full-text tooltip when the row elides text or carries waiting counts.
+        let waiting_shown = workspace.row.waiting != horizon_core::Waiting::default();
+        if parts.name_elided || parts.line_elided || waiting_shown {
+            let facts = workspace.row.tooltip_facts();
+            let tooltip = match (parts.name_elided, !facts.is_empty()) {
+                (true, true) => format!("{}\n{facts}", workspace.name),
+                (true, false) => workspace.name.clone(),
                 (false, _) => facts,
             };
             ui.interact(
@@ -516,14 +522,15 @@ impl HorizonApp {
         let row_click_rect = Rect::from_min_max(row_rect.min, Pos2::new(close_rect.min.x, row_rect.max.y));
         let row_response = ui.interact(row_click_rect, row_id, Sense::click());
         row_response.widget_info(|| {
-            let spoken = text::panel_spoken(panel.kind, label, panel.working);
+            let spoken = text::panel_spoken(panel.kind, label, panel.attention);
             egui::WidgetInfo::labeled(egui::Role::Button, true, spoken)
         });
-        // The whole title, when the row cuts it or shows only the agent's task.
-        let row_response = if title_elided || *label != panel.title {
-            row_response.on_hover_text(&panel.title)
-        } else {
-            row_response
+        let state_sentence = (hovered && panel.attention.word().is_some()).then(|| panel.attention.sentence());
+        let row_response = match (title_elided || *label != panel.title, state_sentence) {
+            (true, Some(sentence)) => row_response.on_hover_text(format!("{}\n{sentence}", panel.title)),
+            (true, None) => row_response.on_hover_text(&panel.title),
+            (false, Some(sentence)) => row_response.on_hover_text(sentence),
+            (false, None) => row_response,
         };
         if hovered {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -532,6 +539,7 @@ impl HorizonApp {
         if close_clicked {
             actions.close_panel = Some(panel.id);
         } else if row_response.clicked() || blind_tap {
+            self.note_panel_attention_look(panel.id);
             actions.focus_panel = Some(panel.id);
             actions.pan_to_panel = Some(panel.id);
         }

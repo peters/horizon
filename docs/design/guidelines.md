@@ -800,12 +800,13 @@ outline).
 - Each workspace row has a 30 x 30 tile in the workspace accent, radius 9, fill
   `blend(PANEL_BG_ALT, accent, 0.26)` or 0.42 for the active workspace, showing
   the first letters of the first two words in Inter weight 700.
-- The workspace name is Inter 13 at weight 620 (`FG` when active or working,
-  otherwise a 0.35 blend toward `FG_SOFT`). Beneath it sits a factual second
-  line (Inter 11.5 in `FG_SOFT` blended 0.14 toward `BG_ELEVATED`) showing the
-  panel count (`1 panel`, `N panels`, or empty so the name centers vertically)
-  and, when an agent is working, an accent dot and `working` word in front of
-  it — never scraped terminal screen text.
+- The workspace name is Inter 13 at weight 620 (`FG` when active or showing an
+  agent attention badge, otherwise a 0.35 blend toward `FG_SOFT`). Beneath it
+  sits a factual second line (Inter 11.5 in `FG_SOFT` blended 0.14 toward
+  `BG_ELEVATED`) showing the panel count (`1 panel`, `N panels`, or empty so the
+  name centers vertically) and, when an agent panel is non-idle, a 6 px dot and
+  state word in front of it (`needs you` in `PALETTE_YELLOW`, `done`, `working`,
+  or `background` in `ACCENT`) — never scraped terminal screen text.
 - With **Accordion Sidebar** off, workspaces with panels start expanded unless
   the user folds them with the chevron. With **Accordion Sidebar** on, Horizon
   expands the active workspace automatically when the active workspace changes
@@ -816,10 +817,13 @@ outline).
   expands or folds panel rows without a change to the active workspace.
 - Panel rows hang from a 1 px tree guide (`BORDER_STRONG` alpha 200) under the
   tile. An agent row shows the agent's task (its terminal title without the
-  spinner) next to the kind label. The focused row is
+  spinner or approval prefix) next to the kind label, plus its attention state
+  word (`Needs you` in `PALETTE_YELLOW`, `Done` in `ACCENT`, `Working` or
+  `Background` in secondary text). The focused row is
   `blend(PANEL_BG_ALT, accent, 0.20)` with radius 8. The close button shows
-  only on the hovered or focused row; otherwise a working agent shows a
-  `PALETTE_GREEN` dot in its place.
+  only on the hovered or focused row; otherwise a non-idle agent shows a status
+  dot (`PALETTE_YELLOW` for `Needs you`, `ACCENT` for `Done`, `PALETTE_GREEN`
+  for `Working` or `Background`) in its place.
 - Panel titlebar and sidebar "Move to Workspace" menus focus a search field
   once on open. Names filter case-insensitively; a bounded scroll list keeps
   other menu actions reachable as the workspace count grows. Rows use 12 pt

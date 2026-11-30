@@ -407,6 +407,7 @@ impl HorizonApp {
         self.finish_session_switch();
         self.reset_native_file_input();
         self.browser_create_host.io.replace_board();
+        self.attention.reset_board();
         self.board = Board::new();
         self.arranged_panel_drag = None;
     }

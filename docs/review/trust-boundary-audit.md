@@ -66,6 +66,19 @@ guarantee that the code gives, and what the code does not guarantee.
 
 ### Local host and private files
 
+- [`agent-work-ledger`](trust-boundaries/agent-work-ledger.md)
+  - Untrusted: agent lifecycle hook JSON inputs on `<candidate> --agent-work-hook`,
+    work records under `<home>/agent-work`, and `Codex` terminal title strings.
+  - Guarantees: launch tokens and `1..=128` ASCII IDs gate per-panel records
+    capped at `262_144` bytes (`0700` dirs, `0600` atomic files) with metadata
+    only; `TurnLedger` enforces session, prompt, generation, and monotonic-time
+    checks; `WorkLaunch::continues_work` stays separate from `is_observed` and
+    `WorkStore::read_report`; `Codex` title claims cap at `512` bytes with a
+    `400` ms plain-title settle window; `AttentionWorker` keeps all `WorkStore`
+    reads and closed-panel deletes off the UI thread.
+  - Does not guarantee: protection against another process of the same OS user,
+    hook read latency below 500 ms, separate sidebar words for blocked and
+    failed turns, or hook or title state inside plain `Shell` panels.
 - [`browser-remote-bridge`](trust-boundaries/browser-remote-bridge.md) (added
   after this audit, with #1780)
   - Untrusted: the remote host and its record, the results of that host, and the

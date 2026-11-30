@@ -26,6 +26,10 @@ pub(crate) struct WorkOwner {
     panel: String,
     token: String,
     interrupted: AtomicBool,
+    /// Whether this launch continues the work of its panel after a restart. A
+    /// launch that only reports its attention state writes no handoff and never
+    /// interrupts its agent at shutdown.
+    continues: bool,
 }
 
 impl WorkLaunch<'_> {
@@ -41,17 +45,23 @@ impl WorkLaunch<'_> {
         super::command::owned_command(program, args, self.cwd, env)
     }
 
+    /// Whether this launch reports its attention state through a work ledger.
+    pub(crate) fn is_observed(&self) -> bool {
+        cfg!(unix) && self.kind == PanelKind::Claude
+    }
+
+    /// Whether this launch continues the work of its panel after a restart.
+    pub(crate) fn continues_work(&self) -> bool {
+        cfg!(target_os = "linux") && self.policy.enabled && self.kind == PanelKind::Claude && self.default_command
+    }
+
     pub(crate) fn attach(
         &self,
         owned_command: Option<&str>,
         args: &mut [String],
         env: &mut HashMap<String, String>,
     ) -> Option<Arc<WorkOwner>> {
-        let owned_command = owned_command?;
-        // The empirical teardown/seeded-resume proof currently covers Linux.
-        // Other providers and platforms retain the explicit confirmation path.
-        if !cfg!(target_os = "linux") || !self.policy.enabled || self.kind != PanelKind::Claude || !self.default_command
-        {
+        if !self.is_observed() || (self.continues_work() && owned_command.is_none()) {
             return None;
         }
         if args.len() != 2 || args[0] != "-ic" {
@@ -78,12 +88,14 @@ impl WorkLaunch<'_> {
             .register_owner(self.panel, self.kind, &token, self.session_id, &cwd)
             .is_err()
         {
-            tracing::warn!("work continuation evidence could not be initialized");
+            tracing::warn!("the work ledger of this launch could not be initialized");
             return None;
         }
-        // The PTY must own the provider, not an intermediate shell, so joining
-        // its teardown proves provider exit before the final transcript read.
-        owned_command.clone_into(&mut args[1]);
+        // The PTY must own the provider when continuing work across restarts,
+        // so joining its teardown proves provider exit before sealing handoffs.
+        if let Some(owned_command) = owned_command {
+            owned_command.clone_into(&mut args[1]);
+        }
         args[1].push_str(" --plugin-dir ");
         args[1].push_str(&quote_argument(plugin));
         for (key, value) in [
@@ -100,11 +112,16 @@ impl WorkLaunch<'_> {
             panel: self.panel.to_owned(),
             token,
             interrupted: AtomicBool::new(false),
+            continues: self.continues_work(),
         }))
     }
 }
 
 impl WorkOwner {
+    pub(crate) fn continues_work(&self) -> bool {
+        self.continues
+    }
+
     pub(crate) fn note_input(&self, bytes: &[u8]) {
         // Veto the entire launch after user cancellation. Even a later turn
         // does not clear this until a new launch: transcript writes can lag input.
@@ -114,7 +131,7 @@ impl WorkOwner {
     }
 
     pub(crate) fn prepare_suspend(&self) -> bool {
-        if self.interrupted.load(Ordering::Acquire) {
+        if !self.continues || self.interrupted.load(Ordering::Acquire) {
             return false;
         }
         self.save_suspend().is_some()
@@ -219,6 +236,7 @@ mod tests {
             panel: "panel".into(),
             token: "owner".into(),
             interrupted: AtomicBool::new(false),
+            continues: true,
         };
         owner.note_input(b"ordinary input");
         assert!(!owner.interrupted.load(Ordering::Acquire));
@@ -260,6 +278,7 @@ mod tests {
             panel: "panel".into(),
             token: "owner".into(),
             interrupted: AtomicBool::new(false),
+            continues: true,
         };
         assert!(owner.prepare_suspend());
         let before = store
@@ -300,6 +319,31 @@ mod tests {
         owner.note_input(b"\x03");
         owner.finish_suspend();
         assert!(store.read("panel").is_err());
+    }
+
+    #[test]
+    fn observed_claude_launch_without_continuation_policy_prepares_no_handoff() {
+        let directory = tempfile::tempdir().expect("fixture");
+        let policy = ResumePolicy::default();
+        let launch = WorkLaunch {
+            panel: "panel",
+            kind: PanelKind::Claude,
+            policy: &policy,
+            cwd: Some(directory.path()),
+            session_id: Some("session"),
+            default_command: false,
+        };
+        assert!(launch.is_observed());
+        assert!(!launch.continues_work());
+        let owner = WorkOwner {
+            store: WorkStore::new(directory.path()),
+            panel: "panel".into(),
+            token: "owner".into(),
+            interrupted: AtomicBool::new(false),
+            continues: false,
+        };
+        assert!(!owner.continues_work());
+        assert!(!owner.prepare_suspend());
     }
 
     #[test]

@@ -8,7 +8,7 @@ use crate::app::util;
 use crate::terminal_widget::SSH_RECONNECT_SHORTCUT;
 use crate::theme;
 
-const LABEL_WIDTH: f32 = 130.0;
+const LABEL_WIDTH: f32 = 168.0;
 const ERROR_INDICATOR_WIDTH: f32 = 20.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -17,6 +17,7 @@ enum EditableShortcut {
     NewTerminal,
     FocusWorkspace,
     FitWorkspace,
+    NextAttention,
     RemoteHosts,
     Sessions,
     ToggleSidebar,
@@ -34,11 +35,12 @@ enum EditableShortcut {
 }
 
 impl EditableShortcut {
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 19] = [
         Self::CommandPalette,
         Self::NewTerminal,
         Self::FocusWorkspace,
         Self::FitWorkspace,
+        Self::NextAttention,
         Self::RemoteHosts,
         Self::Sessions,
         Self::ToggleSidebar,
@@ -61,6 +63,7 @@ impl EditableShortcut {
             Self::NewTerminal => "New Terminal",
             Self::FocusWorkspace => "Focus Workspace",
             Self::FitWorkspace => "Fit Workspace",
+            Self::NextAttention => "Next Agent That Needs You",
             Self::RemoteHosts => "Remote Hosts",
             Self::Sessions => "Sessions",
             Self::ToggleSidebar => "Toggle Sidebar",
@@ -84,6 +87,7 @@ impl EditableShortcut {
             Self::NewTerminal => &mut shortcuts.new_terminal,
             Self::FocusWorkspace => &mut shortcuts.focus_active_workspace,
             Self::FitWorkspace => &mut shortcuts.fit_active_workspace,
+            Self::NextAttention => &mut shortcuts.next_attention,
             Self::RemoteHosts => &mut shortcuts.open_remote_hosts,
             Self::Sessions => &mut shortcuts.toggle_sessions,
             Self::ToggleSidebar => &mut shortcuts.toggle_sidebar,

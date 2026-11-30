@@ -1,0 +1,472 @@
+//! Which agent panel needs the person, which one finished while the person was
+//! elsewhere, and which one works.
+//!
+//! One panel has one state. An agent panel whose launch registered a work ledger
+//! takes its state from that ledger once the first event of its launch arrives.
+//! An agent panel whose terminal title reports turn states uses [`TitleClaim`]
+//! when no hook ledger answers for it. Until either source answers, and for
+//! every other agent kind, the working indicator of the terminal screen decides,
+//! and a turn that ends while the panel did not have the focus is unread.
+
+use std::collections::BTreeMap;
+
+use crate::PanelId;
+use crate::agent_work::{TitleClaim, TitleState, TurnLedger, TurnState};
+
+/// The state of one agent panel, ordered by the weight that a workspace row
+/// compares its panels by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Attention {
+    /// Nothing runs and the person saw the end of the last turn.
+    #[default]
+    Idle,
+    /// A turn is open.
+    Working,
+    /// The turn ended and the agent still has work in the background.
+    Background,
+    /// The turn ended and the person has not looked at the panel since.
+    Done,
+    /// The agent waits for an answer, or its turn failed.
+    NeedsYou,
+}
+
+impl Attention {
+    /// The weight of a state. A workspace row shows the heaviest state of its
+    /// panels, so background work weighs as much as an open turn.
+    #[must_use]
+    pub const fn rank(self) -> u8 {
+        match self {
+            Self::Idle => 0,
+            Self::Working | Self::Background => 1,
+            Self::Done => 2,
+            Self::NeedsYou => 3,
+        }
+    }
+
+    /// The short label of a panel row; an idle panel shows nothing.
+    #[must_use]
+    pub const fn word(self) -> Option<&'static str> {
+        match self {
+            Self::Idle => None,
+            Self::Working => Some("Working"),
+            Self::Background => Some("Background"),
+            Self::Done => Some("Done"),
+            Self::NeedsYou => Some("Needs you"),
+        }
+    }
+
+    /// The lower-case state word shown on a workspace row's status line.
+    #[must_use]
+    pub const fn workspace_word(self) -> Option<&'static str> {
+        match self {
+            Self::Idle => None,
+            Self::Working => Some("working"),
+            Self::Background => Some("background"),
+            Self::Done => Some("done"),
+            Self::NeedsYou => Some("needs you"),
+        }
+    }
+
+    /// What a screen reader says for the state.
+    #[must_use]
+    pub const fn spoken(self) -> Option<&'static str> {
+        match self {
+            Self::Background => Some("Works in the background"),
+            state => state.word(),
+        }
+    }
+
+    /// The hover sentence of a panel row.
+    #[must_use]
+    pub const fn sentence(self) -> &'static str {
+        match self {
+            Self::Idle => "Nothing waits for you here",
+            Self::Working => "The agent is working",
+            Self::Background => "The turn ended and the agent still works in the background",
+            Self::Done => "The agent finished while you looked elsewhere",
+            Self::NeedsYou => "The agent asked something or its turn failed",
+        }
+    }
+
+    /// Whether a workspace row shows a badge for this state.
+    #[must_use]
+    pub const fn shows_badge(self) -> bool {
+        !matches!(self, Self::Idle)
+    }
+
+    /// Whether the state asks the person to go to the panel.
+    #[must_use]
+    pub const fn waits(self) -> bool {
+        matches!(self, Self::NeedsYou | Self::Done)
+    }
+
+    /// The heaviest state of `states`, or [`Self::Idle`] when none is higher.
+    #[must_use]
+    pub fn heaviest(states: impl IntoIterator<Item = Self>) -> Self {
+        states.into_iter().fold(Self::Idle, |heaviest, state| {
+            if state.rank() > heaviest.rank() {
+                state
+            } else {
+                heaviest
+            }
+        })
+    }
+}
+
+/// How many agent panels of a workspace wait for the person.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Waiting {
+    /// Panels that ask a question or failed a turn.
+    pub needs_you: usize,
+    /// Panels that finished while the person looked elsewhere.
+    pub done: usize,
+}
+
+impl Waiting {
+    /// Counts the waiting states in `states`.
+    #[must_use]
+    pub fn from_states(states: impl IntoIterator<Item = Attention>) -> Self {
+        let mut waiting = Self::default();
+        for state in states {
+            match state {
+                Attention::NeedsYou => waiting.needs_you += 1,
+                Attention::Done => waiting.done += 1,
+                Attention::Idle | Attention::Working | Attention::Background => {}
+            }
+        }
+        waiting
+    }
+
+    /// Summary text of waiting panels, or `None` when none wait.
+    #[must_use]
+    pub fn line(self) -> Option<String> {
+        let mut parts = Vec::new();
+        if self.needs_you > 0 {
+            parts.push(format!(
+                "{} {}",
+                self.needs_you,
+                if self.needs_you == 1 { "needs you" } else { "need you" }
+            ));
+        }
+        if self.done > 0 {
+            parts.push(format!("{} done", self.done));
+        }
+        (!parts.is_empty()).then(|| parts.join(" \u{00B7} "))
+    }
+}
+
+/// The panels of one board and the attention state of each agent panel.
+#[derive(Clone, Debug, Default)]
+pub struct AttentionBoard {
+    panels: BTreeMap<String, Panel>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct TitleSource {
+    claim: TitleClaim,
+    launch_millis: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+struct Panel {
+    session_id: String,
+    generation: u64,
+    observed_at_millis: i64,
+    hooked: bool,
+    state: TurnState,
+    ended_at_millis: Option<i64>,
+    background_tasks: u32,
+    title: TitleSource,
+    working: bool,
+    seen_at_millis: i64,
+    marked_unread: bool,
+}
+
+impl Panel {
+    fn new(now_millis: i64) -> Self {
+        Self {
+            session_id: String::new(),
+            generation: 0,
+            observed_at_millis: i64::MIN,
+            hooked: false,
+            state: TurnState::Unknown,
+            ended_at_millis: None,
+            background_tasks: 0,
+            title: TitleSource::default(),
+            working: false,
+            seen_at_millis: now_millis,
+            marked_unread: false,
+        }
+    }
+
+    fn unseen(&self) -> bool {
+        self.marked_unread || self.ended_at_millis.is_some_and(|ended| self.seen_at_millis < ended)
+    }
+
+    fn answers(&self) -> bool {
+        self.hooked || self.title.claim.answers()
+    }
+
+    fn attention(&self) -> Attention {
+        if !self.answers() {
+            return self.screen_attention();
+        }
+        let mut state = match self.state {
+            // An open question stays NeedsYou until the ledger reports that it
+            // was answered or interrupted.
+            TurnState::Blocked => Attention::NeedsYou,
+            TurnState::Failed if self.unseen() => Attention::NeedsYou,
+            TurnState::Working => Attention::Working,
+            TurnState::Finished if self.background_tasks > 0 => Attention::Background,
+            TurnState::Finished | TurnState::Interrupted if self.unseen() => Attention::Done,
+            _ => Attention::Idle,
+        };
+        if self.marked_unread && state == Attention::Idle {
+            state = Attention::Done;
+        }
+        state
+    }
+
+    fn screen_attention(&self) -> Attention {
+        if self.working {
+            return Attention::Working;
+        }
+        if (self.state == TurnState::Finished && self.unseen()) || self.marked_unread {
+            return Attention::Done;
+        }
+        Attention::Idle
+    }
+
+    fn apply(&mut self, state: TurnState, ended_at_millis: Option<i64>, background_tasks: u32) {
+        if state == TurnState::Working {
+            self.marked_unread = false;
+        }
+        self.state = state;
+        self.ended_at_millis = ended_at_millis;
+        self.background_tasks = background_tasks;
+    }
+}
+
+impl AttentionBoard {
+    /// Records one read of the work ledger of `panel`. Answers whether the
+    /// state of the panel changed.
+    pub fn observe_ledger(&mut self, panel: &str, ledger: &TurnLedger, now_millis: i64) -> bool {
+        let before = self.state(panel);
+        let held = self
+            .panels
+            .entry(panel.to_owned())
+            .or_insert_with(|| Panel::new(now_millis));
+        let first = held.observed_at_millis == i64::MIN;
+        if !first && ledger.generation < held.generation {
+            return false;
+        }
+        let relaunched = !first && (ledger.session_id != held.session_id || ledger.generation != held.generation);
+        if first || relaunched || ledger.updated_at_millis >= held.observed_at_millis {
+            if first || relaunched {
+                held.seen_at_millis = ledger.updated_at_millis;
+                held.marked_unread = false;
+                held.apply(TurnState::Unknown, None, 0);
+            }
+            held.session_id.clone_from(&ledger.session_id);
+            held.generation = ledger.generation;
+            held.observed_at_millis = ledger.updated_at_millis;
+            held.hooked = ledger.heard_an_event();
+            if held.hooked {
+                let (state, ended_at) = ledger_outcome(ledger);
+                held.apply(state, ended_at, ledger.background_tasks);
+            }
+        }
+        self.state(panel) != before
+    }
+
+    /// Records the state that the terminal title of `panel` claims for a launch
+    /// started at `launch_millis`. Hook ledgers take precedence over titles.
+    pub fn observe_title(&mut self, panel: &str, launch_millis: i64, state: TitleState, now_millis: i64) -> bool {
+        if self.panels.get(panel).is_some_and(|held| held.hooked) {
+            return false;
+        }
+        let before = self.state(panel);
+        let held = self
+            .panels
+            .entry(panel.to_owned())
+            .or_insert_with(|| Panel::new(now_millis));
+        if held.title.launch_millis != Some(launch_millis) {
+            held.title.launch_millis = Some(launch_millis);
+            held.title.claim = TitleClaim::default();
+            held.seen_at_millis = now_millis;
+            held.marked_unread = false;
+            held.apply(TurnState::Unknown, None, 0);
+        }
+        let outcome = {
+            let claim = &mut held.title.claim;
+            claim.hear(state, now_millis);
+            claim.settle(now_millis);
+            claim.answers().then(|| {
+                let (turn_state, ended_at) = ledger_outcome(claim.ledger());
+                (turn_state, ended_at, claim.ledger().background_tasks)
+            })
+        };
+        if let Some((turn_state, ended_at, background_tasks)) = outcome {
+            held.apply(turn_state, ended_at, background_tasks);
+        }
+        self.state(panel) != before
+    }
+
+    /// Records the working indicator of a panel whose launch has no active
+    /// ledger or title claim.
+    pub fn observe_working(&mut self, panel: &str, working: bool, focused: bool, now_millis: i64) -> bool {
+        let before = self.state(panel);
+        let held = self
+            .panels
+            .entry(panel.to_owned())
+            .or_insert_with(|| Panel::new(now_millis));
+        if !held.answers() {
+            let was_working = held.working;
+            held.working = working;
+            if !was_working && working {
+                held.marked_unread = false;
+            } else if was_working && !working && !focused {
+                held.ended_at_millis = Some(now_millis);
+                held.state = TurnState::Finished;
+            }
+        }
+        self.state(panel) != before
+    }
+
+    /// Records an explicit look at `panel` (focus moving to it, clicking its
+    /// row, or jumping to it). Clears finished/failed unread states while
+    /// keeping an open question in [`Attention::NeedsYou`].
+    pub fn note_look(&mut self, panel: &str, now_millis: i64) -> bool {
+        let before = self.state(panel);
+        if let Some(held) = self.panels.get_mut(panel) {
+            held.seen_at_millis = held.seen_at_millis.max(now_millis);
+            held.marked_unread = false;
+        }
+        self.state(panel) != before
+    }
+
+    /// Advances `seen_at_millis` while `panel` stays focused across a periodic
+    /// read, without clearing an explicit [`Self::mark_unread`].
+    pub fn note_focused(&mut self, panel: &str, now_millis: i64) -> bool {
+        let before = self.state(panel);
+        if let Some(held) = self.panels.get_mut(panel)
+            && !held.marked_unread
+        {
+            held.seen_at_millis = held.seen_at_millis.max(now_millis);
+        }
+        self.state(panel) != before
+    }
+
+    /// Marks an idle agent panel unread. Answers whether its state changed.
+    pub fn mark_unread(&mut self, panel: &str) -> bool {
+        let before = self.state(panel);
+        let now_millis = self.panels.get(panel).map_or(0, |held| held.seen_at_millis);
+        let held = self
+            .panels
+            .entry(panel.to_owned())
+            .or_insert_with(|| Panel::new(now_millis));
+        held.marked_unread = true;
+        self.state(panel) != before
+    }
+
+    /// Removes `panel` when it leaves the board.
+    pub fn forget(&mut self, panel: &str) {
+        self.panels.remove(panel);
+    }
+
+    /// Drops every panel that `keep` refuses.
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.panels.retain(|panel, _| keep(panel));
+    }
+
+    /// Whether any panel has a plain title waiting out its settle window.
+    #[must_use]
+    pub fn has_pending_settle(&self) -> bool {
+        self.panels
+            .values()
+            .any(|held| !held.hooked && held.title.claim.pending_settle())
+    }
+
+    /// When the turn of `panel` reached its current state, oldest first.
+    #[must_use]
+    pub fn since_millis(&self, panel: &str) -> i64 {
+        let Some(held) = self.panels.get(panel) else {
+            return 0;
+        };
+        held.ended_at_millis.unwrap_or_else(|| held.observed_at_millis.max(0))
+    }
+
+    /// The state of `panel`; an unknown panel is [`Attention::Idle`].
+    #[must_use]
+    pub fn state(&self, panel: &str) -> Attention {
+        self.panels.get(panel).map_or(Attention::Idle, Panel::attention)
+    }
+
+    /// The underlying [`TurnState`] of `panel`.
+    #[must_use]
+    pub fn turn_state(&self, panel: &str) -> TurnState {
+        self.panels.get(panel).map_or(TurnState::Unknown, |held| held.state)
+    }
+
+    /// Whether the state of `panel` comes from its terminal title claim.
+    #[must_use]
+    pub fn from_title(&self, panel: &str) -> bool {
+        self.panels
+            .get(panel)
+            .is_some_and(|held| !held.hooked && held.title.claim.answers())
+    }
+
+    /// Whether the state of `panel` comes from its lifecycle hook ledger.
+    #[must_use]
+    pub fn from_ledger(&self, panel: &str) -> bool {
+        self.panels.get(panel).is_some_and(|held| held.hooked)
+    }
+}
+
+fn ledger_outcome(ledger: &TurnLedger) -> (TurnState, Option<i64>) {
+    let ended_at = match ledger.state {
+        TurnState::Finished | TurnState::Interrupted | TurnState::Failed => Some(ledger.updated_at_millis),
+        TurnState::Unknown | TurnState::Working | TurnState::Blocked => None,
+    };
+    (ledger.state, ended_at)
+}
+
+/// One agent panel that the jump shortcut can reveal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttentionTarget {
+    pub panel: PanelId,
+    pub attention: Attention,
+    /// When the turn reached that state, oldest first.
+    pub since_millis: i64,
+}
+
+/// Selects the next waiting agent panel: [`Attention::NeedsYou`] panels first
+/// (oldest `since_millis` first), then [`Attention::Done`] panels (oldest
+/// first), cycling past `focused` on repeated presses.
+#[must_use]
+pub fn next_attention_target(targets: &[AttentionTarget], focused: Option<PanelId>) -> Option<PanelId> {
+    let mut waiting: Vec<&AttentionTarget> = targets.iter().filter(|target| target.attention.waits()).collect();
+    waiting.sort_by_key(|target| {
+        (
+            std::cmp::Reverse(target.attention.rank()),
+            target.since_millis,
+            target.panel.0,
+        )
+    });
+    let after = focused
+        .and_then(|panel| waiting.iter().position(|target| target.panel == panel))
+        .map_or(0, |position| (position + 1) % waiting.len().max(1));
+    waiting
+        .get(after)
+        .or_else(|| waiting.first())
+        .map(|target| target.panel)
+}
+
+/// Current wall-clock timestamp in Unix epoch milliseconds.
+#[must_use]
+pub fn current_unix_millis() -> i64 {
+    crate::panel::current_unix_millis()
+}
+
+#[cfg(test)]
+mod tests;

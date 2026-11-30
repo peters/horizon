@@ -78,6 +78,7 @@ impl HorizonApp {
             CommandId::FitActiveWorkspace => {
                 let _ = self.fit_active_workspace(ctx);
             }
+            CommandId::GoToNextAttention => self.go_to_next_attention(ctx),
             CommandId::ToggleSidebar => self.sidebar_visible = !self.sidebar_visible,
             CommandId::ToggleHud => self.hud_visible = !self.hud_visible,
             CommandId::ToggleMinimap => self.minimap_visible = !self.minimap_visible,
@@ -154,6 +155,7 @@ impl HorizonApp {
             (self.shortcuts.zoom_out, CommandId::ZoomOut),
             (self.shortcuts.focus_active_workspace, CommandId::FocusActiveWorkspace),
             (self.shortcuts.fit_active_workspace, CommandId::FitActiveWorkspace),
+            (self.shortcuts.next_attention, CommandId::GoToNextAttention),
             (
                 self.shortcuts.align_workspaces_horizontally,
                 CommandId::AlignWorkspacesHorizontally,
@@ -173,15 +175,17 @@ impl HorizonApp {
             let command = shortcut_bindings
                 .iter()
                 .find(|(binding, _)| shortcut_pressed(input, *binding))
-                .map(|(_, id)| id.clone());
+                .map(|(binding, id)| (*binding, id.clone()));
             (palette, command)
         });
 
         if toggle_palette {
             self.toggle_command_palette();
+            self.consume_navigation_key(ctx, self.shortcuts.command_palette);
         }
-        if let Some(command_id) = triggered_command {
+        if let Some((binding, command_id)) = triggered_command {
             self.execute_command(ctx, &command_id);
+            self.consume_navigation_key(ctx, binding);
         }
     }
 }
