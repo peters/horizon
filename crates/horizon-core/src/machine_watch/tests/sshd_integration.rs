@@ -114,7 +114,12 @@ impl PrivateTmux {
 
 impl Drop for PrivateTmux {
     fn drop(&mut self) {
-        let _ = self.tmux(&["kill-server"]);
+        let _ = Command::new("tmux")
+            .args(["-u", "-L", &self.socket, "-f", "/dev/null", "kill-server"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 }
 
@@ -356,6 +361,10 @@ fn seed_tmux_sessions(tmux: &PrivateTmux, dir: &Path) {
 
 #[test]
 fn real_loopback_sshd_and_tmux_discovers_sessions_agent_states_refusals_and_stops_cleanly() {
+    if !has_program("tmux") || !has_program("ssh") || !has_program("ssh-keygen") || find_sshd().is_none() {
+        eprintln!("skipping loopback sshd+tmux integration test: sshd/ssh/tmux unavailable");
+        return;
+    }
     let temp = tempfile::tempdir().expect("tempdir");
     let tmux = PrivateTmux::start();
     let Some(sshd) = LoopbackSshd::start(temp.path(), &tmux.socket) else {
