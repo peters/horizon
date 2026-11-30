@@ -76,7 +76,7 @@ impl HorizonApp {
                     options
                 },
             );
-        let taken = self.board.workspace_sessions(workspace_id);
+        let taken = self.board.managed_tmux_sessions();
         let taken_refs: Vec<&str> = taken.iter().map(String::as_str).collect();
         let session = horizon_core::next_session(&PlaceWorkspace {
             local_id: &local_id,

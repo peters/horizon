@@ -456,16 +456,12 @@ impl Board {
         true
     }
 
-    /// Managed `tmux` session names (`hz-…`) currently held by panels in `workspace_id`.
+    /// Managed `tmux` session names (`hz-…`) currently held by any panel on the
+    /// board, including panels moved out of the workspace that minted the name.
     #[must_use]
-    pub fn workspace_sessions(&self, workspace_id: WorkspaceId) -> Vec<String> {
-        let Some(workspace) = self.workspace(workspace_id) else {
-            return Vec::new();
-        };
-        workspace
-            .panels
+    pub fn managed_tmux_sessions(&self) -> Vec<String> {
+        self.panels
             .iter()
-            .filter_map(|panel_id| self.panel(*panel_id))
             .filter_map(|panel| {
                 panel.machine_session().map(str::to_owned).or_else(|| {
                     extract_managed_tmux_session(

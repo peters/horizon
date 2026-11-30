@@ -612,3 +612,75 @@ fn place_workspace_from_overlay_sets_machine_place_on_destination() {
         horizon_core::WorkspacePlace::Machine("gpu-box".into())
     );
 }
+
+#[test]
+fn open_remote_host_tmux_skips_session_numbers_held_by_moved_panels() {
+    use crate::remote_hosts_overlay::RemoteTmuxPreset;
+    use horizon_core::{RemoteHost, RemoteHostSources, RemoteHostStatus};
+
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    let source_ws = app.board.create_workspace("Ops");
+    let other_ws = app.board.create_workspace("Staging");
+    let host = RemoteHost {
+        label: "gpu-box".into(),
+        ssh_connection: SshConnection {
+            host: "127.0.0.1".into(),
+            port: Some(1),
+            user: Some("root".into()),
+            extra_args: vec!["-o".into(), "BatchMode=yes".into()],
+            ..SshConnection::default()
+        },
+        sources: RemoteHostSources {
+            ssh_config: false,
+            tailscale: false,
+            machines_file: true,
+        },
+        status: RemoteHostStatus::Unknown,
+        last_seen_secs: None,
+        os: None,
+        hostname: None,
+        tags: Vec::new(),
+        ips: Vec::new(),
+        default_folder: None,
+    };
+
+    let first_id = app
+        .open_remote_host_tmux(
+            &ctx,
+            &host,
+            RemoteTmuxPreset::Shell,
+            &WorkspaceChoice::Existing(source_ws),
+        )
+        .expect("first tmux panel");
+    let first_session = app
+        .board
+        .panel(first_id)
+        .unwrap()
+        .machine_session()
+        .unwrap()
+        .to_string();
+    assert!(first_session.ends_with("-1"), "{first_session}");
+
+    app.board.assign_panel_to_workspace(first_id, other_ws);
+    assert!(app.board.workspace(source_ws).unwrap().panels.is_empty());
+
+    let second_id = app
+        .open_remote_host_tmux(
+            &ctx,
+            &host,
+            RemoteTmuxPreset::Shell,
+            &WorkspaceChoice::Existing(source_ws),
+        )
+        .expect("second tmux panel");
+    let second_session = app
+        .board
+        .panel(second_id)
+        .unwrap()
+        .machine_session()
+        .unwrap()
+        .to_string();
+    assert_ne!(first_session, second_session);
+    assert!(second_session.ends_with("-2"), "{second_session}");
+
+    app.board.shutdown_terminal_panels();
+}

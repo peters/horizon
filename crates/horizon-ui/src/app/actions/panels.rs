@@ -55,7 +55,7 @@ impl HorizonApp {
         let Some(workspace) = self.board.workspace(workspace_id) else {
             return Ok(options);
         };
-        let sessions = self.board.workspace_sessions(workspace_id);
+        let sessions = self.board.managed_tmux_sessions();
         let session_refs: Vec<&str> = sessions.iter().map(String::as_str).collect();
         let place_workspace = PlaceWorkspace {
             local_id: &workspace.local_id,
@@ -444,6 +444,61 @@ mod tests {
 
             app.close_panel(first_id);
             assert_eq!(app.session_kills.len(), 1, "explicit close queues remote session kill");
+        }
+
+        #[test]
+        fn moving_placed_panel_to_another_workspace_never_reuses_its_tmux_session() {
+            use horizon_core::{
+                RemoteHost, RemoteHostCatalog, RemoteHostSources, RemoteHostStatus, SshConnection, WorkspacePlace,
+            };
+
+            let (_temp, ctx, mut app) = running_app();
+            app.remote_hosts_catalog = RemoteHostCatalog {
+                hosts: vec![RemoteHost {
+                    label: "gpu-box".into(),
+                    ssh_connection: SshConnection {
+                        host: "127.0.0.1".into(),
+                        port: Some(1),
+                        user: Some("root".into()),
+                        extra_args: vec!["-o".into(), "BatchMode=yes".into()],
+                        ..SshConnection::default()
+                    },
+                    sources: RemoteHostSources {
+                        ssh_config: false,
+                        tailscale: false,
+                        machines_file: true,
+                    },
+                    status: RemoteHostStatus::Unknown,
+                    last_seen_secs: None,
+                    os: None,
+                    hostname: None,
+                    tags: Vec::new(),
+                    ips: Vec::new(),
+                    default_folder: None,
+                }],
+                refreshed_at: None,
+            };
+            let source_ws = app.board.create_workspace("source");
+            let other_ws = app.board.create_workspace("other");
+            app.board
+                .set_workspace_place(source_ws, WorkspacePlace::Machine("gpu-box".into()));
+
+            app.add_panel_to_workspace(&ctx, source_ws, shell_preset(), None);
+            let first_id = app.board.panels[0].id;
+            let first_session = app.board.panels[0].machine_session().unwrap().to_string();
+            assert!(first_session.ends_with("-1"), "{first_session}");
+
+            // Move the panel out of source_ws, leaving source_ws empty.
+            app.board.assign_panel_to_workspace(first_id, other_ws);
+            assert!(app.board.workspace(source_ws).unwrap().panels.is_empty());
+
+            // Adding another panel to source_ws must allocate -2, never colliding with the moved -1 panel.
+            app.add_panel_to_workspace(&ctx, source_ws, shell_preset(), None);
+            let second_session = app.board.panels[1].machine_session().unwrap().to_string();
+            assert_ne!(first_session, second_session);
+            assert!(second_session.ends_with("-2"), "{second_session}");
+
+            app.board.shutdown_terminal_panels();
         }
     }
 

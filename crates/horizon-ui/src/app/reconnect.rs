@@ -171,9 +171,24 @@ impl HorizonApp {
 
     /// Record any managed remote `tmux` sessions that must end when `panels` are explicitly closed.
     pub(in crate::app) fn queue_closed_panel_session_kills(&mut self, panels: impl IntoIterator<Item = PanelId>) {
-        for panel_id in panels {
+        let closing: Vec<PanelId> = panels.into_iter().collect();
+        for &panel_id in &closing {
             self.reconnects.cancel(panel_id);
-            if let Some(kill) = self.board.panel(panel_id).and_then(horizon_core::Panel::session_kill) {
+            let Some(panel) = self.board.panel(panel_id) else {
+                continue;
+            };
+            let Some(kill) = panel.session_kill() else {
+                continue;
+            };
+            let host = panel.ssh_connection.as_ref().map(|conn| conn.host.as_str());
+            let shared_with_open_panel = self.board.panels.iter().any(|other| {
+                !closing.contains(&other.id)
+                    && other.ssh_connection.as_ref().map(|conn| conn.host.as_str()) == host
+                    && other
+                        .session_kill()
+                        .is_some_and(|other_kill| other_kill.session == kill.session)
+            });
+            if !shared_with_open_panel {
                 self.session_kills.push(kill);
             }
         }
