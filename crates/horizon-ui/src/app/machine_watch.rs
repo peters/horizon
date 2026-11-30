@@ -10,7 +10,7 @@
 //! and queues desktop notifications via [`HorizonApp::note_panel_changes`] for
 //! unattached remote sessions transitioning to `NeedsYou` or `Done`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::machine_watch::{
-    AgentPrograms, MachineWatch, MachineWatchSnapshot, STOP_TIMEOUT, attach_session_options,
+    AgentPrograms, MachineWatch, MachineWatchSnapshot, STOP_TIMEOUT, WatchedAgentState, attach_session_options,
     extract_attached_tmux_session,
 };
 use horizon_core::machines_file::validate_session_name;
@@ -115,6 +115,10 @@ pub(in crate::app) struct MachineWatchController {
     pub(in crate::app) watch: Arc<MachineWatch>,
     /// Last published snapshot observed on the UI thread.
     pub(in crate::app) snapshot: Arc<MachineWatchSnapshot>,
+    /// Last connected agent state seen per `(machine, session)`, preserved
+    /// across transient `Offline`/`Connecting` drops to prevent duplicate
+    /// desktop notifications on reconnect.
+    last_agent_states: BTreeMap<(String, String), WatchedAgentState>,
     reconciled: Option<u64>,
     programs: Option<u64>,
     wake_installed: bool,
@@ -128,6 +132,7 @@ impl Default for MachineWatchController {
         Self {
             watch,
             snapshot,
+            last_agent_states: BTreeMap::new(),
             reconciled: None,
             programs: None,
             wake_installed: false,
@@ -143,6 +148,7 @@ impl MachineWatchController {
         Self {
             watch,
             snapshot,
+            last_agent_states: BTreeMap::new(),
             reconciled: None,
             programs: None,
             wake_installed: false,
@@ -192,9 +198,8 @@ impl HorizonApp {
             next = self.machine_watch.watch.snapshot();
         }
 
-        let previous = Arc::clone(&self.machine_watch.snapshot);
-        if previous.version != next.version {
-            let transitions = self.unattached_machine_agent_transitions(&previous, &next);
+        if self.machine_watch.snapshot.version != next.version {
+            let transitions = self.unattached_machine_agent_transitions(&next);
             if !transitions.is_empty() {
                 self.note_panel_changes(transitions, ctx);
             }
@@ -295,26 +300,40 @@ impl HorizonApp {
         panel_attached_machine_session(panel, &self.remote_hosts_catalog)
     }
 
-    fn unattached_machine_agent_transitions(
-        &self,
-        previous: &MachineWatchSnapshot,
-        next: &MachineWatchSnapshot,
-    ) -> Vec<(String, ChangeKind)> {
+    fn unattached_machine_agent_transitions(&mut self, next: &MachineWatchSnapshot) -> Vec<(String, ChangeKind)> {
+        let active_machines: BTreeSet<&str> = next.machines.iter().map(|m| m.machine.as_str()).collect();
+        self.machine_watch
+            .last_agent_states
+            .retain(|(machine, _), _| active_machines.contains(machine.as_str()));
+
         let mut transitions = Vec::new();
         for machine in &next.machines {
+            if !machine.link.is_connected() {
+                continue;
+            }
+            let live_agent_sessions: BTreeSet<&str> = machine
+                .sessions
+                .iter()
+                .filter(|session| session.agent.is_some())
+                .map(|session| session.name.as_str())
+                .collect();
+            self.machine_watch
+                .last_agent_states
+                .retain(|(held_machine, held_session), _| {
+                    held_machine != &machine.machine || live_agent_sessions.contains(held_session.as_str())
+                });
+
             for session in &machine.sessions {
                 let Some(agent) = &session.agent else {
                     continue;
                 };
+                let prev_state = self
+                    .machine_watch
+                    .last_agent_states
+                    .insert((machine.machine.clone(), session.name.clone()), agent.state);
                 let Some(kind) = super::notify::change_kind(agent.state.attention()) else {
                     continue;
                 };
-                let prev_state = previous
-                    .sessions(&machine.machine)
-                    .iter()
-                    .find(|held| held.name == session.name)
-                    .and_then(|held| held.agent.as_ref())
-                    .map(|held| held.state);
                 if prev_state == Some(agent.state) {
                     continue;
                 }

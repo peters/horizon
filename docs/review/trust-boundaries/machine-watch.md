@@ -23,12 +23,14 @@ notification sanitization and rate limits stay under
 
 - **One `ssh` process per machine, up to `MAX_WATCHED_MACHINES` (`8`).** The
   watcher starts `ssh` from `RegisteredMachine::to_ssh_connection()` through
-  `WatchTarget`. It sets `BatchMode=yes`, `ConnectTimeout=10`,
-  `ServerAliveInterval=15`, and `ServerAliveCountMax=3`. It omits `-t` so no
-  pseudo-terminal allocates. When a machine binds an identity file or
-  `known_hosts` file, the watcher pins `-i`, `IdentitiesOnly=yes`,
-  `IdentityAgent=none`, and `UserKnownHostsFile`. It rejects unknown SSH options
-  such as `ProxyCommand` or `StrictHostKeyChecking=no`.
+  `WatchTarget`. It sets `BatchMode=yes`, `StrictHostKeyChecking=yes`,
+  `ConnectTimeout=10`, `ServerAliveInterval=15`, and `ServerAliveCountMax=3`.
+  It omits `-t` so no pseudo-terminal allocates. When a machine binds an
+  identity file or `known_hosts` file, the watcher pins `-i`,
+  `IdentitiesOnly=yes`, `IdentityAgent=none`, `UserKnownHostsFile`, and
+  `GlobalKnownHostsFile=/dev/null`. It rejects unknown SSH options such as
+  `ProxyCommand`, `StrictHostKeyChecking=no`, or
+  `StrictHostKeyChecking=accept-new`.
 - **The remote command is the single word `sh` (`REMOTE_PROGRAM`).** No machine
   field takes part in the remote command word. The reader writes `REMOTE_TEXT`
   to the standard input of the `ssh` child and closes that pipe at once.

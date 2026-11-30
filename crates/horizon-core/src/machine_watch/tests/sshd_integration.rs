@@ -1,11 +1,13 @@
 //! End-to-end integration test against a real private loopback `sshd` and a
 //! real private `tmux` server using the real system `ssh` client.
 
+use std::io::Read as _;
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::PanelKind;
@@ -16,8 +18,12 @@ use crate::machines_file::RegisteredMachine;
 
 static NEXT_SOCKET: AtomicU32 = AtomicU32::new(1);
 
-fn fast_delay(_attempt: u32) -> Duration {
-    Duration::from_millis(100)
+fn integration_delay(attempt: u32) -> Duration {
+    match attempt {
+        0 | 1 => Duration::from_millis(500),
+        2 => Duration::from_secs(1),
+        _ => Duration::from_secs(5),
+    }
 }
 
 fn find_sshd() -> Option<PathBuf> {
@@ -114,6 +120,7 @@ impl Drop for PrivateTmux {
 
 struct LoopbackSshd {
     child: Child,
+    stderr_tail: Arc<Mutex<String>>,
     port: u16,
     user: String,
     client_key: PathBuf,
@@ -121,6 +128,30 @@ struct LoopbackSshd {
     known_hosts: PathBuf,
     empty_known_hosts: PathBuf,
     wrong_known_hosts: PathBuf,
+}
+
+fn drain_sshd_stderr(mut pipe: ChildStderr) -> Arc<Mutex<String>> {
+    let tail = Arc::new(Mutex::new(String::new()));
+    let sink = Arc::clone(&tail);
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 512];
+        loop {
+            match pipe.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let text = String::from_utf8_lossy(&buf[..n]);
+                    let mut held = sink.lock().unwrap_or_else(PoisonError::into_inner);
+                    held.push_str(&text);
+                    if held.len() > 2048 {
+                        let start = held.len() - 2048;
+                        let cut = held.ceil_char_boundary(start);
+                        held.drain(..cut);
+                    }
+                }
+            }
+        }
+    });
+    tail
 }
 
 impl LoopbackSshd {
@@ -182,6 +213,7 @@ KbdInteractiveAuthentication no
 PubkeyAuthentication yes
 PermitRootLogin prohibit-password
 PermitUserEnvironment yes
+MaxStartups 64:30:100
 StrictModes no
 UsePAM no
 LogLevel ERROR
@@ -200,6 +232,10 @@ LogLevel ERROR
             .stderr(Stdio::piped())
             .spawn()
             .ok()?;
+        let stderr_tail = child
+            .stderr
+            .take()
+            .map_or_else(|| Arc::new(Mutex::new(String::new())), drain_sshd_stderr);
 
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
@@ -209,6 +245,7 @@ LogLevel ERROR
             if TcpStream::connect(("127.0.0.1", port)).is_ok() {
                 return Some(Self {
                     child,
+                    stderr_tail,
                     port,
                     user,
                     client_key,
@@ -224,6 +261,10 @@ LogLevel ERROR
         let _ = child.kill();
         let _ = child.wait();
         None
+    }
+
+    fn stderr_snapshot(&self) -> String {
+        self.stderr_tail.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     fn machine(&self, name: &str, key: &Path, known_hosts: &Path) -> RegisteredMachine {
@@ -250,7 +291,7 @@ impl Drop for LoopbackSshd {
     }
 }
 
-fn wait_until(what: &str, limit: Duration, mut cond: impl FnMut() -> bool) {
+fn wait_until(what: &str, limit: Duration, watch: &MachineWatch, sshd: &LoopbackSshd, mut cond: impl FnMut() -> bool) {
     let deadline = Instant::now() + limit;
     while Instant::now() < deadline {
         if cond() {
@@ -258,7 +299,12 @@ fn wait_until(what: &str, limit: Duration, mut cond: impl FnMut() -> bool) {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    panic!("timed out after {limit:?} waiting for {what}");
+    let snap = watch.snapshot();
+    let observed: Vec<(&str, MachineWatchLink)> = snap.machines.iter().map(|m| (m.machine.as_str(), m.link)).collect();
+    panic!(
+        "timed out after {limit:?} waiting for {what}; observed={observed:?}; sshd_stderr={:?}",
+        sshd.stderr_snapshot()
+    );
 }
 
 fn seed_tmux_sessions(tmux: &PrivateTmux, dir: &Path) {
@@ -329,13 +375,15 @@ fn real_loopback_sshd_and_tmux_discovers_sessions_agent_states_refusals_and_stop
         .map(|machine| WatchTarget::from_registered_machine(machine, None).expect("valid target"))
         .collect();
 
-    let watch = MachineWatch::with_program_and_delay("ssh", fast_delay);
+    let watch = MachineWatch::with_program_and_delay("ssh", integration_delay);
     watch.reconcile_targets(&targets, true);
 
     // Wait for live session discovery over real sshd + real tmux!
     wait_until(
         "real loopback tmux sessions and states",
         Duration::from_secs(15),
+        &watch,
+        &sshd,
         || {
             let snap = watch.snapshot();
             let Some(ok) = snap.machine("loopback-ok") else {
@@ -364,6 +412,8 @@ fn real_loopback_sshd_and_tmux_discovers_sessions_agent_states_refusals_and_stop
     wait_until(
         "job-run transitions to Done over real sshd",
         Duration::from_secs(10),
+        &watch,
+        &sshd,
         || {
             watch
                 .snapshot()
@@ -376,15 +426,21 @@ fn real_loopback_sshd_and_tmux_discovers_sessions_agent_states_refusals_and_stop
     );
 
     // Verify all three real OpenSSH refusal classifications!
-    wait_until("all three SSH refusals classified", Duration::from_secs(10), || {
-        let snap = watch.snapshot();
-        snap.machine("loopback-untrusted").map(|m| m.link)
-            == Some(MachineWatchLink::Refused(WatchRefusal::HostNotTrusted))
-            && snap.machine("loopback-changed").map(|m| m.link)
-                == Some(MachineWatchLink::Refused(WatchRefusal::HostKeyChanged))
-            && snap.machine("loopback-auth").map(|m| m.link)
-                == Some(MachineWatchLink::Refused(WatchRefusal::AuthFailed))
-    });
+    wait_until(
+        "all three SSH refusals classified",
+        Duration::from_secs(10),
+        &watch,
+        &sshd,
+        || {
+            let snap = watch.snapshot();
+            snap.machine("loopback-untrusted").map(|m| m.link)
+                == Some(MachineWatchLink::Refused(WatchRefusal::HostNotTrusted))
+                && snap.machine("loopback-changed").map(|m| m.link)
+                    == Some(MachineWatchLink::Refused(WatchRefusal::HostKeyChanged))
+                && snap.machine("loopback-auth").map(|m| m.link)
+                    == Some(MachineWatchLink::Refused(WatchRefusal::AuthFailed))
+        },
+    );
 
     // Clean stop terminates all real ssh children well inside STOP_TIMEOUT.
     let stop_started = Instant::now();

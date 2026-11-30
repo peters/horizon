@@ -44,6 +44,38 @@ with `host_unavailable` or `ambiguous_host`. Never pass credentials or secrets
 through `machine`; pass only per-machine key file paths and isolated
 `known_hosts` paths.
 
+## Background `tmux` session watcher
+
+By default (`features.watch_machine_sessions: true`), Horizon opens one
+persistent background `ssh ... sh` connection per registered machine in
+`machines.json` (`BatchMode=yes`, `StrictHostKeyChecking=yes`, polling `tmux`
+and `ps` every 2 seconds, or every 30 seconds when no `tmux` server is running).
+
+- **Live sidebar sub-rows and one-click attach:** Each watched machine shows its
+  validated `tmux` sessions beneath its row in the sidebar **Machines** section,
+  with agent attention badges (**Needs you**, **Done**, **Working**) when a
+  supported coding agent or `@horizon_state` pane runs inside a session.
+  Clicking a session row focuses an already-attached panel or opens a new SSH
+  `tmux` panel attached to that session.
+- **Unfocused desktop notifications:** When an unattached remote agent
+  transitions to **Needs you** or **Done** while no Horizon window has focus,
+  Horizon sends a desktop notification honoring **Settings > General > Features >
+  Desktop notifications** (skipping sessions that already have a local panel
+  attached).
+- **Setup requirements and limits:**
+  - The remote host key must already be trusted in the machine's
+    `known_hosts_file` (or `~/.ssh/known_hosts` when unset). Because the watcher
+    never accepts unknown keys automatically, an untrusted host shows **Host key
+    not trusted** and a mismatched key shows **Host key changed**.
+  - Key authentication must succeed non-interactively; otherwise the sidebar
+    shows **Auth failed**.
+  - Horizon watches up to 8 registered machines concurrently; extra machines
+    show **Watch limit reached**.
+  - Turn background watching off at **Settings > General > Features > Watch
+    remote tmux sessions** (`features.watch_machine_sessions: false`); zero
+    watcher threads or `ssh` processes run when disabled or when no machines are
+    registered.
+
 ## The model
 
 - **User-authenticated CLIs only.** Every provider call uses the CLI already

@@ -260,3 +260,113 @@ fn unfocused_notifications_fire_for_unattached_sessions_skip_attached_and_run_in
     );
     assert!(!app.notifications.waiting());
 }
+
+#[cfg(unix)]
+fn write_reconnect_ssh_script(
+    dir: &std::path::Path,
+    drop_trigger: &std::path::Path,
+    reconnect_trigger: &std::path::Path,
+) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let script_path = dir.join("mock-reconnect-ssh.sh");
+    let count_path = dir.join("connect-count");
+    std::fs::write(
+        &script_path,
+        format!(
+            r"#!/bin/sh
+cat >/dev/null
+if [ ! -f '{count}' ]; then
+  printf '1' > '{count}'
+  printf 'HZ\t1\nS\tblocked-job\nS\tworking-job\n'
+  printf 'P\t%%0\tblocked-job\tclaude\t/workspace/a\t\tblocked\n'
+  printf 'P\t%%1\tworking-job\tcodex\t/workspace/b\t{spinner} Working | b\t\nZ\n'
+  while [ ! -f '{drop}' ]; do sleep 0.02; done
+  exit 255
+fi
+while [ ! -f '{reconnect}' ]; do sleep 0.02; done
+printf 'HZ\t1\nS\tblocked-job\nS\tworking-job\n'
+printf 'P\t%%0\tblocked-job\tclaude\t/workspace/a\t\tblocked\n'
+printf 'P\t%%1\tworking-job\tcodex\t/workspace/b\tb\t\nZ\n'
+exec sleep 30
+",
+            count = count_path.display(),
+            spinner = '\u{280B}',
+            drop = drop_trigger.display(),
+            reconnect = reconnect_trigger.display(),
+        ),
+    )
+    .expect("write reconnect mock ssh");
+    std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    script_path
+}
+
+#[cfg(unix)]
+#[test]
+fn reconnect_after_offline_deduplicates_needs_you_and_notifies_working_to_done_once() {
+    let (temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+
+    let drop_trigger = temp.path().join("drop");
+    let reconnect_trigger = temp.path().join("reconnect");
+    let script_path = write_reconnect_ssh_script(temp.path(), &drop_trigger, &reconnect_trigger);
+
+    let watch = Arc::new(MachineWatch::with_program_and_delay(
+        script_path.display().to_string(),
+        |_| Duration::from_millis(40),
+    ));
+    let sink = RecordingSink::default();
+    app.notifications = Notifications::with_sink(Box::new(sink.clone()));
+    app.machine_watch = MachineWatchController::with_watch(Arc::clone(&watch));
+    app.remote_hosts_catalog.hosts.push(registered_host("gpu-box"));
+
+    let mut unfocused_frame = raw_input([1200.0, 800.0], None);
+    unfocused_frame.focused = false;
+    let _ = run_app_frame_with_input(&ctx, &mut app, unfocused_frame);
+
+    wait_until("initial blocked and working sessions arrive", || {
+        watch.snapshot().machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Connected)
+    });
+    app.poll_machine_watch(&ctx);
+    let flush_1 = Instant::now() + horizon_core::notify::GROUP + Duration::from_millis(50);
+    app.notifications.poll(false, flush_1, &ctx);
+    assert_eq!(
+        sink.notices(),
+        vec!["gpu-box \u{00B7} blocked-job needs you".to_owned()],
+        "initial NeedsYou notifies once"
+    );
+
+    // Drop the SSH connection so the machine transitions to Offline.
+    std::fs::write(&drop_trigger, b"drop").expect("drop trigger");
+    wait_until("machine transitions to Offline", || {
+        watch.snapshot().machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Offline)
+    });
+    app.poll_machine_watch(&ctx);
+    assert!(watch.snapshot().sessions("gpu-box").is_empty());
+
+    // Reconnect: blocked-job is still NeedsYou (must NOT re-notify), while
+    // working-job finished offline (must transition to Done and notify once).
+    std::fs::write(&reconnect_trigger, b"reconnect").expect("reconnect trigger");
+    wait_until("machine reconnects with Done working-job", || {
+        let snap = watch.snapshot();
+        snap.machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Connected)
+            && snap
+                .sessions("gpu-box")
+                .iter()
+                .find(|s| s.name == "working-job")
+                .and_then(|s| s.agent.as_ref())
+                .is_some_and(|a| a.state == WatchedAgentState::Done)
+    });
+    app.poll_machine_watch(&ctx);
+    let flush_2 = flush_1 + horizon_core::notify::GROUP + Duration::from_millis(50);
+    app.notifications.poll(false, flush_2, &ctx);
+    assert_eq!(
+        sink.notices(),
+        vec![
+            "gpu-box \u{00B7} blocked-job needs you".to_owned(),
+            "gpu-box \u{00B7} working-job is done".to_owned(),
+        ],
+        "reconnect must not duplicate NeedsYou and must emit Done once for working-job"
+    );
+}

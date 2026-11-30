@@ -98,10 +98,12 @@ impl WatchRefusal {
     }
 }
 
-const HOST_KEY_CHANGED_WORDS: [&str; 3] = [
+const HOST_KEY_CHANGED_WORDS: [&str; 5] = [
     "remote host identification has changed",
     "possible dns spoofing",
     "offending ",
+    "has changed and you have requested strict checking",
+    "man-in-the-middle",
 ];
 const HOST_NOT_TRUSTED_WORDS: [&str; 4] = [
     "host key verification failed",
@@ -109,12 +111,13 @@ const HOST_NOT_TRUSTED_WORDS: [&str; 4] = [
     "host key is known",
     "no hostkey alg",
 ];
-const AUTH_FAILED_WORDS: [&str; 5] = [
+const AUTH_FAILED_WORDS: [&str; 6] = [
     "permission denied",
     "no such identity",
     "load key",
     "too many authentication failures",
     "authentication failed",
+    "no more authentication methods to try",
 ];
 
 /// Current watcher link status for one registered machine.
@@ -280,7 +283,8 @@ impl Shared {
         }
     }
 
-    /// Update the link status of `machine`. Drops cached sessions if disconnected.
+    /// Update the link status of `machine`. Publishes an empty session list
+    /// while disconnected while preserving per-pane agent history for reconnect.
     pub fn set_link(&self, machine: &str, link: MachineWatchLink) {
         let wake = {
             let mut inner = self.lock();
@@ -397,17 +401,16 @@ struct Inner {
 impl Inner {
     fn set_link_inner(&mut self, machine: &str, link: MachineWatchLink) {
         self.links.insert(machine.to_owned(), link);
-        if !link.is_connected()
-            && let Some(model) = self.models.get_mut(machine)
-        {
-            model.clear();
-        }
     }
 
     fn publish(&mut self) -> Option<WatchWake> {
         let mut machines = Vec::with_capacity(self.links.len());
         for (machine, link) in &self.links {
-            let sessions = self.models.get(machine).map(MachineModel::sessions).unwrap_or_default();
+            let sessions = if *link == MachineWatchLink::Connected {
+                self.models.get(machine).map(MachineModel::sessions).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             machines.push(MachineWatchState {
                 machine: machine.clone(),
                 link: *link,

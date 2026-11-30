@@ -304,7 +304,7 @@ impl MachineModel {
         changed
     }
 
-    /// Drop every tracked session and pane (for example when a machine goes offline).
+    /// Drop every tracked session and pane (for example when no `tmux` server runs).
     pub fn clear(&mut self) -> bool {
         let changed = !self.sessions.is_empty() || !self.panes.is_empty();
         self.sessions.clear();

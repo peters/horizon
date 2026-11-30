@@ -51,6 +51,8 @@ fn watch_target_uses_registered_machine_ssh_options_and_ends_with_sh() {
             "-o",
             "BatchMode=yes",
             "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
             "ConnectTimeout=10",
             "-o",
             "ServerAliveInterval=15",
@@ -62,6 +64,8 @@ fn watch_target_uses_registered_machine_ssh_options_and_ends_with_sh() {
             "IdentityAgent=none",
             "-o",
             "UserKnownHostsFile=/tmp/home/.ssh/horizon-gpu.known_hosts",
+            "-o",
+            "GlobalKnownHostsFile=/dev/null",
             "root@203.0.113.42",
             "sh",
         ]
@@ -84,6 +88,23 @@ fn watch_target_rejects_unsafe_options_and_invalid_tokens() {
         ..SshConnection::default()
     };
     assert!(WatchTarget::from_ssh_connection("box-1", &no_verify).is_err());
+
+    let accept_new = SshConnection {
+        host: "127.0.0.1".to_owned(),
+        extra_args: vec!["-o".to_owned(), "StrictHostKeyChecking=accept-new".to_owned()],
+        ..SshConnection::default()
+    };
+    assert!(WatchTarget::from_ssh_connection("box-1", &accept_new).is_err());
+
+    let bad_global_kh = SshConnection {
+        host: "127.0.0.1".to_owned(),
+        extra_args: vec![
+            "-o".to_owned(),
+            "GlobalKnownHostsFile=/etc/ssh/ssh_known_hosts".to_owned(),
+        ],
+        ..SshConnection::default()
+    };
+    assert!(WatchTarget::from_ssh_connection("box-1", &bad_global_kh).is_err());
 
     let bad_host = SshConnection {
         host: "-oEvil=1".to_owned(),

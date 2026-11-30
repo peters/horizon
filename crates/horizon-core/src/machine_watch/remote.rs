@@ -146,9 +146,11 @@ impl WatchTarget {
 
 /// Build strict non-interactive `ssh` transport arguments ending in `"sh"`.
 ///
-/// Pins `BatchMode=yes`, `ConnectTimeout=10`, `ServerAliveInterval=15`, and
-/// `ServerAliveCountMax=3`, omits `-t`, preserves validated identity/known-hosts
-/// pinning, and rejects arbitrary or unsafe SSH options.
+/// Pins `BatchMode=yes`, `StrictHostKeyChecking=yes`, `ConnectTimeout=10`,
+/// `ServerAliveInterval=15`, and `ServerAliveCountMax=3`, omits `-t`, preserves
+/// validated identity/known-hosts pinning (with `GlobalKnownHostsFile=/dev/null`
+/// when `UserKnownHostsFile` is pinned), and rejects arbitrary or unsafe SSH
+/// options.
 fn watch_ssh_args(connection: &SshConnection) -> Result<Vec<String>> {
     let host = validate_ssh_host(&connection.host)?;
     let user = connection.user.as_deref().map(validate_ssh_user).transpose()?;
@@ -177,6 +179,8 @@ fn watch_ssh_args(connection: &SshConnection) -> Result<Vec<String>> {
         "-o".to_owned(),
         "BatchMode=yes".to_owned(),
         "-o".to_owned(),
+        "StrictHostKeyChecking=yes".to_owned(),
+        "-o".to_owned(),
         WATCH_CONNECT_TIMEOUT_ARG.to_owned(),
         "-o".to_owned(),
         WATCH_ALIVE_INTERVAL_ARG.to_owned(),
@@ -184,22 +188,19 @@ fn watch_ssh_args(connection: &SshConnection) -> Result<Vec<String>> {
         WATCH_ALIVE_COUNT_ARG.to_owned(),
     ]);
 
-    let mut saw_identities_only = false;
-    let mut saw_identity_agent = false;
-    append_validated_watch_options(
-        &connection.extra_args,
-        &mut args,
-        &mut saw_identities_only,
-        &mut saw_identity_agent,
-    )?;
+    let mut seen = WatchOptionFlags::default();
+    append_validated_watch_options(&connection.extra_args, &mut args, &mut seen)?;
 
     if identity_file.is_some() {
-        if !saw_identities_only {
+        if !seen.identities_only {
             args.extend(["-o".to_owned(), "IdentitiesOnly=yes".to_owned()]);
         }
-        if !saw_identity_agent {
+        if !seen.identity_agent {
             args.extend(["-o".to_owned(), "IdentityAgent=none".to_owned()]);
         }
+    }
+    if seen.user_known_hosts && !seen.global_known_hosts {
+        args.extend(["-o".to_owned(), "GlobalKnownHostsFile=/dev/null".to_owned()]);
     }
 
     let target = match user {
@@ -211,11 +212,18 @@ fn watch_ssh_args(connection: &SshConnection) -> Result<Vec<String>> {
     Ok(args)
 }
 
+#[derive(Default)]
+struct WatchOptionFlags {
+    identities_only: bool,
+    identity_agent: bool,
+    user_known_hosts: bool,
+    global_known_hosts: bool,
+}
+
 fn append_validated_watch_options(
     extra_args: &[String],
     out: &mut Vec<String>,
-    saw_identities_only: &mut bool,
-    saw_identity_agent: &mut bool,
+    seen: &mut WatchOptionFlags,
 ) -> Result<()> {
     let mut iter = extra_args.iter();
     while let Some(arg) = iter.next() {
@@ -232,25 +240,28 @@ fn append_validated_watch_options(
             || opt.starts_with("ConnectTimeout=")
             || opt.starts_with("ServerAliveInterval=")
             || opt.starts_with("ServerAliveCountMax=")
+            || opt == "StrictHostKeyChecking=yes"
         {
             continue;
         }
         if opt == "IdentitiesOnly=yes" {
-            *saw_identities_only = true;
+            seen.identities_only = true;
             out.extend(["-o".to_owned(), opt.clone()]);
             continue;
         }
         if opt == "IdentityAgent=none" {
-            *saw_identity_agent = true;
+            seen.identity_agent = true;
             out.extend(["-o".to_owned(), opt.clone()]);
             continue;
         }
-        if opt == "StrictHostKeyChecking=yes" {
+        if opt == "GlobalKnownHostsFile=/dev/null" {
+            seen.global_known_hosts = true;
             out.extend(["-o".to_owned(), opt.clone()]);
             continue;
         }
         if let Some(known_hosts) = opt.strip_prefix("UserKnownHostsFile=") {
             let checked = validate_local_ssh_path(known_hosts, "known_hosts_file")?;
+            seen.user_known_hosts = true;
             out.extend([
                 "-o".to_owned(),
                 format!("UserKnownHostsFile={}", expand_tilde(&checked)),
