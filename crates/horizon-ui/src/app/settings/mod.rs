@@ -11,9 +11,9 @@ mod shortcuts;
 mod tests;
 mod yaml_editor;
 
-use egui::{Color32, Margin, Stroke, Vec2};
-use horizon_core::Config;
+use egui::{Color32, Margin, Pos2, Rect, Stroke, Vec2};
 use horizon_core::remote_browser_credential::CredentialWorkbench;
+use horizon_core::{Config, ShortcutBinding, ShortcutKey, ShortcutModifiers};
 
 use super::settings_io::SettingsReply;
 use super::util;
@@ -25,6 +25,16 @@ pub(super) const SETTINGS_BAR_HEIGHT: f32 = 48.0;
 pub(super) const SETTINGS_PANEL_ID: &str = "settings_panel";
 
 const TAB_CORNER_RADIUS: f32 = 8.0;
+/// Compact horizontal button padding, gap, and label size so all six tabs
+/// stay readable on one row at the minimum 444 pt panel width without
+/// overflowing the panel edge.
+const TAB_BUTTON_PADDING: f32 = 3.0;
+const TAB_ITEM_GAP: f32 = 2.0;
+const TAB_LABEL_SIZE: f32 = 11.5;
+const SETTINGS_PANEL_MARGIN_X: i8 = 16;
+/// Minimum panel width: holds the tab row and widest controls without clipping
+/// in narrow windows (800 x 600 and up).
+const SETTINGS_PANEL_MIN_WIDTH: f32 = 444.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SettingsTab {
@@ -71,6 +81,7 @@ pub(super) struct SettingsEditor {
     pub(super) buffer: String,
     pub(super) original: String,
     pub(super) status: SettingsStatus,
+    pub(super) panel_rect: Option<Rect>,
     active_tab: SettingsTab,
     editing_config: Option<Config>,
     credential_inputs: remote_browsers::CredentialInputs,
@@ -121,6 +132,7 @@ impl HorizonApp {
                 original: content.clone(),
                 buffer: content,
                 status: SettingsStatus::None,
+                panel_rect: None,
                 active_tab: SettingsTab::General,
                 editing_config,
                 credential_inputs: remote_browsers::CredentialInputs::default(),
@@ -141,6 +153,19 @@ impl HorizonApp {
     }
 
     pub(super) fn render_settings(&mut self, ui: &mut egui::Ui) {
+        // Escape does what Close does: the panel closes and its draft is dropped.
+        // A dialog above the panel and an open popup/dropdown of the panel take
+        // the key first.
+        if self.no_window_above_the_canvas()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.input(|input| input.key_pressed(egui::Key::Escape))
+        {
+            self.close_settings();
+            let escape = ShortcutBinding::new(ShortcutModifiers::NONE, ShortcutKey::Escape);
+            self.consume_navigation_key(ui.ctx(), escape);
+            return;
+        }
+
         let Some((buffer, original)) = self
             .settings
             .as_ref()
@@ -403,7 +428,16 @@ impl HorizonApp {
 }
 
 pub(super) fn settings_panel_default_width(viewport_width: f32) -> f32 {
-    (viewport_width * 0.3).clamp(340.0, 900.0)
+    (viewport_width * 0.3).clamp(SETTINGS_PANEL_MIN_WIDTH, 900.0)
+}
+
+/// The rectangle that the Settings panel reserves from `ui`, before any tab
+/// draws. Both the panel and the canvas use this rectangle so no tab can widen
+/// the panel or shift the edge between the panel and the canvas.
+pub(super) fn panel_rect(ui: &egui::Ui) -> Rect {
+    let available = ui.available_rect_before_wrap();
+    let width = settings_panel_default_width(util::viewport_local_rect(ui).width()).min(available.width());
+    Rect::from_min_max(Pos2::new(available.max.x - width, available.min.y), available.max)
 }
 
 fn settings_status(status: &SettingsStatus) -> (String, Color32) {
@@ -435,17 +469,15 @@ fn render_settings_panel(
     credentials: &mut CredentialWorkbench,
     allocations: &mut horizon_core::browser::remote_recovery::RemoteAllocations,
 ) -> SettingsAction {
-    let viewport_width = util::viewport_local_rect(ui).width();
-    let default_width = settings_panel_default_width(viewport_width);
+    let rect = panel_rect(ui);
+    editor.panel_rect = Some(rect);
 
     egui::Panel::right(SETTINGS_PANEL_ID)
-        .default_size(default_width)
-        .min_size(viewport_width * 0.15)
-        .max_size(viewport_width * 0.5)
+        .exact_size(rect.width())
         .frame(
             egui::Frame::default()
                 .fill(theme::BG_ELEVATED())
-                .inner_margin(Margin::symmetric(24, 16))
+                .inner_margin(Margin::symmetric(SETTINGS_PANEL_MARGIN_X, 16))
                 .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE())),
         )
         .show(ui, |ui| {
@@ -551,7 +583,8 @@ fn render_tab_bar(ui: &mut egui::Ui, editor: &mut SettingsEditor) {
     let old_tab = editor.active_tab;
 
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(4.0, 6.0);
+        ui.spacing_mut().item_spacing = Vec2::new(TAB_ITEM_GAP, 6.0);
+        ui.spacing_mut().button_padding = Vec2::new(TAB_BUTTON_PADDING, 5.0);
         for &tab in SettingsTab::ALL {
             let selected = editor.active_tab == tab;
             let (fill, text_color) = if selected {
@@ -566,7 +599,7 @@ fn render_tab_bar(ui: &mut egui::Ui, editor: &mut SettingsEditor) {
                 Stroke::NONE
             };
 
-            let btn = egui::Button::new(egui::RichText::new(tab.label()).size(12.0).color(text_color))
+            let btn = egui::Button::new(egui::RichText::new(tab.label()).size(TAB_LABEL_SIZE).color(text_color))
                 .fill(fill)
                 .stroke(stroke)
                 .corner_radius(TAB_CORNER_RADIUS);

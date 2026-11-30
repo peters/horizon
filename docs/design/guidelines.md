@@ -768,6 +768,12 @@ outline).
   Disabled uses `FG_DIM` in place of `ACCENT`.
 - **Section card** (settings): `PANEL_BG`, 1 px `BORDER_SUBTLE`, radius 10,
   margin 16, followed by 12 of space; heading above it 13 strong `FG_SOFT`.
+- **Settings panel**: 30 percent of the window, between 444 and 900 points. It
+  keeps one width across every tab, and the canvas ends at its left edge.
+  Escape closes the panel and discards unsaved edits unless a popup or overlay
+  above it takes Escape first. Footer buttons (`Save`, `Reset Defaults`,
+  `Close`) stay in fixed positions when `Revert` appears, and status text
+  truncates into the remaining left width.
 
 ### Panels and workspaces
 

@@ -56,6 +56,19 @@ pub(super) fn run_app_frame_with_input(ctx: &Context, app: &mut HorizonApp, inpu
     .discard_textures()
 }
 
+/// Runs one frame and returns the root UI visuals active when `HorizonApp::ui` finishes.
+pub(super) fn run_app_frame_visuals(ctx: &Context, app: &mut HorizonApp) -> egui::Visuals {
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut visuals = egui::Visuals::dark();
+    let _ = ctx
+        .run_ui(RawInput::default(), |ui| {
+            eframe::App::ui(app, ui, &mut frame);
+            visuals = ui.visuals().clone();
+        })
+        .discard_textures();
+    visuals
+}
+
 #[derive(Debug)]
 struct TestDroppedFile(std::path::PathBuf);
 
