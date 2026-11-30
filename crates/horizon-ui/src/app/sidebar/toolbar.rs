@@ -162,6 +162,7 @@ impl HorizonApp {
             ToolbarAction::RemoteHosts => self.toggle_remote_hosts_overlay(ctx),
             ToolbarAction::Sessions => self.toggle_session_manager(),
             ToolbarAction::Settings => self.toggle_settings(),
+            ToolbarAction::Quit => self.request_quit(),
         }
     }
 }

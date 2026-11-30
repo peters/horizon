@@ -29,6 +29,7 @@ const IDLE_WAIT: Duration = Duration::from_millis(100);
 const PENDING_WAIT: Duration = Duration::from_millis(50);
 const PERSIST_WAIT_MIN: Duration = Duration::from_millis(200);
 const PERSIST_WAIT_MAX: Duration = Duration::from_secs(5);
+const HIDDEN_HEARTBEAT: Duration = Duration::from_secs(2);
 
 struct InstalledHost {
     app: HorizonApp,
@@ -39,6 +40,8 @@ pub(crate) struct DeviceRequestBridge {
     installed: Mutex<Option<InstalledHost>>,
     /// `None` follows the process runtime root. Tests pin a directory.
     root_override: Option<PathBuf>,
+    /// `HorizonHome` root observed by the watcher for window-wake requests.
+    home_root: Arc<Mutex<Option<PathBuf>>>,
     stop: Arc<AtomicBool>,
     /// Set when a device mutation is still unsaved. The watcher keeps waking
     /// until the write succeeds, because no later frame may run.
@@ -51,6 +54,14 @@ pub(crate) struct DeviceRequestBridge {
     /// that never presents has no frame to apply them, so the watcher keeps
     /// waking at the pending-request cadence until it is clear.
     claim_pending: Arc<AtomicBool>,
+    /// Set while the main window is hidden in keep-running mode so the watcher
+    /// keeps refreshing the session lease without waiting for a frame.
+    keep_running_hidden: Arc<AtomicBool>,
+    /// Set by the watcher when a fresh `.request` file appears in
+    /// `<home>/runtime/window-wake/`. Consumed on the UI thread without I/O.
+    wake_file_seen: Arc<AtomicBool>,
+    /// Set while the off-thread window-wake worker has a claim in flight.
+    wake_claim_pending: Arc<AtomicBool>,
     watcher: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -59,28 +70,38 @@ pub(crate) struct BridgeApp {
 }
 
 impl DeviceRequestBridge {
-    pub(crate) fn new() -> Arc<Self> {
-        Arc::new(Self::build(None))
+    pub(crate) fn with_home_root(home_root: PathBuf) -> Arc<Self> {
+        Arc::new(Self::build(None, Some(home_root)))
     }
 
     #[cfg(test)]
     pub(crate) fn with_root(root: PathBuf) -> Arc<Self> {
-        Arc::new(Self::build(Some(root)))
+        Arc::new(Self::build(Some(root), None))
     }
 
-    fn build(root_override: Option<PathBuf>) -> Self {
+    fn build(root_override: Option<PathBuf>, home_root: Option<PathBuf>) -> Self {
         Self {
             installed: Mutex::new(None),
             root_override,
+            home_root: Arc::new(Mutex::new(home_root)),
             stop: Arc::new(AtomicBool::new(false)),
             persist_pending: Arc::new(AtomicBool::new(false)),
             reveals_pending: Arc::new(AtomicBool::new(false)),
             claim_pending: Arc::new(AtomicBool::new(false)),
+            keep_running_hidden: Arc::new(AtomicBool::new(false)),
+            wake_file_seen: Arc::new(AtomicBool::new(false)),
+            wake_claim_pending: Arc::new(AtomicBool::new(false)),
             watcher: Mutex::new(None),
         }
     }
 
     pub(crate) fn install(&self, app: HorizonApp, ctx: Context) {
+        {
+            let mut home = lock(&self.home_root);
+            if home.is_none() {
+                *home = Some(app.session_store.home().root().to_path_buf());
+            }
+        }
         *lock(&self.installed) = Some(InstalledHost { app, ctx });
     }
 
@@ -94,6 +115,11 @@ impl DeviceRequestBridge {
         let Some(installed) = installed.as_mut() else {
             return false;
         };
+        let wake_hint = self.wake_file_seen.swap(false, Ordering::AcqRel);
+        installed.app.poll_window_wake(&installed.ctx, wake_hint);
+        if installed.app.is_hidden_keep_running() {
+            installed.app.keep_lease_of_hidden_window(&installed.ctx);
+        }
         let changed = installed
             .app
             .drain_device_panel_requests(&installed.ctx, self.root_override.as_deref());
@@ -109,7 +135,18 @@ impl DeviceRequestBridge {
             .drain_cast_requests(&installed.ctx, self.root_override.as_deref());
         self.sync_held_reveals(&installed.app);
         self.sync_claim_pending(&installed.app);
+        self.sync_keep_running(&installed.app);
         changed
+    }
+
+    fn sync_keep_running(&self, app: &HorizonApp) {
+        let hidden = app.is_hidden_keep_running();
+        let wake_in_flight = app.window_wake_in_flight();
+        let hidden_changed = self.keep_running_hidden.swap(hidden, Ordering::Relaxed) != hidden;
+        let wake_changed = self.wake_claim_pending.swap(wake_in_flight, Ordering::Relaxed) != wake_in_flight;
+        if hidden_changed || wake_changed {
+            self.wake_watcher();
+        }
     }
 
     /// Frames and pump wakes both hold and settle reveals, so either may be
@@ -159,18 +196,26 @@ impl DeviceRequestBridge {
         let persist_pending = Arc::clone(&self.persist_pending);
         let reveals_pending = Arc::clone(&self.reveals_pending);
         let claim_pending = Arc::clone(&self.claim_pending);
+        let keep_running_hidden = Arc::clone(&self.keep_running_hidden);
+        let wake_file_seen = Arc::clone(&self.wake_file_seen);
+        let wake_claim_pending = Arc::clone(&self.wake_claim_pending);
+        let home_root = Arc::clone(&self.home_root);
         let root_override = self.root_override.clone();
+        let watcher_state = WatcherState {
+            stop,
+            persist_pending,
+            reveals_pending,
+            claim_pending,
+            keep_running_hidden,
+            wake_file_seen,
+            wake_claim_pending,
+            home_root,
+            root_override,
+        };
         match thread::Builder::new()
             .name("horizon-device-requests".to_owned())
             .spawn(move || {
-                watch_device_requests(
-                    &stop,
-                    &persist_pending,
-                    &reveals_pending,
-                    &claim_pending,
-                    root_override.as_deref(),
-                    &proxy,
-                );
+                watch_device_requests(&watcher_state, &proxy);
             }) {
             Ok(handle) => *watcher = Some(handle),
             Err(error) => tracing::error!(%error, "could not start Device request watcher"),
@@ -200,12 +245,21 @@ impl BridgeApp {
 }
 
 impl eframe::App for BridgeApp {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let mut installed = lock(&self.bridge.installed);
+        if let Some(installed) = installed.as_mut() {
+            eframe::App::logic(&mut installed.app, ctx, frame);
+            self.bridge.sync_keep_running(&installed.app);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let mut installed = lock(&self.bridge.installed);
         if let Some(installed) = installed.as_mut() {
             eframe::App::ui(&mut installed.app, ui, frame);
             self.bridge.sync_held_reveals(&installed.app);
             self.bridge.sync_claim_pending(&installed.app);
+            self.bridge.sync_keep_running(&installed.app);
         }
     }
 
@@ -246,35 +300,59 @@ pub(crate) fn is_device_queue_wake(event: &UserEvent) -> bool {
     )
 }
 
-fn watch_device_requests(
-    stop: &AtomicBool,
-    persist_pending: &AtomicBool,
-    reveals_pending: &AtomicBool,
-    claim_pending: &AtomicBool,
-    root_override: Option<&Path>,
-    proxy: &EventLoopProxy<UserEvent>,
-) {
+struct WatcherState {
+    stop: Arc<AtomicBool>,
+    persist_pending: Arc<AtomicBool>,
+    reveals_pending: Arc<AtomicBool>,
+    claim_pending: Arc<AtomicBool>,
+    keep_running_hidden: Arc<AtomicBool>,
+    wake_file_seen: Arc<AtomicBool>,
+    wake_claim_pending: Arc<AtomicBool>,
+    home_root: Arc<Mutex<Option<PathBuf>>>,
+    root_override: Option<PathBuf>,
+}
+
+fn watch_device_requests(state: &WatcherState, proxy: &EventLoopProxy<UserEvent>) {
     let mut persist_wait = PERSIST_WAIT_MIN;
-    while !stop.load(Ordering::Relaxed) {
-        let reveals = reveals_pending.load(Ordering::Relaxed);
-        let claims = claim_pending.load(Ordering::Relaxed);
-        // A held reveal or claimed work wakes at the pending-request cadence,
-        // so neither waits for the persistence backoff.
+    let mut last_hidden_heartbeat = Instant::now();
+    while !state.stop.load(Ordering::Relaxed) {
+        let reveals = state.reveals_pending.load(Ordering::Relaxed);
+        let claims = state.claim_pending.load(Ordering::Relaxed);
+        let wake_claims = state.wake_claim_pending.load(Ordering::Relaxed);
+        let home_root = lock(&state.home_root).clone();
+        let wake_pending = home_root
+            .as_deref()
+            .is_some_and(|root| horizon_core::window_wake::has_pending(root, horizon_core::window_wake::now_millis()));
+        if wake_pending {
+            state.wake_file_seen.store(true, Ordering::Release);
+        }
+        // A held reveal, claimed work, or wake file wakes at the pending cadence,
+        // so none waits for the persistence backoff.
         let files_pending = reveals
-            || match device_requests_pending(root_override) {
+            || wake_pending
+            || match device_requests_pending(state.root_override.as_deref()) {
                 Ok(pending) => pending,
                 Err(error) => {
                     tracing::warn!(%error, "could not check Device panel requests");
-                    if !persist_pending.load(Ordering::Relaxed) && !claims {
+                    if !state.persist_pending.load(Ordering::Relaxed)
+                        && !claims
+                        && !wake_claims
+                        && !state.keep_running_hidden.load(Ordering::Relaxed)
+                    {
                         thread::park_timeout(Duration::from_secs(1));
                         continue;
                     }
                     false
                 }
             };
-        let pending = files_pending || claims;
-        let persist = persist_pending.load(Ordering::Relaxed);
-        if (pending || persist)
+        let pending = files_pending || claims || wake_claims;
+        let persist = state.persist_pending.load(Ordering::Relaxed);
+        let hidden_heartbeat_due =
+            state.keep_running_hidden.load(Ordering::Relaxed) && last_hidden_heartbeat.elapsed() >= HIDDEN_HEARTBEAT;
+        if hidden_heartbeat_due {
+            last_hidden_heartbeat = Instant::now();
+        }
+        if (pending || persist || hidden_heartbeat_due)
             && proxy
                 .send_event(UserEvent::RequestRepaint {
                     viewport_id: ViewportId::ROOT,
