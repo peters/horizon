@@ -145,6 +145,7 @@ impl HorizonApp {
         let _ = self.note_panel_output(output);
         // An initial watch read whose ledgers matched the worker cache wakes no
         // pass of its own, so ask once for the pass that drains its reply.
+        self.poll_machine_watch(ctx);
         self.refresh_attention(ctx);
         let follows = self.attention.reads() && !self.undrawn.follows;
         self.undrawn.follows = follows;

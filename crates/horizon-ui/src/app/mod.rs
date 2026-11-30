@@ -41,6 +41,7 @@ mod frame_stats;
 mod keep_running;
 mod lifecycle;
 mod machine_requests;
+mod machine_watch;
 mod minimap;
 mod navigation_input;
 mod notify;
@@ -303,6 +304,7 @@ pub struct HorizonApp {
     remote_hosts_refresh_rx: Option<Receiver<horizon_core::Result<RemoteHostCatalog>>>,
     remote_hosts_refresh_in_flight: bool,
     remote_hosts_last_refresh: Option<Instant>,
+    machine_watch: machine_watch::MachineWatchController,
     reconnects: reconnect::ReconnectWaits,
     pub(in crate::app) session_kills: Vec<horizon_core::SessionKill>,
     last_panel_output_at: Option<Instant>,

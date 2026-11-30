@@ -141,6 +141,21 @@ fn render_features_section(ui: &mut Ui, config: &mut Config, view: GeneralView<'
 
         ui.add_space(10.0);
         changed |= render_notification_row(ui, config, view);
+
+        ui.add_space(10.0);
+        changed |= ui
+            .checkbox(
+                &mut config.features.watch_machine_sessions,
+                egui::RichText::new("Watch remote tmux sessions")
+                    .color(theme::FG())
+                    .size(12.0),
+            )
+            .changed();
+        super::dim_label(
+            ui,
+            "Watch registered remote machines for tmux sessions and agent states in the sidebar, \
+             with one-click attach and desktop notifications.",
+        );
     });
     changed
 }

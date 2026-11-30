@@ -1,0 +1,262 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use egui::RawInput;
+use horizon_core::machine_watch::{MachineWatch, MachineWatchLink, WatchedAgentState};
+use horizon_core::notify::{Notice, Sink};
+use horizon_core::{
+    NotificationSetting, PanelKind, RemoteHost, RemoteHostSources, RemoteHostStatus, RuntimeState, SshConnection,
+    StartupDecision,
+};
+
+use crate::app::notify::Notifications;
+use crate::app::test_support::{raw_input, run_app_frame_with_input, test_app_with_startup};
+
+use super::MachineWatchController;
+
+#[derive(Clone, Default)]
+struct RecordingSink(Arc<Mutex<Vec<String>>>);
+
+impl RecordingSink {
+    fn notices(&self) -> Vec<String> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl Sink for RecordingSink {
+    fn send(&self, notice: Notice) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).push(notice.body);
+    }
+}
+
+fn ephemeral() -> StartupDecision {
+    StartupDecision::Ephemeral {
+        runtime_state: Box::new(RuntimeState::default()),
+    }
+}
+
+fn registered_host(name: &str) -> RemoteHost {
+    RemoteHost {
+        label: name.to_owned(),
+        ssh_connection: SshConnection {
+            host: "127.0.0.1".to_owned(),
+            port: Some(2222),
+            user: Some("root".to_owned()),
+            identity_file: Some("/tmp/fake-key".to_owned()),
+            extra_args: vec![
+                "-o".to_owned(),
+                "IdentitiesOnly=yes".to_owned(),
+                "-o".to_owned(),
+                "IdentityAgent=none".to_owned(),
+                "-o".to_owned(),
+                "UserKnownHostsFile=/tmp/fake-kh".to_owned(),
+            ],
+            ..SshConnection::default()
+        },
+        sources: RemoteHostSources {
+            machines_file: true,
+            ssh_config: false,
+            tailscale: false,
+        },
+        status: RemoteHostStatus::Online,
+        last_seen_secs: None,
+        os: None,
+        hostname: None,
+        tags: Vec::new(),
+        ips: Vec::new(),
+        default_folder: Some("/workspace/repo".to_owned()),
+        machine_facts: None,
+    }
+}
+
+fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if cond() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+#[test]
+fn zero_threads_and_zero_repaints_when_catalog_has_no_registered_machines() {
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    let repaints = Arc::new(AtomicUsize::new(0));
+    let repaints_cb = Arc::clone(&repaints);
+    ctx.set_request_repaint_callback(move |_| {
+        repaints_cb.fetch_add(1, Ordering::Relaxed);
+    });
+
+    app.poll_machine_watch(&ctx);
+    app.poll_machine_watch(&ctx);
+
+    assert!(app.machine_watch.worker.is_none());
+    assert_eq!(app.machine_watch.watch.active_reader_count(), 0);
+    assert_eq!(repaints.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn open_watched_machine_session_attaches_once_and_re_focuses_on_second_click() {
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+    app.remote_hosts_catalog.hosts.push(registered_host("gpu-box"));
+
+    assert!(app.open_watched_machine_session("gpu-box", "Bad Name", &ctx).is_none());
+
+    let first = app
+        .open_watched_machine_session("gpu-box", "build", &ctx)
+        .expect("opens new tmux attach panel");
+    assert_eq!(app.board.panels.len(), 1);
+    let panel = app.board.panel(first).expect("panel");
+    assert_eq!(panel.kind, PanelKind::Ssh);
+    assert_eq!(panel.machine(), Some("gpu-box"));
+    assert_eq!(panel.machine_session(), None);
+    assert!(panel.attaches_a_tmux_session());
+    assert_eq!(
+        panel.ssh_connection.as_ref().and_then(|c| c.remote_command.as_deref()),
+        Some("tmux -u new-session -A -s build \\; set-option status off")
+    );
+    assert!(app.open_machine_sessions_for("gpu-box").contains("build"));
+
+    // Create another workspace/panel and shift focus away, then re-click `build`.
+    let second_ws = app.board.create_workspace("other");
+    let other_panel = app
+        .board
+        .create_panel(
+            horizon_core::PanelOptions {
+                kind: PanelKind::Device,
+                command: Some("127.0.0.1:5900".to_owned()),
+                ..horizon_core::PanelOptions::default()
+            },
+            second_ws,
+        )
+        .expect("other panel");
+    app.board.focus(other_panel);
+    assert_eq!(app.board.focused, Some(other_panel));
+
+    let focused = app
+        .open_watched_machine_session("gpu-box", "build", &ctx)
+        .expect("focuses existing panel");
+    assert_eq!(focused, first);
+    assert_eq!(app.board.panels.len(), 2, "must not open a duplicate panel");
+    assert_eq!(app.board.focused, Some(first));
+}
+
+#[cfg(unix)]
+fn write_mock_ssh_script(dir: &std::path::Path, trigger_path: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let script_path = dir.join("mock-ssh.sh");
+    std::fs::write(
+        &script_path,
+        format!(
+            r"#!/bin/sh
+cat >/dev/null
+printf 'HZ\t1\nS\tagent-unattached\nS\tagent-attached\n'
+printf 'P\t%%0\tagent-unattached\tclaude\t/workspace/a\t\tworking\n'
+printf 'P\t%%1\tagent-attached\tclaude\t/workspace/b\t\tworking\nZ\n'
+while [ ! -f '{trigger}' ]; do sleep 0.05; done
+printf 'HZ\t1\nS\tagent-unattached\nS\tagent-attached\n'
+printf 'P\t%%0\tagent-unattached\tclaude\t/workspace/a\t\tblocked\n'
+printf 'P\t%%1\tagent-attached\tclaude\t/workspace/b\t\tblocked\nZ\n'
+exec sleep 30
+",
+            trigger = trigger_path.display()
+        ),
+    )
+    .expect("write mock ssh");
+    std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    script_path
+}
+
+#[cfg(unix)]
+#[test]
+fn unfocused_notifications_fire_for_unattached_sessions_skip_attached_and_run_in_undrawn_pass() {
+    let (temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+
+    let trigger_path = temp.path().join("trigger");
+    let script_path = write_mock_ssh_script(temp.path(), &trigger_path);
+
+    let watch = Arc::new(MachineWatch::with_program_and_delay(
+        script_path.display().to_string(),
+        |_| Duration::from_millis(50),
+    ));
+    let sink = RecordingSink::default();
+    app.notifications = Notifications::with_sink(Box::new(sink.clone()));
+    app.machine_watch = MachineWatchController::with_watch(Arc::clone(&watch));
+    app.remote_hosts_catalog.hosts.push(registered_host("gpu-box"));
+
+    // Attach a local panel to `agent-attached` so only `agent-unattached` notifies.
+    let _attached = app
+        .open_watched_machine_session("gpu-box", "agent-attached", &ctx)
+        .expect("attach panel");
+
+    // Run one normal frame so `undrawn` records its frame mark.
+    let mut frame_input = raw_input([1200.0, 800.0], None);
+    frame_input.focused = false;
+    let _ = run_app_frame_with_input(&ctx, &mut app, frame_input);
+
+    wait_until("initial Working snapshot arrives", || {
+        watch.snapshot().machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Connected)
+    });
+    app.poll_machine_watch(&ctx);
+    assert!(sink.notices().is_empty());
+
+    // Now trigger both sessions to `blocked` (NeedsYou) while the window is
+    // unfocused and undrawn (logic_pass).
+    std::fs::write(&trigger_path, b"go").expect("trigger");
+    wait_until("NeedsYou snapshot arrives", || {
+        watch
+            .snapshot()
+            .sessions("gpu-box")
+            .iter()
+            .find(|s| s.name == "agent-unattached")
+            .and_then(|s| s.agent.as_ref())
+            .is_some_and(|a| a.state == WatchedAgentState::NeedsYou)
+    });
+
+    // Run undrawn logic pass with unfocused input.
+    let unfocused = RawInput {
+        focused: false,
+        time: Some(ctx.input(|i| i.time)),
+        ..RawInput::default()
+    };
+    let _ = ctx.run_logic(&unfocused, |ctx| app.logic_pass(ctx));
+    assert!(
+        app.notifications.waiting(),
+        "undrawn logic_pass must queue notification for unattached watched agent"
+    );
+
+    // Flush the 2s notification group window.
+    let future = Instant::now() + horizon_core::notify::GROUP + Duration::from_millis(50);
+    app.notifications.poll(false, future, &ctx);
+    assert_eq!(
+        sink.notices(),
+        vec!["gpu-box \u{00B7} agent-unattached needs you".to_owned()],
+        "must notify for unattached session and suppress duplicate for attached session"
+    );
+
+    // Turning off `watch_machine_sessions` stops all readers cleanly.
+    app.template_config.features.watch_machine_sessions = false;
+    app.poll_machine_watch(&ctx);
+    wait_until("readers stopped when feature disabled", || {
+        watch.active_reader_count() == 0 && watch.snapshot().machines.is_empty()
+    });
+
+    // NotificationSetting::Off suppresses remote notifications even when unfocused.
+    app.template_config.features.notifications = NotificationSetting::Off;
+    app.note_panel_changes(
+        vec![(
+            "gpu-box \u{00B7} agent-unattached".to_owned(),
+            horizon_core::ChangeKind::NeedsYou,
+        )],
+        &ctx,
+    );
+    assert!(!app.notifications.waiting());
+}

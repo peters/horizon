@@ -1,6 +1,7 @@
 mod caption;
 mod fold;
 mod list;
+mod machine_sessions;
 mod machines;
 mod menus;
 mod new_workspace;
@@ -82,6 +83,7 @@ struct SidebarActions {
     open_machine_tmux: Option<(String, MachinePanelPreset)>,
     place_active_workspace_on_machine: Option<String>,
     remove_machine: Option<String>,
+    attach_machine_session: Option<(String, String)>,
 }
 
 #[derive(Clone, Copy)]
@@ -664,6 +666,9 @@ impl HorizonApp {
         }
         if let Some(ref machine_name) = actions.remove_machine {
             self.remove_registered_machine_async(ctx, machine_name.clone());
+        }
+        if let Some((ref machine, ref session)) = actions.attach_machine_session {
+            self.open_watched_machine_session(machine, session, ctx);
         }
         self.finish_sidebar_fold_updates(ctx, actions.select_workspace.is_some());
     }

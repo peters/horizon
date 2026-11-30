@@ -245,7 +245,7 @@ impl Default for OverlaysConfig {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct FeaturesConfig {
     #[serde(alias = "organize_workspaces_on_startup")]
@@ -253,6 +253,24 @@ pub struct FeaturesConfig {
     pub sidebar_accordion: bool,
     pub when_window_closes: crate::WindowCloseSetting,
     pub notifications: crate::notify::NotificationSetting,
+    #[serde(default = "default_true")]
+    pub watch_machine_sessions: bool,
+}
+
+impl Default for FeaturesConfig {
+    fn default() -> Self {
+        Self {
+            organize_workspaces_on_session_load: false,
+            sidebar_accordion: false,
+            when_window_closes: crate::WindowCloseSetting::default(),
+            notifications: crate::notify::NotificationSetting::default(),
+            watch_machine_sessions: true,
+        }
+    }
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -1141,6 +1159,26 @@ workspaces:
             let round_tripped = Config::from_yaml(&yaml).expect("serialized config should deserialize");
             assert_eq!(round_tripped.features.when_window_closes, expected);
         }
+    }
+
+    #[test]
+    fn watch_machine_sessions_defaults_enabled_and_round_trips() {
+        assert!(FeaturesConfig::default().watch_machine_sessions);
+        assert!(Config::default().features.watch_machine_sessions);
+
+        let missing_section = Config::from_yaml("appearance:\n  theme: dark\n").expect("config should deserialize");
+        assert!(missing_section.features.watch_machine_sessions);
+
+        let missing_field =
+            Config::from_yaml("features:\n  sidebar_accordion: true\n").expect("config should deserialize");
+        assert!(missing_field.features.watch_machine_sessions);
+
+        let disabled =
+            Config::from_yaml("features:\n  watch_machine_sessions: false\n").expect("config should deserialize");
+        assert!(!disabled.features.watch_machine_sessions);
+        let yaml = disabled.to_yaml().expect("config should serialize");
+        let round_tripped = Config::from_yaml(&yaml).expect("serialized config should deserialize");
+        assert!(!round_tripped.features.watch_machine_sessions);
     }
 
     #[test]

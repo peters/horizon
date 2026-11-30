@@ -6,13 +6,18 @@
 //! and anchor geometry ([`dot_center`]) so session sub-rows can hang directly
 //! beneath each machine row.
 
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
 use egui::{Button, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, WidgetInfo, pos2};
 use horizon_core::browser::manifest::machine::MachinePanelPreset;
+use horizon_core::machine_watch::MachineWatchState;
 use horizon_core::{PanelId, PanelKind, RemoteHost, SshConnectionStatus};
 
 use crate::theme;
 
 use super::super::HorizonApp;
+use super::machine_sessions::{MachineSessionAction, render_machine_session_rows};
 use super::{SidebarActions, caption, rows, text};
 
 /// Height of one machine row in the sidebar.
@@ -80,7 +85,6 @@ pub(super) fn indicator_rect(card: Rect) -> Rect {
 }
 
 /// Anchor center of a machine row's indicator, aligned with nested session guides.
-#[allow(dead_code)]
 pub(super) fn dot_center(card: Rect) -> Pos2 {
     indicator_rect(card).center()
 }
@@ -189,16 +193,28 @@ impl HorizonApp {
         if rows.is_empty() {
             return;
         }
+        let watch_snapshot = Arc::clone(&self.machine_watch.snapshot);
+        let open_by_machine: Vec<BTreeSet<String>> = rows
+            .iter()
+            .map(|row| self.open_machine_sessions_for(&row.name))
+            .collect();
         let count = self.sidebar_chrome.counts.text(caption::MACHINES, rows.len());
         let _ = caption::group(ui, caption::MACHINES, Some(count), &[]);
-        for row in &rows {
-            render_sidebar_machine_row(ui, row, actions);
+        for (row, open_sessions) in rows.iter().zip(&open_by_machine) {
+            let watch_state = watch_snapshot.machine(&row.name);
+            render_sidebar_machine_row(ui, row, watch_state, open_sessions, actions);
         }
     }
 }
 
-/// Renders one machine row, its context menu, and its sub-row seam.
-fn render_sidebar_machine_row(ui: &mut egui::Ui, row: &MachineSidebarRow, actions: &mut SidebarActions) {
+/// Renders one machine row, its context menu, and its nested `tmux` session sub-rows.
+fn render_sidebar_machine_row(
+    ui: &mut egui::Ui,
+    row: &MachineSidebarRow,
+    watch_state: Option<&MachineWatchState>,
+    open_sessions: &BTreeSet<String>,
+    actions: &mut SidebarActions,
+) {
     let row_rect = ui.allocate_space(Vec2::new(ui.available_width(), ROW_HEIGHT)).1;
     let card = rows::card(row_rect);
     let hovered = ui.rect_contains_pointer(row_rect);
@@ -227,13 +243,25 @@ fn render_sidebar_machine_row(ui: &mut egui::Ui, row: &MachineSidebarRow, action
         machine_click(row, actions);
     }
     show_machine_context_menu(&response, row, actions);
-    render_machine_sub_rows(ui, card, row, actions);
+    render_machine_sub_rows(ui, card, row, watch_state, open_sessions, actions);
     ui.add_space(2.0);
 }
 
-/// Extension seam rendered directly underneath each machine row (for nested
-/// `tmux` session rows).
-fn render_machine_sub_rows(_ui: &mut egui::Ui, _card: Rect, _row: &MachineSidebarRow, _actions: &mut SidebarActions) {}
+/// Renders watched remote `tmux` session sub-rows directly beneath a machine row.
+fn render_machine_sub_rows(
+    ui: &mut egui::Ui,
+    card: Rect,
+    row: &MachineSidebarRow,
+    watch_state: Option<&MachineWatchState>,
+    open_sessions: &BTreeSet<String>,
+    actions: &mut SidebarActions,
+) {
+    if let Some(MachineSessionAction::Attach { machine, session }) =
+        render_machine_session_rows(ui, &row.name, dot_center(card).x, watch_state, open_sessions)
+    {
+        actions.attach_machine_session = Some((machine, session));
+    }
+}
 
 fn paint_machine_row(ui: &egui::Ui, card: Rect, row: &MachineSidebarRow) -> (bool, bool) {
     let box_rect = indicator_rect(card);
@@ -471,6 +499,58 @@ mod tests {
         assert!(texts.iter().any(|t| t == "gpu-box"), "{texts:?}");
         assert!(texts.iter().any(|t| t == "NVIDIA A40 \u{00b7} EU-SE-1"), "{texts:?}");
         assert!(texts.iter().any(|t| t == "$0.59/h"), "{texts:?}");
+    }
+
+    #[test]
+    fn renders_watched_tmux_session_sub_rows_beneath_registered_machine_row() {
+        use horizon_core::machine_watch::{
+            MachineWatchLink, MachineWatchSnapshot, MachineWatchState, WatchedAgent, WatchedAgentState, WatchedSession,
+        };
+
+        let (_temp, mut app) = test_app();
+        let _ = app.board.create_workspace("Work");
+        app.remote_hosts_catalog = RemoteHostCatalog {
+            hosts: vec![registered_host(
+                "gpu-box",
+                Some("NVIDIA A40"),
+                Some("EU-SE-1"),
+                Some("$0.59/h"),
+            )],
+            refreshed_at: None,
+        };
+        app.machine_watch.snapshot = std::sync::Arc::new(MachineWatchSnapshot {
+            version: 1,
+            machines: vec![MachineWatchState {
+                machine: "gpu-box".to_owned(),
+                link: MachineWatchLink::Connected,
+                sessions: vec![
+                    WatchedSession {
+                        name: "build".to_owned(),
+                        agent: None,
+                        folder: Some("horizon".to_owned()),
+                        command: Some("cargo".to_owned()),
+                    },
+                    WatchedSession {
+                        name: "codex-1".to_owned(),
+                        agent: Some(WatchedAgent {
+                            kind: PanelKind::Codex,
+                            state: WatchedAgentState::NeedsYou,
+                            label: "app".to_owned(),
+                        }),
+                        folder: Some("app".to_owned()),
+                        command: Some("codex".to_owned()),
+                    },
+                ],
+            }],
+            needs_you: 1,
+            done: 0,
+        });
+        let ctx = egui::Context::default();
+        let texts = rendered_texts(&ctx, &mut app);
+        assert!(texts.iter().any(|t| t == "gpu-box"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "build"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "codex-1"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "Needs you"), "{texts:?}");
     }
 
     #[test]

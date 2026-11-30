@@ -14,6 +14,7 @@ mod error;
 mod horizon_home;
 mod layout;
 mod local_store;
+pub mod machine_watch;
 pub mod machines_file;
 pub mod notify;
 mod open_files;
