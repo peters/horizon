@@ -273,6 +273,8 @@ fn sidebar_search_field_is_above_the_sidebar_and_accepts_pointer_input() {
         )
         .expect("panel");
     let destination = app.board.create_workspace("Destination");
+    let current_local_id = app.board.workspace(current).expect("workspace").local_id.clone();
+    app.sidebar_chrome.folds.toggle(&current_local_id, false);
     app.board.focus(panel);
     app.sidebar_visible = true;
     let ctx = Context::default();

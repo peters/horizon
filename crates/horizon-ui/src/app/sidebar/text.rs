@@ -17,6 +17,26 @@ pub(super) const BOLD: f32 = 700.0;
 
 /// One line of `text` in Inter at `weight`, cut with an ellipsis at `max_width`.
 pub(super) fn line(ui: &egui::Ui, text: &str, size: f32, weight: f32, color: Color32, max_width: f32) -> Arc<Galley> {
+    layout(ui, text, format(size, weight, color), max_width)
+}
+
+/// One line of `text` with extra letter spacing, cut with an ellipsis at
+/// `max_width`, used for uppercase sidebar group captions.
+pub(super) fn spaced(
+    ui: &egui::Ui,
+    text: &str,
+    size: f32,
+    weight: f32,
+    color: Color32,
+    spacing: f32,
+    max_width: f32,
+) -> Arc<Galley> {
+    let mut text_format = format(size, weight, color);
+    text_format.extra_letter_spacing = spacing;
+    layout(ui, text, text_format, max_width)
+}
+
+fn format(size: f32, weight: f32, color: Color32) -> TextFormat {
     let mut format = TextFormat {
         font_id: FontId::proportional(size),
         color,
@@ -25,7 +45,7 @@ pub(super) fn line(ui: &egui::Ui, text: &str, size: f32, weight: f32, color: Col
     if (weight - REGULAR).abs() > f32::EPSILON {
         format.coords = VariationCoords::new([(b"wght", weight)]);
     }
-    layout(ui, text, format, max_width)
+    format
 }
 
 /// One line of monospace text, for counts and kind labels.

@@ -122,7 +122,7 @@ fn render_features_section(ui: &mut Ui, config: &mut Config) -> bool {
             .changed();
         super::dim_label(
             ui,
-            "Only the active workspace lists panels in the sidebar. Other workspaces collapse to a name and count.",
+            "Keep at most one workspace expanded in the sidebar. Expanding a workspace folds any other open workspace.",
         );
     });
     changed

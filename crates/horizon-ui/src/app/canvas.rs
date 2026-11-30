@@ -2,9 +2,8 @@ use egui::{Align, Context, Id, Layout, Margin, Mesh, Order, Pos2, Rect, Shape, S
 
 use crate::theme;
 
-use super::root_chrome::effective_sidebar_width;
-use super::util::{format_grid_position, rounded_i32, viewport_local_rect};
-use super::{HorizonApp, canvas_backdrop};
+use super::util::{format_grid_position, rounded_i32};
+use super::{HorizonApp, SIDEBAR_WIDTH, canvas_backdrop};
 
 const GRID_SPACING: f32 = 22.0;
 const GRID_DOT_DIAMETER: f32 = 2.3;
@@ -65,7 +64,7 @@ impl HorizonApp {
             );
 
         let hud_left = if self.sidebar_visible {
-            effective_sidebar_width(viewport_local_rect(ctx).width()) + 16.0
+            SIDEBAR_WIDTH + 16.0
         } else {
             16.0
         };
