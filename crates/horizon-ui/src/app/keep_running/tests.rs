@@ -153,6 +153,62 @@ fn ask_mode_with_running_program_opens_dialog_and_enter_hides_window() {
 
 #[cfg(unix)]
 #[test]
+fn clicking_keep_running_button_hides_window() {
+    let (_temp, mut app) = persistent_test_app();
+    let ws = app.board.create_workspace("work");
+    spawn_live_command_panel(&mut app, ws);
+    let ctx = Context::default();
+
+    app.close_main_window(&ctx);
+    let _ = run_close_modal(&mut app, &ctx, Vec::new());
+    let output = run_close_modal(&mut app, &ctx, Vec::new());
+
+    let button_center = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::epaint::Shape::Text(text) if text.galley.job.text == "Keep running in the background" => {
+                Some(text.pos + text.galley.size() * 0.5)
+            }
+            _ => None,
+        })
+        .expect("Keep running in the background button text");
+
+    // Hover and click the primary button with pointer events (no Enter key).
+    let _ = run_close_modal(&mut app, &ctx, vec![Event::PointerMoved(button_center)]);
+    let output = run_close_modal(
+        &mut app,
+        &ctx,
+        vec![
+            Event::PointerMoved(button_center),
+            Event::PointerButton {
+                pos: button_center,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+            Event::PointerButton {
+                pos: button_center,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+
+    assert!(
+        app.keep_running.ask.is_none(),
+        "clicking primary button must close modal"
+    );
+    assert!(app.keep_running.hidden, "clicking primary button must hide window");
+    assert!(app.shutdown_progress.is_none());
+    let cmds = viewport_commands(&output);
+    assert!(cmds.contains(&ViewportCommand::Visible(false)));
+    assert!(cmds.contains(&ViewportCommand::CancelClose));
+}
+
+#[cfg(unix)]
+#[test]
 fn escape_cancels_close_dialog_without_persisting_remembered_choice() {
     let (_temp, mut app) = persistent_test_app();
     let ws = app.board.create_workspace("work");

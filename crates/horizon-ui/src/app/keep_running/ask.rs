@@ -87,13 +87,15 @@ impl HorizonApp {
             ui.label(RichText::new(KEEP_RUNNING_HELP).size(11.5).color(theme::FG_SOFT()));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                answer = action_row(
+                if let Some(pressed) = action_row(
                     ui,
                     &[
                         (END_AND_QUIT, ButtonLook::Danger, CloseAnswer::Quit),
                         (CANCEL, ButtonLook::Plain, CloseAnswer::Cancel),
                     ],
-                );
+                ) {
+                    answer = Some(pressed);
+                }
             });
             // Enter takes the primary non-destructive action.
             if ui.input(|input| input.key_pressed(Key::Enter)) {
