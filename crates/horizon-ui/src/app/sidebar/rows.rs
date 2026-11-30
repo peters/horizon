@@ -289,6 +289,7 @@ mod tests {
             id: horizon_core::WorkspaceId(3),
             local_id: "local-3".to_owned(),
             name: "Checkout redesign".to_owned(),
+            place: horizon_core::WorkspacePlace::Local,
             color: theme::ACCENT(),
             is_active: active,
             detached: false,
@@ -301,6 +302,7 @@ mod tests {
             row: WorkspaceRow {
                 working,
                 panel_count: panels,
+                machine: None,
             },
         }
     }

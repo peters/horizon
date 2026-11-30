@@ -4,6 +4,7 @@ mod list;
 mod menus;
 mod new_workspace;
 mod panel_rows;
+pub(in crate::app) mod place;
 mod rich_menu;
 mod rows;
 mod text;
@@ -22,7 +23,7 @@ pub(in crate::app) struct SidebarChrome {
 use std::collections::HashMap;
 
 use egui::{Color32, Context, CornerRadius, CursorIcon, Id, Order, Pos2, Rect, Sense, Stroke, Vec2};
-use horizon_core::{PanelId, PanelKind, WorkspaceDockSide, WorkspaceId, WorkspaceLayout};
+use horizon_core::{PanelId, PanelKind, WorkspaceDockSide, WorkspaceId, WorkspaceLayout, WorkspacePlace};
 
 use crate::theme;
 
@@ -35,6 +36,7 @@ struct WorkspaceSidebarEntry {
     id: WorkspaceId,
     local_id: String,
     name: String,
+    place: WorkspacePlace,
     color: Color32,
     is_active: bool,
     detached: bool,
@@ -74,6 +76,7 @@ struct SidebarActions {
     remove_empty_workspace: Option<WorkspaceId>,
     clear_layout: Option<WorkspaceId>,
     arrange_layout: Option<(WorkspaceId, WorkspaceLayout)>,
+    set_workspace_place: Option<(WorkspaceId, WorkspacePlace)>,
 }
 
 #[derive(Clone, Copy)]
@@ -195,6 +198,7 @@ impl HorizonApp {
                     id: workspace.id,
                     local_id: workspace.local_id.clone(),
                     name: workspace.name.clone(),
+                    place: workspace.place.clone(),
                     color: theme::workspace_accent(workspace.color_idx),
                     is_active,
                     detached: self.workspace_is_detached(workspace.id),
@@ -373,7 +377,7 @@ impl HorizonApp {
                 None => actions.pan_to_workspace = Some(workspace.id),
             }
         }
-        Self::show_workspace_context_menu(&row_response, workspace, actions);
+        self.show_workspace_context_menu(&row_response, workspace, actions);
 
         if open {
             ui.add_space(2.0);
@@ -623,6 +627,11 @@ impl HorizonApp {
             && self.workspace_can_arrange_panels(workspace_id)
         {
             self.board.arrange_workspace(workspace_id, layout);
+            self.mark_runtime_dirty();
+        }
+        if let Some((workspace_id, ref place)) = actions.set_workspace_place
+            && self.board.set_workspace_place(workspace_id, place.clone())
+        {
             self.mark_runtime_dirty();
         }
         self.finish_sidebar_fold_updates(ctx, actions.select_workspace.is_some());

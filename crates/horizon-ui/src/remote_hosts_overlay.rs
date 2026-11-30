@@ -11,6 +11,7 @@ use egui::{
 };
 use horizon_core::{RemoteHost, RemoteHostCatalog, RemoteHostConnectionSummary, SshConnection, WorkspaceId};
 
+pub use self::controls::RemoteTmuxPreset;
 use self::controls::{
     DestinationEntry, DestinationPickerAction, RowMenuChoice, cycle_destination, destination_entries,
     normalize_destination, render_destination_picker, render_mode_toggle,
@@ -108,6 +109,18 @@ pub enum RemoteHostsOverlayAction {
         destination: WorkspaceChoice,
         /// A `:port` typed after the filter, overriding the configured VNC port.
         vnc_port: Option<u16>,
+    },
+    /// Open a persistent `tmux` preset on the selected host.
+    OpenTmux {
+        host: Box<RemoteHost>,
+        connection: SshConnection,
+        preset: RemoteTmuxPreset,
+        destination: WorkspaceChoice,
+    },
+    /// Place the destination workspace on this machine.
+    PlaceWorkspace {
+        label: String,
+        destination: WorkspaceChoice,
     },
     /// The picked workspace should become the configured default, by name.
     SetDefaultWorkspace(String),
@@ -402,6 +415,16 @@ impl RemoteHostsOverlay {
         let overrides = self.current_overrides();
         match choice {
             RowMenuChoice::Open(mode) => connect_action(host, overrides, mode, self.destination.clone()),
+            RowMenuChoice::OpenTmux(preset) => RemoteHostsOverlayAction::OpenTmux {
+                host: Box::new(host.clone()),
+                connection: overrides.connection(host),
+                preset,
+                destination: self.destination.clone(),
+            },
+            RowMenuChoice::PlaceWorkspace => RemoteHostsOverlayAction::PlaceWorkspace {
+                label: host.label.clone(),
+                destination: self.destination.clone(),
+            },
             RowMenuChoice::SaveShortcut(mode) => RemoteHostsOverlayAction::SaveShortcut {
                 label: host.label.clone(),
                 connection: overrides.connection(host),
@@ -983,6 +1006,8 @@ mod tests {
             RemoteHostsOverlayAction::None
             | RemoteHostsOverlayAction::Cancelled
             | RemoteHostsOverlayAction::Open { .. }
+            | RemoteHostsOverlayAction::OpenTmux { .. }
+            | RemoteHostsOverlayAction::PlaceWorkspace { .. }
             | RemoteHostsOverlayAction::SetDefaultWorkspace(_) => panic!("expected a shortcut action"),
         }
         let output = show_overlay(&ctx, &mut overlay, &catalog, &workspaces, Vec::new());
@@ -1204,6 +1229,8 @@ mod tests {
             }
             RemoteHostsOverlayAction::None
             | RemoteHostsOverlayAction::Cancelled
+            | RemoteHostsOverlayAction::OpenTmux { .. }
+            | RemoteHostsOverlayAction::PlaceWorkspace { .. }
             | RemoteHostsOverlayAction::SetDefaultWorkspace(_)
             | RemoteHostsOverlayAction::SaveShortcut { .. } => panic!("expected an open action"),
         }
@@ -1287,6 +1314,8 @@ mod tests {
             }
             RemoteHostsOverlayAction::None
             | RemoteHostsOverlayAction::Cancelled
+            | RemoteHostsOverlayAction::OpenTmux { .. }
+            | RemoteHostsOverlayAction::PlaceWorkspace { .. }
             | RemoteHostsOverlayAction::SetDefaultWorkspace(_)
             | RemoteHostsOverlayAction::SaveShortcut { .. } => panic!("expected an open action"),
         }
@@ -1315,6 +1344,8 @@ mod tests {
             RemoteHostsOverlayAction::None
             | RemoteHostsOverlayAction::Cancelled
             | RemoteHostsOverlayAction::Open { .. }
+            | RemoteHostsOverlayAction::OpenTmux { .. }
+            | RemoteHostsOverlayAction::PlaceWorkspace { .. }
             | RemoteHostsOverlayAction::SetDefaultWorkspace(_) => panic!("expected a shortcut action"),
         }
         overlay.query.clear();
@@ -1329,6 +1360,8 @@ mod tests {
             }
             RemoteHostsOverlayAction::None
             | RemoteHostsOverlayAction::Cancelled
+            | RemoteHostsOverlayAction::OpenTmux { .. }
+            | RemoteHostsOverlayAction::PlaceWorkspace { .. }
             | RemoteHostsOverlayAction::SetDefaultWorkspace(_)
             | RemoteHostsOverlayAction::SaveShortcut { .. } => panic!("expected an open action"),
         }
@@ -1460,6 +1493,7 @@ mod tests {
             sources: RemoteHostSources {
                 ssh_config: true,
                 tailscale: false,
+                machines_file: false,
             },
             status: RemoteHostStatus::Unknown,
             last_seen_secs: None,
@@ -1467,6 +1501,7 @@ mod tests {
             hostname: None,
             tags: Vec::new(),
             ips: Vec::new(),
+            default_folder: None,
         }
     }
 }

@@ -392,6 +392,7 @@ impl RuntimeState {
                     remote_workspace: workspace.remote_workspace.clone(),
                     name: workspace.name.clone(),
                     cwd: workspace.cwd.as_ref().map(|path| path.display().to_string()),
+                    place: workspace.place.clone(),
                     position: Some(workspace.position),
                     template: workspace.template.clone(),
                     layout: workspace.layout,

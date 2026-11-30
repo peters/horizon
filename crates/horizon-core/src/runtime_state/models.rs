@@ -8,6 +8,7 @@ use crate::board::WorkspaceLayout;
 use crate::config::{Config, TerminalConfig, WindowConfig, WorkspaceConfig};
 use crate::error::{Error, Result};
 use crate::panel::{PanelKind, PanelOptions, PanelResume};
+use crate::place::{WorkspacePlace, extract_managed_tmux_session};
 use crate::ssh::SshConnection;
 
 use super::{DEFAULT_COLS, DEFAULT_ROWS, new_local_id, normalize_cwd};
@@ -116,6 +117,8 @@ pub struct WorkspaceState {
     pub remote_workspace: Option<RemoteWorkspaceReference>,
     pub name: String,
     pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "WorkspacePlace::is_local")]
+    pub place: WorkspacePlace,
     pub position: Option<[f32; 2]>,
     pub template: Option<WorkspaceTemplateRef>,
     #[serde(
@@ -183,6 +186,7 @@ impl WorkspaceState {
             remote_workspace: None,
             name: workspace.name.clone(),
             cwd: workspace_cwd,
+            place: WorkspacePlace::default(),
             position: Some(resolved_position),
             template: Some(WorkspaceTemplateRef {
                 workspace_index,
@@ -397,6 +401,12 @@ impl PanelState {
             restore_as_disconnected_snapshot: false,
             is_restore: true,
             launch_wrapper: Vec::new(),
+            machine: None,
+            machine_session: extract_managed_tmux_session(
+                self.ssh_connection
+                    .as_ref()
+                    .and_then(|conn| conn.remote_command.as_deref()),
+            ),
         }
     }
 }

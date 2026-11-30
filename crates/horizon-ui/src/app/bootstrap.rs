@@ -162,6 +162,8 @@ impl HorizonApp {
             remote_hosts_refresh_rx: None,
             remote_hosts_refresh_in_flight: false,
             remote_hosts_last_refresh: None,
+            reconnects: super::reconnect::ReconnectWaits::default(),
+            session_kills: Vec::new(),
             last_panel_output_at: Some(Instant::now()), browser_create_host: BrowserCreateHostState::default(),
             settings: None, settings_io: super::settings_io::SettingsIo::new(), settings_reload_pending: false,
             remote_browser_credentials: spawn_remote_browser_credentials(config),

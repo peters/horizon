@@ -459,6 +459,7 @@ fn restored_empty_workspaces_are_removed_during_cleanup() {
                 position: Some([0.0, 40.0]),
                 template: None,
                 layout: None,
+                place: crate::place::WorkspacePlace::Local,
                 panels: Vec::new(),
             },
             WorkspaceState {
@@ -469,6 +470,7 @@ fn restored_empty_workspaces_are_removed_during_cleanup() {
                 position: Some([640.0, 40.0]),
                 template: None,
                 layout: None,
+                place: crate::place::WorkspacePlace::Local,
                 panels: vec![PanelState {
                     local_id: "panel".to_string(),
                     remote_workspace: None,
@@ -516,6 +518,7 @@ fn restored_workspace_layout_is_preserved_after_panel_recreation() {
             position: Some([0.0, 40.0]),
             template: None,
             layout: Some(WorkspaceLayout::Grid),
+            place: crate::place::WorkspacePlace::Local,
             panels: vec![
                 PanelState {
                     local_id: "panel-a".to_string(),
@@ -585,6 +588,7 @@ fn persisted_ssh_panels_restore_as_disconnected_snapshots() {
             position: Some([0.0, 40.0]),
             template: None,
             layout: None,
+            place: crate::place::WorkspacePlace::Local,
             panels: vec![PanelState {
                 local_id: "ssh-panel".to_string(),
                 remote_workspace: None,
@@ -643,6 +647,7 @@ fn runtime_restore_keeps_remaining_panels_when_one_spawn_fails() {
             position: Some([0.0, 40.0]),
             template: None,
             layout: Some(WorkspaceLayout::Grid),
+            place: crate::place::WorkspacePlace::Local,
             panels: vec![
                 PanelState {
                     local_id: "notes".to_string(),

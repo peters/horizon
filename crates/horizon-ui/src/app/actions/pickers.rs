@@ -143,10 +143,20 @@ impl HorizonApp {
                         ui.label(egui::RichText::new(heading).size(11.0).color(theme::FG_DIM()).strong());
                         ui.add_space(4.0);
 
+                        let workspace_placed_on_machine = target_workspace
+                            .and_then(|id| self.board.workspace(id))
+                            .is_some_and(|workspace| !workspace.place.is_local());
                         let action = egui::ScrollArea::vertical()
                             .max_height((ctx.content_rect().height() - 120.0).max(100.0))
                             .show(ui, |ui| {
-                                render_grouped_preset_rows(ui, target_workspace, canvas_pos, &self.presets, |_| None)
+                                render_grouped_preset_rows(
+                                    ui,
+                                    target_workspace,
+                                    workspace_placed_on_machine,
+                                    canvas_pos,
+                                    &self.presets,
+                                    |_| None,
+                                )
                             })
                             .inner;
                         if let Some(action) = action {

@@ -124,7 +124,13 @@ impl StaticPanelSeed {
             launch_args: Vec::new(),
             launch_cwd,
             ssh_connection: None,
+            machine: None,
+            machine_session: None,
             ssh_status: None,
+            ssh_reconnect_attempt: 0,
+            ssh_connected_at_millis: None,
+            ssh_exit_recorded: false,
+            ssh_end: None,
         }
     }
 }

@@ -79,6 +79,11 @@ impl HorizonHome {
     }
 
     #[must_use]
+    pub fn machines_path(&self) -> PathBuf {
+        self.root.join("machines.json")
+    }
+
+    #[must_use]
     pub fn sessions_dir(&self) -> PathBuf {
         self.root.join("sessions")
     }
@@ -284,6 +289,7 @@ mod tests {
         let home = HorizonHome::from_root("/tmp/horizon-home".into());
 
         assert_eq!(home.config_path(), PathBuf::from("/tmp/horizon-home/config.yaml"));
+        assert_eq!(home.machines_path(), PathBuf::from("/tmp/horizon-home/machines.json"));
         assert_eq!(
             home.session_index_path(),
             PathBuf::from("/tmp/horizon-home/sessions/index.yaml")

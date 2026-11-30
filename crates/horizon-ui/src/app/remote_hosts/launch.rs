@@ -1,8 +1,11 @@
 //! Turning an overlay choice into a panel in the right workspace.
-use horizon_core::{PanelId, PanelKind, PanelOptions, RemoteHostsConfig, SshConnection, WorkspaceId, WorkspaceLayout};
+use horizon_core::{
+    PanelId, PanelKind, PanelOptions, PlaceWorkspace, RemoteHost, RemoteHostsConfig, SshConnection, WorkspaceId,
+    WorkspaceLayout, WorkspacePlace,
+};
 
 use crate::app::HorizonApp;
-use crate::remote_hosts_overlay::{RemoteConnectMode, WorkspaceChoice};
+use crate::remote_hosts_overlay::{RemoteConnectMode, RemoteTmuxPreset, WorkspaceChoice};
 
 /// One host the overlay chose, with everything typed into the filter applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +48,72 @@ impl HorizonApp {
                 None
             }
         }
+    }
+
+    pub(in crate::app) fn open_remote_host_tmux(
+        &mut self,
+        ctx: &egui::Context,
+        host: &RemoteHost,
+        preset: RemoteTmuxPreset,
+        destination: &WorkspaceChoice,
+    ) -> Option<PanelId> {
+        let workspace_id = self.resolve_remote_destination(ctx, destination);
+        let local_id = self.board.workspace(workspace_id).map(|ws| ws.local_id.clone())?;
+        let mut options = self
+            .presets
+            .iter()
+            .find(|configured| configured.kind == preset.panel_kind())
+            .map_or_else(
+                || PanelOptions {
+                    name: Some(format!("{} ({})", preset.label(), host.label)),
+                    kind: preset.panel_kind(),
+                    command: preset.default_command().map(str::to_owned),
+                    ..PanelOptions::default()
+                },
+                |configured| {
+                    let mut options = configured.to_panel_options(&self.template_config.browser);
+                    options.name = Some(format!("{} ({})", configured.name, host.label));
+                    options
+                },
+            );
+        let taken = self.board.managed_tmux_sessions();
+        let taken_refs: Vec<&str> = taken.iter().map(String::as_str).collect();
+        let session = horizon_core::next_session(&PlaceWorkspace {
+            local_id: &local_id,
+            sessions: &taken_refs,
+        });
+        if let Err(error) = horizon_core::apply_host_tmux_to_options(&mut options, host, &session) {
+            tracing::error!(%error, ?preset, "failed to prepare remote tmux launch");
+            return None;
+        }
+        match self.create_panel_with_options(options, workspace_id) {
+            Ok(panel_id) => {
+                self.reveal_new_panel(ctx, workspace_id, panel_id);
+                self.mark_runtime_dirty();
+                Some(panel_id)
+            }
+            Err(error) => {
+                tracing::error!(%error, ?preset, "failed to open remote tmux preset from the overlay");
+                None
+            }
+        }
+    }
+
+    pub(in crate::app) fn place_workspace_from_overlay(
+        &mut self,
+        ctx: &egui::Context,
+        label: String,
+        destination: &WorkspaceChoice,
+    ) -> WorkspaceId {
+        let workspace_id = self.resolve_remote_destination(ctx, destination);
+        if self
+            .board
+            .set_workspace_place(workspace_id, WorkspacePlace::Machine(label))
+        {
+            self.mark_runtime_dirty();
+        }
+        let _ = self.focus_workspace_visible(ctx, workspace_id, false);
+        workspace_id
     }
 
     fn resolve_remote_destination(&mut self, ctx: &egui::Context, destination: &WorkspaceChoice) -> WorkspaceId {

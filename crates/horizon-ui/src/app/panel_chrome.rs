@@ -24,6 +24,7 @@ pub(super) struct PanelChrome<'a> {
     pub close_hovered: bool,
     pub workspace_accent: Option<Color32>,
     pub ssh_status: Option<SshConnectionStatus>,
+    pub ssh_status_attempt: Option<u32>,
     /// Current agent session id; when `Some` a short-id badge is painted in
     /// the titlebar so the panel can be matched against rebind/resume lists.
     pub session_id: Option<&'a str>,
@@ -219,6 +220,7 @@ pub(super) fn paint_panel_chrome(ui: &mut egui::Ui, chrome: PanelChrome<'_>) {
             chrome.controls_anchor(),
             chrome.scrollback_limit > 0,
             status,
+            chrome.ssh_status_attempt,
         );
     }
 
@@ -324,9 +326,15 @@ fn badges_left_boundary(chrome: &PanelChrome<'_>) -> f32 {
     if chrome.scrollback_limit > 0 {
         right = panel_history_badge_rect(chrome.titlebar_rect, anchor).min.x - 8.0;
     }
-    if chrome.ssh_status.is_some() {
-        // SSH badge sits left of the history meter; reserve ~90px.
-        right -= 90.0;
+    if let Some(status) = chrome.ssh_status {
+        // SSH badge sits left of the history meter; reserve extra width for attempt counts.
+        right -= if matches!(status, SshConnectionStatus::Reconnecting)
+            && chrome.ssh_status_attempt.is_some_and(|attempt| attempt >= 3)
+        {
+            108.0
+        } else {
+            90.0
+        };
     }
     right
 }
@@ -512,9 +520,15 @@ fn paint_ssh_status_badge(
     close_rect: Rect,
     has_history_meter: bool,
     status: SshConnectionStatus,
+    ssh_status_attempt: Option<u32>,
 ) {
     let color = ssh_status_color(status);
-    let badge_text = status.label();
+    let attempt_label = if matches!(status, SshConnectionStatus::Reconnecting) {
+        ssh_status_attempt.and_then(SshConnectionStatus::reconnecting_label)
+    } else {
+        None
+    };
+    let badge_text = attempt_label.as_deref().unwrap_or_else(|| status.label());
     let font = egui::FontId::proportional(10.0);
     let badge_right = if has_history_meter {
         panel_history_badge_rect(titlebar_rect, close_rect).min.x - 6.0
@@ -555,7 +569,7 @@ fn paint_ssh_status_badge(
 
 fn ssh_status_color(status: SshConnectionStatus) -> Color32 {
     match status {
-        SshConnectionStatus::Connecting => theme::PALETTE_YELLOW(),
+        SshConnectionStatus::Connecting | SshConnectionStatus::Reconnecting => theme::PALETTE_YELLOW(),
         SshConnectionStatus::Connected => theme::PALETTE_GREEN(),
         SshConnectionStatus::Disconnected => theme::PALETTE_RED(),
     }
@@ -662,6 +676,7 @@ mod tests {
             close_hovered: false,
             workspace_accent: Some(Color32::from_rgb(137, 180, 250)),
             ssh_status: None,
+            ssh_status_attempt: None,
             session_id: None,
         }
     }

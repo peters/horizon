@@ -1,6 +1,7 @@
+use egui::text::TextFormat;
 use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Vec2};
 
-use crate::text::single_line_label_job;
+use crate::text::{single_line_job, single_line_label_job};
 use crate::theme;
 
 #[profiling::function]
@@ -51,16 +52,20 @@ pub(super) fn paint_workspace_label_bg(
     );
 }
 
+use super::WorkspaceVisual;
+
 #[profiling::function]
 pub(super) fn paint_workspace_label(
     ui: &mut egui::Ui,
     rect: Rect,
-    name: &str,
-    color: Color32,
-    is_active: bool,
+    workspace: &WorkspaceVisual,
     hovered: bool,
     dragging: bool,
 ) {
+    let color = workspace.color;
+    let is_active = workspace.is_active;
+    let name = workspace.name.as_str();
+    let machine = workspace.place.machine();
     paint_workspace_label_bg(ui, rect, color, is_active, hovered, dragging);
 
     let painter = ui.painter();
@@ -75,12 +80,40 @@ pub(super) fn paint_workspace_label(
     let text_x = rect.min.x + 26.0;
     let max_text_width = (grip_center.x - 8.0 - text_x).max(0.0);
     let font = egui::FontId::proportional(12.5);
-    let job = single_line_label_job(
-        name,
-        &font,
-        if is_active { theme::FG() } else { theme::FG_SOFT() },
-        max_text_width,
-    );
+    let name_color = if is_active { theme::FG() } else { theme::FG_SOFT() };
+    let job = if let Some(machine) = machine {
+        let mut job = single_line_job(max_text_width);
+        job.append(
+            name,
+            0.0,
+            TextFormat {
+                font_id: font,
+                color: name_color,
+                ..Default::default()
+            },
+        );
+        job.append(
+            " \u{00b7} ",
+            0.0,
+            TextFormat {
+                font_id: egui::FontId::proportional(11.5),
+                color: theme::FG_DIM(),
+                ..Default::default()
+            },
+        );
+        job.append(
+            machine,
+            0.0,
+            TextFormat {
+                font_id: egui::FontId::proportional(11.5),
+                color: theme::FG_DIM(),
+                ..Default::default()
+            },
+        );
+        job
+    } else {
+        single_line_label_job(name, &font, name_color, max_text_width)
+    };
     let galley = painter.layout_job(job);
     painter.galley(
         Pos2::new(text_x, rect.center().y - galley.size().y * 0.5),

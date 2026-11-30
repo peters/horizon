@@ -218,6 +218,8 @@ mod tests {
             }
             RemoteHostsOverlayAction::None
             | RemoteHostsOverlayAction::Cancelled
+            | RemoteHostsOverlayAction::OpenTmux { .. }
+            | RemoteHostsOverlayAction::PlaceWorkspace { .. }
             | RemoteHostsOverlayAction::SetDefaultWorkspace(_)
             | RemoteHostsOverlayAction::SaveShortcut { .. } => {
                 panic!("expected an open action")
@@ -239,6 +241,7 @@ mod tests {
             hostname: Some(host.to_string()),
             tags: tags.iter().map(ToString::to_string).collect(),
             ips: ips.iter().map(ToString::to_string).collect(),
+            default_folder: None,
         }
     }
 }

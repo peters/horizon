@@ -1,6 +1,6 @@
 use crate::app::HorizonApp;
 use crate::dir_picker::{DirPicker, DirPickerPurpose};
-use horizon_core::{PanelId, PanelOptions, PanelResume, PanelTranscript, PresetConfig, WorkspaceId};
+use horizon_core::{PanelId, PanelOptions, PanelResume, PanelTranscript, PlaceWorkspace, PresetConfig, WorkspaceId};
 
 use super::support::preset_panel_options;
 use super::{add_panel_position, workspace_cwd};
@@ -33,6 +33,7 @@ impl HorizonApp {
         // its workspace, on every path that creates one.
         normalize_new_panel_resume(&mut options);
         options.transcript_root.clone_from(&self.transcript_root);
+        let options = self.placed_options(options, workspace_id)?;
         self.board.create_panel(options, workspace_id)
     }
 
@@ -42,7 +43,31 @@ impl HorizonApp {
         workspace: WorkspaceId,
         _actor: PanelId,
     ) -> horizon_core::Result<PanelId> {
+        let options = self.placed_options(options, workspace)?;
         self.board.create_panel(options, workspace)
+    }
+
+    fn placed_options(
+        &self,
+        mut options: PanelOptions,
+        workspace_id: WorkspaceId,
+    ) -> horizon_core::Result<PanelOptions> {
+        let Some(workspace) = self.board.workspace(workspace_id) else {
+            return Ok(options);
+        };
+        let sessions = self.board.managed_tmux_sessions();
+        let session_refs: Vec<&str> = sessions.iter().map(String::as_str).collect();
+        let place_workspace = PlaceWorkspace {
+            local_id: &workspace.local_id,
+            sessions: &session_refs,
+        };
+        horizon_core::place_command(
+            &mut options,
+            &workspace.place,
+            &self.remote_hosts_catalog,
+            &place_workspace,
+        )?;
+        Ok(options)
     }
 
     /// Reveal a panel the same way a sidebar panel-row click does: detached
@@ -87,6 +112,7 @@ impl HorizonApp {
         panel_id: PanelId,
     ) -> Option<horizon_core::browser::BrowserShutdownSignal> {
         self.refresh_remote_recovery_scope();
+        self.queue_closed_panel_session_kills(std::iter::once(panel_id));
         let transcript = self.board.panel(panel_id).and_then(|panel| {
             let transcript = PanelTranscript::for_panel(panel.kind, self.transcript_root.clone(), &panel.local_id)?;
             Some((panel.local_id.clone(), transcript))
@@ -103,6 +129,9 @@ impl HorizonApp {
 
     pub(in crate::app) fn close_workspace_panels(&mut self, workspace_id: WorkspaceId) {
         self.refresh_remote_recovery_scope();
+        if let Some(panel_ids) = self.board.workspace(workspace_id).map(|ws| ws.panels.clone()) {
+            self.queue_closed_panel_session_kills(panel_ids);
+        }
         let panels_to_close: Vec<_> = self
             .board
             .workspace(workspace_id)
@@ -169,9 +198,16 @@ impl HorizonApp {
     ) {
         // A directory that was renamed or deleted is no directory for a new
         // panel: ask where to run instead of starting it in Horizon's own
-        // checkout. Picking one also repairs the workspace directory.
+        // checkout. Picking one also repairs the workspace directory. A
+        // workspace placed on a remote machine runs on that machine instead of
+        // in a local folder.
+        let placed_on_machine = self
+            .board
+            .workspace(workspace_id)
+            .is_some_and(|workspace| !workspace.place.is_local())
+            && horizon_core::moves_to_machine(preset.kind);
         let has_directory = workspace_cwd(&self.board, workspace_id).is_some_and(|path| path.is_dir());
-        if has_directory || !preset.requires_workspace_cwd() {
+        if placed_on_machine || has_directory || !preset.requires_workspace_cwd() {
             let mut options = preset_panel_options(&preset, &self.template_config.browser);
             options.position = add_panel_position(&self.board, workspace_id, canvas_pos);
             match self.create_panel_with_options(options, workspace_id) {
@@ -327,6 +363,141 @@ mod tests {
                 app.board.panel(panel_id).and_then(|panel| panel.launch_cwd.clone()),
                 Some(temp.path().to_path_buf())
             );
+            app.board.shutdown_terminal_panels();
+        }
+
+        #[test]
+        fn placed_workspace_opens_shell_and_agent_on_machine_without_local_directory_prompt() {
+            use horizon_core::{
+                PanelKind, PanelResume, RemoteHost, RemoteHostCatalog, RemoteHostSources, RemoteHostStatus,
+                SshConnection, WorkspacePlace,
+            };
+
+            let (temp, ctx, mut app) = running_app();
+            app.remote_hosts_catalog = RemoteHostCatalog {
+                hosts: vec![RemoteHost {
+                    label: "gpu-box".into(),
+                    ssh_connection: SshConnection {
+                        host: "127.0.0.1".into(),
+                        port: Some(1),
+                        user: Some("root".into()),
+                        extra_args: vec!["-o".into(), "BatchMode=yes".into()],
+                        ..SshConnection::default()
+                    },
+                    sources: RemoteHostSources {
+                        ssh_config: false,
+                        tailscale: false,
+                        machines_file: true,
+                    },
+                    status: RemoteHostStatus::Unknown,
+                    last_seen_secs: None,
+                    os: None,
+                    hostname: None,
+                    tags: Vec::new(),
+                    ips: Vec::new(),
+                    default_folder: Some("/workspace/repo".into()),
+                }],
+                refreshed_at: None,
+            };
+            let workspace = app.board.create_workspace("cloud-dev");
+            let gone = temp.path().join("missing-local-dir");
+            app.board.workspace_mut(workspace).expect("workspace").cwd = Some(gone);
+            app.board
+                .set_workspace_place(workspace, WorkspacePlace::Machine("gpu-box".into()));
+
+            app.add_panel_to_workspace(&ctx, workspace, shell_preset(), None);
+            let claude = PresetConfig {
+                name: "Claude Code".into(),
+                alias: Some("cc".into()),
+                kind: PanelKind::Claude,
+                command: Some("claude".into()),
+                args: Vec::new(),
+                resume: PanelResume::Fresh,
+                ssh_connection: None,
+            };
+            app.add_panel_to_workspace(&ctx, workspace, claude, None);
+
+            assert!(app.dir_picker.is_none(), "placed workspace must not ask for local cwd");
+            assert_eq!(app.board.panels.len(), 2);
+            let first = &app.board.panels[0];
+            let second = &app.board.panels[1];
+            assert_eq!(first.kind, PanelKind::Ssh);
+            assert_eq!(first.machine(), Some("gpu-box"));
+            assert!(first.machine_session().unwrap().ends_with("-1"));
+            assert_eq!(second.kind, PanelKind::Ssh);
+            assert_eq!(second.machine(), Some("gpu-box"));
+            assert!(second.machine_session().unwrap().ends_with("-2"));
+            let second_cmd = second
+                .ssh_connection
+                .as_ref()
+                .and_then(|conn| conn.remote_command.as_deref())
+                .expect("remote command");
+            assert!(second_cmd.contains("-c '/workspace/repo'"), "{second_cmd}");
+            assert!(second_cmd.contains("claude"), "{second_cmd}");
+
+            let first_id = first.id;
+            app.board.shutdown_terminal_panels();
+            assert!(
+                app.session_kills.is_empty(),
+                "app shutdown leaves remote tmux sessions running"
+            );
+
+            app.close_panel(first_id);
+            assert_eq!(app.session_kills.len(), 1, "explicit close queues remote session kill");
+        }
+
+        #[test]
+        fn moving_placed_panel_to_another_workspace_never_reuses_its_tmux_session() {
+            use horizon_core::{
+                RemoteHost, RemoteHostCatalog, RemoteHostSources, RemoteHostStatus, SshConnection, WorkspacePlace,
+            };
+
+            let (_temp, ctx, mut app) = running_app();
+            app.remote_hosts_catalog = RemoteHostCatalog {
+                hosts: vec![RemoteHost {
+                    label: "gpu-box".into(),
+                    ssh_connection: SshConnection {
+                        host: "127.0.0.1".into(),
+                        port: Some(1),
+                        user: Some("root".into()),
+                        extra_args: vec!["-o".into(), "BatchMode=yes".into()],
+                        ..SshConnection::default()
+                    },
+                    sources: RemoteHostSources {
+                        ssh_config: false,
+                        tailscale: false,
+                        machines_file: true,
+                    },
+                    status: RemoteHostStatus::Unknown,
+                    last_seen_secs: None,
+                    os: None,
+                    hostname: None,
+                    tags: Vec::new(),
+                    ips: Vec::new(),
+                    default_folder: None,
+                }],
+                refreshed_at: None,
+            };
+            let source_ws = app.board.create_workspace("source");
+            let other_ws = app.board.create_workspace("other");
+            app.board
+                .set_workspace_place(source_ws, WorkspacePlace::Machine("gpu-box".into()));
+
+            app.add_panel_to_workspace(&ctx, source_ws, shell_preset(), None);
+            let first_id = app.board.panels[0].id;
+            let first_session = app.board.panels[0].machine_session().unwrap().to_string();
+            assert!(first_session.ends_with("-1"), "{first_session}");
+
+            // Move the panel out of source_ws, leaving source_ws empty.
+            app.board.assign_panel_to_workspace(first_id, other_ws);
+            assert!(app.board.workspace(source_ws).unwrap().panels.is_empty());
+
+            // Adding another panel to source_ws must allocate -2, never colliding with the moved -1 panel.
+            app.add_panel_to_workspace(&ctx, source_ws, shell_preset(), None);
+            let second_session = app.board.panels[1].machine_session().unwrap().to_string();
+            assert_ne!(first_session, second_session);
+            assert!(second_session.ends_with("-2"), "{second_session}");
+
             app.board.shutdown_terminal_panels();
         }
     }

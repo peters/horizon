@@ -80,21 +80,23 @@ pub(super) fn clamp_panel_size(size: Vec2) -> Vec2 {
     )
 }
 
-pub(super) fn workspace_label_width(name: &str) -> f32 {
-    let estimated_text_width: f32 = name
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_uppercase() {
-                8.6
-            } else if ch.is_ascii_whitespace() {
-                4.5
-            } else {
-                7.6
-            }
-        })
-        .sum();
-
-    (estimated_text_width + 60.0).clamp(super::WS_LABEL_MIN_WIDTH, super::WS_LABEL_MAX_WIDTH)
+pub(super) fn workspace_label_width(name: &str, machine: Option<&str>) -> f32 {
+    let estimate = |text: &str, scale: f32| -> f32 {
+        text.chars()
+            .map(|ch| {
+                let width = if ch.is_ascii_uppercase() {
+                    8.6
+                } else if ch.is_ascii_whitespace() {
+                    4.5
+                } else {
+                    7.6
+                };
+                width * scale
+            })
+            .sum()
+    };
+    let machine_width = machine.map_or(0.0, |host| 18.0 + estimate(host, 0.9));
+    (estimate(name, 1.0) + machine_width + 60.0).clamp(super::WS_LABEL_MIN_WIDTH, super::WS_LABEL_MAX_WIDTH)
 }
 
 pub(super) fn format_compact_count(value: usize) -> String {

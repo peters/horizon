@@ -20,6 +20,9 @@ pub enum Error {
     #[error("Browser error: {0}")]
     Browser(String),
 
+    #[error(transparent)]
+    Place(#[from] crate::place::PlaceError),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

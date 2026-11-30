@@ -162,7 +162,10 @@ fn disconnected_ssh_reconnect_requested(
     events: &[TerminalInputEvent],
 ) -> bool {
     kind == PanelKind::Ssh
-        && matches!(ssh_status, Some(SshConnectionStatus::Disconnected))
+        && matches!(
+            ssh_status,
+            Some(SshConnectionStatus::Disconnected | SshConnectionStatus::Reconnecting)
+        )
         && events.iter().any(|input_event| {
             matches!(
                 &input_event.event,

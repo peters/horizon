@@ -13,9 +13,11 @@ mod error;
 mod horizon_home;
 mod layout;
 mod local_store;
+pub mod machines_file;
 mod open_files;
 mod opencode_paths;
 mod panel;
+pub mod place;
 pub mod remote_browser_credential;
 mod remote_hosts;
 mod retired_panel_kinds;
@@ -54,11 +56,17 @@ pub use local_store::{codex_home_dir, grok_home_dir, user_home_dir};
 pub use open_files::{OpenFileLimit, raise_limit};
 pub use panel::{
     CloudWait, DEFAULT_PANEL_SIZE, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId, PanelKind, PanelLayout,
-    PanelOptions, PanelResume, browser_actor,
+    PanelOptions, PanelResume, SshConnectionEnd, browser_actor,
+};
+pub use place::{
+    AfterConnectionLoss, ConnectionLoss, PlaceError, PlaceWorkspace, RECONNECT_RESET_AFTER, SESSION_KILL_TIMEOUT,
+    SSH_CONNECTION_FAILURE, SessionKill, WorkspacePlace, after_connection_loss, apply_host_tmux_to_options,
+    attaches_a_tmux_session, extract_managed_tmux_session, kill_command, moves_to_machine, next_session, place_command,
+    reconnect_delay, remote_tmux_command, session_command, session_prefix,
 };
 pub use remote_hosts::{
     RemoteHost, RemoteHostCatalog, RemoteHostConnectionHistoryEntry, RemoteHostConnectionSummary, RemoteHostSources,
-    RemoteHostStatus, discover_remote_hosts, summarize_remote_host_connections,
+    RemoteHostStatus, discover_remote_hosts, discover_remote_hosts_for_home, summarize_remote_host_connections,
 };
 pub use runtime_state::{
     AgentSessionBinding, AgentSessionBootstrapCatalog, AgentSessionCatalog, AgentSessionDeletionCleanupWarning,

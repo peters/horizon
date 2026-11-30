@@ -1,6 +1,9 @@
 mod lifecycle;
 mod spawn;
+mod ssh_state;
 mod work_resume;
+
+pub use ssh_state::SshConnectionEnd;
 
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -215,6 +218,10 @@ pub struct PanelOptions {
     /// A command line the terminal's program runs under, such as a systemd scope
     /// that holds every process the program starts; empty for none.
     pub launch_wrapper: Vec<String>,
+    /// Name of the catalog/registered machine this panel connects to, when placed on one.
+    pub machine: Option<String>,
+    /// Deterministic `tmux` session name owned by this panel on its remote machine.
+    pub machine_session: Option<String>,
 }
 
 impl Default for PanelOptions {
@@ -250,6 +257,8 @@ impl Default for PanelOptions {
             restore_as_disconnected_snapshot: false,
             is_restore: false,
             launch_wrapper: Vec::new(),
+            machine: None,
+            machine_session: None,
         }
     }
 }
@@ -315,8 +324,14 @@ pub struct Panel {
     pub launch_cwd: Option<PathBuf>,
     /// Structured SSH connection metadata, when this is an SSH panel.
     pub ssh_connection: Option<SshConnection>,
+    pub(crate) machine: Option<String>,
+    pub(crate) machine_session: Option<String>,
     /// UI-facing SSH connection status for panels that remain visible after exit.
     pub ssh_status: Option<SshConnectionStatus>,
+    ssh_reconnect_attempt: u32,
+    ssh_connected_at_millis: Option<i64>,
+    ssh_exit_recorded: bool,
+    ssh_end: Option<SshConnectionEnd>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -354,11 +369,6 @@ impl Panel {
     /// Mutable accessor for the terminal content.
     pub fn terminal_mut(&mut self) -> Option<&mut Terminal> {
         self.content.terminal_mut()
-    }
-
-    #[must_use]
-    pub fn ssh_status(&self) -> Option<SshConnectionStatus> {
-        self.ssh_status
     }
 
     #[must_use]
@@ -467,7 +477,13 @@ impl Panel {
             launch_args: Vec::new(),
             launch_cwd: None,
             ssh_connection: None,
+            machine: None,
+            machine_session: None,
             ssh_status: None,
+            ssh_reconnect_attempt: 0,
+            ssh_connected_at_millis: None,
+            ssh_exit_recorded: false,
+            ssh_end: None,
         }
     }
 
@@ -599,6 +615,7 @@ impl Panel {
         if title_changed {
             self.terminal_title = terminal.title().to_string();
         }
+        let child_exited = terminal.child_exited();
         let current_cwd = if had_output && should_track_live_cwd {
             terminal.current_cwd()
         } else {
@@ -609,11 +626,7 @@ impl Panel {
             self.last_output_at_millis = Some(current_unix_millis());
         }
         if self.kind == PanelKind::Ssh {
-            if terminal.child_exited() {
-                self.ssh_status = Some(SshConnectionStatus::Disconnected);
-            } else if had_output && matches!(self.ssh_status, Some(SshConnectionStatus::Connecting)) {
-                self.ssh_status = Some(SshConnectionStatus::Connected);
-            }
+            self.track_ssh_connection(child_exited, had_output);
         }
 
         let cwd_changed = self.update_tracked_cwd(current_cwd);
@@ -879,7 +892,13 @@ mod tests {
             launch_args: Vec::new(),
             launch_cwd: None,
             ssh_connection: None,
+            machine: None,
+            machine_session: None,
             ssh_status: None,
+            ssh_reconnect_attempt: 0,
+            ssh_connected_at_millis: None,
+            ssh_exit_recorded: false,
+            ssh_end: None,
         }
     }
 

@@ -33,6 +33,7 @@ pub(super) fn preset_picker_heading(target_workspace: Option<WorkspaceId>) -> &'
 pub(super) fn render_grouped_preset_rows(
     ui: &mut Ui,
     target_workspace: Option<WorkspaceId>,
+    workspace_placed_on_machine: bool,
     canvas_pos: [f32; 2],
     presets: &[PresetConfig],
     unavailable_reason: impl Fn(PanelKind) -> Option<&'static str>,
@@ -64,7 +65,7 @@ pub(super) fn render_grouped_preset_rows(
             let reason = unavailable_reason(preset.kind);
             let action = ui
                 .add_enabled_ui(reason.is_none(), |ui| {
-                    render_preset_picker_row(ui, target_workspace, canvas_pos, preset)
+                    render_preset_picker_row(ui, target_workspace, workspace_placed_on_machine, canvas_pos, preset)
                 })
                 .inner;
             if let Some(action) = action {
@@ -157,11 +158,14 @@ fn preset_button_label(preset: &PresetConfig) -> LayoutJob {
 fn render_preset_picker_row(
     ui: &mut Ui,
     target_workspace: Option<WorkspaceId>,
+    workspace_placed_on_machine: bool,
     canvas_pos: [f32; 2],
     preset: &PresetConfig,
 ) -> Option<PresetPickerAction> {
     match target_workspace {
-        Some(workspace_id) => render_panel_preset_picker_row(ui, workspace_id, canvas_pos, preset),
+        Some(workspace_id) => {
+            render_panel_preset_picker_row(ui, workspace_id, workspace_placed_on_machine, canvas_pos, preset)
+        }
         None => render_workspace_preset_picker_row(ui, canvas_pos, preset),
     }
 }
@@ -169,6 +173,7 @@ fn render_preset_picker_row(
 fn render_panel_preset_picker_row(
     ui: &mut Ui,
     workspace_id: WorkspaceId,
+    workspace_placed_on_machine: bool,
     canvas_pos: [f32; 2],
     preset: &PresetConfig,
 ) -> Option<PresetPickerAction> {
@@ -182,13 +187,15 @@ fn render_panel_preset_picker_row(
             });
         }
 
-        let dir_text = egui::RichText::new("Dir").size(11.0).color(theme::FG_DIM());
-        if ui.add(Button::new(dir_text).frame(false)).clicked() {
-            selected_action = Some(PresetPickerAction::ChooseDirectory {
-                workspace_id,
-                preset: preset.clone(),
-                canvas_pos: Some(canvas_pos),
-            });
+        if !(workspace_placed_on_machine && horizon_core::moves_to_machine(preset.kind)) {
+            let dir_text = egui::RichText::new("Dir").size(11.0).color(theme::FG_DIM());
+            if ui.add(Button::new(dir_text).frame(false)).clicked() {
+                selected_action = Some(PresetPickerAction::ChooseDirectory {
+                    workspace_id,
+                    preset: preset.clone(),
+                    canvas_pos: Some(canvas_pos),
+                });
+            }
         }
     });
     selected_action
@@ -409,6 +416,7 @@ mod tests {
                         action = super::render_grouped_preset_rows(
                             ui,
                             Some(workspace),
+                            false,
                             [0.0, 0.0],
                             std::slice::from_ref(&preset),
                             |_| Some("Agent is disabled by this cloud profile"),

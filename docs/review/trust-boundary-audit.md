@@ -177,6 +177,23 @@ guarantee that the code gives, and what the code does not guarantee.
     `BrowserStackLocal` process; portable imports may include targets with
     `local: true` that the user must review before saving; another process of
     the same OS user can read the settings store or local services.
+- [`remote-machine-panels`](trust-boundaries/remote-machine-panels.md)
+  - Untrusted: `<home>/machines.json` metadata and JSON fields, SSH/Tailscale
+    host discovery strings, persisted `WorkspacePlace` / `SshConnection` state,
+    and `ssh` child exit codes.
+  - Guarantees: `<home>/machines.json` opens with `O_NOFOLLOW` + `fstat` regular
+    user-owned `0600` (`mode & 0o077 == 0`) checks capped at
+    `MAX_MACHINES_FILE_BYTES` (`65_536`) and `MAX_REGISTERED_MACHINES` (`64`)
+    with `deny_unknown_fields`; host, user, local key/known-hosts paths, remote
+    folder, and `hz-` `tmux` session names reject leading `-`, control/NUL
+    bytes, option delimiters (`=`, `,`), `..` segments, and shell metacharacters
+    with single-quote POSIX escaping; `identity_file` pins `IdentitiesOnly=yes`
+    and `IdentityAgent=none`; catalog discovery and bounded `SessionKill`
+    (`SESSION_KILL_TIMEOUT = 10` s, `MAX_INFLIGHT_SESSION_KILLS = 8`) run off
+    the UI thread.
+  - Does not guarantee: protection against another local process of the same OS
+    user, behavior of the remote account's `tmux`/shell after SSH
+    authentication, or remote `tmux` cleanup when the host is unreachable.
 - [`window-wake`](trust-boundaries/window-wake.md)
   - Untrusted: every file and JSON field in `<home>/runtime/window-wake/`.
   - Guarantees: only `version = 1`, `verb = "show"`, and `requested_at_millis`
