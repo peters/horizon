@@ -50,7 +50,7 @@ PRESET_RESUME_MODES = ('fresh', 'last')
 # names another kind makes Horizon refuse the whole config, which starts the default
 # board instead of the board the procedure tests.
 PANEL_KINDS = frozenset({
-    'shell', 'ssh', 'codex', 'claude', 'open_code', 'gemini', 'kilo_code', 'pi', 'grok',
+    'shell', 'ssh', 'codex', 'claude', 'open_code', 'agy', 'kilo_code', 'pi', 'grok',
     'command', 'browser', 'device',
 })
 

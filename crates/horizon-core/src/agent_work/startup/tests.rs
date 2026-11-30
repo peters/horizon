@@ -60,6 +60,9 @@ fn seeded_prompt_is_a_single_quoted_argument() {
         "don't execute $(false); `false`"
     ));
     assert_eq!(args[1], "agent --resume session 'don'\\''t execute $(false); `false`'");
+    let mut agy_args = vec!["-ic".into(), "agy --resume conv-1".into()];
+    assert!(append_seed(PanelKind::Agy, &mut agy_args, "continue work"));
+    assert_eq!(agy_args[1], "agy --resume conv-1 --prompt-interactive 'continue work'");
     let mut direct = vec!["--resume".into(), "session".into()];
     assert!(!append_seed(PanelKind::Claude, &mut direct, "brief"));
 }

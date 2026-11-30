@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use serde_yaml::Value;
 
 /// Panel kinds that a later release removed, as they appear in YAML or JSON.
-const RETIRED: [&str; 5] = ["upkeep", "setup_board", "editor", "git_changes", "usage"];
+const RETIRED: [&str; 6] = ["upkeep", "setup_board", "editor", "git_changes", "usage", "gemini"];
 
 const KIND: &str = "kind";
 
@@ -196,5 +196,34 @@ workspaces:
             matches!(without_retired_json(malformed), Cow::Borrowed(_)),
             "malformed json left to typed parser"
         );
+    }
+
+    #[test]
+    fn gemini_presets_and_panels_are_scrubbed_from_yaml_and_json() {
+        let yaml = "\
+presets:
+- name: Gemini CLI
+  alias: gm
+  kind: gemini
+- name: Agy
+  alias: ag
+  kind: agy
+workspaces:
+- name: Work
+  panels:
+  - name: Gemini
+    kind: gemini
+  - name: Shell
+    kind: shell
+";
+        let scrubbed_yaml = without_retired(yaml);
+        assert!(!scrubbed_yaml.contains("gemini"), "{scrubbed_yaml}");
+        assert!(scrubbed_yaml.contains("kind: agy"), "{scrubbed_yaml}");
+        assert!(scrubbed_yaml.contains("kind: shell"), "{scrubbed_yaml}");
+
+        let json = r#"[{"name":"Gemini CLI","kind":"gemini"},{"name":"Agy","kind":"agy"}]"#;
+        let scrubbed_json = without_retired_json(json);
+        assert!(!scrubbed_json.contains("gemini"), "{scrubbed_json}");
+        assert!(scrubbed_json.contains("Agy"), "{scrubbed_json}");
     }
 }

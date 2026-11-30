@@ -49,6 +49,7 @@ fn v11_removes_only_retired_provider_config_and_is_idempotent() {
     let path = root.path().join("config.yaml");
     std::fs::write(&path, LEGACY).expect("legacy config");
     let mut expected = Config::from_yaml(LEGACY).expect("preserved config is valid");
+    insert_missing_agy_presets(&mut expected.presets);
     expected.version = CURRENT_CONFIG_VERSION;
 
     let migrated = Config::load(Some(&path)).expect("migration");

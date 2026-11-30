@@ -209,7 +209,7 @@ fn remote_views_reject_local_content_factories_and_agent_bindings() {
         PanelKind::Codex,
         PanelKind::Pi,
         PanelKind::OpenCode,
-        PanelKind::Gemini,
+        PanelKind::Agy,
         PanelKind::KiloCode,
         PanelKind::Grok,
         PanelKind::Browser,

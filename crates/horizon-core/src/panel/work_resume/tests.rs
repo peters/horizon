@@ -279,7 +279,7 @@ fn exercise_indexed_history(
             )
             .expect("wrong metadata identity");
         });
-    } else {
+    } else if panel.kind == PanelKind::Grok {
         connection
             .execute_batch(
                 "WITH RECURSIVE newer(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM newer WHERE n<1001)
@@ -324,6 +324,16 @@ fn exercise_indexed_history(
             std::fs::write(path, format!("{valid}\n")).expect("native message shape");
             panel.check_saved_work_session().expect("native message shape");
         }
+    } else if panel.kind == PanelKind::Agy {
+        connection
+            .execute_batch(
+                "WITH RECURSIVE newer(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM newer WHERE n<1001)
+            INSERT INTO conversation_summaries SELECT 'newer-' || n, 'newer', '2026-11-30 07:00:00+00:00', '[\"file:///repo\"]', '', 0 FROM newer;",
+            )
+            .expect("newer agy index rows");
+        panel
+            .check_saved_work_session()
+            .expect("exact old agy session beyond picker limit");
     }
     std::fs::write(path, format!("{header}\n")).expect("restore indexed history");
 }
@@ -351,6 +361,13 @@ fn exercise_catalog_rows(panel: &mut Panel, home: &std::path::Path) {
                 "CREATE TABLE session_docs (session_id TEXT, cwd TEXT, updated_at INTEGER, title TEXT);
                  INSERT INTO session_docs VALUES ('fixture-session', '/repo', 1, 'Fixture');",
             ),
+            (
+                PanelKind::Agy,
+                crate::local_store::agy_sessions_db_path().expect("session DB path"),
+                "conversation_summaries",
+                "CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, last_modified_time DATETIME, workspace_uris TEXT, parent_conversation_id TEXT, nesting_depth INTEGER);
+                 INSERT INTO conversation_summaries VALUES ('fixture-session', 'Fixture', '2026-11-30 06:52:06+00:00', '[\"file:///repo\"]', '', 0);",
+            ),
         ] {
             panel.kind = kind;
             panel.session_binding.as_mut().expect("binding").kind = kind;
@@ -369,6 +386,10 @@ fn exercise_catalog_rows(panel: &mut Panel, home: &std::path::Path) {
                 PanelKind::Grok => Some((
                     home.join(".grok/sessions/%2Frepo/fixture-session/chat_history.jsonl"),
                     serde_json::json!({"type": "user", "content": "Fixture request"}),
+                )),
+                PanelKind::Agy => Some((
+                    home.join(".gemini/antigravity-cli/conversations/fixture-session.db"),
+                    serde_json::json!({"type": "agy"}),
                 )),
                 _ => None,
             };

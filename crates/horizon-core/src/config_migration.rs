@@ -1,13 +1,13 @@
 use crate::config::{
     Config, PresetConfig, default_claude_preset, default_codex_preset, default_kilo_preset, default_opencode_preset,
-    insert_missing_browser_preset, insert_missing_gemini_presets, insert_missing_grok_presets,
+    insert_missing_agy_presets, insert_missing_browser_preset, insert_missing_grok_presets,
     insert_missing_kilo_presets, insert_missing_opencode_presets, insert_missing_pi_presets,
 };
 use crate::error::{Error, Result};
 use crate::panel::{PanelKind, PanelResume};
 use crate::shortcuts::ShortcutBinding;
 
-pub const CURRENT_CONFIG_VERSION: u32 = 11;
+pub const CURRENT_CONFIG_VERSION: u32 = 12;
 
 /// Run any pending migrations on `config` and write back to disk.
 ///
@@ -43,6 +43,7 @@ pub fn migrate_in_memory(config: &mut Config) -> Result<bool> {
             8 => migrate_v8_to_v9(config),
             9 => migrate_v9_to_v10(config),
             10 => migrate_v10_to_v11(config),
+            11 => migrate_v11_to_v12(config),
             _ => {
                 return Err(Error::Config(format!(
                     "unknown config version {version}, expected 1..={CURRENT_CONFIG_VERSION}"
@@ -83,9 +84,9 @@ fn migrate_v2_to_v3(config: &mut Config) {
     insert_missing_opencode_presets(&mut config.presets);
 }
 
-/// v3 -> v4: add default Gemini CLI and `KiloCode` presets when they are missing.
+/// v3 -> v4: add the default `KiloCode` preset when it is missing.
+/// (The Gemini preset that originally shipped in v4 has been retired.)
 fn migrate_v3_to_v4(config: &mut Config) {
-    insert_missing_gemini_presets(&mut config.presets);
     insert_missing_kilo_presets(&mut config.presets);
 }
 
@@ -151,6 +152,12 @@ fn migrate_v9_to_v10(config: &mut Config) {
 /// part of Config and are omitted when the migrated value is serialized.
 /// Browser remote providers live under browser.remote and remain unchanged.
 fn migrate_v10_to_v11(_config: &mut Config) {}
+
+/// v11 -> v12: add the default `Agy` coding-agent preset when it is missing.
+/// Retired `gemini` presets are scrubbed before deserialization.
+fn migrate_v11_to_v12(config: &mut Config) {
+    insert_missing_agy_presets(&mut config.presets);
+}
 
 /// Remove every preset matching `should_remove`, then insert `replacement()`
 /// at the slot of the first removed preset (unless a preset named
@@ -471,7 +478,7 @@ presets:
     }
 
     #[test]
-    fn migration_adds_missing_gemini_and_kilo_presets() {
+    fn migration_adds_missing_kilo_preset() {
         let mut config: Config = serde_yaml::from_str(
             "\
 version: 3
@@ -485,12 +492,6 @@ presets:
 
         migrate_v3_to_v4(&mut config);
 
-        assert!(
-            config
-                .presets
-                .iter()
-                .any(|preset| preset.kind == crate::panel::PanelKind::Gemini)
-        );
         let kilo = config
             .presets
             .iter()
@@ -1024,5 +1025,68 @@ presets:
             .expect("codex preset");
         assert_eq!(codex.args, vec!["--no-alt-screen".to_string()]);
         assert_eq!(codex.alias.as_deref(), Some("cx"));
+    }
+
+    #[test]
+    fn v11_to_v12_adds_agy_preset_and_retires_gemini() {
+        let yaml = "\
+version: 11
+presets:
+  - name: Shell
+    alias: sh
+    kind: shell
+  - name: Gemini CLI
+    alias: gm
+    kind: gemini
+";
+        let mut config = Config::from_yaml(yaml).expect("retired gemini preset is scrubbed on load");
+        assert_eq!(config.presets.len(), 1);
+
+        let migrated = migrate_in_memory(&mut config).expect("v11 -> v12 migration");
+
+        assert!(migrated);
+        assert_eq!(config.version, CURRENT_CONFIG_VERSION);
+        let agy = config
+            .presets
+            .iter()
+            .find(|preset| preset.kind == PanelKind::Agy)
+            .expect("agy preset added");
+        assert_eq!(agy.name, "Agy");
+        assert_eq!(agy.alias.as_deref(), Some("ag"));
+        assert_eq!(agy.resume, PanelResume::Fresh);
+        assert!(agy.args.is_empty());
+    }
+
+    #[test]
+    fn v11_to_v12_skips_agy_when_name_alias_or_kind_exists() {
+        for existing in [
+            "\
+version: 11
+presets:
+  - name: Agy
+    alias: custom-ag
+    kind: shell
+",
+            "\
+version: 11
+presets:
+  - name: My Agy
+    alias: ag
+    kind: shell
+",
+            "\
+version: 11
+presets:
+  - name: Custom Agy
+    alias: custom
+    kind: agy
+",
+        ] {
+            let mut config: Config = serde_yaml::from_str(existing).expect("should deserialize");
+
+            migrate_v11_to_v12(&mut config);
+
+            assert_eq!(config.presets.len(), 1);
+        }
     }
 }

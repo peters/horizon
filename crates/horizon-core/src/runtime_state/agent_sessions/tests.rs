@@ -14,6 +14,7 @@ use crate::error::Error;
 use crate::panel::PanelResume;
 use cwd::stored_cwd;
 
+mod agy;
 mod cwd;
 mod grok;
 mod pi;
@@ -25,6 +26,7 @@ fn strict_catalog_load_propagates_provider_errors() {
         || Ok(Vec::new()),
         || Ok(CodexSessions::default()),
         || Err(Error::State("OpenCode store unavailable".to_string())),
+        || Ok(Vec::new()),
         || Ok(Vec::new()),
         || Ok(Vec::new()),
     );

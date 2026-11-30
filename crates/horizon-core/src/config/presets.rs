@@ -64,16 +64,20 @@ pub(crate) fn default_opencode_preset() -> PresetConfig {
     }
 }
 
-pub(crate) fn default_gemini_presets() -> [PresetConfig; 1] {
-    [PresetConfig {
-        name: "Gemini CLI".to_string(),
-        alias: Some("gm".to_string()),
-        kind: PanelKind::Gemini,
+pub(crate) fn default_agy_preset() -> PresetConfig {
+    PresetConfig {
+        name: "Agy".to_string(),
+        alias: Some("ag".to_string()),
+        kind: PanelKind::Agy,
         command: None,
         args: Vec::new(),
         resume: PanelResume::Fresh,
         ssh_connection: None,
-    }]
+    }
+}
+
+pub(crate) fn default_agy_presets() -> [PresetConfig; 1] {
+    [default_agy_preset()]
 }
 
 pub(crate) fn default_kilo_presets() -> [PresetConfig; 1] {
@@ -148,8 +152,20 @@ pub(crate) fn insert_missing_opencode_presets(presets: &mut Vec<PresetConfig>) {
     insert_missing_agent_presets(presets, default_opencode_presets());
 }
 
-pub(crate) fn insert_missing_gemini_presets(presets: &mut Vec<PresetConfig>) {
-    insert_missing_agent_presets(presets, default_gemini_presets());
+pub(crate) fn insert_missing_agy_presets(presets: &mut Vec<PresetConfig>) {
+    let default_preset = default_agy_preset();
+    let exists = presets.iter().any(|preset| {
+        preset.name.eq_ignore_ascii_case(&default_preset.name)
+            || preset
+                .alias
+                .as_deref()
+                .is_some_and(|alias| alias.eq_ignore_ascii_case("ag"))
+            || preset.kind == PanelKind::Agy
+    });
+
+    if !exists {
+        presets.push(default_preset);
+    }
 }
 
 pub(crate) fn insert_missing_kilo_presets(presets: &mut Vec<PresetConfig>) {
@@ -263,7 +279,7 @@ pub(super) fn default_presets() -> Vec<PresetConfig> {
         default_claude_preset(),
     ];
     presets.extend(default_opencode_presets());
-    presets.extend(default_gemini_presets());
+    presets.extend(default_agy_presets());
     presets.extend(default_kilo_presets());
     insert_missing_pi_presets(&mut presets);
     presets.extend(default_grok_presets());

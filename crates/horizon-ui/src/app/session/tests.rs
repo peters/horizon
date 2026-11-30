@@ -693,22 +693,13 @@ fn runtime_state_skips_bootstrap_for_agents_without_exact_session_catalogs() {
             position: None,
             template: None,
             layout: None,
-            panels: vec![
-                PanelState {
-                    local_id: "gemini".to_string(),
-                    name: "Gemini".to_string(),
-                    kind: PanelKind::Gemini,
-                    resume: PanelResume::Last,
-                    ..PanelState::default()
-                },
-                PanelState {
-                    local_id: "kilo".to_string(),
-                    name: "KiloCode".to_string(),
-                    kind: PanelKind::KiloCode,
-                    resume: PanelResume::Last,
-                    ..PanelState::default()
-                },
-            ],
+            panels: vec![PanelState {
+                local_id: "kilo".to_string(),
+                name: "KiloCode".to_string(),
+                kind: PanelKind::KiloCode,
+                resume: PanelResume::Last,
+                ..PanelState::default()
+            }],
         }],
         ..RuntimeState::default()
     };

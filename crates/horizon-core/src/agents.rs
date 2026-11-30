@@ -21,7 +21,7 @@ pub const AGENT_WORKING_SCAN_ROWS: usize = 6;
 
 /// Status words agent TUIs print next to their working spinner. Covers the
 /// working/thinking labels of the built-in agents (Pi, Codex, Claude Code,
-/// Gemini, `OpenCode`, Grok) plus the retry/reuse/compaction variants.
+/// Agy, `OpenCode`, Grok) plus the retry/reuse/compaction variants.
 const WORKING_KEYWORDS: [&str; 7] = [
     "Working",
     "Thinking",
@@ -178,16 +178,21 @@ const OPENCODE: AgentDefinition = AgentDefinition {
     prompt_mode: AgentPromptMode::Paste,
 };
 
-const GEMINI: AgentDefinition = AgentDefinition {
-    id: "gemini",
-    display_name: "Gemini",
-    icon_label: "GM",
+/// Google Antigravity CLI (`agy`). Resumes by exact conversation id via
+/// `--resume <conversation-id>` (alias for `--conversation`).
+const AGY: AgentDefinition = AgentDefinition {
+    id: "agy",
+    display_name: "Agy",
+    icon_label: "AG",
     accent_rgb: [137, 220, 235],
-    default_command: "gemini",
-    resume_mode: AgentResumeMode::None,
+    default_command: "agy",
+    resume_mode: AgentResumeMode::ExactFlag {
+        flag: "--resume",
+        fresh_session_flag: None,
+    },
     session_validation: AgentSessionValidationMode::None,
     integration: AgentIntegrationKind::None,
-    kitty_keyboard: false,
+    kitty_keyboard: true,
     prompt_mode: AgentPromptMode::Paste,
 };
 
@@ -244,7 +249,7 @@ pub const BUILTIN_AGENT_KINDS: [PanelKind; 7] = [
     PanelKind::Codex,
     PanelKind::Claude,
     PanelKind::OpenCode,
-    PanelKind::Gemini,
+    PanelKind::Agy,
     PanelKind::KiloCode,
     PanelKind::Pi,
     PanelKind::Grok,
@@ -261,7 +266,7 @@ pub const fn agent_definition(kind: PanelKind) -> Option<AgentDefinition> {
         PanelKind::Codex => Some(CODEX),
         PanelKind::Claude => Some(CLAUDE),
         PanelKind::OpenCode => Some(OPENCODE),
-        PanelKind::Gemini => Some(GEMINI),
+        PanelKind::Agy => Some(AGY),
         PanelKind::KiloCode => Some(KILO_CODE),
         PanelKind::Pi => Some(PI),
         PanelKind::Grok => Some(GROK),
@@ -301,8 +306,8 @@ mod tests {
                 .supports_session_binding()
         );
         assert!(
-            !agent_definition(PanelKind::Gemini)
-                .expect("gemini agent")
+            agent_definition(PanelKind::Agy)
+                .expect("agy agent")
                 .supports_session_binding()
         );
         assert!(
@@ -327,7 +332,13 @@ mod tests {
                 .expect("codex agent")
                 .requires_exact_session_validation()
         );
-        for kind in [PanelKind::Claude, PanelKind::OpenCode, PanelKind::Pi, PanelKind::Grok] {
+        for kind in [
+            PanelKind::Claude,
+            PanelKind::OpenCode,
+            PanelKind::Agy,
+            PanelKind::Pi,
+            PanelKind::Grok,
+        ] {
             assert!(
                 !agent_definition(kind)
                     .expect("catalog-backed agent")
@@ -378,7 +389,7 @@ mod tests {
         }
         for kind in [
             PanelKind::OpenCode,
-            PanelKind::Gemini,
+            PanelKind::Agy,
             PanelKind::KiloCode,
             PanelKind::Grok,
         ] {
@@ -424,5 +435,23 @@ mod tests {
             }
         );
         assert!(!definition.kitty_keyboard);
+    }
+
+    #[test]
+    fn agy_definition_uses_exact_resume_flag() {
+        let definition = agent_definition(PanelKind::Agy).expect("agy agent");
+
+        assert_eq!(definition.id, "agy");
+        assert_eq!(definition.display_name, "Agy");
+        assert_eq!(definition.icon_label, "AG");
+        assert_eq!(definition.default_command, "agy");
+        assert_eq!(
+            definition.resume_mode,
+            AgentResumeMode::ExactFlag {
+                flag: "--resume",
+                fresh_session_flag: None,
+            }
+        );
+        assert!(definition.kitty_keyboard);
     }
 }

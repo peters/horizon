@@ -25,6 +25,11 @@ pub fn grok_home_dir() -> Option<PathBuf> {
     grok_home_dir_from_env(env_path("GROK_HOME"), user_home_dir())
 }
 
+#[must_use]
+pub fn agy_home_dir() -> Option<PathBuf> {
+    user_home_dir().map(|home| home.join(".gemini").join("antigravity-cli"))
+}
+
 fn user_home_dir_from_env(home: Option<PathBuf>, user_profile: Option<PathBuf>) -> Option<PathBuf> {
     home.or(user_profile)
 }
@@ -46,6 +51,12 @@ pub(crate) fn codex_db_path() -> Option<PathBuf> {
 /// store). Missing file is not an error: the CLI creates it on first run.
 pub(crate) fn grok_sessions_db_path() -> Option<PathBuf> {
     grok_home_dir().map(|home| home.join("sessions").join("session_search.sqlite"))
+}
+
+/// Local conversation index maintained by the Antigravity CLI (`agy`).
+/// Missing file is not an error: the CLI creates it on first run.
+pub(crate) fn agy_sessions_db_path() -> Option<PathBuf> {
+    agy_home_dir().map(|home| home.join("conversation_summaries.db"))
 }
 
 fn codex_db_path_in(codex_home: &Path) -> Option<PathBuf> {

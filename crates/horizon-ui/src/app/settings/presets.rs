@@ -9,7 +9,7 @@ const ALL_KINDS: [PanelKind; 12] = [
     PanelKind::Codex,
     PanelKind::Claude,
     PanelKind::OpenCode,
-    PanelKind::Gemini,
+    PanelKind::Agy,
     PanelKind::KiloCode,
     PanelKind::Pi,
     PanelKind::Grok,
