@@ -199,6 +199,9 @@ impl HorizonApp {
             pending_session_switch: None, exit_cleanup_complete: false,
             exit_save_deadline: None,
             transcript_deletes: super::transcript_deletes::PendingTranscriptDeletes::default(),
+            keep_running: super::keep_running::KeepRunning::default(),
+            window_wake: super::keep_running::WindowWakeWorker::default(),
+            pending_close_workspace_panels: None,
         }
     }
 }

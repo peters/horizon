@@ -37,6 +37,7 @@ mod device_tests;
 mod file_drop;
 mod file_drop_highlight;
 mod frame_stats;
+mod keep_running;
 mod lifecycle;
 mod minimap;
 mod navigation_input;
@@ -316,6 +317,12 @@ pub struct HorizonApp {
     /// Transcripts whose delete runs on the coordination worker, so a panel
     /// that comes back with the same local id keeps its own.
     transcript_deletes: transcript_deletes::PendingTranscriptDeletes,
+    /// State for main-window close confirmation and hidden keep-running mode.
+    keep_running: keep_running::KeepRunning,
+    /// Background worker for reading, claiming, and answering window-wake files.
+    window_wake: keep_running::WindowWakeWorker,
+    /// Workspace awaiting over-window confirmation before closing all its panels.
+    pending_close_workspace_panels: Option<WorkspaceId>,
 }
 
 fn resolve_shortcuts(config: &Config) -> AppShortcuts {
@@ -344,6 +351,7 @@ impl HorizonApp {
             ctx.request_repaint_after(delay);
         }
         self.exit_on_close_request(ctx);
+        self.poll_window_wake(ctx, false);
         // Also while the board is torn down, so every claimed request is
         // answered; a finished job wakes this context to apply its outcome.
         self.browser_create_host.io.wake_with(ctx);
@@ -404,6 +412,13 @@ impl HorizonApp {
 }
 
 impl eframe::App for HorizonApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_window_wake(ctx, false);
+        if self.keep_running.hidden {
+            self.keep_lease_of_hidden_window(ctx);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         for state in self.panel_render_caches.device_ui_state.values_mut() {
             state.begin_frame();

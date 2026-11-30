@@ -155,6 +155,12 @@ pub(super) fn danger_button(text: &str) -> Button<'_> {
         .corner_radius(10)
 }
 
+/// Modal container placed in `Order::Tooltip` so confirmation dialogs stand
+/// above the root toolbar, sidebar, and workspace toolbars.
+pub(super) fn ask_modal(id: egui::Id) -> egui::Modal {
+    egui::Modal::new(id).area(egui::Modal::default_area(id).order(egui::Order::Tooltip))
+}
+
 pub(crate) fn usize_to_f32(value: usize) -> f32 {
     f32::from(u16::try_from(value).unwrap_or(u16::MAX))
 }

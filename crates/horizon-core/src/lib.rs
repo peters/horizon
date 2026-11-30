@@ -27,6 +27,8 @@ mod terminal;
 mod transcript;
 mod util;
 mod view;
+mod window_close;
+pub mod window_wake;
 mod workspace;
 
 pub use agents::{
@@ -74,4 +76,5 @@ pub use terminal::{ClipboardTarget, ClipboardWrite, Terminal, open_url};
 pub use transcript::PanelTranscript;
 pub use util::truncate_chars;
 pub use view::{CanvasViewState, DEFAULT_CANVAS_ZOOM, MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM, clamp_canvas_zoom};
+pub use window_close::{RunningPrograms, WindowCloseSetting};
 pub use workspace::{WORKSPACE_COLORS, Workspace, WorkspaceId};

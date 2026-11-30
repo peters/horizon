@@ -73,6 +73,10 @@ fn main() -> eframe::Result {
     };
     let resolved_config_path =
         Config::resolve_path(cli_args.config_path.as_deref()).unwrap_or_else(|| horizon_home.config_path());
+    let session_store = SessionStore::new(horizon_home.clone(), resolved_config_path.clone());
+    if cli_args.command.is_none() && try_wake_running_window(&horizon_home, &session_store, &cli_args) {
+        return Ok(());
+    }
 
     let agent_integrations = AgentIntegrations::from_environment();
     let browser_host = plugin_install::browser_host_setting(&resolved_config_path);
@@ -84,7 +88,6 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "linux")]
     agent_integrations.install_desktop_entry();
     let config = load_config_or_exit(&resolved_config_path);
-    let session_store = SessionStore::new(horizon_home.clone(), resolved_config_path.clone());
     let startup = prepare_startup(&session_store, &config, &cli_args);
 
     let window = startup_window_config(&startup, &config.window);
@@ -130,7 +133,7 @@ fn main() -> eframe::Result {
 
     let observed_keyboard_inputs = input::ObservedKeyboardInputs::default();
     let app_keyboard_inputs = observed_keyboard_inputs.clone();
-    let device_requests = app::DeviceRequestBridge::new();
+    let device_requests = app::DeviceRequestBridge::with_home_root(horizon_home.root().to_path_buf());
     let device_requests_for_app = Arc::clone(&device_requests);
     native_app::run_native_with_keyboard_observer(
         branding::APP_NAME,
@@ -151,6 +154,31 @@ fn main() -> eframe::Result {
         observed_keyboard_inputs,
         device_requests,
     )
+}
+
+/// Attempts to wake a running or hidden Horizon window sharing `horizon_home`.
+/// Returns `true` when that window answered `Shown` so this launch can exit 0.
+fn try_wake_running_window(horizon_home: &HorizonHome, session_store: &SessionStore, cli_args: &CliArgs) -> bool {
+    if cli_args.ephemeral || cli_args.new_session || cli_args.blank {
+        return false;
+    }
+    let has_live_session = session_store
+        .list_profile_sessions()
+        .is_ok_and(|sessions| sessions.iter().any(|session| session.is_live));
+    if !has_live_session {
+        return false;
+    }
+    match horizon_core::window_wake::ask_window(horizon_home.root()) {
+        Ok(Some(horizon_core::window_wake::Answer::Shown)) => {
+            println!("Horizon shows its window.");
+            true
+        }
+        Ok(Some(horizon_core::window_wake::Answer::Refused { .. }) | None) => false,
+        Err(error) => {
+            tracing::warn!(%error, "window wake request failed; opening normally");
+            false
+        }
+    }
 }
 
 /// The browser MCP server that this process serves: the local one of this

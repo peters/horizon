@@ -42,6 +42,12 @@ const MENU: &[MenuEntry] = &[
         detail: "Theme, shortcuts, agents and features",
         action: ToolbarAction::Settings,
     },
+    MenuEntry {
+        group: None,
+        title: "Quit Horizon",
+        detail: "End running programs and exit Horizon",
+        action: ToolbarAction::Quit,
+    },
 ];
 
 impl HorizonApp {
@@ -117,6 +123,7 @@ impl HorizonApp {
             ToolbarAction::RemoteHosts => shortcuts.open_remote_hosts.display_label(label),
             ToolbarAction::Sessions => shortcuts.toggle_sessions.display_label(label),
             ToolbarAction::Settings => shortcuts.toggle_settings.display_label(label),
+            ToolbarAction::Quit => String::new(),
         };
         (!text.is_empty()).then_some(text)
     }

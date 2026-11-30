@@ -20,10 +20,7 @@ impl HorizonApp {
         if !ctx.input(|input| input.viewport().close_requested()) {
             return;
         }
-
-        // Keep the viewport alive while we flush state and stop PTY-backed panels.
-        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-        self.begin_shutdown();
+        self.close_main_window(ctx);
     }
 
     #[profiling::function]
@@ -345,6 +342,8 @@ impl HorizonApp {
         self.render_session_manager(ctx);
         self.render_ssh_upload_flow(ctx);
         self.render_browser_file_chooser(ctx, None);
+        self.show_close_ask(ctx);
+        self.show_close_workspace_panels_ask(ctx);
         self.sync_window_config(ctx);
         self.refresh_active_session_lease();
 

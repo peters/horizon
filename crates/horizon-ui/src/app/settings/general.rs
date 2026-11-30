@@ -1,15 +1,20 @@
 use egui::Ui;
-use horizon_core::{AppearanceTheme, Config};
+use horizon_core::{AppearanceTheme, Config, WindowCloseSetting};
 
 use crate::theme;
 
+/// Helper note shown under "When the window is closed" when the current window
+/// cannot hide (no persistent session lease or Wayland backend).
+pub(super) const CANNOT_HIDE: &str =
+    "This window cannot be shown again by a new start, so it cannot keep running hidden.";
+
 /// Render the General settings tab: window dimensions, feature toggles,
 /// and overlay sizes.  Returns `true` when any value was modified.
-pub(super) fn render(ui: &mut Ui, config: &mut Config) -> bool {
+pub(super) fn render(ui: &mut Ui, config: &mut Config, cannot_hide_window: bool) -> bool {
     let mut changed = false;
     changed |= render_window_section(ui, config);
     changed |= render_appearance_section(ui, config);
-    changed |= render_features_section(ui, config);
+    changed |= render_features_section(ui, config, cannot_hide_window);
     changed |= render_overlays_section(ui, config);
     changed
 }
@@ -96,7 +101,7 @@ fn render_appearance_section(ui: &mut Ui, config: &mut Config) -> bool {
     changed
 }
 
-fn render_features_section(ui: &mut Ui, config: &mut Config) -> bool {
+fn render_features_section(ui: &mut Ui, config: &mut Config, cannot_hide_window: bool) -> bool {
     let mut changed = false;
     super::section_heading(ui, "Features");
     super::section_card(ui, |ui| {
@@ -124,7 +129,36 @@ fn render_features_section(ui: &mut Ui, config: &mut Config) -> bool {
             ui,
             "Keep at most one workspace expanded in the sidebar. Expanding a workspace folds any other open workspace.",
         );
+
+        ui.add_space(10.0);
+        changed |= render_window_close_row(ui, config, cannot_hide_window);
     });
+    changed
+}
+
+fn render_window_close_row(ui: &mut Ui, config: &mut Config, cannot_hide: bool) -> bool {
+    let mut changed = false;
+    ui.label(
+        egui::RichText::new("When the window is closed")
+            .color(theme::FG_SOFT())
+            .size(12.0),
+    );
+    for setting in WindowCloseSetting::VALUES {
+        let label = egui::RichText::new(setting.label()).color(theme::FG()).size(12.0);
+        let chosen = &mut config.features.when_window_closes;
+        if cannot_hide && setting == WindowCloseSetting::KeepRunning {
+            ui.add_enabled(false, egui::RadioButton::new(*chosen == setting, label));
+        } else {
+            changed |= ui.radio_value(chosen, setting, label).changed();
+        }
+    }
+    super::dim_label(
+        ui,
+        "Ask shows a question while a local program runs. Keep Horizon running hides the window, and starting Horizon again shows it. Quit Horizon ends all local programs.",
+    );
+    if cannot_hide {
+        super::dim_label(ui, CANNOT_HIDE);
+    }
     changed
 }
 

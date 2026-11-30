@@ -24,6 +24,7 @@ pub(super) enum ToolbarAction {
     RemoteHosts,
     Sessions,
     Settings,
+    Quit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

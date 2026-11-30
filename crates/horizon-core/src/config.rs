@@ -247,6 +247,7 @@ pub struct FeaturesConfig {
     #[serde(alias = "organize_workspaces_on_startup")]
     pub organize_workspaces_on_session_load: bool,
     pub sidebar_accordion: bool,
+    pub when_window_closes: crate::WindowCloseSetting,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -1112,6 +1113,29 @@ workspaces:
         let yaml = config.to_yaml().expect("config should serialize");
         let round_tripped = Config::from_yaml(&yaml).expect("serialized config should deserialize");
         assert!(round_tripped.features.sidebar_accordion);
+    }
+
+    #[test]
+    fn when_window_closes_defaults_to_ask_and_round_trips() {
+        assert_eq!(
+            FeaturesConfig::default().when_window_closes,
+            crate::WindowCloseSetting::Ask
+        );
+        let missing = Config::from_yaml("features:\n  sidebar_accordion: true\n").expect("config should deserialize");
+        assert_eq!(missing.features.when_window_closes, crate::WindowCloseSetting::Ask);
+
+        for (yaml_value, expected) in [
+            ("ask", crate::WindowCloseSetting::Ask),
+            ("keep_running", crate::WindowCloseSetting::KeepRunning),
+            ("quit", crate::WindowCloseSetting::Quit),
+        ] {
+            let config = Config::from_yaml(&format!("features:\n  when_window_closes: {yaml_value}\n"))
+                .expect("config should deserialize");
+            assert_eq!(config.features.when_window_closes, expected);
+            let yaml = config.to_yaml().expect("config should serialize");
+            let round_tripped = Config::from_yaml(&yaml).expect("serialized config should deserialize");
+            assert_eq!(round_tripped.features.when_window_closes, expected);
+        }
     }
 
     #[test]

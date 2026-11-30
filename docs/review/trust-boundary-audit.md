@@ -177,6 +177,20 @@ guarantee that the code gives, and what the code does not guarantee.
     `BrowserStackLocal` process; portable imports may include targets with
     `local: true` that the user must review before saving; another process of
     the same OS user can read the settings store or local services.
+- [`window-wake`](trust-boundaries/window-wake.md)
+  - Untrusted: every file and JSON field in `<home>/runtime/window-wake/`.
+  - Guarantees: only `version = 1`, `verb = "show"`, and `requested_at_millis`
+    with `deny_unknown_fields` are accepted; channel directory must be private
+    `0700` owned by `geteuid()`; reads use `O_NOFOLLOW` + `fstat` ownership and
+    `0600` mode checks capped at `MAX_RECORD_BYTES` (`4_096`); stale requests
+    older than `REQUEST_MAX_AGE` (`10` s) are pruned and at most
+    `MAX_REQUESTS_PER_TICK` (`4`) are claimed per tick via `create_new`; a
+    second start waits at most `CALLER_WAIT` (`5` s) only when a live session
+    lease exists; all channel directory I/O runs off the UI thread.
+  - Does not guarantee: that a human started the second process (another
+    process of the same user can ask the window to show itself), which window
+    claims when multiple persistent windows share a home, or an answer from a
+    suspended/exiting window.
 
 ## Retired and extracted boundaries
 

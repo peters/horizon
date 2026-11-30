@@ -593,7 +593,7 @@ impl HorizonApp {
             self.terminal_body_screen_rects.remove(&panel_id);
         }
         if let Some(workspace_id) = actions.close_all_in_workspace {
-            self.close_workspace_panels(workspace_id);
+            self.request_close_workspace_panels(workspace_id);
         }
         if let Some(workspace_id) = actions.remove_empty_workspace
             && self.board.remove_empty_workspace(workspace_id)
