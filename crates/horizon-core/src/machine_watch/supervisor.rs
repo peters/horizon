@@ -99,13 +99,21 @@ impl MachineWatch {
         self.shared.mark_session_seen(machine, session)
     }
 
-    /// Retry a watcher whose reader thread exited after a permanent SSH refusal
-    /// (for example after the user trusted a host key in an interactive SSH panel).
+    /// Retry a watcher whose reader thread exited (or is exiting) after a
+    /// permanent SSH refusal (for example after the user trusted a host key in
+    /// an interactive SSH panel).
     ///
     /// Does not interrupt an actively running or backoff-retrying reader.
     pub fn retry_machine(&self, machine: &str) -> bool {
         let mut readers = self.lock_readers();
-        let should_restart = readers.get(machine).is_some_and(|handle| handle.reader.is_finished());
+        let is_refused = self
+            .shared
+            .snapshot()
+            .machine(machine)
+            .is_some_and(|entry| matches!(entry.link, MachineWatchLink::Refused(_)));
+        let should_restart = readers
+            .get(machine)
+            .is_some_and(|handle| handle.reader.is_finished() || is_refused);
         if !should_restart {
             return false;
         }

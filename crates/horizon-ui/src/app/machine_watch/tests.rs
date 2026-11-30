@@ -3,11 +3,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use egui::RawInput;
-use horizon_core::machine_watch::{MachineWatch, MachineWatchLink, WatchedAgentState};
+use horizon_core::machine_watch::{MachineWatch, MachineWatchLink, WatchRefusal, WatchedAgentState};
 use horizon_core::notify::{Notice, Sink};
 use horizon_core::{
     NotificationSetting, PanelKind, RemoteHost, RemoteHostSources, RemoteHostStatus, RuntimeState, SshConnection,
-    StartupDecision,
+    SshConnectionStatus, StartupDecision,
 };
 
 use crate::app::notify::Notifications;
@@ -368,5 +368,128 @@ fn reconnect_after_offline_deduplicates_needs_you_and_notifies_working_to_done_o
             "gpu-box \u{00B7} working-job is done".to_owned(),
         ],
         "reconnect must not duplicate NeedsYou and must emit Done once for working-job"
+    );
+}
+
+#[cfg(unix)]
+fn write_refusal_retry_ssh_script(
+    dir: &std::path::Path,
+    attempts_path: &std::path::Path,
+    release_second_path: &std::path::Path,
+) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let script_path = dir.join("mock-refusal-retry-ssh.sh");
+    std::fs::write(
+        &script_path,
+        format!(
+            r#"#!/bin/sh
+cat >/dev/null
+printf 'x\n' >> '{attempts}'
+n=$(wc -l < '{attempts}' | tr -d ' ')
+if [ "$n" = "2" ]; then
+  while [ ! -f '{release}' ]; do sleep 0.02; done
+fi
+printf 'Permission denied (publickey).\n' >&2
+exit 255
+"#,
+            attempts = attempts_path.display(),
+            release = release_second_path.display(),
+        ),
+    )
+    .expect("write refusal retry mock ssh");
+    std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    script_path
+}
+
+#[cfg(unix)]
+fn attempt_count(path: &std::path::Path) -> usize {
+    std::fs::read_to_string(path).map_or(0, |contents| contents.lines().count())
+}
+
+#[cfg(unix)]
+#[test]
+fn permanent_refusal_retries_only_once_while_same_ssh_panel_stays_connected() {
+    let (temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+
+    let attempts_path = temp.path().join("attempts");
+    let release_second = temp.path().join("release-second");
+    let script_path = write_refusal_retry_ssh_script(temp.path(), &attempts_path, &release_second);
+
+    let watch = Arc::new(MachineWatch::with_program_and_delay(
+        script_path.display().to_string(),
+        |_| Duration::from_millis(25),
+    ));
+    app.machine_watch = MachineWatchController::with_watch(Arc::clone(&watch));
+    app.remote_hosts_catalog.hosts.push(registered_host("gpu-box"));
+
+    let panel_id = app
+        .open_watched_machine_session("gpu-box", "shell", &ctx)
+        .expect("open ssh panel");
+    app.board.panel_mut(panel_id).expect("ssh panel").ssh_status = Some(SshConnectionStatus::Connecting);
+
+    app.poll_machine_watch(&ctx);
+    wait_until("initial AuthFailed refusal", || {
+        watch.snapshot().machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Refused(WatchRefusal::AuthFailed))
+    });
+    app.poll_machine_watch(&ctx);
+    assert_eq!(attempt_count(&attempts_path), 1);
+    assert!(app.machine_watch.retried_refusals.is_empty());
+
+    // Once the interactive SSH panel connects, the controller retries exactly once.
+    app.board.panel_mut(panel_id).expect("ssh panel").ssh_status = Some(SshConnectionStatus::Connected);
+    app.poll_machine_watch(&ctx);
+    wait_until("retry transitions to Connecting", || {
+        attempt_count(&attempts_path) == 2
+            && watch.snapshot().machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Connecting)
+    });
+
+    // Polling while the retry is in flight (`Connecting`) must keep the retry guard.
+    app.poll_machine_watch(&ctx);
+    app.poll_machine_watch(&ctx);
+    assert!(app.machine_watch.retried_refusals.contains("gpu-box"));
+
+    // Letting the retry fail back to `Refused(AuthFailed)` must NOT re-trigger while
+    // the same SSH panel stays `Connected`.
+    std::fs::write(&release_second, b"go").expect("release second attempt");
+    wait_until("second attempt fails back to AuthFailed", || {
+        watch.snapshot().machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Refused(WatchRefusal::AuthFailed))
+    });
+    for _ in 0..5 {
+        app.poll_machine_watch(&ctx);
+    }
+    std::thread::sleep(Duration::from_millis(150));
+    app.poll_machine_watch(&ctx);
+    assert_eq!(
+        attempt_count(&attempts_path),
+        2,
+        "Refused -> Retry -> Connecting -> Refused while the same panel stays connected must send only one Retry"
+    );
+
+    // Disconnecting the SSH panel clears the guard; reconnecting arms one fresh retry.
+    app.board.panel_mut(panel_id).expect("ssh panel").ssh_status = Some(SshConnectionStatus::Disconnected);
+    app.poll_machine_watch(&ctx);
+    assert!(!app.machine_watch.retried_refusals.contains("gpu-box"));
+
+    let version_before = watch.snapshot().version;
+    app.board.panel_mut(panel_id).expect("ssh panel").ssh_status = Some(SshConnectionStatus::Connected);
+    app.poll_machine_watch(&ctx);
+    wait_until("third attempt runs after panel disconnect and reconnect", || {
+        let snap = watch.snapshot();
+        snap.version >= version_before + 2
+            && attempt_count(&attempts_path) == 3
+            && snap.machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Refused(WatchRefusal::AuthFailed))
+    });
+    for _ in 0..3 {
+        app.poll_machine_watch(&ctx);
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    app.poll_machine_watch(&ctx);
+    assert_eq!(
+        attempt_count(&attempts_path),
+        3,
+        "re-armed retry must also fire at most once while connected"
     );
 }

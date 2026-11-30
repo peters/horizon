@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::machine_watch::{
-    AgentPrograms, MachineWatch, MachineWatchLink, MachineWatchSnapshot, STOP_TIMEOUT, WatchedAgentState,
+    AgentPrograms, MachineWatch, MachineWatchLink, MachineWatchSnapshot, STOP_TIMEOUT, WatchRefusal, WatchedAgentState,
     attach_session_options, extract_attached_tmux_session,
 };
 use horizon_core::machines_file::validate_session_name;
@@ -228,30 +228,34 @@ impl HorizonApp {
     }
 
     fn retry_refused_machines_after_ssh_connect(&mut self) {
-        let still_refused: BTreeSet<String> = self
-            .machine_watch
-            .snapshot
-            .machines
-            .iter()
-            .filter(|entry| matches!(entry.link, MachineWatchLink::Refused(_)))
-            .map(|entry| entry.machine.clone())
-            .collect();
-        self.machine_watch
-            .retried_refusals
-            .retain(|machine| still_refused.contains(machine));
-        if still_refused.is_empty() {
+        let mut known_machines = BTreeSet::new();
+        let mut connected_links = BTreeSet::new();
+        let mut refused_machines = Vec::new();
+        for entry in &self.machine_watch.snapshot.machines {
+            known_machines.insert(entry.machine.as_str());
+            if entry.link.is_connected() {
+                connected_links.insert(entry.machine.as_str());
+            } else if matches!(
+                entry.link,
+                MachineWatchLink::Refused(refusal) if refusal != WatchRefusal::InvalidTarget
+            ) {
+                refused_machines.push(entry.machine.clone());
+            }
+        }
+        let panels = &self.board.panels;
+        self.machine_watch.retried_refusals.retain(|machine| {
+            known_machines.contains(machine.as_str())
+                && !connected_links.contains(machine.as_str())
+                && has_connected_ssh_panel(panels, machine)
+        });
+        if refused_machines.is_empty() {
             return;
         }
 
-        let to_retry: Vec<String> = still_refused
+        let to_retry: Vec<String> = refused_machines
             .into_iter()
             .filter(|machine| {
-                !self.machine_watch.retried_refusals.contains(machine)
-                    && self.board.panels.iter().any(|panel| {
-                        panel.kind == PanelKind::Ssh
-                            && panel.ssh_status() == Some(SshConnectionStatus::Connected)
-                            && panel.machine().is_some_and(|held| held.eq_ignore_ascii_case(machine))
-                    })
+                !self.machine_watch.retried_refusals.contains(machine) && has_connected_ssh_panel(panels, machine)
             })
             .collect();
         if to_retry.is_empty() {
@@ -481,6 +485,14 @@ impl HorizonApp {
             enabled: true,
         });
     }
+}
+
+fn has_connected_ssh_panel(panels: &[Panel], machine: &str) -> bool {
+    panels.iter().any(|panel| {
+        panel.kind == PanelKind::Ssh
+            && panel.ssh_status() == Some(SshConnectionStatus::Connected)
+            && panel.machine().is_some_and(|held| held.eq_ignore_ascii_case(machine))
+    })
 }
 
 fn panel_attached_machine_session(panel: &Panel, catalog: &RemoteHostCatalog) -> Option<(String, String)> {
