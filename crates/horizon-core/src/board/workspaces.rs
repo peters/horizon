@@ -2,6 +2,7 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::layout::WS_COLLISION_GAP;
 use crate::panel::{DEFAULT_PANEL_SIZE, Panel, PanelId, PanelOptions};
+use crate::place::{WorkspacePlace, extract_managed_tmux_session};
 use crate::runtime_state::{WorkspaceState, cloud_groups};
 use crate::workspace::{Workspace, WorkspaceId};
 
@@ -444,6 +445,40 @@ impl Board {
         false
     }
 
+    pub fn set_workspace_place(&mut self, id: WorkspaceId, place: WorkspacePlace) -> bool {
+        let Some(workspace) = self.workspace_mut(id) else {
+            return false;
+        };
+        if workspace.place == place {
+            return false;
+        }
+        workspace.place = place;
+        true
+    }
+
+    /// Managed `tmux` session names (`hz-…`) currently held by panels in `workspace_id`.
+    #[must_use]
+    pub fn workspace_sessions(&self, workspace_id: WorkspaceId) -> Vec<String> {
+        let Some(workspace) = self.workspace(workspace_id) else {
+            return Vec::new();
+        };
+        workspace
+            .panels
+            .iter()
+            .filter_map(|panel_id| self.panel(*panel_id))
+            .filter_map(|panel| {
+                panel.machine_session().map(str::to_owned).or_else(|| {
+                    extract_managed_tmux_session(
+                        panel
+                            .ssh_connection
+                            .as_ref()
+                            .and_then(|conn| conn.remote_command.as_deref()),
+                    )
+                })
+            })
+            .collect()
+    }
+
     #[must_use]
     pub fn rename_panel(&mut self, id: PanelId, name: &str) -> bool {
         self.panel_mut(id).is_some_and(|panel| panel.rename(name))
@@ -691,6 +726,7 @@ impl Board {
             workspace.remote_workspace.clone_from(&workspace_state.remote_workspace);
             workspace.position = workspace_state.position.unwrap_or(workspace.position);
             workspace.cwd = workspace_state.cwd.as_deref().map(Config::expand_tilde);
+            workspace.place.clone_from(&workspace_state.place);
             workspace.template.clone_from(&workspace_state.template);
             workspace.layout = workspace_state.layout;
         }

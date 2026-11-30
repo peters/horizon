@@ -1,7 +1,8 @@
 use egui::emath::TSTransform;
 use egui::{Button, Context, Id, Margin, Pos2, Rect, Stroke, Vec2};
-use horizon_core::WorkspaceLayout;
+use horizon_core::{RemoteHostCatalog, WorkspaceLayout};
 
+use crate::app::sidebar::place;
 use crate::theme;
 
 use super::render::apply_canvas_transform;
@@ -106,9 +107,10 @@ fn workspace_layout_buttons(ui: &mut egui::Ui, selected: &mut Option<WorkspaceLa
 pub(super) fn show_workspace_context_menu(
     response: &egui::Response,
     workspace: &WorkspaceVisual,
+    catalog: &RemoteHostCatalog,
     interaction: &mut WorkspaceInteraction,
 ) {
-    response.context_menu(|ui| {
+    let shown = response.context_menu(|ui| {
         ui.set_min_width(160.0);
         ui.label(egui::RichText::new("Workspace").size(11.0).color(theme::FG_DIM()));
         if ui
@@ -151,6 +153,13 @@ pub(super) fn show_workspace_context_menu(
         }
 
         ui.separator();
+        let entries = place::entries(&workspace.place, catalog);
+        if let Some(chosen_place) = place::show_place_menu(ui, &entries) {
+            interaction.action = Some(WorkspaceAction::SetPlace(chosen_place));
+            ui.close();
+        }
+
+        ui.separator();
         let close_all = ui.add_enabled(
             workspace.panel_count > 0,
             Button::new(
@@ -165,6 +174,7 @@ pub(super) fn show_workspace_context_menu(
             ui.close();
         }
     });
+    interaction.context_menu_open = shown.is_some();
 }
 
 pub(super) fn workspace_layout_toolbar_rect(label_rect: Rect) -> Rect {
@@ -278,6 +288,7 @@ mod tests {
         WorkspaceVisual {
             id: WorkspaceId(1),
             name: "manual".to_string(),
+            place: horizon_core::WorkspacePlace::Local,
             color: egui::Color32::LIGHT_BLUE,
             canvas_rect: Rect::from_min_size(Pos2::new(40.0, 100.0), Vec2::new(900.0, 600.0)),
             screen_rect: Rect::from_min_size(Pos2::new(40.0, 100.0), Vec2::new(900.0, 600.0)),
@@ -391,6 +402,7 @@ mod tests {
                 WorkspaceAction::Fit => "Fit",
                 WorkspaceAction::ClearLayout => "ClearLayout",
                 WorkspaceAction::ArrangeLayout(_) => "ArrangeLayout(non-Grid)",
+                WorkspaceAction::SetPlace(_) => "SetPlace",
                 WorkspaceAction::CloseAllPanels => "CloseAllPanels",
                 WorkspaceAction::Detach => "Detach",
                 #[cfg(target_os = "linux")]

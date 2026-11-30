@@ -51,6 +51,7 @@ struct PanelSnapshot {
     is_focused: bool,
     is_renaming: bool,
     ssh_status: Option<SshConnectionStatus>,
+    ssh_status_attempt: Option<u32>,
 }
 
 #[derive(Default)]
@@ -500,6 +501,7 @@ impl HorizonApp {
                     is_focused: self.board.focused == Some(panel_id),
                     is_renaming: self.renaming_panel == Some(panel_id),
                     ssh_status: panel.ssh_status(),
+                    ssh_status_attempt: panel.ssh_status_attempt(),
                 })
             })
     }
@@ -626,6 +628,7 @@ impl HorizonApp {
                     close_hovered: close_response.hovered(),
                     workspace_accent: snapshot.workspace_accent,
                     ssh_status: snapshot.ssh_status,
+                    ssh_status_attempt: snapshot.ssh_status_attempt,
                     session_id,
                 };
                 paint_panel_chrome(ui, chrome);

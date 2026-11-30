@@ -18,18 +18,25 @@ const REFRESH: Duration = Duration::from_secs(1);
 pub(super) struct WorkspaceRow {
     pub(super) working: bool,
     pub(super) panel_count: usize,
+    pub(super) machine: Option<String>,
 }
 
 impl WorkspaceRow {
     /// Factual secondary text under the workspace name.
     ///
-    /// Returns an empty string for an empty workspace so the name centers
+    /// Returns an empty string for an empty local workspace so the name centers
     /// cleanly on one line.
     pub(super) fn facts(&self) -> String {
-        match self.panel_count {
-            0 => String::new(),
-            1 => "1 panel".to_owned(),
-            count => format!("{count} panels"),
+        let panels = match self.panel_count {
+            0 => None,
+            1 => Some("1 panel".to_owned()),
+            count => Some(format!("{count} panels")),
+        };
+        match (self.machine.as_deref(), panels) {
+            (Some(machine), Some(panels)) => format!("{machine} \u{00B7} {panels}"),
+            (Some(machine), None) => machine.to_owned(),
+            (None, Some(panels)) => panels,
+            (None, None) => String::new(),
         }
     }
 }
@@ -38,26 +45,29 @@ impl WorkspaceRow {
 #[derive(Default)]
 pub(in crate::app) struct ListCache {
     refreshed: Option<Instant>,
-    /// The id, persistent local id, and panel count of each workspace so
-    /// workspace or panel-count changes refresh immediately.
-    workspaces: Vec<(WorkspaceId, String, usize)>,
+    /// The id, persistent local id, panel count, and machine of each workspace
+    /// so workspace, panel-count, or Place changes refresh immediately.
+    workspaces: Vec<(WorkspaceId, String, usize, Option<String>)>,
     rows: HashMap<WorkspaceId, WorkspaceRow>,
 }
 
 impl HorizonApp {
     /// Refreshes cached workspace status rows when a second has passed or
-    /// when the workspace list or panel counts changed.
+    /// when the workspace list, panel counts, or machine placement changed.
     pub(in crate::app) fn refresh_sidebar_rows(&mut self, now: Instant) {
         let cache = &self.sidebar_list;
         let unchanged = cache
             .workspaces
             .iter()
-            .map(|(id, local, count)| (*id, local.as_str(), *count))
-            .eq(self
-                .board
-                .workspaces
-                .iter()
-                .map(|workspace| (workspace.id, workspace.local_id.as_str(), workspace.panels.len())));
+            .map(|(id, local, count, machine)| (*id, local.as_str(), *count, machine.as_deref()))
+            .eq(self.board.workspaces.iter().map(|workspace| {
+                (
+                    workspace.id,
+                    workspace.local_id.as_str(),
+                    workspace.panels.len(),
+                    workspace.place.machine(),
+                )
+            }));
         if unchanged && cache.refreshed.is_some_and(|at| now.duration_since(at) < REFRESH) {
             return;
         }
@@ -67,7 +77,14 @@ impl HorizonApp {
                 .board
                 .workspaces
                 .iter()
-                .map(|workspace| (workspace.id, workspace.local_id.clone(), workspace.panels.len()))
+                .map(|workspace| {
+                    (
+                        workspace.id,
+                        workspace.local_id.clone(),
+                        workspace.panels.len(),
+                        workspace.place.machine().map(str::to_owned),
+                    )
+                })
                 .collect(),
             rows: self.read_sidebar_rows(),
         };
@@ -88,6 +105,7 @@ impl HorizonApp {
                     WorkspaceRow {
                         working,
                         panel_count: workspace.panels.len(),
+                        machine: workspace.place.machine().map(str::to_owned),
                     },
                 )
             })
@@ -115,6 +133,7 @@ mod tests {
             WorkspaceRow {
                 working: false,
                 panel_count: 1,
+                machine: None,
             }
             .facts(),
             "1 panel"
@@ -123,9 +142,28 @@ mod tests {
             WorkspaceRow {
                 working: true,
                 panel_count: 3,
+                machine: None,
             }
             .facts(),
             "3 panels"
+        );
+        assert_eq!(
+            WorkspaceRow {
+                working: false,
+                panel_count: 0,
+                machine: Some("gpu-box".to_owned()),
+            }
+            .facts(),
+            "gpu-box"
+        );
+        assert_eq!(
+            WorkspaceRow {
+                working: false,
+                panel_count: 2,
+                machine: Some("gpu-box".to_owned()),
+            }
+            .facts(),
+            "gpu-box \u{00B7} 2 panels"
         );
     }
 }

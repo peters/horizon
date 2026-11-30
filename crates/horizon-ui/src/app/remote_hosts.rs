@@ -24,7 +24,7 @@ impl HorizonApp {
             self.dismiss_remote_hosts_overlay(ctx);
         } else {
             self.remote_hosts_overlay = Some(RemoteHostsOverlay::new());
-            self.maybe_start_remote_hosts_refresh();
+            self.maybe_start_remote_hosts_refresh(ctx);
         }
     }
 
@@ -79,6 +79,20 @@ impl HorizonApp {
                 };
                 self.open_remote_host(ctx, launch, &destination);
             }
+            RemoteHostsOverlayAction::OpenTmux {
+                mut host,
+                connection,
+                preset,
+                destination,
+            } => {
+                self.dismiss_remote_hosts_overlay(ctx);
+                host.ssh_connection = connection;
+                self.open_remote_host_tmux(ctx, &host, preset, &destination);
+            }
+            RemoteHostsOverlayAction::PlaceWorkspace { label, destination } => {
+                self.dismiss_remote_hosts_overlay(ctx);
+                self.place_workspace_from_overlay(ctx, label, &destination);
+            }
             RemoteHostsOverlayAction::SetDefaultWorkspace(name) => {
                 let notice = if self.set_remote_hosts_default_workspace(&name) {
                     format!("Default workspace: {name}")
@@ -115,12 +129,12 @@ impl HorizonApp {
         }
     }
 
-    pub(super) fn poll_remote_hosts_refresh(&mut self) {
+    pub(super) fn poll_remote_hosts_refresh(&mut self, ctx: &egui::Context) {
         self.poll_inflight_refresh();
 
         // Auto-refresh while the overlay is open.
         if self.remote_hosts_overlay.is_some() {
-            self.maybe_start_remote_hosts_refresh();
+            self.maybe_start_remote_hosts_refresh(ctx);
         }
     }
 
@@ -153,7 +167,7 @@ impl HorizonApp {
         }
     }
 
-    fn maybe_start_remote_hosts_refresh(&mut self) {
+    pub(super) fn maybe_start_remote_hosts_refresh(&mut self, ctx: &egui::Context) {
         if self.remote_hosts_refresh_in_flight {
             return;
         }
@@ -163,15 +177,21 @@ impl HorizonApp {
             .is_none_or(|t| t.elapsed() >= DEFAULT_REMOTE_HOSTS_REFRESH_INTERVAL);
 
         if should_refresh {
-            self.remote_hosts_refresh_rx = Some(Self::spawn_remote_host_catalog_refresh());
+            self.remote_hosts_refresh_rx = Some(self.spawn_remote_host_catalog_refresh(ctx));
             self.remote_hosts_refresh_in_flight = true;
         }
     }
 
-    fn spawn_remote_host_catalog_refresh() -> Receiver<horizon_core::Result<RemoteHostCatalog>> {
+    fn spawn_remote_host_catalog_refresh(
+        &self,
+        ctx: &egui::Context,
+    ) -> Receiver<horizon_core::Result<RemoteHostCatalog>> {
         let (tx, rx) = mpsc::channel();
+        let home = self.session_store.home().clone();
+        let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(horizon_core::discover_remote_hosts(None));
+            let _ = tx.send(horizon_core::discover_remote_hosts_for_home(None, &home));
+            ctx.request_repaint();
         });
         rx
     }

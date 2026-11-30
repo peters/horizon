@@ -37,6 +37,8 @@ struct TerminalPanelBuildArgs {
     launch_args: Vec<String>,
     launch_cwd: Option<PathBuf>,
     ssh_connection: Option<SshConnection>,
+    machine: Option<String>,
+    machine_session: Option<String>,
 }
 
 /// What a placeholder panel says instead of running its process.
@@ -112,6 +114,8 @@ pub(in crate::panel) fn placeholder_panel(
         session_binding,
         template,
         remote_workspace,
+        machine,
+        machine_session,
         ..
     } = opts;
 
@@ -148,6 +152,8 @@ pub(in crate::panel) fn placeholder_panel(
             launch_args: args,
             launch_cwd: cwd,
             ssh_connection: saved_ssh_connection,
+            machine,
+            machine_session,
         },
         terminal,
         ssh_status,
@@ -206,6 +212,8 @@ pub(super) fn spawn_terminal(
         restore_as_disconnected_snapshot,
         is_restore,
         launch_wrapper,
+        machine,
+        machine_session,
         ..
     } = opts;
 
@@ -249,20 +257,14 @@ pub(super) fn spawn_terminal(
         launch_args: saved_args,
         launch_cwd: saved_cwd,
         ssh_connection: saved_ssh_connection,
+        machine,
+        machine_session,
     };
     if restore_as_disconnected_snapshot && panel_args.kind == PanelKind::Ssh && had_persisted_transcript_state {
         return spawn_disconnected_ssh_snapshot_panel(panel_args, rows, cols, replay_bytes);
     }
     // The wrapper runs the resolved program, so the program starts inside it.
-    let (program, launch_args) = match launch_wrapper.split_first() {
-        Some((wrapper, wrapper_args)) => {
-            let mut args = wrapper_args.to_vec();
-            args.push(program);
-            args.extend(launch_args);
-            (wrapper.clone(), args)
-        }
-        None => (program, launch_args),
-    };
+    let (program, launch_args) = apply_launch_wrapper(&launch_wrapper, program, launch_args);
     let mut terminal = Terminal::spawn(TerminalSpawnOptions {
         program,
         args: launch_args,
@@ -281,6 +283,18 @@ pub(super) fn spawn_terminal(
     terminal.work_continuation = work_plan.state;
     tracing::info!("created panel '{}' (id={})", panel_args.title, panel_args.id.0);
     Ok(build_terminal_panel(panel_args, terminal, initial_ssh_status))
+}
+
+fn apply_launch_wrapper(launch_wrapper: &[String], program: String, launch_args: Vec<String>) -> (String, Vec<String>) {
+    match launch_wrapper.split_first() {
+        Some((wrapper, wrapper_args)) => {
+            let mut args = wrapper_args.to_vec();
+            args.push(program);
+            args.extend(launch_args);
+            (wrapper.clone(), args)
+        }
+        None => (program, launch_args),
+    }
 }
 
 fn resolve_spawn_launch(
@@ -465,6 +479,8 @@ fn build_terminal_panel(
         launch_args,
         launch_cwd,
         ssh_connection,
+        machine,
+        machine_session,
     } = panel_args;
     Panel {
         id,
@@ -497,7 +513,13 @@ fn build_terminal_panel(
         launch_args,
         launch_cwd,
         ssh_connection,
+        machine,
+        machine_session,
         ssh_status,
+        ssh_reconnect_attempt: 0,
+        ssh_connected_at_millis: None,
+        ssh_exit_recorded: false,
+        ssh_end: None,
     }
 }
 

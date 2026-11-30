@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use crate::board::WorkspaceLayout;
 use crate::panel::PanelId;
+use crate::place::WorkspacePlace;
 use crate::runtime_state::{RemoteWorkspaceReference, WorkspaceTemplateRef, new_local_id};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -21,6 +22,8 @@ pub struct Workspace {
     pub position: [f32; 2],
     /// Default working directory for new terminals in this workspace.
     pub cwd: Option<PathBuf>,
+    /// Where new terminal and CLI agent panels of this workspace run.
+    pub place: WorkspacePlace,
     pub template: Option<WorkspaceTemplateRef>,
     pub layout: Option<WorkspaceLayout>,
 }
@@ -50,6 +53,7 @@ impl Workspace {
             collapsed: false,
             position: [0.0, 0.0],
             cwd: None,
+            place: WorkspacePlace::default(),
             template: None,
             layout: Some(WorkspaceLayout::default()),
         }

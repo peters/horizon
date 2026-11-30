@@ -56,9 +56,12 @@ computer.
   `MaxAuthTries` and fails with `Too many authentication failures`.
   Delete `"$KEY_PATH"`, `"$KEY_PATH.pub"`, and `"$KNOWN_HOSTS"` after proving
   that the remote machine and its cloud resources are deleted.
-- **Never edit `~/.ssh/config` unasked.** Report the exact `ssh` command (and,
-  if the person asks to add a host alias for Horizon's **Remote Hosts** panel,
-  show the `Host` block first before editing `~/.ssh/config`).
+- **Never edit `~/.ssh/config` unasked.** Register managed machines in
+  `${HORIZON_HOME:-$HOME/.horizon}/machines.json` (mode `0600`) so Horizon's
+  workspace **Place** menu and **Remote Hosts** overlay discover them without
+  touching `~/.ssh/config`. Report the exact `ssh` command, and if the person
+  asks for a shell `Host` alias in `~/.ssh/config`, show the block first before
+  editing.
 
 ## The flow
 
@@ -117,6 +120,29 @@ Once SSH answers:
 3. If the person asks to attach the machine to a Tailscale network, follow
    [tailscale](references/tailscale.md). Never run `tailscale up`, `down`,
    `login`, `logout`, `switch`, or `set` on the person's local computer.
+4. Register or update the machine in `${HORIZON_HOME:-$HOME/.horizon}/machines.json`
+   (mode `0600`, written atomically via a `0600` temp file in the same folder)
+   so it appears immediately in Horizon's workspace **Place** menu and
+   **Remote Hosts** overlay:
+
+   ```json
+   [
+     {
+       "name": "build-1",
+       "host": "<ip-or-tailscale-host>",
+       "user": "<user>",
+       "port": 22,
+       "identity_file": "/home/<me>/.ssh/horizon-machine-build-1",
+       "known_hosts_file": "/home/<me>/.ssh/horizon-machine-build-1.known_hosts",
+       "provider": "<provider>",
+       "size": "<machine-type>",
+       "place": "<region-or-zone>"
+     }
+   ]
+   ```
+
+   Include `"folder"` (single clean POSIX path) or `"price_per_hour"` only when
+   known; preserve any other entries already in `machines.json`.
 
 ### 5. Narrow the SSH firewall (optional)
 
@@ -134,8 +160,10 @@ proving SSH works over the Tailscale address!).
 - **Delete in dependency order** (compute before firewall/security group/key or
   template) as documented in each provider reference.
 - **Prove cleanup before finishing.** Run the provider's post-delete list
-  queries to confirm zero remaining resources for `horizon-machine=<name>`, then
-  remove `"$KEY_PATH"`, `"$KEY_PATH.pub"`, and `"$KNOWN_HOSTS"`.
+  queries to confirm zero remaining resources for `horizon-machine=<name>`,
+  remove the machine's entry from `${HORIZON_HOME:-$HOME/.horizon}/machines.json`
+  (preserving `0600` permissions via atomic rename), and remove `"$KEY_PATH"`,
+  `"$KEY_PATH.pub"`, and `"$KNOWN_HOSTS"`.
 
 ## Safety and limits
 

@@ -7,6 +7,8 @@ use serde::Deserialize;
 
 use crate::board::Board;
 use crate::error::{Error, Result};
+use crate::horizon_home::HorizonHome;
+use crate::machines_file::{RegisteredMachine, load_registered_machines};
 use crate::panel::PanelKind;
 use crate::ssh::{DiscoveredSshHost, SshConnection, SshConnectionStatus, discover_ssh_hosts};
 
@@ -31,6 +33,7 @@ impl RemoteHostStatus {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RemoteHostSources {
+    pub machines_file: bool,
     pub ssh_config: bool,
     pub tailscale: bool,
 }
@@ -38,6 +41,9 @@ pub struct RemoteHostSources {
 impl RemoteHostSources {
     #[must_use]
     pub const fn label(&self) -> &'static str {
+        if self.machines_file {
+            return "Machine";
+        }
         match (self.ssh_config, self.tailscale) {
             (true, true) => "SSH+TS",
             (true, false) => "SSH",
@@ -58,6 +64,7 @@ pub struct RemoteHost {
     pub hostname: Option<String>,
     pub tags: Vec<String>,
     pub ips: Vec<String>,
+    pub default_folder: Option<String>,
 }
 
 impl RemoteHost {
@@ -76,6 +83,16 @@ impl RemoteHost {
 pub struct RemoteHostCatalog {
     pub hosts: Vec<RemoteHost>,
     pub refreshed_at: Option<SystemTime>,
+}
+
+impl RemoteHostCatalog {
+    #[must_use]
+    pub fn find(&self, label: &str) -> Option<&RemoteHost> {
+        self.hosts
+            .iter()
+            .find(|host| host.label == label)
+            .or_else(|| self.hosts.iter().find(|host| host.label.eq_ignore_ascii_case(label)))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,6 +139,7 @@ impl RemoteHostConnectionSummary {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RemoteHostPanelSession {
+    machine: Option<String>,
     connection: SshConnection,
     status: SshConnectionStatus,
     panel_title: String,
@@ -147,6 +165,7 @@ pub fn summarize_remote_host_connections(
 
         let connection = panel.ssh_connection.clone()?;
         Some(RemoteHostPanelSession {
+            machine: panel.machine().map(str::to_owned),
             connection,
             status: panel.ssh_status().unwrap_or(SshConnectionStatus::Disconnected),
             panel_title: panel.display_title().into_owned(),
@@ -161,29 +180,111 @@ pub fn summarize_remote_host_connections(
     build_remote_host_connection_summaries(&catalog.hosts, sessions)
 }
 
-/// Discover remote hosts from supported local sources.
-///
-/// Merges concrete aliases from `~/.ssh/config` with peer metadata from
-/// `tailscale status --json`.
+/// Discover remote hosts from `<horizon_home>/machines.json`, `~/.ssh/config`,
+/// and `tailscale status --json`.
 ///
 /// # Errors
 ///
 /// Returns an error if SSH config discovery fails or if the `tailscale`
 /// command returns an unexpected error or invalid JSON.
 pub fn discover_remote_hosts(home_dir: Option<&Path>) -> Result<RemoteHostCatalog> {
-    let ssh_hosts = discover_ssh_hosts(home_dir)?;
-    let tailscale_nodes = discover_tailscale_nodes()?;
-    Ok(build_remote_host_catalog(ssh_hosts, tailscale_nodes))
+    let machines_path = home_dir.map_or_else(
+        || HorizonHome::resolve().machines_path(),
+        |dir| dir.join(".horizon").join("machines.json"),
+    );
+    discover_remote_hosts_with_machines_file(home_dir, &machines_path)
 }
 
+/// Discover remote hosts using an explicit [`HorizonHome`] for `machines.json`.
+///
+/// # Errors
+///
+/// Returns an error if SSH config discovery fails or if the `tailscale`
+/// command returns an unexpected error or invalid JSON.
+pub fn discover_remote_hosts_for_home(
+    home_dir: Option<&Path>,
+    horizon_home: &HorizonHome,
+) -> Result<RemoteHostCatalog> {
+    discover_remote_hosts_with_machines_file(home_dir, &horizon_home.machines_path())
+}
+
+fn discover_remote_hosts_with_machines_file(
+    home_dir: Option<&Path>,
+    machines_path: &Path,
+) -> Result<RemoteHostCatalog> {
+    let registered_machines = match load_registered_machines(machines_path) {
+        Ok(machines) => machines,
+        Err(error) => {
+            tracing::warn!("ignoring invalid machines.json at {}: {error}", machines_path.display());
+            Vec::new()
+        }
+    };
+    let ssh_hosts = discover_ssh_hosts(home_dir)?;
+    let tailscale_nodes = discover_tailscale_nodes()?;
+    Ok(build_remote_host_catalog_with_machines(
+        registered_machines,
+        home_dir,
+        ssh_hosts,
+        tailscale_nodes,
+    ))
+}
+
+#[cfg(test)]
 fn build_remote_host_catalog(
+    ssh_hosts: Vec<DiscoveredSshHost>,
+    tailscale_nodes: Vec<TailscaleNode>,
+) -> RemoteHostCatalog {
+    build_remote_host_catalog_with_machines(Vec::new(), None, ssh_hosts, tailscale_nodes)
+}
+
+fn seed_registered_machine_hosts(
+    registered_machines: Vec<RegisteredMachine>,
+    home_dir: Option<&Path>,
+    hosts: &mut Vec<RemoteHost>,
+    indices_by_target: &mut HashMap<String, Vec<usize>>,
+) {
+    for machine in registered_machines {
+        let index = hosts.len();
+        let ssh_connection = machine.to_ssh_connection(home_dir);
+        let target_key = normalized_host_key(&ssh_connection.host);
+        let tags = machine.display_tags();
+        indices_by_target.entry(target_key).or_default().push(index);
+        hosts.push(RemoteHost {
+            label: machine.name,
+            ssh_connection,
+            sources: RemoteHostSources {
+                machines_file: true,
+                ssh_config: false,
+                tailscale: false,
+            },
+            status: RemoteHostStatus::Unknown,
+            last_seen_secs: None,
+            os: None,
+            hostname: None,
+            tags,
+            ips: Vec::new(),
+            default_folder: machine.folder,
+        });
+    }
+}
+
+fn build_remote_host_catalog_with_machines(
+    registered_machines: Vec<RegisteredMachine>,
+    home_dir: Option<&Path>,
     ssh_hosts: Vec<DiscoveredSshHost>,
     tailscale_nodes: Vec<TailscaleNode>,
 ) -> RemoteHostCatalog {
     let mut hosts = Vec::new();
     let mut indices_by_target: HashMap<String, Vec<usize>> = HashMap::new();
+    seed_registered_machine_hosts(registered_machines, home_dir, &mut hosts, &mut indices_by_target);
 
     for discovered in ssh_hosts {
+        if hosts
+            .iter()
+            .any(|existing| existing.label.eq_ignore_ascii_case(&discovered.alias))
+        {
+            continue;
+        }
         let index = hosts.len();
         let target_key = normalized_host_key(&discovered.connection.host);
         indices_by_target.entry(target_key).or_default().push(index);
@@ -191,6 +292,7 @@ fn build_remote_host_catalog(
             label: discovered.alias,
             ssh_connection: discovered.connection,
             sources: RemoteHostSources {
+                machines_file: false,
                 ssh_config: true,
                 tailscale: false,
             },
@@ -200,6 +302,7 @@ fn build_remote_host_catalog(
             hostname: None,
             tags: Vec::new(),
             ips: Vec::new(),
+            default_folder: None,
         });
     }
 
@@ -232,6 +335,7 @@ fn build_remote_host_catalog(
                 ..SshConnection::default()
             },
             sources: RemoteHostSources {
+                machines_file: false,
                 ssh_config: false,
                 tailscale: true,
             },
@@ -241,6 +345,7 @@ fn build_remote_host_catalog(
             hostname: node.hostname,
             tags: node.tags,
             ips: node.ips,
+            default_folder: None,
         });
     }
 
@@ -450,25 +555,37 @@ where
     I: IntoIterator<Item = RemoteHostPanelSession>,
 {
     let mut host_indices_by_key: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut host_indices_by_label: HashMap<String, usize> = HashMap::new();
     for (index, host) in hosts.iter().enumerate() {
         host_indices_by_key
             .entry(remote_host_activity_key(&host.ssh_connection))
             .or_default()
             .push(index);
+        host_indices_by_label
+            .entry(host.label.to_ascii_lowercase())
+            .or_insert(index);
     }
 
     let mut summaries = vec![RemoteHostConnectionSummary::default(); hosts.len()];
 
     for session in sessions {
-        let Some(indices) = host_indices_by_key.get(&remote_host_activity_key(&session.connection)) else {
-            continue;
+        let named_index = session
+            .machine
+            .as_deref()
+            .and_then(|name| host_indices_by_label.get(&name.to_ascii_lowercase()).copied());
+        let matched: Vec<usize> = match named_index {
+            Some(index) => vec![index],
+            None => match host_indices_by_key.get(&remote_host_activity_key(&session.connection)) {
+                Some(indices) => indices.clone(),
+                None => continue,
+            },
         };
 
-        for index in indices {
-            let summary = &mut summaries[*index];
+        for index in matched {
+            let summary = &mut summaries[index];
             match session.status {
                 SshConnectionStatus::Connected => summary.connected_count += 1,
-                SshConnectionStatus::Connecting => summary.connecting_count += 1,
+                SshConnectionStatus::Connecting | SshConnectionStatus::Reconnecting => summary.connecting_count += 1,
                 SshConnectionStatus::Disconnected => summary.disconnected_count += 1,
             }
             summary.history.push(RemoteHostConnectionHistoryEntry {
@@ -506,12 +623,22 @@ fn merge_unique_strings(existing: &[String], incoming: &[String]) -> Vec<String>
 
 fn remote_host_sort_rank(host: &RemoteHost) -> (u8, u8) {
     (
-        match host.status {
-            RemoteHostStatus::Online => 0,
-            RemoteHostStatus::Unknown => 1,
-            RemoteHostStatus::Offline => 2,
+        if host.sources.machines_file {
+            0
+        } else {
+            match host.status {
+                RemoteHostStatus::Online => 0,
+                RemoteHostStatus::Unknown => 1,
+                RemoteHostStatus::Offline => 2,
+            }
         },
-        u8::from(!host.sources.ssh_config),
+        if host.sources.machines_file {
+            0
+        } else if host.sources.ssh_config {
+            1
+        } else {
+            2
+        },
     )
 }
 
@@ -703,6 +830,54 @@ mod tests {
         assert_eq!(summaries[0].current_status(), Some(SshConnectionStatus::Connecting));
     }
 
+    #[test]
+    fn build_remote_host_catalog_merges_machines_file_and_placed_sessions() {
+        let machine = crate::machines_file::parse_registered_machines(
+            br#"[{"name":"gpu-box","host":"100.106.71.89","user":"root","port":22,"folder":"/workspace","provider":"RunPod","size":"A40"}]"#,
+        )
+        .expect("machine")
+        .remove(0);
+        let catalog = super::build_remote_host_catalog_with_machines(
+            vec![machine],
+            None,
+            Vec::new(),
+            vec![TailscaleNode {
+                label: "gpu-node".to_string(),
+                target_host: "100.106.71.89".to_string(),
+                status: RemoteHostStatus::Online,
+                last_seen_secs: None,
+                os: Some("linux".to_string()),
+                hostname: None,
+                tags: vec!["cuda".to_string()],
+                ips: vec!["100.106.71.89".to_string()],
+            }],
+        );
+        let host = catalog.find("gpu-box").expect("gpu-box found");
+        assert!(host.sources.machines_file);
+        assert!(host.sources.tailscale);
+        assert_eq!(host.sources.label(), "Machine");
+        assert_eq!(host.status, RemoteHostStatus::Online);
+        assert_eq!(host.default_folder.as_deref(), Some("/workspace"));
+        assert!(host.tags.iter().any(|tag| tag == "RunPod"));
+        assert!(host.tags.iter().any(|tag| tag == "cuda"));
+
+        let mut placed_conn = host.ssh_connection.clone();
+        placed_conn.remote_command = Some("tmux -u new-session -A -s hz-12345678-1".to_string());
+        placed_conn.extra_args.push("-t".to_string());
+        let summaries = build_remote_host_connection_summaries(
+            &catalog.hosts,
+            vec![RemoteHostPanelSession {
+                machine: Some("gpu-box".to_string()),
+                connection: placed_conn,
+                status: SshConnectionStatus::Reconnecting,
+                panel_title: "gpu-box".to_string(),
+                workspace_name: "Training".to_string(),
+                launched_at_millis: 1_000,
+            }],
+        );
+        assert_eq!(summaries[0].connecting_count, 1);
+    }
+
     fn remote_host(label: &str, ssh_connection: SshConnection) -> RemoteHost {
         RemoteHost {
             label: label.to_string(),
@@ -714,6 +889,7 @@ mod tests {
             hostname: None,
             tags: Vec::new(),
             ips: Vec::new(),
+            default_folder: None,
         }
     }
 
@@ -742,6 +918,7 @@ mod tests {
         workspace_name: &str,
     ) -> RemoteHostPanelSession {
         RemoteHostPanelSession {
+            machine: None,
             connection,
             status,
             panel_title: panel_title.to_string(),

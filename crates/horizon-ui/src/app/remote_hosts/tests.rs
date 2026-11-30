@@ -577,6 +577,7 @@ mod picker_in_full_app {
                 hostname: None,
                 tags: Vec::new(),
                 ips: Vec::new(),
+                default_folder: None,
             }],
             refreshed_at: None,
         };
@@ -600,4 +601,14 @@ mod picker_in_full_app {
         );
         assert!(app.remote_hosts_overlay.is_some(), "overlay was dismissed by the click");
     }
+}
+
+#[test]
+fn place_workspace_from_overlay_sets_machine_place_on_destination() {
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    let workspace_id = app.place_workspace_from_overlay(&ctx, "gpu-box".into(), &WorkspaceChoice::Default);
+    assert_eq!(
+        app.board.workspace(workspace_id).unwrap().place,
+        horizon_core::WorkspacePlace::Machine("gpu-box".into())
+    );
 }

@@ -45,6 +45,7 @@ mod panel_chrome;
 mod panels;
 mod persistence;
 mod press_frame;
+mod reconnect;
 mod remote_hosts;
 mod root_chrome;
 mod root_viewport;
@@ -281,6 +282,8 @@ pub struct HorizonApp {
     remote_hosts_refresh_rx: Option<Receiver<horizon_core::Result<RemoteHostCatalog>>>,
     remote_hosts_refresh_in_flight: bool,
     remote_hosts_last_refresh: Option<Instant>,
+    reconnects: reconnect::ReconnectWaits,
+    pub(in crate::app) session_kills: Vec<horizon_core::SessionKill>,
     last_panel_output_at: Option<Instant>,
     browser_create_host: BrowserCreateHostState,
     settings: Option<SettingsEditor>,

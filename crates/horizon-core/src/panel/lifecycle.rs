@@ -112,6 +112,7 @@ impl Panel {
             terminal.work_continuation = work.state;
         }
         self.launched_at_millis = current_unix_millis();
+        self.reset_ssh_tracking();
         self.ssh_status = if self.kind == PanelKind::Ssh {
             Some(SshConnectionStatus::Connecting)
         } else {

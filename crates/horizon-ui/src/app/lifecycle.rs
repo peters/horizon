@@ -50,6 +50,10 @@ impl HorizonApp {
             return false;
         }
 
+        if self.startup_chooser.is_none() && self.remote_hosts_last_refresh.is_none() {
+            self.maybe_start_remote_hosts_refresh(ui.ctx());
+        }
+
         if self.startup_chooser.is_none() && !self.initial_pan_done && !self.startup_workspace_organization_pending {
             self.seed_initial_pan(ui, None, false);
         }
@@ -79,7 +83,8 @@ impl HorizonApp {
 
         self.animate_pan(ctx);
         self.maybe_refresh_session_catalog(ctx);
-        self.poll_remote_hosts_refresh();
+        self.poll_remote_hosts_refresh(ctx);
+        self.poll_reconnects(ctx, Instant::now());
         self.poll_ssh_upload_flow();
         self.poll_config_reload();
 
@@ -193,6 +198,7 @@ impl HorizonApp {
     }
 
     pub(super) fn queue_panel_restart(&mut self, panel_id: PanelId) {
+        self.reconnects.cancel(panel_id);
         if !self.panels_to_restart.contains(&panel_id) {
             self.panels_to_restart.push(panel_id);
         }
@@ -344,6 +350,7 @@ impl HorizonApp {
         self.render_browser_file_chooser(ctx, None);
         self.show_close_ask(ctx);
         self.show_close_workspace_panels_ask(ctx);
+        self.dispatch_session_kills();
         self.sync_window_config(ctx);
         self.refresh_active_session_lease();
 

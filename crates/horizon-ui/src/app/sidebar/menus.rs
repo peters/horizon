@@ -5,10 +5,12 @@ use horizon_core::{PanelId, WorkspaceLayout};
 use crate::theme;
 
 use super::super::HorizonApp;
+use super::place;
 use super::{SidebarActions, WorkspaceSidebarEntry};
 
 impl HorizonApp {
     pub(super) fn show_workspace_context_menu(
+        &mut self,
         response: &egui::Response,
         workspace: &WorkspaceSidebarEntry,
         actions: &mut SidebarActions,
@@ -65,6 +67,13 @@ impl HorizonApp {
             }
 
             ui.separator();
+            let place_entries = place::entries(&workspace.place, &self.remote_hosts_catalog);
+            if let Some(chosen_place) = place::show_place_menu(ui, &place_entries) {
+                actions.set_workspace_place = Some((workspace.id, chosen_place));
+                ui.close();
+            }
+
+            ui.separator();
             if ui
                 .add_enabled(
                     workspace.capabilities.can_remove_empty,
@@ -97,6 +106,7 @@ impl HorizonApp {
             }
         });
         if shown.is_some() {
+            self.maybe_start_remote_hosts_refresh(&response.ctx);
             response
                 .ctx
                 .memory_mut(|memory| memory.areas_mut().set_sublayer(response.layer_id, popup_layer));
@@ -151,6 +161,7 @@ impl HorizonApp {
             }
         });
         if shown.is_some() {
+            self.maybe_start_remote_hosts_refresh(&response.ctx);
             response
                 .ctx
                 .memory_mut(|memory| memory.areas_mut().set_sublayer(response.layer_id, popup_layer));

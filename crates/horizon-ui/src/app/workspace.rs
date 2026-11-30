@@ -5,14 +5,14 @@ mod toolbar;
 use std::collections::HashMap;
 
 use egui::{Color32, Context, Pos2, Rect, Vec2};
-use horizon_core::{WorkspaceDockSide, WorkspaceId, WorkspaceLayout};
+use horizon_core::{WorkspaceDockSide, WorkspaceId, WorkspaceLayout, WorkspacePlace};
 
 use crate::theme;
 
 use super::util::{OverlayExclusion, workspace_label_width};
 use super::{HorizonApp, RenameEditAction, WS_BG_PAD, WS_LABEL_HEIGHT, WS_TITLE_HEIGHT};
 
-use self::render::render_workspace_visual;
+use self::render::{WorkspaceRenderScope, render_workspace_visual};
 use self::toolbar::workspace_layout_toolbar_rect;
 
 pub(super) struct WorkspaceLayoutCapabilities {
@@ -25,6 +25,7 @@ pub(super) struct WorkspaceLayoutCapabilities {
 struct WorkspaceVisual {
     id: WorkspaceId,
     name: String,
+    place: WorkspacePlace,
     color: Color32,
     canvas_rect: Rect,
     screen_rect: Rect,
@@ -48,6 +49,7 @@ struct WorkspaceInteraction {
     drag_stopped: bool,
     start_rename: bool,
     rename_action: RenameEditAction,
+    context_menu_open: bool,
     action: Option<WorkspaceAction>,
 }
 
@@ -56,6 +58,7 @@ enum WorkspaceAction {
     Fit,
     ClearLayout,
     ArrangeLayout(WorkspaceLayout),
+    SetPlace(WorkspacePlace),
     CloseAllPanels,
     Detach,
     #[cfg(target_os = "linux")]
@@ -148,36 +151,30 @@ impl HorizonApp {
         let mut rename_action = RenameEditAction::None;
         let mut clear_workspace_layout = None;
         let mut arrange_workspace = None;
+        let mut set_workspace_place = None;
         let mut close_workspace_panels = None;
         let mut focus_workspace_view = None;
         let mut fit_workspace_view = None;
         let mut dock_workspace = None;
+        let mut context_menu_open = false;
 
         for workspace in &visuals {
             self.workspace_screen_rects.push((workspace.id, workspace.screen_rect));
 
             let is_renaming = self.renaming_workspace == Some(workspace.id);
-            let interaction = if is_renaming {
-                render_workspace_visual(
-                    ctx,
-                    workspace,
-                    Some(&mut self.rename_buffer),
-                    overlay_zones,
-                    show_layout_toolbar,
-                    canvas_transform,
-                    canvas_clip_rect,
-                )
-            } else {
-                render_workspace_visual(
-                    ctx,
-                    workspace,
-                    None,
-                    overlay_zones,
-                    show_layout_toolbar,
-                    canvas_transform,
-                    canvas_clip_rect,
-                )
+            let scope = WorkspaceRenderScope {
+                catalog: &self.remote_hosts_catalog,
+                overlay_zones,
+                show_layout_toolbar,
+                canvas_transform,
+                canvas_clip_rect,
             };
+            let interaction = if is_renaming {
+                render_workspace_visual(ctx, workspace, Some(&mut self.rename_buffer), &scope)
+            } else {
+                render_workspace_visual(ctx, workspace, None, &scope)
+            };
+            context_menu_open |= interaction.context_menu_open;
 
             if interaction.activate_workspace {
                 focus_workspace = Some(workspace.id);
@@ -212,6 +209,10 @@ impl HorizonApp {
                 Some(WorkspaceAction::ArrangeLayout(layout)) => {
                     focus_workspace = Some(workspace.id);
                     arrange_workspace = Some((workspace.id, layout));
+                }
+                Some(WorkspaceAction::SetPlace(place)) => {
+                    focus_workspace = Some(workspace.id);
+                    set_workspace_place = Some((workspace.id, place));
                 }
                 Some(WorkspaceAction::Detach) => {
                     focus_workspace = Some(workspace.id);
@@ -275,8 +276,16 @@ impl HorizonApp {
         {
             self.mark_runtime_dirty();
         }
+        if context_menu_open {
+            self.maybe_start_remote_hosts_refresh(ctx);
+        }
         if let Some((workspace_id, layout)) = arrange_workspace {
             self.board.arrange_workspace(workspace_id, layout);
+            self.mark_runtime_dirty();
+        }
+        if let Some((workspace_id, place)) = set_workspace_place
+            && self.board.set_workspace_place(workspace_id, place)
+        {
             self.mark_runtime_dirty();
         }
         if let Some(workspace_id) = close_workspace_panels {
@@ -358,7 +367,10 @@ impl HorizonApp {
 
                 let label_canvas_rect = Rect::from_min_size(
                     workspace_canvas_rect.min + Vec2::new(14.0, 12.0),
-                    Vec2::new(workspace_label_width(&workspace.name), WS_LABEL_HEIGHT),
+                    Vec2::new(
+                        workspace_label_width(&workspace.name, workspace.place.machine()),
+                        WS_LABEL_HEIGHT,
+                    ),
                 );
                 let label_screen_rect = Rect::from_min_size(
                     self.canvas_to_screen(canvas_rect, label_canvas_rect.min),
@@ -372,6 +384,7 @@ impl HorizonApp {
                 Some(WorkspaceVisual {
                     id: workspace.id,
                     name: workspace.name.clone(),
+                    place: workspace.place.clone(),
                     color,
                     canvas_rect: workspace_canvas_rect,
                     screen_rect,
@@ -452,6 +465,7 @@ mod tests {
         WorkspaceVisual {
             id: WorkspaceId(1),
             name: "Alpha".to_string(),
+            place: horizon_core::WorkspacePlace::Local,
             color: Color32::WHITE,
             canvas_rect: rect,
             screen_rect: rect,

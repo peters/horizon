@@ -1,5 +1,6 @@
 use egui::emath::TSTransform;
 use egui::{Context, CursorIcon, Id, Pos2, Rect, Sense, Vec2};
+use horizon_core::RemoteHostCatalog;
 
 use crate::app::panels::show_inline_rename_editor;
 use crate::app::{RenameEditAction, util::OverlayExclusion};
@@ -12,15 +13,20 @@ use super::toolbar::{
 };
 use super::{WorkspaceInteraction, WorkspaceVisual};
 
+pub(super) struct WorkspaceRenderScope<'a> {
+    pub(super) catalog: &'a RemoteHostCatalog,
+    pub(super) overlay_zones: &'a OverlayExclusion,
+    pub(super) show_layout_toolbar: bool,
+    pub(super) canvas_transform: TSTransform,
+    pub(super) canvas_clip_rect: Rect,
+}
+
 #[profiling::function]
 pub(super) fn render_workspace_visual(
     ctx: &Context,
     workspace: &WorkspaceVisual,
     rename_buffer: Option<&mut String>,
-    overlay_zones: &OverlayExclusion,
-    show_layout_toolbar: bool,
-    canvas_transform: TSTransform,
-    canvas_clip_rect: Rect,
+    scope: &WorkspaceRenderScope<'_>,
 ) -> WorkspaceInteraction {
     let is_renaming = rename_buffer.is_some();
 
@@ -30,7 +36,7 @@ pub(super) fn render_workspace_visual(
         .interactable(false)
         .order(egui::Order::Background)
         .show(ctx, |ui| {
-            apply_canvas_transform(ui, canvas_transform, canvas_clip_rect);
+            apply_canvas_transform(ui, scope.canvas_transform, scope.canvas_clip_rect);
             let (rect, _) = ui.allocate_exact_size(workspace.canvas_rect.size(), Sense::hover());
             paint_workspace_frame(ui, rect, workspace.color, workspace.is_active);
 
@@ -46,6 +52,7 @@ pub(super) fn render_workspace_visual(
             drag_stopped: false,
             start_rename: false,
             rename_action: RenameEditAction::None,
+            context_menu_open: false,
             action: None,
         };
     }
@@ -55,7 +62,7 @@ pub(super) fn render_workspace_visual(
         .constrain(false)
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
-            apply_canvas_transform(ui, canvas_transform, canvas_clip_rect);
+            apply_canvas_transform(ui, scope.canvas_transform, scope.canvas_clip_rect);
             let (rect, _) = ui.allocate_exact_size(workspace.label_canvas_rect.size(), Sense::hover());
             let label_response = ui.interact(
                 rect,
@@ -79,6 +86,7 @@ pub(super) fn render_workspace_visual(
                         buffer,
                         egui::FontId::proportional(12.5),
                     ),
+                    context_menu_open: false,
                     action: None,
                 }
             } else {
@@ -90,15 +98,7 @@ pub(super) fn render_workspace_visual(
                     });
                 }
 
-                paint_workspace_label(
-                    ui,
-                    rect,
-                    &workspace.name,
-                    workspace.color,
-                    workspace.is_active,
-                    label_response.hovered(),
-                    label_response.dragged(),
-                );
+                paint_workspace_label(ui, rect, workspace, label_response.hovered(), label_response.dragged());
 
                 let mut interaction = WorkspaceInteraction {
                     activate_workspace: label_response.clicked() || label_response.drag_started(),
@@ -106,21 +106,23 @@ pub(super) fn render_workspace_visual(
                     drag_stopped: label_response.drag_stopped(),
                     start_rename: label_response.double_clicked(),
                     rename_action: RenameEditAction::None,
+                    context_menu_open: false,
                     action: None,
                 };
-                show_workspace_context_menu(&label_response, workspace, &mut interaction);
+                show_workspace_context_menu(&label_response, workspace, scope.catalog, &mut interaction);
                 interaction
             }
         })
         .inner;
 
-    if show_layout_toolbar
+    if scope.show_layout_toolbar
         && !is_renaming
         && interaction.action.is_none()
         && should_show_workspace_layout_toolbar(workspace)
-        && !overlay_zones.intersects(workspace.toolbar_screen_rect)
+        && !scope.overlay_zones.intersects(workspace.toolbar_screen_rect)
     {
-        interaction.action = render_workspace_layout_toolbar(ctx, workspace, canvas_transform, canvas_clip_rect);
+        interaction.action =
+            render_workspace_layout_toolbar(ctx, workspace, scope.canvas_transform, scope.canvas_clip_rect);
     }
 
     interaction

@@ -38,7 +38,14 @@ fn panel_restore_options(
 ) -> PanelOptions {
     let mut options = panel_state.to_panel_options(browser_config);
     options.transcript_root = transcript_root.map(Path::to_path_buf);
-    options.restore_as_disconnected_snapshot = transcript_root.is_some() && panel_state.kind == PanelKind::Ssh;
+    let attaches_tmux = crate::place::attaches_a_tmux_session(
+        panel_state
+            .ssh_connection
+            .as_ref()
+            .and_then(|conn| conn.remote_command.as_deref()),
+    );
+    options.restore_as_disconnected_snapshot =
+        transcript_root.is_some() && panel_state.kind == PanelKind::Ssh && !attaches_tmux;
     options
 }
 

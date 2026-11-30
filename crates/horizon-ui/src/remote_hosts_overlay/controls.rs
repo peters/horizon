@@ -7,20 +7,72 @@ use crate::theme;
 
 const MODE_BUTTON_SIZE: Vec2 = Vec2::new(44.0, 22.0);
 const DESTINATION_WIDTH: f32 = 190.0;
-const ROW_MENU_WIDTH: f32 = 200.0;
+const ROW_MENU_WIDTH: f32 = 220.0;
+
+/// Built-in 1-click `tmux` presets offered from a host row's context menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteTmuxPreset {
+    Shell,
+    Claude,
+    Codex,
+}
+
+impl RemoteTmuxPreset {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Shell => "Shell",
+            Self::Claude => "Claude Code",
+            Self::Codex => "Codex",
+        }
+    }
+
+    #[must_use]
+    pub const fn menu_label(self) -> &'static str {
+        match self {
+            Self::Shell => "Open tmux Shell",
+            Self::Claude => "Open Claude Code in tmux",
+            Self::Codex => "Open Codex in tmux",
+        }
+    }
+
+    #[must_use]
+    pub const fn panel_kind(self) -> horizon_core::PanelKind {
+        match self {
+            Self::Shell => horizon_core::PanelKind::Shell,
+            Self::Claude => horizon_core::PanelKind::Claude,
+            Self::Codex => horizon_core::PanelKind::Codex,
+        }
+    }
+
+    #[must_use]
+    pub const fn default_command(self) -> Option<&'static str> {
+        match self {
+            Self::Shell => None,
+            Self::Claude => Some("claude"),
+            Self::Codex => Some("codex"),
+        }
+    }
+}
 
 /// What a host row's context menu can do; the destination is the header's choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowMenuChoice {
     Open(RemoteConnectMode),
+    OpenTmux(RemoteTmuxPreset),
+    PlaceWorkspace,
     /// Store the host as a preset so any workspace can add it later.
     SaveShortcut(RemoteConnectMode),
 }
 
 impl RowMenuChoice {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 8] = [
         Self::Open(RemoteConnectMode::Ssh),
         Self::Open(RemoteConnectMode::Vnc),
+        Self::OpenTmux(RemoteTmuxPreset::Shell),
+        Self::OpenTmux(RemoteTmuxPreset::Claude),
+        Self::OpenTmux(RemoteTmuxPreset::Codex),
+        Self::PlaceWorkspace,
         Self::SaveShortcut(RemoteConnectMode::Ssh),
         Self::SaveShortcut(RemoteConnectMode::Vnc),
     ];
@@ -29,6 +81,8 @@ impl RowMenuChoice {
         match self {
             Self::Open(RemoteConnectMode::Ssh) => "Open over SSH",
             Self::Open(RemoteConnectMode::Vnc) => "Open over VNC",
+            Self::OpenTmux(preset) => preset.menu_label(),
+            Self::PlaceWorkspace => "Place workspace here",
             Self::SaveShortcut(RemoteConnectMode::Ssh) => "Save SSH shortcut",
             Self::SaveShortcut(RemoteConnectMode::Vnc) => "Save VNC shortcut",
         }
@@ -37,6 +91,8 @@ impl RowMenuChoice {
     const fn hint(self) -> &'static str {
         match self {
             Self::Open(_) => "Opens in the workspace picked in the header",
+            Self::OpenTmux(_) => "Opens a persistent tmux session on the host with auto-reconnect",
+            Self::PlaceWorkspace => "Places the destination workspace on this machine so new panels open in tmux",
             Self::SaveShortcut(_) => "Adds a preset; the command palette can then create it in any workspace",
         }
     }
@@ -77,7 +133,10 @@ pub(super) fn render_row_menu(ui: &Ui, row: &Response, parts: &[&Response]) -> O
     show_card_popup(ui, popup, row.layer_id, |ui| {
         let mut picked = None;
         for choice in RowMenuChoice::ALL {
-            if matches!(choice, RowMenuChoice::SaveShortcut(RemoteConnectMode::Ssh)) {
+            if matches!(
+                choice,
+                RowMenuChoice::OpenTmux(RemoteTmuxPreset::Shell) | RowMenuChoice::SaveShortcut(RemoteConnectMode::Ssh)
+            ) {
                 ui.separator();
             }
             if ui.button(choice.label()).on_hover_text(choice.hint()).clicked() {
@@ -292,14 +351,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn row_menu_lists_open_and_save_for_both_modes() {
+    fn row_menu_lists_open_tmux_place_and_save_for_both_modes() {
         assert_eq!(
             RowMenuChoice::ALL.map(RowMenuChoice::label),
             [
                 "Open over SSH",
                 "Open over VNC",
+                "Open tmux Shell",
+                "Open Claude Code in tmux",
+                "Open Codex in tmux",
+                "Place workspace here",
                 "Save SSH shortcut",
-                "Save VNC shortcut"
+                "Save VNC shortcut",
             ]
         );
     }
