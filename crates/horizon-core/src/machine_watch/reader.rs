@@ -97,7 +97,12 @@ pub(super) fn run(
             attempts = 0;
         }
         attempts = attempts.saturating_add(1);
-        shared.set_link(machine, link_after_exit(refusal));
+        let next_link = link_after_exit(refusal);
+        shared.set_link(machine, next_link);
+        if matches!(next_link, MachineWatchLink::Refused(_)) {
+            tracing::debug!(machine, ?refusal, "stopping machine watcher after SSH refusal");
+            return;
+        }
 
         match stop.recv_timeout(delay(attempts)) {
             Ok(()) | Err(RecvTimeoutError::Disconnected) => return,

@@ -157,3 +157,60 @@ exit 255
     watch.stop_all();
     assert_eq!(watch.active_reader_count(), 0);
 }
+
+#[test]
+fn permanent_ssh_refusal_stops_retrying_until_explicit_retry() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let attempts_path = temp.path().join("attempts");
+    let allow_path = temp.path().join("allow");
+    let script = write_script(
+        temp.path(),
+        "refuse-then-allow.sh",
+        &format!(
+            r"#!/bin/sh
+cat >/dev/null
+printf 'x' >> '{attempts}'
+if [ ! -f '{allow}' ]; then
+  printf 'Host key verification failed.\n' >&2
+  exit 255
+fi
+printf 'HZ\t1\nS\tbuild\nP\t%%0\tbuild\tsh\t/workspace\tbuild\t\nZ\n'
+exec sleep 30
+",
+            attempts = attempts_path.display(),
+            allow = allow_path.display(),
+        ),
+    );
+
+    let watch = MachineWatch::with_program_and_delay(script, fast_delay);
+    watch.reconcile_targets(&[dummy_target("gpu-box")], true);
+
+    wait_until("classified as HostNotTrusted", || {
+        watch.snapshot().machine("gpu-box").map(|m| m.link)
+            == Some(MachineWatchLink::Refused(WatchRefusal::HostNotTrusted))
+    });
+
+    // Wait well past multiple `fast_delay` intervals (25ms) to prove the reader
+    // exited and did not hammer `ssh` after a permanent refusal.
+    std::thread::sleep(Duration::from_millis(200));
+    let attempts = std::fs::read_to_string(&attempts_path).expect("attempts file");
+    assert_eq!(
+        attempts.len(),
+        1,
+        "permanent SSH refusal must stop after 1 attempt instead of retrying"
+    );
+
+    // Once trusted, explicit `retry_machine` starts a fresh reader that connects.
+    std::fs::write(&allow_path, b"ok").expect("allow file");
+    assert!(watch.retry_machine("gpu-box"));
+    wait_until("reconnects after retry_machine", || {
+        watch.snapshot().machine("gpu-box").map(|m| m.link) == Some(MachineWatchLink::Connected)
+    });
+    assert!(
+        !watch.retry_machine("gpu-box"),
+        "retry_machine must not interrupt a live reader"
+    );
+
+    watch.stop_all();
+    assert_eq!(watch.active_reader_count(), 0);
+}

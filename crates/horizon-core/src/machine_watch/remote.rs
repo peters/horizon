@@ -29,6 +29,18 @@ pub const REMOTE_TEXT: &str = r#"V=1
 FAST=2
 SLOW=30
 tm() { tmux -u ${HORIZON_MACHINE_WATCH_TMUX_SOCKET:+-L "$HORIZON_MACHINE_WATCH_TMUX_SOCKET" -f /dev/null} "$@"; }
+cap() {
+  out=$(LC_ALL=C printf '%.*s' "$1" "$2")
+  [ "$out" = "$2" ] && return 0
+  _n=0
+  while [ -n "$out" ] && [ "$_n" -lt 4 ]; do
+    set -f; set -- $(LC_ALL=C printf '%s' "$out" | LC_ALL=C tail -c 1 | od -An -tu1); set +f
+    [ -n "${1:-}" ] && [ "$1" -ge 128 ] || break
+    out=$(LC_ALL=C printf '%s\n' "$out" | LC_ALL=C sed 's/.$//')
+    _n=$((_n + 1))
+    [ "$1" -ge 192 ] && break
+  done
+}
 terminal() {
   case $1 in /dev/*) ;; *) return 0 ;; esac
   ps -t "$1" -o args= 2>/dev/null | {
@@ -37,7 +49,8 @@ terminal() {
     for v in "$c" "$b" "$a"; do
       [ -n "$v" ] || continue
       set -f; set -- $v; set +f
-      printf 'A\t%s\t%s\n' "$p" "$*"
+      cap 64 "$p"; _p=$out; cap 1024 "$*"
+      printf 'A\t%s\t%s\n' "$_p" "$out"
     done
   }
 }
@@ -51,7 +64,9 @@ pane() {
   set -f
   set -- $s; s=$*; set -- $c; c=$*; set -- $d; d=$*; set -- $t; t=$*; set -- $r; r=$*
   set +f
-  printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$s" "$c" "$d" "$t" "$r"
+  cap 64 "$p"; _p=$out; cap 128 "$s"; _s=$out; cap 128 "$c"; _c=$out
+  cap 512 "$d"; _d=$out; cap 512 "$t"; _t=$out; cap 64 "$r"
+  printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_p" "$_s" "$_c" "$_d" "$_t" "$out"
   lc=$(printf '%s' "$c" | tr 'A-Z' 'a-z')
   case " sh bash dash zsh ksh fish node nodejs deno bun python python3 ruby perl php java env " in
     *" $lc "*) terminal "$(tm display-message -p -t "$p" '#{pane_tty}' 2>/dev/null)" ;;
@@ -61,7 +76,11 @@ pane() {
     while IFS= read -r l; do
       set -f; set -- $l; set +f; r1=$r2; r2=$r3; r3=$r4; r4=$r5; r5=$r6; r6=$*
     done
-    for v in "$r1" "$r2" "$r3" "$r4" "$r5" "$r6"; do [ -n "$v" ] && printf 'R\t%s\t%s\n' "$p" "$v"; done
+    for v in "$r1" "$r2" "$r3" "$r4" "$r5" "$r6"; do
+      [ -n "$v" ] || continue
+      cap 64 "$p"; _p=$out; cap 512 "$v"
+      printf 'R\t%s\t%s\n' "$_p" "$out"
+    done
   }
 }
 report() {
@@ -76,7 +95,8 @@ report() {
         set -f; set -- $s; set +f; s=$*
         [ -n "$s" ] || continue
         i=$((i + 1)); [ "$i" -le 64 ] || break
-        printf 'S\t%s\n' "$s"
+        cap 128 "$s"
+        printf 'S\t%s\n' "$out"
       done
     }
     i=0

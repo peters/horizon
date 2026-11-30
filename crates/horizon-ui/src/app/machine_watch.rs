@@ -19,12 +19,12 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::machine_watch::{
-    AgentPrograms, MachineWatch, MachineWatchSnapshot, STOP_TIMEOUT, WatchedAgentState, attach_session_options,
-    extract_attached_tmux_session,
+    AgentPrograms, MachineWatch, MachineWatchLink, MachineWatchSnapshot, STOP_TIMEOUT, WatchedAgentState,
+    attach_session_options, extract_attached_tmux_session,
 };
 use horizon_core::machines_file::validate_session_name;
 use horizon_core::notify::ChangeKind;
-use horizon_core::{Panel, PanelId, PanelKind, RemoteHost, RemoteHostCatalog};
+use horizon_core::{Panel, PanelId, PanelKind, RemoteHost, RemoteHostCatalog, SshConnectionStatus};
 
 use super::HorizonApp;
 
@@ -32,6 +32,7 @@ const WORKER_JOIN_POLL: Duration = Duration::from_millis(10);
 
 enum ReconcileCommand {
     Reconcile { hosts: Vec<RemoteHost>, enabled: bool },
+    Retry { machine: String },
     Stop,
 }
 
@@ -47,22 +48,36 @@ impl ReconcileWorker {
             .name("machine-watch-ctrl".to_owned())
             .spawn(move || {
                 while let Ok(first) = rx.recv() {
-                    let mut latest = first;
-                    // Coalesce bursty catalog/settings updates to the latest target set.
-                    while let Ok(newer) = rx.try_recv() {
-                        latest = newer;
-                        if matches!(latest, ReconcileCommand::Stop) {
-                            break;
+                    let mut latest_reconcile: Option<(Vec<RemoteHost>, bool)> = None;
+                    let mut retries: BTreeSet<String> = BTreeSet::new();
+                    let mut should_stop = false;
+
+                    let mut next_cmd = Some(first);
+                    while let Some(command) = next_cmd.take() {
+                        match command {
+                            ReconcileCommand::Reconcile { hosts, enabled } => {
+                                latest_reconcile = Some((hosts, enabled));
+                            }
+                            ReconcileCommand::Retry { machine } => {
+                                retries.insert(machine);
+                            }
+                            ReconcileCommand::Stop => {
+                                should_stop = true;
+                                break;
+                            }
                         }
+                        // Coalesce bursty catalog/settings updates to the latest target set.
+                        next_cmd = rx.try_recv().ok();
                     }
-                    match latest {
-                        ReconcileCommand::Reconcile { hosts, enabled } => {
-                            watch.reconcile_hosts(&hosts, enabled);
-                        }
-                        ReconcileCommand::Stop => {
-                            watch.stop_all();
-                            return;
-                        }
+                    if should_stop {
+                        watch.stop_all();
+                        return;
+                    }
+                    if let Some((hosts, enabled)) = latest_reconcile {
+                        watch.reconcile_hosts(&hosts, enabled);
+                    }
+                    for machine in retries {
+                        let _ = watch.retry_machine(&machine);
                     }
                 }
                 watch.stop_all();
@@ -119,6 +134,8 @@ pub(in crate::app) struct MachineWatchController {
     /// across transient `Offline`/`Connecting` drops to prevent duplicate
     /// desktop notifications on reconnect.
     last_agent_states: BTreeMap<(String, String), WatchedAgentState>,
+    /// Refused machines already retried once after an interactive SSH panel connected.
+    retried_refusals: BTreeSet<String>,
     reconciled: Option<u64>,
     programs: Option<u64>,
     wake_installed: bool,
@@ -133,6 +150,7 @@ impl Default for MachineWatchController {
             watch,
             snapshot,
             last_agent_states: BTreeMap::new(),
+            retried_refusals: BTreeSet::new(),
             reconciled: None,
             programs: None,
             wake_installed: false,
@@ -149,6 +167,7 @@ impl MachineWatchController {
             watch,
             snapshot,
             last_agent_states: BTreeMap::new(),
+            retried_refusals: BTreeSet::new(),
             reconciled: None,
             programs: None,
             wake_installed: false,
@@ -204,6 +223,48 @@ impl HorizonApp {
                 self.note_panel_changes(transitions, ctx);
             }
             self.machine_watch.snapshot = next;
+        }
+        self.retry_refused_machines_after_ssh_connect();
+    }
+
+    fn retry_refused_machines_after_ssh_connect(&mut self) {
+        let still_refused: BTreeSet<String> = self
+            .machine_watch
+            .snapshot
+            .machines
+            .iter()
+            .filter(|entry| matches!(entry.link, MachineWatchLink::Refused(_)))
+            .map(|entry| entry.machine.clone())
+            .collect();
+        self.machine_watch
+            .retried_refusals
+            .retain(|machine| still_refused.contains(machine));
+        if still_refused.is_empty() {
+            return;
+        }
+
+        let to_retry: Vec<String> = still_refused
+            .into_iter()
+            .filter(|machine| {
+                !self.machine_watch.retried_refusals.contains(machine)
+                    && self.board.panels.iter().any(|panel| {
+                        panel.kind == PanelKind::Ssh
+                            && panel.ssh_status() == Some(SshConnectionStatus::Connected)
+                            && panel.machine().is_some_and(|held| held.eq_ignore_ascii_case(machine))
+                    })
+            })
+            .collect();
+        if to_retry.is_empty() {
+            return;
+        }
+
+        let worker = self.machine_watch.worker.get_or_insert_with(|| {
+            ReconcileWorker::spawn(Arc::clone(&self.machine_watch.watch))
+                .unwrap_or_else(|| ReconcileWorker { tx: None, handle: None })
+        });
+        for machine in to_retry {
+            self.machine_watch.retried_refusals.insert(machine.clone());
+            worker.send(ReconcileCommand::Retry { machine });
         }
     }
 

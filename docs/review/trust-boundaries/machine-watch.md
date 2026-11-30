@@ -76,7 +76,10 @@ notification sanitization and rate limits stay under
 - **Standard error of `ssh` stays bounded to `MAX_REFUSAL_BYTES` (`1024`).**
   The reader keeps at most the last `1024` bytes of stderr to classify
   `WatchRefusal` (`HostKeyChanged`, `HostNotTrusted`, `AuthFailed`, `Other`),
-  then discards the text. No log line quotes raw `ssh` stderr.
+  then discards the text. No log line quotes raw `ssh` stderr. Permanent SSH
+  refusals (`HostNotTrusted`, `HostKeyChanged`, `AuthFailed`) stop automatic
+  retries until the machine configuration changes or a local SSH panel connects
+  to that machine.
 
 ## What the window does with watched sessions
 

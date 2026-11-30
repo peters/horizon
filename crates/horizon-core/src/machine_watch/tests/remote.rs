@@ -177,3 +177,113 @@ fn extracts_any_validated_attached_tmux_session_and_builds_non_destructive_attac
     assert!(attaches_a_tmux_session(conn.remote_command.as_deref()));
     assert!(attach_session_options(&host, "Bad Name").is_err());
 }
+
+#[cfg(unix)]
+fn write_mock_overlong_tools(bin_dir: &Path, long_classpath: &str, long_utf8_row: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let ps_path = bin_dir.join("ps");
+    std::fs::write(
+        &ps_path,
+        format!(
+            "#!/bin/sh\nprintf 'java -cp /opt/{long_classpath} AppMain\\n'\n\
+             printf 'node /usr/local/bin/codex\\n'\n"
+        ),
+    )
+    .expect("write mock ps");
+    std::fs::set_permissions(&ps_path, std::fs::Permissions::from_mode(0o755)).expect("chmod ps");
+
+    let tmux_path = bin_dir.join("tmux");
+    std::fs::write(
+        &tmux_path,
+        format!(
+            r#"#!/bin/sh
+if [ "$1" = "-u" ]; then shift; fi
+case "$1" in
+  list-panes) printf '%%0\n%%1\n' ;;
+  list-sessions) printf 'jvm-app\nbuild\n' ;;
+  display-message)
+    pane=$3; fmt=$4
+    case "$pane:$fmt" in
+      '%0:#{{session_name}}') printf 'jvm-app\n' ;;
+      '%0:#{{pane_current_command}}') printf 'java\n' ;;
+      '%0:#{{pane_current_path}}') printf '/workspace/jvm\n' ;;
+      '%0:#{{pane_title}}') printf 'jvm\n' ;;
+      '%0:#{{@horizon_state}}') printf '\n' ;;
+      '%0:#{{pane_tty}}') printf '/dev/pts/1\n' ;;
+      '%1:#{{session_name}}') printf 'build\n' ;;
+      '%1:#{{pane_current_command}}') printf 'sh\n' ;;
+      '%1:#{{pane_current_path}}') printf '/workspace/build\n' ;;
+      '%1:#{{pane_title}}') printf 'build\n' ;;
+      '%1:#{{@horizon_state}}') printf '\n' ;;
+      '%1:#{{pane_tty}}') printf '/dev/pts/2\n' ;;
+    esac
+    ;;
+  capture-pane) printf '%s\n' '{long_utf8_row}' ;;
+esac
+"#
+        ),
+    )
+    .expect("write mock tmux");
+    std::fs::set_permissions(&tmux_path, std::fs::Permissions::from_mode(0o755)).expect("chmod tmux");
+}
+
+#[cfg(unix)]
+#[test]
+fn remote_text_caps_overlong_command_lines_and_utf8_rows_without_dropping_report() {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::process::{Command, Stdio};
+
+    use crate::machine_watch::{AgentPrograms, MAX_LINE_BYTES, MachineModel, parse_report};
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let bin_dir = temp.path().join("bin");
+    std::fs::create_dir_all(&bin_dir).expect("bin dir");
+    write_mock_overlong_tools(&bin_dir, &"a".repeat(MAX_LINE_BYTES + 4096), &"\u{2500}".repeat(200));
+
+    let path_env = format!("{}:{}", bin_dir.display(), std::env::var("PATH").unwrap_or_default());
+    let mut child = Command::new("sh")
+        .env("PATH", path_env)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn sh");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(REMOTE_TEXT.as_bytes())
+        .expect("write REMOTE_TEXT");
+
+    let mut reader = BufReader::new(child.stdout.take().expect("stdout"));
+    let mut report_lines: Vec<Vec<u8>> = Vec::new();
+    loop {
+        let mut buf = Vec::new();
+        let n = reader.read_until(b'\n', &mut buf).expect("read report line");
+        assert!(n > 0, "unexpected EOF before Z terminator");
+        if buf.last() == Some(&b'\n') {
+            buf.pop();
+        }
+        assert!(
+            buf.len() <= MAX_LINE_BYTES,
+            "REMOTE_TEXT emitted overlong line ({} bytes > {MAX_LINE_BYTES})",
+            buf.len()
+        );
+        let done = buf.as_slice() == b"Z";
+        report_lines.push(buf);
+        if done {
+            break;
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+
+    let parsed = parse_report(&report_lines).expect("capped REMOTE_TEXT report must parse cleanly");
+    assert_eq!(parsed.sessions, vec!["jvm-app", "build"]);
+    let mut model = MachineModel::new("gpu-box");
+    model.observe_report(&parsed, &AgentPrograms::builtin());
+    let sessions = model.sessions();
+    let names: Vec<&str> = sessions.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, vec!["build", "jvm-app"]);
+}
