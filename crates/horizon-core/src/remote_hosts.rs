@@ -339,10 +339,22 @@ fn build_remote_host_catalog_with_machines(
     seed_registered_machine_hosts(registered_machines, home_dir, &mut hosts, &mut indices_by_target);
 
     for discovered in ssh_hosts {
-        if hosts
+        if let Some(existing_idx) = hosts
             .iter()
-            .any(|existing| existing.label.eq_ignore_ascii_case(&discovered.alias))
+            .position(|existing| existing.label.eq_ignore_ascii_case(&discovered.alias))
         {
+            hosts[existing_idx].sources.ssh_config = true;
+            if hosts[existing_idx]
+                .ssh_connection
+                .host
+                .eq_ignore_ascii_case(&discovered.alias)
+            {
+                let discovered_target = normalized_host_key(&discovered.connection.host);
+                let indices = indices_by_target.entry(discovered_target).or_default();
+                if !indices.contains(&existing_idx) {
+                    indices.push(existing_idx);
+                }
+            }
             continue;
         }
         let index = hosts.len();
@@ -942,6 +954,55 @@ mod tests {
             }],
         );
         assert_eq!(summaries[0].connecting_count, 1);
+    }
+
+    #[test]
+    fn pinned_ssh_config_alias_keeps_ssh_config_and_tailscale_enrichment() {
+        let machine = crate::machines_file::parse_registered_machines(br#"[{"name":"dev-box","host":"dev-box"}]"#)
+            .expect("machine")
+            .remove(0);
+        let catalog = super::build_remote_host_catalog_with_machines(
+            vec![machine],
+            None,
+            vec![DiscoveredSshHost {
+                alias: "dev-box".to_string(),
+                connection: SshConnection {
+                    host: "10.0.0.5".to_string(),
+                    user: Some("ubuntu".to_string()),
+                    port: Some(2222),
+                    proxy_jump: Some("bastion".to_string()),
+                    identity_file: Some("~/.ssh/dev_ed25519".to_string()),
+                    ..SshConnection::default()
+                },
+            }],
+            vec![TailscaleNode {
+                label: "dev-node".to_string(),
+                target_host: "10.0.0.5".to_string(),
+                status: RemoteHostStatus::Online,
+                last_seen_secs: None,
+                os: Some("linux".to_string()),
+                hostname: Some("dev-host".to_string()),
+                tags: vec!["gpu".to_string()],
+                ips: vec!["10.0.0.5".to_string()],
+            }],
+        );
+        assert_eq!(catalog.hosts.len(), 1);
+        let host = catalog.find("dev-box").expect("dev-box found");
+        assert_eq!(host.ssh_connection.host, "dev-box");
+        assert_eq!(host.ssh_connection.identity_file, None);
+        assert!(
+            !host
+                .ssh_connection
+                .extra_args
+                .iter()
+                .any(|arg| arg.contains("IdentityAgent=none"))
+        );
+        assert!(host.sources.machines_file);
+        assert!(host.sources.ssh_config);
+        assert!(host.sources.tailscale);
+        assert_eq!(host.sources.label(), "Machine");
+        assert_eq!(host.status, RemoteHostStatus::Online);
+        assert_eq!(host.ips, vec!["10.0.0.5".to_string()]);
     }
 
     fn remote_host(label: &str, ssh_connection: SshConnection) -> RemoteHost {

@@ -80,11 +80,16 @@ reconnect timers, sidebar machine actions, and `tmux` session cleanup.
    and `list` run atomically against `HorizonHome::machines_path()` with
    `live_host_notified: false`. When the startup session chooser is open, `open`
    refuses with `session_not_open`.
-4. **Pinned key isolation for `machines.json` entries.** When an entry sets
-   `identity_file`, `RegisteredMachine::to_ssh_connection` adds `-i <path>`,
-   `-o IdentitiesOnly=yes`, and `-o IdentityAgent=none` so `ssh` does not offer
-   other local agent keys. When `known_hosts_file` is set, it adds
-   `-o UserKnownHostsFile=<path>`.
+4. **Pinned key isolation and `~/.ssh/config` alias preservation.** When an
+   entry sets `identity_file`, `RegisteredMachine::to_ssh_connection` adds
+   `-i <path>`, `-o IdentitiesOnly=yes`, and `-o IdentityAgent=none` so `ssh`
+   does not offer other local agent keys. When `known_hosts_file` is set, it
+   adds `-o UserKnownHostsFile=<path>`. When **Pin to Machines** pins an
+   `~/.ssh/config` host, `remote_host_to_machine_patch` stores the validated
+   `~/.ssh/config` alias as `host`, omits non-overridden `~/.ssh/config` fields
+   so OpenSSH keeps `HostName`, `ProxyJump`, and agent options from that `Host`
+   block, and refuses non-alias `ProxyJump` or `RemoteCommand` entries instead
+   of dropping them.
 5. **Bounded reconnects and off-UI-thread I/O.** Catalog reads and queue claims
    and answers run on worker threads (`HostIo` and
    `spawn_remote_host_catalog_refresh`), never on the UI thread. `HostIo` also

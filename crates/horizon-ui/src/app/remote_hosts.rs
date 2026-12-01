@@ -260,7 +260,16 @@ impl HorizonApp {
         host: &horizon_core::RemoteHost,
         connection: horizon_core::SshConnection,
     ) {
-        let patch = remote_host_to_machine_patch(host, connection);
+        let patch = match remote_host_to_machine_patch(host, connection) {
+            Ok(patch) => patch,
+            Err(reason) => {
+                tracing::warn!(%reason, label = %host.label, "cannot pin remote host to machines.json");
+                if let Some(overlay) = self.remote_hosts_overlay.as_mut() {
+                    overlay.set_notice(format!("Could not pin \"{}\": {reason}", host.label));
+                }
+                return;
+            }
+        };
         if let Err(error) = horizon_core::machines_file::validate_registered_machine_patch(&patch) {
             tracing::warn!(%error, label = %host.label, "cannot pin remote host with invalid machine fields");
             if let Some(overlay) = self.remote_hosts_overlay.as_mut() {
@@ -375,24 +384,59 @@ impl HorizonApp {
 fn remote_host_to_machine_patch(
     host: &horizon_core::RemoteHost,
     connection: horizon_core::SshConnection,
-) -> horizon_core::machines_file::RegisteredMachinePatch {
+) -> std::result::Result<horizon_core::machines_file::RegisteredMachinePatch, String> {
     let known_hosts_file = connection.extra_args.windows(2).find_map(|pair| {
         (pair[0] == "-o")
             .then(|| pair[1].strip_prefix("UserKnownHostsFile=").map(str::to_owned))
             .flatten()
     });
+    let (target_host, user, port, identity_file) =
+        if host.sources.ssh_config && connection.host == host.ssh_connection.host {
+            let alias = horizon_core::machines_file::validate_ssh_host(&host.label).map_err(|err| err.to_string())?;
+            let user_override = (connection.user != host.ssh_connection.user)
+                .then_some(connection.user)
+                .flatten();
+            let port_override = (connection.port != host.ssh_connection.port)
+                .then_some(connection.port)
+                .flatten();
+            let key_override = (connection.identity_file != host.ssh_connection.identity_file)
+                .then_some(connection.identity_file)
+                .flatten();
+            (alias, user_override, port_override, key_override)
+        } else {
+            if connection
+                .proxy_jump
+                .as_deref()
+                .is_some_and(|jump| !jump.trim().is_empty())
+            {
+                return Err("ProxyJump requires pinning an SSH config Host alias without host override".to_string());
+            }
+            if connection
+                .remote_command
+                .as_deref()
+                .is_some_and(|command| !command.trim().is_empty())
+            {
+                return Err("RemoteCommand cannot be stored in machines.json".to_string());
+            }
+            (
+                connection.host,
+                connection.user,
+                connection.port,
+                connection.identity_file,
+            )
+        };
     let facts = host.machine_facts.as_ref();
-    horizon_core::machines_file::RegisteredMachinePatch {
+    Ok(horizon_core::machines_file::RegisteredMachinePatch {
         name: host.label.clone(),
-        host: connection.host,
-        user: connection.user,
-        port: connection.port,
-        identity_file: connection.identity_file,
+        host: target_host,
+        user,
+        port,
+        identity_file,
         known_hosts_file,
         folder: host.default_folder.clone(),
         provider: facts.and_then(|info| info.provider.clone()),
         size: facts.and_then(|info| info.size.clone()),
         place: facts.and_then(|info| info.place.clone()),
         price_per_hour: facts.and_then(|info| info.price_per_hour.clone()),
-    }
+    })
 }
