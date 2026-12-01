@@ -52,7 +52,7 @@ impl Terminal {
     #[profiling::function]
     pub fn process_events(&mut self) -> bool {
         self.output_wake.note_read();
-        let mut had_events = false;
+        let mut had_events = self.sync_mirror_events();
         while let Ok(event) = self.event_rx.try_recv() {
             self.handle_event(event);
             had_events = true;

@@ -21,6 +21,10 @@ impl Terminal {
     }
 
     fn resize_with_policy(&mut self, rows: u16, cols: u16, cell_width: u16, cell_height: u16, immediate: bool) {
+        if self.sync_mirror.is_some() {
+            (self.cell_width, self.cell_height) = (cell_width.max(1), cell_height.max(1));
+            return;
+        }
         let rows = rows.max(1);
         let cols = cols.max(2);
         let cell_width = cell_width.max(1);
@@ -71,8 +75,8 @@ impl Terminal {
     fn send_pty_resize(&mut self) {
         self.pending_pty_resize = None;
         self.pty_resized = true;
-        let _ = self
-            .event_sender
+        let Some(sender) = &self.event_sender else { return };
+        let _ = sender
             .send(Msg::Resize(self.window_size()))
             .map_err(|error| tracing::debug!("failed to resize terminal PTY: {error}"));
     }

@@ -172,12 +172,19 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   draws no frame. `terminal/ansi_export.rs` owns `SyncTerminalHandle` and
   `GridScrollTracker` so background sync workers export bounded SGR scrollback
   batches and `ScreenSnapshot`s off the UI thread using the terminal grid itself
-  as the outbox.
-- `sync.rs` owns `SyncPublisherConfig`, `SyncNodeCatalog`, the non-blocking
-  `SyncPublisher` handle, `socket2` keepalive WebSocket handshakes, and jittered
-  exponential backoff, while `sync/publisher.rs` owns hub-watermark scrollback
-  export, `store_id` rollover resets, and deduplicated `ClientInput` /
-  `PromptAction` routing on the `horizon-sync-pub` thread.
+  as the outbox. `terminal/mirror.rs` owns `Terminal::spawn_synced_mirror` and
+  `SyncMirrorHandle` for PTY-less remote mirror terminals that converge from
+  `PanelMirrorState` and forward `RawBytes` input through a registered sink.
+- `sync.rs` owns `SyncPublisherConfig`, `SyncSubscriberConfig`,
+  `SyncSubscriberAuth`, `SyncNodeCatalog`, the non-blocking `SyncPublisher`
+  handle, `socket2` keepalive WebSocket handshakes, and jittered exponential
+  backoff. `sync/publisher.rs` owns hub-watermark scrollback export, `store_id`
+  rollover resets, and deduplicated `ClientInput` / `PromptAction` routing on the
+  `horizon-sync-pub` thread. `sync/cache.rs` owns `SyncSubscriberCache` (`0600`
+  per-row SQLite storage for cached boards, scrollback, screens, and durable
+  `InputOutbox` rows), and `sync/subscriber.rs` owns `SyncSubscriber` on the
+  `horizon-sync-sub` thread with visibility-scoped subscriptions, on-demand
+  scrollback paging, and weak-referenced `SyncMirrorHandle` updates.
 - Shared domain helpers belong here when both core and UI need them.
 - If a UI feature needs to reconstruct runtime state, sync template-backed
   workspace metadata, or format panel/workspace domain labels, prefer adding a

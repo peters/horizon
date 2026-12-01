@@ -1,0 +1,49 @@
+# Sync v2 Subscriber, SQLite Cache & Mirror Terminals (`horizon-core::sync`) Test Procedure
+
+Validates the off-UI-thread Sync v2 subscriber, single-use pairing code
+redemption, visibility-scoped `SetSubscription` streaming, PTY-less mirror
+terminals (`Terminal::spawn_synced_mirror`), private per-row SQLite cache,
+durable `InputOutbox` TTL expiry and deduplicated replay, on-demand dead-node
+scrollback paging, and `store_id` rollover resets across two live publisher nodes
+and an in-process `horizon-hub`.
+
+## Automated Verification
+
+```bash
+cargo fmt --all -- --check
+./scripts/check-maintainability.sh
+RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-core --test sync_subscriber_e2e --test sync_publisher_pty
+HORIZON_CI_SHARD=libs bash scripts/ci-cargo-test-shard.sh
+cargo clippy --locked --all-targets --features trace-profiling -- -D warnings
+cargo clippy --locked --workspace --lib --bins --examples -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
+cargo clippy --locked -p horizon-core --all-targets -- -W clippy::pedantic
+```
+
+## Scenarios Covered
+
+1. **Pairing-code redemption, multi-node board, and visibility-scoped mirrors (`sync_subscriber_e2e`):**
+   Starts two live `SyncPublisher` nodes (`node-a`, `node-b`) backed by real
+   `/bin/sh` PTYs against an in-process `horizon-hub` behind `FaultProxy`, redeems
+   a single-use pairing code over HTTP 101 into a persistent bearer token, verifies
+   `sub-cache.sqlite` is created with `0600` permissions, verifies subscribing only
+   to `node-a/pa-1` (`initial_catchup_lines = 10`) converges `term_a` while keeping
+   hidden `node-b/pb-1` unstreamed until added to `visible_panels`, and verifies
+   scrolled-up `display_offset` stays pinned during live appends.
+2. **Offline durable `InputOutbox`, TTL expiry, mirror input sink, and single execution:**
+   Severs the subscriber WebSocket via `FaultProxy`, verifies `board_summary()`
+   marks all nodes offline, enqueues a short-TTL `RawBytes` input (`80` ms) that
+   transitions to `InputOutcome::Expired` locally without ever executing on reconnect,
+   and enqueues `Terminal::write_input` mirror bytes plus stale and valid
+   `PromptAction` inputs (`30_000` ms TTL) that replay on reconnect with identical
+   `(device_id, input_seq)` values, returning `PromptStale` for the stale prompt
+   and executing valid `RawBytes` and `PromptAction` commands once on `node-a`'s PTY.
+3. **Node death isolation, offline SQLite cold-start hydration, dead-node paging, and `store_id` rollover:**
+   Stops `node-a` while `node-b` stays online (`node-a.online == false`,
+   `node-b.online == true`), starts a fresh `SyncSubscriber` from the existing
+   SQLite cache while the hub is unreachable so cached board and mirror terminal
+   state render immediately offline with `online == false`, reconnects while
+   `node-a` remains dead to page older scrollback (`0..base_before`) into both
+   `PanelMirrorState` and `term_a2` via `request_scrollback_page`, verifies
+   `DeviceRole::ViewAndApprove` rejects `RawBytes`, and connects against a second
+   hub with a new `store_id` to verify stale cached mirrors and attached
+   `SyncMirrorHandle`s clear atomically.

@@ -2,6 +2,7 @@ mod ansi_export;
 mod content;
 mod events;
 mod lifecycle;
+mod mirror;
 mod replay;
 mod resize;
 mod selection;
@@ -32,6 +33,8 @@ pub(crate) use self::ansi_export::GridScrollTracker;
 pub use self::ansi_export::SyncTerminalHandle;
 use self::events::PendingClipboard;
 pub use self::events::{ClipboardTarget, ClipboardWrite};
+pub(crate) use self::mirror::WeakMirrorHandle;
+pub use self::mirror::{SyncMirrorHandle, SyncMirrorInputSink};
 use self::replay::{ReplayRestoreState, drain_replay_events};
 #[cfg(test)]
 use self::resize::{queue_debounced_pty_resize, should_debounce_pty_resize};
@@ -206,7 +209,8 @@ pub struct Terminal {
     pub(crate) work_owner: Option<Arc<crate::agent_work::WorkOwner>>,
     output_wake: Arc<OutputWakeState>,
     term: Arc<FairMutex<Term<TerminalEventProxy>>>,
-    event_sender: EventLoopSender,
+    event_sender: Option<EventLoopSender>,
+    sync_mirror: Option<SyncMirrorHandle>,
     event_rx: mpsc::Receiver<Event>,
     event_loop_handle: Option<JoinHandle<(TerminalEventLoop, TerminalEventLoopState)>>,
     child_pid: Option<u32>,

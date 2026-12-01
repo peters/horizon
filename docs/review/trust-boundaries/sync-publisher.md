@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/terminal/ansi_export.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/terminal/ansi_export.rs"
 ---
 
 # Trust boundary of the sync node publisher

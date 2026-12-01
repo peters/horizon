@@ -431,6 +431,31 @@ guarantee that the code gives, and what the code does not guarantee.
   - Does not guarantee: built-in `wss://` TLS without an external tunnel,
     isolation against a compromised hub sending `RawBytes` to registered live
     PTYs, or clock-skew immunity on TTL checks.
+- [`sync-subscriber`](trust-boundaries/sync-subscriber.md) (added after this audit)
+  - Untrusted: HTTP upgrade headers and binary WebSocket frames from a sync hub
+    (`Welcome`, `BoardSummary`, `Ping`, `Pong`, `LineLogBatch`, `ScreenSnapshot`,
+    `ScrollbackPageResponse`, `InputAck`, `InputStatus`, `ProtocolError`) and
+    SQLite rows/blobs read back from `SyncSubscriberCache`.
+  - Guarantees: `SyncSubscriberConfig::validate` checks `ws://` URLs,
+    `validate_token_format`, `validate_sync_id`, non-zero timer bounds, and
+    explicit `DeviceRole` while redacting and zeroizing credentials and marking
+    auth/pairing headers sensitive (`set_sensitive(true)`); single-use pairing
+    redemption validates `X-Horizon-Device-Token` and switches to bearer auth
+    immediately after HTTP 101 without writing plaintext tokens to disk;
+    `SyncSubscriberCache::open` enforces private `0600` regular files, `WAL`
+    mode, `5_000` ms `busy_timeout`, `decode_and_sanitize_envelope` on stored
+    blobs, offline `online = false` clearing, atomic `Welcome.store_id` rollover
+    wipes, `MAX_PENDING_INPUTS_PER_DEVICE = 64`, `authorize_input_for_role`,
+    local TTL expiry before transmission, and `MAX_COMPLETED_RECORDS = 256`
+    pruning; `set_visible_panels` caps active subscriptions at
+    `MAX_SUBSCRIBED_PANELS = 64` and `request_scrollback_page` bounds
+    `MAX_PAGE_QUEUE = 64` and `MAX_SCROLLBACK_PAGE_LIMIT = 512`;
+    `Terminal::spawn_synced_mirror` runs with no PTY (`event_sender: None`,
+    `child_pid: None`), clamped grid dimensions, and `MODE_RESET_HEADER` resets
+    before `ansi::Processor` renders SGR-sanitized lines.
+  - Does not guarantee: built-in `wss://` TLS without an external tunnel,
+    isolation against another local process of the same OS user, or authenticity
+    beyond what the configured hub publishes.
 - [`window-wake`](trust-boundaries/window-wake.md)
   - Untrusted: every file and JSON field in `<home>/runtime/window-wake/`.
   - Guarantees: only `version = 1`, `verb = "show"`, and `requested_at_millis`

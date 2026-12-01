@@ -106,7 +106,7 @@ impl GridScrollTracker {
 pub struct SyncTerminalHandle {
     term: Arc<FairMutex<Term<TerminalEventProxy>>>,
     pub(crate) output_wake: Arc<OutputWakeState>,
-    sender: Arc<Mutex<EventLoopSender>>,
+    sender: Option<Arc<Mutex<EventLoopSender>>>,
     shutdown_complete: Arc<AtomicBool>,
     work_owner: Option<Arc<crate::agent_work::WorkOwner>>,
 }
@@ -125,10 +125,13 @@ impl SyncTerminalHandle {
         if bytes.is_empty() || !self.is_live() {
             return false;
         }
+        let Some(sender) = &self.sender else {
+            return false;
+        };
         if let Some(owner) = &self.work_owner {
             owner.note_input(bytes);
         }
-        let guard = self.sender.lock().unwrap_or_else(PoisonError::into_inner);
+        let guard = sender.lock().unwrap_or_else(PoisonError::into_inner);
         guard.send(Msg::Input(Cow::Owned(bytes.to_vec()))).is_ok()
     }
 
@@ -187,7 +190,7 @@ impl Terminal {
         SyncTerminalHandle {
             term: Arc::clone(&self.term),
             output_wake: Arc::clone(&self.output_wake),
-            sender: Arc::new(Mutex::new(self.event_sender.clone())),
+            sender: self.event_sender.clone().map(|s| Arc::new(Mutex::new(s))),
             shutdown_complete: Arc::clone(&self.shutdown_complete),
             work_owner: self.work_owner.clone(),
         }
