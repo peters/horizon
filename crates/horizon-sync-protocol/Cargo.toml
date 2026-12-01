@@ -1,0 +1,21 @@
+[package]
+name = "horizon-sync-protocol"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Binary protobuf v2 wire contract, SGR sanitization, and convergence reducers for Horizon Sync"
+
+[lints]
+workspace = true
+
+[dependencies]
+prost.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+[build-dependencies]
+prost-build.workspace = true
+protox.workspace = true

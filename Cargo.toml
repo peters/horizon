@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/horizon-browser-routines",
     "crates/horizon-core",
+    "crates/horizon-sync-protocol",
     "crates/horizon-terminal",
     "crates/horizon-ui",
     "crates/horizon-wayland",
@@ -35,6 +36,9 @@ horizon-terminal = { path = "crates/horizon-terminal", version = "0.2.7" }
 horizon-browser-routines = { path = "crates/horizon-browser-routines", version = "0.2.7" }
 horizon-core = { path = "crates/horizon-core", version = "0.2.7" }
 horizon-wayland = { path = "crates/horizon-wayland", version = "0.2.7" }
+prost = "0.14.6"
+prost-build = "0.14.6"
+protox = "0.10.0"
 browserctl-protocol = { git = "https://github.com/peters/browserctl.git", rev = "7ef662500ce9211cc95b127b80dfc0d01775a9ab" }
 browserctl-core = { git = "https://github.com/peters/browserctl.git", rev = "7ef662500ce9211cc95b127b80dfc0d01775a9ab" }
 browserctl-control = { git = "https://github.com/peters/browserctl.git", rev = "7ef662500ce9211cc95b127b80dfc0d01775a9ab" }
