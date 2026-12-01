@@ -1,4 +1,6 @@
-use crate::app::HorizonApp;
+use std::time::Instant;
+
+use crate::app::{HorizonApp, SLOW_OPERATION_WARN_THRESHOLD};
 use crate::dir_picker::{DirPicker, DirPickerPurpose};
 use horizon_core::{PanelId, PanelOptions, PanelResume, PanelTranscript, PlaceWorkspace, PresetConfig, WorkspaceId};
 
@@ -31,10 +33,28 @@ impl HorizonApp {
     ) -> horizon_core::Result<PanelId> {
         // The board gives a panel without a directory of its own the directory of
         // its workspace, on every path that creates one.
+        let started = Instant::now();
+        let kind = options.kind;
         normalize_new_panel_resume(&mut options);
         options.transcript_root.clone_from(&self.transcript_root);
         let options = self.placed_options(options, workspace_id)?;
-        self.board.create_panel(options, workspace_id)
+        let placed = Instant::now();
+        let result = self.board.create_panel(options, workspace_id);
+        let finished = Instant::now();
+        let total = finished.saturating_duration_since(started);
+        if total >= SLOW_OPERATION_WARN_THRESHOLD {
+            tracing::warn!(
+                total_ms = total.as_millis(),
+                place_ms = placed.saturating_duration_since(started).as_millis(),
+                spawn_ms = finished.saturating_duration_since(placed).as_millis(),
+                kind = ?kind,
+                workspace_id = workspace_id.0,
+                panel_count = self.board.panels.len(),
+                ok = result.is_ok(),
+                "slow panel creation"
+            );
+        }
+        result
     }
 
     pub(in crate::app) fn create_agent_child_panel(

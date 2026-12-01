@@ -28,7 +28,36 @@ mod teach;
 use egui::{Event, Pos2, TextureHandle, Ui};
 use horizon_core::browser::{BackendKind, BrowserButton, BrowserCommand, BrowserKey, BrowserModifiers};
 use horizon_core::{AppShortcuts, Panel};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+/// Shared flag read by a browser driver's event waker. Clears on drop so a
+/// closed or restarted panel's shutting-down driver thread stops requesting
+/// repaints, while keeping `BrowserUiState` free of a direct `Drop` impl so
+/// struct-update syntax continues to work.
+#[derive(Default)]
+struct BrowserDrawnFlag(Arc<AtomicBool>);
+
+impl BrowserDrawnFlag {
+    fn set(&self, drawn: bool) {
+        self.0.store(drawn, Ordering::Relaxed);
+    }
+
+    fn share(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.0)
+    }
+}
+
+impl Drop for BrowserDrawnFlag {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
 
 /// Per-panel UI state that must survive across frames.
 #[allow(clippy::struct_excessive_bools)] // independent per-concern panel flags
@@ -93,9 +122,25 @@ pub struct BrowserUiState {
     zoom: render::BrowserZoomState,
     file_picker: Option<file_chooser::FilePicker>,
     pub(crate) drop_geometry: Option<(egui::Rect, [f32; 2])>,
+    /// Shared with the browser driver's event waker so off-screen browsers do
+    /// not wake the egui repaint loop on every screencast frame or DOM event.
+    drawn_last_frame: BrowserDrawnFlag,
 }
 
 impl BrowserUiState {
+    pub(crate) fn set_drawn_last_frame(&self, drawn: bool) {
+        self.drawn_last_frame.set(drawn);
+    }
+
+    pub(crate) fn make_event_waker(&self, ctx: egui::Context) -> horizon_core::browser::BrowserEventWaker {
+        let drawn = self.drawn_last_frame.share();
+        Arc::new(move || {
+            if drawn.load(Ordering::Relaxed) {
+                ctx.request_repaint();
+            }
+        })
+    }
+
     #[cfg(test)]
     #[allow(clippy::cast_precision_loss)]
     pub(crate) const fn zoom_factor(&self) -> f32 {
@@ -358,9 +403,9 @@ fn prepare_panel(ui: &Ui, panel: &mut Panel, state: &mut BrowserUiState) {
         ui.ctx().copy_text(text);
     }
     if let Some(browser) = panel.browser_mut() {
+        state.set_drawn_last_frame(true);
         if browser.needs_event_waker() {
-            let ctx = ui.ctx().clone();
-            browser.set_event_waker(Arc::new(move || ctx.request_repaint()));
+            browser.set_event_waker(state.make_event_waker(ui.ctx().clone()));
         }
         restore_host_focus(ui, state, browser.take_host_focus_request());
     }

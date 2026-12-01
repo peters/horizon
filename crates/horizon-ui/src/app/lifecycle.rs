@@ -99,11 +99,12 @@ impl HorizonApp {
     /// Drain terminal and browser events, promoting persistence-relevant
     /// changes into the app's runtime dirty state.
     ///
-    /// Returns whether the output needs a fast repaint. Terminal output counts
-    /// only for panels drawn in the previous frame, so a busy agent in a culled
-    /// or hidden panel does not hold the window at the output frame rate. An
-    /// answered terminal query always counts, because the program can wait
-    /// for the answer before it sends its next query.
+    /// Returns whether the output needs a fast repaint. Terminal and browser
+    /// output count only for panels drawn in the previous frame, so a busy
+    /// agent or streaming browser in a culled or hidden panel does not hold
+    /// the window at the output frame rate. An answered terminal query always
+    /// counts, because the program can wait for the answer before it sends its
+    /// next query.
     pub(super) fn drain_panel_output(&mut self) -> bool {
         let panel_output = self.board.process_output();
         self.note_panel_output(panel_output)
@@ -123,10 +124,28 @@ impl HorizonApp {
                 }
             }
         }
+        let mut on_screen_browser_output = false;
+        if panel_output.activity.browser {
+            for panel in &self.board.panels {
+                if panel.visible && panel.had_recent_browser_output() {
+                    on_screen_browser_output |= self.panel_drawn_last_frame(panel.id);
+                }
+            }
+        }
         if panel_output.cwd_changed || panel_output.persisted_state_changed {
             self.mark_runtime_dirty();
         }
-        on_screen_terminal_output || panel_output.activity.answered_query || panel_output.activity.browser
+        on_screen_terminal_output || on_screen_browser_output || panel_output.activity.answered_query
+    }
+
+    /// Updates each browser's event-waker visibility flag from the panels drawn
+    /// in the just-finished render pass (root canvas, fullscreen, or detached
+    /// workspace windows).
+    pub(super) fn sync_browser_event_wakers(&self) {
+        for (&panel_id, state) in &self.panel_render_caches.browser_ui_state {
+            let visible = self.board.panel(panel_id).is_some_and(|panel| panel.visible);
+            state.set_drawn_last_frame(visible && self.panel_drawn_last_frame(panel_id));
+        }
     }
 
     /// Whether the previous frame drew this panel in the root window, as the
@@ -646,6 +665,10 @@ mod tests {
             .shutdown_terminal_panels_with_homes(Some(&temp.path().join(".horizon")), Some(temp.path()));
     }
 }
+
+#[cfg(test)]
+#[path = "lifecycle/browser_repaint_tests.rs"]
+mod browser_repaint_tests;
 
 // The fixture uses a Unix shell and PTY.
 #[cfg(all(test, unix))]

@@ -314,6 +314,9 @@ pub struct Panel {
     /// Set by `process_output` each frame; read by agent status detection to skip
     /// the expensive `last_lines_text` scan for panels without new content.
     pub(crate) had_recent_output: bool,
+    /// Set by `process_output` each frame for browser panels so the UI can gate
+    /// fast repaints on whether the active browser was actually drawn.
+    pub(crate) had_recent_browser_output: bool,
     /// Working/idle state of the agent TUI, refreshed by
     /// `Board::update_agent_status` from the terminal's working indicator.
     pub(crate) agent_status: AgentStatus,
@@ -376,6 +379,11 @@ impl Panel {
     #[must_use]
     pub const fn had_recent_output(&self) -> bool {
         self.had_recent_output
+    }
+
+    #[must_use]
+    pub const fn had_recent_browser_output(&self) -> bool {
+        self.had_recent_browser_output
     }
 
     /// Timestamp of the most recent terminal output or working indicator, in Unix milliseconds.
@@ -486,6 +494,7 @@ impl Panel {
             launched_at_millis: 0,
             has_custom_name: false,
             had_recent_output: false,
+            had_recent_browser_output: false,
             agent_status: AgentStatus::default(),
             last_output_at_millis: None,
             launch_command: None,
@@ -618,6 +627,7 @@ impl Panel {
                 self.terminal_title = browser.title.clone();
             }
             self.had_recent_output = false;
+            self.had_recent_browser_output = browser_output.had_output;
             return PanelProcessOutput {
                 activity: PanelProcessActivity {
                     terminal: false,
@@ -630,6 +640,7 @@ impl Panel {
         }
 
         let should_track_live_cwd = track_cwd && matches!(self.kind, PanelKind::Shell | PanelKind::Command);
+        self.had_recent_browser_output = false;
         let Some(terminal) = self.content.terminal_mut() else {
             self.had_recent_output = false;
             return PanelProcessOutput::default();
@@ -911,6 +922,7 @@ mod tests {
             launched_at_millis: 0,
             has_custom_name,
             had_recent_output: false,
+            had_recent_browser_output: false,
             agent_status: AgentStatus::default(),
             last_output_at_millis: None,
             launch_command: None,

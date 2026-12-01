@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use horizon_core::{DetachedWorkspaceState, RuntimeState};
 
-use super::HorizonApp;
+use super::{HorizonApp, SLOW_OPERATION_WARN_THRESHOLD};
 
 impl HorizonApp {
     pub(super) fn save_recovered_startup_runtime_state(&self, runtime_state: &RuntimeState) -> Result<(), String> {
@@ -60,6 +60,7 @@ impl HorizonApp {
             return false;
         }
 
+        let started = Instant::now();
         let detached_workspaces = self
             .detached_workspaces
             .iter()
@@ -81,6 +82,15 @@ impl HorizonApp {
         let _ = self
             .session_store
             .queue_runtime_state(&active_session.session_id, runtime_state);
+        let elapsed = started.elapsed();
+        if elapsed >= SLOW_OPERATION_WARN_THRESHOLD {
+            tracing::warn!(
+                elapsed_ms = elapsed.as_millis(),
+                panel_count = self.board.panels.len(),
+                workspace_count = self.board.workspaces.len(),
+                "slow runtime state snapshot"
+            );
+        }
         true
     }
 
