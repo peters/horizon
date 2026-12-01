@@ -213,38 +213,44 @@ fn check_select_zoom(fullscreen: bool, fixed: bool, event: &egui::Event, starts_
             )
             .discard_textures();
     }
-    assert_eq!(state.zoom.factor() > 1.0, !fixed && !starts_inside);
+    assert_eq!(state.zoom.requested_percent() > 100, !fixed && !starts_inside);
 }
 
 #[test]
-fn a_zoomed_viewport_stays_above_the_size_the_backend_sync_accepts() {
-    use super::{MAX_FRAME_PIXELS, MIN_STABLE_VIEWPORT_SIDE, zoomed_viewport};
+fn ui_zoom_percentages_keep_zoomed_viewports_within_texture_and_pixel_bounds() {
+    use super::{MAX_FRAME_PIXELS, MIN_STABLE_VIEWPORT_SIDE, effective_zoom_percent_for_ui};
+    use horizon_core::browser::zoomed_viewport;
+
     let limit = 8192;
-    assert_eq!(zoomed_viewport(egui::vec2(800.0, 600.0), 4.0, limit), (200, 150));
-    assert_eq!(zoomed_viewport(egui::vec2(800.0, 600.0), 0.5, limit), (1600, 1200));
-    let (wide, high) = zoomed_viewport(egui::vec2(3000.0, 2000.0), 0.25, limit);
-    assert!(wide <= 8192 && high <= 8192, "{wide}x{high} passes the texture limit");
-    assert!(
-        u64::from(wide) * u64::from(high) <= u64::from(MAX_FRAME_PIXELS),
-        "{wide}x{high} passes the pixel budget"
-    );
-    let (narrow, _) = zoomed_viewport(egui::vec2(3000.0, 200.0), 0.25, 2048);
-    assert!(narrow <= 2048, "{narrow} passes a smaller renderer limit");
-    let (long, short) = zoomed_viewport(egui::vec2(40000.0, 120.0), 4.0, limit);
-    assert!(
-        f32::from(u16::try_from(short).expect("small")) >= MIN_STABLE_VIEWPORT_SIDE && long <= 8192,
-        "{long}x{short} is not sendable"
-    );
-    let (width, height) = zoomed_viewport(egui::vec2(420.0, 100.0), 4.0, limit);
-    assert!(
-        f32::from(u16::try_from(height).expect("small")) >= MIN_STABLE_VIEWPORT_SIDE
-            && f32::from(u16::try_from(width).expect("small")) >= MIN_STABLE_VIEWPORT_SIDE,
-        "{width}x{height} is below the stable viewport floor"
+    assert_eq!(effective_zoom_percent_for_ui((800, 600), 400, limit), 400);
+    assert_eq!(zoomed_viewport([800, 600], 400), [200, 150]);
+    assert_eq!(effective_zoom_percent_for_ui((800, 600), 50, limit), 50);
+    assert_eq!(zoomed_viewport([800, 600], 50), [1600, 1200]);
+
+    for host in [(254, 2041), (2041, 254), (960, 540), (3000, 2000), (420, 100)] {
+        for requested in [25, 100, 400] {
+            for side_limit in [2048_usize, 4096, 8192, 16_384] {
+                let effective = effective_zoom_percent_for_ui(host, requested, side_limit);
+                let [width, height] = zoomed_viewport([host.0, host.1], effective);
+                assert!(width >= MIN_STABLE_VIEWPORT_SIDE && height >= MIN_STABLE_VIEWPORT_SIDE);
+                let max_side = u32::try_from(side_limit).expect("small texture limit").min(8000);
+                assert!(width <= max_side && height <= max_side);
+                assert!(
+                    u64::from(width) * u64::from(height) <= u64::from(MAX_FRAME_PIXELS),
+                    "{host:?} at {requested}% (effective {effective}%) with side limit {side_limit} produced {width}x{height}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        effective_zoom_percent_for_ui((960, 540), 25, 16_384),
+        25,
+        "a viewport exactly at the 3840x2160 budget keeps 25%"
     );
 }
 
 #[test]
-fn remote_host_zoom_viewports_stay_within_the_host_resize_contract() {
+fn remote_host_viewports_stay_within_the_host_resize_contract() {
     use crate::test_egui::DiscardTextures;
     use horizon_core::browser::{BrowserConfig, BrowserPanelState, RemoteHostBackend};
 
@@ -260,21 +266,12 @@ fn remote_host_zoom_viewports_stay_within_the_host_resize_contract() {
                 egui::vec2(240.0, 180.0),
                 egui::vec2(3600.0, 1200.0),
             ] {
-                for zoom in [0.25, 1.0, 4.0] {
-                    let mut state = BrowserUiState {
-                        zoom: crate::panel_zoom::PanelZoom::new(zoom),
-                        ..Default::default()
-                    };
-                    let (viewport, host) = super::sync_viewport_sizes(ui, &remote_host, &mut state, available);
-                    assert!(
-                        (min_axis..=max_axis).contains(&viewport.0) && (min_axis..=max_axis).contains(&viewport.1),
-                        "{available:?} at {zoom} produced out-of-range {viewport:?}"
-                    );
-                    assert!(
-                        (min_axis..=max_axis).contains(&host.0) && (min_axis..=max_axis).contains(&host.1),
-                        "{available:?} produced out-of-range host viewport {host:?}"
-                    );
-                }
+                let mut state = BrowserUiState::default();
+                let viewport = super::sync_viewport_size(ui, &remote_host, &mut state, available);
+                assert!(
+                    (min_axis..=max_axis).contains(&viewport.0) && (min_axis..=max_axis).contains(&viewport.1),
+                    "{available:?} produced out-of-range host viewport {viewport:?}"
+                );
             }
         })
         .discard_textures();
@@ -282,48 +279,61 @@ fn remote_host_zoom_viewports_stay_within_the_host_resize_contract() {
 }
 
 #[test]
-fn rounded_viewports_stay_within_the_pixel_budget() {
-    for size in [
-        egui::vec2(254.0, 2041.0),
-        egui::vec2(2041.0, 254.0),
-        egui::vec2(960.0, 540.0),
-        egui::vec2(3000.0, 2000.0),
-    ] {
-        for zoom in [0.25, 1.0, 4.0] {
-            for side_limit in [2048, 4096, 16_384] {
-                let (width, height) = super::zoomed_viewport(size, zoom, side_limit);
-                assert!(width >= 33 && height >= 33);
-                let limit = u32::try_from(side_limit).expect("small texture limit");
-                assert!(width <= limit && height <= limit);
-                assert!(
-                    u64::from(width) * u64::from(height) <= u64::from(super::MAX_FRAME_PIXELS),
-                    "{size:?} at {zoom} with side limit {side_limit} produced {width}x{height}"
-                );
-            }
-        }
-    }
-    assert_eq!(
-        super::zoomed_viewport(egui::vec2(960.0, 540.0), 0.25, 16_384),
-        (3840, 2160),
-        "a viewport exactly at the budget must remain unchanged"
-    );
+fn mcp_browser_zoom_syncs_into_panel_state_without_clobbering_in_flight_ui_gestures() {
+    let mut state = BrowserUiState::default();
+    assert_eq!(state.zoom.requested_percent(), 100);
+    assert_eq!(state.zoom.effective_percent(), 100);
+
+    // Agent sets browser_zoom(percent: 200) and then browser_zoom(percent: 500).
+    assert!(state.zoom.sync_from_slot(200));
+    assert_eq!(state.zoom.requested_percent(), 200);
+    assert_eq!(state.zoom.effective_percent(), 200);
+    assert!(!state.zoom.needs_send(), "MCP zoom must not echo SetZoom back");
+
+    assert!(state.zoom.sync_from_slot(500));
+    assert_eq!(state.zoom.requested_percent(), 500);
+    assert_eq!(state.zoom.effective_percent(), 500);
+    assert!(!state.zoom.is_ui_owned());
+
+    // Agent resets zoom via browser_zoom(reset: true).
+    assert!(state.zoom.sync_from_slot(100));
+    assert_eq!(state.zoom.requested_percent(), 100);
+
+    // Multi-frame UI gesture sends 120% then 140%; acknowledgement of 120%
+    // must not snap requested_percent back to 120%.
+    assert!(state.zoom.select_ui(120));
+    state.zoom.set_effective_percent(120);
+    state.zoom.note_sent(120);
+    assert!(state.zoom.select_ui(140));
+    state.zoom.set_effective_percent(140);
+    state.zoom.note_sent(140);
+
+    assert!(!state.zoom.sync_from_slot(120));
+    assert_eq!(state.zoom.requested_percent(), 140);
+    assert!(!state.zoom.sync_from_slot(140));
+    assert_eq!(state.zoom.requested_percent(), 140);
+
+    // A subsequent external MCP browser_zoom(250) updates immediately.
+    assert!(state.zoom.sync_from_slot(250));
+    assert_eq!(state.zoom.requested_percent(), 250);
+    assert_eq!(state.zoom.effective_percent(), 250);
 }
 
 #[test]
 fn a_changed_effective_zoom_refreshes_the_idle_selector_then_settles() {
-    use crate::{panel_zoom::PanelZoom, test_egui::DiscardTextures};
+    use crate::test_egui::DiscardTextures;
     use std::time::Duration;
 
     let ctx = egui::Context::default();
     let browser = horizon_core::browser::BrowserPanelState::inert();
-    let mut state = BrowserUiState {
-        zoom: PanelZoom::new(0.25),
-        ..Default::default()
-    };
+    let mut state = BrowserUiState::default();
+    state.zoom.select_ui(25);
     let frame = |state: &mut BrowserUiState, available| {
         ctx.run_ui(egui::RawInput::default(), |ui| {
-            crate::panel_zoom::dropdown(ui, "idle_zoom", &mut state.zoom, state.effective_zoom, true);
-            super::sync_viewport_sizes(ui, &browser, state, available);
+            let mut selected = state.zoom.requested_percent();
+            let displayed = state.zoom.effective_percent();
+            crate::panel_zoom::dropdown_percent(ui, "idle_zoom", &mut selected, displayed, true);
+            super::sync_viewport_size(ui, &browser, state, available);
         })
         .discard_textures()
     };
@@ -343,9 +353,9 @@ fn a_changed_effective_zoom_refreshes_the_idle_selector_then_settles() {
             !repaint_delay(&frame(&mut state, available)).is_zero(),
             "unchanged layout should idle"
         );
-        let previous = state.effective_zoom;
+        let previous = state.zoom.effective_percent();
         let changed = frame(&mut state, next);
-        assert_ne!(state.effective_zoom, previous);
+        assert_ne!(state.zoom.effective_percent(), previous);
         assert_eq!(
             repaint_delay(&changed),
             Duration::ZERO,
@@ -353,7 +363,7 @@ fn a_changed_effective_zoom_refreshes_the_idle_selector_then_settles() {
         );
 
         let refreshed = frame(&mut state, next);
-        let label = state.effective_zoom.label();
+        let label = format!("{}%", state.zoom.effective_percent());
         assert!(
             refreshed.shapes.iter().any(|shape| {
                 matches!(&shape.shape, egui::epaint::Shape::Text(text) if text.galley.text() == label)
@@ -375,55 +385,35 @@ fn a_changed_effective_zoom_refreshes_the_idle_selector_then_settles() {
 fn oversized_bodies_letterbox_at_the_reported_zoom_limit() {
     use crate::test_egui::DiscardTextures;
     use egui::vec2;
+    use horizon_core::browser::zoomed_viewport;
+
     let ctx = egui::Context::default();
     let browser = horizon_core::browser::BrowserPanelState::inert();
     for available in [vec2(12_000.0, 12_000.0), vec2(40_000.0, 120.0)] {
-        let mut state = BrowserUiState {
-            zoom: crate::panel_zoom::PanelZoom::new(4.0),
-            ..Default::default()
-        };
+        let mut state = BrowserUiState::default();
+        state.zoom.select_ui(400);
         let _ = ctx
             .run_ui(egui::RawInput::default(), |ui| {
-                let (viewport, _) = super::sync_viewport_sizes(ui, &browser, &mut state, available);
+                let host = super::sync_viewport_size(ui, &browser, &mut state, available);
+                let [w, h] = zoomed_viewport([host.0, host.1], state.zoom.effective_percent());
                 let frame = vec2(
-                    f32::from(u16::try_from(viewport.0).expect("bounded frame")),
-                    f32::from(u16::try_from(viewport.1).expect("bounded frame")),
+                    f32::from(u16::try_from(w).expect("bounded frame")),
+                    f32::from(u16::try_from(h).expect("bounded frame")),
                 );
                 let scale = super::frame_scale(available, frame, true);
-                assert!(scale <= crate::panel_zoom::MAX_ZOOM);
-                assert!((scale - state.effective_zoom.factor()).abs() < 0.001);
-                assert!(u64::from(viewport.0) * u64::from(viewport.1) <= u64::from(super::MAX_FRAME_PIXELS));
+                assert!(scale <= super::MAX_BROWSER_FRAME_SCALE);
+                assert!(u64::from(w) * u64::from(h) <= u64::from(super::MAX_FRAME_PIXELS));
                 assert!(frame.x * scale <= available.x && frame.y * scale <= available.y);
             })
             .discard_textures();
     }
+    let mcp_max_scale = super::frame_scale(vec2(1000.0, 800.0), vec2(200.0, 160.0), true);
+    assert!(
+        (mcp_max_scale - 5.0).abs() < f32::EPSILON,
+        "500% MCP zoom fills the body"
+    );
     let fixed_scale = super::frame_scale(vec2(1000.0, 1000.0), vec2(100.0, 100.0), false);
     assert!((fixed_scale - 10.0).abs() < f32::EPSILON);
-}
-
-#[test]
-fn host_dimensions_survive_responsive_frame_limits() {
-    use crate::test_egui::DiscardTextures;
-    let ctx = egui::Context::default();
-    let browser = horizon_core::browser::BrowserPanelState::inert();
-    let _ = ctx
-        .run_ui(egui::RawInput::default(), |ui| {
-            for (size, expected) in [
-                (egui::vec2(12_000.4, 12_000.6), (12_000, 12_001)),
-                (egui::vec2(24.0, 30.0), (24, 30)),
-            ] {
-                for zoom in [0.25, 1.0, 4.0] {
-                    let mut state = BrowserUiState {
-                        zoom: crate::panel_zoom::PanelZoom::new(zoom),
-                        ..Default::default()
-                    };
-                    let (frame, host) = super::sync_viewport_sizes(ui, &browser, &mut state, size);
-                    assert_eq!(host, expected);
-                    assert_ne!(frame, host, "only the responsive frame should be capped");
-                }
-            }
-        })
-        .discard_textures();
 }
 
 #[test]
@@ -431,10 +421,8 @@ fn fixed_browser_keeps_its_zoom_preference_during_gestures() {
     use crate::test_egui::DiscardTextures;
     let ctx = egui::Context::default();
     let remote = horizon_core::browser::BrowserPanelState::inert_remote("target", "provider");
-    let mut state = BrowserUiState {
-        zoom: crate::panel_zoom::PanelZoom::new(1.5),
-        ..Default::default()
-    };
+    let mut state = BrowserUiState::default();
+    state.zoom.select_ui(150);
     let _ = ctx
         .run_ui(
             egui::RawInput {
@@ -444,19 +432,17 @@ fn fixed_browser_keeps_its_zoom_preference_during_gestures() {
             |ui| apply_zoom_gesture(ui, &remote, &mut state, true),
         )
         .discard_textures();
-    assert_eq!(state.zoom, crate::panel_zoom::PanelZoom::new(1.5));
+    assert_eq!(state.zoom.requested_percent(), 150);
 }
 
 #[test]
 fn a_capped_selection_still_responds_to_the_first_gesture_back() {
     use crate::test_egui::DiscardTextures;
     let ctx = egui::Context::default();
-    let gesture = |zoom: f32, effective: f32, delta: f32| {
-        let mut state = BrowserUiState {
-            zoom: crate::panel_zoom::PanelZoom::new(zoom),
-            effective_zoom: crate::panel_zoom::PanelZoom::new(effective),
-            ..BrowserUiState::default()
-        };
+    let gesture = |requested: u32, effective: u32, delta: f32| {
+        let mut state = BrowserUiState::default();
+        state.zoom.select_ui(requested);
+        state.zoom.set_effective_percent(effective);
         let output = ctx.run_ui(
             egui::RawInput {
                 events: vec![egui::Event::Zoom(delta)],
@@ -465,19 +451,18 @@ fn a_capped_selection_still_responds_to_the_first_gesture_back() {
             |ui| apply_zoom_gesture(ui, &horizon_core::browser::BrowserPanelState::inert(), &mut state, true),
         );
         let _ = output.discard_textures();
-        state.zoom.factor()
+        state.zoom.requested_percent()
     };
-    assert!((gesture(0.25, 0.85, 1.2) - 1.02).abs() < 0.01);
-    assert!(
-        (gesture(0.25, 0.85, 0.5) - 0.25).abs() < 0.01,
-        "clamped at the range end"
-    );
-    assert!((gesture(4.0, 1.3, 0.5) - 0.65).abs() < 0.01);
-    assert!((gesture(4.0, 1.3, 1.5) - 4.0).abs() < 0.01, "clamped at the range end");
+    assert_eq!(gesture(25, 85, 1.2), 102);
+    assert_eq!(gesture(25, 85, 0.5), 25, "clamped at the range end");
+    assert_eq!(gesture(400, 130, 0.5), 65);
+    assert_eq!(gesture(400, 130, 1.5), 400, "clamped at the range end");
+    assert_eq!(gesture(500, 500, 0.9), 450, "MCP 500% steps down smoothly");
+    assert_eq!(gesture(500, 500, 1.2), 500, "MCP 500% does not snap down on zoom-in");
 }
 
 #[test]
-fn a_zoom_gesture_rescales_and_asks_for_the_frame_that_resends_the_viewport() {
+fn a_zoom_gesture_rescales_and_asks_for_the_frame_that_sends_set_zoom() {
     use crate::test_egui::DiscardTextures;
     let ctx = egui::Context::default();
     let zoom_input = || egui::RawInput {
@@ -491,7 +476,7 @@ fn a_zoom_gesture_rescales_and_asks_for_the_frame_that_resends_the_viewport() {
         repaint_requested = ui.ctx().has_requested_repaint();
     });
     let _ = output.discard_textures();
-    assert!((state.zoom.factor() - 1.25).abs() < 0.001);
+    assert_eq!(state.zoom.requested_percent(), 125);
     assert!(repaint_requested, "a static page needs the follow-up frame");
 
     let mut untouched = BrowserUiState::default();
@@ -504,11 +489,10 @@ fn a_zoom_gesture_rescales_and_asks_for_the_frame_that_resends_the_viewport() {
         );
     });
     let _ = output.discard_textures();
-    assert_eq!(untouched.zoom, crate::panel_zoom::PanelZoom::ONE);
-    let mut clamped = BrowserUiState {
-        zoom: crate::panel_zoom::PanelZoom::new(crate::panel_zoom::MAX_ZOOM),
-        ..BrowserUiState::default()
-    };
+    assert_eq!(untouched.zoom.requested_percent(), 100);
+    let mut clamped = BrowserUiState::default();
+    clamped.zoom.select_ui(400);
+    clamped.zoom.set_effective_percent(400);
     let output = ctx.run_ui(zoom_input(), |ui| {
         apply_zoom_gesture(
             ui,
@@ -518,5 +502,5 @@ fn a_zoom_gesture_rescales_and_asks_for_the_frame_that_resends_the_viewport() {
         );
     });
     let _ = output.discard_textures();
-    assert!((clamped.zoom.factor() - crate::panel_zoom::MAX_ZOOM).abs() <= f32::EPSILON);
+    assert_eq!(clamped.zoom.requested_percent(), 400);
 }

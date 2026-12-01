@@ -1,42 +1,121 @@
 //! Frame rendering: screencast JPEG → egui texture, letterboxed to the
 //! panel body, plus placeholders for the non-ready states.
 
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc};
 
 use egui::{Color32, CornerRadius, Rect, Sense, StrokeKind, Ui, pos2, vec2};
-use horizon_core::browser::{BrowserPanelState, BrowserStatus, NestedScrollbar, PageScrollState};
+use horizon_core::browser::{
+    BrowserPanelState, BrowserStatus, DEFAULT_ZOOM_PERCENT, MAX_ZOOM_PERCENT, MIN_ZOOM_PERCENT, NestedScrollbar,
+    PageScrollState, zoomed_viewport,
+};
 
 use crate::browser_widget::BrowserUiState;
 
 const FRAME_BUDGET_SIZE: [u16; 2] = [3840, 2160];
 const MAX_FRAME_PIXELS: u32 = FRAME_BUDGET_SIZE[0] as u32 * FRAME_BUDGET_SIZE[1] as u32;
 /// Smallest viewport side `synchronize_viewport` accepts as a real layout.
-const MIN_STABLE_VIEWPORT_SIDE: f32 = 33.0;
+const MIN_STABLE_VIEWPORT_SIDE: u32 = 33;
+#[allow(clippy::cast_precision_loss)]
+const MAX_BROWSER_FRAME_SCALE: f32 = MAX_ZOOM_PERCENT as f32 / 100.0;
 
-#[derive(Clone, Copy)]
-struct ViewportBounds {
-    min_side: f32,
-    max_side: f32,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ZoomSource {
+    Ui,
+    Engine,
 }
 
-impl ViewportBounds {
-    fn local(max_texture_side: usize) -> Self {
+/// Shared page-zoom state for a Browser panel (`SetZoom` + `browser_zoom`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BrowserZoomState {
+    requested_percent: u32,
+    effective_percent: u32,
+    source: ZoomSource,
+    last_slot_percent: u32,
+    last_sent_percent: u32,
+    in_flight: VecDeque<u32>,
+}
+
+impl Default for BrowserZoomState {
+    fn default() -> Self {
         Self {
-            min_side: MIN_STABLE_VIEWPORT_SIDE,
-            max_side: side_limit(max_texture_side),
+            requested_percent: DEFAULT_ZOOM_PERCENT,
+            effective_percent: DEFAULT_ZOOM_PERCENT,
+            source: ZoomSource::Engine,
+            last_slot_percent: DEFAULT_ZOOM_PERCENT,
+            last_sent_percent: DEFAULT_ZOOM_PERCENT,
+            in_flight: VecDeque::new(),
+        }
+    }
+}
+
+impl BrowserZoomState {
+    pub(super) const fn requested_percent(&self) -> u32 {
+        self.requested_percent
+    }
+
+    pub(super) const fn effective_percent(&self) -> u32 {
+        self.effective_percent
+    }
+
+    pub(super) const fn is_ui_owned(&self) -> bool {
+        matches!(self.source, ZoomSource::Ui)
+    }
+
+    pub(super) fn select_ui(&mut self, percent: u32) -> bool {
+        let clamped = percent.clamp(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT);
+        let changed = self.requested_percent != clamped;
+        self.requested_percent = clamped;
+        self.source = ZoomSource::Ui;
+        changed
+    }
+
+    pub(super) fn sync_from_slot(&mut self, slot_percent: u32) -> bool {
+        if slot_percent == self.last_slot_percent {
+            return false;
+        }
+        self.last_slot_percent = slot_percent;
+        if let Some(pos) = self.in_flight.iter().position(|&sent| sent == slot_percent) {
+            self.in_flight.drain(..=pos);
+            return false;
+        }
+        self.in_flight.clear();
+        self.requested_percent = slot_percent;
+        self.effective_percent = slot_percent;
+        self.last_sent_percent = slot_percent;
+        self.source = ZoomSource::Engine;
+        true
+    }
+
+    pub(super) fn preserve_for_replacement_session(&self) -> Self {
+        Self {
+            requested_percent: self.requested_percent,
+            effective_percent: self.effective_percent,
+            source: self.source,
+            last_slot_percent: DEFAULT_ZOOM_PERCENT,
+            last_sent_percent: DEFAULT_ZOOM_PERCENT,
+            in_flight: VecDeque::new(),
         }
     }
 
-    #[allow(clippy::cast_precision_loss)]
-    fn for_browser(browser: &BrowserPanelState, max_texture_side: usize) -> Self {
-        if browser.is_remote_host() {
-            let (min_axis, max_axis) = browser.requested_viewport((0, u32::MAX));
-            let min_side = min_axis as f32;
-            let host_max = max_axis as f32;
-            let max_side = (max_texture_side.max(1) as f32).min(host_max).max(min_side);
-            Self { min_side, max_side }
-        } else {
-            Self::local(max_texture_side)
+    pub(super) const fn set_effective_percent(&mut self, effective: u32) -> bool {
+        if self.effective_percent == effective {
+            return false;
+        }
+        self.effective_percent = effective;
+        true
+    }
+
+    pub(super) const fn needs_send(&self) -> bool {
+        self.effective_percent != self.last_sent_percent
+    }
+
+    pub(super) fn note_sent(&mut self, percent: u32) {
+        self.last_sent_percent = percent;
+        if self.in_flight.back().copied() != Some(percent) {
+            if self.in_flight.len() >= 16 {
+                self.in_flight.pop_front();
+            }
+            self.in_flight.push_back(percent);
         }
     }
 }
@@ -47,10 +126,6 @@ pub struct BodyOutput {
     pub native_select_menu: Option<Rect>,
     pub frame_size: Option<[f32; 2]>,
     pub viewport_size: Option<(u32, u32)>,
-    /// The body's own size, before panel zoom. A pinned viewport keeps its
-    /// backend-owned frame size, so the geometry remembered for a later reset
-    /// must be the panel's real size rather than a zoomed layout size.
-    pub host_viewport_size: Option<(u32, u32)>,
     /// This body's egui response owns the current pointer hit. Raw geometry
     /// alone is insufficient when browser panels overlap in different layers.
     pub pointer_target: bool,
@@ -78,14 +153,13 @@ pub fn show_body(
             native_select_menu: None,
             frame_size: None,
             viewport_size: None,
-            host_viewport_size: None,
             pointer_target: false,
             retry_clicked: false,
             body_clicked: false,
             keyboard_focus_id: None,
         };
     }
-    let (viewport_size, host_viewport_size) = sync_viewport_sizes(ui, browser, state, available.size());
+    let viewport_size = sync_viewport_size(ui, browser, state, available.size());
     let Some(data) = browser.frame_slot.latest() else {
         // No frame: the placeholder owns the body. It must be drawn before
         // allocating the body rect — allocating first would push the
@@ -97,7 +171,6 @@ pub fn show_body(
             native_select_menu: None,
             frame_size: None,
             viewport_size: Some(viewport_size),
-            host_viewport_size: Some(host_viewport_size),
             pointer_target: false,
             retry_clicked: retry,
             body_clicked: false,
@@ -154,7 +227,6 @@ pub fn show_body(
             native_select_menu: None,
             frame_size: Some(frame_size),
             viewport_size: Some(viewport_size),
-            host_viewport_size: Some(host_viewport_size),
             pointer_target,
             retry_clicked: false,
             body_clicked,
@@ -177,7 +249,6 @@ pub fn show_body(
         native_select_menu,
         frame_size: Some(frame_size),
         viewport_size: Some(viewport_size),
-        host_viewport_size: Some(host_viewport_size),
         pointer_target,
         retry_clicked: false,
         body_clicked,
@@ -218,100 +289,111 @@ pub(super) fn route_zoom(
     apply_zoom_gesture(ui, browser, state, crate::panel_zoom::owns_gesture(ui));
 }
 
-/// Page zoom lays the body out in fewer (or more) CSS pixels than it occupies
-/// on screen; the frame that comes back is letterboxed to the body, so the
-/// page reflows and scales exactly like browser zoom.
-///
-/// A zoom that would push an axis under the backend's sendable floor is capped:
-/// `synchronize_viewport` treats too-small viewports as transient layouts and
-/// never sends them, while a browser host accepts only `320..=8000`. A small
-/// panel zooms as far as its backend accepts instead.
-#[cfg(test)]
-fn zoomed_viewport(available: egui::Vec2, zoom: f32, max_texture_side: usize) -> (u32, u32) {
-    zoomed_viewport_with_bounds(available, zoom, ViewportBounds::local(max_texture_side))
-}
-
-fn zoomed_viewport_with_bounds(available: egui::Vec2, zoom: f32, bounds: ViewportBounds) -> (u32, u32) {
-    let zoom = effective_zoom_with_bounds(available, zoom, bounds);
-    // An extreme aspect ratio can want a scale that satisfies the upper side
-    // limit on one axis and breaks the minimum viewport on the other. One
-    // scale cannot serve both, so each axis is clamped into the sendable
-    // range and the frame is letterboxed into the body as usual.
-    let width = (available.x / zoom).clamp(bounds.min_side, bounds.max_side);
-    let height = (available.y / zoom).clamp(bounds.min_side, bounds.max_side);
-    let (mut width, mut height) = rounded_viewport(vec2(width, height));
-    // Independent axis rounding can exceed the float clamp's pixel budget.
-    // Trimming the longer axis removes the fewest pixels at this boundary.
-    if u64::from(width) * u64::from(height) > u64::from(MAX_FRAME_PIXELS) {
-        if width >= height {
-            width = MAX_FRAME_PIXELS / height;
-        } else {
-            height = MAX_FRAME_PIXELS / width;
-        }
-    }
-    (width, height)
-}
-
 // egui layout sizes are finite and non-negative.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn rounded_viewport(size: egui::Vec2) -> (u32, u32) {
     (size.x.round() as u32, size.y.round() as u32)
 }
 
-#[allow(clippy::cast_precision_loss)]
-fn side_limit(max_texture_side: usize) -> f32 {
-    (max_texture_side.max(1) as f32).max(MIN_STABLE_VIEWPORT_SIDE)
+fn host_viewport(browser: &BrowserPanelState, available: egui::Vec2, max_texture_side: usize) -> (u32, u32) {
+    let limit = u32::try_from(max_texture_side.max(1))
+        .unwrap_or(u32::MAX)
+        .max(MIN_STABLE_VIEWPORT_SIDE);
+    let (mut width, mut height) = browser.requested_viewport(rounded_viewport(available));
+    width = width.min(limit);
+    height = height.min(limit);
+    if u64::from(width) * u64::from(height) > u64::from(MAX_FRAME_PIXELS) {
+        if width >= height {
+            width = MAX_FRAME_PIXELS / height.max(1);
+        } else {
+            height = MAX_FRAME_PIXELS / width.max(1);
+        }
+    }
+    browser.requested_viewport((width, height))
 }
 
-/// Record the zoom this panel can really apply, and report the emulated
-/// viewport for it alongside the panel's own unzoomed size.
-fn sync_viewport_sizes(
+/// Compute the unzoomed host viewport for `SetViewport`, and clamp UI-selected
+/// page zoom percentages into the panel's texture and pixel budget.
+fn sync_viewport_size(
     ui: &Ui,
     browser: &BrowserPanelState,
     state: &mut BrowserUiState,
     available: egui::Vec2,
-) -> ((u32, u32), (u32, u32)) {
+) -> (u32, u32) {
     let max_texture_side = ui.ctx().input(|input| input.max_texture_side);
-    let bounds = ViewportBounds::for_browser(browser, max_texture_side);
-    let viewport = browser.requested_viewport(zoomed_viewport_with_bounds(available, state.zoom.factor(), bounds));
-    let frame_size = vec2(
-        f32::from(u16::try_from(viewport.0).unwrap_or(u16::MAX)),
-        f32::from(u16::try_from(viewport.1).unwrap_or(u16::MAX)),
-    );
-    let effective_zoom = crate::panel_zoom::PanelZoom::new(frame_scale(available, frame_size, true));
-    if state.effective_zoom != effective_zoom {
-        state.effective_zoom = effective_zoom;
-        // The toolbar already painted the previous scale before laying out the body.
-        ui.ctx().request_repaint();
+    let viewport = host_viewport(browser, available, max_texture_side);
+    if super::supports_panel_zoom(browser) {
+        let effective = if state.zoom.is_ui_owned() {
+            effective_zoom_percent_for_ui(viewport, state.zoom.requested_percent(), max_texture_side)
+        } else {
+            effective_zoom_percent_for_engine(viewport, state.zoom.requested_percent(), max_texture_side)
+        };
+        if state.zoom.set_effective_percent(effective) {
+            // The toolbar already painted the previous scale before laying out the body.
+            ui.ctx().request_repaint();
+        }
     }
-    (viewport, browser.requested_viewport(rounded_viewport(available)))
+    viewport
 }
 
-/// An oversized body may need a smaller frame than even 400% zoom permits.
-/// Keep the frame budget and letterbox the remaining space instead of silently
-/// magnifying beyond the selector's maximum. Fixed viewports still fit normally.
+/// An oversized body may need a smaller frame than even the maximum page zoom
+/// permits. Keep the frame budget and letterbox the remaining space instead of
+/// magnifying beyond 500%. Fixed viewports still fit normally.
 fn frame_scale(available: egui::Vec2, frame_size: egui::Vec2, responsive: bool) -> f32 {
     let fitted = (available.x / frame_size.x).min(available.y / frame_size.y);
     if responsive {
-        fitted.min(crate::panel_zoom::MAX_ZOOM)
+        fitted.min(MAX_BROWSER_FRAME_SCALE)
     } else {
         fitted
     }
 }
 
-/// The zoom a panel can actually apply. Zooming in is capped where the
-/// viewport would drop under the size the backend accepts, and zooming out
-/// where the frame would pass the renderer's texture side limit, host range,
-/// or pixel budget; the panel reports this scale so the control shows what is
-/// really on screen.
-fn effective_zoom_with_bounds(available: egui::Vec2, zoom: f32, bounds: ViewportBounds) -> f32 {
-    let pixel_budget = f32::from(FRAME_BUDGET_SIZE[0]) * f32::from(FRAME_BUDGET_SIZE[1]);
-    let floor = (available.x / bounds.max_side)
-        .max(available.y / bounds.max_side)
-        .max((available.x * available.y / pixel_budget).sqrt())
-        .max(crate::panel_zoom::MIN_ZOOM);
-    let ceiling = (available.min_elem() / bounds.min_side).max(floor);
-    zoom.clamp(floor, ceiling)
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn effective_zoom_percent_for_ui(host: (u32, u32), requested_percent: u32, max_texture_side: usize) -> u32 {
+    let max_side = u32::try_from(max_texture_side.max(1))
+        .unwrap_or(u32::MAX)
+        .clamp(MIN_STABLE_VIEWPORT_SIDE, 8000);
+    let area = f64::from(host.0) * f64::from(host.1);
+    let floor = (f64::from(host.0) / f64::from(max_side))
+        .max(f64::from(host.1) / f64::from(max_side))
+        .max((area / f64::from(MAX_FRAME_PIXELS)).sqrt())
+        .max(f64::from(crate::panel_zoom::MIN_ZOOM));
+    let mut min_percent = ((floor * 100.0).ceil() as u32).clamp(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT);
+    while min_percent < DEFAULT_ZOOM_PERCENT {
+        let [w, h] = zoomed_viewport([host.0, host.1], min_percent);
+        if w <= max_side && h <= max_side && u64::from(w) * u64::from(h) <= u64::from(MAX_FRAME_PIXELS) {
+            break;
+        }
+        min_percent += 1;
+    }
+    let max_target = requested_percent.clamp(400, MAX_ZOOM_PERCENT);
+    let ceiling = (f64::from(host.0.min(host.1)) / f64::from(MIN_STABLE_VIEWPORT_SIDE)).max(floor);
+    let mut max_percent = ((ceiling * 100.0).floor() as u32).clamp(min_percent, max_target);
+    if host.0 >= MIN_STABLE_VIEWPORT_SIDE && host.1 >= MIN_STABLE_VIEWPORT_SIDE {
+        while max_percent > min_percent {
+            let [w, h] = zoomed_viewport([host.0, host.1], max_percent);
+            if w >= MIN_STABLE_VIEWPORT_SIDE && h >= MIN_STABLE_VIEWPORT_SIDE {
+                break;
+            }
+            max_percent -= 1;
+        }
+    }
+    requested_percent.clamp(min_percent, max_percent)
+}
+
+fn effective_zoom_percent_for_engine(host: (u32, u32), requested_percent: u32, max_texture_side: usize) -> u32 {
+    let max_side = u32::try_from(max_texture_side.max(1))
+        .unwrap_or(u32::MAX)
+        .clamp(MIN_STABLE_VIEWPORT_SIDE, 8000);
+    let mut percent = requested_percent.clamp(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT);
+    while percent < DEFAULT_ZOOM_PERCENT {
+        let [w, h] = zoomed_viewport([host.0, host.1], percent);
+        if w <= max_side && h <= max_side {
+            break;
+        }
+        percent += 1;
+    }
+    percent
 }
 
 /// Finish routing with the menu actually painted, after variable-height chrome
@@ -335,21 +417,26 @@ pub(super) fn apply_zoom_gesture(ui: &Ui, browser: &BrowserPanelState, state: &m
     // to cap is kept only while the gesture pushes further past that cap, so
     // coming back toward the usable range responds immediately instead of
     // walking a hidden value.
-    let requested = state.zoom.factor();
-    let effective = state.effective_zoom.factor();
+    #[allow(clippy::cast_precision_loss)]
+    let requested = state.zoom.requested_percent() as f32 / 100.0;
+    #[allow(clippy::cast_precision_loss)]
+    let effective = state.zoom.effective_percent() as f32 / 100.0;
     let pushes_past_cap = (requested > effective && delta > 1.0) || (requested < effective && delta < 1.0);
     let base = if pushes_past_cap { requested } else { effective };
-    let Some(zoomed) = crate::panel_zoom::gesture_target(base, delta) else {
-        return;
-    };
-    if zoomed == state.zoom {
+    if (delta < 1.0 && base <= crate::panel_zoom::MIN_ZOOM) || (delta > 1.0 && base >= crate::panel_zoom::MAX_ZOOM) {
         return;
     }
-    state.zoom = zoomed;
-    // This frame already laid the body out at the previous scale, and a static
-    // page produces no frames of its own: ask for the one that resends the
-    // emulated viewport.
-    ui.ctx().request_repaint();
+    let max_target = state.zoom.requested_percent().clamp(400, MAX_ZOOM_PERCENT);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let target_percent = ((base * delta * 100.0).round() as u32).clamp(MIN_ZOOM_PERCENT, max_target);
+    if target_percent == state.zoom.requested_percent() {
+        return;
+    }
+    if state.zoom.select_ui(target_percent) {
+        // This frame already laid the body out at the previous scale, and a static
+        // page produces no frames of its own: ask for the one that sends `SetZoom`.
+        ui.ctx().request_repaint();
+    }
 }
 
 fn paint_browser_frame(ui: &Ui, rect: Rect, texture: &egui::TextureHandle) {

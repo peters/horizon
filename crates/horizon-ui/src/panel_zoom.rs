@@ -41,6 +41,7 @@ impl PanelZoom {
         self.0
     }
 
+    #[cfg(test)]
     pub(crate) fn label(self) -> String {
         format!("{}%", (self.0 * 100.0).round())
     }
@@ -62,21 +63,32 @@ pub(crate) fn gesture_target(displayed: f32, delta: f32) -> Option<PanelZoom> {
     Some(PanelZoom::new(displayed * delta))
 }
 
-/// Percentage stops for a panel that always fills its body. `displayed` is
-/// the scale actually applied, which a panel may have had to cap.
-pub(crate) fn dropdown(
+const STOP_PERCENTS: [u32; 9] = [25, 50, 75, 100, 125, 150, 200, 300, 400];
+
+/// Percentage stops for a panel whose zoom is an integer percentage (`25..=500`,
+/// shared with `browser_zoom`). `displayed_percent` is the scale currently applied.
+pub(crate) fn dropdown_percent(
     ui: &mut Ui,
     id_salt: &'static str,
-    zoom: &mut PanelZoom,
-    displayed: PanelZoom,
+    zoom_percent: &mut u32,
+    displayed_percent: u32,
     interactive: bool,
 ) -> bool {
-    let mut selection = Some(*zoom);
-    let changed = show(ui, id_salt, &mut selection, Some(displayed), false, interactive);
-    if let Some(next) = selection {
-        *zoom = next;
-    }
-    changed
+    let before = *zoom_percent;
+    let selected_text = percent_label(ui, Some(displayed_percent));
+    ui.add_enabled_ui(interactive, |ui| {
+        egui::ComboBox::from_id_salt(id_salt)
+            .width(DROPDOWN_WIDTH)
+            .selected_text(selected_text)
+            .show_ui(ui, |ui| {
+                for stop in STOP_PERCENTS {
+                    ui.selectable_value(zoom_percent, stop, percent_label(ui, Some(stop)));
+                }
+            })
+            .response
+            .on_hover_text("Zoom this panel's content");
+    });
+    *zoom_percent != before
 }
 
 /// Percentage stops plus `Fit`, which scales the content into the body.
@@ -86,27 +98,14 @@ pub(crate) fn dropdown_with_fit(
     selection: &mut Option<PanelZoom>,
     interactive: bool,
 ) -> bool {
-    show(ui, id_salt, selection, None, true, interactive)
-}
-
-fn show(
-    ui: &mut Ui,
-    id_salt: &'static str,
-    selection: &mut Option<PanelZoom>,
-    displayed: Option<PanelZoom>,
-    allow_fit: bool,
-    interactive: bool,
-) -> bool {
     let before = *selection;
-    let selected_text = dropdown_label(ui, displayed.or(*selection));
+    let selected_text = dropdown_label(ui, *selection);
     ui.add_enabled_ui(interactive, |ui| {
         egui::ComboBox::from_id_salt(id_salt)
             .width(DROPDOWN_WIDTH)
             .selected_text(selected_text)
             .show_ui(ui, |ui| {
-                if allow_fit {
-                    ui.selectable_value(selection, None, dropdown_label(ui, None));
-                }
+                ui.selectable_value(selection, None, dropdown_label(ui, None));
                 for stop in STOPS {
                     let zoom = PanelZoom::new(stop);
                     ui.selectable_value(selection, Some(zoom), dropdown_label(ui, Some(zoom)));
@@ -125,14 +124,26 @@ fn dropdown_label(ui: &Ui, zoom: Option<PanelZoom>) -> Arc<RichText> {
 }
 
 fn cached_label(ctx: &Context, zoom: Option<PanelZoom>, line_height: f32) -> Arc<RichText> {
-    // Whole percentages need at most 376 labels plus Fit per font line height.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let percent = zoom.map(|zoom| (zoom.factor() * 100.0).round() as u32);
+    cached_percent_label(ctx, percent, line_height)
+}
+
+fn percent_label(ui: &Ui, percent: Option<u32>) -> Arc<RichText> {
+    let font = egui::FontSelection::default().resolve_with_fallback(ui.style(), egui::TextStyle::Button.into());
+    let line_height = ui.fonts_mut(|fonts| fonts.row_height(&font)) + ui.spacing().extra_text_line_spacing;
+    cached_percent_label(ui.ctx(), percent, line_height)
+}
+
+fn cached_percent_label(ctx: &Context, percent: Option<u32>, line_height: f32) -> Arc<RichText> {
+    // Whole percentages need at most 476 labels plus Fit per font line height.
     // RichText keeps egui's ComboBox clone cheap while layout remains theme-aware.
-    let percentage = zoom.map(|zoom| (zoom.factor() * 100.0).round().to_bits());
-    let id = Id::unique(("panel_zoom_label", percentage, line_height.to_bits()));
+    let id = Id::unique(("panel_zoom_label", percent, line_height.to_bits()));
     ctx.data_mut(|data| {
         Arc::clone(data.get_temp_mut_or_insert_with(id, || {
             Arc::new(
-                RichText::new(zoom.map_or_else(|| "Fit".to_owned(), PanelZoom::label)).line_height(Some(line_height)),
+                RichText::new(percent.map_or_else(|| "Fit".to_owned(), |value| format!("{value}%")))
+                    .line_height(Some(line_height)),
             )
         }))
     })

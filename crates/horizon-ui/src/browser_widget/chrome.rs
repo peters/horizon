@@ -125,16 +125,26 @@ pub fn show(
 
 fn zoom_picker(ui: &mut Ui, browser: &BrowserPanelState, state: &mut BrowserUiState, interactive: bool) -> bool {
     if !super::supports_panel_zoom(browser) {
+        let reason = if browser.frame_slot.has_explicit_viewport() {
+            "Page zoom is unavailable while browser_resize pins the viewport"
+        } else if browser.is_remote() || browser.is_remote_host() || browser.backend() == BackendKind::SafariWebDriver {
+            "Page zoom requires local Chromium or Firefox"
+        } else {
+            "Page zoom is unavailable while the viewport is fixed"
+        };
         ui.add_enabled(false, egui::Button::new("Fit"))
-            .on_disabled_hover_text("Page zoom is unavailable while the viewport is fixed");
+            .on_disabled_hover_text(reason);
         return false;
     }
-    let displayed = state.effective_zoom;
-    if !crate::panel_zoom::dropdown(ui, "browser_zoom", &mut state.zoom, displayed, interactive) {
+    let mut selected = state.zoom.requested_percent();
+    let displayed = state.zoom.effective_percent();
+    if !crate::panel_zoom::dropdown_percent(ui, "browser_zoom", &mut selected, displayed, interactive) {
         return false;
     }
-    // The body was already laid out at the previous scale this frame.
-    ui.ctx().request_repaint();
+    if state.zoom.select_ui(selected) {
+        // The body was already laid out at the previous scale this frame.
+        ui.ctx().request_repaint();
+    }
     true
 }
 
@@ -617,30 +627,47 @@ mod tests {
     }
 
     #[test]
-    fn fixed_browser_displays_fit_instead_of_a_saved_zoom_percentage() {
+    fn fixed_and_pinned_browsers_display_fit_while_mcp_zoom_displays_its_percentage() {
         let remote = BrowserPanelState::inert_remote("target", "provider");
-        let mut state = crate::browser_widget::BrowserUiState {
-            zoom: crate::panel_zoom::PanelZoom::new(1.5),
-            effective_zoom: crate::panel_zoom::PanelZoom::new(1.5),
-            ..Default::default()
-        };
+        let mut state = crate::browser_widget::BrowserUiState::default();
+        state.zoom.select_ui(150);
+        state.zoom.set_effective_percent(150);
         let ctx = egui::Context::default();
-        let output = ctx
-            .run_ui(egui::RawInput::default(), |ui| {
-                assert!(!super::zoom_picker(ui, &remote, &mut state, true));
-            })
-            .discard_textures();
-        let labels: Vec<_> = output
-            .shapes
-            .iter()
-            .filter_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),
-                _ => None,
-            })
-            .collect();
-        assert!(labels.contains(&"Fit"));
-        assert!(!labels.contains(&"150%"));
-        assert_eq!(state.zoom, crate::panel_zoom::PanelZoom::new(1.5));
+        let labels_for =
+            |browser: &BrowserPanelState, state: &mut crate::browser_widget::BrowserUiState| -> Vec<String> {
+                let output = ctx
+                    .run_ui(egui::RawInput::default(), |ui| {
+                        assert!(!super::zoom_picker(ui, browser, state, true));
+                    })
+                    .discard_textures();
+                output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            };
+
+        let remote_labels = labels_for(&remote, &mut state);
+        assert!(remote_labels.iter().any(|label| label == "Fit"));
+        assert!(!remote_labels.iter().any(|label| label == "150%"));
+        assert_eq!(state.zoom.requested_percent(), 150);
+
+        let local = BrowserPanelState::inert();
+        local
+            .frame_slot
+            .set_viewport_state_for_test(Some([390, 844]), 150, true);
+        let pinned_labels = labels_for(&local, &mut state);
+        assert!(pinned_labels.iter().any(|label| label == "Fit"));
+
+        local
+            .frame_slot
+            .set_viewport_state_for_test(Some([256, 160]), 500, false);
+        assert!(state.zoom.sync_from_slot(local.frame_slot.zoom_percent()));
+        let mcp_labels = labels_for(&local, &mut state);
+        assert!(mcp_labels.iter().any(|label| label == "500%"));
     }
 
     #[test]

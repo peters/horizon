@@ -23,7 +23,6 @@ Zoom gestures over panel bodies must keep the board zoom steady.
   Browser panel zoom, Device panel zoom or zoom gesture priority.
 - Platforms: Linux and macOS, on an isolated desktop.
 - This procedure does not test:
-  - Browser page zoom through the `browser_zoom` MCP tool.
   - Paid remote devices or remote SSH tunnels.
 
 ## 3. Safety
@@ -168,18 +167,28 @@ Zoom gestures over panel bodies must keep the board zoom steady.
    Result: The Browser panel returns to **100%** and restores the unscaled CSS
    viewport dimensions.
 
-### 6.5 Z04 — Pinned Browser viewport Fit state
+### 6.5 Z04 — Shared `browser_zoom` and pinned Fit state
 
-1. Select **150%** in the zoom selector of the Browser panel.
+1. Select **200%** in the zoom selector of the Browser panel.
 
-   Result: The zoom selector shows **150%**.
+   Result: The zoom selector shows **200%**, and the page reports half of the
+   unscaled CSS width and height.
 
-2. Pin the Browser panel to `390x844` with `browser_resize`.
+2. Call `browser_zoom` on that Browser panel with `percent: 200`.
 
-   Result: The page reports `390x844`, and the zoom selector changes to a
-   disabled **Fit** button.
+   Result: `applied_percent` is `200`, and `css_viewport` keeps the same half
+   size instead of a quarter size.
 
-3. Clear the viewport pin with `browser_resize` and `reset: true`.
+3. Call `browser_zoom` on that Browser panel with `percent: 150`.
+
+   Result: The zoom selector in the toolbar changes to **150%**.
+
+4. Pin the Browser panel to `390x844` with `browser_resize`.
+
+   Result: `browser_resize` reports `applied` as `260x563` at `zoom_percent: 150`,
+   and the zoom selector changes to a disabled **Fit** button.
+
+5. Clear the viewport pin with `browser_resize` and `reset: true`.
 
    Result: The zoom selector becomes active again at **150%**, and the page
    returns to the zoomed CSS dimensions of the panel body.
@@ -229,8 +238,8 @@ Zoom gestures over panel bodies must keep the board zoom steady.
   gestures scale the image locally. The source desktop size stays `1280x800`.
 - In task 6.4, Browser panel **100%**, **200%** and zoom gestures reflow the CSS
   viewport while the board zoom stays unchanged.
-- In task 6.5, `browser_resize` shows disabled **Fit**, and `reset: true`
-  restores the saved Browser panel zoom.
+- In task 6.5, `browser_zoom` and the toolbar selector control the same zoom
+  without double division, and `browser_resize` shows and clears disabled **Fit**.
 - In task 6.6, titlebar or empty-board gestures zoom the board, and an open
   dialog blocks both panel zoom and board zoom.
 - In task 6.7, the zoom selector rescales the retained Device frame while

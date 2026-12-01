@@ -329,6 +329,8 @@ For a zoom or reflow check (for example "zoom to 200 percent, nothing
 clipped"), inspect the panel's `zoom` capability, then call `browser_zoom` with
 `panel_id` and `percent` (25-500), or `reset: true` for 100. Local Chromium and
 Firefox support it; Safari and remote sessions return `unsupported_backend`.
+The panel's toolbar zoom selector and body zoom gestures control this same page
+zoom, so UI zoom and `browser_zoom` never stack.
 The page lays out in a CSS viewport of the panel size, or the `browser_resize`
 pin, divided by the zoom, and the panel magnifies the frame, as a browser zoom
 level does; `devicePixelRatio` does not change, so resolution media queries and
