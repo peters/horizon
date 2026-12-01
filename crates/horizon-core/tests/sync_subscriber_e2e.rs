@@ -1,0 +1,252 @@
+#![cfg(unix)]
+
+use std::collections::HashMap;
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use horizon_core::sync::{
+    SyncActivePrompt, SyncAttention, SyncInputRecord, SyncNodeCatalog, SyncPanelKind, SyncPanelRegistration,
+    SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
+};
+use horizon_core::{Terminal, TerminalSpawnOptions};
+use horizon_hub::{HubConfig, HubHandle, HubStore, start_hub, unix_now_ms};
+use horizon_sync_protocol::{
+    BoardSummary, ClientInputPayload, DeviceRole, InputOutcome, PanelMirrorState, PanelRef, PromptAction,
+};
+
+const fn ms(val: u64) -> Duration {
+    Duration::from_millis(val)
+}
+
+fn pipe(mut r: TcpStream, mut w: TcpStream) {
+    std::thread::spawn(move || _ = (std::io::copy(&mut r, &mut w), w.shutdown(Shutdown::Both)));
+}
+
+struct FaultProxy(SocketAddr, Arc<(AtomicBool, Mutex<SocketAddr>, Mutex<Vec<TcpStream>>)>);
+
+impl FaultProxy {
+    fn start(target: SocketAddr) -> Self {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = l.local_addr().expect("addr");
+        let st = Arc::new((AtomicBool::new(false), Mutex::new(target), Mutex::new(Vec::new())));
+        let bg = Arc::clone(&st);
+        std::thread::spawn(move || {
+            for inc in l.incoming().flatten() {
+                if !bg.0.load(Ordering::Acquire)
+                    && let Ok(u) = TcpStream::connect(*bg.1.lock().expect("dst"))
+                {
+                    pipe(inc.try_clone().expect("c"), u.try_clone().expect("c"));
+                    pipe(u.try_clone().expect("c"), inc.try_clone().expect("c"));
+                    bg.2.lock().expect("l").extend([inc, u]);
+                }
+            }
+        });
+        Self(addr, st)
+    }
+
+    fn set_down(&self, down: bool) {
+        self.1.0.store(down, Ordering::Release);
+        for s in self.1.2.lock().expect("l").drain(..).filter(|_| down) {
+            let _ = s.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+fn start_node(hub: &HubHandle, s: (&str, &str, &str), prompt: Option<SyncActivePrompt>) -> (SyncPublisher, Terminal) {
+    let (nid, pid, boot) = s;
+    let sh = format!("stty -echo; printf '{boot}\\n'; while IFS= read -r c; do eval \"$c\"; done");
+    let term = Terminal::spawn(TerminalSpawnOptions {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), sh],
+        cwd: None,
+        rows: 8,
+        cols: 60,
+        cell_width: 8,
+        cell_height: 16,
+        scrollback_limit: 120,
+        window_id: 9,
+        replay_bytes: Vec::new(),
+        env: HashMap::new(),
+        kitty_keyboard: false,
+    })
+    .expect("pty");
+    let (dev, wid) = (format!("dev-{nid}"), format!("ws-{nid}"));
+    let r = hub.with_store(|st| st.issue_device(&dev, nid, DeviceRole::Full, nid, unix_now_ms()));
+    let url = format!("ws://{}/sync", hub.local_addr());
+    let mut cfg = SyncPublisherConfig::new(&url, &r.expect("tok").bearer_token, &dev, nid, nid);
+    (cfg.ping_interval, cfg.silence_timeout, cfg.poll_interval) = (ms(250), ms(5_000), ms(15));
+    (cfg.reconnect_min, cfg.reconnect_max) = (ms(40), ms(150));
+    let pub_h = SyncPublisher::start(cfg).expect("pub");
+    let mut ws = SyncWorkspaceSummary::default();
+    (ws.workspace_id, ws.name, ws.cwd) = (wid.clone(), nid.into(), "/tmp".into());
+    let mut pn = SyncPanelRegistration::new(pid, &wid, pid, SyncPanelKind::Shell, Some(term.sync_handle()));
+    pn.summary.attention = [SyncAttention::Working, SyncAttention::NeedsYou][usize::from(prompt.is_some())] as i32;
+    pn.active_prompt = prompt;
+    let mut cat = SyncNodeCatalog::default();
+    (cat.workspaces, cat.panels) = (vec![ws], vec![pn]);
+    pub_h.set_catalog(cat);
+    (pub_h, term)
+}
+
+fn start_sub(addr: SocketAddr, (sec, pair): (&str, bool), db: &Path, role: DeviceRole) -> SyncSubscriber {
+    let auth = [SyncSubscriberAuth::bearer, SyncSubscriberAuth::pairing_code][usize::from(pair)](sec);
+    let mut c = SyncSubscriberConfig::new(&format!("ws://{addr}/sync"), auth, db.into(), "dev-sub", "M", role);
+    (c.ping_interval, c.silence_timeout, c.poll_interval) = (ms(250), ms(5_000), ms(15));
+    (c.reconnect_min, c.reconnect_max, c.initial_catchup_lines) = (ms(40), ms(150), 10);
+    SyncSubscriber::start(c).expect("sub")
+}
+
+fn attach_new(sub: &SyncSubscriber, nid: &str, pid: &str) -> Terminal {
+    let (term, h) = Terminal::spawn_synced_mirror(8, 60, 200);
+    sub.attach_mirror(nid, pid, &h);
+    term
+}
+
+fn pref(nid: &str, pid: &str) -> PanelRef {
+    let mut r = PanelRef::default();
+    (r.node_id, r.panel_id) = (nid.into(), pid.into());
+    r
+}
+
+fn m_cnt(m: &PanelMirrorState, needle: &str) -> usize {
+    let scr = m.screen().into_iter().flat_map(|s| &s.lines);
+    m.scrollback().iter().chain(scr).filter(|l| l.contains(needle)).count()
+}
+
+fn term_has(term: &mut Terminal, needle: &str) -> bool {
+    let _ = term.process_events();
+    term.full_text_lines(300).0.iter().any(|l| l.contains(needle))
+}
+
+fn wait_until(desc: &str, mut cond: impl FnMut() -> bool) {
+    let deadline = Instant::now() + ms(5_000);
+    while !cond() {
+        assert!(Instant::now() < deadline, "timed out waiting for {desc}");
+        sleep(ms(15));
+    }
+}
+
+fn new_hub(db: &Path) -> HubHandle {
+    let mut cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), db.into());
+    (cfg.ping_interval, cfg.silence_timeout, cfg.flush_interval) = (ms(250), ms(5_000), ms(20));
+    start_hub(&cfg).expect("hub")
+}
+
+fn status_of(rs: &[SyncInputRecord], seq: u64) -> Option<InputOutcome> {
+    rs.iter().find(|r| r.input_seq == seq).and_then(|r| r.outcome)
+}
+
+#[test]
+fn two_node_subscriber_mirrors_visibility_offline_outbox_paging_and_store_rollover() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub1 = new_hub(&tmp.path().join("hub1.sqlite"));
+    let proxy = FaultProxy::start(hub1.local_addr());
+    let mut prompt = SyncActivePrompt::default();
+    (prompt.prompt_id, prompt.approve_bytes) = ("prompt-ok".into(), b"printf 'PROMPT-EXEC-OK\\n'\n".to_vec());
+    let (mut pub_a, mut pty_a) = start_node(&hub1, ("node-a", "pa-1", "A-BOOT"), Some(prompt));
+    let (mut pub_b, mut pty_b) = start_node(&hub1, ("node-b", "pb-1", "B-BOOT"), None);
+    pty_a.write_input(b"i=0;while [ $i -lt 32 ];do printf '\\033[32ma-row-%02d\\033[0m\\n' $i;i=$((i+1));done\n");
+    pty_b.write_input(b"printf '\\033[35mb-row-01\\033[0m\\n'\n");
+    let has_p = |s: &mut HubStore| {
+        let ps = s.board_summary().expect("b").panels;
+        ps.iter().any(|p| p.tail_line_no >= 24) && ps.iter().any(|p| p.panel_id == "pb-1" && p.screen_rev > 0)
+    };
+    wait_until("hub1 scrollback", || hub1.with_store(has_p));
+    let p_res = hub1.with_store(|s| s.create_pairing_code(DeviceRole::Full, "", 60_000, unix_now_ms()));
+    let code = p_res.expect("p").pairing_code;
+    let cache_db = tmp.path().join("sub-cache.sqlite");
+    let mut sub1 = start_sub(proxy.0, (&code, true), &cache_db, DeviceRole::Full);
+    let meta = std::fs::metadata(&cache_db).expect("m");
+    assert_eq!(std::os::unix::fs::MetadataExt::mode(&meta) & 0o777, 0o600);
+    let two_on = |b: BoardSummary| b.nodes.len() == 2 && b.nodes.iter().all(|n| n.online);
+    wait_until("pair", || sub1.redeemed_bearer_token().is_some());
+    wait_until("board", || sub1.board_summary().is_some_and(two_on));
+    let redeemed = sub1.redeemed_bearer_token().expect("tok").to_string();
+    let (mut term_a, mut term_b) = (attach_new(&sub1, "node-a", "pa-1"), attach_new(&sub1, "node-b", "pb-1"));
+    sub1.set_visible_panels(vec![pref("node-a", "pa-1")]);
+    let tail_ok = |m: PanelMirrorState| m.base_line_no() > 0 && m_cnt(&m, "a-row-31") > 0;
+    wait_until("vis a", || sub1.panel_mirror("node-a", "pa-1").is_some_and(tail_ok));
+    wait_until("term a", || term_has(&mut term_a, "a-row-31"));
+    assert!(term_a.is_synced_mirror() && sub1.panel_mirror("node-b", "pb-1").is_none());
+    term_a.set_scrollback(2);
+    pty_a.write_input(b"printf 'LIVE-AFTER-SCROLL\\n'\n");
+    wait_until("scrolled append", || term_has(&mut term_a, "LIVE-AFTER-SCROLL"));
+    assert!(term_a.scrollback() >= 2);
+    sub1.set_visible_panels(vec![pref("node-a", "pa-1"), pref("node-b", "pb-1")]);
+    wait_until("visible node-b", || term_has(&mut term_b, "b-row-01"));
+    proxy.set_down(true);
+    wait_until("disconnect", || !sub1.is_online());
+    assert!(sub1.board_summary().expect("cached").nodes.iter().all(|n| !n.online));
+    let exp_p = ClientInputPayload::RawBytes(b"printf 'NEVER-EXEC\\n'\n".to_vec());
+    let s_exp = sub1.enqueue_input("node-a", "pa-1", exp_p, 80).expect("exp");
+    sleep(ms(110));
+    assert_eq!(status_of(&sub1.input_records(), s_exp), Some(InputOutcome::Expired));
+    term_a.write_input(b"printf 'MIRROR-FWD-OK\\n'\n");
+    let ap_s = ClientInputPayload::PromptAction(PromptAction::approve("stale-id"));
+    let ap_o = ClientInputPayload::PromptAction(PromptAction::approve("prompt-ok"));
+    let s_st = sub1.enqueue_input("node-a", "pa-1", ap_s, 30_000).expect("stale");
+    let s_ok = sub1.enqueue_input("node-a", "pa-1", ap_o, 30_000).expect("ok");
+    proxy.set_down(false);
+    let want_o = (Some(InputOutcome::PromptStale), Some(InputOutcome::Delivered));
+    let pair_o = |r: &[SyncInputRecord]| (status_of(r, s_st), status_of(r, s_ok));
+    wait_until("replay", || pair_o(&sub1.input_records()) == want_o);
+    wait_until("exec1", || term_has(&mut term_a, "MIRROR-FWD-OK"));
+    wait_until("exec2", || term_has(&mut term_a, "PROMPT-EXEC-OK"));
+    let ma = sub1.panel_mirror("node-a", "pa-1").expect("ma");
+    let c = (m_cnt(&ma, "NEVER-EXEC"), m_cnt(&ma, "MIRROR-FWD-OK"));
+    assert_eq!((c.0, c.1, m_cnt(&ma, "PROMPT-EXEC-OK")), (0, 1, 1));
+    pty_a.write_input(b"exit\n");
+    assert!(pub_a.shutdown(ms(2_000)) && pty_a.shutdown_with_timeout(ms(2_000)));
+    let a_off = |b: BoardSummary| b.nodes.iter().all(|n| n.online == (n.node_id == "node-b"));
+    wait_until("node-a offline", || sub1.board_summary().is_some_and(a_off));
+    proxy.set_down(true);
+    wait_until("sub1 offline2", || !sub1.is_online());
+    term_b.write_input(b"printf 'SHUTDOWN-DURABLE-OK\\n'\n");
+    assert!(sub1.shutdown(ms(2_000)));
+    verify_cache_paging_and_rollover(tmp.path(), &proxy, &cache_db, &redeemed);
+    pty_b.write_input(b"exit\n");
+    assert!(pub_b.shutdown(ms(2_000)) && pty_b.shutdown_with_timeout(ms(2_000)));
+}
+
+fn verify_cache_paging_and_rollover(dir: &Path, proxy: &FaultProxy, cache_db: &Path, redeemed: &str) {
+    let mut sub2 = start_sub(proxy.0, (redeemed, false), cache_db, DeviceRole::Full);
+    assert!(sub2.input_records().iter().any(|r| r.outcome.is_none()));
+    let (mut mir_alpha, mut mir_bravo) = (attach_new(&sub2, "node-a", "pa-1"), attach_new(&sub2, "node-b", "pb-1"));
+    sub2.set_visible_panels(vec![pref("node-b", "pb-1")]);
+    assert!(!sub2.is_online() && sub2.board_summary().expect("off").nodes.iter().all(|n| !n.online));
+    assert!(term_has(&mut mir_alpha, "PROMPT-EXEC-OK"));
+    let m0 = sub2.panel_mirror("node-a", "pa-1").expect("cached");
+    let (ep, base_before) = (m0.epoch(), m0.base_line_no());
+    assert!(base_before > 0);
+    proxy.set_down(false);
+    wait_until("durable replay b", || term_has(&mut mir_bravo, "SHUTDOWN-DURABLE-OK"));
+    let _ = sub2.request_scrollback_page("node-a", "pa-1", ep, base_before, 30);
+    wait_until("paged term", || term_has(&mut mir_alpha, "a-row-00"));
+    let m1 = sub2.panel_mirror("node-a", "pa-1").expect("paged");
+    assert!(m1.base_line_no() == 0 && m_cnt(&m1, "a-row-00") > 0);
+    proxy.set_down(true);
+    wait_until("sub2 off", || !sub2.is_online());
+    (0..65).for_each(|_| mir_alpha.write_input(b"z"));
+    assert_eq!(sub2.last_input_error().as_deref(), Some("sync input outbox is full"));
+    assert!(sub2.shutdown(ms(2_000)));
+    let hub2 = new_hub(&dir.join("hub2.sqlite"));
+    proxy.set_down(true);
+    *(proxy.1.1.lock().expect("dst")) = hub2.local_addr();
+    let i2 = hub2.with_store(|s| s.issue_device("dev-sub", "M", DeviceRole::ViewAndApprove, "", unix_now_ms()));
+    let tok2 = i2.expect("h").bearer_token;
+    let mut sub3 = start_sub(proxy.0, (&tok2, false), cache_db, DeviceRole::ViewAndApprove);
+    let mut term_roll = attach_new(&sub3, "node-a", "pa-1");
+    assert!(term_has(&mut term_roll, "a-row-00"));
+    proxy.set_down(false);
+    let rolled = || sub3.is_online() && sub3.panel_mirror("node-a", "pa-1").is_none();
+    wait_until("rollover", rolled);
+    assert_eq!(sub3.input_records().len(), 0);
+    term_roll.write_input(b"x");
+    assert!(sub3.last_input_error().is_some());
+    wait_until("rollover term", || !term_has(&mut term_roll, "a-row-00"));
+    assert!(sub3.shutdown(ms(2_000)));
+}

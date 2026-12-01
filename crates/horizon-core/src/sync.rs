@@ -1,16 +1,25 @@
+mod cache;
 mod publisher;
+mod subscriber;
 
 use std::fmt;
 use std::io::ErrorKind;
 use std::net::TcpStream;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+pub use self::cache::{SyncInputRecord, SyncSubscriberCache};
+pub use self::subscriber::SyncSubscriber;
+pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
 pub use horizon_sync_protocol::{
-    Attention as SyncAttention, PanelKind as SyncPanelKind, PanelSummary as SyncPanelSummary,
-    WorkspaceSummary as SyncWorkspaceSummary,
+    Attention as SyncAttention, BoardSummary as SyncBoardSummary, DeviceRole as SyncDeviceRole,
+    InputOutcome as SyncInputOutcome, NodeSummary as SyncNodeSummary, PanelKind as SyncPanelKind,
+    PanelMirrorState as SyncPanelMirrorState, PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary,
+    PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision, RetentionPolicy as SyncRetentionPolicy,
+    ScrollbackPageResponse as SyncScrollbackPage, WorkspaceSummary as SyncWorkspaceSummary,
 };
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, MAX_FRAME_BYTES, MAX_LABEL_CHARS, PING_INTERVAL_MS,
@@ -28,7 +37,8 @@ use zeroize::Zeroizing;
 
 use crate::terminal::SyncTerminalHandle;
 
-type PubResult<T> = Result<T, SyncPublisherError>;
+pub type SyncError = SyncPublisherError;
+pub(crate) type PubResult<T> = Result<T, SyncPublisherError>;
 
 #[derive(Debug, Error)]
 pub enum SyncPublisherError {
@@ -36,10 +46,16 @@ pub enum SyncPublisherError {
     InvalidUrl(String),
     #[error("invalid publisher timing configuration: {0}")]
     InvalidTiming(&'static str),
+    #[error("invalid sync cache: {0}")]
+    InvalidCache(String),
+    #[error("sync input outbox is full")]
+    OutboxFull,
     #[error(transparent)]
     Validation(#[from] ProtocolValidationError),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("sqlite error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
     #[error("websocket error: {0}")]
     WebSocket(#[from] Box<WsErr>),
     #[error("wire codec error: {0}")]
@@ -112,7 +128,94 @@ impl SyncPublisherConfig {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
+pub enum SyncSubscriberAuth {
+    BearerToken(Zeroizing<String>),
+    PairingCode(Zeroizing<String>),
+}
+
+impl SyncSubscriberAuth {
+    #[must_use]
+    pub fn bearer(token: &str) -> Self {
+        Self::BearerToken(Zeroizing::new(token.into()))
+    }
+    #[must_use]
+    pub fn pairing_code(code: &str) -> Self {
+        Self::PairingCode(Zeroizing::new(code.into()))
+    }
+}
+
+impl fmt::Debug for SyncSubscriberAuth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let idx = usize::from(matches!(self, Self::PairingCode(_)));
+        write!(f, "{}([REDACTED])", ["BearerToken", "PairingCode"][idx])
+    }
+}
+
+#[derive(Clone)]
+pub struct SyncSubscriberConfig {
+    pub hub_url: String,
+    pub auth: SyncSubscriberAuth,
+    pub cache_path: PathBuf,
+    pub device_id: String,
+    pub display_name: String,
+    pub role: DeviceRole,
+    pub retention: SyncRetentionPolicy,
+    pub initial_catchup_lines: u32,
+    pub ping_interval: Duration,
+    pub silence_timeout: Duration,
+    pub hello_timeout: Duration,
+    pub poll_interval: Duration,
+    pub reconnect_min: Duration,
+    pub reconnect_max: Duration,
+}
+
+impl fmt::Debug for SyncSubscriberConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (u, d, a) = (&self.hub_url, &self.device_id, &self.auth);
+        write!(f, "SyncSubscriberConfig({u:?}, {d:?}, {a:?})")
+    }
+}
+
+impl SyncSubscriberConfig {
+    #[must_use]
+    pub fn new(url: &str, auth: SyncSubscriberAuth, db: PathBuf, id: &str, name: &str, role: DeviceRole) -> Self {
+        Self {
+            hub_url: url.into(),
+            auth,
+            cache_path: db,
+            device_id: id.into(),
+            display_name: name.into(),
+            role,
+            retention: SyncRetentionPolicy::default(),
+            initial_catchup_lines: 256,
+            ping_interval: Duration::from_millis(PING_INTERVAL_MS),
+            silence_timeout: Duration::from_millis(SILENCE_TIMEOUT_MS),
+            hello_timeout: Duration::from_millis(HELLO_TIMEOUT_MS),
+            poll_interval: Duration::from_millis(40),
+            reconnect_min: Duration::from_millis(500),
+            reconnect_max: Duration::from_secs(30),
+        }
+    }
+
+    /// # Errors
+    /// Returns [`SyncError`] when the URL, credentials, role, cache path, or timers are invalid.
+    pub fn validate(&self) -> PubResult<()> {
+        let (SyncSubscriberAuth::BearerToken(s) | SyncSubscriberAuth::PairingCode(s)) = &self.auth;
+        let mut p = SyncPublisherConfig::new(&self.hub_url, s, &self.device_id, &self.device_id, &self.display_name);
+        (p.ping_interval, p.silence_timeout) = (self.ping_interval, self.silence_timeout);
+        (p.hello_timeout, p.poll_interval) = (self.hello_timeout, self.poll_interval);
+        (p.reconnect_min, p.reconnect_max) = (self.reconnect_min, self.reconnect_max);
+        p.validate()?;
+        if self.cache_path.as_os_str().is_empty() {
+            return Err(SyncError::InvalidCache("cache_path must not be empty".into()));
+        }
+        let denied = SyncError::Validation(ProtocolValidationError::RoleDenied);
+        (self.role != DeviceRole::Unspecified).then_some(()).ok_or(denied)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncActivePrompt {
     pub prompt_id: String,
     pub label: String,
@@ -245,7 +348,7 @@ pub(crate) fn connect_node_ws(cfg: &SyncPublisherConfig, known: &str) -> PubResu
     hello.display_name = if clean.is_empty() { cfg.node_id.clone() } else { clean };
     hello.capabilities = vec!["line_log_v2".into(), "paged_scrollback_v2".into()];
     send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
-    let welcome = await_welcome(&mut ws, cfg.hello_timeout)?;
+    let welcome = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;
 
     let (min_r, max_r) = (Duration::from_millis(5), Duration::from_millis(25));
     let (min_w, max_w) = (Duration::from_millis(50), Duration::from_secs(2));
@@ -255,13 +358,66 @@ pub(crate) fn connect_node_ws(cfg: &SyncPublisherConfig, known: &str) -> PubResu
     Ok((ws, welcome))
 }
 
-fn await_welcome(ws: &mut WebSocket<TcpStream>, timeout: Duration) -> PubResult<Welcome> {
+type SubWsRes = PubResult<(WebSocket<TcpStream>, Welcome)>;
+type OutTok = Option<Zeroizing<String>>;
+pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, out: &mut OutTok) -> SubWsRes {
+    let parsed = Url::parse(&cfg.hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
+    let init = Err(std::io::Error::new(ErrorKind::AddrNotAvailable, "no hub address"));
+    let stream = parsed.socket_addrs(|| Some(80))?.iter().fold(init, |acc, a| {
+        acc.or_else(|_| TcpStream::connect_timeout(a, cfg.hello_timeout))
+    })?;
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(cfg.hello_timeout));
+    let _ = stream.set_write_timeout(Some(cfg.hello_timeout));
+    let ka = TcpKeepalive::new().with_time(Duration::from_secs(15));
+    let _ = SockRef::from(&stream).set_tcp_keepalive(&ka.with_interval(Duration::from_secs(5)));
+    let mut req = cfg.hub_url.as_str().into_client_request().map_err(Box::new)?;
+    let clean = sanitize_label(&cfg.display_name, MAX_LABEL_CHARS);
+    let eff_name = if clean.is_empty() { cfg.device_id.clone() } else { clean };
+    if let SyncSubscriberAuth::BearerToken(t) = &cfg.auth {
+        set_ws_hdr(&mut req, "Authorization", &format!("Bearer {}", t.as_str()), true)?;
+    } else if let SyncSubscriberAuth::PairingCode(code) = &cfg.auth {
+        set_ws_hdr(&mut req, "X-Horizon-Pairing-Code", code.as_str(), true)?;
+        set_ws_hdr(&mut req, "X-Horizon-Device-Id", &cfg.device_id, false)?;
+        set_ws_hdr(&mut req, "X-Horizon-Device-Name", &eff_name, false)?;
+    }
+    let cap = MAX_FRAME_BYTES.saturating_add(4_096);
+    let mut ws_cfg = WebSocketConfig::default();
+    (ws_cfg.max_message_size, ws_cfg.max_frame_size) = (Some(cap), Some(cap));
+    let res = client_with_config(req, stream, Some(ws_cfg));
+    let (mut ws, resp) = res.map_err(|e| SyncPublisherError::Handshake(e.to_string()))?;
+    let th = resp.headers().get("X-Horizon-Device-Token");
+    if let Some(raw_tok) = th.and_then(|v| v.to_str().ok()) {
+        validate_token_format(raw_tok)?;
+        let z = Zeroizing::new(raw_tok.to_string());
+        (cfg.auth, *out) = (SyncSubscriberAuth::BearerToken(z.clone()), Some(z));
+    }
+    let mut h = Hello::default();
+    (h.protocol_version, h.role) = (PROTOCOL_VERSION, cfg.role as i32);
+    (h.device_id, h.display_name, h.known_store_id) = (cfg.device_id.clone(), eff_name, known.into());
+    h.capabilities = vec!["line_log_v2".into(), "paged_scrollback_v2".into()];
+    send_payload(&mut ws, EnvelopePayload::Hello(h))?;
+    let welcome = await_welcome(&mut ws, cfg.hello_timeout, cfg.role)?;
+    let (ms, sock) = (Duration::from_millis, ws.get_ref());
+    let _ = sock.set_read_timeout(Some(cfg.poll_interval.clamp(ms(5), ms(25))));
+    let _ = sock.set_write_timeout(Some(cfg.silence_timeout.clamp(ms(50), ms(2_000))));
+    Ok((ws, welcome))
+}
+
+fn set_ws_hdr(req: &mut tungstenite::http::Request<()>, k: &'static str, v: &str, sec: bool) -> PubResult<()> {
+    let mut hdr = HeaderValue::from_str(v).map_err(|_| SyncPublisherError::Handshake("invalid auth".into()))?;
+    hdr.set_sensitive(sec);
+    req.headers_mut().insert(k, hdr);
+    Ok(())
+}
+
+fn await_welcome(ws: &mut WebSocket<TcpStream>, timeout: Duration, role: DeviceRole) -> PubResult<Welcome> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         match ws.read() {
             Ok(Message::Binary(bytes)) => match decode_and_sanitize_envelope(&bytes)?.payload {
                 Some(EnvelopePayload::Welcome(w)) => {
-                    let ok = w.protocol_version == PROTOCOL_VERSION && w.role == DeviceRole::Full as i32;
+                    let ok = w.protocol_version == PROTOCOL_VERSION && w.role == role as i32;
                     return ok
                         .then_some(w)
                         .ok_or_else(|| SyncPublisherError::Handshake("incompatible Welcome".into()));

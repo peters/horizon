@@ -89,7 +89,7 @@ impl Terminal {
         };
         let event_loop = EventLoop::new(pty_term, event_loop_proxy, pty, true, false)
             .map_err(|error| Error::Pty(format!("failed to initialize terminal event loop: {error}")))?;
-        let event_sender = event_loop.channel();
+        let event_sender = Some(event_loop.channel());
         let event_loop_handle = Some(event_loop.spawn());
 
         let mut terminal = Self {
@@ -99,6 +99,7 @@ impl Terminal {
             output_wake,
             term,
             event_sender,
+            sync_mirror: None,
             event_rx,
             event_loop_handle,
             #[cfg(target_os = "linux")]
@@ -140,6 +141,10 @@ impl Terminal {
     }
 
     pub fn write_input(&self, bytes: &[u8]) {
+        if let Some(mirror) = &self.sync_mirror {
+            mirror.forward_input(bytes);
+            return;
+        }
         self.work_continuation.note_input(bytes);
         if let Some(owner) = &self.work_owner {
             owner.note_input(bytes);
@@ -156,9 +161,8 @@ impl Terminal {
         if bytes.is_empty() {
             return;
         }
-
-        let _ = self
-            .event_sender
+        let Some(sender) = &self.event_sender else { return };
+        let _ = sender
             .send(Msg::Input(Cow::Owned(bytes.to_vec())))
             .map_err(|error| tracing::debug!("failed to forward terminal input: {error}"));
     }
@@ -167,9 +171,8 @@ impl Terminal {
         if self.event_loop_handle.is_none() {
             return;
         }
-
-        let _ = self
-            .event_sender
+        let Some(sender) = &self.event_sender else { return };
+        let _ = sender
             .send(Msg::Shutdown)
             .map_err(|error| tracing::debug!("failed to stop terminal event loop: {error}"));
     }
@@ -227,10 +230,11 @@ impl Terminal {
     }
 
     pub(crate) fn take_for_deferred_shutdown(&mut self) -> Option<DeferredTerminalShutdown> {
+        let sender = self.event_sender.clone()?;
         let handle = self.event_loop_handle.take()?;
         Some(DeferredTerminalShutdown {
             work_owner: self.work_owner.clone(),
-            sender: self.event_sender.clone(),
+            sender,
             handle,
             terminal_done: Arc::clone(&self.shutdown_complete),
         })
@@ -319,10 +323,12 @@ impl Terminal {
         let Some(owner) = self.work_owner.clone().filter(|owner| owner.continues_work()) else {
             return false;
         };
+        let Some(sender) = self.event_sender.clone() else {
+            return false;
+        };
         let Some(handle) = self.event_loop_handle.take() else {
             return false;
         };
-        let sender = self.event_sender.clone();
         let done = Arc::clone(completed);
         let terminal_done = Arc::clone(&self.shutdown_complete);
         std::thread::spawn(move || {

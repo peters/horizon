@@ -1,0 +1,85 @@
+---
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/cache.rs,crates/horizon-core/src/sync/subscriber.rs,crates/horizon-core/src/terminal/mirror.rs"
+---
+
+# Trust boundary of the sync subscriber, cache, and mirror terminals
+
+The `horizon-core::sync` subscriber modules (`crates/horizon-core/src/sync.rs`,
+`crates/horizon-core/src/sync/cache.rs`, and
+`crates/horizon-core/src/sync/subscriber.rs`) and
+`crates/horizon-core/src/terminal/mirror.rs` connect to a Horizon Sync v2 hub off
+the UI thread, persist per-panel scrollback, screens, and sequenced outbound
+inputs in a private SQLite cache, and render remote panels into PTY-less mirror
+terminals. The module boundary notes are in `docs/architecture/maintainability.md`.
+
+## Untrusted: hub WebSocket frames, HTTP upgrade headers, and SQLite cache rows
+
+Every HTTP upgrade header and binary WebSocket frame from a hub (`Welcome`,
+`BoardSummary`, `Ping`, `Pong`, `LineLogBatch`, `ScreenSnapshot`,
+`ScrollbackPageResponse`, `InputAck`, `InputStatus`, `ProtocolError`) and every
+blob or row read back from `SyncSubscriberCache` is untrusted input.
+
+- **Configuration, credential handling, and transport bounds run before traffic.**
+  `SyncSubscriberConfig::validate` checks the `ws://` hub URL, rejects
+  `DeviceRole::Unspecified`, empty `cache_path`, invalid `device_id`
+  (`validate_sync_id`), invalid secret format (`validate_token_format`), and zero
+  or inverted timer bounds. `SyncSubscriberAuth` and `SyncSubscriberConfig` redact
+  credentials in `Debug`, store bearer tokens and pairing codes in `Zeroizing`
+  buffers, and mark `Authorization` and `X-Horizon-Pairing-Code` HTTP headers
+  sensitive via `set_sensitive(true)`. When a single-use pairing code is redeemed,
+  `connect_sub_ws` validates `X-Horizon-Device-Token` with `validate_token_format`
+  and switches to bearer authentication immediately after the HTTP 101 upgrade so
+  a mid-handshake drop never strands the redeemed credential. Plaintext bearer
+  tokens stay in memory (`redeemed_bearer_token`) and are never written to the
+  SQLite cache file. `connect_sub_ws` caps frames at `MAX_FRAME_BYTES + 4_096` and
+  sets bounded timeouts and `socket2` TCP keepalive (`15` s idle, `5` s interval).
+- **Private per-row SQLite cache enforces `0600` permissions, `store_id` resets, and TTLs.**
+  `SyncSubscriberCache::open` refuses symlinks, non-regular files, and Unix file
+  modes wider than `0600` (creating parent directories with `0700` and new cache
+  files with `0600`), sets `WAL` mode and a `5_000` ms `busy_timeout`, and rejects
+  a mismatched `device_id`. Stored `BoardSummary`, `ScreenSnapshot`, and
+  `ClientInput` blobs pass `decode_and_sanitize_envelope` on read and write. When
+  the subscriber is offline, `load_snapshot` and `SyncSubscriber::board_summary`
+  clear `online = false` on every cached node so stale presence is never reported
+  as live. When `Welcome.store_id` differs from the cached `store_id`,
+  `apply_welcome` atomically deletes `cached_board`, `cached_panels`,
+  `cached_scrollback`, and `input_outbox` and resets attached `SyncMirrorHandle`s.
+  `SyncSubscriberCache` is owned exclusively by the `horizon-sync-sub` worker
+  thread after `SyncSubscriber::start` hydrates initial snapshot state, and the
+  shared `SubscriberMem` mutex is never held across SQLite or WebSocket I/O.
+  `enqueue_input` and `attach_mirror`'s input sink validate payloads, `DeviceRole`
+  authorization (`authorize_input_for_role`), `effective_input_ttl_ms`, and
+  `MAX_PENDING_INPUTS_PER_DEVICE` (`64`) purely in memory, recording rejections in
+  `last_input_error` and staging accepted `ClientInput` frames for `horizon-sync-sub`
+  to persist to SQLite off the UI thread (including on offline wakeups and worker
+  shutdown).
+  Unacknowledged rows past `created_at_ms + ttl_ms` transition to
+  `InputOutcome::Expired` without network transmission, while hub-acknowledged
+  rows await authoritative `InputStatus` delivery and completed records prune to
+  `MAX_COMPLETED_RECORDS` (`256`).
+- **Subscriptions are visibility-scoped and mirror terminals run without a PTY.**
+  `set_visible_panels` deduplicates valid `(node_id, panel_id)` pairs and caps
+  active screen subscriptions at `MAX_SUBSCRIBED_PANELS` (`64`), while
+  `request_scrollback_page` bounds pending page requests to `MAX_PAGE_QUEUE` (`64`)
+  and `MAX_SCROLLBACK_PAGE_LIMIT` (`512`). `Terminal::spawn_synced_mirror` creates
+  an `alacritty_terminal::Term` with `event_sender: None`, `child_pid: None`, and
+  clamped grid bounds (`1..=MAX_TERMINAL_ROWS`, `2..=MAX_TERMINAL_COLS`,
+  `1..=MAX_SYNC_SCROLLBACK_LINES`). `PanelMirrorState` runs `sanitize_ansi_sgr_line`
+  before `build_mirror_vt_bytes` resets terminal modes (`MODE_RESET`
+  disabling mouse reporting, alternate screen, cursor-key mode, and autowrap) and
+  feeds sanitized SGR text into `ansi::Processor`, so remote output cannot spawn
+  processes, write clipboard OSC sequences, or inject PTY query replies.
+
+## What the guarantees do not cover
+
+- **TLS encryption requires an external tunnel or reverse proxy.**
+  `SyncSubscriberConfig::validate` accepts `ws://` URLs only; non-loopback hub
+  connections must run over an encrypted tunnel or local TLS proxy.
+- **Same-UID local processes can access process memory or `0600` files.**
+  `0600` cache permissions protect against other OS users on the host, not
+  another local process running under the same OS user.
+- **An authenticated hub controls remote board and terminal content.**
+  Within wire and SGR sanitization bounds, the subscriber renders the catalog and
+  terminal lines published through the configured hub, and `DeviceRole::Full`
+  mirror input forwarding sends user keystrokes to the target `(node_id, panel_id)`
+  named by that board.
