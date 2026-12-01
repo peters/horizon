@@ -535,58 +535,52 @@ pub(super) fn read_session_git_facts(home: &Path, session_ids: &[&str]) -> HashM
         return out;
     };
     let cols = thread_columns(&connection);
-    let col_expr = |name: &'static str| -> &'static str { if cols.contains(name) { name } else { "NULL" } };
+    let col = |name: &'static str| if cols.contains(name) { name } else { "NULL" };
     let sql = format!(
         "SELECT rollout_path, source, {}, {}, {}, {} FROM threads WHERE id = ?1 AND archived = 0",
-        col_expr("git_branch"),
-        col_expr("pr_number"),
-        col_expr("pr_url"),
-        col_expr("pull_request"),
+        col("git_branch"),
+        col("pr_number"),
+        col("pr_url"),
+        col("pull_request"),
     );
     let Ok(mut stmt) = connection.prepare(&sql) else {
         return out;
     };
     for &session_id in session_ids {
-        let Ok(mut rows) = stmt.query(params![session_id]) else {
-            continue;
-        };
-        let Ok(Some(row)) = rows.next() else {
-            continue;
-        };
-        let Ok(source) = row.get::<_, String>(1) else {
-            continue;
-        };
-        let parsed_source = parse_thread_source(&source);
-        if parsed_source.malformed || parsed_source.is_parent_controlled {
-            continue;
-        }
-        let branch = row
-            .get::<_, String>(2)
-            .ok()
-            .and_then(|v| crate::agent_work::clean_branch_name(&v));
-        let pr = sqlite_pr_value(row, 3)
-            .or_else(|| sqlite_pr_value(row, 4))
-            .or_else(|| sqlite_pr_value(row, 5))
-            .map(|num| (num, branch.clone()));
-        let rollout_path = row
-            .get::<_, String>(0)
-            .ok()
-            .filter(|p| !p.is_empty())
-            .map(PathBuf::from);
-        if branch.is_some() || pr.is_some() || rollout_path.is_some() {
-            out.insert(
-                session_id.to_owned(),
-                CodexSessionGitLookup {
-                    db_facts: crate::agent_work::RawSessionGitFacts {
-                        branch,
-                        pull_request: pr,
-                    },
-                    rollout_path,
-                },
-            );
+        if let Some(lookup) = query_codex_thread_row(&mut stmt, session_id) {
+            out.insert(session_id.to_owned(), lookup);
         }
     }
     out
+}
+
+fn query_codex_thread_row(stmt: &mut rusqlite::Statement<'_>, session_id: &str) -> Option<CodexSessionGitLookup> {
+    let mut rows = stmt.query(params![session_id]).ok()?;
+    let row = rows.next().ok()??;
+    let source = parse_thread_source(&row.get::<_, String>(1).ok()?);
+    if source.malformed || source.is_parent_controlled {
+        return None;
+    }
+    let branch = row
+        .get::<_, String>(2)
+        .ok()
+        .and_then(|v| crate::agent_work::clean_branch_name(&v));
+    let pr = [3, 4, 5]
+        .into_iter()
+        .find_map(|i| sqlite_pr_value(row, i))
+        .map(|num| (num, branch.clone()));
+    let rollout_path = row
+        .get::<_, String>(0)
+        .ok()
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from);
+    (branch.is_some() || pr.is_some() || rollout_path.is_some()).then_some(CodexSessionGitLookup {
+        db_facts: crate::agent_work::RawSessionGitFacts {
+            branch,
+            pull_request: pr,
+        },
+        rollout_path,
+    })
 }
 
 fn thread_columns(connection: &Connection) -> HashSet<String> {

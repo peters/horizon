@@ -185,6 +185,7 @@ pub(super) struct JsonlGitScanState {
     caught_up_stamp: Option<(u64, Option<SystemTime>)>,
     pub(super) offset: u64,
     pub(super) last_scanned_bytes: u64,
+    pub(super) skipping_oversized_line: bool,
     facts: RawSessionGitFacts,
 }
 
@@ -193,6 +194,15 @@ pub(super) struct JsonlGitScanState {
 /// capping each poll with `Read::take(MAX_JSONL_SCAN_BYTES)`.
 #[must_use]
 pub(super) fn scan_jsonl_git_facts(path: &Path, state: &mut JsonlGitScanState) -> Option<RawSessionGitFacts> {
+    scan_jsonl_git_facts_with_budget(path, state, MAX_JSONL_SCAN_BYTES, MAX_JSONL_LINE_BYTES)
+}
+
+fn scan_jsonl_git_facts_with_budget(
+    path: &Path,
+    state: &mut JsonlGitScanState,
+    scan_budget: u64,
+    line_budget: usize,
+) -> Option<RawSessionGitFacts> {
     state.last_scanned_bytes = 0;
     let meta = fs::symlink_metadata(path).ok()?;
     if !meta.file_type().is_file() {
@@ -220,17 +230,23 @@ pub(super) fn scan_jsonl_git_facts(path: &Path, state: &mut JsonlGitScanState) -
     if state.offset > 0 && file.seek(SeekFrom::Start(state.offset)).is_err() {
         return Some(state.facts.clone());
     }
-    let reached_eof = scan_jsonl_from_offset(&mut file, state);
+    let reached_eof = scan_jsonl_from_offset(&mut file, state, scan_budget, line_budget);
     state.caught_up_stamp = reached_eof.then_some(opened_stamp);
     Some(state.facts.clone())
 }
 
-fn scan_jsonl_from_offset(file: &mut fs::File, state: &mut JsonlGitScanState) -> bool {
+fn scan_jsonl_from_offset(
+    file: &mut fs::File,
+    state: &mut JsonlGitScanState,
+    scan_budget: u64,
+    line_budget: usize,
+) -> bool {
+    let line_cap = line_budget.min(usize::try_from(scan_budget.saturating_sub(1)).unwrap_or(line_budget));
     let start_offset = state.offset;
-    let mut bounded = file.take(MAX_JSONL_SCAN_BYTES);
+    let mut bounded = file.take(scan_budget);
     let mut chunk = [0u8; 8192];
     let mut line_buf: Vec<u8> = Vec::new();
-    let mut oversized = false;
+    let mut oversized = state.skipping_oversized_line;
     let mut cursor = start_offset;
     let reached_eof = loop {
         match bounded.read(&mut chunk) {
@@ -241,19 +257,20 @@ fn scan_jsonl_from_offset(file: &mut fs::File, state: &mut JsonlGitScanState) ->
                     if let Some(body) = piece.strip_suffix(b"\n") {
                         if !oversized {
                             if line_buf.is_empty() {
-                                if body.len() <= MAX_JSONL_LINE_BYTES {
+                                if body.len() <= line_cap {
                                     inspect_jsonl_bytes(&mut state.facts, body);
                                 }
-                            } else if line_buf.len() + body.len() <= MAX_JSONL_LINE_BYTES {
+                            } else if line_buf.len() + body.len() <= line_cap {
                                 line_buf.extend_from_slice(body);
                                 inspect_jsonl_bytes(&mut state.facts, &line_buf);
                             }
                         }
                         line_buf.clear();
                         oversized = false;
+                        state.skipping_oversized_line = false;
                         state.offset = cursor;
                     } else if !oversized {
-                        if line_buf.len() + piece.len() <= MAX_JSONL_LINE_BYTES {
+                        if line_buf.len() + piece.len() <= line_cap {
                             line_buf.extend_from_slice(piece);
                         } else {
                             line_buf.clear();
@@ -265,7 +282,10 @@ fn scan_jsonl_from_offset(file: &mut fs::File, state: &mut JsonlGitScanState) ->
             Err(_) => break false,
         }
     };
-    if reached_eof && !oversized && !line_buf.is_empty() {
+    if oversized {
+        state.offset = cursor;
+        state.skipping_oversized_line = true;
+    } else if reached_eof && !line_buf.is_empty() {
         inspect_jsonl_bytes(&mut state.facts, &line_buf);
     }
     state.last_scanned_bytes = cursor.saturating_sub(start_offset);
@@ -301,11 +321,12 @@ fn apply_jsonl_git_line(facts: &mut RawSessionGitFacts, line: &str) {
     let branch_keys = ["gitBranch", "git_branch", "headBranch", "headRefName"];
     let line_branch = json_str(&val, &branch_keys)
         .or_else(|| json_nested_str(&val, "git", &["branch", "gitBranch", "git_branch"]))
-        .or_else(|| json_nested_str(&val, "payload", &branch_keys))
         .or_else(|| val.pointer("/payload/git/branch").and_then(Value::as_str))
-        .or_else(|| json_nested_str(&val, "session", &branch_keys))
-        .or_else(|| json_nested_str(&val, "metadata", &branch_keys))
-        .or_else(|| json_nested_str(&val, "context", &branch_keys))
+        .or_else(|| {
+            ["payload", "session", "metadata", "context"]
+                .iter()
+                .find_map(|scope| json_nested_str(&val, scope, &branch_keys))
+        })
         .and_then(clean_branch_name);
     if let Some(branch) = &line_branch {
         facts.branch = Some(branch.clone());
@@ -324,18 +345,20 @@ fn json_nested_str<'a>(val: &'a Value, key: &str, keys: &[&str]) -> Option<&'a s
 }
 
 fn extract_structured_pr(val: &Value) -> Option<u64> {
+    let base_keys = ["prNumber", "pr_number", "prUrl", "pr_url", "pull_request"];
+    let link_keys = [
+        "prNumber",
+        "pr_number",
+        "pull_request",
+        "number",
+        "prUrl",
+        "pr_url",
+        "url",
+    ];
     let pr_keys: &[&str] = if val.get("type").and_then(Value::as_str) == Some("pr-link") {
-        &[
-            "prNumber",
-            "pr_number",
-            "pull_request",
-            "number",
-            "prUrl",
-            "pr_url",
-            "url",
-        ]
+        &link_keys
     } else {
-        &["prNumber", "pr_number", "prUrl", "pr_url", "pull_request"]
+        &base_keys
     };
     let find_in = |obj: &Value| {
         pr_keys
@@ -343,11 +366,12 @@ fn extract_structured_pr(val: &Value) -> Option<u64> {
             .find_map(|k| obj.get(*k).and_then(parse_pull_request_number))
     };
     find_in(val)
-        .or_else(|| val.get("payload").and_then(find_in))
         .or_else(|| val.pointer("/payload/git").and_then(find_in))
-        .or_else(|| val.get("session").and_then(find_in))
-        .or_else(|| val.get("metadata").and_then(find_in))
-        .or_else(|| val.get("git").and_then(find_in))
+        .or_else(|| {
+            ["payload", "session", "metadata", "git"]
+                .iter()
+                .find_map(|s| val.get(*s).and_then(find_in))
+        })
 }
 
 /// A conservative fingerprint of HEAD, index and non-ignored dirty contents.
@@ -584,67 +608,66 @@ mod tests {
         for idx in 1..200 {
             let _ = writeln!(content, "{{\"type\":\"user\",\"seq\":{idx},\"gitBranch\":\"feat/x\"}}");
         }
-        let _ = writeln!(
-            content,
-            "{{\"type\":\"pr-link\",\"prNumber\":142,\"prUrl\":\"https://github.com/peters/horizon/pull/142\"}}"
-        );
+        let _ = writeln!(content, "{{\"type\":\"pr-link\",\"prNumber\":142}}");
         fs::write(&tx, &content).expect("initial write");
         let initial_len = u64::try_from(content.len()).expect("len");
 
         let mut state = JsonlGitScanState::default();
-        let first = scan_jsonl_git_facts(&tx, &mut state).expect("first scan");
-        assert_eq!(
-            first,
-            RawSessionGitFacts {
-                branch: Some("feat/x".into()),
-                pull_request: Some((142, Some("feat/x".into()))),
-            }
-        );
-        assert_eq!(state.offset, initial_len);
-        assert_eq!(state.last_scanned_bytes, initial_len);
-
-        // Unchanged poll hits stamp cache with zero bytes read.
-        let cached = scan_jsonl_git_facts(&tx, &mut state).expect("cached scan");
-        assert_eq!(cached, first);
+        let expected = RawSessionGitFacts {
+            branch: Some("feat/x".into()),
+            pull_request: Some((142, Some("feat/x".into()))),
+        };
+        assert_eq!(scan_jsonl_git_facts(&tx, &mut state), Some(expected.clone()));
+        assert_eq!((state.offset, state.last_scanned_bytes), (initial_len, initial_len));
+        assert_eq!(scan_jsonl_git_facts(&tx, &mut state), Some(expected.clone()));
         assert_eq!(state.last_scanned_bytes, 0);
 
-        // Append > 64 KiB of review-fix tool output plus an oversized > 64 KiB single line.
         let mut tail = String::new();
-        let chunk_payload = "a".repeat(1024);
+        let payload = "a".repeat(1024);
         for seq in 0..96 {
-            let _ = writeln!(
-                tail,
-                "{{\"type\":\"tool_result\",\"seq\":{seq},\"output\":\"{chunk_payload}\"}}"
-            );
+            let _ = writeln!(tail, "{{\"type\":\"tool_result\",\"seq\":{seq},\"out\":\"{payload}\"}}");
         }
-        let _ = writeln!(
-            tail,
-            "{{\"type\":\"tool_result\",\"huge\":\"{}\"}}",
-            "b".repeat(MAX_JSONL_LINE_BYTES + 4096)
-        );
+        let _ = writeln!(tail, "{{\"huge\":\"{}\"}}", "b".repeat(MAX_JSONL_LINE_BYTES + 4096));
         let _ = writeln!(tail, "{{\"type\":\"assistant\",\"gitBranch\":\"feat/x\"}}");
         let appended_len = u64::try_from(tail.len()).expect("tail len");
         assert!(appended_len > 160 * 1024);
-        {
-            use std::io::Write as _;
-            let mut f = fs::OpenOptions::new().append(true).open(&tx).expect("append open");
-            f.write_all(tail.as_bytes()).expect("append write");
-        }
+        std::io::Write::write_all(
+            &mut fs::OpenOptions::new().append(true).open(&tx).expect("open"),
+            tail.as_bytes(),
+        )
+        .expect("append");
 
-        // Incremental poll scans ONLY newly appended bytes and preserves PR #142.
-        let after_append = scan_jsonl_git_facts(&tx, &mut state).expect("incremental scan");
-        assert_eq!(state.last_scanned_bytes, appended_len);
-        assert_eq!(state.offset, initial_len + appended_len);
-        assert_eq!(after_append.pull_request, Some((142, Some("feat/x".into()))));
+        assert_eq!(scan_jsonl_git_facts(&tx, &mut state), Some(expected.clone()));
+        assert_eq!(
+            (state.last_scanned_bytes, state.offset),
+            (appended_len, initial_len + appended_len)
+        );
+        assert_eq!(
+            scan_jsonl_git_facts(&tx, &mut JsonlGitScanState::default()),
+            Some(expected)
+        );
 
-        // Cold-start state on the > 160 KiB file also finds line 200's PR #142.
-        let mut cold_state = JsonlGitScanState::default();
-        let cold = scan_jsonl_git_facts(&tx, &mut cold_state).expect("cold scan");
-        assert_eq!(cold.pull_request, Some((142, Some("feat/x".into()))));
-
-        // Truncating/replacing the file resets offset and drops stale PR #142.
         fs::write(&tx, "{\"type\":\"user\",\"gitBranch\":\"feat/x\"}\n").expect("truncate");
-        let after_reset = scan_jsonl_git_facts(&tx, &mut state).expect("reset scan");
-        assert_eq!(after_reset.pull_request, None);
+        assert_eq!(scan_jsonl_git_facts(&tx, &mut state).expect("reset").pull_request, None);
+    }
+
+    #[test]
+    fn scan_jsonl_git_facts_advances_across_single_line_exceeding_scan_budget() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let tx = dir.path().join("huge-line.jsonl");
+        let content = format!(
+            "{{\"type\":\"tool_result\",\"blob\":\"{}\"}}\n{{\"type\":\"pr-link\",\"prNumber\":142,\"gitBranch\":\"feat/big-line\"}}\n",
+            "z".repeat(1300)
+        );
+        fs::write(&tx, &content).expect("write");
+        let mut state = JsonlGitScanState::default();
+
+        for expected_off in [512_u64, 1024] {
+            let poll = scan_jsonl_git_facts_with_budget(&tx, &mut state, 512, 128).expect("poll");
+            assert!(state.skipping_oversized_line && state.offset == expected_off && poll.pull_request.is_none());
+        }
+        let p3 = scan_jsonl_git_facts_with_budget(&tx, &mut state, 512, 128).expect("poll 3");
+        assert!(!state.skipping_oversized_line && state.offset == u64::try_from(content.len()).expect("len"));
+        assert_eq!(p3.pull_request, Some((142, Some("feat/big-line".into()))));
     }
 }

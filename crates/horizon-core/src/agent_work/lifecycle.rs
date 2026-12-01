@@ -866,44 +866,31 @@ mod tests {
     }
 
     fn seed_store_fixtures(home: &Path, claude_sid: &str, codex_sid: &str, pi_sid: &str) {
-        let claude_dir = home.join(".claude/projects/-repo");
-        std::fs::create_dir_all(&claude_dir).expect("claude dir");
-        std::fs::write(
-            claude_dir.join(format!("{claude_sid}.jsonl")),
-            concat!(
-                "{\"type\":\"user\",\"sessionId\":\"00000000-0000-4000-8000-000000000201\",\"gitBranch\":\"feat/pr-142\"}\n",
-                "{\"type\":\"pr-link\",\"prNumber\":142,\"prUrl\":\"https://github.com/peters/horizon/pull/142\"}\n",
-            ),
-        )
-        .expect("claude jsonl");
-
-        let codex_dir = home.join(".codex");
-        std::fs::create_dir_all(&codex_dir).expect("codex dir");
-        let rollout = codex_dir.join("rollout.jsonl");
-        std::fs::write(
-            &rollout,
+        let write = |rel: &str, body: &str| {
+            let full = home.join(rel);
+            std::fs::create_dir_all(full.parent().expect("parent")).expect("dir");
+            std::fs::write(full, body).expect("write");
+        };
+        write(
+            &format!(".claude/projects/-repo/{claude_sid}.jsonl"),
+            "{\"type\":\"user\",\"sessionId\":\"00000000-0000-4000-8000-000000000201\",\"gitBranch\":\"feat/pr-142\"}\n{\"type\":\"pr-link\",\"prNumber\":142}\n",
+        );
+        write(
+            ".codex/rollout.jsonl",
             "{\"type\":\"session_meta\",\"payload\":{\"id\":\"00000000-0000-4000-8000-000000000202\",\"git\":{\"branch\":\"fix/runner-timeout\",\"prUrl\":\"https://github.com/peters/horizon/pull/155\"}}}\n",
-        )
-        .expect("rollout");
-        let conn = rusqlite::Connection::open(codex_dir.join("state_5.sqlite")).expect("sqlite");
-        conn.execute_batch(
-            "CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL, cwd TEXT NOT NULL, updated_at INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);",
-        )
-        .expect("schema");
+        );
+        let rollout = home.join(".codex/rollout.jsonl");
+        let conn = rusqlite::Connection::open(home.join(".codex/state_5.sqlite")).expect("sqlite");
+        conn.execute_batch("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL, cwd TEXT NOT NULL, updated_at INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);").expect("schema");
         conn.execute(
             "INSERT INTO threads VALUES (?1, ?2, 'cli', 'Matrix timeout', '/tmp/lc', 100, 0)",
             rusqlite::params![codex_sid, rollout.display().to_string()],
         )
         .expect("insert");
-        drop(conn);
-
-        let pi_dir = home.join(".pi/agent/sessions/proj");
-        std::fs::create_dir_all(&pi_dir).expect("pi dir");
-        std::fs::write(
-            pi_dir.join("2026_conv.jsonl"),
-            format!("{{\"type\":\"session\",\"id\":\"{pi_sid}\",\"gitBranch\":\"refactor/dock\",\"prNumber\":88}}\n"),
-        )
-        .expect("pi jsonl");
+        write(
+            ".pi/agent/sessions/proj/2026_conv.jsonl",
+            &format!("{{\"type\":\"session\",\"id\":\"{pi_sid}\",\"gitBranch\":\"refactor/dock\",\"prNumber\":88}}\n"),
+        );
     }
 
     #[test]

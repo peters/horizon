@@ -1322,25 +1322,19 @@ mod tests {
         let mut init = TurnLedger::default();
         init.session_id = sid.into();
         init.updated_at_millis = now - 300_000;
-        let mut done = init.clone();
-        done.apply(&hook_event(sid, "UserPromptSubmit", None), now - 200_000);
-        done.apply(&hook_event(sid, "Stop", None), now - 60_000);
-        {
-            let attn = app.attention.board_mut_for_test();
-            let _ = attn.observe_ledger(&review_local, &init, now - 300_000);
-            let _ = attn.observe_ledger(&review_local, &done, now - 60_000);
-            let _ = attn.observe_working(&work_local, true, false, now - 30_000);
-        }
+        let attn = app.attention.board_mut_for_test();
+        let _ = attn.observe_ledger(&review_local, &init, now - 300_000);
+        init.apply(&hook_event(sid, "UserPromptSubmit", None), now - 200_000);
+        init.apply(&hook_event(sid, "Stop", None), now - 60_000);
+        let _ = attn.observe_ledger(&review_local, &init, now - 60_000);
+        let _ = attn.observe_working(&work_local, true, false, now - 30_000);
 
         let ctx = egui::Context::default();
         let wait_facts = |app: &mut HorizonApp, step: &str, check: &dyn Fn(&HorizonApp) -> bool| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            loop {
+            while !check(app) {
                 app.refresh_attention(&ctx);
                 app.refresh_sidebar_threads(&ctx);
-                if check(app) {
-                    return;
-                }
                 assert!(std::time::Instant::now() < deadline, "git facts timeout at {step}");
                 std::thread::sleep(std::time::Duration::from_millis(15));
             }
@@ -1353,20 +1347,22 @@ mod tests {
                 == Some("PR #142")
                 && a.attention.git_facts(&work_local).and_then(|f| f.branch.as_deref()) == Some("fix/runner-timeout")
         });
-
         run_sidebar(&ctx, &mut app, Vec::new());
         let texts = drawn_strings(&run_sidebar(&ctx, &mut app, Vec::new()));
-        assert!(texts.iter().any(|t| t == "PR #142"), "{texts:?}");
-        assert!(texts.iter().any(|t| t == "fix/runner-timeout"), "{texts:?}");
+        assert!(
+            texts.iter().any(|t| t == "PR #142") && texts.iter().any(|t| t == "fix/runner-timeout"),
+            "{texts:?}"
+        );
 
-        // Switching the review repo's HEAD to `main` drops stale `PR #142` and shows `main`.
         set_git_head_branch(&pr_repo, "main");
         wait_facts(&mut app, "checkout main", &|a| {
             a.attention.git_facts(&review_local).and_then(|f| f.branch.as_deref()) == Some("main")
         });
         let after_texts = drawn_strings(&run_sidebar(&ctx, &mut app, Vec::new()));
-        assert!(!after_texts.iter().any(|t| t == "PR #142"), "{after_texts:?}");
-        assert!(after_texts.iter().any(|t| t == "main"), "{after_texts:?}");
+        assert!(
+            !after_texts.iter().any(|t| t == "PR #142") && after_texts.iter().any(|t| t == "main"),
+            "{after_texts:?}"
+        );
         end_board_programs(&mut app);
     }
 }

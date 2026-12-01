@@ -72,9 +72,10 @@ untrusted input.
   remote SSH panels and machine-placed workspaces. `scan_jsonl_git_facts` checks
   `symlink_metadata` and `File::metadata` for a regular file, caps each poll with
   `Read::take` to `MAX_JSONL_SCAN_BYTES` (`16_777_216` bytes) and each buffered
-  line to `MAX_JSONL_LINE_BYTES` (`65_536` bytes), and carries forward the last
-  newline byte offset and seen facts across file growths (resetting if the file
-  identity changes or the file shrinks). Horizon draws branch names and
+  line to `MAX_JSONL_LINE_BYTES` (`65_536` bytes), advances across oversized
+  multi-poll lines until the next newline, and carries forward the byte offset
+  and seen facts across file growths (resetting if the file identity changes or
+  the file shrinks). Horizon draws branch names and
   `PR #<number>` labels in egui only and never passes them to a shell or child
   command. When a folder switches to another branch, Horizon hides a pull
   request that was recorded on the old branch.
