@@ -686,3 +686,211 @@ fn open_remote_host_tmux_skips_session_numbers_held_by_moved_panels() {
 
     app.board.shutdown_terminal_panels();
 }
+
+#[test]
+fn pinning_and_removing_tailscale_host_from_overlay_updates_machines_json_and_notice_off_ui_thread() {
+    use horizon_core::{RemoteHost, RemoteHostCatalog, RemoteHostSources, RemoteHostStatus};
+
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    let machines_path = app.session_store.home().machines_path();
+    assert!(!machines_path.exists());
+
+    let ts_host = RemoteHost {
+        label: "ts-box".into(),
+        ssh_connection: SshConnection {
+            host: "100.64.0.12".into(),
+            port: Some(2222),
+            user: Some("ubuntu".into()),
+            identity_file: Some("~/.ssh/ts_ed25519".into()),
+            ..SshConnection::default()
+        },
+        sources: RemoteHostSources {
+            ssh_config: false,
+            tailscale: true,
+            machines_file: false,
+        },
+        status: RemoteHostStatus::Online,
+        last_seen_secs: None,
+        os: None,
+        hostname: None,
+        tags: Vec::new(),
+        ips: Vec::new(),
+        default_folder: None,
+        machine_facts: None,
+    };
+    app.remote_hosts_catalog = RemoteHostCatalog {
+        hosts: vec![ts_host.clone()],
+        refreshed_at: None,
+    };
+    app.remote_hosts_refresh_in_flight = true;
+    app.toggle_remote_hosts_overlay(&ctx);
+
+    // Invalid user override (-bad) is rejected synchronously without writing machines.json.
+    let mut bad_conn = ts_host.ssh_connection.clone();
+    bad_conn.user = Some("-bad".into());
+    app.pin_registered_machine_async(&ctx, &ts_host, bad_conn);
+    assert!(!machines_path.exists());
+
+    // Valid pin writes machines.json off-thread, refreshes live catalog, and sets notice.
+    let mut override_conn = ts_host.ssh_connection.clone();
+    override_conn.user = Some("ops".into());
+    app.pin_registered_machine_async(&ctx, &ts_host, override_conn);
+    app.settle_browser_host_io();
+
+    let stored = horizon_core::machines_file::load_registered_machines(&machines_path).expect("load machines.json");
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].name, "ts-box");
+    assert_eq!(stored[0].host, "100.64.0.12");
+    assert_eq!(stored[0].user.as_deref(), Some("ops"));
+    assert_eq!(stored[0].port, Some(2222));
+    assert_eq!(stored[0].identity_file.as_deref(), Some("~/.ssh/ts_ed25519"));
+    let pinned_in_catalog = app.remote_hosts_catalog.find("ts-box").expect("pinned in catalog");
+    assert!(pinned_in_catalog.sources.machines_file);
+    let _ = crate::app::test_support::run_app_frame_with_input(
+        &ctx,
+        &mut app,
+        crate::app::test_support::raw_input([1400.0, 900.0], None),
+    );
+    let pinned_out = crate::app::test_support::run_app_frame_with_input(
+        &ctx,
+        &mut app,
+        crate::app::test_support::raw_input([1400.0, 900.0], None),
+    );
+    assert!(
+        format!("{:?}", pinned_out.shapes).contains("Pinned \\\"ts-box\\\" to Machines")
+            || format!("{:?}", pinned_out.shapes).contains("Pinned \"ts-box\" to Machines")
+    );
+
+    // Unpinning removes ts-box from machines.json off-thread and refreshes the catalog.
+    app.remove_registered_machine_async(&ctx, "ts-box".into());
+    app.settle_browser_host_io();
+    let remaining = horizon_core::machines_file::load_registered_machines(&machines_path).expect("reload");
+    assert_eq!(remaining.len(), 0);
+    assert!(
+        app.remote_hosts_catalog
+            .find("ts-box")
+            .is_none_or(|h| !h.sources.machines_file)
+    );
+    let removed_out = crate::app::test_support::run_app_frame_with_input(
+        &ctx,
+        &mut app,
+        crate::app::test_support::raw_input([1400.0, 900.0], None),
+    );
+    assert!(
+        format!("{:?}", removed_out.shapes).contains("Removed \\\"ts-box\\\" from Machines")
+            || format!("{:?}", removed_out.shapes).contains("Removed \"ts-box\" from Machines")
+    );
+}
+
+#[test]
+fn pinning_ssh_config_proxy_jump_host_stores_alias_and_preserves_jump_route() {
+    use horizon_core::{
+        RemoteHost, RemoteHostCatalog, RemoteHostSources, RemoteHostStatus, machine_watch::WatchTarget,
+    };
+
+    let (temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    let ssh_dir = temp.path().join(".ssh");
+    std::fs::create_dir_all(&ssh_dir).expect("create .ssh");
+    let ssh_config_path = ssh_dir.join("config");
+    std::fs::write(
+        &ssh_config_path,
+        "Host bastion\n  HostName 198.51.100.10\n\nHost dev-box\n  HostName 10.0.0.5\n  User ubuntu\n  Port 2222\n  ProxyJump bastion\n  IdentityFile ~/.ssh/dev_ed25519\n  ForwardAgent yes\n",
+    )
+    .expect("write ssh config");
+
+    let discovered = horizon_core::discover_ssh_hosts(Some(temp.path()))
+        .expect("discover ssh hosts")
+        .into_iter()
+        .find(|entry| entry.alias == "dev-box")
+        .expect("dev-box discovered");
+    assert_eq!(discovered.connection.host, "10.0.0.5");
+    assert_eq!(discovered.connection.proxy_jump.as_deref(), Some("bastion"));
+
+    let ssh_host = RemoteHost {
+        label: discovered.alias,
+        ssh_connection: discovered.connection,
+        sources: RemoteHostSources {
+            ssh_config: true,
+            tailscale: false,
+            machines_file: false,
+        },
+        status: RemoteHostStatus::Unknown,
+        last_seen_secs: None,
+        os: None,
+        hostname: None,
+        tags: Vec::new(),
+        ips: Vec::new(),
+        default_folder: None,
+        machine_facts: None,
+    };
+    app.remote_hosts_catalog = RemoteHostCatalog {
+        hosts: vec![ssh_host.clone()],
+        refreshed_at: None,
+    };
+    app.remote_hosts_refresh_in_flight = true;
+    app.toggle_remote_hosts_overlay(&ctx);
+
+    // Non-alias ProxyJump (overridden host) is refused synchronously rather than dropping ProxyJump.
+    let mut overridden_host_conn = ssh_host.ssh_connection.clone();
+    overridden_host_conn.host = "10.0.0.9".into();
+    app.pin_registered_machine_async(&ctx, &ssh_host, overridden_host_conn);
+    let machines_path = app.session_store.home().machines_path();
+    assert!(!machines_path.exists());
+
+    // Pinning the SSH config host stores its alias ("dev-box") and delegates config options to OpenSSH.
+    let default_conn = ssh_host.ssh_connection.clone();
+    app.pin_registered_machine_async(&ctx, &ssh_host, default_conn);
+    app.settle_browser_host_io();
+
+    let stored = horizon_core::machines_file::load_registered_machines(&machines_path).expect("load machines.json");
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].name, "dev-box");
+    assert_eq!(stored[0].host, "dev-box");
+    assert_eq!(stored[0].user, None);
+    assert_eq!(stored[0].port, None);
+    assert_eq!(stored[0].identity_file, None);
+
+    let reloaded =
+        horizon_core::discover_remote_hosts_for_home(Some(temp.path()), app.session_store.home()).expect("reload");
+    let pinned = reloaded.find("dev-box").expect("pinned dev-box");
+    assert!(pinned.sources.machines_file && pinned.sources.ssh_config);
+    assert_eq!(pinned.ssh_connection.host, "dev-box");
+    assert!(
+        !pinned
+            .ssh_connection
+            .extra_args
+            .iter()
+            .any(|arg| arg.contains("IdentityAgent=none"))
+    );
+    let watch = WatchTarget::from_remote_host(pinned).expect("watch target");
+    assert!(watch.args.iter().any(|arg| arg == "dev-box"));
+    assert_openssh_resolves_proxy_jump(&ssh_config_path, &pinned.ssh_connection.ssh_transport_args());
+    assert_openssh_resolves_proxy_jump(&ssh_config_path, &watch.args[..watch.args.len() - 1]);
+}
+
+fn assert_openssh_resolves_proxy_jump(ssh_config_path: &std::path::Path, transport_args: &[String]) {
+    let Ok(version) = std::process::Command::new("ssh").arg("-V").output() else {
+        return;
+    };
+    if !version.status.success() {
+        return;
+    }
+    let output = std::process::Command::new("ssh")
+        .arg("-F")
+        .arg(ssh_config_path)
+        .arg("-G")
+        .args(transport_args)
+        .output()
+        .expect("run ssh -G");
+    assert!(
+        output.status.success(),
+        "ssh -G failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let resolved = String::from_utf8_lossy(&output.stdout);
+    assert!(resolved.lines().any(|line| line == "hostname 10.0.0.5"), "{resolved}");
+    assert!(resolved.lines().any(|line| line == "user ubuntu"), "{resolved}");
+    assert!(resolved.lines().any(|line| line == "port 2222"), "{resolved}");
+    assert!(resolved.lines().any(|line| line == "proxyjump bastion"), "{resolved}");
+    assert!(resolved.lines().any(|line| line == "forwardagent yes"), "{resolved}");
+}

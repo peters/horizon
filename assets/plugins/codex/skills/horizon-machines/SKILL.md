@@ -21,18 +21,31 @@ tool (`--browser-mcp`).
 
 `machine` operations are `set`, `remove`, `list`, and `open`.
 
-- **`set`** registers or updates a machine in
-  `${HORIZON_HOME:-$HOME/.horizon}/machines.json` (mode `0600`) with fields
-  `name`, `host`, and optional `user`, `port`, `identity_file`,
+- **`set`** registers or partially updates a machine in
+  `${HORIZON_HOME:-$HOME/.horizon}/machines.json` (mode `0600`) with required
+  `name` and `host`, plus optional `user`, `port`, `identity_file`,
   `known_hosts_file`, `folder`, `provider`, `size`, `place`, and
-  `price_per_hour`.
+  `price_per_hour`. Updating an existing machine (case-insensitive `name` match)
+  merges fields: omitting an optional field preserves its stored value, passing
+  `""` clears an optional string field (`user`, `identity_file`,
+  `known_hosts_file`, `folder`, `provider`, `size`, `place`, `price_per_hour`)
+  to unset, and omitting `port` preserves any stored port (`port: 0` is
+  rejected).
 - **`remove`** removes a registered machine by `name` from `machines.json`.
 - **`list`** returns all registered machines from `machines.json`.
 - **`open`** focuses an existing SSH panel matching `(name, session)` or opens
   a new `tmux` SSH panel in the active workspace (`preset` defaults to `shell`
   and accepts `shell`, `claude`, `codex`, `open_code`, `agy`, `kilo_code`,
-  `pi`, `grok`; set `place_workspace: true` to place the active workspace on
+  `pi`, `grok`; optional `folder` overrides the machine's default folder for
+  that panel without mutating `machines.json`; when `session` is omitted,
+  passing `preset` or `folder` opens a new `tmux` panel instead of focusing an
+  existing one; set `place_workspace: true` to place the active workspace on
   that machine; `session` must match `[a-z0-9_-]+`).
+
+A person can also add or remove any discovered SSH config or Tailscale host in
+Horizon's **Remote Hosts** overlay (**Pin to Machines** / **Remove from
+Machines**, or `Alt+P`) so it joins `machines.json` and the watched sidebar
+**Machines** section without editing JSON by hand.
 
 When an agent runs inside a Horizon panel or when one Horizon window runs in
 the same Horizon home, `set`, `remove`, and `list` notify the live Horizon host
@@ -204,9 +217,11 @@ Once SSH answers:
    ```
 
    Include `"folder"` (single clean absolute POSIX path) or `"price_per_hour"`
-   only when known. If the person asks to open a panel on the machine right
-   away, call `machine` with `operation: "open"` (`name`, optional `session`,
-   `preset`, and `place_workspace`).
+   only when known. Later partial `set` calls can update one field (such as
+   `"folder"`) without repeating `"identity_file"` or facts, or pass `""` to
+   clear an optional string field. If the person asks to open a panel on the
+   machine right away, call `machine` with `operation: "open"` (`name`, optional
+   `session`, `preset`, `folder`, and `place_workspace`).
 
    **Fallback when Horizon MCP is not connected:** write or update
    `${HORIZON_HOME:-$HOME/.horizon}/machines.json` (mode `0600`, written

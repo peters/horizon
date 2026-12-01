@@ -76,7 +76,7 @@ pub(super) fn render_column_headers(ui: &mut Ui, width: f32, columns: &Columns) 
 
 pub(super) fn render_host_row(ui: &mut Ui, row: &HostRowRenderContext<'_>) -> HostRowInteraction {
     let layout = host_row_layout(ui, row.width, row.columns);
-    let interaction = host_row_interaction(ui, &layout, host_row_id(row.host), row.is_selected);
+    let interaction = host_row_interaction(ui, &layout, host_row_id(row.host), row);
 
     paint_row_background(ui, layout.row, interaction, row.is_selected);
     paint_host_row_contents(ui, &layout, row);
@@ -205,19 +205,39 @@ pub(super) fn host_row_id(host: &RemoteHost) -> egui::Id {
     ))
 }
 
+fn host_row_spoken(host: &RemoteHost) -> String {
+    format!("{} ({}, {})", host.label, host.sources.label(), host.status.label())
+}
+
 fn host_row_interaction(
     ui: &mut Ui,
     layout: &HostRowLayout,
     row_id: egui::Id,
-    is_selected: bool,
+    row: &HostRowRenderContext<'_>,
 ) -> HostRowInteraction {
     // The whole painted row answers a right click, including the gaps around
     // the chevron; it is created first so the chevron and body stay on top
     // for primary clicks.
     let row_response = ui.interact(layout.row, row_id.with("row"), Sense::click());
     let chevron_response = ui.interact(layout.chevron, row_id.with("expand"), Sense::click());
+    chevron_response.widget_info(|| {
+        let label = if row.is_expanded {
+            format!("Collapse {} details", row.host.label)
+        } else {
+            format!("Expand {} details", row.host.label)
+        };
+        egui::WidgetInfo::labeled(egui::Role::Button, true, label)
+    });
     let body_response = ui.interact(layout.body, row_id.with("click"), Sense::click());
-    let menu = render_row_menu(ui, &row_response, &[&body_response, &chevron_response]);
+    body_response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, row.is_selected, host_row_spoken(row.host))
+    });
+    let menu = render_row_menu(
+        ui,
+        &row_response,
+        &[&body_response, &chevron_response],
+        row.host.sources.machines_file,
+    );
 
     HostRowInteraction {
         // A right click anywhere on the row selects the host its menu is about.
@@ -227,7 +247,7 @@ fn host_row_interaction(
             || chevron_response.secondary_clicked()
             || row_response.secondary_clicked(),
         connect: !chevron_response.clicked()
-            && (body_response.double_clicked() || (body_response.clicked() && is_selected)),
+            && (body_response.double_clicked() || (body_response.clicked() && row.is_selected)),
         toggle_expand: chevron_response.clicked(),
         menu,
     }
@@ -601,6 +621,10 @@ mod tests {
         assert_ne!(
             host_row_id(&host("live-a", Some(22429))),
             host_row_id(&host("live-a", Some(22431)))
+        );
+        assert_eq!(
+            host_row_spoken(&host("live-a", Some(22429))),
+            "live-a (Manual, Unknown)"
         );
     }
 

@@ -122,6 +122,15 @@ pub enum RemoteHostsOverlayAction {
         label: String,
         destination: WorkspaceChoice,
     },
+    /// Register this host in `machines.json` so it appears in the sidebar `Machines` section.
+    PinMachine {
+        host: Box<RemoteHost>,
+        connection: SshConnection,
+    },
+    /// Remove this host from `machines.json`.
+    RemoveMachine {
+        label: String,
+    },
     /// The picked workspace should become the configured default, by name.
     SetDefaultWorkspace(String),
     /// Store the host as a preset so any workspace can add it later.
@@ -140,9 +149,9 @@ enum RowRequest {
     Menu(usize, RowMenuChoice),
 }
 
-/// Alt+D is a command here, but the platform also reports it as typed text
-/// (`d`, or `∂` on a macOS US layout), which the filter box would insert.
-/// Drop the text event that follows the key event, whatever it says.
+/// Alt+D and Alt+P are commands here, but the platform also reports them as
+/// typed text (`d`/`p`, or `∂`/`π` on a macOS US layout), which the filter box
+/// would insert. Drop the text event that follows the key event, whatever it says.
 fn swallow_alt_shortcut_text(ctx: &Context) {
     ctx.input_mut(|input| {
         let mut correlated_text = false;
@@ -151,7 +160,7 @@ fn swallow_alt_shortcut_text(ctx: &Context) {
             correlated_text = matches!(
                 event,
                 egui::Event::Key {
-                    key: egui::Key::D,
+                    key: egui::Key::D | egui::Key::P,
                     pressed: true,
                     modifiers,
                     ..
@@ -172,13 +181,14 @@ struct KeyPresses {
     alt_up: bool,
     alt_down: bool,
     alt_default: bool,
+    alt_pin: bool,
 }
 
 impl KeyPresses {
-    /// A held Tab must not flip the mode on every auto-repeat; the arrows keep
+    /// A held Tab or Alt+P must not flip on every auto-repeat; the arrows keep
     /// repeating so a held key keeps moving.
     fn record(&mut self, key: egui::Key, alt: bool, repeat: bool) {
-        if repeat && key == egui::Key::Tab {
+        if repeat && (key == egui::Key::Tab || (alt && key == egui::Key::P)) {
             return;
         }
         match (key, alt) {
@@ -187,6 +197,7 @@ impl KeyPresses {
             (egui::Key::ArrowUp, true) => self.alt_up = true,
             (egui::Key::ArrowDown, true) => self.alt_down = true,
             (egui::Key::D, true) => self.alt_default = true,
+            (egui::Key::P, true) => self.alt_pin = true,
             (egui::Key::Enter, _) => self.enter = true,
             (egui::Key::Escape, _) => self.escape = true,
             (egui::Key::Tab, _) => self.tab = true,
@@ -425,6 +436,13 @@ impl RemoteHostsOverlay {
                 label: host.label.clone(),
                 destination: self.destination.clone(),
             },
+            RowMenuChoice::PinMachine => RemoteHostsOverlayAction::PinMachine {
+                host: Box::new(host.clone()),
+                connection: overrides.connection(host),
+            },
+            RowMenuChoice::RemoveMachine => RemoteHostsOverlayAction::RemoveMachine {
+                label: host.label.clone(),
+            },
             RowMenuChoice::SaveShortcut(mode) => RemoteHostsOverlayAction::SaveShortcut {
                 label: host.label.clone(),
                 connection: overrides.connection(host),
@@ -606,6 +624,7 @@ impl RemoteHostsOverlay {
             alt_up,
             alt_down,
             alt_default,
+            alt_pin,
         } = keys;
 
         if escape {
@@ -619,6 +638,19 @@ impl RemoteHostsOverlay {
         }
         if alt_default && let Some(action) = self.set_default_action(frame.destinations) {
             return Some(action);
+        }
+        if alt_pin {
+            let (_, filter_query) = parse_query(&self.query);
+            let filtered = filtered_indices(&catalog.hosts, filter_query);
+            if !filtered.is_empty() {
+                let host = &catalog.hosts[filtered[self.selected.min(filtered.len() - 1)]];
+                let choice = if host.sources.machines_file {
+                    RowMenuChoice::RemoveMachine
+                } else {
+                    RowMenuChoice::PinMachine
+                };
+                return Some(self.menu_action(host, choice));
+            }
         }
         if up && self.selected > 0 {
             self.selected -= 1;
@@ -1008,6 +1040,8 @@ mod tests {
             | RemoteHostsOverlayAction::Open { .. }
             | RemoteHostsOverlayAction::OpenTmux { .. }
             | RemoteHostsOverlayAction::PlaceWorkspace { .. }
+            | RemoteHostsOverlayAction::PinMachine { .. }
+            | RemoteHostsOverlayAction::RemoveMachine { .. }
             | RemoteHostsOverlayAction::SetDefaultWorkspace(_) => panic!("expected a shortcut action"),
         }
         let output = show_overlay(&ctx, &mut overlay, &catalog, &workspaces, Vec::new());
@@ -1231,6 +1265,8 @@ mod tests {
             | RemoteHostsOverlayAction::Cancelled
             | RemoteHostsOverlayAction::OpenTmux { .. }
             | RemoteHostsOverlayAction::PlaceWorkspace { .. }
+            | RemoteHostsOverlayAction::PinMachine { .. }
+            | RemoteHostsOverlayAction::RemoveMachine { .. }
             | RemoteHostsOverlayAction::SetDefaultWorkspace(_)
             | RemoteHostsOverlayAction::SaveShortcut { .. } => panic!("expected an open action"),
         }
@@ -1316,6 +1352,8 @@ mod tests {
             | RemoteHostsOverlayAction::Cancelled
             | RemoteHostsOverlayAction::OpenTmux { .. }
             | RemoteHostsOverlayAction::PlaceWorkspace { .. }
+            | RemoteHostsOverlayAction::PinMachine { .. }
+            | RemoteHostsOverlayAction::RemoveMachine { .. }
             | RemoteHostsOverlayAction::SetDefaultWorkspace(_)
             | RemoteHostsOverlayAction::SaveShortcut { .. } => panic!("expected an open action"),
         }
@@ -1346,6 +1384,8 @@ mod tests {
             | RemoteHostsOverlayAction::Open { .. }
             | RemoteHostsOverlayAction::OpenTmux { .. }
             | RemoteHostsOverlayAction::PlaceWorkspace { .. }
+            | RemoteHostsOverlayAction::PinMachine { .. }
+            | RemoteHostsOverlayAction::RemoveMachine { .. }
             | RemoteHostsOverlayAction::SetDefaultWorkspace(_) => panic!("expected a shortcut action"),
         }
         overlay.query.clear();
@@ -1362,6 +1402,8 @@ mod tests {
             | RemoteHostsOverlayAction::Cancelled
             | RemoteHostsOverlayAction::OpenTmux { .. }
             | RemoteHostsOverlayAction::PlaceWorkspace { .. }
+            | RemoteHostsOverlayAction::PinMachine { .. }
+            | RemoteHostsOverlayAction::RemoveMachine { .. }
             | RemoteHostsOverlayAction::SetDefaultWorkspace(_)
             | RemoteHostsOverlayAction::SaveShortcut { .. } => panic!("expected an open action"),
         }
@@ -1479,6 +1521,113 @@ mod tests {
 
         overlay.toggle_expanded(&live_a);
         assert!(!overlay.is_expanded(&live_a));
+    }
+
+    #[test]
+    fn context_menu_and_alt_p_pin_unregistered_hosts() {
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| style.animation_time = 0.0);
+        let unpinned_catalog = RemoteHostCatalog {
+            hosts: vec![remote_host("dev-box", 2222)],
+            refreshed_at: None,
+        };
+        let workspaces = Vec::new();
+        let mut overlay = RemoteHostsOverlay::new();
+        show_overlay(&ctx, &mut overlay, &unpinned_catalog, &workspaces, Vec::new());
+        let output = show_overlay(&ctx, &mut overlay, &unpinned_catalog, &workspaces, Vec::new());
+        let row = text_center(&output, "dev-box");
+        let mut right_click = button_events(row, egui::PointerButton::Secondary, true);
+        right_click.extend(button_events(row, egui::PointerButton::Secondary, false));
+        show_overlay(&ctx, &mut overlay, &unpinned_catalog, &workspaces, right_click);
+        let menu_out = show_overlay(&ctx, &mut overlay, &unpinned_catalog, &workspaces, Vec::new());
+        let pin_pos = text_center(&menu_out, "Pin to Machines");
+        show_overlay(
+            &ctx,
+            &mut overlay,
+            &unpinned_catalog,
+            &workspaces,
+            click_events(pin_pos, true),
+        );
+        let (_, _, pin_action) = show_overlay_collecting(
+            &ctx,
+            &mut overlay,
+            &unpinned_catalog,
+            &workspaces,
+            click_events(pin_pos, false),
+            None,
+        );
+        assert!(
+            matches!(pin_action, RemoteHostsOverlayAction::PinMachine { ref host, .. } if host.label == "dev-box"),
+            "{pin_action:?}"
+        );
+
+        let (_, _, alt_pin_action) = show_overlay_collecting(
+            &ctx,
+            &mut overlay,
+            &unpinned_catalog,
+            &workspaces,
+            vec![
+                key_event(egui::Key::P, egui::Modifiers::ALT),
+                egui::Event::Text("p".into()),
+            ],
+            None,
+        );
+        assert_eq!(overlay.query, "", "Alt+P must not insert text into the filter");
+        assert!(matches!(alt_pin_action, RemoteHostsOverlayAction::PinMachine { .. }));
+    }
+
+    #[test]
+    fn context_menu_and_alt_p_remove_registered_machines() {
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| style.animation_time = 0.0);
+        let mut registered = remote_host("gpu-box", 22022);
+        registered.sources.machines_file = true;
+        let pinned_catalog = RemoteHostCatalog {
+            hosts: vec![registered],
+            refreshed_at: None,
+        };
+        let workspaces = Vec::new();
+        let mut overlay_pinned = RemoteHostsOverlay::new();
+        show_overlay(&ctx, &mut overlay_pinned, &pinned_catalog, &workspaces, Vec::new());
+        let output = show_overlay(&ctx, &mut overlay_pinned, &pinned_catalog, &workspaces, Vec::new());
+        let row = text_center(&output, "gpu-box");
+        let mut right_click = button_events(row, egui::PointerButton::Secondary, true);
+        right_click.extend(button_events(row, egui::PointerButton::Secondary, false));
+        show_overlay(&ctx, &mut overlay_pinned, &pinned_catalog, &workspaces, right_click);
+        let menu_out = show_overlay(&ctx, &mut overlay_pinned, &pinned_catalog, &workspaces, Vec::new());
+        let remove_pos = text_center(&menu_out, "Remove from Machines");
+        show_overlay(
+            &ctx,
+            &mut overlay_pinned,
+            &pinned_catalog,
+            &workspaces,
+            click_events(remove_pos, true),
+        );
+        let (_, _, click_unpin) = show_overlay_collecting(
+            &ctx,
+            &mut overlay_pinned,
+            &pinned_catalog,
+            &workspaces,
+            click_events(remove_pos, false),
+            None,
+        );
+        assert!(
+            matches!(click_unpin, RemoteHostsOverlayAction::RemoveMachine { ref label } if label == "gpu-box"),
+            "{click_unpin:?}"
+        );
+
+        let (_, _, unpin_action) = show_overlay_collecting(
+            &ctx,
+            &mut overlay_pinned,
+            &pinned_catalog,
+            &workspaces,
+            vec![key_event(egui::Key::P, egui::Modifiers::ALT)],
+            None,
+        );
+        assert!(
+            matches!(unpin_action, RemoteHostsOverlayAction::RemoveMachine { ref label } if label == "gpu-box"),
+            "{unpin_action:?}"
+        );
     }
 
     fn remote_host(label: &str, port: u16) -> RemoteHost {

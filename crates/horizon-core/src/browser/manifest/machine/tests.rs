@@ -30,6 +30,7 @@ fn deserializes_operations_presets_and_rejects_unknown_fields() {
         "name": "gpu-box",
         "session": "hz-a1b2c3d4-1",
         "preset": "open_code",
+        "folder": "/workspace/sub",
         "place_workspace": true
     }))
     .expect("valid open");
@@ -37,9 +38,10 @@ fn deserializes_operations_presets_and_rejects_unknown_fields() {
         open,
         MachineOperation::Open {
             preset: Some(MachinePanelPreset::OpenCode),
+            folder: Some(ref dir),
             place_workspace: Some(true),
             ..
-        }
+        } if dir == "/workspace/sub"
     ));
     assert!(open.validate().is_ok());
 
@@ -71,9 +73,28 @@ fn deserializes_operations_presets_and_rejects_unknown_fields() {
         name: "gpu-box".into(),
         session: Some("BadSession!".into()),
         preset: None,
+        folder: None,
         place_workspace: None,
     };
     assert!(bad_session.validate().is_err());
+
+    let bad_open_folder = MachineOperation::Open {
+        name: "gpu-box".into(),
+        session: None,
+        preset: None,
+        folder: Some("relative/folder".into()),
+        place_workspace: None,
+    };
+    assert!(bad_open_folder.validate().is_err());
+
+    let empty_open_folder = MachineOperation::Open {
+        name: "gpu-box".into(),
+        session: None,
+        preset: None,
+        folder: Some(String::new()),
+        place_workspace: None,
+    };
+    assert!(empty_open_folder.validate().is_err());
 }
 
 #[test]
@@ -88,8 +109,8 @@ fn executes_offline_file_operations_and_refuses_open() {
             host: "127.0.0.1".into(),
             user: Some("root".into()),
             port: Some(2222),
-            identity_file: None,
-            known_hosts_file: None,
+            identity_file: Some("~/.ssh/horizon-machine-gpu-box".into()),
+            known_hosts_file: Some("~/.ssh/horizon-machine-gpu-box.known_hosts".into()),
             folder: Some("/workspace".into()),
             provider: Some("RunPod".into()),
             size: Some("NVIDIA A40".into()),
@@ -103,9 +124,41 @@ fn executes_offline_file_operations_and_refuses_open() {
     assert_eq!(set_outcome.machine.as_ref().map(|m| m.name.as_str()), Some("gpu-box"));
     assert_eq!(set_outcome.machines.as_ref().map(Vec::len), Some(1));
 
+    // Partial set preserves omitted SSH key/port/facts while updating folder and clearing price_per_hour.
+    let partial_op = MachineOperation::Set {
+        name: "GPU-BOX".into(),
+        host: "127.0.0.1".into(),
+        user: None,
+        port: None,
+        identity_file: None,
+        known_hosts_file: None,
+        folder: Some("/workspace/app".into()),
+        provider: None,
+        size: None,
+        place: None,
+        price_per_hour: Some(String::new()),
+    };
+    assert!(partial_op.validate().is_ok());
+    let partial_outcome = execute_machines_file_operation(&machines_path, &partial_op, false);
+    assert!(partial_outcome.ok, "{partial_outcome:?}");
+    let merged = partial_outcome.machine.expect("merged machine");
+    assert_eq!(merged.user.as_deref(), Some("root"));
+    assert_eq!(merged.port, Some(2222));
+    assert_eq!(merged.identity_file.as_deref(), Some("~/.ssh/horizon-machine-gpu-box"));
+    assert_eq!(
+        merged.known_hosts_file.as_deref(),
+        Some("~/.ssh/horizon-machine-gpu-box.known_hosts")
+    );
+    assert_eq!(merged.folder.as_deref(), Some("/workspace/app"));
+    assert_eq!(merged.provider.as_deref(), Some("RunPod"));
+    assert_eq!(merged.size.as_deref(), Some("NVIDIA A40"));
+    assert_eq!(merged.place.as_deref(), Some("EU-SE-1"));
+    assert_eq!(merged.price_per_hour, None);
+
     let list_outcome = execute_machines_file_operation(&machines_path, &MachineOperation::List, false);
     assert!(list_outcome.ok);
     assert_eq!(list_outcome.machines.as_ref().map(Vec::len), Some(1));
+    assert_eq!(list_outcome.machines.as_deref(), Some(std::slice::from_ref(&merged)));
 
     let open_outcome = execute_machines_file_operation(
         &machines_path,
@@ -113,6 +166,7 @@ fn executes_offline_file_operations_and_refuses_open() {
             name: "gpu-box".into(),
             session: None,
             preset: None,
+            folder: None,
             place_workspace: None,
         },
         false,

@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/machines_file.rs,crates/horizon-core/src/machines_file/**,crates/horizon-core/src/place.rs,crates/horizon-core/src/place/**,crates/horizon-core/src/remote_hosts.rs,crates/horizon-core/src/browser/manifest/machine.rs,crates/horizon-core/src/browser/manifest/machine/**,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/app/machine_requests.rs,crates/horizon-ui/src/app/reconnect.rs,crates/horizon-ui/src/app/remote_hosts.rs,crates/horizon-ui/src/app/remote_hosts/**,crates/horizon-ui/src/app/sidebar/machines.rs,crates/horizon-ui/src/app/sidebar/place.rs"
+applyTo: "crates/horizon-core/src/machines_file.rs,crates/horizon-core/src/machines_file/**,crates/horizon-core/src/place.rs,crates/horizon-core/src/place/**,crates/horizon-core/src/remote_hosts.rs,crates/horizon-core/src/browser/manifest/machine.rs,crates/horizon-core/src/browser/manifest/machine/**,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/app/machine_requests.rs,crates/horizon-ui/src/app/reconnect.rs,crates/horizon-ui/src/app/remote_hosts.rs,crates/horizon-ui/src/app/remote_hosts/**,crates/horizon-ui/src/remote_hosts_overlay.rs,crates/horizon-ui/src/remote_hosts_overlay/**,crates/horizon-ui/src/app/sidebar/machines.rs,crates/horizon-ui/src/app/sidebar/place.rs"
 ---
 
 # Trust boundary of remote machine panels
@@ -31,16 +31,19 @@ reconnect timers, sidebar machine actions, and `tmux` session cleanup.
 
 1. **Private regular file check and bounded atomic writes.** On Unix,
    `load_registered_machines`, `save_registered_machines`,
-   `upsert_registered_machine`, and `remove_registered_machine` refuse symlinked
-   parent folders and open `<home>/machines.json` with `O_NOFOLLOW` and
-   `O_NONBLOCK`. They check with `fstat` that an existing file is a regular file
-   owned by `geteuid()` with `mode & 0o077 == 0`. Reads and writes stop at
-   `MAX_MACHINES_FILE_BYTES` (`65_536` bytes), require
-   `#[serde(deny_unknown_fields)]`, and refuse lists above
-   `MAX_REGISTERED_MACHINES` (`64`) or case-insensitive duplicate names. Every
-   write holds the private `0600` lock file `.machines.json.lock`, writes a new
-   `0600` temp file in the same folder with `create_new`, calls `sync_all`, and
-   replaces `machines.json` with `rename`.
+   `upsert_registered_machine`, `upsert_registered_machine_patch`, and
+   `remove_registered_machine` refuse symlinked parent folders and open
+   `<home>/machines.json` with `O_NOFOLLOW` and `O_NONBLOCK`. They check with
+   `fstat` that an existing file is a regular file owned by `geteuid()` with
+   `mode & 0o077 == 0`. Reads and writes stop at `MAX_MACHINES_FILE_BYTES`
+   (`65_536` bytes), require `#[serde(deny_unknown_fields)]`, and refuse lists
+   above `MAX_REGISTERED_MACHINES` (`64`) or case-insensitive duplicate names.
+   When `upsert_registered_machine_patch` updates an entry, `None` keeps the
+   stored optional field, `""` clears an optional text field to `None`, and
+   `encode_registered_machines` checks the merged list. Every write holds the
+   private `0600` lock file `.machines.json.lock`, writes a new `0600` temp file
+   in the same folder with `create_new`, calls `sync_all`, and replaces
+   `machines.json` with `rename`.
 2. **Option and command injection refusal.** Every field is checked before it
    reaches `machines.json`, an `ssh` argument list, or a remote `tmux` command:
    - `validate_machine_name` limits `name` to `1..=MAX_MACHINE_NAME_CHARS`
@@ -53,8 +56,11 @@ reconnect timers, sidebar machine actions, and `tmux` session cleanup.
      refuses whitespace, control characters, quotes, `;`, `%`, `=`, and `,`, and
      refuses `..` path segments.
    - `validate_remote_folder` (`MAX_PATH_CHARS = 512`) requires `/` at index
-     `0` and refuses control characters. `posix_quote` wraps remote folders and
-     command words in single quotes after NUL refusal.
+     `0` and refuses control characters. `MachineOperation::Open` also checks an
+     optional `folder` value with `validate_remote_folder` and applies it to
+     that `tmux` command, and it does not write `<home>/machines.json`.
+     `posix_quote` wraps remote folders and command words in single quotes after
+     NUL refusal.
    - `validate_session_name` (`MAX_MACHINE_NAME_CHARS = 64`) restricts `tmux`
      session names to `[a-z0-9_-]+` and refuses `-` at index `0`.
      `extract_managed_tmux_session` accepts only `hz-` session names for
@@ -74,22 +80,28 @@ reconnect timers, sidebar machine actions, and `tmux` session cleanup.
    and `list` run atomically against `HorizonHome::machines_path()` with
    `live_host_notified: false`. When the startup session chooser is open, `open`
    refuses with `session_not_open`.
-4. **Pinned key isolation for `machines.json` entries.** When an entry sets
-   `identity_file`, `RegisteredMachine::to_ssh_connection` adds `-i <path>`,
-   `-o IdentitiesOnly=yes`, and `-o IdentityAgent=none` so `ssh` does not offer
-   other local agent keys. When `known_hosts_file` is set, it adds
-   `-o UserKnownHostsFile=<path>`.
-5. **Bounded reconnects and off-UI-thread I/O.** Catalog reads, `machines.json`
-   mutations from MCP (`dispatch_machine_file_request`) and the sidebar
-   (`remove_registered_machine_async`), and queue claims/answers run on worker
-   threads (`HostIo` and `spawn_remote_host_catalog_refresh`), never on the UI
-   thread. Reconnect backoff runs only for `tmux` SSH panels that exit with
-   `SSH_CONNECTION_FAILURE` (`255`), uses the delays `3 s, 6 s, 12 s, 24 s, 30 s`,
-   and resets after `RECONNECT_RESET_AFTER` (`10` seconds) of connected uptime.
-   When a person closes a placed panel, the UI thread queues `SessionKill`
-   (`BatchMode=yes`, `ConnectTimeout=10`, no `-t`, `Stdio::null()`) for a
-   worker thread bounded by `SESSION_KILL_TIMEOUT` (`10` seconds) and
-   `MAX_INFLIGHT_SESSION_KILLS` (`8`).
+4. **Pinned key isolation and `~/.ssh/config` alias preservation.** When an
+   entry sets `identity_file`, `RegisteredMachine::to_ssh_connection` adds
+   `-i <path>`, `-o IdentitiesOnly=yes`, and `-o IdentityAgent=none` so `ssh`
+   does not offer other local agent keys. When `known_hosts_file` is set, it
+   adds `-o UserKnownHostsFile=<path>`. When **Pin to Machines** pins an
+   `~/.ssh/config` host, `remote_host_to_machine_patch` stores the validated
+   `~/.ssh/config` alias as `host`, omits non-overridden `~/.ssh/config` fields
+   so OpenSSH keeps `HostName`, `ProxyJump`, and agent options from that `Host`
+   block, and refuses non-alias `ProxyJump` or `RemoteCommand` entries instead
+   of dropping them.
+5. **Bounded reconnects and off-UI-thread I/O.** Catalog reads and queue claims
+   and answers run on worker threads (`HostIo` and
+   `spawn_remote_host_catalog_refresh`), never on the UI thread. `HostIo` also
+   runs `<home>/machines.json` writes from MCP (`dispatch_machine_file_request`),
+   the sidebar (`remove_registered_machine_async`), and **Pin to Machines** or
+   **Remove from Machines** (`pin_registered_machine_async`). Reconnect backoff
+   runs only for `tmux` SSH panels that exit with `SSH_CONNECTION_FAILURE`
+   (`255`), uses the delays `3 s, 6 s, 12 s, 24 s, 30 s`, and resets after
+   `RECONNECT_RESET_AFTER` (`10` seconds) of connected uptime. When a person
+   closes a placed panel, the UI thread queues `SessionKill` (`BatchMode=yes`,
+   `ConnectTimeout=10`, no `-t`, `Stdio::null()`) for a worker thread bounded by
+   `SESSION_KILL_TIMEOUT` (`10` seconds) and `MAX_INFLIGHT_SESSION_KILLS` (`8`).
 
 ## What the code does not guarantee
 
