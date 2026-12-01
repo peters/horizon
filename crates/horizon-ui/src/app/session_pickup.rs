@@ -265,7 +265,7 @@ impl SessionPickup {
 }
 
 impl HorizonApp {
-    fn open_panel_session_keys(&self) -> HashSet<AgentSessionKey> {
+    pub(in crate::app) fn open_panel_session_keys(&self) -> HashSet<AgentSessionKey> {
         self.board
             .panels
             .iter()

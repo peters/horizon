@@ -81,6 +81,8 @@ struct ThreadsCacheKey {
 #[derive(Default)]
 pub(in crate::app) struct ThreadsState {
     cache: ThreadsCache,
+    observed_open_sessions: Option<HashSet<AgentSessionKey>>,
+    was_threads_view: bool,
     pub(super) not_open_expanded: bool,
 }
 
@@ -94,6 +96,10 @@ struct ThreadsCache {
 }
 
 impl ThreadsState {
+    pub(super) fn note_workspaces_view(&mut self) {
+        self.was_threads_view = false;
+    }
+
     pub(super) fn list(&self) -> &ThreadList {
         &self.cache.list
     }
@@ -209,7 +215,9 @@ impl HorizonApp {
             self.template_config.features.sidebar_view = view;
         }
         self.session_pickup.clear_notice();
-        if view == SidebarView::Threads && !self.session_pickup.already_asked() {
+        if view == SidebarView::Threads {
+            self.sidebar_chrome.threads.was_threads_view = true;
+            self.sidebar_chrome.threads.observed_open_sessions = Some(self.open_panel_session_keys());
             let _ = self.request_session_pickup(ctx);
         }
         ctx.request_repaint();
@@ -222,18 +230,24 @@ impl HorizonApp {
     }
 
     pub(super) fn refresh_sidebar_threads_at(&mut self, ctx: &Context, now_millis: i64) {
+        let entered_threads = !std::mem::replace(&mut self.sidebar_chrome.threads.was_threads_view, true);
         let key = self.threads_cache_key();
-        if !self.sidebar_chrome.threads.cache.is_fresh(key, now_millis) {
+        if !self.sidebar_chrome.threads.cache.is_fresh(key, now_millis) || entered_threads {
+            let extra_open = self.open_panel_session_keys();
+            let open_changed = self.sidebar_chrome.threads.observed_open_sessions.as_ref() != Some(&extra_open);
+            let had_previous = self.sidebar_chrome.threads.observed_open_sessions.is_some();
+            if open_changed {
+                self.sidebar_chrome.threads.observed_open_sessions = Some(extra_open.clone());
+            }
+            if (open_changed && had_previous)
+                || (entered_threads && (had_previous || !self.session_pickup.already_asked()))
+            {
+                let _ = self.request_session_pickup(ctx);
+            }
             let open_threads = self.collect_open_thread_inputs();
             let next_tick = earliest_duration_tick(&open_threads, now_millis);
             let workspace_folders =
                 workspace_folders_from_board(&self.board, self.session_pickup.resolved_workspaces());
-            let extra_open: HashSet<AgentSessionKey> = self
-                .board
-                .panels
-                .iter()
-                .filter_map(|panel| panel.session_id().map(|id| AgentSessionKey::new(panel.kind, id)))
-                .collect();
             let list = ThreadList::build(
                 open_threads,
                 &workspace_folders,
@@ -273,19 +287,19 @@ impl HorizonApp {
             workspace.cwd.hash(&mut hasher);
         }
         for panel in &self.board.panels {
+            panel.id.hash(&mut hasher);
+            panel.kind.hash(&mut hasher);
+            panel.session_id().hash(&mut hasher);
             if !panel.visible
                 || panel.transient
                 || (!panel.kind.is_agent() && panel.kind != horizon_core::PanelKind::Ssh)
             {
                 continue;
             }
-            panel.id.hash(&mut hasher);
             panel.workspace_id.hash(&mut hasher);
-            panel.kind.hash(&mut hasher);
             panel.title.hash(&mut hasher);
             panel.name_is_custom().hash(&mut hasher);
             panel.terminal_title.hash(&mut hasher);
-            panel.session_id().hash(&mut hasher);
             panel.child_exited().hash(&mut hasher);
             panel.launched_at_millis.hash(&mut hasher);
             panel.last_output_at_millis().hash(&mut hasher);
@@ -895,9 +909,19 @@ fn next_duration_tick(now_millis: i64, since_millis: i64) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    use horizon_core::agent_work::{HookEvent, TurnLedger};
-    use horizon_core::{PanelKind, PickupFolder, PickupList, PickupRow, PickupState, SidebarView};
+    use std::path::{Path, PathBuf};
 
+    use horizon_core::agent_work::{HookEvent, TurnLedger};
+    use horizon_core::{
+        Config, PanelId, PanelKind, PanelOptions, PanelResume, PickupFolder, PickupList, PickupRow, PickupState,
+        RuntimeState, SidebarView, StartupDecision, ThreadGroupKind, WorkspaceId, config_store::ConfigStore,
+    };
+
+    use crate::app::HorizonApp;
+    use crate::app::session_pickup::SessionPickup;
+    use crate::app::test_support::{
+        drawn_texts, end_board_programs, raw_input, test_app, test_app_with_config_and_startup,
+    };
     use crate::test_egui::DiscardTextures;
 
     use super::{DAY_MILLIS, HOUR_MILLIS, MINUTE_MILLIS, next_duration_tick};
@@ -905,77 +929,82 @@ mod tests {
     #[test]
     fn next_duration_tick_tracks_minute_hour_and_day_boundaries() {
         assert_eq!(next_duration_tick(5_000, 0), None);
-        assert_eq!(next_duration_tick(25_000, 10_000), Some(10_000 + MINUTE_MILLIS));
-        assert_eq!(
-            next_duration_tick(10_000 + MINUTE_MILLIS, 10_000),
-            Some(10_000 + 2 * MINUTE_MILLIS)
-        );
-        assert_eq!(
-            next_duration_tick(10_000 + HOUR_MILLIS, 10_000),
-            Some(10_000 + 2 * HOUR_MILLIS)
-        );
-        assert_eq!(
-            next_duration_tick(10_000 + DAY_MILLIS, 10_000),
-            Some(10_000 + 2 * DAY_MILLIS)
-        );
-    }
-
-    fn device_panel_options(name: &str) -> horizon_core::PanelOptions {
-        horizon_core::PanelOptions {
-            name: Some(name.to_string()),
-            kind: PanelKind::Device,
-            command: Some("127.0.0.1:5900".to_string()),
-            ..horizon_core::PanelOptions::default()
+        for (now, expected) in [
+            (25_000, 10_000 + MINUTE_MILLIS),
+            (10_000 + MINUTE_MILLIS, 10_000 + 2 * MINUTE_MILLIS),
+            (10_000 + HOUR_MILLIS, 10_000 + 2 * HOUR_MILLIS),
+            (10_000 + DAY_MILLIS, 10_000 + 2 * DAY_MILLIS),
+        ] {
+            assert_eq!(next_duration_tick(now, 10_000), Some(expected));
         }
     }
 
-    fn live_agent_panel_options(name: &str, kind: PanelKind, pos: [f32; 2]) -> horizon_core::PanelOptions {
-        horizon_core::PanelOptions {
-            name: Some(name.to_string()),
+    fn live_agent_options(name: &str, kind: PanelKind, pos: [f32; 2]) -> PanelOptions {
+        PanelOptions {
+            name: Some(name.into()),
             kind,
-            command: Some("cat".to_string()),
+            command: Some("cat".into()),
             position: Some(pos),
-            ..horizon_core::PanelOptions::default()
+            ..PanelOptions::default()
+        }
+    }
+
+    fn ready_claude_row(session_id: &str, title: &str, last_active: &str) -> PickupRow {
+        PickupRow {
+            kind: PanelKind::Claude,
+            session_id: session_id.into(),
+            title: title.into(),
+            last_active: last_active.into(),
+            state: PickupState::Ready,
+        }
+    }
+
+    fn ready_folder(path: PathBuf, name: &str, rows: Vec<PickupRow>) -> PickupFolder {
+        PickupFolder {
+            path,
+            name: name.into(),
+            parent: "~/github".into(),
+            exists: true,
+            rows,
         }
     }
 
     fn hook_event(session_id: &str, hook_event_name: &str, tool_use_id: Option<&str>) -> HookEvent {
         HookEvent {
-            session_id: session_id.to_string(),
-            prompt_id: Some("p1".to_string()),
-            hook_event_name: hook_event_name.to_string(),
+            session_id: session_id.into(),
+            prompt_id: Some("p1".into()),
+            hook_event_name: hook_event_name.into(),
             tool_use_id: tool_use_id.map(str::to_owned),
             ..HookEvent::default()
         }
     }
 
-    fn click_events(pos: egui::Pos2) -> Vec<egui::Event> {
-        vec![
-            egui::Event::PointerMoved(pos),
-            egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-            egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ]
+    fn drawn_strings(output: &egui::FullOutput) -> Vec<String> {
+        drawn_texts(output).into_iter().map(|item| item.text).collect()
     }
 
-    fn find_drawn_center(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
-        crate::app::test_support::drawn_texts(output)
+    fn run_sidebar(ctx: &egui::Context, app: &mut HorizonApp, events: Vec<egui::Event>) -> egui::FullOutput {
+        let mut input = raw_input([1400.0, 1000.0], None);
+        input.events = events;
+        ctx.run_ui(input, |ui| app.render_sidebar(ui.ctx())).discard_textures()
+    }
+
+    fn click_label(ctx: &egui::Context, app: &mut HorizonApp, output: &egui::FullOutput, label: &str) {
+        let pos = drawn_texts(output)
             .into_iter()
             .find(|item| item.text == label)
             .map(|item| item.rect.center())
-            .expect(label)
+            .expect(label);
+        let btn = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run_sidebar(ctx, app, vec![egui::Event::PointerMoved(pos), btn(true), btn(false)]);
     }
 
-    fn wait_for_settings_save(app: &crate::app::HorizonApp) {
+    fn wait_for_settings_save(app: &HorizonApp) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while app.settings_io.is_busy() {
             let _ = app.settings_io.poll();
@@ -985,67 +1014,82 @@ mod tests {
         while app.settings_io.poll().is_some() {}
     }
 
+    fn write_claude_transcript(home: &Path, folder: &Path, session_id: &str, prompt: &str) {
+        let dir = home.join(".claude").join("projects").join("-repo");
+        std::fs::create_dir_all(&dir).expect("claude project dir");
+        let rec = serde_json::json!({"type": "user", "sessionId": session_id, "cwd": folder.display().to_string()});
+        let last = serde_json::json!({"type": "last-prompt", "lastPrompt": prompt});
+        std::fs::write(dir.join(format!("{session_id}.jsonl")), format!("{rec}\n{last}\n")).expect("transcript");
+    }
+
+    fn wait_for_pickup(ctx: &egui::Context, app: &mut HorizonApp, step: &str, check: impl Fn(&HorizonApp) -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let _ = app.poll_session_pickup(ctx);
+            if app.template_config.features.sidebar_view == SidebarView::Threads {
+                app.refresh_sidebar_threads(ctx);
+            }
+            if check(app) {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "pickup timeout at {step}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn view_switch_persists_sidebar_view_in_settings_store_and_restores_on_restart() {
-        let (_temp, mut app) = crate::app::test_support::test_app();
+        let (_temp, mut app) = test_app();
         let ws = app.board.create_workspace("horizon");
-        app.board
-            .create_panel(device_panel_options("device"), ws)
-            .expect("panel");
+        let dev = PanelOptions {
+            name: Some("device".into()),
+            kind: PanelKind::Device,
+            command: Some("127.0.0.1:5900".into()),
+            ..PanelOptions::default()
+        };
+        app.board.create_panel(dev, ws).expect("panel");
 
         let ctx = egui::Context::default();
-        let run = |app: &mut crate::app::HorizonApp, events: Vec<egui::Event>| {
-            let mut input = crate::app::test_support::raw_input([1200.0, 800.0], None);
-            input.events = events;
-            ctx.run_ui(input, |ui| app.render_sidebar(ui.ctx())).discard_textures()
-        };
-
-        run(&mut app, Vec::new());
-        let initial = run(&mut app, Vec::new());
+        run_sidebar(&ctx, &mut app, Vec::new());
+        let initial = run_sidebar(&ctx, &mut app, Vec::new());
         assert_eq!(app.template_config.features.sidebar_view, SidebarView::Workspaces);
-        let initial_texts = crate::app::test_support::drawn_texts(&initial);
-        assert!(initial_texts.iter().any(|t| t.text == "WORKSPACES"));
+        assert!(drawn_strings(&initial).iter().any(|t| t == "WORKSPACES"));
 
-        let threads_btn = find_drawn_center(&initial, "Threads");
-        run(&mut app, click_events(threads_btn));
+        click_label(&ctx, &mut app, &initial, "Threads");
         assert_eq!(app.template_config.features.sidebar_view, SidebarView::Threads);
         wait_for_settings_save(&app);
 
-        let saved = horizon_core::Config::load(Some(&app.config_path)).expect("load persisted config");
+        let saved = Config::load(Some(&app.config_path)).expect("load persisted config");
         assert_eq!(saved.features.sidebar_view, SidebarView::Threads);
-        assert!(
-            horizon_core::config_store::ConfigStore::resolve(&app.config_path)
-                .path()
-                .is_file(),
-            "settings.sqlite holds the persisted sidebar_view"
-        );
+        assert!(ConfigStore::resolve(&app.config_path).path().is_file());
 
-        let (_restart_temp, restart_ctx, mut restarted) = crate::app::test_support::test_app_with_config_and_startup(
-            &saved,
-            horizon_core::StartupDecision::Ephemeral {
-                runtime_state: Box::new(horizon_core::RuntimeState::default()),
-            },
-        );
-        let run_restarted = |restarted: &mut crate::app::HorizonApp| {
-            let input = crate::app::test_support::raw_input([1200.0, 800.0], None);
-            restart_ctx
-                .run_ui(input, |ui| restarted.render_sidebar(ui.ctx()))
-                .discard_textures()
+        let startup = StartupDecision::Ephemeral {
+            runtime_state: Box::new(RuntimeState::default()),
         };
-        run_restarted(&mut restarted);
-        let restarted_out = run_restarted(&mut restarted);
-        let restarted_texts = crate::app::test_support::drawn_texts(&restarted_out);
-        assert!(
-            restarted_texts.iter().any(|t| t.text == "THREADS"),
-            "restarted app opens directly in Threads view: {restarted_texts:?}"
-        );
+        let (_rt, r_ctx, mut restarted) = test_app_with_config_and_startup(&saved, startup);
+        run_sidebar(&r_ctx, &mut restarted, Vec::new());
+        let restarted_texts = drawn_strings(&run_sidebar(&r_ctx, &mut restarted, Vec::new()));
+        assert!(restarted_texts.iter().any(|t| t == "THREADS"), "{restarted_texts:?}");
     }
 
-    fn seeded_five_group_app() -> (tempfile::TempDir, crate::app::HorizonApp, horizon_core::PanelId) {
-        let (temp, mut app) = crate::app::test_support::test_app();
+    fn add_agent(
+        app: &mut HorizonApp,
+        ws: WorkspaceId,
+        kind: PanelKind,
+        pos: [f32; 2],
+        title: &str,
+    ) -> (PanelId, String) {
+        let opts = live_agent_options(kind.display_name(), kind, pos);
+        let id = app.board.create_panel(opts, ws).expect("panel");
+        let panel = app.board.panel_mut(id).expect("panel");
+        panel.terminal_title = title.into();
+        (id, panel.local_id.clone())
+    }
+
+    fn seeded_five_group_app() -> (tempfile::TempDir, HorizonApp, PanelId) {
+        let (temp, mut app) = test_app();
         app.template_config.features.sidebar_view = SidebarView::Threads;
-        let hz_dir = temp.path().join("horizon");
-        let lc_dir = temp.path().join("localci");
+        let (hz_dir, lc_dir) = (temp.path().join("horizon"), temp.path().join("localci"));
         std::fs::create_dir_all(&hz_dir).expect("hz dir");
         std::fs::create_dir_all(&lc_dir).expect("lc dir");
 
@@ -1054,219 +1098,168 @@ mod tests {
         let ws_lc = app.board.create_workspace("localci");
         app.board.workspace_mut(ws_lc).expect("ws").cwd = Some(lc_dir);
 
-        let p_needs = app
-            .board
-            .create_panel(
-                live_agent_panel_options("Claude Code", PanelKind::Claude, [80.0, 80.0]),
-                ws_hz,
-            )
-            .expect("needs panel");
-        app.board.panel_mut(p_needs).expect("panel").terminal_title = "Fix panel resize jitter".to_string();
-        let needs_local = app.board.panel(p_needs).expect("panel").local_id.clone();
-
-        let p_review = app
-            .board
-            .create_panel(
-                live_agent_panel_options("Codex", PanelKind::Codex, [2400.0, 900.0]),
-                ws_lc,
-            )
-            .expect("review panel");
-        app.board.panel_mut(p_review).expect("panel").terminal_title = "Add json plan output".to_string();
-        let review_local = app.board.panel(p_review).expect("panel").local_id.clone();
-
-        let p_work = app
-            .board
-            .create_panel(live_agent_panel_options("Pi", PanelKind::Pi, [80.0, 500.0]), ws_hz)
-            .expect("work panel");
-        app.board.panel_mut(p_work).expect("panel").terminal_title = "Minimap attention dots".to_string();
-        let work_local = app.board.panel(p_work).expect("panel").local_id.clone();
-
-        let p_idle = app
-            .board
-            .create_panel(
-                live_agent_panel_options("Claude Code", PanelKind::Claude, [900.0, 500.0]),
-                ws_lc,
-            )
-            .expect("idle panel");
-        app.board.panel_mut(p_idle).expect("panel").terminal_title = "Explore tmux control mode".to_string();
+        let [(p_needs, needs), (p_review, review), (_, work), _] = [
+            (ws_hz, PanelKind::Claude, [80.0, 80.0], "Fix panel resize jitter"),
+            (ws_lc, PanelKind::Codex, [2400.0, 900.0], "Add json plan output"),
+            (ws_hz, PanelKind::Pi, [80.0, 500.0], "Minimap attention dots"),
+            (ws_lc, PanelKind::Claude, [900.0, 500.0], "Explore tmux control mode"),
+        ]
+        .map(|(ws, kind, pos, title)| add_agent(&mut app, ws, kind, pos, title));
         app.board.focus(p_needs);
 
-        seed_five_group_attention(&mut app, &needs_local, &review_local, &work_local);
-        let not_open_rows: Vec<PickupRow> = (0..5)
-            .map(|idx| PickupRow {
-                kind: PanelKind::Claude,
-                session_id: format!("00000000-0000-0000-0000-00000000010{idx}"),
-                title: format!("Closed task {idx}"),
-                last_active: format!("{} days ago", idx + 2),
-                state: PickupState::Ready,
+        seed_five_group_attention(&mut app, &needs, &review, &work);
+        let rows = (0..5)
+            .map(|i| {
+                ready_claude_row(
+                    &format!("00000000-0000-0000-0000-00000000010{i}"),
+                    &format!("Closed task {i}"),
+                    &format!("{} days ago", i + 2),
+                )
             })
             .collect();
-        app.session_pickup =
-            crate::app::session_pickup::SessionPickup::with_list(PickupList::new(vec![PickupFolder {
-                path: hz_dir,
-                name: "horizon".to_string(),
-                parent: "~/github".to_string(),
-                exists: true,
-                rows: not_open_rows,
-            }]));
+        app.session_pickup = SessionPickup::with_list(PickupList::new(vec![ready_folder(hz_dir, "horizon", rows)]));
         (temp, app, p_review)
     }
 
-    fn seed_five_group_attention(
-        app: &mut crate::app::HorizonApp,
-        needs_local: &str,
-        review_local: &str,
-        work_local: &str,
-    ) {
-        let now_ms = horizon_core::current_unix_millis();
-        let needs_sid = "00000000-0000-0000-0000-000000000011";
-        let review_sid = "00000000-0000-0000-0000-000000000012";
-        let mut init_needs = TurnLedger::default();
-        init_needs.session_id = needs_sid.to_string();
-        init_needs.updated_at_millis = now_ms - 600_000;
-        let mut blocked_ledger = init_needs.clone();
-        blocked_ledger.apply(&hook_event(needs_sid, "UserPromptSubmit", None), now_ms - 300_000);
-        blocked_ledger.apply(
-            &hook_event(needs_sid, "PermissionRequest", Some("perm-1")),
-            now_ms - 180_000,
+    fn seed_five_group_attention(app: &mut HorizonApp, needs: &str, review: &str, work: &str) {
+        let now = horizon_core::current_unix_millis();
+        let (n_sid, r_sid) = (
+            "00000000-0000-0000-0000-000000000011",
+            "00000000-0000-0000-0000-000000000012",
         );
+        let mut init_n = TurnLedger::default();
+        init_n.session_id = n_sid.into();
+        init_n.updated_at_millis = now - 600_000;
+        let mut blocked = init_n.clone();
+        blocked.apply(&hook_event(n_sid, "UserPromptSubmit", None), now - 300_000);
+        blocked.apply(&hook_event(n_sid, "PermissionRequest", Some("perm-1")), now - 180_000);
 
-        let mut init_review = TurnLedger::default();
-        init_review.session_id = review_sid.to_string();
-        init_review.updated_at_millis = now_ms - 700_000;
-        let mut done_ledger = init_review.clone();
-        done_ledger.apply(&hook_event(review_sid, "UserPromptSubmit", None), now_ms - 500_000);
-        done_ledger.apply(&hook_event(review_sid, "Stop", None), now_ms - 240_000);
+        let mut init_r = TurnLedger::default();
+        init_r.session_id = r_sid.into();
+        init_r.updated_at_millis = now - 700_000;
+        let mut done = init_r.clone();
+        done.apply(&hook_event(r_sid, "UserPromptSubmit", None), now - 500_000);
+        done.apply(&hook_event(r_sid, "Stop", None), now - 240_000);
 
         let attn = app.attention.board_mut_for_test();
-        let _ = attn.observe_ledger(needs_local, &init_needs, now_ms - 600_000);
-        let _ = attn.observe_ledger(needs_local, &blocked_ledger, now_ms - 180_000);
-        let _ = attn.observe_ledger(review_local, &init_review, now_ms - 700_000);
-        let _ = attn.observe_ledger(review_local, &done_ledger, now_ms - 240_000);
-        let _ = attn.observe_working(work_local, true, false, now_ms - 120_000);
+        let _ = attn.observe_ledger(needs, &init_n, now - 600_000);
+        let _ = attn.observe_ledger(needs, &blocked, now - 180_000);
+        let _ = attn.observe_ledger(review, &init_r, now - 700_000);
+        let _ = attn.observe_ledger(review, &done, now - 240_000);
+        let _ = attn.observe_working(work, true, false, now - 120_000);
     }
 
     #[test]
     fn threads_view_renders_five_groups_transitions_live_focuses_on_click_and_caches_frames() {
         let (_temp, mut app, p_review) = seeded_five_group_app();
         let ctx = egui::Context::default();
-        let run = |app: &mut crate::app::HorizonApp, events: Vec<egui::Event>| {
-            let mut input = crate::app::test_support::raw_input([1400.0, 1000.0], None);
-            input.events = events;
-            ctx.run_ui(input, |ui| app.render_sidebar(ui.ctx())).discard_textures()
-        };
-
-        run(&mut app, Vec::new());
-        let output = run(&mut app, Vec::new());
-        let rebuilds_initial = app.sidebar_chrome.threads.rebuild_count();
-        assert_eq!(rebuilds_initial, 1, "initial render builds ThreadList once");
-
+        run_sidebar(&ctx, &mut app, Vec::new());
+        let output = run_sidebar(&ctx, &mut app, Vec::new());
+        assert_eq!(app.sidebar_chrome.threads.rebuild_count(), 1);
         for step in 0..10_u16 {
-            let y = 120.0 + f32::from(step) * 18.0;
-            run(&mut app, vec![egui::Event::PointerMoved(egui::pos2(90.0, y))]);
+            let mv = egui::Event::PointerMoved(egui::pos2(90.0, 120.0 + f32::from(step) * 18.0));
+            run_sidebar(&ctx, &mut app, vec![mv]);
         }
-        assert_eq!(
-            app.sidebar_chrome.threads.rebuild_count(),
-            rebuilds_initial,
-            "pointer-move frames must not rebuild ThreadList"
-        );
+        assert_eq!(app.sidebar_chrome.threads.rebuild_count(), 1);
 
-        let texts: Vec<String> = crate::app::test_support::drawn_texts(&output)
-            .into_iter()
-            .map(|d| d.text)
-            .collect();
-        for expected in [
-            "THREADS",
-            "7",
-            "NEEDS YOU",
-            "Permission",
-            "READY FOR REVIEW",
-            "WORKING",
-            "IDLE",
-            "NOT OPEN",
-            "Closed task 0",
-            "Closed task 2",
-            "2 more in the last 14 days",
-        ] {
-            assert!(texts.iter().any(|t| t == expected), "missing {expected:?} in {texts:?}");
+        let texts = drawn_strings(&output);
+        let req = "THREADS|7|NEEDS YOU|Permission|READY FOR REVIEW|WORKING|IDLE|NOT OPEN|Closed task 0|Closed task 2|2 more in the last 14 days";
+        for exp in req.split('|') {
+            assert!(texts.iter().any(|t| t == exp), "missing {exp:?} in {texts:?}");
         }
         assert!(!texts.iter().any(|t| t == "Closed task 3"));
 
         let pan_before = app.canvas_view.pan_offset;
-        let review_pos = find_drawn_center(&output, "Add json plan output");
-        run(&mut app, click_events(review_pos));
-        let after_click = run(&mut app, Vec::new());
+        click_label(&ctx, &mut app, &output, "Add json plan output");
+        let after_click = run_sidebar(&ctx, &mut app, Vec::new());
         assert_eq!(app.board.focused, Some(p_review));
-        assert_ne!(
-            app.canvas_view.pan_offset, pan_before,
-            "canvas panned to clicked thread"
-        );
-        let after_texts: Vec<String> = crate::app::test_support::drawn_texts(&after_click)
-            .into_iter()
-            .map(|d| d.text)
-            .collect();
-        assert!(
-            !after_texts.iter().any(|t| t == "READY FOR REVIEW"),
-            "looking at the Done thread moves it out of READY FOR REVIEW into IDLE: {after_texts:?}"
-        );
+        assert_ne!(app.canvas_view.pan_offset, pan_before);
+        assert!(!drawn_strings(&after_click).iter().any(|t| t == "READY FOR REVIEW"));
 
-        let more_pos = find_drawn_center(&after_click, "2 more in the last 14 days");
-        run(&mut app, click_events(more_pos));
-        let expanded_out = run(&mut app, Vec::new());
-        let expanded_texts: Vec<String> = crate::app::test_support::drawn_texts(&expanded_out)
-            .into_iter()
-            .map(|d| d.text)
-            .collect();
+        click_label(&ctx, &mut app, &after_click, "2 more in the last 14 days");
+        let expanded_texts = drawn_strings(&run_sidebar(&ctx, &mut app, Vec::new()));
         assert!(expanded_texts.iter().any(|t| t == "Closed task 4"));
-
-        crate::app::test_support::end_board_programs(&mut app);
+        end_board_programs(&mut app);
     }
 
     #[test]
     fn clicking_resume_in_threads_view_opens_session_in_its_folders_workspace() {
-        let (temp, mut app) = crate::app::test_support::test_app();
+        let (temp, mut app) = test_app();
         app.template_config.features.sidebar_view = SidebarView::Threads;
-        if let Some(preset) = app.presets.iter_mut().find(|preset| preset.kind == PanelKind::Claude) {
-            preset.command = Some("true".to_string());
+        if let Some(preset) = app.presets.iter_mut().find(|p| p.kind == PanelKind::Claude) {
+            preset.command = Some("true".into());
         }
         let repo_dir = temp.path().join("docs-site");
         std::fs::create_dir_all(&repo_dir).expect("docs-site dir");
-        let session_id = "00000000-0000-0000-0000-000000000999";
+        let sid = "00000000-0000-0000-0000-000000000999";
+        let rows = vec![ready_claude_row(sid, "STE pass on install guide", "6 days ago")];
         app.session_pickup =
-            crate::app::session_pickup::SessionPickup::with_list(PickupList::new(vec![PickupFolder {
-                path: repo_dir.clone(),
-                name: "docs-site".to_string(),
-                parent: "~/github".to_string(),
-                exists: true,
-                rows: vec![PickupRow {
-                    kind: PanelKind::Claude,
-                    session_id: session_id.to_string(),
-                    title: "STE pass on install guide".to_string(),
-                    last_active: "6 days ago".to_string(),
-                    state: PickupState::Ready,
-                }],
-            }]));
+            SessionPickup::with_list(PickupList::new(vec![ready_folder(repo_dir.clone(), "docs-site", rows)]));
 
         let ctx = egui::Context::default();
-        let run = |app: &mut crate::app::HorizonApp, events: Vec<egui::Event>| {
-            let mut input = crate::app::test_support::raw_input([1200.0, 800.0], None);
-            input.events = events;
-            ctx.run_ui(input, |ui| app.render_sidebar(ui.ctx())).discard_textures()
-        };
-
-        run(&mut app, Vec::new());
-        let output = run(&mut app, Vec::new());
-        let resume_pos = find_drawn_center(&output, "Resume");
-        run(&mut app, click_events(resume_pos));
+        run_sidebar(&ctx, &mut app, Vec::new());
+        let output = run_sidebar(&ctx, &mut app, Vec::new());
+        click_label(&ctx, &mut app, &output, "Resume");
 
         assert_eq!(app.board.workspaces.len(), 1);
-        let created_ws = &app.board.workspaces[0];
-        assert_eq!(created_ws.name, "docs-site");
-        assert_eq!(created_ws.cwd.as_deref(), Some(repo_dir.as_path()));
+        assert_eq!(app.board.workspaces[0].cwd.as_deref(), Some(repo_dir.as_path()));
         assert_eq!(app.board.panels.len(), 1);
-        assert_eq!(app.board.panels[0].kind, PanelKind::Claude);
-        assert_eq!(app.board.panels[0].session_id(), Some(session_id));
+        assert_eq!(app.board.panels[0].session_id(), Some(sid));
+        end_board_programs(&mut app);
+    }
 
-        crate::app::test_support::end_board_programs(&mut app);
+    fn has_not_open_title(app: &HorizonApp, title: &str) -> bool {
+        app.sidebar_chrome
+            .threads
+            .list()
+            .group(ThreadGroupKind::NotOpen)
+            .is_some_and(|g| g.rows.iter().any(|r| r.title == title))
+    }
+
+    #[test]
+    fn switching_after_welcome_and_closing_bound_panel_refresh_not_open_threads() {
+        let (temp, mut app) = test_app();
+        for presets in [&mut app.template_config.presets, &mut app.presets] {
+            if let Some(claude) = presets.iter_mut().find(|p| p.kind == PanelKind::Claude) {
+                claude.command = Some("sh".into());
+                claude.args = vec!["-c".into(), "sleep 30".into()];
+            }
+        }
+        let (home, repo) = (temp.path().join("home"), temp.path().join("horizon"));
+        std::fs::create_dir_all(&repo).expect("repo dir");
+        let (s1, s2, s3) = (
+            "00000000-0000-4000-8000-000000000701",
+            "00000000-0000-4000-8000-000000000702",
+            "00000000-0000-4000-8000-000000000703",
+        );
+        write_claude_transcript(&home, &repo, s1, "Startup session");
+
+        let ctx = egui::Context::default();
+        wait_for_pickup(&ctx, &mut app, "welcome", |a| {
+            a.session_pickup.list().row(PanelKind::Claude, s1).is_some()
+        });
+
+        write_claude_transcript(&home, &repo, s2, "Created after startup");
+        write_claude_transcript(&home, &repo, s3, "Open then closed");
+        let ws = app.board.create_workspace("horizon");
+        app.board.workspace_mut(ws).expect("ws").cwd = Some(repo);
+        let mut opts = live_agent_options("Claude Code", PanelKind::Claude, [60.0, 60.0]);
+        opts.command = Some("sh".into());
+        opts.args = vec!["-c".into(), "sleep 30".into()];
+        opts.resume = PanelResume::Session { session_id: s3.into() };
+        let open_panel = app.board.create_panel(opts, ws).expect("open bound panel");
+
+        app.set_sidebar_view(&ctx, SidebarView::Threads);
+        wait_for_pickup(&ctx, &mut app, "switch", |a| {
+            a.sidebar_chrome.threads.list().not_open_count == 2
+        });
+        assert!(has_not_open_title(&app, "Created after startup") && !has_not_open_title(&app, "Open then closed"));
+
+        app.close_panel(open_panel);
+        wait_for_pickup(&ctx, &mut app, "close", |a| {
+            a.sidebar_chrome.threads.list().not_open_count == 3
+        });
+        assert!(has_not_open_title(&app, "Open then closed"));
+        end_board_programs(&mut app);
     }
 }

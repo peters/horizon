@@ -166,6 +166,7 @@ impl HorizonApp {
         let sidebar_size = Vec2::new(sidebar_width, viewport.height() - TOOLBAR_HEIGHT);
         let view = self.template_config.features.sidebar_view;
         let workspace_data = if view == SidebarView::Workspaces {
+            self.sidebar_chrome.threads.note_workspaces_view();
             self.refresh_sidebar_rows(std::time::Instant::now());
             let _ = self.sync_sidebar_folds();
             self.sidebar_workspace_data()
