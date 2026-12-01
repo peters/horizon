@@ -85,13 +85,28 @@ This procedure proves that Horizon creates, shows, and resumes an Agy agent pane
 
 1. Seed a version 11 config that contains a `Gemini CLI` preset (`kind: gemini`) and no `Agy` preset, then start Horizon with that isolated home.
 
-   Result: Horizon starts without error, scrubs the retired `gemini` preset, migrates the config to version 12, and adds the default `Agy` preset.
+   Result: Horizon starts without error, scrubs the retired `gemini` preset, migrates the config to version 13, and adds the default `Agy` preset.
+
+### 5.5 AGY-5 — Custom `agy` command upgrade and `ag` alias conflict (v12 to v13)
+
+1. Seed a version 12 config that has no `kind: agy` preset and contains a custom command preset targeting `agy` (for example `name: Antigravity`, `alias: ag`, `kind: command`, `command: /usr/local/bin/agy`), then start Horizon with that isolated home.
+
+   Result: Horizon migrates the config to version 13, upgrades that preset in place to `kind: agy` while preserving its `name`, `alias`, `command`, `args`, and `resume` settings, adds no duplicate `Agy` preset, and lists it under **Agents** in the new-panel menu.
+
+2. Seed a version 12 config that has no `kind: agy` preset and contains an unrelated preset claiming `alias: ag` (for example `name: Silver Searcher`, `kind: command`, `command: /usr/bin/ag`, `alias: ag`), then start Horizon with that isolated home.
+
+   Result: Horizon migrates the config to version 13, preserves the unrelated preset and its `ag` alias, inserts the default `Agy` preset (`kind: agy`) with `alias: None`, and lists **Agy** under **Agents** in the new-panel menu.
+
+3. Seed a version 12 config that has no `kind: agy` preset, no command targeting `agy`, and no `ag` alias (an intentional removal on v12), then start Horizon with that isolated home.
+
+   Result: Horizon migrates the config to version 13 without re-inserting `Agy`.
 
 ## 6. Pass criteria
 
 - **Agy** appears in default presets, the Settings kind selector, and the new-panel menu with badge `AG`.
 - **Gemini** does not appear in default presets, the Settings kind selector, or the new-panel menu.
-- Existing configs with `kind: gemini` load without error and migrate to version 12 with the `Agy` preset.
+- Existing configs with `kind: gemini` load without error and migrate to version 13 with the `Agy` preset.
+- Version 12 configs with a custom `agy` command preset upgrade that preset to `kind: agy` under **Agents**, version 12 configs with an unrelated `ag` alias add `Agy` with no alias under **Agents**, and version 12 configs without either conflict do not re-insert a removed `Agy` preset.
 - The Agy session picker reads top-level rows from `conversation_summaries.db` and ignores subagent rows.
 
 ## 7. Cleanup
