@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use crate::PanelId;
-use crate::agent_work::{TitleClaim, TitleState, TurnLedger, TurnState};
+use crate::agent_work::{BlockedCause, TitleClaim, TitleState, TurnLedger, TurnState};
 
 /// The state of one agent panel, ordered by the weight that a workspace row
 /// compares its panels by.
@@ -172,14 +172,25 @@ struct Panel {
     session_id: String,
     generation: u64,
     observed_at_millis: i64,
+    state_since_millis: i64,
     hooked: bool,
     state: TurnState,
     ended_at_millis: Option<i64>,
     background_tasks: u32,
+    blocked_cause: Option<BlockedCause>,
     title: TitleSource,
     working: bool,
     seen_at_millis: i64,
     marked_unread: bool,
+}
+
+#[derive(Clone, Copy)]
+struct LedgerOutcome {
+    updated_at_millis: i64,
+    state: TurnState,
+    ended_at_millis: Option<i64>,
+    background_tasks: u32,
+    blocked_cause: Option<BlockedCause>,
 }
 
 impl Panel {
@@ -188,10 +199,12 @@ impl Panel {
             session_id: String::new(),
             generation: 0,
             observed_at_millis: i64::MIN,
+            state_since_millis: 0,
             hooked: false,
             state: TurnState::Unknown,
             ended_at_millis: None,
             background_tasks: 0,
+            blocked_cause: None,
             title: TitleSource::default(),
             working: false,
             seen_at_millis: now_millis,
@@ -237,13 +250,24 @@ impl Panel {
         Attention::Idle
     }
 
-    fn apply(&mut self, state: TurnState, ended_at_millis: Option<i64>, background_tasks: u32) {
-        if state == TurnState::Working {
+    fn reset_turn(&mut self) {
+        self.state = TurnState::Unknown;
+        self.ended_at_millis = None;
+        self.background_tasks = 0;
+        self.blocked_cause = None;
+    }
+
+    fn apply_outcome(&mut self, outcome: LedgerOutcome) {
+        if outcome.state == TurnState::Working {
             self.marked_unread = false;
         }
-        self.state = state;
-        self.ended_at_millis = ended_at_millis;
-        self.background_tasks = background_tasks;
+        self.state_since_millis = outcome.updated_at_millis;
+        self.state = outcome.state;
+        self.ended_at_millis = outcome.ended_at_millis;
+        self.background_tasks = outcome.background_tasks;
+        self.blocked_cause = (outcome.state == TurnState::Blocked)
+            .then_some(outcome.blocked_cause)
+            .flatten();
     }
 }
 
@@ -262,18 +286,18 @@ impl AttentionBoard {
         }
         let relaunched = !first && (ledger.session_id != held.session_id || ledger.generation != held.generation);
         if first || relaunched || ledger.updated_at_millis >= held.observed_at_millis {
-            if first || relaunched {
+            if relaunched || (first && (!held.title.claim.answers() || ledger.heard_an_event())) {
                 held.seen_at_millis = ledger.updated_at_millis;
                 held.marked_unread = false;
-                held.apply(TurnState::Unknown, None, 0);
+                held.state_since_millis = ledger.updated_at_millis;
+                held.reset_turn();
             }
             held.session_id.clone_from(&ledger.session_id);
             held.generation = ledger.generation;
             held.observed_at_millis = ledger.updated_at_millis;
             held.hooked = ledger.heard_an_event();
             if held.hooked {
-                let (state, ended_at) = ledger_outcome(ledger);
-                held.apply(state, ended_at, ledger.background_tasks);
+                held.apply_outcome(ledger_outcome(ledger));
             }
         }
         self.state(panel) != before
@@ -295,19 +319,16 @@ impl AttentionBoard {
             held.title.claim = TitleClaim::default();
             held.seen_at_millis = now_millis;
             held.marked_unread = false;
-            held.apply(TurnState::Unknown, None, 0);
+            held.reset_turn();
         }
         let outcome = {
             let claim = &mut held.title.claim;
             claim.hear(state, now_millis);
             claim.settle(now_millis);
-            claim.answers().then(|| {
-                let (turn_state, ended_at) = ledger_outcome(claim.ledger());
-                (turn_state, ended_at, claim.ledger().background_tasks)
-            })
+            claim.answers().then(|| ledger_outcome(claim.ledger()))
         };
-        if let Some((turn_state, ended_at, background_tasks)) = outcome {
-            held.apply(turn_state, ended_at, background_tasks);
+        if let Some(outcome) = outcome {
+            held.apply_outcome(outcome);
         }
         self.state(panel) != before
     }
@@ -320,12 +341,11 @@ impl AttentionBoard {
             if held.hooked || !held.title.claim.settle(now_millis) || !held.title.claim.answers() {
                 return None;
             }
-            let (turn_state, ended_at) = ledger_outcome(held.title.claim.ledger());
-            Some((turn_state, ended_at, held.title.claim.ledger().background_tasks))
+            Some(ledger_outcome(held.title.claim.ledger()))
         });
-        if let Some((turn_state, ended_at, background_tasks)) = outcome {
+        if let Some(outcome) = outcome {
             if let Some(held) = self.panels.get_mut(panel) {
-                held.apply(turn_state, ended_at, background_tasks);
+                held.apply_outcome(outcome);
             }
             if focused {
                 let _ = self.note_focused(panel, now_millis);
@@ -342,12 +362,11 @@ impl AttentionBoard {
             if held.hooked || !held.title.claim.close_on_exit(now_millis) || !held.title.claim.answers() {
                 return None;
             }
-            let (turn_state, ended_at) = ledger_outcome(held.title.claim.ledger());
-            Some((turn_state, ended_at, held.title.claim.ledger().background_tasks))
+            Some(ledger_outcome(held.title.claim.ledger()))
         });
-        if let Some((turn_state, ended_at, background_tasks)) = outcome {
+        if let Some(outcome) = outcome {
             if let Some(held) = self.panels.get_mut(panel) {
-                held.apply(turn_state, ended_at, background_tasks);
+                held.apply_outcome(outcome);
             }
             if focused {
                 let _ = self.note_focused(panel, now_millis);
@@ -369,9 +388,16 @@ impl AttentionBoard {
             held.working = working;
             if !was_working && working {
                 held.marked_unread = false;
-            } else if was_working && !working && !focused {
+                held.state_since_millis = now_millis;
+                held.ended_at_millis = None;
+            } else if was_working && !working {
+                held.state_since_millis = now_millis;
                 held.ended_at_millis = Some(now_millis);
-                held.state = TurnState::Finished;
+                if focused {
+                    held.seen_at_millis = held.seen_at_millis.max(now_millis);
+                } else {
+                    held.state = TurnState::Finished;
+                }
             }
         }
         self.state(panel) != before
@@ -437,7 +463,7 @@ impl AttentionBoard {
         let Some(held) = self.panels.get(panel) else {
             return 0;
         };
-        held.ended_at_millis.unwrap_or_else(|| held.observed_at_millis.max(0))
+        held.ended_at_millis.unwrap_or_else(|| held.state_since_millis.max(0))
     }
 
     /// The state of `panel`; an unknown panel is [`Attention::Idle`].
@@ -465,14 +491,30 @@ impl AttentionBoard {
     pub fn from_ledger(&self, panel: &str) -> bool {
         self.panels.get(panel).is_some_and(|held| held.hooked)
     }
+
+    /// Why `panel` waits in [`Attention::NeedsYou`], when reported by a hook
+    /// ledger or terminal title claim. An unseen failed turn answers `None`.
+    #[must_use]
+    pub fn needs_you_cause(&self, panel: &str) -> Option<BlockedCause> {
+        let held = self.panels.get(panel)?;
+        (held.attention() == Attention::NeedsYou)
+            .then_some(held.blocked_cause)
+            .flatten()
+    }
 }
 
-fn ledger_outcome(ledger: &TurnLedger) -> (TurnState, Option<i64>) {
-    let ended_at = match ledger.state {
+fn ledger_outcome(ledger: &TurnLedger) -> LedgerOutcome {
+    let ended_at_millis = match ledger.state {
         TurnState::Finished | TurnState::Interrupted | TurnState::Failed => Some(ledger.updated_at_millis),
         TurnState::Unknown | TurnState::Working | TurnState::Blocked => None,
     };
-    (ledger.state, ended_at)
+    LedgerOutcome {
+        updated_at_millis: ledger.updated_at_millis,
+        state: ledger.state,
+        ended_at_millis,
+        background_tasks: ledger.background_tasks,
+        blocked_cause: ledger.blocked_cause(),
+    }
 }
 
 /// One agent panel that the jump shortcut can reveal.

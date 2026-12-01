@@ -21,7 +21,7 @@ pub use lifecycle::{
 };
 pub(crate) use lifecycle::{WorkLaunch, WorkOwner, valid_observed_session_id};
 
-pub use ledger::{HookEvent, TurnLedger};
+pub use ledger::{BlockedCause, HookEvent, TurnLedger};
 pub use policy::{AskReason, RestartDecision, RestartEvidence, ResumePolicy, SuspendRecord};
 pub use store::{HookInput, StoredWork, WorkStore};
 pub use title::{

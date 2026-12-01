@@ -1,6 +1,6 @@
 use super::{Attention, AttentionBoard, AttentionTarget, Waiting, next_attention_target};
 use crate::PanelId;
-use crate::agent_work::{TITLE_SETTLE_MILLIS, TitleState, TurnLedger, TurnState};
+use crate::agent_work::{BlockedCause, HookEvent, TITLE_SETTLE_MILLIS, TitleState, TurnLedger, TurnState};
 
 fn ledger(state: TurnState, updated_at_millis: i64) -> TurnLedger {
     let mut ledger = TurnLedger::default();
@@ -239,4 +239,54 @@ fn heaviest_waiting_summary_and_jump_ordering_prioritize_needs_you_then_oldest_d
     assert_eq!(next_attention_target(&targets, Some(PanelId(5))), Some(PanelId(1)));
     assert_eq!(next_attention_target(&targets, Some(PanelId(1))), Some(PanelId(4)));
     assert_eq!(next_attention_target(&[target(3, Attention::Working, 1)], None), None);
+}
+
+#[test]
+fn needs_you_cause_and_since_millis_track_hooks_title_claims_and_screen_fallback() {
+    let event = |name: &str, tool_use_id: Option<&str>| HookEvent {
+        session_id: "s1".into(),
+        prompt_id: Some("p1".into()),
+        hook_event_name: name.into(),
+        tool_use_id: tool_use_id.map(str::to_owned),
+        ..HookEvent::default()
+    };
+    let mut hooked = TurnLedger::default();
+    hooked.apply(&event("UserPromptSubmit", None), 100);
+    hooked.apply(&event("Elicitation", Some("q1")), 250);
+
+    let mut board = AttentionBoard::default();
+    board.observe_ledger("claude", &hooked, 250);
+    assert_eq!(board.state("claude"), Attention::NeedsYou);
+    assert_eq!(board.needs_you_cause("claude"), Some(BlockedCause::Question));
+    assert_eq!(board.since_millis("claude"), 250);
+
+    // Unseen failed turns in the same session are NeedsYou without claiming Permission or Question.
+    let mut failed = ledger(TurnState::Failed, 300);
+    failed.session_id = "s1".into();
+    board.observe_ledger("claude", &failed, 300);
+    assert_eq!(board.state("claude"), Attention::NeedsYou);
+    assert_eq!(board.needs_you_cause("claude"), None);
+    assert_eq!(board.since_millis("claude"), 300);
+
+    // Codex title claims record timestamps and Permission cause.
+    board.observe_title("codex", LAUNCH, TitleState::Plain, LAUNCH);
+    board.observe_title("codex", LAUNCH, TitleState::Working, LAUNCH + 10);
+    assert_eq!(board.since_millis("codex"), LAUNCH + 10);
+    board.observe_title("codex", LAUNCH, TitleState::NeedsYou, LAUNCH + 25);
+    board.observe_ledger("codex", &TurnLedger::default(), LAUNCH + 30);
+    assert_eq!(board.state("codex"), Attention::NeedsYou);
+    assert_eq!(board.needs_you_cause("codex"), Some(BlockedCause::Permission));
+    assert_eq!(board.since_millis("codex"), LAUNCH + 25);
+    board.observe_title("codex", LAUNCH, TitleState::Plain, LAUNCH + 40);
+    board.observe_title("codex", LAUNCH, TitleState::Plain, LAUNCH + 40 + TITLE_SETTLE_MILLIS);
+    assert_eq!(board.state("codex"), Attention::Done);
+    assert_eq!(board.needs_you_cause("codex"), None);
+    assert_eq!(board.since_millis("codex"), LAUNCH + 40 + TITLE_SETTLE_MILLIS);
+
+    // Screen indicator fallback records start and completion timestamps.
+    board.observe_working("pi", true, false, 500);
+    assert_eq!(board.since_millis("pi"), 500);
+    board.observe_working("pi", false, false, 750);
+    assert_eq!(board.state("pi"), Attention::Done);
+    assert_eq!(board.since_millis("pi"), 750);
 }
