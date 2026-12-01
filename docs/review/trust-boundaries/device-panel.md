@@ -86,6 +86,6 @@ All three inputs are untrusted.
   the host.
 - A process of the same operating-system user can read private runtime files,
   screenshots and recordings or write queue requests as any actor.
-- Local **View controls** (Fit, 1:1, crop, frame-rate and size limits) change
-  only local rendering; they do not change the remote desktop geometry or limit
-  VNC wire bandwidth.
+- The zoom selector (**Fit** and **25%**–**400%**) and **View controls** change
+  only the local image view. They do not change remote desktop geometry or VNC
+  wire traffic.

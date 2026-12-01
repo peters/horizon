@@ -17,9 +17,12 @@ use appctl_vnc::{Frame, InputState, ViewOptions};
 use egui::{ColorImage, Context, TextureHandle, TextureOptions, Ui};
 use horizon_core::{DeviceInput, DevicePanelState, browser::manifest::device::DeviceServerDetails};
 
+use crate::panel_zoom::{self, PanelZoom};
 use picture::present_image;
 pub(crate) use recording::clear_recordings;
 use session::{Session, Status};
+
+const IMAGE_SCROLL_ID: &str = "device_image";
 
 /// How often a connected viewer that is not drawn (off canvas, hidden, behind
 /// a fullscreen panel) still uploads the latest received frame. Uploads keep
@@ -47,6 +50,15 @@ pub(crate) struct DeviceUiState {
     source: Option<ColorImage>,
     texture: Option<TextureHandle>,
     presented_options: Option<ViewOptions>,
+    /// Scroll offset a pointer-anchored zoom asks for on the next frame.
+    pending_scroll: Option<egui::Vec2>,
+    /// Anchor captured when the current gesture was claimed. egui keeps
+    /// smoothing a gesture after the pointer has moved on, so recomputing the
+    /// anchor from a pointer that has left the image would make it jump.
+    zoom_anchor: Option<ZoomAnchor>,
+    /// Anchors and pending offsets belong to this viewport and rendering layer.
+    zoom_layer: Option<(egui::ViewportId, egui::Id)>,
+    image_body: Option<egui::Rect>,
     status: Status,
     server: DeviceServerDetails,
     native_labels: details::NativeLabels,
@@ -62,6 +74,26 @@ pub(crate) struct DeviceUiState {
     /// Where the pointer last was, in global coordinates, carried across
     /// frames so each wheel event is routed by the position it happened at.
     pointer_global: Option<egui::Pos2>,
+}
+
+/// The pixel a gesture holds in place, in the panel's layer coordinates.
+#[derive(Clone, Copy)]
+struct ZoomAnchor {
+    captured_at: f64,
+    native_pinch: bool,
+    /// The wheel gesture it was captured in; a new one re-anchors.
+    generation: u64,
+    pointer: egui::Pos2,
+    /// Pixel of the displayed image under the pointer when the gesture started.
+    content: egui::Vec2,
+}
+
+/// What `show_image` painted this frame, in the panel's layer coordinates.
+#[derive(Clone, Copy)]
+struct ImageView {
+    scale: f32,
+    image_rect: egui::Rect,
+    body: egui::Rect,
 }
 
 #[derive(Default)]
@@ -108,6 +140,11 @@ impl DeviceUiState {
     /// Connected before that frame, and copy or record cannot succeed until it arrives.
     fn has_current_desktop_frame(&self) -> bool {
         matches!(self.status, Status::Connected) && self.session.as_ref().is_some_and(Session::has_latest_full)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn zoom_factor(&self) -> f32 {
+        self.controls.zoom.unwrap_or_default().factor()
     }
 
     pub(crate) fn presented_once(&self) -> bool {
@@ -215,6 +252,12 @@ impl DeviceUiState {
 
     pub(crate) fn show(&mut self, ui: &mut Ui, device: &DevicePanelState, interactive: bool) {
         self.rendered = true;
+        let zoom_layer = (ui.ctx().viewport_id(), ui.layer_id().id);
+        if self.zoom_layer.is_some_and(|layer| layer != zoom_layer) {
+            self.pending_scroll = None;
+            self.zoom_anchor = None;
+        }
+        self.zoom_layer = Some(zoom_layer);
         if device.input == DeviceInput::ViewOnly && self.interact {
             self.interact = false;
             self.release_input();
@@ -227,13 +270,23 @@ impl DeviceUiState {
         }
         self.absorb_updates(ui.ctx());
         let mut screenshots = std::mem::take(&mut self.screenshots);
-        ui.horizontal_wrapped(|ui| {
-            screenshots.copy_button(ui, interactive && self.has_current_desktop_frame(), || {
-                self.screenshot_image()
-            });
-            self.recording_controls(ui, interactive);
-        });
+        let zoom_changed = ui
+            .horizontal_wrapped(|ui| {
+                screenshots.copy_button(ui, interactive && self.has_current_desktop_frame(), || {
+                    self.screenshot_image()
+                });
+                self.recording_controls(ui, interactive);
+                self.controls.zoom_dropdown(ui, interactive)
+            })
+            .inner;
         self.screenshots = screenshots;
+        if zoom_changed {
+            // A chosen scale starts fresh, including stored pan and momentum.
+            self.pending_scroll = None;
+            self.zoom_anchor = None;
+            egui::scroll_area::State::default()
+                .store(ui.ctx(), ui.make_persistent_id(egui::IdSalt::new(IMAGE_SCROLL_ID)));
+        }
         if self.desktop.is_none()
             && let Some(source) = &self.source
         {
@@ -266,36 +319,135 @@ impl DeviceUiState {
         ui.add_enabled_ui(interactive, |ui| self.interact_toggle(ui, device.input));
         self.refresh_presentation(ui.ctx());
         ui.separator();
-        if let Some(texture) = &self.texture {
-            let size = texture.size_vec2();
-            let interact = self.interact && interactive;
-            let (image_visible, response) = if self.controls.one_to_one {
-                egui::ScrollArea::both()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| visible_image(ui, texture, size, interact))
-                    .inner
-            } else {
-                let available = ui.available_size().max(egui::Vec2::ZERO);
-                let scale = (available.x / size.x).min(available.y / size.y);
-                visible_image(ui, texture, size * scale, interact)
-            };
-            if self.empty_desktop && image_visible && matches!(self.status, Status::Connected) {
-                paint_empty_hint(ui, response.rect);
-            }
-            self.image.displayed = image_visible && self.image.received && matches!(self.status, Status::Connected);
-            if self.image.displayed {
-                self.image.last_displayed = Some(std::time::Instant::now());
-            }
-            // Only a visible image takes input: a clipped or off-canvas one
-            // releases everything, as a hidden viewer does.
-            if interact && image_visible && matches!(self.status, Status::Connected) {
-                self.forward_input(ui, &response);
-            } else {
-                self.release_input();
-            }
-        } else {
+        if self.texture.is_none() {
             ui.label("The device desktop appears here after connection.");
         }
+        let interact = self.interact && interactive;
+        let view = self.show_image(ui, interact);
+        if interactive {
+            self.handle_zoom_gesture(ui, view);
+        }
+    }
+
+    /// Paint the presented desktop at the selected scale. Returns what was
+    /// painted, which a pointer-anchored zoom needs.
+    fn show_image(&mut self, ui: &mut Ui, interact: bool) -> Option<ImageView> {
+        let body = ui.available_rect_before_wrap();
+        if self.image_body.is_some_and(|previous| previous != body) {
+            self.pending_scroll = None;
+            self.zoom_anchor = None;
+        }
+        self.image_body = Some(body);
+        let texture = self.texture.as_ref()?;
+        let size = texture.size_vec2();
+        let available = body.size().max(egui::Vec2::ZERO);
+        // Fit letterboxes the whole image; a zoom paints the presented pixels
+        // at that scale and scrolls for whatever no longer fits.
+        let scale = self
+            .controls
+            .zoom
+            .map_or_else(|| (available.x / size.x).min(available.y / size.y), PanelZoom::factor);
+        let (image_visible, response, visible_rect) = if self.controls.zoom.is_some() {
+            let mut area = egui::ScrollArea::both()
+                .id_salt(IMAGE_SCROLL_ID)
+                .auto_shrink([false, false])
+                .scroll_source(egui::scroll_area::ScrollSource {
+                    scroll_bar: true,
+                    drag: egui::scroll_area::DragScroll::Never,
+                    mouse_wheel: !interact,
+                });
+            if let Some(offset) = self.pending_scroll.take() {
+                area = area.scroll_offset(offset);
+            }
+            let output = area.show(ui, |ui| centered_image(ui, texture, size * scale, interact));
+            let (visible, response) = output.inner;
+            let clipped = response.rect.intersect(output.inner_rect).intersect(ui.clip_rect());
+            (visible, response, clipped)
+        } else {
+            self.pending_scroll = None;
+            let (visible, response) = visible_image(ui, texture, size * scale, interact);
+            let clipped = response.rect.intersect(ui.clip_rect());
+            (visible, response, clipped)
+        };
+        if self.empty_desktop && image_visible && matches!(self.status, Status::Connected) {
+            paint_empty_hint(ui, visible_rect);
+        }
+        self.image.displayed = image_visible && self.image.received && matches!(self.status, Status::Connected);
+        if self.image.displayed {
+            self.image.last_displayed = Some(std::time::Instant::now());
+        }
+        // Only a visible image takes input: a clipped or off-canvas one
+        // releases everything, as a hidden viewer does.
+        if interact && image_visible && matches!(self.status, Status::Connected) {
+            self.forward_input(ui, &response, visible_rect);
+        } else {
+            self.release_input();
+        }
+        Some(ImageView {
+            scale,
+            image_rect: response.rect,
+            body,
+        })
+    }
+
+    /// Pinch, or wheel with the zoom modifier, anywhere over this panel. The
+    /// scale still changes before any desktop has arrived; only the
+    /// pointer-anchored scroll needs a painted image.
+    fn handle_zoom_gesture(&mut self, ui: &Ui, view: Option<ImageView>) {
+        let Some(delta) = panel_zoom::gesture_delta(ui, panel_zoom::owns_gesture(ui)) else {
+            return;
+        };
+        // Samples against a scale limit still belong to this gesture, so its
+        // anchor must stay fresh until the user reverses or stops.
+        self.refresh_zoom_anchor(ui, view);
+        // Start from the scale actually on screen, which for `Fit` can sit
+        // outside the supported range.
+        let displayed = view.map_or_else(|| self.controls.zoom.unwrap_or_default().factor(), |view| view.scale);
+        let Some(next) = panel_zoom::gesture_target(displayed, delta) else {
+            return;
+        };
+        if let (Some(anchor), Some(view)) = (self.zoom_anchor, view) {
+            self.pending_scroll =
+                Some((anchor.content * next.factor() - (anchor.pointer - view.body.min)).max(egui::Vec2::ZERO));
+        }
+        self.controls.zoom = Some(next);
+        ui.ctx().request_repaint();
+    }
+
+    /// Hold one displayed pixel in place for the whole gesture. The anchor is
+    /// captured where the gesture started and reused while it lasts, so the
+    /// smoothed tail of a gesture whose pointer has left the image cannot
+    /// drag the view somewhere else.
+    fn refresh_zoom_anchor(&mut self, ui: &Ui, view: Option<ImageView>) {
+        let Some(view) = view else {
+            return;
+        };
+        let now = ui.input(|input| input.time);
+        let native_pinch = panel_zoom::is_native_pinch(ui.ctx());
+        let generation = panel_zoom::gesture_generation(ui.ctx());
+        let anchor = self
+            .zoom_anchor
+            .filter(|anchor| {
+                anchor.native_pinch == native_pinch
+                    && anchor.generation == generation
+                    && now - anchor.captured_at <= panel_zoom::GESTURE_IDLE_SECONDS
+            })
+            .or_else(|| {
+                let pointer = panel_zoom::local_pointer(ui)?;
+                // A degenerate layout has no image pixel to anchor on; the new
+                // scale still applies.
+                (view.scale.is_finite() && view.scale > 0.0 && view.body.contains(pointer)).then(|| ZoomAnchor {
+                    captured_at: now,
+                    native_pinch,
+                    generation,
+                    pointer,
+                    content: (pointer - view.image_rect.min) / view.scale,
+                })
+            });
+        self.zoom_anchor = anchor.map(|anchor| ZoomAnchor {
+            captured_at: now,
+            ..anchor
+        });
     }
 
     #[cfg(test)]
@@ -338,6 +490,8 @@ impl DeviceUiState {
         if previous.same_presentation(self.controls.options) {
             return false;
         }
+        self.zoom_anchor = None;
+        self.pending_scroll = None;
         if let Some(full) = self.session.as_ref().and_then(Session::latest_full) {
             self.source = Some(full);
         }
@@ -376,6 +530,10 @@ impl DeviceUiState {
     }
 
     fn upload_displayed(&mut self, ctx: &Context, image: ColorImage) -> bool {
+        if self.texture.as_ref().is_none_or(|texture| texture.size() != image.size) {
+            self.zoom_anchor = None;
+            self.pending_scroll = None;
+        }
         self.empty_desktop = picture::looks_empty(&image);
         let limit = ctx.input(|input| input.max_texture_side);
         if image.size.iter().any(|side| *side == 0 || *side > limit) {
@@ -441,7 +599,7 @@ const EMPTY_DESKTOP_HINT: &str = "Nothing is open on this desktop yet. Programs 
 
 /// A blank picture reads as a broken connection, so the picture says what it is. Painted over
 /// the part of it that is on screen and clipped to it, so nothing around the image moves or is
-/// covered, and a large desktop scrolled in 1:1 mode still shows it.
+/// covered, and a large desktop scrolled at a zoomed scale still shows it.
 fn paint_empty_hint(ui: &Ui, image: egui::Rect) {
     let visible = image.intersect(ui.clip_rect());
     if !visible.is_positive() {
@@ -458,6 +616,25 @@ fn paint_empty_hint(ui: &Ui, image: egui::Rect) {
     let backing = egui::Rect::from_center_size(visible.center(), galley.size() + egui::vec2(24.0, 14.0));
     painter.rect_filled(backing, 8.0, egui::Color32::from_black_alpha(170));
     painter.galley(backing.center() - galley.size() * 0.5, galley, color);
+}
+
+/// Center a scaled image that no longer fills its viewport. A zoom anchor is
+/// only reachable while the image overflows — below that there is no scroll
+/// range to hold a pixel in place — so the leftover space is split instead of
+/// pinning the image to the scroll origin.
+fn centered_image(ui: &mut Ui, texture: &TextureHandle, size: egui::Vec2, interact: bool) -> (bool, egui::Response) {
+    let slack = ((ui.available_size() - size) * 0.5).max(egui::Vec2::ZERO);
+    if slack.y > 0.0 {
+        ui.add_space(slack.y);
+    }
+    if slack.x <= 0.0 {
+        return visible_image(ui, texture, size, interact);
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(slack.x);
+        visible_image(ui, texture, size, interact)
+    })
+    .inner
 }
 
 fn visible_image(ui: &mut Ui, texture: &TextureHandle, size: egui::Vec2, interact: bool) -> (bool, egui::Response) {

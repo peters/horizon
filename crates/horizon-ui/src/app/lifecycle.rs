@@ -301,10 +301,14 @@ impl HorizonApp {
         self.apply_pending_root_device_reveal(ui.ctx());
         self.poll_machine_watch(ui.ctx());
         self.refresh_attention(ui.ctx());
+        let view_changed = crate::panel_zoom::synchronize_fullscreen(
+            ui.ctx(),
+            self.fullscreen_panel.map(super::panels::panel_layer_salt),
+        );
 
         if self.fullscreen_panel.is_some() {
             reset_canvas_scroll(ui.ctx());
-            self.render_fullscreen_panel(ui);
+            self.render_fullscreen_panel(ui, view_changed);
             // Detached windows are immediate viewports: egui closes any child
             // viewport that is not shown during a pass, so they must keep
             // rendering while a panel is fullscreen in the root window.

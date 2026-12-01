@@ -35,6 +35,13 @@ pub(super) use session_rebind::{session_picker_panel, session_picker_panels};
 pub(in crate::app) struct PanelScreenGeometry {
     pub(in crate::app) screen_rect: Rect,
     pub(in crate::app) terminal_body_screen_rect: Option<Rect>,
+    /// Body where a panel owns content zoom input.
+    pub(in crate::app) zoom_body: Option<Rect>,
+}
+
+/// The salt of the egui layer a panel is painted in.
+pub(in crate::app) fn panel_layer_salt(panel_id: PanelId) -> Id {
+    Id::unique(("panel", panel_id.0))
 }
 
 struct PanelSnapshot {
@@ -268,7 +275,7 @@ impl HorizonApp {
             ),
             canvas_rect,
         )?;
-        let terminal_body_screen_rect = panel.terminal().is_some().then_some(()).and_then(|()| {
+        let body_screen_rect = || {
             let panel_rect = Rect::from_min_size(canvas_position, canvas_size);
             let body_rect = PanelFrame::new(panel_rect).body;
             clip_screen_rect_to_canvas(
@@ -278,16 +285,21 @@ impl HorizonApp {
                 ),
                 canvas_rect,
             )
-        });
+        };
+        let terminal_body_screen_rect = panel.terminal().is_some().then(body_screen_rect).flatten();
+        // Content, not kind: a device panel that failed to spawn shows a
+        // terminal transcript and zooms nothing.
+        let zoom_body = panel.device().is_some().then(body_screen_rect).flatten();
 
         Some(PanelScreenGeometry {
             screen_rect,
             terminal_body_screen_rect,
+            zoom_body,
         })
     }
 
     #[profiling::function]
-    pub(super) fn render_fullscreen_panel(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn render_fullscreen_panel(&mut self, ui: &mut egui::Ui, view_changed: bool) {
         let Some(panel_id) = self.fullscreen_panel else {
             return;
         };
@@ -328,6 +340,18 @@ impl HorizonApp {
                         .max_rect(body_rect)
                         .layout(Layout::top_down(Align::Min)),
                     |ui| {
+                        // Board overlays remain in egui's hit map until this pass
+                        // ends, but global dialogs still render above fullscreen.
+                        if ui.input(|input| (input.zoom_delta() - 1.0).abs() > f32::EPSILON) {
+                            let zoom_owner =
+                                self.fullscreen_zoom_gesture_blocker(ui.ctx(), view_changed)
+                                    .or_else(|| {
+                                        crate::panel_zoom::local_pointer(ui)
+                                            .filter(|pointer| ui.max_rect().contains(*pointer))
+                                            .map(|_| ui.layer_id().id)
+                                    });
+                            crate::panel_zoom::gesture_owner(ui.ctx(), zoom_owner);
+                        }
                         let mut reconnect_requested = false;
                         let interactive = !self.host_dialog_open() && session_picker_panel(ui.ctx()).is_none();
                         if let Some(panel) = self.board.panel_mut(panel_id) {
@@ -560,7 +584,7 @@ impl HorizonApp {
                         pointer_in_pane && !drag_from_canvas
                     })
                 });
-        egui::Area::new(Id::unique(("panel", panel_id.0)))
+        egui::Area::new(panel_layer_salt(panel_id))
             .fixed_pos(snapshot.canvas_position)
             .clip_to_canvas(canvas_layer_clip)
             .order(if snapshot.is_focused {

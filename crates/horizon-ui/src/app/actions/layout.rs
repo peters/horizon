@@ -76,9 +76,26 @@ impl HorizonApp {
     /// once per frame and pass to rendering code that positions canvas-space
     /// elements (e.g. workspace labels) so they stay clear.
     pub(in crate::app) fn overlay_exclusion_zones(&self, ctx: &Context) -> OverlayExclusion {
+        self.overlay_exclusion_zones_for(ctx, None)
+    }
+
+    /// The same rectangles for the viewport actually being handled. A detached
+    /// window paints only its own workspace minimap, so the root window's
+    /// sidebar, settings and banners must not claim a gesture there, and its
+    /// minimap is painted even when no workspace is attached.
+    pub(in crate::app) fn overlay_exclusion_zones_for(
+        &self,
+        ctx: &Context,
+        detached_workspace: Option<WorkspaceId>,
+    ) -> OverlayExclusion {
+        let root = detached_workspace.is_none();
         let viewport = viewport_local_rect(ctx);
         let mut zones: Vec<_> = self.preset_picker_rect(ctx).into_iter().collect();
-        let sidebar_width = if self.sidebar_visible { SIDEBAR_WIDTH } else { 0.0 };
+        let sidebar_width = if root && self.sidebar_visible {
+            SIDEBAR_WIDTH
+        } else {
+            0.0
+        };
 
         if sidebar_width > 0.0 {
             zones.push(Rect::from_min_max(
@@ -87,36 +104,50 @@ impl HorizonApp {
             ));
         }
 
-        if let Some(rect) = self.settings_panel_rect_for_layout(viewport) {
-            zones.push(rect);
+        if root {
+            if let Some(rect) = self.settings_panel_rect_for_layout(viewport) {
+                zones.push(rect);
+            }
+            if let Some(rect) = self.settings_bar_rect(ctx, viewport) {
+                zones.push(rect);
+            }
         }
-        if let Some(rect) = self.settings_bar_rect(ctx, viewport) {
+
+        if let Some(rect) = self.minimap_overlay_rect_for(ctx, root) {
             zones.push(rect);
         }
 
-        if let Some(rect) = self.minimap_overlay_rect(ctx) {
-            zones.push(rect);
-        }
-
-        if let Some(rect) = self.work_resume_overlay_rect(ctx) {
+        if root && let Some(rect) = self.work_resume_overlay_rect(ctx) {
             zones.push(rect);
         }
 
         #[cfg(target_os = "linux")]
-        zones.extend(self.cast_control_screen_rects(ctx));
+        if root {
+            zones.extend(self.cast_control_screen_rects(ctx));
+        }
 
         OverlayExclusion::new(zones)
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn minimap_overlay_rect(&self, ctx: &Context) -> Option<Rect> {
-        if !self.fixed_overlays_visible() || !self.minimap_visible || !self.any_attached_workspace() {
+        self.minimap_overlay_rect_for(ctx, true)
+    }
+
+    fn minimap_overlay_rect_for(&self, ctx: &Context, root: bool) -> Option<Rect> {
+        if !self.fixed_overlays_visible() || !self.minimap_visible || (root && !self.any_attached_workspace()) {
             return None;
         }
         let viewport = viewport_local_rect(ctx);
         let overlays = &self.template_config.overlays;
         let size = Vec2::new(overlays.minimap_width.max(120.0), overlays.minimap_height.max(120.0))
             + Vec2::splat(MINIMAP_PAD * 2.0);
-        crate::app::minimap::minimap_fits(self.canvas_rect(ctx), size)
+        let canvas = if root {
+            self.canvas_rect(ctx)
+        } else {
+            Rect::from_min_max(Pos2::new(viewport.min.x, viewport.min.y + TOOLBAR_HEIGHT), viewport.max)
+        };
+        crate::app::minimap::minimap_fits(canvas, size)
             .then(|| Rect::from_min_size(viewport.max - Vec2::splat(MINIMAP_MARGIN) - size, size))
     }
 
