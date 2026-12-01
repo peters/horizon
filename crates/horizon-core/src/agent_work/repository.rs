@@ -1,13 +1,284 @@
 use std::fmt::Write;
 use std::fs;
-use std::io::{Read, Result};
+use std::io::{BufRead, BufReader, Read, Result, Seek, SeekFrom};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use git2::{Repository, RepositoryState, StatusOptions};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::util::truncate_chars;
+
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
+pub const MAX_BRANCH_CHARS: usize = 96;
+pub const MAX_PULL_REQUEST_NUMBER: u64 = 999_999_999;
+
+/// Unresolved branch and pull-request metadata from one structured source
+/// (`TurnLedger` or an agent session store), keeping the branch on which a pull
+/// request was recorded so branch switches do not show stale pull requests.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RawSessionGitFacts {
+    pub branch: Option<String>,
+    pub pull_request: Option<(u64, Option<String>)>,
+}
+
+/// Sanitized Git branch and pull-request label (`PR #<n>`) for a thread row.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThreadGitFacts {
+    pub branch: Option<String>,
+    pub pull_request: Option<String>,
+}
+
+/// Cleans a Git branch name into a single-line display token without control
+/// characters or whitespace, rejecting empty names and detached `HEAD`.
+#[must_use]
+pub fn clean_branch_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let stripped = trimmed.strip_prefix("refs/heads/").unwrap_or(trimmed).trim();
+    if stripped.is_empty() || stripped == "HEAD" || stripped.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    Some(truncate_chars(stripped, MAX_BRANCH_CHARS).into_owned())
+}
+
+/// Formats a positive pull-request number as `PR #<number>`.
+#[must_use]
+pub fn format_pull_request(number: u64) -> Option<String> {
+    (1..=MAX_PULL_REQUEST_NUMBER)
+        .contains(&number)
+        .then(|| format!("PR #{number}"))
+}
+
+/// Parses a pull-request number from a structured JSON field (integer, `"#142"`,
+/// `"PR #142"`, or a pull/merge-request URL).
+#[must_use]
+pub fn parse_pull_request_number(value: &Value) -> Option<u64> {
+    match value {
+        Value::Number(num) => num.as_u64().filter(|v| (1..=MAX_PULL_REQUEST_NUMBER).contains(v)),
+        Value::String(text) => parse_pull_request_str(text),
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => None,
+    }
+}
+
+/// Parses a pull-request number from a structured string or pull-request URL.
+#[must_use]
+pub fn parse_pull_request_str(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        let base = trimmed.split(['?', '#']).next()?.trim_end_matches('/');
+        let base = base
+            .strip_suffix(".patch")
+            .or_else(|| base.strip_suffix(".diff"))
+            .unwrap_or(base);
+        let (prefix, digits) = base.rsplit_once('/')?;
+        if !digits.is_empty()
+            && digits.bytes().all(|b| b.is_ascii_digit())
+            && (prefix.ends_with("/pull") || prefix.ends_with("/pulls") || prefix.ends_with("/merge_requests"))
+        {
+            return digits
+                .parse::<u64>()
+                .ok()
+                .filter(|v| (1..=MAX_PULL_REQUEST_NUMBER).contains(v));
+        }
+        return None;
+    }
+    let without_pr = if trimmed.len() >= 2 && trimmed[..2].eq_ignore_ascii_case("pr") {
+        trimmed[2..].trim_start()
+    } else {
+        trimmed
+    };
+    let digits = without_pr.strip_prefix(['#', '!']).unwrap_or(without_pr).trim();
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits
+        .parse::<u64>()
+        .ok()
+        .filter(|v| (1..=MAX_PULL_REQUEST_NUMBER).contains(v))
+}
+
+/// Reads the checked-out Git branch of `cwd` (supporting standard checkouts,
+/// nested subdirectories, unborn branches, and linked Git worktrees).
+///
+/// Must run on a worker thread because it inspects filesystem Git metadata.
+#[must_use]
+pub fn read_folder_branch(cwd: &Path) -> Option<String> {
+    if !cwd.is_absolute() {
+        return None;
+    }
+    let repository = Repository::discover(cwd).ok()?;
+    if let Ok(head_ref) = repository.find_reference("HEAD")
+        && let Ok(Some(target)) = head_ref.symbolic_target()
+    {
+        return target.strip_prefix("refs/heads/").and_then(clean_branch_name);
+    }
+    if let Ok(head) = repository.head()
+        && head.is_branch()
+        && let Ok(name) = head.shorthand()
+    {
+        return clean_branch_name(name);
+    }
+    None
+}
+
+/// Combines folder Git HEAD, work-ledger metadata, and structured session-store
+/// metadata. Live folder Git HEAD wins for the branch, and a recorded pull
+/// request is suppressed when its recorded branch disagrees with the active branch.
+#[must_use]
+pub fn resolve_thread_git_facts(
+    folder_branch: Option<&str>,
+    ledger: &RawSessionGitFacts,
+    session: &RawSessionGitFacts,
+) -> ThreadGitFacts {
+    let branch = folder_branch
+        .and_then(clean_branch_name)
+        .or_else(|| ledger.branch.as_deref().and_then(clean_branch_name))
+        .or_else(|| session.branch.as_deref().and_then(clean_branch_name));
+    let accept_pr = |(num, pr_branch): &(u64, Option<String>)| -> Option<u64> {
+        if !(1..=MAX_PULL_REQUEST_NUMBER).contains(num) {
+            return None;
+        }
+        let recorded = pr_branch.as_deref().and_then(clean_branch_name);
+        if let (Some(active), Some(recorded)) = (branch.as_deref(), recorded.as_deref())
+            && active != recorded
+        {
+            return None;
+        }
+        Some(*num)
+    };
+    let pull_request = ledger
+        .pull_request
+        .as_ref()
+        .and_then(accept_pr)
+        .or_else(|| session.pull_request.as_ref().and_then(accept_pr))
+        .and_then(format_pull_request);
+    ThreadGitFacts { branch, pull_request }
+}
+
+const JSONL_HEAD_BYTES: u64 = 64 * 1024;
+const JSONL_TAIL_BYTES: u64 = 64 * 1024;
+const JSONL_LINE_LIMIT: usize = 64;
+
+/// Reads structured Git branch and pull-request metadata from a bounded head
+/// and tail window of a regular `.jsonl` session transcript file.
+#[must_use]
+pub(super) fn read_jsonl_git_facts(path: &Path) -> RawSessionGitFacts {
+    let mut facts = RawSessionGitFacts::default();
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return facts;
+    };
+    if !meta.file_type().is_file() {
+        return facts;
+    }
+    let Ok(mut file) = fs::File::open(path) else {
+        return facts;
+    };
+    let Ok(opened_meta) = file.metadata() else {
+        return facts;
+    };
+    if !opened_meta.is_file() {
+        return facts;
+    }
+    let mut reader = BufReader::new((&file).take(JSONL_HEAD_BYTES));
+    let mut buf = Vec::new();
+    let mut head_lines = 0usize;
+    while head_lines < JSONL_LINE_LIMIT {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                apply_jsonl_git_line(&mut facts, String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']));
+                head_lines += 1;
+            }
+        }
+    }
+    if opened_meta.len() > JSONL_HEAD_BYTES || head_lines >= JSONL_LINE_LIMIT {
+        let start = opened_meta.len().saturating_sub(JSONL_TAIL_BYTES);
+        if file.seek(SeekFrom::Start(start)).is_ok() {
+            let mut tail = Vec::new();
+            if (&mut file).take(JSONL_TAIL_BYTES).read_to_end(&mut tail).is_ok() {
+                let text = String::from_utf8_lossy(&tail);
+                let mut lines: Vec<&str> = text.lines().collect();
+                if start > 0 && !lines.is_empty() {
+                    lines.remove(0);
+                }
+                let from = lines.len().saturating_sub(JSONL_LINE_LIMIT);
+                for line in &lines[from..] {
+                    apply_jsonl_git_line(&mut facts, line);
+                }
+            }
+        }
+    }
+    facts
+}
+
+fn apply_jsonl_git_line(facts: &mut RawSessionGitFacts, line: &str) {
+    if line.trim().is_empty() {
+        return;
+    }
+    let Ok(val) = serde_json::from_str::<Value>(line) else {
+        return;
+    };
+    if val.get("isSidechain").and_then(Value::as_bool) == Some(true)
+        || val.get("recordType").is_some_and(Value::is_string)
+    {
+        return;
+    }
+    let branch_keys = ["gitBranch", "git_branch", "headBranch", "headRefName"];
+    let line_branch = json_str(&val, &branch_keys)
+        .or_else(|| json_nested_str(&val, "git", &["branch", "gitBranch", "git_branch"]))
+        .or_else(|| json_nested_str(&val, "payload", &branch_keys))
+        .or_else(|| val.pointer("/payload/git/branch").and_then(Value::as_str))
+        .or_else(|| json_nested_str(&val, "session", &branch_keys))
+        .or_else(|| json_nested_str(&val, "metadata", &branch_keys))
+        .or_else(|| json_nested_str(&val, "context", &branch_keys))
+        .and_then(clean_branch_name);
+    if let Some(branch) = &line_branch {
+        facts.branch = Some(branch.clone());
+    }
+    if let Some(pr) = extract_structured_pr(&val) {
+        facts.pull_request = Some((pr, line_branch.or_else(|| facts.branch.clone())));
+    }
+}
+
+fn json_str<'a>(obj: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|k| obj.get(*k).and_then(Value::as_str))
+}
+
+fn json_nested_str<'a>(val: &'a Value, key: &str, keys: &[&str]) -> Option<&'a str> {
+    val.get(key).and_then(|obj| json_str(obj, keys))
+}
+
+fn extract_structured_pr(val: &Value) -> Option<u64> {
+    let pr_keys: &[&str] = if val.get("type").and_then(Value::as_str) == Some("pr-link") {
+        &[
+            "prNumber",
+            "pr_number",
+            "pull_request",
+            "number",
+            "prUrl",
+            "pr_url",
+            "url",
+        ]
+    } else {
+        &["prNumber", "pr_number", "prUrl", "pr_url", "pull_request"]
+    };
+    let find_in = |obj: &Value| {
+        pr_keys
+            .iter()
+            .find_map(|k| obj.get(*k).and_then(parse_pull_request_number))
+    };
+    find_in(val)
+        .or_else(|| val.get("payload").and_then(find_in))
+        .or_else(|| val.pointer("/payload/git").and_then(find_in))
+        .or_else(|| val.get("session").and_then(find_in))
+        .or_else(|| val.get("metadata").and_then(find_in))
+        .or_else(|| val.get("git").and_then(find_in))
+}
 
 /// A conservative fingerprint of HEAD, index and non-ignored dirty contents.
 /// Unknown, oversized, changing or unresolved repositories require confirmation.
@@ -149,5 +420,102 @@ mod tests {
         assert_ne!(first, second);
         fs::write(dir.path().join("untracked"), "new").expect("new");
         assert_ne!(Some(second), fingerprint(dir.path()));
+    }
+
+    #[test]
+    fn read_folder_branch_handles_unborn_subdirs_worktrees_and_detached_head() {
+        let dir = tempfile::tempdir().expect("fixture");
+        assert_eq!(read_folder_branch(dir.path()), None);
+
+        let mut init_opts = git2::RepositoryInitOptions::new();
+        init_opts.initial_head("feat/threads-row");
+        let repo = Repository::init_opts(dir.path(), &init_opts).expect("init repo");
+        assert_eq!(read_folder_branch(dir.path()).as_deref(), Some("feat/threads-row"));
+
+        let nested = dir.path().join("crates/sub");
+        fs::create_dir_all(&nested).expect("nested");
+        assert_eq!(read_folder_branch(&nested).as_deref(), Some("feat/threads-row"));
+
+        fs::write(dir.path().join("README.md"), "hello\n").expect("write");
+        let mut index = repo.index().expect("index");
+        index.add_path(Path::new("README.md")).expect("add");
+        index.write().expect("write");
+        let tree = repo.find_tree(index.write_tree().expect("tree")).expect("tree");
+        let sig = git2::Signature::now("Test", "test@example.invalid").expect("sig");
+        let commit_oid = repo
+            .commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+            .expect("commit");
+        let commit = repo.find_commit(commit_oid).expect("commit");
+        assert_eq!(read_folder_branch(&nested).as_deref(), Some("feat/threads-row"));
+
+        let wt_parent = tempfile::tempdir().expect("wt parent");
+        let wt_path = wt_parent.path().join("wt-review");
+        repo.worktree("wt-review", &wt_path, None).expect("worktree");
+        assert_eq!(read_folder_branch(&wt_path).as_deref(), Some("wt-review"));
+
+        repo.branch("fix/next", &commit, false).expect("branch");
+        repo.set_head("refs/heads/fix/next").expect("set head");
+        assert_eq!(read_folder_branch(dir.path()).as_deref(), Some("fix/next"));
+
+        repo.set_head_detached(commit_oid).expect("detach");
+        assert_eq!(read_folder_branch(dir.path()), None);
+    }
+
+    #[test]
+    fn resolve_thread_git_facts_sanitizes_inputs_and_drops_stale_branch_prs() {
+        assert_eq!(clean_branch_name("refs/heads/feat/pr-row"), Some("feat/pr-row".into()));
+        assert_eq!(clean_branch_name("HEAD"), None);
+        assert_eq!(clean_branch_name("bad\nbranch"), None);
+        assert_eq!(clean_branch_name("bad branch"), None);
+
+        for (raw, expected) in [
+            (serde_json::json!(142), Some(142)),
+            (serde_json::json!("PR #142"), Some(142)),
+            (
+                serde_json::json!("https://github.com/peters/horizon/pull/2131?w=1"),
+                Some(2131),
+            ),
+            (
+                serde_json::json!("https://gitlab.example/org/repo/-/merge_requests/88"),
+                Some(88),
+            ),
+            (serde_json::json!("https://github.com/peters/horizon/issues/142"), None),
+            (serde_json::json!(0), None),
+        ] {
+            assert_eq!(parse_pull_request_number(&raw), expected, "{raw}");
+        }
+
+        let ledger = RawSessionGitFacts {
+            branch: Some("feat/old".into()),
+            pull_request: Some((142, Some("feat/old".into()))),
+        };
+        let session = RawSessionGitFacts {
+            branch: Some("feat/new".into()),
+            pull_request: Some((199, Some("feat/new".into()))),
+        };
+        // Same branch -> ledger PR #142 wins.
+        assert_eq!(
+            resolve_thread_git_facts(Some("feat/old"), &ledger, &session),
+            ThreadGitFacts {
+                branch: Some("feat/old".into()),
+                pull_request: Some("PR #142".into()),
+            }
+        );
+        // Folder switched to feat/new -> stale ledger PR #142 dropped, matching session PR #199 shown.
+        assert_eq!(
+            resolve_thread_git_facts(Some("feat/new"), &ledger, &session),
+            ThreadGitFacts {
+                branch: Some("feat/new".into()),
+                pull_request: Some("PR #199".into()),
+            }
+        );
+        // Folder switched to main -> neither stale PR applies.
+        assert_eq!(
+            resolve_thread_git_facts(Some("main"), &ledger, &session),
+            ThreadGitFacts {
+                branch: Some("main".into()),
+                pull_request: None,
+            }
+        );
     }
 }

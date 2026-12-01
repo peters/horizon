@@ -8,12 +8,13 @@
 
 mod worker;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use horizon_core::agent_work::{
-    ReconciledPanelSession, TITLE_SETTLE_MILLIS, TurnLedger, WatchedAgentPanel, title_reports_state, title_state,
+    ReconciledPanelSession, TITLE_SETTLE_MILLIS, ThreadGitFacts, TurnLedger, WatchedAgentPanel, WatchedPanelGitTarget,
+    title_reports_state, title_state, watched_panel_git_targets,
 };
 use horizon_core::{Attention, AttentionBoard, AttentionTarget, PanelId, PanelKind, current_unix_millis};
 
@@ -50,6 +51,8 @@ pub(in crate::app) struct AttentionState {
     worker: Option<AttentionWorker>,
     generation: u64,
     watched_panels: Vec<WatchedAgentPanel>,
+    git_targets: Vec<WatchedPanelGitTarget>,
+    git_facts: HashMap<String, ThreadGitFacts>,
     pending_restarts: HashSet<PanelId>,
     rebound_restarts: HashSet<PanelId>,
     indicator_checked_at: Option<Instant>,
@@ -81,6 +84,8 @@ impl AttentionState {
         self.states = AttentionBoard::default();
         self.generation = self.generation.wrapping_add(1);
         self.watched_panels.clear();
+        self.git_targets.clear();
+        self.git_facts.clear();
         self.pending_restarts.clear();
         self.rebound_restarts.clear();
         self.indicator_checked_at = None;
@@ -160,6 +165,11 @@ impl AttentionState {
     /// The current attention board snapshot across local agent panels.
     pub(in crate::app) fn board(&self) -> &AttentionBoard {
         &self.states
+    }
+
+    /// Cached worker-resolved Git branch and pull request for `panel`.
+    pub(in crate::app) fn git_facts(&self, panel: &str) -> Option<&ThreadGitFacts> {
+        self.git_facts.get(panel)
     }
 
     #[cfg(test)]
@@ -326,16 +336,23 @@ impl HorizonApp {
         self.notifications.decide(self.board.workspaces.len() > 1, now, ctx);
 
         let panels = self.board.watched_agent_panels();
-        if panels == self.attention.watched_panels {
+        let git_targets = watched_panel_git_targets(&self.board);
+        if panels == self.attention.watched_panels && git_targets == self.attention.git_targets {
             return;
         }
         self.attention.watched_panels.clone_from(&panels);
+        self.attention.git_targets.clone_from(&git_targets);
+        if git_targets.is_empty() && !self.attention.git_facts.is_empty() {
+            self.attention.git_facts.clear();
+            self.attention.count_change();
+            ctx.request_repaint();
+        }
         let Some(worker) = &self.attention.worker else {
             return;
         };
-        let has_panels = !panels.is_empty();
-        if worker.watch(self.attention.generation, panels, ctx.clone()) {
-            self.attention.in_flight = has_panels;
+        let has_targets = !panels.is_empty() || !git_targets.is_empty();
+        if worker.watch(self.attention.generation, panels, git_targets, ctx.clone()) {
+            self.attention.in_flight = has_targets;
         }
     }
 
@@ -362,7 +379,12 @@ impl HorizonApp {
                 Ok(Some(result)) => {
                     if result.generation == self.attention.generation {
                         self.attention.in_flight = false;
-                        latest = Some((result.entries, result.sessions, result.foreign_claude_sessions));
+                        latest = Some((
+                            result.entries,
+                            result.sessions,
+                            result.foreign_claude_sessions,
+                            result.git_facts,
+                        ));
                     }
                 }
                 Ok(None) => break,
@@ -374,14 +396,22 @@ impl HorizonApp {
                 }
             }
         }
-        if let Some((read, sessions, foreign_claude_sessions)) = latest {
+        if let Some((read, sessions, foreign_claude_sessions, git_facts)) = latest {
             if self
                 .board
                 .apply_polled_agent_sessions(&sessions, &foreign_claude_sessions)
             {
                 self.mark_runtime_dirty();
             }
-            let _ = self.apply_attention_values(read, ctx);
+            let facts_changed = self.attention.git_facts != git_facts;
+            if facts_changed {
+                self.attention.git_facts = git_facts;
+            }
+            let attention_changed = self.apply_attention_values(read, ctx);
+            if facts_changed && !attention_changed {
+                self.attention.count_change();
+                ctx.request_repaint();
+            }
         }
     }
 
@@ -521,6 +551,13 @@ impl HorizonApp {
         self.attention
             .states
             .retain(|local_id| self.attention.known_panels.contains(local_id));
+        let before_facts = self.attention.git_facts.len();
+        self.attention
+            .git_facts
+            .retain(|local_id, _| self.attention.known_panels.contains(local_id));
+        if self.attention.git_facts.len() != before_facts {
+            changed = true;
+        }
         changed
     }
 

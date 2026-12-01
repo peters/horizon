@@ -298,7 +298,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     preferences (the default workspace) in `remote_hosts/preferences.rs`, and
     host shortcuts saved as presets in `remote_hosts/shortcuts.rs`
   - `sidebar`: sidebar rendering and deferred sidebar actions, with the cached
-    `Workspaces` | `Threads` view switch and grouped thread rows in
+    `Workspaces` | `Threads` view switch and grouped thread rows (including
+    worker-cached Git branch and `PR #<n>` facts from `app/attention.rs`) in
     `sidebar/threads.rs`, the root toolbar in `sidebar/toolbar.rs` (its Menu in
     `sidebar/toolbar/buttons.rs`), and the described Menu rows in
     `sidebar/rich_menu.rs`

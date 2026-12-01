@@ -264,11 +264,8 @@ impl TitleClaim {
             session_id: "title".to_owned(),
             prompt_id: prompt,
             hook_event_name: name.to_owned(),
-            reason: None,
-            source: None,
-            tool_name: None,
             tool_use_id: tool,
-            background_tasks: None,
+            ..HookEvent::default()
         }
     }
 }

@@ -12,13 +12,13 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure proves that the sidebar switches cleanly between the Workspaces view and the Threads view. It also proves group sequence, panel focus, session resume, frame cache behavior, and restart persistence.
+This procedure proves that the sidebar switches cleanly between the Workspaces view and the Threads view. It also proves group sequence, Git branch and pull-request facts, panel focus, session resume, frame cache behavior, and restart persistence.
 
 ## 2. Applicability
 
 - Candidate: any source build or release build that includes `sidebar/threads.rs`.
 - Platforms: Linux (isolated desktop) and macOS (dedicated desktop session).
-- This procedure does not test: Git branch badges, pull request badges, pinned threads, or external live sessions.
+- This procedure does not test: resolved threads, pinned threads, or external live sessions.
 
 ## 3. Safety
 
@@ -37,13 +37,13 @@ This procedure proves that the sidebar switches cleanly between the Workspaces v
 
    Result: `SHA256SUMS` holds one line for the frozen candidate.
 
-2. Create synthetic workspace folders `horizon`, `localci`, and `docs-site` inside a new state path.
+2. Create synthetic Git workspace folders `horizon`, `localci`, and `docs-site` inside a new state path with checked-out branches (`main`, `feat/minimap-attention`, `docs/ste-install`).
 
-   Result: All three empty folders exist on disk.
+   Result: All three Git folders exist on disk with valid `.git/HEAD` branch references.
 
-3. Seed five synthetic session transcripts from the last 14 days into the private home.
+3. Seed five synthetic session transcripts from the last 14 days into the private home, and include a `pr-link` record (`PR #142`) on the session used for **READY FOR REVIEW**.
 
-   Result: Five ready sessions exist in `.claude/projects` and `.codex/sessions` of the private home.
+   Result: Five ready sessions exist in `.claude/projects` and `.codex` of the private home, and one open session carries `PR #142`.
 
 4. Start the fixture with `--saved-session`, `--reuse-state`, and `--panels` for Claude, Codex, and Pi panels.
 
@@ -79,15 +79,19 @@ This procedure proves that the sidebar switches cleanly between the Workspaces v
 
    Result: Non-empty groups appear in the sequence **NEEDS YOU**, **READY FOR REVIEW**, **WORKING**, **IDLE**, and **NOT OPEN**.
 
-3. Examine the **NEEDS YOU** and **NOT OPEN** thread rows.
+3. Examine the **NEEDS YOU**, **READY FOR REVIEW**, **WORKING**, **IDLE**, and **NOT OPEN** thread rows.
 
-   Result: **NEEDS YOU** shows **Permission** or **Question** in yellow, and **NOT OPEN** shows three dashed tiles plus **2 more in the last 14 days**.
+   Result: **NEEDS YOU** shows **Permission** or **Question** in yellow, **READY FOR REVIEW** shows **PR #142** when a pull request is known (or the branch name otherwise), **WORKING** and **IDLE** show the folder's Git branch, and **NOT OPEN** shows three dashed tiles plus **2 more in the last 14 days**.
 
-4. Send a work-ledger event that moves a **WORKING** panel to `Done` while another panel has focus.
+4. Change `.git/HEAD` in a **WORKING** or **READY FOR REVIEW** folder to `refs/heads/main`.
+
+   Result: Within one worker poll, the row updates its branch to `main` and hides any pull request recorded on the previous branch.
+
+5. Send a work-ledger event that moves a **WORKING** panel to `Done` while another panel has focus.
 
    Result: Without a restart, that thread row moves into **READY FOR REVIEW** and group counts update at once.
 
-5. Move the pointer across the **Threads** view without a state change.
+6. Move the pointer across the **Threads** view without a state change.
 
    Result: The sidebar paints from the cached thread list and starts no file read on the UI thread.
 
@@ -133,6 +137,7 @@ This procedure proves that the sidebar switches cleanly between the Workspaces v
 
 - The **Workspaces** view keeps identical rows, colors, and controls.
 - The **Threads** view shows non-empty groups in the exact five-group sequence with exact counts.
+- Open thread rows show the folder's Git branch on **WORKING** and **IDLE**, and show `PR #<n>` (falling back to the branch) on **READY FOR REVIEW** only while on that pull request's branch.
 - Attention transitions move thread rows between groups without a restart.
 - A click on an open thread row focuses its panel and moves the board to it.
 - **Resume** opens a closed session in the workspace of its folder.

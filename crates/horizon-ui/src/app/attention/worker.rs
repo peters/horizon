@@ -7,8 +7,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel}
 
 use horizon_core::PanelId;
 use horizon_core::agent_work::{
-    ReconciledPanelSession, TurnLedger, WatchedAgentPanel, WorkStore, poll_watched_agent_panels,
-    user_home_for_horizon_root,
+    ReconciledPanelSession, SessionFactsCache, ThreadGitFacts, TurnLedger, WatchedAgentPanel, WatchedPanelGitTarget,
+    WorkStore, poll_watched_agent_panels, user_home_for_horizon_root,
 };
 
 use super::{AttentionRead, INTERVAL, RestartSyncResult};
@@ -17,6 +17,7 @@ pub(super) enum AttentionJob {
     Watch {
         generation: u64,
         panels: Vec<WatchedAgentPanel>,
+        git_targets: Vec<WatchedPanelGitTarget>,
         wake: egui::Context,
     },
     PrepareRestart {
@@ -34,6 +35,7 @@ pub(super) struct AttentionResult {
     pub entries: AttentionRead,
     pub sessions: Vec<ReconciledPanelSession>,
     pub foreign_claude_sessions: HashSet<String>,
+    pub git_facts: HashMap<String, ThreadGitFacts>,
 }
 
 pub(super) struct AttentionWorker {
@@ -69,11 +71,18 @@ impl AttentionWorker {
         let _ = self.jobs.send(AttentionJob::ResetCache);
     }
 
-    pub(super) fn watch(&self, generation: u64, panels: Vec<WatchedAgentPanel>, wake: egui::Context) -> bool {
+    pub(super) fn watch(
+        &self,
+        generation: u64,
+        panels: Vec<WatchedAgentPanel>,
+        git_targets: Vec<WatchedPanelGitTarget>,
+        wake: egui::Context,
+    ) -> bool {
         self.jobs
             .send(AttentionJob::Watch {
                 generation,
                 panels,
+                git_targets,
                 wake,
             })
             .is_ok()
@@ -120,7 +129,14 @@ impl AttentionWorker {
 struct WatchedBoard {
     generation: u64,
     panels: Vec<WatchedAgentPanel>,
+    git_targets: Vec<WatchedPanelGitTarget>,
     wake: egui::Context,
+}
+
+impl WatchedBoard {
+    fn has_targets(&self) -> bool {
+        !self.panels.is_empty() || !self.git_targets.is_empty()
+    }
 }
 
 #[derive(Default)]
@@ -128,6 +144,8 @@ struct WorkerCache {
     ledgers: HashMap<String, Option<(String, TurnLedger)>>,
     session_ids: Vec<(String, String)>,
     foreign_claude_sessions: HashSet<String>,
+    session_facts: SessionFactsCache,
+    git_facts: HashMap<String, ThreadGitFacts>,
 }
 
 fn poll_watched(
@@ -139,6 +157,9 @@ fn poll_watched(
     force_reply: bool,
 ) -> bool {
     let poll = poll_watched_agent_panels(store, user_home, &watched.panels);
+    let git_facts = cache
+        .session_facts
+        .resolve(store, user_home, &watched.git_targets, &poll);
     let session_ids: Vec<(String, String)> = poll
         .sessions
         .iter()
@@ -150,13 +171,15 @@ fn poll_watched(
             .iter()
             .any(|(local_id, record)| cache.ledgers.get(local_id) != Some(record))
         || session_ids != cache.session_ids
-        || poll.foreign_claude_sessions != cache.foreign_claude_sessions;
+        || poll.foreign_claude_sessions != cache.foreign_claude_sessions
+        || git_facts != cache.git_facts;
     cache.ledgers.clear();
     for (local_id, record) in poll.raw_records {
         cache.ledgers.insert(local_id, record);
     }
     cache.session_ids = session_ids;
     cache.foreign_claude_sessions.clone_from(&poll.foreign_claude_sessions);
+    cache.git_facts.clone_from(&git_facts);
     if differed || force_reply {
         if reads
             .send(AttentionResult {
@@ -164,6 +187,7 @@ fn poll_watched(
                 entries: poll.entries,
                 sessions: poll.sessions,
                 foreign_claude_sessions: poll.foreign_claude_sessions,
+                git_facts,
             })
             .is_err()
         {
@@ -212,7 +236,7 @@ fn run_worker(
     let mut cache = WorkerCache::default();
     let mut watched: Option<WatchedBoard> = None;
     loop {
-        let next_job = if watched.as_ref().is_some_and(|board| !board.panels.is_empty()) {
+        let next_job = if watched.as_ref().is_some_and(WatchedBoard::has_targets) {
             match received.recv_timeout(INTERVAL) {
                 Ok(job) => Some(job),
                 Err(RecvTimeoutError::Timeout) => None,
@@ -229,17 +253,20 @@ fn run_worker(
             Some(AttentionJob::Watch {
                 generation,
                 panels,
+                git_targets,
                 wake,
             }) => {
                 let board = WatchedBoard {
                     generation,
                     panels,
+                    git_targets,
                     wake,
                 };
-                if !board.panels.is_empty()
-                    && !poll_watched(store, user_home.as_deref(), &board, &mut cache, reads, true)
-                {
+                if board.has_targets() && !poll_watched(store, user_home.as_deref(), &board, &mut cache, reads, true) {
                     return;
+                }
+                if !board.has_targets() {
+                    cache.git_facts.clear();
                 }
                 watched = Some(board);
             }
@@ -263,9 +290,11 @@ fn run_worker(
             }
             Some(AttentionJob::Forget(local_id)) => {
                 cache.ledgers.remove(&local_id);
+                cache.git_facts.remove(&local_id);
                 cache.session_ids.retain(|(id, _)| id != &local_id);
                 if let Some(board) = &mut watched {
                     board.panels.retain(|panel| panel.local_id != local_id);
+                    board.git_targets.retain(|target| target.local_id != local_id);
                 }
                 if let Err(error) = store.forget(&local_id) {
                     tracing::debug!(%error, "the work record of a closed panel stays");
@@ -277,7 +306,7 @@ fn run_worker(
             }
             None => {
                 if let Some(board) = &watched
-                    && !board.panels.is_empty()
+                    && board.has_targets()
                     && !poll_watched(store, user_home.as_deref(), board, &mut cache, reads, false)
                 {
                     return;

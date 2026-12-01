@@ -2,6 +2,7 @@ use serde::de::{Deserializer, IgnoredAny};
 use serde::{Deserialize, Serialize};
 
 use super::TurnState;
+use super::repository::{RawSessionGitFacts, clean_branch_name, parse_pull_request_number};
 
 /// Normalized lifecycle input. Adapters must omit prompt/tool contents.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -22,6 +23,19 @@ pub struct HookEvent {
     /// adapter that cannot count it sends nothing.
     #[serde(default, deserialize_with = "background_count")]
     pub background_tasks: Option<u32>,
+    /// Structured Git branch reported alongside a lifecycle event.
+    #[serde(default, alias = "branch", alias = "gitBranch", deserialize_with = "optional")]
+    pub git_branch: Option<String>,
+    /// Structured pull-request number or URL reported alongside a lifecycle event.
+    #[serde(
+        default,
+        alias = "pr_number",
+        alias = "prNumber",
+        alias = "pr_url",
+        alias = "prUrl",
+        deserialize_with = "optional_pull_request"
+    )]
+    pub pull_request: Option<u64>,
 }
 
 /// An optional field of the input. A shape that this version does not read is
@@ -29,6 +43,11 @@ pub struct HookEvent {
 fn optional<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(T::deserialize(value).ok())
+}
+
+fn optional_pull_request<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(parse_pull_request_number(&value))
 }
 
 /// The background work of a stopped turn: a count, or a list of tasks whose
@@ -92,6 +111,15 @@ pub struct TurnLedger {
     /// permission or question lifecycle event.
     #[serde(default)]
     pub blocked_cause: Option<BlockedCause>,
+    /// Sanitized Git branch last reported by a hook event in this session.
+    #[serde(default)]
+    pub branch: Option<String>,
+    /// Positive pull-request number last reported by a hook event in this session.
+    #[serde(default)]
+    pub pull_request: Option<u64>,
+    /// Sanitized Git branch active when [`Self::pull_request`] was recorded.
+    #[serde(default)]
+    pub pull_request_branch: Option<String>,
     pub(super) pending_questions: Vec<String>,
     #[serde(default)]
     pub(super) pending_causes: Vec<(String, BlockedCause)>,
@@ -122,6 +150,15 @@ impl TurnLedger {
     #[must_use]
     pub fn heard_an_event(&self) -> bool {
         self.updated_at_millis != 0
+    }
+
+    /// Structured branch and pull-request metadata recorded in this ledger.
+    #[must_use]
+    pub fn git_facts(&self) -> RawSessionGitFacts {
+        RawSessionGitFacts {
+            branch: self.branch.clone(),
+            pull_request: self.pull_request.map(|num| (num, self.pull_request_branch.clone())),
+        }
     }
 
     /// Why this turn waits in [`TurnState::Blocked`], when reported by a hook
@@ -251,7 +288,21 @@ impl TurnLedger {
             "PostToolUse" | "ElicitationResult" => self.resolve_blocker(event.tool_use_id.as_deref()),
             _ => return,
         }
+        self.apply_git_metadata(event);
         self.record_timestamp(prev, is_new_prompt, now_millis);
+    }
+
+    fn apply_git_metadata(&mut self, event: &HookEvent) {
+        let event_branch = event.git_branch.as_deref().and_then(clean_branch_name);
+        if let Some(branch) = &event_branch {
+            self.branch = Some(branch.clone());
+        }
+        if let Some(pr) = event.pull_request.filter(|&n| n > 0) {
+            self.pull_request = Some(pr);
+            if let Some(branch) = event_branch.or_else(|| self.branch.clone()) {
+                self.pull_request_branch = Some(branch);
+            }
+        }
     }
 
     fn record_timestamp(&mut self, prev: (u64, TurnState, bool), is_new_prompt: bool, now_millis: i64) {
@@ -301,6 +352,9 @@ impl TurnLedger {
         self.pending_questions.clear();
         self.pending_causes.clear();
         self.blocked_cause = None;
+        self.branch = None;
+        self.pull_request = None;
+        self.pull_request_branch = None;
         self.state = TurnState::Unknown;
         self.state_changed_at_millis = 0;
         self.ended_at_millis = None;
@@ -344,11 +398,7 @@ mod tests {
             session_id: "session".into(),
             prompt_id: prompt.map(str::to_owned),
             hook_event_name: name.into(),
-            reason: None,
-            source: None,
-            tool_name: None,
-            tool_use_id: None,
-            background_tasks: None,
+            ..HookEvent::default()
         }
     }
 
@@ -666,5 +716,39 @@ mod tests {
 
         ledger.apply(&event("StopFailure", Some("p")), 12);
         assert_eq!((ledger.state, ledger.blocked_cause()), (TurnState::Failed, None));
+    }
+
+    #[test]
+    fn ledger_tracks_branch_and_pull_request_without_resetting_state_timestamp_and_clears_on_rollover() {
+        let mut ledger = TurnLedger::default();
+        let start: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p1",
+            "hook_event_name": "UserPromptSubmit",
+            "gitBranch": "feat/pr-row"
+        }))
+        .expect("start");
+        ledger.apply(&start, 100);
+        assert_eq!(ledger.state_changed_at_millis, 100);
+        assert_eq!(ledger.branch.as_deref(), Some("feat/pr-row"));
+
+        let post: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p1",
+            "hook_event_name": "PostToolUse",
+            "tool_use_id": "t1",
+            "prUrl": "https://github.com/peters/horizon/pull/142"
+        }))
+        .expect("post");
+        ledger.apply(&post, 250);
+        assert_eq!(ledger.state_changed_at_millis, 100);
+        assert_eq!(ledger.pull_request, Some(142));
+        assert_eq!(ledger.pull_request_branch.as_deref(), Some("feat/pr-row"));
+
+        let mut clear = event("SessionStart", None);
+        clear.session_id = "session-2".into();
+        clear.source = Some("clear".into());
+        ledger.apply(&clear, 300);
+        assert_eq!(ledger.git_facts(), RawSessionGitFacts::default());
     }
 }

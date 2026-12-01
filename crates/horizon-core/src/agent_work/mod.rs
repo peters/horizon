@@ -17,12 +17,18 @@ pub(crate) use startup::{RestoreBudget, WorkContinuation, append_seed, configure
 
 pub use crate::runtime_state::live_claude_session_ids_for_horizon_root;
 pub use lifecycle::{
-    ReconciledPanelSession, WatchedAgentPanel, WatchedAgentPoll, poll_watched_agent_panels, user_home_for_horizon_root,
+    ReconciledPanelSession, SessionFactsCache, WatchedAgentPanel, WatchedAgentPoll, WatchedPanelGitTarget,
+    poll_watched_agent_panels, user_home_for_horizon_root, watched_panel_git_targets,
 };
 pub(crate) use lifecycle::{WorkLaunch, WorkOwner, valid_observed_session_id};
 
 pub use ledger::{BlockedCause, HookEvent, TurnLedger};
 pub use policy::{AskReason, RestartDecision, RestartEvidence, ResumePolicy, SuspendRecord};
+pub use repository::{
+    MAX_BRANCH_CHARS, MAX_PULL_REQUEST_NUMBER, RawSessionGitFacts, ThreadGitFacts, clean_branch_name,
+    format_pull_request, parse_pull_request_number, parse_pull_request_str, read_folder_branch,
+    resolve_thread_git_facts,
+};
 pub use store::{HookInput, StoredWork, WorkStore};
 pub use title::{
     MAX_STATE_TITLE_BYTES, TITLE_SETTLE_MILLIS, TitleClaim, TitleState, title_name, title_reports_state, title_state,

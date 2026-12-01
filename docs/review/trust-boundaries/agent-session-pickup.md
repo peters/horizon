@@ -69,6 +69,11 @@ inputs cover:
      project `.jsonl` files, bounded to `PI_SESSION_HEAD_LINE_LIMIT` (`64`)
      head lines and `PI_SESSION_TAIL_LINE_LIMIT` (`64`) tail lines inside
      `PI_SESSION_TAIL_BYTES` (`65_536` bytes).
+   - For open bound sessions, `AgentSessionCatalog::find_session_transcript_in_home`
+     and `codex::read_session_git_facts` reuse the same Claude, Codex and Pi
+     stores on `AttentionWorker` to read structured `gitBranch` and pull-request
+     fields (`pr-link`, `prNumber`, `prUrl`) with read-only SQLite queries and
+     `Read::take` bounds, cached by file modification stamps.
    - Non-interactive sidechain and child transcripts (`!session.interactive`)
      and sessions with a pending deletion (`saved_session_deletion_pending`)
      are excluded in `load_sessions_of_home`.
