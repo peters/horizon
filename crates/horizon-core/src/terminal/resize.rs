@@ -70,8 +70,10 @@ impl Terminal {
     fn send_pty_resize(&mut self) {
         self.pending_pty_resize = None;
         self.pty_resized = true;
-        let _ = self
-            .event_sender
+        let Some(sender) = &self.event_sender else {
+            return;
+        };
+        let _ = sender
             .send(Msg::Resize(self.window_size()))
             .map_err(|error| tracing::debug!("failed to resize terminal PTY: {error}"));
     }

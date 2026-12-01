@@ -103,7 +103,7 @@ impl Board {
         })
     }
 
-    pub(super) fn create_panel_with(
+    pub(crate) fn create_panel_with(
         &mut self,
         opts: PanelOptions,
         workspace: WorkspaceId,

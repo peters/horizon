@@ -46,6 +46,7 @@ documents that are not yet STE.
 | [session-pickup](procedures/session-pickup.md) | The Recent agent sessions window of the toolbar Menu | none |
 | [settings-panel](procedures/settings-panel.md) | Settings panel layout | none |
 | [sidebar-workspace-rows](procedures/sidebar-workspace-rows.md) | The workspace and panel rows of the sidebar | none |
+| [sync-relay](procedures/sync-relay.md) | Authenticated WebSocket sync relay, terminal and attention mirror, and browser session bridge | none |
 | [toolbar-menu](procedures/toolbar-menu.md) | The toolbar Menu | none |
 | [vnc-recording](procedures/vnc-recording.md) | Device panel video | none |
 

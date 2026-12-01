@@ -322,6 +322,33 @@ guarantee that the code gives, and what the code does not guarantee.
     process of the same user can ask the window to show itself), which window
     claims when multiple persistent windows share a home, or an answer from a
     suspended/exiting window.
+- [`sync-relay`](trust-boundaries/sync-relay.md) (added after this audit)
+  - Untrusted: HTTP upgrade headers and WebSocket frames on `horizon-relay`,
+    messages, labels, terminal lines and PNG frames from a sync relay or peer,
+    `<horizon_home>/sync.json`, `relay.token`, `sync-client-cache.json`, and
+    terminal capture files passed to `replay_files_to_ansi_lines`.
+  - Guarantees: constant-time `token_matches` check on `Authorization: Bearer`
+    (`MIN_SYNC_TOKEN_BYTES = 16`..=`MAX_SYNC_TOKEN_BYTES = 512`) before
+    WebSocket upgrade and bounded hello checks (`HELLO_TIMEOUT_MS = 5_000`,
+    `MAX_HELLO_MESSAGE_BYTES = 4_096`); refusal of unauthenticated binds or
+    connections and non-loopback `ws://` without an explicit relay token; token
+    redaction in `Debug`, zeroization on drop, and `tungstenite` trace block;
+    `MAX_WS_FRAME_BYTES` (`1_048_576`), `MAX_WS_MESSAGE_BYTES` (`8_388_608`),
+    `MAX_CONCURRENT_CLIENTS` (`32`), `MAX_UPDATES_PER_PUSH` (`128`),
+    `MAX_PENDING_COMMANDS` (`256`), `MAX_SYNC_WORKSPACES` (`64`),
+    `MAX_SYNC_PANELS_PER_WORKSPACE` (`64`), `MAX_SYNC_TOTAL_PANELS` (`256`), and
+    `MAX_RETENTION_EVENTS` (`2_000`) with orphan SQLite row deletion; SGR-only
+    `sanitize_ansi_sgr_line` capped at `MAX_SYNC_SCROLLBACK_LINES` (`5_000`),
+    `MAX_SYNC_LINE_BYTES` (`4_096`), and `MAX_SYNC_PANEL_ANSI_BYTES`
+    (`524_288`); `decode_png_base64_rgb` header dimension checks within
+    `MAX_BROWSER_FRAME_DIM` (`4_096`) and `MAX_BROWSER_FRAME_PIXELS`
+    (`8_294_400`) and `is_safe_browser_url` scheme checks; worker-thread I/O and
+    PNG encode/decode with event-driven `SyncWake` and PTY-free
+    `Terminal::spawn_synced_mirror`.
+  - Does not guarantee: confidentiality on plaintext `ws://` without external
+    `wss://` TLS or a private tunnel (Tailscale/SSH), read-only restriction for
+    a peer that holds the relay token, truthfulness of a compromised peer within
+    wire bounds, or isolation from another local process of the same OS user.
 
 ## Retired and extracted boundaries
 

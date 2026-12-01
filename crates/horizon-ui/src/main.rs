@@ -93,9 +93,38 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "linux")]
     agent_integrations.install_desktop_entry();
     let config = load_config_or_exit(&resolved_config_path);
-    let startup = prepare_startup(&session_store, &config, &cli_args);
+    let (startup, sync_config) = prepare_startup(&session_store, &config, &cli_args);
 
     let window = startup_window_config(&startup, &config.window);
+    let options = build_native_options(&window);
+
+    let observed_keyboard_inputs = input::ObservedKeyboardInputs::default();
+    let app_keyboard_inputs = observed_keyboard_inputs.clone();
+    let device_requests = app::DeviceRequestBridge::with_home_root(horizon_home.root().to_path_buf());
+    let device_requests_for_app = Arc::clone(&device_requests);
+    native_app::run_native_with_keyboard_observer(
+        branding::APP_NAME,
+        options,
+        Box::new(move |cc| {
+            log_graphics_adapter(cc);
+            let host = HorizonApp::new(
+                cc,
+                &config,
+                resolved_config_path.clone(),
+                session_store.clone(),
+                startup.clone(),
+                app_keyboard_inputs.clone(),
+                sync_config.clone(),
+            );
+            device_requests_for_app.install(host, cc.egui_ctx.clone());
+            Ok(Box::new(app::BridgeApp::new(device_requests_for_app)))
+        }),
+        observed_keyboard_inputs,
+        device_requests,
+    )
+}
+
+fn build_native_options(window: &WindowConfig) -> eframe::NativeOptions {
     // Clamp to reasonable bounds so we don't open larger than the screen.
     let width = window.width.clamp(800.0, 7680.0);
     let height = window.height.clamp(600.0, 4320.0);
@@ -117,7 +146,7 @@ fn main() -> eframe::Result {
     }
 
     let has_saved_position = window.x.is_some();
-    let options = eframe::NativeOptions {
+    eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Wgpu,
         centered: !has_saved_position,
@@ -134,31 +163,7 @@ fn main() -> eframe::Result {
             ..Default::default()
         },
         ..Default::default()
-    };
-
-    let observed_keyboard_inputs = input::ObservedKeyboardInputs::default();
-    let app_keyboard_inputs = observed_keyboard_inputs.clone();
-    let device_requests = app::DeviceRequestBridge::with_home_root(horizon_home.root().to_path_buf());
-    let device_requests_for_app = Arc::clone(&device_requests);
-    native_app::run_native_with_keyboard_observer(
-        branding::APP_NAME,
-        options,
-        Box::new(move |cc| {
-            log_graphics_adapter(cc);
-            let host = HorizonApp::new(
-                cc,
-                &config,
-                resolved_config_path.clone(),
-                session_store.clone(),
-                startup.clone(),
-                app_keyboard_inputs.clone(),
-            );
-            device_requests_for_app.install(host, cc.egui_ctx.clone());
-            Ok(Box::new(app::BridgeApp::new(device_requests_for_app)))
-        }),
-        observed_keyboard_inputs,
-        device_requests,
-    )
+    }
 }
 
 /// Attempts to wake a running or hidden Horizon window sharing `horizon_home`.
@@ -518,7 +523,23 @@ fn load_config(config_path: &std::path::Path) -> Result<Config, String> {
     })
 }
 
-fn prepare_startup(session_store: &SessionStore, config: &Config, cli_args: &CliArgs) -> StartupDecision {
+fn prepare_startup(
+    session_store: &SessionStore,
+    config: &Config,
+    cli_args: &CliArgs,
+) -> (StartupDecision, Option<horizon_core::sync::SyncConfig>) {
+    let sync_config = horizon_core::sync::SyncConfig::load(session_store.home().root());
+    if sync_config
+        .as_ref()
+        .is_some_and(|cfg| cfg.role == horizon_core::sync::SyncRole::Client)
+    {
+        return (
+            StartupDecision::Ephemeral {
+                runtime_state: Box::new(RuntimeState::default()),
+            },
+            sync_config,
+        );
+    }
     if cli_args.ephemeral || cli_args.new_session || cli_args.blank {
         let runtime_state = if cli_args.blank {
             RuntimeState::default()
@@ -527,16 +548,22 @@ fn prepare_startup(session_store: &SessionStore, config: &Config, cli_args: &Cli
         };
 
         if cli_args.ephemeral {
-            return StartupDecision::Ephemeral {
-                runtime_state: Box::new(runtime_state),
-            };
+            return (
+                StartupDecision::Ephemeral {
+                    runtime_state: Box::new(runtime_state),
+                },
+                sync_config,
+            );
         }
 
         return match session_store.create_session_from_runtime(runtime_state) {
-            Ok(session) => StartupDecision::Open {
-                disposition: SessionOpenDisposition::New,
-                session: Box::new(session),
-            },
+            Ok(session) => (
+                StartupDecision::Open {
+                    disposition: SessionOpenDisposition::New,
+                    session: Box::new(session),
+                },
+                sync_config,
+            ),
             Err(error) => {
                 eprintln!("fatal: failed to create Horizon session: {error}");
                 plugin_install::exit_after_releasing_plugins(1);
@@ -544,7 +571,7 @@ fn prepare_startup(session_store: &SessionStore, config: &Config, cli_args: &Cli
         };
     }
 
-    match session_store.prepare_startup(config) {
+    let decision = match session_store.prepare_startup(config) {
         Ok(startup) => startup,
         Err(error) => {
             tracing::error!("failed to prepare startup session: {error}");
@@ -559,7 +586,8 @@ fn prepare_startup(session_store: &SessionStore, config: &Config, cli_args: &Cli
                 }
             }
         }
-    }
+    };
+    (decision, sync_config)
 }
 
 /// The log filter from `RUST_LOG`, or Horizon's default.
@@ -575,7 +603,10 @@ fn log_filter(configured: Option<&str>) -> tracing_subscriber::EnvFilter {
 /// so no directive, however specific, turns it back on.
 fn recordable(metadata: &tracing::Metadata<'_>) -> bool {
     let target = metadata.target();
-    !(target == "ureq_proto" || target.starts_with("ureq_proto::"))
+    !(target == "ureq_proto"
+        || target.starts_with("ureq_proto::")
+        || target == "tungstenite"
+        || target.starts_with("tungstenite::"))
 }
 
 fn init_tracing() {
@@ -708,6 +739,8 @@ mod log_filter_tests {
         tracing::subscriber::with_default(subscriber, || match target {
             "ureq_proto::util" => tracing::enabled!(target: "ureq_proto::util", tracing::Level::TRACE),
             "ureq_proto" => tracing::enabled!(target: "ureq_proto", tracing::Level::TRACE),
+            "tungstenite" => tracing::enabled!(target: "tungstenite", tracing::Level::TRACE),
+            "tungstenite::handshake" => tracing::enabled!(target: "tungstenite::handshake", tracing::Level::TRACE),
             _ => tracing::enabled!(target: "horizon_core", tracing::Level::TRACE),
         })
     }
@@ -719,10 +752,16 @@ mod log_filter_tests {
             Some("trace"),
             Some("ureq_proto=trace"),
             Some("ureq_proto::util=trace"),
-            Some("trace,ureq_proto=trace,ureq_proto::util=trace"),
+            Some("tungstenite=trace,tungstenite::handshake=trace"),
+            Some("trace,ureq_proto=trace,ureq_proto::util=trace,tungstenite=trace"),
             Some("not a filter ["),
         ] {
-            for target in ["ureq_proto", "ureq_proto::util"] {
+            for target in [
+                "ureq_proto",
+                "ureq_proto::util",
+                "tungstenite",
+                "tungstenite::handshake",
+            ] {
                 assert!(!traces(configured, target), "{configured:?} {target}");
             }
         }

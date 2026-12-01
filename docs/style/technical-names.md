@@ -110,6 +110,11 @@ thing. Write a UI label exactly as the UI shows it, in bold, for example
 | access request | A request of an agent session for GitHub access to one repository, made with the `github_access` MCP tool. The person allows it or denies it in Horizon. | permission request |
 | cloud grant | Access that **Allow for this cloud** gives to every session of a cloud. The worker stores it with the token chain. | permanent grant |
 | task grant | Access that **Allow for this task** gives to the one agent session that asked, until that session ends. The worker keeps it with the access requests. | session grant, temporary grant |
+| sync relay | The process `horizon-relay`. It accepts authenticated WebSocket connections and stores bounded board, terminal and browser snapshots in SQLite. | relay server, sync daemon |
+| sync host | A candidate with `HORIZON_SYNC_ROLE=host` or `"role": "host"` in `sync.json`. It pushes board updates to a sync relay and runs client commands. | primary host, master |
+| sync client | A candidate with `HORIZON_SYNC_ROLE=client` or `"role": "client"` in `sync.json`. It mirrors workspaces, scrollback, attention states and browser frames from a sync relay. | mirror client, replica |
+| relay token | The shared secret (`16` to `512` printable ASCII bytes) that authenticates a sync host and a sync client to a sync relay. It is a secret. | sync key, bearer secret |
+| sync status pill | The status badge in the top-right area of the board when Horizon Sync is active. | sync banner, connection badge |
 
 ## Install and build
 

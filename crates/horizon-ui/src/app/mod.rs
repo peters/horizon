@@ -63,6 +63,7 @@ pub(crate) mod shortcuts;
 mod sidebar;
 mod ssh_upload;
 mod startup_session;
+mod sync;
 #[cfg(test)]
 mod test_support;
 mod transcript_deletes;
@@ -353,6 +354,8 @@ pub struct HorizonApp {
     window_wake: keep_running::WindowWakeWorker,
     /// Workspace awaiting over-window confirmation before closing all its panels.
     pending_close_workspace_panels: Option<WorkspaceId>,
+    /// Optional Horizon Sync host or client runtime.
+    sync_runtime: Option<horizon_core::sync::SyncRuntime>,
 }
 
 fn resolve_shortcuts(config: &Config) -> AppShortcuts {

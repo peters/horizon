@@ -475,6 +475,9 @@ impl BrowserPanelState {
     /// Live local driver. A handle can outlive its receiver.
     #[must_use]
     pub fn can_accept_commands(&self) -> bool {
+        if let Some(writable) = crate::sync::browser_bridge::synced_browser_writable(&self.panel_local_id) {
+            return writable;
+        }
         self.session.as_deref().is_some_and(BrowserSession::can_accept_commands)
     }
 
@@ -487,6 +490,9 @@ impl BrowserPanelState {
     /// Queue a command only when the driver session currently exists.
     #[must_use]
     pub fn try_send(&self, command: BrowserCommand) -> bool {
+        if let Some(accepted) = crate::sync::browser_bridge::try_send_synced(&self.panel_local_id, &command) {
+            return accepted;
+        }
         if self.is_remote_host() {
             if self.remote_host_refusal(&command).is_some() {
                 return false;
@@ -560,6 +566,7 @@ impl BrowserPanelState {
     /// over the stopping driver and undrained frame notifications are
     /// released.
     pub fn stop(&mut self) {
+        crate::sync::browser_bridge::unregister_synced_browser(&self.panel_local_id);
         self.shutdown_remote_host();
         self.clear_remote_identity();
         // A queued Retry must not survive an explicit stop: drain_events
@@ -577,6 +584,7 @@ impl BrowserPanelState {
     /// the app-shutdown paths join on it so exit cannot outrun the profile
     /// lock.
     pub fn request_shutdown(&mut self) {
+        crate::sync::browser_bridge::unregister_synced_browser(&self.panel_local_id);
         self.shutdown_remote_host();
         self.clear_remote_identity();
         self.pending_relaunch = None;

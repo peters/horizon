@@ -132,6 +132,10 @@ impl AttentionState {
     fn count_change(&mut self) {
         self.version = self.version.wrapping_add(1);
     }
+
+    pub(in crate::app) fn bump_version(&mut self) {
+        self.count_change();
+    }
 }
 
 struct AttentionWorker {
@@ -632,6 +636,9 @@ impl HorizonApp {
     pub(in crate::app) fn panel_attention_of(&self, panel: &horizon_core::Panel) -> Attention {
         if !panel.kind.is_agent() || panel.child_exited() {
             return Attention::Idle;
+        }
+        if let Some(synced) = self.synced_panel_attention(&panel.local_id) {
+            return synced;
         }
         self.panel_attention(&panel.local_id)
     }

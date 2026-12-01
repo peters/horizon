@@ -227,6 +227,32 @@ impl Terminal {
         self.term.lock().reset_damage();
     }
 
+    /// Replace the visible + scrollback lines of a synced mirror terminal after
+    /// stripping non-SGR escape sequences, keeping the user's relative scrollback
+    /// position if scrolled up.
+    pub fn replace_synced_lines(&mut self, lines: &[String]) {
+        let prev_scrollback = self.scrollback();
+        let prev_history = self.history_size();
+        let sanitized = horizon_sync_protocol::sanitize_and_cap_scrollback(lines.to_vec());
+        let capacity: usize = sanitized.iter().map(|s| s.len().saturating_add(6)).sum::<usize>();
+        let mut payload = Vec::with_capacity(capacity.saturating_add(32));
+        payload.extend_from_slice(b"\x1b[?1049l\x1b[0m\x1b[?7l\x1b[2J\x1b[3J\x1b[H");
+        for (idx, line) in sanitized.iter().enumerate() {
+            if idx > 0 {
+                payload.extend_from_slice(b"\x1b[0m\r\n");
+            }
+            payload.extend_from_slice(line.as_bytes());
+        }
+        payload.extend_from_slice(b"\x1b[0m\x1b[?7h");
+        super::replay_terminal_bytes(&self.term, &payload);
+        let _ = super::drain_replay_events(&self.event_rx);
+        if prev_scrollback > 0 {
+            let next_history = self.history_size();
+            let adjusted = prev_scrollback.saturating_add(next_history.saturating_sub(prev_history));
+            self.set_scrollback(adjusted.min(next_history));
+        }
+    }
+
     /// Return a clickable target at the given viewport-relative row and
     /// column. OSC 8 hyperlinks take priority over in-band URL or path text.
     /// URL text may continue across rows a program hard-wrapped; paths follow

@@ -147,6 +147,7 @@ impl HorizonApp {
         // pass of its own, so ask once for the pass that drains its reply.
         self.poll_machine_watch(ctx);
         self.refresh_attention(ctx);
+        self.poll_sync_undrawn(ctx);
         let follows = self.attention.reads() && !self.undrawn.follows;
         self.undrawn.follows = follows;
         if follows {

@@ -1,3 +1,4 @@
+mod ansi_export;
 mod content;
 mod events;
 mod lifecycle;
@@ -27,6 +28,7 @@ use alacritty_terminal::vte::ansi::Rgb;
 
 use crate::error::{Error, Result};
 
+pub use self::ansi_export::replay_files_to_ansi_lines;
 use self::events::PendingClipboard;
 pub use self::events::{ClipboardTarget, ClipboardWrite};
 use self::replay::{ReplayRestoreState, drain_replay_events};
@@ -203,7 +205,7 @@ pub struct Terminal {
     pub(crate) work_owner: Option<Arc<crate::agent_work::WorkOwner>>,
     output_wake: Arc<OutputWakeState>,
     term: Arc<FairMutex<Term<TerminalEventProxy>>>,
-    event_sender: EventLoopSender,
+    event_sender: Option<EventLoopSender>,
     event_rx: mpsc::Receiver<Event>,
     event_loop_handle: Option<JoinHandle<(TerminalEventLoop, TerminalEventLoopState)>>,
     child_pid: Option<u32>,
@@ -221,6 +223,8 @@ pub struct Terminal {
     child_exited: bool,
     child_exit_status: Option<std::process::ExitStatus>,
     answered_query: bool,
+    sync_input_tx: Option<mpsc::SyncSender<Vec<u8>>>,
+    sync_writable: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 #[cfg(test)]

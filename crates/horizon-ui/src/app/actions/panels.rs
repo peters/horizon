@@ -29,6 +29,11 @@ impl HorizonApp {
         mut options: PanelOptions,
         workspace_id: WorkspaceId,
     ) -> horizon_core::Result<PanelId> {
+        if self.try_forward_panel_to_sync_host(workspace_id, &options) {
+            return Err(horizon_core::Error::State(
+                "panel creation forwarded to Horizon Sync host".into(),
+            ));
+        }
         // The board gives a panel without a directory of its own the directory of
         // its workspace, on every path that creates one.
         normalize_new_panel_resume(&mut options);
@@ -196,6 +201,11 @@ impl HorizonApp {
         preset: PresetConfig,
         canvas_pos: Option<[f32; 2]>,
     ) {
+        if self.sync_is_client_mode() {
+            let options = preset_panel_options(&preset, &self.template_config.browser);
+            let _ = self.try_forward_panel_to_sync_host(workspace_id, &options);
+            return;
+        }
         // A directory that was renamed or deleted is no directory for a new
         // panel: ask where to run instead of starting it in Horizon's own
         // checkout. Picking one also repairs the workspace directory. A

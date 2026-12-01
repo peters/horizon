@@ -2003,9 +2003,12 @@ dependencies = [
  "browserctl-protocol",
  "git2",
  "horizon-browser-routines",
+ "horizon-relay",
+ "horizon-sync-protocol",
  "horizon-terminal",
  "keyring-core",
  "libc",
+ "png",
  "profiling",
  "rusqlite",
  "rustix 1.1.6",
@@ -2020,10 +2023,37 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "tracing",
+ "tungstenite",
  "url",
  "uuid",
  "zbus-secret-service-keyring-store",
  "zeroize",
+]
+
+[[package]]
+name = "horizon-relay"
+version = "0.2.7"
+dependencies = [
+ "horizon-sync-protocol",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "tungstenite",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "horizon-sync-protocol"
+version = "0.2.7"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -4888,8 +4918,11 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.10.2",
+ "rustls",
+ "rustls-pki-types",
  "sha1",
  "thiserror 2.0.21",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
@@ -4997,7 +5030,7 @@ dependencies = [
  "serde_json",
  "ureq-proto",
  "utf8-zero",
- "webpki-roots",
+ "webpki-roots 1.0.11",
 ]
 
 [[package]]
@@ -5381,6 +5414,15 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "webpki-roots"
+version = "0.26.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "521bc38abb08001b01866da9f51eb7c5d647a19260e00054a8c7fd5f9e57f7a9"
+dependencies = [
+ "webpki-roots 1.0.11",
 ]
 
 [[package]]

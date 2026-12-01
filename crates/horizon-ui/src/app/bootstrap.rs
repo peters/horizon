@@ -39,6 +39,7 @@ struct AppBootstrap {
     output_wake: horizon_core::OutputWake,
     undrawn: super::undrawn::Undrawn,
     named_secrets: NamedSecretWorkbench,
+    sync_runtime: Option<horizon_core::sync::SyncRuntime>,
 }
 
 impl HorizonApp {
@@ -49,19 +50,22 @@ impl HorizonApp {
         session_store: SessionStore,
         startup: StartupDecision,
         observed_keyboard_inputs: input::ObservedKeyboardInputs,
+        sync_config: Option<horizon_core::sync::SyncConfig>,
     ) -> Self {
-        let mut app = Self::new_with_egui_context(
+        let mut app = Self::new_with_egui_context_and_sync(
             &cc.egui_ctx,
             config,
             config_path,
             session_store,
             startup,
             observed_keyboard_inputs,
+            sync_config,
         );
         app.notifications.use_desktop_sink();
         app
     }
 
+    #[cfg(test)]
     pub(super) fn new_with_egui_context(
         egui_ctx: &Context,
         config: &Config,
@@ -69,6 +73,26 @@ impl HorizonApp {
         session_store: SessionStore,
         startup: StartupDecision,
         observed_keyboard_inputs: input::ObservedKeyboardInputs,
+    ) -> Self {
+        Self::new_with_egui_context_and_sync(
+            egui_ctx,
+            config,
+            config_path,
+            session_store,
+            startup,
+            observed_keyboard_inputs,
+            None,
+        )
+    }
+
+    fn new_with_egui_context_and_sync(
+        egui_ctx: &Context,
+        config: &Config,
+        config_path: PathBuf,
+        session_store: SessionStore,
+        startup: StartupDecision,
+        observed_keyboard_inputs: input::ObservedKeyboardInputs,
+        sync_config: Option<horizon_core::sync::SyncConfig>,
     ) -> Self {
         let shortcuts = resolve_shortcuts(config);
         let action_commands_cache = command_registry::action_commands(&shortcuts, util::primary_shortcut_label());
@@ -83,6 +107,13 @@ impl HorizonApp {
         let output_wake = undrawn.wake(egui_ctx);
         board.attach_output_wake(&output_wake);
         let named_secrets = spawn_named_secrets(config, session_store.home(), egui_ctx);
+        let sync_runtime = sync_config.and_then(|cfg| {
+            let sync_ctx = egui_ctx.clone();
+            let sync_wake: horizon_core::sync::SyncWake = std::sync::Arc::new(move || {
+                sync_ctx.request_repaint();
+            });
+            horizon_core::sync::SyncRuntime::try_start(cfg, sync_wake).ok()
+        });
 
         let bootstrap = AppBootstrap {
             config_path,
@@ -96,6 +127,7 @@ impl HorizonApp {
             output_wake,
             undrawn,
             named_secrets,
+            sync_runtime,
         };
         let mut app = Self::initial_state(config, bootstrap);
         app.restore_saved_session_deletion_notice();
@@ -124,6 +156,7 @@ impl HorizonApp {
             output_wake,
             undrawn,
             named_secrets,
+            sync_runtime,
         }: AppBootstrap,
     ) -> Self {
         let attention = super::attention::AttentionState::new(session_store.home().root());
@@ -224,6 +257,7 @@ impl HorizonApp {
             keep_running: super::keep_running::KeepRunning::default(),
             window_wake: super::keep_running::WindowWakeWorker::default(),
             pending_close_workspace_panels: None,
+            sync_runtime,
         }
     }
 }

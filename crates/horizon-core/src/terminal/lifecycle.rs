@@ -98,7 +98,7 @@ impl Terminal {
             work_continuation: crate::agent_work::WorkContinuation::default(),
             output_wake,
             term,
-            event_sender,
+            event_sender: Some(event_sender),
             event_rx,
             event_loop_handle,
             #[cfg(target_os = "linux")]
@@ -116,9 +116,74 @@ impl Terminal {
             child_exited: false,
             answered_query: false,
             child_exit_status: None,
+            sync_input_tx: None,
+            sync_writable: None,
         };
         terminal.process_events();
         Ok(terminal)
+    }
+
+    /// Construct an in-memory mirror terminal with no PTY and no child process.
+    ///
+    /// User input forwards to `input_tx` only while `writable` is `true`.
+    #[must_use]
+    pub fn spawn_synced_mirror(
+        rows: u16,
+        cols: u16,
+        lines: &[String],
+        exited: bool,
+        input_tx: mpsc::SyncSender<Vec<u8>>,
+        writable: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        let rows = rows.max(24);
+        let cols = cols.max(80);
+        let scrollback_limit = crate::panel::PANEL_SCROLLBACK_LIMIT;
+        let dimensions = TerminalDimensions::new(rows, cols);
+        let terminal_config = term::Config {
+            scrolling_history: scrollback_limit,
+            kitty_keyboard: false,
+            ..term::Config::default()
+        };
+        let (event_tx, event_rx) = mpsc::channel();
+        let output_wake = Arc::new(OutputWakeState::default());
+        let term_proxy = TerminalEventProxy::exit_only(event_tx, Arc::clone(&output_wake));
+        let term = Arc::new(FairMutex::new(Term::new(terminal_config, &dimensions, term_proxy)));
+
+        let mut terminal = Self {
+            work_owner: None,
+            shutdown_complete: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            work_continuation: crate::agent_work::WorkContinuation::default(),
+            output_wake,
+            term,
+            event_sender: None,
+            event_rx,
+            event_loop_handle: None,
+            #[cfg(target_os = "linux")]
+            child_start_time: None,
+            child_pid: None,
+            rows,
+            cols,
+            cell_width: 8,
+            cell_height: 17,
+            scrollback_limit,
+            title: super::RuntimeTitle::default(),
+            pending_clipboard: PendingClipboard::default(),
+            pending_pty_resize: None,
+            pty_resized: false,
+            child_exited: exited,
+            answered_query: false,
+            child_exit_status: None,
+            sync_input_tx: Some(input_tx),
+            sync_writable: Some(writable),
+        };
+        if !lines.is_empty() {
+            terminal.replace_synced_lines(lines);
+        }
+        terminal
+    }
+
+    pub fn set_synced_exited(&mut self, exited: bool) {
+        self.child_exited = exited;
     }
 
     #[must_use]
@@ -140,6 +205,15 @@ impl Terminal {
     }
 
     pub fn write_input(&self, bytes: &[u8]) {
+        const MAX_RAW_SYNC_INPUT_BYTES: usize = 12_288;
+        if let Some(tx) = &self.sync_input_tx {
+            if !bytes.is_empty() && self.sync_writable.as_ref().is_some_and(|w| w.load(Ordering::Acquire)) {
+                for chunk in bytes.chunks(MAX_RAW_SYNC_INPUT_BYTES) {
+                    let _ = tx.try_send(chunk.to_vec());
+                }
+            }
+            return;
+        }
         self.work_continuation.note_input(bytes);
         if let Some(owner) = &self.work_owner {
             owner.note_input(bytes);
@@ -156,9 +230,11 @@ impl Terminal {
         if bytes.is_empty() {
             return;
         }
+        let Some(sender) = &self.event_sender else {
+            return;
+        };
 
-        let _ = self
-            .event_sender
+        let _ = sender
             .send(Msg::Input(Cow::Owned(bytes.to_vec())))
             .map_err(|error| tracing::debug!("failed to forward terminal input: {error}"));
     }
@@ -167,9 +243,11 @@ impl Terminal {
         if self.event_loop_handle.is_none() {
             return;
         }
+        let Some(sender) = &self.event_sender else {
+            return;
+        };
 
-        let _ = self
-            .event_sender
+        let _ = sender
             .send(Msg::Shutdown)
             .map_err(|error| tracing::debug!("failed to stop terminal event loop: {error}"));
     }
@@ -291,10 +369,12 @@ impl Terminal {
         let Some(owner) = self.work_owner.clone().filter(|owner| owner.continues_work()) else {
             return false;
         };
+        let Some(sender) = self.event_sender.clone() else {
+            return false;
+        };
         let Some(handle) = self.event_loop_handle.take() else {
             return false;
         };
-        let sender = self.event_sender.clone();
         let done = Arc::clone(completed);
         let terminal_done = Arc::clone(&self.shutdown_complete);
         std::thread::spawn(move || {

@@ -32,6 +32,7 @@ pub mod session_pickup;
 mod session_store;
 mod shortcuts;
 mod ssh;
+pub mod sync;
 mod terminal;
 mod transcript;
 mod util;
@@ -93,7 +94,7 @@ pub use session_store::{
 };
 pub use shortcuts::{AppShortcuts, ShortcutBinding, ShortcutKey, ShortcutModifiers};
 pub use ssh::{DiscoveredSshHost, SshConnection, SshConnectionStatus, discover_ssh_hosts};
-pub use terminal::{ClipboardTarget, ClipboardWrite, OutputWake, Terminal, Wake, open_url};
+pub use terminal::{ClipboardTarget, ClipboardWrite, OutputWake, Terminal, Wake, open_url, replay_files_to_ansi_lines};
 pub use transcript::PanelTranscript;
 pub use util::truncate_chars;
 pub use view::{CanvasViewState, DEFAULT_CANVAS_ZOOM, MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM, clamp_canvas_zoom};

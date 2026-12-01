@@ -35,6 +35,17 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   hyperlink, URL or path at a column, and `search.rs` matches a literal or regex
   query in lines of text for `search_board` of horizon-core.
 
+### `horizon-sync-protocol` and `horizon-relay`
+
+- `horizon-sync-protocol` owns the wire types, size constants, constant-time
+  `token_matches` comparison, SGR-only terminal line sanitization, and
+  scrollback delta helpers in `lib.rs` and `sanitize.rs`. It has no network,
+  SQLite or UI dependencies.
+- `horizon-relay` owns the WebSocket listener (`server.rs`), the bounded SQLite
+  store (`store.rs`), and the CLI entry point (`main.rs`). It checks the
+  `Authorization: Bearer` header before WebSocket upgrade, enforces frame and
+  table bounds, and keeps no UI or terminal-emulator dependency.
+
 ### `horizon-wayland`
 
 - Owns the Wayland protocol bridges winit 0.30 does not provide, currently
@@ -144,6 +155,14 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `notify/sink.rs`.
 - `terminal/wake.rs` tracks unread terminal event bits and wakes the UI only
   on the first unread event while the window draws no frame.
+- `terminal/ansi_export.rs` extracts bounded ANSI SGR scrollback lines from a
+  terminal grid for Horizon Sync.
+- `sync/` owns the Horizon Sync host and client runtimes: configuration and
+  attention mapping in `sync/mod.rs`, WebSocket client transport in
+  `sync/transport.rs`, off-thread PNG encode/decode and browser command mapping
+  in `sync/browser_bridge.rs`, host diffing and worker I/O in `sync/host/`, and
+  client state, board reconciliation and worker cache/network I/O in
+  `sync/client/`.
 - Shared domain helpers belong here when both core and UI need them.
 - If a UI feature needs to reconstruct runtime state, sync template-backed
   workspace metadata, or format panel/workspace domain labels, prefer adding a
@@ -266,6 +285,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   - `persistence`: runtime/config save glue
   - `undrawn`: `eframe::App::logic` background pass for hidden, minimized, or
     unpresented windows and bounded `TERMINAL_WAKE_PASS` proxy wakes
+  - `sync`: event-driven `SyncWake` polling, attention version updates, remote
+    panel creation forwarding, and the sync status pill
   - `view`: canvas pan/zoom state, coordinate transforms, and focus-to-bounds helpers
   - `workspace`: workspace frame orchestration and rename/drag UI, with
     paint/render/toolbar helpers split into `workspace/`
@@ -285,14 +306,16 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 ## File Size Policy
 
 The automated line-limit and `too_many_lines` suppression checks cover
-`horizon-browser-routines`, `horizon-core`,
-`horizon-terminal`, and `horizon-ui`; extracting a new crate is
+`horizon-browser-routines`, `horizon-core`, `horizon-relay`,
+`horizon-sync-protocol`, `horizon-terminal`, and `horizon-ui`; extracting a new crate is
 not an escape hatch for oversized modules.
 
 - Start splitting a Rust source file before it reaches roughly 600 lines.
 - CI fails non-test Rust source files above 1000 lines in:
   - `crates/horizon-browser-routines/src`
   - `crates/horizon-core/src`
+  - `crates/horizon-relay/src`
+  - `crates/horizon-sync-protocol/src`
   - `crates/horizon-terminal/src`
   - `crates/horizon-ui/src`
 - Inline `#[cfg(test)]` modules should stay at the end of the file; the line
