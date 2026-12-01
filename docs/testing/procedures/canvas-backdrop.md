@@ -159,24 +159,28 @@ fixture keeps its state in its own folder and touches no real Horizon home.
 
 ### 6.7 CB-7 — Empty board state
 
-1. Start the fixture with a fresh empty home (no workspaces or panels).
+1. Start the fixture with a fresh private home that has no workspaces and no
+   panels.
 
    Result: the empty-board canvas shows the sky, the glow, the horizon line and
-   the dots behind the empty-state card. The backdrop starts under the toolbar
+   the dots behind the Welcome start page. The backdrop starts under the toolbar
    and beside the sidebar.
 
 2. Resize the window.
 
-   Result: the horizon line keeps its share of the height of the canvas, and the
-   empty-state card stays centred over it.
+   Result: the horizon line keeps its share of the height of the canvas. The
+   Welcome start page stays in the horizontal middle of the canvas, up to its
+   maximum width. When the page fits in the canvas, it stays in the vertical
+   middle of the canvas. When the window is shorter than the page, the page
+   keeps its top space and scrolls.
 
 ## 7. Pass criteria
 
 - Both themes show the sky, the glow, the horizon line and the dots of sections
   6.1 and 6.2.
 - The horizon line stands at 72 percent of the canvas height, with a tolerance
-  of 3 points, in the root window, in a detached window and behind the
-  empty-board card, at every window size.
+  of 3 points, at every window size. This rule applies in the root window, in a
+  detached window and behind the Welcome start page.
 - A pan and a zoom move the dots and no part of the backdrop.
 - The Settings panel, the sidebar and the toolbar cut the backdrop at their own
   edges.

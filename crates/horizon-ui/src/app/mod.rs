@@ -1,7 +1,7 @@
 mod actions;
 mod answer_retries;
 mod attention;
-mod bootstrap;
+pub(crate) mod bootstrap;
 mod browser_cleanup;
 mod browser_close_requests;
 mod browser_connectors;
@@ -69,6 +69,7 @@ mod transcript_deletes;
 mod undrawn;
 pub(crate) mod util;
 mod view;
+mod welcome;
 mod work_resume;
 mod workspace;
 mod workspace_destination;
@@ -295,6 +296,7 @@ pub struct HorizonApp {
     pending_detached_window_position_restore: BTreeSet<String>,
     session_catalog: AgentSessionCatalog,
     session_pickup: session_pickup::SessionPickup,
+    welcome: welcome::WelcomeCache,
     startup_receiver: Option<Receiver<StartupBootstrapOutcome>>,
     pending_startup_runtime_state: Option<RuntimeState>,
     pending_startup_runtime_state_changed: bool,

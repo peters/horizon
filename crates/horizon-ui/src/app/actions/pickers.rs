@@ -31,8 +31,34 @@ impl HorizonApp {
         }
     }
 
+    pub(in crate::app) fn open_new_workspace_dir_picker(&mut self, ctx: &Context) {
+        self.dir_picker = Some(DirPicker::new(DirPickerPurpose::WorkspaceFolder));
+        ctx.request_repaint();
+    }
+
     fn execute_dir_picker_result(&mut self, ctx: &Context, path: Option<&PathBuf>, purpose: DirPickerPurpose) {
         match purpose {
+            DirPickerPurpose::WorkspaceFolder => {
+                let name = path.map_or_else(
+                    || format!("Workspace {}", self.board.workspaces.len() + 1),
+                    |folder| crate::app::session_pickup::folder_name(folder),
+                );
+                let workspace_id = self.create_workspace_visible(ctx, &name);
+                self.board
+                    .set_workspace_directory(workspace_id, path.map(PathBuf::as_path));
+                let mut options = self
+                    .presets
+                    .iter()
+                    .find(|preset| preset.kind == horizon_core::PanelKind::Shell)
+                    .map_or_else(horizon_core::PanelOptions::default, |preset| {
+                        preset_panel_options(preset, &self.template_config.browser)
+                    });
+                options.position = super::add_panel_position(&self.board, workspace_id, None);
+                match self.create_panel_with_options(options, workspace_id) {
+                    Ok(panel_id) => self.reveal_new_panel(ctx, workspace_id, panel_id),
+                    Err(error) => tracing::error!("failed to create panel: {error}"),
+                }
+            }
             DirPickerPurpose::NewWorkspace { canvas_pos, preset } => {
                 let name = format!("Workspace {}", self.board.workspaces.len() + 1);
                 let workspace_id = self.create_workspace_at_visible(ctx, &name, canvas_pos);

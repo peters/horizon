@@ -1,14 +1,15 @@
 ---
-applyTo: "crates/horizon-core/src/folder_id.rs,crates/horizon-core/src/session_pickup.rs,crates/horizon-core/src/session_pickup/**,crates/horizon-core/src/runtime_state/agent_sessions.rs,crates/horizon-core/src/runtime_state/agent_sessions/codex.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-ui/src/app/session_pickup.rs,crates/horizon-ui/src/app/session_pickup/**"
+applyTo: "crates/horizon-core/src/folder_id.rs,crates/horizon-core/src/session_pickup.rs,crates/horizon-core/src/session_pickup/**,crates/horizon-core/src/runtime_state/agent_sessions.rs,crates/horizon-core/src/runtime_state/agent_sessions/codex.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-ui/src/app/session_pickup.rs,crates/horizon-ui/src/app/session_pickup/**,crates/horizon-ui/src/app/welcome.rs,crates/horizon-ui/src/app/welcome/pickup.rs"
 ---
 
 # Agent session pickup boundary
 
 Read `docs/session-recovery.md` for how an agent panel binds to one session ID.
 
-This boundary covers the **Recent agent sessions** window of the toolbar Menu
-and the rows that `crates/horizon-core/src/session_pickup.rs` builds from local
-agent session stores.
+This boundary covers the **Recent agent sessions** window of the toolbar Menu,
+the **Pick up where you left off** section of the first start page, and the
+rows that `crates/horizon-core/src/session_pickup.rs` builds from local agent
+session stores.
 
 ## What is untrusted
 

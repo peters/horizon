@@ -96,6 +96,8 @@ pub(in crate::app) fn open_label(confirming: bool) -> &'static str {
 /// What a press of the person on the pickup asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app) enum PickupPress {
+    /// Open the modal window of the full list.
+    ShowAll,
     /// Open one row of one folder.
     Open { folder: usize, row: usize },
     /// Open the rows of one folder.
@@ -444,4 +446,40 @@ fn row_matches_tokens(folder: &PickupFolder, row: &PickupRow, tokens: &[String])
     tokens.iter().all(|token| {
         title.contains(token) || folder_name.contains(token) || parent.contains(token) || program.contains(token)
     })
+}
+
+/// The rows that `Open all` of `folder` opens.
+#[must_use]
+pub(in crate::app) fn open_all_rows(folder: &PickupFolder) -> Vec<PickupRow> {
+    let count = folder.open_all_count();
+    folder
+        .rows
+        .iter()
+        .filter(|row| row.state.opens() && !row.state.asks_first())
+        .take(count)
+        .cloned()
+        .collect()
+}
+
+/// The name of the workspace of `folder`: the name of the folder itself.
+#[must_use]
+pub(in crate::app) fn folder_name(folder: &std::path::Path) -> String {
+    folder
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| folder.display().to_string())
+}
+
+/// The line under the title of the window.
+#[must_use]
+pub(in crate::app) fn summary_line(is_empty: bool, folders: &[PickupFolder]) -> String {
+    if is_empty {
+        return "Newest first".to_string();
+    }
+    let rows = folders.iter().map(|folder| folder.rows.len()).sum::<usize>();
+    let folder_count = folders.len();
+    let sessions = if rows == 1 { "session" } else { "sessions" };
+    let places = if folder_count == 1 { "folder" } else { "folders" };
+    format!("{rows} {sessions} in {folder_count} {places} · Newest first")
 }

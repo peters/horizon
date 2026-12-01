@@ -33,7 +33,7 @@ pub(super) fn test_app_with_config_and_startup(
         config_path.clone(),
     );
     let ctx = Context::default();
-    let app = HorizonApp::new_with_egui_context(
+    let mut app = HorizonApp::new_with_egui_context(
         &ctx,
         config,
         config_path,
@@ -41,6 +41,7 @@ pub(super) fn test_app_with_config_and_startup(
         startup,
         input::ObservedKeyboardInputs::default(),
     );
+    app.session_pickup = super::session_pickup::SessionPickup::reading(temp.path().join("home"));
     (temp, ctx, app)
 }
 
