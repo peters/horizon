@@ -8,11 +8,13 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use egui::{Button, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, WidgetInfo, pos2};
 use horizon_core::browser::manifest::machine::MachinePanelPreset;
 use horizon_core::machine_watch::MachineWatchState;
-use horizon_core::{PanelId, PanelKind, RemoteHost, SshConnectionStatus};
+use horizon_core::machines_file::current_unix_millis;
+use horizon_core::{MachineFacts, PanelId, PanelKind, RemoteHost, SshConnectionStatus};
 
 use crate::theme;
 
@@ -31,6 +33,8 @@ const CARD_RADIUS: u8 = 10;
 const HOVER_ALPHA: u8 = 128;
 const NAME_SIZE: f32 = 12.5;
 const LINE_SIZE: f32 = 10.5;
+const LIVE_UPTIME_REPAINT_INTERVAL: Duration = Duration::from_secs(30);
+const MIN_NAME_WIDTH: f32 = 48.0;
 
 /// Live connection state summarized across all open SSH panels for one machine.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,6 +77,8 @@ pub(in crate::app) struct MachineSidebarRow {
     pub(in crate::app) name: String,
     pub(in crate::app) second_line: String,
     pub(in crate::app) price: Option<String>,
+    pub(in crate::app) tooltip_details: Option<String>,
+    pub(in crate::app) has_live_uptime: bool,
     pub(in crate::app) state: MachineState,
     pub(in crate::app) panel: Option<PanelId>,
 }
@@ -107,30 +113,33 @@ pub(super) fn machine_click(row: &MachineSidebarRow, actions: &mut SidebarAction
 impl HorizonApp {
     /// Collects sidebar rows for machines originating from `<horizon_home>/machines.json`.
     pub(super) fn sidebar_machine_rows(&self) -> Vec<MachineSidebarRow> {
+        self.sidebar_machine_rows_at(current_unix_millis())
+    }
+
+    pub(super) fn sidebar_machine_rows_at(&self, now_millis: i64) -> Vec<MachineSidebarRow> {
         self.remote_hosts_catalog
             .hosts
             .iter()
             .filter(|host| host.sources.machines_file)
-            .map(|host| self.build_machine_sidebar_row(host))
+            .map(|host| self.build_machine_sidebar_row(host, now_millis))
             .collect()
     }
 
-    fn build_machine_sidebar_row(&self, host: &RemoteHost) -> MachineSidebarRow {
+    fn build_machine_sidebar_row(&self, host: &RemoteHost, now_millis: i64) -> MachineSidebarRow {
         let (state, panel) = self.machine_connection_state(&host.label);
         let fallback_host = host.ssh_connection.display_label();
-        let second_line = host
-            .machine_facts
-            .as_ref()
-            .map_or_else(|| fallback_host.clone(), |facts| facts.second_line(&fallback_host));
-        let price = host
-            .machine_facts
-            .as_ref()
-            .and_then(horizon_core::MachineFacts::price_label);
+        let facts = host.machine_facts.as_ref();
+        let second_line = facts.map_or_else(|| fallback_host.clone(), |info| info.second_line(&fallback_host));
+        let price = facts.and_then(|info| info.status_badge(now_millis));
+        let has_live_uptime = facts.is_some_and(|info| info.started_at_millis.is_some());
+        let tooltip_details = facts.and_then(|info| machine_tooltip_details(info, &fallback_host, price.as_deref()));
 
         MachineSidebarRow {
             name: host.label.clone(),
             second_line,
             price,
+            tooltip_details,
+            has_live_uptime,
             state,
             panel,
         }
@@ -205,10 +214,36 @@ impl HorizonApp {
             let watch_state = watch_snapshot.machine(&row.name);
             render_sidebar_machine_row(ui, row, watch_state, open_sessions, &mut self.machine_forwards, actions);
         }
+        if rows.iter().any(|row| row.has_live_uptime) {
+            ui.ctx().request_repaint_after(LIVE_UPTIME_REPAINT_INTERVAL);
+        }
         if self.machine_forwards.has_open_prompt() && ui.ctx().egui_wants_keyboard_input() {
             self.terminal_keyboard_events.clear();
         }
     }
+}
+
+fn machine_tooltip_details(facts: &MachineFacts, fallback_host: &str, badge: Option<&str>) -> Option<String> {
+    if facts.task.is_none() && facts.started_at_millis.is_none() {
+        return None;
+    }
+    let mut lines = Vec::new();
+    if let Some(task) = facts.task.as_deref() {
+        lines.push(format!("Task: {task}"));
+    }
+    let spec = facts.spec_line(fallback_host);
+    if !spec.is_empty() {
+        lines.push(spec);
+    }
+    if let Some(badge) = badge {
+        match facts.price_label() {
+            Some(rate) if facts.started_at_millis.is_some() && badge != rate => {
+                lines.push(format!("{badge} ({rate})"));
+            }
+            _ => lines.push(badge.to_owned()),
+        }
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// Renders one machine row, its context menu, and its nested forward and `tmux` sub-rows.
@@ -237,7 +272,9 @@ fn render_sidebar_machine_row(
     );
     let spoken = format!("{}, {}", row.name, row.state.spoken());
     response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &spoken));
-    let tooltip = if name_elided || line_elided {
+    let tooltip = if let Some(details) = row.tooltip_details.as_deref() {
+        format!("{}\n{details}\n{}", row.name, row.state.spoken())
+    } else if name_elided || line_elided {
         format!("{}\n{}\n{}", row.name, row.second_line, row.state.spoken())
     } else {
         spoken
@@ -283,10 +320,11 @@ fn paint_machine_row(ui: &egui::Ui, card: Rect, row: &MachineSidebarRow) -> (boo
     let text_right = card.max.x - PADDING;
     let max_width = (text_right - text_left).max(1.0);
 
+    let badge_max = (max_width - MIN_NAME_WIDTH).max(1.0);
     let price = row
         .price
         .as_deref()
-        .map(|price| text::mono_line(ui, price, LINE_SIZE, theme::FG_SOFT(), max_width));
+        .map(|price| text::mono_line(ui, price, LINE_SIZE, theme::FG_SOFT(), badge_max));
     let price_width = price.as_ref().map_or(0.0, |galley| galley.size().x + 6.0);
     let name_width = (text_right - text_left - price_width).max(1.0);
 
@@ -445,6 +483,8 @@ mod tests {
                 size: size.map(str::to_owned),
                 place: place.map(str::to_owned),
                 price_per_hour: price.map(str::to_owned),
+                task: None,
+                started_at_millis: None,
             }),
         }
     }
@@ -521,6 +561,39 @@ mod tests {
     }
 
     #[test]
+    fn renders_live_uptime_accrued_cost_and_task_line_in_sidebar() {
+        let (_temp, mut app) = test_app();
+        let _ = app.board.create_workspace("Work");
+        let now_millis = 1_750_000_000_000_i64;
+        let started_24m_ago = now_millis - 24 * 60_000;
+        let mut host = registered_host("gpu-box", Some("NVIDIA A40"), Some("EU-SE-1"), Some("$0.59/h"));
+        let facts = host.machine_facts.as_mut().expect("facts");
+        facts.task = Some("Build release".to_owned());
+        facts.started_at_millis = Some(started_24m_ago);
+        app.remote_hosts_catalog = RemoteHostCatalog {
+            hosts: vec![host],
+            refreshed_at: None,
+        };
+
+        let rows = app.sidebar_machine_rows_at(now_millis);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].second_line, "Build release \u{00b7} NVIDIA A40");
+        assert_eq!(rows[0].price.as_deref(), Some("24m \u{00b7} $0.24"));
+        assert!(rows[0].has_live_uptime);
+        let details = rows[0].tooltip_details.as_deref().expect("tooltip details");
+        assert!(details.contains("Task: Build release"), "{details}");
+        assert!(details.contains("NVIDIA A40 \u{00b7} EU-SE-1"), "{details}");
+        assert!(details.contains("24m \u{00b7} $0.24 ($0.59/h)"), "{details}");
+
+        let ctx = egui::Context::default();
+        let texts = rendered_texts(&ctx, &mut app);
+        assert!(
+            texts.iter().any(|t| t == "Build release \u{00b7} NVIDIA A40"),
+            "{texts:?}"
+        );
+    }
+
+    #[test]
     fn renders_watched_tmux_session_sub_rows_beneath_registered_machine_row() {
         use horizon_core::machine_watch::{
             MachineWatchLink, MachineWatchSnapshot, MachineWatchState, WatchedAgent, WatchedAgentState, WatchedSession,
@@ -578,6 +651,8 @@ mod tests {
             name: "build-1".into(),
             second_line: "cx22 \u{00b7} fsn1".into(),
             price: None,
+            tooltip_details: None,
+            has_live_uptime: false,
             state: MachineState::Closed,
             panel: None,
         };
@@ -628,6 +703,8 @@ mod tests {
                 size: Some("NVIDIA A40".into()),
                 place: Some("EU-SE-1".into()),
                 price_per_hour: Some("$0.59/h".into()),
+                task: None,
+                started_at_millis: None,
             },
         )
         .expect("seed machines.json");

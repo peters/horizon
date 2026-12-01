@@ -18,11 +18,13 @@ checks, reconnect timers, sidebar actions, and `tmux` session cleanup.
 1. The file `<home>/machines.json` (`HorizonHome::machines_path`): its parent
    folder, file type, owner, permissions, byte length, and every JSON field
    (`name`, `host`, `user`, `port`, `identity_file`, `known_hosts_file`,
-   `folder`, `provider`, `size`, `place`, `price_per_hour`).
+   `folder`, `provider`, `size`, `place`, `price_per_hour`, `task`,
+   `started_at_millis`).
 2. Every input to the public `machine` MCP tool (`operation`, `name`, `host`,
    `user`, `port`, `identity_file`, `known_hosts_file`, `folder`, `provider`,
-   `size`, `place`, `price_per_hour`, `session`, `preset`, `place_workspace`)
-   and every file under `<runtime-root>/runtime/machine-requests/`.
+   `size`, `place`, `price_per_hour`, `task`, `started_at_millis`, `session`,
+   `preset`, `place_workspace`) and every file under
+   `<runtime-root>/runtime/machine-requests/`.
 3. Host aliases, usernames, and targets read from `~/.ssh/config`, Tailscale
    status output, the **Remote folder** field in the **Place** menu, and saved
    `WorkspacePlace` (machine and optional folder) or `SshConnection` records in
@@ -69,9 +71,14 @@ checks, reconnect timers, sidebar actions, and `tmux` session cleanup.
      session names to `[a-z0-9_-]+` and refuses `-` at index `0`.
      `extract_managed_tmux_session` accepts only `hz-` session names for
      cleanup.
-   - `validate_fact` limits `provider`, `size`, `place`, and `price_per_hour`
-     to `1..=MAX_FACT_CHARS` (`64`) printable characters with no control
-     characters. Port `0` is refused.
+   - `validate_fact` limits `provider`, `size`, `place`, `price_per_hour`, and
+     `task` to `1..=MAX_FACT_CHARS` (`64`) printable characters with no control
+     characters. Port `0` is refused. `validate_started_at_millis` refuses
+     non-positive timestamps in `machines.json`, while `RegisteredMachinePatch`
+     accepts `0` to clear `started_at_millis` and refuses negative values.
+     `parse_hourly_rate` accepts only finite non-negative numbers up to
+     `1_000_000.0` before computing accrued cost, and `format_uptime_millis`
+     clamps negative clock skew to `<1m`.
 3. **Private host-bound `machine` IPC and live-host routing.** Requests under
    `<runtime-root>/runtime/machine-requests/` require a `0700` owner-only folder
    on Unix, `0600` atomic temp-file writes, `O_NOFOLLOW | O_NONBLOCK` reads

@@ -84,28 +84,7 @@ pub enum MachineOperation {
     /// On an existing machine (case-insensitive `name` match), omitted optional
     /// fields keep their stored values and empty strings (`""`) clear optional
     /// string fields to `None`.
-    Set {
-        name: String,
-        host: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        user: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        port: Option<u16>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        identity_file: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        known_hosts_file: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        folder: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        provider: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        size: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        place: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        price_per_hour: Option<String>,
-    },
+    Set(Box<RegisteredMachinePatch>),
     /// Remove a registered machine from `<horizon_home>/machines.json`.
     Remove { name: String },
     /// List registered machines in `<horizon_home>/machines.json`.
@@ -129,42 +108,18 @@ impl MachineOperation {
     #[must_use]
     pub const fn operation_name(&self) -> &'static str {
         match self {
-            Self::Set { .. } => "set",
+            Self::Set(_) => "set",
             Self::Remove { .. } => "remove",
             Self::List => "list",
             Self::Open { .. } => "open",
         }
     }
 
-    /// Build a [`RegisteredMachinePatch`] from a `Set` operation.
+    /// Borrow the [`RegisteredMachinePatch`] from a `Set` operation.
     #[must_use]
     pub fn to_machine_patch(&self) -> Option<RegisteredMachinePatch> {
         match self {
-            Self::Set {
-                name,
-                host,
-                user,
-                port,
-                identity_file,
-                known_hosts_file,
-                folder,
-                provider,
-                size,
-                place,
-                price_per_hour,
-            } => Some(RegisteredMachinePatch {
-                name: name.clone(),
-                host: host.clone(),
-                user: user.clone(),
-                port: *port,
-                identity_file: identity_file.clone(),
-                known_hosts_file: known_hosts_file.clone(),
-                folder: folder.clone(),
-                provider: provider.clone(),
-                size: size.clone(),
-                place: place.clone(),
-                price_per_hour: price_per_hour.clone(),
-            }),
+            Self::Set(patch) => Some((**patch).clone()),
             Self::Remove { .. } | Self::List | Self::Open { .. } => None,
         }
     }
@@ -176,10 +131,8 @@ impl MachineOperation {
     /// Returns an error describing the first rejected field.
     pub fn validate(&self) -> crate::Result<()> {
         match self {
-            Self::Set { .. } => {
-                if let Some(patch) = self.to_machine_patch() {
-                    let _ = validate_registered_machine_patch(&patch)?;
-                }
+            Self::Set(patch) => {
+                let _ = validate_registered_machine_patch(patch)?;
                 Ok(())
             }
             Self::Remove { name } => {
@@ -314,14 +267,11 @@ pub fn execute_machines_file_operation(
     live_host_notified: bool,
 ) -> MachineOutcome {
     match operation {
-        MachineOperation::Set { .. } => {
-            let Some(patch) = operation.to_machine_patch() else {
-                return MachineOutcome::failed("set", "invalid_input", "missing machine payload", live_host_notified);
-            };
-            if let Err(error) = validate_registered_machine_patch(&patch) {
+        MachineOperation::Set(patch) => {
+            if let Err(error) = validate_registered_machine_patch(patch) {
                 return MachineOutcome::failed("set", "invalid_input", error.to_string(), live_host_notified);
             }
-            match upsert_registered_machine_patch(machines_path, &patch) {
+            match upsert_registered_machine_patch(machines_path, patch) {
                 Ok((machine, machines)) => MachineOutcome::set_ok(machine, machines, live_host_notified),
                 Err(error) => MachineOutcome::failed("set", "storage_error", error.to_string(), live_host_notified),
             }

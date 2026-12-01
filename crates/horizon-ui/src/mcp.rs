@@ -168,7 +168,7 @@ impl HorizonMcpServer {
 
     #[tool(
         name = "machine",
-        description = "Register, list, remove, and open remote SSH/tmux machines in Horizon without editing ~/.ssh/config. Operations: set(name,host,user?,port?,identity_file?,known_hosts_file?,folder?,provider?,size?,place?,price_per_hour?), remove(name), list, open(name,session?,preset?,folder?,place_workspace?). Updating an existing machine via set (case-insensitive name match) merges fields: omitting an optional field preserves its stored value, passing an empty string (\"\") clears an optional string field to unset, and omitting port preserves any stored port (port 0 is rejected). When a single live Horizon host runs in this Horizon home (or the caller runs inside a Horizon panel), set, remove, and list route to the live host to atomically update <horizon_home>/machines.json (0600) and refresh the sidebar Machines section immediately (live_host_notified: true); open focuses an existing SSH panel for the machine/session or opens a new tmux SSH panel in the active workspace (optional folder overrides the machine's default folder for that panel without mutating machines.json; when session is omitted, passing preset or folder opens a new panel instead of focusing an existing one; set place_workspace to true to place the workspace on that machine; preset defaults to shell and supports shell, claude, codex, open_code, agy, kilo_code, pi, grok; session must match [a-z0-9_-]+). When zero or multiple Horizon windows run, set, remove, and list execute atomically against <horizon_home>/machines.json directly (live_host_notified: false), while open refuses with host_unavailable or ambiguous_host. Never pass credentials or secrets; use per-machine SSH key paths and isolated known_hosts files."
+        description = "Register, list, remove, and open remote SSH/tmux machines in Horizon without editing ~/.ssh/config. Operations: set(name,host,user?,port?,identity_file?,known_hosts_file?,folder?,provider?,size?,place?,price_per_hour?,task?,started_at_millis?), remove(name), list, open(name,session?,preset?,folder?,place_workspace?). Updating an existing machine via set (case-insensitive name match) merges fields: omitting an optional field preserves its stored value, passing an empty string (\"\") clears an optional string field to unset, omitting port preserves any stored port (port 0 is rejected), and started_at_millis accepts Unix epoch milliseconds (omitting it on a new machine with price_per_hour or task stamps the current clock; omitting it on update preserves it; passing 0 clears it; negative values are rejected). When a single live Horizon host runs in this Horizon home (or the caller runs inside a Horizon panel), set, remove, and list route to the live host to atomically update <horizon_home>/machines.json (0600) and refresh the sidebar Machines section immediately (live_host_notified: true); open focuses an existing SSH panel for the machine/session or opens a new tmux SSH panel in the active workspace (optional folder overrides the machine's default folder for that panel without mutating machines.json; when session is omitted, passing preset or folder opens a new panel instead of focusing an existing one; set place_workspace to true to place the workspace on that machine; preset defaults to shell and supports shell, claude, codex, open_code, agy, kilo_code, pi, grok; session must match [a-z0-9_-]+). When zero or multiple Horizon windows run, set, remove, and list execute atomically against <horizon_home>/machines.json directly (live_host_notified: false), while open refuses with host_unavailable or ambiguous_host. Never pass credentials or secrets; use per-machine SSH key paths and isolated known_hosts files."
     )]
     async fn machine(&self, Parameters(input): Parameters<MachineOperation>) -> Result<Json<MachineOutcome>, String> {
         dispatch_machine_for(&self.caller, input).await.map(Json)
@@ -773,19 +773,18 @@ mod tests {
 
     #[cfg(unix)]
     fn sample_machine_set_op() -> MachineOperation {
-        MachineOperation::Set {
+        MachineOperation::Set(Box::new(horizon_core::machines_file::RegisteredMachinePatch {
             name: "gpu-box".into(),
             host: "203.0.113.10".into(),
             user: Some("root".into()),
             port: Some(22022),
-            identity_file: None,
-            known_hosts_file: None,
             folder: Some("/workspace".into()),
             provider: Some("RunPod".into()),
             size: Some("NVIDIA A40".into()),
             place: Some("EU-SE-1".into()),
             price_per_hour: Some("$0.59/h".into()),
-        }
+            ..horizon_core::machines_file::RegisteredMachinePatch::default()
+        }))
     }
 
     #[cfg(unix)]

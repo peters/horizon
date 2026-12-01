@@ -104,7 +104,7 @@ fn executes_offline_file_operations_and_refuses_open() {
 
     let set_outcome = execute_machines_file_operation(
         &machines_path,
-        &MachineOperation::Set {
+        &MachineOperation::Set(Box::new(crate::machines_file::RegisteredMachinePatch {
             name: "gpu-box".into(),
             host: "127.0.0.1".into(),
             user: Some("root".into()),
@@ -116,28 +116,32 @@ fn executes_offline_file_operations_and_refuses_open() {
             size: Some("NVIDIA A40".into()),
             place: Some("EU-SE-1".into()),
             price_per_hour: Some("$0.59/h".into()),
-        },
+            task: Some("PR 6: uptime".into()),
+            started_at_millis: Some(1_700_000_000_000),
+        })),
         false,
     );
     assert!(set_outcome.ok);
     assert!(!set_outcome.live_host_notified);
     assert_eq!(set_outcome.machine.as_ref().map(|m| m.name.as_str()), Some("gpu-box"));
+    assert_eq!(
+        set_outcome.machine.as_ref().and_then(|m| m.task.as_deref()),
+        Some("PR 6: uptime")
+    );
+    assert_eq!(
+        set_outcome.machine.as_ref().and_then(|m| m.started_at_millis),
+        Some(1_700_000_000_000)
+    );
     assert_eq!(set_outcome.machines.as_ref().map(Vec::len), Some(1));
 
-    // Partial set preserves omitted SSH key/port/facts while updating folder and clearing price_per_hour.
-    let partial_op = MachineOperation::Set {
+    // Partial set preserves omitted SSH key/port/facts/task/started_at_millis while updating folder and clearing price_per_hour.
+    let partial_op = MachineOperation::Set(Box::new(crate::machines_file::RegisteredMachinePatch {
         name: "GPU-BOX".into(),
         host: "127.0.0.1".into(),
-        user: None,
-        port: None,
-        identity_file: None,
-        known_hosts_file: None,
         folder: Some("/workspace/app".into()),
-        provider: None,
-        size: None,
-        place: None,
         price_per_hour: Some(String::new()),
-    };
+        ..crate::machines_file::RegisteredMachinePatch::default()
+    }));
     assert!(partial_op.validate().is_ok());
     let partial_outcome = execute_machines_file_operation(&machines_path, &partial_op, false);
     assert!(partial_outcome.ok, "{partial_outcome:?}");
@@ -154,6 +158,8 @@ fn executes_offline_file_operations_and_refuses_open() {
     assert_eq!(merged.size.as_deref(), Some("NVIDIA A40"));
     assert_eq!(merged.place.as_deref(), Some("EU-SE-1"));
     assert_eq!(merged.price_per_hour, None);
+    assert_eq!(merged.task.as_deref(), Some("PR 6: uptime"));
+    assert_eq!(merged.started_at_millis, Some(1_700_000_000_000));
 
     let list_outcome = execute_machines_file_operation(&machines_path, &MachineOperation::List, false);
     assert!(list_outcome.ok);

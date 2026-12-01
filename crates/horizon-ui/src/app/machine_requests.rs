@@ -143,7 +143,7 @@ impl HorizonApp {
 
         let caller_result = self.resolve_host_caller(&item.request.actor);
         match &item.request.operation {
-            MachineOperation::Set { .. } | MachineOperation::Remove { .. } | MachineOperation::List => {
+            MachineOperation::Set(_) | MachineOperation::Remove { .. } | MachineOperation::List => {
                 if matches!(caller_result, Err(HostCallerError::CallerUnavailable)) {
                     let outcome = MachineOutcome::failed(
                         op,
@@ -507,19 +507,18 @@ mod tests {
             &bridge,
             root.path(),
             identity,
-            MachineOperation::Set {
+            MachineOperation::Set(Box::new(horizon_core::machines_file::RegisteredMachinePatch {
                 name: "gpu-box".into(),
                 host: "127.0.0.1".into(),
                 user: Some("root".into()),
                 port: Some(1),
-                identity_file: None,
-                known_hosts_file: None,
                 folder: Some("/workspace".into()),
                 provider: Some("RunPod".into()),
                 size: Some("NVIDIA A40".into()),
                 place: Some("EU-SE-1".into()),
                 price_per_hour: Some("$0.59/h".into()),
-            },
+                ..horizon_core::machines_file::RegisteredMachinePatch::default()
+            })),
         );
         assert!(set_outcome.ok, "{set_outcome:?}");
         assert!(set_outcome.live_host_notified);
@@ -623,19 +622,18 @@ mod tests {
             &bridge,
             root.path(),
             identity,
-            MachineOperation::Set {
+            MachineOperation::Set(Box::new(horizon_core::machines_file::RegisteredMachinePatch {
                 name: "gpu-box".into(),
                 host: "127.0.0.1".into(),
                 user: Some("root".into()),
                 port: Some(1),
-                identity_file: None,
-                known_hosts_file: None,
                 folder: Some("/workspace".into()),
                 provider: Some("RunPod".into()),
                 size: Some("NVIDIA A40".into()),
                 place: Some("EU-SE-1".into()),
                 price_per_hour: Some("$0.59/h".into()),
-            },
+                ..horizon_core::machines_file::RegisteredMachinePatch::default()
+            })),
         );
         assert!(seeded.ok);
 
@@ -643,19 +641,13 @@ mod tests {
             &bridge,
             root.path(),
             identity,
-            MachineOperation::Set {
+            MachineOperation::Set(Box::new(horizon_core::machines_file::RegisteredMachinePatch {
                 name: "gpu-box".into(),
                 host: "127.0.0.1".into(),
-                user: None,
-                port: None,
-                identity_file: None,
-                known_hosts_file: None,
                 folder: Some("/workspace/repo".into()),
-                provider: None,
-                size: None,
-                place: None,
                 price_per_hour: Some(String::new()),
-            },
+                ..horizon_core::machines_file::RegisteredMachinePatch::default()
+            })),
         );
         assert!(partial.ok, "{partial:?}");
 
@@ -757,19 +749,14 @@ mod tests {
             bridge,
             root,
             identity,
-            MachineOperation::Set {
+            MachineOperation::Set(Box::new(horizon_core::machines_file::RegisteredMachinePatch {
                 name: name.into(),
                 host: "127.0.0.1".into(),
                 user: Some("root".into()),
                 port: Some(1),
-                identity_file: None,
-                known_hosts_file: None,
                 folder: Some(folder.into()),
-                provider: None,
-                size: None,
-                place: None,
-                price_per_hour: None,
-            },
+                ..horizon_core::machines_file::RegisteredMachinePatch::default()
+            })),
         );
         assert!(outcome.ok, "{outcome:?}");
     }

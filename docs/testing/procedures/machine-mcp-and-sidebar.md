@@ -70,7 +70,8 @@ Remote Hosts overlay adds and removes machines and that the sidebar
 
 1. Call the `machine` MCP tool on `<candidate> --browser-mcp` with the private
    home and `operation: "set"` for `gpu-box` (`NVIDIA A40`, `EU-SE-1`,
-   `$0.59/h`, loopback `host`, `port`, `identity_file`, and `known_hosts_file`).
+   `$0.59/h`, `task: "Build release"`, `started_at_millis` set 24 minutes in the
+   past, loopback `host`, `port`, `identity_file`, and `known_hosts_file`).
 
    Result: The tool returns `ok: true`, `live_host_notified: true`, and one
    entry in `machines`.
@@ -78,14 +79,16 @@ Remote Hosts overlay adds and removes machines and that the sidebar
 2. Examine `<home>/machines.json` and the sidebar in the candidate window.
 
    Result: `<home>/machines.json` has mode `0600`, and the sidebar shows
-   **MACHINES** with count `1`, `gpu-box`, `NVIDIA A40 · EU-SE-1`, `$0.59/h`,
-   and a muted outline status dot.
+   **MACHINES** with count `1`, `gpu-box`, `Build release · NVIDIA A40`,
+   `24m · $0.24`, and a muted outline status dot.
 
 3. Call `machine` with `operation: "set"`, `name: "gpu-box"`, loopback `host`,
-   `folder: "/tmp"`, and `price_per_hour: ""`.
+   `folder: "/tmp"`, `price_per_hour: ""`, `task: ""`, and
+   `started_at_millis: 0`.
 
-   Result: The tool returns `ok: true`, clears `price_per_hour`, sets `folder`
-   to `/tmp`, and keeps `identity_file`, `port`, and `NVIDIA A40 · EU-SE-1`.
+   Result: The tool returns `ok: true`, clears `price_per_hour`, `task`, and
+   `started_at_millis`, sets `folder` to `/tmp`, and keeps `identity_file`,
+   `port`, and `NVIDIA A40 · EU-SE-1`.
 
 ### 6.2 OPEN — Open a live SSH `tmux` panel and override `folder`
 
@@ -165,8 +168,9 @@ Remote Hosts overlay adds and removes machines and that the sidebar
 
 ## 7. Pass criteria
 
-- 6.1 shows **MACHINES** live in the sidebar, keeps omitted fields on a partial
-  `set` call, and clears `price_per_hour` when set to `""`.
+- 6.1 shows **MACHINES** live in the sidebar with live uptime, accrued cost,
+  and task text, keeps omitted fields on a partial `set` call, and clears
+  `price_per_hour`, `task`, and `started_at_millis` when set to `""` or `0`.
 - 6.2 opens a live SSH `tmux` panel, focuses the same panel on a repeat `open`
   call, and opens a new panel in `/var/tmp` when `folder` is set while
   `<home>/machines.json` stays unchanged.

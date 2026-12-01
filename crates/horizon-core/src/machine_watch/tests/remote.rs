@@ -23,6 +23,8 @@ fn sample_registered_machine() -> RegisteredMachine {
         size: Some("NVIDIA A40".to_owned()),
         place: Some("EU-SE-1".to_owned()),
         price_per_hour: Some("0.40 USD".to_owned()),
+        task: None,
+        started_at_millis: None,
     }
 }
 

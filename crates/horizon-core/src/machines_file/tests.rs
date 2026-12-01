@@ -1,10 +1,11 @@
 use std::path::Path;
 
 use super::{
-    MAX_REGISTERED_MACHINES, MachineFacts, RegisteredMachine, RegisteredMachinePatch, load_registered_machines,
-    merge_registered_machine, parse_registered_machines, posix_quote, remove_registered_machine,
-    save_registered_machines, upsert_registered_machine, upsert_registered_machine_patch, validate_local_ssh_path,
-    validate_machine_name, validate_remote_folder, validate_session_name, validate_ssh_host, validate_ssh_user,
+    MAX_REGISTERED_MACHINES, MachineFacts, RegisteredMachine, RegisteredMachinePatch, format_uptime_millis,
+    load_registered_machines, merge_registered_machine, parse_hourly_rate, parse_registered_machines, posix_quote,
+    remove_registered_machine, save_registered_machines, upsert_registered_machine, upsert_registered_machine_patch,
+    validate_local_ssh_path, validate_machine_name, validate_remote_folder, validate_session_name, validate_ssh_host,
+    validate_ssh_user,
 };
 
 fn sample_machine(name: &str, host: &str) -> RegisteredMachine {
@@ -20,6 +21,8 @@ fn sample_machine(name: &str, host: &str) -> RegisteredMachine {
         size: Some("NVIDIA A40".to_owned()),
         place: Some("EU-SE-1".to_owned()),
         price_per_hour: Some("$0.59/h".to_owned()),
+        task: None,
+        started_at_millis: None,
     }
 }
 
@@ -109,9 +112,35 @@ fn machine_facts_formats_second_line_and_price() {
         size: Some("NVIDIA A40".into()),
         place: Some("EU-SE-1".into()),
         price_per_hour: Some("$0.59/h".into()),
+        task: None,
+        started_at_millis: None,
     };
     assert_eq!(full.second_line("127.0.0.1"), "NVIDIA A40 \u{00b7} EU-SE-1");
     assert_eq!(full.price_label().as_deref(), Some("$0.59/h"));
+    assert_eq!(full.status_badge(1_750_000_000_000).as_deref(), Some("$0.59/h"));
+
+    let tasked = MachineFacts {
+        task: Some("PR 6: uptime".into()),
+        started_at_millis: Some(1_750_000_000_000 - 24 * 60_000),
+        ..full
+    };
+    assert_eq!(tasked.second_line("127.0.0.1"), "PR 6: uptime \u{00b7} NVIDIA A40");
+    assert_eq!(tasked.spec_line("127.0.0.1"), "NVIDIA A40 \u{00b7} EU-SE-1");
+    assert_eq!(
+        tasked.status_badge(1_750_000_000_000).as_deref(),
+        Some("24m \u{00b7} $0.24")
+    );
+    assert_eq!(format_uptime_millis(-500), "<1m");
+    assert_eq!(format_uptime_millis(59_999), "<1m");
+    assert_eq!(format_uptime_millis(60_000), "1m");
+    assert_eq!(format_uptime_millis(72 * 60_000), "1h 12m");
+    assert_eq!(format_uptime_millis(120 * 60_000), "2h");
+    assert_eq!(format_uptime_millis((24 + 3) * 60 * 60_000), "1d 3h");
+    assert_eq!(parse_hourly_rate("$0.59/h"), Some(("$", 0.59)));
+    assert_eq!(parse_hourly_rate("€0.42/hr"), Some(("€", 0.42)));
+    assert_eq!(parse_hourly_rate("0.59"), Some(("", 0.59)));
+    assert_eq!(parse_hourly_rate("-$0.59/h"), None);
+    assert_eq!(parse_hourly_rate("free"), None);
 
     let size_only = MachineFacts {
         size: Some("cx22".into()),
@@ -216,6 +245,8 @@ fn rejects_exceeding_max_registered_machines_and_max_file_bytes() {
             size: None,
             place: None,
             price_per_hour: None,
+            task: None,
+            started_at_millis: None,
         })
         .collect();
     save_registered_machines(&path, &max_list).expect("exactly MAX_REGISTERED_MACHINES");
@@ -232,6 +263,8 @@ fn rejects_exceeding_max_registered_machines_and_max_file_bytes() {
         size: None,
         place: None,
         price_per_hour: None,
+        task: None,
+        started_at_millis: None,
     };
     assert!(upsert_registered_machine(&path, extra).is_err());
 
@@ -250,6 +283,8 @@ fn rejects_exceeding_max_registered_machines_and_max_file_bytes() {
             size: Some("Size".to_owned()),
             place: Some("Place".to_owned()),
             price_per_hour: Some("$1.00/h".to_owned()),
+            task: None,
+            started_at_millis: None,
         })
         .collect();
     assert!(save_registered_machines(&path, &bloated).is_err());
@@ -347,10 +382,15 @@ fn patch_upsert_preserves_omitted_fields_and_updates_specified_fields() {
             size: Some("NVIDIA A40".to_owned()),
             place: Some("EU-SE-1".to_owned()),
             price_per_hour: Some("$0.59/h".to_owned()),
+            task: Some("Run CI suite".to_owned()),
+            started_at_millis: None,
         },
     )
     .expect("initial patch insert");
     assert_eq!(inserted.folder, None);
+    assert_eq!(inserted.task.as_deref(), Some("Run CI suite"));
+    let auto_started = inserted.started_at_millis.expect("auto-stamped started_at_millis");
+    assert!(auto_started > 0);
     assert_eq!(list.len(), 1);
 
     let (updated, after_partial) = upsert_registered_machine_patch(
@@ -367,6 +407,8 @@ fn patch_upsert_preserves_omitted_fields_and_updates_specified_fields() {
             size: None,
             place: None,
             price_per_hour: None,
+            task: None,
+            started_at_millis: None,
         },
     )
     .expect("partial update");
@@ -385,13 +427,18 @@ fn patch_upsert_preserves_omitted_fields_and_updates_specified_fields() {
     assert_eq!(updated.size.as_deref(), Some("NVIDIA A40"));
     assert_eq!(updated.place.as_deref(), Some("EU-SE-1"));
     assert_eq!(updated.price_per_hour.as_deref(), Some("$0.59/h"));
+    assert_eq!(updated.task.as_deref(), Some("Run CI suite"));
+    assert_eq!(updated.started_at_millis, Some(auto_started));
 }
 
 #[test]
 fn patch_upsert_clears_empty_strings_and_rejects_invalid_values() {
     let temp = tempfile::tempdir().expect("tempdir");
     let path = temp.path().join("machines.json");
-    upsert_registered_machine(&path, sample_machine("gpu-box", "203.0.113.11")).expect("seed");
+    let mut seeded = sample_machine("gpu-box", "203.0.113.11");
+    seeded.task = Some("Build release".to_owned());
+    seeded.started_at_millis = Some(1_750_000_000_000);
+    upsert_registered_machine(&path, seeded).expect("seed");
 
     let (cleared, _) = upsert_registered_machine_patch(
         &path,
@@ -407,9 +454,11 @@ fn patch_upsert_clears_empty_strings_and_rejects_invalid_values() {
             size: Some(String::new()),
             place: Some(String::new()),
             price_per_hour: Some(String::new()),
+            task: Some(String::new()),
+            started_at_millis: Some(0),
         },
     )
-    .expect("clear optional string fields");
+    .expect("clear optional fields");
     assert_eq!(cleared.user, None);
     assert_eq!(cleared.port, Some(22022));
     assert_eq!(cleared.identity_file, None);
@@ -419,6 +468,8 @@ fn patch_upsert_clears_empty_strings_and_rejects_invalid_values() {
     assert_eq!(cleared.size, None);
     assert_eq!(cleared.place, None);
     assert_eq!(cleared.price_per_hour, None);
+    assert_eq!(cleared.task, None);
+    assert_eq!(cleared.started_at_millis, None);
     assert_eq!(
         load_registered_machines(&path).expect("reload cleared"),
         vec![cleared.clone()]
@@ -430,15 +481,8 @@ fn patch_upsert_clears_empty_strings_and_rejects_invalid_values() {
             &RegisteredMachinePatch {
                 name: "gpu-box".to_owned(),
                 host: "203.0.113.11".to_owned(),
-                user: None,
-                port: None,
-                identity_file: None,
-                known_hosts_file: None,
-                folder: None,
                 provider: Some("   ".to_owned()),
-                size: None,
-                place: None,
-                price_per_hour: None,
+                ..RegisteredMachinePatch::default()
             },
         )
         .is_err()
@@ -449,15 +493,20 @@ fn patch_upsert_clears_empty_strings_and_rejects_invalid_values() {
             &RegisteredMachinePatch {
                 name: "gpu-box".to_owned(),
                 host: "203.0.113.11".to_owned(),
-                user: None,
                 port: Some(0),
-                identity_file: None,
-                known_hosts_file: None,
-                folder: None,
-                provider: None,
-                size: None,
-                place: None,
-                price_per_hour: None,
+                ..RegisteredMachinePatch::default()
+            },
+        )
+        .is_err()
+    );
+    assert!(
+        upsert_registered_machine_patch(
+            &path,
+            &RegisteredMachinePatch {
+                name: "gpu-box".to_owned(),
+                host: "203.0.113.11".to_owned(),
+                started_at_millis: Some(-1),
+                ..RegisteredMachinePatch::default()
             },
         )
         .is_err()
