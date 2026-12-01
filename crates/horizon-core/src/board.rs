@@ -309,6 +309,28 @@ impl Board {
         self.panels.iter().filter_map(Panel::watched_agent_panel).collect()
     }
 
+    /// Whether `id` requires an off-UI-thread `WorkStore` or live-PID session check
+    /// before its terminal process is restarted.
+    #[must_use]
+    pub fn panel_needs_restart_session_sync(&self, id: PanelId) -> bool {
+        self.panel(id).is_some_and(Panel::needs_restart_session_sync)
+    }
+
+    /// Snapshots all watched agent panels plus any exited `target_ids` that still
+    /// hold a `WorkStore` launch token, without performing file or process I/O.
+    #[must_use]
+    pub fn restart_sync_panels(&self, target_ids: &[PanelId]) -> Vec<crate::agent_work::WatchedAgentPanel> {
+        let mut panels = self.watched_agent_panels();
+        for target_id in target_ids {
+            if panels.iter().all(|entry| entry.panel_id != *target_id)
+                && let Some(watched) = self.panel(*target_id).and_then(Panel::restart_watched_agent_panel)
+            {
+                panels.push(watched);
+            }
+        }
+        panels
+    }
+
     /// Synchronizes a live panel's session binding when a lifecycle hook record
     /// authenticated by that launch's `owner_token` reports an in-process
     /// session change (such as `/clear`).
@@ -339,6 +361,15 @@ impl Board {
         foreign_claude_sessions: &HashSet<String>,
     ) -> bool {
         self.apply_reconciled_sessions_batch(sessions, foreign_claude_sessions, true)
+    }
+
+    /// Applies off-UI-thread session observations collected for panels queued to restart.
+    pub fn apply_reconciled_sessions_for_restart(
+        &mut self,
+        sessions: &[crate::agent_work::ReconciledPanelSession],
+        foreign_claude_sessions: &HashSet<String>,
+    ) -> bool {
+        self.apply_reconciled_sessions_batch(sessions, foreign_claude_sessions, false)
     }
 
     /// Folds pre-teardown live-PID and `WorkStore` session observations captured by
@@ -387,38 +418,6 @@ impl Board {
     }
 
     fn sync_panel_work_session_from_store(&mut self, id: PanelId) -> bool {
-        if let Some((probe, home)) = self
-            .panel(id)
-            .and_then(|panel| Some((panel.live_claude_probe()?, panel.work_user_home()?)))
-        {
-            let all_probes: Vec<_> = self.panels.iter().filter_map(Panel::live_claude_probe).collect();
-            let snapshot = crate::runtime_state::snapshot_live_claude_sessions_in(&home, &all_probes);
-            if let Some((_, live_sid)) = snapshot
-                .panel_sessions
-                .iter()
-                .find(|(local_id, _)| *local_id == probe.local_id)
-                && !snapshot.foreign_session_ids.contains(live_sid)
-            {
-                let now = crate::panel::current_unix_millis();
-                if let Some(owner) = self
-                    .panel(id)
-                    .and_then(Panel::terminal)
-                    .and_then(|terminal| terminal.work_owner.as_deref())
-                {
-                    let _ = owner.reconcile_live_session(PanelKind::Claude, live_sid, now);
-                }
-                return self.apply_unique_observed_work_session(id, PanelKind::Claude, live_sid, now, true);
-            }
-            if let Some((kind, (session_id, updated_at))) = self
-                .panel(id)
-                .and_then(|panel| Some((panel.kind, panel.observed_work_session_from_store()?)))
-                && !snapshot.foreign_session_ids.contains(&session_id)
-                && !snapshot.panel_sessions.iter().any(|(_, sid)| sid == &session_id)
-            {
-                return self.apply_unique_observed_work_session(id, kind, &session_id, updated_at, true);
-            }
-            return false;
-        }
         let Some((kind, (session_id, updated_at))) = self
             .panel(id)
             .and_then(|panel| Some((panel.kind, panel.observed_work_session_from_store()?)))
@@ -467,6 +466,24 @@ impl Board {
             ));
         }
         let _ = self.sync_panel_work_session_from_store(id);
+        self.restart_panel_presynced(id)
+    }
+
+    /// Restarts `id` without reading `WorkStore` or live session registries on
+    /// the calling thread, for UI callers that already reconciled off-thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `id` belongs to a managed cloud group or the new
+    /// terminal cannot be spawned.
+    pub fn restart_panel_presynced(&mut self, id: PanelId) -> Result<()> {
+        if self.panel(id).is_some_and(|panel| {
+            crate::runtime_state::cloud_groups::managed_member(&self.cloud_groups, &panel.local_id)
+        }) {
+            return Err(Error::Config(
+                "Reconnect the cloud to attach to its existing remote session".into(),
+            ));
+        }
         let panel = self
             .panels
             .iter_mut()

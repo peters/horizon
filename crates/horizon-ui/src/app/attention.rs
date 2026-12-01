@@ -40,6 +40,12 @@ enum AttentionJob {
         panels: Vec<WatchedAgentPanel>,
         wake: egui::Context,
     },
+    PrepareRestart {
+        generation: u64,
+        target_ids: Vec<PanelId>,
+        panels: Vec<WatchedAgentPanel>,
+        wake: egui::Context,
+    },
     Forget(String),
     ResetCache,
 }
@@ -51,6 +57,13 @@ struct AttentionResult {
     foreign_claude_sessions: HashSet<String>,
 }
 
+pub(in crate::app) struct RestartSyncResult {
+    pub generation: u64,
+    pub target_ids: Vec<PanelId>,
+    pub sessions: Vec<ReconciledPanelSession>,
+    pub foreign_claude_sessions: HashSet<String>,
+}
+
 /// The attention states of the agent panels, the worker that reads their
 /// ledgers, and the look of the person.
 #[derive(Default)]
@@ -59,6 +72,8 @@ pub(in crate::app) struct AttentionState {
     worker: Option<AttentionWorker>,
     generation: u64,
     watched_panels: Vec<WatchedAgentPanel>,
+    pending_restarts: HashSet<PanelId>,
+    rebound_restarts: HashSet<PanelId>,
     indicator_checked_at: Option<Instant>,
     in_flight: bool,
     focused: Option<PanelId>,
@@ -88,6 +103,8 @@ impl AttentionState {
         self.states = AttentionBoard::default();
         self.generation = self.generation.wrapping_add(1);
         self.watched_panels.clear();
+        self.pending_restarts.clear();
+        self.rebound_restarts.clear();
         self.indicator_checked_at = None;
         self.in_flight = false;
         self.focused = None;
@@ -97,6 +114,68 @@ impl AttentionState {
         self.count_change();
         if let Some(worker) = &self.worker {
             let _ = worker.jobs.send(AttentionJob::ResetCache);
+        }
+    }
+
+    pub(in crate::app) fn has_pending_restart(&self, id: PanelId) -> bool {
+        self.pending_restarts.contains(&id)
+    }
+
+    pub(in crate::app) fn cancel_restart(&mut self, id: PanelId) {
+        self.pending_restarts.remove(&id);
+        self.rebound_restarts.remove(&id);
+    }
+
+    pub(in crate::app) fn mark_rebound_restart(&mut self, id: PanelId) {
+        self.pending_restarts.remove(&id);
+        self.rebound_restarts.insert(id);
+    }
+
+    pub(in crate::app) fn take_rebound_restart(&mut self, id: PanelId) -> bool {
+        self.rebound_restarts.remove(&id)
+    }
+
+    pub(in crate::app) fn take_still_pending_restart(&mut self, id: PanelId) -> bool {
+        self.pending_restarts.remove(&id)
+    }
+
+    pub(in crate::app) fn prepare_restart(
+        &mut self,
+        target_ids: Vec<PanelId>,
+        panels: Vec<WatchedAgentPanel>,
+        wake: egui::Context,
+    ) -> bool {
+        let Some(worker) = &self.worker else {
+            return false;
+        };
+        if !worker.prepare_restart(self.generation, target_ids.clone(), panels, wake) {
+            return false;
+        }
+        self.pending_restarts.extend(target_ids);
+        true
+    }
+
+    pub(in crate::app) fn take_prepared_restarts(&mut self) -> (Vec<RestartSyncResult>, Vec<PanelId>) {
+        let Some(worker) = &self.worker else {
+            return (Vec::new(), Vec::new());
+        };
+        let mut ready = Vec::new();
+        loop {
+            match worker.take_restart() {
+                Ok(Some(result)) => {
+                    if result.generation == self.generation {
+                        ready.push(result);
+                    }
+                }
+                Ok(None) => return (ready, Vec::new()),
+                Err(()) => {
+                    tracing::warn!("the attention worker ended while preparing a panel restart");
+                    self.worker = None;
+                    self.in_flight = false;
+                    let fallback = self.pending_restarts.drain().collect();
+                    return (ready, fallback);
+                }
+            }
         }
     }
 
@@ -141,6 +220,7 @@ impl AttentionState {
 struct AttentionWorker {
     jobs: Sender<AttentionJob>,
     reads: Receiver<AttentionResult>,
+    restarts: Receiver<RestartSyncResult>,
 }
 
 impl AttentionWorker {
@@ -149,11 +229,16 @@ impl AttentionWorker {
         let user_home = user_home_for_horizon_root(home);
         let (jobs, received) = channel::<AttentionJob>();
         let (reads, read) = channel::<AttentionResult>();
+        let (restart_tx, restarts) = channel::<RestartSyncResult>();
         let spawned = std::thread::Builder::new()
             .name("agent-attention".into())
-            .spawn(move || run_worker(&store, user_home.as_deref(), &received, &reads));
+            .spawn(move || run_worker(&store, user_home.as_deref(), &received, &reads, &restart_tx));
         match spawned {
-            Ok(_) => Some(Self { jobs, reads: read }),
+            Ok(_) => Some(Self {
+                jobs,
+                reads: read,
+                restarts,
+            }),
             Err(error) => {
                 tracing::warn!(%error, "the attention read of the agent panels runs on no worker");
                 None
@@ -171,6 +256,23 @@ impl AttentionWorker {
             .is_ok()
     }
 
+    fn prepare_restart(
+        &self,
+        generation: u64,
+        target_ids: Vec<PanelId>,
+        panels: Vec<WatchedAgentPanel>,
+        wake: egui::Context,
+    ) -> bool {
+        self.jobs
+            .send(AttentionJob::PrepareRestart {
+                generation,
+                target_ids,
+                panels,
+                wake,
+            })
+            .is_ok()
+    }
+
     fn forget(&self, local_id: String) {
         let _ = self.jobs.send(AttentionJob::Forget(local_id));
     }
@@ -178,6 +280,14 @@ impl AttentionWorker {
     fn take(&self) -> Result<Option<AttentionResult>, ()> {
         match self.reads.try_recv() {
             Ok(read) => Ok(Some(read)),
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => Err(()),
+        }
+    }
+
+    fn take_restart(&self) -> Result<Option<RestartSyncResult>, ()> {
+        match self.restarts.try_recv() {
+            Ok(result) => Ok(Some(result)),
             Err(TryRecvError::Empty) => Ok(None),
             Err(TryRecvError::Disconnected) => Err(()),
         }
@@ -243,11 +353,37 @@ fn poll_watched(
     true
 }
 
+fn handle_prepare_restart(
+    store: &WorkStore,
+    user_home: Option<&Path>,
+    generation: u64,
+    target_ids: Vec<PanelId>,
+    panels: &[WatchedAgentPanel],
+    wake: &egui::Context,
+    restart_tx: &Sender<RestartSyncResult>,
+) -> bool {
+    let poll = poll_watched_agent_panels(store, user_home, panels);
+    if restart_tx
+        .send(RestartSyncResult {
+            generation,
+            target_ids,
+            sessions: poll.sessions,
+            foreign_claude_sessions: poll.foreign_claude_sessions,
+        })
+        .is_err()
+    {
+        return false;
+    }
+    wake.request_repaint();
+    true
+}
+
 fn run_worker(
     store: &WorkStore,
     user_home: Option<&Path>,
     received: &Receiver<AttentionJob>,
     reads: &Sender<AttentionResult>,
+    restart_tx: &Sender<RestartSyncResult>,
 ) {
     let user_home: Option<PathBuf> = user_home.map(Path::to_path_buf);
     let mut cache = WorkerCache::default();
@@ -283,6 +419,24 @@ fn run_worker(
                     return;
                 }
                 watched = Some(board);
+            }
+            Some(AttentionJob::PrepareRestart {
+                generation,
+                target_ids,
+                panels,
+                wake,
+            }) => {
+                if !handle_prepare_restart(
+                    store,
+                    user_home.as_deref(),
+                    generation,
+                    target_ids,
+                    &panels,
+                    &wake,
+                    restart_tx,
+                ) {
+                    return;
+                }
             }
             Some(AttentionJob::Forget(local_id)) => {
                 cache.ledgers.remove(&local_id);

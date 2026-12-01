@@ -294,10 +294,21 @@ fn resolve_live_panel_sessions_from_dir(
         return snapshot;
     };
 
+    let fallback_cwd = probes
+        .iter()
+        .any(|probe| probe.expected_cwd.is_none())
+        .then(|| std::env::current_dir().ok())
+        .flatten();
     let mut active_roots: HashMap<u32, usize> = HashMap::new();
     let mut probe_folders: Vec<Option<PathBuf>> = Vec::with_capacity(probes.len());
     for (index, probe) in probes.iter().enumerate() {
-        probe_folders.push(probe.expected_cwd.as_deref().map(crate::folder_id::folder_identity));
+        probe_folders.push(
+            probe
+                .expected_cwd
+                .as_deref()
+                .or(fallback_cwd.as_deref())
+                .map(crate::folder_id::folder_identity),
+        );
         if probe.process.pid == 0 {
             continue;
         }

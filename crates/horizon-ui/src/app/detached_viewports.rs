@@ -476,7 +476,7 @@ impl HorizonApp {
             }
         }
 
-        self.apply_panel_transitions();
+        self.apply_panel_transitions(ctx);
         self.apply_pending_workspace_changes();
     }
 

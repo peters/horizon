@@ -209,15 +209,16 @@ impl HorizonApp {
 
     pub(super) fn queue_panel_restart(&mut self, panel_id: PanelId) {
         self.reconnects.cancel(panel_id);
-        if !self.panels_to_restart.contains(&panel_id) {
+        if !self.panels_to_restart.contains(&panel_id) && !self.attention.has_pending_restart(panel_id) {
             self.panels_to_restart.push(panel_id);
         }
     }
 
     #[profiling::function]
-    pub(super) fn apply_panel_transitions(&mut self) {
+    pub(super) fn apply_panel_transitions(&mut self, ctx: &Context) {
         let panels_to_close = std::mem::take(&mut self.panels_to_close);
         for panel_id in panels_to_close {
+            self.attention.cancel_restart(panel_id);
             self.close_panel(panel_id);
             self.panel_screen_rects.remove(&panel_id);
             self.terminal_body_screen_rects.remove(&panel_id);
@@ -228,15 +229,69 @@ impl HorizonApp {
                 self.clear_panel_rename();
             }
         }
+
+        self.drain_prepared_panel_restarts();
+
         let panels_to_restart = std::mem::take(&mut self.panels_to_restart);
+        let mut sync_targets = Vec::new();
         for panel_id in panels_to_restart {
-            if let Err(error) = self.board.restart_panel(panel_id) {
-                tracing::error!(panel_id = panel_id.0, %error, "failed to restart panel");
+            if self.attention.take_rebound_restart(panel_id) || !self.board.panel_needs_restart_session_sync(panel_id) {
+                self.finish_panel_restart(panel_id);
             } else {
-                self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
-                self.panel_render_caches.browser_ui_state.remove(&panel_id);
-                self.panel_render_caches.device_ui_state.remove(&panel_id);
+                sync_targets.push(panel_id);
             }
+        }
+        if !sync_targets.is_empty() {
+            let watched = self.board.restart_sync_panels(&sync_targets);
+            if !self
+                .attention
+                .prepare_restart(sync_targets.clone(), watched, ctx.clone())
+            {
+                for panel_id in sync_targets {
+                    self.finish_panel_restart(panel_id);
+                }
+            }
+        }
+    }
+
+    fn drain_prepared_panel_restarts(&mut self) {
+        let (ready, fallback) = self.attention.take_prepared_restarts();
+        for batch in ready {
+            let active_targets: Vec<PanelId> = batch
+                .target_ids
+                .into_iter()
+                .filter(|panel_id| self.attention.take_still_pending_restart(*panel_id))
+                .collect();
+            if active_targets.is_empty() {
+                continue;
+            }
+            let sessions: Vec<_> = batch
+                .sessions
+                .into_iter()
+                .filter(|entry| active_targets.contains(&entry.panel_id))
+                .collect();
+            if self
+                .board
+                .apply_reconciled_sessions_for_restart(&sessions, &batch.foreign_claude_sessions)
+            {
+                self.mark_runtime_dirty();
+            }
+            for panel_id in active_targets {
+                self.finish_panel_restart(panel_id);
+            }
+        }
+        for panel_id in fallback {
+            self.finish_panel_restart(panel_id);
+        }
+    }
+
+    fn finish_panel_restart(&mut self, panel_id: PanelId) {
+        if let Err(error) = self.board.restart_panel_presynced(panel_id) {
+            tracing::error!(panel_id = panel_id.0, %error, "failed to restart panel");
+        } else {
+            self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
+            self.panel_render_caches.browser_ui_state.remove(&panel_id);
+            self.panel_render_caches.device_ui_state.remove(&panel_id);
         }
     }
 
@@ -452,6 +507,141 @@ mod tests {
         app.finalize_frame(&ctx, false, 0, 0);
 
         assert!(repaint_requests.load(Ordering::Relaxed) > 0);
+    }
+
+    #[cfg(unix)]
+    fn write_fake_claude_restart_script(
+        script: &std::path::Path,
+        pid_file: &std::path::Path,
+        launches_log: &std::path::Path,
+        sessions_dir: &std::path::Path,
+    ) {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::write(
+            script,
+            format!(
+                "#!/bin/sh\npid=$$\nprintf '%s\\n' \"$*\" >> \"{}\"\necho \"$pid\" > \"{}\"\nsleep 30 &\nchild=$!\ntrap 'rm -f \"{}/$pid.json\"; kill \"$child\" 2>/dev/null; exit 0' HUP TERM INT EXIT\nwait \"$child\"\n",
+                launches_log.display(),
+                pid_file.display(),
+                sessions_dir.display()
+            ),
+        )
+        .expect("write script");
+        std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).expect("chmod script");
+    }
+
+    #[cfg(unix)]
+    fn wait_for_pid_file(pid_file: &std::path::Path) -> u32 {
+        use std::time::{Duration, Instant};
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !pid_file.is_file() {
+            assert!(Instant::now() < deadline, "fake claude did not write pid file");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::read_to_string(pid_file)
+            .expect("pid")
+            .trim()
+            .parse()
+            .expect("u32")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn queued_panel_restart_reconciles_live_claude_session_off_ui_thread_and_preserves_explicit_rebind() {
+        use std::time::{Duration, Instant};
+
+        use horizon_core::{AgentSessionBinding, PanelKind, PanelOptions, PanelResume};
+
+        let ctx = Context::default();
+        let (temp, mut app) = test_app();
+        let repo = temp.path().join("repo");
+        let sessions_dir = temp.path().join(".claude/sessions");
+        std::fs::create_dir_all(&repo).expect("repo");
+        std::fs::create_dir_all(&sessions_dir).expect("sessions");
+
+        let repaint_requests = Arc::new(AtomicUsize::new(0));
+        let repaint_cb = Arc::clone(&repaint_requests);
+        ctx.set_request_repaint_callback(move |_| {
+            repaint_cb.fetch_add(1, Ordering::Relaxed);
+        });
+
+        let pid_file = temp.path().join("claude.pid");
+        let launches_log = temp.path().join("launches.log");
+        let script = temp.path().join("fake-claude.sh");
+        write_fake_claude_restart_script(&script, &pid_file, &launches_log, &sessions_dir);
+
+        let s_old = "00000000-0000-0000-0000-000000000111";
+        let s_new = "00000000-0000-0000-0000-000000000222";
+        let s_switched = "00000000-0000-0000-0000-000000000333";
+        let ws_id = app.board.create_workspace("alpha");
+        let panel_id = app
+            .board
+            .create_panel(
+                PanelOptions {
+                    kind: PanelKind::Claude,
+                    command: Some(script.display().to_string()),
+                    cwd: Some(repo.clone()),
+                    resume: PanelResume::Session {
+                        session_id: s_old.into(),
+                    },
+                    session_binding: Some(AgentSessionBinding::new(
+                        PanelKind::Claude,
+                        s_old.into(),
+                        Some(repo.display().to_string()),
+                        None,
+                        Some(1),
+                    )),
+                    ..PanelOptions::default()
+                },
+                ws_id,
+            )
+            .expect("create claude panel");
+
+        let child_pid = wait_for_pid_file(&pid_file);
+        std::fs::remove_file(&pid_file).expect("clear pid file");
+        std::fs::write(
+            sessions_dir.join(format!("{child_pid}.json")),
+            serde_json::json!({"pid": child_pid, "sessionId": s_new, "cwd": repo}).to_string(),
+        )
+        .expect("write live entry");
+
+        // Frame 1 hands off pre-restart reconciliation to AttentionWorker without blocking.
+        app.queue_panel_restart(panel_id);
+        app.apply_panel_transitions(&ctx);
+        assert!(app.attention.has_pending_restart(panel_id));
+
+        let sync_deadline = Instant::now() + Duration::from_secs(5);
+        while app.attention.has_pending_restart(panel_id) {
+            assert!(Instant::now() < sync_deadline, "off-thread restart did not complete");
+            std::thread::sleep(Duration::from_millis(10));
+            app.apply_panel_transitions(&ctx);
+        }
+        assert!(repaint_requests.load(Ordering::Relaxed) > 0);
+        assert_eq!(app.board.panel(panel_id).expect("panel").session_id(), Some(s_new));
+
+        let _ = wait_for_pid_file(&pid_file);
+        let launches = std::fs::read_to_string(&launches_log).expect("launches");
+        assert!(launches.lines().nth(1).is_some_and(|line| line.contains(s_new)));
+
+        // Explicit conversation switching restarts immediately onto s_switched without reading the old PID.
+        assert!(app.rebind_and_restart_panel_session(
+            panel_id,
+            AgentSessionBinding::new(
+                PanelKind::Claude,
+                s_switched.into(),
+                Some(repo.display().to_string()),
+                None,
+                Some(2),
+            ),
+        ));
+        app.apply_panel_transitions(&ctx);
+        assert!(!app.attention.has_pending_restart(panel_id));
+        assert_eq!(app.board.panel(panel_id).expect("panel").session_id(), Some(s_switched));
+
+        app.board
+            .shutdown_terminal_panels_with_homes(Some(&temp.path().join(".horizon")), Some(temp.path()));
     }
 }
 

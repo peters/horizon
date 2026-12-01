@@ -52,10 +52,6 @@ impl WorkStore {
         }
     }
 
-    pub(crate) fn horizon_root(&self) -> Option<&Path> {
-        self.root.parent()
-    }
-
     /// Read an atomic snapshot without retaining a lock while inspecting a
     /// transcript or repository.
     ///

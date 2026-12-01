@@ -17,28 +17,37 @@ impl Panel {
             .map(crate::agent_work::WorkOwner::token)
     }
 
-    pub(crate) fn work_user_home(&self) -> Option<std::path::PathBuf> {
-        self.terminal()
-            .and_then(|terminal| terminal.work_owner.as_deref())
-            .and_then(crate::agent_work::WorkOwner::user_home)
-            .or_else(crate::local_store::user_home_dir)
-    }
-
     pub(crate) fn live_claude_probe(&self) -> Option<crate::runtime_state::LiveClaudePanelProbe> {
         if self.kind != PanelKind::Claude || self.child_exited() {
             return None;
         }
         let process = self.terminal()?.live_process()?;
-        let expected_cwd = self.launch_cwd.clone().or_else(|| std::env::current_dir().ok());
         Some(crate::runtime_state::LiveClaudePanelProbe {
             local_id: self.local_id.clone(),
             process,
-            expected_cwd,
+            expected_cwd: self.launch_cwd.clone(),
         })
     }
 
     pub(crate) fn watched_agent_panel(&self) -> Option<crate::agent_work::WatchedAgentPanel> {
         if !self.kind.is_agent() || self.child_exited() {
+            return None;
+        }
+        Some(crate::agent_work::WatchedAgentPanel {
+            panel_id: self.id,
+            local_id: self.local_id.clone(),
+            kind: self.kind,
+            work_owner_token: self.work_owner_token().map(str::to_owned),
+            claude_probe: self.live_claude_probe(),
+        })
+    }
+
+    pub(crate) fn needs_restart_session_sync(&self) -> bool {
+        self.kind.supports_session_binding() && (!self.child_exited() || self.work_owner_token().is_some())
+    }
+
+    pub(crate) fn restart_watched_agent_panel(&self) -> Option<crate::agent_work::WatchedAgentPanel> {
+        if !self.needs_restart_session_sync() {
             return None;
         }
         Some(crate::agent_work::WatchedAgentPanel {
@@ -57,28 +66,6 @@ impl Panel {
         self.terminal()
             .and_then(|terminal| terminal.work_owner.as_deref())
             .and_then(crate::agent_work::WorkOwner::observed_session)
-    }
-
-    fn sync_session_before_restart(&mut self) {
-        if let Some(probe) = self.live_claude_probe()
-            && let Some(home) = self.work_user_home()
-        {
-            let snapshot = crate::runtime_state::snapshot_live_claude_sessions_in(&home, &[probe]);
-            if let Some((_, live_sid)) = snapshot.panel_sessions.first()
-                && !snapshot.foreign_session_ids.contains(live_sid)
-            {
-                if let Some(owner) = self.terminal().and_then(|t| t.work_owner.as_deref()) {
-                    let _ = owner.reconcile_live_session(self.kind, live_sid, current_unix_millis());
-                }
-                let _ = self.apply_observed_work_session(live_sid, current_unix_millis());
-            } else if let Some((session_id, updated_at)) = self.observed_work_session_from_store()
-                && !snapshot.foreign_session_ids.contains(&session_id)
-            {
-                let _ = self.apply_observed_work_session(&session_id, updated_at);
-            }
-        } else if let Some((session_id, updated_at)) = self.observed_work_session_from_store() {
-            let _ = self.apply_observed_work_session(&session_id, updated_at);
-        }
     }
 
     pub(crate) fn apply_observed_work_session(&mut self, session_id: &str, updated_at_millis: i64) -> bool {
@@ -149,8 +136,8 @@ impl Panel {
             browser.relaunch();
             return Ok(());
         }
-        if sync_from_store {
-            self.sync_session_before_restart();
+        if sync_from_store && let Some((session_id, updated_at)) = self.observed_work_session_from_store() {
+            let _ = self.apply_observed_work_session(&session_id, updated_at);
         }
 
         let work_brief = self.requested_work_brief()?;

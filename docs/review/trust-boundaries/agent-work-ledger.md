@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs"
+applyTo: "crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs"
 ---
 
 # Trust boundary of the agent work ledger and of the attention state
@@ -86,7 +86,10 @@ untrusted input.
   `PanelResume::Session` only from the panel's own live Claude PID or
   `owner_token`. They reject duplicate board bindings and
   `foreign_claude_sessions`.
-- **Shutdown and startup repair drifted bindings.**
+- **Restart, shutdown, and startup repair drifted bindings.**
+  `HorizonApp::apply_panel_transitions` (`crates/horizon-ui/src/app/lifecycle.rs`)
+  sends `AttentionJob::PrepareRestart` to `AttentionWorker` before
+  `Board::restart_panel_presynced` restarts a live agent panel.
   `Board::begin_async_shutdown_with_homes` (`crates/horizon-core/src/board.rs`)
   polls live agent sessions on a worker thread before `Msg::Shutdown`.
   `HorizonApp` folds `ShutdownProgress` before the final runtime save in
@@ -98,10 +101,10 @@ untrusted input.
   `AgentSessionKey` uniqueness and `busy_session_ids` isolation.
 - **No UI-thread file I/O.** `AttentionWorker` in
   `crates/horizon-ui/src/app/attention.rs` runs `poll_watched_agent_panels` at
-  most every `500` ms and runs `WorkStore::forget` for closed panels on one
-  ordered worker thread, and calls `request_repaint` only when ledger or live
-  session data changed. Private directories use mode `0700` and record files use
-  atomic `0600` writes.
+  most every `500` ms, runs pre-restart session checks, and runs
+  `WorkStore::forget` for closed panels on one ordered worker thread, and calls
+  `request_repaint` when ledger or live session data changed. Private
+  directories use mode `0700` and record files use atomic `0600` writes.
 
 ## Does not guarantee
 

@@ -280,24 +280,10 @@ impl WorkOwner {
         &self.token
     }
 
-    pub(crate) fn user_home(&self) -> Option<std::path::PathBuf> {
-        self.store.horizon_root().and_then(user_home_for_horizon_root)
-    }
-
     pub(crate) fn observed_session(&self) -> Option<(String, i64)> {
         let record = self.store.read_report(&self.panel).ok()??;
         (record.owner_token == self.token && record.ledger.heard_an_event() && !record.ledger.session_id.is_empty())
             .then_some((record.ledger.session_id, record.ledger.updated_at_millis))
-    }
-
-    pub(crate) fn reconcile_live_session(
-        &self,
-        kind: PanelKind,
-        session_id: &str,
-        now_millis: i64,
-    ) -> std::io::Result<bool> {
-        self.store
-            .reconcile_live_session(&self.panel, kind, &self.token, session_id, now_millis)
     }
 
     pub(crate) fn continues_work(&self) -> bool {

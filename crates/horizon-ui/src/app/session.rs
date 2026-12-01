@@ -788,6 +788,7 @@ impl HorizonApp {
             session_id: binding.session_id.clone(),
         };
         panel.set_session_binding(Some(binding));
+        self.attention.mark_rebound_restart(panel_id);
         self.queue_panel_restart(panel_id);
         true
     }
