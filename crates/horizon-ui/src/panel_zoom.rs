@@ -237,7 +237,10 @@ pub(crate) fn synchronize_fullscreen(ctx: &Context, fullscreen_panel: Option<Id>
 
 fn fresh_latch(ctx: &Context, now: f64) -> Option<GestureLatch> {
     let generation = gesture_generation(ctx);
-    ctx.data(|data| data.get_temp::<GestureLatch>(latch_id(ctx)))
+    // Resolve the id first: `latch_id` reads the `Context`, and a read nested
+    // in the `data` closure deadlocks when another thread waits to write.
+    let id = latch_id(ctx);
+    ctx.data(|data| data.get_temp::<GestureLatch>(id))
         .filter(|latch| latch.generation == generation && now - latch.last_seen <= GESTURE_IDLE_SECONDS)
 }
 
