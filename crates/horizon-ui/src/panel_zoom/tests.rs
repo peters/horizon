@@ -419,3 +419,29 @@ fn the_dropdown_reports_only_an_actual_change() {
     }
     assert_eq!(chosen, Some(None), "choosing Fit reports the new selection");
 }
+
+/// Worker threads request repaints at any time, which takes the `Context`
+/// write lock. A waiting writer parks new readers, so a read nested inside
+/// another read on the UI thread never returns.
+#[test]
+fn latch_lookup_does_not_nest_context_locks_under_concurrent_repaint_requests() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let ctx = egui::Context::default();
+    let stop = Arc::new(AtomicBool::new(false));
+    let writer = {
+        let ctx = ctx.clone();
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                ctx.request_repaint();
+            }
+        })
+    };
+    for _ in 0..200_000 {
+        let _ = super::fresh_latch(&ctx, 0.0);
+    }
+    stop.store(true, Ordering::Relaxed);
+    writer.join().expect("the repaint thread finishes");
+}
