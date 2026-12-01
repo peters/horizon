@@ -22,9 +22,8 @@ narrow window.
 - Candidate: a build with the toolbar **Menu** button.
 - Platforms: Linux. The toolbar is the same on macOS.
 - This procedure does not test these functions:
-  - **New Workspace** on the empty canvas. The canvas shows it only on a board
-    without workspaces, and the fixture always has a workspace. The unit tests
-    of the empty canvas cover it.
+  - The Welcome start page on an empty board. The fixture starts with a
+    workspace, and [welcome-page](welcome-page.md) tests the empty board.
   - The words that a screen reader speaks. The unit tests of the menu rows
     check that a row gives its title, description and shortcut.
 

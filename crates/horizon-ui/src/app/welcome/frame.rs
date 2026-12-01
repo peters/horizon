@@ -2,8 +2,8 @@
 //!
 //! Each tile starts a real capability on `main`:
 //! - [`WelcomeTile::Agents`]: off-UI-thread `PATH` check for the first
-//!   installed agent preset, falling back to the first preset with a quiet
-//!   notice when no agent executable is found.
+//!   installed agent preset, falling back to the first Shell preset (or a
+//!   default terminal) with a quiet notice when no agent executable is found.
 //! - [`WelcomeTile::Folder`]: opens the directory picker to create a
 //!   folder-backed workspace.
 //! - [`WelcomeTile::Machine`]: opens the Remote Hosts overlay.
@@ -78,7 +78,7 @@ impl HorizonApp {
                     presets.get(index).cloned()
                 } else {
                     app.set_welcome_notice(&opening, no_agent_program(&unique_programs));
-                    presets.first().cloned()
+                    presets.iter().find(|preset| preset.kind == PanelKind::Shell).cloned()
                 };
                 match preset {
                     Some(preset) => app.add_panel_to_workspace(&opening, workspace_id, preset, None),

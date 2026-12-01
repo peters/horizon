@@ -46,19 +46,17 @@ impl HorizonApp {
                 let workspace_id = self.create_workspace_visible(ctx, &name);
                 self.board
                     .set_workspace_directory(workspace_id, path.map(PathBuf::as_path));
-                if let Some(preset) = self
+                let mut options = self
                     .presets
                     .iter()
                     .find(|preset| preset.kind == horizon_core::PanelKind::Shell)
-                    .or_else(|| self.presets.first())
-                    .cloned()
-                {
-                    let mut options = preset_panel_options(&preset, &self.template_config.browser);
-                    options.position = super::add_panel_position(&self.board, workspace_id, None);
-                    match self.create_panel_with_options(options, workspace_id) {
-                        Ok(panel_id) => self.reveal_new_panel(ctx, workspace_id, panel_id),
-                        Err(error) => tracing::error!("failed to create panel: {error}"),
-                    }
+                    .map_or_else(horizon_core::PanelOptions::default, |preset| {
+                        preset_panel_options(preset, &self.template_config.browser)
+                    });
+                options.position = super::add_panel_position(&self.board, workspace_id, None);
+                match self.create_panel_with_options(options, workspace_id) {
+                    Ok(panel_id) => self.reveal_new_panel(ctx, workspace_id, panel_id),
+                    Err(error) => tracing::error!("failed to create panel: {error}"),
                 }
             }
             DirPickerPurpose::NewWorkspace { canvas_pos, preset } => {

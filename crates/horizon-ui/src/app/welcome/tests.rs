@@ -531,6 +531,91 @@ fn the_first_tile_keeps_the_first_preset_and_says_so_when_no_agent_program_is_he
 }
 
 #[test]
+fn the_first_tile_falls_back_to_shell_when_an_agent_preset_is_first_and_missing() {
+    let (temp, mut app) = tiles_app();
+    let folder = programs_folder(&temp);
+    app.presets = vec![
+        PresetConfig {
+            name: "Claude Code".to_owned(),
+            alias: None,
+            kind: PanelKind::Claude,
+            command: Some(folder.join("claude").display().to_string()),
+            args: Vec::new(),
+            resume: PanelResume::Fresh,
+            ssh_connection: None,
+        },
+        PresetConfig {
+            name: "Browser".to_owned(),
+            alias: None,
+            kind: PanelKind::Browser,
+            command: None,
+            args: Vec::new(),
+            resume: PanelResume::Fresh,
+            ssh_connection: None,
+        },
+        PresetConfig {
+            name: "Shell".to_owned(),
+            alias: None,
+            kind: PanelKind::Shell,
+            command: None,
+            args: Vec::new(),
+            resume: PanelResume::Fresh,
+            ssh_connection: None,
+        },
+    ];
+    let mut ctx = Context::default();
+    ctx.enable_accesskit();
+
+    assert!(press_tile(&mut ctx, &mut app, WelcomeTile::Agents));
+    assert_eq!(asked_preset(&ctx, &mut app), "Shell");
+    assert!(app.board.panels.is_empty());
+    let notice = app.attention.active_notice(Instant::now()).unwrap_or_default();
+    assert!(notice.contains("No agent program was found"), "{notice}");
+    assert!(notice.contains("This is a terminal."), "{notice}");
+}
+
+#[test]
+fn the_first_tile_creates_a_default_shell_panel_when_no_shell_preset_exists() {
+    let (temp, mut app) = tiles_app();
+    let folder = programs_folder(&temp);
+    app.presets = vec![
+        PresetConfig {
+            name: "Claude Code".to_owned(),
+            alias: None,
+            kind: PanelKind::Claude,
+            command: Some(folder.join("claude").display().to_string()),
+            args: Vec::new(),
+            resume: PanelResume::Fresh,
+            ssh_connection: None,
+        },
+        PresetConfig {
+            name: "Browser".to_owned(),
+            alias: None,
+            kind: PanelKind::Browser,
+            command: None,
+            args: Vec::new(),
+            resume: PanelResume::Fresh,
+            ssh_connection: None,
+        },
+    ];
+    let mut ctx = Context::default();
+    ctx.enable_accesskit();
+
+    assert!(press_tile(&mut ctx, &mut app, WelcomeTile::Agents));
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    while app.board.panels.is_empty() {
+        assert!(Instant::now() < deadline, "default shell panel never opened");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        run_app_frame(&ctx, &mut app);
+    }
+    assert_eq!(app.board.workspaces.len(), 1);
+    assert_eq!(app.board.panels.len(), 1);
+    assert_eq!(app.board.panels[0].kind, PanelKind::Shell);
+    let panel_id = app.board.panels[0].id;
+    app.close_panel(panel_id);
+}
+
+#[test]
 fn the_line_of_settings_with_no_agent_preset_names_no_program() {
     let line = super::no_agent_program(&[]);
     assert!(line.contains("No preset in the settings"), "{line}");
