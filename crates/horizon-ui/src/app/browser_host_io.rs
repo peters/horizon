@@ -19,7 +19,13 @@ const EXIT_FLUSH: Duration = Duration::from_secs(2);
 
 /// What the UI does with an outcome.
 type Then = Box<dyn FnOnce(&mut HorizonApp) + Send>;
-type Job = Box<dyn FnOnce() -> Option<Then> + Send>;
+
+struct JobOutcome {
+    then: Option<Then>,
+    wake: bool,
+}
+
+type Job = Box<dyn FnOnce() -> JobOutcome + Send>;
 
 pub(super) struct HostIo {
     jobs: Option<Sender<Job>>,
@@ -82,7 +88,10 @@ impl HostIo {
     pub(super) fn write(&mut self, work: impl FnOnce() + Send + 'static) {
         self.submit(Box::new(move || {
             let _ = settle(work);
-            None
+            JobOutcome {
+                then: None,
+                wake: false,
+            }
         }));
     }
 
@@ -109,14 +118,32 @@ impl HostIo {
         work: impl FnOnce() -> T + Send + 'static,
         apply: impl FnOnce(&mut HorizonApp, Option<T>) + Send + 'static,
     ) {
+        self.then_if_wake(work, |_| true, apply);
+    }
+
+    /// Like [`Self::then`], but skips the immediate `ctx.request_repaint()`
+    /// wake when `should_wake` returns `false` (for example periodic poll jobs
+    /// that found no requests or unchanged manifests). The `apply` closure is
+    /// still queued and runs on the next frame, avoiding spurious repaint
+    /// bursts that keep an idle window out of backoff.
+    pub(super) fn then_if_wake<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce() -> T + Send + 'static,
+        should_wake: impl FnOnce(&T) -> bool + Send + 'static,
+        apply: impl FnOnce(&mut HorizonApp, Option<T>) + Send + 'static,
+    ) {
         let board = self.board_fence();
         self.submit(Box::new(move || {
             let outcome = settle(work);
-            Some(Box::new(move |app: &mut HorizonApp| {
-                app.browser_create_host.io.stale = !board.holds();
-                apply(app, outcome);
-                app.browser_create_host.io.stale = false;
-            }) as Then)
+            let wake = outcome.as_ref().is_none_or(should_wake);
+            JobOutcome {
+                then: Some(Box::new(move |app: &mut HorizonApp| {
+                    app.browser_create_host.io.stale = !board.holds();
+                    apply(app, outcome);
+                    app.browser_create_host.io.stale = false;
+                }) as Then),
+                wake,
+            }
         }));
     }
 
@@ -192,12 +219,15 @@ impl HostIo {
             .name("browser-coordination".into())
             .spawn(move || {
                 for job in received {
-                    if let Some(then) = job() {
+                    let outcome = job();
+                    if let Some(then) = outcome.then {
                         let _ = finish.send(then);
                     }
                     // Queued before it counts as done, so an idle worker has nothing left to apply.
                     outstanding.fetch_sub(1, Ordering::AcqRel);
-                    if let Some(ctx) = wake.get() {
+                    if outcome.wake
+                        && let Some(ctx) = wake.get()
+                    {
                         ctx.request_repaint();
                     }
                 }
@@ -207,7 +237,8 @@ impl HostIo {
     }
 
     fn run_here(&self, job: Job) {
-        if let Some(then) = job() {
+        let outcome = job();
+        if let Some(then) = outcome.then {
             let _ = self.finish.send(then);
         }
         self.outstanding.fetch_sub(1, Ordering::AcqRel);
@@ -506,5 +537,49 @@ mod tests {
         });
         drop(io);
         assert!(written.try_recv().is_ok(), "the write ran before the drop returned");
+    }
+
+    #[test]
+    fn then_if_wake_suppresses_repaint_for_quiet_outcomes_and_wakes_for_changes() {
+        let (_home, mut app) = super::super::test_support::test_app();
+        let ctx = egui::Context::default();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_cb = Arc::clone(&wakes);
+        ctx.set_request_repaint_callback(move |_| {
+            wakes_cb.fetch_add(1, Ordering::Relaxed);
+        });
+        app.browser_create_host.io.wake_with(&ctx);
+
+        let (seen, applied) = channel();
+        let seen_quiet = seen.clone();
+        app.browser_create_host.io.then_if_wake(
+            || false,
+            |changed| *changed,
+            move |_app, outcome| {
+                seen_quiet.send(outcome).unwrap();
+            },
+        );
+        app.settle_browser_host_io();
+        assert_eq!(applied.try_recv().unwrap(), Some(false));
+        assert_eq!(
+            wakes.load(Ordering::Relaxed),
+            0,
+            "quiet periodic coordination polls must not trigger an immediate repaint"
+        );
+
+        app.browser_create_host.io.then_if_wake(
+            || true,
+            |changed| *changed,
+            move |_app, outcome| {
+                seen.send(outcome).unwrap();
+            },
+        );
+        app.settle_browser_host_io();
+        assert_eq!(applied.try_recv().unwrap(), Some(true));
+        assert_eq!(
+            wakes.load(Ordering::Relaxed),
+            1,
+            "coordination work with changes must still wake the UI immediately"
+        );
     }
 }

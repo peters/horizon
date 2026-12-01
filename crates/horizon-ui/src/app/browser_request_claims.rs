@@ -74,8 +74,9 @@ impl HorizonApp {
             .collect();
         // A claim that starts after a session switch replaced the board takes nothing.
         let board = self.browser_create_host.io.board_fence();
-        self.browser_create_host.io.then(
+        self.browser_create_host.io.then_if_wake(
             move || board.holds().then(|| ClaimedRequests::claim(&actors)),
+            |claimed| claimed.as_ref().is_some_and(|requests| !requests.is_empty()),
             |app, claimed| app.apply_claimed_requests(claimed.flatten()),
         );
     }
@@ -154,7 +155,16 @@ struct Claimed<R> {
     broken: Vec<R>,
 }
 
+impl<R> Claimed<R> {
+    fn is_empty(&self) -> bool {
+        self.claimed.is_empty() && self.broken.is_empty()
+    }
+}
+
 impl ClaimedRequests {
+    fn is_empty(&self) -> bool {
+        self.creates.is_empty() && self.visibility.is_empty() && self.closes.is_empty()
+    }
     /// Claims, on the coordination worker, every request that this host
     /// launched for one of `actors`. The queues are independent: one that
     /// cannot be read (one malformed request is enough) must not stop the
