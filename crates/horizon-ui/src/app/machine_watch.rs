@@ -7,8 +7,9 @@
 //!
 //! Each frame (and each undrawn `App::logic` pass) reads only the latest
 //! immutable [`MachineWatchSnapshot`], marks any focused attached session seen,
-//! and queues desktop notifications via [`HorizonApp::note_panel_changes`] for
-//! unattached remote sessions transitioning to `NeedsYou` or `Done`.
+//! surfaces watched states onto attached SSH panels, and queues unfocused
+//! desktop notifications for attached and unattached remote sessions
+//! transitioning to `NeedsYou` or `Done`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
@@ -24,11 +25,34 @@ use horizon_core::machine_watch::{
 };
 use horizon_core::machines_file::validate_session_name;
 use horizon_core::notify::ChangeKind;
-use horizon_core::{Panel, PanelId, PanelKind, RemoteHost, RemoteHostCatalog, SshConnectionStatus};
+use horizon_core::{
+    Attention, Panel, PanelId, PanelKind, RemoteHost, RemoteHostCatalog, SshConnectionStatus, current_unix_millis,
+};
 
 use super::HorizonApp;
 
 const WORKER_JOIN_POLL: Duration = Duration::from_millis(10);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ObservedRemoteAgent {
+    state: WatchedAgentState,
+    since_millis: i64,
+}
+
+#[derive(Default)]
+struct RemoteAgentTransitions {
+    attached: Vec<(String, Attention)>,
+    unattached: Vec<(String, ChangeKind)>,
+}
+
+/// Unattached watched remote `tmux` session eligible for `go_to_next_attention`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct WaitingRemoteSession {
+    pub machine: String,
+    pub session: String,
+    pub attention: Attention,
+    pub since_millis: i64,
+}
 
 enum ReconcileCommand {
     Reconcile { hosts: Vec<RemoteHost>, enabled: bool },
@@ -130,10 +154,10 @@ pub(in crate::app) struct MachineWatchController {
     pub(in crate::app) watch: Arc<MachineWatch>,
     /// Last published snapshot observed on the UI thread.
     pub(in crate::app) snapshot: Arc<MachineWatchSnapshot>,
-    /// Last connected agent state seen per `(machine, session)`, preserved
-    /// across transient `Offline`/`Connecting` drops to prevent duplicate
+    /// Last connected agent state and transition timestamp per `(machine, session)`,
+    /// preserved across transient `Offline`/`Connecting` drops to prevent duplicate
     /// desktop notifications on reconnect.
-    last_agent_states: BTreeMap<(String, String), WatchedAgentState>,
+    last_agent_states: BTreeMap<(String, String), ObservedRemoteAgent>,
     /// Refused machines already retried once after an interactive SSH panel connected.
     retried_refusals: BTreeSet<String>,
     reconciled: Option<u64>,
@@ -144,23 +168,11 @@ pub(in crate::app) struct MachineWatchController {
 
 impl Default for MachineWatchController {
     fn default() -> Self {
-        let watch = Arc::new(MachineWatch::new());
-        let snapshot = watch.snapshot();
-        Self {
-            watch,
-            snapshot,
-            last_agent_states: BTreeMap::new(),
-            retried_refusals: BTreeSet::new(),
-            reconciled: None,
-            programs: None,
-            wake_installed: false,
-            worker: None,
-        }
+        Self::with_watch(Arc::new(MachineWatch::new()))
     }
 }
 
 impl MachineWatchController {
-    #[cfg(test)]
     pub(in crate::app) fn with_watch(watch: Arc<MachineWatch>) -> Self {
         let snapshot = watch.snapshot();
         Self {
@@ -191,12 +203,27 @@ impl MachineWatchController {
             self.watch.stop_all();
         }
     }
+
+    fn ensure_worker(&mut self) -> &ReconcileWorker {
+        let watch = &self.watch;
+        self.worker.get_or_insert_with(|| {
+            ReconcileWorker::spawn(Arc::clone(watch)).unwrap_or(ReconcileWorker { tx: None, handle: None })
+        })
+    }
+
+    fn since_millis(&self, machine: &str, session: &str, state: WatchedAgentState) -> i64 {
+        self.last_agent_states
+            .get(&(machine.to_owned(), session.to_owned()))
+            .filter(|held| held.state == state)
+            .map_or(0, |held| held.since_millis)
+    }
 }
 
 impl HorizonApp {
     /// Reconcile watched registered machines off the UI thread, consume the
     /// latest snapshot, mark any focused attached session seen, and emit
-    /// desktop notifications for unattached watched agent transitions.
+    /// unfocused desktop notifications for attached and unattached watched
+    /// agent transitions.
     pub(in crate::app) fn poll_machine_watch(&mut self, ctx: &Context) {
         if !self.machine_watch.wake_installed {
             let wake_ctx = ctx.clone();
@@ -212,19 +239,127 @@ impl HorizonApp {
         let mut next = self.machine_watch.watch.snapshot();
         if super::notify::window_in_front(ctx)
             && let Some((machine, session)) = self.focused_attached_machine_session()
-            && self.machine_watch.watch.mark_session_seen(&machine, &session)
         {
-            next = self.machine_watch.watch.snapshot();
+            let canonical = canonical_machine_name(&next, &machine);
+            if self.machine_watch.watch.mark_session_seen(&canonical, &session) {
+                next = self.machine_watch.watch.snapshot();
+            }
         }
 
         if self.machine_watch.snapshot.version != next.version {
-            let transitions = self.unattached_machine_agent_transitions(&next);
-            if !transitions.is_empty() {
-                self.note_panel_changes(transitions, ctx);
+            let transitions = self.machine_agent_transitions(&next);
+            if !transitions.attached.is_empty() {
+                self.note_attention_changes(transitions.attached, ctx);
+            }
+            if !transitions.unattached.is_empty() {
+                self.note_panel_changes(transitions.unattached, ctx);
             }
             self.machine_watch.snapshot = next;
+            self.attention.bump_version();
+            ctx.request_repaint();
         }
         self.retry_refused_machines_after_ssh_connect();
+    }
+
+    /// Return the watched remote agent [`Attention`] and transition timestamp of
+    /// an open SSH panel whose attached `(machine, session)` currently reports a
+    /// live [`WatchedAgent`].
+    pub(in crate::app) fn watched_ssh_panel_attention(&self, panel: &Panel) -> Option<(Attention, i64)> {
+        if panel.kind != PanelKind::Ssh {
+            return None;
+        }
+        let (machine, session) = panel_attached_machine_session(panel, &self.remote_hosts_catalog)?;
+        let machine_state = self
+            .machine_watch
+            .snapshot
+            .machines
+            .iter()
+            .find(|entry| entry.machine.eq_ignore_ascii_case(&machine))?;
+        if !machine_state.link.is_connected() {
+            return None;
+        }
+        let watched_session = machine_state.sessions.iter().find(|entry| entry.name == session)?;
+        let agent = watched_session.agent.as_ref()?;
+        let since_millis = self
+            .machine_watch
+            .since_millis(&machine_state.machine, &session, agent.state);
+        Some((agent.state.attention(), since_millis))
+    }
+
+    /// Unattached watched remote `tmux` sessions currently waiting in `NeedsYou` or `Done`.
+    pub(in crate::app) fn unattached_waiting_machine_sessions(&self) -> Vec<WaitingRemoteSession> {
+        let mut waiting = Vec::new();
+        for machine in &self.machine_watch.snapshot.machines {
+            if !machine.link.is_connected() || self.remote_hosts_catalog.find(&machine.machine).is_none() {
+                continue;
+            }
+            let open_sessions = self.open_machine_sessions_for(&machine.machine);
+            for session in &machine.sessions {
+                if open_sessions.contains(&session.name) {
+                    continue;
+                }
+                let Some(agent) = &session.agent else {
+                    continue;
+                };
+                let attention = agent.state.attention();
+                if !attention.waits() {
+                    continue;
+                }
+                let since_millis = self
+                    .machine_watch
+                    .since_millis(&machine.machine, &session.name, agent.state);
+                waiting.push(WaitingRemoteSession {
+                    machine: machine.machine.clone(),
+                    session: session.name.clone(),
+                    attention,
+                    since_millis,
+                });
+            }
+        }
+        waiting
+    }
+
+    /// Mark the watched remote `tmux` session attached to `panel_id` as seen.
+    pub(in crate::app) fn mark_attached_panel_session_seen(&mut self, panel_id: PanelId) -> bool {
+        let Some((machine, session)) = self
+            .board
+            .panel(panel_id)
+            .and_then(|panel| panel_attached_machine_session(panel, &self.remote_hosts_catalog))
+        else {
+            return false;
+        };
+        self.mark_watched_session_seen(&machine, &session)
+    }
+
+    fn mark_watched_session_seen(&mut self, machine_name: &str, session_name: &str) -> bool {
+        let current = self.machine_watch.watch.snapshot();
+        let canonical = canonical_machine_name(&current, machine_name);
+        if !self.machine_watch.watch.mark_session_seen(&canonical, session_name) {
+            return false;
+        }
+        let next = self.machine_watch.watch.snapshot();
+        let now_millis = current_unix_millis();
+        if let Some(agent_state) = next
+            .sessions(&canonical)
+            .iter()
+            .find(|session| session.name == session_name)
+            .and_then(|session| session.agent.as_ref())
+            .map(|agent| agent.state)
+        {
+            self.machine_watch.last_agent_states.insert(
+                (canonical, session_name.to_owned()),
+                ObservedRemoteAgent {
+                    state: agent_state,
+                    since_millis: now_millis,
+                },
+            );
+        }
+        self.machine_watch.snapshot = next;
+        self.attention.bump_version();
+        if let Some(wake) = self.attention.wake_context() {
+            wake.request_repaint();
+        }
+        true
     }
 
     fn retry_refused_machines_after_ssh_connect(&mut self) {
@@ -262,12 +397,11 @@ impl HorizonApp {
             return;
         }
 
-        let worker = self.machine_watch.worker.get_or_insert_with(|| {
-            ReconcileWorker::spawn(Arc::clone(&self.machine_watch.watch))
-                .unwrap_or_else(|| ReconcileWorker { tx: None, handle: None })
-        });
-        for machine in to_retry {
+        for machine in &to_retry {
             self.machine_watch.retried_refusals.insert(machine.clone());
+        }
+        let worker = self.machine_watch.ensure_worker();
+        for machine in to_retry {
             worker.send(ReconcileCommand::Retry { machine });
         }
     }
@@ -286,7 +420,7 @@ impl HorizonApp {
             return None;
         };
 
-        let _ = self.machine_watch.watch.mark_session_seen(machine_name, &valid_session);
+        let _ = self.mark_watched_session_seen(machine_name, &valid_session);
 
         if let Some(existing) = self.find_attached_machine_session_panel(machine_name, &valid_session) {
             self.board.focus(existing);
@@ -365,13 +499,14 @@ impl HorizonApp {
         panel_attached_machine_session(panel, &self.remote_hosts_catalog)
     }
 
-    fn unattached_machine_agent_transitions(&mut self, next: &MachineWatchSnapshot) -> Vec<(String, ChangeKind)> {
+    fn machine_agent_transitions(&mut self, next: &MachineWatchSnapshot) -> RemoteAgentTransitions {
+        let now_millis = current_unix_millis();
         let active_machines: BTreeSet<&str> = next.machines.iter().map(|m| m.machine.as_str()).collect();
         self.machine_watch
             .last_agent_states
             .retain(|(machine, _), _| active_machines.contains(machine.as_str()));
 
-        let mut transitions = Vec::new();
+        let mut transitions = RemoteAgentTransitions::default();
         for machine in &next.machines {
             if !machine.link.is_connected() {
                 continue;
@@ -392,23 +527,35 @@ impl HorizonApp {
                 let Some(agent) = &session.agent else {
                     continue;
                 };
-                let prev_state = self
-                    .machine_watch
-                    .last_agent_states
-                    .insert((machine.machine.clone(), session.name.clone()), agent.state);
-                let Some(kind) = super::notify::change_kind(agent.state.attention()) else {
+                let key = (machine.machine.clone(), session.name.clone());
+                let prev = self.machine_watch.last_agent_states.get(&key).copied();
+                let since_millis = match prev {
+                    Some(held) if held.state == agent.state => held.since_millis,
+                    _ => now_millis,
+                };
+                self.machine_watch.last_agent_states.insert(
+                    key,
+                    ObservedRemoteAgent {
+                        state: agent.state,
+                        since_millis,
+                    },
+                );
+                let attention = agent.state.attention();
+                let Some(kind) = super::notify::change_kind(attention) else {
                     continue;
                 };
-                if prev_state == Some(agent.state) {
+                if prev.is_some_and(|held| held.state == agent.state) {
                     continue;
                 }
-                if self
-                    .find_attached_machine_session_panel(&machine.machine, &session.name)
-                    .is_some()
+                if let Some(panel_id) = self.find_attached_machine_session_panel(&machine.machine, &session.name)
+                    && let Some(panel) = self.board.panel(panel_id)
                 {
-                    continue;
+                    transitions.attached.push((panel.local_id.clone(), attention));
+                } else {
+                    transitions
+                        .unattached
+                        .push((format!("{} \u{00B7} {}", machine.machine, session.name), kind));
                 }
-                transitions.push((format!("{} \u{00B7} {}", machine.machine, session.name), kind));
             }
         }
         transitions
@@ -456,19 +603,11 @@ impl HorizonApp {
         }
 
         if !enabled || registered.is_empty() {
-            if let Some(worker) = &self.machine_watch.worker {
-                worker.send(ReconcileCommand::Reconcile {
-                    hosts: Vec::new(),
-                    enabled: false,
-                });
-            } else if self.machine_watch.watch.active_reader_count() > 0
-                || !self.machine_watch.snapshot.machines.is_empty()
-            {
-                let worker = self.machine_watch.worker.get_or_insert_with(|| {
-                    ReconcileWorker::spawn(Arc::clone(&self.machine_watch.watch))
-                        .unwrap_or_else(|| ReconcileWorker { tx: None, handle: None })
-                });
-                worker.send(ReconcileCommand::Reconcile {
+            let needs_stop = self.machine_watch.worker.is_some()
+                || self.machine_watch.watch.active_reader_count() > 0
+                || !self.machine_watch.snapshot.machines.is_empty();
+            if needs_stop {
+                self.machine_watch.ensure_worker().send(ReconcileCommand::Reconcile {
                     hosts: Vec::new(),
                     enabled: false,
                 });
@@ -476,15 +615,19 @@ impl HorizonApp {
             return;
         }
 
-        let worker = self.machine_watch.worker.get_or_insert_with(|| {
-            ReconcileWorker::spawn(Arc::clone(&self.machine_watch.watch))
-                .unwrap_or_else(|| ReconcileWorker { tx: None, handle: None })
-        });
-        worker.send(ReconcileCommand::Reconcile {
+        self.machine_watch.ensure_worker().send(ReconcileCommand::Reconcile {
             hosts: registered,
             enabled: true,
         });
     }
+}
+
+fn canonical_machine_name(snapshot: &MachineWatchSnapshot, machine: &str) -> String {
+    snapshot
+        .machines
+        .iter()
+        .find(|entry| entry.machine.eq_ignore_ascii_case(machine))
+        .map_or_else(|| machine.to_owned(), |entry| entry.machine.clone())
 }
 
 fn has_connected_ssh_panel(panels: &[Panel], machine: &str) -> bool {

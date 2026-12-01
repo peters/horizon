@@ -147,7 +147,11 @@ fn open_watched_machine_session_attaches_once_and_re_focuses_on_second_click() {
 }
 
 #[cfg(unix)]
-fn write_mock_ssh_script(dir: &std::path::Path, trigger_path: &std::path::Path) -> std::path::PathBuf {
+fn write_mock_ssh_script(
+    dir: &std::path::Path,
+    attached_trigger: &std::path::Path,
+    unattached_trigger: &std::path::Path,
+) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt as _;
 
     let script_path = dir.join("mock-ssh.sh");
@@ -159,13 +163,18 @@ cat >/dev/null
 printf 'HZ\t1\nS\tagent-unattached\nS\tagent-attached\n'
 printf 'P\t%%0\tagent-unattached\tclaude\t/workspace/a\t\tworking\n'
 printf 'P\t%%1\tagent-attached\tclaude\t/workspace/b\t\tworking\nZ\n'
-while [ ! -f '{trigger}' ]; do sleep 0.05; done
+while [ ! -f '{attached}' ]; do sleep 0.05; done
 printf 'HZ\t1\nS\tagent-unattached\nS\tagent-attached\n'
-printf 'P\t%%0\tagent-unattached\tclaude\t/workspace/a\t\tblocked\n'
+printf 'P\t%%0\tagent-unattached\tclaude\t/workspace/a\t\tworking\n'
+printf 'P\t%%1\tagent-attached\tclaude\t/workspace/b\t\tblocked\nZ\n'
+while [ ! -f '{unattached}' ]; do sleep 0.05; done
+printf 'HZ\t1\nS\tagent-unattached\nS\tagent-attached\n'
+printf 'P\t%%0\tagent-unattached\tclaude\t/workspace/a\t\tdone\n'
 printf 'P\t%%1\tagent-attached\tclaude\t/workspace/b\t\tblocked\nZ\n'
 exec sleep 30
 ",
-            trigger = trigger_path.display()
+            attached = attached_trigger.display(),
+            unattached = unattached_trigger.display(),
         ),
     )
     .expect("write mock ssh");
@@ -174,14 +183,35 @@ exec sleep 30
 }
 
 #[cfg(unix)]
+fn attach_session_in_second_workspace(app: &mut crate::app::HorizonApp, ctx: &egui::Context) -> horizon_core::PanelId {
+    let local_ws = app.board.create_workspace("local");
+    let _local_panel = app
+        .board
+        .create_panel(
+            horizon_core::PanelOptions {
+                kind: PanelKind::Device,
+                command: Some("127.0.0.1:5900".to_owned()),
+                ..horizon_core::PanelOptions::default()
+            },
+            local_ws,
+        )
+        .expect("local panel");
+    let cloud_ws = app.board.create_workspace("cloud");
+    app.board.focus_workspace(cloud_ws);
+    app.open_watched_machine_session("gpu-box", "agent-attached", ctx)
+        .expect("attach panel")
+}
+
+#[cfg(unix)]
 #[test]
-fn unfocused_notifications_fire_for_unattached_sessions_skip_attached_and_run_in_undrawn_pass() {
+fn unfocused_notifications_cover_attached_and_unattached_remote_sessions_without_duplicates() {
     let (temp, ctx, mut app) = test_app_with_startup(ephemeral());
     app.initial_pan_done = true;
     app.root_viewport_stabilizer = None;
 
-    let trigger_path = temp.path().join("trigger");
-    let script_path = write_mock_ssh_script(temp.path(), &trigger_path);
+    let attached_trigger = temp.path().join("trigger-attached");
+    let unattached_trigger = temp.path().join("trigger-unattached");
+    let script_path = write_mock_ssh_script(temp.path(), &attached_trigger, &unattached_trigger);
 
     let watch = Arc::new(MachineWatch::with_program_and_delay(
         script_path.display().to_string(),
@@ -191,13 +221,8 @@ fn unfocused_notifications_fire_for_unattached_sessions_skip_attached_and_run_in
     app.notifications = Notifications::with_sink(Box::new(sink.clone()));
     app.machine_watch = MachineWatchController::with_watch(Arc::clone(&watch));
     app.remote_hosts_catalog.hosts.push(registered_host("gpu-box"));
+    let attached = attach_session_in_second_workspace(&mut app, &ctx);
 
-    // Attach a local panel to `agent-attached` so only `agent-unattached` notifies.
-    let _attached = app
-        .open_watched_machine_session("gpu-box", "agent-attached", &ctx)
-        .expect("attach panel");
-
-    // Run one normal frame so `undrawn` records its frame mark.
     let mut frame_input = raw_input([1200.0, 800.0], None);
     frame_input.focused = false;
     let _ = run_app_frame_with_input(&ctx, &mut app, frame_input);
@@ -207,49 +232,70 @@ fn unfocused_notifications_fire_for_unattached_sessions_skip_attached_and_run_in
     });
     app.poll_machine_watch(&ctx);
     assert!(sink.notices().is_empty());
+    assert_eq!(
+        app.panel_attention_of(app.board.panel(attached).expect("panel")),
+        horizon_core::Attention::Working
+    );
 
-    // Now trigger both sessions to `blocked` (NeedsYou) while the window is
-    // unfocused and undrawn (logic_pass).
-    std::fs::write(&trigger_path, b"go").expect("trigger");
-    wait_until("NeedsYou snapshot arrives", || {
+    // 1. Transition the ATTACHED session to `blocked` (NeedsYou) while unfocused in `logic_pass`.
+    std::fs::write(&attached_trigger, b"go").expect("attached trigger");
+    wait_until("attached NeedsYou snapshot arrives", || {
         watch
             .snapshot()
             .sessions("gpu-box")
             .iter()
-            .find(|s| s.name == "agent-unattached")
+            .find(|s| s.name == "agent-attached")
             .and_then(|s| s.agent.as_ref())
             .is_some_and(|a| a.state == WatchedAgentState::NeedsYou)
     });
 
-    // Run undrawn logic pass with unfocused input.
     let unfocused = RawInput {
         focused: false,
         time: Some(ctx.input(|i| i.time)),
         ..RawInput::default()
     };
     let _ = ctx.run_logic(&unfocused, |ctx| app.logic_pass(ctx));
-    assert!(
-        app.notifications.waiting(),
-        "undrawn logic_pass must queue notification for unattached watched agent"
+    assert!(app.notifications.waiting());
+    assert_eq!(
+        app.panel_attention_of(app.board.panel(attached).expect("panel")),
+        horizon_core::Attention::NeedsYou
     );
 
-    // Flush the 2s notification group window.
-    let future = Instant::now() + horizon_core::notify::GROUP + Duration::from_millis(50);
-    app.notifications.poll(false, future, &ctx);
+    let flush_1 = Instant::now() + horizon_core::notify::GROUP + Duration::from_millis(50);
+    app.notifications.poll(true, flush_1, &ctx);
     assert_eq!(
         sink.notices(),
-        vec!["gpu-box \u{00B7} agent-unattached needs you".to_owned()],
-        "must notify for unattached session and suppress duplicate for attached session"
+        vec!["agent-attached \u{00B7} gpu-box needs you \u{00B7} cloud".to_owned()],
     );
 
-    // Turning off `watch_machine_sessions` stops all readers cleanly.
+    // 2. Transition the UNATTACHED session to `done` while unfocused; attached stays `blocked` without re-notifying.
+    std::fs::write(&unattached_trigger, b"go").expect("unattached trigger");
+    wait_until("unattached Done snapshot arrives", || {
+        watch
+            .snapshot()
+            .sessions("gpu-box")
+            .iter()
+            .find(|s| s.name == "agent-unattached")
+            .and_then(|s| s.agent.as_ref())
+            .is_some_and(|a| a.state == WatchedAgentState::Done)
+    });
+    let _ = ctx.run_logic(&unfocused, |ctx| app.logic_pass(ctx));
+    let flush_2 = flush_1 + horizon_core::notify::SPACING + horizon_core::notify::GROUP + Duration::from_millis(50);
+    app.notifications.poll(true, flush_2, &ctx);
+    assert_eq!(
+        sink.notices(),
+        vec![
+            "agent-attached \u{00B7} gpu-box needs you \u{00B7} cloud".to_owned(),
+            "gpu-box \u{00B7} agent-unattached is done".to_owned(),
+        ],
+    );
+
     app.template_config.features.watch_machine_sessions = false;
     app.poll_machine_watch(&ctx);
     wait_until("readers stopped when feature disabled", || {
         watch.active_reader_count() == 0 && watch.snapshot().machines.is_empty()
     });
 
-    // NotificationSetting::Off suppresses remote notifications even when unfocused.
     app.template_config.features.notifications = NotificationSetting::Off;
     app.note_panel_changes(
         vec![(

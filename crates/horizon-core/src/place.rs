@@ -231,13 +231,17 @@ fn remote_program_command(
     if program.chars().any(char::is_control) {
         return Err("remote command program must not contain control characters".to_owned());
     }
-    let mut words = Vec::with_capacity(1 + args.len());
+    let mut words = Vec::with_capacity(3 + args.len());
     words.push(posix_quote(program));
     for arg in args {
         if arg.chars().any(|ch| ch == '\0') {
             return Err("remote command arguments must not contain NUL bytes".to_owned());
         }
         words.push(posix_quote(arg));
+    }
+    if kind == PanelKind::Claude && !crate::machine_watch::args_pass_claude_settings(args) {
+        words.push(posix_quote("--settings"));
+        words.push(posix_quote(crate::machine_watch::REMOTE_CLAUDE_SETTINGS_JSON));
     }
     Ok(Some(words.join(" ")))
 }
@@ -657,12 +661,68 @@ mod tests {
         assert!(claude_cmd.contains("hz-c8dfe3af-2"));
         assert!(claude_cmd.contains("claude"));
         assert!(claude_cmd.contains("--permission-mode"));
+        assert!(claude_cmd.contains("--settings"));
+        assert!(claude_cmd.contains("@horizon_state"));
+        assert_eq!(
+            crate::machine_watch::extract_attached_tmux_session(Some(claude_cmd)),
+            Some("hz-c8dfe3af-2".to_owned())
+        );
         assert!(attaches_a_tmux_session(Some(claude_cmd)));
 
         // Agy and all other CLI agents move to machine; Browser and Device stay local/unchanged.
         assert!(moves_to_machine(PanelKind::Agy));
         assert!(!moves_to_machine(PanelKind::Browser));
         assert!(!moves_to_machine(PanelKind::Device));
+    }
+
+    #[test]
+    fn claude_placement_preserves_explicit_settings_and_skips_non_claude_agents() {
+        let catalog = sample_catalog();
+        let place = WorkspacePlace::Machine("gpu-box".to_owned());
+
+        let mut custom_claude = PanelOptions {
+            kind: PanelKind::Claude,
+            args: vec!["--settings".to_owned(), "/etc/claude.json".to_owned()],
+            ..PanelOptions::default()
+        };
+        place_command(
+            &mut custom_claude,
+            &place,
+            &catalog,
+            &PlaceWorkspace {
+                local_id: "c8dfe3af-1234-5678-9abc-def012345678",
+                sessions: &["hz-c8dfe3af-1", "hz-c8dfe3af-2"],
+            },
+        )
+        .expect("placed custom claude");
+        let custom_cmd = custom_claude
+            .ssh_connection
+            .as_ref()
+            .and_then(|c| c.remote_command.as_deref())
+            .expect("custom remote command");
+        assert_eq!(custom_cmd.matches("--settings").count(), 1);
+        assert!(!custom_cmd.contains("@horizon_state"));
+
+        let mut codex = PanelOptions {
+            kind: PanelKind::Codex,
+            ..PanelOptions::default()
+        };
+        place_command(
+            &mut codex,
+            &place,
+            &catalog,
+            &PlaceWorkspace {
+                local_id: "c8dfe3af-1234-5678-9abc-def012345678",
+                sessions: &[],
+            },
+        )
+        .expect("placed codex");
+        let codex_cmd = codex
+            .ssh_connection
+            .as_ref()
+            .and_then(|c| c.remote_command.as_deref())
+            .expect("codex remote command");
+        assert!(!codex_cmd.contains("--settings"));
     }
 
     #[test]

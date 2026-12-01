@@ -20,6 +20,70 @@ const WATCH_CONNECT_TIMEOUT_ARG: &str = "ConnectTimeout=10";
 const WATCH_ALIVE_INTERVAL_ARG: &str = "ServerAliveInterval=15";
 const WATCH_ALIVE_COUNT_ARG: &str = "ServerAliveCountMax=3";
 
+macro_rules! claude_tmux_state_hook {
+    ($state:literal) => {
+        concat!(
+            r#"{"type":"command","command":"[ -n \"${TMUX_PANE:-}\" ] && tmux -u set-option -p -t \"$TMUX_PANE\" @horizon_state "#,
+            $state,
+            r#" >/dev/null 2>&1 || true","timeout":3}"#,
+        )
+    };
+}
+
+/// Constant inline `--settings` JSON passed to remote `claude` `tmux` launches.
+///
+/// Updates only the owning `tmux` pane's `@horizon_state` option (`working`,
+/// `blocked`, `done`, `idle`) via `$TMUX_PANE` so remote `Claude` sessions
+/// report permission and question prompts (`NeedsYou`) instead of appearing
+/// `Done` when their terminal spinner stops. Writes zero files on the remote
+/// machine and interpolates no machine or user input.
+pub const REMOTE_CLAUDE_SETTINGS_JSON: &str = concat!(
+    r#"{"hooks":{"#,
+    r#""SessionStart":[{"hooks":["#,
+    claude_tmux_state_hook!("idle"),
+    r#"]}],"#,
+    r#""UserPromptSubmit":[{"hooks":["#,
+    claude_tmux_state_hook!("working"),
+    r#"]}],"#,
+    r#""PreToolUse":[{"matcher":"AskUserQuestion|request_user_input","hooks":["#,
+    claude_tmux_state_hook!("blocked"),
+    r#"]},{"matcher":"^(?!AskUserQuestion$|request_user_input$).+","hooks":["#,
+    claude_tmux_state_hook!("working"),
+    r#"]}],"#,
+    r#""PostToolUse":[{"hooks":["#,
+    claude_tmux_state_hook!("working"),
+    r#"]}],"#,
+    r#""PermissionRequest":[{"hooks":["#,
+    claude_tmux_state_hook!("blocked"),
+    r#"]}],"#,
+    r#""Elicitation":[{"hooks":["#,
+    claude_tmux_state_hook!("blocked"),
+    r#"]}],"#,
+    r#""ElicitationResult":[{"hooks":["#,
+    claude_tmux_state_hook!("working"),
+    r#"]}],"#,
+    r#""Notification":[{"matcher":"permission_prompt|elicitation_dialog","hooks":["#,
+    claude_tmux_state_hook!("blocked"),
+    r#"]}],"#,
+    r#""Stop":[{"hooks":["#,
+    claude_tmux_state_hook!("done"),
+    r#"]}],"#,
+    r#""StopFailure":[{"hooks":["#,
+    claude_tmux_state_hook!("blocked"),
+    r#"]}],"#,
+    r#""SessionEnd":[{"hooks":["#,
+    claude_tmux_state_hook!("idle"),
+    r#"]}]"#,
+    r#"}}"#,
+);
+
+/// Whether `args` already supplies a `--settings` flag to `claude`.
+#[must_use]
+pub fn args_pass_claude_settings(args: &[String]) -> bool {
+    args.iter()
+        .any(|arg| arg == "--settings" || arg.starts_with("--settings="))
+}
+
 /// Constant POSIX `sh` script streamed to `ssh ... sh` stdin.
 ///
 /// No machine metadata or untrusted value is interpolated into this text.

@@ -519,3 +519,183 @@ fn exiting_codex_panel_within_settle_window_clears_pending_settle_without_repain
         "exited Codex panel must not schedule 400ms repaints (got {repaint_delay:?})"
     );
 }
+
+#[cfg(unix)]
+fn write_mock_jump_ssh_script(dir: &std::path::Path, done_gate: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let script_path = dir.join("mock-jump-ssh.sh");
+    std::fs::write(
+        &script_path,
+        format!(
+            r"#!/bin/sh
+cat >/dev/null
+printf 'HZ\t1\nS\tasking-remote\nS\tworking-remote\n'
+printf 'P\t%%0\tasking-remote\tclaude\t/workspace/ask\t\tblocked\n'
+printf 'P\t%%1\tworking-remote\tclaude\t/workspace/work\t\tworking\nZ\n'
+while [ ! -f '{done_gate}' ]; do sleep 0.02; done
+printf 'HZ\t1\nS\tasking-remote\nS\tworking-remote\n'
+printf 'P\t%%0\tasking-remote\tclaude\t/workspace/ask\t\tworking\n'
+printf 'P\t%%1\tworking-remote\tclaude\t/workspace/work\t\tdone\nZ\n'
+exec sleep 30
+",
+            done_gate = done_gate.display()
+        ),
+    )
+    .expect("write mock ssh");
+    std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    script_path
+}
+
+#[cfg(unix)]
+fn sample_registered_gpu_host() -> horizon_core::RemoteHost {
+    use horizon_core::{RemoteHost, RemoteHostSources, RemoteHostStatus, SshConnection};
+
+    RemoteHost {
+        label: "gpu-box".to_owned(),
+        ssh_connection: SshConnection {
+            host: "127.0.0.1".to_owned(),
+            port: Some(2222),
+            user: Some("root".to_owned()),
+            identity_file: Some("/tmp/fake-key".to_owned()),
+            extra_args: vec![
+                "-o".to_owned(),
+                "IdentitiesOnly=yes".to_owned(),
+                "-o".to_owned(),
+                "IdentityAgent=none".to_owned(),
+                "-o".to_owned(),
+                "UserKnownHostsFile=/tmp/fake-kh".to_owned(),
+            ],
+            ..SshConnection::default()
+        },
+        sources: RemoteHostSources {
+            machines_file: true,
+            ssh_config: false,
+            tailscale: false,
+        },
+        status: RemoteHostStatus::Online,
+        last_seen_secs: None,
+        os: None,
+        hostname: None,
+        tags: Vec::new(),
+        ips: Vec::new(),
+        default_folder: Some("/workspace".to_owned()),
+        machine_facts: None,
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn attached_ssh_panels_surface_remote_attention_in_workspace_rows_and_jump_attaches_waiting_sessions() {
+    use std::sync::Arc;
+
+    use horizon_core::machine_watch::{MachineWatch, MachineWatchLink, WatchedAgentState};
+
+    use crate::app::machine_watch::MachineWatchController;
+
+    let (temp, ctx, mut app) = test_app_with_config_and_startup(
+        &horizon_core::Config::default(),
+        horizon_core::StartupDecision::Ephemeral {
+            runtime_state: Box::new(horizon_core::RuntimeState::default()),
+        },
+    );
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+
+    let done_gate = temp.path().join("done-gate");
+    let script_path = write_mock_jump_ssh_script(temp.path(), &done_gate);
+    let watch = Arc::new(MachineWatch::with_program_and_delay(
+        script_path.display().to_string(),
+        |_| Duration::from_millis(30),
+    ));
+    app.machine_watch = MachineWatchController::with_watch(Arc::clone(&watch));
+    app.remote_hosts_catalog.hosts.push(sample_registered_gpu_host());
+
+    let local_ws = app.board.create_workspace("local");
+    let local_done = agent_panel(&mut app, local_ws, "Local Docs");
+    let now = horizon_core::current_unix_millis();
+    app.board.focused = None;
+    for (state, at) in [(TurnState::Working, now - 5), (TurnState::Finished, now - 4)] {
+        app.apply_attention_values(
+            vec![(local_done, local_id(&app, local_done), Some(ledger(state, at)))],
+            &wake(),
+        );
+    }
+    assert_eq!(app.panel_attention(&local_id(&app, local_done)), Attention::Done);
+
+    app.poll_machine_watch(&ctx);
+    let deadline = Instant::now() + PATIENCE;
+    while watch.snapshot().machine("gpu-box").map(|m| m.link) != Some(MachineWatchLink::Connected) {
+        assert!(Instant::now() < deadline, "timed out waiting for mock ssh watch");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    app.poll_machine_watch(&ctx);
+
+    // Press 1: unattached `asking-remote` (`NeedsYou`) outranks `local_done` (`Done`).
+    app.go_to_next_attention(&ctx);
+    let attached_asking = app.board.focused.expect("focused newly attached ssh panel");
+    assert_ne!(attached_asking, local_done);
+    assert_eq!(
+        app.board.panel(attached_asking).expect("ssh panel").kind,
+        PanelKind::Ssh
+    );
+    assert_eq!(
+        app.panel_attention_of(app.board.panel(attached_asking).expect("ssh panel")),
+        Attention::NeedsYou
+    );
+    let ws_row = &app.read_sidebar_rows()[&local_ws];
+    assert_eq!(ws_row.attention, Attention::NeedsYou);
+    assert_eq!(ws_row.waiting, Waiting { needs_you: 1, done: 1 });
+
+    // Press 2: advances past the focused `NeedsYou` SSH panel to `local_done` and clears `Done`.
+    app.go_to_next_attention(&ctx);
+    assert_eq!(app.board.focused, Some(local_done));
+    assert_eq!(app.panel_attention(&local_id(&app, local_done)), Attention::Idle);
+
+    let attached_working = app
+        .open_watched_machine_session("gpu-box", "working-remote", &ctx)
+        .expect("attach working-remote");
+    app.board.focus(local_done);
+    assert_eq!(
+        app.panel_attention_of(app.board.panel(attached_working).expect("panel")),
+        Attention::Working
+    );
+
+    std::fs::write(&done_gate, b"1").expect("done gate");
+    let done_deadline = Instant::now() + PATIENCE;
+    while watch
+        .snapshot()
+        .sessions("gpu-box")
+        .iter()
+        .find(|s| s.name == "working-remote")
+        .and_then(|s| s.agent.as_ref())
+        .is_none_or(|a| a.state != WatchedAgentState::Done)
+    {
+        assert!(Instant::now() < done_deadline, "timed out waiting for remote Done");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let unfocused = egui::RawInput {
+        focused: false,
+        ..egui::RawInput::default()
+    };
+    let _ = ctx.run_logic(&unfocused, |ctx| app.poll_machine_watch(ctx));
+    assert_eq!(
+        app.panel_attention_of(app.board.panel(attached_asking).expect("panel")),
+        Attention::Working
+    );
+    assert_eq!(
+        app.panel_attention_of(app.board.panel(attached_working).expect("panel")),
+        Attention::Done
+    );
+    assert_eq!(app.read_sidebar_rows()[&local_ws].attention, Attention::Done);
+
+    app.go_to_next_attention(&ctx);
+    assert_eq!(app.board.focused, Some(attached_working));
+    assert_eq!(
+        app.panel_attention_of(app.board.panel(attached_working).expect("panel")),
+        Attention::Idle
+    );
+
+    app.go_to_next_attention(&ctx);
+    assert_eq!(app.attention.active_notice(Instant::now()), Some(super::NOBODY_WAITS));
+}
