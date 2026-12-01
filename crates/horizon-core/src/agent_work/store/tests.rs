@@ -704,3 +704,44 @@ fn direct_clear_start_and_post_clear_prompt_without_session_start_both_roll_over
     assert_eq!(record.ledger.session_id, "prompt-after-clear");
     assert_eq!(record.ledger.state, TurnState::Working);
 }
+
+#[test]
+fn split_panel_path_writes_hooks_and_forgets_cleanly() {
+    let mut fixture = Fixture::new();
+    let long_panel_id = "-".repeat(125);
+    fixture
+        .store
+        .register_owner(
+            &long_panel_id,
+            PanelKind::Claude,
+            "owner-split",
+            Some("session"),
+            fixture.directory.path(),
+        )
+        .expect("register split-path owner");
+    let hook_token = fixture
+        .store
+        .begin_hook(&long_panel_id, "owner-split")
+        .expect("begin hook");
+    fixture.input.event.hook_event_name = "UserPromptSubmit".into();
+    fixture
+        .store
+        .apply_hook(&long_panel_id, PanelKind::Claude, "owner-split", &fixture.input, 10)
+        .expect("apply hook on split path");
+    fixture
+        .store
+        .finish_hook(&long_panel_id, "owner-split", &hook_token)
+        .expect("finish hook");
+
+    let record = fixture
+        .store
+        .read(&long_panel_id)
+        .expect("read split record")
+        .expect("split record exists");
+    assert_eq!(record.ledger.state, TurnState::Working);
+
+    fixture.store.forget(&long_panel_id).expect("forget split record");
+    assert!(fixture.store.read(&long_panel_id).expect("read after forget").is_none());
+    // Idempotent second forget when files are already gone.
+    fixture.store.forget(&long_panel_id).expect("idempotent forget");
+}

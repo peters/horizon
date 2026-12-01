@@ -11,6 +11,7 @@ use super::util::empty_string_as_none;
 use super::{ActiveSession, DetachedWorkspaceViewportState, HorizonApp, ResolvedSession};
 
 const SESSION_BINDING_ACTIVITY_WINDOW: Duration = Duration::from_secs(10);
+const UNBOUND_LAUNCH_DISCOVERY_WINDOW: Duration = Duration::from_secs(30);
 const SESSION_CATALOG_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 const STARTUP_BOOTSTRAP_FAILURE_REPAINT_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -138,7 +139,20 @@ fn collect_dynamic_binding_updates(
 }
 
 fn panel_uses_dynamic_binding(panel: &horizon_core::Panel) -> bool {
-    panel.kind.supports_session_binding() && !matches!(panel.resume, PanelResume::Session { .. })
+    panel.kind != PanelKind::Claude
+        && panel.kind.supports_session_binding()
+        && !matches!(panel.resume, PanelResume::Session { .. })
+}
+
+fn panel_needs_dynamic_catalog_refresh(panel: &horizon_core::Panel, now_millis: i64) -> bool {
+    if !panel_uses_dynamic_binding(panel) {
+        return false;
+    }
+    if panel.had_recent_output_within(SESSION_BINDING_ACTIVITY_WINDOW) {
+        return true;
+    }
+    let launch_window_millis = i64::try_from(UNBOUND_LAUNCH_DISCOVERY_WINDOW.as_millis()).unwrap_or(i64::MAX);
+    panel.session_binding.is_none() && now_millis.saturating_sub(panel.launched_at_millis) <= launch_window_millis
 }
 
 fn runtime_state_has_local_agent_panel(runtime_state: &horizon_core::RuntimeState) -> bool {
@@ -575,24 +589,30 @@ impl HorizonApp {
             return;
         }
 
-        let has_dynamic_agent = self.board.panels.iter().any(panel_uses_dynamic_binding);
-        if !has_dynamic_agent {
+        if self.session_catalog_refresh.full_scan_superseded
+            && self.session_catalog_refresh.last_full_refresh.is_none()
+            && self.session_catalog_refresh.receiver.is_none()
+            && self.session_catalog_refresh.providers.is_empty()
+        {
+            self.session_catalog_refresh.full_scan_superseded = false;
+            self.session_catalog_refresh.receiver = Some(Self::spawn_session_catalog_refresh(None));
             return;
         }
 
-        let has_unbound_agent = self
-            .board
-            .panels
-            .iter()
-            .any(|panel| panel_uses_dynamic_binding(panel) && panel.session_binding.is_none());
-        let has_recent_dynamic_output = self.board.panels.iter().any(|panel| {
-            panel_uses_dynamic_binding(panel) && panel.had_recent_output_within(SESSION_BINDING_ACTIVITY_WINDOW)
-        });
-        if !has_unbound_agent && !has_recent_dynamic_output {
-            return;
+        let mut dynamic_providers = Vec::new();
+        let mut now_millis = None;
+        for panel in &self.board.panels {
+            if !panel_uses_dynamic_binding(panel) {
+                continue;
+            }
+            let now = *now_millis.get_or_insert_with(horizon_core::current_unix_millis);
+            if panel_needs_dynamic_catalog_refresh(panel, now) && !dynamic_providers.contains(&panel.kind) {
+                dynamic_providers.push(panel.kind);
+            }
         }
-
-        self.request_session_catalog_refresh_if_due();
+        for kind in dynamic_providers {
+            self.request_provider_catalog_refresh_if_due(kind);
+        }
     }
 
     fn poll_session_catalog_refreshes(&mut self) {
@@ -665,18 +685,26 @@ impl HorizonApp {
         ctx.request_repaint_after(SESSION_CATALOG_REFRESH_INTERVAL);
     }
 
-    fn request_session_catalog_refresh_if_due(&mut self) {
-        let should_refresh = self
-            .session_catalog_refresh
-            .last_full_refresh
-            .is_none_or(|last_refresh| last_refresh.elapsed() >= SESSION_CATALOG_REFRESH_INTERVAL);
+    fn provider_refresh_is_due(&self, kind: PanelKind) -> bool {
+        let last_provider = self.session_catalog_refresh.picker_times.get(&kind).copied();
+        let last_full = self.session_catalog_refresh.last_full_refresh;
+        let last_refresh = match (last_provider, last_full) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        last_refresh.is_none_or(|last| last.elapsed() >= SESSION_CATALOG_REFRESH_INTERVAL)
+    }
 
-        if should_refresh
-            && self.session_catalog_refresh.receiver.is_none()
-            && self.session_catalog_refresh.providers.is_empty()
-        {
-            self.session_catalog_refresh.full_scan_superseded = false;
-            self.session_catalog_refresh.receiver = Some(Self::spawn_session_catalog_refresh(None));
+    fn request_provider_catalog_refresh_if_due(&mut self, kind: PanelKind) {
+        if self.session_catalog_refresh.receiver.is_some() && !self.session_catalog_refresh.full_scan_superseded {
+            return;
+        }
+        if self.provider_refresh_is_due(kind) && !self.session_catalog_refresh.providers.contains_key(&kind) {
+            self.session_catalog_refresh
+                .providers
+                .insert(kind, Self::spawn_session_catalog_refresh(Some(kind)));
         }
     }
 

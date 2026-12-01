@@ -446,6 +446,18 @@ fn panel_chrome_accent(kind: PanelKind, workspace_accent: Option<Color32>, focus
     panel_accent(workspace_accent, focused)
 }
 
+fn quantized_history_ratio(history_size: usize, scrollback_limit: usize, track_width: f32) -> f32 {
+    if scrollback_limit == 0 || history_size == 0 {
+        return 0.0;
+    }
+    let ratio = (usize_to_f32(history_size) / usize_to_f32(scrollback_limit)).clamp(0.0, 1.0);
+    if ratio >= 1.0 {
+        return 1.0;
+    }
+    let steps = (track_width * 2.0).round().max(1.0);
+    ((ratio * steps).round().max(1.0) / steps).clamp(0.0, 1.0)
+}
+
 #[profiling::function]
 fn paint_history_meter(ui: &egui::Ui, painter: &egui::Painter, meter: HistoryMeter) {
     let badge_rect = panel_history_badge_rect(meter.titlebar_rect, meter.close_rect);
@@ -453,11 +465,7 @@ fn paint_history_meter(ui: &egui::Ui, painter: &egui::Painter, meter: HistoryMet
         Pos2::new(badge_rect.min.x + 8.0, badge_rect.max.y - 5.0),
         Pos2::new(badge_rect.max.x - 8.0, badge_rect.max.y - 3.0),
     );
-    let ratio = if meter.scrollback_limit == 0 {
-        0.0
-    } else {
-        (usize_to_f32(meter.history_size) / usize_to_f32(meter.scrollback_limit)).clamp(0.0, 1.0)
-    };
+    let ratio = quantized_history_ratio(meter.history_size, meter.scrollback_limit, track_rect.width());
     let animated_ratio =
         ui.ctx()
             .animate_value_with_time(Id::unique(("panel_history_ratio", meter.panel_id.0)), ratio, 0.16);
@@ -646,10 +654,11 @@ mod tests {
     use egui::{Color32, Pos2, Rect};
 
     use super::{
-        AgentStatus, PanelChrome, SESSION_BADGE_MIN_TITLE_SPACE, SESSION_BADGE_TITLE_GAP, SESSION_BADGE_WIDTH,
-        WORKING_BADGE_GAP, badges_left_boundary, focus_ring_stroke, panel_border_stroke, panel_fill, panel_title_color,
-        panel_title_content_rect, panel_titlebar_fill, session_badge_rect, title_focus_indicator_rect,
-        title_right_boundary, working_indicator_reserve, working_indicator_width,
+        AgentStatus, HistoryMeter, PanelChrome, SESSION_BADGE_MIN_TITLE_SPACE, SESSION_BADGE_TITLE_GAP,
+        SESSION_BADGE_WIDTH, WORKING_BADGE_GAP, badges_left_boundary, focus_ring_stroke, paint_history_meter,
+        panel_border_stroke, panel_fill, panel_title_color, panel_title_content_rect, panel_titlebar_fill,
+        quantized_history_ratio, session_badge_rect, title_focus_indicator_rect, title_right_boundary,
+        working_indicator_reserve, working_indicator_width,
     };
 
     /// The boundary math is exact constant arithmetic, so an epsilon of one
@@ -831,5 +840,70 @@ mod tests {
         assert!(titlebar_rect.contains(indicator.max - indicator.size() * 0.01));
         assert!(indicator.width() > 0.0);
         assert!(indicator.height() > 0.0);
+    }
+
+    #[test]
+    fn history_meter_quantizes_sub_pixel_scrollback_increments() {
+        use crate::test_egui::DiscardTextures;
+
+        let track_width = 40.0;
+        assert!(approx_eq(quantized_history_ratio(0, 10_000, track_width), 0.0));
+        assert!(quantized_history_ratio(1, 10_000, track_width) > 0.0);
+        assert!(
+            approx_eq(
+                quantized_history_ratio(100, 10_000, track_width),
+                quantized_history_ratio(101, 10_000, track_width),
+            ),
+            "single-line scrollback growth on a 10k buffer must stay on the same half-point step"
+        );
+        assert!(approx_eq(quantized_history_ratio(10_000, 10_000, track_width), 1.0));
+
+        let ctx = egui::Context::default();
+        let chrome = test_chrome(AgentStatus::Working);
+        let accent = Color32::from_rgb(120, 170, 255);
+
+        let run_meter = |time: f64, history_size: usize| -> std::time::Duration {
+            let input = egui::RawInput {
+                time: Some(time),
+                ..egui::RawInput::default()
+            };
+            let output = ctx
+                .run_ui(input, |ui| {
+                    let painter = ui.painter();
+                    paint_history_meter(
+                        ui,
+                        painter,
+                        HistoryMeter {
+                            panel_id: horizon_core::PanelId(42),
+                            titlebar_rect: chrome.titlebar_rect,
+                            close_rect: chrome.close_rect,
+                            accent,
+                            focused: true,
+                            history_size,
+                            scrollback_limit: 10_000,
+                        },
+                    );
+                })
+                .discard_textures();
+            output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+        };
+
+        // Settle initial Context passes and the 160 ms meter animation at 100 lines.
+        let _ = run_meter(0.0, 0);
+        let mut settled_delay = std::time::Duration::ZERO;
+        for step in 1..=8_u32 {
+            settled_delay = run_meter(f64::from(step) * 0.1, 100);
+            if !settled_delay.is_zero() {
+                break;
+            }
+        }
+        assert!(!settled_delay.is_zero(), "settled meter must not request 0ns repaint");
+
+        // Advancing by 1 line (100 -> 101 -> 102) must NOT restart a 0ns animation.
+        assert!(!run_meter(1.016, 101).is_zero());
+        assert!(!run_meter(1.032, 102).is_zero());
+
+        // A visible jump (102 -> 5000) still animates smoothly.
+        assert!(run_meter(1.048, 5_000).is_zero());
     }
 }

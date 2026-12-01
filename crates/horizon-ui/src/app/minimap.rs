@@ -1,5 +1,8 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use egui::epaint::{ClippedPrimitive, ClippedShape, Primitive, Shape, TessellationOptions, Tessellator};
+use egui::layers::ShapeIdx;
 use egui::{Context, CornerRadius, Id, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
 use horizon_core::{PanelId, WorkspaceId};
 
@@ -13,7 +16,7 @@ mod labels;
 use interaction::{minimap_panels_in_paint_order, render_scoped_minimap, scope_includes_workspace};
 use labels::paint_minimap_workspace_labels;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum MinimapScope {
     Attached,
     Workspace(WorkspaceId),
@@ -124,6 +127,241 @@ fn minimap_model(
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MinimapWorkspaceKey {
+    id: WorkspaceId,
+    color_idx: usize,
+    name: String,
+    rect_bits: [u32; 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MinimapPanelKey {
+    id: PanelId,
+    workspace_id: WorkspaceId,
+    pos_bits: [u32; 2],
+    size_bits: [u32; 2],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MinimapSceneKey {
+    rect_bits: [u32; 4],
+    pixels_per_point_bits: u32,
+    theme: theme::ResolvedTheme,
+    feathering: bool,
+    feathering_size_bits: u32,
+    scope: MinimapScope,
+    active_workspace: Option<WorkspaceId>,
+    focused_panel: Option<PanelId>,
+    hovered_workspace: Option<WorkspaceId>,
+    content_min_bits: [u32; 2],
+    scale_bits: [u32; 2],
+    outer_size_bits: [u32; 2],
+    workspaces: Vec<MinimapWorkspaceKey>,
+    panels: Vec<MinimapPanelKey>,
+}
+
+#[derive(Clone, Default)]
+struct CachedMinimapScene {
+    key: Option<MinimapSceneKey>,
+    shapes: Arc<Vec<(Rect, Shape)>>,
+    #[cfg(test)]
+    builds: u32,
+}
+
+fn rect_to_bits(rect: Rect) -> [u32; 4] {
+    [
+        rect.min.x.to_bits(),
+        rect.min.y.to_bits(),
+        rect.max.x.to_bits(),
+        rect.max.y.to_bits(),
+    ]
+}
+
+impl MinimapSceneKey {
+    #[allow(clippy::too_many_arguments)]
+    fn matches(
+        &self,
+        app: &HorizonApp,
+        rect: Rect,
+        pixels_per_point: f32,
+        resolved_theme: theme::ResolvedTheme,
+        tess_options: TessellationOptions,
+        model: &MinimapModel,
+        workspace_bounds: &HashMap<WorkspaceId, ([f32; 2], [f32; 2])>,
+        scope: MinimapScope,
+        hovered_workspace: Option<WorkspaceId>,
+    ) -> bool {
+        if self.rect_bits != rect_to_bits(rect)
+            || self.pixels_per_point_bits != pixels_per_point.to_bits()
+            || self.theme != resolved_theme
+            || self.feathering != tess_options.feathering
+            || self.feathering_size_bits != tess_options.feathering_size_in_pixels.to_bits()
+            || self.scope != scope
+            || self.active_workspace != app.board.active_workspace
+            || self.focused_panel != app.board.focused
+            || self.hovered_workspace != hovered_workspace
+            || self.content_min_bits != [model.content_min[0].to_bits(), model.content_min[1].to_bits()]
+            || self.scale_bits != [model.scale_x.to_bits(), model.scale_y.to_bits()]
+            || self.outer_size_bits != [model.outer_size.x.to_bits(), model.outer_size.y.to_bits()]
+        {
+            return false;
+        }
+
+        let empty = HorizonApp::empty_workspace_size();
+        let origin = rect.min;
+        let mut ws_iter = app
+            .board
+            .workspaces
+            .iter()
+            .filter(|ws| scope_includes_workspace(app, scope, ws.id));
+        for expected in &self.workspaces {
+            let Some(ws) = ws_iter.next() else {
+                return false;
+            };
+            let ws_rect = workspace_minimap_screen_rect(origin, model, ws.id, ws.position, workspace_bounds, empty);
+            if ws.id != expected.id
+                || ws.color_idx != expected.color_idx
+                || ws.name != expected.name
+                || rect_to_bits(ws_rect) != expected.rect_bits
+            {
+                return false;
+            }
+        }
+        if ws_iter.next().is_some() {
+            return false;
+        }
+
+        let mut panel_iter = minimap_panels_in_paint_order(app, scope);
+        for expected in &self.panels {
+            let Some(panel) = panel_iter.next() else {
+                return false;
+            };
+            if panel.id != expected.id
+                || panel.workspace_id != expected.workspace_id
+                || [panel.layout.position[0].to_bits(), panel.layout.position[1].to_bits()] != expected.pos_bits
+                || [panel.layout.size[0].to_bits(), panel.layout.size[1].to_bits()] != expected.size_bits
+            {
+                return false;
+            }
+        }
+        panel_iter.next().is_none()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn capture(
+        app: &HorizonApp,
+        rect: Rect,
+        pixels_per_point: f32,
+        resolved_theme: theme::ResolvedTheme,
+        tess_options: TessellationOptions,
+        model: &MinimapModel,
+        workspace_bounds: &HashMap<WorkspaceId, ([f32; 2], [f32; 2])>,
+        scope: MinimapScope,
+        hovered_workspace: Option<WorkspaceId>,
+    ) -> Self {
+        let empty = HorizonApp::empty_workspace_size();
+        let origin = rect.min;
+        let workspaces = app
+            .board
+            .workspaces
+            .iter()
+            .filter(|ws| scope_includes_workspace(app, scope, ws.id))
+            .map(|ws| MinimapWorkspaceKey {
+                id: ws.id,
+                color_idx: ws.color_idx,
+                name: ws.name.clone(),
+                rect_bits: rect_to_bits(workspace_minimap_screen_rect(
+                    origin,
+                    model,
+                    ws.id,
+                    ws.position,
+                    workspace_bounds,
+                    empty,
+                )),
+            })
+            .collect();
+        let panels = minimap_panels_in_paint_order(app, scope)
+            .map(|panel| MinimapPanelKey {
+                id: panel.id,
+                workspace_id: panel.workspace_id,
+                pos_bits: [panel.layout.position[0].to_bits(), panel.layout.position[1].to_bits()],
+                size_bits: [panel.layout.size[0].to_bits(), panel.layout.size[1].to_bits()],
+            })
+            .collect();
+
+        Self {
+            rect_bits: rect_to_bits(rect),
+            pixels_per_point_bits: pixels_per_point.to_bits(),
+            theme: resolved_theme,
+            feathering: tess_options.feathering,
+            feathering_size_bits: tess_options.feathering_size_in_pixels.to_bits(),
+            scope,
+            active_workspace: app.board.active_workspace,
+            focused_panel: app.board.focused,
+            hovered_workspace,
+            content_min_bits: [model.content_min[0].to_bits(), model.content_min[1].to_bits()],
+            scale_bits: [model.scale_x.to_bits(), model.scale_y.to_bits()],
+            outer_size_bits: [model.outer_size.x.to_bits(), model.outer_size.y.to_bits()],
+            workspaces,
+            panels,
+        }
+    }
+}
+
+fn minimap_cache_id(scope: MinimapScope) -> Id {
+    Id::unique(("minimap_scene_cache", scope))
+}
+
+#[cfg(test)]
+fn minimap_cache_builds(ctx: &Context, scope: MinimapScope) -> u32 {
+    ctx.data(|data| {
+        data.get_temp::<CachedMinimapScene>(minimap_cache_id(scope))
+            .map_or(0, |cached| cached.builds)
+    })
+}
+
+fn bake_minimap_static_shapes(
+    entries: &[ClippedShape],
+    pixels_per_point: f32,
+    tess_options: TessellationOptions,
+) -> Vec<(Rect, Shape)> {
+    let mut tessellator = Tessellator::new(pixels_per_point, tess_options, [1, 1], Vec::new());
+    let mut primitives = Vec::new();
+    let mut baked: Vec<(Rect, Shape)> = Vec::with_capacity(entries.len());
+
+    for entry in entries {
+        if !matches!(entry.shape, Shape::Text(_))
+            && entry.transform_after_tessellation == egui::emath::TSTransform::IDENTITY
+        {
+            primitives.clear();
+            tessellator.tessellate_clipped_shape(entry.clone(), &mut primitives);
+            for ClippedPrimitive { clip_rect, primitive } in primitives.drain(..) {
+                match primitive {
+                    Primitive::Mesh(mesh) => {
+                        if let Some((prev_clip, Shape::Mesh(prev_mesh))) = baked.last_mut()
+                            && *prev_clip == clip_rect
+                            && prev_mesh.texture_id == mesh.texture_id
+                            && u32::try_from(prev_mesh.vertices.len().saturating_add(mesh.vertices.len())).is_ok()
+                        {
+                            Arc::make_mut(prev_mesh).append(mesh);
+                        } else {
+                            baked.push((clip_rect, Shape::Mesh(Arc::new(mesh))));
+                        }
+                    }
+                    Primitive::Callback(callback) => {
+                        baked.push((clip_rect, Shape::Callback(callback)));
+                    }
+                }
+            }
+        } else {
+            baked.push((entry.clip_rect, entry.shape.clone()));
+        }
+    }
+
+    baked
+}
+
 fn paint_minimap_contents(
     app: &HorizonApp,
     painter: &Painter,
@@ -133,6 +371,50 @@ fn paint_minimap_contents(
     scope: MinimapScope,
     hovered: Option<MinimapHitTarget>,
 ) {
+    let ctx = painter.ctx();
+    let pixels_per_point = ctx.pixels_per_point();
+    let resolved_theme = theme::current_theme();
+    let tess_options = ctx.tessellation_options(|options| *options);
+    let hovered_workspace = hovered.map(MinimapHitTarget::workspace_id);
+    let cache_id = minimap_cache_id(scope);
+
+    let cached_shapes = ctx.data(|data| {
+        data.get_temp::<CachedMinimapScene>(cache_id).and_then(|cached| {
+            cached
+                .key
+                .as_ref()
+                .is_some_and(|key| {
+                    key.matches(
+                        app,
+                        rect,
+                        pixels_per_point,
+                        resolved_theme,
+                        tess_options,
+                        model,
+                        workspace_bounds,
+                        scope,
+                        hovered_workspace,
+                    )
+                })
+                .then(|| Arc::clone(&cached.shapes))
+        })
+    });
+
+    let origin = rect.min;
+    if let Some(shapes) = cached_shapes {
+        ctx.graphics_mut(|graphics| {
+            let list = graphics.entry(painter.layer_id());
+            for (clip_rect, shape) in shapes.iter() {
+                list.add(*clip_rect, shape.clone());
+            }
+        });
+        paint_minimap_viewport(painter, origin, model);
+        return;
+    }
+
+    let layer_id = painter.layer_id();
+    let start_idx = ctx.graphics(|graphics| graphics.get(layer_id).map_or(0, |list| list.next_idx().0));
+
     painter.rect_filled(rect, CornerRadius::same(8), theme::alpha(theme::BG_ELEVATED(), 220));
     painter.rect_stroke(
         rect,
@@ -141,11 +423,49 @@ fn paint_minimap_contents(
         StrokeKind::Outside,
     );
 
-    let origin = rect.min;
-    let hovered_workspace = hovered.map(MinimapHitTarget::workspace_id);
     paint_minimap_workspaces(app, painter, origin, model, workspace_bounds, scope, hovered_workspace);
     paint_minimap_panels(app, painter, origin, model, scope);
     paint_minimap_workspace_labels(app, painter, origin, model, workspace_bounds, scope);
+
+    let baked = ctx.graphics_mut(|graphics| {
+        let list = graphics.entry(layer_id);
+        let entries: Vec<ClippedShape> = list.all_entries().skip(start_idx).cloned().collect();
+        let baked = bake_minimap_static_shapes(&entries, pixels_per_point, tess_options);
+        for index in 0..entries.len() {
+            if let Some((clip_rect, shape)) = baked.get(index) {
+                list.set(ShapeIdx(start_idx + index), *clip_rect, shape.clone());
+            } else {
+                list.reset_shape(ShapeIdx(start_idx + index));
+            }
+        }
+        for (clip_rect, shape) in baked.iter().skip(entries.len()) {
+            list.add(*clip_rect, shape.clone());
+        }
+        Arc::new(baked)
+    });
+
+    let key = MinimapSceneKey::capture(
+        app,
+        rect,
+        pixels_per_point,
+        resolved_theme,
+        tess_options,
+        model,
+        workspace_bounds,
+        scope,
+        hovered_workspace,
+    );
+    ctx.data_mut(|data| {
+        let mut entry = data.get_temp::<CachedMinimapScene>(cache_id).unwrap_or_default();
+        entry.key = Some(key);
+        entry.shapes = baked;
+        #[cfg(test)]
+        {
+            entry.builds = entry.builds.saturating_add(1);
+        }
+        data.insert_temp(cache_id, entry);
+    });
+
     paint_minimap_viewport(painter, origin, model);
 }
 
@@ -505,5 +825,34 @@ mod tests {
                 "a jump shows the panel {shown:?} whole and clear of the minimap {map:?} at {size:?}"
             );
         }
+    }
+
+    #[test]
+    fn minimap_reuses_baked_static_scene_across_steady_and_panning_frames() {
+        let (mut window, _panel) = window_with_default_panel([1400.0, 900.0]);
+        let ws2 = window.app.board.create_workspace("Second lane");
+        window.app.board.workspaces[1].position = [1200.0, 200.0];
+        let _ = window.frame(Vec::new());
+        let _ = window.frame(Vec::new());
+        let initial_builds = super::minimap_cache_builds(&window.ctx, super::MinimapScope::Attached);
+        assert!(initial_builds >= 1);
+
+        // Steady frames and pure viewport panning must reuse the baked static scene.
+        let _ = window.frame(Vec::new());
+        window.app.canvas_view.set_pan_offset([-180.0, -90.0]);
+        let _ = window.frame(Vec::new());
+        assert_eq!(
+            super::minimap_cache_builds(&window.ctx, super::MinimapScope::Attached),
+            initial_builds,
+            "steady and panning frames must not rebuild static minimap geometry"
+        );
+
+        // Renaming a workspace invalidates the cache key and rebuilds once.
+        assert!(window.app.board.rename_workspace(ws2, "Renamed lane"));
+        let _ = window.frame(Vec::new());
+        assert_eq!(
+            super::minimap_cache_builds(&window.ctx, super::MinimapScope::Attached),
+            initial_builds + 1
+        );
     }
 }

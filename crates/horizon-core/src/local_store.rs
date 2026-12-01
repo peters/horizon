@@ -66,14 +66,19 @@ pub(crate) fn codex_db_path_in(codex_home: &Path) -> Option<PathBuf> {
 
 pub(crate) fn open_read_only_sqlite(path: &Path) -> Result<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    Connection::open_with_flags(path, flags).map_err(|error| Error::State(error.to_string()))
+    let connection = Connection::open_with_flags(path, flags).map_err(|error| Error::State(error.to_string()))?;
+    let _ = connection.pragma_update(None, "temp_store", "MEMORY");
+    Ok(connection)
 }
 
 #[cfg(test)]
 mod tests {
     use tempfile::TempDir;
 
-    use super::{codex_db_path_in, codex_home_dir_from_env, grok_home_dir_from_env, user_home_dir_from_env};
+    use super::{
+        codex_db_path_in, codex_home_dir_from_env, grok_home_dir_from_env, open_read_only_sqlite,
+        user_home_dir_from_env,
+    };
 
     #[test]
     fn codex_store_uses_the_supported_state_database() {
@@ -138,5 +143,22 @@ mod tests {
             grok_home_dir_from_env(None, Some(user_home)),
             Some(std::path::PathBuf::from("/Users/tester/.grok"))
         );
+    }
+
+    #[test]
+    fn open_read_only_sqlite_keeps_temporary_tables_in_memory() {
+        let temp = TempDir::new().expect("temp dir");
+        let db_path = temp.path().join("sessions.sqlite");
+        let setup = rusqlite::Connection::open(&db_path).expect("create sqlite db");
+        setup
+            .execute_batch("CREATE TABLE items (id INTEGER PRIMARY KEY);")
+            .expect("create schema");
+        drop(setup);
+
+        let conn = open_read_only_sqlite(&db_path).expect("open read-only sqlite");
+        let temp_store: i64 = conn
+            .pragma_query_value(None, "temp_store", |row| row.get(0))
+            .expect("read temp_store pragma");
+        assert_eq!(temp_store, 2, "temp_store must be MEMORY (2) to avoid temp sort spills");
     }
 }
