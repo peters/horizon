@@ -28,7 +28,11 @@ pub use agent_sessions::{
     reserve_saved_session_deletions, saved_session_deletion_pending,
 };
 pub(crate) use claude_live_sessions::live_claude_session_ids_in;
-pub use claude_live_sessions::{claude_session_transcript_exists, live_claude_session_ids};
+pub(crate) use claude_live_sessions::snapshot_live_claude_sessions_in;
+pub use claude_live_sessions::{
+    LiveClaudePanelProbe, LiveClaudeRegistrySnapshot, LivePanelProcess, claude_session_transcript_exists,
+    live_claude_session_ids, live_claude_session_ids_for_horizon_root,
+};
 /// What a saved panel records about its browser: the profile it used, the
 /// backend that served it, and the browser host of another machine when one
 /// served the page, so a restart puts the panel back on that host and profile.

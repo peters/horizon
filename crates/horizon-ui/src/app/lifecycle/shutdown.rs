@@ -44,7 +44,12 @@ impl HorizonApp {
             .pending_session_switch
             .take()
             .map(|pending| pending.shutdown_progress)
-            .unwrap_or_else(|| self.board.begin_async_shutdown());
+            .unwrap_or_else(|| {
+                let horizon_root = self.session_store.home().root();
+                let user_home = horizon_core::agent_work::user_home_for_horizon_root(horizon_root);
+                self.board
+                    .begin_async_shutdown_with_homes(Some(horizon_root), user_home.as_deref())
+            });
         progress.restart_timeout_window();
         self.shutdown_progress = Some(progress);
     }
@@ -169,8 +174,12 @@ impl HorizonApp {
                     "timed out waiting for session-switch terminal shutdown during exit"
                 );
             }
+            let _ = self.board.apply_shutdown_reconciled_sessions(&progress);
         }
-        self.board.shutdown_terminal_panels();
+        let horizon_root = self.session_store.home().root().to_path_buf();
+        let user_home = horizon_core::agent_work::user_home_for_horizon_root(&horizon_root);
+        self.board
+            .shutdown_terminal_panels_with_homes(Some(&horizon_root), user_home.as_deref());
         if let Some(progress) = &self.shutdown_progress {
             if !progress.wait_for_browser_shutdown(MAX_SHUTDOWN_WAIT) {
                 tracing::warn!("failed to terminate every browser during asynchronous exit cleanup");
@@ -182,6 +191,7 @@ impl HorizonApp {
                     "timed out waiting for asynchronous terminal shutdown during exit"
                 );
             }
+            let _ = self.board.apply_shutdown_reconciled_sessions(progress);
         }
         let _ = self.drain_panel_output();
         let _ = self.auto_save_runtime_state();
@@ -196,9 +206,12 @@ impl HorizonApp {
         let deadline = if let Some(deadline) = self.exit_save_deadline {
             deadline
         } else {
-            // Browser sessions publish their committed URL before resolving the
-            // teardown signal. Persist that final state only after every driver
-            // is known to be finished.
+            // Browser sessions publish their committed URL and agent panels
+            // publish their reconciled live session before resolving teardown.
+            // Persist that final state only after teardown has finished.
+            if let Some(progress) = &self.shutdown_progress {
+                let _ = self.board.apply_shutdown_reconciled_sessions(progress);
+            }
             let _ = self.drain_panel_output();
             let _ = self.auto_save_runtime_state();
             self.release_active_session_lease();
@@ -370,6 +383,118 @@ mod tests {
                 !app.session_store.flush_runtime_states(Duration::ZERO),
                 "the save failed"
             );
+        }
+
+        #[cfg(unix)]
+        fn write_fake_claude_script(
+            script: &std::path::Path,
+            pid_file: &std::path::Path,
+            sessions_dir: &std::path::Path,
+        ) {
+            use std::os::unix::fs::PermissionsExt;
+
+            std::fs::write(
+                script,
+                format!(
+                    "#!/bin/sh\npid=$$\necho \"$pid\" > \"{}\"\nsleep 30 &\nchild=$!\ntrap 'rm -f \"{}/$pid.json\"; kill \"$child\" 2>/dev/null; exit 0' HUP TERM INT EXIT\nwait \"$child\"\n",
+                    pid_file.display(),
+                    sessions_dir.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn shutdown_reconciles_live_claude_session_before_persisting_final_runtime_state() {
+            use horizon_core::{AgentSessionBinding, PanelKind, PanelOptions, PanelResume};
+
+            for use_exit_cleanup in [false, true] {
+                let (temp, mut app, _, runtime_path) = persistent_app();
+                let repo = temp.path().join("repo");
+                let sessions_dir = temp.path().join(".claude/sessions");
+                std::fs::create_dir_all(&repo).unwrap();
+                std::fs::create_dir_all(&sessions_dir).unwrap();
+
+                let pid_file = temp.path().join("claude.pid");
+                let script = temp.path().join("fake-claude.sh");
+                write_fake_claude_script(&script, &pid_file, &sessions_dir);
+
+                let s_old = "00000000-0000-0000-0000-000000000111";
+                let s_new = "00000000-0000-0000-0000-000000000222";
+                let ws_id = app.board.workspaces[0].id;
+                let panel_id = app
+                    .board
+                    .create_panel(
+                        PanelOptions {
+                            name: Some("Claude".into()),
+                            kind: PanelKind::Claude,
+                            command: Some(script.display().to_string()),
+                            cwd: Some(repo.clone()),
+                            resume: PanelResume::Session {
+                                session_id: s_old.into(),
+                            },
+                            session_binding: Some(AgentSessionBinding::new(
+                                PanelKind::Claude,
+                                s_old.into(),
+                                Some(repo.display().to_string()),
+                                None,
+                                Some(1),
+                            )),
+                            ..PanelOptions::default()
+                        },
+                        ws_id,
+                    )
+                    .unwrap();
+                let local_id = app.board.panel(panel_id).unwrap().local_id.clone();
+
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !pid_file.is_file() {
+                    assert!(Instant::now() < deadline, "fake claude did not start");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let child_pid: u32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+                std::fs::write(
+                    sessions_dir.join(format!("{child_pid}.json")),
+                    serde_json::json!({"pid": child_pid, "sessionId": s_new, "cwd": repo}).to_string(),
+                )
+                .unwrap();
+
+                // Quit immediately without running AttentionWorker polling.
+                if use_exit_cleanup {
+                    app.run_exit_cleanup();
+                } else {
+                    let started = Instant::now();
+                    app.begin_shutdown();
+                    assert!(
+                        started.elapsed() < Duration::from_secs(2),
+                        "begin_shutdown must not block the UI thread"
+                    );
+                    let wait_deadline = Instant::now() + Duration::from_secs(10);
+                    while !app.shutdown_progress.as_ref().unwrap().is_complete() {
+                        assert!(Instant::now() < wait_deadline, "shutdown did not complete");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    frames_until_exit(&mut app);
+                }
+
+                let persisted = RuntimeState::load(&runtime_path)
+                    .expect("load runtime state")
+                    .expect("saved runtime state");
+                let saved_panel = persisted.workspaces[0]
+                    .panels
+                    .iter()
+                    .find(|panel| panel.local_id == local_id)
+                    .expect("saved claude panel");
+                assert_eq!(saved_panel.stored_session_id(), Some(s_new));
+                assert_eq!(
+                    saved_panel.resume,
+                    PanelResume::Session {
+                        session_id: s_new.into(),
+                    }
+                );
+            }
         }
     }
 }

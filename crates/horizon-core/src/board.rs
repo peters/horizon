@@ -303,6 +303,12 @@ impl Board {
         true
     }
 
+    /// Live agent panels eligible for off-UI-thread attention and live-session polling.
+    #[must_use]
+    pub fn watched_agent_panels(&self) -> Vec<crate::agent_work::WatchedAgentPanel> {
+        self.panels.iter().filter_map(Panel::watched_agent_panel).collect()
+    }
+
     /// Synchronizes a live panel's session binding when a lifecycle hook record
     /// authenticated by that launch's `owner_token` reports an in-process
     /// session change (such as `/clear`).
@@ -322,25 +328,113 @@ impl Board {
         else {
             return false;
         };
-        self.apply_unique_observed_work_session(id, kind, &ledger.session_id, ledger.updated_at_millis)
+        self.apply_unique_observed_work_session(id, kind, &ledger.session_id, ledger.updated_at_millis, true)
+    }
+
+    /// Applies a batch of off-UI-thread `WorkStore` and live-PID session observations,
+    /// enforcing per-provider uniqueness and refusing foreign live Claude sessions.
+    pub fn apply_polled_agent_sessions(
+        &mut self,
+        sessions: &[crate::agent_work::ReconciledPanelSession],
+        foreign_claude_sessions: &HashSet<String>,
+    ) -> bool {
+        self.apply_reconciled_sessions_batch(sessions, foreign_claude_sessions, true)
+    }
+
+    /// Folds pre-teardown live-PID and `WorkStore` session observations captured by
+    /// `progress` before terminal processes exited.
+    pub fn apply_shutdown_reconciled_sessions(&mut self, progress: &ShutdownProgress) -> bool {
+        let Some((sessions, foreign_claude_sessions)) = progress.take_reconciled_sessions() else {
+            return false;
+        };
+        self.apply_reconciled_sessions_batch(&sessions, &foreign_claude_sessions, false)
+    }
+
+    fn apply_reconciled_sessions_batch(
+        &mut self,
+        sessions: &[crate::agent_work::ReconciledPanelSession],
+        foreign_claude_sessions: &HashSet<String>,
+        require_live_child: bool,
+    ) -> bool {
+        let mut changed = false;
+        for entry in sessions {
+            if entry.kind == PanelKind::Claude && foreign_claude_sessions.contains(&entry.session_id) {
+                continue;
+            }
+            let Some(panel_id) = self
+                .panel(entry.panel_id)
+                .filter(|panel| panel.local_id == entry.local_id && panel.kind == entry.kind)
+                .filter(|panel| {
+                    entry.from_live_process
+                        || entry
+                            .work_owner_token
+                            .as_deref()
+                            .is_some_and(|token| panel.work_owner_token() == Some(token))
+                })
+                .map(|panel| panel.id)
+            else {
+                continue;
+            };
+            changed |= self.apply_unique_observed_work_session(
+                panel_id,
+                entry.kind,
+                &entry.session_id,
+                entry.updated_at_millis,
+                require_live_child,
+            );
+        }
+        changed
     }
 
     fn sync_panel_work_session_from_store(&mut self, id: PanelId) -> bool {
+        if let Some((probe, home)) = self
+            .panel(id)
+            .and_then(|panel| Some((panel.live_claude_probe()?, panel.work_user_home()?)))
+        {
+            let all_probes: Vec<_> = self.panels.iter().filter_map(Panel::live_claude_probe).collect();
+            let snapshot = crate::runtime_state::snapshot_live_claude_sessions_in(&home, &all_probes);
+            if let Some((_, live_sid)) = snapshot
+                .panel_sessions
+                .iter()
+                .find(|(local_id, _)| *local_id == probe.local_id)
+                && !snapshot.foreign_session_ids.contains(live_sid)
+            {
+                let now = crate::panel::current_unix_millis();
+                if let Some(owner) = self
+                    .panel(id)
+                    .and_then(Panel::terminal)
+                    .and_then(|terminal| terminal.work_owner.as_deref())
+                {
+                    let _ = owner.reconcile_live_session(PanelKind::Claude, live_sid, now);
+                }
+                return self.apply_unique_observed_work_session(id, PanelKind::Claude, live_sid, now, true);
+            }
+            if let Some((kind, (session_id, updated_at))) = self
+                .panel(id)
+                .and_then(|panel| Some((panel.kind, panel.observed_work_session_from_store()?)))
+                && !snapshot.foreign_session_ids.contains(&session_id)
+                && !snapshot.panel_sessions.iter().any(|(_, sid)| sid == &session_id)
+            {
+                return self.apply_unique_observed_work_session(id, kind, &session_id, updated_at, true);
+            }
+            return false;
+        }
         let Some((kind, (session_id, updated_at))) = self
             .panel(id)
             .and_then(|panel| Some((panel.kind, panel.observed_work_session_from_store()?)))
         else {
             return false;
         };
-        self.apply_unique_observed_work_session(id, kind, &session_id, updated_at)
+        self.apply_unique_observed_work_session(id, kind, &session_id, updated_at, true)
     }
 
     fn apply_unique_observed_work_session(
         &mut self,
         id: PanelId,
-        kind: crate::PanelKind,
+        kind: PanelKind,
         session_id: &str,
         updated_at_millis: i64,
+        require_live_child: bool,
     ) -> bool {
         if self
             .panels
@@ -349,8 +443,13 @@ impl Board {
         {
             return false;
         }
-        self.panel_mut(id)
-            .is_some_and(|panel| panel.apply_observed_work_session(session_id, updated_at_millis))
+        self.panel_mut(id).is_some_and(|panel| {
+            if require_live_child {
+                panel.apply_observed_work_session(session_id, updated_at_millis)
+            } else {
+                panel.apply_reconciled_session_binding(session_id, updated_at_millis)
+            }
+        })
     }
 
     /// Restart a panel's terminal process in-place, preserving identity and
@@ -381,7 +480,13 @@ impl Board {
     }
 
     pub fn shutdown_terminal_panels(&mut self) {
-        let shutdown = self.begin_async_shutdown();
+        let horizon_home = crate::horizon_home::HorizonHome::resolve();
+        let user_home = crate::local_store::user_home_dir();
+        self.shutdown_terminal_panels_with_homes(Some(horizon_home.root()), user_home.as_deref());
+    }
+
+    pub fn shutdown_terminal_panels_with_homes(&mut self, horizon_home: Option<&Path>, user_home: Option<&Path>) {
+        let shutdown = self.begin_async_shutdown_with_homes(horizon_home, user_home);
         if !shutdown.wait_for_completion(TERMINAL_PANEL_SHUTDOWN_TIMEOUT) {
             tracing::warn!(
                 completed = shutdown.panels_completed(),
@@ -389,6 +494,7 @@ impl Board {
                 "timed out waiting for panel shutdown"
             );
         }
+        let _ = self.apply_shutdown_reconciled_sessions(&shutdown);
         if !shutdown
             .wait_for_browser_shutdown(BROWSER_PANEL_SHUTDOWN_TIMEOUT.saturating_sub(shutdown.started_at().elapsed()))
         {
@@ -405,11 +511,36 @@ impl Board {
     /// to join their event loops. Returns a [`ShutdownProgress`] handle that
     /// can be polled each frame to track completion without blocking the UI.
     pub fn begin_async_shutdown(&mut self) -> ShutdownProgress {
+        let horizon_home = crate::horizon_home::HorizonHome::resolve();
+        let user_home = crate::local_store::user_home_dir();
+        self.begin_async_shutdown_with_homes(Some(horizon_home.root()), user_home.as_deref())
+    }
+
+    /// Begins shutting down all panels asynchronously, reconciling live agent
+    /// sessions from `horizon_home` and `user_home` on a worker thread before
+    /// sending shutdown signals to agent terminals.
+    pub fn begin_async_shutdown_with_homes(
+        &mut self,
+        horizon_home: Option<&Path>,
+        user_home: Option<&Path>,
+    ) -> ShutdownProgress {
         let completed = Arc::new(AtomicUsize::new(0));
         let mut panel_count = 0;
         let mut browser_shutdown_signals = Vec::new();
+        let mut watched_agents = Vec::new();
+        let mut deferred_agent_terminals = Vec::new();
+        let reconciled_slot: shutdown::ShutdownReconciledSlot = Arc::new(std::sync::Mutex::new(None));
 
         for panel in &mut self.panels {
+            if let Some(watched) = panel.watched_agent_panel()
+                && let Some(terminal) = panel.terminal_mut()
+                && let Some(deferred) = terminal.take_for_deferred_shutdown()
+            {
+                panel_count += 1;
+                watched_agents.push(watched);
+                deferred_agent_terminals.push(deferred);
+                continue;
+            }
             if let Some(terminal) = panel.terminal_mut()
                 && terminal.begin_work_shutdown(&completed)
             {
@@ -417,6 +548,25 @@ impl Board {
             } else {
                 panel.request_shutdown();
             }
+        }
+
+        if !deferred_agent_terminals.is_empty() {
+            let done = Arc::clone(&completed);
+            let slot = Arc::clone(&reconciled_slot);
+            let horizon_home = horizon_home.map(Path::to_path_buf);
+            let user_home = user_home.map(Path::to_path_buf);
+            std::thread::spawn(move || {
+                if let Some(root) = horizon_home.as_deref() {
+                    let store = crate::agent_work::WorkStore::new(root);
+                    let poll =
+                        crate::agent_work::poll_watched_agent_panels(&store, user_home.as_deref(), &watched_agents);
+                    *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some((poll.sessions, poll.foreign_claude_sessions));
+                }
+                for deferred in deferred_agent_terminals {
+                    deferred.start(&done);
+                }
+            });
         }
 
         for panel in &mut self.panels {
@@ -446,6 +596,7 @@ impl Board {
             browser_shutdown_signals,
             std::mem::take(&mut self.unreleased_remote_holds),
         )
+        .with_reconciled_sessions(reconciled_slot)
     }
 
     /// Allocations `provider` may still hold on this board: live remote

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -6,6 +6,39 @@ use serde_json::Value;
 
 const MAX_REGISTRY_ENTRIES: usize = 4096;
 const MAX_REGISTRY_ENTRY_BYTES: u64 = 64 * 1024;
+const MAX_PROCESS_TREE_DEPTH: usize = 16;
+
+/// Identity of a live panel PTY root process captured without I/O on the UI thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LivePanelProcess {
+    pub pid: u32,
+    #[cfg(target_os = "linux")]
+    pub start_time: Option<u64>,
+}
+
+/// Snapshot of one live Claude panel used by background workers to resolve its
+/// active session from `<home>/.claude/sessions/<pid>.json`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveClaudePanelProbe {
+    pub local_id: String,
+    pub process: LivePanelProcess,
+    pub expected_cwd: Option<PathBuf>,
+}
+
+/// Reconciled live Claude panel sessions plus any foreign live session IDs
+/// observed in the same bounded registry pass.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LiveClaudeRegistrySnapshot {
+    pub panel_sessions: Vec<(String, String)>,
+    pub foreign_session_ids: HashSet<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ProcessTreeStat {
+    pub parent_pid: u32,
+    pub start_time: u64,
+    pub alive: bool,
+}
 
 /// Returns session ids currently owned by a running Claude Code process.
 ///
@@ -20,6 +53,15 @@ const MAX_REGISTRY_ENTRY_BYTES: u64 = 64 * 1024;
 #[must_use]
 pub fn live_claude_session_ids() -> HashSet<String> {
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return HashSet::new();
+    };
+    live_claude_session_ids_in(&home, process_is_alive)
+}
+
+/// Live Claude session IDs scoped to the user home associated with `horizon_root`.
+#[must_use]
+pub fn live_claude_session_ids_for_horizon_root(horizon_root: &Path) -> HashSet<String> {
+    let Some(home) = crate::agent_work::user_home_for_horizon_root(horizon_root) else {
         return HashSet::new();
     };
     live_claude_session_ids_in(&home, process_is_alive)
@@ -214,11 +256,268 @@ fn claude_session_transcript_exists_in(projects_dir: &Path, session_id: &str) ->
     entries.flatten().any(|entry| entry.path().join(&file_name).is_file())
 }
 
+/// Resolves each live Claude panel's active `sessionId` from `<home>/.claude/sessions/`
+/// by matching live `<pid>.json` entries to the panel's PTY process tree and working
+/// directory. Run this on a worker thread, never on the UI thread.
+#[must_use]
+pub(crate) fn snapshot_live_claude_sessions_in(
+    home: &Path,
+    probes: &[LiveClaudePanelProbe],
+) -> LiveClaudeRegistrySnapshot {
+    let sessions_dir = home.join(".claude/sessions");
+    #[cfg(target_os = "linux")]
+    {
+        resolve_live_panel_sessions_from_dir(&sessions_dir, probes, linux_process_tree_stat)
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        if !sessions_dir.is_dir() {
+            return LiveClaudeRegistrySnapshot::default();
+        }
+        let table = unix_process_stat_table();
+        resolve_live_panel_sessions_from_dir(&sessions_dir, probes, |pid| table.get(&pid).copied())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (sessions_dir, probes);
+        LiveClaudeRegistrySnapshot::default()
+    }
+}
+
+fn resolve_live_panel_sessions_from_dir(
+    dir: &Path,
+    probes: &[LiveClaudePanelProbe],
+    process_stat: impl Fn(u32) -> Option<ProcessTreeStat>,
+) -> LiveClaudeRegistrySnapshot {
+    let mut snapshot = LiveClaudeRegistrySnapshot::default();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return snapshot;
+    };
+
+    let mut active_roots: HashMap<u32, usize> = HashMap::new();
+    let mut probe_folders: Vec<Option<PathBuf>> = Vec::with_capacity(probes.len());
+    for (index, probe) in probes.iter().enumerate() {
+        probe_folders.push(probe.expected_cwd.as_deref().map(crate::folder_id::folder_identity));
+        if probe.process.pid == 0 {
+            continue;
+        }
+        let Some(root_stat) = process_stat(probe.process.pid).filter(|stat| stat.alive) else {
+            continue;
+        };
+        #[cfg(target_os = "linux")]
+        if probe.process.start_time.is_none() || probe.process.start_time != Some(root_stat.start_time) {
+            continue;
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = root_stat;
+        active_roots.insert(probe.process.pid, index);
+    }
+
+    let mut candidates_by_probe: Vec<Vec<(usize, String)>> = vec![Vec::new(); probes.len()];
+    for entry in entries.take(MAX_REGISTRY_ENTRIES) {
+        let Ok(entry) = entry else { continue };
+        let path = entry.path();
+        if path.extension().and_then(std::ffi::OsStr::to_str) != Some("json") {
+            continue;
+        }
+        let Some(contents) = read_bounded_registry_entry(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&contents) else {
+            continue;
+        };
+        let Some(raw_session_id) = value
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        let Some(pid) = value
+            .get("pid")
+            .and_then(Value::as_u64)
+            .and_then(|pid| u32::try_from(pid).ok())
+            .filter(|pid| *pid > 0)
+        else {
+            continue;
+        };
+        let Some(stat) = process_stat(pid).filter(|stat| stat.alive) else {
+            continue;
+        };
+
+        let stem_matches = path.file_stem().and_then(std::ffi::OsStr::to_str) == Some(&pid.to_string());
+        let canonical_uuid = uuid::Uuid::parse_str(raw_session_id).ok().map(|id| id.to_string());
+        let entry_cwd = value.get("cwd").and_then(Value::as_str).filter(|cwd| !cwd.is_empty());
+
+        if let Some(session_id) = canonical_uuid.as_ref().filter(|_| stem_matches) {
+            if let Some(probe_index) = find_owning_probe_root(pid, stat, &active_roots, &process_stat) {
+                let cwd_matches = match (&probe_folders[probe_index.0], entry_cwd) {
+                    (Some(expected), Some(actual)) => &crate::folder_id::folder_identity(Path::new(actual)) == expected,
+                    (Some(_), None) => false,
+                    (None, _) => true,
+                };
+                if cwd_matches {
+                    candidates_by_probe[probe_index.0].push((probe_index.1, session_id.clone()));
+                } else {
+                    snapshot.foreign_session_ids.insert(session_id.clone());
+                }
+            } else {
+                snapshot.foreign_session_ids.insert(session_id.clone());
+            }
+        } else {
+            if let Some(normalized) = canonical_uuid {
+                snapshot.foreign_session_ids.insert(normalized);
+            }
+            if crate::agent_work::valid_observed_session_id(crate::PanelKind::Claude, raw_session_id) {
+                snapshot.foreign_session_ids.insert(raw_session_id.to_owned());
+            }
+        }
+    }
+
+    finalize_probe_candidates(probes, candidates_by_probe, &mut snapshot);
+    snapshot
+}
+
+fn finalize_probe_candidates(
+    probes: &[LiveClaudePanelProbe],
+    candidates_by_probe: Vec<Vec<(usize, String)>>,
+    snapshot: &mut LiveClaudeRegistrySnapshot,
+) {
+    let mut tentative: Vec<(String, String)> = Vec::new();
+    let mut claim_counts: HashMap<String, usize> = HashMap::new();
+    for (probe_index, matches) in candidates_by_probe.into_iter().enumerate() {
+        let Some(min_depth) = matches.iter().map(|(depth, _)| *depth).min() else {
+            continue;
+        };
+        let mut at_min_depth: HashSet<String> = HashSet::new();
+        for (depth, session_id) in matches {
+            if depth == min_depth {
+                at_min_depth.insert(session_id);
+            } else {
+                snapshot.foreign_session_ids.insert(session_id);
+            }
+        }
+        if at_min_depth.len() == 1 {
+            if let Some(winner) = at_min_depth.into_iter().next() {
+                *claim_counts.entry(winner.clone()).or_insert(0) += 1;
+                tentative.push((probes[probe_index].local_id.clone(), winner));
+            }
+        } else {
+            snapshot.foreign_session_ids.extend(at_min_depth);
+        }
+    }
+
+    for (local_id, session_id) in tentative {
+        if claim_counts.get(&session_id).copied() == Some(1) && !snapshot.foreign_session_ids.contains(&session_id) {
+            snapshot.panel_sessions.push((local_id, session_id));
+        } else {
+            snapshot.foreign_session_ids.insert(session_id);
+        }
+    }
+}
+
+fn find_owning_probe_root(
+    pid: u32,
+    stat: ProcessTreeStat,
+    active_roots: &HashMap<u32, usize>,
+    process_stat: &impl Fn(u32) -> Option<ProcessTreeStat>,
+) -> Option<(usize, usize)> {
+    if active_roots.is_empty() {
+        return None;
+    }
+    let mut cur_pid = pid;
+    let mut cur_stat = stat;
+    for depth in 0..=MAX_PROCESS_TREE_DEPTH {
+        if let Some(&probe_index) = active_roots.get(&cur_pid) {
+            return Some((probe_index, depth));
+        }
+        if depth == MAX_PROCESS_TREE_DEPTH || cur_stat.parent_pid <= 1 || cur_stat.parent_pid == cur_pid {
+            return None;
+        }
+        let parent_stat = process_stat(cur_stat.parent_pid).filter(|parent| parent.alive)?;
+        if cur_stat.start_time > 0 && parent_stat.start_time > cur_stat.start_time {
+            return None;
+        }
+        cur_pid = cur_stat.parent_pid;
+        cur_stat = parent_stat;
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn linux_process_tree_stat(pid: u32) -> Option<ProcessTreeStat> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    parse_linux_proc_stat(&stat)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_linux_proc_stat(stat: &str) -> Option<ProcessTreeStat> {
+    let (_, rest) = stat.rsplit_once(')')?;
+    let mut fields = rest.split_whitespace();
+    let state = fields.next()?;
+    let parent_pid: u32 = fields.next()?.parse().ok()?;
+    let start_time: u64 = fields.nth(17)?.parse().ok()?;
+    Some(ProcessTreeStat {
+        parent_pid,
+        start_time,
+        alive: state != "Z" && state != "X" && state != "x",
+    })
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn unix_process_stat_table() -> HashMap<u32, ProcessTreeStat> {
+    let Ok(output) = std::process::Command::new("ps")
+        .args(["-axo", "pid=,ppid=,state="])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+    else {
+        return HashMap::new();
+    };
+    if !output.status.success() {
+        return HashMap::new();
+    }
+    let Ok(stdout) = std::str::from_utf8(&output.stdout) else {
+        return HashMap::new();
+    };
+    parse_ps_stat_table(stdout)
+}
+
+#[cfg(any(all(unix, not(target_os = "linux")), test))]
+fn parse_ps_stat_table(stdout: &str) -> HashMap<u32, ProcessTreeStat> {
+    let mut table = HashMap::new();
+    for line in stdout.lines() {
+        let mut fields = line.split_whitespace();
+        let Some(process_id) = fields.next().and_then(|token| token.parse::<u32>().ok()) else {
+            continue;
+        };
+        let Some(parent_pid) = fields.next().and_then(|token| token.parse::<u32>().ok()) else {
+            continue;
+        };
+        let Some(state) = fields.next() else {
+            continue;
+        };
+        table.insert(
+            process_id,
+            ProcessTreeStat {
+                parent_pid,
+                start_time: 0,
+                alive: !state.starts_with('Z'),
+            },
+        );
+    }
+    table
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
 
-    use super::{claude_session_transcript_exists_in, collect_live_session_ids, collect_verified_live_session_ids};
+    use super::{
+        LiveClaudePanelProbe, LivePanelProcess, ProcessTreeStat, claude_session_transcript_exists_in,
+        collect_live_session_ids, collect_verified_live_session_ids, parse_linux_proc_stat, parse_ps_stat_table,
+        resolve_live_panel_sessions_from_dir,
+    };
 
     fn write_entry(dir: &std::path::Path, name: &str, contents: &str) {
         std::fs::write(dir.join(name), contents).expect("write registry entry");
@@ -437,5 +736,109 @@ mod tests {
             std::os::unix::fs::symlink(&target, dir.path().join("101.json")).expect("symlink");
             assert!(collect_live_session_ids(dir.path(), |_| true).is_empty());
         }
+    }
+
+    fn sample_process_tree_stat(pid: u32) -> Option<ProcessTreeStat> {
+        let (parent_pid, start_time) = match pid {
+            100 => (1, 10),
+            200 => (1, 20),
+            201 => (200, 21),
+            202 => (201, 22),
+            203 => (202, 23),
+            300 => (1, 30),
+            301 => (300, 31),
+            900 => (1, 90),
+            _ => return None,
+        };
+        Some(ProcessTreeStat {
+            parent_pid,
+            start_time,
+            alive: true,
+        })
+    }
+
+    #[test]
+    fn resolves_direct_and_wrapper_descendant_panel_sessions_and_isolates_foreign_pids() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let sessions = root.path().join("sessions");
+        let repo_a = root.path().join("repo-a");
+        let repo_b = root.path().join("repo-b");
+        let other = root.path().join("other");
+        for dir in [&sessions, &repo_a, &repo_b, &other] {
+            std::fs::create_dir_all(dir).expect("create dir");
+        }
+
+        let sid_a = "00000000-0000-0000-0000-0000000000A1";
+        let sid_b = "00000000-0000-0000-0000-0000000000b2";
+        let sid_sub = "00000000-0000-0000-0000-0000000000b3";
+        let sid_wrong_cwd = "00000000-0000-0000-0000-0000000000c4";
+        let sid_foreign = "00000000-0000-0000-0000-0000000000f9";
+
+        for (file, pid, sid, cwd) in [
+            ("100.json", 100, sid_a, repo_a.display().to_string()),
+            ("202.json", 202, sid_b, format!("{}/", repo_b.display())),
+            ("203.json", 203, sid_sub, repo_b.display().to_string()),
+            ("301.json", 301, sid_wrong_cwd, other.display().to_string()),
+            ("900.json", 900, sid_foreign, repo_a.display().to_string()),
+        ] {
+            write_entry(
+                &sessions,
+                file,
+                &serde_json::json!({"pid": pid, "sessionId": sid, "cwd": cwd}).to_string(),
+            );
+        }
+
+        let probe = |local_id: &str, pid: u32, start_time: u64, cwd: std::path::PathBuf| {
+            #[cfg(not(target_os = "linux"))]
+            let _ = start_time;
+            LiveClaudePanelProbe {
+                local_id: local_id.into(),
+                process: LivePanelProcess {
+                    pid,
+                    #[cfg(target_os = "linux")]
+                    start_time: Some(start_time),
+                },
+                expected_cwd: Some(cwd),
+            }
+        };
+        let probes = vec![
+            probe("panel-a", 100, 10, repo_a.clone()),
+            probe("panel-b", 200, 20, repo_b),
+            probe("panel-c", 300, 30, repo_a),
+        ];
+
+        let snapshot = resolve_live_panel_sessions_from_dir(&sessions, &probes, sample_process_tree_stat);
+
+        assert_eq!(
+            snapshot.panel_sessions,
+            vec![
+                ("panel-a".into(), "00000000-0000-0000-0000-0000000000a1".into()),
+                ("panel-b".into(), sid_b.into()),
+            ]
+        );
+        assert!(snapshot.foreign_session_ids.contains(sid_sub));
+        assert!(snapshot.foreign_session_ids.contains(sid_wrong_cwd));
+        assert!(snapshot.foreign_session_ids.contains(sid_foreign));
+    }
+
+    #[test]
+    fn parses_linux_proc_stat_and_ps_table_and_rejects_zombies() {
+        let stat = "202 (claude (worker)) S 201 200 200 0 -1 0 0 0 0 0 0 0 0 20 0 1 0 0 987654 0 0";
+        assert_eq!(
+            parse_linux_proc_stat(stat),
+            Some(ProcessTreeStat {
+                parent_pid: 201,
+                start_time: 987_654,
+                alive: true,
+            })
+        );
+        let zombie = "202 (claude) Z 201 200 200 0 -1 0 0 0 0 0 0 0 0 20 0 1 0 0 987654 0 0";
+        assert!(!parse_linux_proc_stat(zombie).expect("parsed").alive);
+
+        let ps = "  100     1 S+\n  101   100 Z+\n";
+        let table = parse_ps_stat_table(ps);
+        assert!(table[&100].alive);
+        assert_eq!(table[&100].parent_pid, 1);
+        assert!(!table[&101].alive);
     }
 }

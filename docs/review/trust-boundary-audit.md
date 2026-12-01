@@ -89,22 +89,33 @@ guarantee that the code gives, and what the code does not guarantee.
     titles, or an exclusive lock on an external CLI between scan and open.
 - [`agent-work-ledger`](trust-boundaries/agent-work-ledger.md)
   - Untrusted: agent lifecycle hook JSON inputs on `<candidate> --agent-work-hook`,
-    work records under `<home>/agent-work`, and `Codex` terminal title strings.
+    work records under `<home>/agent-work`, `<home>/.claude/sessions/<pid>.json`
+    live-registry entries, and `Codex` terminal title strings.
   - Guarantees: launch tokens and `1..=128` ASCII IDs gate per-panel records
     capped at `262_144` bytes (`0700` dirs, `0600` atomic files) with metadata
     only; `TurnLedger` enforces session, in-launch session rollover (`clear`,
-    `compact`, idle `resume`, `SessionEnd`, `deliberate_exit`), prompt,
-    generation, and monotonic-time checks, and drops stale `handoff` records;
+    `compact`, `resume`, `SessionEnd`, `deliberate_exit`), prompt, generation,
+    and monotonic-time checks, and drops stale `handoff` records;
     `HookContext::process` invalidates launch health before it removes
-    `.pending.` markers on error; `Board::sync_observed_work_session` updates
-    live `session_binding` only when `owner_token` matches;
+    `.pending.` markers on error, and `WorkStore::reconcile_live_session` keeps
+    invalidated health markers vetoed; `snapshot_live_claude_sessions_in`
+    (`O_NONBLOCK` + `O_NOFOLLOW`, `MAX_REGISTRY_ENTRIES = 4096`,
+    `MAX_REGISTRY_ENTRY_BYTES = 65_536`, `MAX_PROCESS_TREE_DEPTH = 16`, canonical
+    UUID, matching `<pid>.json` stem, Linux `/proc/<pid>/stat` start time, and
+    `folder_identity` `cwd`), `poll_watched_agent_panels`,
+    `Board::apply_polled_agent_sessions`, `Board::begin_async_shutdown_with_homes`,
+    and `RuntimeState::bootstrap_missing_agent_bindings_with_work_store` keep
+    `session_binding` and `PanelResume::Session` aligned across live operation,
+    fast shutdown, and startup recovery without duplicating `AgentSessionKey` or
+    claiming `foreign_claude_sessions` / `busy_session_ids`;
     `WorkLaunch::continues_work` stays separate from `is_observed` and
     `WorkStore::read_report`; `Codex` title claims cap at `512` bytes with a
     `400` ms plain-title settle window; `AttentionWorker` keeps all `WorkStore`
-    reads and closed-panel deletes off the UI thread.
+    and live-registry reads and closed-panel deletes off the UI thread.
   - Does not guarantee: protection against another process of the same OS user,
-    hook read latency below 500 ms, separate sidebar words for blocked and
-    failed turns, or hook or title state inside plain `Shell` panels.
+    hook or registry read latency below 500 ms during steady operation, separate
+    sidebar words for blocked and failed turns, or hook or title state inside
+    plain `Shell` panels.
 - [`browser-remote-bridge`](trust-boundaries/browser-remote-bridge.md) (added
   after this audit, with #1780)
   - Untrusted: the remote host and its record, the results of that host, and the

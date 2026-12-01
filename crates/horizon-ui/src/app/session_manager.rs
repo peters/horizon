@@ -286,8 +286,12 @@ impl HorizonApp {
         self.retire_browser_requests();
         // The switch overlay hides every viewer until the old board is gone.
         self.abandon_device_reveals("Device panel closed by a session switch");
+        let horizon_root = self.session_store.home().root();
+        let user_home = horizon_core::agent_work::user_home_for_horizon_root(horizon_root);
         self.pending_session_switch = Some(PendingSessionSwitch {
-            shutdown_progress: self.board.begin_async_shutdown(),
+            shutdown_progress: self
+                .board
+                .begin_async_shutdown_with_homes(Some(horizon_root), user_home.as_deref()),
             target: Some(session.clone()),
         });
     }
@@ -376,6 +380,9 @@ impl HorizonApp {
         // shutdown signal resolves. Fold that state into the old board and
         // persist it while the source session is still active, before the
         // replacement board/session takes ownership.
+        let _ = self
+            .board
+            .apply_shutdown_reconciled_sessions(&pending.shutdown_progress);
         let _ = self.drain_panel_output();
         let _ = self.auto_save_runtime_state();
         self.finish_session_switch();
@@ -402,6 +409,9 @@ impl HorizonApp {
         debug_assert!(pending.shutdown_progress.browser_shutdown_is_complete());
         // The source board remained alive specifically so this final event
         // drain can fold the browser's last committed URL into persistence.
+        let _ = self
+            .board
+            .apply_shutdown_reconciled_sessions(&pending.shutdown_progress);
         let _ = self.drain_panel_output();
         let _ = self.auto_save_runtime_state();
         self.finish_session_switch();

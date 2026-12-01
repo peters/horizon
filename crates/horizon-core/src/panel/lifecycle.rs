@@ -1,3 +1,4 @@
+use crate::agent_work::valid_observed_session_id;
 use crate::error::{Error, Result};
 use crate::runtime_state::{AgentSessionBinding, claude_session_transcript_exists};
 use crate::ssh::SshConnectionStatus;
@@ -16,6 +17,39 @@ impl Panel {
             .map(crate::agent_work::WorkOwner::token)
     }
 
+    pub(crate) fn work_user_home(&self) -> Option<std::path::PathBuf> {
+        self.terminal()
+            .and_then(|terminal| terminal.work_owner.as_deref())
+            .and_then(crate::agent_work::WorkOwner::user_home)
+            .or_else(crate::local_store::user_home_dir)
+    }
+
+    pub(crate) fn live_claude_probe(&self) -> Option<crate::runtime_state::LiveClaudePanelProbe> {
+        if self.kind != PanelKind::Claude || self.child_exited() {
+            return None;
+        }
+        let process = self.terminal()?.live_process()?;
+        let expected_cwd = self.launch_cwd.clone().or_else(|| std::env::current_dir().ok());
+        Some(crate::runtime_state::LiveClaudePanelProbe {
+            local_id: self.local_id.clone(),
+            process,
+            expected_cwd,
+        })
+    }
+
+    pub(crate) fn watched_agent_panel(&self) -> Option<crate::agent_work::WatchedAgentPanel> {
+        if !self.kind.is_agent() || self.child_exited() {
+            return None;
+        }
+        Some(crate::agent_work::WatchedAgentPanel {
+            panel_id: self.id,
+            local_id: self.local_id.clone(),
+            kind: self.kind,
+            work_owner_token: self.work_owner_token().map(str::to_owned),
+            claude_probe: self.live_claude_probe(),
+        })
+    }
+
     pub(crate) fn observed_work_session_from_store(&self) -> Option<(String, i64)> {
         if self.child_exited() || !self.kind.supports_session_binding() {
             return None;
@@ -25,10 +59,39 @@ impl Panel {
             .and_then(crate::agent_work::WorkOwner::observed_session)
     }
 
+    fn sync_session_before_restart(&mut self) {
+        if let Some(probe) = self.live_claude_probe()
+            && let Some(home) = self.work_user_home()
+        {
+            let snapshot = crate::runtime_state::snapshot_live_claude_sessions_in(&home, &[probe]);
+            if let Some((_, live_sid)) = snapshot.panel_sessions.first()
+                && !snapshot.foreign_session_ids.contains(live_sid)
+            {
+                if let Some(owner) = self.terminal().and_then(|t| t.work_owner.as_deref()) {
+                    let _ = owner.reconcile_live_session(self.kind, live_sid, current_unix_millis());
+                }
+                let _ = self.apply_observed_work_session(live_sid, current_unix_millis());
+            } else if let Some((session_id, updated_at)) = self.observed_work_session_from_store()
+                && !snapshot.foreign_session_ids.contains(&session_id)
+            {
+                let _ = self.apply_observed_work_session(&session_id, updated_at);
+            }
+        } else if let Some((session_id, updated_at)) = self.observed_work_session_from_store() {
+            let _ = self.apply_observed_work_session(&session_id, updated_at);
+        }
+    }
+
     pub(crate) fn apply_observed_work_session(&mut self, session_id: &str, updated_at_millis: i64) -> bool {
-        if self.child_exited()
-            || !self.kind.supports_session_binding()
+        if self.child_exited() {
+            return false;
+        }
+        self.apply_reconciled_session_binding(session_id, updated_at_millis)
+    }
+
+    pub(crate) fn apply_reconciled_session_binding(&mut self, session_id: &str, updated_at_millis: i64) -> bool {
+        if !self.kind.supports_session_binding()
             || !valid_observed_session_id(self.kind, session_id)
+            || crate::runtime_state::saved_session_deletion_pending(self.kind, session_id)
         {
             return false;
         }
@@ -86,8 +149,8 @@ impl Panel {
             browser.relaunch();
             return Ok(());
         }
-        if sync_from_store && let Some((session_id, updated_at)) = self.observed_work_session_from_store() {
-            let _ = self.apply_observed_work_session(&session_id, updated_at);
+        if sync_from_store {
+            self.sync_session_before_restart();
         }
 
         let work_brief = self.requested_work_brief()?;
@@ -203,19 +266,6 @@ impl Panel {
     }
 }
 
-fn valid_observed_session_id(kind: PanelKind, session_id: &str) -> bool {
-    !session_id.is_empty()
-        && session_id.len() <= 512
-        && session_id != "."
-        && session_id != ".."
-        && !session_id.contains(['/', '\\'])
-        && !session_id.chars().any(char::is_control)
-        && (kind != PanelKind::Claude
-            || session_id
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -314,5 +364,161 @@ mod tests {
             .observed_work_session_from_store()
             .expect("observed from store");
         assert_eq!((observed_id.as_str(), observed_at), ("s3", 30));
+        board.shutdown_terminal_panels();
+    }
+
+    #[cfg(unix)]
+    fn write_executable_script(path: &Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::write(path, body).expect("write script");
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod script");
+    }
+
+    #[cfg(unix)]
+    fn spawn_script_claude_panel(
+        board: &mut Board,
+        workspace: WorkspaceId,
+        script: &Path,
+        cwd: &Path,
+        session_id: &str,
+    ) -> PanelId {
+        board
+            .create_panel(
+                PanelOptions {
+                    kind: PanelKind::Claude,
+                    command: Some(script.display().to_string()),
+                    cwd: Some(cwd.to_path_buf()),
+                    resume: PanelResume::Session {
+                        session_id: session_id.into(),
+                    },
+                    session_binding: Some(AgentSessionBinding::new(
+                        PanelKind::Claude,
+                        session_id.into(),
+                        Some(cwd.display().to_string()),
+                        None,
+                        Some(1),
+                    )),
+                    ..PanelOptions::default()
+                },
+                workspace,
+            )
+            .expect("claude panel")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn live_claude_registry_reconciles_clear_resume_and_compact_without_hooks_and_enforces_uniqueness() {
+        use std::time::{Duration, Instant};
+
+        let temp = tempfile::tempdir().expect("fixture");
+        let home = temp.path().join("home");
+        let sessions_dir = home.join(".claude/sessions");
+        let repo = temp.path().join("repo");
+        std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
+        std::fs::create_dir_all(&repo).expect("repo dir");
+
+        let pid_file = temp.path().join("descendant.pid");
+        let wrapper_script = temp.path().join("wrapper.sh");
+        write_executable_script(
+            &wrapper_script,
+            &format!(
+                "#!/bin/sh\nsh -c 'echo $$ > \"{}\"; exec sleep 30'\n",
+                pid_file.display()
+            ),
+        );
+        let idle_script = temp.path().join("idle.sh");
+        write_executable_script(&idle_script, "#!/bin/sh\nexec sleep 30\n");
+
+        let s_initial = "00000000-0000-0000-0000-000000000001";
+        let s_clear = "00000000-0000-0000-0000-000000000002";
+        let s_resumed = "00000000-0000-0000-0000-000000000003";
+        let s_compact = "00000000-0000-0000-0000-000000000004";
+        let s_occupied = "00000000-0000-0000-0000-000000000005";
+        let s_foreign = "00000000-0000-0000-0000-000000000006";
+
+        let store = WorkStore::new(&home.join(".horizon"));
+        let mut board = Board::new();
+        let workspace = board.create_workspace("alpha");
+        let first = spawn_script_claude_panel(&mut board, workspace, &wrapper_script, &repo, s_initial);
+        let second = spawn_script_claude_panel(&mut board, workspace, &idle_script, &repo, s_occupied);
+
+        let local_id = board.panel(first).expect("panel").local_id.clone();
+        store
+            .register_owner(&local_id, PanelKind::Claude, "owner-1", Some(s_initial), &repo)
+            .expect("register");
+        board
+            .panel_mut(first)
+            .expect("panel")
+            .terminal_mut()
+            .expect("terminal")
+            .work_owner = Some(WorkOwner::for_test(store.clone(), &local_id, "owner-1"));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !pid_file.is_file() {
+            assert!(Instant::now() < deadline, "wrapper child did not write pid");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let child_pid: u32 = std::fs::read_to_string(&pid_file)
+            .expect("pid file")
+            .trim()
+            .parse()
+            .expect("valid pid");
+        let child_entry = sessions_dir.join(format!("{child_pid}.json"));
+
+        for expected_sid in [s_clear, s_resumed, s_compact] {
+            std::fs::write(
+                &child_entry,
+                serde_json::json!({"pid": child_pid, "sessionId": expected_sid, "cwd": repo}).to_string(),
+            )
+            .expect("write live entry");
+            let watched = board.watched_agent_panels();
+            let poll = crate::agent_work::poll_watched_agent_panels(&store, Some(&home), &watched);
+            assert!(board.apply_polled_agent_sessions(&poll.sessions, &poll.foreign_claude_sessions));
+            let panel = board.panel(first).expect("panel");
+            assert_eq!(panel.session_id(), Some(expected_sid));
+            assert_eq!(
+                panel.resume,
+                PanelResume::Session {
+                    session_id: expected_sid.into(),
+                }
+            );
+            assert_eq!(
+                store
+                    .read_report(&local_id)
+                    .expect("report")
+                    .expect("record")
+                    .ledger
+                    .session_id,
+                expected_sid
+            );
+        }
+
+        // Duplicate-panel guard: cannot rebind Panel 1 onto Panel 2's session.
+        std::fs::write(
+            &child_entry,
+            serde_json::json!({"pid": child_pid, "sessionId": s_occupied, "cwd": repo}).to_string(),
+        )
+        .expect("occupied entry");
+        let poll = crate::agent_work::poll_watched_agent_panels(&store, Some(&home), &board.watched_agent_panels());
+        assert!(!board.apply_polled_agent_sessions(&poll.sessions, &poll.foreign_claude_sessions));
+        assert_eq!(board.panel(first).expect("panel").session_id(), Some(s_compact));
+        assert_eq!(board.panel(second).expect("panel").session_id(), Some(s_occupied));
+
+        // Foreign live PID guard: cannot attach to a session owned by an outside live process.
+        let foreign_pid = std::process::id();
+        std::fs::write(
+            sessions_dir.join(format!("{foreign_pid}.json")),
+            serde_json::json!({"pid": foreign_pid, "sessionId": s_foreign, "cwd": repo}).to_string(),
+        )
+        .expect("foreign entry");
+        let _ = apply_clear_start(&store, &local_id, &repo, s_foreign, 900);
+        std::fs::remove_file(&child_entry).expect("remove child entry");
+        let poll = crate::agent_work::poll_watched_agent_panels(&store, Some(&home), &board.watched_agent_panels());
+        assert!(poll.foreign_claude_sessions.contains(s_foreign));
+        assert!(!board.apply_polled_agent_sessions(&poll.sessions, &poll.foreign_claude_sessions));
+        assert_eq!(board.panel(first).expect("panel").session_id(), Some(s_compact));
+
+        board.shutdown_terminal_panels_with_homes(Some(&home.join(".horizon")), Some(&home));
     }
 }

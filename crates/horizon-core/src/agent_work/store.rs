@@ -52,6 +52,10 @@ impl WorkStore {
         }
     }
 
+    pub(crate) fn horizon_root(&self) -> Option<&Path> {
+        self.root.parent()
+    }
+
     /// Read an atomic snapshot without retaining a lock while inspecting a
     /// transcript or repository.
     ///
@@ -256,6 +260,44 @@ impl WorkStore {
             return Ok(());
         }
         self.write(&record)
+    }
+
+    /// Reconcile a registered launch's session identity from the live provider
+    /// process registry when hooks were skipped or failed.
+    ///
+    /// Does not modify launch health markers, so an invalidated launch remains
+    /// vetoed for automatic continuation while sidebar state and subsequent
+    /// hooks follow the live conversation.
+    ///
+    /// # Errors
+    /// Returns an error on invalid identity, contention or persistence failure.
+    pub fn reconcile_live_session(
+        &self,
+        panel: &str,
+        kind: PanelKind,
+        owner: &str,
+        session_id: &str,
+        now: i64,
+    ) -> io::Result<bool> {
+        if session_id.is_empty() || session_id.len() > 512 {
+            return Err(invalid("invalid lifecycle identity"));
+        }
+        let _lock = self.lock(panel)?;
+        let Some(mut record) = self.read_raw(panel)? else {
+            return Ok(false);
+        };
+        if record.owner_token != owner || record.kind != kind {
+            return Ok(false);
+        }
+        if record.ledger.session_id == session_id {
+            return Ok(false);
+        }
+        record.ledger.adopt_reconciled_session(session_id, now);
+        record.handoff = None;
+        record.consumed = false;
+        record.transcript_path = PathBuf::new();
+        self.write(&record)?;
+        Ok(true)
     }
 
     /// Persist the working-turn identity before the caller sends a cancellation.

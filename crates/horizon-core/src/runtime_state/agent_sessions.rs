@@ -264,6 +264,11 @@ impl AgentSessionBootstrapCatalog {
     pub fn into_catalog(self) -> AgentSessionCatalog {
         self.catalog
     }
+
+    #[cfg(test)]
+    pub(super) fn from_records_for_test(sessions: Vec<AgentSessionRecord>) -> Self {
+        Self::new(AgentSessionCatalog { sessions }, codex::CodexSessions::default())
+    }
 }
 
 fn finish_codex_load(

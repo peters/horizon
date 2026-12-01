@@ -15,7 +15,11 @@ mod transcript;
 pub use startup::resume_brief;
 pub(crate) use startup::{RestoreBudget, WorkContinuation, append_seed, configured_resume_limit};
 
-pub(crate) use lifecycle::{WorkLaunch, WorkOwner};
+pub use crate::runtime_state::live_claude_session_ids_for_horizon_root;
+pub use lifecycle::{
+    ReconciledPanelSession, WatchedAgentPanel, WatchedAgentPoll, poll_watched_agent_panels, user_home_for_horizon_root,
+};
+pub(crate) use lifecycle::{WorkLaunch, WorkOwner, valid_observed_session_id};
 
 pub use ledger::{HookEvent, TurnLedger};
 pub use policy::{AskReason, RestartDecision, RestartEvidence, ResumePolicy, SuspendRecord};

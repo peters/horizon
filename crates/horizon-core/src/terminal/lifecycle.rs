@@ -208,6 +208,34 @@ impl Terminal {
         }
     }
 
+    pub(crate) fn live_process(&self) -> Option<crate::runtime_state::LivePanelProcess> {
+        if self.child_exited
+            || self.shutdown_complete.load(Ordering::Acquire)
+            || self
+                .event_loop_handle
+                .as_ref()
+                .is_none_or(std::thread::JoinHandle::is_finished)
+        {
+            return None;
+        }
+        let pid = self.child_pid?;
+        Some(crate::runtime_state::LivePanelProcess {
+            pid,
+            #[cfg(target_os = "linux")]
+            start_time: self.child_start_time,
+        })
+    }
+
+    pub(crate) fn take_for_deferred_shutdown(&mut self) -> Option<DeferredTerminalShutdown> {
+        let handle = self.event_loop_handle.take()?;
+        Some(DeferredTerminalShutdown {
+            work_owner: self.work_owner.clone(),
+            sender: self.event_sender.clone(),
+            handle,
+            terminal_done: Arc::clone(&self.shutdown_complete),
+        })
+    }
+
     pub(crate) fn owned_process_id(&self) -> Option<u32> {
         if !self.work_continuation.owns_process
             || self.child_exited
@@ -355,6 +383,52 @@ impl Terminal {
             done.fetch_add(1, Ordering::Relaxed);
         });
         true
+    }
+}
+
+pub(crate) struct DeferredTerminalShutdown {
+    work_owner: Option<Arc<crate::agent_work::WorkOwner>>,
+    sender: super::EventLoopSender,
+    handle: std::thread::JoinHandle<(super::TerminalEventLoop, super::TerminalEventLoopState)>,
+    terminal_done: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl DeferredTerminalShutdown {
+    pub(crate) fn start(self, completed: &Arc<AtomicUsize>) {
+        let done = Arc::clone(completed);
+        let Self {
+            work_owner,
+            sender,
+            handle,
+            terminal_done,
+        } = self;
+        if let Some(owner) = work_owner.filter(|owner| owner.continues_work()) {
+            std::thread::spawn(move || {
+                let prepared = owner.prepare_suspend();
+                if prepared {
+                    let _ = sender.send(Msg::Input(Cow::Borrowed(b"\x1b")));
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                let _ = sender.send(Msg::Shutdown);
+                if let Ok(joined) = handle.join() {
+                    drop(joined);
+                    if prepared {
+                        owner.finish_suspend();
+                    }
+                }
+                terminal_done.store(true, Ordering::Release);
+                done.fetch_add(1, Ordering::Relaxed);
+            });
+        } else {
+            let _ = sender
+                .send(Msg::Shutdown)
+                .map_err(|error| tracing::debug!("failed to stop terminal event loop: {error}"));
+            std::thread::spawn(move || {
+                let _ = handle.join();
+                terminal_done.store(true, Ordering::Release);
+                done.fetch_add(1, Ordering::Relaxed);
+            });
+        }
     }
 }
 

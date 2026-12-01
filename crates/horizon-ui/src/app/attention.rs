@@ -7,11 +7,14 @@
 //! for a repaint only when its read differs from the previous one.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
-use horizon_core::agent_work::{TITLE_SETTLE_MILLIS, TurnLedger, WorkStore, title_reports_state, title_state};
+use horizon_core::agent_work::{
+    ReconciledPanelSession, TITLE_SETTLE_MILLIS, TurnLedger, WatchedAgentPanel, WorkStore, poll_watched_agent_panels,
+    title_reports_state, title_state, user_home_for_horizon_root,
+};
 use horizon_core::{Attention, AttentionBoard, AttentionTarget, PanelId, current_unix_millis};
 
 use crate::theme;
@@ -34,7 +37,7 @@ pub(in crate::app) type AttentionRead = Vec<(PanelId, String, Option<TurnLedger>
 enum AttentionJob {
     Watch {
         generation: u64,
-        panels: Vec<(PanelId, String)>,
+        panels: Vec<WatchedAgentPanel>,
         wake: egui::Context,
     },
     Forget(String),
@@ -44,7 +47,8 @@ enum AttentionJob {
 struct AttentionResult {
     generation: u64,
     entries: AttentionRead,
-    owners: Vec<(PanelId, String, TurnLedger)>,
+    sessions: Vec<ReconciledPanelSession>,
+    foreign_claude_sessions: HashSet<String>,
 }
 
 /// The attention states of the agent panels, the worker that reads their
@@ -54,7 +58,7 @@ pub(in crate::app) struct AttentionState {
     states: AttentionBoard,
     worker: Option<AttentionWorker>,
     generation: u64,
-    watched_panels: Vec<(PanelId, String)>,
+    watched_panels: Vec<WatchedAgentPanel>,
     indicator_checked_at: Option<Instant>,
     in_flight: bool,
     focused: Option<PanelId>,
@@ -142,11 +146,12 @@ struct AttentionWorker {
 impl AttentionWorker {
     fn start(home: &Path) -> Option<Self> {
         let store = WorkStore::new(home);
+        let user_home = user_home_for_horizon_root(home);
         let (jobs, received) = channel::<AttentionJob>();
         let (reads, read) = channel::<AttentionResult>();
         let spawned = std::thread::Builder::new()
             .name("agent-attention".into())
-            .spawn(move || run_worker(&store, &received, &reads));
+            .spawn(move || run_worker(&store, user_home.as_deref(), &received, &reads));
         match spawned {
             Ok(_) => Some(Self { jobs, reads: read }),
             Err(error) => {
@@ -156,7 +161,7 @@ impl AttentionWorker {
         }
     }
 
-    fn watch(&self, generation: u64, panels: Vec<(PanelId, String)>, wake: egui::Context) -> bool {
+    fn watch(&self, generation: u64, panels: Vec<WatchedAgentPanel>, wake: egui::Context) -> bool {
         self.jobs
             .send(AttentionJob::Watch {
                 generation,
@@ -181,47 +186,51 @@ impl AttentionWorker {
 
 struct WatchedBoard {
     generation: u64,
-    panels: Vec<(PanelId, String)>,
+    panels: Vec<WatchedAgentPanel>,
     wake: egui::Context,
+}
+
+#[derive(Default)]
+struct WorkerCache {
+    ledgers: HashMap<String, Option<(String, TurnLedger)>>,
+    session_ids: Vec<(String, String)>,
+    foreign_claude_sessions: HashSet<String>,
 }
 
 fn poll_watched(
     store: &WorkStore,
+    user_home: Option<&Path>,
     watched: &WatchedBoard,
-    last_ledgers: &mut HashMap<String, Option<(String, TurnLedger)>>,
+    cache: &mut WorkerCache,
     reads: &Sender<AttentionResult>,
     force_reply: bool,
 ) -> bool {
-    let mut entries = Vec::with_capacity(watched.panels.len());
-    let mut owners = Vec::new();
-    let mut current = Vec::with_capacity(watched.panels.len());
-    for (panel, local_id) in &watched.panels {
-        let record = store
-            .read_report(local_id)
-            .ok()
-            .flatten()
-            .map(|record| (record.owner_token, record.ledger));
-        let ledger = record.as_ref().map(|(_, ledger)| ledger.clone());
-        if let Some((owner_token, ledger)) = &record {
-            owners.push((*panel, owner_token.clone(), ledger.clone()));
-        }
-        entries.push((*panel, local_id.clone(), ledger));
-        current.push((local_id.clone(), record));
-    }
-    let differed = current.len() != last_ledgers.len()
-        || current
+    let poll = poll_watched_agent_panels(store, user_home, &watched.panels);
+    let session_ids: Vec<(String, String)> = poll
+        .sessions
+        .iter()
+        .map(|entry| (entry.local_id.clone(), entry.session_id.clone()))
+        .collect();
+    let differed = poll.raw_records.len() != cache.ledgers.len()
+        || poll
+            .raw_records
             .iter()
-            .any(|(local_id, record)| last_ledgers.get(local_id) != Some(record));
-    last_ledgers.clear();
-    for (local_id, record) in current {
-        last_ledgers.insert(local_id, record);
+            .any(|(local_id, record)| cache.ledgers.get(local_id) != Some(record))
+        || session_ids != cache.session_ids
+        || poll.foreign_claude_sessions != cache.foreign_claude_sessions;
+    cache.ledgers.clear();
+    for (local_id, record) in poll.raw_records {
+        cache.ledgers.insert(local_id, record);
     }
+    cache.session_ids = session_ids;
+    cache.foreign_claude_sessions.clone_from(&poll.foreign_claude_sessions);
     if differed || force_reply {
         if reads
             .send(AttentionResult {
                 generation: watched.generation,
-                entries,
-                owners,
+                entries: poll.entries,
+                sessions: poll.sessions,
+                foreign_claude_sessions: poll.foreign_claude_sessions,
             })
             .is_err()
         {
@@ -234,8 +243,14 @@ fn poll_watched(
     true
 }
 
-fn run_worker(store: &WorkStore, received: &Receiver<AttentionJob>, reads: &Sender<AttentionResult>) {
-    let mut last_ledgers: HashMap<String, Option<(String, TurnLedger)>> = HashMap::new();
+fn run_worker(
+    store: &WorkStore,
+    user_home: Option<&Path>,
+    received: &Receiver<AttentionJob>,
+    reads: &Sender<AttentionResult>,
+) {
+    let user_home: Option<PathBuf> = user_home.map(Path::to_path_buf);
+    let mut cache = WorkerCache::default();
     let mut watched: Option<WatchedBoard> = None;
     loop {
         let next_job = if watched.as_ref().is_some_and(|board| !board.panels.is_empty()) {
@@ -262,28 +277,31 @@ fn run_worker(store: &WorkStore, received: &Receiver<AttentionJob>, reads: &Send
                     panels,
                     wake,
                 };
-                if !board.panels.is_empty() && !poll_watched(store, &board, &mut last_ledgers, reads, true) {
+                if !board.panels.is_empty()
+                    && !poll_watched(store, user_home.as_deref(), &board, &mut cache, reads, true)
+                {
                     return;
                 }
                 watched = Some(board);
             }
             Some(AttentionJob::Forget(local_id)) => {
-                last_ledgers.remove(&local_id);
+                cache.ledgers.remove(&local_id);
+                cache.session_ids.retain(|(id, _)| id != &local_id);
                 if let Some(board) = &mut watched {
-                    board.panels.retain(|(_, id)| id != &local_id);
+                    board.panels.retain(|panel| panel.local_id != local_id);
                 }
                 if let Err(error) = store.forget(&local_id) {
                     tracing::debug!(%error, "the work record of a closed panel stays");
                 }
             }
             Some(AttentionJob::ResetCache) => {
-                last_ledgers.clear();
+                cache = WorkerCache::default();
                 watched = None;
             }
             None => {
                 if let Some(board) = &watched
                     && !board.panels.is_empty()
-                    && !poll_watched(store, board, &mut last_ledgers, reads, false)
+                    && !poll_watched(store, user_home.as_deref(), board, &mut cache, reads, false)
                 {
                     return;
                 }
@@ -362,7 +380,7 @@ impl HorizonApp {
 
         self.notifications.decide(self.board.workspaces.len() > 1, now, ctx);
 
-        let panels = self.agent_panel_ids();
+        let panels = self.board.watched_agent_panels();
         if panels == self.attention.watched_panels {
             return;
         }
@@ -374,15 +392,6 @@ impl HorizonApp {
         if worker.watch(self.attention.generation, panels, ctx.clone()) {
             self.attention.in_flight = has_panels;
         }
-    }
-
-    fn agent_panel_ids(&self) -> Vec<(PanelId, String)> {
-        self.board
-            .panels
-            .iter()
-            .filter(|panel| panel.kind.is_agent() && !panel.child_exited())
-            .map(|panel| (panel.id, panel.local_id.clone()))
-            .collect()
     }
 
     /// Whether any live agent panel without a hook ledger or title claim holds
@@ -408,7 +417,7 @@ impl HorizonApp {
                 Ok(Some(result)) => {
                     if result.generation == self.attention.generation {
                         self.attention.in_flight = false;
-                        latest = Some((result.entries, result.owners));
+                        latest = Some((result.entries, result.sessions, result.foreign_claude_sessions));
                     }
                 }
                 Ok(None) => break,
@@ -420,20 +429,15 @@ impl HorizonApp {
                 }
             }
         }
-        if let Some((read, owners)) = latest {
-            if self.sync_observed_work_sessions(&owners) {
+        if let Some((read, sessions, foreign_claude_sessions)) = latest {
+            if self
+                .board
+                .apply_polled_agent_sessions(&sessions, &foreign_claude_sessions)
+            {
                 self.mark_runtime_dirty();
             }
             let _ = self.apply_attention_values(read, ctx);
         }
-    }
-
-    pub(in crate::app) fn sync_observed_work_sessions(&mut self, owners: &[(PanelId, String, TurnLedger)]) -> bool {
-        let mut changed = false;
-        for (panel_id, owner_token, ledger) in owners {
-            changed |= self.board.sync_observed_work_session(*panel_id, owner_token, ledger);
-        }
-        changed
     }
 
     /// Applies one batch of ledger observations and requests a repaint only

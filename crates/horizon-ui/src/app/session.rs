@@ -219,7 +219,9 @@ impl HorizonApp {
         self.startup_bootstrap_failure = None;
         self.pending_startup_runtime_state = needs_bootstrap.then(|| runtime_state.clone());
         self.pending_startup_runtime_state_changed = false;
-        self.startup_receiver = needs_bootstrap.then(|| Self::spawn_startup_bootstrap(runtime_state.clone()));
+        let horizon_root = self.session_store.home().root().to_path_buf();
+        self.startup_receiver =
+            needs_bootstrap.then(|| Self::spawn_startup_bootstrap(runtime_state.clone(), horizon_root));
         if self.startup_receiver.is_some() {
             self.attention.reset_board();
             self.board = Board::new();
@@ -236,6 +238,7 @@ impl HorizonApp {
 
     pub(super) fn spawn_startup_bootstrap(
         mut runtime_state: horizon_core::RuntimeState,
+        horizon_root: std::path::PathBuf,
     ) -> Receiver<StartupBootstrapOutcome> {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -272,12 +275,16 @@ impl HorizonApp {
             };
             let unavailable_exact_session_ids = bootstrap_catalog.unavailable_exact_session_ids().clone();
             let busy_session_ids = if needs_live_claude_sessions {
-                live_claude_session_ids()
+                horizon_core::agent_work::live_claude_session_ids_for_horizon_root(&horizon_root)
             } else {
                 HashSet::new()
             };
-            let runtime_state_changed =
-                runtime_state.bootstrap_missing_agent_bindings(&bootstrap_catalog, &busy_session_ids);
+            let work_store = horizon_core::agent_work::WorkStore::new(&horizon_root);
+            let runtime_state_changed = runtime_state.bootstrap_missing_agent_bindings_with_work_store(
+                &bootstrap_catalog,
+                &busy_session_ids,
+                Some(&work_store),
+            );
             if !unavailable_exact_session_ids.is_empty() {
                 let count = unavailable_exact_session_ids.len();
                 let message = format!(
@@ -400,7 +407,8 @@ impl HorizonApp {
                         | StartupBootstrapFailure::WorkerDisconnected,
                     ) => {
                         self.startup_bootstrap_failure = None;
-                        self.startup_receiver = Some(Self::spawn_startup_bootstrap(runtime_state));
+                        let horizon_root = self.session_store.home().root().to_path_buf();
+                        self.startup_receiver = Some(Self::spawn_startup_bootstrap(runtime_state, horizon_root));
                     }
                     Some(StartupBootstrapFailure::RecoverySaveFailed { .. }) => {
                         if let Err(error) = self.save_recovered_startup_runtime_state(&runtime_state) {
