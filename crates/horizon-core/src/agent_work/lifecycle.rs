@@ -47,6 +47,9 @@ impl PathStamp {
     }
 }
 
+const FOLDER_BRANCH_CACHE_TTL: Duration = Duration::from_secs(2);
+const MAX_FOLDER_BRANCH_CACHE_ENTRIES: usize = 256;
+
 #[derive(Clone, Debug)]
 enum CachedTranscriptPath {
     Found(PathBuf),
@@ -62,6 +65,7 @@ pub struct SessionFactsCache {
     session_paths: HashMap<(PanelKind, String), CachedTranscriptPath>,
     codex_stamp: Option<(Option<PathStamp>, Option<PathStamp>)>,
     codex_entries: HashMap<String, (RawSessionGitFacts, Option<PathBuf>)>,
+    folder_branches: HashMap<PathBuf, (Instant, Option<String>)>,
 }
 
 impl SessionFactsCache {
@@ -166,6 +170,42 @@ impl SessionFactsCache {
             );
             self.codex_entries.insert(id.to_owned(), entry);
         }
+    }
+
+    /// Polls watched local panels and, when `watch_external` is true, live
+    /// external Claude sessions with cached per-folder Git branch lookup.
+    #[must_use]
+    pub fn poll_watched(
+        &mut self,
+        store: &WorkStore,
+        user_home: Option<&Path>,
+        panels: &[WatchedAgentPanel],
+        watch_external: bool,
+    ) -> WatchedAgentPoll {
+        poll_watched_inner(store, user_home, panels, watch_external, Some(self))
+    }
+
+    fn cached_folder_branch_with(
+        &mut self,
+        cwd: &Path,
+        now: Instant,
+        read: impl FnOnce(&Path) -> Option<String>,
+    ) -> Option<String> {
+        if let Some((checked_at, cached)) = self.folder_branches.get(cwd)
+            && now.saturating_duration_since(*checked_at) < FOLDER_BRANCH_CACHE_TTL
+        {
+            return cached.clone();
+        }
+        if self.folder_branches.len() >= MAX_FOLDER_BRANCH_CACHE_ENTRIES {
+            self.folder_branches
+                .retain(|_, (checked_at, _)| now.saturating_duration_since(*checked_at) < FOLDER_BRANCH_CACHE_TTL);
+            if self.folder_branches.len() >= MAX_FOLDER_BRANCH_CACHE_ENTRIES {
+                self.folder_branches.clear();
+            }
+        }
+        let branch = read(cwd);
+        self.folder_branches.insert(cwd.to_path_buf(), (now, branch.clone()));
+        branch
     }
 
     /// Resolves `local_id -> ThreadGitFacts` for `targets` off the UI thread,
@@ -404,11 +444,21 @@ pub fn poll_watched_agent_panels(
     user_home: Option<&Path>,
     panels: &[WatchedAgentPanel],
 ) -> WatchedAgentPoll {
+    poll_watched_inner(store, user_home, panels, false, None)
+}
+
+fn poll_watched_inner(
+    store: &WorkStore,
+    user_home: Option<&Path>,
+    panels: &[WatchedAgentPanel],
+    watch_external: bool,
+    mut branch_cache: Option<&mut SessionFactsCache>,
+) -> WatchedAgentPoll {
     let now_millis = current_unix_millis();
     let claude_probes: Vec<LiveClaudePanelProbe> =
         panels.iter().filter_map(|panel| panel.claude_probe.clone()).collect();
-    let live_snapshot = match user_home {
-        Some(home) => crate::runtime_state::snapshot_live_claude_sessions_in(home, &claude_probes),
+    let live_snapshot = match user_home.filter(|_| watch_external || !claude_probes.is_empty()) {
+        Some(home) => crate::runtime_state::snapshot_live_claude_sessions_in(home, &claude_probes, watch_external),
         None => crate::runtime_state::LiveClaudeRegistrySnapshot::default(),
     };
     let live_by_local_id: HashMap<String, String> = live_snapshot.panel_sessions.into_iter().collect();
@@ -481,12 +531,21 @@ pub fn poll_watched_agent_panels(
         raw_records.push((panel.local_id.clone(), record));
     }
 
-    let mut external_claude_sessions = live_snapshot.foreign_sessions;
-    for session in &mut external_claude_sessions {
-        if let Some(cwd) = session.cwd.as_deref() {
-            session.branch = super::repository::read_folder_branch(cwd);
+    let external_claude_sessions = if watch_external {
+        let now = Instant::now();
+        let mut ext = live_snapshot.foreign_sessions;
+        for session in &mut ext {
+            if let Some(cwd) = session.cwd.as_deref() {
+                session.branch = match branch_cache.as_deref_mut() {
+                    Some(cache) => cache.cached_folder_branch_with(cwd, now, super::repository::read_folder_branch),
+                    None => super::repository::read_folder_branch(cwd),
+                };
+            }
         }
-    }
+        ext
+    } else {
+        Vec::new()
+    };
 
     WatchedAgentPoll {
         entries,
@@ -987,6 +1046,67 @@ mod tests {
                 .resolve(&store, Some(&home), &targets, &empty_poll)
                 .get("p-claude"),
             Some(&expected_pr)
+        );
+    }
+
+    #[test]
+    fn poll_watched_skips_registry_when_external_watch_is_off_and_caches_folder_branches() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = temp.path().join("home");
+        let sessions = home.join(".claude/sessions");
+        std::fs::create_dir_all(&sessions).expect("sessions");
+        let store = WorkStore::new(&temp.path().join(".horizon"));
+
+        let my_pid = std::process::id();
+        let now_ms = current_unix_millis();
+        std::fs::write(
+            sessions.join(format!("{my_pid}.json")),
+            serde_json::json!({
+                "pid": my_pid,
+                "sessionId": "00000000-0000-4000-8000-000000000777",
+                "cwd": temp.path().display().to_string(),
+                "kind": "interactive",
+                "name": "External runner",
+                "status": "working",
+                "startedAt": now_ms
+            })
+            .to_string(),
+        )
+        .expect("write registry");
+
+        let mut cache = SessionFactsCache::default();
+        let skipped = cache.poll_watched(&store, Some(&home), &[], false);
+        assert_eq!(skipped.external_claude_sessions, &[]);
+        assert!(skipped.foreign_claude_sessions.is_empty());
+
+        let repo_a = PathBuf::from("/work/repo-a");
+        let repo_b = PathBuf::from("/work/repo-b");
+        let t0 = Instant::now();
+        let mut calls = 0usize;
+        let first = cache.cached_folder_branch_with(&repo_a, t0, |_| {
+            calls += 1;
+            Some("feat/one".into())
+        });
+        let within_ttl = cache.cached_folder_branch_with(&repo_a, t0 + Duration::from_millis(500), |_| {
+            calls += 1;
+            Some("feat/two".into())
+        });
+        assert_eq!(
+            (first.as_deref(), within_ttl.as_deref(), calls),
+            (Some("feat/one"), Some("feat/one"), 1)
+        );
+
+        let other_cwd = cache.cached_folder_branch_with(&repo_b, t0 + Duration::from_millis(600), |_| {
+            calls += 1;
+            Some("main".into())
+        });
+        let after_ttl = cache.cached_folder_branch_with(&repo_a, t0 + FOLDER_BRANCH_CACHE_TTL, |_| {
+            calls += 1;
+            Some("feat/two".into())
+        });
+        assert_eq!(
+            (other_cwd.as_deref(), after_ttl.as_deref(), calls),
+            (Some("main"), Some("feat/two"), 3)
         );
     }
 }

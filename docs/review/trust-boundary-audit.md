@@ -186,11 +186,15 @@ guarantee that the code gives, and what the code does not guarantee.
     `updatedAt`, `statusUpdatedAt`), links, pipes, oversized files, and stale
     records from crashed processes.
   - Guarantees: selects `<home>/.claude/sessions/<pid>.json` as the single
-    off-UI-thread source with zero per-poll child processes on Linux (and `ps`
-    skipped when no `.json` entry exists on other Unix systems), enforcing
-    regular-file checks, `O_NONBLOCK` + `O_NOFOLLOW`, `MAX_REGISTRY_ENTRIES = 4096`,
-    `MAX_REGISTRY_ENTRY_BYTES = 65_536`, `MAX_EXTERNAL_CLAUDE_SESSIONS = 64`,
-    canonical 36-character UUIDs, live non-zombie `<pid>.json` stem matching,
+    off-UI-thread source gated by `watch_external || !claude_probes.is_empty()`
+    with zero per-poll child processes on Linux (and `ps` skipped when
+    `!watch_external && claude_probes.is_empty()` or no `.json` entry exists on
+    other Unix systems), enforcing regular-file checks, `O_NONBLOCK` + `O_NOFOLLOW`,
+    `MAX_REGISTRY_ENTRIES = 4096`, `MAX_REGISTRY_ENTRY_BYTES = 65_536`,
+    `MAX_EXTERNAL_CLAUDE_SESSIONS = 64`, `FOLDER_BRANCH_CACHE_TTL` (`2` s) per-`cwd`
+    branch caching, canonical 36-character UUIDs, live non-zombie `<pid>.json`
+    stem and `startedAt` vs OS process start-time verification
+    (`START_EARLY_TOLERANCE_MILLIS = 5_000`, `START_LATE_TOLERANCE_MILLIS = 120_000`),
     `MAX_PROCESS_TREE_DEPTH = 16` exclusion of Horizon Claude panel subtrees,
     `one_line` / control-character sanitization (`MAX_TITLE_CHARS = 160`,
     `MAX_EXTERNAL_STATUS_CHARS = 64`, absolute `cwd` `<= MAX_EXTERNAL_CWD_BYTES = 4096`),

@@ -363,8 +363,16 @@ impl HorizonApp {
         self.attention.watched_panels.clone_from(&panels);
         self.attention.git_targets.clone_from(&git_targets);
         self.attention.watch_external = watch_external;
+        let mut cleared = false;
         if git_targets.is_empty() && !self.attention.git_facts.is_empty() {
             self.attention.git_facts.clear();
+            cleared = true;
+        }
+        if !watch_external && !self.attention.external_claude_sessions.is_empty() {
+            self.attention.external_claude_sessions.clear();
+            cleared = true;
+        }
+        if cleared {
             self.attention.count_change();
             ctx.request_repaint();
         }

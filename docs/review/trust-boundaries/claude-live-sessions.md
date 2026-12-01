@@ -19,27 +19,42 @@ and starts zero child processes per poll. The module boundary notes are in
 ## Untrusted: `<home>/.claude/sessions/<pid>.json` files and process metadata
 
 Every directory entry and JSON field in `<home>/.claude/sessions/` (`pid`,
-`sessionId`, `cwd`, `kind`, `name`, `status`, `startedAt`, `updatedAt`,
-`statusUpdatedAt`), symbolic links, named pipes, oversized files, and stale
-records left by crashed processes are untrusted input.
+`sessionId`, `cwd`, `kind`, `name`, `status`, `procStart`, `startedAt`,
+`updatedAt`, `statusUpdatedAt`), symbolic links, named pipes, oversized files,
+and stale records left by crashed processes are untrusted input.
 
-- **All registry and Git metadata reads stay off the UI thread with strict file and count bounds.**
-  `snapshot_live_claude_sessions_in` runs on background worker threads
-  (`AttentionWorker` in `crates/horizon-ui/src/app/attention/worker.rs` and
-  restart/shutdown reconciliation), scans at most `MAX_REGISTRY_ENTRIES`
-  (`4096`) directory entries, verifies regular-file metadata before and after
-  open, opens each `.json` file with `O_NONBLOCK` and `O_NOFOLLOW` on Unix, and
-  reads at most `MAX_REGISTRY_ENTRY_BYTES` (`65_536` bytes) via `Read::take`.
-  On non-Linux Unix systems, `has_json_registry_entry` skips running `ps` when no
-  `.json` file is present.
-- **Process liveness, ownership separation, and canonical UUIDs prevent duplicate claims.**
+- **All registry and Git metadata reads stay off the UI thread with strict view, file, and count bounds.**
+  `AttentionWorker` (`crates/horizon-ui/src/app/attention/worker.rs`) calls
+  `SessionFactsCache::poll_watched` (`crates/horizon-core/src/agent_work/lifecycle.rs`),
+  which guards `snapshot_live_claude_sessions_in` behind
+  `watch_external || !claude_probes.is_empty()` so zero registry scans and zero
+  `ps` calls run when the `Threads` view is not shown and no Claude panel is
+  open. When active, `snapshot_live_claude_sessions_in` scans at most
+  `MAX_REGISTRY_ENTRIES` (`4096`) directory entries, skips process inspection
+  through `has_json_registry_entry` when no `.json` file exists, verifies
+  regular-file metadata before and after open, opens each `.json` file with
+  `O_NONBLOCK` and `O_NOFOLLOW` on Unix, and reads at most
+  `MAX_REGISTRY_ENTRY_BYTES` (`65_536` bytes) via `Read::take`.
+  `SessionFactsCache` caches `read_folder_branch` per `cwd` for
+  `FOLDER_BRANCH_CACHE_TTL` (`2` s, capped at `MAX_FOLDER_BRANCH_CACHE_ENTRIES = 256`)
+  and resolves external branches only when `watch_external` is true.
+- **Process liveness, start-time verification, ownership separation, and canonical UUIDs prevent PID-reuse and duplicate claims.**
   `resolve_live_panel_sessions_from_dir` accepts an external session only when
-  `pid > 0` matches the `<pid>.json` file stem, `process_stat(pid)` reports a
-  live non-zombie process, `sessionId` parses as a canonical 36-character UUID,
+  `include_external` is true, `pid > 0` matches the `<pid>.json` file stem,
+  `process_stat(pid)` reports a live non-zombie process, `started_at_matches_process`
+  confirms that `startedAt` is present and matches the OS process start time
+  within `START_EARLY_TOLERANCE_MILLIS` (`5_000` ms) and
+  `START_LATE_TOLERANCE_MILLIS` (`120_000` ms) (computed from `/proc/stat`
+  `btime` plus `/proc/<pid>/stat` ticks at `LINUX_USER_HZ = 100` and optional
+  `procStart` tick equality on Linux, and from `ps -axo pid=,ppid=,state=,etime=`
+  on other Unix systems), `sessionId` parses as a canonical 36-character UUID,
   `kind` is absent or `"interactive"`, and `find_owning_probe_root` (`0..=16`
   `MAX_PROCESS_TREE_DEPTH` with start-time checks on Linux) finds no owning
-  Horizon Claude panel root. `LiveClaudeRegistrySnapshot` caps external entries
-  at `MAX_EXTERNAL_CLAUDE_SESSIONS` (`64`), deduplicates repeated `sessionId`
+  Horizon Claude panel root. Stale `<pid>.json` entries whose `startedAt` fails
+  start-time verification are omitted from both `foreign_sessions` and
+  `foreign_session_ids` so finished sessions stay resumable in `NotOpen`.
+  `LiveClaudeRegistrySnapshot` caps external entries at
+  `MAX_EXTERNAL_CLAUDE_SESSIONS` (`64`), deduplicates repeated `sessionId`
   values, and sorts deterministically. `ThreadList::build_with_external` skips
   any external session whose `AgentSessionKey` is already held by a Horizon
   panel and adds remaining external keys to the open set so `NotOpen` never

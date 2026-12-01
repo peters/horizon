@@ -163,7 +163,9 @@ fn poll_watched(
     reads: &Sender<AttentionResult>,
     force_reply: bool,
 ) -> bool {
-    let poll = poll_watched_agent_panels(store, user_home, &watched.panels);
+    let poll = cache
+        .session_facts
+        .poll_watched(store, user_home, &watched.panels, watched.watch_external);
     let git_facts = cache
         .session_facts
         .resolve(store, user_home, &watched.git_targets, &poll);
