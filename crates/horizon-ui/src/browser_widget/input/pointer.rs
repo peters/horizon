@@ -165,6 +165,9 @@ struct ButtonReplayEvent {
 /// Release every captured click at the last known position: the pointer
 /// left the window mid-drag, so end the drag where we last saw it instead
 /// of stranding Chrome's button state down.
+///
+/// A panel whose channel carries no button state takes no release here: the
+/// person released nothing, and one release on that channel is one click.
 fn end_captured_drags(
     browser: &BrowserPanelState,
     state: &mut BrowserUiState,
@@ -173,12 +176,16 @@ fn end_captured_drags(
     event_modifiers: BrowserModifiers,
 ) {
     let p = state.last_mouse.unwrap_or_else(|| frame.rect.center());
+    let carries_buttons = browser.carries_pointer_button_state();
     for captured in &mut state.captured_clicks {
         let Some(click) = captured.take() else {
             continue;
         };
         let (x, y) = to_page_coords(frame.rect, frame.frame_size, p);
         *event_buttons &= !button_mask(click.button);
+        if !carries_buttons {
+            continue;
+        }
         browser.send(BrowserCommand::Input(BrowserInput::MouseRelease {
             x,
             y,
@@ -241,6 +248,7 @@ fn replay_button_event(
         return;
     };
     let p = transform(event.global_position);
+    let carries_buttons = browser.carries_pointer_button_state();
     replay_pointer_button(
         |input| browser.send(BrowserCommand::Input(input)),
         state,
@@ -250,6 +258,7 @@ fn replay_button_event(
             local_position: p,
             button: browser_button,
             pressed: event.pressed,
+            carries_buttons,
             pointer_target: context.frame.pointer_target,
             event_time: context.event_time,
             max_click_dist: context.click_thresholds.distance,
@@ -295,6 +304,9 @@ struct PointerButtonReplay {
     local_position: egui::Pos2,
     button: BrowserButton,
     pressed: bool,
+    /// Whether the channel of the panel carries the button state of the
+    /// pointer, as `BrowserPanelState::carries_pointer_button_state` gives it.
+    carries_buttons: bool,
     pointer_target: bool,
     event_time: f64,
     max_click_dist: f32,
@@ -348,6 +360,14 @@ fn replay_pointer_button(
     };
     state.last_mouse = Some(event.local_position);
     *event_buttons &= !button_mask(event.button);
+    // One release is one click on a channel that carries no button state, so a
+    // release outside the page is no click on it. The clamp of the page point
+    // would put it on the left or the top edge of the page, a point that the
+    // person never chose, and a local engine alone needs it to end its button.
+    if !event.carries_buttons && !page_holds(event.rect, event.local_position) {
+        state.last_click = None;
+        return;
+    }
     send(BrowserInput::MouseRelease {
         x,
         y,
@@ -380,6 +400,13 @@ fn flush_pending_move(browser: &BrowserPanelState, pending_move: &mut Option<(f6
     }
 }
 
+/// End every captured click without the person: the widget lost the capture,
+/// so the local engine gets its release and keeps no button down.
+///
+/// A panel whose channel carries no button state takes no release here. That
+/// channel has no pressed button to end, and one release on it is one click, so
+/// a cancelled capture would click the page at a point the person never chose,
+/// which is `(0, 0)` while the panel draws no body.
 pub(in crate::browser_widget) fn cancel_pointer_capture(
     browser: &BrowserPanelState,
     state: &mut BrowserUiState,
@@ -393,12 +420,16 @@ pub(in crate::browser_widget) fn cancel_pointer_capture(
         .map_or((0.0, 0.0), |((rect, frame_size), position)| {
             to_page_coords(rect, frame_size, position)
         });
+    let carries_buttons = browser.carries_pointer_button_state();
     let mut buttons = captured_buttons(state);
     for captured in &mut state.captured_clicks {
         let Some(click) = captured.take() else {
             continue;
         };
         buttons &= !button_mask(click.button);
+        if !carries_buttons {
+            continue;
+        }
         browser.send(BrowserCommand::Input(BrowserInput::MouseRelease {
             x: coordinates.0,
             y: coordinates.1,
@@ -522,6 +553,12 @@ fn overlay_blocks_pointer(browser: &BrowserPanelState, frame: PointerFrame, pos:
         .is_some_and(|layout| layout.contains(pos))
 }
 
+/// Whether `pos` is a point of the page that `rect` draws. The right and the
+/// bottom edge are outside, as they are outside the viewport of the page.
+fn page_holds(rect: egui::Rect, pos: egui::Pos2) -> bool {
+    pos.x >= rect.min.x && pos.x < rect.max.x && pos.y >= rect.min.y && pos.y < rect.max.y
+}
+
 fn to_page_coords(rect: egui::Rect, frame_size: [f32; 2], pos: egui::Pos2) -> (f64, f64) {
     let x = f64::from(((pos.x - rect.min.x) / rect.width() * frame_size[0]).clamp(0.0, frame_size[0]));
     let y = f64::from(((pos.y - rect.min.y) / rect.height() * frame_size[1]).clamp(0.0, frame_size[1]));
@@ -610,6 +647,49 @@ mod tests {
     }
 
     #[test]
+    fn a_cancelled_capture_on_a_browser_host_panel_clicks_no_page() {
+        // The channel of a browser host carries no press, so the release that
+        // ends a cancelled capture would be a click that the person never made.
+        let backend = horizon_core::browser::RemoteHostBackend::new("browser-vm", None).expect("one SSH name");
+        let mut remote = BrowserPanelState::start_remote_host(
+            "panel-cancelled-capture",
+            &horizon_core::browser::BrowserConfig::default(),
+            None,
+            &backend,
+        );
+        assert!(
+            !remote.carries_pointer_button_state(),
+            "a panel of a browser host holds no button state"
+        );
+        let mut state = BrowserUiState::default();
+        state.captured_clicks[button_index(BrowserButton::Left)] = Some(BrowserPointerClick {
+            button: BrowserButton::Left,
+            position: egui::Pos2::ZERO,
+            time: 0.0,
+            count: 1,
+        });
+        state.last_mouse = Some(egui::Pos2::ZERO);
+        // No body rect and no frame size is the state that the refused click
+        // of this path aimed at (0, 0) with.
+        cancel_pointer_capture(&remote, &mut state, None, None);
+        assert!(
+            state.captured_clicks.iter().all(Option::is_none),
+            "the capture ends, so no later release carries it"
+        );
+        assert_eq!(
+            state.last_mouse, None,
+            "the panel tracks the pointer again from scratch"
+        );
+        remote.stop();
+
+        let local = BrowserPanelState::inert();
+        assert!(
+            local.carries_pointer_button_state(),
+            "a local engine keeps a button down until its release"
+        );
+    }
+
+    #[test]
     fn replay_boundary_separates_page_clicks_without_breaking_later_double_clicks() {
         let mut state = BrowserUiState::default();
         let mut buttons = 0;
@@ -628,6 +708,7 @@ mod tests {
                         local_position: egui::pos2(20.0, 20.0),
                         button: BrowserButton::Left,
                         pressed,
+                        carries_buttons: true,
                         pointer_target: true,
                         event_time: time,
                         max_click_dist: 6.0,
@@ -650,6 +731,89 @@ mod tests {
             })
             .collect();
         assert_eq!(counts, [1, 1, 1, 1, 2, 2]);
+        assert_eq!(buttons, 0);
+    }
+
+    /// A press inside the page at `(50, 50)` and a release at `release`, on a
+    /// page of 100 by 100, as the releases that reach the channel.
+    fn releases_of_a_drag(carries_buttons: bool, release: egui::Pos2) -> (Vec<(f64, f64)>, BrowserUiState, u32) {
+        let mut state = BrowserUiState::default();
+        let mut buttons = 0;
+        let mut commands = Vec::new();
+        for (pressed, position) in [(true, egui::pos2(50.0, 50.0)), (false, release)] {
+            replay_pointer_button(
+                |input| commands.push(input),
+                &mut state,
+                &mut buttons,
+                PointerButtonReplay {
+                    global_position: position,
+                    local_position: position,
+                    button: BrowserButton::Left,
+                    pressed,
+                    carries_buttons,
+                    pointer_target: true,
+                    event_time: 1.0,
+                    max_click_dist: 6.0,
+                    max_click_duration: 0.5,
+                    max_double_click_delay: 0.3,
+                    modifiers: BrowserModifiers::default(),
+                    rect: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0)),
+                    frame_size: [100.0, 100.0],
+                },
+            );
+        }
+        let releases = commands
+            .iter()
+            .filter_map(|input| match input {
+                BrowserInput::MouseRelease { x, y, .. } => Some((*x, *y)),
+                _ => None,
+            })
+            .collect();
+        (releases, state, buttons)
+    }
+
+    #[test]
+    fn a_release_outside_the_page_is_no_click_on_a_channel_without_button_state() {
+        // Left of the page and above it, the clamp gives a point on the edge of
+        // the page. On the right and the bottom edge, and beyond them, it gives
+        // a point that the host refuses. None of them is a click of the person.
+        for outside in [
+            egui::pos2(-30.0, 50.0),
+            egui::pos2(50.0, -30.0),
+            egui::pos2(-5.0, -5.0),
+            egui::pos2(100.0, 50.0),
+            egui::pos2(50.0, 100.0),
+            egui::pos2(140.0, 160.0),
+        ] {
+            let (releases, state, buttons) = releases_of_a_drag(false, outside);
+            assert!(releases.is_empty(), "a release at {outside:?} crossed: {releases:?}");
+            assert!(
+                state.captured_clicks.iter().all(Option::is_none),
+                "the capture ends at {outside:?}"
+            );
+            assert_eq!(buttons, 0, "no button stays down at {outside:?}");
+            assert!(
+                state.last_click.is_none(),
+                "the next click starts a new sequence at {outside:?}"
+            );
+        }
+        let (releases, _, _) = releases_of_a_drag(false, egui::pos2(80.0, 20.0));
+        assert_eq!(
+            releases,
+            [(80.0, 20.0)],
+            "a release inside the page clicks where the pointer let go"
+        );
+    }
+
+    #[test]
+    fn a_release_outside_the_page_still_ends_the_button_of_a_local_engine() {
+        let (releases, state, buttons) = releases_of_a_drag(true, egui::pos2(-30.0, 50.0));
+        assert_eq!(
+            releases,
+            [(0.0, 50.0)],
+            "a local engine gets its release at the clamped edge, so it keeps no button down"
+        );
+        assert!(state.captured_clicks.iter().all(Option::is_none));
         assert_eq!(buttons, 0);
     }
 
