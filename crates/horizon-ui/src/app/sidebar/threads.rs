@@ -5,24 +5,26 @@
 //! state-duration bucket changes. Idle and pointer-move frames paint the cached
 //! list directly and never read files or spawn processes on the UI thread.
 
+mod marks_ui;
+
 use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use egui::{Color32, Context, CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, WidgetInfo, pos2};
+use egui::{Color32, Context, CursorIcon, Rect, Sense, Stroke, StrokeKind, Vec2, WidgetInfo, pos2};
 use horizon_core::{
     AgentSessionKey, Attention, OpenPanelThread, OpenThreadInput, PanelId, PickupRow, SidebarView, THREADS_CAPTION,
-    ThreadFact, ThreadGroupKind, ThreadList, ThreadRow, ThreadTarget, ThreadWorkspace, agent_task_title,
-    current_unix_millis, open_thread_inputs_from_board, workspace_folders_from_board,
+    ThreadFact, ThreadList, ThreadRow, ThreadTarget, ThreadWorkspace, agent_task_title, current_unix_millis,
+    open_thread_inputs_from_board, workspace_folders_from_board,
 };
 
 use crate::app::HorizonApp;
 use crate::app::panel_chrome::panel_kind_icon;
 use crate::theme;
 
-use super::caption::Counts;
+use self::marks_ui::{HOVER_ACTIONS_RESERVE, ThreadMarkAction};
 use super::{SidebarActions, rows, text};
 
 const SWITCH_TOP_GAP: f32 = 10.0;
@@ -84,6 +86,7 @@ pub(in crate::app) struct ThreadsState {
     observed_open_sessions: Option<HashSet<AgentSessionKey>>,
     was_threads_view: bool,
     pub(super) not_open_expanded: bool,
+    pub(super) resolved_expanded: bool,
 }
 
 #[derive(Default)]
@@ -105,7 +108,9 @@ impl ThreadsState {
     }
 
     pub(super) fn visible_count(&self) -> usize {
-        self.cache.list.visible_count(self.not_open_expanded)
+        self.cache
+            .list
+            .displayed_count(self.not_open_expanded, self.resolved_expanded)
     }
 
     #[cfg(test)]
@@ -248,11 +253,12 @@ impl HorizonApp {
             let next_tick = earliest_duration_tick(&open_threads, now_millis);
             let workspace_folders =
                 workspace_folders_from_board(&self.board, self.session_pickup.resolved_workspaces());
-            let list = ThreadList::build(
+            let list = ThreadList::build_with_marks(
                 open_threads,
                 &workspace_folders,
                 self.session_pickup.list(),
                 &extra_open,
+                &self.board.thread_marks,
                 now_millis,
             );
             let cache = &mut self.sidebar_chrome.threads.cache;
@@ -275,6 +281,7 @@ impl HorizonApp {
     fn threads_cache_key(&self) -> ThreadsCacheKey {
         let mut hasher = DefaultHasher::new();
         self.board.focused.hash(&mut hasher);
+        self.board.thread_marks.hash(&mut hasher);
         self.template_config.presets.len().hash(&mut hasher);
         for preset in &self.template_config.presets {
             preset.kind.hash(&mut hasher);
@@ -288,6 +295,7 @@ impl HorizonApp {
         }
         for panel in &self.board.panels {
             panel.id.hash(&mut hasher);
+            panel.local_id.hash(&mut hasher);
             panel.kind.hash(&mut hasher);
             panel.session_id().hash(&mut hasher);
             if !panel.visible
@@ -389,7 +397,8 @@ impl HorizonApp {
     }
 
     pub(super) fn render_sidebar_threads_body(&mut self, ui: &mut egui::Ui, actions: &mut SidebarActions) {
-        let expanded = self.sidebar_chrome.threads.not_open_expanded;
+        let not_open_expanded = self.sidebar_chrome.threads.not_open_expanded;
+        let resolved_expanded = self.sidebar_chrome.threads.resolved_expanded;
         let groups_empty = self.sidebar_chrome.threads.list().groups.is_empty();
         if groups_empty {
             ui.add_space(8.0);
@@ -405,24 +414,42 @@ impl HorizonApp {
         }
 
         let mut clicked_panel: Option<PanelId> = None;
+        let mut mark_action: Option<ThreadMarkAction> = None;
+        let mut toggle_resolved = false;
         let groups_len = self.sidebar_chrome.threads.list().groups.len();
         for group_idx in 0..groups_len {
             ui.add_space(if group_idx == 0 { GROUP_FIRST_GAP } else { GROUP_GAP });
-            let (kind, visible_len, more_label) = {
+            let (kind, header_count, displayed_len, more_label) = {
                 let group = &self.sidebar_chrome.threads.list().groups[group_idx];
-                (group.kind, group.visible_count(expanded), group.more_label(expanded))
+                (
+                    group.kind,
+                    group.header_count(not_open_expanded),
+                    group.displayed_rows(not_open_expanded, resolved_expanded).len(),
+                    group.more_label(not_open_expanded),
+                )
             };
-            render_group_header(ui, kind, visible_len, &mut self.sidebar_chrome.counts);
-            ui.add_space(GROUP_ROW_GAP);
+            if marks_ui::render_group_header(
+                ui,
+                kind,
+                header_count,
+                resolved_expanded,
+                &mut self.sidebar_chrome.counts,
+            ) {
+                toggle_resolved = true;
+            }
+            if displayed_len > 0 {
+                ui.add_space(GROUP_ROW_GAP);
+            }
 
-            for row_idx in 0..visible_len {
+            for row_idx in 0..displayed_len {
                 let row = &self.sidebar_chrome.threads.list().groups[group_idx].rows[row_idx];
                 match render_thread_row(ui, row, group_idx, row_idx) {
                     Some(RowPress::FocusPanel(panel_id)) => clicked_panel = Some(panel_id),
                     Some(RowPress::Resume(request)) => actions.resume_thread = Some(request),
+                    Some(RowPress::Mark(change)) => mark_action = Some(change),
                     None => {}
                 }
-                if row_idx + 1 < visible_len {
+                if row_idx + 1 < displayed_len {
                     ui.add_space(ROW_GAP);
                 }
             }
@@ -434,6 +461,17 @@ impl HorizonApp {
             }
         }
 
+        if toggle_resolved {
+            self.sidebar_chrome.threads.resolved_expanded = !resolved_expanded;
+            ui.ctx().request_repaint();
+        }
+        if let Some(change) = mark_action
+            && self.board.thread_marks.set_for_row(&change.row, change.next_mark)
+        {
+            self.sidebar_chrome.threads.cache.key = None;
+            self.mark_runtime_dirty();
+            ui.ctx().request_repaint();
+        }
         if let Some(panel_id) = clicked_panel {
             self.note_panel_attention_look(panel_id);
             actions.focus_panel = Some(panel_id);
@@ -449,57 +487,7 @@ pub(super) fn caption_name() -> &'static str {
 enum RowPress {
     FocusPanel(PanelId),
     Resume(ResumeThreadRequest),
-}
-
-fn render_group_header(ui: &mut egui::Ui, kind: ThreadGroupKind, count: usize, counts: &mut Counts) {
-    let row = ui
-        .allocate_space(Vec2::new(ui.available_width(), GROUP_HEADER_HEIGHT))
-        .1;
-    if !ui.is_rect_visible(row) {
-        return;
-    }
-    let painter = ui.painter();
-    let dot_center = pos2(row.min.x + GROUP_LEFT_INSET + GROUP_DOT_SIDE * 0.5, row.center().y);
-    paint_group_dot(painter, dot_center, kind);
-
-    let name_left = row.min.x + GROUP_LEFT_INSET + GROUP_DOT_SIDE + GROUP_DOT_GAP;
-    let max_name_width = (row.max.x - RIGHT_INSET - name_left - 24.0).max(1.0);
-    let name_galley = text::spaced(
-        ui,
-        kind.caption(),
-        GROUP_FONT,
-        text::SEMIBOLD,
-        theme::FG_DIM(),
-        GROUP_LETTER_SPACING,
-        max_name_width,
-    );
-    let name_pos = pos2(name_left, row.center().y - name_galley.size().y * 0.5);
-    let name_right = name_pos.x + name_galley.size().x;
-    painter.galley(name_pos, name_galley, theme::FG_DIM());
-
-    let count_str = counts.text(kind.caption(), count);
-    let count_galley = text::mono(ui, count_str, GROUP_FONT, theme::FG_DIM());
-    painter.galley(
-        pos2(
-            name_right + GROUP_COUNT_GAP,
-            row.center().y - count_galley.size().y * 0.5,
-        ),
-        count_galley,
-        theme::FG_DIM(),
-    );
-}
-
-fn paint_group_dot(painter: &egui::Painter, center: Pos2, kind: ThreadGroupKind) {
-    let radius = GROUP_DOT_SIDE * 0.5;
-    let _ = match kind {
-        ThreadGroupKind::NeedsYou => painter.circle_filled(center, radius, theme::PALETTE_YELLOW()),
-        ThreadGroupKind::ReadyForReview => painter.circle_filled(center, radius, theme::ACCENT()),
-        ThreadGroupKind::Working => painter.circle_filled(center, radius, theme::PALETTE_GREEN()),
-        ThreadGroupKind::Idle => painter.circle_stroke(center, radius - 0.6, Stroke::new(1.2_f32, theme::FG_SOFT())),
-        ThreadGroupKind::NotOpen => {
-            painter.circle_stroke(center, radius - 0.6, Stroke::new(1.2_f32, theme::BORDER_STRONG()))
-        }
-    };
+    Mark(ThreadMarkAction),
 }
 
 fn render_thread_row(ui: &mut egui::Ui, row: &ThreadRow, group_idx: usize, row_idx: usize) -> Option<RowPress> {
@@ -512,19 +500,27 @@ fn render_thread_row(ui: &mut egui::Ui, row: &ThreadRow, group_idx: usize, row_i
         .map_or_else(theme::BORDER_STRONG, |ws| theme::workspace_accent(ws.color_idx));
 
     match &row.target {
-        ThreadTarget::OpenPanel(panel) => render_open_thread_row(ui, card, row, panel, tile_accent, visible),
+        ThreadTarget::OpenPanel(panel) => {
+            render_open_thread_row(ui, card, row, panel, tile_accent, group_idx, row_idx, visible)
+        }
         ThreadTarget::NotOpenSession(session) => {
             render_not_open_thread_row(ui, card, row, session, tile_accent, group_idx, row_idx, visible)
         }
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Open row rendering passes pre-resolved card geometry, row model, and persistent indices without per-row allocations"
+)]
 fn render_open_thread_row(
     ui: &mut egui::Ui,
     card: Rect,
     row: &ThreadRow,
     panel: &OpenPanelThread,
     tile_accent: Color32,
+    group_idx: usize,
+    row_idx: usize,
     visible: bool,
 ) -> Option<RowPress> {
     let row_id = ui.make_persistent_id(("sidebar_thread_open", panel.panel_id.0));
@@ -533,9 +529,12 @@ fn render_open_thread_row(
         let spoken = text::panel_spoken(row.kind, &row.title, panel.attention);
         WidgetInfo::labeled(egui::Role::Button, true, spoken)
     });
+    let mut mark_press = marks_ui::show_thread_context_menu(&response, row);
+    let mut over_controls = false;
 
     if visible {
-        let hovered = response.hovered();
+        let pointer_in_card = ui.rect_contains_pointer(card);
+        let hovered = response.hovered() || pointer_in_card;
         let key_focused = response.has_focus();
         let painter = ui.painter();
         if panel.is_focused {
@@ -553,6 +552,7 @@ fn render_open_thread_row(
 
         let tile = rows::tile_rect(card);
         paint_solid_tile(ui, tile, &row.tile_initials, tile_accent, panel.is_focused);
+        marks_ui::paint_marked_tile_attention(ui.painter(), tile, row);
 
         let title_color = if panel.is_focused || panel.attention.shows_badge() {
             theme::FG()
@@ -562,6 +562,7 @@ fn render_open_thread_row(
         let end_galley = (!panel.state_duration.is_empty())
             .then(|| text::mono(ui, &panel.state_duration, MONO_SIZE, theme::FG_DIM()));
         let end_width = end_galley.as_ref().map_or(0.0, |g| g.size().x);
+        let title_reserve = if pointer_in_card { HOVER_ACTIONS_RESERVE } else { 0.0 };
         let (_, second_center) = paint_two_line_body(
             ui,
             card,
@@ -571,6 +572,7 @@ fn render_open_thread_row(
             panel.is_focused,
             title_color,
             end_width,
+            title_reserve,
         );
         if let Some(galley) = end_galley {
             let pos = pos2(
@@ -579,15 +581,22 @@ fn render_open_thread_row(
             );
             ui.painter().galley(pos, galley, theme::FG_DIM());
         }
-
-        if hovered {
+        if pointer_in_card {
+            let (hover_action, over_btns) = marks_ui::render_hover_mark_buttons(ui, card, row, group_idx, row_idx);
+            over_controls = over_btns;
+            mark_press = mark_press.or(hover_action);
+        }
+        if response.hovered() && !over_controls {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             let tooltip = open_row_tooltip(row, panel);
             response.clone().on_hover_text(tooltip);
         }
     }
 
-    response.clicked().then_some(RowPress::FocusPanel(panel.panel_id))
+    if let Some(change) = mark_press {
+        return Some(RowPress::Mark(change));
+    }
+    (response.clicked() && !over_controls).then_some(RowPress::FocusPanel(panel.panel_id))
 }
 
 #[expect(
@@ -617,11 +626,15 @@ fn render_not_open_thread_row(
     let body_resp = ui.interact(
         body_rect,
         ui.make_persistent_id(("sidebar_thread_closed_hover", group_idx, row_idx)),
-        Sense::hover(),
+        Sense::click(),
     );
+    let mut mark_press = marks_ui::show_thread_context_menu(&body_resp, row)
+        .or_else(|| marks_ui::show_thread_context_menu(&resume_resp, row));
+    let mut over_controls = false;
 
     if visible {
-        let row_hovered = body_resp.hovered() || resume_resp.hovered();
+        let pointer_in_card = ui.rect_contains_pointer(card);
+        let row_hovered = body_resp.hovered() || resume_resp.hovered() || pointer_in_card;
         if row_hovered {
             ui.painter()
                 .rect_filled(card, CARD_RADIUS, theme::alpha(theme::PANEL_BG_ALT(), HOVER_ALPHA));
@@ -636,6 +649,7 @@ fn render_not_open_thread_row(
             theme::ACCENT()
         };
         let resume_galley = text::mono(ui, RESUME_LABEL, MONO_SIZE, resume_color);
+        let title_reserve = if pointer_in_card { HOVER_ACTIONS_RESERVE } else { 0.0 };
         let (_, second_center) = paint_two_line_body(
             ui,
             card,
@@ -645,6 +659,7 @@ fn render_not_open_thread_row(
             false,
             title_color,
             resume_galley.size().x,
+            title_reserve,
         );
         let resume_pos = pos2(
             card.max.x - RIGHT_INSET - resume_galley.size().x,
@@ -655,14 +670,19 @@ fn render_not_open_thread_row(
             ui.painter()
                 .rect_stroke(resume_rect, 6, Stroke::new(1.5_f32, theme::FG()), StrokeKind::Inside);
         }
-        if resume_resp.hovered() {
+        if pointer_in_card {
+            let (hover_action, over_btns) = marks_ui::render_hover_mark_buttons(ui, card, row, group_idx, row_idx);
+            over_controls = over_btns;
+            mark_press = mark_press.or(hover_action);
+        }
+        if resume_resp.hovered() && !over_controls {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             let clean_path = horizon_core::session_pickup::one_line(
                 &session.folder_path.to_string_lossy(),
                 horizon_core::session_pickup::MAX_TITLE_CHARS,
             );
             resume_resp.clone().on_hover_text(format!("Resume in {clean_path}"));
-        } else if body_resp.hovered() {
+        } else if body_resp.hovered() && !over_controls {
             let clean_path = horizon_core::session_pickup::one_line(
                 &session.folder_path.to_string_lossy(),
                 horizon_core::session_pickup::MAX_TITLE_CHARS,
@@ -671,7 +691,10 @@ fn render_not_open_thread_row(
         }
     }
 
-    resume_resp.clicked().then(|| {
+    if let Some(change) = mark_press {
+        return Some(RowPress::Mark(change));
+    }
+    (resume_resp.clicked() && !over_controls).then(|| {
         RowPress::Resume(ResumeThreadRequest {
             folder_path: session.folder_path.clone(),
             row: session.row.clone(),
@@ -692,10 +715,11 @@ fn paint_two_line_body(
     is_focused: bool,
     title_color: Color32,
     end_slot_width: f32,
+    title_right_reserve: f32,
 ) -> (bool, f32) {
     let text_left = tile.max.x + TEXT_GAP;
     let line_right = card.max.x - RIGHT_INSET;
-    let title_width = (line_right - text_left).max(1.0);
+    let title_width = (line_right - title_right_reserve - text_left).max(1.0);
     let title_galley = text::line(ui, &row.title, TITLE_SIZE, text::SEMIBOLD, title_color, title_width);
 
     let (_, kind_color) = panel_kind_icon(row.kind, tile_accent, is_focused);
@@ -1364,5 +1388,106 @@ mod tests {
             "{after_texts:?}"
         );
         end_board_programs(&mut app);
+    }
+
+    #[test]
+    fn hover_pin_and_resolve_controls_toggle_groups_collapse_resolved_and_persist_across_restart() {
+        let (_temp, mut app) = test_app();
+        app.template_config.features.sidebar_view = SidebarView::Threads;
+        let ws = app.board.create_workspace("horizon");
+        let sid_pin = "00000000-0000-4000-8000-000000000901";
+        let sid_res = "00000000-0000-4000-8000-000000000902";
+
+        let mk_panel = |app: &mut HorizonApp, sid: &str, title: &str, x: f32| {
+            let mut opts = live_agent_options("Claude Code", PanelKind::Claude, [x, 80.0]);
+            opts.resume = PanelResume::Session { session_id: sid.into() };
+            let id = app.board.create_panel(opts, ws).expect("panel");
+            app.board.panel_mut(id).expect("panel").terminal_title = format!("✳ {title}");
+            id
+        };
+        let p_pin = mk_panel(&mut app, sid_pin, "Pin me top", 80.0);
+        let _p_res = mk_panel(&mut app, sid_res, "Resolve me bottom", 520.0);
+        app.board.focus(p_pin);
+
+        let ctx = egui::Context::default();
+        run_sidebar(&ctx, &mut app, Vec::new());
+        let initial = run_sidebar(&ctx, &mut app, Vec::new());
+
+        let click_row_action =
+            |ctx: &egui::Context, app: &mut HorizonApp, out: &egui::FullOutput, title: &str, pin: bool| {
+                let title_rect = drawn_texts(out)
+                    .into_iter()
+                    .find(|t| t.text == title)
+                    .map(|t| t.rect)
+                    .expect(title);
+                // Card right edge is 202.0 (`SIDEBAR_WIDTH` 210 - `ROW_INSET` 8); resolve center ~185.5, pin ~166.5.
+                let x = if pin { 166.5 } else { 185.5 };
+                let pos = egui::pos2(x, title_rect.center().y - 1.0);
+                let btn = |pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                run_sidebar(ctx, app, vec![egui::Event::PointerMoved(pos), btn(true), btn(false)]);
+            };
+
+        // Click hover Pin button on "Pin me top" and Resolve button on "Resolve me bottom".
+        click_row_action(&ctx, &mut app, &initial, "Pin me top", true);
+        let after_pin = run_sidebar(&ctx, &mut app, Vec::new());
+        click_row_action(&ctx, &mut app, &after_pin, "Resolve me bottom", false);
+        assert!(app.runtime_is_dirty());
+
+        let collapsed_out = run_sidebar(&ctx, &mut app, Vec::new());
+        let collapsed_texts = drawn_strings(&collapsed_out);
+        assert!(collapsed_texts.iter().any(|t| t == "PINNED"), "{collapsed_texts:?}");
+        assert!(collapsed_texts.iter().any(|t| t == "Pin me top"), "{collapsed_texts:?}");
+        assert!(collapsed_texts.iter().any(|t| t == "RESOLVED"), "{collapsed_texts:?}");
+        assert!(
+            !collapsed_texts.iter().any(|t| t == "Resolve me bottom"),
+            "{collapsed_texts:?}"
+        );
+
+        // Clicking RESOLVED header expands it to show "Resolve me bottom".
+        click_label(&ctx, &mut app, &collapsed_out, "RESOLVED");
+        let expanded_texts = drawn_strings(&run_sidebar(&ctx, &mut app, Vec::new()));
+        assert!(
+            expanded_texts.iter().any(|t| t == "Resolve me bottom"),
+            "{expanded_texts:?}"
+        );
+
+        // Round-trip RuntimeState through YAML and restore into a fresh app: marks persist and RESOLVED starts closed.
+        let saved = RuntimeState::from_board(&app.board, app.window_config.clone(), app.canvas_view);
+        let yaml = saved.to_yaml().expect("yaml");
+        let restored_state = RuntimeState::from_yaml(&yaml).expect("from yaml");
+        end_board_programs(&mut app);
+
+        let (_temp2, mut restarted) = test_app();
+        restarted.template_config.features.sidebar_view = SidebarView::Threads;
+        restarted.board = horizon_core::Board::from_runtime_state(&restored_state).expect("restore");
+        let ctx2 = egui::Context::default();
+        for panel in &mut restarted.board.panels {
+            if panel.session_id() == Some(sid_pin) {
+                panel.terminal_title = "✳ Pin me top".into();
+            } else if panel.session_id() == Some(sid_res) {
+                panel.terminal_title = "✳ Resolve me bottom".into();
+            }
+        }
+        run_sidebar(&ctx2, &mut restarted, Vec::new());
+        let restarted_out = run_sidebar(&ctx2, &mut restarted, Vec::new());
+        let restarted_texts = drawn_strings(&restarted_out);
+        assert!(restarted_texts.iter().any(|t| t == "PINNED"), "{restarted_texts:?}");
+        assert!(restarted_texts.iter().any(|t| t == "RESOLVED"), "{restarted_texts:?}");
+        assert!(
+            !restarted_texts.iter().any(|t| t == "Resolve me bottom"),
+            "{restarted_texts:?}"
+        );
+        click_label(&ctx2, &mut restarted, &restarted_out, "RESOLVED");
+        let restarted_expanded = drawn_strings(&run_sidebar(&ctx2, &mut restarted, Vec::new()));
+        assert!(
+            restarted_expanded.iter().any(|t| t == "Resolve me bottom"),
+            "{restarted_expanded:?}"
+        );
+        end_board_programs(&mut restarted);
     }
 }

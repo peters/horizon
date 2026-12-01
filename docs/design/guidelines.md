@@ -793,21 +793,24 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   `THREADS` caption (Inter 10 at weight 620, 1.1 extra letter spacing, `FG_DIM`),
   a monospace count beside it, and right-aligned 22 x 22 vector icon controls
   (radius 7) for New workspace (`+`) and Fit active workspace (`Fit`).
-- In the `Threads` view, agent panels and resumable local sessions appear in up
-  to five non-empty groups in fixed order: `NEEDS YOU` (filled `PALETTE_YELLOW`
-  dot), `READY FOR REVIEW` (filled `ACCENT` dot), `WORKING` (filled
-  `PALETTE_GREEN` dot), `IDLE` (hollow `FG_SOFT` circle), and `NOT OPEN` (hollow
-  `BORDER_STRONG` circle). Each thread row is 46 high with an 8 px horizontal
-  card inset and radius 10. Open rows use a solid 30 x 30 workspace tile
-  (radius 9) and fill `blend(PANEL_BG_ALT, accent, 0.20)` when focused; `NOT OPEN`
-  rows use a 30 x 30 dashed outline tile (radius 9, no fill) and a right-aligned
-  JetBrains Mono 10 `Resume` action in `ACCENT` (in place of the open row's
-  `FG_DIM` compact duration). Line 1 is the Inter 13 weight 620 task title;
-  Line 2 pairs the 2-letter JetBrains Mono 10 agent code (`CC`, `CX`, `PI`) in
-  its agent color with one structured fact (`Permission` or `Question` in
-  `PALETTE_YELLOW`, pull request or branch, or relative session age in `FG_DIM`).
-  `NOT OPEN` previews 3 rows with an indented `N more in the last 14 days`
-  button to expand the rest.
+- In the `Threads` view, agent panels and resumable local sessions appear in
+  non-empty groups in fixed order: `PINNED` (filled `FG_SOFT` dot), `NEEDS YOU`
+  (filled `PALETTE_YELLOW` dot), `READY FOR REVIEW` (filled `ACCENT` dot),
+  `WORKING` (filled `PALETTE_GREEN` dot), `IDLE` (hollow `FG_SOFT` circle),
+  `NOT OPEN` (hollow `BORDER_STRONG` circle), and `RESOLVED` (hollow `FG_DIM`
+  circle with a right-aligned disclosure chevron, closed by default). Each
+  thread row is 46 high with an 8 px horizontal card inset and radius 10. Open
+  rows use a solid 30 x 30 workspace tile (radius 9) and fill
+  `blend(PANEL_BG_ALT, accent, 0.20)` when focused; `NOT OPEN` rows use a
+  30 x 30 dashed outline tile (radius 9, no fill) and a right-aligned JetBrains
+  Mono 10 `Resume` action in `ACCENT` (in place of the open row's `FG_DIM`
+  compact duration). Line 1 is the Inter 13 weight 620 task title (with
+  hover-only 17 x 17 `Pin` and `Resolve` vector icon controls at the right edge
+  and matching context-menu actions); Line 2 pairs the 2-letter JetBrains Mono 10
+  agent code (`CC`, `CX`, `PI`) in its agent color with one structured fact
+  (`Permission` or `Question` in `PALETTE_YELLOW`, pull request or branch, or
+  relative session age in `FG_DIM`). `NOT OPEN` previews 3 rows with an indented
+  `N more in the last 14 days` button to expand the rest.
 - Sidebar workspace rows are 46 high with an 8 px horizontal card inset and
   radius 10. At rest an inactive row has no card fill; hover is
   `alpha(PANEL_BG_ALT, 128)`, dragging is `blend(PANEL_BG_ALT, accent, 0.22)`,
