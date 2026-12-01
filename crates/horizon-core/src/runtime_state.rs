@@ -27,6 +27,7 @@ pub use agent_sessions::{
     AgentSessionDeletionRecovery, AgentSessionDeletionReport, AgentSessionDeletionReservation, AgentSessionRecord,
     reserve_saved_session_deletions, saved_session_deletion_pending,
 };
+pub use binding_bootstrap::WorkStoreRepairOutcome;
 pub(crate) use claude_live_sessions::live_claude_session_ids_in;
 pub(crate) use claude_live_sessions::snapshot_live_claude_sessions_in;
 pub use claude_live_sessions::{

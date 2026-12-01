@@ -95,10 +95,12 @@ untrusted input.
   `HorizonApp` folds `ShutdownProgress` before the final runtime save in
   `crates/horizon-ui/src/app/lifecycle/shutdown.rs` and
   `crates/horizon-ui/src/app/session_manager.rs`. At startup,
-  `RuntimeState::bootstrap_missing_agent_bindings_with_work_store`
-  (`crates/horizon-core/src/runtime_state/binding_bootstrap.rs`) repairs stale
-  saved bindings from newer `WorkStore` records while preserving
-  `AgentSessionKey` uniqueness and `busy_session_ids` isolation.
+  `RuntimeState::repair_drifted_bindings_from_work_store` and
+  `RuntimeState::finish_agent_binding_bootstrap`
+  (`crates/horizon-core/src/runtime_state/binding_bootstrap.rs`) repair stale
+  saved bindings from newer `WorkStore` records before
+  `AgentSessionCatalog::load_for_runtime_state` validates exact sessions, while
+  preserving `AgentSessionKey` uniqueness and `busy_session_ids` isolation.
 - **No UI-thread file I/O.** `AttentionWorker` in
   `crates/horizon-ui/src/app/attention.rs` runs `poll_watched_agent_panels` at
   most every `500` ms, runs pre-restart session checks, and runs

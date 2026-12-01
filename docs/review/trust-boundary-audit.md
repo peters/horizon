@@ -105,9 +105,10 @@ guarantee that the code gives, and what the code does not guarantee.
     `folder_identity` `cwd`), `poll_watched_agent_panels`,
     `Board::apply_polled_agent_sessions`, `AttentionJob::PrepareRestart` +
     `Board::restart_panel_presynced`, `Board::begin_async_shutdown_with_homes`,
-    and `RuntimeState::bootstrap_missing_agent_bindings_with_work_store` keep
-    `session_binding` and `PanelResume::Session` aligned across live operation,
-    panel restart, fast shutdown, and startup recovery without duplicating
+    and `RuntimeState::repair_drifted_bindings_from_work_store` +
+    `RuntimeState::finish_agent_binding_bootstrap` keep `session_binding` and
+    `PanelResume::Session` aligned across live operation, panel restart, fast
+    shutdown, and validated startup recovery without duplicating
     `AgentSessionKey` or claiming `foreign_claude_sessions` / `busy_session_ids`;
     `WorkLaunch::continues_work` stays separate from `is_observed` and
     `WorkStore::read_report`; `Codex` title claims cap at `512` bytes with a

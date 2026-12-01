@@ -19,6 +19,14 @@ struct ProposedWorkStoreRepair {
     updated_at: i64,
 }
 
+/// Result of repairing drifted persisted bindings from `WorkStore` before
+/// loading [`AgentSessionBootstrapCatalog`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkStoreRepairOutcome {
+    pub changed: bool,
+    skip_assign_last: HashSet<String>,
+}
+
 impl RuntimeState {
     #[must_use]
     pub fn needs_agent_binding_bootstrap(&self) -> bool {
@@ -53,8 +61,46 @@ impl RuntimeState {
         self.bootstrap_missing_agent_bindings_with_work_store(catalog, busy_session_ids, None)
     }
 
+    /// Repairs drifted persisted bindings from `work_store` before the caller
+    /// loads [`AgentSessionBootstrapCatalog`], so any repaired exact-validation
+    /// session IDs (such as `Codex`) are included when the catalog validates
+    /// exact bindings and computes `unavailable_exact_session_ids`.
+    pub fn repair_drifted_bindings_from_work_store(
+        &mut self,
+        work_store: &WorkStore,
+        busy_session_ids: &HashSet<String>,
+    ) -> WorkStoreRepairOutcome {
+        self.ensure_local_ids();
+        let mut skip_assign_last = HashSet::new();
+        let changed =
+            self.repair_drifted_work_store_bindings(work_store, None, busy_session_ids, &mut skip_assign_last);
+        WorkStoreRepairOutcome {
+            changed,
+            skip_assign_last,
+        }
+    }
+
+    /// Completes agent binding bootstrap after
+    /// [`Self::repair_drifted_bindings_from_work_store`] and
+    /// [`super::AgentSessionCatalog::load_for_runtime_state`] have run.
+    pub fn finish_agent_binding_bootstrap(
+        &mut self,
+        catalog: &AgentSessionBootstrapCatalog,
+        busy_session_ids: &HashSet<String>,
+        prior_repair: &WorkStoreRepairOutcome,
+    ) -> bool {
+        self.ensure_local_ids();
+        self.finish_agent_binding_bootstrap_inner(catalog, busy_session_ids, &prior_repair.skip_assign_last)
+    }
+
     /// Like [`Self::bootstrap_missing_agent_bindings`], additionally repairing
     /// persisted bindings that drifted behind their panel's `WorkStore` ledger.
+    ///
+    /// When a pre-loaded `catalog` is passed directly, exact-validation kinds
+    /// (`Codex`) only accept a `WorkStore` target that `catalog` has already
+    /// resolved (`Verified`, `Rebind`, or `Stale`). Two-phase startup callers
+    /// should run [`Self::repair_drifted_bindings_from_work_store`] before
+    /// loading the catalog so repaired IDs undergo full exact validation.
     pub fn bootstrap_missing_agent_bindings_with_work_store(
         &mut self,
         catalog: &AgentSessionBootstrapCatalog,
@@ -65,14 +111,23 @@ impl RuntimeState {
 
         let mut skip_assign_last = HashSet::new();
         let mut changed = work_store.is_some_and(|store| {
-            self.repair_drifted_work_store_bindings(store, busy_session_ids, &mut skip_assign_last)
+            self.repair_drifted_work_store_bindings(store, Some(catalog), busy_session_ids, &mut skip_assign_last)
         });
+        changed |= self.finish_agent_binding_bootstrap_inner(catalog, busy_session_ids, &skip_assign_last);
+        changed
+    }
 
+    fn finish_agent_binding_bootstrap_inner(
+        &mut self,
+        catalog: &AgentSessionBootstrapCatalog,
+        busy_session_ids: &HashSet<String>,
+        skip_assign_last: &HashSet<String>,
+    ) -> bool {
         let mut exact_session_keys: HashSet<_> = busy_session_ids
             .iter()
             .map(|session_id| AgentSessionKey::new(PanelKind::Claude, session_id))
             .collect();
-        changed |= self.validate_verified_bindings(catalog, &mut exact_session_keys);
+        let mut changed = self.validate_verified_bindings(catalog, &mut exact_session_keys);
         changed |= self.repair_parent_controlled_exact_bindings(catalog, &mut exact_session_keys);
 
         let mut used_session_keys: HashSet<_> = busy_session_ids
@@ -80,7 +135,7 @@ impl RuntimeState {
             .map(|session_id| AgentSessionKey::new(PanelKind::Claude, session_id))
             .collect();
         changed |= self.normalize_agent_bindings_with_used(&mut used_session_keys, Some(catalog));
-        changed |= self.assign_last_bindings(catalog, &mut used_session_keys, &skip_assign_last);
+        changed |= self.assign_last_bindings(catalog, &mut used_session_keys, skip_assign_last);
         changed
     }
 
@@ -98,7 +153,11 @@ impl RuntimeState {
         self.normalize_agent_bindings_with_used(&mut used_session_keys, None)
     }
 
-    fn collect_work_store_repairs(&self, store: &WorkStore) -> (Vec<ProposedWorkStoreRepair>, HashSet<usize>) {
+    fn collect_work_store_repairs(
+        &self,
+        store: &WorkStore,
+        catalog: Option<&AgentSessionBootstrapCatalog>,
+    ) -> (Vec<ProposedWorkStoreRepair>, HashSet<usize>) {
         let mut repairs = Vec::new();
         let mut repaired_indices = HashSet::new();
 
@@ -122,6 +181,15 @@ impl RuntimeState {
                 || !record.ledger.heard_an_event()
                 || !valid_observed_session_id(panel.kind, &record.ledger.session_id)
                 || saved_session_deletion_pending(panel.kind, &record.ledger.session_id)
+            {
+                continue;
+            }
+            if let Some(catalog) = catalog
+                && panel.kind.requires_exact_session_validation()
+                && matches!(
+                    catalog.exact_resolution(panel.kind, &record.ledger.session_id),
+                    agent_sessions::ExactSessionResolution::Unavailable
+                )
             {
                 continue;
             }
@@ -152,10 +220,11 @@ impl RuntimeState {
     fn repair_drifted_work_store_bindings(
         &mut self,
         store: &WorkStore,
+        catalog: Option<&AgentSessionBootstrapCatalog>,
         busy_session_ids: &HashSet<String>,
         skip_assign_last: &mut HashSet<String>,
     ) -> bool {
-        let (repairs, repaired_indices) = self.collect_work_store_repairs(store);
+        let (repairs, repaired_indices) = self.collect_work_store_repairs(store, catalog);
         if repairs.is_empty() {
             return false;
         }
@@ -617,5 +686,142 @@ mod tests {
         assert_ne!(conflict_sid, "s-busy");
         assert_ne!(conflict_sid, "s-shared");
         assert!(Uuid::parse_str(conflict_sid).is_ok());
+    }
+
+    fn apply_codex_clear(store: &WorkStore, panel: &str, owner: &str, repo: &std::path::Path, sid: &str, at: i64) {
+        let transcript = repo.join("codex.jsonl");
+        std::fs::write(&transcript, "{}\n").expect("transcript");
+        store
+            .register_owner(panel, PanelKind::Codex, owner, Some("c1"), repo)
+            .expect("register codex");
+        let input: HookInput = serde_json::from_value(serde_json::json!({
+            "session_id": sid,
+            "hook_event_name": "SessionStart",
+            "source": "clear",
+            "cwd": repo,
+            "transcript_path": transcript,
+        }))
+        .expect("hook input");
+        store
+            .apply_hook(panel, PanelKind::Codex, owner, &input, at)
+            .expect("apply codex clear");
+    }
+
+    fn seed_codex_threads_db(sqlite_path: &std::path::Path, repo: &std::path::Path) {
+        let conn = rusqlite::Connection::open(sqlite_path).expect("open sqlite");
+        conn.execute_batch(
+            "CREATE TABLE threads (
+                id TEXT PRIMARY KEY,
+                rollout_path TEXT NOT NULL,
+                source TEXT NOT NULL,
+                title TEXT NOT NULL,
+                cwd TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                archived INTEGER NOT NULL
+            );",
+        )
+        .expect("create threads table");
+        let rollout = repo.join("rollout.jsonl").display().to_string();
+        let cwd = repo.display().to_string();
+        for (id, source, at) in [
+            ("c1", "cli", 100_i64),
+            ("c-other", "cli", 110_i64),
+            ("c-root", "cli", 150_i64),
+            (
+                "c2",
+                r#"{"subagent":{"thread_spawn":{"parent_thread_id":"c-root"}}}"#,
+                200_i64,
+            ),
+            (
+                "c-bad",
+                r#"{"subagent":{"thread_spawn":{"parent_thread_id":"c-missing-root"}}}"#,
+                210_i64,
+            ),
+        ] {
+            conn.execute(
+                "INSERT INTO threads (id, rollout_path, source, title, cwd, updated_at, archived)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
+                rusqlite::params![id, rollout, source, id, cwd, at],
+            )
+            .expect("insert thread");
+        }
+    }
+
+    #[test]
+    fn codex_work_store_repair_runs_through_exact_validation_and_guards_preloaded_catalogs() {
+        let temp = tempfile::tempdir().expect("fixture");
+        let repo = temp.path().join("repo");
+        std::fs::create_dir_all(&repo).expect("repo");
+        let sqlite_path = temp.path().join("state_5.sqlite");
+        seed_codex_threads_db(&sqlite_path, &repo);
+
+        let store = WorkStore::new(temp.path());
+        apply_codex_clear(&store, "codex-rebind", "owner-1", &repo, "c2", 300);
+        apply_codex_clear(&store, "codex-unavail", "owner-2", &repo, "c-bad", 310);
+
+        let cwd = Some(repo.display().to_string());
+        let codex_panel = |local_id: &str, sid: &str| PanelState {
+            local_id: local_id.into(),
+            kind: PanelKind::Codex,
+            cwd: cwd.clone(),
+            resume: PanelResume::Session { session_id: sid.into() },
+            session_binding: Some(AgentSessionBinding::new(
+                PanelKind::Codex,
+                sid.into(),
+                cwd.clone(),
+                None,
+                Some(100),
+            )),
+            ..PanelState::default()
+        };
+        let initial_state = RuntimeState {
+            workspaces: vec![WorkspaceState {
+                local_id: "ws".into(),
+                cwd: cwd.clone(),
+                panels: vec![
+                    codex_panel("codex-rebind", "c1"),
+                    codex_panel("codex-unavail", "c-other"),
+                ],
+                ..WorkspaceState::default()
+            }],
+            ..RuntimeState::default()
+        };
+
+        // Direct caller with a pre-loaded catalog (validated before WorkStore repair) refuses unvalidated c2 / c-bad.
+        let mut direct_state = initial_state.clone();
+        let preloaded = AgentSessionBootstrapCatalog::from_codex_sqlite_for_test(&sqlite_path, &direct_state);
+        let _ =
+            direct_state.bootstrap_missing_agent_bindings_with_work_store(&preloaded, &HashSet::new(), Some(&store));
+        assert_eq!(direct_state.workspaces[0].panels[0].stored_session_id(), Some("c1"));
+        assert_eq!(
+            direct_state.workspaces[0].panels[1].stored_session_id(),
+            Some("c-other")
+        );
+
+        // Two-phase startup repairs before loading the catalog so c2 rebinds to c-root and c-bad reports Unavailable.
+        let mut startup_state = initial_state;
+        let repair = startup_state.repair_drifted_bindings_from_work_store(&store, &HashSet::new());
+        assert!(repair.changed);
+        assert_eq!(
+            startup_state.exact_session_ids_requiring_validation(),
+            HashSet::from(["c2".to_string(), "c-bad".to_string()])
+        );
+        let validated = AgentSessionBootstrapCatalog::from_codex_sqlite_for_test(&sqlite_path, &startup_state);
+        assert_eq!(
+            validated.unavailable_exact_session_ids(),
+            &HashSet::from(["c-bad".to_string()])
+        );
+        assert!(startup_state.finish_agent_binding_bootstrap(&validated, &HashSet::new(), &repair));
+        assert_eq!(
+            startup_state.workspaces[0].panels[0].stored_session_id(),
+            Some("c-root")
+        );
+        assert_eq!(
+            startup_state.workspaces[0].panels[0].resume,
+            PanelResume::Session {
+                session_id: "c-root".into()
+            }
+        );
+        assert_eq!(startup_state.workspaces[0].panels[1].stored_session_id(), Some("c-bad"));
     }
 }
