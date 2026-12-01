@@ -363,6 +363,7 @@ pub struct WatchedAgentPoll {
     pub work_contexts: HashMap<String, Option<PolledWorkContext>>,
     pub sessions: Vec<ReconciledPanelSession>,
     pub foreign_claude_sessions: HashSet<String>,
+    pub external_claude_sessions: Vec<crate::thread_list::ExternalClaudeSession>,
 }
 
 pub(crate) fn valid_observed_session_id(kind: PanelKind, session_id: &str) -> bool {
@@ -406,7 +407,7 @@ pub fn poll_watched_agent_panels(
     let now_millis = current_unix_millis();
     let claude_probes: Vec<LiveClaudePanelProbe> =
         panels.iter().filter_map(|panel| panel.claude_probe.clone()).collect();
-    let live_snapshot = match user_home.filter(|_| !claude_probes.is_empty()) {
+    let live_snapshot = match user_home {
         Some(home) => crate::runtime_state::snapshot_live_claude_sessions_in(home, &claude_probes),
         None => crate::runtime_state::LiveClaudeRegistrySnapshot::default(),
     };
@@ -480,12 +481,20 @@ pub fn poll_watched_agent_panels(
         raw_records.push((panel.local_id.clone(), record));
     }
 
+    let mut external_claude_sessions = live_snapshot.foreign_sessions;
+    for session in &mut external_claude_sessions {
+        if let Some(cwd) = session.cwd.as_deref() {
+            session.branch = super::repository::read_folder_branch(cwd);
+        }
+    }
+
     WatchedAgentPoll {
         entries,
         raw_records,
         work_contexts,
         sessions,
         foreign_claude_sessions: live_snapshot.foreign_session_ids,
+        external_claude_sessions,
     }
 }
 

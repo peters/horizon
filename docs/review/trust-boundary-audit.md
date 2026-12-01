@@ -179,6 +179,27 @@ guarantee that the code gives, and what the code does not guarantee.
   - Does not guarantee: one `read_dir`, `metadata` or open on a mount that hangs
     can block that background thread; a file swapped for a pipe between its
     check and its open can still be opened; a checkout can claim any origin.
+- [`claude-live-sessions`](trust-boundaries/claude-live-sessions.md) (added
+  after this audit, with #2125)
+  - Untrusted: `<home>/.claude/sessions/<pid>.json` directory entries and JSON
+    fields (`pid`, `sessionId`, `cwd`, `kind`, `name`, `status`, `startedAt`,
+    `updatedAt`, `statusUpdatedAt`), links, pipes, oversized files, and stale
+    records from crashed processes.
+  - Guarantees: selects `<home>/.claude/sessions/<pid>.json` as the single
+    off-UI-thread source with zero per-poll child processes on Linux (and `ps`
+    skipped when no `.json` entry exists on other Unix systems), enforcing
+    regular-file checks, `O_NONBLOCK` + `O_NOFOLLOW`, `MAX_REGISTRY_ENTRIES = 4096`,
+    `MAX_REGISTRY_ENTRY_BYTES = 65_536`, `MAX_EXTERNAL_CLAUDE_SESSIONS = 64`,
+    canonical 36-character UUIDs, live non-zombie `<pid>.json` stem matching,
+    `MAX_PROCESS_TREE_DEPTH = 16` exclusion of Horizon Claude panel subtrees,
+    `one_line` / control-character sanitization (`MAX_TITLE_CHARS = 160`,
+    `MAX_EXTERNAL_STATUS_CHARS = 64`, absolute `cwd` `<= MAX_EXTERNAL_CWD_BYTES = 4096`),
+    deduplication against open panels and `NotOpen`, and no duplicate `--resume`
+    or PTY attach when clicking an external row.
+  - Does not guarantee: visibility of Claude processes outside
+    `<home>/.claude/sessions/` or on remote hosts, truthfulness of same-UID
+    registry `name`/`status` values within length bounds, or non-Linux dead-PID
+    filtering inside `live_claude_session_ids`.
 - [`desktop-notifications`](trust-boundaries/desktop-notifications.md)
   - Untrusted: agent-controlled terminal titles and user-supplied panel or
     workspace names passed into desktop notifications.

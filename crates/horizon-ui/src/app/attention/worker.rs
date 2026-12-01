@@ -10,6 +10,7 @@ use horizon_core::agent_work::{
     ReconciledPanelSession, SessionFactsCache, ThreadGitFacts, TurnLedger, WatchedAgentPanel, WatchedPanelGitTarget,
     WorkStore, poll_watched_agent_panels, user_home_for_horizon_root,
 };
+use horizon_core::thread_list::ExternalClaudeSession;
 
 use super::{AttentionRead, INTERVAL, RestartSyncResult};
 
@@ -18,6 +19,7 @@ pub(super) enum AttentionJob {
         generation: u64,
         panels: Vec<WatchedAgentPanel>,
         git_targets: Vec<WatchedPanelGitTarget>,
+        watch_external: bool,
         wake: egui::Context,
     },
     PrepareRestart {
@@ -35,6 +37,7 @@ pub(super) struct AttentionResult {
     pub entries: AttentionRead,
     pub sessions: Vec<ReconciledPanelSession>,
     pub foreign_claude_sessions: HashSet<String>,
+    pub external_claude_sessions: Vec<ExternalClaudeSession>,
     pub git_facts: HashMap<String, ThreadGitFacts>,
 }
 
@@ -76,6 +79,7 @@ impl AttentionWorker {
         generation: u64,
         panels: Vec<WatchedAgentPanel>,
         git_targets: Vec<WatchedPanelGitTarget>,
+        watch_external: bool,
         wake: egui::Context,
     ) -> bool {
         self.jobs
@@ -83,6 +87,7 @@ impl AttentionWorker {
                 generation,
                 panels,
                 git_targets,
+                watch_external,
                 wake,
             })
             .is_ok()
@@ -130,12 +135,13 @@ struct WatchedBoard {
     generation: u64,
     panels: Vec<WatchedAgentPanel>,
     git_targets: Vec<WatchedPanelGitTarget>,
+    watch_external: bool,
     wake: egui::Context,
 }
 
 impl WatchedBoard {
     fn has_targets(&self) -> bool {
-        !self.panels.is_empty() || !self.git_targets.is_empty()
+        !self.panels.is_empty() || !self.git_targets.is_empty() || self.watch_external
     }
 }
 
@@ -144,6 +150,7 @@ struct WorkerCache {
     ledgers: HashMap<String, Option<(String, TurnLedger)>>,
     session_ids: Vec<(String, String)>,
     foreign_claude_sessions: HashSet<String>,
+    external_claude_sessions: Vec<ExternalClaudeSession>,
     session_facts: SessionFactsCache,
     git_facts: HashMap<String, ThreadGitFacts>,
 }
@@ -172,6 +179,7 @@ fn poll_watched(
             .any(|(local_id, record)| cache.ledgers.get(local_id) != Some(record))
         || session_ids != cache.session_ids
         || poll.foreign_claude_sessions != cache.foreign_claude_sessions
+        || poll.external_claude_sessions != cache.external_claude_sessions
         || git_facts != cache.git_facts;
     cache.ledgers.clear();
     for (local_id, record) in poll.raw_records {
@@ -179,6 +187,9 @@ fn poll_watched(
     }
     cache.session_ids = session_ids;
     cache.foreign_claude_sessions.clone_from(&poll.foreign_claude_sessions);
+    cache
+        .external_claude_sessions
+        .clone_from(&poll.external_claude_sessions);
     cache.git_facts.clone_from(&git_facts);
     if differed || force_reply {
         if reads
@@ -187,6 +198,7 @@ fn poll_watched(
                 entries: poll.entries,
                 sessions: poll.sessions,
                 foreign_claude_sessions: poll.foreign_claude_sessions,
+                external_claude_sessions: poll.external_claude_sessions,
                 git_facts,
             })
             .is_err()
@@ -254,12 +266,14 @@ fn run_worker(
                 generation,
                 panels,
                 git_targets,
+                watch_external,
                 wake,
             }) => {
                 let board = WatchedBoard {
                     generation,
                     panels,
                     git_targets,
+                    watch_external,
                     wake,
                 };
                 if board.has_targets() && !poll_watched(store, user_home.as_deref(), &board, &mut cache, reads, true) {
@@ -267,6 +281,7 @@ fn run_worker(
                 }
                 if !board.has_targets() {
                     cache.git_facts.clear();
+                    cache.external_claude_sessions.clear();
                 }
                 watched = Some(board);
             }

@@ -60,7 +60,7 @@ the guarantee and the limit of each boundary.
 1. **Local host and private files** — a program on this computer reads a
    private file, a host file, a sync wire frame or a VNC stream. Boundaries:
    `agent-session-pickup`, `agent-work-ledger`, `browser-remote-bridge`, `browser-remote-panel`,
-   `casting`, `checkout-search`, `desktop-notifications`, `device-panel`,
+   `casting`, `checkout-search`, `claude-live-sessions`, `desktop-notifications`, `device-panel`,
    `machine-port-forwarding`, `machine-watch`, `mobile-session`, `named-secrets`,
    `remote-browser-sessions`, `remote-machine-panels`, `sync-hub`,
    `sync-protocol`, `sync-publisher`, `sync-subscriber`, `window-wake`.

@@ -239,10 +239,14 @@ impl HorizonApp {
         let key = self.threads_cache_key();
         if !self.sidebar_chrome.threads.cache.is_fresh(key, now_millis) || entered_threads {
             let extra_open = self.open_panel_session_keys();
-            let open_changed = self.sidebar_chrome.threads.observed_open_sessions.as_ref() != Some(&extra_open);
+            let mut live_keys = extra_open.clone();
+            for ext in self.attention.external_claude_sessions() {
+                live_keys.insert(AgentSessionKey::new(horizon_core::PanelKind::Claude, &ext.session_id));
+            }
+            let open_changed = self.sidebar_chrome.threads.observed_open_sessions.as_ref() != Some(&live_keys);
             let had_previous = self.sidebar_chrome.threads.observed_open_sessions.is_some();
             if open_changed {
-                self.sidebar_chrome.threads.observed_open_sessions = Some(extra_open.clone());
+                self.sidebar_chrome.threads.observed_open_sessions = Some(live_keys);
             }
             if (open_changed && had_previous)
                 || (entered_threads && (had_previous || !self.session_pickup.already_asked()))
@@ -250,11 +254,13 @@ impl HorizonApp {
                 let _ = self.request_session_pickup(ctx);
             }
             let open_threads = self.collect_open_thread_inputs();
-            let next_tick = earliest_duration_tick(&open_threads, now_millis);
+            let externals = self.attention.external_claude_sessions();
+            let next_tick = earliest_duration_tick(&open_threads, externals, now_millis);
             let workspace_folders =
                 workspace_folders_from_board(&self.board, self.session_pickup.resolved_workspaces());
-            let list = ThreadList::build_with_marks(
+            let list = ThreadList::build_with_external(
                 open_threads,
+                externals,
                 &workspace_folders,
                 self.session_pickup.list(),
                 &extra_open,
@@ -465,12 +471,13 @@ impl HorizonApp {
             self.sidebar_chrome.threads.resolved_expanded = !resolved_expanded;
             ui.ctx().request_repaint();
         }
-        if let Some(change) = mark_action
-            && self.board.thread_marks.set_for_row(&change.row, change.next_mark)
-        {
-            self.sidebar_chrome.threads.cache.key = None;
-            self.mark_runtime_dirty();
-            ui.ctx().request_repaint();
+        if let Some(change) = mark_action {
+            let row = &self.sidebar_chrome.threads.list().groups[change.group_idx].rows[change.row_idx];
+            if self.board.thread_marks.set_for_row(row, change.next_mark) {
+                self.sidebar_chrome.threads.cache.key = None;
+                self.mark_runtime_dirty();
+                ui.ctx().request_repaint();
+            }
         }
         if let Some(panel_id) = clicked_panel {
             self.note_panel_attention_look(panel_id);
@@ -503,6 +510,10 @@ fn render_thread_row(ui: &mut egui::Ui, row: &ThreadRow, group_idx: usize, row_i
         ThreadTarget::OpenPanel(panel) => {
             render_open_thread_row(ui, card, row, panel, tile_accent, group_idx, row_idx, visible)
         }
+        ThreadTarget::ExternalSession(ext) => {
+            marks_ui::render_external_thread_row(ui, card, row, ext, tile_accent, group_idx, row_idx, visible)
+                .map(RowPress::Mark)
+        }
         ThreadTarget::NotOpenSession(session) => {
             render_not_open_thread_row(ui, card, row, session, tile_accent, group_idx, row_idx, visible)
         }
@@ -529,7 +540,7 @@ fn render_open_thread_row(
         let spoken = text::panel_spoken(row.kind, &row.title, panel.attention);
         WidgetInfo::labeled(egui::Role::Button, true, spoken)
     });
-    let mut mark_press = marks_ui::show_thread_context_menu(&response, row);
+    let mut mark_press = marks_ui::show_thread_context_menu(&response, row, group_idx, row_idx);
     let mut over_controls = false;
 
     if visible {
@@ -628,8 +639,8 @@ fn render_not_open_thread_row(
         ui.make_persistent_id(("sidebar_thread_closed_hover", group_idx, row_idx)),
         Sense::click(),
     );
-    let mut mark_press = marks_ui::show_thread_context_menu(&body_resp, row)
-        .or_else(|| marks_ui::show_thread_context_menu(&resume_resp, row));
+    let mut mark_press = marks_ui::show_thread_context_menu(&body_resp, row, group_idx, row_idx)
+        .or_else(|| marks_ui::show_thread_context_menu(&resume_resp, row, group_idx, row_idx));
     let mut over_controls = false;
 
     if visible {
@@ -772,9 +783,9 @@ fn paint_two_line_body(
 
 fn fact_style(fact: &ThreadFact) -> (Color32, f32) {
     match fact {
-        ThreadFact::NeedsYouCause(_) => (theme::PALETTE_YELLOW(), text::MEDIUM),
+        ThreadFact::NeedsYouCause(_) | ThreadFact::ExternalNeedsYou(_) => (theme::PALETTE_YELLOW(), text::MEDIUM),
         ThreadFact::PullRequest(_) => (text::secondary(), text::MEDIUM),
-        ThreadFact::Branch(_) | ThreadFact::Age(_) => (theme::FG_DIM(), text::REGULAR),
+        ThreadFact::Branch(_) | ThreadFact::External(_) | ThreadFact::Age(_) => (theme::FG_DIM(), text::REGULAR),
     }
 }
 
@@ -914,10 +925,20 @@ fn open_row_tooltip(row: &ThreadRow, panel: &OpenPanelThread) -> String {
     lines.join("\n")
 }
 
-fn earliest_duration_tick(open_threads: &[OpenThreadInput], now_millis: i64) -> Option<i64> {
+fn earliest_duration_tick(
+    open_threads: &[OpenThreadInput],
+    externals: &[horizon_core::thread_list::ExternalClaudeSession],
+    now_millis: i64,
+) -> Option<i64> {
     open_threads
         .iter()
-        .filter_map(|input| next_duration_tick(now_millis, input.panel.since_millis))
+        .map(|input| input.panel.since_millis)
+        .chain(
+            externals
+                .iter()
+                .map(horizon_core::thread_list::ExternalClaudeSession::since_millis),
+        )
+        .filter_map(|since| next_duration_tick(now_millis, since))
         .min()
 }
 
@@ -1489,5 +1510,46 @@ mod tests {
             "{restarted_expanded:?}"
         );
         end_board_programs(&mut restarted);
+    }
+
+    #[test]
+    fn external_claude_sessions_render_live_groups_and_never_spawn_duplicate_panel_on_click() {
+        let (_temp, mut app) = test_app();
+        app.template_config.features.sidebar_view = SidebarView::Threads;
+        let ws = app.board.create_workspace("horizon");
+        app.board.workspace_mut(ws).expect("ws").cwd = Some(PathBuf::from("/work/horizon"));
+
+        let sid_ext = "00000000-0000-4000-8000-000000000991";
+        let now = horizon_core::current_unix_millis();
+        app.attention
+            .set_external_claude_sessions_for_test(vec![horizon_core::thread_list::ExternalClaudeSession {
+                session_id: sid_ext.into(),
+                pid: 4242,
+                cwd: Some(PathBuf::from("/work/horizon")),
+                name: Some("Audit sync framing".into()),
+                status: Some("working".into()),
+                branch: Some("feat/sync".into()),
+                started_at_millis: Some(now - 120_000),
+                updated_at_millis: Some(now - 60_000),
+                status_updated_at_millis: Some(now - 120_000),
+            }]);
+
+        let ctx = egui::Context::default();
+        run_sidebar(&ctx, &mut app, Vec::new());
+        let out = run_sidebar(&ctx, &mut app, Vec::new());
+        let texts = drawn_strings(&out);
+        assert!(texts.iter().any(|t| t == "WORKING"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "Audit sync framing"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "Outside \u{00B7} feat/sync"), "{texts:?}");
+        assert_eq!(app.board.panels.len(), 0);
+
+        // Clicking the external thread row must NOT spawn a panel or attach a duplicate terminal.
+        click_label(&ctx, &mut app, &out, "Audit sync framing");
+        assert_eq!(app.board.panels.len(), 0);
+
+        // Once the external process exits, the live row disappears immediately.
+        app.attention.set_external_claude_sessions_for_test(Vec::new());
+        let after_exit = drawn_strings(&run_sidebar(&ctx, &mut app, Vec::new()));
+        assert!(!after_exit.iter().any(|t| t == "Audit sync framing"), "{after_exit:?}");
     }
 }

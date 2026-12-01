@@ -26,11 +26,13 @@ pub struct LiveClaudePanelProbe {
 }
 
 /// Reconciled live Claude panel sessions plus any foreign live session IDs
-/// observed in the same bounded registry pass.
+/// and sanitized external interactive sessions observed in the same bounded
+/// registry pass.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LiveClaudeRegistrySnapshot {
     pub panel_sessions: Vec<(String, String)>,
     pub foreign_session_ids: HashSet<String>,
+    pub foreign_sessions: Vec<crate::thread_list::ExternalClaudeSession>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,7 +273,7 @@ pub(crate) fn snapshot_live_claude_sessions_in(
     }
     #[cfg(all(unix, not(target_os = "linux")))]
     {
-        if !sessions_dir.is_dir() {
+        if !has_json_registry_entry(&sessions_dir) {
             return LiveClaudeRegistrySnapshot::default();
         }
         let table = unix_process_stat_table();
@@ -284,6 +286,17 @@ pub(crate) fn snapshot_live_claude_sessions_in(
     }
 }
 
+#[cfg(all(unix, not(target_os = "linux")))]
+fn has_json_registry_entry(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries
+        .take(MAX_REGISTRY_ENTRIES)
+        .flatten()
+        .any(|entry| entry.path().extension().and_then(std::ffi::OsStr::to_str) == Some("json"))
+}
+
 fn resolve_live_panel_sessions_from_dir(
     dir: &Path,
     probes: &[LiveClaudePanelProbe],
@@ -293,38 +306,10 @@ fn resolve_live_panel_sessions_from_dir(
     let Ok(entries) = std::fs::read_dir(dir) else {
         return snapshot;
     };
-
-    let fallback_cwd = probes
-        .iter()
-        .any(|probe| probe.expected_cwd.is_none())
-        .then(|| std::env::current_dir().ok())
-        .flatten();
-    let mut active_roots: HashMap<u32, usize> = HashMap::new();
-    let mut probe_folders: Vec<Option<PathBuf>> = Vec::with_capacity(probes.len());
-    for (index, probe) in probes.iter().enumerate() {
-        probe_folders.push(
-            probe
-                .expected_cwd
-                .as_deref()
-                .or(fallback_cwd.as_deref())
-                .map(crate::folder_id::folder_identity),
-        );
-        if probe.process.pid == 0 {
-            continue;
-        }
-        let Some(root_stat) = process_stat(probe.process.pid).filter(|stat| stat.alive) else {
-            continue;
-        };
-        #[cfg(target_os = "linux")]
-        if probe.process.start_time.is_none() || probe.process.start_time != Some(root_stat.start_time) {
-            continue;
-        }
-        #[cfg(not(target_os = "linux"))]
-        let _ = root_stat;
-        active_roots.insert(probe.process.pid, index);
-    }
+    let (active_roots, probe_folders) = build_probe_roots(probes, &process_stat);
 
     let mut candidates_by_probe: Vec<Vec<(usize, String)>> = vec![Vec::new(); probes.len()];
+    let mut foreign_by_id: HashMap<String, crate::thread_list::ExternalClaudeSession> = HashMap::new();
     for entry in entries.take(MAX_REGISTRY_ENTRIES) {
         let Ok(entry) = entry else { continue };
         let path = entry.path();
@@ -374,6 +359,9 @@ fn resolve_live_panel_sessions_from_dir(
                 }
             } else {
                 snapshot.foreign_session_ids.insert(session_id.clone());
+                if let Some(external) = parse_external_claude_session(&value, session_id, pid) {
+                    insert_preferred_external(&mut foreign_by_id, external);
+                }
             }
         } else {
             if let Some(normalized) = canonical_uuid {
@@ -386,7 +374,125 @@ fn resolve_live_panel_sessions_from_dir(
     }
 
     finalize_probe_candidates(probes, candidates_by_probe, &mut snapshot);
+    snapshot.foreign_sessions = finalize_external_sessions(foreign_by_id);
     snapshot
+}
+
+fn build_probe_roots(
+    probes: &[LiveClaudePanelProbe],
+    process_stat: &impl Fn(u32) -> Option<ProcessTreeStat>,
+) -> (HashMap<u32, usize>, Vec<Option<PathBuf>>) {
+    let fallback_cwd = probes
+        .iter()
+        .any(|probe| probe.expected_cwd.is_none())
+        .then(|| std::env::current_dir().ok())
+        .flatten();
+    let mut active_roots: HashMap<u32, usize> = HashMap::new();
+    let mut probe_folders: Vec<Option<PathBuf>> = Vec::with_capacity(probes.len());
+    for (index, probe) in probes.iter().enumerate() {
+        probe_folders.push(
+            probe
+                .expected_cwd
+                .as_deref()
+                .or(fallback_cwd.as_deref())
+                .map(crate::folder_id::folder_identity),
+        );
+        if probe.process.pid == 0 {
+            continue;
+        }
+        let Some(root_stat) = process_stat(probe.process.pid).filter(|stat| stat.alive) else {
+            continue;
+        };
+        #[cfg(target_os = "linux")]
+        if probe.process.start_time.is_none() || probe.process.start_time != Some(root_stat.start_time) {
+            continue;
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = root_stat;
+        active_roots.insert(probe.process.pid, index);
+    }
+    (active_roots, probe_folders)
+}
+
+fn finalize_external_sessions(
+    foreign_by_id: HashMap<String, crate::thread_list::ExternalClaudeSession>,
+) -> Vec<crate::thread_list::ExternalClaudeSession> {
+    let mut sessions: Vec<crate::thread_list::ExternalClaudeSession> = foreign_by_id.into_values().collect();
+    sessions.sort_by(|l, r| {
+        r.last_activity_millis()
+            .cmp(&l.last_activity_millis())
+            .then_with(|| l.session_id.cmp(&r.session_id))
+            .then_with(|| l.pid.cmp(&r.pid))
+    });
+    sessions.truncate(crate::thread_list::MAX_EXTERNAL_CLAUDE_SESSIONS);
+    sessions.sort_by(|l, r| l.session_id.cmp(&r.session_id).then_with(|| l.pid.cmp(&r.pid)));
+    sessions
+}
+
+fn parse_external_claude_session(
+    value: &Value,
+    session_id: &str,
+    pid: u32,
+) -> Option<crate::thread_list::ExternalClaudeSession> {
+    if let Some(kind_val) = value.get("kind") {
+        let kind_str = kind_val.as_str()?.trim();
+        if !kind_str.is_empty() && !kind_str.eq_ignore_ascii_case("interactive") {
+            return None;
+        }
+    }
+    let cwd = value
+        .get("cwd")
+        .and_then(Value::as_str)
+        .filter(|raw| {
+            !raw.is_empty()
+                && raw.len() <= crate::thread_list::MAX_EXTERNAL_CWD_BYTES
+                && !raw.chars().any(char::is_control)
+                && Path::new(raw).is_absolute()
+        })
+        .map(PathBuf::from);
+    let name = value
+        .get("name")
+        .and_then(Value::as_str)
+        .map(|raw| crate::session_pickup::one_line(raw, crate::session_pickup::MAX_TITLE_CHARS))
+        .filter(|clean| !clean.is_empty());
+    let status = value
+        .get("status")
+        .and_then(Value::as_str)
+        .map(|raw| crate::session_pickup::one_line(raw, crate::thread_list::MAX_EXTERNAL_STATUS_CHARS))
+        .filter(|clean| !clean.is_empty())
+        .map(|clean| clean.to_ascii_lowercase());
+    let pos_ts = |field: &str| value.get(field).and_then(Value::as_i64).filter(|&ts| ts > 0);
+    Some(crate::thread_list::ExternalClaudeSession {
+        session_id: session_id.to_owned(),
+        pid,
+        cwd,
+        name,
+        status,
+        branch: None,
+        started_at_millis: pos_ts("startedAt"),
+        updated_at_millis: pos_ts("updatedAt"),
+        status_updated_at_millis: pos_ts("statusUpdatedAt"),
+    })
+}
+
+fn insert_preferred_external(
+    map: &mut HashMap<String, crate::thread_list::ExternalClaudeSession>,
+    candidate: crate::thread_list::ExternalClaudeSession,
+) {
+    let replace = map.get(&candidate.session_id).is_none_or(|existing| {
+        (
+            candidate.last_activity_millis(),
+            candidate.since_millis(),
+            std::cmp::Reverse(candidate.pid),
+        ) > (
+            existing.last_activity_millis(),
+            existing.since_millis(),
+            std::cmp::Reverse(existing.pid),
+        )
+    });
+    if replace {
+        map.insert(candidate.session_id.clone(), candidate);
+    }
 }
 
 fn finalize_probe_candidates(
@@ -830,6 +936,83 @@ mod tests {
         assert!(snapshot.foreign_session_ids.contains(sid_sub));
         assert!(snapshot.foreign_session_ids.contains(sid_wrong_cwd));
         assert!(snapshot.foreign_session_ids.contains(sid_foreign));
+        assert_eq!(snapshot.foreign_sessions.len(), 1);
+        assert_eq!(snapshot.foreign_sessions[0].session_id, sid_foreign);
+        assert_eq!(snapshot.foreign_sessions[0].pid, 900);
+    }
+
+    #[test]
+    fn snapshot_sanitizes_external_claude_fields_and_skips_non_interactive_or_dead_entries() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let sessions = root.path().join("sessions");
+        let repo = root.path().join("repo");
+        std::fs::create_dir_all(&sessions).expect("sessions");
+        std::fs::create_dir_all(&repo).expect("repo");
+
+        let sid_ext = "00000000-0000-4000-8000-000000000901";
+        let sid_bg = "00000000-0000-4000-8000-000000000902";
+        let sid_dead = "00000000-0000-4000-8000-000000000903";
+        write_entry(
+            &sessions,
+            "900.json",
+            &serde_json::json!({
+                "pid": 900,
+                "sessionId": sid_ext,
+                "cwd": repo.display().to_string(),
+                "kind": "interactive",
+                "name": "  Audit\n\x1b[31msync wire\x07  ",
+                "status": "  SHELL ",
+                "startedAt": 1_700_000_000_000_i64,
+                "updatedAt": 1_700_000_120_000_i64,
+                "statusUpdatedAt": 1_700_000_060_000_i64
+            })
+            .to_string(),
+        );
+        write_entry(
+            &sessions,
+            "901.json",
+            &serde_json::json!({
+                "pid": 901,
+                "sessionId": sid_bg,
+                "cwd": "relative/not-allowed",
+                "kind": "subagent",
+                "name": "Background child",
+                "status": "working"
+            })
+            .to_string(),
+        );
+        write_entry(
+            &sessions,
+            "902.json",
+            &serde_json::json!({
+                "pid": 902,
+                "sessionId": sid_dead,
+                "cwd": repo.display().to_string(),
+                "name": "Crashed process",
+                "status": "working"
+            })
+            .to_string(),
+        );
+
+        let snapshot = resolve_live_panel_sessions_from_dir(&sessions, &[], |pid| {
+            matches!(pid, 900 | 901).then_some(ProcessTreeStat {
+                parent_pid: 1,
+                start_time: 50,
+                alive: true,
+            })
+        });
+        assert!(snapshot.foreign_session_ids.contains(sid_ext));
+        assert!(snapshot.foreign_session_ids.contains(sid_bg));
+        assert!(!snapshot.foreign_session_ids.contains(sid_dead));
+        assert_eq!(snapshot.foreign_sessions.len(), 1);
+        let ext = &snapshot.foreign_sessions[0];
+        assert_eq!(ext.session_id, sid_ext);
+        assert_eq!(ext.pid, 900);
+        assert_eq!(ext.cwd.as_deref(), Some(repo.as_path()));
+        assert_eq!(ext.status.as_deref(), Some("shell"));
+        assert_eq!(ext.since_millis(), 1_700_000_060_000);
+        assert_eq!(ext.last_activity_millis(), 1_700_000_120_000);
+        assert!(ext.name.as_deref().is_some_and(|n| !n.chars().any(char::is_control)));
     }
 
     #[test]
