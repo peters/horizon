@@ -35,7 +35,8 @@ pub(super) use session_rebind::{session_picker_panel, session_picker_panels};
 pub(in crate::app) struct PanelScreenGeometry {
     pub(in crate::app) screen_rect: Rect,
     pub(in crate::app) terminal_body_screen_rect: Option<Rect>,
-    /// Body where a panel owns content zoom input.
+    /// Body where a panel can own zoom input. Fixed browsers forward modifier
+    /// wheels to the page; their native pinches stay with the canvas.
     pub(in crate::app) zoom_body: Option<Rect>,
 }
 
@@ -157,7 +158,6 @@ struct PanelBodyContext<'a> {
     browser_shortcut_bindings: &'a [ShortcutBinding],
     browser_frame_has_pointer_button: bool,
     browser_fullscreen_active: bool,
-    browser_zoom_wheel_owner: crate::browser_widget::ZoomWheelOwner,
     /// Canvas points at the bottom of the body that the terminal scrollbar
     /// leaves to a corner resize grip; zero when the panel has no grip.
     terminal_scrollbar_bottom_clearance: f32,
@@ -187,7 +187,6 @@ fn show_panel_body_contents(
                 state,
                 shortcuts,
                 body_context.browser_fullscreen_active,
-                body_context.browser_zoom_wheel_owner,
                 body_context.browser_shortcut_bindings,
                 body_context.browser_frame_has_pointer_button,
             )
@@ -289,7 +288,9 @@ impl HorizonApp {
         let terminal_body_screen_rect = panel.terminal().is_some().then(body_screen_rect).flatten();
         // Content, not kind: a device panel that failed to spawn shows a
         // terminal transcript and zooms nothing.
-        let zoom_body = panel.device().is_some().then(body_screen_rect).flatten();
+        let zoom_body = (panel.browser().is_some() || panel.device().is_some())
+            .then(body_screen_rect)
+            .flatten();
 
         Some(PanelScreenGeometry {
             screen_rect,
@@ -348,7 +349,7 @@ impl HorizonApp {
                                     .or_else(|| {
                                         crate::panel_zoom::local_pointer(ui)
                                             .filter(|pointer| ui.max_rect().contains(*pointer))
-                                            .map(|_| ui.layer_id().id)
+                                            .map(|_| self.panel_zoom_owner(panel_id, ui.layer_id().id))
                                     });
                             crate::panel_zoom::gesture_owner(ui.ctx(), zoom_owner);
                         }
@@ -382,7 +383,6 @@ impl HorizonApp {
                                     browser_shortcut_bindings: &all_shortcut_bindings,
                                     browser_frame_has_pointer_button: frame_has_pointer_button,
                                     browser_fullscreen_active: true,
-                                    browser_zoom_wheel_owner: crate::browser_widget::ZoomWheelOwner::Page,
                                     terminal_scrollbar_bottom_clearance: 0.0,
                                 },
                             );
@@ -717,7 +717,6 @@ impl HorizonApp {
                                     browser_shortcut_bindings,
                                     browser_frame_has_pointer_button: scope.frame_has_pointer_button,
                                     browser_fullscreen_active: false,
-                                    browser_zoom_wheel_owner: crate::browser_widget::ZoomWheelOwner::App,
                                     terminal_scrollbar_bottom_clearance,
                                 },
                             ) {

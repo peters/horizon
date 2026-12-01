@@ -25,8 +25,6 @@ mod review;
 mod select_popup;
 mod teach;
 
-pub(crate) use input::ShortcutOwner as ZoomWheelOwner;
-
 use egui::{Event, Pos2, TextureHandle, Ui};
 use horizon_core::browser::{BackendKind, BrowserButton, BrowserCommand, BrowserKey, BrowserModifiers};
 use horizon_core::{AppShortcuts, Panel};
@@ -91,11 +89,19 @@ pub struct BrowserUiState {
     select_popup: Option<select_popup::SelectPopupUi>,
     /// True after a blur dismiss was queued so we do not spam Escape.
     select_popup_dismissed: bool,
+    /// Shared page zoom (`SetZoom` + `browser_zoom`).
+    zoom: render::BrowserZoomState,
     file_picker: Option<file_chooser::FilePicker>,
     pub(crate) drop_geometry: Option<(egui::Rect, [f32; 2])>,
 }
 
 impl BrowserUiState {
+    #[cfg(test)]
+    #[allow(clippy::cast_precision_loss)]
+    pub(crate) const fn zoom_factor(&self) -> f32 {
+        self.zoom.requested_percent() as f32 / 100.0
+    }
+
     fn update_drop_geometry(
         &mut self,
         ui: &Ui,
@@ -122,8 +128,23 @@ impl BrowserUiState {
     }
 
     pub(crate) fn reset_rendering(&mut self) {
+        // Page zoom is a panel preference rather than session state, so Retry
+        // preserves it alongside retained screenshot exports.
         *self = Self {
             screenshots: std::mem::take(&mut self.screenshots),
+            zoom: self.zoom.preserve_for_replacement_session(),
+            ..Self::default()
+        };
+    }
+
+    /// Drop theme-dependent render and input caches, keeping the panel's own
+    /// zoom, retained screenshots, and any open file picker: a repaint after
+    /// an appearance change is not a new panel.
+    pub(crate) fn invalidate_theme(&mut self) {
+        *self = Self {
+            screenshots: std::mem::take(&mut self.screenshots),
+            zoom: self.zoom.clone(),
+            file_picker: self.file_picker.take(),
             ..Self::default()
         };
     }
@@ -141,15 +162,19 @@ impl BrowserUiState {
     ) -> bool {
         file_chooser::show(ctx, egui::Id::unique(panel), handle, &mut self.file_picker)
     }
+
     /// Reset render and input caches when a different backend takes ownership
     /// of this panel. Returns whether a reset occurred.
     fn synchronize_backend(&mut self, backend: BackendKind) -> bool {
         if self.active_backend == Some(backend) {
             return false;
         }
+        // Page zoom is a panel preference rather than backend state: only
+        // panel recreation resets it.
         *self = Self {
             active_backend: Some(backend),
             screenshots: std::mem::take(&mut self.screenshots),
+            zoom: self.zoom.preserve_for_replacement_session(),
             ..Self::default()
         };
         true
@@ -174,7 +199,6 @@ pub struct BrowserView<'a> {
     ui_state: &'a mut BrowserUiState,
     shortcuts: &'a AppShortcuts,
     fullscreen_active: bool,
-    zoom_wheel_owner: ZoomWheelOwner,
     shortcut_bindings: &'a [horizon_core::ShortcutBinding],
     frame_has_pointer_button: bool,
 }
@@ -186,7 +210,6 @@ impl<'a> BrowserView<'a> {
         ui_state: &'a mut BrowserUiState,
         shortcuts: &'a AppShortcuts,
         fullscreen_active: bool,
-        zoom_wheel_owner: ZoomWheelOwner,
         shortcut_bindings: &'a [horizon_core::ShortcutBinding],
         frame_has_pointer_button: bool,
     ) -> BrowserView<'a> {
@@ -195,7 +218,6 @@ impl<'a> BrowserView<'a> {
             ui_state,
             shortcuts,
             fullscreen_active,
-            zoom_wheel_owner,
             shortcut_bindings,
             frame_has_pointer_button,
         }
@@ -232,6 +254,9 @@ impl<'a> BrowserView<'a> {
             .is_some_and(|browser| browser.frame_slot.file_chooser().request().is_some());
         let chooser_open = chooser_open || ui.memory(|memory| memory.top_modal_layer().is_some());
         let interactive = interactive && !chooser_open;
+        if interactive && let Some(browser) = self.panel.browser() {
+            render::route_zoom(ui, browser, state, &body, self.fullscreen_active);
+        }
         let window_focused = !chooser_open && ui.input(|input| input.viewport().focused.unwrap_or(true));
         let other_widget_has_focus = ui
             .memory(egui::Memory::focused)
@@ -245,18 +270,7 @@ impl<'a> BrowserView<'a> {
         } else {
             input::KeyboardTarget::None
         };
-        if let Some(body_id) = body.keyboard_focus_id {
-            if page_keyboard_active {
-                ui.memory_mut(|memory| {
-                    memory.set_focus_lock_filter(body_id, page_focus_event_filter());
-                });
-                if let Some(body_rect) = body.image_rect {
-                    ime::publish_page_ime_output(ui, body_id, body_rect);
-                }
-            } else {
-                ime::clear_page_ime_state(ui, body_id);
-            }
-        }
+        route_page_ime(ui, &body, page_keyboard_active);
         if let Some(browser) = self.panel.browser_mut() {
             if body.retry_clicked {
                 browser.relaunch();
@@ -274,6 +288,7 @@ impl<'a> BrowserView<'a> {
             if !fixed_viewport {
                 synchronize_viewport(ui, browser, state, &body, explicit_viewport);
             }
+            synchronize_zoom(browser, state, &body);
             state.update_drop_geometry(ui, &body, interactive, fixed_viewport, explicit_viewport);
             input::handle(
                 ui,
@@ -285,7 +300,6 @@ impl<'a> BrowserView<'a> {
                 input::InputFlags {
                     events,
                     interactive,
-                    zoom_wheel_owner: self.zoom_wheel_owner,
                     panel_focused: is_focused,
                     keyboard_target,
                     pointer_viewport: pointer_viewport_state(
@@ -313,9 +327,30 @@ impl<'a> BrowserView<'a> {
     }
 }
 
+/// Hold egui focus for the page and publish its IME rectangle while the page
+/// owns the keyboard; otherwise let egui have its keys and IME back.
+fn route_page_ime(ui: &Ui, body: &render::BodyOutput, page_keyboard_active: bool) {
+    let Some(body_id) = body.keyboard_focus_id else {
+        return;
+    };
+    if page_keyboard_active {
+        ui.memory_mut(|memory| {
+            memory.set_focus_lock_filter(body_id, page_focus_event_filter());
+        });
+        if let Some(body_rect) = body.image_rect {
+            ime::publish_page_ime_output(ui, body_id, body_rect);
+        }
+    } else {
+        ime::clear_page_ime_state(ui, body_id);
+    }
+}
+
 fn prepare_panel(ui: &Ui, panel: &mut Panel, state: &mut BrowserUiState) {
     if let Some(browser) = panel.browser() {
         state.synchronize_backend(browser.backend());
+        if backend_supports_page_zoom(browser) && state.zoom.sync_from_slot(browser.frame_slot.zoom_percent()) {
+            ui.ctx().request_repaint();
+        }
     }
     if let Some(browser) = panel.browser_mut()
         && let Some(text) = browser.take_clipboard_text()
@@ -352,11 +387,42 @@ fn restore_host_focus(ui: &Ui, state: &mut BrowserUiState, request: Option<bool>
     }
 }
 
+fn backend_supports_page_zoom(browser: &horizon_core::browser::BrowserPanelState) -> bool {
+    !browser.is_remote()
+        && !browser.is_remote_host()
+        && matches!(browser.backend(), BackendKind::ChromiumCdp | BackendKind::FirefoxBidi)
+        && browser.backend_capabilities().viewport
+}
+
+pub(crate) fn supports_panel_zoom(browser: &horizon_core::browser::BrowserPanelState) -> bool {
+    backend_supports_page_zoom(browser) && !browser.frame_slot.has_explicit_viewport()
+}
+
 fn explicit_viewport(browser: &horizon_core::browser::BrowserPanelState) -> Option<(u32, u32)> {
     browser
         .frame_slot
         .viewport_override()
         .map(|[width, height]| (width, height))
+}
+
+fn synchronize_zoom(
+    browser: &horizon_core::browser::BrowserPanelState,
+    state: &mut BrowserUiState,
+    body: &render::BodyOutput,
+) {
+    if !supports_panel_zoom(browser) || !state.zoom.needs_send() {
+        return;
+    }
+    if body
+        .viewport_size
+        .is_some_and(|(width, height)| width <= 32 || height <= 32)
+    {
+        return;
+    }
+    let percent = state.zoom.effective_percent();
+    if browser.try_send(BrowserCommand::SetZoom { percent }) {
+        state.zoom.note_sent(percent);
+    }
 }
 
 fn synchronize_viewport(
@@ -366,10 +432,10 @@ fn synchronize_viewport(
     body: &render::BodyOutput,
     explicit_viewport: Option<(u32, u32)>,
 ) {
-    // Follow panel resizes/fullscreen with the emulated viewport so responsive
-    // layout and backend input geometry match what is on screen. Retry at a
-    // bounded rate until a matching frame is actually published; a protocol
-    // acknowledgement alone is not proof that input coordinates converged.
+    // Follow panel resizes/fullscreen with the host viewport so `ViewportPolicy`
+    // and backend input geometry match what is on screen. Retry at a bounded rate
+    // until a matching frame is actually published; a protocol acknowledgement
+    // alone is not proof that input coordinates converged.
     if let Some(target) = explicit_viewport
         && !frame_matches_viewport(body.frame_size, Some(target), target)
     {
@@ -379,9 +445,12 @@ fn synchronize_viewport(
         return;
     };
     if explicit_viewport.is_some() {
-        // Remember changed host geometry for reset, but the intentional
-        // letterboxing must not trigger retries or interrupt pointer drags.
-        if viewport != state.last_viewport
+        // Remember changed host geometry for zoom/reset, without letting
+        // intentional zoomed or pinned letterboxing trigger unzoomed retries
+        // or interrupt an active pointer drag.
+        if viewport.0 > 32
+            && viewport.1 > 32
+            && viewport != state.last_viewport
             && browser.try_send(BrowserCommand::SetViewport {
                 width: viewport.0,
                 height: viewport.1,
@@ -536,6 +605,81 @@ mod tests {
     }
 
     #[test]
+    fn page_zoom_keeps_the_host_viewport_unscaled_for_viewport_policy() {
+        use crate::test_egui::DiscardTextures;
+        let context = egui::Context::default();
+        let viewport_for = |percent| {
+            let mut browser = horizon_core::browser::BrowserPanelState::inert();
+            let mut state = BrowserUiState::default();
+            state.zoom.select_ui(percent);
+            let mut size = None;
+            let output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    let body = super::render::show_body(ui, horizon_core::PanelId(1), &mut browser, &mut state, true);
+                    size = body.viewport_size;
+                },
+            );
+            let _ = output.discard_textures();
+            (
+                size.expect("the body always reports its host viewport"),
+                state.zoom.effective_percent(),
+            )
+        };
+        let (unscaled, base_percent) = viewport_for(100);
+        assert_eq!(base_percent, 100);
+        for percent in [200, 50] {
+            let (host_at_zoom, applied_percent) = viewport_for(percent);
+            assert_eq!(applied_percent, percent);
+            assert_eq!(
+                host_at_zoom, unscaled,
+                "panel zoom must leave SetViewport host dimensions unscaled so browser_zoom never stacks"
+            );
+        }
+    }
+
+    #[test]
+    fn supports_panel_zoom_distinguishes_zoom_overrides_from_explicit_pins_and_fixed_backends() {
+        use horizon_core::browser::{BrowserConfig, BrowserPanelState, RemoteHostBackend};
+
+        let local = BrowserPanelState::inert();
+        assert!(super::supports_panel_zoom(&local));
+
+        local
+            .frame_slot
+            .set_viewport_state_for_test(Some([640, 400]), 200, false);
+        assert!(
+            super::supports_panel_zoom(&local),
+            "an unpinned page zoom keeps the zoom selector active"
+        );
+
+        local
+            .frame_slot
+            .set_viewport_state_for_test(Some([390, 844]), 150, true);
+        assert!(
+            !super::supports_panel_zoom(&local),
+            "an explicit browser_resize pin switches the selector to disabled Fit"
+        );
+
+        local
+            .frame_slot
+            .set_viewport_state_for_test(Some([853, 533]), 150, false);
+        assert!(super::supports_panel_zoom(&local));
+
+        let remote = BrowserPanelState::inert_remote("target", "provider");
+        assert!(!super::supports_panel_zoom(&remote));
+
+        let backend = RemoteHostBackend::new("browser-vm", Some("work".to_string())).expect("host backend");
+        let mut remote_host =
+            BrowserPanelState::start_remote_host("zoom-host", &BrowserConfig::default(), None, &backend);
+        assert!(!super::supports_panel_zoom(&remote_host));
+        remote_host.stop();
+    }
+
+    #[test]
     fn pinned_host_layout_updates_do_not_cancel_an_active_page_drag() {
         use crate::test_egui::DiscardTextures;
         let context = egui::Context::default();
@@ -551,6 +695,7 @@ mod tests {
             for viewport_size in [Some((1280, 800)), Some((900, 600)), Some((900, 600))] {
                 let body = super::render::BodyOutput {
                     image_rect: None,
+                    native_select_menu: None,
                     frame_size: Some([390.0, 844.0]),
                     viewport_size,
                     pointer_target: true,
@@ -581,6 +726,7 @@ mod tests {
                 });
                 let body = super::render::BodyOutput {
                     image_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(390.0, 844.0))),
+                    native_select_menu: None,
                     frame_size,
                     viewport_size: Some((900, 600)),
                     pointer_target: true,
@@ -633,11 +779,30 @@ mod tests {
         assert!(capture.path.exists());
         assert!(state.active_backend.is_none());
         state.synchronize_backend(BackendKind::ChromiumCdp);
-        // Theme changes use the same preserving reset.
-        state.reset_rendering();
+        // Theme changes use the preserving theme reset.
+        state.invalidate_theme();
         assert!(capture.path.exists());
         drop(state);
         assert!(!capture.path.exists());
+    }
+
+    #[test]
+    fn an_appearance_change_keeps_the_panel_zoom() {
+        let mut state = BrowserUiState {
+            seq: 7,
+            last_viewport: (800, 600),
+            url_buffer: String::from("https://example.test/"),
+            ..BrowserUiState::default()
+        };
+        state.zoom.select_ui(150);
+        state.zoom.set_effective_percent(150);
+        state.invalidate_theme();
+        assert_eq!(state.zoom.requested_percent(), 150);
+        assert_eq!(state.zoom.effective_percent(), 150);
+        assert_eq!(state.seq, 0);
+        assert_eq!(state.last_viewport, (0, 0));
+        assert!(state.url_buffer.is_empty());
+        assert!(state.active_backend.is_none());
     }
 
     #[test]
@@ -651,6 +816,9 @@ mod tests {
         state.last_mouse = Some(pos2(12.0, 34.0));
         state.url_buffer = String::from("https://example.test/");
         state.url_submit_enter_pending = true;
+        state.zoom.select_ui(150);
+        state.zoom.set_effective_percent(150);
+        state.zoom.note_sent(150);
 
         assert!(!state.synchronize_backend(BackendKind::ChromiumCdp));
         assert_eq!(state.seq, 42);
@@ -665,6 +833,11 @@ mod tests {
         assert!(state.last_mouse.is_none());
         assert!(state.url_buffer.is_empty());
         assert!(!state.url_submit_enter_pending);
+        assert_eq!(state.zoom.requested_percent(), 150);
+        assert!(
+            state.zoom.needs_send(),
+            "replacement backend must receive the saved zoom"
+        );
     }
 
     #[test]
@@ -771,6 +944,7 @@ mod tests {
                         egui::pos2(100.0, 200.0),
                         egui::vec2(800.0, 400.0),
                     )),
+                    native_select_menu: None,
                     frame_size: Some([800.0, 400.0]),
                     viewport_size: Some((800, 400)),
                     pointer_target: true,

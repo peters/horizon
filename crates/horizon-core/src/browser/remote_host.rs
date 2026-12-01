@@ -328,6 +328,7 @@ impl BrowserPanelState {
             BrowserCommand::DropFiles { .. }
             | BrowserCommand::Video { .. }
             | BrowserCommand::Orientation { .. }
+            | BrowserCommand::SetZoom { .. }
             | BrowserCommand::HandoffDone
             | BrowserCommand::NativeSelectChoose { .. }
             | BrowserCommand::NativeSelectDismiss => Some(RemoteHostRefusal::Unsupported),

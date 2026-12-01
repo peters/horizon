@@ -1,9 +1,10 @@
-//! Panel-local content zoom and gesture ownership for zoomable panels.
+//! Panel-local content zoom for browser and native device panels.
 //!
 //! Canvas zoom scales panel frames; it cannot scale what a panel shows. A
-//! device desktop has a fixed remote resolution that only the viewer can
-//! magnify, so the panel owns a scale of its own, changed by a dropdown or by
-//! a pinch or zoom-modifier wheel over its body.
+//! page reflows at its own zoom and a device desktop has a fixed remote
+//! resolution that only the viewer can magnify, so both panels own a scale
+//! of their own, changed by a dropdown or by a pinch or zoom-modifier wheel
+//! over the content.
 
 use std::sync::Arc;
 
@@ -40,6 +41,7 @@ impl PanelZoom {
         self.0
     }
 
+    #[cfg(test)]
     pub(crate) fn label(self) -> String {
         format!("{}%", (self.0 * 100.0).round())
     }
@@ -61,6 +63,34 @@ pub(crate) fn gesture_target(displayed: f32, delta: f32) -> Option<PanelZoom> {
     Some(PanelZoom::new(displayed * delta))
 }
 
+const STOP_PERCENTS: [u32; 9] = [25, 50, 75, 100, 125, 150, 200, 300, 400];
+
+/// Percentage stops for a panel whose zoom is an integer percentage (`25..=500`,
+/// shared with `browser_zoom`). `displayed_percent` is the scale currently applied.
+pub(crate) fn dropdown_percent(
+    ui: &mut Ui,
+    id_salt: &'static str,
+    zoom_percent: &mut u32,
+    displayed_percent: u32,
+    interactive: bool,
+) -> bool {
+    let before = *zoom_percent;
+    let selected_text = percent_label(ui, Some(displayed_percent));
+    ui.add_enabled_ui(interactive, |ui| {
+        egui::ComboBox::from_id_salt(id_salt)
+            .width(DROPDOWN_WIDTH)
+            .selected_text(selected_text)
+            .show_ui(ui, |ui| {
+                for stop in STOP_PERCENTS {
+                    ui.selectable_value(zoom_percent, stop, percent_label(ui, Some(stop)));
+                }
+            })
+            .response
+            .on_hover_text("Zoom this panel's content");
+    });
+    *zoom_percent != before
+}
+
 /// Percentage stops plus `Fit`, which scales the content into the body.
 pub(crate) fn dropdown_with_fit(
     ui: &mut Ui,
@@ -68,27 +98,14 @@ pub(crate) fn dropdown_with_fit(
     selection: &mut Option<PanelZoom>,
     interactive: bool,
 ) -> bool {
-    show(ui, id_salt, selection, None, true, interactive)
-}
-
-fn show(
-    ui: &mut Ui,
-    id_salt: &'static str,
-    selection: &mut Option<PanelZoom>,
-    displayed: Option<PanelZoom>,
-    allow_fit: bool,
-    interactive: bool,
-) -> bool {
     let before = *selection;
-    let selected_text = dropdown_label(ui, displayed.or(*selection));
+    let selected_text = dropdown_label(ui, *selection);
     ui.add_enabled_ui(interactive, |ui| {
         egui::ComboBox::from_id_salt(id_salt)
             .width(DROPDOWN_WIDTH)
             .selected_text(selected_text)
             .show_ui(ui, |ui| {
-                if allow_fit {
-                    ui.selectable_value(selection, None, dropdown_label(ui, None));
-                }
+                ui.selectable_value(selection, None, dropdown_label(ui, None));
                 for stop in STOPS {
                     let zoom = PanelZoom::new(stop);
                     ui.selectable_value(selection, Some(zoom), dropdown_label(ui, Some(zoom)));
@@ -107,14 +124,26 @@ fn dropdown_label(ui: &Ui, zoom: Option<PanelZoom>) -> Arc<RichText> {
 }
 
 fn cached_label(ctx: &Context, zoom: Option<PanelZoom>, line_height: f32) -> Arc<RichText> {
-    // Whole percentages need at most 376 labels plus Fit per font line height.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let percent = zoom.map(|zoom| (zoom.factor() * 100.0).round() as u32);
+    cached_percent_label(ctx, percent, line_height)
+}
+
+fn percent_label(ui: &Ui, percent: Option<u32>) -> Arc<RichText> {
+    let font = egui::FontSelection::default().resolve_with_fallback(ui.style(), egui::TextStyle::Button.into());
+    let line_height = ui.fonts_mut(|fonts| fonts.row_height(&font)) + ui.spacing().extra_text_line_spacing;
+    cached_percent_label(ui.ctx(), percent, line_height)
+}
+
+fn cached_percent_label(ctx: &Context, percent: Option<u32>, line_height: f32) -> Arc<RichText> {
+    // Whole percentages need at most 476 labels plus Fit per font line height.
     // RichText keeps egui's ComboBox clone cheap while layout remains theme-aware.
-    let percentage = zoom.map(|zoom| (zoom.factor() * 100.0).round().to_bits());
-    let id = Id::unique(("panel_zoom_label", percentage, line_height.to_bits()));
+    let id = Id::unique(("panel_zoom_label", percent, line_height.to_bits()));
     ctx.data_mut(|data| {
         Arc::clone(data.get_temp_mut_or_insert_with(id, || {
             Arc::new(
-                RichText::new(zoom.map_or_else(|| "Fit".to_owned(), PanelZoom::label)).line_height(Some(line_height)),
+                RichText::new(percent.map_or_else(|| "Fit".to_owned(), |value| format!("{value}%")))
+                    .line_height(Some(line_height)),
             )
         }))
     })
@@ -194,10 +223,12 @@ fn latch_id(ctx: &Context) -> Id {
 pub(crate) fn synchronize_fullscreen(ctx: &Context, fullscreen_panel: Option<Id>) -> bool {
     let latch = latch_id(ctx);
     let mode = Id::unique(("panel_zoom_fullscreen", ctx.viewport_id()));
+    let deferred = deferred_canvas_id(ctx);
     ctx.data_mut(|data| {
         let previous = data.get_temp::<Option<Id>>(mode).flatten();
         if previous != fullscreen_panel {
             data.remove::<GestureLatch>(latch);
+            data.remove::<DeferredCanvasZoom>(deferred);
         }
         data.insert_temp(mode, fullscreen_panel);
         previous != fullscreen_panel
@@ -282,6 +313,70 @@ pub(crate) fn blocking_layer(
         })?;
     }
     (layer.order >= egui::Order::Foreground && !panel_layers.any(|id| id == layer.id)).then_some(layer.id)
+}
+
+/// A host-painted menu needs its current body layout before routing can
+/// distinguish menu, content and canvas. Reserve its panel until that layout.
+pub(crate) fn content_owner(layer: Id, menu_open: bool) -> Id {
+    if menu_open {
+        layer.with("deferred_content_zoom")
+    } else {
+        layer
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DeferredCanvasZoom {
+    pub(crate) anchor: egui::Pos2,
+    pub(crate) delta: f32,
+}
+
+fn deferred_canvas_id(ctx: &Context) -> Id {
+    Id::unique(("deferred_browser_canvas_zoom", ctx.viewport_id()))
+}
+
+/// Resolve only a newly reserved gesture. An owner already chosen on an
+/// earlier sample must survive pointer movement and a menu opening/closing.
+/// Returns true when this sample starts outside the menu and should dismiss it.
+pub(crate) fn resolve_content_owner(ui: &Ui, menu_contains_pointer: bool, canvas_fallback: bool) -> bool {
+    let ctx = ui.ctx();
+    if gesture_delta(ui, true).is_none() {
+        return false;
+    }
+    let now = ui.input(|input| input.time);
+    let Some(mut latch) = fresh_latch(ctx, now) else {
+        return false;
+    };
+    let layer = ui.layer_id().id;
+    if latch.owner != Some(content_owner(layer, true)) {
+        return false;
+    }
+    latch.owner = if menu_contains_pointer {
+        Some(layer.with("content_menu_zoom"))
+    } else if canvas_fallback {
+        None
+    } else {
+        Some(layer)
+    };
+    let latch_key = latch_id(ctx);
+    ctx.data_mut(|data| data.insert_temp(latch_key, latch));
+    if !menu_contains_pointer && canvas_fallback {
+        let (anchor, delta) = ui.input(|input| (input.pointer.hover_pos(), input.zoom_delta()));
+        if let Some(anchor) = anchor {
+            let deferred_key = deferred_canvas_id(ctx);
+            ctx.data_mut(|data| data.insert_temp(deferred_key, DeferredCanvasZoom { anchor, delta }));
+        }
+    }
+    !menu_contains_pointer
+}
+
+pub(crate) fn take_deferred_canvas_zoom(ctx: &Context) -> Option<DeferredCanvasZoom> {
+    let deferred_key = deferred_canvas_id(ctx);
+    ctx.data_mut(|data| {
+        let zoom = data.get_temp(deferred_key);
+        data.remove::<DeferredCanvasZoom>(deferred_key);
+        zoom
+    })
 }
 
 /// Latch who owns the gesture in progress. `candidate` is what the pointer

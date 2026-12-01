@@ -63,6 +63,7 @@ pub(super) fn translate(command: &BrowserCommand, panel_id: &str) -> Result<Vec<
         BrowserCommand::DropFiles { .. }
         | BrowserCommand::Video { .. }
         | BrowserCommand::Orientation { .. }
+        | BrowserCommand::SetZoom { .. }
         | BrowserCommand::HandoffDone
         | BrowserCommand::NativeSelectChoose { .. }
         | BrowserCommand::NativeSelectDismiss => return Err(RemoteHostRefusal::Unsupported),

@@ -253,6 +253,7 @@ impl HorizonApp {
         }
 
         self.finish_detached_device_presentation(ctx, workspace_id, canvas_rect);
+        self.apply_deferred_browser_canvas_zoom(ctx, canvas_rect);
         self.persist_detached_viewport_state(workspace_local_id);
 
         self.canvas_view = saved_canvas_view;
