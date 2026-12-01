@@ -1,6 +1,6 @@
 ---
 procedure: welcome-page
-feature: Empty-board Welcome start page, four action tiles, keyboard focus, and Pick up where you left off rows
+feature: Welcome start page on an empty board
 platforms: [linux, macOS]
 cost: none
 destructive: no
@@ -12,52 +12,60 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure proves that an empty Horizon board shows the four-tile Welcome
-start page (**What do you want to do?**), supports keyboard focus and activation
-with `Tab` and `Enter` or `Space`, lists recent local agent conversations under
-**Pick up where you left off** with **Show all**, and starts the selected workflow
-when a tile is pressed.
+This procedure proves that an empty board shows the Welcome start page with four
+action tiles, **Pick up where you left off**, and the shortcut row. It checks
+each tile action, the no-agent fallback notice, responsive column counts,
+short-window scroll without board pan or zoom, an empty home, and both themes.
 
 ## 2. Applicability
 
-- Candidate: a build that includes `crates/horizon-ui/src/app/welcome.rs`.
+- Candidate: a source build or release build that contains
+  `crates/horizon-ui/src/app/welcome.rs`.
 - Platforms: Linux and macOS.
-- This procedure does not test: remote SSH connections after Remote Hosts opens,
-  or full session deletion flows.
+- This procedure does not test:
+  - SSH connections after the Remote Hosts overlay opens.
+  - Conversation deletion in **Recent agent sessions**.
+  - Local browser prerequisites beyond creation of the `Browser` panel.
 
 ## 3. Safety
 
 > **CAUTION:** DO NOT USE YOUR OWN HOME DIRECTORY FOR THIS PROCEDURE. Use only
-> the private home from step 5 so no step reads or modifies real agent
+> the private homes from section 5 so no step reads or changes real agent
 > conversations or settings.
 
 > **CAUTION:** USE ONLY SYNTHETIC CONTENT AND GENERIC REPOSITORY NAMES.
-> Screenshots and recordings show the toolbar, the sidebar, the start page and
-> the panels.
+> Evidence from this run shows the toolbar, the sidebar, the Welcome start page
+> and the panels.
 
 ## 4. Equipment and preconditions
 
 - A frozen candidate and its SHA-256.
-- An isolated desktop on Linux (`Xvfb` + `openbox` or
+- An isolated desktop on Linux (`Xvfb` and `openbox`, or
   `scripts/device-smoke/serve.py --native-view`) or a dedicated desktop session
   on macOS.
-- Python 3 with the built-in `sqlite3` module.
-- Small executable stand-ins for `claude` and `codex` in the private home so
-  `PATH` lookup finds an agent program without calling external services.
+- Python 3 with the `sqlite3` module.
+- A local Chromium or Firefox installation when task W8 opens a live browser
+  session.
 
 ## 5. Setup
 
-1. Create a private home, two synthetic project folders, executable stand-ins
-   and two synthetic conversations:
+1. Create a populated private home, an empty private home, agent stand-ins, a
+   no-agent `PATH` directory, and two synthetic conversations:
 
    ```bash
    SMOKE_ROOT="$(mktemp -d /tmp/horizon-welcome-smoke.XXXXXX)"
    PRIVATE_HOME="$SMOKE_ROOT/home"
+   EMPTY_HOME="$SMOKE_ROOT/empty-home"
+   NO_AGENT_BIN="$SMOKE_ROOT/no-agent-bin"
    mkdir -p "$PRIVATE_HOME/bin" \
      "$PRIVATE_HOME/.claude/projects/-projects-api-gateway" \
      "$PRIVATE_HOME/.codex" \
      "$PRIVATE_HOME/projects/api-gateway" \
-     "$PRIVATE_HOME/projects/web-dashboard"
+     "$PRIVATE_HOME/projects/web-dashboard" \
+     "$EMPTY_HOME" \
+     "$NO_AGENT_BIN"
+
+   ln -sf /bin/sh "$NO_AGENT_BIN/sh"
 
    for tool in claude codex; do
      cat > "$PRIVATE_HOME/bin/$tool" <<EOF
@@ -69,7 +77,7 @@ when a tile is pressed.
    done
 
    python3 - "$PRIVATE_HOME" <<'PY'
-   import json, os, sqlite3, sys, time
+   import json, sqlite3, sys, time
    home = sys.argv[1]
    now_s = int(time.time())
    api_dir = f"{home}/projects/api-gateway"
@@ -103,8 +111,9 @@ when a tile is pressed.
    PY
    ```
 
-   Result: `$PRIVATE_HOME` contains synthetic Claude Code and Codex transcripts
-   plus executable stand-ins in `$PRIVATE_HOME/bin`.
+   Result: `$PRIVATE_HOME` holds synthetic Claude Code and Codex records plus
+   stand-ins in `$PRIVATE_HOME/bin`. `$EMPTY_HOME` holds no session files, and
+   `$NO_AGENT_BIN` holds only `sh`.
 
 2. Start the frozen candidate in ephemeral mode against `$PRIVATE_HOME`:
 
@@ -112,67 +121,256 @@ when a tile is pressed.
    HOME="$PRIVATE_HOME" PATH="$PRIVATE_HOME/bin:$PATH" <candidate> --ephemeral
    ```
 
-   Result: Horizon opens an empty board (`WORKSPACES 0`) at `1400x900` or larger
-   and shows the Welcome start page.
+   Result: The candidate window opens an empty board (`WORKSPACES 0`) at
+   `1400 × 900` points or larger and shows the Welcome start page.
 
-3. Check the SHA-256 of the running process executable (`/proc/<pid>/exe` on
-   Linux) against `SHA256SUMS`.
+3. Compare the SHA-256 of the candidate process executable (`/proc/<pid>/exe` on
+   Linux) with `SHA256SUMS`.
 
    Result: Both digests match.
 
-## 6. Procedure
+## 6. Tasks
 
 Give each result to the report with the task ID.
 
-1. **W1 — Four tiles, pickup section and shortcut row.** Inspect the empty
-   canvas.
+### 6.1 W1 — Four-column layout, pickup section and shortcut row
 
-   Result: The page shows:
-   - Heading **What do you want to do?** and its lead sentence.
-   - Four equal-height tiles in one row on a wide window:
+1. Examine the empty board in the candidate window at `1400 × 900` points.
+
+   Result: The Welcome start page shows:
+   - **What do you want to do?** and its lead sentence.
+   - Four tiles of equal height in one row, each with a `92`-point drawing band:
      1. **Run agents side by side** (**Start with one agent**)
      2. **Open a project folder** (**Choose a folder**)
      3. **Connect another machine** (**Open Remote Hosts**)
      4. **A browser that stays signed in** (**Open a browser**)
-   - Section **Pick up where you left off** (`2 folders`) with **Show all** and
-     one newest row for `web-dashboard` and `api-gateway`.
-   - Shortcut row **You know Horizon already?** naming **New terminal**,
-     **Quick Nav** and **Remote Hosts**.
+   - **Pick up where you left off** (`2 folders`) with **Show all** and rows for
+     `web-dashboard` and `api-gateway`.
+   - **You know Horizon already?** with keys for **New terminal**, **Quick Nav**
+     and **Remote Hosts**.
 
-2. **W2 — Keyboard focus ring and activation.** Press `Tab` three times, then
-   press `Space`, then press `Escape`.
+### 6.2 W2 — Responsive columns, compact drawings and short-window scroll
 
-   Result: Each `Tab` moves a visible focus ring across the tiles (**Run agents
-   side by side**, **Open a project folder**, **Connect another machine**).
-   `Space` opens **Remote Hosts**. `Escape` closes **Remote Hosts** and returns
-   to the Welcome start page.
+1. With the sidebar open, resize the candidate window to `1000 × 900` points.
 
-3. **W3 — Show all opens Recent agent sessions.** Click **Show all** on the
-   **Pick up where you left off** header, then press `Escape`.
+   Result: The page block is narrower than `900` points. The four tiles stand in
+   two rows of two tiles of equal height.
 
-   Result: The **Recent agent sessions** modal window opens with both folders
-   listed. `Escape` closes the modal window.
+2. At a width of `1400` points, shorten the candidate window slowly from `900`
+   points to `600` points.
 
-4. **W4 — Starting a tile leaves the empty-board start page.** Click **Open a
-   project folder** (**Choose a folder**) and select `projects/web-dashboard`
-   (or click **Run agents side by side** and select `projects/api-gateway`).
+   Result: As the available height decreases, the drawing band in each tile
+   steps from `92` points to `30` points and then to `0` points.
 
-   Result: Horizon creates the workspace on the board, opens the panel inside
-   it, and hides the Welcome start page as soon as the board holds a workspace.
+3. With the sidebar open, resize the candidate window to `800 × 600` points.
+
+   Result: The page block is narrower than `520` points. The four tiles stack in
+   one column without drawing bands, keep their top space, and show a vertical
+   scroll area.
+
+4. Turn the mouse wheel down (or press `Page Down`) over the Welcome start page.
+
+   Result: The Welcome start page scrolls down to **Pick up where you left off**
+   and **You know Horizon already?**. The dots on the board do not pan.
+
+5. Turn the mouse wheel up (or press `Page Up`) over the Welcome start page.
+
+   Result: The Welcome start page scrolls back to **What do you want to do?**.
+   The dots on the board do not pan.
+
+6. Hold `Ctrl` (`Cmd` on macOS) and turn the mouse wheel over the Welcome start
+   page.
+
+   Result: The board zoom stays at `100%` and the dot spacing does not change.
+
+7. Resize the candidate window back to `1400 × 900` points.
+
+   Result: The four tiles stand in one row again with `92`-point drawing bands.
+
+### 6.3 W3 — Keyboard focus ring and Remote Hosts tile
+
+1. Press `Tab` three times.
+
+   Result: A focus ring moves across **Run agents side by side**, **Open a
+   project folder** and **Connect another machine**.
+
+2. Press `Space`.
+
+   Result: The Remote Hosts overlay opens.
+
+3. Press `Escape`.
+
+   Result: The Remote Hosts overlay closes and the Welcome start page stays
+   visible.
+
+### 6.4 W4 — Show all opens Recent agent sessions
+
+1. Click **Show all** in the **Pick up where you left off** header.
+
+   Result: The **Recent agent sessions** dialog opens and lists `web-dashboard`
+   and `api-gateway`.
+
+2. Press `Escape`.
+
+   Result: The **Recent agent sessions** dialog closes and the Welcome start
+   page stays visible.
+
+### 6.5 W5 — Light theme
+
+1. Click **Menu** in the toolbar.
+
+   Result: The toolbar Menu opens.
+
+2. Click **Settings**.
+
+   Result: The **Settings** panel opens and hides the Welcome start page while
+   **Settings** covers the board.
+
+3. Set **Theme** to `light`.
+
+   Result: The preview switches the candidate window to the light palette.
+
+4. Click **Save**.
+
+   Result: The status bar in **Settings** shows **Saved**.
+
+5. Click **Close** in **Settings**.
+
+   Result: The Welcome start page shows on the warm light board with dark text
+   and light tile surfaces. Tile drawings, tile outlines, pickup rows and
+   shortcut chips are all readable.
+
+### 6.6 W6 — Open a project folder tile
+
+1. Click **Open a project folder**.
+
+   Result: The **Select workspace directory** dialog opens.
+
+2. Select `$PRIVATE_HOME/projects/web-dashboard` in the list.
+
+   Result: Horizon creates workspace `web-dashboard`, opens a `Shell` panel in
+   that directory, and hides the Welcome start page.
+
+3. Close the candidate window.
+
+   Result: The candidate process stops.
+
+### 6.7 W7 — Agent tile when an agent program is on `PATH`
+
+1. Start the frozen candidate again against `$PRIVATE_HOME`:
+
+   ```bash
+   HOME="$PRIVATE_HOME" PATH="$PRIVATE_HOME/bin:$PATH" <candidate> --ephemeral
+   ```
+
+   Result: The candidate window opens an empty board in the saved light theme
+   and shows the Welcome start page.
+
+2. Click **Run agents side by side**.
+
+   Result: Horizon creates `Workspace 1`, hides the Welcome start page, and
+   opens **Select terminal directory** for the first installed agent preset
+   (`Codex` or `Claude Code`, in **Presets** order).
+
+3. Click **Skip (use default)** in **Select terminal directory**.
+
+   Result: The agent panel starts in `Workspace 1` and prints `Started codex` or
+   `Started claude` from `$PRIVATE_HOME/bin`.
+
+4. Close the candidate window.
+
+   Result: The candidate process stops.
+
+### 6.8 W8 — Empty home without sessions and Browser tile
+
+1. Start the frozen candidate against `$EMPTY_HOME`:
+
+   ```bash
+   HOME="$EMPTY_HOME" <candidate> --ephemeral
+   ```
+
+   Result: The Welcome start page shows **What do you want to do?**, the four
+   tiles, and **You know Horizon already?**. The **Pick up where you left off**
+   section does not appear.
+
+2. Click **A browser that stays signed in**.
+
+   Result: Horizon creates `Workspace 1`, opens a `Browser` panel in it, and
+   hides the Welcome start page.
+
+3. Close the candidate window.
+
+   Result: The candidate process stops.
+
+### 6.9 W9 — Agent tile fallback when no agent program is on `PATH`
+
+1. Start the frozen candidate with `$EMPTY_HOME` and `$NO_AGENT_BIN`:
+
+   ```bash
+   HOME="$EMPTY_HOME" PATH="$NO_AGENT_BIN" SHELL=/bin/sh <candidate> --ephemeral
+   ```
+
+   Result: The candidate window opens the Welcome start page on an empty board.
+
+2. Click **Menu** in the toolbar.
+
+   Result: The toolbar Menu opens.
+
+3. Click **Settings**.
+
+   Result: The **Settings** panel opens.
+
+4. Click the **Presets** tab.
+
+   Result: **Panel Presets** lists the configured presets, with `Shell` first.
+
+5. Click **+ Add Preset** to append a `Shell` preset at the end of the list.
+
+   Result: A new `Shell` preset card appears at the bottom of **Panel Presets**.
+
+6. Click **X** on the first `Shell` preset card so an agent preset stands first.
+
+   Result: An agent preset stands at the top of **Panel Presets** and a `Shell`
+   preset remains below it.
+
+7. Click **Save**.
+
+   Result: The status bar in **Settings** shows **Saved**.
+
+8. Click **Close** in **Settings**.
+
+   Result: **Settings** closes and the Welcome start page appears again.
+
+9. Click **Run agents side by side**.
+
+   Result: Horizon shows the notice
+   `No agent program was found on this computer (...). This is a terminal.` and
+   creates `Workspace 1`. The Welcome start page hides, and **Select terminal
+   directory** opens for the `Shell` preset instead of the absent agent preset.
+
+10. Click **Skip (use default)** in **Select terminal directory**.
+
+    Result: A `Shell` panel opens in `Workspace 1`.
+
+11. Close the candidate window.
+
+    Result: The candidate process stops.
 
 ## 7. Pass criteria
 
-- W1 through W4 match their expected results with zero crashes or panics.
-- The running executable digest matches the frozen candidate digest.
+- Tasks W1 through W9 match their expected results with zero crashes or panics.
+- The candidate executable digest matches `SHA256SUMS`.
 
-## 8. Teardown
+## 8. Cleanup
 
-1. Close the test Horizon window and stop any isolated display server or
-   stand-in processes started in step 5.
+1. Stop any isolated desktop server or stand-in process from section 5.
+
+   Result: No test process remains active.
+
 2. Delete `$SMOKE_ROOT`:
 
    ```bash
    rm -rf "$SMOKE_ROOT"
    ```
 
-   Result: No test process or temporary directory remains.
+   Result: The temporary directory and both private homes are gone.
