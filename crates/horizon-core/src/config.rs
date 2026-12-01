@@ -22,7 +22,7 @@ use presets::default_presets;
 pub(crate) use presets::{
     default_claude_preset, default_codex_preset, default_kilo_preset, default_opencode_preset,
     insert_missing_agy_presets, insert_missing_browser_preset, insert_missing_grok_presets,
-    insert_missing_kilo_presets, insert_missing_opencode_presets, insert_missing_pi_presets,
+    insert_missing_kilo_presets, insert_missing_opencode_presets, insert_missing_pi_presets, migrate_agy_presets,
 };
 pub use remote_hosts::RemoteHostsConfig;
 

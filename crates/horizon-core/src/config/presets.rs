@@ -168,6 +168,53 @@ pub(crate) fn insert_missing_agy_presets(presets: &mut Vec<PresetConfig>) {
     }
 }
 
+/// Upgrade custom `Command` presets that invoke `agy` to native `PanelKind::Agy`
+/// and insert the default `Agy` agent preset (without an alias) when an
+/// unrelated `"ag"` alias previously prevented `v11 -> v12` from inserting it.
+///
+/// If no `"ag"` alias conflict exists and no `Command` targets `agy`, an absent
+/// `Agy` preset is left absent so user deletions on `v12` are respected.
+pub(crate) fn migrate_agy_presets(presets: &mut Vec<PresetConfig>) {
+    for preset in presets.iter_mut() {
+        if preset.kind == PanelKind::Command && command_targets_agy(preset.command.as_deref()) {
+            preset.kind = PanelKind::Agy;
+        }
+    }
+
+    let default_preset = default_agy_preset();
+    let exists = presets
+        .iter()
+        .any(|preset| preset.kind == PanelKind::Agy || preset.name.eq_ignore_ascii_case(&default_preset.name));
+    if exists {
+        return;
+    }
+
+    let alias_taken = presets.iter().any(|preset| {
+        preset
+            .alias
+            .as_deref()
+            .is_some_and(|alias| alias.eq_ignore_ascii_case("ag"))
+    });
+    if alias_taken {
+        let mut preset = default_preset;
+        preset.alias = None;
+        presets.push(preset);
+    }
+}
+
+fn command_targets_agy(command: Option<&str>) -> bool {
+    let Some(trimmed) = command
+        .map(str::trim)
+        .filter(|cmd| !cmd.is_empty() && !cmd.ends_with(['/', '\\']))
+    else {
+        return false;
+    };
+    let basename = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+    basename.eq_ignore_ascii_case("agy")
+        || basename.eq_ignore_ascii_case("agy.exe")
+        || basename.eq_ignore_ascii_case("agy.cmd")
+}
+
 pub(crate) fn insert_missing_kilo_presets(presets: &mut Vec<PresetConfig>) {
     insert_missing_agent_presets(presets, default_kilo_presets());
 }
