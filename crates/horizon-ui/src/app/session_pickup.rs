@@ -112,6 +112,13 @@ impl SessionPickup {
             .is_some_and(|key| *key == AgentSessionKey::new(kind, session_id))
     }
 
+    fn remove_opened(&mut self, kind: PanelKind, session_id: &str) {
+        self.list.remove_session(kind, session_id);
+        if self.is_confirmed(kind, session_id) {
+            self.confirm = None;
+        }
+    }
+
     /// Starts the read of the stores on a worker thread, or queues a follow-up
     /// read when one is already running.
     fn ask(&mut self, request: PickupRequest) -> bool {
@@ -162,14 +169,16 @@ impl SessionPickup {
         }
     }
 
-    /// Applies the answer of the worker, and answers whether the pickup changed.
-    fn poll(&mut self) -> bool {
+    /// Applies the answer of the worker, pruning any session that opened on the
+    /// board while the read ran, and answers whether the pickup changed.
+    fn poll(&mut self, open_panels: &HashSet<AgentSessionKey>) -> bool {
         let Some(receiver) = self.pending.as_ref() else {
             return false;
         };
         match receiver.try_recv() {
-            Ok(answer) => {
+            Ok(mut answer) => {
                 self.pending = None;
+                answer.list.prune_open_panels(open_panels);
                 self.list = answer.list;
                 self.resolved_workspaces = answer.resolved_workspaces;
                 true
@@ -206,6 +215,14 @@ impl SessionPickup {
 }
 
 impl HorizonApp {
+    fn open_panel_session_keys(&self) -> HashSet<AgentSessionKey> {
+        self.board
+            .panels
+            .iter()
+            .filter_map(|panel| horizon_core::Panel::session_id(panel).map(|id| AgentSessionKey::new(panel.kind, id)))
+            .collect()
+    }
+
     /// Applies any finished worker read of the local agent session stores, and
     /// starts a queued follow-up read when the board changed mid-scan.
     pub(in crate::app) fn poll_session_pickup(&mut self, ctx: &Context) -> bool {
@@ -215,7 +232,8 @@ impl HorizonApp {
             }
             return false;
         }
-        let changed = self.session_pickup.poll();
+        let open_panels = self.open_panel_session_keys();
+        let changed = self.session_pickup.poll(&open_panels);
         if self.session_pickup.pending.is_none() && self.session_pickup.refresh_queued {
             self.request_session_pickup(ctx);
         }
@@ -230,14 +248,7 @@ impl HorizonApp {
         let request = PickupRequest {
             home,
             programs: PickupProgram::from_presets(&self.presets),
-            open_panels: self
-                .board
-                .panels
-                .iter()
-                .filter_map(|panel| {
-                    horizon_core::Panel::session_id(panel).map(|id| AgentSessionKey::new(panel.kind, id))
-                })
-                .collect(),
+            open_panels: self.open_panel_session_keys(),
             workspace_folders: self
                 .board
                 .workspaces
@@ -423,8 +434,9 @@ impl HorizonApp {
                     ));
                     return;
                 }
+                let already_open = self.existing_agent_session_panel(row.kind, &row.session_id).is_some();
                 let folder_path = folder.path.clone();
-                if self.open_agent_session(ctx, &folder_path, row) {
+                if self.open_agent_session(ctx, &folder_path, row) || already_open {
                     self.session_pickup.notice = None;
                     self.close_recent_agent_sessions();
                 }
@@ -455,7 +467,24 @@ impl HorizonApp {
         opened
     }
 
+    fn existing_agent_session_panel(
+        &self,
+        kind: PanelKind,
+        session_id: &str,
+    ) -> Option<(WorkspaceId, horizon_core::PanelId)> {
+        self.board
+            .panels
+            .iter()
+            .find(|panel| panel.kind == kind && horizon_core::Panel::session_id(panel) == Some(session_id))
+            .map(|panel| (panel.workspace_id, panel.id))
+    }
+
     fn open_agent_session_without_refresh(&mut self, ctx: &Context, folder: &Path, row: &PickupRow) -> bool {
+        if let Some((workspace_id, panel_id)) = self.existing_agent_session_panel(row.kind, &row.session_id) {
+            self.reveal_new_panel(ctx, workspace_id, panel_id);
+            self.session_pickup.remove_opened(row.kind, &row.session_id);
+            return false;
+        }
         let Some(preset) = self.pickup_preset(row.kind) else {
             self.session_pickup.notice = Some(format!(
                 "The settings hold no preset of {}. Add one in Settings, Presets.",
@@ -468,7 +497,7 @@ impl HorizonApp {
         match self.create_panel_with_options(options, workspace_id) {
             Ok(panel_id) => {
                 self.reveal_new_panel(ctx, workspace_id, panel_id);
-                self.session_pickup.confirm = None;
+                self.session_pickup.remove_opened(row.kind, &row.session_id);
                 true
             }
             Err(error) => {

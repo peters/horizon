@@ -245,6 +245,45 @@ impl PickupList {
             .find(|row| row.kind == kind && row.session_id == session_id)
     }
 
+    /// Removes any row matching `(kind, session_id)` because a panel now holds
+    /// it, dropping folders that become empty and counting removed rows in
+    /// [`Self::open_in_panels`].
+    pub fn remove_session(&mut self, kind: PanelKind, session_id: &str) -> bool {
+        let mut removed = 0usize;
+        for folder in &mut self.folders {
+            let before = folder.rows.len();
+            folder
+                .rows
+                .retain(|row| !(row.kind == kind && row.session_id == session_id));
+            removed += before - folder.rows.len();
+        }
+        if removed > 0 {
+            self.folders.retain(|folder| !folder.rows.is_empty());
+            self.open_in_panels += removed;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Removes every row whose session is in `open_panels`, dropping folders
+    /// that become empty and counting removed rows in [`Self::open_in_panels`].
+    pub fn prune_open_panels(&mut self, open_panels: &HashSet<AgentSessionKey>) {
+        if open_panels.is_empty() {
+            return;
+        }
+        let mut removed = 0usize;
+        for folder in &mut self.folders {
+            let before = folder.rows.len();
+            folder.rows.retain(|row| !open_panels.contains(&row.key()));
+            removed += before - folder.rows.len();
+        }
+        if removed > 0 {
+            self.folders.retain(|folder| !folder.rows.is_empty());
+            self.open_in_panels += removed;
+        }
+    }
+
     /// The folder of one session.
     #[must_use]
     pub fn folder_of(&self, kind: PanelKind, session_id: &str) -> Option<&PickupFolder> {

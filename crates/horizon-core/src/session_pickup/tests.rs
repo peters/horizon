@@ -732,3 +732,29 @@ fn a_pi_row_resumes_with_the_session_flag_of_its_program() {
         "the command string resumes the one Pi session"
     );
 }
+
+#[test]
+fn remove_session_and_prune_open_panels_drop_empty_folders_and_count_open_rows() {
+    let fixture = Fixture::new();
+    let one = fixture.folder("one");
+    let two = fixture.folder("two");
+    fixture.claude_session(&one, &uuid(1), "First", NOW);
+    fixture.codex_session(&two, &uuid(2), "Second", NOW - 1_000);
+    fixture.pi_session(&two, &uuid(3), "Third", NOW - 2_000);
+    let mut list = load(fixture.home(), &HashSet::new());
+    assert_eq!(list.folders().len(), 2);
+    assert_eq!(list.open_in_panels, 0);
+
+    assert!(list.remove_session(PanelKind::Claude, &uuid(1)));
+    assert!(!list.remove_session(PanelKind::Claude, &uuid(1)));
+    assert_eq!(list.folders().len(), 1, "emptied folder is dropped");
+    assert_eq!(list.open_in_panels, 1);
+
+    let open = HashSet::from([
+        AgentSessionKey::new(PanelKind::Codex, uuid(2)),
+        AgentSessionKey::new(PanelKind::Pi, uuid(3)),
+    ]);
+    list.prune_open_panels(&open);
+    assert!(list.is_empty());
+    assert_eq!(list.open_in_panels, 3);
+}

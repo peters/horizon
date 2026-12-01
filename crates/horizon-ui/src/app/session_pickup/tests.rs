@@ -590,3 +590,88 @@ fn the_window_of_a_row_that_asks_first_stays_until_the_second_press() {
     );
     assert!(app.session_pickup.notice.is_some(), "the window says why it asks");
 }
+
+#[test]
+fn open_all_twice_and_stale_worker_answer_never_duplicate_or_restore_opened_rows() {
+    const SECOND_READY: &str = "00000000-0000-0000-0000-000000000004";
+    let temp = tempfile::tempdir().expect("temp dir");
+    let folder_path = temp.path().join("repo");
+    std::fs::create_dir_all(&folder_path).expect("the folder");
+    let second_row = PickupRow {
+        session_id: SECOND_READY.to_string(),
+        title: "Update tests".to_string(),
+        ..ready_row()
+    };
+    let live_row = PickupRow {
+        session_id: OTHER_SESSION.to_string(),
+        title: "Keep asking".to_string(),
+        state: PickupState::OpenInAnotherProgram,
+        ..ready_row()
+    };
+    let initial_folders = vec![folder(
+        &folder_path,
+        "repo",
+        vec![ready_row(), second_row.clone(), live_row],
+    )];
+    let expected_open_count = initial_folders[0].open_all_count();
+    assert_eq!(expected_open_count, 2);
+
+    let (_temp, ctx, mut app) = app_with_pickup(initial_folders.clone());
+    if let Some(preset) = app.presets.iter_mut().find(|preset| preset.kind == PanelKind::Claude) {
+        preset.command = Some("true".to_string());
+    }
+    app.session_pickup.stores_home = Some(temp.path().join("isolated-home"));
+    app.session_pickup.window_open = true;
+
+    // Simulate an earlier worker read already in flight whose snapshot still holds
+    // both Ready rows from before Open all was pressed.
+    let (stale_tx, stale_rx) = std::sync::mpsc::channel();
+    app.session_pickup.pending = Some(stale_rx);
+
+    app.apply_pickup_press(&ctx, &PickupPress::OpenAll { folder: 0 });
+
+    assert_eq!(
+        app.board.panels.len(),
+        expected_open_count,
+        "first Open all opens each Ready row once"
+    );
+    assert!(
+        app.session_pickup.list.row(PanelKind::Claude, SESSION).is_none()
+            && app.session_pickup.list.row(PanelKind::Claude, SECOND_READY).is_none(),
+        "opened rows are removed from the visible list immediately"
+    );
+    assert!(
+        app.session_pickup.list.row(PanelKind::Claude, OTHER_SESSION).is_some(),
+        "the row that needs confirmation remains in the list"
+    );
+    assert!(app.session_pickup.refresh_queued, "follow-up refresh is queued");
+
+    // Pressing Open all again (or attempting to open one of the same rows) before
+    // the worker refresh answers must not spawn duplicate panels.
+    app.apply_pickup_press(&ctx, &PickupPress::OpenAll { folder: 0 });
+    assert!(!app.open_agent_session(&ctx, &folder_path, &second_row));
+    assert_eq!(
+        app.board.panels.len(),
+        expected_open_count,
+        "second Open all and direct open skip sessions already on the board"
+    );
+
+    // Deliver the stale worker snapshot built before Open all; polling must prune
+    // any session currently open on the board so opened rows never reappear.
+    stale_tx
+        .send(super::PickupAnswer {
+            list: horizon_core::PickupList::new(initial_folders),
+            resolved_workspaces: std::collections::HashMap::new(),
+        })
+        .expect("send stale worker answer");
+    assert!(app.poll_session_pickup(&ctx));
+    assert!(
+        app.session_pickup.list.row(PanelKind::Claude, SESSION).is_none()
+            && app.session_pickup.list.row(PanelKind::Claude, SECOND_READY).is_none(),
+        "stale worker snapshot cannot bring back sessions that are open on the board"
+    );
+    assert!(
+        app.session_pickup.list.row(PanelKind::Claude, OTHER_SESSION).is_some(),
+        "unopened session stays visible after pruning stale worker answer"
+    );
+}
