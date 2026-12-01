@@ -3,7 +3,6 @@
 use egui::{Event, PointerButton, Ui};
 use horizon_core::browser::{BrowserButton, BrowserCommand, BrowserInput, BrowserModifiers, BrowserPanelState};
 
-use super::ShortcutOwner;
 use super::keyboard::{key_modifiers, to_browser_modifiers};
 use crate::browser_widget::{BrowserPointerClick, BrowserUiState};
 
@@ -21,7 +20,6 @@ pub(super) struct PointerFrame {
     pub(super) frame_size: [f32; 2],
     pub(super) pointer_target: bool,
     pub(super) frame_has_pointer_button: bool,
-    pub(super) zoom_wheel_owner: ShortcutOwner,
 }
 
 pub(super) fn events(
@@ -70,6 +68,13 @@ pub(super) fn events(
     // canvas) still ends with exactly one release. Chrome coalesces adjacent
     // mouseMoved messages, so only the final move in each adjacent run is
     // forwarded while button and wheel ordering is preserved.
+    // Follow egui's own zoom modifier so the suppression below matches what
+    // it actually turns into a zoom gesture on this platform, and ask egui
+    // whether this frame's wheel is already being spent on zoom: it latches
+    // the modifiers a wheel gesture started with and reports no scroll at all
+    // while zooming, so kinetic events arriving after the modifier is
+    // released still belong to the zoom.
+    let frame_wheel_zooms = crate::panel_zoom::frame_wheel_zooms(ui);
     let mut event_buttons = captured_buttons(state);
     let mut event_modifiers = state.pointer_modifiers;
     let mut pending_move: Option<(f64, f64, u32, BrowserModifiers)> = None;
@@ -134,8 +139,10 @@ pub(super) fn events(
                 unit, delta, modifiers, ..
             } => {
                 flush_pending_move(browser, &mut pending_move);
-                if let Some(pos) = wheel_pos {
-                    send_wheel(browser, frame, pos, *unit, *delta, *modifiers, event_modifiers);
+                if !wheel_reserved_for_zoom(ui, browser, *modifiers, frame_wheel_zooms)
+                    && let Some(position) = wheel_pos
+                {
+                    forward_wheel(browser, frame, position, *unit, *delta, event_modifiers);
                 }
             }
             _ => flush_pending_move(browser, &mut pending_move),
@@ -494,55 +501,48 @@ fn egui_button(button: PointerButton) -> Option<BrowserButton> {
     }
 }
 
-/// Reserve Ctrl/Cmd+wheel while the canvas handles zoom. Fullscreen views
-/// bypass canvas input, so their pages retain the modified wheel instead.
-fn wheel_reaches_page(modifiers: egui::Modifiers, owner: ShortcutOwner) -> bool {
-    matches!(owner, ShortcutOwner::Page) || (!modifiers.ctrl && !modifiers.command)
-}
-
-/// Forward one wheel event to the page.
-fn send_wheel(
-    browser: &mut BrowserPanelState,
+fn forward_wheel(
+    browser: &BrowserPanelState,
     frame: PointerFrame,
-    pos: egui::Pos2,
+    position: egui::Pos2,
     unit: egui::MouseWheelUnit,
     delta: egui::Vec2,
-    modifiers: egui::Modifiers,
-    event_modifiers: BrowserModifiers,
+    modifiers: BrowserModifiers,
 ) {
-    if overlay_blocks_pointer(browser, frame, pos) {
+    if overlay_blocks_pointer(browser, frame, position) {
         return;
-    }
-    if let Some(input) = wheel_input(frame, pos, unit, delta, modifiers, event_modifiers) {
-        browser.send(BrowserCommand::Input(input));
-    }
-}
-
-fn wheel_input(
-    frame: PointerFrame,
-    pos: egui::Pos2,
-    unit: egui::MouseWheelUnit,
-    delta: egui::Vec2,
-    modifiers: egui::Modifiers,
-    event_modifiers: BrowserModifiers,
-) -> Option<BrowserInput> {
-    if !wheel_reaches_page(modifiers, frame.zoom_wheel_owner) {
-        return None;
     }
     let scale = match unit {
         egui::MouseWheelUnit::Point => 1.0,
         egui::MouseWheelUnit::Line => 16.0,
         egui::MouseWheelUnit::Page => 500.0,
     };
-    let (x, y) = to_page_coords(frame.rect, frame.frame_size, pos);
+    let (x, y) = to_page_coords(frame.rect, frame.frame_size, position);
     let (delta_x, delta_y) = cdp_wheel_delta(delta, scale);
-    Some(BrowserInput::Wheel {
+    browser.send(BrowserCommand::Input(BrowserInput::Wheel {
         x,
         y,
         delta_x,
         delta_y,
-        modifiers: event_modifiers,
-    })
+        modifiers,
+    }));
+}
+
+/// A wheel that egui turns into a zoom gesture belongs to the panel's own
+/// zoom, not to the page: forwarding it would make Chrome zoom a second time.
+/// `frame_zooms` covers a gesture whose classification egui latched, whose
+/// later events can carry no modifier of their own.
+fn wheel_reserved_for_zoom(
+    ui: &Ui,
+    browser: &BrowserPanelState,
+    modifiers: egui::Modifiers,
+    frame_zooms: bool,
+) -> bool {
+    let zoom_modifier = ui.ctx().options(|options| options.input_options.zoom_modifier);
+    // Fixed pages handle their own wheel input, but may not take over a
+    // gesture that started on the canvas or another panel.
+    let reserved = crate::browser_widget::supports_panel_zoom(browser) || !crate::panel_zoom::owns_gesture(ui);
+    reserved && crate::panel_zoom::wheel_is_zoom(modifiers, zoom_modifier, frame_zooms)
 }
 
 fn overlay_blocks_pointer(browser: &BrowserPanelState, frame: PointerFrame, pos: egui::Pos2) -> bool {
@@ -620,7 +620,6 @@ mod tests {
                                     // Cached body responses can retain ownership across layout changes.
                                     pointer_target: true,
                                     frame_has_pointer_button: true,
-                                    zoom_wheel_owner: ShortcutOwner::App,
                                 },
                             );
                         });
@@ -847,63 +846,134 @@ mod tests {
     }
 
     #[test]
-    fn zoom_modified_wheels_stay_with_the_canvas() {
-        assert!(wheel_reaches_page(egui::Modifiers::NONE, ShortcutOwner::App));
-        assert!(wheel_reaches_page(egui::Modifiers::SHIFT, ShortcutOwner::App));
-        assert!(!wheel_reaches_page(egui::Modifiers::CTRL, ShortcutOwner::App));
-        assert!(!wheel_reaches_page(egui::Modifiers::COMMAND, ShortcutOwner::App));
+    fn only_wheels_outside_the_zoom_modifier_reach_the_page() {
+        use crate::panel_zoom::wheel_is_zoom;
+        let default_zoom = egui::Modifiers::COMMAND;
+        assert!(!wheel_is_zoom(egui::Modifiers::NONE, default_zoom, false));
+        assert!(!wheel_is_zoom(egui::Modifiers::SHIFT, default_zoom, false));
+        assert!(wheel_is_zoom(egui::Modifiers::CTRL, default_zoom, false));
+        assert!(wheel_is_zoom(egui::Modifiers::MAC_CMD, default_zoom, false));
+        assert!(wheel_is_zoom(egui::Modifiers::ALT, egui::Modifiers::ALT, false));
+        assert!(!wheel_is_zoom(egui::Modifiers::CTRL, egui::Modifiers::ALT, false));
+        assert!(wheel_is_zoom(egui::Modifiers::NONE, default_zoom, true));
     }
 
     #[test]
-    fn fullscreen_wheels_preserve_page_modifiers_when_canvas_zoom_is_inactive() {
+    fn fixed_browser_only_forwards_zoom_wheels_for_its_own_gesture() {
+        use crate::test_egui::DiscardTextures;
+        let remote = BrowserPanelState::inert_remote("target", "provider");
+        let other = egui::Id::unique("another-panel");
+        for start_on_fixed in [false, true] {
+            for other_owner in [None, Some(other)] {
+                let ctx = egui::Context::default();
+                for (time, first_frame) in [(1.0, true), (1.05, false)] {
+                    let _ = ctx
+                        .run_ui(
+                            egui::RawInput {
+                                time: Some(time),
+                                events: vec![egui::Event::Zoom(1.25)],
+                                ..Default::default()
+                            },
+                            |ui| {
+                                let candidate = if first_frame && !start_on_fixed {
+                                    other_owner
+                                } else {
+                                    Some(ui.layer_id().id)
+                                };
+                                crate::panel_zoom::gesture_owner(ui.ctx(), candidate);
+                                for (modifiers, frame_zooms) in [
+                                    (egui::Modifiers::CTRL, false),
+                                    (egui::Modifiers::MAC_CMD, false),
+                                    (egui::Modifiers::NONE, true),
+                                ] {
+                                    assert_eq!(
+                                        wheel_reserved_for_zoom(ui, &remote, modifiers, frame_zooms),
+                                        !start_on_fixed
+                                    );
+                                }
+                                assert!(!wheel_reserved_for_zoom(ui, &remote, egui::Modifiers::NONE, false));
+                                assert!(wheel_reserved_for_zoom(
+                                    ui,
+                                    &BrowserPanelState::inert(),
+                                    egui::Modifiers::CTRL,
+                                    false
+                                ));
+                            },
+                        )
+                        .discard_textures();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fixed_browser_accepts_zoom_wheels_outside_its_native_select_menu() {
+        use crate::{panel_zoom, test_egui::DiscardTextures};
+        let browser = BrowserPanelState::inert_remote("target", "provider");
+        for inside in [false, true] {
+            let ctx = egui::Context::default();
+            let _ = ctx
+                .run_ui(
+                    egui::RawInput {
+                        events: vec![Event::MouseWheel {
+                            source: egui::MouseWheelSource::Unknown,
+                            unit: egui::MouseWheelUnit::Line,
+                            delta: egui::vec2(0.0, 4.0),
+                            phase: egui::TouchPhase::Move,
+                            modifiers: egui::Modifiers::CTRL,
+                        }],
+                        ..Default::default()
+                    },
+                    |ui| {
+                        panel_zoom::gesture_owner(ui.ctx(), Some(panel_zoom::content_owner(ui.layer_id().id, true)));
+                        panel_zoom::resolve_content_owner(ui, inside, false);
+                        assert_eq!(
+                            wheel_reserved_for_zoom(ui, &browser, egui::Modifiers::CTRL, true),
+                            inside
+                        );
+                    },
+                )
+                .discard_textures();
+        }
+    }
+
+    #[test]
+    fn wheel_forwarding_matches_egui_for_combined_modifiers() {
+        use crate::test_egui::DiscardTextures;
+
         for modifiers in [
             egui::Modifiers::NONE,
             egui::Modifiers::SHIFT,
             egui::Modifiers::CTRL,
-            egui::Modifiers::COMMAND,
-            egui::Modifiers::MAC_CMD,
+            egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+            egui::Modifiers::MAC_CMD | egui::Modifiers::ALT,
         ] {
-            let frame = PointerFrame {
-                rect: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0)),
-                frame_size: [400.0, 300.0],
-                pointer_target: true,
-                frame_has_pointer_button: false,
-                zoom_wheel_owner: ShortcutOwner::Page,
-            };
-            let expected = to_browser_modifiers(modifiers);
-            let input = wheel_input(
-                frame,
-                egui::pos2(100.0, 100.0),
-                egui::MouseWheelUnit::Line,
-                egui::vec2(0.0, -1.0),
-                modifiers,
-                expected,
-            );
-            let Some(BrowserInput::Wheel {
-                delta_y,
-                modifiers: actual,
-                ..
-            }) = input
-            else {
-                panic!("fullscreen page must receive {modifiers:?} wheel");
-            };
-            assert!((delta_y - 16.0).abs() < f64::EPSILON);
-            assert_eq!(actual, expected);
-            assert_eq!(
-                wheel_input(
-                    PointerFrame {
-                        zoom_wheel_owner: ShortcutOwner::App,
-                        ..frame
+            let ctx = egui::Context::default();
+            let _ = ctx
+                .run_ui(
+                    egui::RawInput {
+                        events: [egui::TouchPhase::Start, egui::TouchPhase::Move]
+                            .map(|phase| Event::MouseWheel {
+                                source: egui::MouseWheelSource::Unknown,
+                                unit: egui::MouseWheelUnit::Point,
+                                delta: egui::vec2(0.0, 20.0),
+                                phase,
+                                modifiers,
+                            })
+                            .to_vec(),
+                        ..Default::default()
                     },
-                    egui::pos2(100.0, 100.0),
-                    egui::MouseWheelUnit::Line,
-                    egui::vec2(0.0, -1.0),
-                    modifiers,
-                    expected
+                    |ui| {
+                        let zooms = ui.input(|input| (input.zoom_delta() - 1.0).abs() > f32::EPSILON);
+                        let zoom_modifier = ui.ctx().options(|options| options.input_options.zoom_modifier);
+                        assert_eq!(
+                            crate::panel_zoom::wheel_is_zoom(modifiers, zoom_modifier, false),
+                            zooms,
+                            "{modifiers:?}"
+                        );
+                    },
                 )
-                .is_some(),
-                !modifiers.ctrl && !modifiers.command
-            );
+                .discard_textures();
         }
     }
 

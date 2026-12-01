@@ -8,10 +8,49 @@ use horizon_core::browser::{BrowserPanelState, BrowserStatus, NestedScrollbar, P
 
 use crate::browser_widget::BrowserUiState;
 
+const FRAME_BUDGET_SIZE: [u16; 2] = [3840, 2160];
+const MAX_FRAME_PIXELS: u32 = FRAME_BUDGET_SIZE[0] as u32 * FRAME_BUDGET_SIZE[1] as u32;
+/// Smallest viewport side `synchronize_viewport` accepts as a real layout.
+const MIN_STABLE_VIEWPORT_SIDE: f32 = 33.0;
+
+#[derive(Clone, Copy)]
+struct ViewportBounds {
+    min_side: f32,
+    max_side: f32,
+}
+
+impl ViewportBounds {
+    fn local(max_texture_side: usize) -> Self {
+        Self {
+            min_side: MIN_STABLE_VIEWPORT_SIDE,
+            max_side: side_limit(max_texture_side),
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn for_browser(browser: &BrowserPanelState, max_texture_side: usize) -> Self {
+        if browser.is_remote_host() {
+            let (min_axis, max_axis) = browser.requested_viewport((0, u32::MAX));
+            let min_side = min_axis as f32;
+            let host_max = max_axis as f32;
+            let max_side = (max_texture_side.max(1) as f32).min(host_max).max(min_side);
+            Self { min_side, max_side }
+        } else {
+            Self::local(max_texture_side)
+        }
+    }
+}
+
 pub struct BodyOutput {
     pub image_rect: Option<Rect>,
+    /// Exact menu bounds painted from this frame's popup snapshot.
+    pub native_select_menu: Option<Rect>,
     pub frame_size: Option<[f32; 2]>,
     pub viewport_size: Option<(u32, u32)>,
+    /// The body's own size, before panel zoom. A pinned viewport keeps its
+    /// backend-owned frame size, so the geometry remembered for a later reset
+    /// must be the panel's real size rather than a zoomed layout size.
+    pub host_viewport_size: Option<(u32, u32)>,
     /// This body's egui response owns the current pointer hit. Raw geometry
     /// alone is insufficient when browser panels overlap in different layers.
     pub pointer_target: bool,
@@ -36,18 +75,17 @@ pub fn show_body(
     if available.size().x.min(available.size().y) < 24.0 {
         return BodyOutput {
             image_rect: None,
+            native_select_menu: None,
             frame_size: None,
             viewport_size: None,
+            host_viewport_size: None,
             pointer_target: false,
             retry_clicked: false,
             body_clicked: false,
             keyboard_focus_id: None,
         };
     }
-    // egui layout sizes are finite and non-negative.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let viewport_size =
-        browser.requested_viewport((available.width().round() as u32, available.height().round() as u32));
+    let (viewport_size, host_viewport_size) = sync_viewport_sizes(ui, browser, state, available.size());
     let Some(data) = browser.frame_slot.latest() else {
         // No frame: the placeholder owns the body. It must be drawn before
         // allocating the body rect — allocating first would push the
@@ -56,8 +94,10 @@ pub fn show_body(
         let retry = placeholder(ui, panel_id, browser, available, interactive);
         return BodyOutput {
             image_rect: None,
+            native_select_menu: None,
             frame_size: None,
             viewport_size: Some(viewport_size),
+            host_viewport_size: Some(host_viewport_size),
             pointer_target: false,
             retry_clicked: retry,
             body_clicked: false,
@@ -111,8 +151,10 @@ pub fn show_body(
     let Some(texture) = &state.texture else {
         return BodyOutput {
             image_rect: None,
+            native_select_menu: None,
             frame_size: Some(frame_size),
             viewport_size: Some(viewport_size),
+            host_viewport_size: Some(host_viewport_size),
             pointer_target,
             retry_clicked: false,
             body_clicked,
@@ -121,30 +163,193 @@ pub fn show_body(
     };
 
     // Letterbox (upscale allowed; linear filtering smooths it).
-    let scale = (body_rect.width() / frame_size[0]).min(body_rect.height() / frame_size[1]);
+    let responsive = super::supports_panel_zoom(browser);
+    let scale = frame_scale(body_rect.size(), vec2(frame_size[0], frame_size[1]), responsive);
     let rect = Rect::from_center_size(body_rect.center(), vec2(frame_size[0] * scale, frame_size[1] * scale));
     paint_browser_frame(ui, rect, texture);
     let page_scroll = browser.frame_slot.page_scroll_state();
     paint_page_scrollbar(ui, rect, page_scroll);
     paint_nested_scrollbars(ui, rect, page_scroll, &browser.frame_slot.nested_scrollbars());
-    let popup = browser.frame_slot.native_select_popup();
-    if popup.is_none() {
-        state.select_popup_dismissed = false;
-    }
-    super::select_popup::sync_ui_state(&mut state.select_popup, popup.as_deref());
-    if let (Some(popup), Some(open)) = (popup.as_deref(), state.select_popup.as_mut()) {
-        let _ = super::select_popup::show(ui, browser, rect, frame_size, popup, open);
-    }
+    let native_select_menu = show_native_select(ui, browser, state, rect, frame_size);
 
     BodyOutput {
         image_rect: Some(rect),
+        native_select_menu,
         frame_size: Some(frame_size),
         viewport_size: Some(viewport_size),
+        host_viewport_size: Some(host_viewport_size),
         pointer_target,
         retry_clicked: false,
         body_clicked,
         keyboard_focus_id,
     }
+}
+
+fn show_native_select(
+    ui: &mut Ui,
+    browser: &BrowserPanelState,
+    state: &mut BrowserUiState,
+    rect: Rect,
+    frame_size: [f32; 2],
+) -> Option<Rect> {
+    let popup = browser.frame_slot.native_select_popup();
+    if popup.is_none() {
+        state.select_popup_dismissed = false;
+    }
+    super::select_popup::sync_ui_state(&mut state.select_popup, popup.as_deref());
+    let (Some(popup), Some(open)) = (popup.as_deref(), state.select_popup.as_mut()) else {
+        return None;
+    };
+    super::select_popup::show(ui, browser, rect, frame_size, popup, open).map(|layout| layout.menu)
+}
+
+pub(super) fn route_zoom(
+    ui: &Ui,
+    browser: &BrowserPanelState,
+    state: &mut BrowserUiState,
+    body: &BodyOutput,
+    fullscreen: bool,
+) {
+    if resolve_zoom_owner(ui, browser, body.native_select_menu, fullscreen) && body.native_select_menu.is_some() {
+        browser.send(horizon_core::browser::BrowserCommand::NativeSelectDismiss);
+        state.select_popup_dismissed = true;
+    }
+    // Chrome and placeholders use the same body ownership as the canvas.
+    apply_zoom_gesture(ui, browser, state, crate::panel_zoom::owns_gesture(ui));
+}
+
+/// Page zoom lays the body out in fewer (or more) CSS pixels than it occupies
+/// on screen; the frame that comes back is letterboxed to the body, so the
+/// page reflows and scales exactly like browser zoom.
+///
+/// A zoom that would push an axis under the backend's sendable floor is capped:
+/// `synchronize_viewport` treats too-small viewports as transient layouts and
+/// never sends them, while a browser host accepts only `320..=8000`. A small
+/// panel zooms as far as its backend accepts instead.
+#[cfg(test)]
+fn zoomed_viewport(available: egui::Vec2, zoom: f32, max_texture_side: usize) -> (u32, u32) {
+    zoomed_viewport_with_bounds(available, zoom, ViewportBounds::local(max_texture_side))
+}
+
+fn zoomed_viewport_with_bounds(available: egui::Vec2, zoom: f32, bounds: ViewportBounds) -> (u32, u32) {
+    let zoom = effective_zoom_with_bounds(available, zoom, bounds);
+    // An extreme aspect ratio can want a scale that satisfies the upper side
+    // limit on one axis and breaks the minimum viewport on the other. One
+    // scale cannot serve both, so each axis is clamped into the sendable
+    // range and the frame is letterboxed into the body as usual.
+    let width = (available.x / zoom).clamp(bounds.min_side, bounds.max_side);
+    let height = (available.y / zoom).clamp(bounds.min_side, bounds.max_side);
+    let (mut width, mut height) = rounded_viewport(vec2(width, height));
+    // Independent axis rounding can exceed the float clamp's pixel budget.
+    // Trimming the longer axis removes the fewest pixels at this boundary.
+    if u64::from(width) * u64::from(height) > u64::from(MAX_FRAME_PIXELS) {
+        if width >= height {
+            width = MAX_FRAME_PIXELS / height;
+        } else {
+            height = MAX_FRAME_PIXELS / width;
+        }
+    }
+    (width, height)
+}
+
+// egui layout sizes are finite and non-negative.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn rounded_viewport(size: egui::Vec2) -> (u32, u32) {
+    (size.x.round() as u32, size.y.round() as u32)
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn side_limit(max_texture_side: usize) -> f32 {
+    (max_texture_side.max(1) as f32).max(MIN_STABLE_VIEWPORT_SIDE)
+}
+
+/// Record the zoom this panel can really apply, and report the emulated
+/// viewport for it alongside the panel's own unzoomed size.
+fn sync_viewport_sizes(
+    ui: &Ui,
+    browser: &BrowserPanelState,
+    state: &mut BrowserUiState,
+    available: egui::Vec2,
+) -> ((u32, u32), (u32, u32)) {
+    let max_texture_side = ui.ctx().input(|input| input.max_texture_side);
+    let bounds = ViewportBounds::for_browser(browser, max_texture_side);
+    let viewport = browser.requested_viewport(zoomed_viewport_with_bounds(available, state.zoom.factor(), bounds));
+    let frame_size = vec2(
+        f32::from(u16::try_from(viewport.0).unwrap_or(u16::MAX)),
+        f32::from(u16::try_from(viewport.1).unwrap_or(u16::MAX)),
+    );
+    let effective_zoom = crate::panel_zoom::PanelZoom::new(frame_scale(available, frame_size, true));
+    if state.effective_zoom != effective_zoom {
+        state.effective_zoom = effective_zoom;
+        // The toolbar already painted the previous scale before laying out the body.
+        ui.ctx().request_repaint();
+    }
+    (viewport, browser.requested_viewport(rounded_viewport(available)))
+}
+
+/// An oversized body may need a smaller frame than even 400% zoom permits.
+/// Keep the frame budget and letterbox the remaining space instead of silently
+/// magnifying beyond the selector's maximum. Fixed viewports still fit normally.
+fn frame_scale(available: egui::Vec2, frame_size: egui::Vec2, responsive: bool) -> f32 {
+    let fitted = (available.x / frame_size.x).min(available.y / frame_size.y);
+    if responsive {
+        fitted.min(crate::panel_zoom::MAX_ZOOM)
+    } else {
+        fitted
+    }
+}
+
+/// The zoom a panel can actually apply. Zooming in is capped where the
+/// viewport would drop under the size the backend accepts, and zooming out
+/// where the frame would pass the renderer's texture side limit, host range,
+/// or pixel budget; the panel reports this scale so the control shows what is
+/// really on screen.
+fn effective_zoom_with_bounds(available: egui::Vec2, zoom: f32, bounds: ViewportBounds) -> f32 {
+    let pixel_budget = f32::from(FRAME_BUDGET_SIZE[0]) * f32::from(FRAME_BUDGET_SIZE[1]);
+    let floor = (available.x / bounds.max_side)
+        .max(available.y / bounds.max_side)
+        .max((available.x * available.y / pixel_budget).sqrt())
+        .max(crate::panel_zoom::MIN_ZOOM);
+    let ceiling = (available.min_elem() / bounds.min_side).max(floor);
+    zoom.clamp(floor, ceiling)
+}
+
+/// Finish routing with the menu actually painted, after variable-height chrome
+/// and current frame fitting have established its geometry.
+pub(super) fn resolve_zoom_owner(ui: &Ui, browser: &BrowserPanelState, menu: Option<Rect>, fullscreen: bool) -> bool {
+    let contains_pointer =
+        menu.is_some_and(|rect| crate::panel_zoom::local_pointer(ui).is_some_and(|point| rect.contains(point)));
+    let canvas_fallback =
+        !fullscreen && !super::supports_panel_zoom(browser) && crate::panel_zoom::is_native_pinch(ui.ctx());
+    crate::panel_zoom::resolve_content_owner(ui, contains_pointer, canvas_fallback)
+}
+
+pub(super) fn apply_zoom_gesture(ui: &Ui, browser: &BrowserPanelState, state: &mut BrowserUiState, hovered: bool) {
+    if !super::supports_panel_zoom(browser) {
+        return;
+    }
+    let Some(delta) = crate::panel_zoom::gesture_delta(ui, hovered) else {
+        return;
+    };
+    // Act on the scale actually on screen. A selection a resource limit had
+    // to cap is kept only while the gesture pushes further past that cap, so
+    // coming back toward the usable range responds immediately instead of
+    // walking a hidden value.
+    let requested = state.zoom.factor();
+    let effective = state.effective_zoom.factor();
+    let pushes_past_cap = (requested > effective && delta > 1.0) || (requested < effective && delta < 1.0);
+    let base = if pushes_past_cap { requested } else { effective };
+    let Some(zoomed) = crate::panel_zoom::gesture_target(base, delta) else {
+        return;
+    };
+    if zoomed == state.zoom {
+        return;
+    }
+    state.zoom = zoomed;
+    // This frame already laid the body out at the previous scale, and a static
+    // page produces no frames of its own: ask for the one that resends the
+    // emulated viewport.
+    ui.ctx().request_repaint();
 }
 
 fn paint_browser_frame(ui: &Ui, rect: Rect, texture: &egui::TextureHandle) {
@@ -293,88 +498,4 @@ fn placeholder(
 }
 
 #[cfg(test)]
-mod tests {
-    use egui::{Rect, pos2};
-    use horizon_core::browser::{NestedScrollbar, PageScrollState};
-
-    use super::{nested_scrollbar_geometry, thumb_fill, vertical_scrollbar_geometry};
-
-    fn scroll_state(scroll_y: f32) -> PageScrollState {
-        PageScrollState {
-            scroll_x: 0.0,
-            scroll_y,
-            viewport_width: 1164.0,
-            viewport_height: 608.0,
-            client_width: 1152.0,
-            client_height: 608.0,
-            content_width: 1152.0,
-            content_height: 3000.0,
-        }
-    }
-
-    #[test]
-    fn page_scrollbar_overlay_tracks_native_gutter_and_scroll_position() {
-        let image = Rect::from_min_max(pos2(0.0, 0.0), pos2(1164.0, 608.0));
-        let Some((track, top_thumb)) = vertical_scrollbar_geometry(image, scroll_state(0.0)) else {
-            panic!("scrollable page should have overlay geometry");
-        };
-        let Some((_, middle_thumb)) = vertical_scrollbar_geometry(image, scroll_state(1_196.0)) else {
-            panic!("scrolled page should have overlay geometry");
-        };
-
-        assert!((track.width() - 12.0).abs() < f32::EPSILON);
-        assert!((top_thumb.top() - image.top()).abs() < f32::EPSILON);
-        assert!(middle_thumb.top() > top_thumb.top());
-        assert!((top_thumb.height() - 123.2).abs() < 0.1);
-    }
-
-    #[test]
-    fn nested_scrollbar_maps_its_css_gutter_onto_a_scaled_frame() {
-        let image = Rect::from_min_max(pos2(100.0, 50.0), pos2(100.0 + 582.0, 50.0 + 304.0));
-        let bar = NestedScrollbar {
-            track_x: 1_152.0,
-            track_y: 56.0,
-            track_width: 12.0,
-            track_height: 552.0,
-            visible_top: 100.0,
-            visible_bottom: 608.0,
-            scroll_top: 0.0,
-            scroll_height: 5_520.0,
-        };
-        let Some((track, thumb, visible)) = nested_scrollbar_geometry(image, scroll_state(0.0), bar) else {
-            panic!("scrollable container should have overlay geometry");
-        };
-        assert!((track.left() - 676.0).abs() < 0.01);
-        assert!((track.top() - 78.0).abs() < 0.01);
-        assert!((track.width() - 6.0).abs() < 0.01);
-        assert!((track.height() - 276.0).abs() < 0.01);
-        assert!((thumb.top() - track.top()).abs() < 0.01);
-        assert!((thumb.height() - 27.6).abs() < 0.01);
-        assert!((visible.top() - 100.0).abs() < 0.01);
-        assert!((visible.bottom() - track.bottom()).abs() < 0.01);
-        assert!((visible.left() - track.left()).abs() < 0.01);
-
-        let Some((_, bottom, _)) = nested_scrollbar_geometry(
-            image,
-            scroll_state(0.0),
-            NestedScrollbar {
-                scroll_top: 4_968.0,
-                ..bar
-            },
-        ) else {
-            panic!("scrolled container should keep overlay geometry");
-        };
-        assert!((bottom.bottom() - track.bottom()).abs() < 0.01);
-    }
-
-    #[test]
-    fn thumb_fill_keeps_a_visible_thumb_in_narrow_gutters() {
-        let wide = thumb_fill(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(12.0, 80.0)));
-        assert!((wide.width() - 8.0).abs() < 0.01);
-        assert!((wide.height() - 76.0).abs() < 0.01);
-
-        let narrow = thumb_fill(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(3.0, 6.0)));
-        assert!((narrow.width() - 1.5).abs() < 0.01);
-        assert!((narrow.height() - 3.0).abs() < 0.01);
-    }
-}
+mod tests;

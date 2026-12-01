@@ -42,7 +42,7 @@ impl HorizonApp {
                 detached.canvas_backdrop_cache.forget();
             }
             for state in self.panel_render_caches.browser_ui_state.values_mut() {
-                state.reset_rendering();
+                state.invalidate_theme();
             }
         }
 
@@ -348,6 +348,7 @@ impl HorizonApp {
         self.render_preset_picker(ui);
         self.render_minimap(ui, &workspace_bounds);
         self.render_canvas_hud(ui);
+        self.apply_deferred_browser_canvas_zoom(ui.ctx(), self.canvas_rect(ui.ctx()));
         self.render_detached_viewports(ui);
     }
 

@@ -1,9 +1,10 @@
-//! Panel-local content zoom and gesture ownership for zoomable panels.
+//! Panel-local content zoom for browser and native device panels.
 //!
 //! Canvas zoom scales panel frames; it cannot scale what a panel shows. A
-//! device desktop has a fixed remote resolution that only the viewer can
-//! magnify, so the panel owns a scale of its own, changed by a dropdown or by
-//! a pinch or zoom-modifier wheel over its body.
+//! page reflows at its own zoom and a device desktop has a fixed remote
+//! resolution that only the viewer can magnify, so both panels own a scale
+//! of their own, changed by a dropdown or by a pinch or zoom-modifier wheel
+//! over the content.
 
 use std::sync::Arc;
 
@@ -59,6 +60,23 @@ pub(crate) fn gesture_target(displayed: f32, delta: f32) -> Option<PanelZoom> {
         return None;
     }
     Some(PanelZoom::new(displayed * delta))
+}
+
+/// Percentage stops for a panel that always fills its body. `displayed` is
+/// the scale actually applied, which a panel may have had to cap.
+pub(crate) fn dropdown(
+    ui: &mut Ui,
+    id_salt: &'static str,
+    zoom: &mut PanelZoom,
+    displayed: PanelZoom,
+    interactive: bool,
+) -> bool {
+    let mut selection = Some(*zoom);
+    let changed = show(ui, id_salt, &mut selection, Some(displayed), false, interactive);
+    if let Some(next) = selection {
+        *zoom = next;
+    }
+    changed
 }
 
 /// Percentage stops plus `Fit`, which scales the content into the body.
@@ -194,10 +212,12 @@ fn latch_id(ctx: &Context) -> Id {
 pub(crate) fn synchronize_fullscreen(ctx: &Context, fullscreen_panel: Option<Id>) -> bool {
     let latch = latch_id(ctx);
     let mode = Id::unique(("panel_zoom_fullscreen", ctx.viewport_id()));
+    let deferred = deferred_canvas_id(ctx);
     ctx.data_mut(|data| {
         let previous = data.get_temp::<Option<Id>>(mode).flatten();
         if previous != fullscreen_panel {
             data.remove::<GestureLatch>(latch);
+            data.remove::<DeferredCanvasZoom>(deferred);
         }
         data.insert_temp(mode, fullscreen_panel);
         previous != fullscreen_panel
@@ -282,6 +302,70 @@ pub(crate) fn blocking_layer(
         })?;
     }
     (layer.order >= egui::Order::Foreground && !panel_layers.any(|id| id == layer.id)).then_some(layer.id)
+}
+
+/// A host-painted menu needs its current body layout before routing can
+/// distinguish menu, content and canvas. Reserve its panel until that layout.
+pub(crate) fn content_owner(layer: Id, menu_open: bool) -> Id {
+    if menu_open {
+        layer.with("deferred_content_zoom")
+    } else {
+        layer
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DeferredCanvasZoom {
+    pub(crate) anchor: egui::Pos2,
+    pub(crate) delta: f32,
+}
+
+fn deferred_canvas_id(ctx: &Context) -> Id {
+    Id::unique(("deferred_browser_canvas_zoom", ctx.viewport_id()))
+}
+
+/// Resolve only a newly reserved gesture. An owner already chosen on an
+/// earlier sample must survive pointer movement and a menu opening/closing.
+/// Returns true when this sample starts outside the menu and should dismiss it.
+pub(crate) fn resolve_content_owner(ui: &Ui, menu_contains_pointer: bool, canvas_fallback: bool) -> bool {
+    let ctx = ui.ctx();
+    if gesture_delta(ui, true).is_none() {
+        return false;
+    }
+    let now = ui.input(|input| input.time);
+    let Some(mut latch) = fresh_latch(ctx, now) else {
+        return false;
+    };
+    let layer = ui.layer_id().id;
+    if latch.owner != Some(content_owner(layer, true)) {
+        return false;
+    }
+    latch.owner = if menu_contains_pointer {
+        Some(layer.with("content_menu_zoom"))
+    } else if canvas_fallback {
+        None
+    } else {
+        Some(layer)
+    };
+    let latch_key = latch_id(ctx);
+    ctx.data_mut(|data| data.insert_temp(latch_key, latch));
+    if !menu_contains_pointer && canvas_fallback {
+        let (anchor, delta) = ui.input(|input| (input.pointer.hover_pos(), input.zoom_delta()));
+        if let Some(anchor) = anchor {
+            let deferred_key = deferred_canvas_id(ctx);
+            ctx.data_mut(|data| data.insert_temp(deferred_key, DeferredCanvasZoom { anchor, delta }));
+        }
+    }
+    !menu_contains_pointer
+}
+
+pub(crate) fn take_deferred_canvas_zoom(ctx: &Context) -> Option<DeferredCanvasZoom> {
+    let deferred_key = deferred_canvas_id(ctx);
+    ctx.data_mut(|data| {
+        let zoom = data.get_temp(deferred_key);
+        data.remove::<DeferredCanvasZoom>(deferred_key);
+        zoom
+    })
 }
 
 /// Latch who owns the gesture in progress. `candidate` is what the pointer

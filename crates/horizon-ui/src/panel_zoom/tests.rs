@@ -231,6 +231,64 @@ fn retired_dialog_hit_testing_keeps_underlying_popups_and_panel_occlusion() {
 }
 
 #[test]
+fn unresolved_native_menu_gesture_waits_for_an_active_sample() {
+    let ctx = egui::Context::default();
+    for step in 0..3 {
+        let mut events = vec![egui::Event::PointerMoved(egui::pos2(20.0, 20.0))];
+        if step != 1 {
+            events.push(egui::Event::Zoom(1.25));
+        }
+        let _ = ctx
+            .run_ui(
+                egui::RawInput {
+                    time: Some(1.0 + f64::from(step) * 0.02),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let owner = super::content_owner(ui.layer_id().id, true);
+                    if step != 1 {
+                        super::gesture_owner(ui.ctx(), Some(owner));
+                    }
+                    if step == 0 {
+                        return;
+                    }
+                    let dismiss = super::resolve_content_owner(ui, false, super::is_native_pinch(ui.ctx()));
+                    assert_eq!(dismiss, step == 2);
+                    assert!(!super::owns_gesture(ui));
+                    assert_eq!(super::take_deferred_canvas_zoom(ui.ctx()).is_some(), step == 2);
+                },
+            )
+            .discard_textures();
+    }
+}
+
+#[test]
+fn fullscreen_transition_discards_deferred_canvas_sample() {
+    let ctx = egui::Context::default();
+    let _ = ctx
+        .run_ui(
+            egui::RawInput {
+                events: vec![
+                    egui::Event::PointerMoved(egui::pos2(20.0, 20.0)),
+                    egui::Event::Zoom(1.25),
+                ],
+                ..Default::default()
+            },
+            |ui| {
+                super::gesture_owner(ui.ctx(), Some(super::content_owner(ui.layer_id().id, true)));
+                assert!(super::resolve_content_owner(ui, false, true));
+                assert!(super::synchronize_fullscreen(
+                    ui.ctx(),
+                    Some(egui::Id::unique("fullscreen"))
+                ));
+                assert!(super::take_deferred_canvas_zoom(ui.ctx()).is_none());
+            },
+        )
+        .discard_textures();
+}
+
+#[test]
 fn wheel_and_native_pinch_claim_separate_gestures() {
     let ctx = egui::Context::default();
     let panel = egui::Id::unique("device-panel");

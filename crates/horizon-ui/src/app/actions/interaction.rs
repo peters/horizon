@@ -245,6 +245,21 @@ impl HorizonApp {
                 })
                 .map(|(_, panel)| panel)
         })?;
+        // Fixed browsers forward modifier-wheel input, but have no handler
+        // for native pinch. Keep that gesture on the canvas, without routing
+        // through this topmost panel to content underneath it.
+        if crate::panel_zoom::is_native_pinch(ctx)
+            && self
+                .board
+                .panel(*topmost)
+                .and_then(|panel| panel.browser())
+                .is_some_and(|browser| {
+                    !crate::browser_widget::supports_panel_zoom(browser)
+                        && browser.frame_slot.native_select_popup().is_none()
+                })
+        {
+            return None;
+        }
         geometry
             .zoom_body
             .is_some_and(|body| body.contains(pointer))
@@ -303,7 +318,8 @@ impl HorizonApp {
             && (self.command_palette.is_some()
                 || self.dir_picker.is_some()
                 || self.remote_hosts_overlay.is_some()
-                || self.session_manager.is_some());
+                || self.session_manager.is_some()
+                || self.host_content_dialog_open());
         let dialog_blocks = root_dialog
             || super::super::panels::session_picker_panel(ctx).is_some_and(|panel| self.board.panel(panel).is_some())
             || self
@@ -311,6 +327,15 @@ impl HorizonApp {
                 .as_ref()
                 .is_some_and(|flow| flow.targets_viewport(ctx.viewport_id()));
         dialog_blocks.then(|| egui::Id::unique("active_dialog_zoom"))
+    }
+
+    pub(in crate::app) fn panel_zoom_owner(&self, panel_id: PanelId, layer: egui::Id) -> egui::Id {
+        let menu_open = self
+            .board
+            .panel(panel_id)
+            .and_then(|panel| panel.browser())
+            .is_some_and(|browser| browser.frame_slot.native_select_popup().is_some());
+        crate::panel_zoom::content_owner(layer, menu_open)
     }
 
     #[profiling::function]
@@ -422,7 +447,7 @@ impl HorizonApp {
         let pointer_over_panel_zoom = zooming && {
             let candidate = self.zoom_gesture_blocker(ctx).or_else(|| {
                 self.zoom_gesture_panel(ctx, visible_workspace, &panel_geometry, pointer_position)
-                    .map(panel_layer_salt)
+                    .map(|panel_id| self.panel_zoom_owner(panel_id, panel_layer_salt(panel_id)))
             });
             crate::panel_zoom::gesture_owner(ctx, candidate).is_some()
         };
@@ -561,6 +586,19 @@ impl HorizonApp {
             *pending = Some((panel, usize::try_from(moved.clamp(0, history)).unwrap_or(0)));
         }
         exhausted
+    }
+
+    pub(in crate::app) fn apply_deferred_browser_canvas_zoom(&mut self, ctx: &Context, canvas_rect: Rect) {
+        let Some(zoom) = crate::panel_zoom::take_deferred_canvas_zoom(ctx) else {
+            return;
+        };
+        reset_canvas_scroll(ctx);
+        if self.zoom_canvas_at(canvas_rect, zoom.anchor, self.canvas_view.zoom * zoom.delta) {
+            self.clear_terminal_selections();
+        }
+        self.canvas_pan_input_claimed = false;
+        self.is_panning = false;
+        ctx.request_repaint();
     }
 
     fn clear_terminal_selections(&self) {

@@ -110,6 +110,9 @@ a key press on the focused element, a page scroll, a navigation, a viewport.
   character that the layout does not hold is refused with
   `remote_host_text_unsupported`, and it is never sent as page script.
 - A wheel event becomes a page scroll. The point in the event does not cross.
+- Panel zoom changes the requested CSS viewport within the `320..=8000` range of
+  the host. It consumes zoom-modifier wheels locally and sends no coordinates to
+  the host.
 - A dropped local file, a video capture, a handoff and the native select are
   refused with `remote_host_command_unsupported`. The panel stages no file on the
   remote machine, so no copy of a local file leaves this computer through the
