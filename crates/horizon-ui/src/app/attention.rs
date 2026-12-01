@@ -44,6 +44,7 @@ enum AttentionJob {
 struct AttentionResult {
     generation: u64,
     entries: AttentionRead,
+    owners: Vec<(PanelId, String, TurnLedger)>,
 }
 
 /// The attention states of the agent panels, the worker that reads their
@@ -187,31 +188,40 @@ struct WatchedBoard {
 fn poll_watched(
     store: &WorkStore,
     watched: &WatchedBoard,
-    last_ledgers: &mut HashMap<String, Option<TurnLedger>>,
+    last_ledgers: &mut HashMap<String, Option<(String, TurnLedger)>>,
     reads: &Sender<AttentionResult>,
     force_reply: bool,
 ) -> bool {
-    let entries: AttentionRead = watched
-        .panels
-        .iter()
-        .map(|(panel, local_id)| {
-            let ledger = store.read_report(local_id).ok().flatten().map(|record| record.ledger);
-            (*panel, local_id.clone(), ledger)
-        })
-        .collect();
-    let differed = entries.len() != last_ledgers.len()
-        || entries
+    let mut entries = Vec::with_capacity(watched.panels.len());
+    let mut owners = Vec::new();
+    let mut current = Vec::with_capacity(watched.panels.len());
+    for (panel, local_id) in &watched.panels {
+        let record = store
+            .read_report(local_id)
+            .ok()
+            .flatten()
+            .map(|record| (record.owner_token, record.ledger));
+        let ledger = record.as_ref().map(|(_, ledger)| ledger.clone());
+        if let Some((owner_token, ledger)) = &record {
+            owners.push((*panel, owner_token.clone(), ledger.clone()));
+        }
+        entries.push((*panel, local_id.clone(), ledger));
+        current.push((local_id.clone(), record));
+    }
+    let differed = current.len() != last_ledgers.len()
+        || current
             .iter()
-            .any(|(_, local_id, ledger)| last_ledgers.get(local_id) != Some(ledger));
+            .any(|(local_id, record)| last_ledgers.get(local_id) != Some(record));
     last_ledgers.clear();
-    for (_, local_id, ledger) in &entries {
-        last_ledgers.insert(local_id.clone(), ledger.clone());
+    for (local_id, record) in current {
+        last_ledgers.insert(local_id, record);
     }
     if differed || force_reply {
         if reads
             .send(AttentionResult {
                 generation: watched.generation,
                 entries,
+                owners,
             })
             .is_err()
         {
@@ -225,7 +235,7 @@ fn poll_watched(
 }
 
 fn run_worker(store: &WorkStore, received: &Receiver<AttentionJob>, reads: &Sender<AttentionResult>) {
-    let mut last_ledgers: HashMap<String, Option<TurnLedger>> = HashMap::new();
+    let mut last_ledgers: HashMap<String, Option<(String, TurnLedger)>> = HashMap::new();
     let mut watched: Option<WatchedBoard> = None;
     loop {
         let next_job = if watched.as_ref().is_some_and(|board| !board.panels.is_empty()) {
@@ -398,7 +408,7 @@ impl HorizonApp {
                 Ok(Some(result)) => {
                     if result.generation == self.attention.generation {
                         self.attention.in_flight = false;
-                        latest = Some(result.entries);
+                        latest = Some((result.entries, result.owners));
                     }
                 }
                 Ok(None) => break,
@@ -410,9 +420,20 @@ impl HorizonApp {
                 }
             }
         }
-        if let Some(read) = latest {
+        if let Some((read, owners)) = latest {
+            if self.sync_observed_work_sessions(&owners) {
+                self.mark_runtime_dirty();
+            }
             let _ = self.apply_attention_values(read, ctx);
         }
+    }
+
+    pub(in crate::app) fn sync_observed_work_sessions(&mut self, owners: &[(PanelId, String, TurnLedger)]) -> bool {
+        let mut changed = false;
+        for (panel_id, owner_token, ledger) in owners {
+            changed |= self.board.sync_observed_work_session(*panel_id, owner_token, ledger);
+        }
+        changed
     }
 
     /// Applies one batch of ledger observations and requests a repaint only

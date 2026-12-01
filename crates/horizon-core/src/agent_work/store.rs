@@ -184,9 +184,18 @@ impl WorkStore {
         self.check_health_marker(panel, owner)?;
         let token = uuid::Uuid::new_v4().to_string();
         let path = self.pending_path(panel, owner, &token)?;
-        private_options().write(true).create_new(true).open(&path)?.sync_all()?;
+        let created = private_options()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .and_then(|file| file.sync_all());
         #[cfg(unix)]
-        File::open(path.parent().ok_or_else(|| invalid("missing marker directory"))?)?.sync_all()?;
+        let created = created
+            .and_then(|()| File::open(path.parent().ok_or_else(|| invalid("missing marker directory"))?)?.sync_all());
+        if let Err(error) = created {
+            let _ = fs::remove_file(&path);
+            return Err(error);
+        }
         Ok(token)
     }
 
@@ -228,17 +237,19 @@ impl WorkStore {
         let mut record = self
             .read_raw(panel)?
             .ok_or_else(|| invalid("unregistered panel launch"))?;
-        if record.owner_token != owner
-            || record.kind != kind
-            || (!record.ledger.session_id.is_empty() && record.ledger.session_id != input.event.session_id)
-        {
+        if record.owner_token != owner || record.kind != kind || !record.ledger.accepts_session(&input.event) {
             return Err(invalid("lifecycle event belongs to a different panel process"));
         }
         let before_ledger = record.ledger.clone();
-        let metadata_changed = record.cwd != input.cwd || record.transcript_path != input.transcript_path;
+        let mut metadata_changed = record.cwd != input.cwd || record.transcript_path != input.transcript_path;
         record.cwd.clone_from(&input.cwd);
         record.transcript_path.clone_from(&input.transcript_path);
         record.ledger.apply(&input.event, now);
+        if !before_ledger.session_id.is_empty() && record.ledger.session_id != before_ledger.session_id {
+            record.handoff = None;
+            record.consumed = false;
+            metadata_changed = true;
+        }
         let mut comparable = record.ledger.clone();
         comparable.updated_at_millis = before_ledger.updated_at_millis;
         if !metadata_changed && comparable == before_ledger {

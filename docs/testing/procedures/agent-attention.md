@@ -178,6 +178,40 @@ panel.
    Result: The panel closes while the window stays responsive, and its work
    record file under `<private home>/.horizon/agent-work` is removed.
 
+### 6.6 A6 — Session rollover on `/clear` and pending marker cleanup
+
+1. Send `SessionStart` and `UserPromptSubmit` for session `s1` on the stand-in
+   `Claude` panel in `Alpha`.
+
+   Result: Each `<candidate> --agent-work-hook` call exits `0`, and the work
+   record stores `s1`.
+
+2. Send `SessionEnd` with `reason` set to `clear` for `s1`.
+
+   Result: The hook call exits `0`, and the work record sets `deliberate_exit`
+   to `true`.
+
+3. Send `SessionStart` with `source` set to `clear` for session `s2` on the same
+   panel.
+
+   Result: The hook call exits `0`. The work record stores `s2`, keeps a
+   `1`-byte health marker, and leaves no `.pending.` file in `agent-work/health`.
+
+4. Send `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, and `Stop` for `s2`
+   while `Beta` holds focus.
+
+   Result: Every hook call exits `0`, the terminal prints no hook failure, and
+   the `Claude` panel row moves from **Working** to **Done**.
+
+5. Send malformed JSON to `<candidate> --agent-work-hook` for that panel.
+
+   Result: The hook call exits `1` and truncates the launch health marker to `0`
+   bytes.
+
+6. Examine the panel directory under `<private home>/.horizon/agent-work/health`.
+
+   Result: No `.pending.` file remains in the health directory.
+
 ## 7. Pass criteria
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
@@ -191,6 +225,8 @@ panel.
 - 6.5 supports **Mark as unread** from both menus, keeps readable contrast in
   Dark and Light themes, and removes closed-panel work records off the UI
   thread.
+- 6.6 accepts a new `session_id` after `/clear` in the same panel launch without
+  hook errors, and removes `.pending.` markers when a hook fails.
 
 ## 8. Cleanup
 

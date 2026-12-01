@@ -118,6 +118,27 @@ impl WorkLaunch<'_> {
 }
 
 impl WorkOwner {
+    #[cfg(test)]
+    pub(crate) fn for_test(store: WorkStore, panel: &str, token: &str) -> Arc<Self> {
+        Arc::new(Self {
+            store,
+            panel: panel.to_owned(),
+            token: token.to_owned(),
+            interrupted: AtomicBool::new(false),
+            continues: false,
+        })
+    }
+
+    pub(crate) fn token(&self) -> &str {
+        &self.token
+    }
+
+    pub(crate) fn observed_session(&self) -> Option<(String, i64)> {
+        let record = self.store.read_report(&self.panel).ok()??;
+        (record.owner_token == self.token && record.ledger.heard_an_event() && !record.ledger.session_id.is_empty())
+            .then_some((record.ledger.session_id, record.ledger.updated_at_millis))
+    }
+
     pub(crate) fn continues_work(&self) -> bool {
         self.continues
     }

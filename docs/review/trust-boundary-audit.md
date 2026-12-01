@@ -71,8 +71,13 @@ guarantee that the code gives, and what the code does not guarantee.
     work records under `<home>/agent-work`, and `Codex` terminal title strings.
   - Guarantees: launch tokens and `1..=128` ASCII IDs gate per-panel records
     capped at `262_144` bytes (`0700` dirs, `0600` atomic files) with metadata
-    only; `TurnLedger` enforces session, prompt, generation, and monotonic-time
-    checks; `WorkLaunch::continues_work` stays separate from `is_observed` and
+    only; `TurnLedger` enforces session, in-launch session rollover (`clear`,
+    `compact`, idle `resume`, `SessionEnd`, `deliberate_exit`), prompt,
+    generation, and monotonic-time checks, and drops stale `handoff` records;
+    `HookContext::process` invalidates launch health before it removes
+    `.pending.` markers on error; `Board::sync_observed_work_session` updates
+    live `session_binding` only when `owner_token` matches;
+    `WorkLaunch::continues_work` stays separate from `is_observed` and
     `WorkStore::read_report`; `Codex` title claims cap at `512` bytes with a
     `400` ms plain-title settle window; `AttentionWorker` keeps all `WorkStore`
     reads and closed-panel deletes off the UI thread.

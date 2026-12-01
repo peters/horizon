@@ -25,6 +25,7 @@ documents that are not yet STE.
 
 | Procedure | Feature | Cost |
 |---|---|---|
+| [agent-attention](procedures/agent-attention.md) | Agent attention states, lifecycle hook session rollover, sidebar badges, Mark as unread, and jump shortcut | none |
 | [browser-engine-panels](procedures/browser-engine-panels.md) | One browser panel per engine for each agent | none |
 | [browser-firefox-disclosure](procedures/browser-firefox-disclosure.md) | Firefox native webdriver getter and sign-in field | none |
 | [browser-passkey-bridge](procedures/browser-passkey-bridge.md) | Browser WebAuthn bridge to an external authenticator command | none |

@@ -93,28 +93,49 @@ impl TurnLedger {
         self.updated_at_millis != 0
     }
 
+    /// Whether `event` belongs to this ledger's current session or legitimately
+    /// starts a replacement session inside the same authenticated panel launch.
+    #[must_use]
+    pub(super) fn accepts_session(&self, event: &HookEvent) -> bool {
+        if event.session_id.is_empty() {
+            return false;
+        }
+        if self.session_id.is_empty() || self.session_id == event.session_id {
+            return true;
+        }
+        match event.hook_event_name.as_str() {
+            "SessionStart" => {
+                matches!(event.source.as_deref(), Some("clear" | "compact"))
+                    || self.ended_at_millis.is_some()
+                    || (event.source.as_deref() == Some("resume")
+                        && !matches!(self.state, TurnState::Working | TurnState::Blocked))
+            }
+            "UserPromptSubmit" | "SessionEnd" => self.deliberate_exit,
+            _ => false,
+        }
+    }
+
     /// Apply one event from the owning session. Unsupported events and stale
     /// prompt events cannot clear a permission/question blocker.
     pub fn apply(&mut self, event: &HookEvent, now_millis: i64) {
-        if event.session_id.is_empty() || (!self.session_id.is_empty() && self.session_id != event.session_id) {
+        if !self.accepts_session(event) {
             return;
         }
         if now_millis < self.updated_at_millis {
             self.state = TurnState::Unknown;
             return;
         }
-        self.session_id.clone_from(&event.session_id);
+        let session_changed = !self.session_id.is_empty() && self.session_id != event.session_id;
+        if session_changed {
+            self.reset_for_session(&event.session_id);
+        } else {
+            self.session_id.clone_from(&event.session_id);
+        }
         match event.hook_event_name.as_str() {
+            "SessionStart" if session_changed => {}
             "SessionStart" if event.source.as_deref() != Some("compact") => {
-                self.generation = self.generation.saturating_add(1);
-                self.prompt_id = None;
-                self.pending_questions.clear();
-                self.state = TurnState::Unknown;
-                self.ended_at_millis = None;
-                self.deliberate_exit = false;
-                self.turn_closed = false;
-                self.stop_review = StopReview::Clear;
-                self.background_tasks = 0;
+                let session_id = std::mem::take(&mut self.session_id);
+                self.reset_for_session(&session_id);
             }
             "UserPromptSubmit" => {
                 self.prompt_id = event.prompt_id.clone().filter(|id| !id.is_empty());
@@ -194,6 +215,19 @@ impl TurnLedger {
         self.state == TurnState::Finished
             && self.stop_review == StopReview::PossibleContinuation
             && !self.deliberate_exit
+    }
+
+    fn reset_for_session(&mut self, session_id: &str) {
+        self.generation = self.generation.saturating_add(1);
+        session_id.clone_into(&mut self.session_id);
+        self.prompt_id = None;
+        self.pending_questions.clear();
+        self.state = TurnState::Unknown;
+        self.ended_at_millis = None;
+        self.deliberate_exit = false;
+        self.turn_closed = false;
+        self.stop_review = StopReview::Clear;
+        self.background_tasks = 0;
     }
 
     fn close_turn(&mut self, state: TurnState) {
@@ -417,5 +451,54 @@ mod tests {
                 assert!(!ledger.deliberate_exit);
             }
         }
+    }
+
+    #[test]
+    fn clear_session_rollover_resets_ledger_and_rejects_active_turn_hijack() {
+        let mut ledger = TurnLedger::default();
+        ledger.apply(&event("SessionStart", None), 1);
+        ledger.apply(&event("UserPromptSubmit", Some("p1")), 2);
+
+        // An unrelated startup or stop from another session cannot hijack an active turn.
+        let mut foreign = event("SessionStart", None);
+        foreign.session_id = "foreign".into();
+        foreign.source = Some("startup".into());
+        assert!(!ledger.accepts_session(&foreign));
+        ledger.apply(&foreign, 3);
+        assert_eq!(ledger.session_id, "session");
+        assert_eq!(ledger.state, TurnState::Working);
+
+        // /clear closes the old session and opens a fresh session in the same launch.
+        let mut clear_end = event("SessionEnd", Some("p1"));
+        clear_end.reason = Some("clear".into());
+        ledger.apply(&clear_end, 4);
+        assert!(ledger.deliberate_exit);
+        assert_eq!(ledger.ended_at_millis, Some(4));
+
+        let mut clear_start = event("SessionStart", None);
+        clear_start.session_id = "session-2".into();
+        clear_start.source = Some("clear".into());
+        assert!(ledger.accepts_session(&clear_start));
+        ledger.apply(&clear_start, 5);
+        assert_eq!(ledger.session_id, "session-2");
+        assert_eq!(ledger.generation, 2);
+        assert_eq!(ledger.state, TurnState::Unknown);
+        assert!(ledger.prompt_id.is_none());
+        assert!(!ledger.deliberate_exit);
+        assert!(ledger.ended_at_millis.is_none());
+
+        // Even if SessionStart is skipped after a deliberate exit, the next prompt adopts the new session.
+        let mut clear_end_2 = event("SessionEnd", None);
+        clear_end_2.session_id = "session-2".into();
+        clear_end_2.reason = Some("clear".into());
+        ledger.apply(&clear_end_2, 6);
+        let mut next_prompt = event("UserPromptSubmit", Some("p3"));
+        next_prompt.session_id = "session-3".into();
+        assert!(ledger.accepts_session(&next_prompt));
+        ledger.apply(&next_prompt, 7);
+        assert_eq!(ledger.session_id, "session-3");
+        assert_eq!(ledger.generation, 3);
+        assert_eq!(ledger.state, TurnState::Working);
+        assert_eq!(ledger.prompt_id.as_deref(), Some("p3"));
     }
 }

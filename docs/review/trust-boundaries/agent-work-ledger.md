@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs"
+applyTo: "crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/board.rs,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs"
 ---
 
 # Trust boundary of the agent work ledger and of the attention state
@@ -36,10 +36,12 @@ output and hook payloads are untrusted input.
   at 512 bytes, and stored JSON records at `MAX_RECORD_BYTES` (`262_144` bytes).
   Paths in hook inputs must be absolute.
 - **Session, prompt, generation, and clock checks prevent replay.** `TurnLedger`
-  ignores events from another `session_id`, turns closed by an unrelated
-  `prompt_id`, and older `generation` or `updated_at_millis` values, and resets
-  to `TurnState::Unknown` if time moves backward
-  (`crates/horizon-core/src/agent_work/ledger.rs`).
+  refuses another `session_id` unless the launch starts a new session (`clear`,
+  `compact`, idle `resume`, after `SessionEnd`, or after `deliberate_exit`). A
+  session change increments `generation`, resets the ledger, and drops any prior
+  `handoff` (`crates/horizon-core/src/agent_work/ledger.rs`). `TurnLedger` also
+  ignores unrelated `prompt_id` values and resets to `TurnState::Unknown` if time
+  moves backward.
 - **Title claims are bounded and store no text.** `title_state` applies only to
   `PanelKind::Codex`, rejects titles longer than `MAX_STATE_TITLE_BYTES` (`512`
   bytes), matches only a braille spinner frame at the start of the title or the
@@ -56,9 +58,15 @@ output and hook payloads are untrusted input.
   shutdown cancellation, and seeded resume prompts run only when
   `WorkLaunch::continues_work` holds (Linux, `Claude`, default command, and
   `ResumePolicy.enabled`).
-- **Failed hooks veto continuation, not sidebar state reads.** An invalidated
-  health marker makes `WorkStore::read` fail so work is not auto-continued,
-  while `WorkStore::read_report` still lets the sidebar display the turn state.
+- **Failed hooks veto continuation, not sidebar state reads.** On error,
+  `HookContext::process` (`crates/horizon-ui/src/agent_work_hook.rs`) calls
+  `WorkStore::invalidate` before `WorkStore::finish_hook` removes its
+  `.pending.` marker. An invalidated marker or an uncompleted hook vetoes
+  `WorkStore::read`, while `WorkStore::read_report` still serves sidebar state.
+- **Session binding follows only the live launch token.**
+  `Board::sync_observed_work_session` (`crates/horizon-core/src/board.rs`) and
+  `Panel::apply_observed_work_session` (`crates/horizon-core/src/panel/lifecycle.rs`)
+  update `session_binding` only when the record matches the live `owner_token`.
 - **No UI-thread file I/O.** `AttentionWorker` in
   `crates/horizon-ui/src/app/attention.rs` reads `WorkStore::read_report` at
   most every `500` ms and runs `WorkStore::forget` for closed panels on one
