@@ -110,70 +110,71 @@ pub(super) fn show_workspace_context_menu(
     catalog: &RemoteHostCatalog,
     interaction: &mut WorkspaceInteraction,
 ) {
-    let shown = response.context_menu(|ui| {
-        ui.set_min_width(160.0);
-        ui.label(egui::RichText::new("Workspace").size(11.0).color(theme::FG_DIM()));
-        if ui
-            .add(
-                Button::new(
-                    egui::RichText::new("Focus Workspace")
-                        .size(12.0)
-                        .color(theme::FG_SOFT()),
+    let shown = egui::Popup::context_menu(response)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_min_width(160.0);
+            ui.label(egui::RichText::new("Workspace").size(11.0).color(theme::FG_DIM()));
+            if ui
+                .add(
+                    Button::new(
+                        egui::RichText::new("Focus Workspace")
+                            .size(12.0)
+                            .color(theme::FG_SOFT()),
+                    )
+                    .frame(false),
                 )
-                .frame(false),
-            )
-            .clicked()
-        {
-            interaction.action = Some(WorkspaceAction::Focus);
-            ui.close();
-        }
-        if ui
-            .add(Button::new(egui::RichText::new("Fit Workspace").size(12.0).color(theme::FG_SOFT())).frame(false))
-            .clicked()
-        {
-            interaction.action = Some(WorkspaceAction::Fit);
-            ui.close();
-        }
-
-        ui.separator();
-        ui.label(egui::RichText::new("Arrange Panels").size(11.0).color(theme::FG_DIM()));
-        if ui
-            .add(Button::new(egui::RichText::new("Default").size(12.0).color(theme::FG_SOFT())).frame(false))
-            .clicked()
-        {
-            interaction.action = Some(WorkspaceAction::ClearLayout);
-            ui.close();
-        }
-        for layout in WorkspaceLayout::ALL {
-            let text = egui::RichText::new(layout.label()).size(12.0).color(theme::FG_SOFT());
-            if ui.add(Button::new(text).frame(false)).clicked() {
-                interaction.action = Some(WorkspaceAction::ArrangeLayout(layout));
+                .clicked()
+            {
+                interaction.action = Some(WorkspaceAction::Focus);
                 ui.close();
             }
-        }
+            if ui
+                .add(Button::new(egui::RichText::new("Fit Workspace").size(12.0).color(theme::FG_SOFT())).frame(false))
+                .clicked()
+            {
+                interaction.action = Some(WorkspaceAction::Fit);
+                ui.close();
+            }
 
-        ui.separator();
-        let entries = place::entries(&workspace.place, catalog);
-        if let Some(chosen_place) = place::show_place_menu(ui, &entries) {
-            interaction.action = Some(WorkspaceAction::SetPlace(chosen_place));
-            ui.close();
-        }
+            ui.separator();
+            ui.label(egui::RichText::new("Arrange Panels").size(11.0).color(theme::FG_DIM()));
+            if ui
+                .add(Button::new(egui::RichText::new("Default").size(12.0).color(theme::FG_SOFT())).frame(false))
+                .clicked()
+            {
+                interaction.action = Some(WorkspaceAction::ClearLayout);
+                ui.close();
+            }
+            for layout in WorkspaceLayout::ALL {
+                let text = egui::RichText::new(layout.label()).size(12.0).color(theme::FG_SOFT());
+                if ui.add(Button::new(text).frame(false)).clicked() {
+                    interaction.action = Some(WorkspaceAction::ArrangeLayout(layout));
+                    ui.close();
+                }
+            }
 
-        ui.separator();
-        let close_all = ui.add_enabled(
-            workspace.panel_count > 0,
-            Button::new(
-                egui::RichText::new("Close All Panels")
-                    .size(12.0)
-                    .color(theme::PALETTE_RED()),
-            )
-            .frame(false),
-        );
-        if close_all.clicked() {
-            interaction.action = Some(WorkspaceAction::CloseAllPanels);
-            ui.close();
-        }
-    });
+            ui.separator();
+            if let Some(chosen_place) = place::show_place_menu(ui, &workspace.place, catalog) {
+                interaction.action = Some(WorkspaceAction::SetPlace(chosen_place));
+                ui.close();
+            }
+
+            ui.separator();
+            let close_all = ui.add_enabled(
+                workspace.panel_count > 0,
+                Button::new(
+                    egui::RichText::new("Close All Panels")
+                        .size(12.0)
+                        .color(theme::PALETTE_RED()),
+                )
+                .frame(false),
+            );
+            if close_all.clicked() {
+                interaction.action = Some(WorkspaceAction::CloseAllPanels);
+                ui.close();
+            }
+        });
     interaction.context_menu_open = shown.is_some();
 }
 

@@ -1,17 +1,16 @@
-//! Workspace placement (`Local` vs `Machine`) and `tmux` session lifecycle for
-//! remote machine panels.
+//! Workspace placement (`Local` vs remote machine + optional folder) and `tmux`
+//! session lifecycle for remote machine panels.
 //!
-//! When a workspace is placed on a machine (`WorkspacePlace::Machine(name)`),
-//! new `Shell`, `Command`, and CLI agent panels transform into SSH panels
-//! running inside deterministic per-panel `tmux` sessions (`hz-<ws8>-<n>`) on
-//! that machine. Quitting Horizon leaves remote `tmux` sessions running so the
-//! next start reattaches (`new-session -A`); explicitly closing a placed panel
+//! When a workspace is placed on a machine (`!place.is_local()`), new `Shell`,
+//! `Command`, and CLI agent panels transform into SSH panels running inside
+//! deterministic per-panel `tmux` sessions (`hz-<ws8>-<n>`) on that machine,
+//! starting in the workspace's remote folder override or the host's default
+//! folder. Quitting Horizon leaves remote `tmux` sessions running so the next
+//! start reattaches (`new-session -A`); explicitly closing a placed panel
 //! schedules a bounded background [`SessionKill`] (`tmux kill-session -t`).
 
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
-
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::agents::agent_definition;
 use crate::machines_file::{
@@ -23,11 +22,13 @@ use crate::remote_hosts::{RemoteHost, RemoteHostCatalog};
 use crate::ssh::SshConnection;
 
 mod reconnect;
+mod workspace_place;
 
 pub use reconnect::{
     AfterConnectionLoss, ConnectionLoss, RECONNECT_RESET_AFTER, SSH_CONNECTION_FAILURE, after_connection_loss,
     attaches_a_tmux_session, reconnect_delay,
 };
+pub use workspace_place::WorkspacePlace;
 
 const SESSION_ID_CHARS: usize = 8;
 const SESSION_PREFIX: &str = "hz";
@@ -36,66 +37,6 @@ const CONNECT_TIMEOUT_ARG: &str = "ConnectTimeout=10";
 /// Maximum duration a background `tmux kill-session` SSH command may run.
 pub const SESSION_KILL_TIMEOUT: Duration = Duration::from_secs(10);
 const KILL_POLL: Duration = Duration::from_millis(25);
-
-/// Where new terminal and CLI agent panels of a workspace run.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub enum WorkspacePlace {
-    /// Run panels on this computer (default; omitted when serialized).
-    #[default]
-    Local,
-    /// Run new terminal and CLI agent panels over SSH + `tmux` on the named host.
-    Machine(String),
-}
-
-impl WorkspacePlace {
-    #[must_use]
-    pub fn machine(&self) -> Option<&str> {
-        match self {
-            Self::Local => None,
-            Self::Machine(name) => Some(name),
-        }
-    }
-
-    #[must_use]
-    pub const fn is_local(&self) -> bool {
-        matches!(self, Self::Local)
-    }
-
-    #[must_use]
-    pub fn is_machine(&self, name: &str) -> bool {
-        self.machine() == Some(name)
-    }
-}
-
-impl From<Option<String>> for WorkspacePlace {
-    fn from(machine: Option<String>) -> Self {
-        match machine
-            .map(|name| name.trim().to_owned())
-            .filter(|name| !name.is_empty())
-        {
-            Some(name) => Self::Machine(name),
-            None => Self::Local,
-        }
-    }
-}
-
-impl From<WorkspacePlace> for Option<String> {
-    fn from(place: WorkspacePlace) -> Self {
-        place.machine().map(str::to_owned)
-    }
-}
-
-impl Serialize for WorkspacePlace {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        Option::<String>::from(self.clone()).serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for WorkspacePlace {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(Self::from(Option::<String>::deserialize(deserializer)?))
-    }
-}
 
 /// Workspace context needed to pick the next deterministic `tmux` session name.
 #[derive(Clone, Copy, Debug)]
@@ -148,7 +89,7 @@ pub fn place_command(
         });
     };
     let session = next_session(workspace);
-    apply_host_tmux_to_options(opts, host, &session)
+    apply_host_tmux_for_place(opts, host, &session, place, None)
 }
 
 /// Transform `opts` in-place so it launches inside `tmux` session `session` on `host`.
@@ -161,14 +102,45 @@ pub fn place_command(
 /// Returns [`PlaceError::InvalidTarget`] if the host route, folder, session
 /// name, or command fails validation.
 pub fn apply_host_tmux_to_options(opts: &mut PanelOptions, host: &RemoteHost, session: &str) -> Result<(), PlaceError> {
+    apply_host_tmux_with_folder(opts, host, session, host.default_folder.as_deref())
+}
+
+/// Transform `opts` in-place so it launches inside `tmux` session `session` on
+/// `host`, resolving the starting directory with precedence:
+/// `folder_override` > `place.remote_folder()` (when `place` targets `host`) >
+/// `host.default_folder`.
+///
+/// # Errors
+///
+/// Returns [`PlaceError::InvalidTarget`] if the host route, folder, session
+/// name, or command fails validation.
+pub fn apply_host_tmux_for_place(
+    opts: &mut PanelOptions,
+    host: &RemoteHost,
+    session: &str,
+    place: &WorkspacePlace,
+    folder_override: Option<&str>,
+) -> Result<(), PlaceError> {
+    let workspace_folder = place
+        .machine()
+        .filter(|machine| machine.eq_ignore_ascii_case(&host.label))
+        .and_then(|_| place.remote_folder());
+    let folder = folder_override.or(workspace_folder).or(host.default_folder.as_deref());
+    apply_host_tmux_with_folder(opts, host, session, folder)
+}
+
+fn apply_host_tmux_with_folder(
+    opts: &mut PanelOptions,
+    host: &RemoteHost,
+    session: &str,
+    folder: Option<&str>,
+) -> Result<(), PlaceError> {
     let invalid = |reason: String| PlaceError::InvalidTarget {
         machine: host.label.clone(),
         reason,
     };
     let checked_session = validate_session_name(session).map_err(|err| invalid(err.to_string()))?;
-    let checked_folder = host
-        .default_folder
-        .as_deref()
+    let checked_folder = folder
         .map(validate_remote_folder)
         .transpose()
         .map_err(|err| invalid(err.to_string()))?;
@@ -835,5 +807,180 @@ mod tests {
         assert_eq!(restored_local.place, WorkspacePlace::Local);
         assert_eq!(restored_remote.place, WorkspacePlace::Machine("gpu-box".into()));
         let _ = local_ws;
+    }
+
+    #[test]
+    fn workspace_place_folder_roundtrips_yaml_json_and_preserves_same_machine() {
+        let api_place = WorkspacePlace::machine_with_folder("gpu-box", Some(" /workspace/api "));
+        let web_place = WorkspacePlace::machine_with_folder("gpu-box", Some("/workspace/web/"));
+        assert_eq!(api_place.machine(), Some("gpu-box"));
+        assert_eq!(api_place.remote_folder(), Some("/workspace/api"));
+        assert_eq!(api_place.remote_folder_basename(), Some("api"));
+        assert_eq!(api_place.badge_label().as_deref(), Some("gpu-box \u{00B7} api"));
+        assert_eq!(api_place.hover_target().as_deref(), Some("gpu-box:/workspace/api"));
+        assert_eq!(web_place.remote_folder_basename(), Some("web"));
+        assert_eq!(
+            WorkspacePlace::machine_with_folder("gpu-box", Some("/")).remote_folder_basename(),
+            Some("/")
+        );
+        assert_eq!(
+            api_place.with_remote_folder(None),
+            WorkspacePlace::Machine("gpu-box".to_owned())
+        );
+        assert_eq!(
+            WorkspacePlace::machine_with_folder("gpu-box", Some("   ")),
+            WorkspacePlace::Machine("gpu-box".to_owned())
+        );
+        assert_eq!(api_place.placed_on("gpu-box"), api_place);
+        assert_eq!(
+            api_place.placed_on("GPU-BOX"),
+            WorkspacePlace::machine_with_folder("GPU-BOX", Some("/workspace/api"))
+        );
+        assert_eq!(
+            api_place.placed_on("build-1"),
+            WorkspacePlace::Machine("build-1".to_owned())
+        );
+        assert_eq!(
+            WorkspacePlace::Local.placed_on("gpu-box"),
+            WorkspacePlace::Machine("gpu-box".to_owned())
+        );
+
+        let json = serde_json::to_string(&api_place).expect("encode folder place");
+        assert_eq!(json, r#"{"machine":"gpu-box","folder":"/workspace/api"}"#);
+        let decoded_json: WorkspacePlace = serde_json::from_str(&json).expect("decode folder place");
+        assert_eq!(decoded_json, api_place);
+
+        let empty_folder: WorkspacePlace =
+            serde_json::from_str(r#"{"machine":"gpu-box","folder":"  "}"#).expect("empty folder");
+        assert_eq!(empty_folder, WorkspacePlace::Machine("gpu-box".to_owned()));
+        let missing_folder: WorkspacePlace = serde_json::from_str(r#"{"machine":"gpu-box"}"#).expect("omitted folder");
+        assert_eq!(missing_folder, WorkspacePlace::Machine("gpu-box".to_owned()));
+        assert!(serde_json::from_str::<WorkspacePlace>(r#"{"machine":"gpu-box","extra":1}"#).is_err());
+
+        let mut board = crate::Board::new();
+        let api_ws = board.create_workspace("API");
+        let web_ws = board.create_workspace("Web");
+        assert!(board.set_workspace_place(api_ws, api_place.clone()));
+        assert!(board.set_workspace_place(web_ws, web_place.clone()));
+        let state = crate::RuntimeState::from_board(
+            &board,
+            crate::config::WindowConfig::default(),
+            crate::view::CanvasViewState::default(),
+        );
+        let yaml = serde_yaml::to_string(&state).expect("serialize runtime state");
+        assert!(yaml.contains("folder: /workspace/api"), "yaml: {yaml}");
+        assert!(yaml.contains("folder: /workspace/web/"), "yaml: {yaml}");
+        let restored =
+            crate::Board::from_runtime_state(&serde_yaml::from_str(&yaml).expect("parse yaml")).expect("restore board");
+        assert_eq!(
+            restored.workspaces.iter().find(|ws| ws.name == "API").unwrap().place,
+            api_place
+        );
+        assert_eq!(
+            restored.workspaces.iter().find(|ws| ws.name == "Web").unwrap().place,
+            web_place
+        );
+    }
+
+    #[test]
+    fn workspace_place_folder_overrides_host_default_folder_in_place_command() {
+        let catalog = sample_catalog();
+        let api_place = WorkspacePlace::machine_with_folder("gpu-box", Some("/workspace/api"));
+        let web_place = WorkspacePlace::machine_with_folder("gpu-box", Some("/workspace/web/"));
+
+        let mut api_shell = PanelOptions {
+            name: Some("Shell".to_owned()),
+            kind: PanelKind::Shell,
+            ..PanelOptions::default()
+        };
+        place_command(
+            &mut api_shell,
+            &api_place,
+            &catalog,
+            &PlaceWorkspace {
+                local_id: "aaaa1111-0000-0000-0000-000000000000",
+                sessions: &[],
+            },
+        )
+        .expect("placed api shell");
+        assert_eq!(
+            api_shell
+                .ssh_connection
+                .as_ref()
+                .and_then(|conn| conn.remote_command.as_deref()),
+            Some("tmux -u new-session -A -s hz-aaaa1111-1 -c '/workspace/api' \\; set-option status off")
+        );
+
+        let mut web_shell = PanelOptions {
+            name: Some("Shell".to_owned()),
+            kind: PanelKind::Shell,
+            ..PanelOptions::default()
+        };
+        place_command(
+            &mut web_shell,
+            &web_place,
+            &catalog,
+            &PlaceWorkspace {
+                local_id: "bbbb2222-0000-0000-0000-000000000000",
+                sessions: &[],
+            },
+        )
+        .expect("placed web shell");
+        assert_eq!(
+            web_shell
+                .ssh_connection
+                .as_ref()
+                .and_then(|conn| conn.remote_command.as_deref()),
+            Some("tmux -u new-session -A -s hz-bbbb2222-1 -c '/workspace/web/' \\; set-option status off")
+        );
+
+        let mut override_shell = PanelOptions {
+            name: Some("Shell".to_owned()),
+            kind: PanelKind::Shell,
+            ..PanelOptions::default()
+        };
+        super::apply_host_tmux_for_place(
+            &mut override_shell,
+            &catalog.hosts[0],
+            "hz-aaaa1111-2",
+            &api_place,
+            Some("/workspace/sub"),
+        )
+        .expect("explicit open folder override");
+        assert_eq!(
+            override_shell
+                .ssh_connection
+                .as_ref()
+                .and_then(|conn| conn.remote_command.as_deref()),
+            Some("tmux -u new-session -A -s hz-aaaa1111-2 -c '/workspace/sub' \\; set-option status off")
+        );
+    }
+
+    #[test]
+    fn tampered_workspace_place_folders_are_refused_in_place_command() {
+        let catalog = sample_catalog();
+        for bad_yaml in [
+            "machine: gpu-box\nfolder: relative/path\n",
+            "machine: gpu-box\nfolder: \"/tmp/evil\\nrm -rf /\"\n",
+            "machine: gpu-box\nfolder: \"/tmp/trailing\\n\"\n",
+            "machine: gpu-box\nfolder: \"\\x00\"\n",
+        ] {
+            let tampered: WorkspacePlace = serde_yaml::from_str(bad_yaml).expect("parse tampered place");
+            let mut opts = PanelOptions::default();
+            let err = place_command(
+                &mut opts,
+                &tampered,
+                &catalog,
+                &PlaceWorkspace {
+                    local_id: "c8dfe3af",
+                    sessions: &[],
+                },
+            )
+            .expect_err("tampered folder must fail");
+            assert!(
+                matches!(err, PlaceError::InvalidTarget { ref machine, .. } if machine == "gpu-box"),
+                "unexpected error for {bad_yaml:?}: {err:?}"
+            );
+        }
     }
 }

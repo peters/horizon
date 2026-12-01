@@ -110,6 +110,11 @@ pub(super) fn render_workspace_visual(
                     action: None,
                 };
                 show_workspace_context_menu(&label_response, workspace, scope.catalog, &mut interaction);
+                if !interaction.context_menu_open
+                    && let Some(target) = workspace.place.hover_target()
+                {
+                    label_response.on_hover_text(target);
+                }
                 interaction
             }
         })
