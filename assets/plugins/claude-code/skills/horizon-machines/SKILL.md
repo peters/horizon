@@ -92,6 +92,30 @@ that host without a local folder prompt.
   override; switching to another machine resets the override to `None`, and
   switching to **This computer** resets placement to local.
 
+## Sidebar SSH port forwarding
+
+Right-clicking a registered machine row in the sidebar **Machines** section
+offers **Forward port to Browser…**, opening an inline port prompt beneath that
+row (`:3000`, `:5173`, `:8080`, `:6006` presets or any TCP port `1..=65535`).
+
+- **Loopback-only `ssh -N -L` tunnel:** Clicking **Forward & Open** starts a
+  non-interactive `ssh -N -L 127.0.0.1:<local>:127.0.0.1:<remote>` child process
+  (`BatchMode=yes`, `StrictHostKeyChecking=yes`, `ExitOnForwardFailure=yes`, up
+  to 16 active forwards). Horizon binds `127.0.0.1:<remote>` when free locally
+  and remaps to an ephemeral `127.0.0.1:<local>` port (`:<remote> → :<local>`)
+  when `<remote>` is already in use.
+- **Local `Browser` panel and sidebar sub-rows:** Once `127.0.0.1:<local>`
+  accepts TCP, Horizon shows an indented forward sub-row under the machine row
+  and opens or focuses a local `Browser` panel (`follows_browser_host: false`)
+  at `http://127.0.0.1:<local>`. Clicking an active sub-row focuses or reopens
+  that local `Browser` panel; clicking `×` or right-clicking **Stop port
+  forward** stops the tunnel.
+- **Lifecycle and UI-only scope:** Horizon stops and reaps `ssh -N` tunnels when
+  stopped in the sidebar, when the machine is removed or its SSH route (`host`,
+  `port`, `user`, `identity_file`, `known_hosts_file`, or `proxy_jump`) changes
+  in `machines.json`, or when Horizon exits. Port forwarding is a UI-only
+  sidebar action, not an operation on the `machine` MCP tool.
+
 ## Background `tmux` session watcher
 
 By default (`features.watch_machine_sessions: true`), Horizon opens one

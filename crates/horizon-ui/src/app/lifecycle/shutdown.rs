@@ -28,6 +28,7 @@ impl HorizonApp {
     /// background threads join terminal event loops and browser drivers.
     #[profiling::function]
     pub(in crate::app) fn begin_shutdown(&mut self) {
+        self.machine_forwards.begin_stop();
         self.machine_watch.begin_stop();
         #[cfg(target_os = "linux")]
         self.casting.stop_all();
@@ -142,6 +143,7 @@ impl HorizonApp {
             return;
         }
 
+        self.machine_forwards.stop_blocking();
         self.machine_watch.stop_blocking();
 
         #[cfg(target_os = "linux")]

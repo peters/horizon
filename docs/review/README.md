@@ -61,7 +61,7 @@ the guarantee and the limit of each boundary.
    private file, a host file, a sync wire frame or a VNC stream. Boundaries:
    `agent-session-pickup`, `agent-work-ledger`, `browser-remote-bridge`, `browser-remote-panel`,
    `casting`, `checkout-search`, `desktop-notifications`, `device-panel`,
-   `machine-watch`, `mobile-session`, `named-secrets`,
+   `machine-port-forwarding`, `machine-watch`, `mobile-session`, `named-secrets`,
    `remote-browser-sessions`, `remote-machine-panels`, `sync-protocol`,
    `window-wake`.
 

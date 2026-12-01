@@ -216,6 +216,30 @@ guarantee that the code gives, and what the code does not guarantee.
     a probed host-key fingerprint must be verified out of band; a process of
     the same operating-system user can read private files or write requests;
     local view controls do not reduce VNC wire bandwidth.
+- [`machine-port-forwarding`](trust-boundaries/machine-port-forwarding.md)
+  (added after this audit)
+  - Untrusted: sidebar port prompt input, `<home>/machines.json` and
+    `RemoteHostCatalog` SSH route fields, `ssh -N` stderr bytes, HTTP bytes from
+    the forwarded service, and other local loopback listeners.
+  - Guarantees: `parse_forward_port` and `PortForwardTarget` accept only
+    `NonZeroU16` ports (`1..=65535`) and format `-L` on `127.0.0.1` only (never
+    `0.0.0.0`), with `<remote_port>` when free and an ephemeral `127.0.0.1` port
+    when busy; `ssh -N` pins `ExitOnForwardFailure=yes`, `BatchMode=yes`,
+    `StrictHostKeyChecking=yes`, `ConnectTimeout=10`, `ServerAliveInterval=15`,
+    `ServerAliveCountMax=3`, `-i` / `IdentitiesOnly=yes` / `IdentityAgent=none` /
+    `UserKnownHostsFile` / `GlobalKnownHostsFile=/dev/null`, and `Stdio::null()`
+    on stdin/stdout while `build_tail_args` refuses unsafe SSH options; active
+    tunnels cap at `MAX_PORT_FORWARDS` (`16`), stderr caps at
+    `MAX_FORWARD_ERR_BYTES` (`512`) with control/bidi replacement and fixed
+    failure strings, readiness (`CONNECT_TIMEOUT = 10` s) and stop
+    (`STOP_TIMEOUT = 5` s) stay off the UI thread, `retain_hosts` and exit reap
+    `ssh -N` children when a machine leaves `machines.json` or its SSH route
+    changes, and `open_or_focus_local_browser_url` opens a local
+    Browser panel (`follows_browser_host: false`) with exact origin checks.
+  - Does not guarantee: loopback access isolation from other local processes on
+    this computer, safety of remote HTTP content inside the Browser sandbox, or
+    lock-free port reservation between `pick_local_port` and `ssh` bind beyond
+    `ExitOnForwardFailure=yes` and one ephemeral retry.
 - [`machine-watch`](trust-boundaries/machine-watch.md)
   - Untrusted: every stdout and stderr byte returned by the per-machine `ssh`
     watcher child, including `tmux` session names, pane commands, folders,

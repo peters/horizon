@@ -84,6 +84,7 @@ struct SidebarActions {
     place_active_workspace_on_machine: Option<String>,
     remove_machine: Option<String>,
     attach_machine_session: Option<(String, String)>,
+    machine_forward: Option<super::machine_forwards::MachineForwardAction>,
 }
 
 #[derive(Clone, Copy)]
@@ -690,10 +691,14 @@ impl HorizonApp {
             self.place_active_workspace_on_machine(ctx, machine_name.clone());
         }
         if let Some(ref machine_name) = actions.remove_machine {
+            self.machine_forwards.stop_machine(machine_name);
             self.remove_registered_machine_async(ctx, machine_name.clone());
         }
         if let Some((ref machine, ref session)) = actions.attach_machine_session {
             self.open_watched_machine_session(machine, session, ctx);
+        }
+        if let Some(ref action) = actions.machine_forward {
+            self.apply_machine_forward_action(ctx, action);
         }
         self.finish_sidebar_fold_updates(ctx, actions.select_workspace.is_some());
     }
