@@ -32,8 +32,11 @@ serde_json.workspace = true
 url.workspace = true
 time.workspace = true
 alacritty_terminal.workspace = true
+horizon-sync-protocol.workspace = true
 horizon-terminal.workspace = true
 rusqlite.workspace = true
+socket2.workspace = true
+tungstenite.workspace = true
 libc.workspace = true
 uuid.workspace = true
 git2.workspace = true
@@ -54,3 +57,4 @@ secret-service.workspace = true
 
 [dev-dependencies]
 browserctl-core = { workspace = true, features = ["test-support"] }
+horizon-hub = { path = "../horizon-hub" }

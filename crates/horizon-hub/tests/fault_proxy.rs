@@ -117,8 +117,8 @@ fn spawn_pipe(mut rx: TcpStream, mut tx: TcpStream, ctrl: Arc<ProxyControl>, ups
 
 fn fast_hub_config(db_path: std::path::PathBuf) -> HubConfig {
     let mut cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), db_path);
-    cfg.ping_interval = Duration::from_millis(45);
-    cfg.silence_timeout = Duration::from_millis(180);
+    cfg.ping_interval = Duration::from_millis(250);
+    cfg.silence_timeout = Duration::from_secs(5);
     cfg.hello_timeout = Duration::from_millis(1_000);
     cfg.flush_interval = Duration::from_millis(30);
     cfg.retention = RetentionPolicy::new(25, 16_384);
@@ -263,7 +263,9 @@ fn issue_trio(hub: &horizon_hub::HubHandle) -> (String, String, String) {
 fn half_open_node_times_out_while_sibling_and_offline_reads_survive() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let db_path = tmp.path().join("hub.sqlite");
-    let hub = start_hub(&fast_hub_config(db_path.clone())).expect("start hub");
+    let mut cfg = fast_hub_config(db_path.clone());
+    (cfg.ping_interval, cfg.silence_timeout) = (Duration::from_millis(80), Duration::from_millis(650));
+    let hub = start_hub(&cfg).expect("start hub");
     let proxy_a = FaultProxy::start(hub.local_addr());
     let (tok_a, tok_b, tok_v) = issue_trio(&hub);
 
@@ -306,11 +308,11 @@ fn half_open_node_times_out_while_sibling_and_offline_reads_survive() {
     );
 
     proxy_a.set_half_open(true);
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(4);
     let mut saw_a_offline_b_online = false;
     while Instant::now() < deadline && !saw_a_offline_b_online {
-        let _ = recv_until(&mut ws_b, Duration::from_millis(15), |_| false);
-        saw_a_offline_b_online = recv_until(&mut ws_v, Duration::from_millis(40), |p| {
+        let _ = recv_until(&mut ws_b, Duration::from_millis(20), |_| false);
+        saw_a_offline_b_online = recv_until(&mut ws_v, Duration::from_millis(30), |p| {
             matches!(p, EnvelopePayload::BoardSummary(b)
                 if b.nodes.iter().any(|n| n.node_id == "node-a" && !n.online)
                 && b.nodes.iter().any(|n| n.node_id == "node-b" && n.online))

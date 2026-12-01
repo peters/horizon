@@ -43,6 +43,7 @@ impl Terminal {
 
         // Resize the terminal grid immediately for smooth visual feedback.
         self.term.lock().resize(TerminalDimensions::new(self.rows, self.cols));
+        self.output_wake.bump_generation();
 
         if immediate || !should_debounce_pty_resize(self.pty_resized, mode) {
             self.send_pty_resize();

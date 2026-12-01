@@ -1,0 +1,63 @@
+---
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/terminal/ansi_export.rs"
+---
+
+# Trust boundary of the sync node publisher
+
+The `horizon-core::sync` module and `crates/horizon-core/src/terminal/ansi_export.rs`
+export terminal grids off the UI thread, stream node metadata and scrollback to a
+Horizon Sync v2 hub, and deliver verified `ClientInput` frames to local PTYs.
+The files live in `crates/horizon-core/src/sync.rs`,
+`crates/horizon-core/src/sync/publisher.rs`, and
+`crates/horizon-core/src/terminal/ansi_export.rs`. The module boundary notes are
+in `docs/architecture/maintainability.md`.
+
+## Untrusted: hub WebSocket frames, watermarks, inputs, and PTY output
+
+Every WebSocket frame received from a hub (`Welcome`, `BoardSummary`, `Ping`,
+`Pong`, `PanelSyncRequest`, `ClientInput`, `ProtocolError`) and every byte read
+from a local child process PTY is untrusted input.
+
+- **Configuration and transport bounds run before network traffic.**
+  `SyncPublisherConfig::validate` checks the `ws://` hub URL, validates
+  `bearer_token` with `validate_token_format`, validates `device_id` and
+  `node_id` with `validate_sync_id`, and rejects zero or inverted timer bounds.
+  `SyncPublisherConfig` redacts `bearer_token` in `Debug`, zeroizes it on drop,
+  and marks the HTTP `Authorization` header sensitive with `set_sensitive(true)`.
+  `connect_node_ws` caps WebSocket frames at `MAX_FRAME_BYTES + 4_096` and sets
+  TCP `connect_timeout`, `read_timeout`, `write_timeout`, and `socket2` TCP
+  keepalive (`15` s idle, `5` s interval).
+- **Terminal grids act as the outbox with bounded SGR export off the UI thread.**
+  `SyncTerminalHandle` and `GridScrollTracker` read `alacritty_terminal::Term`
+  only on the `horizon-sync-pub` worker thread. `format_grid_row` drops hidden,
+  control, and non-SGR escape state, bounds combining marks to
+  `MAX_COMBINING_CHARS_PER_CELL` (`4`), caps each line at `MAX_SYNC_LINE_BYTES`
+  (`4_096`) ending with `\x1b[0m`, and caps each step to
+  `MAX_EXPORT_BATCHES_PER_STEP` (`4`) batches of `MAX_BATCH_LINES` (`512`) and
+  `MAX_BATCH_ANSI_BYTES` (`262_144`). Grid resizes and history clears increment
+  `epoch` so subscribers discard older line numbers, and `Welcome.store_id`
+  changes reset cached hub watermarks so full state republishes to a new store.
+- **Inbound `ClientInput` frames require target, TTL, live-PTY, and prompt checks.**
+  Every inbound binary frame passes `decode_and_sanitize_envelope`.
+  `handle_client_input` ignores inputs for other `node_id`s, deduplicates
+  `(device_id, input_seq)` in a `MAX_RECENT_INPUTS` (`256`) ring so reconnect
+  replays never write twice to a PTY, and runs `evaluate_node_input` against
+  current wall-clock time, `SyncTerminalHandle::is_live`, and the panel's active
+  `prompt_id`. Expired inputs return `InputOutcome::Expired`, missing or exited
+  terminals return `InputOutcome::TargetMissing`, and `PromptAction` inputs
+  whose `prompt_id` does not match the panel's current `active_prompt` return
+  `InputOutcome::PromptStale` without writing to the PTY. The publisher never
+  spawns panels or runs shell commands outside existing registered PTYs.
+
+## What the guarantees do not cover
+
+- **TLS encryption requires an external tunnel or reverse proxy.**
+  `SyncPublisherConfig::validate` refuses `wss://` URLs with
+  `SyncPublisherError::InvalidUrl`; non-loopback connections must run over an
+  encrypted tunnel or local TLS proxy.
+- **A hub holding the node's bearer token can deliver `RawBytes` to live panels.**
+  Once a hub authenticates the handshake, the node trusts `ClientInput` frames
+  from that hub to reflect the hub's `DeviceRole` enforcement; a compromised hub
+  can send `RawBytes` to any live terminal panel registered in `SyncNodeCatalog`.
+- **Wall-clock skew affects TTL checks.** `evaluate_node_input` compares
+  `created_at_ms + ttl_ms` against local `current_unix_millis`.

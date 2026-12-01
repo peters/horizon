@@ -410,6 +410,27 @@ guarantee that the code gives, and what the code does not guarantee.
     outside a network server, truthfulness of an authenticated peer within wire
     bounds, or isolation from another local process of the same operating-system
     user.
+- [`sync-publisher`](trust-boundaries/sync-publisher.md) (added after this audit)
+  - Untrusted: WebSocket frames received from a sync hub (`Welcome`,
+    `BoardSummary`, `Ping`, `Pong`, `PanelSyncRequest`, `ClientInput`,
+    `ProtocolError`) by `crates/horizon-core/src/sync` and raw PTY cell state
+    read by `crates/horizon-core/src/terminal/ansi_export.rs`.
+  - Guarantees: `SyncPublisherConfig::validate` checks `ws://` URLs,
+    `validate_token_format`, `validate_sync_id`, and non-zero timer bounds while
+    redacting and zeroizing `bearer_token` and setting `set_sensitive(true)` on
+    `Authorization`; `connect_node_ws` caps frames at
+    `MAX_FRAME_BYTES + 4_096` with `socket2` TCP keepalive and bounded timeouts;
+    `SyncTerminalHandle` and `GridScrollTracker` export SGR lines off the UI
+    thread (`MAX_COMBINING_CHARS_PER_CELL = 4`, `MAX_SYNC_LINE_BYTES = 4_096`,
+    `MAX_EXPORT_BATCHES_PER_STEP = 4`) using the terminal grid as the outbox,
+    bumping `epoch` on resize or history clear and resetting watermarks when
+    `Welcome.store_id` changes; `handle_client_input` deduplicates
+    `(device_id, input_seq)` (`MAX_RECENT_INPUTS = 256`) and runs
+    `evaluate_node_input` so expired, missing, or stale-prompt inputs return
+    `Expired`, `TargetMissing`, or `PromptStale` without touching the PTY.
+  - Does not guarantee: built-in `wss://` TLS without an external tunnel,
+    isolation against a compromised hub sending `RawBytes` to registered live
+    PTYs, or clock-skew immunity on TTL checks.
 - [`window-wake`](trust-boundaries/window-wake.md)
   - Untrusted: every file and JSON field in `<home>/runtime/window-wake/`.
   - Guarantees: only `version = 1`, `verb = "show"`, and `requested_at_millis`
