@@ -1,10 +1,9 @@
 //! Host-neutral Grok registration. Each in-process agent inherits its own panel
 //! identity and executable; configuration never stores a host's private identity.
 
-use std::fs::{self, OpenOptions, TryLockError};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use horizon_core::{BrowserHostConfig, browser_mcp_args};
 use toml_edit::{Array, DocumentMut, Item, Value};
@@ -75,7 +74,9 @@ pub(super) fn register(home: &Path, browser_host: Option<&BrowserHostConfig>) ->
         .read(true)
         .write(true)
         .open(home.join(".config-init.lock"))?;
-    lock_config(&lock)?;
+    // Share Grok's config-writer lock; a separate Horizon-only lock would still
+    // race with the provider's own settings writes. Keep the stable lock inode.
+    super::mcp_skills::lock_config_file(&lock, "Grok configuration is busy; registration deferred")?;
     let path = home.join("config.toml");
     let metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
@@ -115,27 +116,6 @@ pub(super) fn register(home: &Path, browser_host: Option<&BrowserHostConfig>) ->
     }
     temporary.persist(&path).map_err(|error| error.error)?;
     Ok(true)
-}
-
-// Share Grok's config-writer lock; a separate Horizon-only lock would still
-// race with the provider's own settings writes. Keep the stable lock inode.
-fn lock_config(file: &fs::File) -> io::Result<()> {
-    let started = Instant::now();
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(()),
-            Err(TryLockError::WouldBlock) if started.elapsed() < Duration::from_secs(1) => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(TryLockError::WouldBlock) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    "Grok configuration is busy; registration deferred",
-                ));
-            }
-            Err(TryLockError::Error(error)) => return Err(error),
-        }
-    }
 }
 
 fn append_registration(original: &str, browser_host: Option<&BrowserHostConfig>) -> io::Result<Option<String>> {
@@ -239,27 +219,7 @@ fn is_browser_mcp_args(item: &Item) -> bool {
         };
         values.push(text);
     }
-    let Some((&"--browser-mcp", mut rest)) = values.split_first() else {
-        return false;
-    };
-    let mut remote = false;
-    let mut profile = false;
-    while let Some((flag, tail)) = rest.split_first() {
-        let Some((value, tail)) = tail.split_first() else {
-            return false;
-        };
-        match (*flag, remote, profile) {
-            ("--remote", false, _) => remote = true,
-            ("--profile", true, false) => profile = true,
-            _ => return false,
-        }
-        // A value that `ssh` reads as an option is no value of the entry.
-        if value.is_empty() || value.starts_with('-') {
-            return false;
-        }
-        rest = tail;
-    }
-    true
+    super::mcp_skills::is_browser_mcp_args(&values)
 }
 
 fn parse(text: &str) -> io::Result<DocumentMut> {

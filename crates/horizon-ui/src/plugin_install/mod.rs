@@ -9,6 +9,7 @@ use horizon_core::{
     user_home_dir,
 };
 
+mod agy_mcp;
 mod grok_mcp;
 mod mcp_skills;
 mod user_skills;
@@ -279,6 +280,7 @@ pub(crate) struct AgentPluginHostLease {
     lock_path: PathBuf,
     lock_file: Option<std::fs::File>,
     skill_roots: Vec<SkillRootLease>,
+    agy_mcp_bound: bool,
 }
 
 impl AgentPluginHostLease {
@@ -309,6 +311,7 @@ impl AgentPluginHostLease {
             lock_path,
             lock_file: Some(lock_file),
             skill_roots: Vec::new(),
+            agy_mcp_bound: false,
         })
     }
 
@@ -409,6 +412,21 @@ impl AgentPluginHostLease {
         );
     }
 
+    fn bind_agy(&mut self, agy_root: &Path, entry: AgentMcpEntry<'_>) {
+        let Some(host_id) = self.host_dir.file_name().map(std::ffi::OsStr::to_os_string) else {
+            return;
+        };
+        let mcp_bound = match agy_mcp::register(agy_root, entry.command, entry.browser_host) {
+            Ok(_) => true,
+            Err(error) => {
+                tracing::warn!(%error, "Agy browser integration unavailable; preserving existing settings");
+                false
+            }
+        };
+        self.agy_mcp_bound = mcp_bound;
+        agy_mcp::bind_skills(&mut self.skill_roots, agy_root, &host_id, mcp_bound);
+    }
+
     fn covers_skill_dir(&self, skill_dir: &Path) -> bool {
         self.skill_roots.iter().any(|root| root.covers_skill_dir(skill_dir))
     }
@@ -447,6 +465,14 @@ struct AgentMcpEntry<'a> {
     browser_host: Option<&'a BrowserHostConfig>,
 }
 
+#[derive(Clone, Copy, Default)]
+struct AgentHomes<'a> {
+    user: Option<&'a Path>,
+    grok: Option<&'a Path>,
+    codex: Option<&'a Path>,
+    agy_config: Option<&'a Path>,
+}
+
 /// The remote browser host that the settings name, or `None` when the agents of
 /// this Horizon use the browser of this computer.
 ///
@@ -464,7 +490,17 @@ pub(crate) fn install_agent_plugins(
     let user_home = user_home_dir();
     let grok_home = grok_home_dir();
     let codex_home = codex_home_dir();
+    let homes = AgentHomes {
+        user: user_home.as_deref(),
+        grok: grok_home.as_deref(),
+        codex: codex_home.as_deref(),
+        agy_config: None,
+    };
     let mcp_command = browser_mcp_executable().unwrap_or_else(|| PathBuf::from("horizon"));
+    let entry = AgentMcpEntry {
+        command: &mcp_command,
+        browser_host,
+    };
     let host_dir = horizon_home.agent_plugin_host_dir(manifest::host_instance());
     let claude_plugin_dir = horizon_home.claude_plugin_dir_for_host(manifest::host_instance());
     let mut lease = match AgentPluginHostLease::acquire(host_dir.clone()) {
@@ -477,25 +513,23 @@ pub(crate) fn install_agent_plugins(
     if let Err(error) = work_hooks::install(&horizon_home.agent_work_plugin_dir_for_host(manifest::host_instance())) {
         tracing::warn!(%error, "work resume hooks unavailable");
     }
-    let user_skill_dirs = user_skill_lease_dirs(user_home.as_deref(), codex_home.as_deref());
-    let extra_cleanup = user_skill_cleanup_dirs(user_home.as_deref(), grok_home.as_deref(), codex_home.as_deref());
+    let user_skill_dirs = user_skill_lease_dirs(homes.user, homes.codex);
+    let extra_cleanup = user_skill_cleanup_dirs(homes);
     if let Err(error) = lease.bind_user_skills_with_cleanup(&user_skill_dirs, &extra_cleanup) {
         tracing::warn!(%error, "failed to bind Horizon skill root leases");
     }
-    let retired_cloud_dirs =
-        retired_cloud_skill_cleanup_dirs(user_home.as_deref(), grok_home.as_deref(), codex_home.as_deref());
+    let retired_cloud_dirs = retired_cloud_skill_cleanup_dirs(homes);
     if let Err(error) = lease.bind_guarded_cleanup_skills(&retired_cloud_dirs, mcp_skills::validate_retired_cloud_skill)
     {
         tracing::warn!(%error, "failed to bind retired cloud skill cleanup");
     }
-    let retired_speech_dirs =
-        retired_speech_skill_cleanup_dirs(user_home.as_deref(), grok_home.as_deref(), codex_home.as_deref());
+    let retired_speech_dirs = retired_speech_skill_cleanup_dirs(homes);
     if let Err(error) =
         lease.bind_guarded_cleanup_skills(&retired_speech_dirs, mcp_skills::validate_retired_speech_skill)
     {
         tracing::warn!(%error, "failed to bind retired speech skill cleanup");
     }
-    if let Some(root) = provider_home(grok_home.as_deref(), user_home.as_deref(), ".grok") {
+    if let Some(root) = provider_home(homes.grok, homes.user, ".grok") {
         match grok_mcp::bind_browser_skill(&root, manifest::host_instance().as_ref(), browser_host) {
             Ok(roots) => {
                 lease.skill_roots.extend(roots);
@@ -507,18 +541,10 @@ pub(crate) fn install_agent_plugins(
             }
         }
     }
-    sync_leased_user_skills(
-        &lease,
-        horizon_home,
-        &claude_plugin_dir,
-        user_home.as_deref(),
-        grok_home.as_deref(),
-        codex_home.as_deref(),
-        AgentMcpEntry {
-            command: &mcp_command,
-            browser_host,
-        },
-    );
+    if let Some(root) = agy_mcp::config_dir(homes.agy_config, homes.user) {
+        lease.bind_agy(&root, entry);
+    }
+    sync_leased_user_skills(&lease, horizon_home, &claude_plugin_dir, homes, entry);
 
     match prune_stale_agent_plugin_hosts(&host_dir) {
         Ok(pruned_hosts) if pruned_hosts > 0 => {
@@ -551,25 +577,15 @@ fn sync_leased_user_skills(
     lease: &AgentPluginHostLease,
     horizon_home: &HorizonHome,
     claude_plugin_dir: &Path,
-    user_home: Option<&Path>,
-    grok_home: Option<&Path>,
-    codex_home: Option<&Path>,
+    homes: AgentHomes<'_>,
     entry: AgentMcpEntry<'_>,
 ) {
-    if let Some(home) = user_home {
+    if let Some(home) = homes.user {
         for dir in abandoned_user_skill_dirs(home) {
             remove_horizon_skill_dir(&dir);
         }
     }
-    match install_agent_plugins_impl(
-        horizon_home,
-        claude_plugin_dir,
-        user_home,
-        grok_home,
-        codex_home,
-        entry,
-        Some(lease),
-    ) {
+    match install_agent_plugins_impl(horizon_home, claude_plugin_dir, homes, entry, Some(lease)) {
         Ok(updated_files) if updated_files > 0 => {
             tracing::info!(updated_files, "synced embedded Horizon agent plugins");
         }
@@ -645,9 +661,7 @@ fn prune_stale_agent_plugin_hosts(current_instance_dir: &Path) -> std::io::Resul
 fn install_agent_plugins_impl(
     horizon_home: &HorizonHome,
     claude_plugin_dir: &Path,
-    user_home: Option<&Path>,
-    grok_home: Option<&Path>,
-    codex_home: Option<&Path>,
+    homes: AgentHomes<'_>,
     entry: AgentMcpEntry<'_>,
     lease: Option<&AgentPluginHostLease>,
 ) -> std::io::Result<usize> {
@@ -667,7 +681,7 @@ fn install_agent_plugins_impl(
         updated_files += sync_plugin_files(&horizon_home.codex_integrations_dir().join(skill), files)?;
     }
 
-    if let Some(grok_root) = provider_home(grok_home, user_home, ".grok") {
+    if let Some(grok_root) = provider_home(homes.grok, homes.user, ".grok") {
         let browser_dir = grok_root.join("skills").join(HORIZON_BROWSER_SKILL);
         if skill_dir_is_leased(lease, &browser_dir) {
             match grok_mcp::register(&grok_root, entry.browser_host) {
@@ -687,7 +701,10 @@ fn install_agent_plugins_impl(
             }
         }
     }
-    if let Some(codex_root) = provider_home(codex_home, user_home, ".codex") {
+    if let Some(agy_root) = agy_mcp::config_dir(homes.agy_config, homes.user) {
+        updated_files += agy_mcp::sync(&agy_root, entry.command, entry.browser_host, lease)?;
+    }
+    if let Some(codex_root) = provider_home(homes.codex, homes.user, ".codex") {
         let browser_dir = codex_root.join("skills").join(HORIZON_BROWSER_SKILL);
         if skill_dir_is_leased(lease, &browser_dir) {
             updated_files += sync_plugin_files(&browser_dir, BROWSER_SKILL_FILES)?;
@@ -718,22 +735,25 @@ fn user_skill_lease_dirs(user_home: Option<&Path>, codex_home: Option<&Path>) ->
     dirs
 }
 
-fn user_skill_cleanup_dirs(
-    user_home: Option<&Path>,
-    grok_home: Option<&Path>,
-    codex_home: Option<&Path>,
-) -> Vec<PathBuf> {
-    let mut dirs = user_home.map(abandoned_user_skill_dirs).unwrap_or_default();
-    if let Some(home) = user_home {
+fn user_skill_cleanup_dirs(homes: AgentHomes<'_>) -> Vec<PathBuf> {
+    let mut dirs = homes.user.map(abandoned_user_skill_dirs).unwrap_or_default();
+    if let Some(home) = homes.user {
         for skill_root in RETIRED_NOTIFY_SKILL_ROOTS {
             dirs.push(user_skill_dir(home, skill_root, RETIRED_NOTIFY_SKILL));
         }
     }
-    if let Some(root) = provider_home(grok_home, user_home, ".grok") {
+    if let Some(root) = provider_home(homes.grok, homes.user, ".grok") {
         dirs.push(root.join("skills").join(RETIRED_NOTIFY_SKILL));
         dirs.push(root.join("skills").join(RETIRED_APP_TESTING_SKILL));
     }
-    if let Some(root) = provider_home(codex_home, user_home, ".codex") {
+    if let Some(root) = provider_home(homes.codex, homes.user, ".codex") {
+        dirs.push(root.join("skills").join(RETIRED_NOTIFY_SKILL));
+        dirs.push(root.join("skills").join(RETIRED_OFFLOAD_SKILL));
+        dirs.push(root.join("skills").join(RETIRED_APP_TESTING_SKILL));
+    }
+    if let Some(root) =
+        agy_mcp::config_dir(homes.agy_config, homes.user).filter(|root| agy_mcp::can_manage_skills_under(root))
+    {
         dirs.push(root.join("skills").join(RETIRED_NOTIFY_SKILL));
         dirs.push(root.join("skills").join(RETIRED_OFFLOAD_SKILL));
         dirs.push(root.join("skills").join(RETIRED_APP_TESTING_SKILL));
@@ -741,17 +761,20 @@ fn user_skill_cleanup_dirs(
     dirs
 }
 
-fn retired_guarded_skill_cleanup_dirs(
-    skill_name: &str,
-    user_home: Option<&Path>,
-    grok_home: Option<&Path>,
-    codex_home: Option<&Path>,
-) -> Vec<PathBuf> {
+fn retired_guarded_skill_cleanup_dirs(skill_name: &str, homes: AgentHomes<'_>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(root) = provider_home(grok_home, user_home, ".grok") {
+    if let Some(root) = provider_home(homes.grok, homes.user, ".grok") {
         dirs.push(root.join("skills").join(skill_name));
     }
-    if let Some(root) = provider_home(codex_home, user_home, ".codex") {
+    if let Some(root) = provider_home(homes.codex, homes.user, ".codex") {
+        let dir = root.join("skills").join(skill_name);
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    if let Some(root) =
+        agy_mcp::config_dir(homes.agy_config, homes.user).filter(|root| agy_mcp::can_manage_skills_under(root))
+    {
         let dir = root.join("skills").join(skill_name);
         if !dirs.contains(&dir) {
             dirs.push(dir);
@@ -760,20 +783,12 @@ fn retired_guarded_skill_cleanup_dirs(
     dirs
 }
 
-fn retired_cloud_skill_cleanup_dirs(
-    user_home: Option<&Path>,
-    grok_home: Option<&Path>,
-    codex_home: Option<&Path>,
-) -> Vec<PathBuf> {
-    retired_guarded_skill_cleanup_dirs(RETIRED_CLOUD_SKILL, user_home, grok_home, codex_home)
+fn retired_cloud_skill_cleanup_dirs(homes: AgentHomes<'_>) -> Vec<PathBuf> {
+    retired_guarded_skill_cleanup_dirs(RETIRED_CLOUD_SKILL, homes)
 }
 
-fn retired_speech_skill_cleanup_dirs(
-    user_home: Option<&Path>,
-    grok_home: Option<&Path>,
-    codex_home: Option<&Path>,
-) -> Vec<PathBuf> {
-    retired_guarded_skill_cleanup_dirs(RETIRED_SPEECH_SKILL, user_home, grok_home, codex_home)
+fn retired_speech_skill_cleanup_dirs(homes: AgentHomes<'_>) -> Vec<PathBuf> {
+    retired_guarded_skill_cleanup_dirs(RETIRED_SPEECH_SKILL, homes)
 }
 
 fn abandoned_user_skill_dirs(home: &Path) -> Vec<PathBuf> {
@@ -856,12 +871,13 @@ mod tests {
     use horizon_core::HorizonHome;
 
     use super::{
-        AgentMcpEntry, AgentPluginHostLease, BROWSER_SKILL_FILES, CAST_SKILL_FILES, DEVICE_SKILL_FILES, EmbeddedFile,
-        HORIZON_BROWSER_SKILL, HORIZON_CAST_SKILL, HORIZON_DEVICE_SKILL, HORIZON_MACHINES_SKILL, HORIZON_MOBILE_SKILL,
-        MACHINES_SKILL_FILES, MOBILE_SKILL_FILES, RETIRED_NOTIFY_SKILL, RETIRED_NOTIFY_SKILL_ROOTS,
-        RETIRED_SPEECH_SKILL, abandoned_user_skill_dirs, agent_plugin_host_lock_path, claude_mcp_config,
-        install_agent_plugins_impl, open_lock_file, prune_stale_agent_plugin_hosts, sync_file_if_changed,
-        sync_leased_user_skills, sync_plugin_files, user_skill_cleanup_dirs, user_skill_dir, user_skill_lease_dirs,
+        AgentHomes, AgentMcpEntry, AgentPluginHostLease, BROWSER_SKILL_FILES, CAST_SKILL_FILES, DEVICE_SKILL_FILES,
+        EmbeddedFile, HORIZON_BROWSER_SKILL, HORIZON_CAST_SKILL, HORIZON_DEVICE_SKILL, HORIZON_MACHINES_SKILL,
+        HORIZON_MOBILE_SKILL, MACHINES_SKILL_FILES, MOBILE_SKILL_FILES, RETIRED_NOTIFY_SKILL,
+        RETIRED_NOTIFY_SKILL_ROOTS, RETIRED_SPEECH_SKILL, abandoned_user_skill_dirs, agent_plugin_host_lock_path,
+        claude_mcp_config, install_agent_plugins_impl, open_lock_file, prune_stale_agent_plugin_hosts,
+        sync_file_if_changed, sync_leased_user_skills, sync_plugin_files, user_skill_cleanup_dirs, user_skill_dir,
+        user_skill_lease_dirs,
     };
 
     fn write_skill_dir(path: &Path, body: &str) {
@@ -898,6 +914,7 @@ mod tests {
         assert!(!dirs.contains(&home.join(".kilocode/skills/horizon-browser")));
         assert!(!dirs.contains(&home.join(".kilocode/skills/horizon-device")));
         assert!(!dirs.contains(&home.join(".grok/skills/horizon-browser")));
+        assert!(!dirs.contains(&home.join(".gemini/config/skills/horizon-browser")));
         assert!(abandoned.contains(&home.join(".agents/skills/horizon-browser")));
         assert!(abandoned.contains(&home.join(".kilocode/skills/horizon-browser")));
     }
@@ -906,8 +923,14 @@ mod tests {
     fn retired_notify_skill_is_cleanup_only_in_every_former_home() {
         let home = Path::new("/tmp/horizon-user");
         let grok = Path::new("/tmp/custom-grok");
+        let agy = Path::new("/tmp/custom-agy");
         let dirs = user_skill_lease_dirs(Some(home), None);
-        let cleanup = user_skill_cleanup_dirs(Some(home), Some(grok), None);
+        let cleanup = user_skill_cleanup_dirs(AgentHomes {
+            user: Some(home),
+            grok: Some(grok),
+            codex: None,
+            agy_config: Some(agy),
+        });
 
         for skill_root in RETIRED_NOTIFY_SKILL_ROOTS {
             let retired = user_skill_dir(home, skill_root, RETIRED_NOTIFY_SKILL);
@@ -915,6 +938,7 @@ mod tests {
             assert!(!dirs.contains(&retired), "{}", retired.display());
         }
         assert!(cleanup.contains(&grok.join("skills/horizon-notify")));
+        assert!(cleanup.contains(&agy.join("skills/horizon-notify")));
         assert!(cleanup.contains(&home.join(".codex/skills/horizon-notify")));
         assert!(!dirs.contains(&home.join(".codex/skills/horizon-notify")));
     }
@@ -1055,11 +1079,23 @@ mod tests {
             CAST_SKILL_FILES[1].content,
         );
         assert_installed_skill(
+            &user_home.join(".gemini/config/skills/horizon-cast/SKILL.md"),
+            CAST_SKILL_FILES[0].content,
+        );
+        assert_installed_skill(
+            &user_home.join(".gemini/config/skills/horizon-cast/references/casting.md"),
+            CAST_SKILL_FILES[1].content,
+        );
+        assert_installed_skill(
             &user_home.join(".codex/skills/horizon-device/SKILL.md"),
             DEVICE_SKILL_FILES[0].content,
         );
         assert_installed_skill(
             &user_home.join(".grok/skills/horizon-device/SKILL.md"),
+            DEVICE_SKILL_FILES[0].content,
+        );
+        assert_installed_skill(
+            &user_home.join(".gemini/config/skills/horizon-device/SKILL.md"),
             DEVICE_SKILL_FILES[0].content,
         );
         assert!(
@@ -1113,6 +1149,14 @@ mod tests {
             &user_home.join(".grok/skills/horizon-mobile/scripts/mobile_session.py"),
             MOBILE_SKILL_FILES[4].content,
         );
+        assert_installed_skill(
+            &user_home.join(".gemini/config/skills/horizon-mobile/SKILL.md"),
+            MOBILE_SKILL_FILES[0].content,
+        );
+        assert_installed_skill(
+            &user_home.join(".gemini/config/skills/horizon-mobile/scripts/mobile_session.py"),
+            MOBILE_SKILL_FILES[4].content,
+        );
         assert!(
             horizon_home
                 .codex_integrations_dir()
@@ -1141,6 +1185,14 @@ mod tests {
         assert_installed_skill(
             &user_home.join(".grok/skills/horizon-machines/SKILL.md"),
             MACHINES_SKILL_FILES[0].content,
+        );
+        assert_installed_skill(
+            &user_home.join(".gemini/config/skills/horizon-machines/SKILL.md"),
+            MACHINES_SKILL_FILES[0].content,
+        );
+        assert_installed_skill(
+            &user_home.join(".gemini/config/skills/horizon-machines/references/runpod.md"),
+            MACHINES_SKILL_FILES[5].content,
         );
         assert!(
             horizon_home
@@ -1171,9 +1223,10 @@ mod tests {
         let updated = install_agent_plugins_impl(
             &horizon_home,
             &claude_plugin_dir,
-            Some(&user_home),
-            None,
-            None,
+            AgentHomes {
+                user: Some(&user_home),
+                ..AgentHomes::default()
+            },
             AgentMcpEntry {
                 command: Path::new("/opt/horizon"),
                 browser_host: None,
@@ -1190,9 +1243,14 @@ mod tests {
             );
         }
         assert!(!user_home.join(".grok/skills/horizon-notify").exists());
+        assert!(!user_home.join(".gemini/config/skills/horizon-notify").exists());
         assert!(!user_home.join(".codex/skills/horizon-notify").exists());
         assert_installed_skill(
             &user_home.join(".codex/skills/horizon-browser/SKILL.md"),
+            BROWSER_SKILL_FILES[0].content,
+        );
+        assert_installed_skill(
+            &user_home.join(".gemini/config/skills/horizon-browser/SKILL.md"),
             BROWSER_SKILL_FILES[0].content,
         );
         assert_skill_absent(
@@ -1234,6 +1292,10 @@ mod tests {
         assert!(mcp_config.contains("/opt/horizon"));
         assert!(mcp_config.contains("--browser-mcp"));
         assert!(mcp_config.contains("3660000"));
+        let agy_mcp_config = std::fs::read_to_string(user_home.join(".gemini/config/mcp_config.json"))
+            .expect("Agy MCP config should be installed");
+        assert!(agy_mcp_config.contains("/opt/horizon"));
+        assert!(agy_mcp_config.contains("--browser-mcp"));
     }
 
     #[test]
@@ -1255,9 +1317,10 @@ mod tests {
             &lease,
             &horizon_home,
             &claude_plugin_dir,
-            Some(&user_home),
-            None,
-            None,
+            AgentHomes {
+                user: Some(&user_home),
+                ..AgentHomes::default()
+            },
             AgentMcpEntry {
                 command: Path::new("/opt/horizon"),
                 browser_host: None,
@@ -1271,19 +1334,23 @@ mod tests {
     }
 
     #[test]
-    fn install_agent_plugins_honors_grok_home_override() {
+    fn install_agent_plugins_honors_grok_and_agy_home_overrides() {
         let temp = tempfile::tempdir().expect("temp dir");
         let horizon_home = HorizonHome::from_root(temp.path().join(".horizon"));
         let user_home = temp.path().join("user-home");
         let grok_home = temp.path().join("custom-grok");
+        let agy_home = temp.path().join("custom-agy");
         let claude_plugin_dir = horizon_home.claude_plugin_dir_for_host("host-a");
 
         install_agent_plugins_impl(
             &horizon_home,
             &claude_plugin_dir,
-            Some(&user_home),
-            Some(&grok_home),
-            None,
+            AgentHomes {
+                user: Some(&user_home),
+                grok: Some(&grok_home),
+                codex: None,
+                agy_config: Some(&agy_home),
+            },
             AgentMcpEntry {
                 command: Path::new("/opt/horizon"),
                 browser_host: None,
@@ -1301,6 +1368,16 @@ mod tests {
             !user_home.join(".grok/skills/horizon-browser/SKILL.md").exists(),
             "GROK_HOME must replace ~/.grok for the browser skill rather than writing both"
         );
+        assert_eq!(
+            std::fs::read_to_string(agy_home.join("skills/horizon-machines/SKILL.md"))
+                .expect("machines skill should be installed under Agy config override"),
+            MACHINES_SKILL_FILES[0].content,
+        );
+        assert!(agy_home.join("mcp_config.json").is_file());
+        assert!(
+            !user_home.join(".gemini/config").exists(),
+            "Agy config override must replace ~/.gemini/config rather than writing both"
+        );
     }
 
     #[test]
@@ -1313,9 +1390,7 @@ mod tests {
         install_agent_plugins_impl(
             &horizon_home,
             &first_plugin_dir,
-            None,
-            None,
-            None,
+            AgentHomes::default(),
             AgentMcpEntry {
                 command: Path::new("/opt/horizon-a"),
                 browser_host: None,
@@ -1326,9 +1401,7 @@ mod tests {
         install_agent_plugins_impl(
             &horizon_home,
             &second_plugin_dir,
-            None,
-            None,
-            None,
+            AgentHomes::default(),
             AgentMcpEntry {
                 command: Path::new("/opt/horizon-b"),
                 browser_host: None,
@@ -1444,9 +1517,10 @@ mod tests {
             &lease,
             &horizon_home,
             &claude_plugin_dir,
-            Some(&user_home),
-            None,
-            None,
+            AgentHomes {
+                user: Some(&user_home),
+                ..AgentHomes::default()
+            },
             AgentMcpEntry {
                 command: Path::new("/opt/horizon"),
                 browser_host: None,
