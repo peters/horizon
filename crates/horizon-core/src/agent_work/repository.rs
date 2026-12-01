@@ -1,8 +1,8 @@
 use std::fmt::Write;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Result, Seek, SeekFrom};
+use std::io::{Read, Result, Seek, SeekFrom};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use git2::{Repository, RepositoryState, StatusOptions};
 use serde_json::Value;
@@ -159,61 +159,131 @@ pub fn resolve_thread_git_facts(
     ThreadGitFacts { branch, pull_request }
 }
 
-const JSONL_HEAD_BYTES: u64 = 64 * 1024;
-const JSONL_TAIL_BYTES: u64 = 64 * 1024;
-const JSONL_LINE_LIMIT: usize = 64;
+pub const MAX_JSONL_LINE_BYTES: usize = 64 * 1024;
+pub const MAX_JSONL_SCAN_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Reads structured Git branch and pull-request metadata from a bounded head
-/// and tail window of a regular `.jsonl` session transcript file.
+#[cfg(unix)]
+type FileIdentity = (u64, u64);
+#[cfg(not(unix))]
+type FileIdentity = ();
+
+#[cfg(unix)]
+fn file_identity(meta: &fs::Metadata) -> FileIdentity {
+    use std::os::unix::fs::MetadataExt;
+    (meta.dev(), meta.ino())
+}
+
+#[cfg(not(unix))]
+fn file_identity(_meta: &fs::Metadata) -> FileIdentity {}
+
+/// Per-file incremental scan state for a `.jsonl` session transcript, preserving
+/// accumulated branch and pull-request metadata across file growths while reading
+/// only newly appended bytes on each poll.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct JsonlGitScanState {
+    file_id: Option<FileIdentity>,
+    caught_up_stamp: Option<(u64, Option<SystemTime>)>,
+    pub(super) offset: u64,
+    pub(super) last_scanned_bytes: u64,
+    facts: RawSessionGitFacts,
+}
+
+/// Incrementally scans structured Git branch and pull-request metadata from a
+/// regular `.jsonl` session transcript file, resuming from `state.offset` and
+/// capping each poll with `Read::take(MAX_JSONL_SCAN_BYTES)`.
 #[must_use]
-pub(super) fn read_jsonl_git_facts(path: &Path) -> RawSessionGitFacts {
-    let mut facts = RawSessionGitFacts::default();
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return facts;
-    };
+pub(super) fn scan_jsonl_git_facts(path: &Path, state: &mut JsonlGitScanState) -> Option<RawSessionGitFacts> {
+    state.last_scanned_bytes = 0;
+    let meta = fs::symlink_metadata(path).ok()?;
     if !meta.file_type().is_file() {
-        return facts;
+        return None;
     }
-    let Ok(mut file) = fs::File::open(path) else {
-        return facts;
-    };
-    let Ok(opened_meta) = file.metadata() else {
-        return facts;
-    };
+    let pre_id = file_identity(&meta);
+    let pre_stamp = (meta.len(), meta.modified().ok());
+    if state.file_id == Some(pre_id) && state.caught_up_stamp == Some(pre_stamp) {
+        return Some(state.facts.clone());
+    }
+    let mut file = fs::File::open(path).ok()?;
+    let opened_meta = file.metadata().ok()?;
     if !opened_meta.is_file() {
-        return facts;
+        return None;
     }
-    let mut reader = BufReader::new((&file).take(JSONL_HEAD_BYTES));
-    let mut buf = Vec::new();
-    let mut head_lines = 0usize;
-    while head_lines < JSONL_LINE_LIMIT {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
-                apply_jsonl_git_line(&mut facts, String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']));
-                head_lines += 1;
-            }
-        }
+    let opened_id = file_identity(&opened_meta);
+    let opened_len = opened_meta.len();
+    let opened_stamp = (opened_len, opened_meta.modified().ok());
+    if state.file_id != Some(opened_id) || opened_len < state.offset {
+        *state = JsonlGitScanState {
+            file_id: Some(opened_id),
+            ..JsonlGitScanState::default()
+        };
     }
-    if opened_meta.len() > JSONL_HEAD_BYTES || head_lines >= JSONL_LINE_LIMIT {
-        let start = opened_meta.len().saturating_sub(JSONL_TAIL_BYTES);
-        if file.seek(SeekFrom::Start(start)).is_ok() {
-            let mut tail = Vec::new();
-            if (&mut file).take(JSONL_TAIL_BYTES).read_to_end(&mut tail).is_ok() {
-                let text = String::from_utf8_lossy(&tail);
-                let mut lines: Vec<&str> = text.lines().collect();
-                if start > 0 && !lines.is_empty() {
-                    lines.remove(0);
+    if state.offset > 0 && file.seek(SeekFrom::Start(state.offset)).is_err() {
+        return Some(state.facts.clone());
+    }
+    let reached_eof = scan_jsonl_from_offset(&mut file, state);
+    state.caught_up_stamp = reached_eof.then_some(opened_stamp);
+    Some(state.facts.clone())
+}
+
+fn scan_jsonl_from_offset(file: &mut fs::File, state: &mut JsonlGitScanState) -> bool {
+    let start_offset = state.offset;
+    let mut bounded = file.take(MAX_JSONL_SCAN_BYTES);
+    let mut chunk = [0u8; 8192];
+    let mut line_buf: Vec<u8> = Vec::new();
+    let mut oversized = false;
+    let mut cursor = start_offset;
+    let reached_eof = loop {
+        match bounded.read(&mut chunk) {
+            Ok(0) => break bounded.limit() > 0,
+            Ok(n) => {
+                for piece in chunk[..n].split_inclusive(|&b| b == b'\n') {
+                    cursor = cursor.saturating_add(u64::try_from(piece.len()).unwrap_or(0));
+                    if let Some(body) = piece.strip_suffix(b"\n") {
+                        if !oversized {
+                            if line_buf.is_empty() {
+                                if body.len() <= MAX_JSONL_LINE_BYTES {
+                                    inspect_jsonl_bytes(&mut state.facts, body);
+                                }
+                            } else if line_buf.len() + body.len() <= MAX_JSONL_LINE_BYTES {
+                                line_buf.extend_from_slice(body);
+                                inspect_jsonl_bytes(&mut state.facts, &line_buf);
+                            }
+                        }
+                        line_buf.clear();
+                        oversized = false;
+                        state.offset = cursor;
+                    } else if !oversized {
+                        if line_buf.len() + piece.len() <= MAX_JSONL_LINE_BYTES {
+                            line_buf.extend_from_slice(piece);
+                        } else {
+                            line_buf.clear();
+                            oversized = true;
+                        }
+                    }
                 }
-                let from = lines.len().saturating_sub(JSONL_LINE_LIMIT);
-                for line in &lines[from..] {
-                    apply_jsonl_git_line(&mut facts, line);
-                }
             }
+            Err(_) => break false,
         }
+    };
+    if reached_eof && !oversized && !line_buf.is_empty() {
+        inspect_jsonl_bytes(&mut state.facts, &line_buf);
     }
-    facts
+    state.last_scanned_bytes = cursor.saturating_sub(start_offset);
+    reached_eof
+}
+
+fn inspect_jsonl_bytes(facts: &mut RawSessionGitFacts, raw: &[u8]) {
+    let trimmed = raw.strip_suffix(b"\r").unwrap_or(raw);
+    if !line_may_contain_git_facts(trimmed) {
+        return;
+    }
+    apply_jsonl_git_line(facts, &String::from_utf8_lossy(trimmed));
+}
+
+fn line_may_contain_git_facts(bytes: &[u8]) -> bool {
+    [b"ranch".as_slice(), b"RefName", b"pr", b"pull_request"]
+        .iter()
+        .any(|needle| bytes.windows(needle.len()).any(|w| w == *needle))
 }
 
 fn apply_jsonl_git_line(facts: &mut RawSessionGitFacts, line: &str) {
@@ -493,29 +563,88 @@ mod tests {
             branch: Some("feat/new".into()),
             pull_request: Some((199, Some("feat/new".into()))),
         };
-        // Same branch -> ledger PR #142 wins.
+        for (active, expected_pr) in [
+            ("feat/old", Some("PR #142")),
+            ("feat/new", Some("PR #199")),
+            ("main", None),
+        ] {
+            let resolved = resolve_thread_git_facts(Some(active), &ledger, &session);
+            assert_eq!(
+                (resolved.branch.as_deref(), resolved.pull_request.as_deref()),
+                (Some(active), expected_pr)
+            );
+        }
+    }
+
+    #[test]
+    fn scan_jsonl_git_facts_preserves_pr_across_large_appends_cold_starts_and_resets() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let tx = dir.path().join("session.jsonl");
+        let mut content = String::new();
+        for idx in 1..200 {
+            let _ = writeln!(content, "{{\"type\":\"user\",\"seq\":{idx},\"gitBranch\":\"feat/x\"}}");
+        }
+        let _ = writeln!(
+            content,
+            "{{\"type\":\"pr-link\",\"prNumber\":142,\"prUrl\":\"https://github.com/peters/horizon/pull/142\"}}"
+        );
+        fs::write(&tx, &content).expect("initial write");
+        let initial_len = u64::try_from(content.len()).expect("len");
+
+        let mut state = JsonlGitScanState::default();
+        let first = scan_jsonl_git_facts(&tx, &mut state).expect("first scan");
         assert_eq!(
-            resolve_thread_git_facts(Some("feat/old"), &ledger, &session),
-            ThreadGitFacts {
-                branch: Some("feat/old".into()),
-                pull_request: Some("PR #142".into()),
+            first,
+            RawSessionGitFacts {
+                branch: Some("feat/x".into()),
+                pull_request: Some((142, Some("feat/x".into()))),
             }
         );
-        // Folder switched to feat/new -> stale ledger PR #142 dropped, matching session PR #199 shown.
-        assert_eq!(
-            resolve_thread_git_facts(Some("feat/new"), &ledger, &session),
-            ThreadGitFacts {
-                branch: Some("feat/new".into()),
-                pull_request: Some("PR #199".into()),
-            }
+        assert_eq!(state.offset, initial_len);
+        assert_eq!(state.last_scanned_bytes, initial_len);
+
+        // Unchanged poll hits stamp cache with zero bytes read.
+        let cached = scan_jsonl_git_facts(&tx, &mut state).expect("cached scan");
+        assert_eq!(cached, first);
+        assert_eq!(state.last_scanned_bytes, 0);
+
+        // Append > 64 KiB of review-fix tool output plus an oversized > 64 KiB single line.
+        let mut tail = String::new();
+        let chunk_payload = "a".repeat(1024);
+        for seq in 0..96 {
+            let _ = writeln!(
+                tail,
+                "{{\"type\":\"tool_result\",\"seq\":{seq},\"output\":\"{chunk_payload}\"}}"
+            );
+        }
+        let _ = writeln!(
+            tail,
+            "{{\"type\":\"tool_result\",\"huge\":\"{}\"}}",
+            "b".repeat(MAX_JSONL_LINE_BYTES + 4096)
         );
-        // Folder switched to main -> neither stale PR applies.
-        assert_eq!(
-            resolve_thread_git_facts(Some("main"), &ledger, &session),
-            ThreadGitFacts {
-                branch: Some("main".into()),
-                pull_request: None,
-            }
-        );
+        let _ = writeln!(tail, "{{\"type\":\"assistant\",\"gitBranch\":\"feat/x\"}}");
+        let appended_len = u64::try_from(tail.len()).expect("tail len");
+        assert!(appended_len > 160 * 1024);
+        {
+            use std::io::Write as _;
+            let mut f = fs::OpenOptions::new().append(true).open(&tx).expect("append open");
+            f.write_all(tail.as_bytes()).expect("append write");
+        }
+
+        // Incremental poll scans ONLY newly appended bytes and preserves PR #142.
+        let after_append = scan_jsonl_git_facts(&tx, &mut state).expect("incremental scan");
+        assert_eq!(state.last_scanned_bytes, appended_len);
+        assert_eq!(state.offset, initial_len + appended_len);
+        assert_eq!(after_append.pull_request, Some((142, Some("feat/x".into()))));
+
+        // Cold-start state on the > 160 KiB file also finds line 200's PR #142.
+        let mut cold_state = JsonlGitScanState::default();
+        let cold = scan_jsonl_git_facts(&tx, &mut cold_state).expect("cold scan");
+        assert_eq!(cold.pull_request, Some((142, Some("feat/x".into()))));
+
+        // Truncating/replacing the file resets offset and drops stale PR #142.
+        fs::write(&tx, "{\"type\":\"user\",\"gitBranch\":\"feat/x\"}\n").expect("truncate");
+        let after_reset = scan_jsonl_git_facts(&tx, &mut state).expect("reset scan");
+        assert_eq!(after_reset.pull_request, None);
     }
 }

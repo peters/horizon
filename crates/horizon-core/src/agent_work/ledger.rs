@@ -721,29 +721,29 @@ mod tests {
     #[test]
     fn ledger_tracks_branch_and_pull_request_without_resetting_state_timestamp_and_clears_on_rollover() {
         let mut ledger = TurnLedger::default();
-        let start: HookEvent = serde_json::from_value(serde_json::json!({
-            "session_id": "session",
-            "prompt_id": "p1",
-            "hook_event_name": "UserPromptSubmit",
-            "gitBranch": "feat/pr-row"
-        }))
+        let start: HookEvent = serde_json::from_str(
+            r#"{"session_id":"session","prompt_id":"p1","hook_event_name":"UserPromptSubmit","gitBranch":"feat/pr-row"}"#,
+        )
         .expect("start");
         ledger.apply(&start, 100);
-        assert_eq!(ledger.state_changed_at_millis, 100);
-        assert_eq!(ledger.branch.as_deref(), Some("feat/pr-row"));
+        assert_eq!(
+            (ledger.state_changed_at_millis, ledger.branch.as_deref()),
+            (100, Some("feat/pr-row"))
+        );
 
-        let post: HookEvent = serde_json::from_value(serde_json::json!({
-            "session_id": "session",
-            "prompt_id": "p1",
-            "hook_event_name": "PostToolUse",
-            "tool_use_id": "t1",
-            "prUrl": "https://github.com/peters/horizon/pull/142"
-        }))
+        let post: HookEvent = serde_json::from_str(
+            r#"{"session_id":"session","prompt_id":"p1","hook_event_name":"PostToolUse","tool_use_id":"t1","prUrl":"https://github.com/peters/horizon/pull/142"}"#,
+        )
         .expect("post");
         ledger.apply(&post, 250);
-        assert_eq!(ledger.state_changed_at_millis, 100);
-        assert_eq!(ledger.pull_request, Some(142));
-        assert_eq!(ledger.pull_request_branch.as_deref(), Some("feat/pr-row"));
+        assert_eq!(
+            (
+                ledger.state_changed_at_millis,
+                ledger.pull_request,
+                ledger.pull_request_branch.as_deref()
+            ),
+            (100, Some(142), Some("feat/pr-row"))
+        );
 
         let mut clear = event("SessionStart", None);
         clear.session_id = "session-2".into();

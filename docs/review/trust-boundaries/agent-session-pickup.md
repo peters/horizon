@@ -73,7 +73,9 @@ inputs cover:
      and `codex::read_session_git_facts` reuse the same Claude, Codex and Pi
      stores on `AttentionWorker` to read structured `gitBranch` and pull-request
      fields (`pr-link`, `prNumber`, `prUrl`) with read-only SQLite queries and
-     `Read::take` bounds, cached by file modification stamps.
+     incremental `Read::take` scans (`MAX_JSONL_SCAN_BYTES` is `16_777_216`
+     bytes per poll, `MAX_JSONL_LINE_BYTES` is `65_536` bytes per line), cached
+     by file modification stamps and byte offsets.
    - Non-interactive sidechain and child transcripts (`!session.interactive`)
      and sessions with a pending deletion (`saved_session_deletion_pending`)
      are excluded in `load_sessions_of_home`.

@@ -10,7 +10,8 @@ use crate::runtime_state::{AgentSessionCatalog, LiveClaudePanelProbe};
 use crate::{Board, PanelId, PanelKind};
 
 use super::repository::{
-    RawSessionGitFacts, ThreadGitFacts, read_folder_branch, read_jsonl_git_facts, resolve_thread_git_facts,
+    JsonlGitScanState, RawSessionGitFacts, ThreadGitFacts, read_folder_branch, resolve_thread_git_facts,
+    scan_jsonl_git_facts,
 };
 use super::{
     ResumePolicy, SuspendRecord, TranscriptSnapshot, TurnLedger, TurnState, WORK_EXECUTABLE_ENV, WORK_KIND_ENV,
@@ -53,10 +54,11 @@ enum CachedTranscriptPath {
 }
 
 /// Worker-side cache of transcript and session-store Git metadata keyed by file
-/// modification stamps so unchanged session stores are not re-parsed on polls.
+/// modification stamps and byte offsets so unchanged stores are not re-parsed
+/// and growing transcripts scan only newly appended bytes.
 #[derive(Default)]
 pub struct SessionFactsCache {
-    jsonl_facts: HashMap<PathBuf, (PathStamp, RawSessionGitFacts)>,
+    jsonl_facts: HashMap<PathBuf, JsonlGitScanState>,
     session_paths: HashMap<(PanelKind, String), CachedTranscriptPath>,
     codex_stamp: Option<(Option<PathStamp>, Option<PathStamp>)>,
     codex_entries: HashMap<String, (RawSessionGitFacts, Option<PathBuf>)>,
@@ -64,18 +66,22 @@ pub struct SessionFactsCache {
 
 impl SessionFactsCache {
     fn read_cached_jsonl(&mut self, path: &Path) -> Option<RawSessionGitFacts> {
-        let stamp = PathStamp::of(path)?;
-        if let Some((cached_stamp, facts)) = self.jsonl_facts.get(path)
-            && *cached_stamp == stamp
+        if let Some(state) = self.jsonl_facts.get_mut(path) {
+            let result = scan_jsonl_git_facts(path, state);
+            if result.is_none() {
+                self.jsonl_facts.remove(path);
+            }
+            return result;
+        }
+        if self.jsonl_facts.len() >= 256
+            && let Some(evict) = self.jsonl_facts.keys().next().cloned()
         {
-            return Some(facts.clone());
+            self.jsonl_facts.remove(&evict);
         }
-        if self.jsonl_facts.len() >= 256 {
-            self.jsonl_facts.clear();
-        }
-        let facts = read_jsonl_git_facts(path);
-        self.jsonl_facts.insert(path.to_path_buf(), (stamp, facts.clone()));
-        Some(facts)
+        let mut state = JsonlGitScanState::default();
+        let result = scan_jsonl_git_facts(path, &mut state)?;
+        self.jsonl_facts.insert(path.to_path_buf(), state);
+        Some(result)
     }
 
     fn read_store_facts(&mut self, home: &Path, kind: PanelKind, session_id: &str) -> RawSessionGitFacts {
@@ -917,75 +923,74 @@ mod tests {
         );
         seed_store_fixtures(&home, claude_sid, codex_sid, pi_sid);
 
+        let mk_target = |id: &str, kind: PanelKind, cwd: Option<PathBuf>, sid: &str| WatchedPanelGitTarget {
+            local_id: id.into(),
+            kind,
+            cwd,
+            session_id: Some(sid.into()),
+            work_owner_token: None,
+        };
+        let mk_facts = |branch: &str, pr: Option<&str>| ThreadGitFacts {
+            branch: Some(branch.into()),
+            pull_request: pr.map(str::to_owned),
+        };
         let targets = vec![
-            WatchedPanelGitTarget {
-                local_id: "p-claude".into(),
-                kind: PanelKind::Claude,
-                cwd: Some(repo_dir.clone()),
-                session_id: Some(claude_sid.into()),
-                work_owner_token: None,
-            },
-            WatchedPanelGitTarget {
-                local_id: "p-codex".into(),
-                kind: PanelKind::Codex,
-                cwd: None,
-                session_id: Some(codex_sid.into()),
-                work_owner_token: None,
-            },
-            WatchedPanelGitTarget {
-                local_id: "p-pi".into(),
-                kind: PanelKind::Pi,
-                cwd: None,
-                session_id: Some(pi_sid.into()),
-                work_owner_token: None,
-            },
+            mk_target("p-claude", PanelKind::Claude, Some(repo_dir.clone()), claude_sid),
+            mk_target("p-codex", PanelKind::Codex, None, codex_sid),
+            mk_target("p-pi", PanelKind::Pi, None, pi_sid),
         ];
 
         let mut cache = SessionFactsCache::default();
         let empty_poll = WatchedAgentPoll::default();
         let first = cache.resolve(&store, Some(&home), &targets, &empty_poll);
-        assert_eq!(
-            first.get("p-claude"),
-            Some(&ThreadGitFacts {
-                branch: Some("feat/pr-142".into()),
-                pull_request: Some("PR #142".into()),
-            })
-        );
+        assert_eq!(first.get("p-claude"), Some(&mk_facts("feat/pr-142", Some("PR #142"))));
         assert_eq!(
             first.get("p-codex"),
-            Some(&ThreadGitFacts {
-                branch: Some("fix/runner-timeout".into()),
-                pull_request: Some("PR #155".into()),
-            })
+            Some(&mk_facts("fix/runner-timeout", Some("PR #155")))
         );
-        assert_eq!(
-            first.get("p-pi"),
-            Some(&ThreadGitFacts {
-                branch: Some("refactor/dock".into()),
-                pull_request: Some("PR #88".into()),
-            })
-        );
+        assert_eq!(first.get("p-pi"), Some(&mk_facts("refactor/dock", Some("PR #88"))));
 
-        // Switching repo HEAD to `main` overrides branch AND drops stale PR #142 from `feat/pr-142`.
         repo.branch("main", &commit, false).expect("main branch");
         repo.set_head("refs/heads/main").expect("checkout main");
-        // Appending a newer PR to Codex rollout.jsonl updates facts without touching state_5.sqlite.
-        std::fs::write(
-            home.join(".codex/rollout.jsonl"),
-            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"00000000-0000-4000-8000-000000000202\",\"git\":{\"branch\":\"fix/runner-timeout\",\"prUrl\":\"https://github.com/peters/horizon/pull/160\"}}}\n",
-        )
-        .expect("update rollout");
+        {
+            use std::io::Write as _;
+            let mut rollout_file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(home.join(".codex/rollout.jsonl"))
+                .expect("open rollout");
+            writeln!(rollout_file, "{{\"type\":\"pr-link\",\"prNumber\":160}}").expect("append rollout");
+        }
         let after_checkout = cache.resolve(&store, Some(&home), &targets, &empty_poll);
+        assert_eq!(after_checkout.get("p-claude"), Some(&mk_facts("main", None)));
         assert_eq!(
-            after_checkout.get("p-claude"),
-            Some(&ThreadGitFacts {
-                branch: Some("main".into()),
-                pull_request: None,
-            })
+            after_checkout.get("p-codex"),
+            Some(&mk_facts("fix/runner-timeout", Some("PR #160")))
+        );
+
+        repo.set_head("refs/heads/feat/pr-142").expect("checkout feat");
+        let claude_tx = home.join(format!(".claude/projects/-repo/{claude_sid}.jsonl"));
+        let mut appended = std::fs::read_to_string(&claude_tx).expect("read claude tx");
+        let filler = "x".repeat(1024);
+        for seq in 0..96 {
+            let _ = std::fmt::Write::write_fmt(
+                &mut appended,
+                format_args!("{{\"type\":\"tool_result\",\"seq\":{seq},\"out\":\"{filler}\"}}\n"),
+            );
+        }
+        std::fs::write(&claude_tx, &appended).expect("append >64 KiB");
+        assert!(appended.len() > 96 * 1024);
+        let expected_pr = mk_facts("feat/pr-142", Some("PR #142"));
+        assert_eq!(
+            cache
+                .resolve(&store, Some(&home), &targets, &empty_poll)
+                .get("p-claude"),
+            Some(&expected_pr)
         );
         assert_eq!(
-            after_checkout.get("p-codex").and_then(|f| f.pull_request.as_deref()),
-            Some("PR #160")
+            SessionFactsCache::default()
+                .resolve(&store, Some(&home), &targets, &empty_poll)
+                .get("p-claude"),
+            Some(&expected_pr)
         );
     }
 }

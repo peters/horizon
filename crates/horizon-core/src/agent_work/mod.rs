@@ -25,9 +25,9 @@ pub(crate) use lifecycle::{WorkLaunch, WorkOwner, valid_observed_session_id};
 pub use ledger::{BlockedCause, HookEvent, TurnLedger};
 pub use policy::{AskReason, RestartDecision, RestartEvidence, ResumePolicy, SuspendRecord};
 pub use repository::{
-    MAX_BRANCH_CHARS, MAX_PULL_REQUEST_NUMBER, RawSessionGitFacts, ThreadGitFacts, clean_branch_name,
-    format_pull_request, parse_pull_request_number, parse_pull_request_str, read_folder_branch,
-    resolve_thread_git_facts,
+    MAX_BRANCH_CHARS, MAX_JSONL_LINE_BYTES, MAX_JSONL_SCAN_BYTES, MAX_PULL_REQUEST_NUMBER, RawSessionGitFacts,
+    ThreadGitFacts, clean_branch_name, format_pull_request, parse_pull_request_number, parse_pull_request_str,
+    read_folder_branch, resolve_thread_git_facts,
 };
 pub use store::{HookInput, StoredWork, WorkStore};
 pub use title::{
