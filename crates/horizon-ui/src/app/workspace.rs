@@ -365,10 +365,11 @@ impl HorizonApp {
                     return None;
                 }
 
+                let place_badge = workspace.place.badge_label();
                 let label_canvas_rect = Rect::from_min_size(
                     workspace_canvas_rect.min + Vec2::new(14.0, 12.0),
                     Vec2::new(
-                        workspace_label_width(&workspace.name, workspace.place.machine()),
+                        workspace_label_width(&workspace.name, place_badge.as_deref()),
                         WS_LABEL_HEIGHT,
                     ),
                 );

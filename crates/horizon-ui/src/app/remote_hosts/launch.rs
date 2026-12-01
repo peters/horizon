@@ -82,7 +82,13 @@ impl HorizonApp {
             local_id: &local_id,
             sessions: &taken_refs,
         });
-        if let Err(error) = horizon_core::apply_host_tmux_to_options(&mut options, host, &session) {
+        let workspace_place = self
+            .board
+            .workspace(workspace_id)
+            .map_or(WorkspacePlace::Local, |ws| ws.place.clone());
+        if let Err(error) =
+            horizon_core::place::apply_host_tmux_for_place(&mut options, host, &session, &workspace_place, None)
+        {
             tracing::error!(%error, ?preset, "failed to prepare remote tmux launch");
             return None;
         }
@@ -106,14 +112,31 @@ impl HorizonApp {
         destination: &WorkspaceChoice,
     ) -> WorkspaceId {
         let workspace_id = self.resolve_remote_destination(ctx, destination);
-        if self
-            .board
-            .set_workspace_place(workspace_id, WorkspacePlace::Machine(label))
-        {
-            self.mark_runtime_dirty();
-        }
+        let _ = self.set_workspace_machine_place(workspace_id, label);
         let _ = self.focus_workspace_visible(ctx, workspace_id, false);
         workspace_id
+    }
+
+    /// Place `workspace_id` on `machine_name`, preserving any per-workspace
+    /// remote folder override already set for that same machine.
+    pub(in crate::app) fn set_workspace_machine_place(
+        &mut self,
+        workspace_id: WorkspaceId,
+        machine_name: String,
+    ) -> bool {
+        let Some(next_place) = self
+            .board
+            .workspace(workspace_id)
+            .map(|workspace| workspace.place.placed_on(machine_name))
+        else {
+            return false;
+        };
+        if self.board.set_workspace_place(workspace_id, next_place) {
+            self.mark_runtime_dirty();
+            true
+        } else {
+            false
+        }
     }
 
     /// Resolve a local workspace for a machine action, preferring `preferred`,
@@ -218,6 +241,30 @@ impl HorizonApp {
         workspace_id: WorkspaceId,
         place_workspace: bool,
     ) -> horizon_core::Result<(PanelId, String)> {
+        let opened = self.open_machine_tmux_panel_in_folder(ctx, host, preset, session, None, workspace_id)?;
+        if place_workspace {
+            let _ = self.set_workspace_machine_place(workspace_id, host.label.clone());
+        }
+        Ok(opened)
+    }
+
+    /// Open a persistent `tmux` SSH panel on `host` in `workspace_id`, with an
+    /// optional per-launch `folder_override` taking precedence over any
+    /// workspace remote folder or machine default folder.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the workspace is missing, session/host/folder
+    /// validation fails, or panel spawning fails.
+    pub(in crate::app) fn open_machine_tmux_panel_in_folder(
+        &mut self,
+        ctx: &egui::Context,
+        host: &RemoteHost,
+        preset: MachinePanelPreset,
+        session: Option<&str>,
+        folder_override: Option<&str>,
+        workspace_id: WorkspaceId,
+    ) -> horizon_core::Result<(PanelId, String)> {
         let local_id = self
             .board
             .workspace(workspace_id)
@@ -251,13 +298,18 @@ impl HorizonApp {
                 sessions: &taken_refs,
             })
         };
-        horizon_core::apply_host_tmux_to_options(&mut options, host, &session_name)?;
+        let workspace_place = self
+            .board
+            .workspace(workspace_id)
+            .map_or(WorkspacePlace::Local, |ws| ws.place.clone());
+        horizon_core::place::apply_host_tmux_for_place(
+            &mut options,
+            host,
+            &session_name,
+            &workspace_place,
+            folder_override,
+        )?;
         let panel_id = self.create_panel_with_options(options, workspace_id)?;
-        if place_workspace {
-            let _ = self
-                .board
-                .set_workspace_place(workspace_id, WorkspacePlace::Machine(host.label.clone()));
-        }
         self.reveal_new_panel(ctx, workspace_id, panel_id);
         self.mark_runtime_dirty();
         ctx.request_repaint();
@@ -267,12 +319,7 @@ impl HorizonApp {
     /// Place the active local workspace (creating one if empty) on `machine_name`.
     pub(in crate::app) fn place_active_workspace_on_machine(&mut self, ctx: &egui::Context, machine_name: String) {
         let workspace_id = self.resolve_active_local_workspace(ctx, None);
-        if self
-            .board
-            .set_workspace_place(workspace_id, WorkspacePlace::Machine(machine_name))
-        {
-            self.mark_runtime_dirty();
-        }
+        let _ = self.set_workspace_machine_place(workspace_id, machine_name);
         ctx.request_repaint();
     }
 

@@ -36,11 +36,14 @@ tool (`--browser-mcp`).
 - **`open`** focuses an existing SSH panel matching `(name, session)` or opens
   a new `tmux` SSH panel in the active workspace (`preset` defaults to `shell`
   and accepts `shell`, `claude`, `codex`, `open_code`, `agy`, `kilo_code`,
-  `pi`, `grok`; optional `folder` overrides the machine's default folder for
-  that panel without mutating `machines.json`; when `session` is omitted,
-  passing `preset` or `folder` opens a new `tmux` panel instead of focusing an
-  existing one; set `place_workspace: true` to place the active workspace on
-  that machine; `session` must match `[a-z0-9_-]+`).
+  `pi`, `grok`; optional `folder` overrides any workspace **Remote folder** or
+  machine default folder for that panel without mutating `machines.json` or the
+  workspace's **Remote folder**; when `session` is omitted, passing `preset` or
+  `folder` opens a new `tmux` panel instead of focusing an existing one; set
+  `place_workspace: true` to place the active workspace on that machine,
+  preserving any per-workspace **Remote folder** override already set for the
+  same machine and resetting it when switching machines; `session` must match
+  `[a-z0-9_-]+`).
 
 A person can also add or remove any discovered SSH config or Tailscale host in
 Horizon's **Remote Hosts** overlay (**Pin to Machines** / **Remove from
@@ -56,6 +59,38 @@ multiple Horizon windows run, `set`, `remove`, and `list` still update
 with `host_unavailable` or `ambiguous_host`. Never pass credentials or secrets
 through `machine`; pass only per-machine key file paths and isolated
 `known_hosts` paths.
+
+## Workspace placement and per-workspace remote folders
+
+Placing a workspace on a machine makes new `Shell`, `Command`, and CLI agent
+panels in that workspace open over `ssh` inside deterministic `tmux` sessions on
+that host without a local folder prompt.
+
+- **Per-workspace folder override and 3-level precedence:** Multiple workspaces
+  placed on the same machine can target separate remote directories via the
+  workspace's **Remote folder** override. When opening a remote `tmux` panel,
+  Horizon resolves `tmux new-session -c <dir>` with strict precedence:
+  1. `machine(open, folder: "<path>")` explicit per-launch override,
+  2. the workspace's **Remote folder** override (when placed on that machine),
+  3. the machine's default `folder` in `machines.json`.
+- **UI configuration (not `machine` MCP):** Configure or clear a workspace's
+  **Remote folder** from the workspace **Place** menu in Horizon's UI
+  (right-click the workspace row in the sidebar or the workspace header pill on
+  the board, edit **Remote folder**, and press `Enter` / click **Apply**, or
+  click **Clear**). The `machine` MCP tool manages the machine-level default
+  `folder` (`set`) and one-off panel launch overrides (`open` `folder`), not
+  persistent per-workspace overrides. When a workspace override is set, the
+  workspace header pill displays `· <machine> · <basename>` with
+  `<machine>:<folder>` on hover.
+- **Validation:** Both UI input and saved session files require an absolute
+  POSIX path starting with `/`, `1..=512` characters, and zero control
+  characters or NUL bytes (`validate_remote_folder`), single-quoted via
+  `posix_quote` before `tmux new-session -c`.
+- **Lifecycle across placement changes:** Re-placing a workspace onto the same
+  machine (from **Place**, **Remote Hosts**, the sidebar **Machines** menu, or
+  `machine` `open` with `place_workspace: true`) preserves its **Remote folder**
+  override; switching to another machine resets the override to `None`, and
+  switching to **This computer** resets placement to local.
 
 ## Background `tmux` session watcher
 

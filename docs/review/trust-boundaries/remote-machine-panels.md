@@ -1,16 +1,17 @@
 ---
-applyTo: "crates/horizon-core/src/machines_file.rs,crates/horizon-core/src/machines_file/**,crates/horizon-core/src/place.rs,crates/horizon-core/src/place/**,crates/horizon-core/src/remote_hosts.rs,crates/horizon-core/src/browser/manifest/machine.rs,crates/horizon-core/src/browser/manifest/machine/**,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/app/machine_requests.rs,crates/horizon-ui/src/app/reconnect.rs,crates/horizon-ui/src/app/remote_hosts.rs,crates/horizon-ui/src/app/remote_hosts/**,crates/horizon-ui/src/remote_hosts_overlay.rs,crates/horizon-ui/src/remote_hosts_overlay/**,crates/horizon-ui/src/app/sidebar/machines.rs,crates/horizon-ui/src/app/sidebar/place.rs"
+applyTo: "crates/horizon-core/src/machines_file.rs,crates/horizon-core/src/machines_file/**,crates/horizon-core/src/place.rs,crates/horizon-core/src/place/**,crates/horizon-core/src/remote_hosts.rs,crates/horizon-core/src/browser/manifest/machine.rs,crates/horizon-core/src/browser/manifest/machine/**,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/app/machine_requests.rs,crates/horizon-ui/src/app/reconnect.rs,crates/horizon-ui/src/app/remote_hosts.rs,crates/horizon-ui/src/app/remote_hosts/**,crates/horizon-ui/src/remote_hosts_overlay.rs,crates/horizon-ui/src/remote_hosts_overlay/**,crates/horizon-ui/src/app/sidebar/machines.rs,crates/horizon-ui/src/app/sidebar/menus.rs,crates/horizon-ui/src/app/sidebar/place.rs,crates/horizon-ui/src/app/workspace/toolbar.rs"
 ---
 
 # Trust boundary of remote machine panels
 
-Horizon lets a person or an agent register remote machines, place a workspace
-on a machine, and open `tmux` panels from the sidebar **MACHINES** section, the
-**Remote Hosts** overlay, or the `machine` MCP tool. New terminal and CLI agent
-panels in a placed workspace open over `ssh` inside deterministic `tmux`
-sessions on that machine. This boundary covers `<home>/machines.json`, the
-`machine` MCP tool and its private request queue, host and session checks,
-reconnect timers, sidebar machine actions, and `tmux` session cleanup.
+Horizon lets a person or an agent register remote machines and place a workspace
+on a machine. Each placed workspace can also set its own remote folder on that
+machine. A person or an agent can open `tmux` panels from the sidebar
+**MACHINES** section, the **Remote Hosts** overlay, or the `machine` MCP tool.
+New terminal and CLI agent panels in a placed workspace open over `ssh` inside
+deterministic `tmux` sessions on that machine. This boundary covers
+`<home>/machines.json`, the `machine` MCP queue, host, folder, and session
+checks, reconnect timers, sidebar actions, and `tmux` session cleanup.
 
 ## What is untrusted
 
@@ -23,8 +24,9 @@ reconnect timers, sidebar machine actions, and `tmux` session cleanup.
    `size`, `place`, `price_per_hour`, `session`, `preset`, `place_workspace`)
    and every file under `<runtime-root>/runtime/machine-requests/`.
 3. Host aliases, usernames, and targets read from `~/.ssh/config`, Tailscale
-   status output, and saved `WorkspacePlace` or `SshConnection` records in a
-   session board.
+   status output, the **Remote folder** field in the **Place** menu, and saved
+   `WorkspacePlace` (machine and optional folder) or `SshConnection` records in
+   a session.
 4. Exit codes and disconnect times reported by the local `ssh` child process.
 
 ## What the code guarantees
@@ -56,11 +58,13 @@ reconnect timers, sidebar machine actions, and `tmux` session cleanup.
      refuses whitespace, control characters, quotes, `;`, `%`, `=`, and `,`, and
      refuses `..` path segments.
    - `validate_remote_folder` (`MAX_PATH_CHARS = 512`) requires `/` at index
-     `0` and refuses control characters. `MachineOperation::Open` also checks an
-     optional `folder` value with `validate_remote_folder` and applies it to
-     that `tmux` command, and it does not write `<home>/machines.json`.
-     `posix_quote` wraps remote folders and command words in single quotes after
-     NUL refusal.
+     `0` and refuses control characters. The **Place** menu runs
+     `validate_remote_folder` before a remote folder enters the board, and
+     `MachineOperation::Open` checks an optional `folder` value without a write
+     to `<home>/machines.json`. When a panel opens, Horizon checks `folder`,
+     then `place.remote_folder()`, then `host.default_folder` with
+     `validate_remote_folder` and quotes it with `posix_quote`. `posix_quote`
+     wraps remote folders and command words in single quotes after NUL refusal.
    - `validate_session_name` (`MAX_MACHINE_NAME_CHARS = 64`) restricts `tmux`
      session names to `[a-z0-9_-]+` and refuses `-` at index `0`.
      `extract_managed_tmux_session` accepts only `hz-` session names for
@@ -121,8 +125,8 @@ reconnect timers, sidebar machine actions, and `tmux` session cleanup.
   `MAX_MACHINES_FILE_BYTES`, `MAX_MACHINE_IPC_BYTES`, and `deny_unknown_fields`
   on `machines.json` and `machine-requests/`.
 - Keep all host, user, path, folder, fact, port, and session checks in place on
-  `machines.json` writes, `machine` MCP dispatch, panel creation
-  (`place_command`, `apply_host_tmux_to_options`), and session cleanup
+  `machines.json` writes, `machine` MCP dispatch, the **Place** menu, panel
+  creation (`place_command`, `apply_host_tmux_to_options`), and session cleanup
   (`SessionKill::over`).
 - Never call `discover_remote_hosts_for_home`, `machines_file` I/O, queue
   claims/answers, or `SessionKill::run` on the UI thread.

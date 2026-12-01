@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use egui::Context;
+use horizon_core::RemoteHostCatalog;
 use horizon_core::browser::manifest::{
     self,
     machine::{self, MachineOperation, MachineOutcome, MachinePanelPreset},
 };
-use horizon_core::{RemoteHostCatalog, WorkspacePlace};
 
 use super::HorizonApp;
 use super::answer_retries::{RefusedAnswer, RefusedAnswers};
@@ -318,20 +318,19 @@ impl HorizonApp {
             return;
         }
 
-        let mut launch_host = host;
-        if let Some(folder_override) = folder.as_ref() {
-            launch_host.default_folder = Some(folder_override.clone());
-        }
         let effective_preset = preset.unwrap_or(MachinePanelPreset::Shell);
-        let outcome = match self.open_machine_tmux_panel(
+        let outcome = match self.open_machine_tmux_panel_in_folder(
             ctx,
-            &launch_host,
+            &host,
             effective_preset,
             session.as_deref(),
+            folder.as_deref(),
             target_workspace,
-            place_workspace == Some(true),
         ) {
             Ok((panel_id, opened_session)) => {
+                if place_workspace == Some(true) {
+                    let _ = self.set_workspace_machine_place(target_workspace, host.label.clone());
+                }
                 let panel_local_id = self
                     .board
                     .panel(panel_id)
@@ -363,12 +362,7 @@ impl HorizonApp {
                         .is_some_and(|ws| ws.remote_workspace.is_none())
                 })
                 .unwrap_or(target_workspace);
-            if self
-                .board
-                .set_workspace_place(place_ws, WorkspacePlace::Machine(host_label.to_owned()))
-            {
-                self.mark_runtime_dirty();
-            }
+            let _ = self.set_workspace_machine_place(place_ws, host_label.to_owned());
         }
         self.board.focus(panel_id);
         self.reveal_selected_panel(ctx, panel_id);
@@ -750,5 +744,158 @@ mod tests {
         );
         assert!(!outcome.ok);
         assert_eq!(outcome.code.as_deref(), Some("session_not_open"));
+    }
+
+    fn register_test_machine(
+        bridge: &DeviceRequestBridge,
+        root: &std::path::Path,
+        identity: manifest::AgentIdentity<'_>,
+        name: &str,
+        folder: &str,
+    ) {
+        let outcome = enqueue_and_wait(
+            bridge,
+            root,
+            identity,
+            MachineOperation::Set {
+                name: name.into(),
+                host: "127.0.0.1".into(),
+                user: Some("root".into()),
+                port: Some(1),
+                identity_file: None,
+                known_hosts_file: None,
+                folder: Some(folder.into()),
+                provider: None,
+                size: None,
+                place: None,
+                price_per_hour: None,
+            },
+        );
+        assert!(outcome.ok, "{outcome:?}");
+    }
+
+    #[test]
+    fn same_machine_replacement_preserves_remote_folder_across_mcp_and_ui_actions() {
+        use crate::remote_hosts_overlay::WorkspaceChoice;
+
+        let (_temp, ctx, mut app) = test_app_with_startup(StartupDecision::Ephemeral {
+            runtime_state: Box::new(RuntimeState::default()),
+        });
+        let ws = app.board.create_workspace("API");
+        app.board.active_workspace = Some(ws);
+        let api_place = WorkspacePlace::machine_with_folder("gpu-box", Some("/workspace/api"));
+        let ws_place = |app: &super::HorizonApp| app.board.workspace(ws).map(|w| w.place.clone());
+        assert!(app.board.set_workspace_place(ws, api_place.clone()));
+
+        let _ = app.place_workspace_from_overlay(&ctx, "gpu-box".into(), &WorkspaceChoice::Existing(ws));
+        assert_eq!(ws_place(&app), Some(api_place.clone()));
+        app.place_active_workspace_on_machine(&ctx, "gpu-box".into());
+        assert_eq!(ws_place(&app), Some(api_place.clone()));
+
+        let root = tempfile::tempdir().expect("queue root");
+        let bridge = DeviceRequestBridge::with_root(root.path().to_path_buf());
+        bridge.install(app, ctx);
+        let actor = manifest::live_host::external_actor_with_nonce("folder12").expect("actor");
+        let identity = manifest::AgentIdentity::new(&actor, Some(manifest::host_instance()));
+        register_test_machine(&bridge, root.path(), identity, "gpu-box", "/workspace/default");
+        register_test_machine(&bridge, root.path(), identity, "build-1", "/srv/build");
+
+        let opened = enqueue_and_wait(
+            &bridge,
+            root.path(),
+            identity,
+            MachineOperation::Open {
+                name: "gpu-box".into(),
+                session: Some("api_1".into()),
+                preset: Some(MachinePanelPreset::Shell),
+                folder: None,
+                place_workspace: Some(true),
+            },
+        );
+        assert!(opened.ok, "{opened:?}");
+        bridge.with_app(|app| {
+            assert_eq!(ws_place(app), Some(api_place.clone()));
+            let cmd = app.board.panels[0]
+                .ssh_connection
+                .as_ref()
+                .and_then(|conn| conn.remote_command.as_deref())
+                .unwrap_or_default();
+            assert!(cmd.contains("-c '/workspace/api'"), "cmd: {cmd}");
+        });
+
+        let focused = enqueue_and_wait(
+            &bridge,
+            root.path(),
+            identity,
+            MachineOperation::Open {
+                name: "gpu-box".into(),
+                session: Some("api_1".into()),
+                preset: None,
+                folder: None,
+                place_workspace: Some(true),
+            },
+        );
+        assert!(focused.ok, "{focused:?}");
+        bridge.with_app(|app| assert_eq!(ws_place(app), Some(api_place.clone())));
+
+        let switched = enqueue_and_wait(
+            &bridge,
+            root.path(),
+            identity,
+            MachineOperation::Open {
+                name: "build-1".into(),
+                session: Some("b_1".into()),
+                preset: Some(MachinePanelPreset::Shell),
+                folder: None,
+                place_workspace: Some(true),
+            },
+        );
+        assert!(switched.ok, "{switched:?}");
+        bridge.with_app(|app| {
+            assert_eq!(ws_place(app), Some(WorkspacePlace::Machine("build-1".into())));
+            app.board.shutdown_terminal_panels();
+        });
+    }
+
+    #[test]
+    fn open_folder_override_beats_workspace_remote_folder_without_mutating_place() {
+        let (_temp, ctx, mut app) = test_app_with_startup(StartupDecision::Ephemeral {
+            runtime_state: Box::new(RuntimeState::default()),
+        });
+        let ws = app.board.create_workspace("API");
+        app.board.active_workspace = Some(ws);
+        let api_place = WorkspacePlace::machine_with_folder("gpu-box", Some("/workspace/api"));
+        assert!(app.board.set_workspace_place(ws, api_place.clone()));
+
+        let root = tempfile::tempdir().expect("queue root");
+        let bridge = DeviceRequestBridge::with_root(root.path().to_path_buf());
+        bridge.install(app, ctx);
+        let actor = manifest::live_host::external_actor_with_nonce("folder34").expect("actor");
+        let identity = manifest::AgentIdentity::new(&actor, Some(manifest::host_instance()));
+        register_test_machine(&bridge, root.path(), identity, "gpu-box", "/workspace/default");
+
+        let sub_opened = enqueue_and_wait(
+            &bridge,
+            root.path(),
+            identity,
+            MachineOperation::Open {
+                name: "gpu-box".into(),
+                session: Some("api_sub".into()),
+                preset: Some(MachinePanelPreset::Shell),
+                folder: Some("/workspace/sub".into()),
+                place_workspace: Some(true),
+            },
+        );
+        assert!(sub_opened.ok, "{sub_opened:?}");
+        bridge.with_app(|app| {
+            assert_eq!(app.board.workspace(ws).map(|w| w.place.clone()), Some(api_place));
+            let sub_cmd = app.board.panels[0]
+                .ssh_connection
+                .as_ref()
+                .and_then(|conn| conn.remote_command.as_deref())
+                .unwrap_or_default();
+            assert!(sub_cmd.contains("-c '/workspace/sub'"), "sub_cmd: {sub_cmd}");
+            app.board.shutdown_terminal_panels();
+        });
     }
 }

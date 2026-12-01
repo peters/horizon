@@ -67,8 +67,7 @@ impl HorizonApp {
             }
 
             ui.separator();
-            let place_entries = place::entries(&workspace.place, &self.remote_hosts_catalog);
-            if let Some(chosen_place) = place::show_place_menu(ui, &place_entries) {
+            if let Some(chosen_place) = place::show_place_menu(ui, &workspace.place, &self.remote_hosts_catalog) {
                 actions.set_workspace_place = Some((workspace.id, chosen_place));
                 ui.close();
             }

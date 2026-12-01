@@ -65,7 +65,7 @@ pub(super) fn paint_workspace_label(
     let color = workspace.color;
     let is_active = workspace.is_active;
     let name = workspace.name.as_str();
-    let machine = workspace.place.machine();
+    let place_badge = workspace.place.badge_label();
     paint_workspace_label_bg(ui, rect, color, is_active, hovered, dragging);
 
     let painter = ui.painter();
@@ -81,7 +81,7 @@ pub(super) fn paint_workspace_label(
     let max_text_width = (grip_center.x - 8.0 - text_x).max(0.0);
     let font = egui::FontId::proportional(12.5);
     let name_color = if is_active { theme::FG() } else { theme::FG_SOFT() };
-    let job = if let Some(machine) = machine {
+    let job = if let Some(ref badge) = place_badge {
         let mut job = single_line_job(max_text_width);
         job.append(
             name,
@@ -102,7 +102,7 @@ pub(super) fn paint_workspace_label(
             },
         );
         job.append(
-            machine,
+            badge,
             0.0,
             TextFormat {
                 font_id: egui::FontId::proportional(11.5),
