@@ -33,6 +33,7 @@ pub mod session_pickup;
 mod session_store;
 mod shortcuts;
 mod ssh;
+pub mod sync;
 mod terminal;
 pub mod thread_list;
 mod transcript;
@@ -97,7 +98,9 @@ pub use session_store::{
 };
 pub use shortcuts::{AppShortcuts, ShortcutBinding, ShortcutKey, ShortcutModifiers};
 pub use ssh::{DiscoveredSshHost, SshConnection, SshConnectionStatus, discover_ssh_hosts};
-pub use terminal::{ClipboardTarget, ClipboardWrite, OutputWake, Terminal, Wake, open_url};
+pub use terminal::{
+    ClipboardTarget, ClipboardWrite, OutputWake, SyncTerminalHandle, Terminal, TerminalSpawnOptions, Wake, open_url,
+};
 pub use thread_list::{
     NOT_OPEN_PREVIEW_LIMIT, NotOpenThread, OpenPanelThread, OpenThreadInput, THREADS_CAPTION, ThreadFact, ThreadGroup,
     ThreadGroupKind, ThreadList, ThreadRow, ThreadTarget, ThreadWorkspace, ThreadWorkspaceFolder, agent_short_label,

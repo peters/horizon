@@ -1,7 +1,9 @@
 //! Terminal wake state for drawn keystroke echoes and undrawn window passes.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
+
+static NEXT_TERMINAL_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Why a terminal asks for the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,13 +24,43 @@ pub type OutputWake = Arc<dyn Fn(Wake) + Send + Sync>;
 /// whether an event waits that the window did not read.
 #[derive(Default)]
 pub(crate) struct OutputWakeState {
+    id: AtomicU64,
     drawn: AtomicBool,
     armed: AtomicBool,
     unread: AtomicBool,
+    generation: AtomicU64,
+    exports: AtomicU64,
     callback: OnceLock<OutputWake>,
 }
 
 impl OutputWakeState {
+    pub(crate) fn instance_id(&self) -> u64 {
+        let cur = self.id.load(Ordering::Relaxed);
+        if cur != 0 {
+            return cur;
+        }
+        let next = NEXT_TERMINAL_ID.fetch_add(1, Ordering::Relaxed);
+        let res = self.id.compare_exchange(0, next, Ordering::Relaxed, Ordering::Relaxed);
+        res.map_or_else(|existing| existing, |_| next)
+    }
+
+    /// Monotonic counter incremented whenever terminal output, events, or grid resizes occur.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn bump_generation(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn record_export(&self) {
+        self.exports.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn export_count(&self) -> u64 {
+        self.exports.load(Ordering::Relaxed)
+    }
+
     /// Takes the wake of the window. The first callback stays, because a panel
     /// keeps the viewport that drew it.
     pub(crate) fn attach(&self, wake: &OutputWake) {
@@ -41,6 +73,7 @@ impl OutputWakeState {
     /// The program sent an event that the window reads. The first one since
     /// the window read the terminal asks, and the later ones wait with it.
     pub(crate) fn wake_on_event(&self) {
+        self.bump_generation();
         if !self.unread.swap(true, Ordering::AcqRel)
             && let Some(wake) = self.callback.get()
         {

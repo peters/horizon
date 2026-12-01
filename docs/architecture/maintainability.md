@@ -167,8 +167,17 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   name cleaning, and single-line text construction, with rate bounds in
   `notify/bounds.rs` and off-thread `notify-send` / `osascript` execution in
   `notify/sink.rs`.
-- `terminal/wake.rs` tracks unread terminal event bits and wakes the UI only
-  on the first unread event while the window draws no frame.
+- `terminal/wake.rs` tracks unread terminal event bits, monotonic output
+  generations, and wakes the UI only on the first unread event while the window
+  draws no frame. `terminal/ansi_export.rs` owns `SyncTerminalHandle` and
+  `GridScrollTracker` so background sync workers export bounded SGR scrollback
+  batches and `ScreenSnapshot`s off the UI thread using the terminal grid itself
+  as the outbox.
+- `sync.rs` owns `SyncPublisherConfig`, `SyncNodeCatalog`, the non-blocking
+  `SyncPublisher` handle, `socket2` keepalive WebSocket handshakes, and jittered
+  exponential backoff, while `sync/publisher.rs` owns hub-watermark scrollback
+  export, `store_id` rollover resets, and deduplicated `ClientInput` /
+  `PromptAction` routing on the `horizon-sync-pub` thread.
 - Shared domain helpers belong here when both core and UI need them.
 - If a UI feature needs to reconstruct runtime state, sync template-backed
   workspace metadata, or format panel/workspace domain labels, prefer adding a

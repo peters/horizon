@@ -1,3 +1,4 @@
+mod ansi_export;
 mod content;
 mod events;
 mod lifecycle;
@@ -27,6 +28,8 @@ use alacritty_terminal::vte::ansi::Rgb;
 
 use crate::error::{Error, Result};
 
+pub(crate) use self::ansi_export::GridScrollTracker;
+pub use self::ansi_export::SyncTerminalHandle;
 use self::events::PendingClipboard;
 pub use self::events::{ClipboardTarget, ClipboardWrite};
 use self::replay::{ReplayRestoreState, drain_replay_events};
