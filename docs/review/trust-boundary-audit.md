@@ -321,6 +321,33 @@ guarantee that the code gives, and what the code does not guarantee.
   - Does not guarantee: protection against another local process of the same OS
     user, behavior of the remote account's `tmux`/shell after SSH
     authentication, or remote `tmux` cleanup when the host is unreachable.
+- [`sync-protocol`](trust-boundaries/sync-protocol.md) (added after this audit)
+  - Untrusted: every binary protobuf v2 wire frame decoded by
+    `crates/horizon-sync-protocol` (`Hello`, `Welcome`, `BoardSummary`,
+    `NodePublish`, `SetSubscription`, `PanelSyncRequest`, `LineLogBatch`,
+    `ScreenSnapshot`, `ScrollbackPageRequest`, `ScrollbackPageResponse`,
+    `ClientInput`, `InputAck`, `InputStatus`, `ProtocolError`), terminal lines,
+    identifiers, labels, coordinates, and bearer token candidates.
+  - Guarantees: `decode_envelope` and `encode_envelope` enforce `MAX_FRAME_BYTES`
+    (`1_048_576`) before protobuf allocation, and `decode_hello_frame` enforces
+    `MAX_HELLO_BYTES` (`4_096`). `validate_token_format`, `token_matches`, and
+    `RedactedToken` enforce `MIN_SYNC_TOKEN_BYTES` (`16`) to
+    `MAX_SYNC_TOKEN_BYTES` (`512`) printable ASCII bytes with constant-time
+    comparison, redacted `Debug`, and zeroization on drop. `validate_sync_id`,
+    `sanitize_label`, `sanitize_path_display`, and `validate_and_sanitize_envelope`
+    bound IDs (`MAX_ID_BYTES = 128`), labels (`MAX_LABEL_CHARS = 128`), paths
+    (`MAX_PATH_BYTES = 1_024`), counts, screen dimensions, input byte sizes, and
+    finite coordinates, and map unknown enum numbers to `Unspecified`.
+    `sanitize_ansi_sgr_line` removes OSC 52, aborted CSI sequences, C0/C1
+    control strings, terminal queries, and non-SGR controls within
+    `MAX_SYNC_LINE_BYTES` (`4_096`) and adds `\x1b[0m` to open SGR styles.
+    `authorize_input_for_role` and `evaluate_node_input` restrict
+    `DeviceRole::ViewAndApprove` to `PromptAction` with active `prompt_id` and
+    TTL checks (`DEFAULT_INPUT_TTL_MS = 30_000`, `MAX_INPUT_TTL_MS = 120_000`).
+  - Does not guarantee: transport confidentiality or socket authentication
+    outside a network server, truthfulness of an authenticated peer within wire
+    bounds, or isolation from another local process of the same operating-system
+    user.
 - [`window-wake`](trust-boundaries/window-wake.md)
   - Untrusted: every file and JSON field in `<home>/runtime/window-wake/`.
   - Guarantees: only `version = 1`, `verb = "show"`, and `requested_at_millis`

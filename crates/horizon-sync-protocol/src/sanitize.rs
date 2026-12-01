@@ -1,0 +1,433 @@
+use std::collections::{HashMap, HashSet};
+
+use thiserror::Error;
+
+use crate::{
+    Attention, BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello, InputOutcome,
+    MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES, MAX_CAPABILITIES, MAX_COORDINATE_MAGNITUDE, MAX_ID_BYTES, MAX_LABEL_CHARS,
+    MAX_PATH_BYTES, MAX_PROMPT_REPLY_BYTES, MAX_RAW_INPUT_BYTES, MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS,
+    MAX_SYNC_CURSORS, MAX_SYNC_LINE_BYTES, MAX_SYNC_NODES, MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOKEN_BYTES,
+    MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MIN_SYNC_TOKEN_BYTES,
+    PROTOCOL_VERSION, PanelKind, PanelSummary, PanelSyncCursor, PromptAction, PromptDecision, ScreenSnapshot,
+    SyncEnvelope, WorkspaceSummary, effective_input_ttl_ms,
+};
+
+const MAX_SGR_PARAM_BYTES: usize = 48;
+const SGR_RESET: &str = "\x1b[0m";
+
+type VResult<T = ()> = Result<T, ProtocolValidationError>;
+use ProtocolValidationError as VErr;
+
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum ProtocolValidationError {
+    #[error("invalid identifier for {0}")]
+    InvalidId(&'static str),
+    #[error("authentication token must be {MIN_SYNC_TOKEN_BYTES}..={MAX_SYNC_TOKEN_BYTES} printable ASCII bytes")]
+    InvalidToken,
+    #[error("unsupported protocol version {0} (expected {PROTOCOL_VERSION})")]
+    UnsupportedProtocolVersion(u32),
+    #[error("device role is not permitted for this operation")]
+    RoleDenied,
+    #[error("{0} count {1} exceeds maximum {2}")]
+    CountExceeded(&'static str, usize, usize),
+    #[error("duplicate or mismatched identifier in {0}")]
+    IdentityConflict(&'static str),
+    #[error("invalid geometry or screen dimensions in {0}")]
+    InvalidGeometry(&'static str),
+    #[error("invalid range or payload in {0}")]
+    InvalidPayload(&'static str),
+    #[error("field {0} exceeds maximum length of {1} bytes")]
+    FieldTooLong(&'static str, usize),
+}
+
+/// # Errors
+/// Returns [`ProtocolValidationError::InvalidToken`] when outside bounds or containing controls.
+pub fn validate_token_format(token: &str) -> Result<(), ProtocolValidationError> {
+    let b = token.as_bytes();
+    let ok = (MIN_SYNC_TOKEN_BYTES..=MAX_SYNC_TOKEN_BYTES).contains(&b.len()) && b.iter().all(u8::is_ascii_graphic);
+    ensure(ok, VErr::InvalidToken)
+}
+
+/// # Errors
+/// Returns [`ProtocolValidationError::InvalidId`] if empty, oversized, or containing disallowed bytes.
+pub fn validate_sync_id(raw: &str, field: &'static str) -> Result<(), ProtocolValidationError> {
+    let b = raw.as_bytes();
+    let is_id_byte = |c: &u8| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b':' | b'-');
+    let ok = (1..=MAX_ID_BYTES).contains(&b.len()) && b[0] != b'-' && b.iter().all(is_id_byte);
+    ensure(ok, VErr::InvalidId(field))
+}
+
+#[must_use]
+pub fn sanitize_label(raw: &str, max_chars: usize) -> String {
+    let keep = |c: &char| matches!(c, '\n' | '\r' | '\t') || !c.is_control();
+    let norm = |c: char| if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c };
+    let cleaned: String = raw.chars().filter(keep).take(max_chars).map(norm).collect();
+    cleaned.trim().to_string()
+}
+
+#[must_use]
+pub fn sanitize_path_display(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(MAX_PATH_BYTES));
+    for ch in raw.trim().chars().filter(|ch| !ch.is_control()) {
+        if out.len() + ch.len_utf8() > MAX_PATH_BYTES {
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Strip OSC 52, OSC titles, DSR queries, cursor/mode mutations, and C0/C1 controls while
+/// preserving printable Unicode text, tabs, and bounded SGR sequences (`\x1b[...m`).
+#[must_use]
+pub fn sanitize_ansi_sgr_line(raw: &str) -> String {
+    let (budget, bytes) = (MAX_SYNC_LINE_BYTES.saturating_sub(SGR_RESET.len()), raw.as_bytes());
+    let mut out = String::with_capacity(bytes.len().min(MAX_SYNC_LINE_BYTES));
+    let (mut saw_sgr, mut idx) = (false, 0usize);
+    while idx < bytes.len() {
+        if bytes[idx] == 0x1b {
+            let Some(&next) = bytes.get(idx + 1) else { break };
+            idx = match next {
+                b'[' => handle_esc_csi(bytes, idx, budget, &mut out, &mut saw_sgr),
+                b']' | b'P' | b'_' | b'^' | b'X' => skip_control_string(bytes, idx + 2),
+                0x20..=0x2f => skip_seq_tail(bytes, idx + 2, 0x2f, 0x30),
+                0x30..=0x7e => idx + 2,
+                _ => idx + 1,
+            };
+            continue;
+        }
+        let Some(ch) = raw.get(idx..).and_then(|tail| tail.chars().next()) else {
+            idx += 1;
+            continue;
+        };
+        let ch_len = ch.len_utf8();
+        match ch {
+            '\u{9b}' => idx = skip_seq_tail(bytes, idx + ch_len, 0x3f, 0x40),
+            '\u{90}' | '\u{98}' | '\u{9d}' | '\u{9e}' | '\u{9f}' => idx = skip_control_string(bytes, idx + ch_len),
+            _ if ch == '\t' || !ch.is_control() => {
+                if out.len() + ch_len > budget {
+                    break;
+                }
+                out.push(ch);
+                idx += ch_len;
+            }
+            _ => idx += ch_len,
+        }
+    }
+    if saw_sgr && !out.ends_with(SGR_RESET) {
+        out.push_str(SGR_RESET);
+    }
+    out
+}
+
+fn handle_esc_csi(bytes: &[u8], esc_idx: usize, budget: usize, out: &mut String, saw_sgr: &mut bool) -> usize {
+    let params_start = esc_idx + 2;
+    let mut scan = params_start;
+    while scan < bytes.len() && (bytes[scan].is_ascii_digit() || matches!(bytes[scan], b';' | b':')) {
+        scan += 1;
+    }
+    if scan < bytes.len() && bytes[scan] == b'm' && (scan - params_start) <= MAX_SGR_PARAM_BYTES {
+        if out.len() + (scan + 1 - esc_idx) <= budget
+            && let Ok(seq) = std::str::from_utf8(&bytes[esc_idx..=scan])
+        {
+            out.push_str(seq);
+            *saw_sgr = seq != SGR_RESET && seq != "\x1b[m";
+        }
+        scan + 1
+    } else {
+        skip_seq_tail(bytes, params_start, 0x3f, 0x40)
+    }
+}
+
+fn skip_seq_tail(bytes: &[u8], mut scan: usize, inter_max: u8, final_min: u8) -> usize {
+    while scan < bytes.len() && (0x20..=inter_max).contains(&bytes[scan]) {
+        scan += 1;
+    }
+    scan + usize::from(scan < bytes.len() && (final_min..=0x7e).contains(&bytes[scan]))
+}
+
+fn skip_control_string(bytes: &[u8], mut idx: usize) -> usize {
+    while idx < bytes.len() {
+        if bytes[idx] == 0x07 {
+            return idx + 1;
+        }
+        if matches!(bytes.get(idx..idx + 2), Some(b"\x1b\\" | [0xc2, 0x9c])) {
+            return idx + 2;
+        }
+        idx += 1;
+    }
+    idx
+}
+
+/// # Errors
+/// Returns [`ProtocolValidationError`] when structural or size bounds are violated.
+pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnvelope, ProtocolValidationError> {
+    let payload = envelope.payload.ok_or(VErr::InvalidPayload("empty_envelope"))?;
+    let clean = match payload {
+        EnvelopePayload::Hello(m) => EnvelopePayload::Hello(validate_and_sanitize_hello(m)?),
+        EnvelopePayload::Welcome(mut m) => {
+            check_handshake(m.protocol_version, &m.capabilities, "welcome.capability")?;
+            validate_sync_id(&m.store_id, "welcome.store_id")?;
+            m.role = DeviceRole::try_from(m.role).map_or(0, |v| v as i32);
+            EnvelopePayload::Welcome(m)
+        }
+        p @ (EnvelopePayload::Ping(_) | EnvelopePayload::Pong(_)) => p,
+        EnvelopePayload::Error(mut m) => {
+            validate_sync_id(&m.code, "protocol_error.code")?;
+            m.message = sanitize_label(&m.message, MAX_LABEL_CHARS);
+            EnvelopePayload::Error(m)
+        }
+        EnvelopePayload::BoardSummary(m) => EnvelopePayload::BoardSummary(sanitize_board_summary(m)?),
+        EnvelopePayload::NodePublish(mut m) => {
+            validate_sync_id(&m.node_id, "node_publish.node_id")?;
+            sanitize_catalog(&mut m.workspaces, &mut m.panels, Some(m.node_id.as_str()))?;
+            EnvelopePayload::NodePublish(m)
+        }
+        EnvelopePayload::SetSubscription(m) => {
+            check_count(m.visible_panels.len(), MAX_SUBSCRIBED_PANELS, "visible_panels")?;
+            for r in &m.visible_panels {
+                validate_id_pair(&r.node_id, &r.panel_id, "panel_ref")?;
+            }
+            validate_cursors(&m.cursors)?;
+            EnvelopePayload::SetSubscription(m)
+        }
+        EnvelopePayload::PanelSyncRequest(m) => {
+            validate_cursors(&m.cursors)?;
+            EnvelopePayload::PanelSyncRequest(m)
+        }
+        EnvelopePayload::LineLogBatch(mut m) => {
+            check_line_slice(
+                &m.node_id,
+                &m.panel_id,
+                (m.epoch, m.base_line_no, m.start_line_no),
+                &mut m.lines,
+            )?;
+            EnvelopePayload::LineLogBatch(m)
+        }
+        EnvelopePayload::ScreenSnapshot(m) => EnvelopePayload::ScreenSnapshot(sanitize_screen_snapshot(m)?),
+        EnvelopePayload::ScrollbackPageRequest(m) => {
+            validate_id_pair(&m.node_id, &m.panel_id, "page_request")?;
+            let ok = m.epoch > 0 && (1..=MAX_SCROLLBACK_PAGE_LIMIT).contains(&m.limit);
+            ensure(ok, VErr::InvalidPayload("page_request"))?;
+            EnvelopePayload::ScrollbackPageRequest(m)
+        }
+        EnvelopePayload::ScrollbackPageResponse(mut m) => {
+            let range = (m.epoch, m.base_line_no, m.start_line_no);
+            check_line_slice(&m.node_id, &m.panel_id, range, &mut m.lines)?;
+            EnvelopePayload::ScrollbackPageResponse(m)
+        }
+        EnvelopePayload::ClientInput(m) => EnvelopePayload::ClientInput(sanitize_client_input(m)?),
+        EnvelopePayload::InputAck(m) => {
+            validate_sync_id(&m.device_id, "input_ack.device_id")?;
+            EnvelopePayload::InputAck(m)
+        }
+        EnvelopePayload::InputStatus(mut m) => {
+            validate_sync_id(&m.device_id, "input_status.device_id")?;
+            ensure(m.input_seq > 0, VErr::InvalidPayload("input_status.input_seq"))?;
+            m.outcome = InputOutcome::try_from(m.outcome).map_or(0, |v| v as i32);
+            m.detail = sanitize_label(&m.detail, MAX_LABEL_CHARS);
+            EnvelopePayload::InputStatus(m)
+        }
+    };
+    Ok(SyncEnvelope { payload: Some(clean) })
+}
+
+/// # Errors
+/// Returns [`ProtocolValidationError`] if version, IDs, role, or capabilities are invalid.
+pub fn validate_and_sanitize_hello(mut hello: Hello) -> Result<Hello, ProtocolValidationError> {
+    check_handshake(hello.protocol_version, &hello.capabilities, "hello.capability")?;
+    validate_sync_id(&hello.device_id, "hello.device_id")?;
+    let role = DeviceRole::try_from(hello.role).unwrap_or(DeviceRole::Unspecified);
+    let role_ok = role != DeviceRole::Unspecified && (hello.node_id.is_empty() || role == DeviceRole::Full);
+    ensure(role_ok, VErr::RoleDenied)?;
+    validate_opt_id(&hello.node_id, "hello.node_id")?;
+    validate_opt_id(&hello.known_store_id, "hello.known_store_id")?;
+    hello.display_name = fallback_label(&hello.display_name, "Peer");
+    Ok(hello)
+}
+
+fn sanitize_board_summary(mut summary: BoardSummary) -> VResult<BoardSummary> {
+    validate_sync_id(&summary.store_id, "board_summary.store_id")?;
+    check_count(summary.nodes.len(), MAX_SYNC_NODES, "board_summary.nodes")?;
+    let mut seen_nodes = HashSet::with_capacity(summary.nodes.len());
+    for node in &mut summary.nodes {
+        validate_sync_id(&node.node_id, "node.node_id")?;
+        ensure(seen_nodes.insert(node.node_id.clone()), VErr::IdentityConflict("nodes"))?;
+        node.display_name = fallback_label(&node.display_name, &node.node_id);
+    }
+    sanitize_catalog(&mut summary.workspaces, &mut summary.panels, None)?;
+    Ok(summary)
+}
+
+fn sanitize_catalog(workspaces: &mut [WorkspaceSummary], panels: &mut [PanelSummary], owner: Option<&str>) -> VResult {
+    check_count(workspaces.len(), MAX_SYNC_WORKSPACES, "workspaces")?;
+    check_count(panels.len(), MAX_SYNC_TOTAL_PANELS, "panels")?;
+    let mut seen_ws = HashSet::with_capacity(workspaces.len());
+    for ws in workspaces {
+        check_owner(&mut ws.node_id, owner, "workspace.node_id")?;
+        validate_sync_id(&ws.workspace_id, "workspace.workspace_id")?;
+        let uniq = seen_ws.insert((ws.node_id.clone(), ws.workspace_id.clone()));
+        ensure(uniq, VErr::IdentityConflict("workspaces"))?;
+        clamp_coords(&mut [&mut ws.position_x, &mut ws.position_y])?;
+        ws.name = fallback_label(&ws.name, "Workspace");
+        ws.cwd = sanitize_path_display(&ws.cwd);
+        ws.origin_label = sanitize_label(&ws.origin_label, MAX_LABEL_CHARS);
+    }
+    let (mut seen_panels, mut per_ws) = (HashSet::with_capacity(panels.len()), HashMap::new());
+    panels
+        .iter_mut()
+        .try_for_each(|p| sanitize_panel_summary(p, owner, &mut seen_panels, &mut per_ws))
+}
+
+fn sanitize_panel_summary(
+    p: &mut PanelSummary,
+    owner: Option<&str>,
+    seen: &mut HashSet<(String, String)>,
+    per_ws: &mut HashMap<(String, String), usize>,
+) -> VResult {
+    check_owner(&mut p.node_id, owner, "panel.node_id")?;
+    validate_id_pair(&p.panel_id, &p.workspace_id, "panel")?;
+    let uniq = seen.insert((p.node_id.clone(), p.panel_id.clone()));
+    ensure(uniq, VErr::IdentityConflict("panels"))?;
+    let count = per_ws.entry((p.node_id.clone(), p.workspace_id.clone())).or_insert(0);
+    *count += 1;
+    check_count(*count, MAX_SYNC_PANELS_PER_WORKSPACE, "workspace.panels")?;
+    validate_opt_id(&p.active_prompt_id, "panel.active_prompt_id")?;
+    p.kind = PanelKind::try_from(p.kind).map_or(0, |v| v as i32);
+    p.attention = Attention::try_from(p.attention).map_or(0, |v| v as i32);
+    p.name = fallback_label(&p.name, "Panel");
+    p.title = sanitize_label(&p.title, MAX_LABEL_CHARS);
+    p.active_prompt_label = sanitize_label(&p.active_prompt_label, MAX_LABEL_CHARS);
+    (p.rows, p.cols) = (p.rows.min(MAX_TERMINAL_ROWS), p.cols.min(MAX_TERMINAL_COLS));
+    clamp_coords(&mut [&mut p.position_x, &mut p.position_y, &mut p.width, &mut p.height])
+}
+
+fn sanitize_screen_snapshot(mut s: ScreenSnapshot) -> VResult<ScreenSnapshot> {
+    validate_id_pair(&s.node_id, &s.panel_id, "screen_snapshot")?;
+    let rev_ok = s.epoch > 0 && s.screen_rev > 0 && s.tail_line_no >= s.base_line_no;
+    ensure(rev_ok, VErr::InvalidPayload("screen_snapshot"))?;
+    let dims_ok = (1..=MAX_TERMINAL_ROWS).contains(&s.rows)
+        && (2..=MAX_TERMINAL_COLS).contains(&s.cols)
+        && s.cursor_row < s.rows
+        && s.cursor_col <= s.cols;
+    ensure(dims_ok, VErr::InvalidGeometry("screen_snapshot"))?;
+    check_count(s.lines.len(), s.rows as usize, "screen_snapshot.lines")?;
+    sanitize_lines_in_place(&mut s.lines)?;
+    Ok(s)
+}
+
+fn sanitize_client_input(mut input: ClientInput) -> VResult<ClientInput> {
+    validate_sync_id(&input.device_id, "client_input.device_id")?;
+    validate_id_pair(&input.target_node_id, &input.target_panel_id, "client_input.target")?;
+    ensure(input.input_seq > 0, VErr::InvalidPayload("client_input.input_seq"))?;
+    input.ttl_ms = effective_input_ttl_ms(input.ttl_ms);
+    input.payload = Some(match input.payload {
+        Some(ClientInputPayload::RawBytes(bytes)) => {
+            ensure(!bytes.is_empty(), VErr::InvalidPayload("raw_bytes"))?;
+            check_len(bytes.len(), MAX_RAW_INPUT_BYTES, "raw_bytes")?;
+            ClientInputPayload::RawBytes(bytes)
+        }
+        Some(ClientInputPayload::PromptAction(a)) => ClientInputPayload::PromptAction(sanitize_prompt_action(a)?),
+        None => return Err(VErr::InvalidPayload("client_input.payload")),
+    });
+    Ok(input)
+}
+
+fn sanitize_prompt_action(mut action: PromptAction) -> VResult<PromptAction> {
+    validate_sync_id(&action.prompt_id, "prompt_action.prompt_id")?;
+    match PromptDecision::try_from(action.decision).unwrap_or(PromptDecision::Unspecified) {
+        PromptDecision::Approve | PromptDecision::Reject if action.reply_text.is_empty() => Ok(action),
+        PromptDecision::ReplyText => {
+            check_len(action.reply_text.len(), MAX_PROMPT_REPLY_BYTES, "reply_text")?;
+            let keep = |ch: &char| matches!(ch, '\n' | '\t') || !ch.is_control();
+            let clean: String = action.reply_text.chars().filter(keep).collect();
+            ensure(!clean.trim().is_empty(), VErr::InvalidPayload("reply_text"))?;
+            action.reply_text = clean;
+            Ok(action)
+        }
+        _ => Err(VErr::InvalidPayload("prompt_decision")),
+    }
+}
+
+fn check_handshake(version: u32, caps: &[String], field: &'static str) -> VResult {
+    ensure(version == PROTOCOL_VERSION, VErr::UnsupportedProtocolVersion(version))?;
+    check_count(caps.len(), MAX_CAPABILITIES, field)?;
+    caps.iter().try_for_each(|cap| validate_sync_id(cap, field))
+}
+
+fn validate_id_pair(a: &str, b: &str, field: &'static str) -> VResult {
+    validate_sync_id(a, field).and_then(|()| validate_sync_id(b, field))
+}
+
+fn validate_opt_id(raw: &str, field: &'static str) -> VResult {
+    if raw.is_empty() {
+        return Ok(());
+    }
+    validate_sync_id(raw, field)
+}
+
+fn validate_cursors(cursors: &[PanelSyncCursor]) -> VResult {
+    check_count(cursors.len(), MAX_SYNC_CURSORS, "cursors")?;
+    for c in cursors {
+        validate_id_pair(&c.node_id, &c.panel_id, "cursor")?;
+    }
+    Ok(())
+}
+
+fn check_line_slice(node: &str, panel: &str, range: (u64, u64, u64), lines: &mut [String]) -> VResult {
+    validate_id_pair(node, panel, "line_slice")?;
+    let end_ok = range.0 > 0 && range.2 >= range.1 && range.2.checked_add(lines.len() as u64).is_some();
+    ensure(end_ok, VErr::InvalidPayload("line_slice"))?;
+    check_count(lines.len(), MAX_BATCH_LINES, "line_slice")?;
+    sanitize_lines_in_place(lines)
+}
+
+fn sanitize_lines_in_place(lines: &mut [String]) -> VResult {
+    let mut total = 0usize;
+    for line in lines {
+        let clean = sanitize_ansi_sgr_line(line);
+        total = total.saturating_add(clean.len());
+        check_len(total, MAX_BATCH_ANSI_BYTES, "terminal_lines")?;
+        *line = clean;
+    }
+    Ok(())
+}
+
+fn check_len(len: usize, max: usize, field: &'static str) -> VResult {
+    ensure(len <= max, VErr::FieldTooLong(field, max))
+}
+
+fn check_count(count: usize, max: usize, field: &'static str) -> VResult {
+    ensure(count <= max, VErr::CountExceeded(field, count, max))
+}
+
+fn check_owner(node_id: &mut String, owner: Option<&str>, field: &'static str) -> VResult {
+    if let Some(expected) = owner {
+        if node_id.is_empty() {
+            expected.clone_into(node_id);
+            return Ok(());
+        }
+        ensure(node_id == expected, VErr::IdentityConflict(field))?;
+    }
+    validate_sync_id(node_id, field)
+}
+
+fn clamp_coords(coords: &mut [&mut f32]) -> VResult {
+    for val in coords {
+        ensure(val.is_finite(), VErr::InvalidGeometry("coordinate"))?;
+        **val = val.clamp(-MAX_COORDINATE_MAGNITUDE, MAX_COORDINATE_MAGNITUDE);
+    }
+    Ok(())
+}
+
+fn fallback_label(raw: &str, default: &str) -> String {
+    let cleaned = sanitize_label(raw, MAX_LABEL_CHARS);
+    if cleaned.is_empty() {
+        return default.to_string();
+    }
+    cleaned
+}
+
+pub(crate) fn ensure(cond: bool, err: VErr) -> VResult {
+    cond.then_some(()).ok_or(err)
+}

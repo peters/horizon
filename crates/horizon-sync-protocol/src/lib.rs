@@ -1,0 +1,175 @@
+#![forbid(unsafe_code)]
+
+//! Binary protobuf v2 wire contract, SGR sanitization, and convergence reducers
+//! for Horizon Sync hubs, publishing nodes, and subscribing viewers.
+//!
+//! ```
+//! use horizon_sync_protocol::{EnvelopePayload, Ping, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope};
+//!
+//! let env = SyncEnvelope { payload: Some(EnvelopePayload::Ping(Ping { seq: 7, sent_at_ms: 42 })) };
+//! let bytes = encode_envelope(&env)?;
+//! assert_eq!(decode_and_sanitize_envelope(&bytes)?, env);
+//! # Ok::<(), horizon_sync_protocol::WireCodecError>(())
+//! ```
+
+mod outbox;
+mod sanitize;
+mod state;
+
+use std::fmt;
+
+use prost::Message;
+use thiserror::Error;
+use zeroize::Zeroize;
+
+#[allow(clippy::doc_markdown, clippy::must_use_candidate)]
+pub mod pb {
+    include!(concat!(env!("OUT_DIR"), "/horizon.sync.v2.rs"));
+}
+
+pub use self::outbox::*;
+pub use self::pb::{client_input::Payload as ClientInputPayload, sync_envelope::Payload as EnvelopePayload, *};
+pub use self::sanitize::*;
+pub use self::state::*;
+
+pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION_V2: u32 = PROTOCOL_VERSION;
+pub const PING_INTERVAL_MS: u64 = 10_000;
+pub const SILENCE_TIMEOUT_MS: u64 = 25_000;
+pub const HELLO_TIMEOUT_MS: u64 = 5_000;
+pub const DEFAULT_INPUT_TTL_MS: u32 = 30_000;
+pub const MAX_INPUT_TTL_MS: u32 = 120_000;
+pub const MIN_SYNC_TOKEN_BYTES: usize = 16;
+pub const MAX_SYNC_TOKEN_BYTES: usize = 512;
+pub const MAX_FRAME_BYTES: usize = 1_048_576;
+pub const MAX_HELLO_BYTES: usize = 4_096;
+pub const MAX_CAPABILITIES: usize = 32;
+pub const MAX_ID_BYTES: usize = 128;
+pub const MAX_LABEL_CHARS: usize = 128;
+pub const MAX_PATH_BYTES: usize = 1_024;
+pub const MAX_SYNC_NODES: usize = 32;
+pub const MAX_SYNC_WORKSPACES: usize = 64;
+pub const MAX_SYNC_PANELS_PER_WORKSPACE: usize = 64;
+pub const MAX_SYNC_TOTAL_PANELS: usize = 256;
+pub const MAX_SUBSCRIBED_PANELS: usize = 64;
+pub const MAX_SYNC_CURSORS: usize = 256;
+pub const MAX_SYNC_SCROLLBACK_LINES: usize = 5_000;
+pub const MAX_SYNC_LINE_BYTES: usize = 4_096;
+pub const MAX_SYNC_PANEL_ANSI_BYTES: usize = 262_144;
+pub const MAX_BATCH_LINES: usize = 512;
+pub const MAX_BATCH_ANSI_BYTES: usize = 262_144;
+pub const MAX_SCROLLBACK_PAGE_LIMIT: u32 = 512;
+pub const MAX_TERMINAL_ROWS: u32 = 500;
+pub const MAX_TERMINAL_COLS: u32 = 1_000;
+pub const MAX_RAW_INPUT_BYTES: usize = 16_384;
+pub const MAX_PROMPT_REPLY_BYTES: usize = 4_096;
+pub const MAX_PENDING_INPUTS_PER_DEVICE: usize = 64;
+pub const MAX_COORDINATE_MAGNITUDE: f32 = 1_000_000.0;
+
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum WireCodecError {
+    #[error("wire frame of {0} bytes exceeds maximum {1} bytes")]
+    FrameTooLarge(usize, usize),
+    #[error("wire envelope contains no payload")]
+    EmptyEnvelope,
+    #[error("initial handshake frame must carry a Hello payload")]
+    UnexpectedHandshakePayload,
+    #[error("protobuf decode failed: {0}")]
+    Decode(#[from] prost::DecodeError),
+    #[error(transparent)]
+    Validation(#[from] ProtocolValidationError),
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct RedactedToken(String);
+
+impl RedactedToken {
+    /// # Errors
+    /// Returns [`ProtocolValidationError::InvalidToken`] if outside length or ASCII bounds.
+    pub fn parse(raw: &str) -> Result<Self, ProtocolValidationError> {
+        validate_token_format(raw).map(|()| Self(raw.to_string()))
+    }
+
+    #[must_use]
+    pub fn matches(&self, candidate: &str) -> bool {
+        token_matches(&self.0, candidate)
+    }
+}
+
+impl fmt::Debug for RedactedToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RedactedToken([REDACTED])")
+    }
+}
+
+impl Drop for RedactedToken {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+#[must_use]
+pub fn token_matches(expected: &str, candidate: &str) -> bool {
+    if validate_token_format(expected).is_err() || validate_token_format(candidate).is_err() {
+        return false;
+    }
+    let (a, b) = (expected.as_bytes(), candidate.as_bytes());
+    (0..a.len().max(b.len())).fold(u8::from(a.len() != b.len()), |acc, i| {
+        acc | (a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0))
+    }) == 0
+}
+
+impl PromptAction {
+    #[must_use]
+    pub fn approve(prompt_id: impl Into<String>) -> Self {
+        Self {
+            prompt_id: prompt_id.into(),
+            decision: PromptDecision::Approve as i32,
+            reply_text: String::new(),
+        }
+    }
+}
+
+use WireCodecError as WErr;
+
+/// # Errors
+/// Returns [`WireCodecError::EmptyEnvelope`] or [`WireCodecError::FrameTooLarge`].
+pub fn encode_envelope(envelope: &SyncEnvelope) -> Result<Vec<u8>, WireCodecError> {
+    envelope.payload.as_ref().ok_or(WErr::EmptyEnvelope)?;
+    let len = envelope.encoded_len();
+    check_frame_size(len, MAX_FRAME_BYTES)?;
+    let mut buf = Vec::with_capacity(len);
+    envelope
+        .encode(&mut buf)
+        .map_err(|_| WErr::FrameTooLarge(len, MAX_FRAME_BYTES))?;
+    Ok(buf)
+}
+
+/// # Errors
+/// Returns [`WireCodecError`] when oversized, malformed, or missing a payload variant.
+pub fn decode_envelope(bytes: &[u8]) -> Result<SyncEnvelope, WireCodecError> {
+    check_frame_size(bytes.len(), MAX_FRAME_BYTES)?;
+    let env = SyncEnvelope::decode(bytes)?;
+    env.payload.is_some().then_some(env).ok_or(WErr::EmptyEnvelope)
+}
+
+/// # Errors
+/// Returns [`WireCodecError`] if frame bounds, protobuf syntax, or semantic invariants fail.
+pub fn decode_and_sanitize_envelope(bytes: &[u8]) -> Result<SyncEnvelope, WireCodecError> {
+    Ok(validate_and_sanitize_envelope(decode_envelope(bytes)?)?)
+}
+
+/// # Errors
+/// Returns [`WireCodecError`] if oversized, malformed, not a [`Hello`], or invalid.
+pub fn decode_hello_frame(bytes: &[u8]) -> Result<Hello, WireCodecError> {
+    check_frame_size(bytes.len(), MAX_HELLO_BYTES)?;
+    match SyncEnvelope::decode(bytes)?.payload {
+        Some(EnvelopePayload::Hello(hello)) => Ok(validate_and_sanitize_hello(hello)?),
+        Some(_) => Err(WErr::UnexpectedHandshakePayload),
+        None => Err(WErr::EmptyEnvelope),
+    }
+}
+
+fn check_frame_size(len: usize, max: usize) -> Result<(), WireCodecError> {
+    (len <= max).then_some(()).ok_or(WErr::FrameTooLarge(len, max))
+}

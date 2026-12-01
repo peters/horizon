@@ -1,0 +1,292 @@
+syntax = "proto3";
+
+package horizon.sync.v2;
+
+// Capability role granted to a connected peer device or node.
+enum DeviceRole {
+  DEVICE_ROLE_UNSPECIFIED = 0;
+  DEVICE_ROLE_FULL = 1;
+  DEVICE_ROLE_VIEW_AND_APPROVE = 2;
+}
+
+// Kind of panel published by a Horizon node.
+enum PanelKind {
+  PANEL_KIND_UNSPECIFIED = 0;
+  PANEL_KIND_SHELL = 1;
+  PANEL_KIND_SSH = 2;
+  PANEL_KIND_CODEX = 3;
+  PANEL_KIND_CLAUDE = 4;
+  PANEL_KIND_OPEN_CODE = 5;
+  PANEL_KIND_AGY = 6;
+  PANEL_KIND_KILO_CODE = 7;
+  PANEL_KIND_PI = 8;
+  PANEL_KIND_GROK = 9;
+  PANEL_KIND_COMMAND = 10;
+  PANEL_KIND_BROWSER = 11;
+  PANEL_KIND_DEVICE = 12;
+}
+
+// Attention state of a panel for summary badges and wake hooks.
+enum Attention {
+  ATTENTION_UNSPECIFIED = 0;
+  ATTENTION_IDLE = 1;
+  ATTENTION_WORKING = 2;
+  ATTENTION_BACKGROUND = 3;
+  ATTENTION_NEEDS_YOU = 4;
+  ATTENTION_DONE = 5;
+  ATTENTION_EXITED = 6;
+}
+
+// Decision kind inside a `PromptAction`.
+enum PromptDecision {
+  PROMPT_DECISION_UNSPECIFIED = 0;
+  PROMPT_DECISION_APPROVE = 1;
+  PROMPT_DECISION_REJECT = 2;
+  PROMPT_DECISION_REPLY_TEXT = 3;
+}
+
+// Terminal delivery status reported by the hub or owning node for `ClientInput`.
+enum InputOutcome {
+  INPUT_OUTCOME_UNSPECIFIED = 0;
+  INPUT_OUTCOME_DELIVERED = 1;
+  INPUT_OUTCOME_EXPIRED = 2;
+  INPUT_OUTCOME_PROMPT_STALE = 3;
+  INPUT_OUTCOME_ROLE_DENIED = 4;
+  INPUT_OUTCOME_TARGET_MISSING = 5;
+}
+
+// Initial peer handshake frame sent after an authenticated WebSocket upgrade.
+message Hello {
+  uint32 protocol_version = 1;
+  string device_id = 2;
+  string node_id = 3;
+  string display_name = 4;
+  uint32 color_idx = 5;
+  DeviceRole role = 6;
+  repeated string capabilities = 7;
+  string known_store_id = 8;
+}
+
+// Hub handshake response establishing store epoch and durable input watermark.
+message Welcome {
+  uint32 protocol_version = 1;
+  string store_id = 2;
+  DeviceRole role = 3;
+  repeated string capabilities = 4;
+  uint64 server_time_ms = 5;
+  uint64 acked_input_seq = 6;
+}
+
+// Bidirectional liveness probe.
+message Ping {
+  uint64 seq = 1;
+  uint64 sent_at_ms = 2;
+}
+
+// Bidirectional liveness reply echoing `seq` and `sent_at_ms`.
+message Pong {
+  uint64 seq = 1;
+  uint64 sent_at_ms = 2;
+}
+
+// Structured protocol error reported before closing or rejecting a frame.
+message ProtocolError {
+  string code = 1;
+  string message = 2;
+  bool fatal = 3;
+}
+
+// Composite identifier naming a panel owned by `node_id`.
+message PanelRef {
+  string node_id = 1;
+  string panel_id = 2;
+}
+
+// Per-node connectivity metadata inside `BoardSummary`.
+message NodeSummary {
+  string node_id = 1;
+  string display_name = 2;
+  uint32 color_idx = 3;
+  bool online = 4;
+  uint64 last_seen_ms = 5;
+}
+
+// Compact workspace metadata owned by `node_id`.
+message WorkspaceSummary {
+  string node_id = 1;
+  string workspace_id = 2;
+  string name = 3;
+  string cwd = 4;
+  uint32 color_idx = 5;
+  string origin_label = 6;
+  float position_x = 7;
+  float position_y = 8;
+}
+
+// Compact panel metadata owned by `node_id`.
+message PanelSummary {
+  string node_id = 1;
+  string panel_id = 2;
+  string workspace_id = 3;
+  string name = 4;
+  string title = 5;
+  PanelKind kind = 6;
+  Attention attention = 7;
+  string active_prompt_id = 8;
+  string active_prompt_label = 9;
+  uint32 rows = 10;
+  uint32 cols = 11;
+  uint64 epoch = 12;
+  uint64 tail_line_no = 13;
+  uint64 screen_rev = 14;
+  float position_x = 15;
+  float position_y = 16;
+  float width = 17;
+  float height = 18;
+  uint64 attention_updated_at_ms = 19;
+}
+
+// Hub-wide compact catalog pushed to connected peers.
+message BoardSummary {
+  string store_id = 1;
+  uint64 board_rev = 2;
+  repeated NodeSummary nodes = 3;
+  repeated WorkspaceSummary workspaces = 4;
+  repeated PanelSummary panels = 5;
+}
+
+// Node-to-hub catalog publication for workspaces and panels owned by `node_id`.
+message NodePublish {
+  string node_id = 1;
+  uint64 catalog_rev = 2;
+  repeated WorkspaceSummary workspaces = 3;
+  repeated PanelSummary panels = 4;
+}
+
+// Subscriber watermark used to resume or heal a panel's scrollback and screen.
+message PanelSyncCursor {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 epoch = 3;
+  uint64 acked_line_no = 4;
+  uint64 known_screen_rev = 5;
+  uint32 max_catchup_lines = 6;
+}
+
+// Active viewport subscription set and optional catch-up cursors.
+message SetSubscription {
+  repeated PanelRef visible_panels = 1;
+  repeated PanelSyncCursor cursors = 2;
+}
+
+// Explicit catch-up request for panels with detected scrollback or screen gaps.
+message PanelSyncRequest {
+  repeated PanelSyncCursor cursors = 1;
+}
+
+// Immutable, SGR-sanitized scrollback lines `[start_line_no .. start_line_no + lines.len())`.
+message LineLogBatch {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 epoch = 3;
+  uint64 base_line_no = 4;
+  uint64 start_line_no = 5;
+  repeated string lines = 6;
+}
+
+// Latest visible screen grid at `(epoch, screen_rev)`, overwriting older snapshots.
+message ScreenSnapshot {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 epoch = 3;
+  uint64 screen_rev = 4;
+  uint64 base_line_no = 5;
+  uint64 tail_line_no = 6;
+  uint32 rows = 7;
+  uint32 cols = 8;
+  uint32 cursor_row = 9;
+  uint32 cursor_col = 10;
+  bool cursor_visible = 11;
+  repeated string lines = 12;
+}
+
+// On-demand request to page older immutable scrollback before `end_line_no_exclusive`.
+message ScrollbackPageRequest {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 epoch = 3;
+  uint64 end_line_no_exclusive = 4;
+  uint32 limit = 5;
+  uint64 request_id = 6;
+}
+
+// Paged slice of immutable scrollback lines preceding `end_line_no_exclusive`.
+message ScrollbackPageResponse {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 epoch = 3;
+  uint64 base_line_no = 4;
+  uint64 start_line_no = 5;
+  repeated string lines = 6;
+  bool has_more_older = 7;
+  uint64 request_id = 8;
+}
+
+// Structured decision targeting a panel's `active_prompt_id`.
+message PromptAction {
+  string prompt_id = 1;
+  PromptDecision decision = 2;
+  string reply_text = 3;
+}
+
+// Device-sequenced reliable input or prompt approval with explicit TTL.
+message ClientInput {
+  string device_id = 1;
+  uint64 input_seq = 2;
+  string target_node_id = 3;
+  string target_panel_id = 4;
+  uint64 created_at_ms = 5;
+  uint32 ttl_ms = 6;
+  oneof payload {
+    bytes raw_bytes = 7;
+    PromptAction prompt_action = 8;
+  }
+}
+
+// Durable hub watermark acknowledging receipt up to `acked_input_seq` for `device_id`.
+message InputAck {
+  string device_id = 1;
+  uint64 acked_input_seq = 2;
+}
+
+// Terminal delivery outcome for a specific `(device_id, input_seq)`.
+message InputStatus {
+  string device_id = 1;
+  uint64 input_seq = 2;
+  InputOutcome outcome = 3;
+  string detail = 4;
+}
+
+// Top-level binary WebSocket frame envelope for Horizon Sync v2.
+message SyncEnvelope {
+  oneof payload {
+    Hello hello = 1;
+    Welcome welcome = 2;
+    Ping ping = 3;
+    Pong pong = 4;
+    ProtocolError error = 5;
+
+    BoardSummary board_summary = 10;
+    NodePublish node_publish = 11;
+    SetSubscription set_subscription = 12;
+    PanelSyncRequest panel_sync_request = 13;
+    LineLogBatch line_log_batch = 14;
+    ScreenSnapshot screen_snapshot = 15;
+    ScrollbackPageRequest scrollback_page_request = 16;
+    ScrollbackPageResponse scrollback_page_response = 17;
+
+    ClientInput client_input = 20;
+    InputAck input_ack = 21;
+    InputStatus input_status = 22;
+  }
+}

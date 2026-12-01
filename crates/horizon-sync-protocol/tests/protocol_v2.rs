@@ -1,0 +1,282 @@
+use prost::Message;
+
+use horizon_sync_protocol::{
+    Attention, ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS, DeviceRole, EnvelopePayload, Hello, InputAck,
+    InputOutbox, InputOutcome, InputStatus, MAX_FRAME_BYTES, MAX_HELLO_BYTES, MAX_SYNC_LINE_BYTES, PROTOCOL_VERSION,
+    PROTOCOL_VERSION_V2, PanelKind, PanelMirrorState, PanelPublisherState, PanelSummary, PromptAction, RedactedToken,
+    RetentionPolicy, ScrollbackPageRequest, SyncEnvelope, Welcome, WireCodecError, WorkspaceSummary,
+    decode_and_sanitize_envelope, decode_envelope, decode_hello_frame, encode_envelope, evaluate_node_input,
+    sanitize_ansi_sgr_line, token_matches,
+};
+
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u64) -> Self {
+        Self(seed ^ 0x9e37_79b9_7f4a_7c15)
+    }
+
+    fn range(&mut self, upper: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        let hi = usize::try_from(self.0 >> 32).unwrap_or(0);
+        hi.checked_rem(upper).unwrap_or(0)
+    }
+
+    fn chance(&mut self, percent: usize) -> bool {
+        self.range(100) < percent
+    }
+}
+
+fn roundtrip_wire(payload: EnvelopePayload) -> EnvelopePayload {
+    let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) }).expect("encode frame");
+    let dec = decode_and_sanitize_envelope(&bytes).expect("decode frame");
+    dec.payload.expect("payload")
+}
+
+fn apply_payload(mirror: &mut PanelMirrorState, payload: EnvelopePayload) {
+    match payload {
+        EnvelopePayload::LineLogBatch(b) => _ = mirror.apply_line_log_batch(&b),
+        EnvelopePayload::ScreenSnapshot(s) => _ = mirror.apply_screen_snapshot(&s),
+        _ => unreachable!("unexpected payload"),
+    }
+}
+
+fn push_with_chaos(queue: &mut Vec<EnvelopePayload>, rng: &mut Rng, payload: EnvelopePayload) {
+    if !rng.chance(35) {
+        let checked = roundtrip_wire(payload);
+        if rng.chance(25) {
+            queue.push(checked.clone());
+        }
+        queue.push(checked);
+    }
+}
+
+fn drain_shuffled(queue: &mut Vec<EnvelopePayload>, rng: &mut Rng, mirror: &mut PanelMirrorState) {
+    while !queue.is_empty() {
+        apply_payload(mirror, queue.swap_remove(rng.range(queue.len())));
+    }
+}
+
+#[test]
+fn randomized_loss_duplication_reorder_overflow_and_epoch_resets_converge() {
+    for seed in 0..250u64 {
+        let mut rng = Rng::new(seed);
+        let retention = RetentionPolicy::new(12 + rng.range(48), 4_096 + rng.range(8_192));
+        let mut publisher = PanelPublisherState::with_retention("node-a", "panel-1", retention);
+        let mut mirror = PanelMirrorState::with_retention("node-a", "panel-1", retention);
+        let init = publisher.update_screen((24, 80), (0, 0), true, &["prompt$ ".into()]);
+        let mut in_flight = Vec::new();
+        push_with_chaos(&mut in_flight, &mut rng, EnvelopePayload::ScreenSnapshot(init));
+
+        for step in 0..240u32 {
+            let rows = u32::try_from(8 + rng.range(24)).unwrap_or(24);
+            let cols = u32::try_from(40 + rng.range(70)).unwrap_or(80);
+            match rng.range(10) {
+                0..=4 => {
+                    let lines: Vec<String> = (0..=rng.range(16))
+                        .map(|i| format!("\x1b[1;3{}mseed-{seed}-step-{step}-line-{i}\x1b]52;c;bad\x07", i % 7))
+                        .collect();
+                    for batch in publisher.push_scrollback_lines(&lines) {
+                        push_with_chaos(&mut in_flight, &mut rng, EnvelopePayload::LineLogBatch(batch));
+                    }
+                }
+                5..=7 => {
+                    let fmt_row = |r| format!("\x1b[38:2:10:200:90mr{r}-{step}\x1b[0m");
+                    let scr: Vec<String> = (0..rows).map(fmt_row).collect();
+                    let snap =
+                        publisher.update_screen((rows, cols), (step % rows, step % cols), step.is_multiple_of(2), &scr);
+                    push_with_chaos(&mut in_flight, &mut rng, EnvelopePayload::ScreenSnapshot(snap));
+                }
+                8 => {
+                    let snap =
+                        publisher.bump_epoch((rows, cols), (0, 0), true, &[format!("resized-{rows}x{cols}-{step}")]);
+                    push_with_chaos(&mut in_flight, &mut rng, EnvelopePayload::ScreenSnapshot(snap));
+                }
+                _ => {
+                    drain_shuffled(&mut in_flight, &mut rng, &mut mirror);
+                    if let Some(cursor) = mirror.needs_catch_up() {
+                        let plan = publisher.catch_up_for_cursor(&cursor, 1 + rng.range(9));
+                        for batch in plan.log_batches {
+                            push_with_chaos(&mut in_flight, &mut rng, EnvelopePayload::LineLogBatch(batch));
+                        }
+                        if let Some(snap) = plan.screen_snapshot {
+                            push_with_chaos(&mut in_flight, &mut rng, EnvelopePayload::ScreenSnapshot(snap));
+                        }
+                    }
+                }
+            }
+            if step.is_multiple_of(7) {
+                drain_shuffled(&mut in_flight, &mut rng, &mut mirror);
+            }
+        }
+
+        drain_shuffled(&mut in_flight, &mut rng, &mut mirror);
+        let plan = publisher.catch_up_for_cursor(&mirror.sync_cursor(), 7);
+        for batch in plan.log_batches {
+            apply_payload(&mut mirror, roundtrip_wire(EnvelopePayload::LineLogBatch(batch)));
+        }
+        if let Some(snap) = plan.screen_snapshot {
+            apply_payload(&mut mirror, roundtrip_wire(EnvelopePayload::ScreenSnapshot(snap)));
+        }
+        assert_eq!(&*mirror, &publisher, "seed {seed} state mismatch");
+        assert_eq!(mirror.needs_catch_up(), None, "seed {seed} catch-up clean");
+    }
+}
+
+#[test]
+fn forward_compatibility_preserves_summary_with_unknown_fields_and_enums() {
+    let ext = |b: &mut Vec<u8>, t, d: &[u8]| prost::encoding::bytes::encode(t, &d.to_vec(), b);
+    let mut panel_bytes = PanelSummary {
+        node_id: "n1".into(),
+        panel_id: "p-fut".into(),
+        workspace_id: "w1".into(),
+        kind: 777,
+        attention: 888,
+        ..Default::default()
+    }
+    .encode_to_vec();
+    prost::encoding::uint64::encode(90, &123_456, &mut panel_bytes);
+    ext(&mut panel_bytes, 91, b"future-panel-metadata");
+
+    let mut summary_bytes = Vec::new();
+    prost::encoding::string::encode(1, &"store-v2".to_string(), &mut summary_bytes);
+    let ws = WorkspaceSummary {
+        node_id: "n1".into(),
+        workspace_id: "w1".into(),
+        ..Default::default()
+    };
+    ext(&mut summary_bytes, 4, &ws.encode_to_vec());
+    ext(&mut summary_bytes, 5, &panel_bytes);
+    ext(&mut summary_bytes, 95, b"future-board-extension");
+
+    let mut env_bytes = Vec::new();
+    ext(&mut env_bytes, 10, &summary_bytes);
+    prost::encoding::uint64::encode(99, &1, &mut env_bytes);
+
+    let un_board = |res: Result<SyncEnvelope, WireCodecError>| match res.expect("ok").payload {
+        Some(EnvelopePayload::BoardSummary(b)) => b,
+        _ => panic!("expected board"),
+    };
+    let raw = un_board(decode_envelope(&env_bytes));
+    assert!(raw.panels[0].kind() == PanelKind::Unspecified && raw.panels[0].attention() == Attention::Unspecified);
+    let b = un_board(decode_and_sanitize_envelope(&env_bytes));
+    assert_eq!((b.workspaces.len(), b.panels[0].panel_id.as_str()), (1, "p-fut"));
+    assert_eq!([b.panels[0].kind, b.panels[0].attention], [0, 0]);
+
+    let st_in = InputStatus {
+        device_id: "d1".into(),
+        input_seq: 3,
+        outcome: 999,
+        detail: "fut\nst".into(),
+    };
+    let st = roundtrip_wire(EnvelopePayload::InputStatus(st_in));
+    assert!(matches!(st, EnvelopePayload::InputStatus(s) if (s.outcome, s.detail.as_str()) == (0, "fut st")));
+}
+
+#[test]
+fn sanitization_bounds_roles_and_outbox_hold() {
+    let hostile = "\x1b(B\x1b[1;38:2:255:128:0mOK\x1bé\x1b[?\x1b]52;c;cHduZWR=\x07\u{9d}52;c;cHdu\u{9c}\x1b[6n\x00";
+    assert_eq!(sanitize_ansi_sgr_line(hostile), "\x1b[1;38:2:255:128:0mOKé\x1b[0m");
+    let truncated = sanitize_ansi_sgr_line(&format!("\x1b[32m{}", "a".repeat(MAX_SYNC_LINE_BYTES + 128)));
+    assert!(truncated.len() <= MAX_SYNC_LINE_BYTES && truncated.ends_with("\x1b[0m"));
+
+    let f_err = WireCodecError::FrameTooLarge(MAX_FRAME_BYTES + 1, MAX_FRAME_BYTES);
+    assert_eq!(decode_envelope(&vec![0u8; MAX_FRAME_BYTES + 1]), Err(f_err));
+    let h_err = WireCodecError::FrameTooLarge(MAX_HELLO_BYTES + 1, MAX_HELLO_BYTES);
+    assert_eq!(decode_hello_frame(&vec![0u8; MAX_HELLO_BYTES + 1]), Err(h_err));
+
+    let bad_h = Hello {
+        protocol_version: PROTOCOL_VERSION_V2,
+        device_id: "d1".into(),
+        node_id: "n1".into(),
+        role: 2,
+        ..Default::default()
+    };
+    let bad_env = EnvelopePayload::Hello(bad_h);
+    let bad_bytes = encode_envelope(&SyncEnvelope { payload: Some(bad_env) }).expect("enc");
+    assert!(decode_hello_frame(&bad_bytes).is_err());
+
+    let secret = "0123456789abcdef-shared-bearer";
+    let tok = RedactedToken::parse(secret).expect("valid token");
+    assert!(!format!("{tok:?}").contains(secret) && tok.matches(secret) && !token_matches(secret, "short"));
+
+    let mut outbox = InputOutbox::new("dev-1");
+    let welcome = |s: &str, r: DeviceRole| Welcome {
+        protocol_version: PROTOCOL_VERSION,
+        store_id: s.into(),
+        role: r as i32,
+        ..Default::default()
+    };
+    let mk_in = |payload: ClientInputPayload, created_at_ms: u64, ttl_ms: u32| ClientInput {
+        target_node_id: "n1".into(),
+        target_panel_id: "p1".into(),
+        created_at_ms,
+        ttl_ms,
+        payload: Some(payload),
+        ..Default::default()
+    };
+    let (va, full) = (DeviceRole::ViewAndApprove, DeviceRole::Full);
+    let eval = |r, i, now, pr| evaluate_node_input(r, i, now, true, pr);
+    assert!(!outbox.observe_welcome(&welcome("store-1", va)));
+    let raw_in = mk_in(ClientInputPayload::RawBytes(b"ls\n".to_vec()), 1_000, 0);
+    let raw = outbox.enqueue(raw_in).expect("raw");
+    assert_eq!(raw.ttl_ms, DEFAULT_INPUT_TTL_MS);
+    assert_eq!(eval(va, &raw, 1_100, None), InputOutcome::RoleDenied);
+    assert_eq!(eval(full, &raw, 1_100, None), InputOutcome::Delivered);
+
+    let ap = ClientInputPayload::PromptAction(PromptAction::approve("p-7"));
+    let act = outbox.enqueue(mk_in(ap, 2_000, 5_000)).expect("act");
+    assert_eq!(eval(va, &act, 2_500, Some("p-7")), InputOutcome::Delivered);
+    assert_eq!(eval(va, &act, 2_500, Some("p-8")), InputOutcome::PromptStale);
+    assert_eq!(eval(va, &act, 8_000, Some("p-7")), InputOutcome::Expired);
+
+    outbox.apply_ack(&InputAck {
+        device_id: "dev-1".into(),
+        acked_input_seq: 1,
+    });
+    assert_eq!(outbox.prune_and_collect_replay(8_000), (vec![2], Vec::new()));
+    let _ = outbox.enqueue(mk_in(ClientInputPayload::RawBytes(b"pwd\n".to_vec()), 8_100, 0));
+    assert!(outbox.observe_welcome(&welcome("store-2", full)) && outbox.acked_input_seq() == 0);
+    assert_eq!(outbox.prune_and_collect_replay(8_200), (Vec::new(), Vec::new()));
+}
+
+#[test]
+fn paged_scrollback_and_u64_max_wire_boundaries_never_panic() {
+    let mut pub_panel = PanelPublisherState::new("n1", "p1");
+    let _ = pub_panel.push_scrollback_lines(&(0..30).map(|i| format!("row-{i}")).collect::<Vec<_>>());
+    let _ = pub_panel.update_screen((24, 80), (0, 0), true, &["active".into()]);
+    let mut paged = PanelMirrorState::new("n1", "p1");
+    let mut cur = paged.sync_cursor();
+    cur.max_catchup_lines = 10;
+    let batches = pub_panel.catch_up_for_cursor(&cur, 10).log_batches;
+    for batch in &batches {
+        let _ = paged.apply_line_log_batch(batch);
+    }
+    assert_eq!((paged.base_line_no(), paged.tail_line_no()), (20, 30));
+
+    let req = ScrollbackPageRequest {
+        node_id: "n1".into(),
+        panel_id: "p1".into(),
+        epoch: 1,
+        end_line_no_exclusive: 20,
+        limit: 20,
+        request_id: 1,
+    };
+    let page = pub_panel.page_scrollback(&req).expect("page");
+    let wire_max_page = |base| {
+        let mut pg = page.clone();
+        (pg.base_line_no, pg.start_line_no, pg.lines) = (base, u64::MAX, Vec::new());
+        match roundtrip_wire(EnvelopePayload::ScrollbackPageResponse(pg)) {
+            EnvelopePayload::ScrollbackPageResponse(c) => c,
+            _ => panic!("expected page"),
+        }
+    };
+    assert!(!paged.prepend_scrollback_page(&wire_max_page(20)) && !paged.prepend_scrollback_page(&wire_max_page(0)));
+    assert!(!page.has_more_older && paged.prepend_scrollback_page(&page));
+    assert_eq!(paged.scrollback(), pub_panel.scrollback());
+    assert!(!paged.prepend_scrollback_page(&wire_max_page(0)));
+
+    let mut max_batch = batches[0].clone();
+    (max_batch.base_line_no, max_batch.start_line_no, max_batch.lines) = (0, u64::MAX, Vec::new());
+    apply_payload(&mut paged, roundtrip_wire(EnvelopePayload::LineLogBatch(max_batch)));
+}

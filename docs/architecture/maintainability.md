@@ -35,6 +35,16 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   hyperlink, URL or path at a column, and `search.rs` matches a literal or regex
   query in lines of text for `search_board` of horizon-core.
 
+### `horizon-sync-protocol`
+
+- The `horizon-sync-protocol` crate owns the binary protobuf v2 wire contract in
+  `proto/horizon_sync_v2.proto`. `build.rs` compiles the schema with `protox`
+  and `prost-build` and requires no external `protoc` program. `src/lib.rs`
+  holds frame and token helpers, and `src/sanitize.rs` cleans terminal SGR lines
+  and wire metadata. `src/state.rs` holds `PanelPublisherState` and
+  `PanelMirrorState`, and `src/outbox.rs` holds `InputOutbox` and
+  `evaluate_node_input`. The crate has no UI, PTY, or network dependencies.
+
 ### `horizon-wayland`
 
 - Owns the Wayland protocol bridges winit 0.30 does not provide, currently
@@ -292,7 +302,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 ## File Size Policy
 
 The automated line-limit and `too_many_lines` suppression checks cover
-`horizon-browser-routines`, `horizon-core`,
+`horizon-browser-routines`, `horizon-core`, `horizon-sync-protocol`,
 `horizon-terminal`, and `horizon-ui`; extracting a new crate is
 not an escape hatch for oversized modules.
 
@@ -300,6 +310,7 @@ not an escape hatch for oversized modules.
 - CI fails non-test Rust source files above 1000 lines in:
   - `crates/horizon-browser-routines/src`
   - `crates/horizon-core/src`
+  - `crates/horizon-sync-protocol/src`
   - `crates/horizon-terminal/src`
   - `crates/horizon-ui/src`
 - Inline `#[cfg(test)]` modules should stay at the end of the file; the line
