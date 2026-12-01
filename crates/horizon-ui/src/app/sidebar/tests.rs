@@ -686,3 +686,48 @@ fn an_empty_workspace_is_removed_from_its_row_and_the_last_one_stays() {
     assert!(app.board.workspace(with_panel).is_some());
     assert!(app.board.workspace(lone).is_some());
 }
+
+#[test]
+fn scrolled_sidebar_culls_offscreen_row_painting_and_skips_folded_titles() {
+    let (_temp, mut app) = crate::app::test_support::test_app();
+    app.template_config.features.sidebar_accordion = true;
+    let mut first_ws = None;
+    for idx in 0..26 {
+        let ws = app.board.create_workspace(&format!("Workspace {idx:02}"));
+        if first_ws.is_none() {
+            first_ws = Some(ws);
+        }
+        app.board
+            .create_panel(editor_panel_options(&format!("panel-{idx:02}")), ws)
+            .expect("panel");
+    }
+    app.board.active_workspace = first_ws;
+
+    let snapshot = app.sidebar_workspace_data();
+    assert_ne!(snapshot[0].panels[0].title, "");
+    assert_eq!(
+        snapshot[25].panels[0].title, "",
+        "folded workspaces must not allocate panel display titles every frame"
+    );
+
+    let ctx = egui::Context::default();
+    let render = |app: &mut crate::app::HorizonApp| {
+        let input = crate::app::test_support::raw_input([1200.0, 520.0], None);
+        ctx.run_ui(input, |ui| app.render_sidebar(ui.ctx())).discard_textures()
+    };
+    let _ = render(&mut app);
+    let output = render(&mut app);
+    let painted_texts: Vec<String> = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            Shape::Text(text) => Some(text.galley.job.text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(painted_texts.iter().any(|text| text == "Workspace 00"));
+    assert!(
+        !painted_texts.iter().any(|text| text == "Workspace 25"),
+        "off-viewport bottom workspace rows must not build or paint text galleys"
+    );
+}

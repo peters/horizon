@@ -908,6 +908,40 @@ INSERT INTO session (id, title, directory, parent_id, time_updated, time_archive
 }
 
 #[test]
+fn load_opencode_sessions_caps_rows_at_newest_limit() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let sqlite_path = temp_dir.path().join("opencode.db");
+    let mut conn = Connection::open(&sqlite_path).expect("sqlite");
+    conn.execute_batch(
+        "\
+CREATE TABLE session (
+id TEXT PRIMARY KEY,
+title TEXT NOT NULL,
+directory TEXT NOT NULL,
+parent_id TEXT,
+time_updated INTEGER NOT NULL,
+time_archived INTEGER
+);",
+    )
+    .expect("schema");
+    let tx = conn.transaction().expect("tx");
+    for idx in 1..=1005_i64 {
+        tx.execute(
+            "INSERT INTO session (id, title, directory, parent_id, time_updated, time_archived) VALUES (?1, ?2, '/repo', NULL, ?3, NULL)",
+            rusqlite::params![format!("session-{idx:04}"), format!("Task {idx}"), idx],
+        )
+        .expect("insert");
+    }
+    tx.commit().expect("commit");
+    drop(conn);
+
+    let sessions = load_opencode_sessions_from_path(&sqlite_path).expect("opencode sessions");
+    assert_eq!(sessions.len(), 1000);
+    assert_eq!(sessions.first().map(|s| s.session_id.as_str()), Some("session-1005"));
+    assert_eq!(sessions.last().map(|s| s.session_id.as_str()), Some("session-0006"));
+}
+
+#[test]
 fn the_label_of_a_session_is_as_long_as_the_title_of_a_row() {
     assert_eq!(
         super::MAX_SESSION_LABEL_CHARS,

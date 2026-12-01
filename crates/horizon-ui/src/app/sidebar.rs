@@ -219,11 +219,12 @@ impl HorizonApp {
 
     /// The sidebar entry of `panel`, with its row label when the row `shows`.
     fn sidebar_panel_entry(&self, panel: &horizon_core::Panel, shows: bool) -> SidebarPanelEntry {
-        let title = panel.display_title().into_owned();
-        let label = if shows {
-            self.sidebar_panel_label(panel, &title)
+        let (title, label) = if shows {
+            let title = panel.display_title().into_owned();
+            let label = self.sidebar_panel_label(panel, &title);
+            (title, label)
         } else {
-            String::new()
+            (String::new(), String::new())
         };
         SidebarPanelEntry {
             id: panel.id,
@@ -324,7 +325,8 @@ impl HorizonApp {
         ui.add_space(2.0);
 
         let row_rect = ui.allocate_space(Vec2::new(ui.available_width(), rows::ROW_HEIGHT)).1;
-        let hovered = ui.rect_contains_pointer(row_rect);
+        let row_visible = ui.is_rect_visible(row_rect);
+        let hovered = row_visible && ui.rect_contains_pointer(row_rect);
         let foldable = !workspace.panels.is_empty();
         let open = self.workspace_is_open(&workspace.local_id, foldable, self.active_workspace_local_id());
         let row_id = ui.make_persistent_id(("sidebar_ws_click", workspace.id.0));
@@ -332,14 +334,23 @@ impl HorizonApp {
         let row_focused = ui.memory(|memory| memory.has_focus(row_id));
         let highlighted = hovered || fold_focused || row_focused;
         let mark = fold::Mark::of(open, fold::reveal_folded(workspace.is_active, highlighted), foldable);
-        let parts = rows::paint(
-            ui,
-            row_rect,
-            workspace,
-            mark,
-            hovered,
-            self.sidebar_drag_workspace == Some(workspace.id),
-        );
+        let parts = if row_visible {
+            rows::paint(
+                ui,
+                row_rect,
+                workspace,
+                mark,
+                hovered,
+                self.sidebar_drag_workspace == Some(workspace.id),
+            )
+        } else {
+            rows::Parts {
+                fold: mark.shows().then(|| fold::rect(row_rect)),
+                text: Rect::NOTHING,
+                name_elided: false,
+                line_elided: false,
+            }
+        };
 
         let fold_rect = foldable.then(|| parts.fold.unwrap_or_else(|| fold::rect(row_rect)));
         let click_right = fold_rect.map_or(row_rect.max.x, |rect| rect.min.x);
@@ -352,19 +363,21 @@ impl HorizonApp {
         });
         // Full-text tooltip when the row elides text or carries waiting counts.
         let waiting_shown = workspace.row.waiting != horizon_core::Waiting::default();
-        if parts.name_elided || parts.line_elided || waiting_shown {
-            let facts = workspace.row.tooltip_facts();
-            let tooltip = match (parts.name_elided, !facts.is_empty()) {
-                (true, true) => format!("{}\n{facts}", workspace.name),
-                (true, false) => workspace.name.clone(),
-                (false, _) => facts,
-            };
-            ui.interact(
+        if row_visible && (parts.name_elided || parts.line_elided || waiting_shown) {
+            let hover_response = ui.interact(
                 parts.text,
                 ui.make_persistent_id(("sidebar_ws_text", workspace.id.0)),
                 Sense::hover(),
-            )
-            .on_hover_text(tooltip);
+            );
+            if hover_response.hovered() {
+                let facts = workspace.row.tooltip_facts();
+                let tooltip = match (parts.name_elided, !facts.is_empty()) {
+                    (true, true) => format!("{}\n{facts}", workspace.name),
+                    (true, false) => workspace.name.clone(),
+                    (false, _) => facts,
+                };
+                hover_response.on_hover_text(tooltip);
+            }
         }
         // Register the fold control after the workspace row (left-to-right Tab
         // and screen-reader order) for every foldable workspace even while its
@@ -483,19 +496,23 @@ impl HorizonApp {
         let row_rect = ui
             .allocate_space(Vec2::new(ui.available_width(), panel_rows::PANEL_ROW_HEIGHT))
             .1;
+        let row_visible = ui.is_rect_visible(row_rect);
         let label = &panel.label;
-        let hovered = ui.rect_contains_pointer(row_rect);
+        let hovered = row_visible && ui.rect_contains_pointer(row_rect);
         let close_rect = panel_rows::close_rect(row_rect);
         // The close button always takes clicks and tells a screen reader its name,
         // but shows only on the hovered or focused row, or while the row or the
         // button has keyboard focus.
-        let close = ui
-            .interact(
-                close_rect,
-                ui.make_persistent_id(("sidebar_panel_close", panel.id.0)),
-                Sense::click(),
-            )
-            .on_hover_text("Close panel");
+        let close = ui.interact(
+            close_rect,
+            ui.make_persistent_id(("sidebar_panel_close", panel.id.0)),
+            Sense::click(),
+        );
+        let close = if close.hovered() {
+            close.on_hover_text("Close panel")
+        } else {
+            close
+        };
         close.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close panel"));
         let row_id = sidebar_panel_row_id(panel.id);
         let row_focused = ui.memory(|memory| memory.has_focus(row_id));
@@ -515,18 +532,22 @@ impl HorizonApp {
         let by_pointer = ui.input(|input| input.pointer.any_click());
         let close_clicked = close.clicked() && (armed || close.has_focus() || !by_pointer);
         let blind_tap = close.clicked() && !close_clicked;
-        let title_elided = panel_rows::paint_panel_row(
-            ui,
-            row_rect,
-            workspace,
-            panel,
-            label,
-            panel_rows::PanelRowState {
-                hovered,
-                close: close_shows.then(|| close.hovered() || close.has_focus()),
-                last,
-            },
-        );
+        let title_elided = if row_visible {
+            panel_rows::paint_panel_row(
+                ui,
+                row_rect,
+                workspace,
+                panel,
+                label,
+                panel_rows::PanelRowState {
+                    hovered,
+                    close: close_shows.then(|| close.hovered() || close.has_focus()),
+                    last,
+                },
+            )
+        } else {
+            false
+        };
 
         let row_click_rect = Rect::from_min_max(row_rect.min, Pos2::new(close_rect.min.x, row_rect.max.y));
         let row_response = ui.interact(row_click_rect, row_id, Sense::click());
@@ -534,12 +555,16 @@ impl HorizonApp {
             let spoken = text::panel_spoken(panel.kind, label, panel.attention);
             egui::WidgetInfo::labeled(egui::Role::Button, true, spoken)
         });
-        let state_sentence = (hovered && panel.attention.word().is_some()).then(|| panel.attention.sentence());
-        let row_response = match (title_elided || *label != panel.title, state_sentence) {
-            (true, Some(sentence)) => row_response.on_hover_text(format!("{}\n{sentence}", panel.title)),
-            (true, None) => row_response.on_hover_text(&panel.title),
-            (false, Some(sentence)) => row_response.on_hover_text(sentence),
-            (false, None) => row_response,
+        let row_response = if row_response.hovered() {
+            let state_sentence = panel.attention.word().map(|_| panel.attention.sentence());
+            match (title_elided || *label != panel.title, state_sentence) {
+                (true, Some(sentence)) => row_response.on_hover_text(format!("{}\n{sentence}", panel.title)),
+                (true, None) => row_response.on_hover_text(&panel.title),
+                (false, Some(sentence)) => row_response.on_hover_text(sentence),
+                (false, None) => row_response,
+            }
+        } else {
+            row_response
         };
         if hovered {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);

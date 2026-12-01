@@ -101,17 +101,24 @@ impl WorkStore {
     pub fn forget(&self, panel_local_id: &str) -> io::Result<()> {
         let _lock = self.lock(panel_local_id)?;
         let path = self.record_path(panel_local_id)?;
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        let removed_record = match fs::remove_file(&path) {
+            Ok(()) => true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
             Err(error) => return Err(error),
-        }
+        };
         #[cfg(unix)]
-        self.sync_parent_directories(&path)?;
-        match fs::remove_dir_all(self.health_directory(panel_local_id)?) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        if removed_record {
+            sync_parent_directory(&path)?;
+        }
+        let health_dir = self.health_directory(panel_local_id)?;
+        let removed_health = match fs::remove_dir_all(&health_dir) {
+            Ok(()) => true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
             Err(error) => return Err(error),
+        };
+        #[cfg(unix)]
+        if removed_health {
+            sync_parent_directory(&health_dir)?;
         }
         Ok(())
     }
@@ -169,7 +176,7 @@ impl WorkStore {
         health.write_all(b"1")?;
         health.sync_all()?;
         #[cfg(unix)]
-        self.sync_parent_directories(&health_path)?;
+        sync_parent_directory(&health_path)?;
         self.write(&record)?;
         self.prune_health(panel, owner);
         Ok(())
@@ -420,7 +427,7 @@ impl WorkStore {
                 let path = self.record_path(panel)?;
                 fs::remove_file(&path)?;
                 #[cfg(unix)]
-                self.sync_parent_directories(&path)?;
+                sync_parent_directory(&path)?;
             }
             Ok(())
         }
@@ -488,17 +495,6 @@ impl WorkStore {
         Ok(self.root.join(panel_path(panel)?).with_extension("json"))
     }
 
-    #[cfg(unix)]
-    fn sync_parent_directories(&self, path: &Path) -> io::Result<()> {
-        for directory in path.ancestors().skip(1) {
-            File::open(directory)?.sync_all()?;
-            if Some(directory) == self.root.parent() {
-                break;
-            }
-        }
-        Ok(())
-    }
-
     fn lock(&self, panel: &str) -> io::Result<File> {
         let path = self.record_path(panel)?.with_extension("lock");
         private_directory(path.parent().ok_or_else(|| invalid("missing record directory"))?)?;
@@ -529,9 +525,11 @@ impl WorkStore {
             return Err(invalid("work record exceeds size limit"));
         }
         let path = self.record_path(&record.panel_local_id)?;
-        replace_file(&self.root, &path, &bytes)?;
+        let parent = path.parent().ok_or_else(|| invalid("missing record directory"))?;
+        private_directory(parent)?;
+        replace_file(parent, &path, &bytes)?;
         #[cfg(unix)]
-        self.sync_parent_directories(&path)?;
+        sync_parent_directory(&path)?;
         Ok(())
     }
 }
@@ -558,15 +556,50 @@ fn valid_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
+#[cfg(unix)]
+fn sync_parent_directory(path: &Path) -> io::Result<()> {
+    let parent = path.parent().ok_or_else(|| invalid("missing parent directory"))?;
+    File::open(parent)?.sync_all()
+}
+
 fn private_directory(path: &Path) -> io::Result<()> {
+    if path.is_dir() {
+        return Ok(());
+    }
+    let mut missing = Vec::new();
+    let mut cursor = path;
+    while !cursor.is_dir() {
+        missing.push(cursor);
+        let Some(parent) = cursor.parent() else {
+            break;
+        };
+        if parent.as_os_str().is_empty() {
+            break;
+        }
+        cursor = parent;
+    }
+
     let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder.create(path)
+    for directory in missing.into_iter().rev() {
+        match builder.create(directory) {
+            Ok(()) => {
+                #[cfg(unix)]
+                if let Some(parent) = directory.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    File::open(parent)?.sync_all()?;
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && directory.is_dir() => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 fn private_options() -> OpenOptions {

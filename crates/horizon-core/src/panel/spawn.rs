@@ -592,8 +592,7 @@ fn resolve_session_binding(
     }
 
     let mut should_resume_binding = if kind == PanelKind::Claude {
-        session_binding.is_some()
-            && (had_existing_session_binding || matches!(resume, PanelResume::Last | PanelResume::Session { .. }))
+        session_binding.is_some() && (had_existing_session_binding || matches!(resume, PanelResume::Session { .. }))
     } else {
         session_binding.is_some() || matches!(resume, PanelResume::Session { .. })
     };
@@ -1248,6 +1247,19 @@ mod tests {
         assert_eq!(binding.cwd.as_deref(), Some("/repo"));
         assert!(!binding.session_id.is_empty());
         assert!(binding.updated_at.is_some());
+    }
+
+    #[test]
+    fn claude_unbound_last_launch_mints_fresh_id_without_scanning_transcripts() {
+        let (binding, should_resume) =
+            resolve_session_binding(PanelKind::Claude, &PanelResume::Last, None, Some("/repo"), None, |_| {
+                panic!("freshly minted UUID must not scan transcripts on disk")
+            });
+
+        let binding = binding.expect("unbound Last Claude launch mints a fresh session id");
+        assert!(!should_resume);
+        assert_eq!(binding.kind, PanelKind::Claude);
+        assert!(!binding.session_id.is_empty());
     }
 
     #[test]

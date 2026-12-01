@@ -563,6 +563,8 @@ fn file_updated_at_millis(path: &Path) -> Result<i64> {
     i64::try_from(elapsed.as_millis()).map_err(|error| Error::State(error.to_string()))
 }
 
+const MAX_OPENCODE_SESSION_ROWS: i64 = 1000;
+
 fn load_opencode_sessions() -> Result<Vec<AgentSessionRecord>> {
     let Some(sqlite_path) = opencode_db_path() else {
         return Ok(Vec::new());
@@ -576,13 +578,14 @@ fn load_opencode_sessions() -> Result<Vec<AgentSessionRecord>> {
 fn load_opencode_sessions_from_path(sqlite_path: &Path) -> Result<Vec<AgentSessionRecord>> {
     let connection = open_read_only_sqlite(sqlite_path)?;
     let mut statement = connection
-        .prepare(
+        .prepare(&format!(
             "SELECT id, title, directory, time_updated
              FROM session
              WHERE time_archived IS NULL
                AND parent_id IS NULL
-             ORDER BY time_updated DESC",
-        )
+             ORDER BY time_updated DESC
+             LIMIT {MAX_OPENCODE_SESSION_ROWS}"
+        ))
         .map_err(|error| Error::State(error.to_string()))?;
 
     let rows = statement
