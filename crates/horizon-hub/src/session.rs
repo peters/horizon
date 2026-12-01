@@ -15,8 +15,9 @@ use tungstenite::{Message, WebSocket};
 
 use crate::auth::UpgradeCallback;
 use crate::server::{
-    HubState, SharedHub, apply_subscription, broadcast_board_summary, deliver_status_to_device,
-    dispatch_pending_inputs_to_node, flush_and_distribute, stage_line_batch, stage_screen_snapshot,
+    HubState, SharedHub, apply_panel_sync_request, apply_subscription, broadcast_board_summary,
+    deliver_status_to_device, dispatch_pending_inputs_to_node, flush_and_distribute, refresh_panel_heads,
+    stage_line_batch, stage_screen_snapshot,
 };
 use crate::{DeviceInfo, Result, unix_now_ms, ws_transport_config};
 
@@ -88,9 +89,11 @@ pub(crate) fn run_socket(stream: TcpStream, shared: &Arc<SharedHub>, stop: &Atom
         .with_interval(Duration::from_secs(5));
     let _ = SockRef::from(&stream).set_tcp_keepalive(&ka);
 
+    let peer_ip = stream.peer_addr().ok().map(|a| a.ip());
     let mut auth_dev = None;
     let cb = UpgradeCallback {
         shared: shared.as_ref(),
+        peer_ip,
         authenticated: &mut auth_dev,
     };
     let Ok(mut ws) = tungstenite::accept_hdr_with_config(stream, cb, Some(ws_transport_config())) else {
@@ -294,7 +297,14 @@ fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Vec<SyncEnvel
     for key in &visible {
         if let Some(snap) = slot.coalesced_screens.remove(key) {
             let cur = ensure_cursor(&mut slot.cursors, key);
-            (cur.epoch, cur.known_screen_rev) = (cur.epoch.max(snap.epoch), cur.known_screen_rev.max(snap.screen_rev));
+            if snap.epoch < cur.epoch {
+                continue;
+            }
+            if snap.epoch > cur.epoch {
+                (cur.epoch, cur.acked_line_no, cur.known_screen_rev) = (snap.epoch, 0, snap.screen_rev);
+            } else {
+                cur.known_screen_rev = cur.known_screen_rev.max(snap.screen_rev);
+            }
             out.push(env_of(EnvelopePayload::ScreenSnapshot(snap)));
         }
     }
@@ -303,16 +313,26 @@ fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Vec<SyncEnvel
         if out.len() >= 12 {
             break;
         }
-        let is_vis = visible.contains(&(cur.node_id.clone(), cur.panel_id.clone()));
-        if let Ok((batches, maybe_scr, updated)) = st.store.catch_up_from_store(&cur, MAX_BATCH_LINES)
+        let key = (cur.node_id.clone(), cur.panel_id.clone());
+        let Some(&head) = st.panel_heads.get(&key) else {
+            continue;
+        };
+        let is_vis = visible.contains(&key);
+        let log_behind = head.log_epoch > 0
+            && (cur.epoch < head.log_epoch || (cur.epoch == head.log_epoch && cur.acked_line_no < head.tail_line_no));
+        let scr_behind =
+            is_vis && head.screen_epoch > 0 && (head.screen_epoch, head.screen_rev) > (cur.epoch, cur.known_screen_rev);
+        if !log_behind && !scr_behind {
+            continue;
+        }
+        if let Ok((batches, maybe_scr, updated)) = st.store.catch_up_from_store(&cur, MAX_BATCH_LINES, is_vis)
             && let Some(slot) = st.sessions.get_mut(&conn_id)
         {
             out.extend(batches.into_iter().map(|b| env_of(EnvelopePayload::LineLogBatch(b))));
-            if is_vis && let Some(scr) = maybe_scr {
+            if let Some(scr) = maybe_scr {
                 out.push(env_of(EnvelopePayload::ScreenSnapshot(scr)));
             }
-            slot.cursors
-                .insert((updated.node_id.clone(), updated.panel_id.clone()), updated);
+            slot.cursors.insert(key, updated);
         }
     }
     out
@@ -377,19 +397,14 @@ fn dispatch_payload(
                 return false;
             };
             if changed {
+                refresh_panel_heads(st);
                 broadcast_board_summary(st);
             }
         }
         EnvelopePayload::LineLogBatch(b) => return stage_line_batch(st, owned, b, now_ms),
         EnvelopePayload::ScreenSnapshot(s) => return stage_screen_snapshot(st, owned, s),
-        EnvelopePayload::SetSubscription(sub) => apply_subscription(st, cid, sub),
-        EnvelopePayload::PanelSyncRequest(req) => {
-            if let Some(slot) = st.sessions.get_mut(&cid) {
-                for cur in req.cursors {
-                    slot.cursors.insert((cur.node_id.clone(), cur.panel_id.clone()), cur);
-                }
-            }
-        }
+        EnvelopePayload::SetSubscription(sub) => return apply_subscription(st, cid, sub),
+        EnvelopePayload::PanelSyncRequest(req) => return apply_panel_sync_request(st, cid, req),
         EnvelopePayload::ScrollbackPageRequest(req) => {
             let _ = flush_and_distribute(st, now_ms);
             let Ok(maybe_resp) = st.store.page_scrollback(&req) else {

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use horizon_sync_protocol::{
@@ -25,6 +26,15 @@ CREATE INDEX IF NOT EXISTS idx_input_node_pending ON input_queue (target_node_id
 ";
 const SQL_UPSERT_NODE: &str = "INSERT INTO nodes (node_id, owner_device_id, display_name, color_idx, online, last_seen_ms, catalog_rev) VALUES (?1, ?2, ?3, ?4, 1, ?5, 0) ON CONFLICT(node_id) DO UPDATE SET display_name = excluded.display_name, color_idx = excluded.color_idx, online = 1, last_seen_ms = excluded.last_seen_ms";
 const SQL_SUMMARY_PANELS: &str = "SELECT p.proto, COALESCE(l.epoch, 0), COALESCE(l.tail_line_no, 0), COALESCE(s.epoch, 0), COALESCE(s.screen_rev, 0) FROM panels p LEFT JOIN panel_logs l ON l.node_id = p.node_id AND l.panel_id = p.panel_id LEFT JOIN panel_screens s ON s.node_id = p.node_id AND s.panel_id = p.panel_id ORDER BY p.node_id ASC, p.panel_id ASC";
+const SQL_PANEL_HEADS: &str = "SELECT p.node_id, p.panel_id, COALESCE(l.epoch, 0), COALESCE(l.tail_line_no, 0), COALESCE(s.epoch, 0), COALESCE(s.screen_rev, 0) FROM panels p LEFT JOIN panel_logs l ON l.node_id = p.node_id AND l.panel_id = p.panel_id LEFT JOIN panel_screens s ON s.node_id = p.node_id AND s.panel_id = p.panel_id";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PanelHead {
+    pub(crate) log_epoch: u64,
+    pub(crate) tail_line_no: u64,
+    pub(crate) screen_epoch: u64,
+    pub(crate) screen_rev: u64,
+}
 
 pub(crate) const fn verr(err: ProtocolValidationError) -> HubError {
     HubError::Validation(err)
@@ -52,9 +62,27 @@ impl HubStore {
             "INSERT OR IGNORE INTO hub_meta (key, value) VALUES ('board_rev', '1')",
             [],
         )?;
-        conn.execute("UPDATE nodes SET online = 0", [])?;
         let store_id = conn.query_row("SELECT value FROM hub_meta WHERE key = 'store_id'", [], |r| r.get(0))?;
         Ok(Self { conn, store_id })
+    }
+
+    pub(crate) fn reset_presence(&mut self) -> Result {
+        self.conn.execute("UPDATE nodes SET online = 0", [])?;
+        Ok(())
+    }
+
+    pub(crate) fn load_panel_heads(&self) -> Result<HashMap<(String, String), PanelHead>> {
+        let rows = query_vec(&self.conn, SQL_PANEL_HEADS, [], |r| {
+            let key = (r.get::<_, String>(0)?, r.get::<_, String>(1)?);
+            let head = PanelHead {
+                log_epoch: from_i64(r.get(2)?),
+                tail_line_no: from_i64(r.get(3)?),
+                screen_epoch: from_i64(r.get(4)?),
+                screen_rev: from_i64(r.get(5)?),
+            };
+            Ok((key, head))
+        })?;
+        Ok(rows.into_iter().collect())
     }
 
     #[must_use]

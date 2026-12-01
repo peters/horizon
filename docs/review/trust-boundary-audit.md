@@ -354,8 +354,9 @@ guarantee that the code gives, and what the code does not guarantee.
     `X-Horizon-Pairing-Code`, `X-Horizon-Device-Id`, `X-Horizon-Device-Name`),
     bearer token and pairing code candidates, binary WebSocket frames handled by
     `crates/horizon-hub`, and `<db_path>` filesystem entries.
-  - Guarantees: `UpgradeCallback` and `AuthRateLimiter` gate upgrades before
-    HTTP `101` (`MAX_AUTH_FAILURES_PER_WINDOW = 20` per
+  - Guarantees: `UpgradeCallback` verifies valid credentials first while
+    `AuthRateLimiter` tracks failed upgrades per peer IP
+    (`MAX_TRACKED_AUTH_IPS = 256`, `MAX_AUTH_FAILURES_PER_WINDOW = 20` per
     `AUTH_RATE_WINDOW_MS = 10_000`, `MAX_CONCURRENT_SESSIONS = 64`), and
     `ws_transport_config` refuses unmasked or oversized frames; `devices` and
     `pairing_codes` store only 32-byte `sha256_digest` hashes checked via
@@ -363,13 +364,16 @@ guarantee that the code gives, and what the code does not guarantee.
     `MAX_ACTIVE_PAIRING_CODES = 32`, `DEFAULT_PAIRING_TTL_MS = 600_000`,
     `MAX_PAIRING_TTL_MS = 3_600_000`, single-use redemption, no duplicate
     `device_id`), with `set_sensitive(true)` token headers and
-    `recordable_log_target` filtering; `HubStore::revoke_device` and
-    `HubHandle::revoke_device` disconnect only that `device_id` and recheck
+    `recordable_log_target` filtering; `start_hub` runs
+    `HubStore::reset_presence` once at startup while `HubStore::revoke_device`
+    and `HubHandle::revoke_device` disconnect only that `device_id` and recheck
     `is_device_active` per frame; `Hello` and session frames enforce exact
     `(device_id, role, node_id)` ownership (`MAX_SYNC_NODES = 32`);
     `scrollback_lines` stores sanitized SGR lines one row per line within
     `RetentionPolicy`, `panel_screens` keeps only newest `(epoch, screen_rev)`
-    with 1-slot subscriber coalescing, and `input_queue` enforces `i64::MAX`
+    with 1-slot subscriber coalescing and epoch cursor resets, `SessionSlot`
+    bounds cursors to `MAX_SUBSCRIBED_PANELS` (`64`) over known or visible
+    panels via `PanelHead`, and `input_queue` enforces `i64::MAX`
     range checks, `(device_id, input_seq)` deduplication,
     `authorize_input_for_role`, `MAX_PENDING_INPUTS_PER_DEVICE` (`64`), and
     `MAX_HUB_INPUT_TTL_MS` (`30_000`) expiry without running shell commands;

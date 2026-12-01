@@ -72,12 +72,6 @@ impl HubStore {
         })
     }
 
-    /// # Errors
-    /// Returns [`HubError`] on SQLite failure.
-    pub fn latest_screen(&self, node_id: &str, panel_id: &str) -> Result<Option<ScreenSnapshot>> {
-        self.latest_screen_after(node_id, panel_id, (0, 0))
-    }
-
     fn latest_screen_after(
         &self,
         node_id: &str,
@@ -112,21 +106,21 @@ impl HubStore {
         &self,
         cur: &PanelSyncCursor,
         max_chunk: usize,
+        include_screen: bool,
     ) -> Result<(Vec<LineLogBatch>, Option<ScreenSnapshot>, PanelSyncCursor)> {
         let (mut next, mut batches) = (cur.clone(), Vec::new());
-        if let Some((ep, base, tail)) = read_log_meta(&self.conn, &cur.node_id, &cur.panel_id)? {
-            let start = if cur.epoch == ep {
-                cur.acked_line_no.max(base).min(tail)
-            } else if cur.max_catchup_lines > 0 {
+        if let Some((ep, base, tail)) = read_log_meta(&self.conn, &cur.node_id, &cur.panel_id)?
+            && ep >= cur.epoch
+        {
+            let capped = (cur.epoch != ep || cur.acked_line_no == 0) && cur.max_catchup_lines > 0;
+            let start = if capped {
                 tail.saturating_sub(u64::from(cur.max_catchup_lines)).max(base)
+            } else if cur.epoch == ep {
+                cur.acked_line_no.max(base).min(tail)
             } else {
                 base
             };
-            let eff_base = if cur.epoch != ep && cur.max_catchup_lines > 0 {
-                start
-            } else {
-                base
-            };
+            let eff_base = if capped { start } else { base };
             let lines = if start < tail {
                 let cap_i = sql_i64(max_chunk.clamp(1, MAX_BATCH_LINES) as u64)?;
                 let raw = query_vec(
@@ -150,11 +144,21 @@ impl HubStore {
                     lines,
                 });
             }
+            if ep > next.epoch {
+                next.known_screen_rev = 0;
+            }
             (next.epoch, next.acked_line_no, next.max_catchup_lines) = (ep, new_ack, 0);
         }
-        let screen = self.latest_screen_after(&cur.node_id, &cur.panel_id, (cur.epoch, cur.known_screen_rev))?;
+        let screen = if include_screen {
+            self.latest_screen_after(&cur.node_id, &cur.panel_id, (next.epoch, next.known_screen_rev))?
+        } else {
+            None
+        };
         if let Some(s) = &screen {
-            (next.epoch, next.known_screen_rev) = (next.epoch.max(s.epoch), s.screen_rev);
+            if s.epoch > next.epoch {
+                (next.epoch, next.acked_line_no) = (s.epoch, 0);
+            }
+            next.known_screen_rev = s.screen_rev;
         }
         Ok((batches, screen, next))
     }

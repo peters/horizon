@@ -5,12 +5,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use horizon_sync_protocol::{
-    EnvelopePayload, InputStatus, LineLogBatch, PanelSyncCursor, PanelSyncRequest, ScreenSnapshot, SetSubscription,
+    EnvelopePayload, InputStatus, LineLogBatch, MAX_SUBSCRIBED_PANELS, PanelSyncCursor, PanelSyncRequest,
+    ScreenSnapshot, SetSubscription,
 };
 
 use crate::auth::AuthRateLimiter;
 use crate::session::{SessionSlot, ensure_cursor, run_socket};
-use crate::store::sql_i64;
+use crate::store::{PanelHead, sql_i64};
 use crate::{HubConfig, HubStore, MAX_CONCURRENT_SESSIONS, Result, unix_now_ms};
 
 const MAX_STAGED_BATCHES: usize = 64;
@@ -22,6 +23,7 @@ pub(crate) struct HubState {
     pub(crate) next_conn_id: u64,
     pub(crate) sessions: HashMap<u64, SessionSlot>,
     pub(crate) active_node_conn: HashMap<String, u64>,
+    pub(crate) panel_heads: HashMap<(String, String), PanelHead>,
     pub(crate) staged_logs: Vec<LineLogBatch>,
     pub(crate) staged_screens: HashMap<(String, String), ScreenSnapshot>,
 }
@@ -54,6 +56,11 @@ impl HubHandle {
 
     pub fn with_store<T>(&self, f: impl FnOnce(&mut HubStore) -> T) -> T {
         f(&mut self.shared.lock().store)
+    }
+
+    #[must_use]
+    pub fn tracked_cursor_count(&self) -> usize {
+        self.shared.lock().sessions.values().map(|s| s.cursors.len()).sum()
     }
 
     /// # Errors
@@ -91,7 +98,9 @@ impl Drop for HubHandle {
 /// Returns [`HubError`] if config validation, SQLite opening, or socket binding fails.
 pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
     config.validate()?;
-    let store = HubStore::open(&config.db_path)?;
+    let mut store = HubStore::open(&config.db_path)?;
+    store.reset_presence()?;
+    let panel_heads = store.load_panel_heads()?;
     let store_id = store.store_id().to_string();
     let listener = TcpListener::bind(config.bind)?;
     let local_addr = listener.local_addr()?;
@@ -105,6 +114,7 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
         next_conn_id: 1,
         sessions: HashMap::new(),
         active_node_conn: HashMap::new(),
+        panel_heads,
         staged_logs: Vec::new(),
         staged_screens: HashMap::new(),
     })));
@@ -164,6 +174,16 @@ fn disconnect_revoked_slots(st: &mut HubState, mut is_revoked: impl FnMut(&str) 
     }
 }
 
+pub(crate) fn refresh_panel_heads(st: &mut HubState) {
+    let Ok(heads) = st.store.load_panel_heads() else { return };
+    st.panel_heads = heads;
+    for slot in st.sessions.values_mut() {
+        slot.coalesced_screens.retain(|k, _| st.panel_heads.contains_key(k));
+        slot.cursors
+            .retain(|k, _| slot.visible_panels.contains(k) || st.panel_heads.contains_key(k));
+    }
+}
+
 pub(crate) fn flush_and_distribute(st: &mut HubState, now_ms: u64) -> Result {
     if let Ok(revoked) = st.store.revoked_device_ids()
         && !revoked.is_empty()
@@ -175,9 +195,13 @@ pub(crate) fn flush_and_distribute(st: &mut HubState, now_ms: u64) -> Result {
         std::mem::take(&mut st.staged_screens),
         st.config.retention,
     );
+    let had_terminal_updates = !logs.is_empty() || !screens.is_empty();
     let mut by_node: HashMap<String, Vec<PanelSyncCursor>> = HashMap::new();
     for cur in st.store.flush_staged_terminal_state(&logs, &screens, ret)? {
         by_node.entry(cur.node_id.clone()).or_default().push(cur);
+    }
+    if had_terminal_updates {
+        refresh_panel_heads(st);
     }
     for (node_id, cursors) in by_node {
         if let Some(&cid) = st.active_node_conn.get(&node_id)
@@ -233,9 +257,9 @@ pub(crate) fn stage_screen_snapshot(st: &mut HubState, owned: Option<&str>, s: S
     true
 }
 
-pub(crate) fn apply_subscription(st: &mut HubState, conn_id: u64, sub: SetSubscription) {
+pub(crate) fn apply_subscription(st: &mut HubState, conn_id: u64, sub: SetSubscription) -> bool {
     let Some(slot) = st.sessions.get_mut(&conn_id) else {
-        return;
+        return false;
     };
     slot.visible_panels = sub
         .visible_panels
@@ -243,12 +267,36 @@ pub(crate) fn apply_subscription(st: &mut HubState, conn_id: u64, sub: SetSubscr
         .map(|r| (r.node_id, r.panel_id))
         .collect();
     slot.coalesced_screens.retain(|k, _| slot.visible_panels.contains(k));
-    for cur in sub.cursors {
-        slot.cursors.insert((cur.node_id.clone(), cur.panel_id.clone()), cur);
-    }
+    slot.cursors.retain(|k, _| slot.visible_panels.contains(k));
     for key in slot.visible_panels.clone() {
         let _ = ensure_cursor(&mut slot.cursors, &key);
     }
+    upsert_bounded_cursors(&st.panel_heads, slot, sub.cursors)
+}
+
+pub(crate) fn apply_panel_sync_request(st: &mut HubState, conn_id: u64, req: PanelSyncRequest) -> bool {
+    let Some(slot) = st.sessions.get_mut(&conn_id) else {
+        return false;
+    };
+    upsert_bounded_cursors(&st.panel_heads, slot, req.cursors)
+}
+
+fn upsert_bounded_cursors(
+    heads: &HashMap<(String, String), PanelHead>,
+    slot: &mut SessionSlot,
+    cursors: Vec<PanelSyncCursor>,
+) -> bool {
+    for cur in cursors {
+        let key = (cur.node_id.clone(), cur.panel_id.clone());
+        if !slot.visible_panels.contains(&key) && !heads.contains_key(&key) {
+            continue;
+        }
+        if !slot.cursors.contains_key(&key) && slot.cursors.len() >= MAX_SUBSCRIBED_PANELS {
+            return false;
+        }
+        slot.cursors.insert(key, cur);
+    }
+    true
 }
 
 pub(crate) fn dispatch_pending_inputs_to_node(st: &mut HubState, node_id: &str, now_ms: u64) {

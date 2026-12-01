@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 
 use horizon_sync_protocol::{DeviceRole, ProtocolValidationError, validate_sync_id, validate_token_format};
 use rusqlite::{Connection, OptionalExtension as _, params};
@@ -16,6 +17,7 @@ use crate::{
     MAX_PAIRING_TTL_MS, MAX_REGISTERED_DEVICES, PAIRING_CODE_HEADER, Result, unix_now_ms,
 };
 
+const MAX_TRACKED_AUTH_IPS: usize = 256;
 const SQL_DEVICES: &str = "SELECT device_id, display_name, role, token_sha256, node_id, created_at_ms, revoked_at_ms FROM devices ORDER BY created_at_ms ASC, device_id ASC";
 const SQL_ACTIVE_CODES: &str = "SELECT code_id, code_sha256, role, node_id FROM pairing_codes WHERE redeemed_at_ms IS NULL AND expires_at_ms >= ?1";
 
@@ -43,29 +45,41 @@ fn extract_bearer_token(header_value: &str) -> Option<&str> {
         .filter(|t| !t.is_empty())
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct AuthRateLimiter {
+#[derive(Clone, Copy, Debug, Default)]
+struct FailureWindow {
     window_start_ms: u64,
     failures: usize,
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct AuthRateLimiter {
+    by_source: HashMap<Option<IpAddr>, FailureWindow>,
+}
+
 impl AuthRateLimiter {
-    fn sync_window(&mut self, now_ms: u64) {
-        if now_ms.saturating_sub(self.window_start_ms) >= AUTH_RATE_WINDOW_MS {
-            (self.window_start_ms, self.failures) = (now_ms, 0);
+    pub(crate) fn record_failure_is_limited(&mut self, source: Option<IpAddr>, now_ms: u64) -> bool {
+        if !self.by_source.contains_key(&source) && self.by_source.len() >= MAX_TRACKED_AUTH_IPS {
+            self.by_source
+                .retain(|_, w| now_ms.saturating_sub(w.window_start_ms) < AUTH_RATE_WINDOW_MS);
+            if self.by_source.len() >= MAX_TRACKED_AUTH_IPS
+                && let Some(oldest) = self
+                    .by_source
+                    .iter()
+                    .min_by_key(|(_, w)| w.window_start_ms)
+                    .map(|(&k, _)| k)
+            {
+                self.by_source.remove(&oldest);
+            }
         }
-    }
-
-    pub(crate) fn check_allowed(&mut self, now_ms: u64) -> Result {
-        self.sync_window(now_ms);
-        (self.failures < MAX_AUTH_FAILURES_PER_WINDOW)
-            .then_some(())
-            .ok_or(HubError::RateLimited)
-    }
-
-    pub(crate) fn record_failure(&mut self, now_ms: u64) {
-        self.sync_window(now_ms);
-        self.failures = self.failures.saturating_add(1);
+        let win = self.by_source.entry(source).or_default();
+        if now_ms.saturating_sub(win.window_start_ms) >= AUTH_RATE_WINDOW_MS {
+            *win = FailureWindow {
+                window_start_ms: now_ms,
+                failures: 0,
+            };
+        }
+        win.failures = win.failures.saturating_add(1);
+        win.failures > MAX_AUTH_FAILURES_PER_WINDOW
     }
 }
 
@@ -170,8 +184,7 @@ impl HubStore {
         validate_token_format(code).map_err(|_| HubError::Auth("invalid pairing code format"))?;
         validate_sync_id(dev_id, "device_id")?;
         let (now_i, candidate) = (sql_i64(now_ms)?, sha256_digest(code));
-        let tx = self.imm_tx()?;
-        let rows = query_vec(&tx, SQL_ACTIVE_CODES, params![now_i], |r| {
+        let rows = query_vec(&self.conn, SQL_ACTIVE_CODES, params![now_i], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, Vec<u8>>(1)?,
@@ -188,7 +201,8 @@ impl HubStore {
             }
         }
         let (code_id, role, node_id) = hit.ok_or(HubError::Auth("invalid, expired, or redeemed pairing code"))?;
-        let upd = "UPDATE pairing_codes SET redeemed_at_ms = ?1, redeemed_device_id = ?2 WHERE code_id = ?3 AND redeemed_at_ms IS NULL";
+        let tx = self.imm_tx()?;
+        let upd = "UPDATE pairing_codes SET redeemed_at_ms = ?1, redeemed_device_id = ?2 WHERE code_id = ?3 AND redeemed_at_ms IS NULL AND expires_at_ms >= ?1";
         if tx.execute(upd, params![now_i, dev_id, code_id])? != 1 {
             return Err(HubError::Auth("pairing code already redeemed"));
         }
@@ -289,10 +303,10 @@ fn validate_role_and_node(role: DeviceRole, node_id: &str) -> Result {
 fn verify_request(
     store: &mut HubStore,
     limiter: &mut AuthRateLimiter,
+    peer_ip: Option<IpAddr>,
     req: &Request,
     now_ms: u64,
 ) -> Result<(DeviceInfo, Option<Zeroizing<String>>)> {
-    limiter.check_allowed(now_ms)?;
     let h = req.headers();
     let res = if h.contains_key("Authorization") && h.contains_key(PAIRING_CODE_HEADER) {
         Err(HubError::Auth("ambiguous authentication headers"))
@@ -316,14 +330,15 @@ fn verify_request(
     } else {
         Err(HubError::Auth("missing authentication header"))
     };
-    if res.is_err() {
-        limiter.record_failure(now_ms);
+    if res.is_err() && limiter.record_failure_is_limited(peer_ip, now_ms) {
+        return Err(HubError::RateLimited);
     }
     res
 }
 
 pub(crate) struct UpgradeCallback<'a> {
     pub(crate) shared: &'a SharedHub,
+    pub(crate) peer_ip: Option<IpAddr>,
     pub(crate) authenticated: &'a mut Option<DeviceInfo>,
 }
 
@@ -332,7 +347,7 @@ impl Callback for UpgradeCallback<'_> {
         let verified = {
             let mut st = self.shared.lock();
             let HubState { store, limiter, .. } = &mut *st;
-            verify_request(store, limiter, req, unix_now_ms())
+            verify_request(store, limiter, self.peer_ip, req, unix_now_ms())
         };
         match verified {
             Ok((info, maybe_token)) => {

@@ -19,12 +19,13 @@ candidate, and WebSocket frame from a network peer is untrusted input.
 
 - **Pre-upgrade checks gate every WebSocket session.** `UpgradeCallback` runs
   before the HTTP `101` upgrade completes. It refuses missing or ambiguous
-  authentication headers with HTTP `401`. `AuthRateLimiter` caps failed upgrade
-  attempts to `MAX_AUTH_FAILURES_PER_WINDOW` (`20`) in each
-  `AUTH_RATE_WINDOW_MS` (`10_000` ms) window and answers extra failures with
-  HTTP `429`. Concurrent sockets cap at `MAX_CONCURRENT_SESSIONS` (`64`), and
-  `ws_transport_config` refuses unmasked client frames and frames above
-  `MAX_FRAME_BYTES + 4_096`.
+  authentication headers with HTTP `401`. Valid bearer tokens and active pairing
+  codes always verify first; `AuthRateLimiter` tracks failed upgrade attempts per
+  peer IP (`MAX_TRACKED_AUTH_IPS` = `256`) and answers failures above
+  `MAX_AUTH_FAILURES_PER_WINDOW` (`20`) in each `AUTH_RATE_WINDOW_MS`
+  (`10_000` ms) window with HTTP `429`. Concurrent sockets cap at
+  `MAX_CONCURRENT_SESSIONS` (`64`), and `ws_transport_config` refuses unmasked
+  client frames and frames above `MAX_FRAME_BYTES + 4_096`.
 - **SQLite stores only SHA-256 digests, never plaintext tokens or codes.**
   `HubStore::issue_device` and `HubStore::create_pairing_code` store only the
   32-byte `sha256_digest` in `devices.token_sha256` and
@@ -45,18 +46,24 @@ candidate, and WebSocket frame from a network peer is untrusted input.
 
 - **Each node owns only its granted `node_id`.** `Hello` must match the exact
   `device_id`, `role`, and `node_id` of the authenticated device record.
+  `start_hub` calls `HubStore::reset_presence` once at server startup so opening
+  `HubStore::open` from CLI commands keeps live node presence unchanged.
   `register_node_online` binds `nodes.owner_device_id` on first registration,
   refuses conflicting devices, and caps total nodes at `MAX_SYNC_NODES` (`32`).
   `NodePublish`, `LineLogBatch`, `ScreenSnapshot`, and `InputStatus` frames
   must match the session's owned `node_id`. Pruning panels in
   `apply_node_publish` deletes rows only for that `node_id`.
-- **Scrollback lines, screens, and inputs stay bounded and sanitized.**
+- **Scrollback lines, screens, cursors, and inputs stay bounded and sanitized.**
   `flush_staged_terminal_state` stores one SQLite row per scrollback line in
   `scrollback_lines`, cleans each line with `sanitize_ansi_sgr_line`, drops old
   epochs, and evicts lines above `RetentionPolicy`. `panel_screens` keeps only
   the newest `(epoch, screen_rev)` `ScreenSnapshot` per panel, and each
   subscriber keeps at most one coalesced pending `ScreenSnapshot` per visible
-  panel. `enqueue_client_input` rejects integers above `i64::MAX`, deduplicates
+  panel, resetting `acked_line_no` on epoch jumps. `SessionSlot` drops cursors
+  for panels not in `visible_panels` or `panels`, skips SQLite queries for
+  caught-up cursors via `PanelHead`, and refuses `SetSubscription` or
+  `PanelSyncRequest` frames that exceed `MAX_SUBSCRIBED_PANELS` (`64`) cursors.
+  `enqueue_client_input` rejects integers above `i64::MAX`, deduplicates
   `(device_id, input_seq)`, enforces `authorize_input_for_role`
   (`InputOutcome::RoleDenied`), caps pending inputs at
   `MAX_PENDING_INPUTS_PER_DEVICE` (`64`), and clamps TTL to
