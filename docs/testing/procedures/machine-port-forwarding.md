@@ -80,6 +80,12 @@ window close.
 
    Result: The prompt stays open and shows `Enter a port 1–65535` in red.
 
+5. When 16 forwards run (`MAX_PORT_FORWARDS`), open the prompt and click
+   **Forward & Open** on a 17th port.
+
+   Result: The prompt stays open and shows
+   `Maximum active port forwards reached` in red.
+
 ### 6.2 FORWARD — Forward a port and open it in a Browser panel
 
 1. Enter the loopback port of the HTTP fixture in the port field.
@@ -116,9 +122,12 @@ window close.
 ## 7. Pass criteria
 
 - The port prompt refuses port `0` and ports above `65535`.
+- The port prompt stays open and shows an error when a forward cannot start.
 - Each `ssh -N` forward binds `127.0.0.1` only and never `0.0.0.0`.
 - **Forward & Open** opens a local Browser panel when the tunnel becomes ready,
   and a second click focuses that Browser panel.
+- When a new forward reuses a freed local port, Horizon navigates the open
+  Browser panel to the new tunnel.
 - When the operator stops a forward, removes a machine, or closes the candidate
   window, each `ssh -N` child process stops.
 

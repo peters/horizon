@@ -198,7 +198,7 @@ impl MachinePortForwards {
             }
             remove_matching(&mut inner, &mut signals, |e, _| same(e));
             if inner.snapshot.iter().filter(|e| !e.state.is_failed()).count() >= MAX_PORT_FORWARDS {
-                return Err(Error::State("maximum active port forwards reached".to_owned()));
+                return Err(Error::State("Maximum active port forwards reached".to_owned()));
             }
             if inner.snapshot.len() >= MAX_PORT_FORWARDS
                 && let Some(stale) = inner.snapshot.iter().find(|e| e.state.is_failed()).map(|e| e.id)
@@ -330,22 +330,24 @@ fn build_tail_args(conn: &SshConnection) -> Result<Vec<String>> {
             continue;
         }
         if arg != "-o" {
-            return Err(Error::State(format!("unsupported SSH forward argument '{arg}'")));
+            return Err(Error::State("Unsupported SSH forward argument".to_owned()));
         }
-        let opt = iter.next().ok_or_else(|| Error::State("dangling '-o'".to_owned()))?;
+        let opt = iter.next().ok_or_else(|| Error::State("Dangling '-o'".to_owned()))?;
         if pinned.split_whitespace().any(|p| opt.starts_with(p)) || opt == "StrictHostKeyChecking=yes" {
             continue;
         }
-        if matches!(
-            opt.as_str(),
-            "IdentitiesOnly=yes" | "IdentityAgent=none" | "GlobalKnownHostsFile=/dev/null"
-        ) {
+        let allowed = [
+            "IdentitiesOnly=yes",
+            "IdentityAgent=none",
+            "GlobalKnownHostsFile=/dev/null",
+        ];
+        if allowed.contains(&opt.as_str()) {
             args.extend(["-o".to_owned(), opt.clone()]);
         } else if let Some(raw) = opt.strip_prefix("UserKnownHostsFile=") {
             let kh = check_ssh_path(raw, "known_hosts_file")?;
             args.extend(["-o".to_owned(), format!("UserKnownHostsFile={kh}")]);
         } else {
-            return Err(Error::State(format!("unsupported SSH forward option '{opt}'")));
+            return Err(Error::State("Unsupported SSH forward option".to_owned()));
         }
     }
     let has_opt = |args: &[String], needle: &str| args.windows(2).any(|w| w[0] == "-o" && w[1] == needle);
@@ -380,7 +382,7 @@ fn validate_proxy_jump(value: Option<&str>) -> Result<Option<String>> {
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'@' | b',' | b'[' | b']'));
     if jump.starts_with('-') || jump.len() > 253 || jump.chars().any(|c| c.is_control() || c.is_whitespace()) || !ok {
-        return Err(Error::State(format!("invalid SSH proxy_jump '{jump}'")));
+        return Err(Error::State("Invalid SSH proxy_jump".to_owned()));
     }
     Ok(Some(jump.to_owned()))
 }

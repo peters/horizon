@@ -84,7 +84,7 @@ pub(super) fn run_forward_worker(job: &WorkerJob, stop_rx: &Receiver<()>) {
             return;
         }
         let claimed = claimed_ports(&job.inner, job.id);
-        let Ok(port) = pick_local_port(job.target.remote_port, &claimed, attempt == 0).map_err(&fail) else {
+        let Ok(port) = pick_local_port(job.target.remote_port, &claimed, attempt == 0).map_err(fail) else {
             return;
         };
         update_entry(&job.inner, job.id, Some(port.get()), None);

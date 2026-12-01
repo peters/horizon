@@ -47,14 +47,11 @@ impl MachinePortForwardsController {
     }
 
     pub(in crate::app) fn stop_machine(&mut self, machine: &str) {
-        if self
-            .prompt
-            .as_ref()
-            .is_some_and(|p| p.machine.eq_ignore_ascii_case(machine))
-        {
+        let eq = |n: &str| n.eq_ignore_ascii_case(machine);
+        if self.prompt.as_ref().is_some_and(|p| eq(&p.machine)) {
             self.prompt = None;
         }
-        let _ = self.forwards.stop_where(|e| e.machine.eq_ignore_ascii_case(machine));
+        let _ = self.forwards.stop_where(|e| eq(&e.machine));
     }
 
     pub(in crate::app) fn begin_stop(&mut self) {
@@ -79,14 +76,12 @@ impl MachinePortForwardsController {
         let snap = self.forwards.snapshot();
         let rows: Vec<&ActivePortForward> = snap.iter().filter(|f| is_m(&f.machine)).collect();
         if self.prompt.as_ref().is_some_and(|p| is_m(&p.machine)) {
-            action = self
-                .render_prompt_card(ui, (gx, right, !rows.is_empty() || more))
-                .or(action);
+            let cont = !rows.is_empty() || more;
+            action = self.render_prompt_card(ui, (gx, right, cont)).or(action);
         }
         for (pos, fwd) in rows.iter().enumerate() {
-            action = self
-                .render_sub_row(ui, fwd, (gx, right, pos + 1 == rows.len() && !more))
-                .or(action);
+            let last = pos + 1 == rows.len() && !more;
+            action = self.render_sub_row(ui, fwd, (gx, right, last)).or(action);
         }
         action
     }
@@ -98,7 +93,7 @@ impl MachinePortForwardsController {
     ) -> Option<MachineForwardAction> {
         let prompt = self.prompt.as_mut()?;
         let (machine, left) = (prompt.machine.clone(), gx + 13.0);
-        let height = if prompt.error.is_some() { 108.0 } else { 90.0 };
+        let height = if prompt.error.is_some() { 118.0 } else { 90.0 };
         let row = ui.allocate_space(Vec2::new(ui.available_width(), height)).1;
         let rect = Rect::from_min_max(pos2(left - 4.0, row.min.y + 2.0), pos2(right, row.max.y - 2.0));
 
@@ -139,10 +134,8 @@ impl MachinePortForwardsController {
             ui.spacing_mut().item_spacing.x = 3.0;
             ui.spacing_mut().button_padding = Vec2::new(4.0, 2.0);
             for port in [3000_u16, 5173, 8080, 6006] {
-                let lbl = RichText::new(format!(":{port}"))
-                    .monospace()
-                    .size(9.5)
-                    .color(theme::FG_SOFT());
+                let txt = format!(":{port}");
+                let lbl = RichText::new(txt).monospace().size(9.5).color(theme::FG_SOFT());
                 if ui.add(Button::new(lbl).corner_radius(4)).clicked() {
                     out = Some(MachineForwardAction::ForwardAndOpen(machine.clone(), port));
                 }
@@ -323,7 +316,7 @@ impl HorizonApp {
             .retain(|id| next.iter().any(|e| e.id == *id && !e.state.is_failed()));
         for e in next.iter() {
             if e.state.is_ready() && self.machine_forwards.pending_opens.remove(&e.id) {
-                let _ = self.open_or_focus_local_browser_url(ctx, &e.local_url());
+                let _ = self.open_or_focus_local_browser_url(ctx, &e.local_url(), true);
             }
         }
         true
@@ -340,32 +333,62 @@ impl HorizonApp {
                 ctx.request_repaint();
             }
             MachineForwardAction::ForwardAndOpen(machine, port) => {
+                let existed =
+                    self.machine_forwards.forwards.snapshot().iter().any(|e| {
+                        e.machine.eq_ignore_ascii_case(machine) && e.remote_port == *port && e.state.is_ready()
+                    });
+                let started = self
+                    .remote_hosts_catalog
+                    .find(machine)
+                    .cloned()
+                    .ok_or_else(|| horizon_core::Error::State("Machine is not registered".to_owned()))
+                    .and_then(|host| PortForwardTarget::from_remote_host(&host, *port))
+                    .and_then(|t| self.machine_forwards.forwards.start(t));
+                let id = match started {
+                    Ok(id) => id,
+                    Err(err) => {
+                        tracing::warn!(machine = %machine, port = *port, error = %err, "port forward start failed");
+                        let msg = match err {
+                            horizon_core::Error::State(m) => m,
+                            other => other.to_string(),
+                        };
+                        self.machine_forwards.prompt = Some(PortPromptState {
+                            machine: machine.clone(),
+                            input: port.to_string(),
+                            error: Some(msg),
+                            focus_pending: true,
+                        });
+                        ctx.request_repaint();
+                        return;
+                    }
+                };
                 self.machine_forwards.prompt = None;
-                let Some(host) = self.remote_hosts_catalog.find(machine).cloned() else {
-                    return;
-                };
-                let Some(id) = PortForwardTarget::from_remote_host(&host, *port)
-                    .and_then(|t| self.machine_forwards.forwards.start(t))
-                    .ok()
-                else {
-                    return;
-                };
                 let snap = self.machine_forwards.forwards.snapshot();
                 if let Some(ready) = snap.iter().find(|e| e.id == id && e.state.is_ready()) {
-                    let _ = self.open_or_focus_local_browser_url(ctx, &ready.local_url());
+                    let _ = self.open_or_focus_local_browser_url(ctx, &ready.local_url(), !existed);
                 } else {
                     self.machine_forwards.pending_opens.insert(id);
                 }
                 ctx.request_repaint();
             }
             MachineForwardAction::OpenReadyUrl(url) => {
-                let _ = self.open_or_focus_local_browser_url(ctx, url);
+                let _ = self.open_or_focus_local_browser_url(ctx, url, false);
             }
         }
     }
 
-    pub(in crate::app) fn open_or_focus_local_browser_url(&mut self, ctx: &Context, url: &str) -> Option<PanelId> {
+    pub(in crate::app) fn open_or_focus_local_browser_url(
+        &mut self,
+        ctx: &Context,
+        url: &str,
+        navigate_existing: bool,
+    ) -> Option<PanelId> {
         if let Some(id) = self.find_local_browser_panel_at_origin(url) {
+            if let Some(b) = self.board.panel_mut(id).and_then(|p| p.browser_mut())
+                && (navigate_existing || b.navigation_error.is_some())
+            {
+                let _ = b.submit_navigation(url);
+            }
             self.board.focus(id);
             self.reveal_selected_panel(ctx, id);
             return Some(id);
@@ -486,16 +509,47 @@ while True: c, _ = s.accept(); c.close()\n";
         assert!(b.display_url().starts_with(&url));
         assert!(sidebar_texts(&ctx, &mut app).iter().any(|t| t == &format!(":{port}")));
 
-        app.apply_machine_forward_action(&ctx, &MachineForwardAction::OpenReadyUrl(url));
+        app.apply_machine_forward_action(&ctx, &MachineForwardAction::OpenReadyUrl(url.clone()));
         assert_eq!((app.board.panels.len(), app.board.focused), (1, Some(browser_id)));
+        let _ = app.board.panels[0]
+            .browser_mut()
+            .expect("b")
+            .submit_navigation(&format!("{url}/stale-a"));
 
         app.remote_hosts_catalog.hosts[0].ssh_connection.port = Some(2223);
         let _ = app.poll_machine_forwards(&ctx);
         assert!(forwards.snapshot().is_empty());
-        let stop_deadline = Instant::now() + Duration::from_secs(2);
-        while forwards.active_worker_count() > 0 && Instant::now() < stop_deadline {
+        let stop_dl = Instant::now() + Duration::from_secs(3);
+        while forwards.active_worker_count() > 0 && Instant::now() < stop_dl {
             std::thread::sleep(Duration::from_millis(20));
         }
+
+        let reg_b: RegisteredMachine =
+            serde_json::from_str(r#"{"name":"dev-b","host":"127.0.0.1","port":2224}"#).expect("b");
+        app.remote_hosts_catalog.replace_registered_machines(vec![reg_b], None);
+        app.apply_machine_forward_action(&ctx, &MachineForwardAction::ForwardAndOpen("dev-b".into(), port));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.board.panels[0]
+            .browser()
+            .expect("b")
+            .display_url()
+            .ends_with("/stale-a")
+        {
+            assert!(Instant::now() < deadline);
+            let _ = app.poll_machine_forwards(&ctx);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(app.board.panels.len(), 1);
+        app.remote_hosts_catalog.hosts[0].ssh_connection.port = Some(0);
+        app.apply_machine_forward_action(&ctx, &MachineForwardAction::ForwardAndOpen("dev-b".into(), port));
+        assert!(app.machine_forwards.has_open_prompt());
+        assert!(
+            sidebar_texts(&ctx, &mut app)
+                .iter()
+                .any(|t| t == "SSH port 0 is invalid")
+        );
+
+        app.machine_forwards.stop_blocking();
         assert_eq!(forwards.active_worker_count(), 0);
         end_board_programs(&mut app);
     }
