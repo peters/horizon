@@ -84,8 +84,11 @@ before an action when the page may have changed.
 
 When the user explicitly requests another panel sharing an existing login, call
 `browser_duplicate` with the source `panel_id`. The source must be a ready local
-Chromium or Firefox panel in your workspace; ownership and handoff guards still
-apply. The panels share cookies and persistent site storage, so logging out in
+Chromium or Firefox panel, or a ready page of a browser host, in your workspace;
+ownership and handoff guards still apply. A page of a browser host opens on that
+host and in that profile, which serves 16 pages and 4 for each actor; a call
+through the bridge states that its server has no Horizon host instance, so the
+person duplicates such a page in Horizon. The panels share cookies and persistent site storage, so logging out in
 one affects the others. Navigation and input are independent; forms, history,
 and live JavaScript state are not copied. This does not authorize helper panels
 as a workaround for iframe, popup, dialog, or consent interactions.
@@ -427,6 +430,20 @@ comes from the `profile-host.json` of that machine.
 `forward`, `set_files`, and `drop_files`. A click accepts `count: 1..3`, including
 a trusted double-click with 2. Use a fresh ref or selector and examine the visible
 result.
+
+A click also takes a point with `x` and `y` in CSS pixels of the page, and then
+takes no ref and no selector. Use the point when the page has no element to name:
+a canvas, a map, a video control or a picture. A point outside the page viewport
+is refused with `invalid_input`, and the message names the point and the size of
+the viewport. A point click is one trusted press and release for each click.
+
+On a page that a browser host on another machine serves, a left click of the
+person in the panel crosses as one click at its point, and a drag does not cross:
+the release of a drag clicks where the pointer let go, and a release outside the
+page clicks nothing. A double click of the
+person crosses as two single clicks, and a click of another mouse button is
+refused with `remote_host_button_unsupported`. A page that needs a drag, a right
+click or a real double click needs the display of that machine in a device panel.
 
 For keyboard checks, `press` sends trusted key presses to the element that has
 focus: `key` is a named key (`Tab`, `Enter`, `Escape`, `Space`, `Backspace`,
