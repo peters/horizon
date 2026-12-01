@@ -249,12 +249,21 @@ impl Default for OverlaysConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarView {
+    #[default]
+    Workspaces,
+    Threads,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct FeaturesConfig {
     #[serde(alias = "organize_workspaces_on_startup")]
     pub organize_workspaces_on_session_load: bool,
     pub sidebar_accordion: bool,
+    pub sidebar_view: SidebarView,
     pub when_window_closes: crate::WindowCloseSetting,
     pub notifications: crate::notify::NotificationSetting,
     #[serde(default = "default_true")]
@@ -266,6 +275,7 @@ impl Default for FeaturesConfig {
         Self {
             organize_workspaces_on_session_load: false,
             sidebar_accordion: false,
+            sidebar_view: SidebarView::default(),
             when_window_closes: crate::WindowCloseSetting::default(),
             notifications: crate::notify::NotificationSetting::default(),
             watch_machine_sessions: true,
@@ -1504,5 +1514,17 @@ presets:
         };
 
         assert!(!preset.requires_workspace_cwd());
+    }
+
+    #[test]
+    fn sidebar_view_defaults_to_workspaces_and_round_trips_threads() {
+        let default_cfg = Config::from_yaml("features: {}\n").expect("empty features should parse");
+        assert_eq!(default_cfg.features.sidebar_view, super::SidebarView::Workspaces);
+
+        let mut threads_cfg = Config::default();
+        threads_cfg.features.sidebar_view = super::SidebarView::Threads;
+        let yaml = threads_cfg.to_yaml().expect("config should serialize");
+        let reloaded = Config::from_yaml(&yaml).expect("serialized config should parse");
+        assert_eq!(reloaded.features.sidebar_view, super::SidebarView::Threads);
     }
 }

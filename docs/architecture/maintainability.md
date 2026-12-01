@@ -297,9 +297,11 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `remote_hosts/launch.rs`, config-backed
     preferences (the default workspace) in `remote_hosts/preferences.rs`, and
     host shortcuts saved as presets in `remote_hosts/shortcuts.rs`
-  - `sidebar`: sidebar rendering and deferred sidebar actions, with the root
-    toolbar in `sidebar/toolbar.rs` (its Menu in `sidebar/toolbar/buttons.rs`)
-    and the described Menu rows in `sidebar/rich_menu.rs`
+  - `sidebar`: sidebar rendering and deferred sidebar actions, with the cached
+    `Workspaces` | `Threads` view switch and grouped thread rows in
+    `sidebar/threads.rs`, the root toolbar in `sidebar/toolbar.rs` (its Menu in
+    `sidebar/toolbar/buttons.rs`), and the described Menu rows in
+    `sidebar/rich_menu.rs`
   - `settings`: settings editor state and save/apply flows
   - `session`: startup bootstrap and session catalog/rebind flows, with startup
     result types in `session/types.rs` and loading/recovery rendering in

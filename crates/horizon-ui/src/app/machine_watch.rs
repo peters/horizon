@@ -45,6 +45,15 @@ struct RemoteAgentTransitions {
     unattached: Vec<(String, ChangeKind)>,
 }
 
+/// Watched remote agent metadata surfaced onto an open attached `PanelKind::Ssh` panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct WatchedSshAgent {
+    pub kind: PanelKind,
+    pub attention: Attention,
+    pub since_millis: i64,
+    pub label: String,
+}
+
 /// Unattached watched remote `tmux` session eligible for `go_to_next_attention`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app) struct WaitingRemoteSession {
@@ -270,10 +279,14 @@ impl HorizonApp {
         ctx.request_repaint();
     }
 
-    /// Return the watched remote agent [`Attention`] and transition timestamp of
-    /// an open SSH panel whose attached `(machine, session)` currently reports a
-    /// live [`WatchedAgent`].
-    pub(in crate::app) fn watched_ssh_panel_attention(&self, panel: &Panel) -> Option<(Attention, i64)> {
+    /// Monotonic version of the latest applied [`MachineWatchSnapshot`].
+    pub(in crate::app) fn machine_watch_version(&self) -> u64 {
+        self.machine_watch.snapshot.version
+    }
+
+    /// Return the watched remote agent metadata of an open SSH panel whose
+    /// attached `(machine, session)` currently reports a live [`WatchedAgent`].
+    pub(in crate::app) fn watched_ssh_panel_agent(&self, panel: &Panel) -> Option<WatchedSshAgent> {
         if panel.kind != PanelKind::Ssh {
             return None;
         }
@@ -292,7 +305,20 @@ impl HorizonApp {
         let since_millis = self
             .machine_watch
             .since_millis(&machine_state.machine, &session, agent.state);
-        Some((agent.state.attention(), since_millis))
+        Some(WatchedSshAgent {
+            kind: agent.kind,
+            attention: agent.state.attention(),
+            since_millis,
+            label: agent.label.clone(),
+        })
+    }
+
+    /// Return the watched remote agent [`Attention`] and transition timestamp of
+    /// an open SSH panel whose attached `(machine, session)` currently reports a
+    /// live [`WatchedAgent`].
+    pub(in crate::app) fn watched_ssh_panel_attention(&self, panel: &Panel) -> Option<(Attention, i64)> {
+        self.watched_ssh_panel_agent(panel)
+            .map(|agent| (agent.attention, agent.since_millis))
     }
 
     /// Unattached watched remote `tmux` sessions currently waiting in `NeedsYou` or `Done`.

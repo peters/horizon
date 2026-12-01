@@ -80,9 +80,11 @@ struct PickupAnswer {
 pub(in crate::app) struct SessionPickup {
     list: PickupList,
     resolved_workspaces: HashMap<WorkspaceId, (PathBuf, PathBuf)>,
+    /// Monotonic counter incremented whenever `list` or `resolved_workspaces` updates.
+    version: u64,
     /// The read that a worker runs, so no frame reads a session store.
     pending: Option<Receiver<PickupAnswer>>,
-    /// Whether the first start page already asked for its initial store read.
+    /// Whether the first start page or Threads view already asked for its initial store read.
     asked: bool,
     /// Another read was requested while `pending` was still running.
     refresh_queued: bool,
@@ -112,6 +114,36 @@ impl SessionPickup {
         self.window_open
     }
 
+    /// Whether an initial background store read has already been requested.
+    pub(in crate::app) fn already_asked(&self) -> bool {
+        self.asked
+    }
+
+    /// Monotonic version of the cached [`PickupList`] and resolved workspace folders.
+    pub(in crate::app) fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// The latest cached [`PickupList`] read on the worker thread.
+    pub(in crate::app) fn list(&self) -> &PickupList {
+        &self.list
+    }
+
+    /// Worker-resolved canonical identities for workspace folders.
+    pub(in crate::app) fn resolved_workspaces(&self) -> &HashMap<WorkspaceId, (PathBuf, PathBuf)> {
+        &self.resolved_workspaces
+    }
+
+    /// Current non-modal failure notice from the last session-open attempt, if any.
+    pub(in crate::app) fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    /// Clears any non-modal session-open notice.
+    pub(in crate::app) fn clear_notice(&mut self) {
+        self.notice = None;
+    }
+
     /// The rows of the first start page: the newest session of each of at most
     /// six folders.
     #[must_use]
@@ -128,6 +160,7 @@ impl SessionPickup {
 
     fn remove_opened(&mut self, kind: PanelKind, session_id: &str) {
         self.list.remove_session(kind, session_id);
+        self.version = self.version.wrapping_add(1);
         if self.is_confirmed(kind, session_id) {
             self.confirm = None;
         }
@@ -195,6 +228,7 @@ impl SessionPickup {
                 answer.list.prune_open_panels(open_panels);
                 self.list = answer.list;
                 self.resolved_workspaces = answer.resolved_workspaces;
+                self.version = self.version.wrapping_add(1);
                 true
             }
             Err(TryRecvError::Empty) => false,
@@ -214,6 +248,7 @@ impl SessionPickup {
     pub(super) fn with_list(list: PickupList) -> Self {
         Self {
             list,
+            version: 1,
             asked: true,
             ..Self::default()
         }
@@ -230,7 +265,7 @@ impl SessionPickup {
 }
 
 impl HorizonApp {
-    fn open_panel_session_keys(&self) -> HashSet<AgentSessionKey> {
+    pub(in crate::app) fn open_panel_session_keys(&self) -> HashSet<AgentSessionKey> {
         self.board
             .panels
             .iter()
@@ -241,7 +276,9 @@ impl HorizonApp {
     /// Applies any finished worker read of the local agent session stores, and
     /// starts a queued follow-up read when the board changed mid-scan.
     pub(in crate::app) fn poll_session_pickup(&mut self, ctx: &Context) -> bool {
-        if !self.session_pickup.asked && self.welcome_page_visible() {
+        let threads_visible =
+            self.sidebar_visible && self.template_config.features.sidebar_view == horizon_core::SidebarView::Threads;
+        if !self.session_pickup.asked && (self.welcome_page_visible() || threads_visible) {
             self.session_pickup.asked = true;
             let _ = self.request_session_pickup(ctx);
         }
@@ -260,7 +297,7 @@ impl HorizonApp {
     }
 
     /// Asks a worker thread for a read of the session stores of this computer.
-    fn request_session_pickup(&mut self, ctx: &Context) -> bool {
+    pub(in crate::app) fn request_session_pickup(&mut self, ctx: &Context) -> bool {
         self.session_pickup.asked = true;
         let Some(home) = self.session_pickup.stores_home() else {
             return false;
@@ -565,6 +602,7 @@ impl HorizonApp {
         self.session_pickup
             .resolved_workspaces
             .insert(workspace_id, (folder.to_path_buf(), normalized));
+        self.session_pickup.version = self.session_pickup.version.wrapping_add(1);
         self.board.focus_workspace(workspace_id);
         workspace_id
     }
