@@ -39,8 +39,9 @@ impl HorizonApp {
         let (claiming, answering) = (queue.clone(), queue.clone());
         let host = manifest::host_instance().to_string();
         let board = self.browser_create_host.io.board_fence();
-        self.browser_create_host.io.then(
+        self.browser_create_host.io.then_if_wake(
             move || board.holds().then(|| claim_recovery(&claiming, &host)),
+            |claimed| claimed.as_ref().is_some_and(|requests| !requests.is_empty()),
             move |app, claimed| {
                 app.browser_create_host.recovery_claiming = false;
                 if let Some(requests) = claimed.flatten() {

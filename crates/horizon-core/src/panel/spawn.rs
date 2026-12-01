@@ -118,6 +118,7 @@ impl StaticPanelSeed {
             launched_at_millis: current_unix_millis(),
             has_custom_name,
             had_recent_output: false,
+            had_recent_browser_output: false,
             agent_status: AgentStatus::default(),
             last_output_at_millis: None,
             launch_command,

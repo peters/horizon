@@ -171,7 +171,7 @@ impl HorizonApp {
         let (requested, board) = (host.stamp_requests, host.io.board_fence());
         self.browser_create_host.stamps_in_flight += 1;
         self.browser_create_host.queued_placement = Some(placement);
-        self.browser_create_host.io.then(
+        self.browser_create_host.io.then_if_wake(
             move || {
                 // The placement of a replaced board is not written over the one that stands.
                 if !board.holds() {
@@ -187,6 +187,7 @@ impl HorizonApp {
                 }
                 (sync, retired_allocations(&root, allocations))
             },
+            |(sync, retired)| sync.changed || !sync.complete || !retired.is_empty(),
             move |app, outcome| {
                 let (sync, retired) = outcome.map_or((None, Vec::new()), |(sync, retired)| (Some(sync), retired));
                 app.keep_stamped_scopes(&retired);

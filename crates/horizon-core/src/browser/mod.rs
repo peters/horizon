@@ -644,6 +644,11 @@ impl BrowserPanelState {
         }
     }
 
+    #[doc(hidden)]
+    pub fn mark_config_changed_for_tests(&mut self) {
+        self.persisted_config_changed = true;
+    }
+
     /// Drain driver events into panel state, separating visible activity from
     /// URL changes that must dirty the persisted runtime state.
     pub fn drain_events(&mut self) -> BrowserDrainOutput {

@@ -369,6 +369,11 @@ fn resolve_shortcuts(config: &Config) -> AppShortcuts {
     }
 }
 
+/// Emit a structured warning when a UI frame, panel creation, or runtime
+/// snapshot exceeds this latency threshold so main-thread stalls pinpoint their
+/// phase in logs with zero fast-path allocations.
+pub(super) const SLOW_OPERATION_WARN_THRESHOLD: Duration = Duration::from_millis(100);
+
 impl HorizonApp {
     #[profiling::function]
     fn update_ui(&mut self, ui: &mut egui::Ui) {
@@ -428,9 +433,11 @@ impl HorizonApp {
             self.suppress_root_viewport_interaction(ctx);
         }
 
+        let frame_start = Instant::now();
         let (workspace_count_before, panel_count_before) = (self.board.workspaces.len(), self.board.panels.len());
         self.undrawn.note_frame(ctx);
         let had_panel_output = self.process_frame_inputs(ctx);
+        let inputs_done = Instant::now();
         self.apply_panel_transitions(ctx);
         self.normalize_workspace_state(ctx);
         self.apply_pending_workspace_changes();
@@ -444,13 +451,30 @@ impl HorizonApp {
                 self.seed_initial_pan(ctx, aligned_leftmost_workspace, preserve_restored_selection);
             }
         }
+        let transitions_done = Instant::now();
         self.render_active_view(ui, block_root_interaction);
+        self.sync_browser_event_wakers();
         if block_root_interaction {
             Self::render_root_viewport_stabilizing_overlay(ctx);
         }
+        let render_done = Instant::now();
         self.finalize_frame(ctx, had_panel_output, workspace_count_before, panel_count_before);
         // Last, after every phase that can move or hide a panel this frame.
         self.restamp_browser_manifests_for_placement();
+        let frame_end = Instant::now();
+        let total = frame_end.saturating_duration_since(frame_start);
+        if total >= SLOW_OPERATION_WARN_THRESHOLD {
+            tracing::warn!(
+                total_ms = total.as_millis(),
+                inputs_ms = inputs_done.saturating_duration_since(frame_start).as_millis(),
+                transitions_ms = transitions_done.saturating_duration_since(inputs_done).as_millis(),
+                render_ms = render_done.saturating_duration_since(transitions_done).as_millis(),
+                finalize_ms = frame_end.saturating_duration_since(render_done).as_millis(),
+                panel_count = self.board.panels.len(),
+                workspace_count = self.board.workspaces.len(),
+                "slow UI frame"
+            );
+        }
     }
 }
 
