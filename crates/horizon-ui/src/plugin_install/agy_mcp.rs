@@ -1,8 +1,17 @@
 //! Google Antigravity CLI (`agy`) MCP server registration and leased skill
 //! synchronization under `~/.gemini/config`.
+//!
+//! Agy reads MCP servers from a single global `~/.gemini/config/mcp_config.json`
+//! without environment-variable expansion in `command` or `args`, and `agy` has
+//! no per-launch MCP configuration flag. Horizon therefore coordinates writes to
+//! `mcp_config.json` through a process-scoped advisory lock
+//! (`~/.gemini/config/.horizon-mcp-owner.lock`): the first live Horizon host owns
+//! and updates the `horizon-browser` entry for its lifetime, while later
+//! concurrent Horizon hosts under the same user preserve that active entry until
+//! the owning host exits.
 
 use std::ffi::OsStr;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -102,6 +111,14 @@ pub(super) fn bind_skills(skill_roots: &mut Vec<SkillRootLease>, config_dir: &Pa
     }
 }
 
+const OWNER_LOCK_FILE: &str = ".horizon-mcp-owner.lock";
+const CONFIG_LOCK_FILE: &str = ".mcp-config.lock";
+
+pub(super) enum RegistrationOutcome {
+    Owned { owner_lock: File, changed: bool },
+    HeldByLiveHost,
+}
+
 pub(super) fn sync(
     config_dir: &Path,
     command: &Path,
@@ -109,8 +126,8 @@ pub(super) fn sync(
     lease: Option<&AgentPluginHostLease>,
 ) -> io::Result<usize> {
     if let Some(lease) = lease {
-        if !lease.agy_mcp_bound {
-            return Ok(0);
+        if !lease.owns_agy_mcp() {
+            return sync_leased_skills(config_dir, lease);
         }
         return match register(config_dir, command, browser_host) {
             Ok(changed) => Ok(usize::from(changed) + sync_leased_skills(config_dir, lease)?),
@@ -120,8 +137,18 @@ pub(super) fn sync(
             }
         };
     }
-    match register(config_dir, command, browser_host) {
-        Ok(changed) => Ok(usize::from(changed) + sync_unleased_skills(config_dir)?),
+    match register_or_defer_to_owner(config_dir, command, browser_host) {
+        Ok(RegistrationOutcome::Owned { owner_lock, changed }) => {
+            let _owner_lock = owner_lock;
+            Ok(usize::from(changed) + sync_unleased_skills(config_dir)?)
+        }
+        Ok(RegistrationOutcome::HeldByLiveHost) => {
+            tracing::info!(
+                path = %config_dir.display(),
+                "another live Horizon host owns Agy MCP configuration; preserving active host entry"
+            );
+            Ok(0)
+        }
         Err(error) => {
             tracing::warn!(%error, "Agy browser integration unavailable; preserving existing settings");
             Ok(0)
@@ -169,28 +196,53 @@ pub(super) fn sync_unleased_skills(config_dir: &Path) -> io::Result<usize> {
     Ok(updated_files)
 }
 
+pub(super) fn register_or_defer_to_owner(
+    config_dir: &Path,
+    command: &Path,
+    browser_host: Option<&BrowserHostConfig>,
+) -> io::Result<RegistrationOutcome> {
+    let command = validate_command_path(command)?;
+    ensure_real_directory(config_dir, "Agy configuration directory")?;
+    let config_lock = lock_mcp_config(config_dir)?;
+    let owner_lock = open_private_lock_file(&config_dir.join(OWNER_LOCK_FILE), "Agy MCP owner lock")?;
+    match owner_lock.try_lock() {
+        Ok(()) => {
+            let changed = write_registration(config_dir, command, browser_host)?;
+            drop(config_lock);
+            Ok(RegistrationOutcome::Owned { owner_lock, changed })
+        }
+        Err(TryLockError::WouldBlock) => Ok(RegistrationOutcome::HeldByLiveHost),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
 pub(super) fn register(
     config_dir: &Path,
     command: &Path,
     browser_host: Option<&BrowserHostConfig>,
 ) -> io::Result<bool> {
-    let command = command.to_str().filter(|value| !value.is_empty()).ok_or_else(|| {
+    let command = validate_command_path(command)?;
+    ensure_real_directory(config_dir, "Agy configuration directory")?;
+    let _config_lock = lock_mcp_config(config_dir)?;
+    write_registration(config_dir, command, browser_host)
+}
+
+fn validate_command_path(command: &Path) -> io::Result<&str> {
+    command.to_str().filter(|value| !value.is_empty()).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             "Horizon executable path is not valid UTF-8",
         )
-    })?;
-    ensure_real_directory(config_dir, "Agy configuration directory")?;
-    let lock_path = config_dir.join(".mcp-config.lock");
-    reject_symlink_or_non_file(&lock_path, "Agy MCP configuration lock")?;
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(&lock_path)?;
-    super::mcp_skills::lock_config_file(&lock, "Agy MCP configuration is busy; registration deferred")?;
+    })
+}
 
+fn lock_mcp_config(config_dir: &Path) -> io::Result<File> {
+    let lock = open_private_lock_file(&config_dir.join(CONFIG_LOCK_FILE), "Agy MCP configuration lock")?;
+    super::mcp_skills::lock_config_file(&lock, "Agy MCP configuration is busy; registration deferred")?;
+    Ok(lock)
+}
+
+fn write_registration(config_dir: &Path, command: &str, browser_host: Option<&BrowserHostConfig>) -> io::Result<bool> {
     let path = config_dir.join("mcp_config.json");
     let metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
@@ -343,6 +395,47 @@ fn path_is_missing_or_real_dir(path: &Path) -> bool {
     match fs::symlink_metadata(path) {
         Ok(metadata) => !metadata.file_type().is_symlink() && metadata.is_dir(),
         Err(error) => error.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+fn open_private_lock_file(path: &Path, label: &str) -> io::Result<File> {
+    reject_symlink_or_non_file(path, label)?;
+    let mut options = OpenOptions::new();
+    options.create(true).truncate(false).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(path).map_err(|error| {
+        if is_eloop(&error) {
+            io::Error::other(format!("{label} is a symlink; registration left unchanged"))
+        } else {
+            error
+        }
+    })?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other(format!(
+            "{label} is not a regular file; registration left unchanged"
+        )));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
+}
+
+fn is_eloop(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        error.raw_os_error() == Some(libc::ELOOP)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = error;
+        false
     }
 }
 

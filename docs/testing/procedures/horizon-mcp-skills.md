@@ -48,6 +48,8 @@ No UI layout or input behavior changes in this feature.
    Result: Horizon writes `--browser-mcp` to `mcp_config.json` and replaces a legacy
    `horizon-browser mcp --connect` entry. The other MCP servers, the top-level keys, and custom
    `horizon-browser` entries stay unchanged. Invalid JSON files and symlinks stay unchanged.
+   While one live host holds the Agy owner lock, a second host keeps the first host's entry.
+   After the first host stops, the next host updates the entry.
 
 3. Examine the test results for skill ownership and host leases.
 

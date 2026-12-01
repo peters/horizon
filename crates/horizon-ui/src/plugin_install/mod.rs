@@ -280,7 +280,7 @@ pub(crate) struct AgentPluginHostLease {
     lock_path: PathBuf,
     lock_file: Option<std::fs::File>,
     skill_roots: Vec<SkillRootLease>,
-    agy_mcp_bound: bool,
+    agy_mcp_owner: Option<std::fs::File>,
 }
 
 impl AgentPluginHostLease {
@@ -311,7 +311,7 @@ impl AgentPluginHostLease {
             lock_path,
             lock_file: Some(lock_file),
             skill_roots: Vec::new(),
-            agy_mcp_bound: false,
+            agy_mcp_owner: None,
         })
     }
 
@@ -416,15 +416,30 @@ impl AgentPluginHostLease {
         let Some(host_id) = self.host_dir.file_name().map(std::ffi::OsStr::to_os_string) else {
             return;
         };
-        let mcp_bound = match agy_mcp::register(agy_root, entry.command, entry.browser_host) {
-            Ok(_) => true,
+        let mcp_bound = match agy_mcp::register_or_defer_to_owner(agy_root, entry.command, entry.browser_host) {
+            Ok(agy_mcp::RegistrationOutcome::Owned { owner_lock, .. }) => {
+                self.agy_mcp_owner = Some(owner_lock);
+                true
+            }
+            Ok(agy_mcp::RegistrationOutcome::HeldByLiveHost) => {
+                tracing::info!(
+                    path = %agy_root.display(),
+                    "another live Horizon host owns Agy MCP configuration; preserving active host entry"
+                );
+                self.agy_mcp_owner = None;
+                true
+            }
             Err(error) => {
                 tracing::warn!(%error, "Agy browser integration unavailable; preserving existing settings");
+                self.agy_mcp_owner = None;
                 false
             }
         };
-        self.agy_mcp_bound = mcp_bound;
         agy_mcp::bind_skills(&mut self.skill_roots, agy_root, &host_id, mcp_bound);
+    }
+
+    fn owns_agy_mcp(&self) -> bool {
+        self.agy_mcp_owner.is_some()
     }
 
     fn covers_skill_dir(&self, skill_dir: &Path) -> bool {
@@ -434,6 +449,7 @@ impl AgentPluginHostLease {
 
 impl Drop for AgentPluginHostLease {
     fn drop(&mut self) {
+        drop(self.agy_mcp_owner.take());
         release_skill_roots(&mut self.skill_roots);
         if let Err(error) = std::fs::remove_dir_all(&self.host_dir)
             && error.kind() != std::io::ErrorKind::NotFound

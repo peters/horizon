@@ -7,14 +7,8 @@ fn registration_creates_config_preserves_siblings_and_is_idempotent() {
     let original = serde_json::json!({
         "theme": "dark",
         "mcpServers": {
-            "gmail": {
-                "command": "gmail-mcp",
-                "args": ["--stdio"]
-            },
-            "nodkey": {
-                "command": "nodkey",
-                "args": ["mcp"]
-            }
+            "gmail": { "command": "gmail-mcp", "args": ["--stdio"] },
+            "nodkey": { "command": "nodkey", "args": ["mcp"] }
         }
     });
     fs::write(&path, serde_json::to_string_pretty(&original).expect("json")).expect("write original");
@@ -30,10 +24,7 @@ fn registration_creates_config_preserves_siblings_and_is_idempotent() {
     assert_eq!(parsed["mcpServers"]["nodkey"], original["mcpServers"]["nodkey"]);
     assert_eq!(
         parsed["mcpServers"]["horizon-browser"],
-        serde_json::json!({
-            "command": "/opt/horizon",
-            "args": ["--browser-mcp"]
-        })
+        serde_json::json!({ "command": "/opt/horizon", "args": ["--browser-mcp"] })
     );
 }
 
@@ -51,14 +42,8 @@ fn registration_upgrades_legacy_horizon_browser_mcp_connect_entry_in_place() {
         let path = config.path().join("mcp_config.json");
         let original = serde_json::json!({
             "mcpServers": {
-                "horizon-browser": {
-                    "command": legacy_command,
-                    "args": legacy_args,
-                },
-                "nodkey": {
-                    "command": "nodkey",
-                    "args": ["mcp"]
-                }
+                "horizon-browser": { "command": legacy_command, "args": legacy_args },
+                "nodkey": { "command": "nodkey", "args": ["mcp"] }
             }
         });
         fs::write(&path, serde_json::to_string_pretty(&original).expect("json")).expect("write legacy");
@@ -67,10 +52,7 @@ fn registration_upgrades_legacy_horizon_browser_mcp_connect_entry_in_place() {
         let parsed: Value = serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("valid json");
         assert_eq!(
             parsed["mcpServers"]["horizon-browser"],
-            serde_json::json!({
-                "command": "/opt/horizon",
-                "args": ["--browser-mcp"]
-            }),
+            serde_json::json!({ "command": "/opt/horizon", "args": ["--browser-mcp"] }),
             "legacy {legacy_command} entry must upgrade to --browser-mcp"
         );
         assert_eq!(parsed["mcpServers"]["nodkey"], original["mcpServers"]["nodkey"]);
@@ -80,7 +62,6 @@ fn registration_upgrades_legacy_horizon_browser_mcp_connect_entry_in_place() {
 #[test]
 fn registration_updates_command_and_remote_browser_host_arguments() {
     let config = tempfile::tempdir().expect("config dir");
-    let path = config.path().join("mcp_config.json");
     assert!(register(config.path(), Path::new("/opt/horizon-a"), None).expect("initial register"));
 
     let host = BrowserHostConfig {
@@ -88,9 +69,8 @@ fn registration_updates_command_and_remote_browser_host_arguments() {
         profile: Some("mail".to_string()),
     };
     assert!(register(config.path(), Path::new("/opt/horizon-b"), Some(&host)).expect("update command and host"));
-    let parsed: Value = serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("valid json");
     assert_eq!(
-        parsed["mcpServers"]["horizon-browser"],
+        read_registered_server(config.path()),
         serde_json::json!({
             "command": "/opt/horizon-b",
             "args": ["--browser-mcp", "--remote", "browser-vm", "--profile", "mail"]
@@ -98,61 +78,36 @@ fn registration_updates_command_and_remote_browser_host_arguments() {
     );
 
     assert!(register(config.path(), Path::new("/opt/horizon-b"), None).expect("return to local host"));
-    let parsed: Value = serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("valid json");
     assert_eq!(
-        parsed["mcpServers"]["horizon-browser"],
-        serde_json::json!({
-            "command": "/opt/horizon-b",
-            "args": ["--browser-mcp"]
-        })
+        read_registered_server(config.path()),
+        serde_json::json!({ "command": "/opt/horizon-b", "args": ["--browser-mcp"] })
     );
 }
 
 #[test]
 fn registration_preserves_unmanaged_servers_and_invalid_json() {
-    let unmanaged_cases = [
-        (
-            r#"{"mcpServers":{"horizon-browser":{"command":"custom-mcp","args":["--serve"]}}}"#,
-            io::ErrorKind::AlreadyExists,
-        ),
-        (
-            r#"{"mcpServers":{"horizon-browser":{"command":"/usr/bin/my-wrapper","args":["mcp","--connect"]}}}"#,
-            io::ErrorKind::AlreadyExists,
-        ),
-        (
-            r#"{"mcpServers":{"horizon-browser":{"command":"/usr/bin/horizon-browser","args":["serve"]}}}"#,
-            io::ErrorKind::AlreadyExists,
-        ),
-        (
-            r#"{"mcpServers":{"horizon-browser":{"url":"https://mcp.example.com/mcp"}}}"#,
-            io::ErrorKind::AlreadyExists,
-        ),
-        (
-            r#"{"mcpServers":{"horizon-browser":{"command":"/opt/horizon","args":["--browser-mcp"],"env":{"CUSTOM":"1"}}}}"#,
-            io::ErrorKind::AlreadyExists,
-        ),
-        (
-            r#"{"mcpServers":{"horizon-browser":{"command":"/opt/horizon","args":["--browser-mcp","--other"]}}}"#,
-            io::ErrorKind::AlreadyExists,
-        ),
-        ("{invalid json", io::ErrorKind::InvalidData),
-        ("[]", io::ErrorKind::InvalidData),
-        (r#"{"mcpServers":false}"#, io::ErrorKind::InvalidData),
-        (r#"{"mcpServers":[]}"#, io::ErrorKind::InvalidData),
-    ];
-
-    for (original, expected_kind) in unmanaged_cases {
-        let config = tempfile::tempdir().expect("config dir");
-        let path = config.path().join("mcp_config.json");
-        fs::write(&path, original).expect("write fixture");
-        let error = register(config.path(), Path::new("/opt/horizon"), None).expect_err("must refuse");
-        assert_eq!(error.kind(), expected_kind, "{original}");
-        assert_eq!(
-            fs::read_to_string(&path).expect("preserved"),
-            original,
-            "existing file must stay byte-for-byte unchanged"
-        );
+    for original in [
+        r#"{"mcpServers":{"horizon-browser":{"command":"custom-mcp","args":["--serve"]}}}"#,
+        r#"{"mcpServers":{"horizon-browser":{"command":"/usr/bin/my-wrapper","args":["mcp","--connect"]}}}"#,
+        r#"{"mcpServers":{"horizon-browser":{"command":"/usr/bin/horizon-browser","args":["serve"]}}}"#,
+        r#"{"mcpServers":{"horizon-browser":{"url":"https://mcp.example.com/mcp"}}}"#,
+        r#"{"mcpServers":{"horizon-browser":{"command":"/opt/horizon","args":["--browser-mcp"],"env":{"CUSTOM":"1"}}}}"#,
+        r#"{"mcpServers":{"horizon-browser":{"command":"/opt/horizon","args":["--browser-mcp","--other"]}}}"#,
+    ] {
+        assert_registration_rejected(original, io::ErrorKind::AlreadyExists);
     }
+    for original in ["{invalid json", "[]", r#"{"mcpServers":false}"#, r#"{"mcpServers":[]}"#] {
+        assert_registration_rejected(original, io::ErrorKind::InvalidData);
+    }
+}
+
+fn assert_registration_rejected(original: &str, expected_kind: io::ErrorKind) {
+    let config = tempfile::tempdir().expect("config dir");
+    let path = config.path().join("mcp_config.json");
+    fs::write(&path, original).expect("write fixture");
+    let error = register(config.path(), Path::new("/opt/horizon"), None).expect_err("must refuse");
+    assert_eq!(error.kind(), expected_kind, "{original}");
+    assert_eq!(fs::read_to_string(&path).expect("preserved"), original);
 }
 
 #[cfg(unix)]
@@ -369,14 +324,14 @@ fn broken_skill_symlink_and_symlinked_skills_root_are_preserved() {
     assert_eq!(leases.len(), 4, "the four non-symlinked skills still lease");
     assert!(
         fs::symlink_metadata(&broken_link)
-            .expect("broken symlink preserved")
+            .expect("meta")
             .file_type()
             .is_symlink()
     );
     super::super::release_skill_roots(&mut leases);
     assert!(
         fs::symlink_metadata(&broken_link)
-            .expect("broken symlink preserved after drop")
+            .expect("meta")
             .file_type()
             .is_symlink()
     );
@@ -384,17 +339,12 @@ fn broken_skill_symlink_and_symlinked_skills_root_are_preserved() {
     // Symlinked <gemini_config>/skills directory must not be traversed.
     let outside_skills = temp.path().join("outside-skills");
     fs::create_dir_all(&outside_skills).expect("outside skills");
-    let config_with_symlink_skills = temp.path().join("config-symlink-skills");
-    fs::create_dir_all(&config_with_symlink_skills).expect("config dir");
-    symlink(&outside_skills, config_with_symlink_skills.join("skills")).expect("symlink skills dir");
-    assert!(!can_manage_skills_under(&config_with_symlink_skills));
+    let sym_cfg = temp.path().join("config-symlink-skills");
+    fs::create_dir_all(&sym_cfg).expect("config dir");
+    symlink(&outside_skills, sym_cfg.join("skills")).expect("symlink skills dir");
+    assert!(!can_manage_skills_under(&sym_cfg));
     let mut blocked_leases = Vec::new();
-    bind_skills(
-        &mut blocked_leases,
-        &config_with_symlink_skills,
-        OsStr::new("host"),
-        true,
-    );
+    bind_skills(&mut blocked_leases, &sym_cfg, OsStr::new("host"), true);
     assert_eq!(blocked_leases.len(), 0);
     assert!(!outside_skills.join(".horizon-leases").exists());
     assert!(!outside_skills.join(HORIZON_MACHINES_SKILL).exists());
@@ -423,7 +373,7 @@ fn rejected_mcp_registration_skips_skill_install_and_preserves_user_skills() {
             browser_host: None,
         },
     );
-    assert!(!lease.agy_mcp_bound);
+    assert!(!lease.owns_agy_mcp());
     assert!(!config.join("skills").join(HORIZON_BROWSER_SKILL).exists());
     assert_eq!(
         fs::read_to_string(user_skill.join("SKILL.md")).expect("user skill preserved"),
@@ -434,4 +384,142 @@ fn rejected_mcp_registration_skips_skill_install_and_preserves_user_skills() {
         fs::read_to_string(user_skill.join("SKILL.md")).expect("user skill preserved after drop"),
         "custom machines skill"
     );
+}
+
+fn read_registered_server(config_dir: &Path) -> Value {
+    let text = fs::read_to_string(config_dir.join("mcp_config.json")).expect("mcp_config.json");
+    let parsed: Value = serde_json::from_str(&text).expect("valid json");
+    parsed["mcpServers"]["horizon-browser"].clone()
+}
+
+fn start_agy_host(
+    horizon: &horizon_core::HorizonHome,
+    host_id: &str,
+    agy_config: &Path,
+    entry: super::super::AgentMcpEntry<'_>,
+) -> super::super::AgentPluginHostLease {
+    let homes = super::super::AgentHomes {
+        agy_config: Some(agy_config),
+        ..super::super::AgentHomes::default()
+    };
+    let mut lease = super::super::AgentPluginHostLease::acquire(horizon.agent_plugin_host_dir(host_id)).expect("lease");
+    lease.bind_agy(agy_config, entry);
+    super::super::sync_leased_user_skills(
+        &lease,
+        horizon,
+        &horizon.claude_plugin_dir_for_host(host_id),
+        homes,
+        entry,
+    );
+    lease
+}
+
+#[test]
+fn live_owner_host_preserves_mcp_entry_across_secondary_hosts_until_owner_exits() {
+    use super::super::{AgentHomes, AgentMcpEntry, sync_leased_user_skills};
+    use horizon_core::HorizonHome;
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let first_horizon = HorizonHome::from_root(temp.path().join("horizon-a"));
+    let second_horizon = HorizonHome::from_root(temp.path().join("horizon-b"));
+    let third_horizon = HorizonHome::from_root(temp.path().join("horizon-c"));
+    let agy_config = temp.path().join("agy-config");
+    let homes = AgentHomes {
+        agy_config: Some(&agy_config),
+        ..AgentHomes::default()
+    };
+
+    let host_a_remote = BrowserHostConfig {
+        ssh_target: Some("hostA".to_string()),
+        profile: None,
+    };
+    let entry_a = AgentMcpEntry {
+        command: Path::new("/opt/horizon-a"),
+        browser_host: Some(&host_a_remote),
+    };
+    let lease_a = start_agy_host(&first_horizon, "host-a", &agy_config, entry_a);
+    assert!(lease_a.owns_agy_mcp());
+    assert_eq!(
+        read_registered_server(&agy_config),
+        serde_json::json!({ "command": "/opt/horizon-a", "args": ["--browser-mcp", "--remote", "hostA"] })
+    );
+
+    let entry_b = AgentMcpEntry {
+        command: Path::new("/tmp/target/debug/horizon"),
+        browser_host: None,
+    };
+    let lease_b = start_agy_host(&second_horizon, "host-b", &agy_config, entry_b);
+    assert!(!lease_b.owns_agy_mcp());
+    assert_eq!(
+        read_registered_server(&agy_config),
+        serde_json::json!({ "command": "/opt/horizon-a", "args": ["--browser-mcp", "--remote", "hostA"] })
+    );
+
+    let host_a_updated = BrowserHostConfig {
+        ssh_target: Some("hostA".to_string()),
+        profile: Some("work".to_string()),
+    };
+    sync_leased_user_skills(
+        &lease_a,
+        &first_horizon,
+        &first_horizon.claude_plugin_dir_for_host("host-a"),
+        homes,
+        AgentMcpEntry {
+            command: Path::new("/opt/horizon-a"),
+            browser_host: Some(&host_a_updated),
+        },
+    );
+    assert_eq!(
+        read_registered_server(&agy_config),
+        serde_json::json!({
+            "command": "/opt/horizon-a",
+            "args": ["--browser-mcp", "--remote", "hostA", "--profile", "work"]
+        })
+    );
+
+    drop(lease_a);
+    assert!(agy_config.join("skills/horizon-machines/SKILL.md").is_file());
+
+    let entry_c = AgentMcpEntry {
+        command: Path::new("/opt/horizon-c"),
+        browser_host: None,
+    };
+    let lease_c = start_agy_host(&third_horizon, "host-c", &agy_config, entry_c);
+    assert!(lease_c.owns_agy_mcp());
+    assert_eq!(
+        read_registered_server(&agy_config),
+        serde_json::json!({ "command": "/opt/horizon-c", "args": ["--browser-mcp"] })
+    );
+
+    drop(lease_b);
+    assert!(agy_config.join("skills/horizon-machines/SKILL.md").is_file());
+    drop(lease_c);
+    assert!(!agy_config.join("skills/horizon-machines").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn owner_lock_uses_private_permissions_and_refuses_symlinks() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let config_dir = temp.path().join("config");
+    let outcome = register_or_defer_to_owner(&config_dir, Path::new("/opt/horizon"), None).expect("claim owner");
+    assert!(matches!(outcome, RegistrationOutcome::Owned { changed: true, .. }));
+    assert_eq!(
+        fs::metadata(config_dir.join(OWNER_LOCK_FILE))
+            .expect("owner lock metadata")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    drop(outcome);
+
+    fs::remove_file(config_dir.join(OWNER_LOCK_FILE)).expect("remove owner lock");
+    let target = temp.path().join("outside-lock");
+    fs::write(&target, "keep").expect("outside file");
+    symlink(&target, config_dir.join(OWNER_LOCK_FILE)).expect("symlink owner lock");
+    assert!(register_or_defer_to_owner(&config_dir, Path::new("/opt/horizon-2"), None).is_err());
+    assert_eq!(fs::read_to_string(&target).expect("target unchanged"), "keep");
 }
