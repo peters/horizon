@@ -15,6 +15,7 @@ mod folder_id;
 mod horizon_home;
 mod layout;
 mod local_store;
+pub mod machine_forward;
 pub mod machine_watch;
 pub mod machines_file;
 pub mod named_secrets;

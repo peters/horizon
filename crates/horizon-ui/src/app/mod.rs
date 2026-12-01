@@ -40,6 +40,7 @@ mod file_drop_highlight;
 mod frame_stats;
 mod keep_running;
 mod lifecycle;
+mod machine_forwards;
 mod machine_requests;
 mod machine_watch;
 mod minimap;
@@ -308,6 +309,7 @@ pub struct HorizonApp {
     remote_hosts_refresh_rx: Option<Receiver<horizon_core::Result<RemoteHostCatalog>>>,
     remote_hosts_refresh_in_flight: bool,
     remote_hosts_last_refresh: Option<Instant>,
+    machine_forwards: machine_forwards::MachinePortForwardsController,
     machine_watch: machine_watch::MachineWatchController,
     reconnects: reconnect::ReconnectWaits,
     pub(in crate::app) session_kills: Vec<horizon_core::SessionKill>,

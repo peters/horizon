@@ -17,6 +17,7 @@ use horizon_core::{PanelId, PanelKind, RemoteHost, SshConnectionStatus};
 use crate::theme;
 
 use super::super::HorizonApp;
+use super::super::machine_forwards::{MachineForwardAction, MachinePortForwardsController};
 use super::machine_sessions::{MachineSessionAction, render_machine_session_rows};
 use super::{SidebarActions, caption, rows, text};
 
@@ -202,17 +203,21 @@ impl HorizonApp {
         let _ = caption::group(ui, caption::MACHINES, Some(count), &[]);
         for (row, open_sessions) in rows.iter().zip(&open_by_machine) {
             let watch_state = watch_snapshot.machine(&row.name);
-            render_sidebar_machine_row(ui, row, watch_state, open_sessions, actions);
+            render_sidebar_machine_row(ui, row, watch_state, open_sessions, &mut self.machine_forwards, actions);
+        }
+        if self.machine_forwards.has_open_prompt() && ui.ctx().egui_wants_keyboard_input() {
+            self.terminal_keyboard_events.clear();
         }
     }
 }
 
-/// Renders one machine row, its context menu, and its nested `tmux` session sub-rows.
+/// Renders one machine row, its context menu, and its nested forward and `tmux` sub-rows.
 fn render_sidebar_machine_row(
     ui: &mut egui::Ui,
     row: &MachineSidebarRow,
     watch_state: Option<&MachineWatchState>,
     open_sessions: &BTreeSet<String>,
+    forwards: &mut MachinePortForwardsController,
     actions: &mut SidebarActions,
 ) {
     let row_rect = ui.allocate_space(Vec2::new(ui.available_width(), ROW_HEIGHT)).1;
@@ -243,21 +248,28 @@ fn render_sidebar_machine_row(
         machine_click(row, actions);
     }
     show_machine_context_menu(&response, row, actions);
-    render_machine_sub_rows(ui, card, row, watch_state, open_sessions, actions);
+    render_machine_sub_rows(ui, card, row, watch_state, open_sessions, forwards, actions);
     ui.add_space(2.0);
 }
 
-/// Renders watched remote `tmux` session sub-rows directly beneath a machine row.
+/// Renders active port-forward sub-rows and watched remote `tmux` session sub-rows
+/// directly beneath a machine row.
 fn render_machine_sub_rows(
     ui: &mut egui::Ui,
     card: Rect,
     row: &MachineSidebarRow,
     watch_state: Option<&MachineWatchState>,
     open_sessions: &BTreeSet<String>,
+    forwards: &mut MachinePortForwardsController,
     actions: &mut SidebarActions,
 ) {
+    let guide_x = dot_center(card).x;
+    let has_session_tree = watch_state.is_some_and(|s| s.link.is_connected() && !s.sessions.is_empty());
+    if let Some(fwd_action) = forwards.render_machine_rows(ui, &row.name, (guide_x, card.max.x, has_session_tree)) {
+        actions.machine_forward = Some(fwd_action);
+    }
     if let Some(MachineSessionAction::Attach { machine, session }) =
-        render_machine_session_rows(ui, &row.name, dot_center(card).x, watch_state, open_sessions)
+        render_machine_session_rows(ui, &row.name, guide_x, watch_state, open_sessions)
     {
         actions.attach_machine_session = Some((machine, session));
     }
@@ -360,6 +372,13 @@ fn show_machine_context_menu(response: &egui::Response, row: &MachineSidebarRow,
             .clicked()
         {
             actions.place_active_workspace_on_machine = Some(row.name.clone());
+            ui.close();
+        }
+        let fwd_lbl = egui::RichText::new("Forward port to Browser\u{2026}")
+            .size(12.0)
+            .color(theme::FG_SOFT());
+        if ui.add(Button::new(fwd_lbl).frame(false)).clicked() {
+            actions.machine_forward = Some(MachineForwardAction::OpenPrompt(row.name.clone()));
             ui.close();
         }
         ui.separator();
