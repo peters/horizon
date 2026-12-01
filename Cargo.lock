@@ -2039,6 +2039,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-hub"
+version = "0.2.7"
+dependencies = [
+ "horizon-sync-protocol",
+ "prost",
+ "rusqlite",
+ "sha2",
+ "socket2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "tungstenite",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "horizon-sync-protocol"
 version = "0.2.7"
 dependencies = [

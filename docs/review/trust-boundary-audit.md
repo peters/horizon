@@ -349,6 +349,40 @@ guarantee that the code gives, and what the code does not guarantee.
   - Does not guarantee: protection against another local process of the same OS
     user, behavior of the remote account's `tmux`/shell after SSH
     authentication, or remote `tmux` cleanup when the host is unreachable.
+- [`sync-hub`](trust-boundaries/sync-hub.md) (added after this audit)
+  - Untrusted: TCP sockets, HTTP upgrade headers (`Authorization`,
+    `X-Horizon-Pairing-Code`, `X-Horizon-Device-Id`, `X-Horizon-Device-Name`),
+    bearer token and pairing code candidates, binary WebSocket frames handled by
+    `crates/horizon-hub`, and `<db_path>` filesystem entries.
+  - Guarantees: `UpgradeCallback` verifies valid credentials first while
+    `AuthRateLimiter` tracks failed upgrades per peer IP
+    (`MAX_TRACKED_AUTH_IPS = 256`, `MAX_AUTH_FAILURES_PER_WINDOW = 20` per
+    `AUTH_RATE_WINDOW_MS = 10_000`, `MAX_CONCURRENT_SESSIONS = 64`), and
+    `ws_transport_config` refuses unmasked or oversized frames; `devices` and
+    `pairing_codes` store only 32-byte `sha256_digest` hashes checked via
+    `digest_matches` (`MAX_REGISTERED_DEVICES = 128`,
+    `MAX_ACTIVE_PAIRING_CODES = 32`, `DEFAULT_PAIRING_TTL_MS = 600_000`,
+    `MAX_PAIRING_TTL_MS = 3_600_000`, single-use redemption, no duplicate
+    `device_id`), with `set_sensitive(true)` token headers and
+    `recordable_log_target` filtering; `start_hub` runs
+    `HubStore::reset_presence` once at startup while `HubStore::revoke_device`
+    and `HubHandle::revoke_device` disconnect only that `device_id` and recheck
+    `is_device_active` per frame; `Hello` and session frames enforce exact
+    `(device_id, role, node_id)` ownership (`MAX_SYNC_NODES = 32`);
+    `scrollback_lines` stores sanitized SGR lines one row per line within
+    `RetentionPolicy`, `panel_screens` keeps only newest `(epoch, screen_rev)`
+    with 1-slot subscriber coalescing and epoch cursor resets, `SessionSlot`
+    bounds cursors to `MAX_TRACKED_CURSORS`
+    (`MAX_SYNC_TOTAL_PANELS + MAX_SUBSCRIBED_PANELS` = `320`) over known or
+    visible panels via `PanelHead`, and `input_queue` enforces `i64::MAX`
+    range checks, `(device_id, input_seq)` deduplication,
+    `authorize_input_for_role`, `MAX_PENDING_INPUTS_PER_DEVICE` (`64`), and
+    `MAX_HUB_INPUT_TTL_MS` (`30_000`) expiry without running shell commands;
+    `HubStore::open` refuses symlinks and checks `0700`/`0600` Unix modes.
+  - Does not guarantee: built-in TLS on non-loopback `--bind` addresses without
+    an external TLS terminator, truthfulness of bounded publications under an
+    authenticated node's own `node_id`, or isolation from another local process
+    of the same operating-system user.
 - [`sync-protocol`](trust-boundaries/sync-protocol.md) (added after this audit)
   - Untrusted: every binary protobuf v2 wire frame decoded by
     `crates/horizon-sync-protocol` (`Hello`, `Welcome`, `BoardSummary`,

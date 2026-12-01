@@ -1,0 +1,93 @@
+---
+applyTo: "crates/horizon-hub/**"
+---
+
+# Trust boundary of the sync hub
+
+The `horizon-hub` crate runs the multi-node binary WebSocket server and the
+private SQLite store for Horizon Sync v2. The files live in
+`crates/horizon-hub/src/lib.rs`, `crates/horizon-hub/src/main.rs`,
+`crates/horizon-hub/src/auth.rs`, `crates/horizon-hub/src/store.rs`,
+`crates/horizon-hub/src/queue.rs`, `crates/horizon-hub/src/server.rs`, and
+`crates/horizon-hub/src/session.rs`. The module boundary notes are in
+`docs/architecture/maintainability.md`.
+
+## Untrusted: HTTP upgrade requests, tokens, pairing codes, and peer sockets
+
+Every TCP socket, HTTP upgrade header, bearer token candidate, pairing code
+candidate, and WebSocket frame from a network peer is untrusted input.
+
+- **Pre-upgrade checks gate every WebSocket session.** `UpgradeCallback` runs
+  before the HTTP `101` upgrade completes. It refuses missing or ambiguous
+  authentication headers with HTTP `401`. Valid bearer tokens and active pairing
+  codes always verify first; `AuthRateLimiter` tracks failed upgrade attempts per
+  peer IP (`MAX_TRACKED_AUTH_IPS` = `256`) and answers failures above
+  `MAX_AUTH_FAILURES_PER_WINDOW` (`20`) in each `AUTH_RATE_WINDOW_MS`
+  (`10_000` ms) window with HTTP `429`. Concurrent sockets cap at
+  `MAX_CONCURRENT_SESSIONS` (`64`), and `ws_transport_config` refuses unmasked
+  client frames and frames above `MAX_FRAME_BYTES + 4_096`.
+- **SQLite stores only SHA-256 digests, never plaintext tokens or codes.**
+  `HubStore::issue_device` and `HubStore::create_pairing_code` store only the
+  32-byte `sha256_digest` in `devices.token_sha256` and
+  `pairing_codes.code_sha256`. `HubStore::authenticate_bearer` and
+  `HubStore::redeem_pairing_code` compare digests in constant time with
+  `digest_matches`. Active devices cap at `MAX_REGISTERED_DEVICES` (`128`), and
+  active pairing codes cap at `MAX_ACTIVE_PAIRING_CODES` (`32`) with TTL bounds
+  `DEFAULT_PAIRING_TTL_MS` (`600_000` ms) and `MAX_PAIRING_TTL_MS`
+  (`3_600_000` ms). Each pairing code is single-use and refuses duplicate
+  `device_id` registration. Outbound token headers set `set_sensitive(true)`,
+  and `recordable_log_target` filters `tungstenite` log targets.
+- **Revocation disconnects only the revoked device.** `HubStore::revoke_device`
+  and `HubHandle::revoke_device` set `revoked_at_ms`, mark owned nodes offline,
+  disconnect live sockets of that `device_id`, and keep sibling sessions open.
+  Every inbound frame rechecks `is_device_active`.
+
+## Untrusted: multi-node publications, terminal logs, inputs, and database paths
+
+- **Each node owns only its granted `node_id`.** `Hello` must match the exact
+  `device_id`, `role`, and `node_id` of the authenticated device record.
+  `start_hub` calls `HubStore::reset_presence` once at server startup so opening
+  `HubStore::open` from CLI commands keeps live node presence unchanged.
+  `register_node_online` binds `nodes.owner_device_id` on first registration,
+  refuses conflicting devices, and caps total nodes at `MAX_SYNC_NODES` (`32`).
+  `NodePublish`, `LineLogBatch`, `ScreenSnapshot`, and `InputStatus` frames
+  must match the session's owned `node_id`. Pruning panels in
+  `apply_node_publish` deletes rows only for that `node_id`.
+- **Scrollback lines, screens, cursors, and inputs stay bounded and sanitized.**
+  `flush_staged_terminal_state` stores one SQLite row per scrollback line in
+  `scrollback_lines`, cleans each line with `sanitize_ansi_sgr_line`, drops old
+  epochs, and evicts lines above `RetentionPolicy`. `panel_screens` keeps only
+  the newest `(epoch, screen_rev)` `ScreenSnapshot` per panel, and each
+  subscriber keeps at most one coalesced pending `ScreenSnapshot` per visible
+  panel, resetting `acked_line_no` on epoch jumps. `SessionSlot` drops cursors
+  for panels not in `visible_panels` or `panels`, skips SQLite queries for
+  caught-up cursors via `PanelHead`, and caps accumulated cursors per session at
+  `MAX_TRACKED_CURSORS` (`MAX_SYNC_TOTAL_PANELS + MAX_SUBSCRIBED_PANELS` =
+  `320`), skipping or evicting non-visible cursors above the cap without
+  disconnecting valid mirrors.
+  `enqueue_client_input` rejects integers above `i64::MAX`, deduplicates
+  `(device_id, input_seq)`, enforces `authorize_input_for_role`
+  (`InputOutcome::RoleDenied`), caps pending inputs at
+  `MAX_PENDING_INPUTS_PER_DEVICE` (`64`), and clamps TTL to
+  `MAX_HUB_INPUT_TTL_MS` (`30_000` ms). `sweep_expired_inputs` marks undelivered
+  expired inputs `InputOutcome::Expired` so late node reconnects never run them.
+  The hub never runs shell commands.
+- **Database paths refuse symlinks and open permissions.** `HubStore::open`
+  refuses symlinked parent folders and non-regular database files, creates new
+  parent folders at mode `0700`, and creates or checks the SQLite file at mode
+  `0600` (`mode & 0o077 == 0`) on Unix. Default `--bind` is loopback
+  `127.0.0.1:8787` (`DEFAULT_HUB_PORT`).
+
+## What the guarantees do not cover
+
+- **TLS termination belongs to an external reverse proxy on non-loopback binds.**
+  `start_hub` speaks plaintext HTTP/WebSocket on `HubConfig::bind` and logs a
+  warning when `--bind` is not a loopback address. Production deployments across
+  untrusted networks must place a TLS proxy or encrypted tunnel in front of the
+  listener.
+- **An authenticated `Full` node controls the content of its own `node_id`.**
+  A node with a valid `DeviceRole::Full` token can publish arbitrary bounded
+  panel metadata and SGR text under its granted `node_id`.
+- **Same-user local processes share OS privileges.** Another process of the same
+  operating-system user can read the `0600` SQLite file or connect to a loopback
+  listener if it holds a valid token.
