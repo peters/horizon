@@ -135,37 +135,39 @@ impl Terminal {
         input_tx: mpsc::SyncSender<Vec<u8>>,
         writable: Arc<std::sync::atomic::AtomicBool>,
     ) -> Self {
-        let rows = rows.max(24);
-        let cols = cols.max(80);
-        let scrollback_limit = crate::panel::PANEL_SCROLLBACK_LIMIT;
-        let dimensions = TerminalDimensions::new(rows, cols);
-        let terminal_config = term::Config {
-            scrolling_history: scrollback_limit,
-            kitty_keyboard: false,
-            ..term::Config::default()
-        };
-        let (event_tx, event_rx) = mpsc::channel();
-        let output_wake = Arc::new(OutputWakeState::default());
-        let term_proxy = TerminalEventProxy::exit_only(event_tx, Arc::clone(&output_wake));
-        let term = Arc::new(FairMutex::new(Term::new(terminal_config, &dimensions, term_proxy)));
+        let sanitized = horizon_sync_protocol::sanitize_and_cap_scrollback(lines.to_vec());
+        let grid = super::PreparedSyncedGrid::build_from_sanitized(rows, cols, &sanitized);
+        Self::from_prepared_synced_grid(grid, exited, input_tx, writable)
+    }
 
-        let mut terminal = Self {
+    /// Wrap a `PreparedSyncedGrid` that was already parsed on a worker thread,
+    /// performing zero VT parsing or buffer sanitization on the UI thread.
+    #[must_use]
+    pub(crate) fn from_prepared_synced_grid(
+        grid: super::PreparedSyncedGrid,
+        exited: bool,
+        input_tx: mpsc::SyncSender<Vec<u8>>,
+        writable: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        let (_event_tx, event_rx) = mpsc::channel();
+        let output_wake = Arc::new(OutputWakeState::default());
+        Self {
             work_owner: None,
             shutdown_complete: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             work_continuation: crate::agent_work::WorkContinuation::default(),
             output_wake,
-            term,
+            term: grid.term,
             event_sender: None,
             event_rx,
             event_loop_handle: None,
             #[cfg(target_os = "linux")]
             child_start_time: None,
             child_pid: None,
-            rows,
-            cols,
+            rows: grid.rows,
+            cols: grid.cols,
             cell_width: 8,
             cell_height: 17,
-            scrollback_limit,
+            scrollback_limit: crate::panel::PANEL_SCROLLBACK_LIMIT,
             title: super::RuntimeTitle::default(),
             pending_clipboard: PendingClipboard::default(),
             pending_pty_resize: None,
@@ -175,11 +177,7 @@ impl Terminal {
             child_exit_status: None,
             sync_input_tx: Some(input_tx),
             sync_writable: Some(writable),
-        };
-        if !lines.is_empty() {
-            terminal.replace_synced_lines(lines);
         }
-        terminal
     }
 
     pub fn set_synced_exited(&mut self, exited: bool) {

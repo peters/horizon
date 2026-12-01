@@ -333,18 +333,22 @@ guarantee that the code gives, and what the code does not guarantee.
     `MAX_HELLO_MESSAGE_BYTES = 4_096`); refusal of unauthenticated binds or
     connections and non-loopback `ws://` without an explicit relay token; token
     redaction in `Debug`, zeroization on drop, and `tungstenite` trace block;
-    `MAX_WS_FRAME_BYTES` (`1_048_576`), `MAX_WS_MESSAGE_BYTES` (`8_388_608`),
+    `MAX_WS_FRAME_BYTES` (`8_388_608`), `MAX_WS_MESSAGE_BYTES` (`8_388_608`),
+    `MAX_SYNC_BATCH_JSON_BYTES` (`524_288`) batch chunking,
     `MAX_CONCURRENT_CLIENTS` (`32`), `MAX_UPDATES_PER_PUSH` (`128`),
-    `MAX_PENDING_COMMANDS` (`256`), `MAX_SYNC_WORKSPACES` (`64`),
-    `MAX_SYNC_PANELS_PER_WORKSPACE` (`64`), `MAX_SYNC_TOTAL_PANELS` (`256`), and
-    `MAX_RETENTION_EVENTS` (`2_000`) with orphan SQLite row deletion; SGR-only
-    `sanitize_ansi_sgr_line` capped at `MAX_SYNC_SCROLLBACK_LINES` (`5_000`),
-    `MAX_SYNC_LINE_BYTES` (`4_096`), and `MAX_SYNC_PANEL_ANSI_BYTES`
-    (`524_288`); `decode_png_base64_rgb` header dimension checks within
-    `MAX_BROWSER_FRAME_DIM` (`4_096`) and `MAX_BROWSER_FRAME_PIXELS`
-    (`8_294_400`) and `is_safe_browser_url` scheme checks; worker-thread I/O and
-    PNG encode/decode with event-driven `SyncWake` and PTY-free
-    `Terminal::spawn_synced_mirror`.
+    `MAX_PENDING_COMMANDS_PER_CLIENT` (`64`), `MAX_PENDING_COMMANDS` (`256`),
+    `COMMAND_TIMEOUT_MS` (`15_000`) expiry, host-disconnect pending-command
+    failure, slow-client eviction on full outbound queues, `MAX_SYNC_WORKSPACES`
+    (`64`), `MAX_SYNC_PANELS_PER_WORKSPACE` (`64`), `MAX_SYNC_TOTAL_PANELS`
+    (`256`), and `MAX_RETENTION_EVENTS` (`2_000`) with orphan SQLite row
+    deletion; SGR-only `sanitize_ansi_sgr_line` capped at
+    `MAX_SYNC_SCROLLBACK_LINES` (`5_000`), `MAX_SYNC_LINE_BYTES` (`4_096`), and
+    `MAX_SYNC_PANEL_ANSI_BYTES` (`262_144`); `decode_png_base64_rgb` header
+    dimension checks within `MAX_BROWSER_FRAME_DIM` (`4_096`) and
+    `MAX_BROWSER_FRAME_PIXELS` (`8_294_400`) and `is_safe_browser_url` scheme
+    checks; worker-thread I/O, PNG encode/decode, `SyncTermHandle` export, and
+    `PreparedSyncedGrid` parsing with event-driven `SyncWake` and PTY-free
+    mirror terminals.
   - Does not guarantee: confidentiality on plaintext `ws://` without external
     `wss://` TLS or a private tunnel (Tailscale/SSH), read-only restriction for
     a peer that holds the relay token, truthfulness of a compromised peer within

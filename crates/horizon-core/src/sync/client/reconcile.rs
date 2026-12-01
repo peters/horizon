@@ -1,19 +1,26 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, mpsc};
 
 use horizon_sync_protocol::{MAX_LABEL_CHARS, SyncAttention, SyncPanelSummary, SyncWorkspace, sanitize_label};
 
-use super::{LocalTerminalRelay, SyncClient};
+use super::{DecodedBrowserFrame, LocalTerminalRelay, SyncClient};
 use crate::board::{Board, WorkspaceLayout};
 use crate::browser::{BrowserPanelState, BrowserStatus};
 use crate::panel::{Panel, PanelContent, PanelId, PanelKind, PanelOptions};
 use crate::sync::browser_bridge::{register_synced_browser, unregister_synced_browser};
 use crate::sync::{SyncTickOutcome, from_sync_panel_kind};
-use crate::terminal::Terminal;
+use crate::terminal::{PreparedSyncedGrid, Terminal};
 use crate::workspace::WorkspaceId;
 
 impl SyncClient {
-    pub(super) fn reconcile_board_structure(&mut self, board: &mut Board, outcome: &mut SyncTickOutcome) {
+    pub(super) fn reconcile_board_structure(
+        &mut self,
+        board: &mut Board,
+        initial_grids: &HashMap<String, PreparedSyncedGrid>,
+        swapped_grids: &mut HashMap<String, PreparedSyncedGrid>,
+        initial_browsers: &HashMap<String, DecodedBrowserFrame>,
+        outcome: &mut SyncTickOutcome,
+    ) {
         let was_empty = board.workspaces.is_empty();
         self.prune_stale_board_items(board, outcome);
 
@@ -26,7 +33,15 @@ impl SyncClient {
             }
             let has_explicit_positions = sync_ws.panels.iter().any(|p| vec2_nonzero(p.position));
             for sync_panel in &sync_ws.panels {
-                self.upsert_panel(board, ws_id, sync_panel, outcome);
+                self.upsert_panel(
+                    board,
+                    ws_id,
+                    sync_panel,
+                    initial_grids,
+                    swapped_grids,
+                    initial_browsers,
+                    outcome,
+                );
             }
             if !has_explicit_positions && !sync_ws.panels.is_empty() {
                 board.arrange_workspace(ws_id, WorkspaceLayout::Grid);
@@ -118,11 +133,15 @@ impl SyncClient {
         created
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn upsert_panel(
         &mut self,
         board: &mut Board,
         ws_id: WorkspaceId,
         sync_panel: &SyncPanelSummary,
+        initial_grids: &HashMap<String, PreparedSyncedGrid>,
+        swapped_grids: &mut HashMap<String, PreparedSyncedGrid>,
+        initial_browsers: &HashMap<String, DecodedBrowserFrame>,
         outcome: &mut SyncTickOutcome,
     ) {
         let resolved_size = [
@@ -160,8 +179,17 @@ impl SyncClient {
 
         let kind = from_sync_panel_kind(sync_panel.kind);
         let created_res = if kind == PanelKind::Browser {
-            self.spawn_synced_browser_panel(board, ws_id, sync_panel, panel_name, &clean_title, resolved_size)
+            self.spawn_synced_browser_panel(
+                board,
+                ws_id,
+                sync_panel,
+                panel_name,
+                &clean_title,
+                resolved_size,
+                initial_browsers,
+            )
         } else {
+            swapped_grids.remove(&sync_panel.id);
             self.spawn_synced_terminal_panel(
                 board,
                 ws_id,
@@ -171,6 +199,7 @@ impl SyncClient {
                 &clean_title,
                 resolved_size,
                 exited,
+                initial_grids,
             )
         };
 
@@ -180,6 +209,7 @@ impl SyncClient {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn spawn_synced_browser_panel(
         &self,
         board: &mut Board,
@@ -188,6 +218,7 @@ impl SyncClient {
         panel_name: &str,
         clean_title: &str,
         resolved_size: [f32; 2],
+        initial_browsers: &HashMap<String, DecodedBrowserFrame>,
     ) -> crate::error::Result<PanelId> {
         let mut browser = BrowserPanelState::inert();
         browser.panel_local_id.clone_from(&sync_panel.id);
@@ -201,7 +232,7 @@ impl SyncClient {
             self.browser_action_tx.clone(),
             Arc::clone(&self.writable),
         );
-        if let Some(frame) = self.browsers.get(&sync_panel.id) {
+        if let Some(frame) = initial_browsers.get(&sync_panel.id) {
             let _ = browser
                 .frame_slot
                 .store_rgb(frame.width, frame.height, frame.rgb.clone());
@@ -234,20 +265,13 @@ impl SyncClient {
         clean_title: &str,
         resolved_size: [f32; 2],
         exited: bool,
+        initial_grids: &HashMap<String, PreparedSyncedGrid>,
     ) -> crate::error::Result<PanelId> {
         let (in_tx, in_rx) = mpsc::sync_channel::<Vec<u8>>(64);
-        let initial_lines = self
-            .terminals
-            .get(&sync_panel.id)
-            .map_or(&[][..], |t| t.lines.as_slice());
-        let term = Terminal::spawn_synced_mirror(
-            sync_panel.rows.max(24),
-            sync_panel.cols.max(80),
-            initial_lines,
-            exited,
-            in_tx,
-            Arc::clone(&self.writable),
-        );
+        let grid = initial_grids.get(&sync_panel.id).cloned().unwrap_or_else(|| {
+            PreparedSyncedGrid::build_from_sanitized(sync_panel.rows.max(24), sync_panel.cols.max(80), &[])
+        });
+        let term = Terminal::from_prepared_synced_grid(grid, exited, in_tx, Arc::clone(&self.writable));
         self.terminal_inputs.push(LocalTerminalRelay {
             panel_local_id: sync_panel.id.clone(),
             rx: in_rx,

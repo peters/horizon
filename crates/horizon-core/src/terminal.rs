@@ -29,6 +29,7 @@ use alacritty_terminal::vte::ansi::Rgb;
 use crate::error::{Error, Result};
 
 pub use self::ansi_export::replay_files_to_ansi_lines;
+pub(crate) use self::ansi_export::{PreparedSyncedGrid, SyncTermHandle};
 use self::events::PendingClipboard;
 pub use self::events::{ClipboardTarget, ClipboardWrite};
 use self::replay::{ReplayRestoreState, drain_replay_events};

@@ -10,7 +10,8 @@ browser frames between a sync host and sync clients through a sync relay.
 Every HTTP upgrade header, WebSocket frame, JSON field, label, terminal line,
 browser frame, and local cache or configuration file is untrusted. The code
 checks the relay token before WebSocket upgrade, enforces fixed wire and SQLite
-bounds, strips non-SGR control sequences, and keeps I/O off the UI thread.
+bounds, strips non-SGR control sequences, and keeps all I/O and terminal grid
+work off the UI thread.
 
 ## Authentication and transport rules
 
@@ -37,11 +38,18 @@ bounds, strips non-SGR control sequences, and keeps I/O off the UI thread.
 
 ## Untrusted wire, terminal and browser inputs
 
-- **WebSocket and connection bounds drop bad peers.** `WebSocketConfig` enforces
-  `MAX_WS_FRAME_BYTES` (`1_048_576`) and `MAX_WS_MESSAGE_BYTES` (`8_388_608`).
-  The sync relay caps active clients at `MAX_CONCURRENT_CLIENTS` (`32`), host
-  batches at `MAX_UPDATES_PER_PUSH` (`128`), and queued commands at
-  `MAX_PENDING_COMMANDS` (`256`).
+- **WebSocket, batch, and command bounds drop or reject bad peers.**
+  `WebSocketConfig` enforces `MAX_WS_FRAME_BYTES` (`8_388_608`) and
+  `MAX_WS_MESSAGE_BYTES` (`8_388_608`), while `chunk_updates_for_push`,
+  `chunk_snapshot`, and `chunk_sync_events` split multi-panel pushes and
+  catch-up snapshots at `MAX_SYNC_BATCH_JSON_BYTES` (`524_288`). The sync relay
+  caps active clients at `MAX_CONCURRENT_CLIENTS` (`32`), host batches at
+  `MAX_UPDATES_PER_PUSH` (`128`), per-client queued commands at
+  `MAX_PENDING_COMMANDS_PER_CLIENT` (`64`), and total queued commands at
+  `MAX_PENDING_COMMANDS` (`256`). Unanswered commands expire after
+  `COMMAND_TIMEOUT_MS` (`15_000` ms) or fail at once when a host disconnects,
+  and slow clients with full outbound queues are disconnected so they resync
+  from `RelayStore` without gaps.
 - **Workspace, panel, and SQLite counts stay bounded.** Snapshots and
   `RelayStore` enforce `MAX_SYNC_WORKSPACES` (`64`),
   `MAX_SYNC_PANELS_PER_WORKSPACE` (`64`), `MAX_SYNC_TOTAL_PANELS` (`256`), and
@@ -55,7 +63,7 @@ bounds, strips non-SGR control sequences, and keeps I/O off the UI thread.
   `sanitize_ansi_sgr_line` strips OSC 52 clipboard writes, OSC title changes,
   terminal queries, C0/C1 controls, and non-SGR CSI sequences. Scrollback caps
   at `MAX_SYNC_SCROLLBACK_LINES` (`5_000`), `MAX_SYNC_LINE_BYTES` (`4_096`), and
-  `MAX_SYNC_PANEL_ANSI_BYTES` (`524_288`). `replay_files_to_ansi_lines` reads at
+  `MAX_SYNC_PANEL_ANSI_BYTES` (`262_144`). `replay_files_to_ansi_lines` reads at
   most `MAX_REPLAY_FILES` (`16`) regular files and `MAX_REPLAY_TAIL_BYTES`
   (`4_194_304`) bytes per file.
 - **Browser frames and actions enforce image and URL rules.** Frames check
@@ -70,14 +78,15 @@ bounds, strips non-SGR control sequences, and keeps I/O off the UI thread.
 
 ## UI-thread and mirror isolation rules
 
-- **All network, SQLite, cache, and PNG work runs on worker threads.** The sync
-  host and sync client run WebSocket I/O, cache I/O, and PNG encode or decode on
-  worker threads. `SyncWake` calls `request_repaint` when data arrives, with
-  zero periodic idle timers.
+- **All network, SQLite, cache, PNG, and terminal grid work runs on workers.**
+  The sync host worker exports ANSI SGR lines and computes deltas through
+  `SyncTermHandle`, and the sync client worker sanitizes lines and builds or
+  appends `PreparedSyncedGrid` instances off the UI thread. `SyncWake` calls
+  `request_repaint` when data arrives, with zero periodic idle timers.
 - **Mirror terminals open no PTY and start no child process.**
-  `Terminal::spawn_synced_mirror` builds an in-memory terminal grid with
-  `exit_only` event filtering. Mirrored output never writes to the local
-  clipboard or runs local commands.
+  `Terminal::from_prepared_synced_grid` and `Terminal::spawn_synced_mirror` use
+  an in-memory terminal grid with `exit_only` event filtering. Mirrored output
+  never writes to the local clipboard or runs local commands.
 
 ## What Horizon Sync does not guarantee
 

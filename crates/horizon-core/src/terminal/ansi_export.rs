@@ -11,7 +11,138 @@ use alacritty_terminal::term::{self, Term};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use horizon_sync_protocol::{MAX_SYNC_LINE_BYTES, MAX_SYNC_PANEL_ANSI_BYTES, MAX_SYNC_SCROLLBACK_LINES};
 
-use super::{Terminal, TerminalDimensions, TerminalEventProxy, replay_terminal_bytes};
+use super::{OutputWakeState, Terminal, TerminalDimensions, TerminalEventProxy, replay_terminal_bytes};
+
+/// Cloneable handle to a terminal's grid and wake generation so `horizon-sync-host`
+/// can export ANSI SGR lines and inspect tail prompts on its worker thread.
+#[derive(Clone)]
+pub(crate) struct SyncTermHandle {
+    term: Arc<FairMutex<Term<TerminalEventProxy>>>,
+    output_wake: Arc<OutputWakeState>,
+}
+
+impl SyncTermHandle {
+    #[must_use]
+    pub(crate) fn output_generation(&self) -> u64 {
+        self.output_wake.generation()
+    }
+
+    #[must_use]
+    pub(crate) fn ansi_styled_lines(&self, max_lines: usize) -> (Vec<String>, usize) {
+        let guard = self.term.lock();
+        extract_ansi_styled_lines(&guard, max_lines.min(MAX_SYNC_SCROLLBACK_LINES))
+    }
+
+    #[must_use]
+    pub(crate) fn has_unanswered_tail_prompt(&self) -> bool {
+        let guard = self.term.lock();
+        grid_has_unanswered_tail_prompt(&guard)
+    }
+}
+
+/// Pre-parsed mirror terminal grid built and updated on `horizon-sync-client`'s
+/// worker thread so the UI thread never sanitizes or VT-parses scrollback buffers.
+#[derive(Clone)]
+pub(crate) struct PreparedSyncedGrid {
+    pub(super) term: Arc<FairMutex<Term<TerminalEventProxy>>>,
+    pub(super) rows: u16,
+    pub(super) cols: u16,
+}
+
+impl PreparedSyncedGrid {
+    #[must_use]
+    pub(crate) fn build_from_sanitized(rows: u16, cols: u16, sanitized_lines: &[String]) -> Self {
+        let rows = rows.max(24);
+        let cols = cols.max(80);
+        let scrollback_limit = crate::panel::PANEL_SCROLLBACK_LIMIT;
+        let dimensions = TerminalDimensions::new(rows, cols);
+        let terminal_config = term::Config {
+            scrolling_history: scrollback_limit,
+            kitty_keyboard: false,
+            ..term::Config::default()
+        };
+        let (event_tx, event_rx) = mpsc::channel();
+        let output_wake = Arc::new(OutputWakeState::default());
+        let term_proxy = TerminalEventProxy::exit_only(event_tx, output_wake);
+        let term = Arc::new(FairMutex::new(Term::new(terminal_config, &dimensions, term_proxy)));
+        if !sanitized_lines.is_empty() {
+            let payload = format_sanitized_full_payload(sanitized_lines);
+            replay_terminal_bytes(&term, &payload);
+            let _ = super::drain_replay_events(&event_rx);
+        }
+        Self { term, rows, cols }
+    }
+
+    pub(crate) fn append_sanitized_lines(&self, appended: &[String]) {
+        if appended.is_empty() {
+            return;
+        }
+        let capacity: usize = appended.iter().map(|s| s.len().saturating_add(6)).sum();
+        let mut payload = Vec::with_capacity(capacity.saturating_add(24));
+        payload.extend_from_slice(b"\x1b[?7l");
+        for line in appended {
+            payload.extend_from_slice(b"\x1b[0m\r\n");
+            payload.extend_from_slice(line.as_bytes());
+        }
+        payload.extend_from_slice(b"\x1b[0m\x1b[?7h");
+        replay_terminal_bytes(&self.term, &payload);
+    }
+}
+
+pub(super) fn format_sanitized_full_payload(sanitized: &[String]) -> Vec<u8> {
+    let capacity: usize = sanitized.iter().map(|s| s.len().saturating_add(6)).sum();
+    let mut payload = Vec::with_capacity(capacity.saturating_add(32));
+    payload.extend_from_slice(b"\x1b[?1049l\x1b[0m\x1b[?7l\x1b[2J\x1b[3J\x1b[H");
+    for (idx, line) in sanitized.iter().enumerate() {
+        if idx > 0 {
+            payload.extend_from_slice(b"\x1b[0m\r\n");
+        }
+        payload.extend_from_slice(line.as_bytes());
+    }
+    payload.extend_from_slice(b"\x1b[0m\x1b[?7h");
+    payload
+}
+
+fn grid_has_unanswered_tail_prompt(term: &Term<TerminalEventProxy>) -> bool {
+    let grid = term.grid();
+    let cols = grid.columns();
+    let screen_lines = grid.screen_lines();
+    for offset in 0..screen_lines {
+        let row_idx = screen_lines - 1 - offset;
+        let row = &grid[Line(i32::try_from(row_idx).unwrap_or(0))];
+        let effective = rightmost_visible_col(row, cols);
+        if effective == 0 {
+            continue;
+        }
+        let mut text = String::with_capacity(effective);
+        for col in 0..effective {
+            let cell = &row[Column(col)];
+            if cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            {
+                continue;
+            }
+            if !cell.flags.contains(Flags::HIDDEN) && cell.c >= ' ' && !cell.c.is_control() {
+                text.push(cell.c);
+            } else {
+                text.push(' ');
+            }
+        }
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        return lower.ends_with("[y/n]")
+            || lower.ends_with("[y/n]:")
+            || lower.ends_with("(y/n)")
+            || lower.ends_with("(y/n):")
+            || lower.ends_with("allow?")
+            || lower.contains("do you want to");
+    }
+    false
+}
 
 const STYLE_MASK: Flags = Flags::from_bits_retain(
     Flags::BOLD.bits()
@@ -59,6 +190,15 @@ impl CellStyle {
 }
 
 impl Terminal {
+    /// Return a lightweight handle for background sync workers without locking `Term`.
+    #[must_use]
+    pub(crate) fn sync_term_handle(&self) -> SyncTermHandle {
+        SyncTermHandle {
+            term: Arc::clone(&self.term),
+            output_wake: Arc::clone(&self.output_wake),
+        }
+    }
+
     /// Extract bounded scrollback + visible screen rows with compact ANSI SGR colors and
     /// attributes so mirrored terminals reproduce TUI layouts, box borders, and colors.
     #[must_use]

@@ -475,47 +475,44 @@ pub const fn from_sync_attention(attention: SyncAttention) -> Attention {
     }
 }
 
+/// Derive non-blocking attention metadata on the UI thread without locking `Term`.
+/// Returns `(base_attention, check_tail_prompt_on_worker)`.
 #[must_use]
-pub fn derive_panel_attention(panel: &Panel, observed: Attention) -> SyncAttention {
+pub(crate) fn derive_fast_panel_attention(panel: &Panel, observed: Attention) -> (SyncAttention, bool) {
     if panel.child_exited() {
-        return SyncAttention::Exited;
+        return (SyncAttention::Exited, false);
     }
     if observed != Attention::Idle {
-        return to_sync_attention(observed);
+        return (to_sync_attention(observed), false);
     }
     if let Some(browser) = panel.browser()
         && browser.handoff_reason.is_some()
     {
-        return SyncAttention::NeedsYou;
+        return (SyncAttention::NeedsYou, false);
     }
     if panel
         .terminal()
         .and_then(crate::terminal::Terminal::pending_work_resume)
         .is_some()
     {
-        return SyncAttention::NeedsYou;
+        return (SyncAttention::NeedsYou, false);
     }
     match panel.agent_status() {
-        AgentStatus::Working => SyncAttention::Working,
-        AgentStatus::Idle => {
-            if let Some(term) = panel.terminal()
-                && let Some(raw_tail) = term.try_last_lines_text(3)
-                && let Some(last_line) = raw_tail.lines().rev().map(str::trim).find(|line| !line.is_empty())
-            {
-                let lower = last_line.to_ascii_lowercase();
-                if lower.ends_with("[y/n]")
-                    || lower.ends_with("[y/n]:")
-                    || lower.ends_with("(y/n)")
-                    || lower.ends_with("(y/n):")
-                    || lower.ends_with("allow?")
-                    || lower.contains("do you want to")
-                {
-                    return SyncAttention::NeedsYou;
-                }
-            }
-            SyncAttention::Idle
-        }
+        AgentStatus::Working => (SyncAttention::Working, false),
+        AgentStatus::Idle => (SyncAttention::Idle, panel.terminal().is_some()),
     }
+}
+
+#[must_use]
+pub fn derive_panel_attention(panel: &Panel, observed: Attention) -> SyncAttention {
+    let (base, check_tail) = derive_fast_panel_attention(panel, observed);
+    if check_tail
+        && let Some(term) = panel.terminal()
+        && term.sync_term_handle().has_unanswered_tail_prompt()
+    {
+        return SyncAttention::NeedsYou;
+    }
+    base
 }
 
 #[cfg(test)]

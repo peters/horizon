@@ -234,18 +234,26 @@ impl Terminal {
         let prev_scrollback = self.scrollback();
         let prev_history = self.history_size();
         let sanitized = horizon_sync_protocol::sanitize_and_cap_scrollback(lines.to_vec());
-        let capacity: usize = sanitized.iter().map(|s| s.len().saturating_add(6)).sum::<usize>();
-        let mut payload = Vec::with_capacity(capacity.saturating_add(32));
-        payload.extend_from_slice(b"\x1b[?1049l\x1b[0m\x1b[?7l\x1b[2J\x1b[3J\x1b[H");
-        for (idx, line) in sanitized.iter().enumerate() {
-            if idx > 0 {
-                payload.extend_from_slice(b"\x1b[0m\r\n");
-            }
-            payload.extend_from_slice(line.as_bytes());
-        }
-        payload.extend_from_slice(b"\x1b[0m\x1b[?7h");
+        let payload = super::ansi_export::format_sanitized_full_payload(&sanitized);
         super::replay_terminal_bytes(&self.term, &payload);
         let _ = super::drain_replay_events(&self.event_rx);
+        self.output_wake.bump_generation();
+        if prev_scrollback > 0 {
+            let next_history = self.history_size();
+            let adjusted = prev_scrollback.saturating_add(next_history.saturating_sub(prev_history));
+            self.set_scrollback(adjusted.min(next_history));
+        }
+    }
+
+    /// Swap in a mirror grid that was already sanitized and VT-parsed on a
+    /// background worker thread, preserving any user scrollback offset.
+    pub(crate) fn swap_synced_grid(&mut self, grid: super::PreparedSyncedGrid) {
+        let prev_scrollback = self.scrollback();
+        let prev_history = self.history_size();
+        self.term = grid.term;
+        self.rows = grid.rows;
+        self.cols = grid.cols;
+        self.output_wake.bump_generation();
         if prev_scrollback > 0 {
             let next_history = self.history_size();
             let adjusted = prev_scrollback.saturating_add(next_history.saturating_sub(prev_history));

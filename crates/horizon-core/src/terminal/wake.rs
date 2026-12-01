@@ -1,6 +1,6 @@
 //! Terminal wake state for drawn keystroke echoes and undrawn window passes.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 /// Why a terminal asks for the window.
@@ -25,10 +25,21 @@ pub(crate) struct OutputWakeState {
     drawn: AtomicBool,
     armed: AtomicBool,
     unread: AtomicBool,
+    generation: AtomicU64,
     callback: OnceLock<OutputWake>,
 }
 
 impl OutputWakeState {
+    /// Monotonic counter incremented whenever terminal events or synced updates arrive.
+    #[must_use]
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn bump_generation(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+    }
+
     /// Takes the wake of the window. The first callback stays, because a panel
     /// keeps the viewport that drew it.
     pub(crate) fn attach(&self, wake: &OutputWake) {
@@ -41,6 +52,7 @@ impl OutputWakeState {
     /// The program sent an event that the window reads. The first one since
     /// the window read the terminal asks, and the later ones wait with it.
     pub(crate) fn wake_on_event(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
         if !self.unread.swap(true, Ordering::AcqRel)
             && let Some(wake) = self.callback.get()
         {

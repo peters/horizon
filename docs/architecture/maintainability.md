@@ -38,9 +38,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 ### `horizon-sync-protocol` and `horizon-relay`
 
 - `horizon-sync-protocol` owns the wire types, size constants, constant-time
-  `token_matches` comparison, SGR-only terminal line sanitization, and
-  scrollback delta helpers in `lib.rs` and `sanitize.rs`. It has no network,
-  SQLite or UI dependencies.
+  `token_matches` comparison, SGR-only terminal line sanitization, batch
+  chunking, and scrollback delta helpers in `lib.rs`, `batch.rs`, and
+  `sanitize.rs`. It has no network, SQLite or UI dependencies.
 - `horizon-relay` owns the WebSocket listener (`server.rs`), the bounded SQLite
   store (`store.rs`), and the CLI entry point (`main.rs`). It checks the
   `Authorization: Bearer` header before WebSocket upgrade, enforces frame and

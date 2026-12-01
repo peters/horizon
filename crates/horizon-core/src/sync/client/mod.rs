@@ -3,13 +3,12 @@ mod worker;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 
 use base64::Engine as _;
 use horizon_sync_protocol::{
-    MAX_LABEL_CHARS, MAX_SYNC_TOTAL_PANELS, SyncAttention, SyncBrowserAction, SyncClientCommand, SyncEvent,
-    SyncEventPayload, SyncPanelKind, SyncTerminalContent, SyncWorkspace, apply_terminal_delta, cap_scrollback_lines,
-    sanitize_label, validate_and_sanitize_client_command, validate_and_sanitize_event_payload,
+    MAX_LABEL_CHARS, SyncAttention, SyncBrowserAction, SyncClientCommand, SyncPanelKind, SyncTerminalContent,
+    SyncWorkspace, sanitize_label, validate_and_sanitize_client_command,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -19,6 +18,7 @@ use super::{SyncConfig, SyncConfigError, SyncTickOutcome, SyncWake, from_sync_at
 use crate::Attention;
 use crate::board::Board;
 use crate::panel::Panel;
+use crate::terminal::PreparedSyncedGrid;
 
 #[derive(Clone, Debug)]
 pub(super) struct DecodedBrowserFrame {
@@ -38,29 +38,24 @@ pub(super) struct PersistedClientCache {
     pub browsers: HashMap<String, horizon_sync_protocol::SyncBrowserFrame>,
 }
 
-pub(super) enum ClientInbound {
-    CachedHydration {
-        host_name: Option<String>,
-        workspaces: Vec<SyncWorkspace>,
-        terminals: Vec<SyncTerminalContent>,
-        decoded_browsers: HashMap<String, DecodedBrowserFrame>,
-    },
-    Snapshot {
-        host_online: bool,
-        host_name: Option<String>,
-        workspaces: Vec<SyncWorkspace>,
-        terminals: Vec<SyncTerminalContent>,
-        decoded_browsers: HashMap<String, DecodedBrowserFrame>,
-    },
-    Events {
-        events: Vec<SyncEvent>,
-        decoded_browsers: HashMap<String, DecodedBrowserFrame>,
-    },
-    HostStatus {
-        host_online: bool,
-        host_name: Option<String>,
-    },
-    Disconnected,
+/// Lossless coalescing state shared between `"horizon-sync-client"` and `SyncClient`.
+///
+/// The worker performs all JSON validation, ANSI SGR sanitization, `Term` grid
+/// parsing/appending, PNG decoding, and disk cache persistence before briefly
+/// locking this struct to publish pointer-sized results.
+#[derive(Default)]
+pub(super) struct ClientMailbox {
+    pub relay_connected: bool,
+    pub host_online: bool,
+    pub host_name: Option<String>,
+    pub workspaces: Vec<SyncWorkspace>,
+    pub board_dirty: bool,
+    pub all_grids: HashMap<String, PreparedSyncedGrid>,
+    pub swapped_grids: HashMap<String, PreparedSyncedGrid>,
+    pub appended_terminals: HashSet<String>,
+    pub all_browsers: HashMap<String, DecodedBrowserFrame>,
+    pub dirty_browsers: HashMap<String, DecodedBrowserFrame>,
+    pub observed_dims: HashMap<String, (u16, u16)>,
 }
 
 pub(super) struct LocalTerminalRelay {
@@ -71,18 +66,13 @@ pub(super) struct LocalTerminalRelay {
 pub struct SyncClient {
     host_name: Option<String>,
     workspaces: Vec<SyncWorkspace>,
-    terminals: HashMap<String, SyncTerminalContent>,
-    browsers: HashMap<String, DecodedBrowserFrame>,
     panel_attentions: HashMap<String, SyncAttention>,
-    cache_dirty_for_board: bool,
-    dirty_terminals: HashSet<String>,
-    dirty_browsers: HashSet<String>,
     relay_connected: bool,
     host_online: bool,
     writable: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    mailbox: Arc<Mutex<ClientMailbox>>,
     cmd_tx: mpsc::SyncSender<SyncClientCommand>,
-    in_rx: mpsc::Receiver<ClientInbound>,
     terminal_inputs: Vec<LocalTerminalRelay>,
     browser_action_tx: mpsc::SyncSender<(String, SyncBrowserAction)>,
     browser_action_rx: mpsc::Receiver<(String, SyncBrowserAction)>,
@@ -110,15 +100,16 @@ impl SyncClient {
     pub(super) fn start_validated(config: SyncConfig, wake: SyncWake) -> Self {
         let writable = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
-        let (cmd_tx, cmd_rx) = mpsc::sync_channel::<SyncClientCommand>(128);
-        let (in_tx, in_rx) = mpsc::sync_channel::<ClientInbound>(256);
+        let mailbox = Arc::new(Mutex::new(ClientMailbox::default()));
+        let (cmd_tx, cmd_rx) = mpsc::sync_channel::<SyncClientCommand>(256);
         let (browser_action_tx, browser_action_rx) = mpsc::sync_channel::<(String, SyncBrowserAction)>(128);
 
         let stop_flag = Arc::clone(&stop);
+        let worker_mailbox = Arc::clone(&mailbox);
         if let Err(error) = std::thread::Builder::new()
             .name("horizon-sync-client".to_string())
             .spawn(move || {
-                client_worker_loop(&config, &cmd_rx, &in_tx, &stop_flag, &wake);
+                client_worker_loop(&config, &cmd_rx, &worker_mailbox, &stop_flag, &wake);
             })
         {
             tracing::warn!("failed to spawn Horizon Sync client worker thread: {error}");
@@ -127,18 +118,13 @@ impl SyncClient {
         Self {
             host_name: None,
             workspaces: Vec::new(),
-            terminals: HashMap::new(),
-            browsers: HashMap::new(),
             panel_attentions: HashMap::new(),
-            cache_dirty_for_board: false,
-            dirty_terminals: HashSet::new(),
-            dirty_browsers: HashSet::new(),
             relay_connected: false,
             host_online: false,
             writable,
             stop,
+            mailbox,
             cmd_tx,
-            in_rx,
             terminal_inputs: Vec::new(),
             browser_action_tx,
             browser_action_rx,
@@ -207,76 +193,83 @@ impl SyncClient {
         self.cmd_tx.try_send(validated).is_ok()
     }
 
+    /// Lightweight O(changed panels) UI-thread pass: swaps pre-parsed `Term` `Arc`s
+    /// and pre-decoded browser RGB buffers with zero sanitization or VT parsing.
     pub fn tick(&mut self, board: &mut Board) -> SyncTickOutcome {
         let mut outcome = SyncTickOutcome::default();
-        self.drain_inbound_messages(&mut outcome);
+        let (board_dirty, mut swapped_grids, appended_terminals, dirty_browsers, initial_grids, initial_browsers) =
+            self.pull_mailbox_deltas(&mut outcome);
 
         let online = self.is_online();
         self.writable.store(online, Ordering::Release);
         self.forward_local_inputs(online);
 
-        if self.cache_dirty_for_board {
-            self.reconcile_board_structure(board, &mut outcome);
-            self.cache_dirty_for_board = false;
+        if board_dirty {
+            self.reconcile_board_structure(
+                board,
+                &initial_grids,
+                &mut swapped_grids,
+                &initial_browsers,
+                &mut outcome,
+            );
         }
 
-        self.flush_dirty_terminals(board, &mut outcome);
-        self.flush_dirty_browsers(board, &mut outcome);
+        self.apply_terminal_updates(board, swapped_grids, &appended_terminals, &mut outcome);
+        Self::apply_browser_updates(board, dirty_browsers, &mut outcome);
+        self.record_observed_panel_dims(board);
 
         outcome
     }
 
-    fn drain_inbound_messages(&mut self, outcome: &mut SyncTickOutcome) {
-        while let Ok(inbound) = self.in_rx.try_recv() {
-            match inbound {
-                ClientInbound::CachedHydration {
-                    host_name,
-                    workspaces,
-                    terminals,
-                    decoded_browsers,
-                } => {
-                    if self.workspaces.is_empty() && !self.relay_connected {
-                        if let Some(name) = host_name {
-                            self.set_host_name(&name);
-                        }
-                        self.replace_full_state(workspaces, terminals, decoded_browsers, outcome);
-                    }
-                }
-                ClientInbound::Snapshot {
-                    host_online,
-                    host_name,
-                    workspaces,
-                    terminals,
-                    decoded_browsers,
-                } => {
-                    self.relay_connected = true;
-                    self.host_online = host_online;
-                    if let Some(name) = host_name {
-                        self.set_host_name(&name);
-                    }
-                    self.replace_full_state(workspaces, terminals, decoded_browsers, outcome);
-                }
-                ClientInbound::Events {
-                    events,
-                    mut decoded_browsers,
-                } => {
-                    self.relay_connected = true;
-                    for event in events {
-                        self.apply_event_to_state(event.payload, &mut decoded_browsers, outcome);
-                    }
-                }
-                ClientInbound::HostStatus { host_online, host_name } => {
-                    self.relay_connected = true;
-                    self.host_online = host_online;
-                    if let Some(name) = host_name {
-                        self.set_host_name(&name);
-                    }
-                }
-                ClientInbound::Disconnected => {
-                    self.relay_connected = false;
-                }
+    #[allow(clippy::type_complexity)]
+    fn pull_mailbox_deltas(
+        &mut self,
+        outcome: &mut SyncTickOutcome,
+    ) -> (
+        bool,
+        HashMap<String, PreparedSyncedGrid>,
+        HashSet<String>,
+        HashMap<String, DecodedBrowserFrame>,
+        HashMap<String, PreparedSyncedGrid>,
+        HashMap<String, DecodedBrowserFrame>,
+    ) {
+        let mut guard = self.mailbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.relay_connected = guard.relay_connected;
+        self.host_online = guard.host_online;
+        if let Some(ref name) = guard.host_name {
+            let clean = sanitize_label(name, MAX_LABEL_CHARS);
+            if !clean.is_empty() {
+                self.host_name = Some(clean);
             }
         }
+        let board_dirty = std::mem::replace(&mut guard.board_dirty, false);
+        let maybe_workspaces = board_dirty.then(|| guard.workspaces.clone());
+        let swapped = std::mem::take(&mut guard.swapped_grids);
+        let appended = std::mem::take(&mut guard.appended_terminals);
+        let dirty_browsers = std::mem::take(&mut guard.dirty_browsers);
+        let initial_grids = if board_dirty {
+            guard.all_grids.clone()
+        } else {
+            HashMap::new()
+        };
+        let initial_browsers = if board_dirty {
+            guard.all_browsers.clone()
+        } else {
+            HashMap::new()
+        };
+        drop(guard);
+        if let Some(ws) = maybe_workspaces {
+            self.update_panel_attentions(&ws, outcome);
+            self.workspaces = ws;
+        }
+        (
+            board_dirty,
+            swapped,
+            appended,
+            dirty_browsers,
+            initial_grids,
+            initial_browsers,
+        )
     }
 
     fn forward_local_inputs(&self, online: bool) {
@@ -311,33 +304,6 @@ impl SyncClient {
         }
     }
 
-    fn set_host_name(&mut self, raw: &str) {
-        let clean = sanitize_label(raw, MAX_LABEL_CHARS);
-        if !clean.is_empty() {
-            self.host_name = Some(clean);
-        }
-    }
-
-    fn replace_full_state(
-        &mut self,
-        workspaces: Vec<SyncWorkspace>,
-        terminals: Vec<SyncTerminalContent>,
-        decoded_browsers: HashMap<String, DecodedBrowserFrame>,
-        outcome: &mut SyncTickOutcome,
-    ) {
-        self.update_panel_attentions(&workspaces, outcome);
-        self.workspaces = workspaces;
-        self.terminals = terminals
-            .into_iter()
-            .take(MAX_SYNC_TOTAL_PANELS)
-            .map(|t| (t.panel_id.clone(), t))
-            .collect();
-        self.browsers = decoded_browsers;
-        self.cache_dirty_for_board = true;
-        self.dirty_terminals = self.terminals.keys().cloned().collect();
-        self.dirty_browsers = self.browsers.keys().cloned().collect();
-    }
-
     fn update_panel_attentions(&mut self, workspaces: &[SyncWorkspace], outcome: &mut SyncTickOutcome) {
         let next: HashMap<String, SyncAttention> = workspaces
             .iter()
@@ -349,105 +315,59 @@ impl SyncClient {
         }
     }
 
-    fn apply_event_to_state(
-        &mut self,
-        payload: SyncEventPayload,
-        decoded_browsers: &mut HashMap<String, DecodedBrowserFrame>,
+    fn apply_terminal_updates(
+        &self,
+        board: &mut Board,
+        mut swapped_grids: HashMap<String, PreparedSyncedGrid>,
+        appended_terminals: &HashSet<String>,
         outcome: &mut SyncTickOutcome,
     ) {
-        let Ok(clean_payload) = validate_and_sanitize_event_payload(payload) else {
-            return;
-        };
-        match clean_payload {
-            SyncEventPayload::BoardUpdated { workspaces } => {
-                self.update_panel_attentions(&workspaces, outcome);
-                self.workspaces = workspaces;
-                self.cache_dirty_for_board = true;
-            }
-            SyncEventPayload::TerminalFull { content } => {
-                if self.terminals.len() >= MAX_SYNC_TOTAL_PANELS && !self.terminals.contains_key(&content.panel_id) {
-                    return;
-                }
-                let id = content.panel_id.clone();
-                self.terminals.insert(
-                    id.clone(),
-                    SyncTerminalContent {
-                        panel_id: content.panel_id,
-                        rev: content.rev,
-                        lines: cap_scrollback_lines(content.lines),
-                    },
-                );
-                self.dirty_terminals.insert(id);
-            }
-            SyncEventPayload::TerminalDelta { delta } => {
-                if self.terminals.len() >= MAX_SYNC_TOTAL_PANELS && !self.terminals.contains_key(&delta.panel_id) {
-                    return;
-                }
-                let id = delta.panel_id.clone();
-                let entry = self.terminals.entry(id.clone()).or_insert_with(|| SyncTerminalContent {
-                    panel_id: id.clone(),
-                    rev: 0,
-                    lines: Vec::new(),
-                });
-                apply_terminal_delta(&mut entry.lines, &delta);
-                entry.rev = delta.rev;
-                self.dirty_terminals.insert(id);
-            }
-            SyncEventPayload::BrowserFrame { frame } => {
-                if let Some(decoded) = decoded_browsers.remove(&frame.panel_id)
-                    && (self.browsers.len() < MAX_SYNC_TOTAL_PANELS || self.browsers.contains_key(&frame.panel_id))
-                {
-                    let id = frame.panel_id;
-                    self.browsers.insert(id.clone(), decoded);
-                    self.dirty_browsers.insert(id);
-                }
-            }
-            SyncEventPayload::PanelRemoved { panel_id } => {
-                self.terminals.remove(&panel_id);
-                self.browsers.remove(&panel_id);
-                if self.panel_attentions.remove(&panel_id).is_some() {
-                    outcome.attention_changed = true;
-                }
-                self.cache_dirty_for_board = true;
-            }
-        }
-    }
-
-    fn flush_dirty_terminals(&mut self, board: &mut Board, outcome: &mut SyncTickOutcome) {
-        if self.dirty_terminals.is_empty() {
+        let _ = self;
+        if swapped_grids.is_empty() && appended_terminals.is_empty() {
             return;
         }
-        let dirty: Vec<String> = self.dirty_terminals.drain().collect();
-        for panel_local_id in dirty {
-            if let Some(content) = self.terminals.get(&panel_local_id)
-                && let Some(panel) = board.panels.iter_mut().find(|p| p.local_id == panel_local_id)
-                && let Some(term) = panel.terminal_mut()
-            {
-                term.replace_synced_lines(&content.lines);
+        for panel in &mut board.panels {
+            if let Some(grid) = swapped_grids.remove(&panel.local_id) {
+                if let Some(term) = panel.terminal_mut() {
+                    term.swap_synced_grid(grid);
+                    outcome.changed_panels.push(panel.id);
+                }
+            } else if appended_terminals.contains(&panel.local_id) && panel.terminal().is_some() {
                 outcome.changed_panels.push(panel.id);
             }
         }
     }
 
-    fn flush_dirty_browsers(&mut self, board: &mut Board, outcome: &mut SyncTickOutcome) {
-        if self.dirty_browsers.is_empty() {
+    fn apply_browser_updates(
+        board: &mut Board,
+        mut dirty_browsers: HashMap<String, DecodedBrowserFrame>,
+        outcome: &mut SyncTickOutcome,
+    ) {
+        if dirty_browsers.is_empty() {
             return;
         }
-        let dirty: Vec<String> = self.dirty_browsers.drain().collect();
-        for panel_local_id in dirty {
-            if let Some(frame) = self.browsers.get(&panel_local_id)
-                && let Some(panel) = board.panels.iter_mut().find(|p| p.local_id == panel_local_id)
+        for panel in &mut board.panels {
+            if let Some(frame) = dirty_browsers.remove(&panel.local_id)
                 && let Some(browser) = Panel::browser_mut(panel)
             {
-                let _ = browser
-                    .frame_slot
-                    .store_rgb(frame.width, frame.height, frame.rgb.clone());
-                browser.url = Some(frame.url.clone());
+                let _ = browser.frame_slot.store_rgb(frame.width, frame.height, frame.rgb);
+                browser.url = Some(frame.url);
                 browser.title.clone_from(&frame.title);
-                panel.terminal_title.clone_from(&frame.title);
+                panel.terminal_title = frame.title;
                 outcome.changed_panels.push(panel.id);
             }
         }
+    }
+
+    fn record_observed_panel_dims(&self, board: &Board) {
+        let mut dims = HashMap::new();
+        for panel in &board.panels {
+            if let Some(term) = panel.terminal() {
+                dims.insert(panel.local_id.clone(), (term.rows(), term.cols()));
+            }
+        }
+        let mut guard = self.mailbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.observed_dims = dims;
     }
 }
 

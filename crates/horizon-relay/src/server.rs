@@ -1,13 +1,14 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    HELLO_TIMEOUT_MS, MAX_CONCURRENT_CLIENTS, MAX_HELLO_MESSAGE_BYTES, MAX_LABEL_CHARS, MAX_PENDING_COMMANDS,
-    MAX_UPDATES_PER_PUSH, PeerMessage, RelayMessage, sanitize_label, validate_and_sanitize_client_command,
+    COMMAND_TIMEOUT_MS, HELLO_TIMEOUT_MS, MAX_CONCURRENT_CLIENTS, MAX_HELLO_MESSAGE_BYTES, MAX_LABEL_CHARS,
+    MAX_PENDING_COMMANDS, MAX_PENDING_COMMANDS_PER_CLIENT, MAX_UPDATES_PER_PUSH, PeerMessage, RelayMessage,
+    chunk_snapshot, chunk_sync_events, sanitize_label, validate_and_sanitize_client_command,
     validate_and_sanitize_event_payload, validate_sync_id,
 };
 use tungstenite::Message;
@@ -17,8 +18,9 @@ use tungstenite::http::StatusCode;
 use crate::store::{CatchUp, RelayStore};
 use crate::{RelayConfig, Result, extract_bearer_token, token_matches, ws_transport_config};
 
-const OUTBOUND_QUEUE_CAPACITY: usize = 256;
+const OUTBOUND_QUEUE_CAPACITY: usize = 512;
 const MAX_ACTIVE_SOCKETS: usize = MAX_CONCURRENT_CLIENTS + 4;
+const PENDING_SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 
 struct HubState {
     store: RelayStore,
@@ -26,12 +28,19 @@ struct HubState {
     host_name: Option<String>,
     host_tx: Option<mpsc::SyncSender<String>>,
     clients: HashMap<u64, ClientSlot>,
-    pending_commands: HashMap<String, u64>,
+    pending_commands: HashMap<String, PendingCommand>,
     next_conn_id: u64,
 }
 
 struct ClientSlot {
     tx: mpsc::SyncSender<String>,
+    disconnect: Arc<AtomicBool>,
+}
+
+struct PendingCommand {
+    conn_id: u64,
+    host_generation: u64,
+    created_at: Instant,
 }
 
 struct ActiveSocketGuard {
@@ -268,9 +277,18 @@ fn run_host_session(
     stop: &AtomicBool,
 ) {
     let (tx, rx) = mpsc::sync_channel::<String>(OUTBOUND_QUEUE_CAPACITY);
+    let peer_disconnect = AtomicBool::new(false);
     let generation = {
         let mut guard = hub.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.host_generation = guard.host_generation.wrapping_add(1);
+        let prev_generation = guard.host_generation;
+        if prev_generation != 0 {
+            fail_pending_commands_for_host_generation(
+                &mut guard,
+                prev_generation,
+                "previous host session replaced before command completed",
+            );
+        }
+        guard.host_generation = prev_generation.wrapping_add(1);
         let generation = guard.host_generation;
         guard.host_name = Some(host_name.clone());
         guard.host_tx = Some(tx.clone());
@@ -293,11 +311,22 @@ fn run_host_session(
         generation
     };
 
-    pump_websocket(ws, &rx, stop, |msg| {
-        handle_host_message(hub, msg);
-    });
+    pump_websocket(
+        ws,
+        &rx,
+        stop,
+        &peer_disconnect,
+        || {
+            let mut guard = hub.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            sweep_expired_pending_commands(&mut guard, Instant::now());
+        },
+        |msg| {
+            handle_host_message(hub, msg);
+        },
+    );
 
     let mut guard = hub.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    fail_pending_commands_for_host_generation(&mut guard, generation, "host disconnected before command completed");
     if guard.host_generation == generation {
         guard.host_tx = None;
         let name = guard.host_name.clone();
@@ -335,9 +364,12 @@ fn handle_host_message(hub: &Arc<Mutex<HubState>>, msg: PeerMessage) {
                 return;
             }
             let mut guard = hub.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            sweep_expired_pending_commands(&mut guard, Instant::now());
             match guard.store.apply_updates(validated) {
                 Ok(events) if !events.is_empty() => {
-                    broadcast_to_clients(&mut guard, &RelayMessage::Events { events });
+                    for chunk_msg in chunk_sync_events(events) {
+                        broadcast_to_clients(&mut guard, &chunk_msg);
+                    }
                 }
                 Ok(_) => {}
                 Err(error) => {
@@ -357,19 +389,22 @@ fn handle_host_message(hub: &Arc<Mutex<HubState>>, msg: PeerMessage) {
                 .map(|r| sanitize_label(&r, MAX_LABEL_CHARS))
                 .filter(|r| !r.is_empty());
             let mut guard = hub.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(conn_id) = guard.pending_commands.remove(&command_id)
-                && let Some(slot) = guard.clients.get(&conn_id)
-                && let Ok(json) = serde_json::to_string(&RelayMessage::CommandResult {
-                    command_id,
-                    accepted,
-                    reason: clean_reason,
-                })
-            {
-                let _ = slot.tx.try_send(json);
+            sweep_expired_pending_commands(&mut guard, Instant::now());
+            if let Some(pending) = guard.pending_commands.remove(&command_id) {
+                send_to_client_or_evict(
+                    &mut guard,
+                    pending.conn_id,
+                    &RelayMessage::CommandResult {
+                        command_id,
+                        accepted,
+                        reason: clean_reason,
+                    },
+                );
             }
         }
         PeerMessage::Ping { ts } => {
-            let guard = hub.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = hub.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            sweep_expired_pending_commands(&mut guard, Instant::now());
             if let Some(host_tx) = &guard.host_tx
                 && let Ok(json) = serde_json::to_string(&RelayMessage::Pong { ts })
             {
@@ -388,61 +423,91 @@ fn run_client_session(
     stop: &AtomicBool,
 ) {
     let (tx, rx) = mpsc::sync_channel::<String>(OUTBOUND_QUEUE_CAPACITY);
-    let conn_id = {
-        let mut guard = hub.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.clients.len() >= MAX_CONCURRENT_CLIENTS {
-            drop(guard);
-            let _ = send_direct_error(&mut ws, "too_many_clients", "maximum client connections reached");
-            return;
-        }
-        let conn_id = guard.next_conn_id;
-        guard.next_conn_id = guard.next_conn_id.wrapping_add(1);
-        let host_online = guard.host_tx.is_some();
-        let host_name = guard.host_name.clone();
-        let latest_seq = guard.store.latest_seq().unwrap_or(0);
-
-        if let Ok(welcome) = serde_json::to_string(&RelayMessage::Welcome {
-            role: "client".to_string(),
-            host_online,
-            host_name: host_name.clone(),
-            latest_seq,
-        }) {
-            let _ = tx.try_send(welcome);
-        }
-
-        if let Ok(catch_up) = guard.store.catch_up(since_seq) {
-            let initial = match catch_up {
-                CatchUp::Snapshot {
-                    seq,
-                    workspaces,
-                    terminals,
-                    browser_frames,
-                } => RelayMessage::Snapshot {
-                    seq,
-                    host_online,
-                    host_name,
-                    workspaces,
-                    terminals,
-                    browser_frames,
-                },
-                CatchUp::Events(events) => RelayMessage::Events { events },
-            };
-            if let Ok(json) = serde_json::to_string(&initial) {
-                let _ = tx.try_send(json);
-            }
-        }
-
-        guard.clients.insert(conn_id, ClientSlot { tx: tx.clone() });
-        conn_id
+    let disconnect = Arc::new(AtomicBool::new(false));
+    let Some(conn_id) = register_client_and_enqueue_catchup(&mut ws, hub, since_seq, &tx, &disconnect) else {
+        return;
     };
 
-    pump_websocket(ws, &rx, stop, |msg| {
-        handle_client_message(hub, conn_id, client_id, &tx, msg);
-    });
+    pump_websocket(
+        ws,
+        &rx,
+        stop,
+        &disconnect,
+        || {
+            let mut guard = hub.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            sweep_expired_pending_commands(&mut guard, Instant::now());
+        },
+        |msg| {
+            handle_client_message(hub, conn_id, client_id, &tx, msg);
+        },
+    );
 
     let mut guard = hub.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     guard.clients.remove(&conn_id);
-    guard.pending_commands.retain(|_, owner| *owner != conn_id);
+    guard.pending_commands.retain(|_, p| p.conn_id != conn_id);
+}
+
+fn register_client_and_enqueue_catchup(
+    ws: &mut tungstenite::WebSocket<TcpStream>,
+    hub: &Arc<Mutex<HubState>>,
+    since_seq: u64,
+    tx: &mpsc::SyncSender<String>,
+    disconnect: &Arc<AtomicBool>,
+) -> Option<u64> {
+    let mut guard = hub.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if guard.clients.len() >= MAX_CONCURRENT_CLIENTS {
+        drop(guard);
+        let _ = send_direct_error(ws, "too_many_clients", "maximum client connections reached");
+        return None;
+    }
+    let conn_id = guard.next_conn_id;
+    guard.next_conn_id = guard.next_conn_id.wrapping_add(1);
+    let host_online = guard.host_tx.is_some();
+    let host_name = guard.host_name.clone();
+    let latest_seq = guard.store.latest_seq().unwrap_or(0);
+
+    let Ok(welcome) = serde_json::to_string(&RelayMessage::Welcome {
+        role: "client".to_string(),
+        host_online,
+        host_name: host_name.clone(),
+        latest_seq,
+    }) else {
+        return None;
+    };
+    if tx.try_send(welcome).is_err() {
+        return None;
+    }
+
+    if let Ok(catch_up) = guard.store.catch_up(since_seq) {
+        let messages = match catch_up {
+            CatchUp::Snapshot {
+                seq,
+                workspaces,
+                terminals,
+                browser_frames,
+            } => chunk_snapshot(seq, host_online, host_name, workspaces, terminals, browser_frames),
+            CatchUp::Events(events) => chunk_sync_events(events),
+        };
+        for msg in messages {
+            let Ok(json) = serde_json::to_string(&msg) else {
+                return None;
+            };
+            if tx.try_send(json).is_err() {
+                drop(guard);
+                let _ = send_direct_error(ws, "catchup_overflow", "initial snapshot exceeded client queue");
+                return None;
+            }
+        }
+    }
+
+    guard.clients.insert(
+        conn_id,
+        ClientSlot {
+            tx: tx.clone(),
+            disconnect: Arc::clone(disconnect),
+        },
+    );
+    Some(conn_id)
 }
 
 fn handle_client_message(
@@ -454,61 +519,12 @@ fn handle_client_message(
 ) {
     match msg {
         PeerMessage::ClientCommand { command } => {
-            let raw_cmd_id = sanitize_label(command.command_id(), MAX_LABEL_CHARS);
-            let command = match validate_and_sanitize_client_command(command) {
-                Ok(valid) => valid,
-                Err(error) => {
-                    if let Ok(json) = serde_json::to_string(&RelayMessage::CommandResult {
-                        command_id: raw_cmd_id,
-                        accepted: false,
-                        reason: Some(error.to_string()),
-                    }) {
-                        let _ = client_tx.try_send(json);
-                    }
-                    return;
-                }
-            };
-            let cmd_id = command.command_id().to_string();
-            let mut guard = hub.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if guard.pending_commands.len() >= MAX_PENDING_COMMANDS {
-                if let Ok(json) = serde_json::to_string(&RelayMessage::CommandResult {
-                    command_id: cmd_id,
-                    accepted: false,
-                    reason: Some("relay pending command queue is full".to_string()),
-                }) {
-                    let _ = client_tx.try_send(json);
-                }
-                return;
-            }
-            let Some(host_tx) = guard.host_tx.clone() else {
-                if let Ok(json) = serde_json::to_string(&RelayMessage::CommandResult {
-                    command_id: cmd_id,
-                    accepted: false,
-                    reason: Some("host is offline (read-only)".to_string()),
-                }) {
-                    let _ = client_tx.try_send(json);
-                }
-                return;
-            };
-            guard.pending_commands.insert(cmd_id.clone(), conn_id);
-            let forward = RelayMessage::ForwardCommand {
-                from_client: client_id.to_string(),
-                command,
-            };
-            if let Ok(json) = serde_json::to_string(&forward)
-                && host_tx.try_send(json).is_err()
-            {
-                guard.pending_commands.remove(&cmd_id);
-                if let Ok(rej) = serde_json::to_string(&RelayMessage::CommandResult {
-                    command_id: cmd_id,
-                    accepted: false,
-                    reason: Some("host command queue full or disconnected".to_string()),
-                }) {
-                    let _ = client_tx.try_send(rej);
-                }
-            }
+            forward_validated_client_command(hub, conn_id, client_id, client_tx, command);
         }
         PeerMessage::Ping { ts } => {
+            let mut guard = hub.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            sweep_expired_pending_commands(&mut guard, Instant::now());
+            drop(guard);
             if let Ok(json) = serde_json::to_string(&RelayMessage::Pong { ts }) {
                 let _ = client_tx.try_send(json);
             }
@@ -517,27 +533,185 @@ fn handle_client_message(
     }
 }
 
+fn forward_validated_client_command(
+    hub: &Arc<Mutex<HubState>>,
+    conn_id: u64,
+    client_id: &str,
+    client_tx: &mpsc::SyncSender<String>,
+    command: horizon_sync_protocol::SyncClientCommand,
+) {
+    let raw_cmd_id = sanitize_label(command.command_id(), MAX_LABEL_CHARS);
+    let command = match validate_and_sanitize_client_command(command) {
+        Ok(valid) => valid,
+        Err(error) => {
+            reply_command_rejected(client_tx, raw_cmd_id, &error.to_string());
+            return;
+        }
+    };
+    let cmd_id = command.command_id().to_string();
+    let now = Instant::now();
+    let mut guard = hub.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    sweep_expired_pending_commands(&mut guard, now);
+
+    let client_in_flight = guard.pending_commands.values().filter(|p| p.conn_id == conn_id).count();
+    if client_in_flight >= MAX_PENDING_COMMANDS_PER_CLIENT {
+        reply_command_rejected(client_tx, cmd_id, "client pending command limit reached");
+        return;
+    }
+    if guard.pending_commands.len() >= MAX_PENDING_COMMANDS {
+        reply_command_rejected(client_tx, cmd_id, "relay pending command queue is full");
+        return;
+    }
+    let Some(host_tx) = guard.host_tx.clone() else {
+        reply_command_rejected(client_tx, cmd_id, "host is offline (read-only)");
+        return;
+    };
+    let host_generation = guard.host_generation;
+    guard.pending_commands.insert(
+        cmd_id.clone(),
+        PendingCommand {
+            conn_id,
+            host_generation,
+            created_at: now,
+        },
+    );
+    let forward = RelayMessage::ForwardCommand {
+        from_client: client_id.to_string(),
+        command,
+    };
+    if let Ok(json) = serde_json::to_string(&forward)
+        && host_tx.try_send(json).is_err()
+    {
+        guard.pending_commands.remove(&cmd_id);
+        reply_command_rejected(client_tx, cmd_id, "host command queue full or disconnected");
+    }
+}
+
+fn reply_command_rejected(client_tx: &mpsc::SyncSender<String>, command_id: String, reason: &str) {
+    if let Ok(json) = serde_json::to_string(&RelayMessage::CommandResult {
+        command_id,
+        accepted: false,
+        reason: Some(reason.to_string()),
+    }) {
+        let _ = client_tx.try_send(json);
+    }
+}
+
+fn sweep_expired_pending_commands(hub: &mut HubState, now: Instant) {
+    let timeout = Duration::from_millis(COMMAND_TIMEOUT_MS);
+    let expired: Vec<(String, u64)> = hub
+        .pending_commands
+        .iter()
+        .filter(|(_, p)| now.saturating_duration_since(p.created_at) >= timeout)
+        .map(|(id, p)| (id.clone(), p.conn_id))
+        .collect();
+
+    for (cmd_id, conn_id) in expired {
+        hub.pending_commands.remove(&cmd_id);
+        send_to_client_or_evict(
+            hub,
+            conn_id,
+            &RelayMessage::CommandResult {
+                command_id: cmd_id,
+                accepted: false,
+                reason: Some("command timed out waiting for host".to_string()),
+            },
+        );
+    }
+}
+
+fn fail_pending_commands_for_host_generation(hub: &mut HubState, generation: u64, reason: &str) {
+    let affected: Vec<(String, u64)> = hub
+        .pending_commands
+        .iter()
+        .filter(|(_, p)| p.host_generation == generation)
+        .map(|(id, p)| (id.clone(), p.conn_id))
+        .collect();
+
+    for (cmd_id, conn_id) in affected {
+        hub.pending_commands.remove(&cmd_id);
+        send_to_client_or_evict(
+            hub,
+            conn_id,
+            &RelayMessage::CommandResult {
+                command_id: cmd_id,
+                accepted: false,
+                reason: Some(reason.to_string()),
+            },
+        );
+    }
+}
+
+fn send_to_client_or_evict(hub: &mut HubState, conn_id: u64, msg: &RelayMessage) {
+    let Ok(json) = serde_json::to_string(msg) else {
+        return;
+    };
+    let should_evict = match hub.clients.get(&conn_id) {
+        Some(slot) => match slot.tx.try_send(json) {
+            Ok(()) => false,
+            Err(mpsc::TrySendError::Full(_)) => {
+                tracing::warn!(conn_id, "evicting slow sync client: outbound queue full");
+                slot.disconnect.store(true, Ordering::Release);
+                true
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => true,
+        },
+        None => false,
+    };
+    if should_evict {
+        hub.clients.remove(&conn_id);
+        hub.pending_commands.retain(|_, p| p.conn_id != conn_id);
+    }
+}
+
 fn broadcast_to_clients(hub: &mut HubState, msg: &RelayMessage) {
     let Ok(json) = serde_json::to_string(msg) else {
         return;
     };
+    let mut evicted = HashSet::new();
     hub.clients
-        .retain(|_, slot| !matches!(slot.tx.try_send(json.clone()), Err(mpsc::TrySendError::Disconnected(_))));
+        .retain(|&conn_id, slot| match slot.tx.try_send(json.clone()) {
+            Ok(()) => true,
+            Err(mpsc::TrySendError::Full(_)) => {
+                tracing::warn!(conn_id, "evicting slow sync client: outbound queue full");
+                slot.disconnect.store(true, Ordering::Release);
+                evicted.insert(conn_id);
+                false
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                evicted.insert(conn_id);
+                false
+            }
+        });
+    if !evicted.is_empty() {
+        hub.pending_commands.retain(|_, p| !evicted.contains(&p.conn_id));
+    }
 }
 
 fn pump_websocket(
     mut ws: tungstenite::WebSocket<TcpStream>,
     rx: &mpsc::Receiver<String>,
     stop: &AtomicBool,
+    peer_disconnect: &AtomicBool,
+    mut on_periodic: impl FnMut(),
     mut on_message: impl FnMut(PeerMessage),
 ) {
     let _ = ws.get_ref().set_read_timeout(Some(Duration::from_millis(40)));
     let _ = ws.get_ref().set_write_timeout(Some(Duration::from_secs(5)));
-    while !stop.load(Ordering::Acquire) {
+    let mut last_periodic = Instant::now();
+
+    while !stop.load(Ordering::Acquire) && !peer_disconnect.load(Ordering::Acquire) {
+        if last_periodic.elapsed() >= PENDING_SWEEP_INTERVAL {
+            on_periodic();
+            last_periodic = Instant::now();
+        }
         while let Ok(outbound) = rx.try_recv() {
             if ws.send(Message::Text(outbound.into())).is_err() {
                 return;
             }
+        }
+        if peer_disconnect.load(Ordering::Acquire) {
+            break;
         }
         match ws.read() {
             Ok(Message::Text(text)) => {
@@ -560,6 +734,7 @@ fn pump_websocket(
             Err(_) => return,
         }
     }
+    let _ = ws.close(None);
 }
 
 fn send_direct_error(ws: &mut tungstenite::WebSocket<TcpStream>, code: &str, message: &str) -> Result<()> {

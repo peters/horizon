@@ -5,12 +5,14 @@
 //!
 //! Trust boundary rules live in `docs/review/trust-boundaries/sync-relay.md`.
 
+mod batch;
 mod sanitize;
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+pub use self::batch::{chunk_snapshot, chunk_sync_events, chunk_updates_for_push};
 pub use self::sanitize::{
     ProtocolValidationError, is_safe_browser_url, sanitize_and_cap_scrollback, sanitize_ansi_sgr_line, sanitize_label,
     validate_and_sanitize_client_command, validate_and_sanitize_event_payload, validate_sync_id, validate_token_format,
@@ -22,11 +24,17 @@ pub const MIN_SYNC_TOKEN_BYTES: usize = 16;
 /// Maximum length in bytes of a shared relay authentication token.
 pub const MAX_SYNC_TOKEN_BYTES: usize = 512;
 
-/// Maximum single WebSocket frame size accepted by relay, host, and client (`1 MiB`).
-pub const MAX_WS_FRAME_BYTES: usize = 1_048_576;
+/// Maximum single WebSocket frame size accepted by relay, host, and client (`8 MiB`),
+/// matching [`MAX_WS_MESSAGE_BYTES`] because unfragmented `tungstenite` text messages
+/// travel in one WebSocket frame.
+pub const MAX_WS_FRAME_BYTES: usize = 8_388_608;
 
 /// Maximum reassembled WebSocket message size accepted by relay, host, and client (`8 MiB`).
 pub const MAX_WS_MESSAGE_BYTES: usize = 8_388_608;
+
+/// Soft serialized JSON byte target (`512 KiB`) used when chunking multi-panel
+/// `HostPush`, `Snapshot` / `SnapshotChunk`, and `Events` messages.
+pub const MAX_SYNC_BATCH_JSON_BYTES: usize = 524_288;
 
 /// Maximum UTF-8 byte length of the initial `host_hello` or `client_hello` text message.
 pub const MAX_HELLO_MESSAGE_BYTES: usize = 4_096;
@@ -40,8 +48,14 @@ pub const MAX_CONCURRENT_CLIENTS: usize = 32;
 /// Maximum `SyncEventPayload` entries accepted in one `HostPush` frame.
 pub const MAX_UPDATES_PER_PUSH: usize = 128;
 
-/// Maximum in-flight client commands tracked simultaneously by `horizon-relay`.
+/// Maximum in-flight client commands tracked simultaneously across all clients by `horizon-relay`.
 pub const MAX_PENDING_COMMANDS: usize = 256;
+
+/// Maximum in-flight client commands tracked simultaneously for a single client connection.
+pub const MAX_PENDING_COMMANDS_PER_CLIENT: usize = 64;
+
+/// Maximum time in milliseconds an unacknowledged client command stays pending on `horizon-relay` (`15 s`).
+pub const COMMAND_TIMEOUT_MS: u64 = 15_000;
 
 /// Maximum workspaces carried in a synced board snapshot.
 pub const MAX_SYNC_WORKSPACES: usize = 64;
@@ -58,8 +72,10 @@ pub const MAX_SYNC_SCROLLBACK_LINES: usize = 5_000;
 /// Maximum UTF-8 + ANSI SGR byte length of a single synced terminal line.
 pub const MAX_SYNC_LINE_BYTES: usize = 4_096;
 
-/// Maximum total UTF-8 + ANSI SGR bytes retained per synced terminal panel (`512 KiB`).
-pub const MAX_SYNC_PANEL_ANSI_BYTES: usize = 524_288;
+/// Maximum total UTF-8 + ANSI SGR bytes retained per synced terminal panel (`256 KiB`),
+/// chosen so even worst-case JSON escaping (`\u001b`) of a full panel fits comfortably
+/// below [`MAX_WS_FRAME_BYTES`].
+pub const MAX_SYNC_PANEL_ANSI_BYTES: usize = 262_144;
 
 /// Maximum incremental events retained in the relay SQLite ring buffer before
 /// older clients fall back to a full snapshot.
@@ -199,6 +215,9 @@ pub struct SyncTerminalContent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncTerminalDelta {
     pub panel_id: String,
+    /// Previous panel revision against which `dropped_top` and `replace_from` were computed (`0` if unspecified).
+    #[serde(default)]
+    pub base_rev: u64,
     pub rev: u64,
     /// Number of oldest lines dropped from the front of the previous buffer.
     pub dropped_top: usize,
@@ -389,6 +408,11 @@ pub enum RelayMessage {
         terminals: Vec<SyncTerminalContent>,
         browser_frames: Vec<SyncBrowserFrame>,
     },
+    SnapshotChunk {
+        seq: u64,
+        terminals: Vec<SyncTerminalContent>,
+        browser_frames: Vec<SyncBrowserFrame>,
+    },
     Events {
         events: Vec<SyncEvent>,
     },
@@ -421,9 +445,15 @@ pub fn cap_scrollback_lines(lines: Vec<String>) -> Vec<String> {
     sanitize_and_cap_scrollback(lines)
 }
 
-/// Compute a minimal tail/scroll delta from `prev` to `next`.
+/// Compute a minimal tail/scroll delta from `prev` (`base_rev`) to `next` (`rev`).
 #[must_use]
-pub fn compute_terminal_delta(panel_id: &str, prev: &[String], next: &[String], rev: u64) -> SyncTerminalDelta {
+pub fn compute_terminal_delta_with_base(
+    panel_id: &str,
+    prev: &[String],
+    next: &[String],
+    base_rev: u64,
+    rev: u64,
+) -> SyncTerminalDelta {
     let max_shift = prev.len().min(64);
     let mut best_drop = 0;
     let mut best_prefix = common_prefix_len(prev, next);
@@ -439,11 +469,18 @@ pub fn compute_terminal_delta(panel_id: &str, prev: &[String], next: &[String], 
 
     SyncTerminalDelta {
         panel_id: panel_id.to_string(),
+        base_rev,
         rev,
         dropped_top: best_drop,
         replace_from: best_prefix,
         lines: next[best_prefix..].to_vec(),
     }
+}
+
+/// Compute a minimal tail/scroll delta from `prev` to `next`.
+#[must_use]
+pub fn compute_terminal_delta(panel_id: &str, prev: &[String], next: &[String], rev: u64) -> SyncTerminalDelta {
+    compute_terminal_delta_with_base(panel_id, prev, next, rev.saturating_sub(1), rev)
 }
 
 /// Apply `delta` in place to a cached scrollback buffer, sanitizing incoming
@@ -537,5 +574,47 @@ mod tests {
         assert!(!token_matches("short", "short"));
         let overlong = "a".repeat(MAX_SYNC_TOKEN_BYTES + 1);
         assert!(!token_matches(&overlong, &overlong));
+    }
+
+    #[test]
+    fn chunking_splits_multi_panel_pushes_and_snapshots_below_batch_cap() {
+        let big_lines: Vec<String> = (0..3500)
+            .map(|i| format!("\x1b[0;1;32mrow-{i:04}-payload-0123456789abcdef0123456789abcdef\x1b[0m"))
+            .collect();
+        let updates: Vec<SyncEventPayload> = (0..6)
+            .map(|p| SyncEventPayload::TerminalFull {
+                content: SyncTerminalContent {
+                    panel_id: format!("panel-{p}"),
+                    rev: 1,
+                    lines: big_lines.clone(),
+                },
+            })
+            .collect();
+        let batches = chunk_updates_for_push(updates);
+        assert!(
+            batches.len() >= 3,
+            "expected multiple bounded batches, got {}",
+            batches.len()
+        );
+        for batch in &batches {
+            let json = serde_json::to_vec(&PeerMessage::HostPush { updates: batch.clone() }).expect("serialize push");
+            assert!(json.len() <= MAX_SYNC_BATCH_JSON_BYTES);
+        }
+
+        let terminals: Vec<SyncTerminalContent> = (0..6)
+            .map(|p| SyncTerminalContent {
+                panel_id: format!("panel-{p}"),
+                rev: 1,
+                lines: big_lines.clone(),
+            })
+            .collect();
+        let snap_msgs = chunk_snapshot(12, true, Some("host".to_string()), Vec::new(), terminals, Vec::new());
+        assert!(snap_msgs.len() >= 3, "expected Snapshot + SnapshotChunks");
+        assert!(matches!(snap_msgs[0], RelayMessage::Snapshot { seq: 12, .. }));
+        assert!(
+            snap_msgs[1..]
+                .iter()
+                .all(|m| matches!(m, RelayMessage::SnapshotChunk { seq: 12, .. }))
+        );
     }
 }

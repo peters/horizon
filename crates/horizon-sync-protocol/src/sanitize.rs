@@ -329,6 +329,7 @@ fn sanitize_terminal_delta_payload(delta: SyncTerminalDelta) -> Result<SyncEvent
     Ok(SyncEventPayload::TerminalDelta {
         delta: SyncTerminalDelta {
             panel_id: delta.panel_id,
+            base_rev: delta.base_rev,
             rev: delta.rev,
             dropped_top: delta.dropped_top.min(MAX_SYNC_SCROLLBACK_LINES),
             replace_from: delta.replace_from.min(MAX_SYNC_SCROLLBACK_LINES),
