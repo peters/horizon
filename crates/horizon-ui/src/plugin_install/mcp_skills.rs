@@ -1,8 +1,10 @@
 use std::{
     collections::BTreeMap,
     fmt::Write as _,
+    fs::{File, TryLockError},
     io,
     path::{Component, Path},
+    time::{Duration, Instant},
 };
 
 use sha2::{Digest, Sha256};
@@ -100,6 +102,51 @@ pub(super) fn validate_skill_files(dir: &Path, files: &[EmbeddedFile]) -> io::Re
     let mut found = 0;
     validate_entries(dir, dir, files, &mut found)?;
     if found == files.len() { Ok(()) } else { Err(unowned()) }
+}
+
+/// Acquire an advisory lock on an agent MCP settings lock file with a short
+/// bounded retry before deferring registration.
+pub(super) fn lock_config_file(file: &File, busy_message: &'static str) -> io::Result<()> {
+    let started = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::WouldBlock) if started.elapsed() < Duration::from_secs(1) => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err(io::Error::new(io::ErrorKind::WouldBlock, busy_message));
+            }
+            Err(TryLockError::Error(error)) => return Err(error),
+        }
+    }
+}
+
+/// Whether a string list is the `args` of a browser MCP server that Horizon
+/// writes: `--browser-mcp` first, then only `--remote <target>` and
+/// `--profile <name>`.
+pub(super) fn is_browser_mcp_args(values: &[&str]) -> bool {
+    let Some((&"--browser-mcp", mut rest)) = values.split_first() else {
+        return false;
+    };
+    let mut remote = false;
+    let mut profile = false;
+    while let Some((flag, tail)) = rest.split_first() {
+        let Some((value, tail)) = tail.split_first() else {
+            return false;
+        };
+        match (*flag, remote, profile) {
+            ("--remote", false, _) => remote = true,
+            ("--profile", true, false) => profile = true,
+            _ => return false,
+        }
+        // A value that `ssh` reads as an option is no value of the entry.
+        if value.is_empty() || value.starts_with('-') {
+            return false;
+        }
+        rest = tail;
+    }
+    true
 }
 
 /// Confirm a retired `horizon-cloud` skill directory still matches Horizon's

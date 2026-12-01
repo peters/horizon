@@ -40,15 +40,22 @@ No UI layout or input behavior changes in this feature.
 
 1. Run `cargo test -p horizon-ui plugin_install::`.
 
-   Result: Complete skills reach bundled and custom roots. A repeated installation
-   makes no change. A bundle reference update changes only that file.
+   Result: Complete skills reach the Claude, Codex, Grok, and Agy roots, and the custom
+   overrides. A repeated run makes no change. A bundle reference update changes only that file.
 
-2. Examine the ownership and lease test results.
+2. Examine the test results for the Agy `mcp_config.json` file.
 
-   Result: Custom user files, partial trees, changed references, and symlinks remain intact.
-   A complete tree remains until the last host exits. Later user edits survive cleanup.
-   Private caches remove retired references from prior unrecorded bundles.
-   A private cache with a symlink refuses writes.
+   Result: Horizon writes `--browser-mcp` to `mcp_config.json` and replaces a legacy
+   `horizon-browser mcp --connect` entry. The other MCP servers, the top-level keys, and custom
+   `horizon-browser` entries stay unchanged. Invalid JSON files and symlinks stay unchanged.
+   While one live host holds the Agy owner lock, a second host keeps the first host's entry.
+   After the first host stops, the next host updates the entry.
+
+3. Examine the test results for skill ownership and host leases.
+
+   Result: Custom files, partial trees, changed references, and skill symlinks stay intact while
+   the other skills install. A leased tree remains until the last host stops. Later edits survive
+   cleanup, and Horizon removes a retired skill only when Horizon owns it.
 
 ### 3.3 MATRIX — Run repository checks
 

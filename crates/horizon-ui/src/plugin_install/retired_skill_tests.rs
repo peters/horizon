@@ -1,7 +1,8 @@
 use std::path::Path;
 
 use super::{
-    AgentPluginHostLease, RETIRED_APP_TESTING_SKILL, RETIRED_CLOUD_SKILL, RETIRED_OFFLOAD_SKILL, RETIRED_SPEECH_SKILL,
+    AgentHomes, AgentPluginHostLease, RETIRED_APP_TESTING_SKILL, RETIRED_CLOUD_SKILL, RETIRED_OFFLOAD_SKILL,
+    RETIRED_SPEECH_SKILL,
     mcp_skills::{validate_retired_cloud_skill, validate_retired_speech_skill},
     retired_cloud_skill_cleanup_dirs, retired_speech_skill_cleanup_dirs, user_skill_cleanup_dirs,
     user_skill_lease_dirs,
@@ -29,19 +30,36 @@ fn write_owned_cloud_skill(dir: &Path) {
     std::fs::write(dir.join(".horizon-owned.json"), record.to_string()).expect("ownership record");
 }
 
+fn homes<'a>(
+    user: Option<&'a Path>,
+    grok: Option<&'a Path>,
+    codex: Option<&'a Path>,
+    agy_config: Option<&'a Path>,
+) -> AgentHomes<'a> {
+    AgentHomes {
+        user,
+        grok,
+        codex,
+        agy_config,
+    }
+}
+
 #[test]
 fn retired_skill_is_cleanup_only_in_default_and_overridden_homes() {
     let temp = tempfile::tempdir().expect("temp directory");
     let home = temp.path().join("home");
     let custom = temp.path().join("custom");
-    for (user_home, override_home, root) in [
-        (Some(home.as_path()), None, home.join(".codex")),
-        (Some(home.as_path()), Some(custom.as_path()), custom.clone()),
-        (None, Some(custom.as_path()), custom.clone()),
+    let custom_agy = temp.path().join("custom-agy");
+    for (agent_homes, root) in [
+        (homes(Some(&home), None, None, None), home.join(".codex")),
+        (homes(Some(&home), None, None, None), home.join(".gemini/config")),
+        (homes(Some(&home), None, Some(&custom), None), custom.clone()),
+        (homes(None, None, Some(&custom), None), custom.clone()),
+        (homes(None, None, None, Some(&custom_agy)), custom_agy.clone()),
     ] {
         let retired = root.join("skills").join(RETIRED_OFFLOAD_SKILL);
-        let active = user_skill_lease_dirs(user_home, override_home);
-        let cleanup = user_skill_cleanup_dirs(user_home, None, override_home);
+        let active = user_skill_lease_dirs(agent_homes.user, agent_homes.codex);
+        let cleanup = user_skill_cleanup_dirs(agent_homes);
         assert!(cleanup.contains(&retired));
         assert!(!active.contains(&retired));
         write_skill(&retired);
@@ -73,7 +91,7 @@ fn retired_skill_cleanup_preserves_an_older_live_host() {
         .expect("old skill lease");
     write_skill(&retired);
     let mut new = AgentPluginHostLease::acquire(temp.path().join("hosts/new")).expect("new host");
-    let cleanup = user_skill_cleanup_dirs(None, None, Some(&root));
+    let cleanup = user_skill_cleanup_dirs(homes(None, None, Some(&root), None));
     new.bind_user_skills_with_cleanup(&[], &cleanup).expect("cleanup lease");
     assert!(retired.join("SKILL.md").is_file());
     drop(new);
@@ -92,7 +110,7 @@ fn retired_skill_is_removed_when_the_older_host_exits_before_the_cleanup_host() 
         .expect("old skill lease");
     write_skill(&retired);
     let mut new = AgentPluginHostLease::acquire(temp.path().join("hosts/new")).expect("new host");
-    let cleanup = user_skill_cleanup_dirs(None, None, Some(&root));
+    let cleanup = user_skill_cleanup_dirs(homes(None, None, Some(&root), None));
     new.bind_user_skills_with_cleanup(&[], &cleanup).expect("cleanup lease");
     assert!(retired.join("SKILL.md").is_file());
     drop(old);
@@ -104,27 +122,24 @@ fn retired_skill_is_removed_when_the_older_host_exits_before_the_cleanup_host() 
 }
 
 #[test]
-fn retired_app_testing_skill_is_cleaned_from_codex_and_grok_homes() {
+fn retired_app_testing_skill_is_cleaned_from_codex_grok_and_agy_homes() {
     let temp = tempfile::tempdir().expect("temp directory");
     let home = temp.path().join("home");
     let custom_codex = temp.path().join("codex-custom");
     let custom_grok = temp.path().join("grok-custom");
-    for (user_home, grok_home, codex_home, expected_roots) in [
+    let custom_agy = temp.path().join("agy-custom");
+    for (agent_homes, expected_roots) in [
         (
-            Some(home.as_path()),
-            None,
-            None,
-            vec![home.join(".codex"), home.join(".grok")],
+            homes(Some(&home), None, None, None),
+            vec![home.join(".codex"), home.join(".grok"), home.join(".gemini/config")],
         ),
         (
-            Some(home.as_path()),
-            Some(custom_grok.as_path()),
-            Some(custom_codex.as_path()),
-            vec![custom_codex.clone(), custom_grok.clone()],
+            homes(Some(&home), Some(&custom_grok), Some(&custom_codex), Some(&custom_agy)),
+            vec![custom_codex.clone(), custom_grok.clone(), custom_agy.clone()],
         ),
     ] {
-        let active = user_skill_lease_dirs(user_home, codex_home);
-        let cleanup = user_skill_cleanup_dirs(user_home, grok_home, codex_home);
+        let active = user_skill_lease_dirs(agent_homes.user, agent_homes.codex);
+        let cleanup = user_skill_cleanup_dirs(agent_homes);
         for root in &expected_roots {
             let retired = root.join("skills").join(RETIRED_APP_TESTING_SKILL);
             assert!(cleanup.contains(&retired));
@@ -160,21 +175,18 @@ fn retired_cloud_skill_removes_unmodified_horizon_owned_copies_only() {
     let home = temp.path().join("home");
     let custom_codex = temp.path().join("codex-custom");
     let custom_grok = temp.path().join("grok-custom");
-    for (user_home, grok_home, codex_home, expected_roots) in [
+    let custom_agy = temp.path().join("agy-custom");
+    for (agent_homes, expected_roots) in [
         (
-            Some(home.as_path()),
-            None,
-            None,
-            vec![home.join(".codex"), home.join(".grok")],
+            homes(Some(&home), None, None, None),
+            vec![home.join(".codex"), home.join(".grok"), home.join(".gemini/config")],
         ),
         (
-            Some(home.as_path()),
-            Some(custom_grok.as_path()),
-            Some(custom_codex.as_path()),
-            vec![custom_codex.clone(), custom_grok.clone()],
+            homes(Some(&home), Some(&custom_grok), Some(&custom_codex), Some(&custom_agy)),
+            vec![custom_codex.clone(), custom_grok.clone(), custom_agy.clone()],
         ),
     ] {
-        let guarded = retired_cloud_skill_cleanup_dirs(user_home, grok_home, codex_home);
+        let guarded = retired_cloud_skill_cleanup_dirs(agent_homes);
         for root in &expected_roots {
             let retired = root.join("skills").join(RETIRED_CLOUD_SKILL);
             assert!(guarded.contains(&retired));
@@ -205,7 +217,7 @@ fn retired_cloud_skill_preserves_user_authored_modified_and_symlinked_copies() {
     let authored_dir = authored_root.join("skills").join(RETIRED_CLOUD_SKILL);
     std::fs::create_dir_all(&authored_dir).expect("authored dir");
     std::fs::write(authored_dir.join("SKILL.md"), "my personal cloud notes").expect("authored skill");
-    let guarded = retired_cloud_skill_cleanup_dirs(None, None, Some(&authored_root));
+    let guarded = retired_cloud_skill_cleanup_dirs(homes(None, None, Some(&authored_root), None));
     let mut lease = AgentPluginHostLease::acquire(temp.path().join("hosts/authored")).expect("host lease");
     lease
         .bind_guarded_cleanup_skills(&guarded, validate_retired_cloud_skill)
@@ -225,7 +237,7 @@ fn retired_cloud_skill_preserves_user_authored_modified_and_symlinked_copies() {
     let edited_dir = edited_root.join("skills").join(RETIRED_CLOUD_SKILL);
     write_owned_cloud_skill(&edited_dir);
     std::fs::write(edited_dir.join("SKILL.md"), "# User edited\n").expect("edited skill");
-    let guarded = retired_cloud_skill_cleanup_dirs(None, Some(&edited_root), None);
+    let guarded = retired_cloud_skill_cleanup_dirs(homes(None, Some(&edited_root), None, None));
     let mut lease = AgentPluginHostLease::acquire(temp.path().join("hosts/edited")).expect("host lease");
     lease
         .bind_guarded_cleanup_skills(&guarded, validate_retired_cloud_skill)
@@ -241,11 +253,11 @@ fn retired_cloud_skill_preserves_user_authored_modified_and_symlinked_copies() {
     );
 
     // 3. Extra user file inside a previously Horizon-owned directory.
-    let extra_root = temp.path().join("extra-codex");
+    let extra_root = temp.path().join("extra-agy");
     let extra_dir = extra_root.join("skills").join(RETIRED_CLOUD_SKILL);
     write_owned_cloud_skill(&extra_dir);
     std::fs::write(extra_dir.join("notes.md"), "keep me").expect("extra file");
-    let guarded = retired_cloud_skill_cleanup_dirs(None, None, Some(&extra_root));
+    let guarded = retired_cloud_skill_cleanup_dirs(homes(None, None, None, Some(&extra_root)));
     let mut lease = AgentPluginHostLease::acquire(temp.path().join("hosts/extra")).expect("host lease");
     lease
         .bind_guarded_cleanup_skills(&guarded, validate_retired_cloud_skill)
@@ -258,14 +270,14 @@ fn retired_cloud_skill_preserves_user_authored_modified_and_symlinked_copies() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
-        let sym_root = temp.path().join("sym-codex");
+        let sym_root = temp.path().join("sym-agy");
         let outside = temp.path().join("outside-cloud");
         write_owned_cloud_skill(&outside);
         let skills_dir = sym_root.join("skills");
         std::fs::create_dir_all(&skills_dir).expect("skills dir");
         let link = skills_dir.join(RETIRED_CLOUD_SKILL);
         symlink(&outside, &link).expect("symlink");
-        let guarded = retired_cloud_skill_cleanup_dirs(None, None, Some(&sym_root));
+        let guarded = retired_cloud_skill_cleanup_dirs(homes(None, None, None, Some(&sym_root)));
         let mut lease = AgentPluginHostLease::acquire(temp.path().join("hosts/sym")).expect("host lease");
         lease
             .bind_guarded_cleanup_skills(&guarded, validate_retired_cloud_skill)
@@ -288,7 +300,7 @@ fn retired_cloud_skill_cleanup_respects_older_live_host_lease() {
         .expect("old skill lease");
     write_owned_cloud_skill(&retired);
     let mut new = AgentPluginHostLease::acquire(temp.path().join("hosts/new-cloud")).expect("new host");
-    let guarded = retired_cloud_skill_cleanup_dirs(None, None, Some(&root));
+    let guarded = retired_cloud_skill_cleanup_dirs(homes(None, None, Some(&root), None));
     new.bind_guarded_cleanup_skills(&guarded, validate_retired_cloud_skill)
         .expect("guarded cleanup");
     assert!(retired.join("SKILL.md").is_file());
@@ -321,21 +333,18 @@ fn retired_speech_skill_removes_unmodified_horizon_owned_copies_only() {
     let home = temp.path().join("home");
     let custom_codex = temp.path().join("codex-custom");
     let custom_grok = temp.path().join("grok-custom");
-    for (user_home, grok_home, codex_home, expected_roots) in [
+    let custom_agy = temp.path().join("agy-custom");
+    for (agent_homes, expected_roots) in [
         (
-            Some(home.as_path()),
-            None,
-            None,
-            vec![home.join(".codex"), home.join(".grok")],
+            homes(Some(&home), None, None, None),
+            vec![home.join(".codex"), home.join(".grok"), home.join(".gemini/config")],
         ),
         (
-            Some(home.as_path()),
-            Some(custom_grok.as_path()),
-            Some(custom_codex.as_path()),
-            vec![custom_codex.clone(), custom_grok.clone()],
+            homes(Some(&home), Some(&custom_grok), Some(&custom_codex), Some(&custom_agy)),
+            vec![custom_codex.clone(), custom_grok.clone(), custom_agy.clone()],
         ),
     ] {
-        let guarded = retired_speech_skill_cleanup_dirs(user_home, grok_home, codex_home);
+        let guarded = retired_speech_skill_cleanup_dirs(agent_homes);
         for root in &expected_roots {
             let retired = root.join("skills").join(RETIRED_SPEECH_SKILL);
             assert!(guarded.contains(&retired));
@@ -361,11 +370,11 @@ fn retired_speech_skill_removes_unmodified_horizon_owned_copies_only() {
 fn retired_speech_skill_preserves_user_authored_and_edited_copies() {
     let temp = tempfile::tempdir().expect("temp directory");
 
-    let authored_root = temp.path().join("authored-codex");
+    let authored_root = temp.path().join("authored-agy");
     let authored_dir = authored_root.join("skills").join(RETIRED_SPEECH_SKILL);
     std::fs::create_dir_all(&authored_dir).expect("authored dir");
     std::fs::write(authored_dir.join("SKILL.md"), "my custom speech skill").expect("authored skill");
-    let guarded = retired_speech_skill_cleanup_dirs(None, None, Some(&authored_root));
+    let guarded = retired_speech_skill_cleanup_dirs(homes(None, None, None, Some(&authored_root)));
     let mut lease = AgentPluginHostLease::acquire(temp.path().join("hosts/speech-authored")).expect("host lease");
     lease
         .bind_guarded_cleanup_skills(&guarded, validate_retired_speech_skill)
@@ -384,7 +393,7 @@ fn retired_speech_skill_preserves_user_authored_and_edited_copies() {
     let edited_dir = edited_root.join("skills").join(RETIRED_SPEECH_SKILL);
     write_owned_speech_skill(&edited_dir);
     std::fs::write(edited_dir.join("level.py"), "print('user edit')\n").expect("edited helper");
-    let guarded = retired_speech_skill_cleanup_dirs(None, None, Some(&edited_root));
+    let guarded = retired_speech_skill_cleanup_dirs(homes(None, None, Some(&edited_root), None));
     let mut lease = AgentPluginHostLease::acquire(temp.path().join("hosts/speech-edited")).expect("host lease");
     lease
         .bind_guarded_cleanup_skills(&guarded, validate_retired_speech_skill)
