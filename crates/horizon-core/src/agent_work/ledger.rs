@@ -77,6 +77,10 @@ pub struct TurnLedger {
     pub prompt_id: Option<String>,
     pub state: TurnState,
     pub updated_at_millis: i64,
+    /// Timestamp of the event that entered [`Self::state`] for the current
+    /// prompt, preserved across follow-up events that keep the same state.
+    #[serde(default)]
+    pub state_changed_at_millis: i64,
     pub ended_at_millis: Option<i64>,
     pub deliberate_exit: bool,
     pub generation: u64,
@@ -162,10 +166,13 @@ impl TurnLedger {
         }
         if now_millis < self.updated_at_millis {
             self.state = TurnState::Unknown;
+            self.state_changed_at_millis = 0;
             self.blocked_cause = None;
             self.pending_causes.clear();
             return;
         }
+        let prev = (self.generation, self.state, self.background_tasks > 0);
+        let is_new_prompt = event.hook_event_name == "UserPromptSubmit";
         let session_changed = !self.session_id.is_empty() && self.session_id != event.session_id;
         if session_changed {
             self.reset_for_session(&event.session_id);
@@ -241,22 +248,38 @@ impl TurnLedger {
             {
                 self.block_on(event.tool_use_id.as_deref(), BlockedCause::Question);
             }
-            "PostToolUse" | "ElicitationResult" => {
-                if let Some(id) = event.tool_use_id.as_ref().filter(|id| !id.is_empty()) {
-                    let was_blocked = !self.pending_questions.is_empty();
-                    self.pending_questions.retain(|pending| pending != id);
-                    self.pending_causes.retain(|(pending, _)| pending != id);
-                    if was_blocked && self.pending_questions.is_empty() && self.state == TurnState::Blocked {
-                        self.state = TurnState::Working;
-                        self.blocked_cause = None;
-                    } else if self.state == TurnState::Blocked {
-                        self.blocked_cause = self.pending_causes.first().map(|(_, cause)| *cause);
-                    }
-                }
-            }
+            "PostToolUse" | "ElicitationResult" => self.resolve_blocker(event.tool_use_id.as_deref()),
             _ => return,
         }
+        self.record_timestamp(prev, is_new_prompt, now_millis);
+    }
+
+    fn record_timestamp(&mut self, prev: (u64, TurnState, bool), is_new_prompt: bool, now_millis: i64) {
+        let bg_changed = self.state == TurnState::Finished && (self.background_tasks > 0) != prev.2;
+        if self.state != prev.1
+            || self.generation != prev.0
+            || is_new_prompt
+            || bg_changed
+            || self.state_changed_at_millis == 0
+        {
+            self.state_changed_at_millis = now_millis;
+        }
         self.updated_at_millis = now_millis;
+    }
+
+    fn resolve_blocker(&mut self, tool_use_id: Option<&str>) {
+        let Some(id) = tool_use_id.filter(|id| !id.is_empty()) else {
+            return;
+        };
+        let was_blocked = !self.pending_questions.is_empty();
+        self.pending_questions.retain(|pending| pending != id);
+        self.pending_causes.retain(|(pending, _)| pending != id);
+        if was_blocked && self.pending_questions.is_empty() && self.state == TurnState::Blocked {
+            self.state = TurnState::Working;
+            self.blocked_cause = None;
+        } else if self.state == TurnState::Blocked {
+            self.blocked_cause = self.pending_causes.first().map(|(_, cause)| *cause);
+        }
     }
 
     pub(super) fn needs_stop_review(&self) -> bool {
@@ -268,6 +291,7 @@ impl TurnLedger {
     pub(super) fn adopt_reconciled_session(&mut self, session_id: &str, now_millis: i64) {
         self.reset_for_session(session_id);
         self.updated_at_millis = now_millis.max(self.updated_at_millis).max(1);
+        self.state_changed_at_millis = self.updated_at_millis;
     }
 
     fn reset_for_session(&mut self, session_id: &str) {
@@ -278,6 +302,7 @@ impl TurnLedger {
         self.pending_causes.clear();
         self.blocked_cause = None;
         self.state = TurnState::Unknown;
+        self.state_changed_at_millis = 0;
         self.ended_at_millis = None;
         self.deliberate_exit = false;
         self.turn_closed = false;

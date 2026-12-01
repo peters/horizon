@@ -170,6 +170,7 @@ struct TitleSource {
 #[derive(Clone, Debug)]
 struct Panel {
     session_id: String,
+    prompt_id: Option<String>,
     generation: u64,
     observed_at_millis: i64,
     state_since_millis: i64,
@@ -184,9 +185,11 @@ struct Panel {
     marked_unread: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct LedgerOutcome {
+    prompt_id: Option<String>,
     updated_at_millis: i64,
+    state_changed_at_millis: i64,
     state: TurnState,
     ended_at_millis: Option<i64>,
     background_tasks: u32,
@@ -197,6 +200,7 @@ impl Panel {
     fn new(now_millis: i64) -> Self {
         Self {
             session_id: String::new(),
+            prompt_id: None,
             generation: 0,
             observed_at_millis: i64::MIN,
             state_since_millis: 0,
@@ -251,6 +255,7 @@ impl Panel {
     }
 
     fn reset_turn(&mut self) {
+        self.prompt_id = None;
         self.state = TurnState::Unknown;
         self.ended_at_millis = None;
         self.background_tasks = 0;
@@ -261,9 +266,24 @@ impl Panel {
         if outcome.state == TurnState::Working {
             self.marked_unread = false;
         }
-        self.state_since_millis = outcome.updated_at_millis;
+        let bg_changed =
+            outcome.state == TurnState::Finished && (outcome.background_tasks > 0) != (self.background_tasks > 0);
+        let changed = outcome.state != self.state
+            || outcome.prompt_id != self.prompt_id
+            || bg_changed
+            || self.state_since_millis <= 0;
+        if outcome.state_changed_at_millis > 0 {
+            self.state_since_millis = outcome.state_changed_at_millis;
+        } else if changed {
+            self.state_since_millis = outcome.updated_at_millis;
+        }
+        if changed || outcome.state_changed_at_millis > 0 {
+            self.ended_at_millis = outcome.ended_at_millis;
+        } else if outcome.ended_at_millis.is_none() {
+            self.ended_at_millis = None;
+        }
+        self.prompt_id = outcome.prompt_id;
         self.state = outcome.state;
-        self.ended_at_millis = outcome.ended_at_millis;
         self.background_tasks = outcome.background_tasks;
         self.blocked_cause = (outcome.state == TurnState::Blocked)
             .then_some(outcome.blocked_cause)
@@ -318,6 +338,7 @@ impl AttentionBoard {
             held.title.launch_millis = Some(launch_millis);
             held.title.claim = TitleClaim::default();
             held.seen_at_millis = now_millis;
+            held.state_since_millis = 0;
             held.marked_unread = false;
             held.reset_turn();
         }
@@ -504,12 +525,19 @@ impl AttentionBoard {
 }
 
 fn ledger_outcome(ledger: &TurnLedger) -> LedgerOutcome {
+    let state_at = if ledger.state_changed_at_millis > 0 {
+        ledger.state_changed_at_millis
+    } else {
+        ledger.updated_at_millis
+    };
     let ended_at_millis = match ledger.state {
-        TurnState::Finished | TurnState::Interrupted | TurnState::Failed => Some(ledger.updated_at_millis),
+        TurnState::Finished | TurnState::Interrupted | TurnState::Failed => Some(state_at),
         TurnState::Unknown | TurnState::Working | TurnState::Blocked => None,
     };
     LedgerOutcome {
+        prompt_id: ledger.prompt_id.clone(),
         updated_at_millis: ledger.updated_at_millis,
+        state_changed_at_millis: ledger.state_changed_at_millis,
         state: ledger.state,
         ended_at_millis,
         background_tasks: ledger.background_tasks,
