@@ -28,8 +28,6 @@ type PanelKey = (String, String);
 type SubPolicy = (String, DeviceRole, RetentionPolicy);
 type SubSess = (u32, HashSet<u64>, HashMap<PanelKey, (u64, u64)>);
 type SubRun<'a> = (&'a mut Ws, &'a mut SyncSubscriberCache, &'a SharedSub, SubSess);
-type SubCore = (bool, Option<String>, Option<Zeroizing<String>>, Option<BoardSummary>);
-type SubOutbox = (u64, VecDeque<ClientInput>, Vec<SyncInputRecord>, Option<String>);
 const MAX_PAGE_QUEUE: usize = 64;
 
 fn now_ms() -> u64 {
@@ -38,13 +36,13 @@ fn now_ms() -> u64 {
 
 #[derive(Default)]
 struct SubscriberMem {
-    core: SubCore,
+    core: (bool, Option<String>, Option<Zeroizing<String>>, Option<BoardSummary>),
     mirrors: HashMap<PanelKey, PanelMirrorState>,
     attached: HashMap<PanelKey, Vec<WeakMirrorHandle>>,
     visible_panels: Vec<PanelRef>,
     dirty: (bool, bool),
     pages: (u64, VecDeque<ScrollbackPageRequest>),
-    outbox: SubOutbox,
+    outbox: (u64, VecDeque<ClientInput>, Vec<SyncInputRecord>, Option<String>),
 }
 
 struct SharedSub(SubPolicy, Mutex<SubscriberMem>, AtomicBool, Condvar);
@@ -63,8 +61,7 @@ impl SharedSub {
     }
 }
 
-/// Off-UI-thread Sync v2 subscriber maintaining a per-row SQLite cache, durable
-/// `InputOutbox`, visibility-scoped subscriptions, and live [`SyncMirrorHandle`]s.
+/// Off-UI-thread Sync v2 subscriber, SQLite cache worker, and mirror coordinator.
 pub struct SyncSubscriber(Arc<SharedSub>, Option<JoinHandle<()>>);
 
 impl SyncSubscriber {
@@ -105,9 +102,7 @@ impl SyncSubscriber {
     pub fn board_summary(&self) -> Option<BoardSummary> {
         let st = self.0.lock();
         let mut b = st.core.3.clone()?;
-        if !st.core.0 {
-            b.nodes.iter_mut().for_each(|n| n.online = false);
-        }
+        let _ = (!st.core.0).then(|| b.nodes.iter_mut().for_each(|n| n.online = false));
         Some(b)
     }
 
@@ -162,14 +157,10 @@ impl SyncSubscriber {
     pub fn request_scrollback_page(&self, nid: &str, pid: &str, ep: u64, end_excl: u64, lim: u32) -> PubResult<u64> {
         validate_sync_id(nid, "node_id")?;
         validate_sync_id(pid, "panel_id")?;
-        let bad = ProtocolValidationError::InvalidPayload("page_request");
-        if ep == 0 {
-            return Err(SyncError::Validation(bad));
-        }
+        let bad_pg = SyncError::Validation(ProtocolValidationError::InvalidPayload("page_request"));
+        let () = (ep > 0).then_some(()).ok_or(bad_pg)?;
         let mut st = self.0.lock();
-        if st.pages.1.len() >= MAX_PAGE_QUEUE {
-            st.pages.1.pop_front();
-        }
+        let _ = (st.pages.1.len() >= MAX_PAGE_QUEUE).then(|| st.pages.1.pop_front());
         st.pages.0 = st.pages.0.saturating_add(1).max(1);
         let (id, mut req) = (st.pages.0, ScrollbackPageRequest::default());
         (req.node_id, req.panel_id, req.epoch, req.request_id) = (nid.into(), pid.into(), ep, id);
@@ -229,7 +220,7 @@ fn expire_records(recs: &mut [SyncInputRecord], now: u64) {
     }
 }
 
-fn sync_outbox_view(cache: &SyncSubscriberCache, sh: &SharedSub) -> bool {
+fn sync_view(cache: &SyncSubscriberCache, sh: &SharedSub) -> bool {
     let v = cache.outbox_view();
     let Ok((next_seq, mut recs)) = v else { return false };
     let mut m = sh.lock();
@@ -246,12 +237,11 @@ fn flush_staged(cache: &mut SyncSubscriberCache, sh: &SharedSub, force_exp: bool
     if batch.is_empty() && !force_exp {
         return Ok(false);
     }
-    if let Err(e) = cache.persist_inputs(&batch, now_ms()) {
+    cache.persist_inputs(&batch, now_ms()).map_err(|e| {
         tracing::warn!("sync cache input persist failed: {e}");
         sh.lock().outbox.3 = Some(e.to_string());
-        return Err(());
-    }
-    sync_outbox_view(cache, sh).then_some(!batch.is_empty()).ok_or(())
+    })?;
+    sync_view(cache, sh).then_some(!batch.is_empty()).ok_or(())
 }
 
 fn live_handles(slot: &mut Vec<WeakMirrorHandle>) -> Vec<SyncMirrorHandle> {
@@ -267,9 +257,7 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
         let _ = flush_staged(&mut cache, shared, false);
         let (known, mut redeemed) = (shared.lock().core.1.clone().unwrap_or_default(), None);
         let conn_res = connect_sub_ws(&mut cfg, &known, &mut redeemed);
-        if let Some(t) = redeemed {
-            shared.lock().core.2 = Some(t);
-        }
+        let _ = redeemed.map(|t| shared.lock().core.2 = Some(t));
         if let Ok((mut ws, welcome)) = conn_res {
             let connected_at = Instant::now();
             let _ = flush_staged(&mut cache, shared, false);
@@ -283,7 +271,7 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                         m.attached.values_mut().flat_map(live_handles).collect::<Vec<_>>()
                     })
                 };
-                if sync_outbox_view(&cache, shared) {
+                if sync_view(&cache, shared) {
                     let empty = PanelMirrorState::default();
                     for h in hs.into_iter().flatten() {
                         let _ = h.apply_mirror_state(&empty);
@@ -339,7 +327,7 @@ fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> bool {
         *sw = Instant::now();
         let r_rep = ctx.1.collect_unacked_replay(now_ms());
         let Ok(replay) = r_rep else { return false };
-        let _ = sync_outbox_view(ctx.1, ctx.2);
+        let _ = sync_view(ctx.1, ctx.2);
         for inp in replay {
             if ctx.3.1.insert(inp.input_seq) && send_payload(ctx.0, EnvelopePayload::ClientInput(inp)).is_err() {
                 return false;
@@ -364,8 +352,8 @@ fn read_inbound(ctx: &mut SubRun<'_>, rx: &mut Instant) -> bool {
                         send_payload(ctx.0, EnvelopePayload::Pong(pong)).is_ok()
                     }
                     Some(EnvelopePayload::BoardSummary(b)) => apply_board_summary(ctx.1, ctx.2, &b),
-                    Some(EnvelopePayload::InputAck(a)) => ok_view(ctx.1.apply_input_ack(&a).is_ok(), ctx),
-                    Some(EnvelopePayload::InputStatus(s)) => ok_view(ctx.1.apply_input_status(&s).is_ok(), ctx),
+                    Some(EnvelopePayload::InputAck(a)) => ctx.1.apply_input_ack(&a).is_ok() && sync_view(ctx.1, ctx.2),
+                    Some(EnvelopePayload::InputStatus(s)) => ctx.1.apply_status(&s).is_ok() && sync_view(ctx.1, ctx.2),
                     Some(EnvelopePayload::Error(err)) => !err.fatal,
                     Some(ref p) => update_panel(ctx, p),
                     None => true,
@@ -382,10 +370,6 @@ fn read_inbound(ctx: &mut SubRun<'_>, rx: &mut Instant) -> bool {
         }
     }
     true
-}
-
-fn ok_view(ok: bool, ctx: &SubRun<'_>) -> bool {
-    ok && sync_outbox_view(ctx.1, ctx.2)
 }
 
 fn update_panel(ctx: &mut SubRun<'_>, p: &EnvelopePayload) -> bool {
@@ -410,25 +394,27 @@ fn update_panel(ctx: &mut SubRun<'_>, p: &EnvelopePayload) -> bool {
         let hs = m_lock.attached.get_mut(&key).map_or_else(Vec::new, live_handles);
         (next, hs, cur)
     };
-    if let Err(e) = ctx.1.persist_panel_delta((&key.0, &key.1), &next_state) {
-        tracing::warn!("sync cache panel persist failed: {e}");
-    }
+    let _ = ctx
+        .1
+        .persist_panel_delta((&key.0, &key.1), &next_state)
+        .inspect_err(|e| tracing::warn!("{e}"));
     for h in handles {
         let _ = h.apply_mirror_state(&next_state);
     }
-    if let Some(mut cur) = heal_cur {
-        if cur.epoch == 0 || cur.acked_line_no == 0 {
-            cur.max_catchup_lines = ctx.3.0;
-        }
-        let mark = (cur.epoch, cur.acked_line_no);
-        if ctx.3.2.insert(key, mark) != Some(mark) {
-            let req = EnvelopePayload::PanelSyncRequest(PanelSyncRequest { cursors: vec![cur] });
-            return send_payload(ctx.0, req).is_ok();
-        }
-    } else {
+    let Some(mut cur) = heal_cur else {
         ctx.3.2.remove(&key);
+        return true;
+    };
+    if cur.epoch == 0 || cur.acked_line_no == 0 {
+        cur.max_catchup_lines = ctx.3.0;
     }
-    true
+    let mark = (cur.epoch, cur.acked_line_no);
+    ctx.3.2.insert(key, mark) == Some(mark)
+        || send_payload(
+            ctx.0,
+            EnvelopePayload::PanelSyncRequest(PanelSyncRequest { cursors: vec![cur] }),
+        )
+        .is_ok()
 }
 
 fn build_subscription(m: &SubscriberMem, catchup_lines: u32) -> SetSubscription {
@@ -462,9 +448,7 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
         let mut st = sh.lock();
         st.mirrors.retain(|k, _| {
             let keep = panel_state(summary, &k.0, &k.1).0;
-            if !keep {
-                gone.push(k.clone());
-            }
+            let _ = (!keep).then(|| gone.push(k.clone()));
             keep
         });
         for ((nid, pid), hs) in &mut st.attached {
@@ -474,9 +458,9 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
         st.attached.retain(|_, hs| !hs.is_empty());
         st.core.3 = Some(summary.clone());
     }
-    if let Err(e) = cache.save_board_summary(summary, &gone) {
-        tracing::warn!("sync cache board save failed: {e}");
-    }
+    let _ = cache
+        .save_board_summary(summary, &gone)
+        .inspect_err(|e| tracing::warn!("{e}"));
     for (h, ex) in exit_updates {
         h.set_exited(ex);
     }

@@ -210,9 +210,8 @@ impl SyncSubscriberConfig {
         if self.cache_path.as_os_str().is_empty() {
             return Err(SyncError::InvalidCache("cache_path must not be empty".into()));
         }
-        let ok = self.role != DeviceRole::Unspecified;
-        ok.then_some(())
-            .ok_or(SyncError::Validation(ProtocolValidationError::RoleDenied))
+        let denied = SyncError::Validation(ProtocolValidationError::RoleDenied);
+        (self.role != DeviceRole::Unspecified).then_some(()).ok_or(denied)
     }
 }
 

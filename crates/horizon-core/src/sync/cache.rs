@@ -164,9 +164,8 @@ impl SyncSubscriberCache {
     pub(super) fn save_board_summary(&mut self, summary: &BoardSummary, gone: &[(String, String)]) -> PubResult<()> {
         let proto = encode_env(EnvelopePayload::BoardSummary(summary.clone()))?;
         let tx = imm_tx(&mut self.0)?;
-        if !summary.store_id.is_empty() {
-            set_meta(&tx, "store_id", &summary.store_id)?;
-        }
+        let sid = &summary.store_id;
+        let _ = (!sid.is_empty()).then(|| set_meta(&tx, "store_id", sid)).transpose()?;
         tx.execute(SQL_INS_BOARD, params![summary.store_id, proto])?;
         for (nid, pid) in gone {
             tx.execute("DELETE FROM cached_panels WHERE node_id=?1 AND panel_id=?2", [nid, pid])?;
@@ -230,10 +229,8 @@ impl SyncSubscriberCache {
         let blobs: Vec<Option<Vec<u8>>> = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
         let mut out = Vec::new();
         for bytes in blobs.into_iter().flatten() {
-            if let Some(EnvelopePayload::ClientInput(inp)) = decode_and_sanitize_envelope(&bytes)?.payload
-                && !is_input_expired(inp.created_at_ms, inp.ttl_ms, now_ms)
-            {
-                out.push(inp);
+            if let Some(EnvelopePayload::ClientInput(i)) = decode_and_sanitize_envelope(&bytes)?.payload {
+                let _ = (!is_input_expired(i.created_at_ms, i.ttl_ms, now_ms)).then(|| out.push(i));
             }
         }
         Ok(out)
@@ -248,7 +245,7 @@ impl SyncSubscriberCache {
         Ok(())
     }
 
-    pub(super) fn apply_input_status(&mut self, status: &InputStatus) -> PubResult<()> {
+    pub(super) fn apply_status(&mut self, status: &InputStatus) -> PubResult<()> {
         if status.device_id == self.1 {
             let outcome = InputOutcome::try_from(status.outcome).unwrap_or(InputOutcome::Unspecified) as i32;
             let tx = imm_tx(&mut self.0)?;

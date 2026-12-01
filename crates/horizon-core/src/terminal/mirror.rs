@@ -42,11 +42,13 @@ impl SyncMirrorHandle {
     pub fn apply_mirror_state(&self, state: &PanelMirrorState) -> bool {
         let mut applied = lock_unpoison(&self.0.2);
         let m0 = *lock_unpoison(&self.0.3);
-        let (mut rows, mut cols) = (m0.0, m0.1);
-        if let Some(s) = state.screen() {
-            rows = clamp_dim(s.rows, 1, MAX_TERMINAL_ROWS, 24);
-            cols = clamp_dim(s.cols, 2, MAX_TERMINAL_COLS, 80);
-        }
+        let (r_in, c_in) = state
+            .screen()
+            .map_or((u32::from(m0.0), u32::from(m0.1)), |s| (s.rows, s.cols));
+        let (rows, cols) = (
+            clamp_dim(r_in, 1, MAX_TERMINAL_ROWS, 24),
+            clamp_dim(c_in, 2, MAX_TERMINAL_COLS, 80),
+        );
         let (ep, base, tail) = (state.epoch(), state.base_line_no(), state.tail_line_no());
         let sb_len = state.scrollback().len() as u64;
         let next: MirrorStamp = ([ep, base, tail, sb_len, state.known_screen_rev()], rows, cols);
@@ -95,17 +97,14 @@ impl SyncMirrorHandle {
     }
 
     pub(super) fn forward_input(&self, bytes: &[u8]) {
-        if !bytes.is_empty()
-            && let Some(cb) = lock_unpoison(&self.0.4).clone()
-        {
+        if let Some(cb) = (!bytes.is_empty()).then(|| lock_unpoison(&self.0.4).clone()).flatten() {
             cb(bytes);
         }
     }
 }
 
 impl Terminal {
-    /// Construct an in-memory mirror terminal with no PTY and no child process,
-    /// paired with a [`SyncMirrorHandle`] that converges from [`PanelMirrorState`].
+    /// Construct a PTY-less mirror [`Terminal`] paired with a [`SyncMirrorHandle`].
     #[must_use]
     pub fn spawn_synced_mirror(rows: u16, cols: u16, scrollback_limit: usize) -> (Self, SyncMirrorHandle) {
         let rows = clamp_dim(u32::from(rows), 1, MAX_TERMINAL_ROWS, 24);
@@ -174,7 +173,7 @@ fn build_mirror_vt_bytes(state: &PanelMirrorState, rows: u16, cols: u16, screen_
     let extra = if screen_only { 0 } else { sb.len().saturating_mul(48) };
     let mut buf = Vec::with_capacity(extra.saturating_add(1_024).min(524_288));
     buf.extend_from_slice(MODE_RESET);
-    let clrs = [b"\x1b[2J\x1b[3J\x1b[H".as_slice(), b"\x1b[2J\x1b[H"];
+    let clrs = [b"\x1b[H\x1b[J\x1b[3J".as_slice(), b"\x1b[H\x1b[J"];
     buf.extend_from_slice(clrs[usize::from(screen_only)]);
     if !screen_only && !sb.is_empty() {
         for (i, line) in sb.iter().enumerate() {
@@ -197,4 +196,30 @@ fn build_mirror_vt_bytes(state: &PanelMirrorState, rows: u16, cols: u16, screen_
         buf.extend_from_slice(b"\x1b[H\x1b[?7h\x1b[?25h");
     }
     buf
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_sync_protocol::{LineLogBatch, ScreenSnapshot};
+
+    #[test]
+    fn screen_only_updates_clear_viewport_without_growing_history() {
+        let (mut tm, h) = Terminal::spawn_synced_mirror(4, 30, 50);
+        let (mut st, mut lb) = (PanelMirrorState::new("n", "p"), LineLogBatch::default());
+        (lb.node_id, lb.panel_id, lb.epoch, lb.lines) = ("n".into(), "p".into(), 1, vec!["s0".into(), "s1".into()]);
+        let _ = st.apply_line_log_batch(&lb);
+        for (rev, l0) in [(1, "old-1"), (2, "wide-0123456789012345678901234"), (3, "live-3")] {
+            let mut sc = ScreenSnapshot::default();
+            (sc.node_id, sc.panel_id, sc.epoch, sc.tail_line_no) = ("n".into(), "p".into(), 1, 2);
+            (sc.screen_rev, sc.rows, sc.cols, sc.lines) = (rev, 4, 30, vec![l0.into(), "tail".into()]);
+            let _ = st.apply_screen_snapshot(&sc);
+            assert!(h.apply_mirror_state(&st));
+            let _ = (rev == 1).then(|| tm.set_scrollback(1));
+            let gd = tm.term.lock();
+            assert_eq!((gd.grid().history_size(), gd.grid().display_offset()), (2, 1));
+        }
+        let txt = tm.full_text_lines(20).0.join("\n");
+        assert!(txt.contains("s0") && txt.contains("live-3") && !txt.contains("old-1") && !txt.contains("wide-"));
+    }
 }

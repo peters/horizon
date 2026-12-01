@@ -16,7 +16,6 @@ use horizon_core::{Terminal, TerminalSpawnOptions};
 use horizon_hub::{HubConfig, HubHandle, HubStore, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
     BoardSummary, ClientInputPayload, DeviceRole, InputOutcome, PanelMirrorState, PanelRef, PromptAction,
-    RetentionPolicy,
 };
 
 const fn ms(val: u64) -> Duration {
@@ -134,7 +133,6 @@ fn wait_until(desc: &str, mut cond: impl FnMut() -> bool) {
 fn new_hub(db: &Path) -> HubHandle {
     let mut cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), db.into());
     (cfg.ping_interval, cfg.silence_timeout, cfg.flush_interval) = (ms(250), ms(5_000), ms(20));
-    cfg.retention = RetentionPolicy::new(500, 131_072);
     start_hub(&cfg).expect("hub")
 }
 
@@ -228,8 +226,8 @@ fn verify_cache_paging_and_rollover(dir: &Path, proxy: &FaultProxy, cache_db: &P
     wait_until("durable replay b", || term_has(&mut mir_bravo, "SHUTDOWN-DURABLE-OK"));
     let _ = sub2.request_scrollback_page("node-a", "pa-1", ep, base_before, 30);
     wait_until("paged term", || term_has(&mut mir_alpha, "a-row-00"));
-    let full_a = |m: PanelMirrorState| m.base_line_no() == 0 && m_cnt(&m, "a-row-00") > 0;
-    assert!(sub2.panel_mirror("node-a", "pa-1").is_some_and(full_a));
+    let m1 = sub2.panel_mirror("node-a", "pa-1").expect("paged");
+    assert!(m1.base_line_no() == 0 && m_cnt(&m1, "a-row-00") > 0);
     proxy.set_down(true);
     wait_until("sub2 off", || !sub2.is_online());
     (0..65).for_each(|_| mir_alpha.write_input(b"z"));
@@ -244,10 +242,9 @@ fn verify_cache_paging_and_rollover(dir: &Path, proxy: &FaultProxy, cache_db: &P
     let mut term_roll = attach_new(&sub3, "node-a", "pa-1");
     assert!(term_has(&mut term_roll, "a-row-00"));
     proxy.set_down(false);
-    let wiped = |s: &SyncSubscriber| {
-        s.is_online() && s.panel_mirror("node-a", "pa-1").is_none() && s.input_records().is_empty()
-    };
-    wait_until("rollover", || wiped(&sub3));
+    let rolled = || sub3.is_online() && sub3.panel_mirror("node-a", "pa-1").is_none();
+    wait_until("rollover", rolled);
+    assert_eq!(sub3.input_records().len(), 0);
     term_roll.write_input(b"x");
     assert!(sub3.last_input_error().is_some());
     wait_until("rollover term", || !term_has(&mut term_roll, "a-row-00"));
