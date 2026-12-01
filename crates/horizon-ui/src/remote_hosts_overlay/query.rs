@@ -220,6 +220,8 @@ mod tests {
             | RemoteHostsOverlayAction::Cancelled
             | RemoteHostsOverlayAction::OpenTmux { .. }
             | RemoteHostsOverlayAction::PlaceWorkspace { .. }
+            | RemoteHostsOverlayAction::PinMachine { .. }
+            | RemoteHostsOverlayAction::RemoveMachine { .. }
             | RemoteHostsOverlayAction::SetDefaultWorkspace(_)
             | RemoteHostsOverlayAction::SaveShortcut { .. } => {
                 panic!("expected an open action")

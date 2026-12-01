@@ -58,6 +58,10 @@ impl HorizonApp {
                 default_workspace: self.template_config.remote_hosts.default_workspace_name(),
             },
         );
+        self.apply_remote_hosts_overlay_action(ctx, action);
+    }
+
+    fn apply_remote_hosts_overlay_action(&mut self, ctx: &egui::Context, action: RemoteHostsOverlayAction) {
         match action {
             RemoteHostsOverlayAction::None => {}
             RemoteHostsOverlayAction::Cancelled => {
@@ -92,6 +96,12 @@ impl HorizonApp {
             RemoteHostsOverlayAction::PlaceWorkspace { label, destination } => {
                 self.dismiss_remote_hosts_overlay(ctx);
                 self.place_workspace_from_overlay(ctx, label, &destination);
+            }
+            RemoteHostsOverlayAction::PinMachine { host, connection } => {
+                self.pin_registered_machine_async(ctx, &host, connection);
+            }
+            RemoteHostsOverlayAction::RemoveMachine { label } => {
+                self.remove_registered_machine_async(ctx, label);
             }
             RemoteHostsOverlayAction::SetDefaultWorkspace(name) => {
                 let notice = if self.set_remote_hosts_default_workspace(&name) {
@@ -241,11 +251,81 @@ impl HorizonApp {
         ctx.request_repaint();
     }
 
+    /// Pin a discovered remote host into `<horizon_home>/machines.json` on the
+    /// background coordination worker, refresh the live catalog, and update the
+    /// overlay notice without blocking the UI thread.
+    pub(in crate::app) fn pin_registered_machine_async(
+        &mut self,
+        ctx: &egui::Context,
+        host: &horizon_core::RemoteHost,
+        connection: horizon_core::SshConnection,
+    ) {
+        let patch = remote_host_to_machine_patch(host, connection);
+        if let Err(error) = horizon_core::machines_file::validate_registered_machine_patch(&patch) {
+            tracing::warn!(%error, label = %host.label, "cannot pin remote host with invalid machine fields");
+            if let Some(overlay) = self.remote_hosts_overlay.as_mut() {
+                overlay.set_notice(format!("Could not pin \"{}\": {error}", host.label));
+            }
+            return;
+        }
+        let label = host.label.clone();
+        let home = self.session_store.home().clone();
+        let ctx = ctx.clone();
+        self.browser_create_host.io.wake_with(&ctx);
+        self.browser_create_host.io.then(
+            move || {
+                let outcome =
+                    horizon_core::machines_file::upsert_registered_machine_patch(&home.machines_path(), &patch);
+                match outcome {
+                    Ok((_merged, machines)) => {
+                        let discovered = horizon_core::discover_remote_hosts_for_home(None, &home);
+                        Ok((machines, discovered))
+                    }
+                    Err(error) => Err(error.to_string()),
+                }
+            },
+            move |app, result| match result {
+                Some(Ok((_machines, Ok(catalog)))) => {
+                    app.apply_refreshed_remote_hosts_catalog(&ctx, catalog);
+                    if let Some(overlay) = app.remote_hosts_overlay.as_mut() {
+                        overlay.set_notice(format!("Pinned \"{label}\" to Machines"));
+                    }
+                }
+                Some(Ok((machines, Err(error)))) => {
+                    tracing::warn!(%error, "remote host discovery failed after pinning machine; updating registered machines in place");
+                    app.apply_registered_machines_fallback(&ctx, machines);
+                    if let Some(overlay) = app.remote_hosts_overlay.as_mut() {
+                        overlay.set_notice(format!("Pinned \"{label}\" to Machines"));
+                    }
+                }
+                Some(Err(error)) => {
+                    tracing::warn!(%error, "could not pin remote host to machines.json");
+                    if let Some(overlay) = app.remote_hosts_overlay.as_mut() {
+                        overlay.set_notice(format!("Could not pin \"{label}\": {error}"));
+                    }
+                    ctx.request_repaint();
+                }
+                None => {
+                    tracing::warn!("pin machine worker panicked");
+                }
+            },
+        );
+    }
+
     /// Remove a registered machine from `machines.json` on the background
     /// coordination worker and refresh the live catalog without UI-thread I/O.
     pub(in crate::app) fn remove_registered_machine_async(&mut self, ctx: &egui::Context, name: String) {
+        if let Err(error) = horizon_core::machines_file::validate_machine_name(&name) {
+            tracing::warn!(%error, %name, "cannot remove registered machine with invalid name");
+            if let Some(overlay) = self.remote_hosts_overlay.as_mut() {
+                overlay.set_notice(format!("Could not remove \"{name}\": {error}"));
+            }
+            return;
+        }
+        let label = name.clone();
         let home = self.session_store.home().clone();
         let ctx = ctx.clone();
+        self.browser_create_host.io.wake_with(&ctx);
         self.browser_create_host.io.then(
             move || {
                 let outcome = horizon_core::machines_file::remove_registered_machine(&home.machines_path(), &name);
@@ -260,13 +340,23 @@ impl HorizonApp {
             move |app, result| match result {
                 Some(Ok((_machines, Ok(catalog)))) => {
                     app.apply_refreshed_remote_hosts_catalog(&ctx, catalog);
+                    if let Some(overlay) = app.remote_hosts_overlay.as_mut() {
+                        overlay.set_notice(format!("Removed \"{label}\" from Machines"));
+                    }
                 }
                 Some(Ok((machines, Err(error)))) => {
                     tracing::warn!(%error, "remote host discovery failed after sidebar machine removal; updating registered machines in place");
                     app.apply_registered_machines_fallback(&ctx, machines);
+                    if let Some(overlay) = app.remote_hosts_overlay.as_mut() {
+                        overlay.set_notice(format!("Removed \"{label}\" from Machines"));
+                    }
                 }
                 Some(Err(error)) => {
                     tracing::warn!(%error, "could not remove registered machine from machines.json");
+                    if let Some(overlay) = app.remote_hosts_overlay.as_mut() {
+                        overlay.set_notice(format!("Could not remove \"{label}\": {error}"));
+                    }
+                    ctx.request_repaint();
                 }
                 None => {
                     tracing::warn!("sidebar machine removal worker panicked");
@@ -279,5 +369,30 @@ impl HorizonApp {
         if self.remote_hosts_overlay.take().is_some() {
             ctx.memory_mut(egui::Memory::stop_text_input);
         }
+    }
+}
+
+fn remote_host_to_machine_patch(
+    host: &horizon_core::RemoteHost,
+    connection: horizon_core::SshConnection,
+) -> horizon_core::machines_file::RegisteredMachinePatch {
+    let known_hosts_file = connection.extra_args.windows(2).find_map(|pair| {
+        (pair[0] == "-o")
+            .then(|| pair[1].strip_prefix("UserKnownHostsFile=").map(str::to_owned))
+            .flatten()
+    });
+    let facts = host.machine_facts.as_ref();
+    horizon_core::machines_file::RegisteredMachinePatch {
+        name: host.label.clone(),
+        host: connection.host,
+        user: connection.user,
+        port: connection.port,
+        identity_file: connection.identity_file,
+        known_hosts_file,
+        folder: host.default_folder.clone(),
+        provider: facts.and_then(|info| info.provider.clone()),
+        size: facts.and_then(|info| info.size.clone()),
+        place: facts.and_then(|info| info.place.clone()),
+        price_per_hour: facts.and_then(|info| info.price_per_hour.clone()),
     }
 }

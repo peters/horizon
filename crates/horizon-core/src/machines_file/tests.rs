@@ -1,10 +1,10 @@
 use std::path::Path;
 
 use super::{
-    MAX_REGISTERED_MACHINES, MachineFacts, RegisteredMachine, load_registered_machines, parse_registered_machines,
-    posix_quote, remove_registered_machine, save_registered_machines, upsert_registered_machine,
-    validate_local_ssh_path, validate_machine_name, validate_remote_folder, validate_session_name, validate_ssh_host,
-    validate_ssh_user,
+    MAX_REGISTERED_MACHINES, MachineFacts, RegisteredMachine, RegisteredMachinePatch, load_registered_machines,
+    merge_registered_machine, parse_registered_machines, posix_quote, remove_registered_machine,
+    save_registered_machines, upsert_registered_machine, upsert_registered_machine_patch, validate_local_ssh_path,
+    validate_machine_name, validate_remote_folder, validate_session_name, validate_ssh_host, validate_ssh_user,
 };
 
 fn sample_machine(name: &str, host: &str) -> RegisteredMachine {
@@ -326,4 +326,140 @@ fn load_and_write_enforce_private_regular_file_without_symlinks() {
     assert!(load_registered_machines(&through_link).is_err());
     assert!(save_registered_machines(&through_link, &[]).is_err());
     assert!(upsert_registered_machine(&through_link, sample_machine("box-3", "127.0.0.1")).is_err());
+}
+
+#[test]
+fn patch_upsert_preserves_omitted_fields_and_updates_specified_fields() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("machines.json");
+
+    let (inserted, list) = upsert_registered_machine_patch(
+        &path,
+        &RegisteredMachinePatch {
+            name: "gpu-box".to_owned(),
+            host: "203.0.113.10".to_owned(),
+            user: Some("root".to_owned()),
+            port: Some(22022),
+            identity_file: Some("~/.ssh/horizon-machine-gpu-box".to_owned()),
+            known_hosts_file: Some("~/.ssh/horizon-machine-gpu-box.known_hosts".to_owned()),
+            folder: Some(String::new()),
+            provider: Some("RunPod".to_owned()),
+            size: Some("NVIDIA A40".to_owned()),
+            place: Some("EU-SE-1".to_owned()),
+            price_per_hour: Some("$0.59/h".to_owned()),
+        },
+    )
+    .expect("initial patch insert");
+    assert_eq!(inserted.folder, None);
+    assert_eq!(list.len(), 1);
+
+    let (updated, after_partial) = upsert_registered_machine_patch(
+        &path,
+        &RegisteredMachinePatch {
+            name: "GPU-BOX".to_owned(),
+            host: "203.0.113.11".to_owned(),
+            user: None,
+            port: None,
+            identity_file: None,
+            known_hosts_file: None,
+            folder: Some("/workspace/repo".to_owned()),
+            provider: None,
+            size: None,
+            place: None,
+            price_per_hour: None,
+        },
+    )
+    .expect("partial update");
+    assert_eq!(after_partial.len(), 1);
+    assert_eq!(updated.name, "GPU-BOX");
+    assert_eq!(updated.host, "203.0.113.11");
+    assert_eq!(updated.user.as_deref(), Some("root"));
+    assert_eq!(updated.port, Some(22022));
+    assert_eq!(updated.identity_file.as_deref(), Some("~/.ssh/horizon-machine-gpu-box"));
+    assert_eq!(
+        updated.known_hosts_file.as_deref(),
+        Some("~/.ssh/horizon-machine-gpu-box.known_hosts")
+    );
+    assert_eq!(updated.folder.as_deref(), Some("/workspace/repo"));
+    assert_eq!(updated.provider.as_deref(), Some("RunPod"));
+    assert_eq!(updated.size.as_deref(), Some("NVIDIA A40"));
+    assert_eq!(updated.place.as_deref(), Some("EU-SE-1"));
+    assert_eq!(updated.price_per_hour.as_deref(), Some("$0.59/h"));
+}
+
+#[test]
+fn patch_upsert_clears_empty_strings_and_rejects_invalid_values() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join("machines.json");
+    upsert_registered_machine(&path, sample_machine("gpu-box", "203.0.113.11")).expect("seed");
+
+    let (cleared, _) = upsert_registered_machine_patch(
+        &path,
+        &RegisteredMachinePatch {
+            name: "gpu-box".to_owned(),
+            host: "203.0.113.11".to_owned(),
+            user: Some(String::new()),
+            port: None,
+            identity_file: Some(String::new()),
+            known_hosts_file: Some(String::new()),
+            folder: Some(String::new()),
+            provider: Some(String::new()),
+            size: Some(String::new()),
+            place: Some(String::new()),
+            price_per_hour: Some(String::new()),
+        },
+    )
+    .expect("clear optional string fields");
+    assert_eq!(cleared.user, None);
+    assert_eq!(cleared.port, Some(22022));
+    assert_eq!(cleared.identity_file, None);
+    assert_eq!(cleared.known_hosts_file, None);
+    assert_eq!(cleared.folder, None);
+    assert_eq!(cleared.provider, None);
+    assert_eq!(cleared.size, None);
+    assert_eq!(cleared.place, None);
+    assert_eq!(cleared.price_per_hour, None);
+    assert_eq!(
+        load_registered_machines(&path).expect("reload cleared"),
+        vec![cleared.clone()]
+    );
+
+    assert!(
+        merge_registered_machine(
+            Some(&cleared),
+            &RegisteredMachinePatch {
+                name: "gpu-box".to_owned(),
+                host: "203.0.113.11".to_owned(),
+                user: None,
+                port: None,
+                identity_file: None,
+                known_hosts_file: None,
+                folder: None,
+                provider: Some("   ".to_owned()),
+                size: None,
+                place: None,
+                price_per_hour: None,
+            },
+        )
+        .is_err()
+    );
+    assert!(
+        upsert_registered_machine_patch(
+            &path,
+            &RegisteredMachinePatch {
+                name: "gpu-box".to_owned(),
+                host: "203.0.113.11".to_owned(),
+                user: None,
+                port: Some(0),
+                identity_file: None,
+                known_hosts_file: None,
+                folder: None,
+                provider: None,
+                size: None,
+                place: None,
+                price_per_hour: None,
+            },
+        )
+        .is_err()
+    );
 }

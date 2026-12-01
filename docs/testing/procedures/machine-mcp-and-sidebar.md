@@ -12,14 +12,15 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure makes sure that the `machine` MCP tool registers, opens, lists,
-and removes remote machines, and that the sidebar **MACHINES** section updates
-live without a restart.
+This procedure makes sure that the `machine` MCP tool registers, partially
+updates, opens, lists, and removes remote machines. It also makes sure that the
+Remote Hosts overlay adds and removes machines and that the sidebar
+**MACHINES** section updates live without a restart.
 
 ## 2. Applicability
 
-- Candidate: a source build or release build with the `machine` MCP tool and
-  sidebar **MACHINES** section.
+- Candidate: a source build or release build with the `machine` MCP tool, the
+  Remote Hosts overlay, and the sidebar **MACHINES** section.
 - Platforms: Linux and macOS.
 - This procedure does not test: paid cloud machine creation with provider CLIs.
 
@@ -44,7 +45,20 @@ live without a restart.
    Result: `ssh` with the throwaway key connects to `127.0.0.1` without a
    password prompt.
 
-2. Start the candidate on the isolated desktop with `--ephemeral` and the
+2. Add the loopback host key to `<home>/.ssh/known_hosts`.
+
+   Result: `<home>/.ssh/known_hosts` holds the loopback `ed25519` host key.
+
+3. Write a `dev-box` host entry in `<home>/.ssh/config` for `127.0.0.1`, the
+   loopback `sshd` port, and the throwaway key.
+
+   Result: `ssh dev-box` connects to `127.0.0.1` without a prompt.
+
+4. Start a detached `tmux` session named `dev_1` over `ssh dev-box`.
+
+   Result: `tmux list-sessions` on the loopback host shows `dev_1`.
+
+5. Start the candidate on the isolated desktop with `--ephemeral` and the
    private home.
 
    Result: The candidate window opens with no **MACHINES** section in the
@@ -52,7 +66,7 @@ live without a restart.
 
 ## 6. Tasks
 
-### 6.1 SET — Register `gpu-box` through `machine` MCP
+### 6.1 SET — Register and partially update `gpu-box` through `machine` MCP
 
 1. Call the `machine` MCP tool on `<candidate> --browser-mcp` with the private
    home and `operation: "set"` for `gpu-box` (`NVIDIA A40`, `EU-SE-1`,
@@ -67,7 +81,13 @@ live without a restart.
    **MACHINES** with count `1`, `gpu-box`, `NVIDIA A40 · EU-SE-1`, `$0.59/h`,
    and a muted outline status dot.
 
-### 6.2 OPEN — Open a live SSH `tmux` panel and check status dot
+3. Call `machine` with `operation: "set"`, `name: "gpu-box"`, loopback `host`,
+   `folder: "/tmp"`, and `price_per_hour: ""`.
+
+   Result: The tool returns `ok: true`, clears `price_per_hour`, sets `folder`
+   to `/tmp`, and keeps `identity_file`, `port`, and `NVIDIA A40 · EU-SE-1`.
+
+### 6.2 OPEN — Open a live SSH `tmux` panel and override `folder`
 
 1. Call the `machine` MCP tool with `operation: "open"` and `name: "gpu-box"`.
 
@@ -83,7 +103,41 @@ live without a restart.
 
    Result: The tool returns the same `panel_id` and opens no second panel.
 
-### 6.3 MENU — Inspect sidebar context menu and workspace placement
+4. Call `machine` with `operation: "open"`, `name: "gpu-box"`, and
+   `folder: "/var/tmp"`.
+
+   Result: A second SSH `tmux` panel opens in `/var/tmp`, and
+   `<home>/machines.json` still keeps `folder` set to `/tmp`.
+
+### 6.3 OVERLAY — Add and remove `dev-box` from the Remote Hosts overlay
+
+1. Open the Remote Hosts overlay.
+
+   Result: The Remote Hosts overlay lists `dev-box` from `<home>/.ssh/config`.
+
+2. Right-click the `dev-box` row.
+
+   Result: The context menu shows **Pin to Machines**.
+
+3. Click **Pin to Machines**.
+
+   Result: The header shows `Pinned "dev-box" to Machines`, and the sidebar
+   **MACHINES** section adds `dev-box` with watched session `dev_1`.
+
+4. Right-click the `dev-box` row in the Remote Hosts overlay.
+
+   Result: The context menu shows **Remove from Machines**.
+
+5. Click **Remove from Machines**.
+
+   Result: The header shows `Removed "dev-box" from Machines`, and `dev-box`
+   leaves the sidebar **MACHINES** section and `<home>/machines.json`.
+
+6. Press `Escape`.
+
+   Result: The Remote Hosts overlay closes.
+
+### 6.4 MENU — Inspect sidebar context menu and workspace placement
 
 1. Right-click the `gpu-box` row in the sidebar.
 
@@ -95,7 +149,7 @@ live without a restart.
 
    Result: The active workspace row in the sidebar shows `gpu-box`.
 
-### 6.4 REMOVE — Remove `gpu-box` live through `machine` MCP
+### 6.5 REMOVE — Remove `gpu-box` live through `machine` MCP
 
 1. Call the `machine` MCP tool with `operation: "remove"` and
    `name: "gpu-box"`.
@@ -111,12 +165,15 @@ live without a restart.
 
 ## 7. Pass criteria
 
-- 6.1 shows **MACHINES** live in the sidebar with `gpu-box`,
-  `NVIDIA A40 · EU-SE-1`, and `$0.59/h` without a restart or manual refresh.
-- 6.2 opens a live SSH `tmux` panel with a green status dot on `gpu-box` and
-  focuses the same panel on a repeat `open` call.
-- 6.3 shows all five menu actions and places the active workspace on `gpu-box`.
-- 6.4 removes `gpu-box` live from both the sidebar and `<home>/machines.json`.
+- 6.1 shows **MACHINES** live in the sidebar, keeps omitted fields on a partial
+  `set` call, and clears `price_per_hour` when set to `""`.
+- 6.2 opens a live SSH `tmux` panel, focuses the same panel on a repeat `open`
+  call, and opens a new panel in `/var/tmp` when `folder` is set while
+  `<home>/machines.json` stays unchanged.
+- 6.3 adds `dev-box` through **Pin to Machines** with live watched `tmux`
+  session `dev_1` and removes it through **Remove from Machines**.
+- 6.4 shows all five menu actions and places the active workspace on `gpu-box`.
+- 6.5 removes `gpu-box` live from both the sidebar and `<home>/machines.json`.
 
 ## 8. Cleanup
 

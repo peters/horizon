@@ -17,8 +17,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
 use crate::machines_file::{
-    RegisteredMachine, load_registered_machines, remove_registered_machine, upsert_registered_machine,
-    validate_machine_name, validate_registered_machine, validate_session_name,
+    RegisteredMachine, RegisteredMachinePatch, load_registered_machines, remove_registered_machine,
+    upsert_registered_machine_patch, validate_machine_name, validate_registered_machine_patch, validate_remote_folder,
+    validate_session_name,
 };
 use crate::panel::PanelKind;
 
@@ -78,7 +79,11 @@ impl MachinePanelPreset {
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 #[schemars(extend("type" = "object"))]
 pub enum MachineOperation {
-    /// Register or update a machine in `<horizon_home>/machines.json`.
+    /// Register or partially update a machine in `<horizon_home>/machines.json`.
+    ///
+    /// On an existing machine (case-insensitive `name` match), omitted optional
+    /// fields keep their stored values and empty strings (`""`) clear optional
+    /// string fields to `None`.
     Set {
         name: String,
         host: String,
@@ -113,6 +118,8 @@ pub enum MachineOperation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         preset: Option<MachinePanelPreset>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         place_workspace: Option<bool>,
     },
 }
@@ -129,9 +136,9 @@ impl MachineOperation {
         }
     }
 
-    /// Build a [`RegisteredMachine`] from a `Set` operation.
+    /// Build a [`RegisteredMachinePatch`] from a `Set` operation.
     #[must_use]
-    pub fn to_registered_machine(&self) -> Option<RegisteredMachine> {
+    pub fn to_machine_patch(&self) -> Option<RegisteredMachinePatch> {
         match self {
             Self::Set {
                 name,
@@ -145,7 +152,7 @@ impl MachineOperation {
                 size,
                 place,
                 price_per_hour,
-            } => Some(RegisteredMachine {
+            } => Some(RegisteredMachinePatch {
                 name: name.clone(),
                 host: host.clone(),
                 user: user.clone(),
@@ -170,8 +177,8 @@ impl MachineOperation {
     pub fn validate(&self) -> crate::Result<()> {
         match self {
             Self::Set { .. } => {
-                if let Some(machine) = self.to_registered_machine() {
-                    let _ = validate_registered_machine(&machine)?;
+                if let Some(patch) = self.to_machine_patch() {
+                    let _ = validate_registered_machine_patch(&patch)?;
                 }
                 Ok(())
             }
@@ -180,10 +187,15 @@ impl MachineOperation {
                 Ok(())
             }
             Self::List => Ok(()),
-            Self::Open { name, session, .. } => {
+            Self::Open {
+                name, session, folder, ..
+            } => {
                 let _ = validate_machine_name(name)?;
                 if let Some(session_name) = session.as_deref() {
                     let _ = validate_session_name(session_name)?;
+                }
+                if let Some(remote_folder) = folder.as_deref() {
+                    let _ = validate_remote_folder(remote_folder)?;
                 }
                 Ok(())
             }
@@ -303,17 +315,14 @@ pub fn execute_machines_file_operation(
 ) -> MachineOutcome {
     match operation {
         MachineOperation::Set { .. } => {
-            let Some(raw) = operation.to_registered_machine() else {
+            let Some(patch) = operation.to_machine_patch() else {
                 return MachineOutcome::failed("set", "invalid_input", "missing machine payload", live_host_notified);
             };
-            let validated = match validate_registered_machine(&raw) {
-                Ok(machine) => machine,
-                Err(error) => {
-                    return MachineOutcome::failed("set", "invalid_input", error.to_string(), live_host_notified);
-                }
-            };
-            match upsert_registered_machine(machines_path, validated.clone()) {
-                Ok(machines) => MachineOutcome::set_ok(validated, machines, live_host_notified),
+            if let Err(error) = validate_registered_machine_patch(&patch) {
+                return MachineOutcome::failed("set", "invalid_input", error.to_string(), live_host_notified);
+            }
+            match upsert_registered_machine_patch(machines_path, &patch) {
+                Ok((machine, machines)) => MachineOutcome::set_ok(machine, machines, live_host_notified),
                 Err(error) => MachineOutcome::failed("set", "storage_error", error.to_string(), live_host_notified),
             }
         }

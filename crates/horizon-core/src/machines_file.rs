@@ -320,8 +320,149 @@ pub fn save_registered_machines(path: &Path, machines: &[RegisteredMachine]) -> 
     write_private_machines_bytes(path, &encoded)
 }
 
-/// Atomically insert or update `machine` in `path`, returning the full
-/// validated list after saving.
+/// Partial update for inserting or updating a [`RegisteredMachine`].
+///
+/// Optional string fields set to `None` keep an existing entry's stored value
+/// (or default to `None` when inserting a new entry), while `Some("")` clears
+/// that field to `None`. `port: None` preserves an existing port; `Some(0)` is
+/// rejected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RegisteredMachinePatch {
+    pub name: String,
+    pub host: String,
+    pub user: Option<String>,
+    pub port: Option<u16>,
+    pub identity_file: Option<String>,
+    pub known_hosts_file: Option<String>,
+    pub folder: Option<String>,
+    pub provider: Option<String>,
+    pub size: Option<String>,
+    pub place: Option<String>,
+    pub price_per_hour: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PatchField {
+    Keep,
+    Clear,
+    Set(String),
+}
+
+impl PatchField {
+    fn apply(self, existing: Option<&str>) -> Option<String> {
+        match self {
+            Self::Keep => existing.map(str::to_owned),
+            Self::Clear => None,
+            Self::Set(value) => Some(value),
+        }
+    }
+}
+
+/// Validated representation of a [`RegisteredMachinePatch`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValidatedMachinePatch {
+    name: String,
+    host: String,
+    user: PatchField,
+    port: Option<u16>,
+    identity_file: PatchField,
+    known_hosts_file: PatchField,
+    folder: PatchField,
+    provider: PatchField,
+    size: PatchField,
+    place: PatchField,
+    price_per_hour: PatchField,
+}
+
+impl ValidatedMachinePatch {
+    #[must_use]
+    fn apply(self, existing: Option<&RegisteredMachine>) -> RegisteredMachine {
+        RegisteredMachine {
+            name: self.name,
+            host: self.host,
+            user: self.user.apply(existing.and_then(|machine| machine.user.as_deref())),
+            port: self.port.or_else(|| existing.and_then(|machine| machine.port)),
+            identity_file: self
+                .identity_file
+                .apply(existing.and_then(|machine| machine.identity_file.as_deref())),
+            known_hosts_file: self
+                .known_hosts_file
+                .apply(existing.and_then(|machine| machine.known_hosts_file.as_deref())),
+            folder: self
+                .folder
+                .apply(existing.and_then(|machine| machine.folder.as_deref())),
+            provider: self
+                .provider
+                .apply(existing.and_then(|machine| machine.provider.as_deref())),
+            size: self.size.apply(existing.and_then(|machine| machine.size.as_deref())),
+            place: self.place.apply(existing.and_then(|machine| machine.place.as_deref())),
+            price_per_hour: self
+                .price_per_hour
+                .apply(existing.and_then(|machine| machine.price_per_hour.as_deref())),
+        }
+    }
+}
+
+fn validate_patch_field(raw: Option<&str>, validate: impl FnOnce(&str) -> Result<String>) -> Result<PatchField> {
+    match raw {
+        None => Ok(PatchField::Keep),
+        Some("") => Ok(PatchField::Clear),
+        Some(value) => validate(value).map(PatchField::Set),
+    }
+}
+
+/// Validate a [`RegisteredMachinePatch`], allowing `Some("")` as a clear
+/// sentinel on optional string fields while enforcing every token validator on
+/// non-empty fields.
+///
+/// # Errors
+///
+/// Returns `Error::State` when `name`, `host`, `port: Some(0)`, or any
+/// non-empty optional field fails validation.
+pub fn validate_registered_machine_patch(patch: &RegisteredMachinePatch) -> Result<ValidatedMachinePatch> {
+    let name = validate_machine_name(&patch.name)?;
+    let host = validate_ssh_host(&patch.host)?;
+    if patch.port == Some(0) {
+        return Err(Error::State(format!("machine '{name}' has invalid port 0")));
+    }
+    Ok(ValidatedMachinePatch {
+        name,
+        host,
+        user: validate_patch_field(patch.user.as_deref(), validate_ssh_user)?,
+        port: patch.port,
+        identity_file: validate_patch_field(patch.identity_file.as_deref(), |value| {
+            validate_local_ssh_path(value, "identity_file")
+        })?,
+        known_hosts_file: validate_patch_field(patch.known_hosts_file.as_deref(), |value| {
+            validate_local_ssh_path(value, "known_hosts_file")
+        })?,
+        folder: validate_patch_field(patch.folder.as_deref(), validate_remote_folder)?,
+        provider: validate_patch_field(patch.provider.as_deref(), |value| validate_fact(value, "provider"))?,
+        size: validate_patch_field(patch.size.as_deref(), |value| validate_fact(value, "size"))?,
+        place: validate_patch_field(patch.place.as_deref(), |value| validate_fact(value, "place"))?,
+        price_per_hour: validate_patch_field(patch.price_per_hour.as_deref(), |value| {
+            validate_fact(value, "price_per_hour")
+        })?,
+    })
+}
+
+/// Validate `patch` and merge it onto `existing` (or create a fresh
+/// [`RegisteredMachine`] when `existing` is `None`).
+///
+/// # Errors
+///
+/// Returns `Error::State` if `patch` or the resulting [`RegisteredMachine`]
+/// fails validation.
+pub fn merge_registered_machine(
+    existing: Option<&RegisteredMachine>,
+    patch: &RegisteredMachinePatch,
+) -> Result<RegisteredMachine> {
+    let merged = validate_registered_machine_patch(patch)?.apply(existing);
+    validate_registered_machine(&merged)
+}
+
+/// Atomically insert or update `machine` in `machines_path`, returning the
+/// full validated list after saving.
 ///
 /// Matching is case-insensitive on `machine.name`; an existing match is
 /// replaced in place.
@@ -331,10 +472,17 @@ pub fn save_registered_machines(path: &Path, machines: &[RegisteredMachine]) -> 
 /// Returns an error if `machine` or an existing file fails validation, the list
 /// would exceed [`MAX_REGISTERED_MACHINES`] or [`MAX_MACHINES_FILE_BYTES`], or
 /// private file invariants or I/O fail.
-pub fn upsert_registered_machine(path: &Path, machine: RegisteredMachine) -> Result<Vec<RegisteredMachine>> {
-    let machine = validate_owned_registered_machine(machine)?;
-    let _lock = MachinesFileLock::acquire(path, true)?;
-    let mut machines = load_registered_machines(path)?;
+pub fn upsert_registered_machine(
+    machines_path: &Path,
+    mut machine: RegisteredMachine,
+) -> Result<Vec<RegisteredMachine>> {
+    let validated = validate_registered_machine(&machine)?;
+    machine.provider = validated.provider;
+    machine.size = validated.size;
+    machine.place = validated.place;
+    machine.price_per_hour = validated.price_per_hour;
+    let _lock = MachinesFileLock::acquire(machines_path, true)?;
+    let mut machines = load_registered_machines(machines_path)?;
     if let Some(existing) = machines
         .iter_mut()
         .find(|existing| existing.name.eq_ignore_ascii_case(&machine.name))
@@ -349,49 +497,49 @@ pub fn upsert_registered_machine(path: &Path, machine: RegisteredMachine) -> Res
         machines.push(machine);
     }
     let encoded = encode_registered_machines(&machines)?;
-    write_private_machines_bytes(path, &encoded)?;
+    write_private_machines_bytes(machines_path, &encoded)?;
     Ok(machines)
 }
 
-fn validate_owned_registered_machine(mut machine: RegisteredMachine) -> Result<RegisteredMachine> {
-    let _ = validate_machine_name(&machine.name)?;
-    let _ = validate_ssh_host(&machine.host)?;
-    if let Some(user) = machine.user.as_deref() {
-        let _ = validate_ssh_user(user)?;
-    }
-    if machine.port == Some(0) {
-        return Err(Error::State(format!("machine '{}' has invalid port 0", machine.name)));
-    }
-    if let Some(identity_file) = machine.identity_file.as_deref() {
-        let _ = validate_local_ssh_path(identity_file, "identity_file")?;
-    }
-    if let Some(known_hosts_file) = machine.known_hosts_file.as_deref() {
-        let _ = validate_local_ssh_path(known_hosts_file, "known_hosts_file")?;
-    }
-    if let Some(folder) = machine.folder.as_deref() {
-        let _ = validate_remote_folder(folder)?;
-    }
-    machine.provider = machine
-        .provider
-        .as_deref()
-        .map(|value| validate_fact(value, "provider"))
-        .transpose()?;
-    machine.size = machine
-        .size
-        .as_deref()
-        .map(|value| validate_fact(value, "size"))
-        .transpose()?;
-    machine.place = machine
-        .place
-        .as_deref()
-        .map(|value| validate_fact(value, "place"))
-        .transpose()?;
-    machine.price_per_hour = machine
-        .price_per_hour
-        .as_deref()
-        .map(|value| validate_fact(value, "price_per_hour"))
-        .transpose()?;
-    Ok(machine)
+/// Atomically insert or partially update a machine in `machines_path` using
+/// `patch`, returning `(merged_machine, all_machines)` after saving.
+///
+/// Matching is case-insensitive on `patch.name`. On an existing match, optional
+/// fields set to `None` keep their stored values and optional string fields set
+/// to `Some("")` clear to `None`.
+///
+/// # Errors
+///
+/// Returns an error if `patch` or an existing file fails validation, inserting
+/// a new machine would exceed [`MAX_REGISTERED_MACHINES`] or
+/// [`MAX_MACHINES_FILE_BYTES`], or private file invariants or I/O fail.
+pub fn upsert_registered_machine_patch(
+    machines_path: &Path,
+    patch: &RegisteredMachinePatch,
+) -> Result<(RegisteredMachine, Vec<RegisteredMachine>)> {
+    let validated = validate_registered_machine_patch(patch)?;
+    let _lock = MachinesFileLock::acquire(machines_path, true)?;
+    let mut machines = load_registered_machines(machines_path)?;
+    let merged = if let Some(existing) = machines
+        .iter_mut()
+        .find(|existing| existing.name.eq_ignore_ascii_case(&validated.name))
+    {
+        let merged = validated.apply(Some(existing));
+        *existing = merged.clone();
+        merged
+    } else {
+        if machines.len() >= MAX_REGISTERED_MACHINES {
+            return Err(Error::State(format!(
+                "machines.json already has {MAX_REGISTERED_MACHINES} machines (maximum {MAX_REGISTERED_MACHINES})"
+            )));
+        }
+        let merged = validated.apply(None);
+        machines.push(merged.clone());
+        merged
+    };
+    let encoded = encode_registered_machines(&machines)?;
+    write_private_machines_bytes(machines_path, &encoded)?;
+    Ok((merged, machines))
 }
 
 /// Atomically remove the machine named `name` (case-insensitive) from `path`,

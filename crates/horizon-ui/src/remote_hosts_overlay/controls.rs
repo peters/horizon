@@ -61,21 +61,32 @@ pub(super) enum RowMenuChoice {
     Open(RemoteConnectMode),
     OpenTmux(RemoteTmuxPreset),
     PlaceWorkspace,
+    /// Register this host in `machines.json` so it appears in the sidebar `Machines` section.
+    PinMachine,
+    /// Remove this host from `machines.json`.
+    RemoveMachine,
     /// Store the host as a preset so any workspace can add it later.
     SaveShortcut(RemoteConnectMode),
 }
 
 impl RowMenuChoice {
-    const ALL: [Self; 8] = [
-        Self::Open(RemoteConnectMode::Ssh),
-        Self::Open(RemoteConnectMode::Vnc),
-        Self::OpenTmux(RemoteTmuxPreset::Shell),
-        Self::OpenTmux(RemoteTmuxPreset::Claude),
-        Self::OpenTmux(RemoteTmuxPreset::Codex),
-        Self::PlaceWorkspace,
-        Self::SaveShortcut(RemoteConnectMode::Ssh),
-        Self::SaveShortcut(RemoteConnectMode::Vnc),
-    ];
+    pub(super) const fn choices(is_registered_machine: bool) -> [Self; 9] {
+        [
+            Self::Open(RemoteConnectMode::Ssh),
+            Self::Open(RemoteConnectMode::Vnc),
+            Self::OpenTmux(RemoteTmuxPreset::Shell),
+            Self::OpenTmux(RemoteTmuxPreset::Claude),
+            Self::OpenTmux(RemoteTmuxPreset::Codex),
+            Self::PlaceWorkspace,
+            if is_registered_machine {
+                Self::RemoveMachine
+            } else {
+                Self::PinMachine
+            },
+            Self::SaveShortcut(RemoteConnectMode::Ssh),
+            Self::SaveShortcut(RemoteConnectMode::Vnc),
+        ]
+    }
 
     pub(super) const fn label(self) -> &'static str {
         match self {
@@ -83,6 +94,8 @@ impl RowMenuChoice {
             Self::Open(RemoteConnectMode::Vnc) => "Open over VNC",
             Self::OpenTmux(preset) => preset.menu_label(),
             Self::PlaceWorkspace => "Place workspace here",
+            Self::PinMachine => "Pin to Machines",
+            Self::RemoveMachine => "Remove from Machines",
             Self::SaveShortcut(RemoteConnectMode::Ssh) => "Save SSH shortcut",
             Self::SaveShortcut(RemoteConnectMode::Vnc) => "Save VNC shortcut",
         }
@@ -93,6 +106,10 @@ impl RowMenuChoice {
             Self::Open(_) => "Opens in the workspace picked in the header",
             Self::OpenTmux(_) => "Opens a persistent tmux session on the host with auto-reconnect",
             Self::PlaceWorkspace => "Places the destination workspace on this machine so new panels open in tmux",
+            Self::PinMachine => {
+                "Adds this host to machines.json so it shows in the sidebar Machines section with live tmux watching (Alt+P)"
+            }
+            Self::RemoveMachine => "Removes this host from machines.json and stops watching its tmux sessions (Alt+P)",
             Self::SaveShortcut(_) => "Adds a preset; the command palette can then create it in any workspace",
         }
     }
@@ -120,7 +137,12 @@ fn show_card_popup<R>(
 
 /// The menu belongs to the whole row: a right click on the row background,
 /// the expand chevron or the body opens the same popup, anchored at the pointer.
-pub(super) fn render_row_menu(ui: &Ui, row: &Response, parts: &[&Response]) -> Option<RowMenuChoice> {
+pub(super) fn render_row_menu(
+    ui: &Ui,
+    row: &Response,
+    parts: &[&Response],
+    is_registered_machine: bool,
+) -> Option<RowMenuChoice> {
     let responses = std::iter::once(row).chain(parts.iter().copied());
     let open = if responses.clone().any(Response::secondary_clicked) {
         Some(egui::SetOpenCommand::Bool(true))
@@ -132,7 +154,7 @@ pub(super) fn render_row_menu(ui: &Ui, row: &Response, parts: &[&Response]) -> O
     let popup = Popup::context_menu(row).open_memory(open).width(ROW_MENU_WIDTH);
     show_card_popup(ui, popup, row.layer_id, |ui| {
         let mut picked = None;
-        for choice in RowMenuChoice::ALL {
+        for choice in RowMenuChoice::choices(is_registered_machine) {
             if matches!(
                 choice,
                 RowMenuChoice::OpenTmux(RemoteTmuxPreset::Shell) | RowMenuChoice::SaveShortcut(RemoteConnectMode::Ssh)
@@ -351,9 +373,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn row_menu_lists_open_tmux_place_and_save_for_both_modes() {
+    fn row_menu_lists_open_tmux_place_pin_or_remove_and_save_for_both_modes() {
         assert_eq!(
-            RowMenuChoice::ALL.map(RowMenuChoice::label),
+            RowMenuChoice::choices(false).map(RowMenuChoice::label),
             [
                 "Open over SSH",
                 "Open over VNC",
@@ -361,6 +383,21 @@ mod tests {
                 "Open Claude Code in tmux",
                 "Open Codex in tmux",
                 "Place workspace here",
+                "Pin to Machines",
+                "Save SSH shortcut",
+                "Save VNC shortcut",
+            ]
+        );
+        assert_eq!(
+            RowMenuChoice::choices(true).map(RowMenuChoice::label),
+            [
+                "Open over SSH",
+                "Open over VNC",
+                "Open tmux Shell",
+                "Open Claude Code in tmux",
+                "Open Codex in tmux",
+                "Place workspace here",
+                "Remove from Machines",
                 "Save SSH shortcut",
                 "Save VNC shortcut",
             ]

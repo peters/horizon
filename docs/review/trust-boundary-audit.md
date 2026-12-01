@@ -313,11 +313,15 @@ guarantee that the code gives, and what the code does not guarantee.
     key/known-hosts paths, remote folder, display facts, port, and `tmux`
     session names reject leading `-`, control/NUL bytes, option delimiters
     (`=`, `,`), `..` segments, and shell metacharacters with single-quote POSIX
-    escaping; `identity_file` pins `IdentitiesOnly=yes` and
+    escaping (`upsert_registered_machine_patch` preserves omitted optional
+    fields and clears `""` text fields to `None` before disk validation, and
+    `MachineOperation::Open` checks optional `folder` overrides and does not
+    write `<home>/machines.json`); `identity_file` pins `IdentitiesOnly=yes` and
     `IdentityAgent=none`; catalog discovery, `machines.json` I/O, IPC queue
-    claims/answers, sidebar removals, and bounded `SessionKill`
-    (`SESSION_KILL_TIMEOUT = 10` s, `MAX_INFLIGHT_SESSION_KILLS = 8`) run off
-    the UI thread.
+    claims/answers, sidebar and Remote Hosts overlay pin/remove actions
+    (`pin_registered_machine_async`, `remove_registered_machine_async`), and
+    bounded `SessionKill` (`SESSION_KILL_TIMEOUT = 10` s,
+    `MAX_INFLIGHT_SESSION_KILLS = 8`) run off the UI thread.
   - Does not guarantee: protection against another local process of the same OS
     user, behavior of the remote account's `tmux`/shell after SSH
     authentication, or remote `tmux` cleanup when the host is unreachable.

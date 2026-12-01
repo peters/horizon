@@ -686,3 +686,98 @@ fn open_remote_host_tmux_skips_session_numbers_held_by_moved_panels() {
 
     app.board.shutdown_terminal_panels();
 }
+
+#[test]
+fn pinning_and_removing_host_from_overlay_updates_machines_json_and_notice_off_ui_thread() {
+    use horizon_core::{RemoteHost, RemoteHostCatalog, RemoteHostSources, RemoteHostStatus};
+
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    let machines_path = app.session_store.home().machines_path();
+    assert!(!machines_path.exists());
+
+    let ssh_host = RemoteHost {
+        label: "dev-box".into(),
+        ssh_connection: SshConnection {
+            host: "127.0.0.1".into(),
+            port: Some(2222),
+            user: Some("ubuntu".into()),
+            identity_file: Some("~/.ssh/dev_ed25519".into()),
+            ..SshConnection::default()
+        },
+        sources: RemoteHostSources {
+            ssh_config: true,
+            tailscale: false,
+            machines_file: false,
+        },
+        status: RemoteHostStatus::Unknown,
+        last_seen_secs: None,
+        os: None,
+        hostname: None,
+        tags: Vec::new(),
+        ips: Vec::new(),
+        default_folder: None,
+        machine_facts: None,
+    };
+    app.remote_hosts_catalog = RemoteHostCatalog {
+        hosts: vec![ssh_host.clone()],
+        refreshed_at: None,
+    };
+    app.remote_hosts_refresh_in_flight = true;
+    app.toggle_remote_hosts_overlay(&ctx);
+
+    // Invalid user override (-bad) is rejected synchronously without writing machines.json.
+    let mut bad_conn = ssh_host.ssh_connection.clone();
+    bad_conn.user = Some("-bad".into());
+    app.pin_registered_machine_async(&ctx, &ssh_host, bad_conn);
+    assert!(!machines_path.exists());
+
+    // Valid pin writes machines.json off-thread, refreshes live catalog, and sets notice.
+    let mut override_conn = ssh_host.ssh_connection.clone();
+    override_conn.user = Some("ops".into());
+    app.pin_registered_machine_async(&ctx, &ssh_host, override_conn);
+    app.settle_browser_host_io();
+
+    let stored = horizon_core::machines_file::load_registered_machines(&machines_path).expect("load machines.json");
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].name, "dev-box");
+    assert_eq!(stored[0].host, "127.0.0.1");
+    assert_eq!(stored[0].user.as_deref(), Some("ops"));
+    assert_eq!(stored[0].port, Some(2222));
+    assert_eq!(stored[0].identity_file.as_deref(), Some("~/.ssh/dev_ed25519"));
+    let pinned_in_catalog = app.remote_hosts_catalog.find("dev-box").expect("pinned in catalog");
+    assert!(pinned_in_catalog.sources.machines_file);
+    let _ = crate::app::test_support::run_app_frame_with_input(
+        &ctx,
+        &mut app,
+        crate::app::test_support::raw_input([1400.0, 900.0], None),
+    );
+    let pinned_out = crate::app::test_support::run_app_frame_with_input(
+        &ctx,
+        &mut app,
+        crate::app::test_support::raw_input([1400.0, 900.0], None),
+    );
+    assert!(
+        format!("{:?}", pinned_out.shapes).contains("Pinned \\\"dev-box\\\" to Machines")
+            || format!("{:?}", pinned_out.shapes).contains("Pinned \"dev-box\" to Machines")
+    );
+
+    // Unpinning removes dev-box from machines.json off-thread and refreshes the catalog.
+    app.remove_registered_machine_async(&ctx, "dev-box".into());
+    app.settle_browser_host_io();
+    let remaining = horizon_core::machines_file::load_registered_machines(&machines_path).expect("reload");
+    assert_eq!(remaining.len(), 0);
+    assert!(
+        app.remote_hosts_catalog
+            .find("dev-box")
+            .is_none_or(|h| !h.sources.machines_file)
+    );
+    let removed_out = crate::app::test_support::run_app_frame_with_input(
+        &ctx,
+        &mut app,
+        crate::app::test_support::raw_input([1400.0, 900.0], None),
+    );
+    assert!(
+        format!("{:?}", removed_out.shapes).contains("Removed \\\"dev-box\\\" from Machines")
+            || format!("{:?}", removed_out.shapes).contains("Removed \"dev-box\" from Machines")
+    );
+}
