@@ -48,6 +48,7 @@ documents that are not yet STE.
 | [sidebar-workspace-rows](procedures/sidebar-workspace-rows.md) | The workspace and panel rows of the sidebar | none |
 | [toolbar-menu](procedures/toolbar-menu.md) | The toolbar Menu | none |
 | [vnc-recording](procedures/vnc-recording.md) | Device panel video | none |
+| [welcome-page](procedures/welcome-page.md) | Empty-board Welcome start page, four action tiles, keyboard focus, and Pick up where you left off rows | none |
 
 ## Reports
 

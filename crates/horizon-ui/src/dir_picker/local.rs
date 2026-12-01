@@ -13,6 +13,7 @@ const DEBOUNCE_MS: u64 = 60;
 const ROW_HEIGHT: f32 = 34.0;
 
 pub enum DirPickerPurpose {
+    WorkspaceFolder,
     NewWorkspace {
         canvas_pos: [f32; 2],
         preset: PresetConfig,
@@ -99,9 +100,16 @@ impl DirPicker {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) const fn purpose(&self) -> Option<&DirPickerPurpose> {
+        self.selected_purpose.as_ref()
+    }
+
     fn heading(&self) -> &'static str {
         match &self.selected_purpose {
-            Some(DirPickerPurpose::NewWorkspace { .. }) => "Select workspace directory",
+            Some(DirPickerPurpose::WorkspaceFolder | DirPickerPurpose::NewWorkspace { .. }) => {
+                "Select workspace directory"
+            }
             Some(DirPickerPurpose::AddPanel { .. }) | None => "Select terminal directory",
         }
     }

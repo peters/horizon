@@ -430,3 +430,14 @@ host exits. Capture remains limited to fully visible, unobscured regions of the
 main Horizon render target. Runtime and build details are documented in
 [Linux casting](../casting.md).
 
+### Empty-board Welcome start page
+
+`horizon-ui::app::welcome` owns the empty-board start page (`welcome.rs` frame
+and tile rendering, `welcome/tiles.rs` copy, `welcome/art.rs` vector drawings,
+`welcome/layout.rs` column geometry, `welcome/cache.rs` cached wrapped-text
+metrics, `welcome/pickup.rs` **Pick up where you left off** section, and
+`welcome/frame.rs` off-UI-thread `PATH` probing and tile action dispatch).
+`WelcomeCache` caches wrapped layout metrics by canvas width, height, theme,
+pickup row count, and shortcut row count so an idle empty board performs zero
+per-frame text layout or filesystem I/O.
+

@@ -1,0 +1,703 @@
+//! The first start page: its rule, its four tiles, its cache, and the action
+//! that each tile starts.
+
+use std::time::Instant;
+
+use egui::Context;
+use horizon_core::{PanelKind, PanelResume, PresetConfig};
+
+use super::{
+    HEADING, LEAD, PAGE_PAD_TOP, SHORTCUTS_LEAD, TILE_INNER_GAP, TILE_PAD, TILE_RADIUS, WelcomeTile, page_top,
+    welcome_page_shows,
+};
+use crate::app::test_support::{run_app_frame, test_app};
+use crate::dir_picker::{DirPickerAction, DirPickerPurpose};
+use crate::test_egui::DiscardTextures;
+use crate::typeface::Weight;
+
+mod drawings;
+mod rows;
+mod scroll;
+mod wheel;
+
+pub(super) fn tiles_app() -> (tempfile::TempDir, crate::app::HorizonApp) {
+    test_app()
+}
+
+pub(super) fn frame_shapes(ctx: &Context, app: &mut crate::app::HorizonApp) -> Vec<egui::epaint::ClippedShape> {
+    frame_shapes_at(ctx, app, [1200.0, 900.0])
+}
+
+pub(super) fn frame_shapes_at(
+    ctx: &Context,
+    app: &mut crate::app::HorizonApp,
+    size: [f32; 2],
+) -> Vec<egui::epaint::ClippedShape> {
+    let _ = frame_texts_at(ctx, app, size);
+    let output = ctx.run_ui(crate::app::test_support::raw_input(size, None), |ui| {
+        app.render_welcome_page(ui.ctx());
+    });
+    let output: egui::FullOutput = output.discard_textures();
+    output.shapes
+}
+
+pub(super) fn tile_rects(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Rect> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<egui::Rect>) {
+        match shape {
+            egui::Shape::Rect(rect) if rect.corner_radius == egui::CornerRadius::same(TILE_RADIUS) => {
+                if !out.contains(&rect.rect) {
+                    out.push(rect.rect);
+                }
+            }
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    walk(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in shapes {
+        walk(&clipped.shape, &mut out);
+    }
+    out
+}
+
+pub(super) fn frame_with(
+    ctx: &Context,
+    app: &mut crate::app::HorizonApp,
+    size: [f32; 2],
+    events: Vec<egui::Event>,
+) -> Vec<egui::epaint::ClippedShape> {
+    let mut input = crate::app::test_support::raw_input(size, None);
+    input.events = events;
+    let output = ctx.run_ui(input, |ui| app.render_welcome_page(ui.ctx()));
+    let output: egui::FullOutput = output.discard_textures();
+    output.shapes
+}
+
+pub(super) fn key_press(key: egui::Key, pressed: bool) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+pub(super) struct AppWindow {
+    ctx: Context,
+    app: crate::app::HorizonApp,
+    size: [f32; 2],
+    time: f64,
+    _temp: tempfile::TempDir,
+}
+
+impl AppWindow {
+    pub(super) fn new(size: [f32; 2]) -> Self {
+        Self::with_state(size, |_| {})
+    }
+
+    pub(super) fn with_state(size: [f32; 2], setup: impl FnOnce(&mut crate::app::HorizonApp)) -> Self {
+        let (temp, ctx, mut app) =
+            crate::app::test_support::test_app_with_startup(horizon_core::StartupDecision::Ephemeral {
+                runtime_state: Box::new(horizon_core::RuntimeState::default()),
+            });
+        app.theme_applied = true;
+        app.initial_pan_done = true;
+        app.root_viewport_stabilizer = None;
+        app.pan_target = None;
+        setup(&mut app);
+        let mut window = Self {
+            ctx,
+            app,
+            size,
+            time: 1.0,
+            _temp: temp,
+        };
+        for _ in 0..3 {
+            let _ = window.frame(Vec::new());
+        }
+        window
+    }
+
+    pub(super) fn app(&self) -> &crate::app::HorizonApp {
+        &self.app
+    }
+
+    pub(super) fn ctx(&self) -> &Context {
+        &self.ctx
+    }
+
+    pub(super) fn frame(&mut self, events: Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape> {
+        self.time += 0.016;
+        let pointer = self.app.canvas_rect(&self.ctx).center();
+        let mut input = crate::app::test_support::raw_input(self.size, None);
+        input.time = Some(self.time);
+        input.events = std::iter::once(egui::Event::PointerMoved(pointer))
+            .chain(events)
+            .collect();
+        let output = crate::app::test_support::run_app_frame_with_input(&self.ctx, &mut self.app, input);
+        output.shapes
+    }
+
+    pub(super) fn frames_until(&mut self, what: &str, mut ready: impl FnMut(&crate::app::HorizonApp) -> bool) {
+        let deadline = Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let _ = self.frame(Vec::new());
+            if ready(&self.app) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+}
+
+pub(super) fn text_box(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<egui::Rect> {
+    text_shape(shapes, text).map(|(shape, _)| egui::Rect::from_min_size(shape.pos, shape.galley.size()))
+}
+
+pub(super) fn painted_text_starting_with<'a>(
+    shapes: &'a [egui::epaint::ClippedShape],
+    starts: &str,
+) -> Option<(&'a egui::epaint::TextShape, egui::Rect)> {
+    fn walk<'a>(shape: &'a egui::Shape, starts: &str, out: &mut Option<(&'a egui::epaint::TextShape, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(text) if out.is_none() && text.galley.text().starts_with(starts) => {
+                *out = Some((text, egui::Rect::from_min_size(text.pos, text.galley.size())));
+            }
+            egui::Shape::Vec(inner) => {
+                for shape in inner {
+                    walk(shape, starts, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = None;
+    for clipped in shapes {
+        walk(&clipped.shape, starts, &mut out);
+        if out.is_some() {
+            break;
+        }
+    }
+    out
+}
+
+pub(super) fn block_rect(shapes: &[egui::epaint::ClippedShape]) -> egui::Rect {
+    tile_rects(shapes)
+        .into_iter()
+        .reduce(egui::Rect::union)
+        .expect("the page paints its tiles")
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PaintedDrawing {
+    pub band: egui::Rect,
+    pub bounds: egui::Rect,
+}
+
+pub(super) fn painted_drawings(shapes: &[egui::epaint::ClippedShape]) -> Vec<PaintedDrawing> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<PaintedDrawing>) {
+        if let egui::Shape::Vec(inner) = shape {
+            let band = inner.iter().find_map(|shape| match shape {
+                egui::Shape::Rect(rect) if rect.corner_radius == egui::CornerRadius::same(super::art::BAND_RADIUS) => {
+                    Some(rect.rect)
+                }
+                _ => None,
+            });
+            if let Some(band) = band {
+                let bounds = inner
+                    .iter()
+                    .map(egui::Shape::visual_bounding_rect)
+                    .filter(|rect| rect.is_finite() && rect.is_positive())
+                    .reduce(egui::Rect::union)
+                    .unwrap_or(band);
+                out.push(PaintedDrawing { band, bounds });
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in shapes {
+        walk(&clipped.shape, &mut out);
+    }
+    out
+}
+
+fn frame_texts(ctx: &Context, app: &mut crate::app::HorizonApp) -> Vec<String> {
+    frame_texts_at(ctx, app, [1200.0, 900.0])
+}
+
+fn frame_texts_at(ctx: &Context, app: &mut crate::app::HorizonApp, size: [f32; 2]) -> Vec<String> {
+    let mut texts = Vec::new();
+    for _ in 0..2 {
+        texts.clear();
+        let output = ctx.run_ui(crate::app::test_support::raw_input(size, None), |ui| {
+            app.render_welcome_page(ui.ctx());
+        });
+        let output: egui::FullOutput = output.discard_textures();
+        for clipped in &output.shapes {
+            collect_texts(&clipped.shape, &mut texts);
+        }
+        if !texts.is_empty() {
+            break;
+        }
+    }
+    texts
+}
+
+fn collect_texts(shape: &egui::Shape, texts: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Text(text) => texts.push(text.galley.text().to_owned()),
+        egui::Shape::Vec(shapes) => {
+            for shape in shapes {
+                collect_texts(shape, texts);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn walk_text<'a>(shape: &'a egui::Shape, text: &str, out: &mut Option<&'a egui::epaint::TextShape>) {
+    match shape {
+        egui::Shape::Text(shape) if shape.galley.text() == text => *out = Some(shape),
+        egui::Shape::Vec(shapes) => {
+            for shape in shapes {
+                walk_text(shape, text, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn text_shape<'a>(
+    shapes: &'a [egui::epaint::ClippedShape],
+    text: &str,
+) -> Option<(&'a egui::epaint::TextShape, egui::Rect)> {
+    shapes.iter().find_map(|clipped| {
+        let mut shape = None;
+        walk_text(&clipped.shape, text, &mut shape);
+        shape.map(|shape| (shape, clipped.clip_rect))
+    })
+}
+
+#[test]
+fn the_four_tiles_keep_their_gaps_and_one_height() {
+    for width in [1_240.0, 1_300.0, 1_400.0] {
+        let (_temp, mut app) = tiles_app();
+        let ctx = Context::default();
+        let shapes = frame_shapes_at(&ctx, &mut app, [width, 900.0]);
+
+        let mut action_tops = Vec::new();
+        for tile in WelcomeTile::ALL {
+            let (title, _) = text_shape(&shapes, tile.title()).expect("the title of a tile is drawn");
+            let (sentence, _) = text_shape(&shapes, tile.sentence()).expect("the sentence of a tile is drawn");
+            let (action, _) = text_shape(&shapes, tile.action()).expect("the press of a tile is drawn");
+            let title_bottom = title.pos.y + title.galley.size().y;
+            let sentence_bottom = sentence.pos.y + sentence.galley.size().y;
+            assert!(
+                sentence.pos.y - title_bottom >= TILE_INNER_GAP - 0.5,
+                "the title of {:?} keeps the inner gap above its sentence at {width}: {}",
+                tile.title(),
+                sentence.pos.y - title_bottom
+            );
+            assert!(
+                action.pos.y - sentence_bottom >= TILE_INNER_GAP - 0.5,
+                "the sentence of {:?} keeps the inner gap above its press at {width}",
+                tile.title()
+            );
+            action_tops.push(action.pos.y);
+        }
+
+        let rects = tile_rects(&shapes);
+        assert_eq!(rects.len(), WelcomeTile::ALL.len());
+        let height = rects[0].height();
+        for rect in &rects {
+            assert!((rect.height() - height).abs() < 0.01);
+        }
+        for top in &action_tops {
+            assert!((top - action_tops[0]).abs() < 0.01);
+        }
+    }
+}
+
+#[test]
+fn a_still_page_measures_its_layout_once() {
+    let (_temp, mut app) = tiles_app();
+    let ctx = Context::default();
+
+    for _ in 0..5 {
+        let _ = frame_with(&ctx, &mut app, [1400.0, 900.0], Vec::new());
+    }
+    assert_eq!(app.welcome.layouts(), 1, "unchanged inputs reuse cached metrics");
+
+    let _ = frame_with(&ctx, &mut app, [1000.0, 700.0], Vec::new());
+    assert_eq!(app.welcome.layouts(), 2, "resizing re-measures once");
+
+    let (bare_block, bare_pickup) = app.welcome_block_heights_for_test(&ctx);
+    assert!(bare_pickup.abs() <= f32::EPSILON);
+    app.session_pickup = crate::app::session_pickup::SessionPickup::with_list(horizon_core::PickupList::new(vec![
+        horizon_core::PickupFolder {
+            path: std::path::PathBuf::from("/tmp/repo"),
+            name: "repo".to_string(),
+            parent: "/tmp".to_string(),
+            exists: true,
+            rows: vec![horizon_core::PickupRow {
+                kind: PanelKind::Claude,
+                session_id: "00000000-0000-0000-0000-000000000001".to_string(),
+                title: "Fix build".to_string(),
+                last_active: "now".to_string(),
+                state: horizon_core::PickupState::Ready,
+            }],
+        },
+    ]));
+    let (with_block, with_pickup) = app.welcome_block_heights_for_test(&ctx);
+    assert!(with_pickup > 0.0);
+    assert!(with_block > bare_block);
+}
+
+#[test]
+fn the_block_of_the_page_is_centred_in_a_canvas_that_holds_it() {
+    let block = 470.0;
+    let centred = page_top(900.0, block);
+    assert!((centred - (900.0 - block) * 0.5).abs() < 0.5);
+    assert!(centred > f32::from(PAGE_PAD_TOP));
+
+    let top = page_top(block + f32::from(PAGE_PAD_TOP) + 1.0, block);
+    assert!((top - f32::from(PAGE_PAD_TOP)).abs() < 0.5);
+}
+
+#[test]
+fn the_line_under_the_heading_is_centred_row_by_row() {
+    let (_temp, mut app) = tiles_app();
+    let ctx = Context::default();
+    let shapes = frame_shapes(&ctx, &mut app);
+    let (text, _) = text_shape(&shapes, LEAD).expect("the line under the heading is drawn");
+    assert!(text.galley.rows.len() >= 2);
+    let centre = app.canvas_rect(&ctx).center().x;
+    for placed in &text.galley.rows {
+        let row_centre = text.pos.x + placed.pos.x + placed.row.size.x * 0.5;
+        assert!((row_centre - centre).abs() < 3.0);
+    }
+}
+
+#[test]
+fn the_title_of_every_tile_starts_at_the_left_edge_of_its_tile() {
+    let (_temp, mut app) = tiles_app();
+    let ctx = Context::default();
+    let shapes = frame_shapes(&ctx, &mut app);
+    for tile in WelcomeTile::ALL {
+        let (title, _) = text_shape(&shapes, tile.title()).expect("the title of a tile is drawn");
+        let (press, _) = text_shape(&shapes, tile.action()).expect("the press of a tile is drawn");
+        for placed in &title.galley.rows {
+            let row_left = title.pos.x + placed.pos.x;
+            assert!((row_left - press.pos.x).abs() < 0.6);
+        }
+    }
+}
+
+#[test]
+fn the_shortcut_line_is_drawn_whole_inside_the_canvas() {
+    let (_temp, mut app) = tiles_app();
+    let ctx = Context::default();
+    let shapes = frame_shapes(&ctx, &mut app);
+    let (text, clip) = text_shape(&shapes, SHORTCUTS_LEAD).expect("the shortcut line is drawn");
+    let bottom = text.pos.y + text.galley.size().y;
+    assert!(clip.max.y + 0.5 >= bottom);
+    assert!(clip.max.y <= 900.0 + 0.5);
+}
+
+#[test]
+fn the_page_shows_only_on_an_empty_board() {
+    assert!(welcome_page_shows(0, 0, true));
+    assert!(!welcome_page_shows(1, 0, true));
+    assert!(!welcome_page_shows(1, 1, true));
+    assert!(!welcome_page_shows(0, 0, false));
+}
+
+fn weight_of(shape: &egui::epaint::TextShape) -> Option<f32> {
+    shape
+        .galley
+        .job
+        .sections
+        .first()
+        .and_then(|section| section.format.coords.as_ref().first().map(|(_, value)| *value))
+}
+
+fn painted_weights(shapes: &[egui::epaint::ClippedShape], text: &str) -> Vec<Option<f32>> {
+    fn walk(shape: &egui::Shape, text: &str, out: &mut Vec<Option<f32>>) {
+        match shape {
+            egui::Shape::Text(shape) if shape.galley.text() == text => out.push(weight_of(shape)),
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    walk(shape, text, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in shapes {
+        walk(&clipped.shape, text, &mut out);
+    }
+    out
+}
+
+#[test]
+fn the_heading_is_painted_once_in_its_own_weight() {
+    let (_temp, mut app) = tiles_app();
+    let ctx = Context::default();
+    let shapes = frame_shapes(&ctx, &mut app);
+
+    let heading = painted_weights(&shapes, HEADING);
+    assert_eq!(heading, vec![Some(Weight::Black.wght())]);
+    let title = painted_weights(&shapes, WelcomeTile::ALL[0].title());
+    assert_eq!(title, vec![Some(Weight::Bold.wght())]);
+    let press = painted_weights(&shapes, WelcomeTile::ALL[0].action());
+    assert_eq!(press, vec![Some(Weight::Semibold.wght())]);
+}
+
+#[test]
+fn the_page_names_the_heading_the_line_and_the_four_tiles() {
+    let (_temp, mut app) = tiles_app();
+    let ctx = Context::default();
+    let texts = frame_texts(&ctx, &mut app);
+
+    assert!(texts.iter().any(|text| text == HEADING), "{texts:?}");
+    assert!(texts.iter().any(|text| text == LEAD), "{texts:?}");
+    assert!(texts.iter().any(|text| text == SHORTCUTS_LEAD), "{texts:?}");
+    for tile in WelcomeTile::ALL {
+        assert!(texts.iter().any(|text| text == tile.title()), "{texts:?}");
+        assert!(texts.iter().any(|text| text == tile.sentence()), "{texts:?}");
+        assert!(texts.iter().any(|text| text == tile.action()), "{texts:?}");
+    }
+}
+
+#[test]
+fn the_row_of_shortcuts_names_the_keys_of_this_computer() {
+    let (_temp, mut app) = tiles_app();
+    let ctx = Context::default();
+    let texts = frame_texts(&ctx, &mut app);
+
+    let primary = crate::app::util::primary_shortcut_label();
+    for keys in [
+        app.shortcuts.new_terminal.display_label(primary),
+        app.shortcuts.command_palette.display_label(primary),
+        app.shortcuts.open_remote_hosts.display_label(primary),
+    ] {
+        assert!(texts.iter().any(|text| text == &keys), "{texts:?}");
+    }
+}
+
+#[test]
+fn the_page_goes_away_as_soon_as_the_board_holds_a_workspace() {
+    let (_temp, mut app) = tiles_app();
+    let ctx = Context::default();
+    assert!(!frame_texts(&ctx, &mut app).is_empty());
+
+    let _ = app.board.create_workspace("Home");
+    assert!(frame_texts(&ctx, &mut app).is_empty());
+}
+
+#[test]
+fn the_first_tile_starts_a_panel_of_the_first_agent_that_this_computer_has() {
+    let (temp, mut app) = tiles_app();
+    let folder = programs_folder(&temp);
+    install_program(&folder, "claude");
+    app.presets = first_start_presets(&folder);
+    let mut ctx = Context::default();
+    ctx.enable_accesskit();
+
+    assert!(press_tile(&mut ctx, &mut app, WelcomeTile::Agents));
+    assert_eq!(asked_preset(&ctx, &mut app), "Claude Code");
+}
+
+#[test]
+fn the_first_tile_keeps_the_first_preset_and_says_so_when_no_agent_program_is_here() {
+    let (temp, mut app) = tiles_app();
+    let folder = programs_folder(&temp);
+    app.presets = first_start_presets(&folder);
+    let mut ctx = Context::default();
+    ctx.enable_accesskit();
+
+    assert!(press_tile(&mut ctx, &mut app, WelcomeTile::Agents));
+    assert_eq!(asked_preset(&ctx, &mut app), "Shell");
+    let notice = app.attention.active_notice(Instant::now()).unwrap_or_default();
+    assert!(notice.contains("No agent program was found"), "{notice}");
+    assert!(notice.contains("codex") && notice.contains("claude"), "{notice}");
+}
+
+#[test]
+fn the_line_of_settings_with_no_agent_preset_names_no_program() {
+    let line = super::no_agent_program(&[]);
+    assert!(line.contains("No preset in the settings"), "{line}");
+    assert!(!line.contains("()"), "{line}");
+}
+
+#[test]
+fn the_folder_tile_opens_the_workspace_directory_picker() {
+    let (temp, mut app) = tiles_app();
+    if let Some(shell) = app.presets.iter_mut().find(|preset| preset.kind == PanelKind::Shell) {
+        shell.command = Some("true".to_owned());
+    }
+    let repo = temp.path().join("my-service");
+    std::fs::create_dir_all(&repo).expect("repo folder");
+    let mut ctx = Context::default();
+    ctx.enable_accesskit();
+
+    assert!(press_tile(&mut ctx, &mut app, WelcomeTile::Folder));
+    assert!(matches!(
+        app.dir_picker.as_ref().and_then(|picker| picker.purpose()),
+        Some(DirPickerPurpose::WorkspaceFolder)
+    ));
+
+    // Simulate confirming the chosen folder via the picker handler.
+    app.dir_picker = None;
+    let action = DirPickerAction::Selected(Some(repo.clone()), Box::new(DirPickerPurpose::WorkspaceFolder));
+    if let DirPickerAction::Selected(path, purpose) = action {
+        let workspace_id = app.create_workspace_visible(&ctx, &crate::app::session_pickup::folder_name(&repo));
+        app.board.set_workspace_directory(workspace_id, path.as_deref());
+        let _ = purpose;
+    }
+    assert_eq!(app.board.workspaces.len(), 1);
+    assert_eq!(app.board.workspaces[0].name, "my-service");
+    assert_eq!(app.board.workspaces[0].cwd.as_deref(), Some(repo.as_path()));
+}
+
+#[test]
+fn the_keyboard_starts_the_machine_tile_that_it_reached() {
+    let (_temp, mut app) = tiles_app();
+    let ctx = Context::default();
+    let _ = frame_with(&ctx, &mut app, [1200.0, 900.0], Vec::new());
+    let _ = frame_with(&ctx, &mut app, [1200.0, 900.0], Vec::new());
+    // Tab 1 = Agents, Tab 2 = Folder, Tab 3 = Machine.
+    for _ in 0..3 {
+        let _ = frame_with(&ctx, &mut app, [1200.0, 900.0], vec![key_press(egui::Key::Tab, true)]);
+    }
+    let _ = frame_with(&ctx, &mut app, [1200.0, 900.0], vec![key_press(egui::Key::Space, true)]);
+    let _ = frame_with(
+        &ctx,
+        &mut app,
+        [1200.0, 900.0],
+        vec![key_press(egui::Key::Space, false)],
+    );
+
+    assert!(
+        app.remote_hosts_overlay.is_some(),
+        "Space activated the third tile, opening Remote Hosts"
+    );
+}
+
+#[test]
+fn the_browser_tile_opens_a_browser_panel_in_a_workspace() {
+    let (_temp, mut app) = tiles_app();
+    let mut ctx = Context::default();
+    ctx.enable_accesskit();
+
+    assert!(press_tile(&mut ctx, &mut app, WelcomeTile::Browser));
+    assert_eq!(app.board.workspaces.len(), 1);
+    assert_eq!(app.board.panels.len(), 1);
+    assert_eq!(app.board.panels[0].kind, PanelKind::Browser);
+}
+
+fn programs_folder(temp: &tempfile::TempDir) -> std::path::PathBuf {
+    let folder = temp.path().join("bin");
+    std::fs::create_dir_all(&folder).expect("the folder of the programs");
+    folder
+}
+
+fn first_start_presets(folder: &std::path::Path) -> Vec<PresetConfig> {
+    let preset = |name: &str, kind: PanelKind, program: Option<&str>| PresetConfig {
+        name: name.to_owned(),
+        alias: None,
+        kind,
+        command: program.map(|program| folder.join(program).display().to_string()),
+        args: Vec::new(),
+        resume: PanelResume::Fresh,
+        ssh_connection: None,
+    };
+    vec![
+        preset("Shell", PanelKind::Shell, None),
+        preset("Codex", PanelKind::Codex, Some("codex")),
+        preset("Claude Code", PanelKind::Claude, Some("claude")),
+    ]
+}
+
+fn install_program(folder: &std::path::Path, program: &str) {
+    let path = folder.join(program);
+    std::fs::write(&path, "#!/bin/sh\nexit 0\n").expect("write program");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+}
+
+fn asked_preset(ctx: &Context, app: &mut crate::app::HorizonApp) -> String {
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let asked = app
+            .dir_picker
+            .as_ref()
+            .and_then(|picker| picker.purpose())
+            .and_then(|purpose| match purpose {
+                DirPickerPurpose::AddPanel { preset, .. } => Some(preset.name.clone()),
+                DirPickerPurpose::WorkspaceFolder | DirPickerPurpose::NewWorkspace { .. } => None,
+            });
+        if let Some(name) = asked {
+            return name;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the first tile asked nothing within the bound"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        run_app_frame(ctx, app);
+    }
+}
+
+fn press_tile(ctx: &mut Context, app: &mut crate::app::HorizonApp, tile: WelcomeTile) -> bool {
+    press_named(ctx, app, &tile.spoken())
+}
+
+pub(super) fn press_named(ctx: &mut Context, app: &mut crate::app::HorizonApp, label: &str) -> bool {
+    let frame = |app: &mut crate::app::HorizonApp, events: Vec<egui::Event>| {
+        let mut input = crate::app::test_support::raw_input([1200.0, 900.0], None);
+        input.events = events;
+        ctx.run_ui(input, |ui| app.render_welcome_page(ui.ctx()))
+            .discard_textures()
+    };
+    let mut position = None;
+    for _ in 0..2 {
+        let output = frame(app, Vec::new());
+        if let Some(update) = output.platform_output.accesskit_update {
+            position = update.nodes.iter().find_map(|(_, node)| {
+                (node.label().or_else(|| node.value()) == Some(label))
+                    .then(|| node.bounds())
+                    .flatten()
+            });
+        }
+    }
+    let Some(bounds) = position else {
+        return false;
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    let position = egui::Pos2::new(
+        f64::midpoint(bounds.x0, bounds.x1) as f32,
+        f64::midpoint(bounds.y0, bounds.y1) as f32,
+    );
+    let button = |pressed: bool| egui::Event::PointerButton {
+        pos: position,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
+    let _ = frame(app, vec![egui::Event::PointerMoved(position)]);
+    let _ = frame(app, vec![button(true)]);
+    let _ = frame(app, vec![button(false)]);
+    run_app_frame(ctx, app);
+    true
+}

@@ -129,6 +129,10 @@ impl AttentionState {
             .and_then(|(text, until)| (now < *until).then_some(text.as_str()))
     }
 
+    pub(in crate::app) fn set_notice(&mut self, message: String, until: Instant) {
+        self.notice = Some((message, until));
+    }
+
     fn count_change(&mut self) {
         self.version = self.version.wrapping_add(1);
     }

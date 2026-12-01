@@ -171,6 +171,7 @@ impl HorizonApp {
             pending_detached_window_position_restore: BTreeSet::new(),
             session_catalog: AgentSessionCatalog::default(),
             session_pickup: super::session_pickup::SessionPickup::default(),
+            welcome: super::welcome::WelcomeCache::default(),
             startup_receiver: None,
             pending_startup_runtime_state: None,
             pending_startup_runtime_state_changed: false,
@@ -242,7 +243,7 @@ fn spawn_named_secrets(config: &Config, home: &horizon_core::HorizonHome, egui_c
     NamedSecretWorkbench::spawn(vault, &names, Some(wake))
 }
 
-fn configure_fonts() -> egui::FontDefinitions {
+pub(crate) fn configure_fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
 
     insert_font_data(

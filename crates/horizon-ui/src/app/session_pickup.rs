@@ -33,10 +33,15 @@ use self::rows::{
     FOLDER_GAP, FilteredFolder, HEADER_GAP, PickupPress, ROW_GAP, ROW_HEIGHT, filter_groups, filtered_body_height,
     folder_header_height,
 };
+pub(in crate::app) use self::rows::{folder_name, open_all_rows, summary_line};
 use super::HorizonApp;
 use super::util::ask_modal;
 use crate::theme;
 
+/// The title of the section on the first start page.
+pub(in crate::app) const SECTION_TITLE: &str = "Pick up where you left off";
+/// The control on the first start page that opens the full list.
+pub(in crate::app) const SHOW_ALL: &str = "Show all";
 /// The title of the window that holds the full list.
 pub(in crate::app) const WINDOW_TITLE: &str = "Recent agent sessions";
 /// The row of the toolbar Menu that opens the full list.
@@ -77,6 +82,8 @@ pub(in crate::app) struct SessionPickup {
     resolved_workspaces: HashMap<WorkspaceId, (PathBuf, PathBuf)>,
     /// The read that a worker runs, so no frame reads a session store.
     pending: Option<Receiver<PickupAnswer>>,
+    /// Whether the first start page already asked for its initial store read.
+    asked: bool,
     /// Another read was requested while `pending` was still running.
     refresh_queued: bool,
     /// Whether the modal window of the full list shows.
@@ -103,6 +110,13 @@ impl SessionPickup {
     /// Whether the modal window of the full list shows.
     pub(in crate::app) fn window_open(&self) -> bool {
         self.window_open
+    }
+
+    /// The rows of the first start page: the newest session of each of at most
+    /// six folders.
+    #[must_use]
+    pub(in crate::app) fn first_page(&self) -> Vec<PickupFolder> {
+        self.list.first_page()
     }
 
     /// Whether the row of `kind` and `session_id` waits for a second confirmation.
@@ -200,6 +214,7 @@ impl SessionPickup {
     pub(super) fn with_list(list: PickupList) -> Self {
         Self {
             list,
+            asked: true,
             ..Self::default()
         }
     }
@@ -226,6 +241,10 @@ impl HorizonApp {
     /// Applies any finished worker read of the local agent session stores, and
     /// starts a queued follow-up read when the board changed mid-scan.
     pub(in crate::app) fn poll_session_pickup(&mut self, ctx: &Context) -> bool {
+        if !self.session_pickup.asked && self.welcome_page_visible() {
+            self.session_pickup.asked = true;
+            let _ = self.request_session_pickup(ctx);
+        }
         if self.session_pickup.pending.is_none() {
             if self.session_pickup.refresh_queued {
                 self.request_session_pickup(ctx);
@@ -242,6 +261,7 @@ impl HorizonApp {
 
     /// Asks a worker thread for a read of the session stores of this computer.
     fn request_session_pickup(&mut self, ctx: &Context) -> bool {
+        self.session_pickup.asked = true;
         let Some(home) = self.session_pickup.stores_home() else {
             return false;
         };
@@ -408,10 +428,22 @@ impl HorizonApp {
         None
     }
 
+    /// Handles a pickup press made on the first start page, surfacing any
+    /// non-modal notice in the quiet notice pill/sidebar.
+    pub(in crate::app) fn apply_welcome_pickup_press(&mut self, ctx: &Context, press: &PickupPress) {
+        self.apply_pickup_press(ctx, press);
+        if !self.session_pickup.window_open
+            && let Some(notice) = self.session_pickup.notice.clone()
+        {
+            self.set_welcome_notice(ctx, notice);
+        }
+    }
+
     /// Opens the rows that the person pressed.
     pub(in crate::app) fn apply_pickup_press(&mut self, ctx: &Context, press: &PickupPress) {
         let folders = self.session_pickup.list.folders().to_vec();
         match press {
+            PickupPress::ShowAll => self.show_recent_agent_sessions(ctx),
             PickupPress::Open { folder, row } => {
                 let Some(folder) = folders.get(*folder) else {
                     return;
@@ -559,39 +591,4 @@ impl HorizonApp {
             })
             .map(|workspace| workspace.id)
     }
-}
-
-/// The rows that `Open all` of `folder` opens.
-#[must_use]
-pub(in crate::app) fn open_all_rows(folder: &PickupFolder) -> Vec<PickupRow> {
-    let count = folder.open_all_count();
-    folder
-        .rows
-        .iter()
-        .filter(|row| row.state.opens() && !row.state.asks_first())
-        .take(count)
-        .cloned()
-        .collect()
-}
-
-/// The name of the workspace of `folder`: the name of the folder itself.
-#[must_use]
-pub(in crate::app) fn folder_name(folder: &Path) -> String {
-    folder
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| folder.display().to_string())
-}
-
-/// The line under the title of the window.
-fn summary_line(is_empty: bool, folders: &[PickupFolder]) -> String {
-    if is_empty {
-        return "Newest first".to_string();
-    }
-    let rows = folders.iter().map(|folder| folder.rows.len()).sum::<usize>();
-    let folder_count = folders.len();
-    let sessions = if rows == 1 { "session" } else { "sessions" };
-    let places = if folder_count == 1 { "folder" } else { "folders" };
-    format!("{rows} {sessions} in {folder_count} {places} · Newest first")
 }
