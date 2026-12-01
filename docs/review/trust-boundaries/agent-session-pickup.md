@@ -71,10 +71,14 @@ inputs cover:
    - Non-interactive sidechain and child transcripts (`!session.interactive`)
      and sessions with a pending deletion (`saved_session_deletion_pending`)
      are excluded in `load_sessions_of_home`.
-   - `live_claude_session_ids_in` reads at most `MAX_REGISTRY_ENTRIES` (`4096`)
-     directory entries and opens regular files with `O_NONBLOCK` and
-     `O_NOFOLLOW`, bounded to `MAX_REGISTRY_ENTRY_BYTES` (`65_536` bytes) on
-     the bytes read.
+   - `live_claude_session_ids_in` and `snapshot_live_claude_sessions_in` read at
+     most `MAX_REGISTRY_ENTRIES` (`4096`) directory entries and open regular
+     files with `O_NONBLOCK` and `O_NOFOLLOW`, bounded to
+     `MAX_REGISTRY_ENTRY_BYTES` (`65_536` bytes) on the bytes read.
+     `snapshot_live_claude_sessions_in` also bounds parent-PID checks to
+     `MAX_PROCESS_TREE_DEPTH` (`16`) hops and requires a canonical UUID and a
+     `<pid>.json` stem equal to `pid` before it assigns a live session to a
+     panel PTY.
 4. **No store read, path canonicalization or executable lookup runs on the UI
    thread.** `SessionPickup::ask` runs `horizon_core::session_pickup::load` and
    `folder_identity` on the `agent-session-pickup` worker thread, sends the

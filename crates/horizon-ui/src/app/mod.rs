@@ -429,7 +429,7 @@ impl HorizonApp {
         let (workspace_count_before, panel_count_before) = (self.board.workspaces.len(), self.board.panels.len());
         self.undrawn.note_frame(ctx);
         let had_panel_output = self.process_frame_inputs(ctx);
-        self.apply_panel_transitions();
+        self.apply_panel_transitions(ctx);
         self.normalize_workspace_state(ctx);
         self.apply_pending_workspace_changes();
         // The restored board must be normalized and include queued changes

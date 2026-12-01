@@ -105,10 +105,8 @@ impl TurnLedger {
         }
         match event.hook_event_name.as_str() {
             "SessionStart" => {
-                matches!(event.source.as_deref(), Some("clear" | "compact"))
+                matches!(event.source.as_deref(), Some("clear" | "compact" | "resume"))
                     || self.ended_at_millis.is_some()
-                    || (event.source.as_deref() == Some("resume")
-                        && !matches!(self.state, TurnState::Working | TurnState::Blocked))
             }
             "UserPromptSubmit" | "SessionEnd" => self.deliberate_exit,
             _ => false,
@@ -215,6 +213,11 @@ impl TurnLedger {
         self.state == TurnState::Finished
             && self.stop_review == StopReview::PossibleContinuation
             && !self.deliberate_exit
+    }
+
+    pub(super) fn adopt_reconciled_session(&mut self, session_id: &str, now_millis: i64) {
+        self.reset_for_session(session_id);
+        self.updated_at_millis = now_millis.max(self.updated_at_millis).max(1);
     }
 
     fn reset_for_session(&mut self, session_id: &str) {
@@ -500,5 +503,36 @@ mod tests {
         assert_eq!(ledger.generation, 3);
         assert_eq!(ledger.state, TurnState::Working);
         assert_eq!(ledger.prompt_id.as_deref(), Some("p3"));
+    }
+
+    #[test]
+    fn resume_and_compact_rollover_reset_unclosed_turns_and_live_reconcile_advances_ledger() {
+        let mut ledger = TurnLedger::default();
+        ledger.apply(&event("SessionStart", None), 1);
+        ledger.apply(&event("UserPromptSubmit", Some("p1")), 2);
+        assert_eq!(ledger.state, TurnState::Working);
+
+        // Pressing Esc in Claude TUI emits no Stop hook; /resume still rolls over cleanly.
+        let mut resume_start = event("SessionStart", None);
+        resume_start.session_id = "session-resumed".into();
+        resume_start.source = Some("resume".into());
+        assert!(ledger.accepts_session(&resume_start));
+        ledger.apply(&resume_start, 3);
+        assert_eq!(ledger.session_id, "session-resumed");
+        assert_eq!(ledger.state, TurnState::Unknown);
+        assert!(ledger.prompt_id.is_none());
+        assert_eq!(ledger.generation, 2);
+
+        let mut compact_start = event("SessionStart", None);
+        compact_start.session_id = "session-compacted".into();
+        compact_start.source = Some("compact".into());
+        ledger.apply(&compact_start, 4);
+        assert_eq!(ledger.session_id, "session-compacted");
+        assert_eq!(ledger.generation, 3);
+
+        ledger.adopt_reconciled_session("session-from-pid", 10);
+        assert_eq!(ledger.session_id, "session-from-pid");
+        assert_eq!(ledger.updated_at_millis, 10);
+        assert_eq!(ledger.generation, 4);
     }
 }

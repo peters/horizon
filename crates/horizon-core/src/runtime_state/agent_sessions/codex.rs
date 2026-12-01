@@ -286,7 +286,7 @@ pub(super) fn load_sessions_of_home(home: &Path) -> Result<Vec<AgentSessionRecor
     Ok(load_sessions_from_path_with_catalog(&sqlite_path, &HashSet::new(), true)?.sessions)
 }
 
-fn load_sessions_from_path_with_catalog(
+pub(super) fn load_sessions_from_path_with_catalog(
     sqlite_path: &Path,
     binding_ids: &HashSet<String>,
     include_session_catalog: bool,

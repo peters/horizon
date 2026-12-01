@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/board.rs,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs"
+applyTo: "crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs"
 ---
 
 # Trust boundary of the agent work ledger and of the attention state
@@ -20,10 +20,11 @@ macOS. It stores no prompt text and does not block the UI thread:
 `crates/horizon-core/src/attention.rs` turns these inputs into `Attention`
 (`Idle`, `Working`, `Background`, `Done`, `NeedsYou`) on `AttentionBoard`.
 
-## Untrusted: every lifecycle event and terminal title of an agent process
+## Untrusted: every lifecycle event, live registry entry, and terminal title of an agent process
 
 The agent process runs as the same operating-system user as Horizon, and its
-output and hook payloads are untrusted input.
+output, hook payloads, and `<home>/.claude/sessions/<pid>.json` files are
+untrusted input.
 
 - **Launch identity gates hook events.** `WorkStore::register_owner` binds a
   fresh token and panel kind before launch. `WorkStore::begin_hook` and
@@ -33,15 +34,25 @@ output and hook payloads are untrusted input.
   `HORIZON_WORK_OWNER` come from the launch environment, and `valid_id` restricts
   identifiers to 1–128 ASCII alphanumeric, `-`, or `_` bytes.
 - **Inputs and records are bounded.** Hook input is capped at 1 MiB, session IDs
-  at 512 bytes, and stored JSON records at `MAX_RECORD_BYTES` (`262_144` bytes).
-  Paths in hook inputs must be absolute.
+  at 512 bytes with a leading ASCII alphanumeric byte
+  (`valid_observed_session_id`), and stored JSON records at `MAX_RECORD_BYTES`
+  (`262_144` bytes). Paths in hook inputs must be absolute.
 - **Session, prompt, generation, and clock checks prevent replay.** `TurnLedger`
   refuses another `session_id` unless the launch starts a new session (`clear`,
-  `compact`, idle `resume`, after `SessionEnd`, or after `deliberate_exit`). A
+  `compact`, `resume`, after `SessionEnd`, or after `deliberate_exit`). A
   session change increments `generation`, resets the ledger, and drops any prior
   `handoff` (`crates/horizon-core/src/agent_work/ledger.rs`). `TurnLedger` also
   ignores unrelated `prompt_id` values and resets to `TurnState::Unknown` if time
   moves backward.
+- **Live Claude registry entries are bounded and checked against the panel PTY.**
+  `snapshot_live_claude_sessions_in`
+  (`crates/horizon-core/src/runtime_state/claude_live_sessions.rs`) reads at most
+  `MAX_REGISTRY_ENTRIES` (`4096`) entries. It opens regular `.json` files with
+  `O_NONBLOCK` and `O_NOFOLLOW` up to `MAX_REGISTRY_ENTRY_BYTES` (`65_536`
+  bytes). It requires a canonical UUID and a `<pid>.json` stem equal to `pid`,
+  rejects dead or zombie processes, and checks Linux `/proc/<pid>/stat` start
+  times. It walks at most `MAX_PROCESS_TREE_DEPTH` (`16`) parent hops to prove
+  `<pid>` belongs to the panel PTY root and checks `folder_identity` on `cwd`.
 - **Title claims are bounded and store no text.** `title_state` applies only to
   `PanelKind::Codex`, rejects titles longer than `MAX_STATE_TITLE_BYTES` (`512`
   bytes), matches only a braille spinner frame at the start of the title or the
@@ -63,16 +74,39 @@ output and hook payloads are untrusted input.
   `WorkStore::invalidate` before `WorkStore::finish_hook` removes its
   `.pending.` marker. An invalidated marker or an uncompleted hook vetoes
   `WorkStore::read`, while `WorkStore::read_report` still serves sidebar state.
-- **Session binding follows only the live launch token.**
-  `Board::sync_observed_work_session` (`crates/horizon-core/src/board.rs`) and
-  `Panel::apply_observed_work_session` (`crates/horizon-core/src/panel/lifecycle.rs`)
-  update `session_binding` only when the record matches the live `owner_token`.
+  `WorkStore::reconcile_live_session` updates a drifted ledger and does not
+  restore an invalidated health marker.
+- **Session binding follows the live process or launch token, with one panel per
+  session.** `poll_watched_agent_panels`
+  (`crates/horizon-core/src/agent_work/lifecycle.rs`),
+  `Board::apply_polled_agent_sessions` and `Board::sync_observed_work_session`
+  (`crates/horizon-core/src/board.rs`), and
+  `Panel::apply_reconciled_session_binding`
+  (`crates/horizon-core/src/panel/lifecycle.rs`) update `session_binding` and
+  `PanelResume::Session` only from the panel's own live Claude PID or
+  `owner_token`. They reject duplicate board bindings and
+  `foreign_claude_sessions`.
+- **Restart, shutdown, and startup repair drifted bindings.**
+  `HorizonApp::apply_panel_transitions` (`crates/horizon-ui/src/app/lifecycle.rs`)
+  sends `AttentionJob::PrepareRestart` to `AttentionWorker` before
+  `Board::restart_panel_presynced` restarts a live agent panel.
+  `Board::begin_async_shutdown_with_homes` (`crates/horizon-core/src/board.rs`)
+  polls live agent sessions on a worker thread before `Msg::Shutdown`.
+  `HorizonApp` folds `ShutdownProgress` before the final runtime save in
+  `crates/horizon-ui/src/app/lifecycle/shutdown.rs` and
+  `crates/horizon-ui/src/app/session_manager.rs`. At startup,
+  `RuntimeState::repair_drifted_bindings_from_work_store` and
+  `RuntimeState::finish_agent_binding_bootstrap`
+  (`crates/horizon-core/src/runtime_state/binding_bootstrap.rs`) repair stale
+  saved bindings from newer `WorkStore` records before
+  `AgentSessionCatalog::load_for_runtime_state` validates exact sessions, while
+  preserving `AgentSessionKey` uniqueness and `busy_session_ids` isolation.
 - **No UI-thread file I/O.** `AttentionWorker` in
-  `crates/horizon-ui/src/app/attention.rs` reads `WorkStore::read_report` at
-  most every `500` ms and runs `WorkStore::forget` for closed panels on one
-  ordered worker thread, and calls `request_repaint` only when ledger data
-  changed. Private directories use mode `0700` and record files use atomic
-  `0600` writes.
+  `crates/horizon-ui/src/app/attention.rs` runs `poll_watched_agent_panels` at
+  most every `500` ms, runs pre-restart session checks, and runs
+  `WorkStore::forget` for closed panels on one ordered worker thread, and calls
+  `request_repaint` when ledger or live session data changed. Private
+  directories use mode `0700` and record files use atomic `0600` writes.
 
 ## Does not guarantee
 

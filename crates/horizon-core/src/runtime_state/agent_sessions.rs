@@ -264,6 +264,20 @@ impl AgentSessionBootstrapCatalog {
     pub fn into_catalog(self) -> AgentSessionCatalog {
         self.catalog
     }
+
+    #[cfg(test)]
+    pub(super) fn from_records_for_test(sessions: Vec<AgentSessionRecord>) -> Self {
+        Self::new(AgentSessionCatalog { sessions }, codex::CodexSessions::default())
+    }
+
+    #[cfg(test)]
+    pub(super) fn from_codex_sqlite_for_test(sqlite_path: &Path, runtime_state: &RuntimeState) -> Self {
+        let binding_ids = runtime_state.exact_session_ids_requiring_validation();
+        let codex = codex::load_sessions_from_path_with_catalog(sqlite_path, &binding_ids, true)
+            .expect("load codex sqlite for test");
+        let catalog = AgentSessionCatalog::from_provider_sessions(Vec::new(), &codex);
+        Self::new(catalog, codex)
+    }
 }
 
 fn finish_codex_load(

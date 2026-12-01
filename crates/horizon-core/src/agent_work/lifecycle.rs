@@ -1,16 +1,163 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::PanelKind;
 use crate::horizon_home::HorizonHome;
 use crate::panel::current_unix_millis;
+use crate::runtime_state::LiveClaudePanelProbe;
+use crate::{PanelId, PanelKind};
 
 use super::{
-    ResumePolicy, SuspendRecord, TranscriptSnapshot, TurnState, WORK_EXECUTABLE_ENV, WORK_KIND_ENV, WORK_OWNER_ENV,
-    WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore,
+    ResumePolicy, SuspendRecord, TranscriptSnapshot, TurnLedger, TurnState, WORK_EXECUTABLE_ENV, WORK_KIND_ENV,
+    WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore,
 };
+
+/// Snapshot of one live agent panel sent to background attention or shutdown workers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WatchedAgentPanel {
+    pub panel_id: PanelId,
+    pub local_id: String,
+    pub kind: PanelKind,
+    pub work_owner_token: Option<String>,
+    pub claude_probe: Option<LiveClaudePanelProbe>,
+}
+
+/// Authoritative session observed for one watched panel during a background poll.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReconciledPanelSession {
+    pub panel_id: PanelId,
+    pub local_id: String,
+    pub kind: PanelKind,
+    pub work_owner_token: Option<String>,
+    pub session_id: String,
+    pub updated_at_millis: i64,
+    pub from_live_process: bool,
+}
+
+/// Combined result of one off-UI-thread `WorkStore` and live-PID registry poll.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WatchedAgentPoll {
+    pub entries: Vec<(PanelId, String, Option<TurnLedger>)>,
+    pub raw_records: Vec<(String, Option<(String, TurnLedger)>)>,
+    pub sessions: Vec<ReconciledPanelSession>,
+    pub foreign_claude_sessions: HashSet<String>,
+}
+
+pub(crate) fn valid_observed_session_id(kind: PanelKind, session_id: &str) -> bool {
+    !session_id.is_empty()
+        && session_id.len() <= 512
+        && session_id != "."
+        && session_id != ".."
+        && session_id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && !session_id.contains(['/', '\\'])
+        && !session_id.chars().any(char::is_control)
+        && (kind != PanelKind::Claude
+            || session_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
+}
+
+/// Resolves the matching user home for `horizon_root`, keeping isolated
+/// `<temp>/.horizon` or `<temp>` test stores scoped to `<temp>` without reading `$HOME`.
+#[must_use]
+pub fn user_home_for_horizon_root(horizon_root: &Path) -> Option<std::path::PathBuf> {
+    if horizon_root == HorizonHome::resolve().root() {
+        return crate::local_store::user_home_dir();
+    }
+    if horizon_root.file_name().and_then(std::ffi::OsStr::to_str) == Some(".horizon") {
+        return horizon_root.parent().map(Path::to_path_buf);
+    }
+    Some(horizon_root.to_path_buf())
+}
+
+/// Polls `WorkStore` records and `<user_home>/.claude/sessions/` for `panels`.
+///
+/// When a live Claude process registry entry reports a newer or unhooked session
+/// for its owning panel, this also reconciles the matching `WorkStore` record so
+/// subsequent hooks and startup recovery observe the same session ID.
+#[must_use]
+pub fn poll_watched_agent_panels(
+    store: &WorkStore,
+    user_home: Option<&Path>,
+    panels: &[WatchedAgentPanel],
+) -> WatchedAgentPoll {
+    let now_millis = current_unix_millis();
+    let claude_probes: Vec<LiveClaudePanelProbe> =
+        panels.iter().filter_map(|panel| panel.claude_probe.clone()).collect();
+    let live_snapshot = match user_home.filter(|_| !claude_probes.is_empty()) {
+        Some(home) => crate::runtime_state::snapshot_live_claude_sessions_in(home, &claude_probes),
+        None => crate::runtime_state::LiveClaudeRegistrySnapshot::default(),
+    };
+    let live_by_local_id: HashMap<String, String> = live_snapshot.panel_sessions.into_iter().collect();
+    let all_panel_live_ids: HashSet<&str> = live_by_local_id.values().map(String::as_str).collect();
+
+    let mut entries = Vec::with_capacity(panels.len());
+    let mut raw_records = Vec::with_capacity(panels.len());
+    let mut sessions = Vec::new();
+    for panel in panels {
+        let live_sid = live_by_local_id
+            .get(&panel.local_id)
+            .filter(|sid| !live_snapshot.foreign_session_ids.contains(*sid));
+        if let (Some(live_sid), Some(owner_token)) = (live_sid, panel.work_owner_token.as_deref()) {
+            let _ = store.reconcile_live_session(&panel.local_id, panel.kind, owner_token, live_sid, now_millis);
+        }
+
+        let record = store
+            .read_report(&panel.local_id)
+            .ok()
+            .flatten()
+            .map(|record| (record.owner_token, record.ledger));
+        let ledger = record.as_ref().map(|(_, ledger)| ledger.clone());
+
+        if let Some(live_sid) = live_sid {
+            let updated_at_millis = record
+                .as_ref()
+                .filter(|(owner, ledger)| {
+                    panel.work_owner_token.as_deref() == Some(owner.as_str())
+                        && ledger.heard_an_event()
+                        && ledger.session_id == *live_sid
+                })
+                .map_or(now_millis, |(_, ledger)| ledger.updated_at_millis);
+            sessions.push(ReconciledPanelSession {
+                panel_id: panel.panel_id,
+                local_id: panel.local_id.clone(),
+                kind: panel.kind,
+                work_owner_token: panel.work_owner_token.clone(),
+                session_id: live_sid.clone(),
+                updated_at_millis,
+                from_live_process: true,
+            });
+        } else if let Some((owner_token, ledger)) = &record
+            && panel.work_owner_token.as_deref() == Some(owner_token.as_str())
+            && ledger.heard_an_event()
+            && !ledger.session_id.is_empty()
+            && (panel.kind != PanelKind::Claude
+                || (!live_snapshot.foreign_session_ids.contains(&ledger.session_id)
+                    && !all_panel_live_ids.contains(ledger.session_id.as_str())))
+        {
+            sessions.push(ReconciledPanelSession {
+                panel_id: panel.panel_id,
+                local_id: panel.local_id.clone(),
+                kind: panel.kind,
+                work_owner_token: Some(owner_token.clone()),
+                session_id: ledger.session_id.clone(),
+                updated_at_millis: ledger.updated_at_millis,
+                from_live_process: false,
+            });
+        }
+
+        entries.push((panel.panel_id, panel.local_id.clone(), ledger));
+        raw_records.push((panel.local_id.clone(), record));
+    }
+
+    WatchedAgentPoll {
+        entries,
+        raw_records,
+        sessions,
+        foreign_claude_sessions: live_snapshot.foreign_session_ids,
+    }
+}
 
 pub(crate) struct WorkLaunch<'a> {
     pub panel: &'a str,

@@ -212,6 +212,46 @@ panel.
 
    Result: No `.pending.` file remains in the health directory.
 
+### 6.7 A7 — Live registry reconciliation, fast exit, and startup drift repair
+
+1. Start the candidate with `--new-session` on the synthetic configuration.
+
+   Result: The candidate opens a saved session with one stand-in `Claude` panel.
+
+2. Make the stand-in `Claude` panel write `<private home>/.claude/sessions/<pid>.json`
+   and a transcript for UUID `s3` with no hook call.
+
+   Result: Within one second, the panel updates its session binding to `s3` from
+   the live process registry.
+
+3. Make the stand-in `Claude` panel write UUID `s4` to `<pid>.json` and its
+   transcript.
+
+   Result: The live process registry holds `s4` for that panel PID.
+
+4. Close the candidate window immediately.
+
+   Result: Shutdown reconciliation writes `s4` into `runtime_state.yaml` before
+   the panel process stops.
+
+5. Start the candidate again on the same state path.
+
+   Result: The candidate starts the `Claude` panel with `--resume s4`.
+
+6. Close the candidate window.
+
+   Result: The candidate process stops, and `runtime_state.yaml` holds `s4`.
+
+7. Write a newer `session_id` `s5` into
+   `<private home>/.horizon/agent-work/<local_id>.json` and create `<s5>.jsonl`.
+
+   Result: The work record holds `s5`, and `runtime_state.yaml` still holds `s4`.
+
+8. Start the candidate again on the same state path.
+
+   Result: Startup recovery updates `session_binding` and `resume` to `s5` and
+   starts the panel with `--resume s5`.
+
 ## 7. Pass criteria
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
@@ -227,6 +267,9 @@ panel.
   thread.
 - 6.6 accepts a new `session_id` after `/clear` in the same panel launch without
   hook errors, and removes `.pending.` markers when a hook fails.
+- 6.7 reconciles `Claude` session bindings from `<private home>/.claude/sessions`
+  without hooks, saves reconciled bindings on immediate exit, and repairs stale
+  saved bindings from newer `agent-work` records at startup.
 
 ## 8. Cleanup
 

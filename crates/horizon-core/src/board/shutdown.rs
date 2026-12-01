@@ -1,8 +1,12 @@
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::agent_work::ReconciledPanelSession;
 use crate::browser::BrowserShutdownSignal;
+
+pub(crate) type ShutdownReconciledSlot = Arc<Mutex<Option<(Vec<ReconciledPanelSession>, HashSet<String>)>>>;
 
 pub(super) const FORCED_BROWSER_SHUTDOWN_WAIT: Duration = Duration::from_secs(3);
 
@@ -46,6 +50,7 @@ pub struct ShutdownProgress {
     unreleased_remote_holds: Arc<Mutex<Vec<super::UnreleasedRemoteHold>>>,
     browsers_completed: Arc<AtomicUsize>,
     forced_browser_shutdown_status: Arc<AtomicUsize>,
+    reconciled_sessions: ShutdownReconciledSlot,
 }
 
 impl ShutdownProgress {
@@ -65,7 +70,20 @@ impl ShutdownProgress {
             unreleased_remote_holds: Arc::new(Mutex::new(unreleased_remote_holds)),
             browsers_completed: Arc::new(AtomicUsize::new(0)),
             forced_browser_shutdown_status: Arc::new(AtomicUsize::new(FORCE_NOT_STARTED)),
+            reconciled_sessions: Arc::new(Mutex::new(None)),
         }
+    }
+
+    pub(crate) fn with_reconciled_sessions(mut self, reconciled_sessions: ShutdownReconciledSlot) -> Self {
+        self.reconciled_sessions = reconciled_sessions;
+        self
+    }
+
+    pub(crate) fn take_reconciled_sessions(&self) -> Option<(Vec<ReconciledPanelSession>, HashSet<String>)> {
+        self.reconciled_sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     #[must_use]

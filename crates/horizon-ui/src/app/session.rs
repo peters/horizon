@@ -219,7 +219,9 @@ impl HorizonApp {
         self.startup_bootstrap_failure = None;
         self.pending_startup_runtime_state = needs_bootstrap.then(|| runtime_state.clone());
         self.pending_startup_runtime_state_changed = false;
-        self.startup_receiver = needs_bootstrap.then(|| Self::spawn_startup_bootstrap(runtime_state.clone()));
+        let horizon_root = self.session_store.home().root().to_path_buf();
+        self.startup_receiver =
+            needs_bootstrap.then(|| Self::spawn_startup_bootstrap(runtime_state.clone(), horizon_root));
         if self.startup_receiver.is_some() {
             self.attention.reset_board();
             self.board = Board::new();
@@ -236,6 +238,7 @@ impl HorizonApp {
 
     pub(super) fn spawn_startup_bootstrap(
         mut runtime_state: horizon_core::RuntimeState,
+        horizon_root: std::path::PathBuf,
     ) -> Receiver<StartupBootstrapOutcome> {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -252,8 +255,15 @@ impl HorizonApp {
                 })));
                 return;
             }
-            let exact_session_ids = runtime_state.exact_session_ids_requiring_validation();
             let needs_live_claude_sessions = runtime_state.needs_agent_binding_bootstrap_for(PanelKind::Claude);
+            let busy_session_ids = if needs_live_claude_sessions {
+                horizon_core::agent_work::live_claude_session_ids_for_horizon_root(&horizon_root)
+            } else {
+                HashSet::new()
+            };
+            let work_store = horizon_core::agent_work::WorkStore::new(&horizon_root);
+            let work_repair = runtime_state.repair_drifted_bindings_from_work_store(&work_store, &busy_session_ids);
+            let exact_session_ids = runtime_state.exact_session_ids_requiring_validation();
             let bootstrap_catalog = match AgentSessionCatalog::load_for_runtime_state(&runtime_state) {
                 Ok(catalog) => catalog,
                 Err(error) => {
@@ -264,20 +274,15 @@ impl HorizonApp {
                             message: error.to_string(),
                             unavailable_exact_session_ids: exact_session_ids,
                             all_exact_session_ids: true,
-                            runtime_state_changed: false,
+                            runtime_state_changed: work_repair.changed,
                         },
                     )));
                     return;
                 }
             };
             let unavailable_exact_session_ids = bootstrap_catalog.unavailable_exact_session_ids().clone();
-            let busy_session_ids = if needs_live_claude_sessions {
-                live_claude_session_ids()
-            } else {
-                HashSet::new()
-            };
-            let runtime_state_changed =
-                runtime_state.bootstrap_missing_agent_bindings(&bootstrap_catalog, &busy_session_ids);
+            let runtime_state_changed = work_repair.changed
+                | runtime_state.finish_agent_binding_bootstrap(&bootstrap_catalog, &busy_session_ids, &work_repair);
             if !unavailable_exact_session_ids.is_empty() {
                 let count = unavailable_exact_session_ids.len();
                 let message = format!(
@@ -400,7 +405,8 @@ impl HorizonApp {
                         | StartupBootstrapFailure::WorkerDisconnected,
                     ) => {
                         self.startup_bootstrap_failure = None;
-                        self.startup_receiver = Some(Self::spawn_startup_bootstrap(runtime_state));
+                        let horizon_root = self.session_store.home().root().to_path_buf();
+                        self.startup_receiver = Some(Self::spawn_startup_bootstrap(runtime_state, horizon_root));
                     }
                     Some(StartupBootstrapFailure::RecoverySaveFailed { .. }) => {
                         if let Err(error) = self.save_recovered_startup_runtime_state(&runtime_state) {
@@ -780,6 +786,7 @@ impl HorizonApp {
             session_id: binding.session_id.clone(),
         };
         panel.set_session_binding(Some(binding));
+        self.attention.mark_rebound_restart(panel_id);
         self.queue_panel_restart(panel_id);
         true
     }
