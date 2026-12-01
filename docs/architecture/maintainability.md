@@ -309,7 +309,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   - `sidebar`: sidebar rendering and deferred sidebar actions, with the cached
     `Workspaces` | `Threads` view switch and grouped thread rows (including
     worker-cached Git branch and `PR #<n>` facts from `app/attention.rs`) in
-    `sidebar/threads.rs`, the root toolbar in `sidebar/toolbar.rs` (its Menu in
+    `sidebar/threads.rs` and `sidebar/threads/marks_ui.rs`, the root toolbar in
+    `sidebar/toolbar.rs` (its Menu in
     `sidebar/toolbar/buttons.rs`), and the described Menu rows in
     `sidebar/rich_menu.rs`
   - `settings`: settings editor state and save/apply flows

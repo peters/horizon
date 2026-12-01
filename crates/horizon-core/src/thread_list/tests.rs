@@ -12,9 +12,9 @@ use crate::session_pickup::{MAX_TITLE_CHARS, PickupFolder, PickupList, PickupRow
 use crate::workspace::{Workspace, WorkspaceId};
 
 use super::{
-    NOT_OPEN_PREVIEW_LIMIT, OpenPanelThread, OpenThreadInput, THREADS_CAPTION, ThreadFact, ThreadGroupKind, ThreadList,
-    ThreadRow, ThreadTarget, ThreadWorkspace, ThreadWorkspaceFolder, agent_short_label, agent_task_title,
-    compact_state_duration, workspace_initials,
+    MAX_THREAD_MARKS, NOT_OPEN_PREVIEW_LIMIT, OpenPanelThread, OpenThreadInput, THREADS_CAPTION, ThreadFact,
+    ThreadGroupKind, ThreadList, ThreadMark, ThreadMarkKey, ThreadMarks, ThreadRow, ThreadTarget, ThreadWorkspace,
+    ThreadWorkspaceFolder, agent_short_label, agent_task_title, compact_state_duration, workspace_initials,
 };
 
 const NOW: i64 = 1_700_000_000_000;
@@ -454,4 +454,146 @@ fn from_board_tracks_live_attention_transitions_focus_and_excludes_non_agent_or_
     let idle_row = &updated.group(ThreadGroupKind::Idle).expect("claude idle").rows[0];
     assert_eq!(idle_row.title, "Fix panel resize jitter");
     assert!(matches!(idle_row.target, ThreadTarget::OpenPanel(_)));
+}
+
+#[test]
+fn pinned_and_resolved_groups_preserve_facts_sort_deterministically_and_track_collapsed_counts() {
+    let w = ws(1, "horizon", 0);
+    let mut urgent = open(1, PanelKind::Claude, &w, "Fix resize", Attention::NeedsYou, 5 * MINUTE);
+    urgent.needs_you_cause = Some(BlockedCause::Permission);
+    urgent.panel.session_id = Some(session_uuid(1));
+
+    let mut done_pr = open(2, PanelKind::Claude, &w, "Add json plan", Attention::Done, 10 * MINUTE);
+    done_pr.pull_request = Some("PR #142".into());
+    done_pr.panel.session_id = Some(session_uuid(2));
+
+    let mut idle_open = open(3, PanelKind::Codex, &w, "Explore tmux", Attention::Idle, 20 * MINUTE);
+    idle_open.branch = Some("main".into());
+
+    let mut working_open = open(4, PanelKind::Pi, &w, "STE pass", Attention::Working, 2 * MINUTE);
+    working_open.branch = Some("docs/ste".into());
+
+    let folder = pickup_folder(
+        "/work/horizon",
+        "horizon",
+        vec![
+            ready_row(PanelKind::Claude, 10, "Pinned closed", "1h ago"),
+            ready_row(PanelKind::Codex, 11, "Resolved closed", "2d ago"),
+            ready_row(PanelKind::Claude, 12, "Unmarked closed", "3d ago"),
+        ],
+    );
+    let pickup = PickupList::new(vec![folder])
+        .with_updated_at(PanelKind::Claude, session_uuid(10), NOW - HOUR)
+        .with_updated_at(PanelKind::Codex, session_uuid(11), NOW - 2 * DAY)
+        .with_updated_at(PanelKind::Claude, session_uuid(12), NOW - 3 * DAY);
+
+    let mut marks = ThreadMarks::default();
+    assert!(marks.set_for_open(PanelKind::Codex, "panel-3", None, Some(ThreadMark::Pinned)));
+    assert!(marks.set_for_open(
+        PanelKind::Claude,
+        "panel-1",
+        Some(&session_uuid(1)),
+        Some(ThreadMark::Pinned)
+    ));
+    assert!(marks.set_for_session(PanelKind::Claude, &session_uuid(10), Some(ThreadMark::Pinned)));
+    assert!(marks.set_for_open(
+        PanelKind::Claude,
+        "panel-2",
+        Some(&session_uuid(2)),
+        Some(ThreadMark::Resolved)
+    ));
+    assert!(marks.set_for_session(PanelKind::Codex, &session_uuid(11), Some(ThreadMark::Resolved)));
+
+    let folders = [ThreadWorkspaceFolder::new(w, "/work/horizon", None)];
+    let list = ThreadList::build_with_marks(
+        vec![urgent, done_pr, idle_open, working_open],
+        &folders,
+        &pickup,
+        &HashSet::new(),
+        &marks,
+        NOW,
+    );
+
+    let kinds: Vec<_> = list.groups.iter().map(|g| g.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            ThreadGroupKind::Pinned,
+            ThreadGroupKind::Working,
+            ThreadGroupKind::NotOpen,
+            ThreadGroupKind::Resolved,
+        ]
+    );
+
+    let pinned = list.group(ThreadGroupKind::Pinned).expect("pinned");
+    let pinned_titles: Vec<_> = pinned.rows.iter().map(|r| r.title.as_str()).collect();
+    assert_eq!(pinned_titles, vec!["Fix resize", "Explore tmux", "Pinned closed"]);
+    assert_eq!(pinned.rows[0].fact.as_ref().map(ThreadFact::text), Some("Permission"));
+    assert_eq!(pinned.rows[1].fact.as_ref().map(ThreadFact::text), Some("main"));
+    assert_eq!(pinned.rows[2].fact.as_ref().map(ThreadFact::text), Some("1h ago"));
+
+    let resolved = list.group(ThreadGroupKind::Resolved).expect("resolved");
+    let resolved_titles: Vec<_> = resolved.rows.iter().map(|r| r.title.as_str()).collect();
+    assert_eq!(resolved_titles, vec!["Add json plan", "Resolved closed"]);
+    assert_eq!(resolved.rows[0].fact.as_ref().map(ThreadFact::text), Some("PR #142"));
+    assert_eq!(resolved.header_count(false), 2);
+    assert_eq!(resolved.displayed_rows(false, false), &[]);
+    assert_eq!(resolved.displayed_rows(false, true).len(), 2);
+    assert_eq!(
+        (list.displayed_count(false, false), list.displayed_count(false, true)),
+        (5, 7)
+    );
+}
+
+#[test]
+fn thread_marks_enforce_mutual_exclusion_upgrade_bindings_cap_entries_and_round_trip() {
+    let mut marks = ThreadMarks::default();
+    let sid = session_uuid(42);
+
+    // Pinning an unbound panel and then binding its session upgrades to Session key.
+    assert!(marks.set_for_open(PanelKind::Claude, "panel-local", None, Some(ThreadMark::Pinned)));
+    assert_eq!(marks.pinned(), &[ThreadMarkKey::panel("panel-local")]);
+    assert!(marks.upgrade_panel_binding(PanelKind::Claude, "panel-local", &sid));
+    assert_eq!(marks.pinned(), &[ThreadMarkKey::session(PanelKind::Claude, &sid)]);
+    assert_eq!(
+        marks.mark_for_session(PanelKind::Claude, &sid),
+        Some(ThreadMark::Pinned)
+    );
+
+    // Resolving the same thread removes it from Pinned (mutual exclusion).
+    assert!(marks.set_for_open(PanelKind::Claude, "panel-local", Some(&sid), Some(ThreadMark::Resolved)));
+    assert_eq!(marks.pinned(), &[]);
+    assert_eq!(
+        marks.mark_for_session(PanelKind::Claude, &sid),
+        Some(ThreadMark::Resolved)
+    );
+
+    // Closing an unbound panel drops its Panel mark while keeping bound Session marks.
+    assert!(marks.set_for_open(PanelKind::Pi, "pi-ephemeral", None, Some(ThreadMark::Pinned)));
+    assert_eq!(marks.pinned(), &[ThreadMarkKey::panel("pi-ephemeral")]);
+    marks.retire_closed_panel(PanelKind::Pi, "pi-ephemeral", None);
+    assert_eq!(marks.pinned(), &[]);
+
+    // YAML + JSON backward compatibility and forgiving validation.
+    let decoded_empty: crate::RuntimeState = serde_yaml::from_str("version: 3\nworkspaces: []\n").expect("legacy yaml");
+    assert!(decoded_empty.thread_marks.is_empty());
+
+    let forgiving: ThreadMarks = serde_json::from_value(serde_json::json!({
+        "pinned": [
+            {"target": "session", "kind": "claude", "session_id": sid},
+            {"target": "panel", "local_id": "bad space"},
+            {"target": "unknown_future"}
+        ],
+        "resolved": [
+            {"target": "session", "kind": "claude", "session_id": sid}
+        ]
+    }))
+    .expect("forgiving decode");
+    assert_eq!(forgiving.pinned().len(), 1);
+    assert_eq!(forgiving.resolved(), &[]);
+
+    for idx in 0..(MAX_THREAD_MARKS + 10) {
+        marks.set_for_session(PanelKind::Codex, &format!("sid-{idx}"), Some(ThreadMark::Resolved));
+    }
+    assert_eq!(marks.pinned().len() + marks.resolved().len(), MAX_THREAD_MARKS);
 }

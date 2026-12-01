@@ -1,8 +1,11 @@
 //! Agent threads grouped by state for the sidebar Threads view and start page.
 //! Nothing here reads files, spawns processes, or scrapes terminal text.
 
+mod marks;
 #[cfg(test)]
 mod tests;
+
+pub use marks::{MAX_THREAD_MARKS, ThreadMark, ThreadMarkKey, ThreadMarks};
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -30,27 +33,33 @@ const DAY_MILLIS: i64 = 24 * HOUR_MILLIS;
 #[repr(usize)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ThreadGroupKind {
-    NeedsYou = 0,
-    ReadyForReview = 1,
-    Working = 2,
-    Idle = 3,
-    NotOpen = 4,
+    Pinned = 0,
+    NeedsYou = 1,
+    ReadyForReview = 2,
+    Working = 3,
+    Idle = 4,
+    NotOpen = 5,
+    Resolved = 6,
 }
 
 impl ThreadGroupKind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
+        Self::Pinned,
         Self::NeedsYou,
         Self::ReadyForReview,
         Self::Working,
         Self::Idle,
         Self::NotOpen,
+        Self::Resolved,
     ];
-    const LABELS: [(&'static str, &'static str); 5] = [
+    const LABELS: [(&'static str, &'static str); 7] = [
+        ("Pinned", "PINNED"),
         ("Needs you", "NEEDS YOU"),
         ("Ready for review", "READY FOR REVIEW"),
         ("Working", "WORKING"),
         ("Idle", "IDLE"),
         ("Not open", "NOT OPEN"),
+        ("Resolved", "RESOLVED"),
     ];
 
     #[must_use]
@@ -191,6 +200,8 @@ pub struct ThreadRow {
     pub fact: Option<ThreadFact>,
     pub workspace: Option<ThreadWorkspace>,
     pub tile_initials: String,
+    pub base_group: ThreadGroupKind,
+    pub mark: Option<ThreadMark>,
     pub target: ThreadTarget,
 }
 
@@ -210,6 +221,16 @@ impl ThreadRow {
             Some(s)
         } else {
             None
+        }
+    }
+
+    #[must_use]
+    pub fn mark_key(&self) -> ThreadMarkKey {
+        match &self.target {
+            ThreadTarget::OpenPanel(panel) => {
+                ThreadMarkKey::for_open(self.kind, &panel.local_id, panel.session_id.as_deref())
+            }
+            ThreadTarget::NotOpenSession(session) => ThreadMarkKey::session(self.kind, &session.row.session_id),
         }
     }
 }
@@ -232,12 +253,33 @@ impl ThreadGroup {
     }
 
     #[must_use]
+    pub fn displayed_rows(&self, not_open_expanded: bool, resolved_expanded: bool) -> &[ThreadRow] {
+        if self.kind == ThreadGroupKind::Resolved && !resolved_expanded {
+            &[]
+        } else {
+            self.visible_rows(not_open_expanded)
+        }
+    }
+
+    #[must_use]
     pub fn visible_count(&self, not_open_expanded: bool) -> usize {
         self.visible_rows(not_open_expanded).len()
     }
 
     #[must_use]
+    pub fn header_count(&self, not_open_expanded: bool) -> usize {
+        if self.kind == ThreadGroupKind::NotOpen {
+            self.visible_count(not_open_expanded)
+        } else {
+            self.rows.len()
+        }
+    }
+
+    #[must_use]
     pub fn more_label(&self, not_open_expanded: bool) -> Option<String> {
+        if self.kind != ThreadGroupKind::NotOpen {
+            return None;
+        }
         let hidden = self.rows.len().saturating_sub(self.visible_count(not_open_expanded));
         (hidden > 0).then(|| format!("{hidden} more in the last {MAX_SESSION_AGE_DAYS} days"))
     }
@@ -260,7 +302,26 @@ impl ThreadList {
         extra_open_sessions: &HashSet<AgentSessionKey, S>,
         now_millis: i64,
     ) -> Self {
-        let mut buckets: [Vec<ThreadRow>; 5] = std::array::from_fn(|_| Vec::new());
+        Self::build_with_marks(
+            open_threads,
+            workspace_folders,
+            pickup,
+            extra_open_sessions,
+            &ThreadMarks::default(),
+            now_millis,
+        )
+    }
+
+    #[must_use]
+    pub fn build_with_marks<S: BuildHasher>(
+        open_threads: Vec<OpenThreadInput>,
+        workspace_folders: &[ThreadWorkspaceFolder],
+        pickup: &PickupList,
+        extra_open_sessions: &HashSet<AgentSessionKey, S>,
+        marks: &ThreadMarks,
+        now_millis: i64,
+    ) -> Self {
+        let mut buckets: [Vec<ThreadRow>; 7] = std::array::from_fn(|_| Vec::new());
         let mut open_sessions: HashSet<AgentSessionKey> = extra_open_sessions.iter().cloned().collect();
         let mut open_count = 0usize;
 
@@ -271,31 +332,41 @@ impl ThreadList {
             if let Some(id) = input.panel.session_id.as_deref().filter(|id| !id.is_empty()) {
                 open_sessions.insert(AgentSessionKey::new(input.kind, id));
             }
-            let group_kind = ThreadGroupKind::from_attention(input.panel.attention);
-            let fact = resolve_open_fact(&input, group_kind);
+            let base_group = ThreadGroupKind::from_attention(input.panel.attention);
+            let mark = marks.mark_for_open(input.kind, &input.panel.local_id, input.panel.session_id.as_deref());
+            let target_group = placement_group(base_group, mark);
+            let fact = resolve_open_fact(&input, base_group);
             input.panel.state_duration = compact_state_duration(now_millis, input.panel.since_millis);
             let tile_initials = input.workspace.initials.clone();
-            buckets[group_kind as usize].push(ThreadRow {
+            buckets[target_group as usize].push(ThreadRow {
                 title: clean_title(&input.title, input.kind),
                 kind: input.kind,
                 kind_label,
                 fact,
                 workspace: Some(input.workspace),
                 tile_initials,
+                base_group,
+                mark,
                 target: ThreadTarget::OpenPanel(input.panel),
             });
             open_count += 1;
         }
 
-        for kind in ThreadGroupKind::ALL {
-            if kind != ThreadGroupKind::NotOpen {
-                sort_open_bucket(&mut buckets[kind as usize], kind);
-            }
+        let not_open_rows = collect_not_open_rows(pickup, workspace_folders, &open_sessions, marks);
+        let not_open_count = not_open_rows.len();
+        for row in not_open_rows {
+            let target_group = placement_group(row.base_group, row.mark);
+            buckets[target_group as usize].push(row);
         }
 
-        let not_open_rows = collect_not_open_rows(pickup, workspace_folders, &open_sessions);
-        let not_open_count = not_open_rows.len();
-        buckets[ThreadGroupKind::NotOpen as usize] = not_open_rows;
+        for kind in ThreadGroupKind::ALL {
+            match kind {
+                ThreadGroupKind::Pinned => sort_pinned_bucket(&mut buckets[kind as usize]),
+                ThreadGroupKind::Resolved => sort_resolved_bucket(&mut buckets[kind as usize]),
+                ThreadGroupKind::NotOpen => {}
+                _ => sort_open_bucket(&mut buckets[kind as usize], kind),
+            }
+        }
 
         let groups = ThreadGroupKind::ALL
             .into_iter()
@@ -325,7 +396,14 @@ impl ThreadList {
             .iter()
             .filter_map(|panel| Panel::session_id(panel).map(|id| AgentSessionKey::new(panel.kind, id)))
             .collect();
-        Self::build(open_threads, &workspace_folders, pickup, &extra_open, now_millis)
+        Self::build_with_marks(
+            open_threads,
+            &workspace_folders,
+            pickup,
+            &extra_open,
+            &board.thread_marks,
+            now_millis,
+        )
     }
 
     #[must_use]
@@ -340,7 +418,15 @@ impl ThreadList {
 
     #[must_use]
     pub fn visible_count(&self, not_open_expanded: bool) -> usize {
-        self.groups.iter().map(|g| g.visible_count(not_open_expanded)).sum()
+        self.displayed_count(not_open_expanded, false)
+    }
+
+    #[must_use]
+    pub fn displayed_count(&self, not_open_expanded: bool, resolved_expanded: bool) -> usize {
+        self.groups
+            .iter()
+            .map(|g| g.displayed_rows(not_open_expanded, resolved_expanded).len())
+            .sum()
     }
 
     #[must_use]
@@ -509,6 +595,14 @@ fn clean_optional_fact(raw: Option<&str>) -> Option<String> {
     raw.map(|s| one_line(s, MAX_TITLE_CHARS)).filter(|s| !s.is_empty())
 }
 
+const fn placement_group(base: ThreadGroupKind, mark: Option<ThreadMark>) -> ThreadGroupKind {
+    match mark {
+        Some(ThreadMark::Pinned) => ThreadGroupKind::Pinned,
+        Some(ThreadMark::Resolved) => ThreadGroupKind::Resolved,
+        None => base,
+    }
+}
+
 fn resolve_open_fact(input: &OpenThreadInput, group: ThreadGroupKind) -> Option<ThreadFact> {
     match group {
         ThreadGroupKind::NeedsYou => input.needs_you_cause.map(ThreadFact::NeedsYouCause),
@@ -518,7 +612,7 @@ fn resolve_open_fact(input: &OpenThreadInput, group: ThreadGroupKind) -> Option<
         ThreadGroupKind::Working | ThreadGroupKind::Idle => {
             clean_optional_fact(input.branch.as_deref()).map(ThreadFact::Branch)
         }
-        ThreadGroupKind::NotOpen => None,
+        ThreadGroupKind::Pinned | ThreadGroupKind::NotOpen | ThreadGroupKind::Resolved => None,
     }
 }
 
@@ -538,10 +632,63 @@ fn sort_open_bucket(rows: &mut [ThreadRow], group: ThreadGroupKind) {
     }
 }
 
+fn sort_pinned_bucket(rows: &mut [ThreadRow]) {
+    rows.sort_by(|left, right| {
+        left.base_group
+            .cmp(&right.base_group)
+            .then_with(|| compare_within_base_group(left, right))
+    });
+}
+
+fn sort_resolved_bucket(rows: &mut [ThreadRow]) {
+    rows.sort_by(compare_by_recent_activity);
+}
+
+fn compare_within_base_group(left: &ThreadRow, right: &ThreadRow) -> std::cmp::Ordering {
+    if matches!(
+        left.base_group,
+        ThreadGroupKind::NeedsYou | ThreadGroupKind::ReadyForReview
+    ) {
+        let l_key = left
+            .open_panel()
+            .map_or((i64::MAX, u64::MAX), |p| (p.since_millis, p.panel_id.0));
+        let r_key = right
+            .open_panel()
+            .map_or((i64::MAX, u64::MAX), |p| (p.since_millis, p.panel_id.0));
+        l_key.cmp(&r_key)
+    } else {
+        compare_by_recent_activity(left, right)
+    }
+}
+
+fn compare_by_recent_activity(left: &ThreadRow, right: &ThreadRow) -> std::cmp::Ordering {
+    match (row_activity_millis(left), row_activity_millis(right)) {
+        (Some(l), Some(r)) => r.cmp(&l).then_with(|| row_tie_key(left).cmp(&row_tie_key(right))),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => row_tie_key(left).cmp(&row_tie_key(right)),
+    }
+}
+
+fn row_activity_millis(row: &ThreadRow) -> Option<i64> {
+    match &row.target {
+        ThreadTarget::OpenPanel(panel) => Some(panel.last_activity_millis),
+        ThreadTarget::NotOpenSession(session) => session.updated_at_millis,
+    }
+}
+
+fn row_tie_key(row: &ThreadRow) -> (u8, u64, &str) {
+    match &row.target {
+        ThreadTarget::OpenPanel(panel) => (0, panel.panel_id.0, panel.local_id.as_str()),
+        ThreadTarget::NotOpenSession(session) => (1, 0, session.row.session_id.as_str()),
+    }
+}
+
 fn collect_not_open_rows(
     pickup: &PickupList,
     workspace_folders: &[ThreadWorkspaceFolder],
     open_sessions: &HashSet<AgentSessionKey>,
+    marks: &ThreadMarks,
 ) -> Vec<ThreadRow> {
     let mut seen: HashSet<AgentSessionKey> = HashSet::new();
     let mut staged: Vec<(Option<i64>, usize, ThreadRow)> = Vec::new();
@@ -570,6 +717,7 @@ fn collect_not_open_rows(
                 .as_ref()
                 .map_or_else(|| fallback_initials.clone(), |ws| ws.initials.clone());
             let age = one_line(&row.last_active, MAX_TITLE_CHARS);
+            let mark = marks.mark_for_session(row.kind, &row.session_id);
             staged.push((
                 updated_at_millis,
                 ordinal,
@@ -580,6 +728,8 @@ fn collect_not_open_rows(
                     fact: (!age.is_empty()).then_some(ThreadFact::Age(age)),
                     workspace: matched.clone(),
                     tile_initials,
+                    base_group: ThreadGroupKind::NotOpen,
+                    mark,
                     target: ThreadTarget::NotOpenSession(NotOpenThread {
                         row: row.clone(),
                         folder_path: folder.path.clone(),

@@ -12,13 +12,13 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure proves that the sidebar switches cleanly between the Workspaces view and the Threads view. It also proves group sequence, Git branch and pull-request facts, panel focus, session resume, frame cache behavior, and restart persistence.
+This procedure proves that the sidebar switches cleanly between the Workspaces view and the Threads view. It also proves group sequence, Git branch and pull-request facts, pinned and resolved thread marks, panel focus, session resume, frame cache behavior, and restart persistence.
 
 ## 2. Applicability
 
 - Candidate: any source build or release build that includes `sidebar/threads.rs`.
 - Platforms: Linux (isolated desktop) and macOS (dedicated desktop session).
-- This procedure does not test: resolved threads, pinned threads, or external live sessions.
+- This procedure does not test: external live sessions.
 
 ## 3. Safety
 
@@ -109,6 +109,18 @@ This procedure proves that the sidebar switches cleanly between the Workspaces v
 
    Result: Horizon focuses the `docs-site` workspace, opens a panel bound to that session ID, and removes the row from **NOT OPEN**.
 
+4. Hover over an open thread row and click its **Pin thread** control (or right-click the row and click **Pin thread**).
+
+   Result: The **PINNED** group appears at the top of the **Threads** view before **NEEDS YOU** and keeps the row's state dot and structured fact.
+
+5. Hover over another thread row and click its **Mark as resolved** control (or right-click the row and click **Mark as resolved**).
+
+   Result: The **RESOLVED** group caption appears at the bottom of the **Threads** view in its closed state (`>`), shows the resolved count, and hides the resolved row.
+
+6. Click the **RESOLVED** group caption.
+
+   Result: **RESOLVED** expands (`v`), shows the resolved thread row, and updates the **THREADS** count.
+
 ### 6.4 STV-EDGE — Empty groups and absent presets
 
 1. Mark or look at every panel in **READY FOR REVIEW** so zero unread completed turns remain.
@@ -119,15 +131,15 @@ This procedure proves that the sidebar switches cleanly between the Workspaces v
 
    Result: No panel opens, and the sidebar shows a red notice that points to **Settings**, **Presets**.
 
-### 6.5 STV-PERSIST — Selected view across a restart
+### 6.5 STV-PERSIST — Selected view and thread marks across a restart
 
-1. Leave **Threads** selected in the sidebar, then close the candidate window cleanly.
+1. Leave **Threads** selected with one pinned thread and one resolved thread, then close the candidate window cleanly.
 
-   Result: The candidate exits and `settings.sqlite` in the private home stores `sidebar_view: threads`.
+   Result: The candidate exits, `settings.sqlite` stores `sidebar_view: threads`, and the saved session runtime state stores `thread_marks`.
 
 2. Start the fixture again with the same state path, `--saved-session`, and `--reuse-state`.
 
-   Result: The candidate window opens directly in the **Threads** view without a click on the view switch.
+   Result: The candidate window opens directly in the **Threads** view, keeps the pinned thread in **PINNED**, and keeps the resolved thread in **RESOLVED** (closed by default until clicked).
 
 3. Click **Workspaces** in the view switch.
 
@@ -136,12 +148,13 @@ This procedure proves that the sidebar switches cleanly between the Workspaces v
 ## 7. Pass criteria
 
 - The **Workspaces** view keeps identical rows, colors, and controls.
-- The **Threads** view shows non-empty groups in the exact five-group sequence with exact counts.
+- The **Threads** view shows non-empty groups in the exact sequence (**PINNED**, **NEEDS YOU**, **READY FOR REVIEW**, **WORKING**, **IDLE**, **NOT OPEN**, **RESOLVED**) with exact counts.
 - Open thread rows show the folder's Git branch on **WORKING** and **IDLE**, and show `PR #<n>` (falling back to the branch) on **READY FOR REVIEW** only while on that pull request's branch.
+- Pinning moves a thread to **PINNED** at the top, and resolving moves a thread to **RESOLVED** at the bottom (closed by default).
 - Attention transitions move thread rows between groups without a restart.
 - A click on an open thread row focuses its panel and moves the board to it.
 - **Resume** opens a closed session in the workspace of its folder.
-- The selected sidebar view stays **Threads** after a restart.
+- The selected sidebar view and pinned/resolved thread marks stay after a restart.
 
 ## 8. Cleanup
 

@@ -481,3 +481,23 @@ fn deleting_a_session_closes_and_removes_its_index() {
 
     assert!(!fixture.home.session_dir(&session).exists());
 }
+
+#[test]
+fn thread_marks_round_trip_through_runtime_index_and_yaml() {
+    let fixture = Fixture::new();
+    let mut state = board();
+    state.thread_marks.set_for_session(
+        PanelKind::Claude,
+        "saved-session",
+        Some(crate::thread_list::ThreadMark::Pinned),
+    );
+    state.thread_marks.set_for_session(
+        PanelKind::Codex,
+        "resolved-session",
+        Some(crate::thread_list::ThreadMark::Resolved),
+    );
+    let session = fixture.create(state.clone());
+
+    assert_eq!(indexed(&fixture.index(&session)).thread_marks, state.thread_marks);
+    assert_eq!(fixture.loaded(&session).thread_marks, state.thread_marks);
+}

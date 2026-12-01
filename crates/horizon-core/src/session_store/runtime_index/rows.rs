@@ -161,6 +161,7 @@ fn without_workspaces(state: &RuntimeState) -> RuntimeState {
         detached_workspaces,
         workspaces: _,
         cloud_groups,
+        thread_marks,
         browser,
     } = state;
     RuntimeState {
@@ -173,6 +174,7 @@ fn without_workspaces(state: &RuntimeState) -> RuntimeState {
         detached_workspaces: detached_workspaces.clone(),
         workspaces: Vec::new(),
         cloud_groups: cloud_groups.clone(),
+        thread_marks: thread_marks.clone(),
         browser: browser.clone(),
     }
 }
