@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use horizon_sync_protocol::{
-    EnvelopePayload, InputStatus, LineLogBatch, MAX_SUBSCRIBED_PANELS, PanelSyncCursor, PanelSyncRequest,
-    ScreenSnapshot, SetSubscription,
+    EnvelopePayload, InputStatus, LineLogBatch, MAX_SUBSCRIBED_PANELS, MAX_SYNC_TOTAL_PANELS, PanelSyncCursor,
+    PanelSyncRequest, ScreenSnapshot, SetSubscription,
 };
 
 use crate::auth::AuthRateLimiter;
@@ -15,6 +15,7 @@ use crate::store::{PanelHead, sql_i64};
 use crate::{HubConfig, HubStore, MAX_CONCURRENT_SESSIONS, Result, unix_now_ms};
 
 const MAX_STAGED_BATCHES: usize = 64;
+const MAX_TRACKED_CURSORS: usize = MAX_SYNC_TOTAL_PANELS + MAX_SUBSCRIBED_PANELS;
 
 pub(crate) struct HubState {
     pub(crate) store: HubStore,
@@ -257,9 +258,9 @@ pub(crate) fn stage_screen_snapshot(st: &mut HubState, owned: Option<&str>, s: S
     true
 }
 
-pub(crate) fn apply_subscription(st: &mut HubState, conn_id: u64, sub: SetSubscription) -> bool {
+pub(crate) fn apply_subscription(st: &mut HubState, conn_id: u64, sub: SetSubscription) {
     let Some(slot) = st.sessions.get_mut(&conn_id) else {
-        return false;
+        return;
     };
     slot.visible_panels = sub
         .visible_panels
@@ -271,32 +272,37 @@ pub(crate) fn apply_subscription(st: &mut HubState, conn_id: u64, sub: SetSubscr
     for key in slot.visible_panels.clone() {
         let _ = ensure_cursor(&mut slot.cursors, &key);
     }
-    upsert_bounded_cursors(&st.panel_heads, slot, sub.cursors)
+    upsert_bounded_cursors(&st.panel_heads, slot, sub.cursors);
 }
 
-pub(crate) fn apply_panel_sync_request(st: &mut HubState, conn_id: u64, req: PanelSyncRequest) -> bool {
+pub(crate) fn apply_panel_sync_request(st: &mut HubState, conn_id: u64, req: PanelSyncRequest) {
     let Some(slot) = st.sessions.get_mut(&conn_id) else {
-        return false;
+        return;
     };
-    upsert_bounded_cursors(&st.panel_heads, slot, req.cursors)
+    upsert_bounded_cursors(&st.panel_heads, slot, req.cursors);
 }
 
 fn upsert_bounded_cursors(
     heads: &HashMap<(String, String), PanelHead>,
     slot: &mut SessionSlot,
     cursors: Vec<PanelSyncCursor>,
-) -> bool {
+) {
     for cur in cursors {
         let key = (cur.node_id.clone(), cur.panel_id.clone());
-        if !slot.visible_panels.contains(&key) && !heads.contains_key(&key) {
+        let is_vis = slot.visible_panels.contains(&key);
+        if !is_vis && !heads.contains_key(&key) {
             continue;
         }
-        if !slot.cursors.contains_key(&key) && slot.cursors.len() >= MAX_SUBSCRIBED_PANELS {
-            return false;
+        if !slot.cursors.contains_key(&key) && slot.cursors.len() >= MAX_TRACKED_CURSORS {
+            if !is_vis {
+                continue;
+            }
+            if let Some(evict) = slot.cursors.keys().find(|k| !slot.visible_panels.contains(*k)).cloned() {
+                slot.cursors.remove(&evict);
+            }
         }
         slot.cursors.insert(key, cur);
     }
-    true
 }
 
 pub(crate) fn dispatch_pending_inputs_to_node(st: &mut HubState, node_id: &str, now_ms: u64) {

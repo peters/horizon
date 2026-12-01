@@ -61,8 +61,10 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   subscriber keeps at most one coalesced pending `ScreenSnapshot` per visible
   panel, resetting `acked_line_no` on epoch jumps. `SessionSlot` drops cursors
   for panels not in `visible_panels` or `panels`, skips SQLite queries for
-  caught-up cursors via `PanelHead`, and refuses `SetSubscription` or
-  `PanelSyncRequest` frames that exceed `MAX_SUBSCRIBED_PANELS` (`64`) cursors.
+  caught-up cursors via `PanelHead`, and caps accumulated cursors per session at
+  `MAX_TRACKED_CURSORS` (`MAX_SYNC_TOTAL_PANELS + MAX_SUBSCRIBED_PANELS` =
+  `320`), skipping or evicting non-visible cursors above the cap without
+  disconnecting valid mirrors.
   `enqueue_client_input` rejects integers above `i64::MAX`, deduplicates
   `(device_id, input_seq)`, enforces `authorize_input_for_role`
   (`InputOutcome::RoleDenied`), caps pending inputs at

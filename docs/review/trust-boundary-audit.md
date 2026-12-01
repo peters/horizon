@@ -372,8 +372,9 @@ guarantee that the code gives, and what the code does not guarantee.
     `scrollback_lines` stores sanitized SGR lines one row per line within
     `RetentionPolicy`, `panel_screens` keeps only newest `(epoch, screen_rev)`
     with 1-slot subscriber coalescing and epoch cursor resets, `SessionSlot`
-    bounds cursors to `MAX_SUBSCRIBED_PANELS` (`64`) over known or visible
-    panels via `PanelHead`, and `input_queue` enforces `i64::MAX`
+    bounds cursors to `MAX_TRACKED_CURSORS`
+    (`MAX_SYNC_TOTAL_PANELS + MAX_SUBSCRIBED_PANELS` = `320`) over known or
+    visible panels via `PanelHead`, and `input_queue` enforces `i64::MAX`
     range checks, `(device_id, input_seq)` deduplication,
     `authorize_input_for_role`, `MAX_PENDING_INPUTS_PER_DEVICE` (`64`), and
     `MAX_HUB_INPUT_TTL_MS` (`30_000`) expiry without running shell commands;

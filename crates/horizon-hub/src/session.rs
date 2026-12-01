@@ -403,8 +403,8 @@ fn dispatch_payload(
         }
         EnvelopePayload::LineLogBatch(b) => return stage_line_batch(st, owned, b, now_ms),
         EnvelopePayload::ScreenSnapshot(s) => return stage_screen_snapshot(st, owned, s),
-        EnvelopePayload::SetSubscription(sub) => return apply_subscription(st, cid, sub),
-        EnvelopePayload::PanelSyncRequest(req) => return apply_panel_sync_request(st, cid, req),
+        EnvelopePayload::SetSubscription(sub) => apply_subscription(st, cid, sub),
+        EnvelopePayload::PanelSyncRequest(req) => apply_panel_sync_request(st, cid, req),
         EnvelopePayload::ScrollbackPageRequest(req) => {
             let _ = flush_and_distribute(st, now_ms);
             let Ok(maybe_resp) = st.store.page_scrollback(&req) else {
