@@ -9,16 +9,20 @@ use horizon_sync_protocol::{
     PanelSummary, PanelSyncCursor, Ping, Pong, PromptDecision, Welcome, WorkspaceSummary, decode_and_sanitize_envelope,
     evaluate_node_input, sanitize_label, sanitize_path_display, validate_sync_id,
 };
-use tungstenite::{Message, WebSocket};
+use tungstenite::{Error as WsErr, Message, WebSocket};
 
 use super::{
-    BackoffState, PublisherSlot, SyncActivePrompt, SyncNodeCatalog, SyncPanelRegistration, SyncPublisherConfig,
-    connect_node_ws, send_payload,
+    PublisherSlot, SyncActivePrompt, SyncNodeCatalog, SyncPanelRegistration, SyncPublisherConfig, connect_node_ws,
+    next_backoff_delay, send_payload,
 };
 use crate::current_unix_millis;
 use crate::terminal::GridScrollTracker;
 
+type Ws = WebSocket<TcpStream>;
+
 const MAX_RECENT_INPUTS: usize = 256;
+const MAX_TRACKED_EPOCHS: usize = MAX_SYNC_TOTAL_PANELS * 2;
+const MAX_TRACKER_EPOCH: u64 = (i64::MAX as u64) / 2;
 
 fn now_ms() -> u64 {
     u64::try_from(current_unix_millis()).unwrap_or(0)
@@ -26,6 +30,8 @@ fn now_ms() -> u64 {
 
 #[derive(Default)]
 struct PanelTrack {
+    term_id: u64,
+    has_published: bool,
     grid: GridScrollTracker,
     last_gen: Option<u64>,
     hub_acked: PanelSyncCursor,
@@ -36,9 +42,10 @@ struct PanelTrack {
 struct PublisherRuntime {
     store_id: Option<String>,
     initial_synced: bool,
-    catalog_rev: u64,
+    catalog_rev: Option<u64>,
     last_sig: Option<(Vec<WorkspaceSummary>, Vec<PanelSummary>)>,
     panels: HashMap<String, PanelTrack>,
+    hub_epochs: HashMap<String, u64>,
     recent_inputs: VecDeque<(String, u64, InputStatus)>,
 }
 
@@ -47,18 +54,59 @@ impl PublisherRuntime {
         let store_changed = self.store_id.as_deref().is_some_and(|prev| prev != welcome.store_id);
         (self.store_id, self.last_sig, self.initial_synced) = (Some(welcome.store_id.clone()), None, false);
         if store_changed {
-            (self.catalog_rev, self.recent_inputs) = (0, VecDeque::new());
-            for track in self.panels.values_mut() {
-                (track.hub_acked, track.grid.published_floor) = (PanelSyncCursor::default(), 0);
+            (self.catalog_rev, self.hub_epochs, self.recent_inputs) = (None, HashMap::new(), VecDeque::new());
+            for t in self.panels.values_mut() {
+                (t.has_published, t.hub_acked) = (false, PanelSyncCursor::default());
+                (t.grid.epoch_floor, t.grid.published_floor) = (t.grid.epoch, 0);
             }
         }
         for t in self.panels.values_mut() {
-            t.sent = (
-                t.hub_acked.epoch,
-                t.hub_acked.acked_line_no,
-                t.hub_acked.known_screen_rev,
-            );
+            let a = &t.hub_acked;
+            let ok = t.has_published && a.epoch == t.grid.epoch;
+            let resume = (a.epoch, a.acked_line_no, a.known_screen_rev);
+            t.sent = if ok { resume } else { (0, 0, 0) };
         }
+    }
+
+    fn record_epoch(&mut self, pid: &str, ep: u64) {
+        if !(1..=MAX_TRACKER_EPOCH).contains(&ep) {
+            return;
+        }
+        if let Some(prev) = self.hub_epochs.get_mut(pid) {
+            *prev = (*prev).max(ep);
+        } else if self.hub_epochs.len() < MAX_TRACKED_EPOCHS {
+            self.hub_epochs.insert(pid.to_string(), ep);
+        } else if let Some(evict) = self.hub_epochs.keys().find(|k| !self.panels.contains_key(*k)).cloned() {
+            self.hub_epochs.remove(&evict);
+            self.hub_epochs.insert(pid.to_string(), ep);
+        }
+    }
+
+    fn rebase_track_above(&mut self, pid: &str, hub_ep: u64) {
+        if !(1..=MAX_TRACKER_EPOCH).contains(&hub_ep) {
+            return;
+        }
+        self.record_epoch(pid, hub_ep);
+        let Some(t) = self.panels.get_mut(pid) else { return };
+        t.grid.epoch_floor = t.grid.epoch_floor.max(hub_ep);
+        let stale = t.grid.epoch > 0 && (t.grid.epoch < hub_ep || (!t.has_published && t.grid.epoch == hub_ep));
+        if stale {
+            t.grid.epoch = hub_ep + 1;
+            (t.grid.epoch_floor, t.grid.published_floor) = (t.grid.epoch, 0);
+            (t.hub_acked, t.sent) = (PanelSyncCursor::default(), (0, 0, 0));
+        }
+    }
+
+    fn ensure_track(&mut self, pid: &str, term_id: u64) -> &mut PanelTrack {
+        let prev_ep = self.panels.get(pid).map_or(0, |t| t.grid.epoch);
+        self.record_epoch(pid, prev_ep);
+        let floor = self.hub_epochs.get(pid).copied().unwrap_or(0).max(prev_ep);
+        let t = self.panels.entry(pid.to_string()).or_default();
+        if t.term_id != term_id {
+            *t = PanelTrack::default();
+            (t.term_id, t.grid.epoch_floor) = (term_id, floor);
+        }
+        t
     }
 
     fn apply_hub_cursors(&mut self, node_id: &str, cursors: Vec<PanelSyncCursor>) {
@@ -66,16 +114,26 @@ impl PublisherRuntime {
             if cur.node_id != node_id {
                 continue;
             }
-            let t = self.panels.entry(cur.panel_id.clone()).or_default();
+            self.rebase_track_above(&cur.panel_id, cur.epoch);
+            let Some(t) = self.panels.get_mut(&cur.panel_id).filter(|t| t.has_published) else {
+                continue;
+            };
             if (cur.epoch, cur.acked_line_no) >= (t.hub_acked.epoch, t.hub_acked.acked_line_no) {
                 t.hub_acked = cur.clone();
             }
-            if cur.epoch == t.grid.epoch || t.grid.epoch == 0 {
-                t.sent = (
-                    cur.epoch,
-                    t.sent.1.max(cur.acked_line_no),
-                    t.sent.2.max(cur.known_screen_rev),
-                );
+            if cur.epoch == t.grid.epoch {
+                let (l, r) = (t.sent.1.max(cur.acked_line_no), t.sent.2.max(cur.known_screen_rev));
+                t.sent = (cur.epoch, l, r);
+            }
+        }
+    }
+
+    fn prune_missing_panels(&mut self, live: &HashSet<&str>) {
+        let all: Vec<_> = self.panels.iter().map(|(k, t)| (k.clone(), t.grid.epoch)).collect();
+        self.panels.retain(|id, _| live.contains(id.as_str()));
+        for (id, ep) in all {
+            if !live.contains(id.as_str()) {
+                self.record_epoch(&id, ep);
             }
         }
     }
@@ -83,11 +141,11 @@ impl PublisherRuntime {
     fn refresh_offline_grids(&mut self, catalog: Option<&SyncNodeCatalog>) {
         let Some(cat) = catalog else { return };
         let live: HashSet<&str> = cat.panels.iter().map(|p| p.summary.panel_id.as_str()).collect();
-        self.panels.retain(|id, _| live.contains(id.as_str()));
+        self.prune_missing_panels(&live);
         for p in &cat.panels {
             let Some(term) = &p.terminal else { continue };
-            let cur_gen = term.output_generation();
-            let t = self.panels.entry(p.summary.panel_id.clone()).or_default();
+            let cur_gen = term.output_wake.generation();
+            let t = self.ensure_track(&p.summary.panel_id, term.output_wake.instance_id());
             if t.last_gen != Some(cur_gen) {
                 term.refresh_tracker(&mut t.grid);
                 t.last_gen = Some(cur_gen);
@@ -98,27 +156,25 @@ impl PublisherRuntime {
 
 pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &PublisherSlot) {
     let fold = cfg.node_id.bytes().fold(0u64, |a, b| a.rotate_left(5) ^ u64::from(b));
-    let mut backoff = BackoffState::new(cfg.reconnect_min, cfg.reconnect_max, now_ms() ^ fold);
+    let (mut delay, mut rng) = (cfg.reconnect_min, (now_ms() ^ fold) | 1);
     let mut rt = PublisherRuntime::default();
 
     while !slot.is_stopped() {
-        let known_store = rt.store_id.clone().unwrap_or_default();
-        let Ok((mut ws, welcome)) = connect_node_ws(cfg, &known_store) else {
-            wait_offline_backoff(slot, cfg.poll_interval, &mut rt, backoff.next_delay());
-            continue;
-        };
-
-        let connected_at = Instant::now();
-        rt.on_welcome(&welcome);
-        run_session(&mut ws, cfg, slot, &mut rt);
-        let _ = ws.close(None);
-        if slot.is_stopped() {
-            return;
+        let known = rt.store_id.clone().unwrap_or_default();
+        if let Ok((mut ws, welcome)) = connect_node_ws(cfg, &known) {
+            let connected_at = Instant::now();
+            rt.on_welcome(&welcome);
+            run_session(&mut ws, cfg, slot, &mut rt);
+            let _ = ws.close(None);
+            if slot.is_stopped() {
+                return;
+            }
+            if connected_at.elapsed() >= cfg.reconnect_min {
+                delay = cfg.reconnect_min;
+            }
         }
-        if connected_at.elapsed() >= cfg.reconnect_min {
-            backoff.reset();
-        }
-        wait_offline_backoff(slot, cfg.poll_interval, &mut rt, backoff.next_delay());
+        let wait = next_backoff_delay(&mut delay, cfg.reconnect_min, cfg.reconnect_max, &mut rng);
+        wait_offline_backoff(slot, cfg.poll_interval, &mut rt, wait);
     }
 }
 
@@ -136,26 +192,22 @@ fn wait_offline_backoff(slot: &PublisherSlot, step: Duration, rt: &mut Publisher
 }
 
 struct SessionCtx<'a> {
-    ws: &'a mut WebSocket<TcpStream>,
+    ws: &'a mut Ws,
     cfg: &'a SyncPublisherConfig,
     slot: &'a PublisherSlot,
     rt: &'a mut PublisherRuntime,
 }
 
-fn run_session(
-    ws: &mut WebSocket<TcpStream>,
-    cfg: &SyncPublisherConfig,
-    slot: &PublisherSlot,
-    rt: &mut PublisherRuntime,
-) {
+fn run_session(ws: &mut Ws, cfg: &SyncPublisherConfig, slot: &PublisherSlot, rt: &mut PublisherRuntime) {
     let mut ctx = SessionCtx { ws, cfg, slot, rt };
     let (mut last_rx, mut last_ping, mut seq) = (Instant::now(), Instant::now(), 0u64);
     let grace = Instant::now() + cfg.hello_timeout.min(Duration::from_millis(250));
     while !slot.is_stopped() && last_rx.elapsed() < cfg.silence_timeout {
         if last_ping.elapsed() >= cfg.ping_interval {
             (seq, last_ping) = (seq.saturating_add(1), Instant::now());
-            let sent_at_ms = now_ms();
-            if send_payload(ctx.ws, EnvelopePayload::Ping(Ping { seq, sent_at_ms })).is_err() {
+            let mut ping = Ping::default();
+            (ping.seq, ping.sent_at_ms) = (seq, now_ms());
+            if send_payload(ctx.ws, EnvelopePayload::Ping(ping)).is_err() {
                 return;
             }
         }
@@ -176,18 +228,15 @@ impl SessionCtx<'_> {
         let workspaces = build_workspace_summaries(&self.cfg.node_id, &cat.workspaces);
         let panels = clamp_panels(&cat);
         let live: HashSet<&str> = panels.iter().map(|p| p.summary.panel_id.as_str()).collect();
-        self.rt.panels.retain(|id, _| live.contains(id.as_str()));
+        self.rt.prune_missing_panels(&live);
 
         let mut exports = Vec::new();
         for p in &panels {
             let Some(term) = &p.terminal else { continue };
-            let pid = &p.summary.panel_id;
-            let cur_gen = term.output_generation();
-            let t = self.rt.panels.entry(pid.clone()).or_default();
-            let unsent = t.grid.epoch == 0
-                || t.sent.0 != t.grid.epoch
-                || t.sent.1 < t.grid.tail_line_no
-                || t.sent.2 < t.grid.screen_rev;
+            let (pid, cur_gen) = (&p.summary.panel_id, term.output_wake.generation());
+            let t = self.rt.ensure_track(pid, term.output_wake.instance_id());
+            let pend_hist = !t.grid.alt_screen && t.sent.1 < t.grid.tail_line_no;
+            let unsent = t.grid.epoch == 0 || t.sent.0 != t.grid.epoch || pend_hist || t.sent.2 < t.grid.screen_rev;
             if t.last_gen != Some(cur_gen) || unsent {
                 let step = term.export_step(&self.cfg.node_id, pid, &mut t.grid, t.sent);
                 exports.push((pid.clone(), step));
@@ -198,15 +247,14 @@ impl SessionCtx<'_> {
         let (panel_summaries, sig_panels) = build_panel_summaries(&self.cfg.node_id, &panels, &self.rt.panels);
         let next_sig = (workspaces.clone(), sig_panels);
         if self.rt.last_sig.as_ref() != Some(&next_sig) {
-            self.rt.catalog_rev = self.rt.catalog_rev.saturating_add(1);
-            let msg = NodePublish {
-                node_id: self.cfg.node_id.clone(),
-                catalog_rev: self.rt.catalog_rev,
-                workspaces,
-                panels: panel_summaries,
-            };
+            let mut msg = NodePublish::default();
+            (msg.node_id, msg.catalog_rev) = (self.cfg.node_id.clone(), self.rt.catalog_rev.unwrap_or(0));
+            (msg.workspaces, msg.panels) = (workspaces, panel_summaries);
             if send_payload(self.ws, EnvelopePayload::NodePublish(msg)).is_err() {
                 return false;
+            }
+            if let Some(rev) = &mut self.rt.catalog_rev {
+                *rev = rev.saturating_add(1);
             }
             self.rt.last_sig = Some(next_sig);
         }
@@ -223,9 +271,12 @@ impl SessionCtx<'_> {
             {
                 return false;
             }
+            let mut pub_ep = 0;
             if let Some(t) = self.rt.panels.get_mut(&panel_id) {
-                t.sent = (t.grid.epoch, next_line, sent_scr.unwrap_or(t.sent.2));
+                (t.has_published, pub_ep) = (true, t.grid.epoch);
+                t.sent = (pub_ep, next_line, sent_scr.unwrap_or(t.sent.2));
             }
+            self.rt.record_epoch(&panel_id, pub_ep);
         }
         true
     }
@@ -243,7 +294,13 @@ impl SessionCtx<'_> {
                             let (seq, sent_at_ms) = (p.seq, p.sent_at_ms);
                             send_payload(self.ws, EnvelopePayload::Pong(Pong { seq, sent_at_ms })).is_ok()
                         }
-                        Some(EnvelopePayload::BoardSummary(_)) => {
+                        Some(EnvelopePayload::BoardSummary(b)) => {
+                            for p in b.panels.into_iter().filter(|p| p.node_id == self.cfg.node_id) {
+                                self.rt.rebase_track_above(&p.panel_id, p.epoch);
+                            }
+                            if self.rt.last_sig.is_some() {
+                                self.rt.catalog_rev.get_or_insert(1);
+                            }
                             self.rt.initial_synced = true;
                             true
                         }
@@ -260,15 +317,10 @@ impl SessionCtx<'_> {
                         return false;
                     }
                 }
-                Ok(Message::Ping(_)) => {
-                    *last_rx = Instant::now();
-                    let _ = self.ws.flush();
-                }
+                Ok(Message::Ping(_)) => (*last_rx, _) = (Instant::now(), self.ws.flush()),
                 Ok(Message::Pong(_)) => *last_rx = Instant::now(),
                 Ok(Message::Frame(_)) => {}
-                Err(tungstenite::Error::Io(ref e))
-                    if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-                {
+                Err(WsErr::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                     return true;
                 }
                 Ok(Message::Close(_) | Message::Text(_)) | Err(_) => return false,
@@ -281,45 +333,35 @@ impl SessionCtx<'_> {
         if inp.target_node_id != self.cfg.node_id {
             return true;
         }
-        if let Some((_, _, cached)) = self
+        if let Some((_, _, s)) = self
             .rt
             .recent_inputs
             .iter()
-            .find(|(d, s, _)| *d == inp.device_id && *s == inp.input_seq)
+            .find(|t| t.0 == inp.device_id && t.1 == inp.input_seq)
         {
-            return send_payload(self.ws, EnvelopePayload::InputStatus(cached.clone())).is_ok();
+            return send_payload(self.ws, EnvelopePayload::InputStatus(s.clone())).is_ok();
         }
-        let panel = self.slot.catalog_lock().as_ref().and_then(|c| {
-            c.panels
-                .iter()
-                .find(|p| p.summary.panel_id == inp.target_panel_id)
-                .cloned()
-        });
-        let term = panel.as_ref().and_then(|p| p.terminal.as_ref());
-        let prompt = panel.as_ref().and_then(|p| p.active_prompt.as_ref());
+        let cat = self.slot.catalog_lock().clone();
+        let panel = cat
+            .as_ref()
+            .and_then(|c| c.panels.iter().find(|p| p.summary.panel_id == inp.target_panel_id));
+        let term = panel.and_then(|p| p.terminal.as_ref());
+        let prompt = panel.and_then(|p| p.active_prompt.as_ref());
         let pid = prompt.map(|p| p.prompt_id.as_str());
         let live = term.is_some_and(crate::SyncTerminalHandle::is_live);
         let mut outcome = evaluate_node_input(DeviceRole::Full, &inp, now_ms(), live, pid);
-
-        if outcome == InputOutcome::Delivered {
-            let wrote = term
-                .zip(resolve_input_bytes(&inp, prompt))
-                .is_some_and(|(t, b)| t.write_input(&b));
-            if !wrote {
-                outcome = InputOutcome::TargetMissing;
-            }
+        let bytes = resolve_input_bytes(&inp, prompt);
+        if outcome == InputOutcome::Delivered && !term.zip(bytes).is_some_and(|(t, b)| t.write_input(&b)) {
+            outcome = InputOutcome::TargetMissing;
         }
-        let status = InputStatus {
-            device_id: inp.device_id.clone(),
-            input_seq: inp.input_seq,
-            outcome: outcome as i32,
-            detail: String::new(),
-        };
+        let mut status = InputStatus::default();
+        (status.device_id, status.input_seq, status.outcome) = (inp.device_id.clone(), inp.input_seq, outcome as i32);
         if self.rt.recent_inputs.len() >= MAX_RECENT_INPUTS {
             self.rt.recent_inputs.pop_front();
         }
-        let entry = (inp.device_id, inp.input_seq, status.clone());
-        self.rt.recent_inputs.push_back(entry);
+        self.rt
+            .recent_inputs
+            .push_back((inp.device_id, inp.input_seq, status.clone()));
         send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_ok()
     }
 }

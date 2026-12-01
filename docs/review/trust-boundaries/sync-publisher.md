@@ -34,9 +34,13 @@ from a local child process PTY is untrusted input.
   `MAX_COMBINING_CHARS_PER_CELL` (`4`), caps each line at `MAX_SYNC_LINE_BYTES`
   (`4_096`) ending with `\x1b[0m`, and caps each step to
   `MAX_EXPORT_BATCHES_PER_STEP` (`4`) batches of `MAX_BATCH_LINES` (`512`) and
-  `MAX_BATCH_ANSI_BYTES` (`262_144`). Grid resizes and history clears increment
-  `epoch` so subscribers discard older line numbers, and `Welcome.store_id`
-  changes reset cached hub watermarks so full state republishes to a new store.
+  `MAX_BATCH_ANSI_BYTES` (`262_144`). Grid resizes, history clears, catalog
+  re-entries, and process restarts rebase `epoch` above hub-reported watermarks
+  (bounded by `MAX_TRACKER_EPOCH` and `MAX_TRACKED_EPOCHS` (`512`)) without
+  adopting prior `acked_line_no` values for unpublished terminals, alternate-screen
+  sessions skip history backlog polling until returning to the primary screen, and
+  `Welcome.store_id` changes reset cached hub watermarks so full state republishes
+  to a new store.
 - **Inbound `ClientInput` frames require target, TTL, live-PTY, and prompt checks.**
   Every inbound binary frame passes `decode_and_sanitize_envelope`.
   `handle_client_input` ignores inputs for other `node_id`s, deduplicates

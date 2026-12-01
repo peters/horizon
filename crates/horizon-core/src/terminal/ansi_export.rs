@@ -20,24 +20,14 @@ use super::{OutputWakeState, Terminal, TerminalEventProxy};
 const STYLE_MASK: F = F::from_bits_retain(
     F::BOLD.bits() | F::DIM.bits() | F::ITALIC.bits() | F::UNDERLINE.bits() | F::INVERSE.bits() | F::STRIKEOUT.bits(),
 );
-const STYLE_CODES: [(F, &str); 6] = [
-    (F::BOLD, ";1"),
-    (F::DIM, ";2"),
-    (F::ITALIC, ";3"),
-    (F::UNDERLINE, ";4"),
-    (F::INVERSE, ";7"),
-    (F::STRIKEOUT, ";9"),
-];
-const NAMED_8: [(N, N, N); 8] = [
-    (N::Black, N::BrightBlack, N::DimBlack),
-    (N::Red, N::BrightRed, N::DimRed),
-    (N::Green, N::BrightGreen, N::DimGreen),
-    (N::Yellow, N::BrightYellow, N::DimYellow),
-    (N::Blue, N::BrightBlue, N::DimBlue),
-    (N::Magenta, N::BrightMagenta, N::DimMagenta),
-    (N::Cyan, N::BrightCyan, N::DimCyan),
-    (N::White, N::BrightWhite, N::DimWhite),
-];
+const STYLES_A: [(F, &str); 3] = [(F::BOLD, ";1"), (F::DIM, ";2"), (F::ITALIC, ";3")];
+const STYLES_B: [(F, &str); 3] = [(F::UNDERLINE, ";4"), (F::INVERSE, ";7"), (F::STRIKEOUT, ";9")];
+const STD_A: [N; 4] = [N::Black, N::Red, N::Green, N::Yellow];
+const STD_B: [N; 4] = [N::Blue, N::Magenta, N::Cyan, N::White];
+const BRT_A: [N; 4] = [N::BrightBlack, N::BrightRed, N::BrightGreen, N::BrightYellow];
+const BRT_B: [N; 4] = [N::BrightBlue, N::BrightMagenta, N::BrightCyan, N::BrightWhite];
+const DIM_A: [N; 4] = [N::DimBlack, N::DimRed, N::DimGreen, N::DimYellow];
+const DIM_B: [N; 4] = [N::DimBlue, N::DimMagenta, N::DimCyan, N::DimWhite];
 const MAX_COMBINING_CHARS_PER_CELL: usize = 4;
 const MAX_EXPORT_BATCHES_PER_STEP: usize = 4;
 const SGR_RESET: &str = "\x1b[0m";
@@ -52,11 +42,13 @@ type ScreenTuple = ((u32, u32), (u32, u32), bool, Vec<String>);
 #[derive(Clone, Debug, Default)]
 pub(crate) struct GridScrollTracker {
     pub(crate) epoch: u64,
+    pub(crate) epoch_floor: u64,
     pub(crate) base_line_no: u64,
     pub(crate) tail_line_no: u64,
     pub(crate) published_floor: u64,
     pub(crate) screen_rev: u64,
     pub(crate) prev_dims: (u32, u32),
+    pub(crate) alt_screen: bool,
     prev_history_size: usize,
     anchor: Option<(usize, String)>,
     last_screen: Option<ScreenTuple>,
@@ -64,20 +56,18 @@ pub(crate) struct GridScrollTracker {
 
 impl GridScrollTracker {
     fn bump_epoch(&mut self, dims: (u32, u32), hist: usize, anchor: Option<(usize, String)>) {
-        self.epoch = self.epoch.saturating_add(1).max(1);
+        self.epoch = self.epoch.max(self.epoch_floor).saturating_add(1).max(1);
+        self.epoch_floor = self.epoch;
         (self.base_line_no, self.tail_line_no) = (0, hist as u64);
         (self.published_floor, self.screen_rev) = (0, 0);
         (self.prev_dims, self.prev_history_size, self.anchor, self.last_screen) = (dims, hist, anchor, None);
     }
 
     fn update_from_grid(&mut self, grid: &Grid<Cell>, alt_screen: bool) {
-        let r_clamped = grid.screen_lines().clamp(1, MAX_TERMINAL_ROWS as usize);
-        let c_clamped = grid.columns().clamp(2, MAX_TERMINAL_COLS as usize);
-        let dims = (
-            u32::try_from(r_clamped).unwrap_or(24),
-            u32::try_from(c_clamped).unwrap_or(80),
-        );
-        let hist = grid.history_size();
+        self.alt_screen = alt_screen;
+        let rows = u32::try_from(grid.screen_lines().clamp(1, MAX_TERMINAL_ROWS as usize)).unwrap_or(24);
+        let cols = u32::try_from(grid.columns().clamp(2, MAX_TERMINAL_COLS as usize)).unwrap_or(80);
+        let (dims, hist) = ((rows, cols), grid.history_size());
         if self.epoch == 0 || dims != self.prev_dims {
             let anchor = (!alt_screen).then(|| newest_history_anchor(grid)).flatten();
             self.bump_epoch(dims, if alt_screen { 0 } else { hist }, anchor);
@@ -115,15 +105,16 @@ impl GridScrollTracker {
 #[derive(Clone)]
 pub struct SyncTerminalHandle {
     term: Arc<FairMutex<Term<TerminalEventProxy>>>,
-    output_wake: Arc<OutputWakeState>,
+    pub(crate) output_wake: Arc<OutputWakeState>,
     sender: Arc<Mutex<EventLoopSender>>,
     shutdown_complete: Arc<AtomicBool>,
     work_owner: Option<Arc<crate::agent_work::WorkOwner>>,
 }
 
 impl SyncTerminalHandle {
-    pub(crate) fn output_generation(&self) -> u64 {
-        self.output_wake.generation()
+    #[must_use]
+    pub fn export_count(&self) -> u64 {
+        self.output_wake.export_count()
     }
 
     pub(crate) fn is_live(&self) -> bool {
@@ -152,6 +143,7 @@ impl SyncTerminalHandle {
         tr: &mut GridScrollTracker,
         sent: (u64, u64, u64),
     ) -> (Vec<LineLogBatch>, u64, Option<ScreenSnapshot>) {
+        self.output_wake.record_export();
         let (sent_epoch, sent_line_no, sent_screen_rev) = sent;
         let term = self.term.lock();
         let (alt, (dims, cur, vis, lines)) = sync_grid_locked(&term, tr);
@@ -178,20 +170,12 @@ impl SyncTerminalHandle {
             batches.push(make_batch(node_id, panel_id, tr.epoch, floor, cursor, Vec::new()));
         }
 
-        let need_scr = sent_epoch != tr.epoch || tr.screen_rev > sent_screen_rev;
-        let snap = need_scr.then(|| ScreenSnapshot {
-            node_id: node_id.into(),
-            panel_id: panel_id.into(),
-            epoch: tr.epoch,
-            screen_rev: tr.screen_rev,
-            base_line_no: floor,
-            tail_line_no: tr.tail_line_no,
-            rows: dims.0,
-            cols: dims.1,
-            cursor_row: cur.0,
-            cursor_col: cur.1,
-            cursor_visible: vis,
-            lines,
+        let snap = (sent_epoch != tr.epoch || tr.screen_rev > sent_screen_rev).then(|| {
+            let mut s = ScreenSnapshot::default();
+            (s.node_id, s.panel_id, s.epoch, s.screen_rev) = (node_id.into(), panel_id.into(), tr.epoch, tr.screen_rev);
+            (s.base_line_no, s.tail_line_no, s.rows, s.cols) = (floor, tr.tail_line_no, dims.0, dims.1);
+            (s.cursor_row, s.cursor_col, s.cursor_visible, s.lines) = (cur.0, cur.1, vis, lines);
+            s
         });
         (batches, cursor, snap)
     }
@@ -221,15 +205,11 @@ fn sync_grid_locked(term: &Term<TerminalEventProxy>, tr: &mut GridScrollTracker)
     (alt, screen)
 }
 
-fn make_batch(nid: &str, pid: &str, epoch: u64, base: u64, start: u64, lines: Vec<String>) -> LineLogBatch {
-    LineLogBatch {
-        node_id: nid.into(),
-        panel_id: pid.into(),
-        epoch,
-        base_line_no: base,
-        start_line_no: start,
-        lines,
-    }
+fn make_batch(nid: &str, pid: &str, ep: u64, base: u64, start: u64, lines: Vec<String>) -> LineLogBatch {
+    let mut b = LineLogBatch::default();
+    (b.node_id, b.panel_id, b.epoch) = (nid.into(), pid.into(), ep);
+    (b.base_line_no, b.start_line_no, b.lines) = (base, start, lines);
+    b
 }
 
 fn clamped_cols(grid: &Grid<Cell>) -> usize {
@@ -271,8 +251,8 @@ fn slice_history_batch(grid: &Grid<Cell>, tail: u64, from: u64) -> Vec<String> {
         if dist == 0 || dist > hist {
             break;
         }
-        let row = &grid[Line(-(i32::try_from(dist).unwrap_or(i32::MAX)))];
-        let line = format_grid_row(row, cols, &mut scratch);
+        let r_idx = Line(-(i32::try_from(dist).unwrap_or(i32::MAX)));
+        let line = format_grid_row(&grid[r_idx], cols, &mut scratch);
         if !out.is_empty() && bytes.saturating_add(line.len()) > MAX_BATCH_ANSI_BYTES {
             break;
         }
@@ -339,11 +319,10 @@ fn format_grid_row(row: &Row<Cell>, cols: usize, scratch: &mut String) -> String
             cur_style = next;
         }
         out.push(ch);
-        if let Some(zw) = cell.zerowidth() {
-            for &extra in zw.iter().take(MAX_COMBINING_CHARS_PER_CELL) {
-                if !extra.is_control() && out.len().saturating_add(extra.len_utf8()) <= budget {
-                    out.push(extra);
-                }
+        let zw = cell.zerowidth().unwrap_or(&[]);
+        for &extra in zw.iter().take(MAX_COMBINING_CHARS_PER_CELL) {
+            if !extra.is_control() && out.len().saturating_add(extra.len_utf8()) <= budget {
+                out.push(extra);
             }
         }
     }
@@ -359,7 +338,7 @@ fn emit_sgr(out: &mut String, style: CellStyle) {
         return;
     }
     out.push_str("\x1b[0");
-    for (flag, code) in STYLE_CODES {
+    for (flag, code) in STYLES_A.into_iter().chain(STYLES_B) {
         if style.2.contains(flag) {
             out.push_str(code);
         }
@@ -372,19 +351,15 @@ fn emit_sgr(out: &mut String, style: CellStyle) {
 fn emit_color(out: &mut String, color: Color, is_fg: bool) {
     let (pfx, base_code, bright_code) = if is_fg { (38, 30, 90) } else { (48, 40, 100) };
     match color {
-        Color::Spec(rgb) => {
-            let _ = write!(out, ";{pfx};2;{};{};{}", rgb.r, rgb.g, rgb.b);
-        }
-        Color::Indexed(idx) => {
-            let _ = write!(out, ";{pfx};5;{idx}");
-        }
+        Color::Spec(rgb) => _ = write!(out, ";{pfx};2;{};{};{}", rgb.r, rgb.g, rgb.b),
+        Color::Indexed(idx) => _ = write!(out, ";{pfx};5;{idx}"),
         Color::Named(N::DimForeground) if is_fg => out.push_str(";2;39"),
         Color::Named(named) => {
-            if let Some(i) = NAMED_8.iter().position(|t| t.0 == named) {
+            if let Some(i) = STD_A.into_iter().chain(STD_B).position(|c| c == named) {
                 let _ = write!(out, ";{}", base_code + i);
-            } else if let Some(i) = NAMED_8.iter().position(|t| t.1 == named) {
+            } else if let Some(i) = BRT_A.into_iter().chain(BRT_B).position(|c| c == named) {
                 let _ = write!(out, ";{}", bright_code + i);
-            } else if let Some(i) = NAMED_8.iter().position(|t| t.2 == named) {
+            } else if let Some(i) = DIM_A.into_iter().chain(DIM_B).position(|c| c == named) {
                 let _ = write!(out, "{};{}", if is_fg { ";2" } else { "" }, base_code + i);
             }
         }

@@ -2,7 +2,7 @@ mod publisher;
 
 use std::fmt;
 use std::io::ErrorKind;
-use std::net::{SocketAddr, TcpStream};
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -22,11 +22,13 @@ use thiserror::Error;
 use tungstenite::client::{IntoClientRequest as _, client_with_config};
 use tungstenite::http::HeaderValue;
 use tungstenite::protocol::WebSocketConfig;
-use tungstenite::{Message, WebSocket};
+use tungstenite::{Error as WsErr, Message, WebSocket};
 use url::Url;
 use zeroize::Zeroizing;
 
 use crate::terminal::SyncTerminalHandle;
+
+type PubResult<T> = Result<T, SyncPublisherError>;
 
 #[derive(Debug, Error)]
 pub enum SyncPublisherError {
@@ -39,7 +41,7 @@ pub enum SyncPublisherError {
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("websocket error: {0}")]
-    WebSocket(#[from] Box<tungstenite::Error>),
+    WebSocket(#[from] Box<WsErr>),
     #[error("wire codec error: {0}")]
     Codec(#[from] WireCodecError),
     #[error("hub handshake failed: {0}")]
@@ -64,27 +66,21 @@ pub struct SyncPublisherConfig {
 
 impl fmt::Debug for SyncPublisherConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SyncPublisherConfig")
-            .field("hub_url", &self.hub_url)
-            .field("bearer_token", &"[REDACTED]")
-            .field("node_id", &self.node_id)
-            .finish_non_exhaustive()
+        let (u, n) = (&self.hub_url, &self.node_id);
+        write!(
+            f,
+            "SyncPublisherConfig {{ hub_url: {u:?}, node_id: {n:?}, bearer_token: \"[REDACTED]\", .. }}"
+        )
     }
 }
 
 impl SyncPublisherConfig {
     #[must_use]
-    pub fn new(
-        hub_url: impl Into<String>,
-        bearer_token: impl Into<String>,
-        device_id: impl Into<String>,
-        node_id: impl Into<String>,
-        display_name: impl Into<String>,
-    ) -> Self {
+    pub fn new(url: &str, token: &str, dev_id: &str, node_id: &str, display_name: &str) -> Self {
         Self {
-            hub_url: hub_url.into(),
-            bearer_token: Zeroizing::new(bearer_token.into()),
-            device_id: device_id.into(),
+            hub_url: url.into(),
+            bearer_token: Zeroizing::new(token.into()),
+            device_id: dev_id.into(),
             node_id: node_id.into(),
             display_name: display_name.into(),
             color_idx: 0,
@@ -99,20 +95,17 @@ impl SyncPublisherConfig {
 
     /// # Errors
     /// Returns [`SyncPublisherError`] when the URL, token, identifiers, or timers are invalid.
-    pub fn validate(&self) -> Result<(), SyncPublisherError> {
+    pub fn validate(&self) -> PubResult<()> {
         let parsed = Url::parse(&self.hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
-        match parsed.scheme() {
-            "ws" if parsed.host_str().is_some_and(|h| !h.is_empty()) => {}
-            "ws" => return Err(SyncPublisherError::InvalidUrl("missing host".into())),
-            "wss" => return Err(SyncPublisherError::InvalidUrl("wss:// requires TLS proxy".into())),
-            other => return Err(SyncPublisherError::InvalidUrl(format!("unsupported scheme '{other}'"))),
+        if parsed.scheme() != "ws" || parsed.host_str().is_none_or(str::is_empty) {
+            return Err(SyncPublisherError::InvalidUrl("expected ws:// URL with host".into()));
         }
         validate_token_format(&self.bearer_token)?;
         validate_sync_id(&self.device_id, "device_id")?;
         validate_sync_id(&self.node_id, "node_id")?;
         let (p, r) = (self.ping_interval, self.reconnect_min);
-        let zero = [p, self.hello_timeout, self.poll_interval, r].contains(&Duration::ZERO);
-        if zero || self.silence_timeout <= p || self.reconnect_max < r {
+        let bad = [p, self.hello_timeout, self.poll_interval, r].contains(&Duration::ZERO);
+        if bad || self.silence_timeout <= p || self.reconnect_max < r {
             return Err(SyncPublisherError::InvalidTiming("invalid timer bounds"));
         }
         Ok(())
@@ -136,20 +129,10 @@ pub struct SyncPanelRegistration {
 
 impl SyncPanelRegistration {
     #[must_use]
-    pub fn new(
-        panel_id: impl Into<String>,
-        workspace_id: impl Into<String>,
-        name: impl Into<String>,
-        kind: SyncPanelKind,
-        terminal: Option<SyncTerminalHandle>,
-    ) -> Self {
-        let summary = SyncPanelSummary {
-            panel_id: panel_id.into(),
-            workspace_id: workspace_id.into(),
-            name: name.into(),
-            kind: kind as i32,
-            ..Default::default()
-        };
+    pub fn new(id: &str, ws: &str, name: &str, kind: SyncPanelKind, terminal: Option<SyncTerminalHandle>) -> Self {
+        let mut summary = SyncPanelSummary::default();
+        (summary.panel_id, summary.workspace_id) = (id.into(), ws.into());
+        (summary.name, summary.kind) = (name.into(), kind as i32);
         Self {
             summary,
             active_prompt: None,
@@ -183,68 +166,60 @@ impl PublisherSlot {
 
 /// Off-UI-thread node publisher streaming catalog metadata, grid-backed scrollback,
 /// and latest screens to a `horizon-hub` instance while routing `ClientInput` frames.
-pub struct SyncPublisher {
-    slot: Arc<PublisherSlot>,
-    worker: Option<JoinHandle<()>>,
-}
+pub struct SyncPublisher(Arc<PublisherSlot>, Option<JoinHandle<()>>);
 
 impl SyncPublisher {
     /// # Errors
     /// Returns [`SyncPublisherError`] if `config` is invalid or thread spawning fails.
-    pub fn start(config: SyncPublisherConfig) -> Result<Self, SyncPublisherError> {
+    pub fn start(config: SyncPublisherConfig) -> PubResult<Self> {
         config.validate()?;
         let slot = Arc::new(PublisherSlot::default());
         let bg = Arc::clone(&slot);
-        let worker = std::thread::Builder::new()
-            .name("horizon-sync-pub".into())
-            .spawn(move || publisher::run_publisher_worker(&config, &bg))?;
-        Ok(Self {
-            slot,
-            worker: Some(worker),
-        })
+        let b = std::thread::Builder::new().name("horizon-sync-pub".into());
+        let worker = b.spawn(move || publisher::run_publisher_worker(&config, &bg))?;
+        Ok(Self(slot, Some(worker)))
     }
 
     pub fn set_catalog(&self, catalog: SyncNodeCatalog) {
-        *self.slot.catalog_lock() = Some(catalog);
-        self.slot.condvar.notify_all();
+        *self.0.catalog_lock() = Some(catalog);
+        self.0.condvar.notify_all();
     }
 
     pub fn notify_output(&self) {
-        self.slot.condvar.notify_all();
+        self.0.condvar.notify_all();
     }
 
     #[must_use]
     pub fn shutdown(&mut self, timeout: Duration) -> bool {
-        self.slot.stop.store(true, Ordering::Release);
-        self.slot.condvar.notify_all();
-        let Some(handle) = self.worker.take() else { return true };
+        self.0.stop.store(true, Ordering::Release);
+        self.0.condvar.notify_all();
+        let Some(handle) = self.1.take() else { return true };
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        std::thread::spawn(move || {
-            let _ = (handle.join(), tx.send(()));
-        });
+        std::thread::spawn(move || _ = (handle.join(), tx.send(())));
         rx.recv_timeout(timeout).is_ok()
     }
 }
 
 impl Drop for SyncPublisher {
     fn drop(&mut self) {
-        self.slot.stop.store(true, Ordering::Release);
-        self.slot.condvar.notify_all();
+        self.0.stop.store(true, Ordering::Release);
+        self.0.condvar.notify_all();
     }
 }
 
-pub(crate) fn send_payload(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayload) -> Result<(), SyncPublisherError> {
+pub(crate) fn send_payload(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayload) -> PubResult<()> {
     let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) })?;
-    ws.send(Message::Binary(bytes.into())).map_err(Box::new)?;
-    Ok(())
+    ws.send(Message::Binary(bytes.into()))
+        .map_err(|e| SyncPublisherError::WebSocket(Box::new(e)))
 }
 
-pub(crate) fn connect_node_ws(
-    cfg: &SyncPublisherConfig,
-    known_store_id: &str,
-) -> Result<(WebSocket<TcpStream>, Welcome), SyncPublisherError> {
+pub(crate) fn connect_node_ws(cfg: &SyncPublisherConfig, known: &str) -> PubResult<(WebSocket<TcpStream>, Welcome)> {
     let parsed = Url::parse(&cfg.hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
-    let stream = connect_any(&parsed.socket_addrs(|| Some(80))?, cfg.hello_timeout)?;
+    let addrs = parsed.socket_addrs(|| Some(80))?;
+    let init = Err(std::io::Error::new(ErrorKind::AddrNotAvailable, "no hub address"));
+    let stream = addrs.iter().fold(init, |acc, a| {
+        acc.or_else(|_| TcpStream::connect_timeout(a, cfg.hello_timeout))
+    })?;
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(cfg.hello_timeout));
     let _ = stream.set_write_timeout(Some(cfg.hello_timeout));
@@ -259,22 +234,16 @@ pub(crate) fn connect_node_ws(
 
     let cap = MAX_FRAME_BYTES.saturating_add(4_096);
     let mut ws_cfg = WebSocketConfig::default();
-    ws_cfg.max_message_size = Some(cap);
-    ws_cfg.max_frame_size = Some(cap);
+    (ws_cfg.max_message_size, ws_cfg.max_frame_size) = (Some(cap), Some(cap));
     let (mut ws, _) =
         client_with_config(req, stream, Some(ws_cfg)).map_err(|e| SyncPublisherError::Handshake(e.to_string()))?;
 
     let clean = sanitize_label(&cfg.display_name, MAX_LABEL_CHARS);
-    let hello = Hello {
-        protocol_version: PROTOCOL_VERSION,
-        device_id: cfg.device_id.clone(),
-        node_id: cfg.node_id.clone(),
-        display_name: if clean.is_empty() { cfg.node_id.clone() } else { clean },
-        color_idx: cfg.color_idx,
-        role: DeviceRole::Full as i32,
-        capabilities: vec!["line_log_v2".into(), "paged_scrollback_v2".into()],
-        known_store_id: known_store_id.to_string(),
-    };
+    let mut hello = Hello::default();
+    (hello.protocol_version, hello.role, hello.color_idx) = (PROTOCOL_VERSION, DeviceRole::Full as i32, cfg.color_idx);
+    (hello.device_id, hello.node_id, hello.known_store_id) = (cfg.device_id.clone(), cfg.node_id.clone(), known.into());
+    hello.display_name = if clean.is_empty() { cfg.node_id.clone() } else { clean };
+    hello.capabilities = vec!["line_log_v2".into(), "paged_scrollback_v2".into()];
     send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout)?;
 
@@ -286,63 +255,37 @@ pub(crate) fn connect_node_ws(
     Ok((ws, welcome))
 }
 
-fn connect_any(addrs: &[SocketAddr], timeout: Duration) -> Result<TcpStream, std::io::Error> {
-    let mut last_err = None;
-    for addr in addrs {
-        match TcpStream::connect_timeout(addr, timeout) {
-            Ok(stream) => return Ok(stream),
-            Err(err) => last_err = Some(err),
-        }
-    }
-    Err(last_err.unwrap_or_else(|| std::io::Error::new(ErrorKind::AddrNotAvailable, "no resolved hub address")))
-}
-
-fn await_welcome(ws: &mut WebSocket<TcpStream>, timeout: Duration) -> Result<Welcome, SyncPublisherError> {
+fn await_welcome(ws: &mut WebSocket<TcpStream>, timeout: Duration) -> PubResult<Welcome> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         match ws.read() {
             Ok(Message::Binary(bytes)) => match decode_and_sanitize_envelope(&bytes)?.payload {
                 Some(EnvelopePayload::Welcome(w)) => {
-                    let full = DeviceRole::try_from(w.role).ok() == Some(DeviceRole::Full);
-                    if w.protocol_version != PROTOCOL_VERSION || !full {
-                        return Err(SyncPublisherError::Handshake("incompatible Welcome".into()));
-                    }
-                    return Ok(w);
+                    let ok = w.protocol_version == PROTOCOL_VERSION && w.role == DeviceRole::Full as i32;
+                    return ok
+                        .then_some(w)
+                        .ok_or_else(|| SyncPublisherError::Handshake("incompatible Welcome".into()));
                 }
                 Some(EnvelopePayload::Error(e)) => {
                     return Err(SyncPublisherError::Handshake(format!("{}: {}", e.code, e.message)));
                 }
                 _ => {}
             },
-            Ok(Message::Ping(_)) => {
-                let _ = ws.flush();
-            }
+            Ok(Message::Ping(_)) => _ = ws.flush(),
             Ok(Message::Close(_)) => return Err(SyncPublisherError::Handshake("hub closed before Welcome".into())),
             Ok(_) => {}
-            Err(tungstenite::Error::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(WsErr::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
             Err(err) => return Err(SyncPublisherError::WebSocket(Box::new(err))),
         }
     }
     Err(SyncPublisherError::Handshake("timed out waiting for Welcome".into()))
 }
 
-pub(crate) struct BackoffState(Duration, Duration, Duration, u64);
-
-impl BackoffState {
-    pub(crate) fn new(min: Duration, max: Duration, seed: u64) -> Self {
-        Self(min, min, max, seed | 1)
-    }
-
-    pub(crate) fn reset(&mut self) {
-        self.0 = self.1;
-    }
-
-    pub(crate) fn next_delay(&mut self) -> Duration {
-        let base_ms = u64::try_from(self.0.as_millis()).unwrap_or(u64::MAX).max(1);
-        self.0 = self.0.saturating_mul(2).min(self.2);
-        self.3 = self.3.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = (self.3 ^ (self.3 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        Duration::from_millis(base_ms.saturating_mul(850 + ((z ^ (z >> 31)) % 301)) / 1_000).clamp(self.1, self.2)
-    }
+pub(crate) fn next_backoff_delay(cur: &mut Duration, min: Duration, max: Duration, rng: &mut u64) -> Duration {
+    let base_ms = u64::try_from(cur.as_millis()).unwrap_or(u64::MAX).max(1);
+    *cur = cur.saturating_mul(2).min(max);
+    *rng = rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let z = (*rng ^ (*rng >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let j = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    Duration::from_millis(base_ms.saturating_mul(850 + ((j ^ (j >> 31)) % 301)) / 1_000).clamp(min, max)
 }
