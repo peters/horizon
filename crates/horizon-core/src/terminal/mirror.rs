@@ -41,10 +41,8 @@ impl SyncMirrorHandle {
     #[must_use]
     pub fn apply_mirror_state(&self, state: &PanelMirrorState) -> bool {
         let mut applied = lock_unpoison(&self.0.2);
-        let (mut rows, mut cols) = {
-            let m = lock_unpoison(&self.0.3);
-            (m.0, m.1)
-        };
+        let m0 = *lock_unpoison(&self.0.3);
+        let (mut rows, mut cols) = (m0.0, m0.1);
         if let Some(s) = state.screen() {
             rows = clamp_dim(s.rows, 1, MAX_TERMINAL_ROWS, 24);
             cols = clamp_dim(s.cols, 2, MAX_TERMINAL_COLS, 80);
@@ -186,17 +184,15 @@ fn build_mirror_vt_bytes(state: &PanelMirrorState, rows: u16, cols: u16, screen_
         (0..rows).for_each(|_| buf.extend_from_slice(b"\x1b[0m\r\n"));
     }
     if let Some(scr) = state.screen() {
-        for (r, line) in scr.lines.iter().enumerate().take(usize::from(rows)) {
-            if !line.is_empty() {
-                let _ = write!(buf, "\x1b[{};1H", r + 1);
-                buf.extend_from_slice(line.as_bytes());
-                buf.extend_from_slice(b"\x1b[0m");
+        for (r, l) in scr.lines.iter().take(usize::from(rows)).enumerate() {
+            if !l.is_empty() {
+                let _ = write!(buf, "\x1b[{};1H{l}\x1b[0m", r + 1);
             }
         }
         let cr = scr.cursor_row.min(u32::from(rows).saturating_sub(1)) + 1;
         let cc = scr.cursor_col.min(u32::from(cols).saturating_sub(1)) + 1;
-        let vis = if scr.cursor_visible { "\x1b[?25h" } else { "\x1b[?25l" };
-        let _ = write!(buf, "\x1b[{cr};{cc}H\x1b[?7h{vis}");
+        let vis = if scr.cursor_visible { 'h' } else { 'l' };
+        let _ = write!(buf, "\x1b[{cr};{cc}H\x1b[?7h\x1b[?25{vis}");
     } else {
         buf.extend_from_slice(b"\x1b[H\x1b[?7h\x1b[?25h");
     }

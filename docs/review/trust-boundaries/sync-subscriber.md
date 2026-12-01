@@ -44,8 +44,15 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   as live. When `Welcome.store_id` differs from the cached `store_id`,
   `apply_welcome` atomically deletes `cached_board`, `cached_panels`,
   `cached_scrollback`, and `input_outbox` and resets attached `SyncMirrorHandle`s.
-  `enqueue_input` enforces `MAX_PENDING_INPUTS_PER_DEVICE` (`64`), `DeviceRole`
-  authorization (`authorize_input_for_role`), and `effective_input_ttl_ms`.
+  `SyncSubscriberCache` is owned exclusively by the `horizon-sync-sub` worker
+  thread after `SyncSubscriber::start` hydrates initial snapshot state, and the
+  shared `SubscriberMem` mutex is never held across SQLite or WebSocket I/O.
+  `enqueue_input` and `attach_mirror`'s input sink validate payloads, `DeviceRole`
+  authorization (`authorize_input_for_role`), `effective_input_ttl_ms`, and
+  `MAX_PENDING_INPUTS_PER_DEVICE` (`64`) purely in memory, recording rejections in
+  `last_input_error` and staging accepted `ClientInput` frames for `horizon-sync-sub`
+  to persist to SQLite off the UI thread (including on offline wakeups and worker
+  shutdown).
   Unacknowledged rows past `created_at_ms + ttl_ms` transition to
   `InputOutcome::Expired` without network transmission, while hub-acknowledged
   rows await authoritative `InputStatus` delivery and completed records prune to

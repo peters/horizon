@@ -183,8 +183,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `horizon-sync-pub` thread. `sync/cache.rs` owns `SyncSubscriberCache` (`0600`
   per-row SQLite storage for cached boards, scrollback, screens, and durable
   `InputOutbox` rows), and `sync/subscriber.rs` owns `SyncSubscriber` on the
-  `horizon-sync-sub` thread with visibility-scoped subscriptions, on-demand
-  scrollback paging, and weak-referenced `SyncMirrorHandle` updates.
+  `horizon-sync-sub` thread with exclusive worker ownership of
+  `SyncSubscriberCache`, non-blocking in-memory input staging for UI-thread
+  callers, visibility-scoped subscriptions, on-demand scrollback paging, and
+  weak-referenced `SyncMirrorHandle` updates.
 - Shared domain helpers belong here when both core and UI need them.
 - If a UI feature needs to reconstruct runtime state, sync template-backed
   workspace metadata, or format panel/workspace domain labels, prefer adding a

@@ -39,11 +39,14 @@ cargo clippy --locked -p horizon-core --all-targets -- -W clippy::pedantic
    and executing valid `RawBytes` and `PromptAction` commands once on `node-a`'s PTY.
 3. **Node death isolation, offline SQLite cold-start hydration, dead-node paging, and `store_id` rollover:**
    Stops `node-a` while `node-b` stays online (`node-a.online == false`,
-   `node-b.online == true`), starts a fresh `SyncSubscriber` from the existing
-   SQLite cache while the hub is unreachable so cached board and mirror terminal
-   state render immediately offline with `online == false`, reconnects while
-   `node-a` remains dead to page older scrollback (`0..base_before`) into both
+   `node-b.online == true`), writes offline mirror input on `term_b` immediately
+   before `sub1.shutdown`, starts a fresh `SyncSubscriber` from the existing
+   SQLite cache while the hub is unreachable so cached board, mirror terminal
+   state, and durable pending outbox records render immediately offline with
+   `online == false`, reconnects to verify `SHUTDOWN-DURABLE-OK` executes on
+   `node-b` and pages `node-a`'s older scrollback (`0..base_before`) into both
    `PanelMirrorState` and `term_a2` via `request_scrollback_page`, verifies
-   `DeviceRole::ViewAndApprove` rejects `RawBytes`, and connects against a second
-   hub with a new `store_id` to verify stale cached mirrors and attached
-   `SyncMirrorHandle`s clear atomically.
+   offline mirror input saturation (`65` inputs -> `last_input_error` reports
+   `sync input outbox is full`) and `DeviceRole::ViewAndApprove` mirror rejection,
+   and connects against a second hub with a new `store_id` to verify stale cached
+   mirrors, outbox records, and attached `SyncMirrorHandle`s clear atomically.

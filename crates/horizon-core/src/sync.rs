@@ -201,29 +201,22 @@ impl SyncSubscriberConfig {
     /// # Errors
     /// Returns [`SyncError`] when the URL, credentials, role, cache path, or timers are invalid.
     pub fn validate(&self) -> PubResult<()> {
-        let parsed = Url::parse(&self.hub_url).map_err(|e| SyncError::InvalidUrl(e.to_string()))?;
-        if parsed.scheme() != "ws" || parsed.host_str().is_none_or(str::is_empty) {
-            return Err(SyncError::InvalidUrl("expected ws:// URL with host".into()));
-        }
-        let (p, r) = (self.ping_interval, self.reconnect_min);
-        let bad = [p, self.hello_timeout, self.poll_interval, r].contains(&Duration::ZERO);
-        if bad || self.silence_timeout <= p || self.reconnect_max < r {
-            return Err(SyncError::InvalidTiming("invalid timer bounds"));
-        }
+        let (SyncSubscriberAuth::BearerToken(s) | SyncSubscriberAuth::PairingCode(s)) = &self.auth;
+        let mut p = SyncPublisherConfig::new(&self.hub_url, s, &self.device_id, &self.device_id, &self.display_name);
+        (p.ping_interval, p.silence_timeout) = (self.ping_interval, self.silence_timeout);
+        (p.hello_timeout, p.poll_interval) = (self.hello_timeout, self.poll_interval);
+        (p.reconnect_min, p.reconnect_max) = (self.reconnect_min, self.reconnect_max);
+        p.validate()?;
         if self.cache_path.as_os_str().is_empty() {
             return Err(SyncError::InvalidCache("cache_path must not be empty".into()));
         }
-        if self.role == DeviceRole::Unspecified {
-            return Err(SyncError::Validation(ProtocolValidationError::RoleDenied));
-        }
-        let (SyncSubscriberAuth::BearerToken(s) | SyncSubscriberAuth::PairingCode(s)) = &self.auth;
-        validate_token_format(s)?;
-        validate_sync_id(&self.device_id, "device_id")?;
-        Ok(())
+        let ok = self.role != DeviceRole::Unspecified;
+        ok.then_some(())
+            .ok_or(SyncError::Validation(ProtocolValidationError::RoleDenied))
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncActivePrompt {
     pub prompt_id: String,
     pub label: String,
@@ -371,9 +364,9 @@ type OutTok = Option<Zeroizing<String>>;
 pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, out: &mut OutTok) -> SubWsRes {
     let parsed = Url::parse(&cfg.hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
     let init = Err(std::io::Error::new(ErrorKind::AddrNotAvailable, "no hub address"));
-    let connect = |a: &_| TcpStream::connect_timeout(a, cfg.hello_timeout);
-    let addrs = parsed.socket_addrs(|| Some(80))?;
-    let stream = addrs.iter().fold(init, |acc, a| acc.or_else(|_| connect(a)))?;
+    let stream = parsed.socket_addrs(|| Some(80))?.iter().fold(init, |acc, a| {
+        acc.or_else(|_| TcpStream::connect_timeout(a, cfg.hello_timeout))
+    })?;
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(cfg.hello_timeout));
     let _ = stream.set_write_timeout(Some(cfg.hello_timeout));
@@ -406,11 +399,9 @@ pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, out: &
     h.capabilities = vec!["line_log_v2".into(), "paged_scrollback_v2".into()];
     send_payload(&mut ws, EnvelopePayload::Hello(h))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, cfg.role)?;
-    let ms = Duration::from_millis;
-    let r_to = cfg.poll_interval.clamp(ms(5), ms(25));
-    let w_to = cfg.silence_timeout.clamp(ms(50), ms(2_000));
-    let _ = ws.get_ref().set_read_timeout(Some(r_to));
-    let _ = ws.get_ref().set_write_timeout(Some(w_to));
+    let (ms, sock) = (Duration::from_millis, ws.get_ref());
+    let _ = sock.set_read_timeout(Some(cfg.poll_interval.clamp(ms(5), ms(25))));
+    let _ = sock.set_write_timeout(Some(cfg.silence_timeout.clamp(ms(50), ms(2_000))));
     Ok((ws, welcome))
 }
 
