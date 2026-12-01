@@ -36,6 +36,7 @@ impl HorizonApp {
 
     pub(super) fn host_content_dialog_open(&self) -> bool {
         self.saved_session_deletion.has_notice()
+            || self.session_pickup.window_open()
             || self.browser_file_chooser_open()
             || self.keep_running.ask.is_some()
             || self.pending_close_workspace_panels.is_some()

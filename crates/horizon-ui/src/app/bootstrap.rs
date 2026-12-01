@@ -164,6 +164,7 @@ impl HorizonApp {
             pending_detached_reattach: BTreeSet::new(),
             pending_detached_window_position_restore: BTreeSet::new(),
             session_catalog: AgentSessionCatalog::default(),
+            session_pickup: super::session_pickup::SessionPickup::default(),
             startup_receiver: None,
             pending_startup_runtime_state: None,
             pending_startup_runtime_state_changed: false,

@@ -793,6 +793,24 @@ pub(super) fn kitty_keyboard_for_kind(kind: PanelKind) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) fn launch_command_for_test(opts: &PanelOptions) -> (String, Vec<String>) {
+    let launch = resolve_terminal_launch(
+        PanelId(1),
+        opts.kind,
+        &opts.resume,
+        opts.name.as_deref(),
+        opts.command.clone(),
+        opts.args.clone(),
+        opts.ssh_connection.clone(),
+        opts.session_binding.clone(),
+        opts.cwd.as_ref(),
+        None,
+        opts.is_restore,
+    );
+    (launch.program, launch.launch_args)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

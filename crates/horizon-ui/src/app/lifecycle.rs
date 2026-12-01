@@ -86,6 +86,7 @@ impl HorizonApp {
 
         self.animate_pan(ctx);
         self.maybe_refresh_session_catalog(ctx);
+        self.poll_session_pickup(ctx);
         self.poll_remote_hosts_refresh(ctx);
         self.poll_reconnects(ctx, Instant::now());
         self.poll_ssh_upload_flow();
@@ -362,6 +363,7 @@ impl HorizonApp {
         self.render_command_palette(ctx);
         self.render_remote_hosts_overlay(ctx);
         self.render_session_manager(ctx);
+        self.render_recent_agent_sessions(ctx);
         self.render_ssh_upload_flow(ctx);
         self.render_browser_file_chooser(ctx, None);
         self.show_close_ask(ctx);

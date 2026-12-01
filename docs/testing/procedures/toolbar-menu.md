@@ -71,7 +71,8 @@ Give each result to the report with the task ID.
 
    Result: A menu opens under the button. It shows these captions and rows, each
    row with a one-line description:
-   - **GO TO**: **Quick Nav**, **Sessions** and **Remote Hosts**.
+   - **GO TO**: **Quick Nav**, **Sessions**, **Recent agent sessions** and
+     **Remote Hosts**.
    - **HORIZON**: **Settings**.
 
    The rows of Quick Nav, Sessions, Remote Hosts and Settings show their

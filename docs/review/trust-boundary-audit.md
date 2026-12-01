@@ -66,6 +66,27 @@ guarantee that the code gives, and what the code does not guarantee.
 
 ### Local host and private files
 
+- [`agent-session-pickup`](trust-boundaries/agent-session-pickup.md) (added
+  after this audit)
+  - Untrusted: local Claude Code, Codex and Pi session store files, folder
+    paths, titles, timestamps and `<home>/.claude/sessions/` live-registry
+    entries.
+  - Guarantees: only canonical 36-character UUID session IDs for
+    `READ_PROGRAMS` (`Claude`, `Codex`, `Pi`) reach panel resume arguments,
+    with `cwd` passed only as the child working directory and existing-directory
+    checks (`FolderGone`); titles and folder labels pass through `one_line` and
+    character caps (`MAX_TITLE_CHARS = 160`, `MAX_FOLDER_CHARS = 48`); store and
+    live-registry reads enforce file, line, row and byte bounds (`MAX_SESSION_ROWS = 24`,
+    `MAX_SESSION_AGE_DAYS = 14`, `MAX_CLAUDE_SESSION_FILES = 64`,
+    `MAX_CODEX_SESSION_ROWS = 200`, `MAX_PI_SESSION_FILES = 128`,
+    `MAX_REGISTRY_ENTRIES = 4096`, `MAX_REGISTRY_ENTRY_BYTES = 65_536` with
+    `O_NONBLOCK` and `O_NOFOLLOW`), omits non-interactive sessions, pending
+    deletions and sessions already open in a panel, runs all store and path I/O
+    read-only on the `agent-session-pickup` worker thread, and requires a second
+    **Open anyway** press for live Claude sessions.
+  - Does not guarantee: CLI resume success if a store file changed after scan,
+    unchanged repository contents in `cwd`, truthfulness of agent-written
+    titles, or an exclusive lock on an external CLI between scan and open.
 - [`agent-work-ledger`](trust-boundaries/agent-work-ledger.md)
   - Untrusted: agent lifecycle hook JSON inputs on `<candidate> --agent-work-hook`,
     work records under `<home>/agent-work`, and `Codex` terminal title strings.

@@ -11,6 +11,7 @@ pub mod config_store;
 mod device;
 pub mod dir_search;
 mod error;
+mod folder_id;
 mod horizon_home;
 mod layout;
 mod local_store;
@@ -26,6 +27,7 @@ mod remote_hosts;
 mod retired_panel_kinds;
 mod runtime_state;
 pub mod search;
+pub mod session_pickup;
 mod session_store;
 mod shortcuts;
 mod ssh;
@@ -55,6 +57,7 @@ pub use config::{
 };
 pub use device::{DeviceInput, DevicePanelState, DeviceViewTarget};
 pub use error::{Error, Result};
+pub use folder_id::{folder_identity, lexical_folder_identity, same_folder};
 pub use horizon_home::{HorizonHome, HorizonHomeError, browser_mcp_executable};
 pub use local_store::{codex_home_dir, grok_home_dir, user_home_dir};
 pub use machines_file::{MachineFacts, RegisteredMachine};
@@ -82,6 +85,7 @@ pub use runtime_state::{
     live_claude_session_ids, new_local_id, reserve_saved_session_deletions, saved_session_deletion_pending,
 };
 pub use search::{PanelSearchResult, SearchMatch, SearchOptions, SearchResults, search_board};
+pub use session_pickup::{PickupFolder, PickupList, PickupProgram, PickupRow, PickupState, READ_PROGRAMS};
 pub use session_store::{
     ResolvedSession, SessionDeletionNotice, SessionLease, SessionOpenDisposition, SessionStore, SessionSummary,
     StartupChooser, StartupDecision, StartupPromptReason,

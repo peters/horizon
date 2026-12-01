@@ -42,6 +42,7 @@ documents that are not yet STE.
 | [machine-mcp-and-sidebar](procedures/machine-mcp-and-sidebar.md) | Public machine MCP tool and live sidebar Machines section | none |
 | [machine-tmux-sessions](procedures/machine-tmux-sessions.md) | Remote machine tmux session watcher, sidebar sub-rows, one-click attach, and unfocused notifications | none |
 | [panel-zoom](procedures/panel-zoom.md) | Panel content zoom and gesture priority for Device panels | none |
+| [session-pickup](procedures/session-pickup.md) | The Recent agent sessions window of the toolbar Menu | none |
 | [settings-panel](procedures/settings-panel.md) | Settings panel layout | none |
 | [sidebar-workspace-rows](procedures/sidebar-workspace-rows.md) | The workspace and panel rows of the sidebar | none |
 | [toolbar-menu](procedures/toolbar-menu.md) | The toolbar Menu | none |
