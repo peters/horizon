@@ -1,13 +1,13 @@
 use crate::config::{
     Config, PresetConfig, default_claude_preset, default_codex_preset, default_kilo_preset, default_opencode_preset,
     insert_missing_agy_presets, insert_missing_browser_preset, insert_missing_grok_presets,
-    insert_missing_kilo_presets, insert_missing_opencode_presets, insert_missing_pi_presets,
+    insert_missing_kilo_presets, insert_missing_opencode_presets, insert_missing_pi_presets, migrate_agy_presets,
 };
 use crate::error::{Error, Result};
 use crate::panel::{PanelKind, PanelResume};
 use crate::shortcuts::ShortcutBinding;
 
-pub const CURRENT_CONFIG_VERSION: u32 = 12;
+pub const CURRENT_CONFIG_VERSION: u32 = 13;
 
 /// Run any pending migrations on `config` and write back to disk.
 ///
@@ -44,6 +44,7 @@ pub fn migrate_in_memory(config: &mut Config) -> Result<bool> {
             9 => migrate_v9_to_v10(config),
             10 => migrate_v10_to_v11(config),
             11 => migrate_v11_to_v12(config),
+            12 => migrate_v12_to_v13(config),
             _ => {
                 return Err(Error::Config(format!(
                     "unknown config version {version}, expected 1..={CURRENT_CONFIG_VERSION}"
@@ -157,6 +158,13 @@ fn migrate_v10_to_v11(_config: &mut Config) {}
 /// Retired `gemini` presets are scrubbed before deserialization.
 fn migrate_v11_to_v12(config: &mut Config) {
     insert_missing_agy_presets(&mut config.presets);
+}
+
+/// v12 -> v13: upgrade custom `Command` presets that invoke `agy` to native
+/// `PanelKind::Agy`, and add the default `Agy` preset when an unrelated `"ag"`
+/// alias previously prevented `v11 -> v12` from inserting it.
+fn migrate_v12_to_v13(config: &mut Config) {
+    migrate_agy_presets(&mut config.presets);
 }
 
 /// Remove every preset matching `should_remove`, then insert `replacement()`
@@ -1088,5 +1096,132 @@ presets:
 
             assert_eq!(config.presets.len(), 1);
         }
+    }
+
+    #[test]
+    fn v12_to_v13_upgrades_custom_agy_command_preset_to_agent_kind() {
+        let yaml = "\
+version: 12
+presets:
+  - name: Shell
+    alias: sh
+    kind: shell
+  - name: Antigravity
+    alias: ag
+    kind: command
+    command: /home/peters/.local/bin/agy
+    args:
+      - --model
+      - pro
+    resume: fresh
+";
+        let mut config: Config = serde_yaml::from_str(yaml).expect("should deserialize");
+
+        let migrated = migrate_in_memory(&mut config).expect("v12 -> v13 migration");
+
+        assert!(migrated);
+        assert_eq!(config.version, CURRENT_CONFIG_VERSION);
+        assert_eq!(config.presets.len(), 2);
+        let agy = &config.presets[1];
+        assert_eq!(agy.name, "Antigravity");
+        assert_eq!(agy.alias.as_deref(), Some("ag"));
+        assert_eq!(agy.kind, PanelKind::Agy);
+        assert_eq!(agy.command.as_deref(), Some("/home/peters/.local/bin/agy"));
+        assert_eq!(agy.args, vec!["--model".to_string(), "pro".to_string()]);
+        assert_eq!(agy.resume, PanelResume::Fresh);
+    }
+
+    #[test]
+    fn v11_to_v13_upgrades_custom_agy_command_blocked_in_v12() {
+        let yaml = "\
+version: 11
+presets:
+  - name: Antigravity
+    alias: ag
+    kind: command
+    command: agy
+";
+        let mut config: Config = serde_yaml::from_str(yaml).expect("should deserialize");
+
+        let migrated = migrate_in_memory(&mut config).expect("v11 -> v13 migration");
+
+        assert!(migrated);
+        assert_eq!(config.version, CURRENT_CONFIG_VERSION);
+        assert_eq!(config.presets.len(), 1);
+        assert_eq!(config.presets[0].kind, PanelKind::Agy);
+        assert_eq!(config.presets[0].name, "Antigravity");
+        assert_eq!(config.presets[0].alias.as_deref(), Some("ag"));
+    }
+
+    #[test]
+    fn v12_to_v13_adds_agy_without_alias_when_unrelated_preset_owns_ag() {
+        let yaml = "\
+version: 12
+presets:
+  - name: Silver Searcher
+    alias: ag
+    kind: command
+    command: /usr/bin/ag
+";
+        let mut config: Config = serde_yaml::from_str(yaml).expect("should deserialize");
+
+        migrate_v12_to_v13(&mut config);
+
+        assert_eq!(config.presets.len(), 2);
+        assert_eq!(config.presets[0].kind, PanelKind::Command);
+        assert_eq!(config.presets[0].alias.as_deref(), Some("ag"));
+        let agy = &config.presets[1];
+        assert_eq!(agy.kind, PanelKind::Agy);
+        assert_eq!(agy.name, "Agy");
+        assert_eq!(agy.alias, None);
+        assert_eq!(agy.resume, PanelResume::Fresh);
+    }
+
+    #[test]
+    fn v12_to_v13_ignores_non_agy_commands_and_respects_deleted_agy() {
+        let yaml = "\
+version: 12
+presets:
+  - name: Dir
+    kind: command
+    command: /usr/local/bin/agy/
+  - name: Helper
+    kind: command
+    command: agy-helper
+";
+        let mut config: Config = serde_yaml::from_str(yaml).expect("should deserialize");
+
+        migrate_v12_to_v13(&mut config);
+
+        assert_eq!(config.presets.len(), 2);
+        assert_eq!(config.presets[0].kind, PanelKind::Command);
+        assert_eq!(config.presets[1].kind, PanelKind::Command);
+    }
+
+    #[test]
+    fn v12_to_v13_preserves_existing_agy_preset_or_windows_binary_upgrade() {
+        let existing_agy = "\
+version: 12
+presets:
+  - name: Custom Agy
+    alias: custom
+    kind: agy
+";
+        let mut config: Config = serde_yaml::from_str(existing_agy).expect("should deserialize");
+        migrate_v12_to_v13(&mut config);
+        assert_eq!(config.presets.len(), 1);
+        assert_eq!(config.presets[0].name, "Custom Agy");
+
+        let windows_cmd = "\
+version: 12
+presets:
+  - name: Antigravity
+    kind: command
+    command: C:\\Tools\\agy.exe
+";
+        let mut win_config: Config = serde_yaml::from_str(windows_cmd).expect("should deserialize");
+        migrate_v12_to_v13(&mut win_config);
+        assert_eq!(win_config.presets.len(), 1);
+        assert_eq!(win_config.presets[0].kind, PanelKind::Agy);
     }
 }
