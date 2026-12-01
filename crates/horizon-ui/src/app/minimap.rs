@@ -161,10 +161,23 @@ struct MinimapSceneKey {
     panels: Vec<MinimapPanelKey>,
 }
 
+#[derive(Clone)]
+struct CachedMinimapLabel {
+    clip_rect: Rect,
+    pos: Pos2,
+    job: Arc<egui::text::LayoutJob>,
+    underline: Stroke,
+    fallback_color: egui::Color32,
+    override_text_color: Option<egui::Color32>,
+    opacity_factor: f32,
+    angle: f32,
+}
+
 #[derive(Clone, Default)]
 struct CachedMinimapScene {
     key: Option<MinimapSceneKey>,
-    shapes: Arc<Vec<(Rect, Shape)>>,
+    meshes: Arc<Vec<(Rect, Shape)>>,
+    labels: Arc<Vec<CachedMinimapLabel>>,
     #[cfg(test)]
     builds: u32,
 }
@@ -314,52 +327,87 @@ fn minimap_cache_id(scope: MinimapScope) -> Id {
 }
 
 #[cfg(test)]
-fn minimap_cache_builds(ctx: &Context, scope: MinimapScope) -> u32 {
-    ctx.data(|data| {
-        data.get_temp::<CachedMinimapScene>(minimap_cache_id(scope))
-            .map_or(0, |cached| cached.builds)
-    })
+fn minimap_cached_scene(ctx: &Context, scope: MinimapScope) -> Option<CachedMinimapScene> {
+    ctx.data(|data| data.get_temp::<CachedMinimapScene>(minimap_cache_id(scope)))
 }
 
 fn bake_minimap_static_shapes(
     entries: &[ClippedShape],
     pixels_per_point: f32,
     tess_options: TessellationOptions,
-) -> Vec<(Rect, Shape)> {
+) -> (Vec<(Rect, Shape)>, Vec<CachedMinimapLabel>, Vec<ClippedShape>) {
     let mut tessellator = Tessellator::new(pixels_per_point, tess_options, [1, 1], Vec::new());
     let mut primitives = Vec::new();
-    let mut baked: Vec<(Rect, Shape)> = Vec::with_capacity(entries.len());
+    let mut meshes: Vec<(Rect, Shape)> = Vec::with_capacity(entries.len());
+    let mut labels = Vec::new();
+    let mut current_pass_text = Vec::new();
 
     for entry in entries {
-        if !matches!(entry.shape, Shape::Text(_))
-            && entry.transform_after_tessellation == egui::emath::TSTransform::IDENTITY
-        {
+        if let Shape::Text(ref text_shape) = entry.shape {
+            labels.push(CachedMinimapLabel {
+                clip_rect: entry.clip_rect,
+                pos: text_shape.pos,
+                job: Arc::clone(&text_shape.galley.job),
+                underline: text_shape.underline,
+                fallback_color: text_shape.fallback_color,
+                override_text_color: text_shape.override_text_color,
+                opacity_factor: text_shape.opacity_factor,
+                angle: text_shape.angle,
+            });
+            current_pass_text.push(entry.clone());
+        } else if entry.transform_after_tessellation == egui::emath::TSTransform::IDENTITY {
             primitives.clear();
             tessellator.tessellate_clipped_shape(entry.clone(), &mut primitives);
             for ClippedPrimitive { clip_rect, primitive } in primitives.drain(..) {
                 match primitive {
                     Primitive::Mesh(mesh) => {
-                        if let Some((prev_clip, Shape::Mesh(prev_mesh))) = baked.last_mut()
+                        if let Some((prev_clip, Shape::Mesh(prev_mesh))) = meshes.last_mut()
                             && *prev_clip == clip_rect
                             && prev_mesh.texture_id == mesh.texture_id
                             && u32::try_from(prev_mesh.vertices.len().saturating_add(mesh.vertices.len())).is_ok()
                         {
                             Arc::make_mut(prev_mesh).append(mesh);
                         } else {
-                            baked.push((clip_rect, Shape::Mesh(Arc::new(mesh))));
+                            meshes.push((clip_rect, Shape::Mesh(Arc::new(mesh))));
                         }
                     }
                     Primitive::Callback(callback) => {
-                        baked.push((clip_rect, Shape::Callback(callback)));
+                        meshes.push((clip_rect, Shape::Callback(callback)));
                     }
                 }
             }
         } else {
-            baked.push((entry.clip_rect, entry.shape.clone()));
+            meshes.push((entry.clip_rect, entry.shape.clone()));
         }
     }
 
-    baked
+    (meshes, labels, current_pass_text)
+}
+
+fn paint_cached_minimap_labels(painter: &Painter, labels: &[CachedMinimapLabel]) {
+    let layer_id = painter.layer_id();
+    let mut text_shapes = Vec::with_capacity(labels.len());
+    for label in labels {
+        let galley = painter.layout_job((*label.job).clone());
+        text_shapes.push((
+            label.clip_rect,
+            Shape::Text(egui::epaint::TextShape {
+                pos: label.pos,
+                galley,
+                underline: label.underline,
+                fallback_color: label.fallback_color,
+                override_text_color: label.override_text_color,
+                opacity_factor: label.opacity_factor,
+                angle: label.angle,
+            }),
+        ));
+    }
+    painter.ctx().graphics_mut(|graphics| {
+        let list = graphics.entry(layer_id);
+        for (clip_rect, shape) in text_shapes {
+            list.add(clip_rect, shape);
+        }
+    });
 }
 
 fn paint_minimap_contents(
@@ -378,7 +426,7 @@ fn paint_minimap_contents(
     let hovered_workspace = hovered.map(MinimapHitTarget::workspace_id);
     let cache_id = minimap_cache_id(scope);
 
-    let cached_shapes = ctx.data(|data| {
+    let cached_scene = ctx.data(|data| {
         data.get_temp::<CachedMinimapScene>(cache_id).and_then(|cached| {
             cached
                 .key
@@ -396,18 +444,19 @@ fn paint_minimap_contents(
                         hovered_workspace,
                     )
                 })
-                .then(|| Arc::clone(&cached.shapes))
+                .then(|| (Arc::clone(&cached.meshes), Arc::clone(&cached.labels)))
         })
     });
 
     let origin = rect.min;
-    if let Some(shapes) = cached_shapes {
+    if let Some((meshes, labels)) = cached_scene {
         ctx.graphics_mut(|graphics| {
             let list = graphics.entry(painter.layer_id());
-            for (clip_rect, shape) in shapes.iter() {
+            for (clip_rect, shape) in meshes.iter() {
                 list.add(*clip_rect, shape.clone());
             }
         });
+        paint_cached_minimap_labels(painter, &labels);
         paint_minimap_viewport(painter, origin, model);
         return;
     }
@@ -427,21 +476,28 @@ fn paint_minimap_contents(
     paint_minimap_panels(app, painter, origin, model, scope);
     paint_minimap_workspace_labels(app, painter, origin, model, workspace_bounds, scope);
 
-    let baked = ctx.graphics_mut(|graphics| {
+    let (baked_meshes, baked_labels) = ctx.graphics_mut(|graphics| {
         let list = graphics.entry(layer_id);
         let entries: Vec<ClippedShape> = list.all_entries().skip(start_idx).cloned().collect();
-        let baked = bake_minimap_static_shapes(&entries, pixels_per_point, tess_options);
+        let (meshes, labels, current_pass_text) = bake_minimap_static_shapes(&entries, pixels_per_point, tess_options);
+        let mut combined: Vec<(Rect, Shape)> = Vec::with_capacity(meshes.len() + current_pass_text.len());
+        combined.extend(meshes.iter().cloned());
+        combined.extend(
+            current_pass_text
+                .into_iter()
+                .map(|entry| (entry.clip_rect, entry.shape)),
+        );
         for index in 0..entries.len() {
-            if let Some((clip_rect, shape)) = baked.get(index) {
+            if let Some((clip_rect, shape)) = combined.get(index) {
                 list.set(ShapeIdx(start_idx + index), *clip_rect, shape.clone());
             } else {
                 list.reset_shape(ShapeIdx(start_idx + index));
             }
         }
-        for (clip_rect, shape) in baked.iter().skip(entries.len()) {
-            list.add(*clip_rect, shape.clone());
+        for (clip_rect, shape) in combined.into_iter().skip(entries.len()) {
+            list.add(clip_rect, shape);
         }
-        Arc::new(baked)
+        (Arc::new(meshes), Arc::new(labels))
     });
 
     let key = MinimapSceneKey::capture(
@@ -458,7 +514,8 @@ fn paint_minimap_contents(
     ctx.data_mut(|data| {
         let mut entry = data.get_temp::<CachedMinimapScene>(cache_id).unwrap_or_default();
         entry.key = Some(key);
-        entry.shapes = baked;
+        entry.meshes = baked_meshes;
+        entry.labels = baked_labels;
         #[cfg(test)]
         {
             entry.builds = entry.builds.saturating_add(1);
@@ -834,25 +891,44 @@ mod tests {
         window.app.board.workspaces[1].position = [1200.0, 200.0];
         let _ = window.frame(Vec::new());
         let _ = window.frame(Vec::new());
-        let initial_builds = super::minimap_cache_builds(&window.ctx, super::MinimapScope::Attached);
-        assert!(initial_builds >= 1);
+        let initial = super::minimap_cached_scene(&window.ctx, super::MinimapScope::Attached).expect("cached minimap");
+        assert!(initial.builds >= 1);
+        assert!(
+            initial
+                .meshes
+                .iter()
+                .all(|(_, shape)| !matches!(shape, egui::epaint::Shape::Text(_))),
+            "cached meshes must not retain Galley glyph UVs across font-atlas resets"
+        );
+        assert_ne!(initial.labels.len(), 0, "workspace label LayoutJobs are cached");
 
-        // Steady frames and pure viewport panning must reuse the baked static scene.
+        // Steady frames and pure viewport panning must reuse the baked static scene while still painting labels.
         let _ = window.frame(Vec::new());
         window.app.canvas_view.set_pan_offset([-180.0, -90.0]);
-        let _ = window.frame(Vec::new());
+        let panned_output = window.frame(Vec::new());
+        let after_pan =
+            super::minimap_cached_scene(&window.ctx, super::MinimapScope::Attached).expect("cached minimap");
         assert_eq!(
-            super::minimap_cache_builds(&window.ctx, super::MinimapScope::Attached),
-            initial_builds,
+            after_pan.builds, initial.builds,
             "steady and panning frames must not rebuild static minimap geometry"
+        );
+        assert!(
+            panned_output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => text.galley.job.text == "Second lane",
+                _ => false,
+            }),
+            "cached minimap passes must lay out fresh label galleys each frame"
         );
 
         // Renaming a workspace invalidates the cache key and rebuilds once.
         assert!(window.app.board.rename_workspace(ws2, "Renamed lane"));
-        let _ = window.frame(Vec::new());
-        assert_eq!(
-            super::minimap_cache_builds(&window.ctx, super::MinimapScope::Attached),
-            initial_builds + 1
-        );
+        let renamed_output = window.frame(Vec::new());
+        let after_rename =
+            super::minimap_cached_scene(&window.ctx, super::MinimapScope::Attached).expect("cached minimap");
+        assert_eq!(after_rename.builds, initial.builds + 1);
+        assert!(renamed_output.shapes.iter().any(|clipped| match &clipped.shape {
+            egui::epaint::Shape::Text(text) => text.galley.job.text == "Renamed lane",
+            _ => false,
+        }));
     }
 }

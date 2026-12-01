@@ -9,7 +9,10 @@ use std::time::{Duration, Instant, SystemTime};
 use super::lifecycle::quote_argument;
 
 const MAX_COMMAND_CACHE_ENTRIES: usize = 64;
+const COMMAND_CACHE_TTL: Duration = Duration::from_secs(60);
 const MAX_STAMP_HASH_BYTES: u64 = 64 * 1024;
+const MAX_PROBED_PATH_BYTES: u64 = 64 * 1024;
+const MAX_TRACKED_PATH_DIRS: usize = 128;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct FileStamp {
@@ -71,13 +74,76 @@ struct CommandCacheKey {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+struct DirStamp {
+    exists: bool,
+    is_dir: bool,
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+impl DirStamp {
+    fn capture(path: &Path) -> Self {
+        let Ok(metadata) = std::fs::metadata(path) else {
+            return Self {
+                exists: false,
+                is_dir: false,
+                len: 0,
+                modified: None,
+            };
+        };
+        Self {
+            exists: true,
+            is_dir: metadata.is_dir(),
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PathPrecedenceCheck {
+    dir: PathBuf,
+    stamp: DirStamp,
+    has_candidate: bool,
+}
+
+impl PathPrecedenceCheck {
+    fn capture(dir: PathBuf, name: &str) -> Self {
+        let stamp = DirStamp::capture(&dir);
+        let has_candidate = dir.join(name).is_file();
+        Self {
+            dir,
+            stamp,
+            has_candidate,
+        }
+    }
+
+    fn matches(&self, name: &str) -> bool {
+        DirStamp::capture(&self.dir) == self.stamp && self.dir.join(name).is_file() == self.has_candidate
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 enum CachedCommand {
     Executable(PathBuf),
     ShellDefined,
 }
 
-fn command_cache() -> &'static Mutex<VecDeque<(CommandCacheKey, CachedCommand)>> {
-    static CACHE: OnceLock<Mutex<VecDeque<(CommandCacheKey, CachedCommand)>>> = OnceLock::new();
+#[derive(Clone, Debug)]
+struct CachedCommandEntry {
+    key: CommandCacheKey,
+    path_checks: Vec<PathPrecedenceCheck>,
+    value: CachedCommand,
+    cached_at: Instant,
+}
+
+struct ProbedCommand {
+    value: CachedCommand,
+    effective_path: Option<OsString>,
+}
+
+fn command_cache() -> &'static Mutex<VecDeque<CachedCommandEntry>> {
+    static CACHE: OnceLock<Mutex<VecDeque<CachedCommandEntry>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
@@ -207,16 +273,52 @@ fn format_owned_exec(executable: &Path, suffix: &str) -> Option<String> {
     ))
 }
 
-fn lookup_cached_command(key: &CommandCacheKey) -> Option<CachedCommand> {
+fn build_path_precedence_checks(
+    effective_path: Option<&OsString>,
+    name: &str,
+    resolved: &CachedCommand,
+    cwd: Option<&Path>,
+) -> Vec<PathPrecedenceCheck> {
+    let Some(effective_path) = effective_path else {
+        return Vec::new();
+    };
+    let resolved_parent = match resolved {
+        CachedCommand::Executable(path) => path.parent(),
+        CachedCommand::ShellDefined => None,
+    };
+    let mut checks = Vec::new();
+    for raw_entry in std::env::split_paths(effective_path).take(MAX_TRACKED_PATH_DIRS) {
+        let dir = if raw_entry.as_os_str().is_empty() {
+            cwd.map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+        } else {
+            resolve_maybe_relative(raw_entry, cwd)
+        };
+        let is_resolved_dir = resolved_parent.is_some_and(|parent| parent == dir.as_path());
+        checks.push(PathPrecedenceCheck::capture(dir, name));
+        if is_resolved_dir {
+            break;
+        }
+    }
+    checks
+}
+
+fn lookup_cached_command(key: &CommandCacheKey, now: Instant, ttl: Duration) -> Option<CachedCommand> {
     let mut cache = command_cache().lock().unwrap_or_else(PoisonError::into_inner);
-    let index = cache.iter().position(|(entry_key, _)| entry_key == key)?;
-    let (_, cached) = cache[index].clone();
-    if let CachedCommand::Executable(ref path) = cached
-        && (!path.is_absolute() || !path.is_file())
-    {
+    let index = cache.iter().position(|entry| &entry.key == key)?;
+    let valid = {
+        let entry = &cache[index];
+        let within_ttl = now.saturating_duration_since(entry.cached_at) < ttl;
+        let binary_intact = match &entry.value {
+            CachedCommand::Executable(path) => path.is_absolute() && path.is_file(),
+            CachedCommand::ShellDefined => true,
+        };
+        within_ttl && binary_intact && entry.path_checks.iter().all(|check| check.matches(&key.name))
+    };
+    if !valid {
         cache.remove(index);
         return None;
     }
+    let cached = cache[index].value.clone();
     if index + 1 != cache.len()
         && let Some(entry) = cache.remove(index)
     {
@@ -225,15 +327,32 @@ fn lookup_cached_command(key: &CommandCacheKey) -> Option<CachedCommand> {
     Some(cached)
 }
 
-fn store_cached_command(key: CommandCacheKey, value: CachedCommand) {
+fn store_cached_command(entry: CachedCommandEntry) {
     let mut cache = command_cache().lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(index) = cache.iter().position(|(entry_key, _)| entry_key == &key) {
+    if let Some(index) = cache.iter().position(|existing| existing.key == entry.key) {
         cache.remove(index);
     }
     if cache.len() >= MAX_COMMAND_CACHE_ENTRIES {
         cache.pop_front();
     }
-    cache.push_back((key, value));
+    cache.push_back(entry);
+}
+
+fn read_probed_path(file: &std::fs::File) -> Option<OsString> {
+    let mut bytes = Vec::new();
+    file.take(MAX_PROBED_PATH_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_PROBED_PATH_BYTES {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        Some(OsString::from_vec(bytes))
+    }
+    #[cfg(not(unix))]
+    {
+        String::from_utf8(bytes).ok().map(OsString::from)
+    }
 }
 
 fn probe_shell_command(
@@ -241,12 +360,17 @@ fn probe_shell_command(
     name: &str,
     cwd: Option<&Path>,
     env: &HashMap<String, String>,
-) -> Option<CachedCommand> {
+) -> Option<ProbedCommand> {
     #[cfg(test)]
     probe_spawn_count().fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
     let output = tempfile::NamedTempFile::new().ok()?;
-    let script = format!("command -v {name} > {}", quote_argument(output.path().to_str()?));
+    let path_output = tempfile::NamedTempFile::new().ok()?;
+    let script = format!(
+        "printf '%s' \"$PATH\" > {} && command -v {name} > {}",
+        quote_argument(path_output.path().to_str()?),
+        quote_argument(output.path().to_str()?),
+    );
     let mut probe = crate::Terminal::spawn(crate::terminal::TerminalSpawnOptions {
         program: program.to_owned(),
         args: vec!["-ic".into(), script],
@@ -271,21 +395,24 @@ fn probe_shell_command(
     if !probe.shutdown_with_timeout(Duration::from_millis(250)) || !success {
         return None;
     }
+    let effective_path = read_probed_path(path_output.as_file());
     let mut bytes = Vec::new();
     output.as_file().take(4097).read_to_end(&mut bytes).ok()?;
     if bytes.len() > 4096 {
         return None;
     }
     let text = std::str::from_utf8(&bytes).ok()?.trim_end_matches(['\r', '\n']);
-    if text.contains(['\r', '\n']) {
-        return Some(CachedCommand::ShellDefined);
-    }
-    let path = Path::new(text);
-    if path.is_absolute() && path.is_file() {
-        Some(CachedCommand::Executable(path.to_path_buf()))
+    let value = if text.contains(['\r', '\n']) {
+        CachedCommand::ShellDefined
     } else {
-        Some(CachedCommand::ShellDefined)
-    }
+        let path = Path::new(text);
+        if path.is_absolute() && path.is_file() {
+            CachedCommand::Executable(path.to_path_buf())
+        } else {
+            CachedCommand::ShellDefined
+        }
+    };
+    Some(ProbedCommand { value, effective_path })
 }
 
 /// Resolve in the same interactive shell as the real launch. Functions and
@@ -295,6 +422,16 @@ pub(super) fn owned_command(
     args: &[String],
     cwd: Option<&Path>,
     env: &HashMap<String, String>,
+) -> Option<String> {
+    owned_command_with_ttl(program, args, cwd, env, COMMAND_CACHE_TTL)
+}
+
+fn owned_command_with_ttl(
+    program: &str,
+    args: &[String],
+    cwd: Option<&Path>,
+    env: &HashMap<String, String>,
+    ttl: Duration,
 ) -> Option<String> {
     if !cfg!(unix) || args.len() != 2 || args[0] != "-ic" {
         return None;
@@ -313,7 +450,8 @@ pub(super) fn owned_command(
     }
 
     let key = build_cache_key(program, shell_name, name, cwd, env);
-    if let Some(cached) = lookup_cached_command(&key) {
+    let now = Instant::now();
+    if let Some(cached) = lookup_cached_command(&key, now, ttl) {
         return match cached {
             CachedCommand::Executable(path) => format_owned_exec(&path, suffix),
             CachedCommand::ShellDefined => None,
@@ -321,8 +459,15 @@ pub(super) fn owned_command(
     }
 
     let probed = probe_shell_command(program, name, cwd, env)?;
-    store_cached_command(key, probed.clone());
-    match probed {
+    let path_checks = build_path_precedence_checks(probed.effective_path.as_ref(), name, &probed.value, cwd);
+    let value = probed.value.clone();
+    store_cached_command(CachedCommandEntry {
+        key,
+        path_checks,
+        value: probed.value,
+        cached_at: Instant::now(),
+    });
+    match value {
         CachedCommand::Executable(path) => format_owned_exec(&path, suffix),
         CachedCommand::ShellDefined => None,
     }
@@ -452,6 +597,79 @@ mod tests {
                 &env,
             )
             .is_none()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sourced_path_precedence_and_ttl_expiry_refresh_cached_resolution() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::Ordering;
+
+        let home = tempfile::tempdir().expect("home");
+        let early_bin = tempfile::tempdir().expect("early bin");
+        let late_bin = tempfile::tempdir().expect("late bin");
+        let sourced = home.path().join("sourced_env.sh");
+        std::fs::write(
+            &sourced,
+            format!(
+                "export PATH=\"{}:{}:/usr/bin:/bin\"\n",
+                early_bin.path().display(),
+                late_bin.path().display()
+            ),
+        )
+        .expect("write sourced env");
+        std::fs::write(
+            home.path().join(".bashrc"),
+            format!(". {}\n", quote_argument(&sourced.display().to_string())),
+        )
+        .expect("write bashrc");
+
+        let late_tool = late_bin.path().join("hz_sourced_probe_tool");
+        std::fs::write(&late_tool, "#!/bin/sh\nexit 0\n").expect("write late tool");
+        std::fs::set_permissions(&late_tool, std::fs::Permissions::from_mode(0o755)).expect("chmod late tool");
+
+        // Horizon's own env PATH does NOT include early_bin or late_bin; bash builds PATH from sourced_env.sh.
+        let env = HashMap::from([
+            ("HOME".into(), home.path().display().to_string()),
+            ("PATH".into(), "/usr/bin:/bin".into()),
+        ]);
+        let args = vec!["-ic".into(), "hz_sourced_probe_tool --flag".into()];
+
+        let resolved_late = owned_command("/bin/bash", &args, Some(home.path()), &env).expect("late tool");
+        assert_eq!(resolved_late, format!("exec '{}' --flag", late_tool.display()));
+
+        // Installing a higher-precedence binary in early_bin invalidates immediately without editing .bashrc.
+        let early_tool = early_bin.path().join("hz_sourced_probe_tool");
+        std::fs::write(&early_tool, "#!/bin/sh\nexit 0\n").expect("write early tool");
+        std::fs::set_permissions(&early_tool, std::fs::Permissions::from_mode(0o755)).expect("chmod early tool");
+
+        let resolved_early = owned_command("/bin/bash", &args, Some(home.path()), &env).expect("early tool");
+        assert_eq!(resolved_early, format!("exec '{}' --flag", early_tool.display()));
+
+        // Modifying only sourced_env.sh (not .bashrc) re-resolves once the cache TTL elapses.
+        let ttl = Duration::from_millis(30);
+        let warm_count = probe_spawn_count().load(Ordering::Relaxed);
+        assert_eq!(
+            owned_command_with_ttl("/bin/bash", &args, Some(home.path()), &env, ttl).as_deref(),
+            Some(resolved_early.as_str())
+        );
+        assert_eq!(probe_spawn_count().load(Ordering::Relaxed), warm_count);
+
+        std::fs::write(
+            &sourced,
+            format!(
+                "export PATH=\"{}:{}:/usr/bin:/bin\"\nhz_sourced_probe_tool() {{ :; }}\n",
+                early_bin.path().display(),
+                late_bin.path().display()
+            ),
+        )
+        .expect("define function in sourced file");
+        std::thread::sleep(Duration::from_millis(40));
+
+        assert!(
+            owned_command_with_ttl("/bin/bash", &args, Some(home.path()), &env, ttl).is_none(),
+            "expired TTL must re-probe and observe function defined in sourced file"
         );
     }
 }
