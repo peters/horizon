@@ -6,23 +6,24 @@
 //! terminal state. A read runs at most every [`INTERVAL`], and the worker asks
 //! for a repaint only when its read differs from the previous one.
 
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
+mod worker;
+
+use std::collections::HashSet;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use horizon_core::agent_work::{
-    ReconciledPanelSession, TITLE_SETTLE_MILLIS, TurnLedger, WatchedAgentPanel, WorkStore, poll_watched_agent_panels,
-    title_reports_state, title_state, user_home_for_horizon_root,
+    ReconciledPanelSession, TITLE_SETTLE_MILLIS, TurnLedger, WatchedAgentPanel, title_reports_state, title_state,
 };
-use horizon_core::{Attention, AttentionBoard, AttentionTarget, PanelId, current_unix_millis};
+use horizon_core::{Attention, AttentionBoard, AttentionTarget, PanelId, PanelKind, current_unix_millis};
 
 use crate::theme;
 
+use self::worker::AttentionWorker;
 use super::HorizonApp;
 
 /// How often the work ledgers of the agent panels are read at most.
-const INTERVAL: Duration = Duration::from_millis(500);
+pub(super) const INTERVAL: Duration = Duration::from_millis(500);
 
 /// How long the quiet notice stays visible when no agent waits.
 const NOTICE_DURATION: Duration = Duration::from_secs(4);
@@ -33,29 +34,6 @@ pub(in crate::app) const NOBODY_WAITS: &str = "No agent needs you.";
 /// The ledgers of one read: panel id, persistent local id, and the stored
 /// ledger when that launch registered one.
 pub(in crate::app) type AttentionRead = Vec<(PanelId, String, Option<TurnLedger>)>;
-
-enum AttentionJob {
-    Watch {
-        generation: u64,
-        panels: Vec<WatchedAgentPanel>,
-        wake: egui::Context,
-    },
-    PrepareRestart {
-        generation: u64,
-        target_ids: Vec<PanelId>,
-        panels: Vec<WatchedAgentPanel>,
-        wake: egui::Context,
-    },
-    Forget(String),
-    ResetCache,
-}
-
-struct AttentionResult {
-    generation: u64,
-    entries: AttentionRead,
-    sessions: Vec<ReconciledPanelSession>,
-    foreign_claude_sessions: HashSet<String>,
-}
 
 pub(in crate::app) struct RestartSyncResult {
     pub generation: u64,
@@ -113,7 +91,7 @@ impl AttentionState {
         self.notice = None;
         self.count_change();
         if let Some(worker) = &self.worker {
-            let _ = worker.jobs.send(AttentionJob::ResetCache);
+            worker.reset_cache();
         }
     }
 
@@ -216,254 +194,50 @@ impl AttentionState {
         self.notice = Some((message, until));
     }
 
+    pub(in crate::app) fn bump_version(&mut self) {
+        self.count_change();
+    }
+
+    pub(in crate::app) fn wake_context(&self) -> Option<&egui::Context> {
+        self.wake.as_ref()
+    }
+
     fn count_change(&mut self) {
         self.version = self.version.wrapping_add(1);
     }
 }
 
-struct AttentionWorker {
-    jobs: Sender<AttentionJob>,
-    reads: Receiver<AttentionResult>,
-    restarts: Receiver<RestartSyncResult>,
+enum NextAttentionStep {
+    Panel {
+        panel: PanelId,
+        attention: Attention,
+        since_millis: i64,
+    },
+    RemoteSession {
+        machine: String,
+        session: String,
+        attention: Attention,
+        since_millis: i64,
+    },
 }
 
-impl AttentionWorker {
-    fn start(home: &Path) -> Option<Self> {
-        let store = WorkStore::new(home);
-        let user_home = user_home_for_horizon_root(home);
-        let (jobs, received) = channel::<AttentionJob>();
-        let (reads, read) = channel::<AttentionResult>();
-        let (restart_tx, restarts) = channel::<RestartSyncResult>();
-        let spawned = std::thread::Builder::new()
-            .name("agent-attention".into())
-            .spawn(move || run_worker(&store, user_home.as_deref(), &received, &reads, &restart_tx));
-        match spawned {
-            Ok(_) => Some(Self {
-                jobs,
-                reads: read,
-                restarts,
-            }),
-            Err(error) => {
-                tracing::warn!(%error, "the attention read of the agent panels runs on no worker");
-                None
-            }
+impl NextAttentionStep {
+    const fn attention(&self) -> Attention {
+        match self {
+            Self::Panel { attention, .. } | Self::RemoteSession { attention, .. } => *attention,
         }
     }
 
-    fn watch(&self, generation: u64, panels: Vec<WatchedAgentPanel>, wake: egui::Context) -> bool {
-        self.jobs
-            .send(AttentionJob::Watch {
-                generation,
-                panels,
-                wake,
-            })
-            .is_ok()
-    }
-
-    fn prepare_restart(
-        &self,
-        generation: u64,
-        target_ids: Vec<PanelId>,
-        panels: Vec<WatchedAgentPanel>,
-        wake: egui::Context,
-    ) -> bool {
-        self.jobs
-            .send(AttentionJob::PrepareRestart {
-                generation,
-                target_ids,
-                panels,
-                wake,
-            })
-            .is_ok()
-    }
-
-    fn forget(&self, local_id: String) {
-        let _ = self.jobs.send(AttentionJob::Forget(local_id));
-    }
-
-    fn take(&self) -> Result<Option<AttentionResult>, ()> {
-        match self.reads.try_recv() {
-            Ok(read) => Ok(Some(read)),
-            Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => Err(()),
+    const fn since_millis(&self) -> i64 {
+        match self {
+            Self::Panel { since_millis, .. } | Self::RemoteSession { since_millis, .. } => *since_millis,
         }
     }
 
-    fn take_restart(&self) -> Result<Option<RestartSyncResult>, ()> {
-        match self.restarts.try_recv() {
-            Ok(result) => Ok(Some(result)),
-            Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => Err(()),
-        }
-    }
-}
-
-struct WatchedBoard {
-    generation: u64,
-    panels: Vec<WatchedAgentPanel>,
-    wake: egui::Context,
-}
-
-#[derive(Default)]
-struct WorkerCache {
-    ledgers: HashMap<String, Option<(String, TurnLedger)>>,
-    session_ids: Vec<(String, String)>,
-    foreign_claude_sessions: HashSet<String>,
-}
-
-fn poll_watched(
-    store: &WorkStore,
-    user_home: Option<&Path>,
-    watched: &WatchedBoard,
-    cache: &mut WorkerCache,
-    reads: &Sender<AttentionResult>,
-    force_reply: bool,
-) -> bool {
-    let poll = poll_watched_agent_panels(store, user_home, &watched.panels);
-    let session_ids: Vec<(String, String)> = poll
-        .sessions
-        .iter()
-        .map(|entry| (entry.local_id.clone(), entry.session_id.clone()))
-        .collect();
-    let differed = poll.raw_records.len() != cache.ledgers.len()
-        || poll
-            .raw_records
-            .iter()
-            .any(|(local_id, record)| cache.ledgers.get(local_id) != Some(record))
-        || session_ids != cache.session_ids
-        || poll.foreign_claude_sessions != cache.foreign_claude_sessions;
-    cache.ledgers.clear();
-    for (local_id, record) in poll.raw_records {
-        cache.ledgers.insert(local_id, record);
-    }
-    cache.session_ids = session_ids;
-    cache.foreign_claude_sessions.clone_from(&poll.foreign_claude_sessions);
-    if differed || force_reply {
-        if reads
-            .send(AttentionResult {
-                generation: watched.generation,
-                entries: poll.entries,
-                sessions: poll.sessions,
-                foreign_claude_sessions: poll.foreign_claude_sessions,
-            })
-            .is_err()
-        {
-            return false;
-        }
-        if differed {
-            watched.wake.request_repaint();
-        }
-    }
-    true
-}
-
-fn handle_prepare_restart(
-    store: &WorkStore,
-    user_home: Option<&Path>,
-    generation: u64,
-    target_ids: Vec<PanelId>,
-    panels: &[WatchedAgentPanel],
-    wake: &egui::Context,
-    restart_tx: &Sender<RestartSyncResult>,
-) -> bool {
-    let poll = poll_watched_agent_panels(store, user_home, panels);
-    if restart_tx
-        .send(RestartSyncResult {
-            generation,
-            target_ids,
-            sessions: poll.sessions,
-            foreign_claude_sessions: poll.foreign_claude_sessions,
-        })
-        .is_err()
-    {
-        return false;
-    }
-    wake.request_repaint();
-    true
-}
-
-fn run_worker(
-    store: &WorkStore,
-    user_home: Option<&Path>,
-    received: &Receiver<AttentionJob>,
-    reads: &Sender<AttentionResult>,
-    restart_tx: &Sender<RestartSyncResult>,
-) {
-    let user_home: Option<PathBuf> = user_home.map(Path::to_path_buf);
-    let mut cache = WorkerCache::default();
-    let mut watched: Option<WatchedBoard> = None;
-    loop {
-        let next_job = if watched.as_ref().is_some_and(|board| !board.panels.is_empty()) {
-            match received.recv_timeout(INTERVAL) {
-                Ok(job) => Some(job),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-        } else {
-            let Ok(job) = received.recv() else {
-                return;
-            };
-            Some(job)
-        };
-
-        match next_job {
-            Some(AttentionJob::Watch {
-                generation,
-                panels,
-                wake,
-            }) => {
-                let board = WatchedBoard {
-                    generation,
-                    panels,
-                    wake,
-                };
-                if !board.panels.is_empty()
-                    && !poll_watched(store, user_home.as_deref(), &board, &mut cache, reads, true)
-                {
-                    return;
-                }
-                watched = Some(board);
-            }
-            Some(AttentionJob::PrepareRestart {
-                generation,
-                target_ids,
-                panels,
-                wake,
-            }) => {
-                if !handle_prepare_restart(
-                    store,
-                    user_home.as_deref(),
-                    generation,
-                    target_ids,
-                    &panels,
-                    &wake,
-                    restart_tx,
-                ) {
-                    return;
-                }
-            }
-            Some(AttentionJob::Forget(local_id)) => {
-                cache.ledgers.remove(&local_id);
-                cache.session_ids.retain(|(id, _)| id != &local_id);
-                if let Some(board) = &mut watched {
-                    board.panels.retain(|panel| panel.local_id != local_id);
-                }
-                if let Err(error) = store.forget(&local_id) {
-                    tracing::debug!(%error, "the work record of a closed panel stays");
-                }
-            }
-            Some(AttentionJob::ResetCache) => {
-                cache = WorkerCache::default();
-                watched = None;
-            }
-            None => {
-                if let Some(board) = &watched
-                    && !board.panels.is_empty()
-                    && !poll_watched(store, user_home.as_deref(), board, &mut cache, reads, false)
-                {
-                    return;
-                }
-            }
+    fn order_key(&self) -> (u8, u64, &str, &str) {
+        match self {
+            Self::Panel { panel, .. } => (0, panel.0, "", ""),
+            Self::RemoteSession { machine, session, .. } => (1, 0, machine.as_str(), session.as_str()),
         }
     }
 }
@@ -532,7 +306,9 @@ impl HorizonApp {
             }
         }
 
-        if self.attention.notice.is_some() && !self.attention_targets().is_empty() {
+        if self.attention.notice.is_some()
+            && (!self.attention_targets().is_empty() || !self.unattached_waiting_machine_sessions().is_empty())
+        {
             self.attention.notice = None;
         }
 
@@ -767,7 +543,8 @@ impl HorizonApp {
         let Some(local_id) = self.board.panel(panel).map(|panel| panel.local_id.clone()) else {
             return;
         };
-        self.note_attention_look(&local_id);
+        let _ = self.note_attention_look(&local_id);
+        let _ = self.mark_attached_panel_session_seen(panel);
     }
 
     /// Marks an idle agent panel unread.
@@ -789,13 +566,23 @@ impl HorizonApp {
         self.attention.state(local_id)
     }
 
-    /// The visible attention state of `panel`, treating non-agent or exited
-    /// panels as [`Attention::Idle`].
+    /// The visible attention state of `panel`, including watched remote agent
+    /// `tmux` sessions attached via `PanelKind::Ssh`.
     pub(in crate::app) fn panel_attention_of(&self, panel: &horizon_core::Panel) -> Attention {
-        if !panel.kind.is_agent() || panel.child_exited() {
-            return Attention::Idle;
+        self.panel_attention_and_since(panel).0
+    }
+
+    fn panel_attention_and_since(&self, panel: &horizon_core::Panel) -> (Attention, i64) {
+        if panel.kind == PanelKind::Ssh {
+            return self.watched_ssh_panel_attention(panel).unwrap_or((Attention::Idle, 0));
         }
-        self.panel_attention(&panel.local_id)
+        if !panel.kind.is_agent() || panel.child_exited() {
+            return (Attention::Idle, 0);
+        }
+        (
+            self.panel_attention(&panel.local_id),
+            self.attention.since_millis(&panel.local_id),
+        )
     }
 
     /// Waiting agent panels eligible for the jump shortcut.
@@ -804,27 +591,80 @@ impl HorizonApp {
             .panels
             .iter()
             .filter_map(|panel| {
-                let attention = self.panel_attention_of(panel);
+                let (attention, since_millis) = self.panel_attention_and_since(panel);
                 attention.waits().then_some(AttentionTarget {
                     panel: panel.id,
                     attention,
-                    since_millis: self.attention.since_millis(&panel.local_id),
+                    since_millis,
                 })
             })
             .collect()
     }
 
-    /// Jumps to the agent panel that has waited longest in `Needs you` (or
-    /// `Done` when none is `Needs you`), or shows a quiet notice when no agent
-    /// waits.
+    /// Jumps to the next waiting agent (`Needs you` before `Done`, oldest first)
+    /// across open panels and unattached watched remote `tmux` sessions, or
+    /// shows a quiet notice when no agent waits.
     pub(in crate::app) fn go_to_next_attention(&mut self, ctx: &egui::Context) {
-        if let Some(panel) = horizon_core::next_attention_target(&self.attention_targets(), self.board.focused) {
-            self.note_panel_attention_look(panel);
-            self.reveal_selected_panel(ctx, panel);
-        } else {
+        if self.attention.wake.is_none() {
+            self.attention.wake = Some(ctx.clone());
+        }
+        let mut steps: Vec<NextAttentionStep> = self
+            .attention_targets()
+            .into_iter()
+            .map(|target| NextAttentionStep::Panel {
+                panel: target.panel,
+                attention: target.attention,
+                since_millis: target.since_millis,
+            })
+            .chain(self.unattached_waiting_machine_sessions().into_iter().map(|remote| {
+                NextAttentionStep::RemoteSession {
+                    machine: remote.machine,
+                    session: remote.session,
+                    attention: remote.attention,
+                    since_millis: remote.since_millis,
+                }
+            }))
+            .collect();
+
+        if steps.is_empty() {
             self.attention.notice = Some((NOBODY_WAITS.to_owned(), Instant::now() + NOTICE_DURATION));
             ctx.request_repaint();
             ctx.request_repaint_after(NOTICE_DURATION);
+            return;
+        }
+
+        steps.sort_by(|left, right| {
+            right
+                .attention()
+                .rank()
+                .cmp(&left.attention().rank())
+                .then_with(|| left.since_millis().cmp(&right.since_millis()))
+                .then_with(|| left.order_key().cmp(&right.order_key()))
+        });
+
+        let after = self
+            .board
+            .focused
+            .and_then(|focused| {
+                steps
+                    .iter()
+                    .position(|step| matches!(step, NextAttentionStep::Panel { panel, .. } if *panel == focused))
+            })
+            .map_or(0, |position| (position + 1) % steps.len().max(1));
+
+        match &steps[after] {
+            NextAttentionStep::Panel { panel, .. } => {
+                let target = *panel;
+                self.note_panel_attention_look(target);
+                self.reveal_selected_panel(ctx, target);
+            }
+            NextAttentionStep::RemoteSession { machine, session, .. } => {
+                let machine = machine.clone();
+                let session = session.clone();
+                if let Some(panel) = self.open_watched_machine_session(&machine, &session, ctx) {
+                    self.note_panel_attention_look(panel);
+                }
+            }
         }
     }
 

@@ -118,7 +118,6 @@ impl HorizonApp {
                     .panels
                     .iter()
                     .filter_map(|id| self.board.panel(*id))
-                    .filter(|panel| panel.kind.is_agent())
                     .map(|panel| self.panel_attention_of(panel))
                     .collect();
                 (

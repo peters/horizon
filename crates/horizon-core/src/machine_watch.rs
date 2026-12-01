@@ -30,7 +30,10 @@ mod supervisor;
 mod tests;
 
 pub use agents::{AgentObservation, AgentPrograms, observations};
-pub use remote::{REMOTE_PROGRAM, REMOTE_TEXT, WatchTarget, attach_session_options, extract_attached_tmux_session};
+pub use remote::{
+    REMOTE_CLAUDE_SETTINGS_JSON, REMOTE_PROGRAM, REMOTE_TEXT, WatchTarget, args_pass_claude_settings,
+    attach_session_options, extract_attached_tmux_session,
+};
 pub use report::{MachineNote, PaneReport, Report, ReportError, parse_report};
 pub use snapshot::{
     MachineWatchLink, MachineWatchSnapshot, MachineWatchState, Shared, WatchRefusal, WatchWake, unix_millis,

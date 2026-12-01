@@ -1,12 +1,13 @@
 ---
-applyTo: "crates/horizon-core/src/machine_watch.rs,crates/horizon-core/src/machine_watch/**,crates/horizon-ui/src/app/machine_watch.rs,crates/horizon-ui/src/app/machine_watch/**,crates/horizon-ui/src/app/sidebar/machine_sessions.rs"
+applyTo: "crates/horizon-core/src/machine_watch.rs,crates/horizon-core/src/machine_watch/**,crates/horizon-core/src/place.rs,crates/horizon-ui/src/app/machine_watch.rs,crates/horizon-ui/src/app/machine_watch/**,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/machine_sessions.rs"
 ---
 
 # Trust boundary of the machine watch
 
 Horizon shows remote `tmux` sessions and agent states under each registered
-machine in the sidebar, with no panel open. One `ssh` process per machine runs
-a constant POSIX `sh` script on the machine and reads bounded reports.
+machine in the sidebar, and on open SSH panels that attach to those sessions.
+One `ssh` process per machine runs a constant POSIX `sh` script on the machine
+and reads bounded reports.
 
 Every byte that the machine returns on standard output and standard error is
 untrusted. A compromised machine controls the whole output of its `ssh` child.
@@ -38,6 +39,13 @@ notification sanitization and rate limits stay under
   `tmux -u`, and `ps`. No machine name, path, key, or report value enters it.
   It prints a full report only when output changes, and prints one `B` line
   otherwise (`WATCH_INTERVAL_SECS = 2`, `SLOW_INTERVAL_SECS = 30`).
+- **Remote `Claude` launches use one constant `--settings` JSON value
+  (`REMOTE_CLAUDE_SETTINGS_JSON`).** When `crates/horizon-core/src/place.rs`
+  builds a remote command for `PanelKind::Claude` and `args` has no `--settings`
+  argument, Horizon appends `--settings` and `REMOTE_CLAUDE_SETTINGS_JSON`. Each
+  hook runs a constant POSIX `sh` command that sets `@horizon_state` on
+  `$TMUX_PANE` to `working`, `blocked`, `done`, or `idle`. Horizon writes no
+  remote file and puts no untrusted value into the hook JSON.
 - **Nothing is installed on the machine.** The watcher opens no local port,
   writes no remote file, and accepts no inbound connection from the machine.
 - **The setting `features.watch_machine_sessions` disables the watch.** It
@@ -68,11 +76,11 @@ notification sanitization and rate limits stay under
 - **Raw screen lines, pane titles, and `ps` command lines never enter the
   snapshot.** The watcher inspects pane `@horizon_state` (`working`, `blocked`,
   `done`, `idle`), `Codex` title states (`agent_work::title::title_state`),
-  interpreter command lines, and the last `MAX_ROWS` screen lines only during
-  classification, then drops them. `WatchedSession` stores only the validated
-  session name, optional `WatchedAgent` (`kind`, `state`, sanitized `label`),
-  optional sanitized `folder` basename, and optional foreground `command` name,
-  each control-stripped and capped at `MAX_NAME_CHARS` (`64`).
+  interpreter command lines, and the last `MAX_ROWS` screen lines only at parse
+  time, then drops them. `WatchedSession` stores only the validated session
+  name, optional `WatchedAgent` (`kind`, `state`, sanitized `label`), optional
+  sanitized `folder` basename, and optional foreground `command` name, each
+  control-stripped and capped at `MAX_NAME_CHARS` (`64`).
 - **Standard error of `ssh` stays bounded to `MAX_REFUSAL_BYTES` (`1024`).**
   The reader keeps at most the last `1024` bytes of stderr to classify
   `WatchRefusal` (`HostKeyChanged`, `HostNotTrusted`, `AuthFailed`, `Other`),
@@ -84,21 +92,26 @@ notification sanitization and rate limits stay under
 ## What the window does with watched sessions
 
 - **Sidebar rows draw plain text only.** Session names, state badges, and muted
-  link labels draw as single-line text cut with an ellipsis. No report field
-  becomes a file path, setting, or shell argument.
-- **One-click attach uses only the validated session name and the machine
-  record.** `open_watched_machine_session` checks `validate_session_name` again.
-  If a local panel attaches to that `(machine, session)`, Horizon focuses that
-  panel. Otherwise, `attach_session_options` opens an SSH panel from the
+  link labels draw as single-line text cut with an ellipsis. Open SSH panels
+  read only the mapped `Attention` enum (`NeedsYou`, `Done`, `Working`, `Idle`)
+  for workspace and panel rows. No report field becomes a file path, setting, or
+  shell argument.
+- **One-click attach and the jump shortcut use only the validated session name
+  and the machine record.** `go_to_next_attention` orders open panels and
+  unattached watched sessions by `NeedsYou` before `Done` and calls
+  `open_watched_machine_session`. That helper checks `validate_session_name`
+  again. If a local panel attaches to that `(machine, session)`, Horizon focuses
+  that panel. Otherwise, `attach_session_options` opens an SSH panel from the
   machine's validated `SshConnection` with the constant command
   `tmux -u new-session -A -s <session> \; set-option status off`. It leaves
   `machine_session` unset so a panel close detaches without a `tmux` kill.
-- **Unfocused desktop notifications follow the panel notification path.** When
-  an unattached watched session changes to `NeedsYou` or `Done` while no Horizon
-  window has focus, Horizon sends `(<machine> · <session>, ChangeKind)` through
-  `HorizonApp::note_panel_changes`, which applies `features.notifications`,
-  focus suppression, sanitization, markup escape rules, and rate bounds.
-  Attached sessions skip this path to prevent duplicate notifications.
+- **Unfocused desktop notifications follow the panel notification path.** When a
+  watched session changes to `NeedsYou` or `Done` while no Horizon window has
+  focus, Horizon emits one notification. An attached session routes through
+  `HorizonApp::note_attention_changes` with the panel label and workspace name.
+  An unattached session routes through `HorizonApp::note_panel_changes` with
+  `<machine> · <session>`. Both paths apply `features.notifications`, focus
+  suppression, sanitization, markup escape rules, and rate bounds.
 
 ## What the machine watch does not guarantee
 

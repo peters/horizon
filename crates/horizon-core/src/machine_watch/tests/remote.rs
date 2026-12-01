@@ -1,8 +1,9 @@
 use std::path::Path;
 
 use crate::machine_watch::{
-    MAX_PANES, MAX_SESSIONS, REMOTE_PROGRAM, REMOTE_TEXT, SLOW_INTERVAL_SECS, WATCH_FORMAT_VERSION,
-    WATCH_INTERVAL_SECS, WatchTarget, attach_session_options, extract_attached_tmux_session,
+    MAX_PANES, MAX_SESSIONS, REMOTE_CLAUDE_SETTINGS_JSON, REMOTE_PROGRAM, REMOTE_TEXT, SLOW_INTERVAL_SECS,
+    WATCH_FORMAT_VERSION, WATCH_INTERVAL_SECS, WatchTarget, args_pass_claude_settings, attach_session_options,
+    extract_attached_tmux_session,
 };
 use crate::machines_file::RegisteredMachine;
 use crate::place::attaches_a_tmux_session;
@@ -286,4 +287,107 @@ fn remote_text_caps_overlong_command_lines_and_utf8_rows_without_dropping_report
     let sessions = model.sessions();
     let names: Vec<&str> = sessions.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, vec!["build", "jvm-app"]);
+}
+
+#[test]
+fn remote_claude_settings_json_is_constant_valid_and_detects_explicit_settings_args() {
+    assert!(!REMOTE_CLAUDE_SETTINGS_JSON.contains('\''));
+    assert!(!args_pass_claude_settings(&[]));
+    assert!(!args_pass_claude_settings(&[
+        "--permission-mode".to_owned(),
+        "auto".to_owned()
+    ]));
+    assert!(args_pass_claude_settings(&["--settings".to_owned(), "{}".to_owned()]));
+    assert!(args_pass_claude_settings(&["--settings={}".to_owned()]));
+
+    let parsed: serde_json::Value =
+        serde_json::from_str(REMOTE_CLAUDE_SETTINGS_JSON).expect("valid inline Claude settings JSON");
+    let hooks = parsed["hooks"].as_object().expect("hooks map");
+
+    for (event, idx, expected_state) in [
+        ("SessionStart", 0usize, "idle"),
+        ("UserPromptSubmit", 0, "working"),
+        ("PreToolUse", 0, "blocked"),
+        ("PreToolUse", 1, "working"),
+        ("PostToolUse", 0, "working"),
+        ("PermissionRequest", 0, "blocked"),
+        ("Elicitation", 0, "blocked"),
+        ("ElicitationResult", 0, "working"),
+        ("Notification", 0, "blocked"),
+        ("Stop", 0, "done"),
+        ("StopFailure", 0, "blocked"),
+        ("SessionEnd", 0, "idle"),
+    ] {
+        let entry = &hooks[event][idx];
+        let hook = &entry["hooks"][0];
+        assert_eq!(hook["type"], "command");
+        assert_eq!(hook["timeout"], 3);
+        let cmd = hook["command"].as_str().expect("hook command string");
+        assert!(
+            cmd.contains(&format!("@horizon_state {expected_state} ")),
+            "event {event}[{idx}] must set @horizon_state {expected_state}, got: {cmd}"
+        );
+        assert!(crate::machine_watch::WatchedAgentState::from_claim(expected_state).is_some());
+    }
+    assert_eq!(hooks["SessionStart"][0]["matcher"].as_str(), Some("startup|clear"));
+    assert_eq!(
+        hooks["Notification"][0]["matcher"].as_str(),
+        Some("permission_prompt|elicitation_dialog")
+    );
+    assert_eq!(
+        hooks["PreToolUse"][0]["matcher"].as_str(),
+        Some("AskUserQuestion|request_user_input")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn remote_claude_settings_hooks_update_tmux_pane_horizon_state_and_noop_outside_tmux() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::process::Command;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let bin_dir = temp.path().join("bin");
+    std::fs::create_dir_all(&bin_dir).expect("bin dir");
+    let log_path = temp.path().join("tmux-calls.log");
+    let tmux_path = bin_dir.join("tmux");
+    std::fs::write(
+        &tmux_path,
+        format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log_path.display()),
+    )
+    .expect("write mock tmux");
+    std::fs::set_permissions(&tmux_path, std::fs::Permissions::from_mode(0o755)).expect("chmod mock tmux");
+
+    let parsed: serde_json::Value = serde_json::from_str(REMOTE_CLAUDE_SETTINGS_JSON).expect("json");
+    let path_env = format!("{}:{}", bin_dir.display(), std::env::var("PATH").unwrap_or_default());
+
+    for (event, expected_state) in [
+        ("UserPromptSubmit", "working"),
+        ("PermissionRequest", "blocked"),
+        ("Stop", "done"),
+        ("SessionEnd", "idle"),
+    ] {
+        let cmd = parsed["hooks"][event][0]["hooks"][0]["command"].as_str().expect("cmd");
+
+        // Outside tmux ($TMUX_PANE unset): succeeds with exit 0 and invokes nothing.
+        let status_outside = Command::new("sh")
+            .args(["-c", cmd])
+            .env("PATH", &path_env)
+            .env_remove("TMUX_PANE")
+            .status()
+            .expect("sh outside tmux");
+        assert!(status_outside.success());
+
+        // Inside tmux ($TMUX_PANE=%7): updates @horizon_state on %7.
+        let status_inside = Command::new("sh")
+            .args(["-c", cmd])
+            .env("PATH", &path_env)
+            .env("TMUX_PANE", "%7")
+            .status()
+            .expect("sh inside tmux");
+        assert!(status_inside.success());
+        let logged = std::fs::read_to_string(&log_path).expect("read log");
+        let last = logged.lines().last().expect("last tmux call");
+        assert_eq!(last, format!("-u set-option -p -t %7 @horizon_state {expected_state}"));
+    }
 }
