@@ -22,6 +22,16 @@ pub fn live_claude_session_ids() -> HashSet<String> {
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         return HashSet::new();
     };
+    live_claude_session_ids_in(&home, process_is_alive)
+}
+
+/// The session ids that a running Claude Code process of `home` owns.
+///
+/// The live registry is `<home>/.claude/sessions`, and `process_is_alive`
+/// answers whether one process id still runs. Callers pass a named home so
+/// session pickup and tests read only the requested folder.
+#[must_use]
+pub(crate) fn live_claude_session_ids_in(home: &Path, process_is_alive: impl Fn(u64) -> bool) -> HashSet<String> {
     collect_live_session_ids(&home.join(".claude/sessions"), process_is_alive)
 }
 
@@ -114,13 +124,13 @@ fn collect_live_session_ids(dir: &Path, process_is_alive: impl Fn(u64) -> bool) 
     let Ok(entries) = std::fs::read_dir(dir) else {
         return session_ids;
     };
-    for entry in entries {
+    for entry in entries.take(MAX_REGISTRY_ENTRIES) {
         let Ok(entry) = entry else { continue };
         let path = entry.path();
         if path.extension().and_then(std::ffi::OsStr::to_str) != Some("json") {
             continue;
         }
-        let Ok(contents) = std::fs::read_to_string(&path) else {
+        let Some(contents) = read_bounded_registry_entry(&path) else {
             continue;
         };
         if let Some(session_id) = live_session_id(&contents, &process_is_alive) {
@@ -128,6 +138,32 @@ fn collect_live_session_ids(dir: &Path, process_is_alive: impl Fn(u64) -> bool) 
         }
     }
     session_ids
+}
+
+fn read_bounded_registry_entry(path: &Path) -> Option<String> {
+    if !std::fs::symlink_metadata(path).ok()?.file_type().is_file() {
+        return None;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(
+            (rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::NOFOLLOW)
+                .bits()
+                .cast_signed(),
+        );
+    }
+    let file = options.open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut contents = String::new();
+    file.take(MAX_REGISTRY_ENTRY_BYTES + 1)
+        .read_to_string(&mut contents)
+        .ok()?;
+    (contents.len() as u64 <= MAX_REGISTRY_ENTRY_BYTES).then_some(contents)
 }
 
 fn live_session_id(registry_entry: &str, process_is_alive: &impl Fn(u64) -> bool) -> Option<String> {
@@ -375,5 +411,31 @@ mod tests {
             &projects.path().join("missing"),
             "session-1"
         ));
+    }
+
+    #[test]
+    fn live_session_reader_bounds_entry_bytes_and_skips_links() {
+        let dir = tempfile::tempdir().expect("registry");
+        let record = r#"{"pid":101,"sessionId":"session-live"}"#;
+        let at_limit = format!(
+            "{record}{}",
+            " ".repeat(usize::try_from(super::MAX_REGISTRY_ENTRY_BYTES).expect("entry limit fits") - record.len())
+        );
+        write_entry(dir.path(), "101.json", &at_limit);
+        assert_eq!(
+            collect_live_session_ids(dir.path(), |_| true),
+            HashSet::from(["session-live".to_string()])
+        );
+        write_entry(dir.path(), "101.json", &(at_limit + " "));
+        assert!(collect_live_session_ids(dir.path(), |_| true).is_empty());
+
+        #[cfg(unix)]
+        {
+            let target = dir.path().join("target.txt");
+            std::fs::write(&target, record).expect("target");
+            std::fs::remove_file(dir.path().join("101.json")).expect("remove");
+            std::os::unix::fs::symlink(&target, dir.path().join("101.json")).expect("symlink");
+            assert!(collect_live_session_ids(dir.path(), |_| true).is_empty());
+        }
     }
 }

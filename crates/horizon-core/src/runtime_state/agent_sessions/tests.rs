@@ -906,3 +906,12 @@ INSERT INTO session (id, title, directory, parent_id, time_updated, time_archive
     assert_eq!(sessions[1].session_id, "session-root");
     assert_eq!(sessions[1].cwd, stored_cwd("/repo"));
 }
+
+#[test]
+fn the_label_of_a_session_is_as_long_as_the_title_of_a_row() {
+    assert_eq!(
+        super::MAX_SESSION_LABEL_CHARS,
+        crate::session_pickup::MAX_TITLE_CHARS,
+        "the bound of a label matches the bound of the title of a pickup row"
+    );
+}

@@ -287,6 +287,12 @@ fn extend_best_effort(sessions: &mut Vec<AgentSessionRecord>, provider: &str, lo
     }
 }
 
+/// The most characters of a session label that a store reader keeps.
+///
+/// Matches [`crate::session_pickup::MAX_TITLE_CHARS`] so a title of a normal
+/// length reaches a pickup row whole.
+pub(crate) const MAX_SESSION_LABEL_CHARS: usize = 160;
+
 #[derive(Clone, Debug)]
 pub struct AgentSessionRecord {
     pub kind: PanelKind,
@@ -310,6 +316,21 @@ fn load_claude_sessions() -> Result<Vec<AgentSessionRecord>> {
     };
     let projects_dir = home.join(".claude/projects");
     load_claude_sessions_from_dir(&projects_dir)
+}
+
+/// The interactive sessions that the Claude Code, Codex and Pi stores of `home`
+/// hold, newest first, read from the stores of that folder alone.
+pub(crate) fn load_sessions_of_home(home: &Path) -> Result<Vec<AgentSessionRecord>> {
+    let mut sessions = load_claude_sessions_from_dir(&home.join(".claude/projects"))?;
+    sessions.extend(codex::load_sessions_of_home(home)?);
+    let pi_dir = home.join(".pi/agent/sessions");
+    if pi_dir.exists() {
+        sessions.extend(load_pi_sessions_from_dir(&pi_dir));
+    }
+    sessions
+        .retain(|session| session.interactive && !saved_session_deletion_pending(session.kind, &session.session_id));
+    sessions.sort_by_key(|session| Reverse(session.updated_at));
+    Ok(sessions)
 }
 
 fn load_claude_sessions_from_dir(projects_dir: &Path) -> Result<Vec<AgentSessionRecord>> {
@@ -517,9 +538,7 @@ fn scan_claude_session_tail(file: &mut std::fs::File, summary: &mut ClaudeSessio
 }
 
 fn truncate_session_label(value: &str) -> String {
-    const MAX_CHARS: usize = 64;
-
-    truncate_chars(value.trim(), MAX_CHARS).into_owned()
+    truncate_chars(value.trim(), MAX_SESSION_LABEL_CHARS).into_owned()
 }
 
 fn file_updated_at_millis(path: &Path) -> Result<i64> {

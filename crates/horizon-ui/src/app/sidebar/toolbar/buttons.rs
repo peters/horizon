@@ -5,6 +5,7 @@ use crate::app::HorizonApp;
 #[cfg(target_os = "linux")]
 use crate::app::root_chrome::ROOT_TOOLBAR_CAST_WIDTH;
 use crate::app::root_chrome::{ROOT_TOOLBAR_BUTTON_HEIGHT, ROOT_TOOLBAR_MENU_WIDTH, ToolbarAction};
+use crate::app::session_pickup::{MENU_DETAIL, MENU_TITLE};
 use crate::app::sidebar::rich_menu;
 use crate::app::util;
 use crate::theme;
@@ -29,6 +30,12 @@ const MENU: &[MenuEntry] = &[
         title: "Sessions",
         detail: "Switch between saved boards",
         action: ToolbarAction::Sessions,
+    },
+    MenuEntry {
+        group: None,
+        title: MENU_TITLE,
+        detail: MENU_DETAIL,
+        action: ToolbarAction::RecentSessions,
     },
     MenuEntry {
         group: None,
@@ -123,7 +130,7 @@ impl HorizonApp {
             ToolbarAction::RemoteHosts => shortcuts.open_remote_hosts.display_label(label),
             ToolbarAction::Sessions => shortcuts.toggle_sessions.display_label(label),
             ToolbarAction::Settings => shortcuts.toggle_settings.display_label(label),
-            ToolbarAction::Quit => String::new(),
+            ToolbarAction::RecentSessions | ToolbarAction::Quit => String::new(),
         };
         (!text.is_empty()).then_some(text)
     }

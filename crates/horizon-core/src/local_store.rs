@@ -59,7 +59,7 @@ pub(crate) fn agy_sessions_db_path() -> Option<PathBuf> {
     agy_home_dir().map(|home| home.join("conversation_summaries.db"))
 }
 
-fn codex_db_path_in(codex_home: &Path) -> Option<PathBuf> {
+pub(crate) fn codex_db_path_in(codex_home: &Path) -> Option<PathBuf> {
     let supported = codex_home.join("state_5.sqlite");
     supported.is_file().then_some(supported)
 }

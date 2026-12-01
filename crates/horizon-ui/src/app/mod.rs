@@ -55,6 +55,7 @@ mod root_chrome;
 mod root_viewport;
 mod session;
 mod session_manager;
+mod session_pickup;
 mod settings;
 mod settings_io;
 pub(crate) mod shortcut_inventory;
@@ -293,6 +294,7 @@ pub struct HorizonApp {
     pending_detached_reattach: BTreeSet<String>,
     pending_detached_window_position_restore: BTreeSet<String>,
     session_catalog: AgentSessionCatalog,
+    session_pickup: session_pickup::SessionPickup,
     startup_receiver: Option<Receiver<StartupBootstrapOutcome>>,
     pending_startup_runtime_state: Option<RuntimeState>,
     pending_startup_runtime_state_changed: bool,

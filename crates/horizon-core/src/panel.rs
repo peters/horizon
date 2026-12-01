@@ -67,6 +67,8 @@ impl PanelContent {
     }
 }
 
+#[cfg(test)]
+pub(crate) use self::spawn::launch_command_for_test;
 use self::spawn::spawn_panel;
 #[cfg(test)]
 use self::spawn::{
