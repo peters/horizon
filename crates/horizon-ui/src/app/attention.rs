@@ -157,6 +157,17 @@ impl AttentionState {
         }
     }
 
+    /// The current attention board snapshot across local agent panels.
+    pub(in crate::app) fn board(&self) -> &AttentionBoard {
+        &self.states
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn board_mut_for_test(&mut self) -> &mut AttentionBoard {
+        self.version = self.version.wrapping_add(1);
+        &mut self.states
+    }
+
     /// The state of the agent panel whose local id is `panel`.
     pub(in crate::app) fn state(&self, panel: &str) -> Attention {
         self.states.state(panel)

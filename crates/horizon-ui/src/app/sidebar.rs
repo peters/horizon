@@ -10,23 +10,27 @@ pub(in crate::app) mod place;
 mod rich_menu;
 mod rows;
 mod text;
+mod threads;
 mod toolbar;
 
 pub(in crate::app) use list::ListCache;
 
-/// Per-run state owned by the sidebar chrome (collapsible workspace folds and
-/// cached caption count strings).
+/// Per-run state owned by the sidebar chrome (collapsible workspace folds,
+/// cached caption count strings, and the cached `Threads` view).
 #[derive(Default)]
 pub(in crate::app) struct SidebarChrome {
     pub(super) folds: fold::Folds,
     pub(super) counts: caption::Counts,
+    pub(super) threads: threads::ThreadsState,
 }
 
 use std::collections::HashMap;
 
 use egui::{Color32, Context, CornerRadius, CursorIcon, Id, Order, Pos2, Rect, Sense, Stroke, Vec2};
 use horizon_core::browser::manifest::machine::MachinePanelPreset;
-use horizon_core::{Attention, PanelId, PanelKind, WorkspaceDockSide, WorkspaceId, WorkspaceLayout, WorkspacePlace};
+use horizon_core::{
+    Attention, PanelId, PanelKind, SidebarView, WorkspaceDockSide, WorkspaceId, WorkspaceLayout, WorkspacePlace,
+};
 
 use crate::theme;
 
@@ -64,6 +68,7 @@ struct SidebarPanelEntry {
 
 #[derive(Default)]
 struct SidebarActions {
+    select_view: Option<SidebarView>,
     create_workspace: bool,
     fit_active_workspace: bool,
     toggle_fold: Option<String>,
@@ -85,6 +90,8 @@ struct SidebarActions {
     remove_machine: Option<String>,
     attach_machine_session: Option<(String, String)>,
     machine_forward: Option<super::machine_forwards::MachineForwardAction>,
+    resume_thread: Option<threads::ResumeThreadRequest>,
+    expand_not_open: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -157,9 +164,15 @@ impl HorizonApp {
         let sidebar_origin = Pos2::new(viewport.min.x, viewport.min.y + TOOLBAR_HEIGHT);
         let sidebar_width = SIDEBAR_WIDTH;
         let sidebar_size = Vec2::new(sidebar_width, viewport.height() - TOOLBAR_HEIGHT);
-        self.refresh_sidebar_rows(std::time::Instant::now());
-        let _ = self.sync_sidebar_folds();
-        let workspace_data = self.sidebar_workspace_data();
+        let view = self.template_config.features.sidebar_view;
+        let workspace_data = if view == SidebarView::Workspaces {
+            self.refresh_sidebar_rows(std::time::Instant::now());
+            let _ = self.sync_sidebar_folds();
+            self.sidebar_workspace_data()
+        } else {
+            self.refresh_sidebar_threads(ctx);
+            Vec::new()
+        };
         let mut actions = SidebarActions::default();
 
         egui::Area::new(Id::unique("sidebar"))
@@ -168,7 +181,7 @@ impl HorizonApp {
             .order(Order::Tooltip)
             .show(ctx, |ui| {
                 Self::paint_sidebar_frame(ui, sidebar_origin, sidebar_size, sidebar_width);
-                self.render_sidebar_contents(ui, &workspace_data, &mut actions);
+                self.render_sidebar_contents(ui, view, &workspace_data, &mut actions);
             });
 
         self.apply_sidebar_actions(ctx, &actions);
@@ -257,10 +270,18 @@ impl HorizonApp {
     fn render_sidebar_contents(
         &mut self,
         ui: &mut egui::Ui,
+        view: SidebarView,
         workspace_data: &[WorkspaceSidebarEntry],
         actions: &mut SidebarActions,
     ) {
-        self.render_sidebar_header(ui, workspace_data.len(), actions);
+        if let Some(next_view) = threads::render_view_switch(ui, view) {
+            actions.select_view = Some(next_view);
+        }
+        let (caption_label, caption_count) = match view {
+            SidebarView::Workspaces => (caption::WORKSPACES, workspace_data.len()),
+            SidebarView::Threads => (threads::caption_name(), self.sidebar_chrome.threads.visible_count()),
+        };
+        self.render_sidebar_header(ui, caption_label, caption_count, actions);
         if let Some(notice) = self.attention.active_notice(std::time::Instant::now()) {
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
@@ -268,10 +289,21 @@ impl HorizonApp {
             });
             ui.add_space(4.0);
         }
+        if view == SidebarView::Threads
+            && !self.session_pickup.window_open()
+            && let Some(notice) = self.session_pickup.notice().map(str::to_owned)
+        {
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                ui.add(egui::Label::new(egui::RichText::new(notice).size(11.0).color(theme::PALETTE_RED())).wrap());
+            });
+            ui.add_space(4.0);
+        }
 
         let available = ui.available_height();
         let mut drag_state = SidebarWorkspaceDragState::default();
         egui::ScrollArea::vertical()
+            .id_salt(("sidebar_scroll", view == SidebarView::Threads))
             .max_height(available)
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -279,24 +311,38 @@ impl HorizonApp {
                 // Rows and headers set their own gaps.
                 ui.spacing_mut().item_spacing.y = 0.0;
 
-                for workspace in workspace_data {
-                    self.render_sidebar_workspace(ui, workspace, actions, &mut drag_state);
+                match view {
+                    SidebarView::Workspaces => {
+                        for workspace in workspace_data {
+                            self.render_sidebar_workspace(ui, workspace, actions, &mut drag_state);
+                        }
+                        self.render_sidebar_machines(ui, actions);
+                    }
+                    SidebarView::Threads => {
+                        self.render_sidebar_threads_body(ui, actions);
+                    }
                 }
-
-                self.render_sidebar_machines(ui, actions);
             });
 
-        if drag_state.drop_requested {
-            actions.workspace_drop = drag_state.drop_action;
-            self.sidebar_drag_workspace = None;
-        } else if !drag_state.active_this_frame && !ui.ctx().input(|input| input.pointer.primary_down()) {
-            self.sidebar_drag_workspace = None;
+        if view == SidebarView::Workspaces {
+            if drag_state.drop_requested {
+                actions.workspace_drop = drag_state.drop_action;
+                self.sidebar_drag_workspace = None;
+            } else if !drag_state.active_this_frame && !ui.ctx().input(|input| input.pointer.primary_down()) {
+                self.sidebar_drag_workspace = None;
+            }
         }
 
         ui.add_space(8.0);
     }
 
-    fn render_sidebar_header(&mut self, ui: &mut egui::Ui, workspace_count: usize, actions: &mut SidebarActions) {
+    fn render_sidebar_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        caption_label: &'static str,
+        item_count: usize,
+        actions: &mut SidebarActions,
+    ) {
         let has_attached = self.has_attached_workspace();
         let fit_shortcut = self
             .shortcuts
@@ -307,8 +353,11 @@ impl HorizonApp {
             caption::Control::new(caption::Glyph::Fit, caption::FIT_HOVER, &fit_hover, has_attached),
             caption::Control::new(caption::Glyph::Plus, caption::NEW_HOVER, caption::NEW_HOVER, true),
         ];
-        let count = self.sidebar_chrome.counts.text(caption::WORKSPACES, workspace_count);
-        match caption::group(ui, caption::WORKSPACES, Some(count), &controls) {
+        let count = self.sidebar_chrome.counts.text(caption_label, item_count);
+        ui.add_space(8.0);
+        let pressed = caption::render(ui, caption_label, Some(count), &controls);
+        ui.add_space(caption::ROW_GAP);
+        match pressed {
             Some(caption::Press::Plus) => actions.create_workspace = true,
             Some(caption::Press::Fit) => actions.fit_active_workspace = true,
             None => {}
@@ -596,6 +645,19 @@ impl HorizonApp {
     }
 
     fn apply_sidebar_actions(&mut self, ctx: &Context, actions: &SidebarActions) {
+        if let Some(view) = actions.select_view {
+            self.set_sidebar_view(ctx, view);
+        }
+        if actions.expand_not_open {
+            self.sidebar_chrome.threads.not_open_expanded = true;
+            ctx.request_repaint();
+        }
+        if let Some(ref req) = actions.resume_thread
+            && req.row.state == horizon_core::PickupState::Ready
+        {
+            self.session_pickup.clear_notice();
+            let _ = self.open_agent_session(ctx, &req.folder_path, &req.row);
+        }
         if actions.create_workspace {
             self.create_new_workspace(ctx, None);
         }
@@ -677,6 +739,11 @@ impl HorizonApp {
         {
             self.mark_runtime_dirty();
         }
+        self.apply_sidebar_machine_actions(ctx, actions);
+        self.finish_sidebar_fold_updates(ctx, actions.select_workspace.is_some());
+    }
+
+    fn apply_sidebar_machine_actions(&mut self, ctx: &Context, actions: &SidebarActions) {
         if let Some((ref machine_name, preset)) = actions.open_machine_tmux {
             if let Some(host) = self.remote_hosts_catalog.find(machine_name).cloned() {
                 let workspace_id = self.resolve_active_local_workspace(ctx, None);
@@ -700,7 +767,6 @@ impl HorizonApp {
         if let Some(ref action) = actions.machine_forward {
             self.apply_machine_forward_action(ctx, action);
         }
-        self.finish_sidebar_fold_updates(ctx, actions.select_workspace.is_some());
     }
 
     fn apply_sidebar_workspace_drop(&mut self, drop: SidebarWorkspaceDropAction) -> WorkspaceId {

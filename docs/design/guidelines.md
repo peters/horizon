@@ -740,13 +740,14 @@ panels.
 
 ### Segmented control / tabs
 
-The settings tab bar is the segmented pattern: a row with 4 px gaps of buttons
-at radius 8, 12 text. Selected: fill `blend(PANEL_BG_ALT, ACCENT, 0.20)`, 1 px
-outline `blend(BORDER_SUBTLE, ACCENT, 0.5)`, label `FG`. Unselected:
-transparent fill, no outline, label `FG_DIM`. Choice toggles inside forms (for
-example storage tier) use `Button::selected(true)` at radius 8 and 12.5 text,
-which takes egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT`
-outline).
+The settings tab bar and the sidebar view switch (`Workspaces` | `Threads`) use
+the segmented pattern: a row with 4 px gaps of buttons at radius 8, 12 text
+(28 high at the top of the sidebar). Selected: fill
+`blend(PANEL_BG_ALT, ACCENT, 0.20)`, 1 px outline
+`blend(BORDER_SUBTLE, ACCENT, 0.5)`, label `FG`. Unselected: transparent fill,
+no outline, label `FG_DIM`. Choice toggles inside forms (for example storage
+tier) use `Button::selected(true)` at radius 8 and 12.5 text, which takes
+egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
 
 ### Chips, pills and status frames
 
@@ -786,11 +787,27 @@ outline).
 - Workspace labels on the canvas use `blend(PANEL_BG_ALT, accent, t)`
   with `t` = 0.08 rest, 0.14 active, 0.18 hover, 0.22 dragging, radius 10, and a
   1 px accent outline (alpha 90 rest, 160 active or hover).
-- The sidebar stays fixed at 210 wide across window sizes. Its header is an
-  uppercase tracked `WORKSPACES` caption (Inter 10 at weight 620, 1.1 extra
-  letter spacing, `FG_DIM`), a monospace workspace count beside it, and
-  right-aligned 22 x 22 vector icon controls (radius 7) for New workspace (`+`)
-  and Fit active workspace (`Fit`).
+- The sidebar stays fixed at 210 wide across window sizes. Its first row is the
+  two-button `Workspaces` | `Threads` segmented switch (28 high, 8 px horizontal
+  inset, 4 px gap, radius 8). Below it sits an uppercase tracked `WORKSPACES` or
+  `THREADS` caption (Inter 10 at weight 620, 1.1 extra letter spacing, `FG_DIM`),
+  a monospace count beside it, and right-aligned 22 x 22 vector icon controls
+  (radius 7) for New workspace (`+`) and Fit active workspace (`Fit`).
+- In the `Threads` view, agent panels and resumable local sessions appear in up
+  to five non-empty groups in fixed order: `NEEDS YOU` (filled `PALETTE_YELLOW`
+  dot), `READY FOR REVIEW` (filled `ACCENT` dot), `WORKING` (filled
+  `PALETTE_GREEN` dot), `IDLE` (hollow `FG_SOFT` circle), and `NOT OPEN` (hollow
+  `BORDER_STRONG` circle). Each thread row is 46 high with an 8 px horizontal
+  card inset and radius 10. Open rows use a solid 30 x 30 workspace tile
+  (radius 9) and fill `blend(PANEL_BG_ALT, accent, 0.20)` when focused; `NOT OPEN`
+  rows use a 30 x 30 dashed outline tile (radius 9, no fill) and a right-aligned
+  JetBrains Mono 10 `Resume` action in `ACCENT` (in place of the open row's
+  `FG_DIM` compact duration). Line 1 is the Inter 13 weight 620 task title;
+  Line 2 pairs the 2-letter JetBrains Mono 10 agent code (`CC`, `CX`, `PI`) in
+  its agent color with one structured fact (`Permission` or `Question` in
+  `PALETTE_YELLOW`, pull request or branch, or relative session age in `FG_DIM`).
+  `NOT OPEN` previews 3 rows with an indented `N more in the last 14 days`
+  button to expand the rest.
 - Sidebar workspace rows are 46 high with an 8 px horizontal card inset and
   radius 10. At rest an inactive row has no card fill; hover is
   `alpha(PANEL_BG_ALT, 128)`, dragging is `blend(PANEL_BG_ALT, accent, 0.22)`,
