@@ -49,7 +49,10 @@ work off the UI thread.
   `MAX_PENDING_COMMANDS` (`256`). Unanswered commands expire after
   `COMMAND_TIMEOUT_MS` (`15_000` ms) or fail at once when a host disconnects,
   and slow clients with full outbound queues are disconnected so they resync
-  from `RelayStore` without gaps.
+  from `RelayStore` without gaps. Incremental catch-up falls back to a
+  deduplicated full snapshot when retained events after `since_seq` exceed
+  `MAX_INCREMENTAL_CATCHUP_EVENTS` (`256`) or `MAX_INCREMENTAL_CATCHUP_BYTES`
+  (`4_194_304`), and clients reset `last_seq` on `catchup_overflow`.
 - **Workspace, panel, and SQLite counts stay bounded.** Snapshots and
   `RelayStore` enforce `MAX_SYNC_WORKSPACES` (`64`),
   `MAX_SYNC_PANELS_PER_WORKSPACE` (`64`), `MAX_SYNC_TOTAL_PANELS` (`256`), and

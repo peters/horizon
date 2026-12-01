@@ -338,7 +338,9 @@ guarantee that the code gives, and what the code does not guarantee.
     `MAX_CONCURRENT_CLIENTS` (`32`), `MAX_UPDATES_PER_PUSH` (`128`),
     `MAX_PENDING_COMMANDS_PER_CLIENT` (`64`), `MAX_PENDING_COMMANDS` (`256`),
     `COMMAND_TIMEOUT_MS` (`15_000`) expiry, host-disconnect pending-command
-    failure, slow-client eviction on full outbound queues, `MAX_SYNC_WORKSPACES`
+    failure, slow-client eviction on full outbound queues, snapshot fallback
+    above `MAX_INCREMENTAL_CATCHUP_EVENTS` (`256`) or
+    `MAX_INCREMENTAL_CATCHUP_BYTES` (`4_194_304`), `MAX_SYNC_WORKSPACES`
     (`64`), `MAX_SYNC_PANELS_PER_WORKSPACE` (`64`), `MAX_SYNC_TOTAL_PANELS`
     (`256`), and `MAX_RETENTION_EVENTS` (`2_000`) with orphan SQLite row
     deletion; SGR-only `sanitize_ansi_sgr_line` capped at

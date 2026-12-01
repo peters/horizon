@@ -221,6 +221,10 @@ fn handle_relay_msg_on_worker(
         RelayMessage::Events { events } => handle_worker_events(events, state, cache_path, mailbox, wake),
         RelayMessage::Error { code, message } => {
             tracing::warn!(%code, %message, "relay closed client session with error");
+            if code == "catchup_overflow" && state.persisted.last_seq != 0 {
+                state.persisted.last_seq = 0;
+                save_cache_private(cache_path, &state.persisted);
+            }
             false
         }
         _ => true,

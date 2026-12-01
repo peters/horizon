@@ -860,3 +860,128 @@ fn client_resyncs_cleanly_after_base_rev_gap() {
         "client did not resync cleanly after base_rev gap"
     );
 }
+
+type RawWs = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
+
+fn push_large_browser_frame_burst(host_ws: &mut RawWs) {
+    let large_png_b64 = "A".repeat(280_000);
+    for batch_idx in 0..27u64 {
+        let updates: Vec<SyncEventPayload> = (0..20u64)
+            .map(|offset| SyncEventPayload::BrowserFrame {
+                frame: horizon_sync_protocol::SyncBrowserFrame {
+                    panel_id: "b1".to_string(),
+                    rev: batch_idx * 20 + offset + 1,
+                    width: 640,
+                    height: 480,
+                    png_b64: large_png_b64.clone(),
+                    url: "https://example.com/video".to_string(),
+                    title: "Stream".to_string(),
+                },
+            })
+            .collect();
+        host_ws
+            .send(Message::Text(
+                serde_json::to_string(&PeerMessage::HostPush { updates })
+                    .expect("json")
+                    .into(),
+            ))
+            .expect("push large frame batch");
+    }
+}
+
+fn push_single_terminal_state(host_ws: &mut RawWs, rev: u64, text: &str) {
+    host_ws
+        .send(Message::Text(
+            serde_json::to_string(&PeerMessage::HostPush {
+                updates: vec![
+                    single_panel_board_update(rev, 1),
+                    SyncEventPayload::TerminalFull {
+                        content: SyncTerminalContent {
+                            panel_id: "p1".to_string(),
+                            rev,
+                            lines: vec![text.to_string()],
+                        },
+                    },
+                ],
+            })
+            .expect("json")
+            .into(),
+        ))
+        .expect("push terminal state");
+}
+
+#[test]
+fn client_reconnect_after_more_than_512_large_events_falls_back_to_snapshot() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let relay = start_relay(&RelayConfig::new(
+        "127.0.0.1:0".parse().expect("addr"),
+        dir.path().join("relay.sqlite"),
+        RELAY_TOKEN.to_string(),
+    ))
+    .expect("start relay");
+    let url = format!("ws://{}/ws", relay.local_addr());
+
+    let mut host_ws = connect_raw_peer(
+        &url,
+        &PeerMessage::HostHello {
+            host_id: "burst-host".to_string(),
+            host_name: "Burst Host".to_string(),
+            token: RELAY_TOKEN.to_string(),
+        },
+    );
+    push_single_terminal_state(&mut host_ws, 1, "before-sleep");
+
+    let cache_path = dir.path().join("burst-client-cache.json");
+    let mut client_board = Board::new();
+    let mut client_sync = SyncRuntime::try_start_headless(SyncConfig {
+        role: SyncRole::Client,
+        url: url.clone(),
+        token: RELAY_TOKEN.to_string(),
+        token_is_explicit: true,
+        device_id: "burst-client".to_string(),
+        device_name: "Burst Client".to_string(),
+        cache_path: cache_path.clone(),
+    })
+    .expect("start client");
+    assert!(
+        pump_until(Duration::from_secs(6), || {
+            let _ = client_sync.tick(&mut client_board);
+            client_board
+                .panels
+                .first()
+                .and_then(Panel::terminal)
+                .is_some_and(|t| t.last_lines_text(5).contains("before-sleep"))
+        }),
+        "client did not receive initial state before offline burst"
+    );
+    drop(client_sync);
+    drop(client_board);
+
+    push_large_browser_frame_burst(&mut host_ws);
+    push_single_terminal_state(&mut host_ws, 2, "after-540-large-events");
+    std::thread::sleep(Duration::from_millis(80));
+
+    let mut woke_board = Board::new();
+    let mut woke_sync = SyncRuntime::try_start_headless(SyncConfig {
+        role: SyncRole::Client,
+        url,
+        token: RELAY_TOKEN.to_string(),
+        token_is_explicit: true,
+        device_id: "burst-client".to_string(),
+        device_name: "Burst Client".to_string(),
+        cache_path,
+    })
+    .expect("restart client with cached since_seq");
+    assert!(
+        pump_until(Duration::from_secs(6), || {
+            let _ = woke_sync.tick(&mut woke_board);
+            woke_sync.is_online()
+                && woke_board
+                    .panels
+                    .first()
+                    .and_then(Panel::terminal)
+                    .is_some_and(|t| t.last_lines_text(5).contains("after-540-large-events"))
+        }),
+        "reconnected client did not fall back to full snapshot after > 512 large events"
+    );
+}

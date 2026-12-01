@@ -9,6 +9,13 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{RelayError, Result};
 
+/// Maximum number of retained events replayed incrementally before falling back
+/// to a deduplicated full snapshot (`< OUTBOUND_QUEUE_CAPACITY`).
+pub const MAX_INCREMENTAL_CATCHUP_EVENTS: u64 = 256;
+/// Maximum serialized JSON payload bytes replayed incrementally before falling
+/// back to a deduplicated full snapshot.
+pub const MAX_INCREMENTAL_CATCHUP_BYTES: u64 = 4 * 1024 * 1024;
+
 #[derive(Clone, Debug)]
 pub enum CatchUp {
     Snapshot {
@@ -149,7 +156,8 @@ impl RelayStore {
         Ok(assigned)
     }
 
-    /// Compute either an incremental event slice (`since_seq > 0` and still retained)
+    /// Compute either an incremental event slice (`since_seq > 0` and still retained
+    /// within [`MAX_INCREMENTAL_CATCHUP_EVENTS`] and [`MAX_INCREMENTAL_CATCHUP_BYTES`])
     /// or a full snapshot including scrollback and latest browser frames.
     ///
     /// # Errors
@@ -162,8 +170,20 @@ impl RelayStore {
         self.read_full_snapshot(latest)
     }
 
+    /// Read the deduplicated full snapshot at the current `latest_seq`.
+    ///
+    /// # Errors
+    /// Returns an error if reading SQLite state or decoding JSON fails.
+    pub fn full_snapshot(&self) -> Result<CatchUp> {
+        let latest = self.latest_seq()?;
+        self.read_full_snapshot(latest)
+    }
+
     fn read_incremental_events(&self, since_seq: u64, latest: u64) -> Result<Option<Vec<SyncEvent>>> {
         if since_seq == 0 || since_seq > latest {
+            return Ok(None);
+        }
+        if latest.saturating_sub(since_seq) > MAX_INCREMENTAL_CATCHUP_EVENTS {
             return Ok(None);
         }
         let min_seq: Option<i64> = self
@@ -176,6 +196,16 @@ impl RelayStore {
             return Ok(None);
         }
         let since_i64 = i64::try_from(since_seq).unwrap_or(i64::MAX);
+        let (event_count, payload_bytes): (i64, i64) = self.conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(LENGTH(payload_json)), 0) FROM sync_events WHERE seq > ?1",
+            params![since_i64],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let event_count = u64::try_from(event_count).unwrap_or(u64::MAX);
+        let payload_bytes = u64::try_from(payload_bytes).unwrap_or(u64::MAX);
+        if event_count > MAX_INCREMENTAL_CATCHUP_EVENTS || payload_bytes > MAX_INCREMENTAL_CATCHUP_BYTES {
+            return Ok(None);
+        }
         let mut stmt = self
             .conn
             .prepare("SELECT seq, payload_json FROM sync_events WHERE seq > ?1 ORDER BY seq ASC")?;
@@ -491,6 +521,50 @@ mod tests {
                 assert_eq!(terminals[0].lines, next_lines);
             }
             CatchUp::Events(_) => panic!("expected snapshot"),
+        }
+    }
+
+    #[test]
+    fn catch_up_falls_back_to_snapshot_when_events_exceed_byte_or_count_budget() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = RelayStore::open(&dir.path().join("relay.sqlite")).expect("open store");
+        let init = store
+            .apply_updates(vec![SyncEventPayload::TerminalFull {
+                content: SyncTerminalContent {
+                    panel_id: "p-1".to_string(),
+                    rev: 1,
+                    lines: vec!["seed".to_string()],
+                },
+            }])
+            .expect("seed");
+        let since_seq = init[0].seq;
+
+        let large_png = "B".repeat(300_000);
+        let burst: Vec<SyncEventPayload> = (1..=20u64)
+            .map(|rev| SyncEventPayload::BrowserFrame {
+                frame: SyncBrowserFrame {
+                    panel_id: "b-1".to_string(),
+                    rev,
+                    width: 640,
+                    height: 480,
+                    png_b64: large_png.clone(),
+                    url: "https://example.com".to_string(),
+                    title: "Example".to_string(),
+                },
+            })
+            .collect();
+        store.apply_updates(burst).expect("apply large burst");
+
+        // 20 * 300 KiB > MAX_INCREMENTAL_CATCHUP_BYTES (4 MiB) -> deduplicated Snapshot with 1 browser frame.
+        match store.catch_up(since_seq).expect("catch up after byte burst") {
+            CatchUp::Snapshot {
+                seq, browser_frames, ..
+            } => {
+                assert_eq!(seq, 21);
+                assert_eq!(browser_frames.len(), 1);
+                assert_eq!(browser_frames[0].rev, 20);
+            }
+            CatchUp::Events(_) => panic!("expected snapshot fallback on > 4 MiB catch-up"),
         }
     }
 }

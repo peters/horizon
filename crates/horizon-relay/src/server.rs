@@ -479,15 +479,32 @@ fn register_client_and_enqueue_catchup(
     }
 
     if let Ok(catch_up) = guard.store.catch_up(since_seq) {
-        let messages = match catch_up {
+        let mut messages = match catch_up {
             CatchUp::Snapshot {
                 seq,
                 workspaces,
                 terminals,
                 browser_frames,
-            } => chunk_snapshot(seq, host_online, host_name, workspaces, terminals, browser_frames),
+            } => chunk_snapshot(
+                seq,
+                host_online,
+                host_name.clone(),
+                workspaces,
+                terminals,
+                browser_frames,
+            ),
             CatchUp::Events(events) => chunk_sync_events(events),
         };
+        if messages.len() >= OUTBOUND_QUEUE_CAPACITY.saturating_sub(1)
+            && let Ok(CatchUp::Snapshot {
+                seq,
+                workspaces,
+                terminals,
+                browser_frames,
+            }) = guard.store.full_snapshot()
+        {
+            messages = chunk_snapshot(seq, host_online, host_name, workspaces, terminals, browser_frames);
+        }
         for msg in messages {
             let Ok(json) = serde_json::to_string(&msg) else {
                 return None;
