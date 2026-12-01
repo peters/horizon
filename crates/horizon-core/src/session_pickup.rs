@@ -187,6 +187,7 @@ impl PickupFolder {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PickupList {
     folders: Vec<PickupFolder>,
+    updated_at: HashMap<AgentSessionKey, i64>,
     /// The sessions of this computer that the list leaves out for an open panel.
     pub open_in_panels: usize,
 }
@@ -197,8 +198,30 @@ impl PickupList {
     pub fn new(folders: Vec<PickupFolder>) -> Self {
         Self {
             folders,
+            updated_at: HashMap::new(),
             open_in_panels: 0,
         }
+    }
+
+    /// Records the last-activity timestamp of `(kind, session_id)`, in Unix
+    /// milliseconds.
+    pub fn record_updated_at(&mut self, kind: PanelKind, session_id: impl Into<String>, updated_at_millis: i64) {
+        self.updated_at
+            .insert(AgentSessionKey::new(kind, session_id), updated_at_millis);
+    }
+
+    /// Builder form of [`Self::record_updated_at`].
+    #[must_use]
+    pub fn with_updated_at(mut self, kind: PanelKind, session_id: impl Into<String>, updated_at_millis: i64) -> Self {
+        self.record_updated_at(kind, session_id, updated_at_millis);
+        self
+    }
+
+    /// Last-activity timestamp of `(kind, session_id)` in Unix milliseconds,
+    /// when known from the session store.
+    #[must_use]
+    pub fn updated_at_millis(&self, kind: PanelKind, session_id: &str) -> Option<i64> {
+        self.updated_at.get(&AgentSessionKey::new(kind, session_id)).copied()
     }
 
     /// The folders, the one with the newest activity first.
@@ -259,6 +282,7 @@ impl PickupList {
         }
         if removed > 0 {
             self.folders.retain(|folder| !folder.rows.is_empty());
+            self.updated_at.remove(&AgentSessionKey::new(kind, session_id));
             self.open_in_panels += removed;
             true
         } else {
@@ -280,6 +304,7 @@ impl PickupList {
         }
         if removed > 0 {
             self.folders.retain(|folder| !folder.rows.is_empty());
+            self.updated_at.retain(|key, _| !open_panels.contains(key));
             self.open_in_panels += removed;
         }
     }
@@ -478,11 +503,16 @@ fn group_rows<H: std::hash::BuildHasher>(
     usable.truncate(MAX_SESSION_ROWS);
 
     let mut folders: Vec<PickupFolder> = Vec::new();
+    let mut updated_at: HashMap<AgentSessionKey, i64> = HashMap::new();
     let mut index: HashMap<PathBuf, usize> = HashMap::new();
     for (path, record) in usable {
         let exists = path.is_dir();
         let state = state_of(record.kind, &record.session_id, exists, installed, running);
         let (name, parent) = folder_name_and_parent(&path, home);
+        updated_at.insert(
+            AgentSessionKey::new(record.kind, record.session_id.clone()),
+            record.updated_at,
+        );
         let row = PickupRow {
             kind: record.kind,
             title: title_of(&record),
@@ -507,6 +537,7 @@ fn group_rows<H: std::hash::BuildHasher>(
     // row and its own rows keep that order.
     PickupList {
         folders,
+        updated_at,
         open_in_panels,
     }
 }

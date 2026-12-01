@@ -744,8 +744,12 @@ fn remove_session_and_prune_open_panels_drop_empty_folders_and_count_open_rows()
     let mut list = load(fixture.home(), &HashSet::new());
     assert_eq!(list.folders().len(), 2);
     assert_eq!(list.open_in_panels, 0);
+    assert_eq!(list.updated_at_millis(PanelKind::Claude, &uuid(1)), Some(NOW));
+    assert_eq!(list.updated_at_millis(PanelKind::Codex, &uuid(2)), Some(NOW - 1_000));
+    assert_eq!(list.updated_at_millis(PanelKind::Pi, &uuid(3)), Some(NOW - 2_000));
 
     assert!(list.remove_session(PanelKind::Claude, &uuid(1)));
+    assert_eq!(list.updated_at_millis(PanelKind::Claude, &uuid(1)), None);
     assert!(!list.remove_session(PanelKind::Claude, &uuid(1)));
     assert_eq!(list.folders().len(), 1, "emptied folder is dropped");
     assert_eq!(list.open_in_panels, 1);
@@ -756,5 +760,7 @@ fn remove_session_and_prune_open_panels_drop_empty_folders_and_count_open_rows()
     ]);
     list.prune_open_panels(&open);
     assert!(list.is_empty());
+    assert_eq!(list.updated_at_millis(PanelKind::Codex, &uuid(2)), None);
+    assert_eq!(list.updated_at_millis(PanelKind::Pi, &uuid(3)), None);
     assert_eq!(list.open_in_panels, 3);
 }

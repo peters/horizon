@@ -34,6 +34,7 @@ mod session_store;
 mod shortcuts;
 mod ssh;
 mod terminal;
+pub mod thread_list;
 mod transcript;
 mod util;
 mod view;
@@ -41,6 +42,7 @@ mod window_close;
 pub mod window_wake;
 mod workspace;
 
+pub use agent_work::BlockedCause;
 pub use agents::{
     AgentDefinition, AgentIntegrationKind, AgentPromptMode, AgentResumeMode, AgentSessionValidationMode, AgentStatus,
     WORKING_STALE_AFTER, agent_definition, all_agent_kinds, is_agent_working_line,
@@ -96,6 +98,12 @@ pub use session_store::{
 pub use shortcuts::{AppShortcuts, ShortcutBinding, ShortcutKey, ShortcutModifiers};
 pub use ssh::{DiscoveredSshHost, SshConnection, SshConnectionStatus, discover_ssh_hosts};
 pub use terminal::{ClipboardTarget, ClipboardWrite, OutputWake, Terminal, Wake, open_url};
+pub use thread_list::{
+    NOT_OPEN_PREVIEW_LIMIT, NotOpenThread, OpenPanelThread, OpenThreadInput, THREADS_CAPTION, ThreadFact, ThreadGroup,
+    ThreadGroupKind, ThreadList, ThreadRow, ThreadTarget, ThreadWorkspace, ThreadWorkspaceFolder, agent_short_label,
+    agent_task_title, compact_state_duration, open_thread_inputs_from_board, workspace_folders_from_board,
+    workspace_initials,
+};
 pub use transcript::PanelTranscript;
 pub use util::truncate_chars;
 pub use view::{CanvasViewState, DEFAULT_CANVAS_ZOOM, MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM, clamp_canvas_zoom};

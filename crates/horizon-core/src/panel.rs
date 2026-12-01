@@ -378,6 +378,12 @@ impl Panel {
         self.had_recent_output
     }
 
+    /// Timestamp of the most recent terminal output or working indicator, in Unix milliseconds.
+    #[must_use]
+    pub const fn last_output_at_millis(&self) -> Option<i64> {
+        self.last_output_at_millis
+    }
+
     #[must_use]
     pub fn had_recent_output_within(&self, window: Duration) -> bool {
         let window_millis = i64::try_from(window.as_millis()).unwrap_or(i64::MAX);

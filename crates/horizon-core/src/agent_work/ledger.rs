@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use super::TurnState;
 
 /// Normalized lifecycle input. Adapters must omit prompt/tool contents.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct HookEvent {
     pub session_id: String,
     #[serde(default, alias = "turn_id", deserialize_with = "optional")]
@@ -47,6 +47,27 @@ fn background_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option
     }))
 }
 
+/// Why an open turn waits in [`TurnState::Blocked`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockedCause {
+    /// Waiting for tool or command approval.
+    Permission,
+    /// Waiting for an answer from the person.
+    Question,
+}
+
+impl BlockedCause {
+    /// Short label shown on a `Needs you` thread row.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Permission => "Permission",
+            Self::Question => "Question",
+        }
+    }
+}
+
 /// A matching Stop closes only its own prompt. Missing identifiers never
 /// establish an unfinished turn, even if the terminal shows a spinner.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -56,6 +77,10 @@ pub struct TurnLedger {
     pub prompt_id: Option<String>,
     pub state: TurnState,
     pub updated_at_millis: i64,
+    /// Timestamp of the event that entered [`Self::state`] for the current
+    /// prompt, preserved across follow-up events that keep the same state.
+    #[serde(default)]
+    pub state_changed_at_millis: i64,
     pub ended_at_millis: Option<i64>,
     pub deliberate_exit: bool,
     pub generation: u64,
@@ -63,7 +88,13 @@ pub struct TurnLedger {
     /// panel whose agent still works in the background stays marked.
     #[serde(default)]
     pub background_tasks: u32,
+    /// Why the turn is currently in [`TurnState::Blocked`], when reported by a
+    /// permission or question lifecycle event.
+    #[serde(default)]
+    pub blocked_cause: Option<BlockedCause>,
     pub(super) pending_questions: Vec<String>,
+    #[serde(default)]
+    pub(super) pending_causes: Vec<(String, BlockedCause)>,
     pub(super) turn_closed: bool,
     #[serde(default = "legacy_stop_review")]
     pub(super) stop_review: StopReview,
@@ -91,6 +122,20 @@ impl TurnLedger {
     #[must_use]
     pub fn heard_an_event(&self) -> bool {
         self.updated_at_millis != 0
+    }
+
+    /// Why this turn waits in [`TurnState::Blocked`], when reported by a hook
+    /// or title event.
+    #[must_use]
+    pub const fn blocked_cause(&self) -> Option<BlockedCause> {
+        match self.state {
+            TurnState::Blocked => self.blocked_cause,
+            TurnState::Unknown
+            | TurnState::Working
+            | TurnState::Finished
+            | TurnState::Interrupted
+            | TurnState::Failed => None,
+        }
     }
 
     /// Whether `event` belongs to this ledger's current session or legitimately
@@ -121,8 +166,13 @@ impl TurnLedger {
         }
         if now_millis < self.updated_at_millis {
             self.state = TurnState::Unknown;
+            self.state_changed_at_millis = 0;
+            self.blocked_cause = None;
+            self.pending_causes.clear();
             return;
         }
+        let prev = (self.generation, self.state, self.background_tasks > 0);
+        let is_new_prompt = event.hook_event_name == "UserPromptSubmit";
         let session_changed = !self.session_id.is_empty() && self.session_id != event.session_id;
         if session_changed {
             self.reset_for_session(&event.session_id);
@@ -143,6 +193,8 @@ impl TurnLedger {
                     TurnState::Unknown
                 };
                 self.pending_questions.clear();
+                self.pending_causes.clear();
+                self.blocked_cause = None;
                 self.ended_at_millis = None;
                 self.deliberate_exit = false;
                 self.turn_closed = false;
@@ -186,27 +238,48 @@ impl TurnLedger {
                 }
             }
             _ if self.turn_closed => return,
-            "PermissionRequest" | "Elicitation" => self.block_on(event.tool_use_id.as_deref()),
+            "PermissionRequest" => self.block_on(event.tool_use_id.as_deref(), BlockedCause::Permission),
+            "Elicitation" => self.block_on(event.tool_use_id.as_deref(), BlockedCause::Question),
             "PreToolUse"
                 if matches!(
                     event.tool_name.as_deref(),
                     Some("AskUserQuestion" | "request_user_input")
                 ) =>
             {
-                self.block_on(event.tool_use_id.as_deref());
+                self.block_on(event.tool_use_id.as_deref(), BlockedCause::Question);
             }
-            "PostToolUse" | "ElicitationResult" => {
-                if let Some(id) = event.tool_use_id.as_ref().filter(|id| !id.is_empty()) {
-                    let was_blocked = !self.pending_questions.is_empty();
-                    self.pending_questions.retain(|pending| pending != id);
-                    if was_blocked && self.pending_questions.is_empty() && self.state == TurnState::Blocked {
-                        self.state = TurnState::Working;
-                    }
-                }
-            }
+            "PostToolUse" | "ElicitationResult" => self.resolve_blocker(event.tool_use_id.as_deref()),
             _ => return,
         }
+        self.record_timestamp(prev, is_new_prompt, now_millis);
+    }
+
+    fn record_timestamp(&mut self, prev: (u64, TurnState, bool), is_new_prompt: bool, now_millis: i64) {
+        let bg_changed = self.state == TurnState::Finished && (self.background_tasks > 0) != prev.2;
+        if self.state != prev.1
+            || self.generation != prev.0
+            || is_new_prompt
+            || bg_changed
+            || self.state_changed_at_millis == 0
+        {
+            self.state_changed_at_millis = now_millis;
+        }
         self.updated_at_millis = now_millis;
+    }
+
+    fn resolve_blocker(&mut self, tool_use_id: Option<&str>) {
+        let Some(id) = tool_use_id.filter(|id| !id.is_empty()) else {
+            return;
+        };
+        let was_blocked = !self.pending_questions.is_empty();
+        self.pending_questions.retain(|pending| pending != id);
+        self.pending_causes.retain(|(pending, _)| pending != id);
+        if was_blocked && self.pending_questions.is_empty() && self.state == TurnState::Blocked {
+            self.state = TurnState::Working;
+            self.blocked_cause = None;
+        } else if self.state == TurnState::Blocked {
+            self.blocked_cause = self.pending_causes.first().map(|(_, cause)| *cause);
+        }
     }
 
     pub(super) fn needs_stop_review(&self) -> bool {
@@ -218,6 +291,7 @@ impl TurnLedger {
     pub(super) fn adopt_reconciled_session(&mut self, session_id: &str, now_millis: i64) {
         self.reset_for_session(session_id);
         self.updated_at_millis = now_millis.max(self.updated_at_millis).max(1);
+        self.state_changed_at_millis = self.updated_at_millis;
     }
 
     fn reset_for_session(&mut self, session_id: &str) {
@@ -225,7 +299,10 @@ impl TurnLedger {
         session_id.clone_into(&mut self.session_id);
         self.prompt_id = None;
         self.pending_questions.clear();
+        self.pending_causes.clear();
+        self.blocked_cause = None;
         self.state = TurnState::Unknown;
+        self.state_changed_at_millis = 0;
         self.ended_at_millis = None;
         self.deliberate_exit = false;
         self.turn_closed = false;
@@ -236,15 +313,25 @@ impl TurnLedger {
     fn close_turn(&mut self, state: TurnState) {
         self.turn_closed = true;
         self.state = state;
+        if state != TurnState::Blocked {
+            self.pending_causes.clear();
+            self.blocked_cause = None;
+        }
     }
 
-    fn block_on(&mut self, id: Option<&str>) {
+    fn block_on(&mut self, id: Option<&str>, cause: BlockedCause) {
         // An uncorrelated request remains blocked for the rest of the turn.
         let id = id.unwrap_or("").to_string();
         if !self.pending_questions.contains(&id) {
-            self.pending_questions.push(id);
+            self.pending_questions.push(id.clone());
+        }
+        if let Some((_, existing)) = self.pending_causes.iter_mut().find(|(pending, _)| pending == &id) {
+            *existing = cause;
+        } else {
+            self.pending_causes.push((id, cause));
         }
         self.state = TurnState::Blocked;
+        self.blocked_cause = self.pending_causes.first().map(|(_, c)| *c).or(Some(cause));
     }
 }
 
@@ -534,5 +621,50 @@ mod tests {
         assert_eq!(ledger.session_id, "session-from-pid");
         assert_eq!(ledger.updated_at_millis, 10);
         assert_eq!(ledger.generation, 4);
+    }
+
+    #[test]
+    fn blocked_cause_distinguishes_permissions_questions_and_failed_turns() {
+        let with_id = |name: &str, id: &str| {
+            let mut ev = event(name, Some("p"));
+            ev.tool_use_id = Some(id.into());
+            ev
+        };
+        let mut ledger = TurnLedger::default();
+        ledger.apply(&event("UserPromptSubmit", Some("p")), 1);
+        assert_eq!(ledger.blocked_cause(), None);
+
+        ledger.apply(&with_id("PermissionRequest", "perm-1"), 2);
+        assert_eq!(
+            (ledger.state, ledger.blocked_cause()),
+            (TurnState::Blocked, Some(BlockedCause::Permission))
+        );
+        assert_eq!(BlockedCause::Permission.word(), "Permission");
+
+        ledger.apply(&with_id("Elicitation", "ask-1"), 3);
+        assert_eq!(ledger.blocked_cause(), Some(BlockedCause::Permission));
+
+        ledger.apply(&with_id("PostToolUse", "perm-1"), 4);
+        assert_eq!(
+            (ledger.state, ledger.blocked_cause()),
+            (TurnState::Blocked, Some(BlockedCause::Question))
+        );
+        assert_eq!(BlockedCause::Question.word(), "Question");
+
+        ledger.apply(&with_id("ElicitationResult", "ask-1"), 5);
+        assert_eq!((ledger.state, ledger.blocked_cause()), (TurnState::Working, None));
+
+        for (index, tool_name) in ["AskUserQuestion", "request_user_input"].into_iter().enumerate() {
+            let at = 6 + i64::try_from(index).expect("index") * 2;
+            let mut ask_tool = with_id("PreToolUse", &format!("id-{tool_name}"));
+            ask_tool.tool_name = Some(tool_name.into());
+            ledger.apply(&ask_tool, at);
+            assert_eq!(ledger.blocked_cause(), Some(BlockedCause::Question), "{tool_name}");
+            ledger.apply(&with_id("PostToolUse", &format!("id-{tool_name}")), at + 1);
+            assert_eq!(ledger.blocked_cause(), None);
+        }
+
+        ledger.apply(&event("StopFailure", Some("p")), 12);
+        assert_eq!((ledger.state, ledger.blocked_cause()), (TurnState::Failed, None));
     }
 }
