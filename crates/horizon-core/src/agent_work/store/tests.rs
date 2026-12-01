@@ -570,3 +570,137 @@ fn failed_publication_leaves_no_staging_file() {
     assert!(fixture.store.write(&record).is_err());
     assert!(staging_files(&fixture.store).is_empty());
 }
+
+#[test]
+fn clear_rolls_over_to_new_session_in_same_launch_without_losing_health_or_retaining_old_handoff() {
+    let mut fixture = Fixture::new();
+    fixture.seal();
+    let sealed = fixture.store.read("panel").expect("read").expect("record");
+    assert!(fixture.store.claim_handoff(&sealed).expect("claim"));
+
+    // Simulate the resumed launch running /clear -> s2 -> prompt -> Read tool -> Stop.
+    fixture
+        .store
+        .register_owner(
+            "panel",
+            PanelKind::Claude,
+            "resumed-host",
+            Some("session"),
+            fixture.directory.path(),
+        )
+        .expect("register resumed launch");
+    fixture.input.event.source = Some("resume".into());
+    fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "resumed-host", &fixture.input, 10)
+        .expect("resume start");
+    fixture.input.event.hook_event_name = "UserPromptSubmit".into();
+    fixture.input.event.prompt_id = Some("prompt-1".into());
+    fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "resumed-host", &fixture.input, 11)
+        .expect("first turn");
+
+    fixture.input.event.hook_event_name = "SessionEnd".into();
+    fixture.input.event.reason = Some("clear".into());
+    fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "resumed-host", &fixture.input, 12)
+        .expect("clear end");
+
+    let next_transcript = fixture.directory.path().join("session-after-clear.jsonl");
+    fs::write(&next_transcript, "{}\n").expect("next transcript");
+    fixture.input.transcript_path = next_transcript.clone();
+    fixture.input.event.session_id = "session-after-clear".into();
+    fixture.input.event.prompt_id = None;
+    fixture.input.event.reason = None;
+    fixture.input.event.source = Some("clear".into());
+    fixture.input.event.hook_event_name = "SessionStart".into();
+    fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "resumed-host", &fixture.input, 13)
+        .expect("clear start");
+
+    let cleared = fixture
+        .store
+        .read("panel")
+        .expect("healthy after clear")
+        .expect("record");
+    assert_eq!(cleared.ledger.session_id, "session-after-clear");
+    assert_eq!(cleared.ledger.state, TurnState::Unknown);
+    assert!(!cleared.ledger.deliberate_exit);
+    assert!(cleared.ledger.ended_at_millis.is_none());
+    assert!(cleared.handoff.is_none(), "old session handoff must not carry over");
+    assert!(!cleared.consumed, "old session consumption must reset");
+
+    fixture.input.event.prompt_id = Some("prompt-2".into());
+    fixture.input.event.source = None;
+    for (name, tool, at) in [
+        ("UserPromptSubmit", None, 14),
+        ("PreToolUse", Some("Read"), 15),
+        ("PostToolUse", Some("Read"), 16),
+        ("Stop", None, 17),
+    ] {
+        fixture.input.event.hook_event_name = name.into();
+        fixture.input.event.tool_name = tool.map(str::to_owned);
+        fixture
+            .store
+            .apply_hook("panel", PanelKind::Claude, "resumed-host", &fixture.input, at)
+            .expect(name);
+    }
+
+    let final_record = fixture
+        .store
+        .read("panel")
+        .expect("healthy after post-clear turn")
+        .expect("record");
+    assert_eq!(final_record.ledger.session_id, "session-after-clear");
+    assert_eq!(final_record.ledger.state, TurnState::Finished);
+    assert_eq!(final_record.transcript_path, next_transcript);
+}
+
+#[test]
+fn direct_clear_start_and_post_clear_prompt_without_session_start_both_roll_over() {
+    let mut fixture = Fixture::new();
+
+    // Case A: SessionStart(source: "clear") arrives directly without SessionEnd first.
+    fixture.input.event.session_id = "direct-clear".into();
+    fixture.input.event.prompt_id = None;
+    fixture.input.event.source = Some("clear".into());
+    fixture.input.event.hook_event_name = "SessionStart".into();
+    fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "host", &fixture.input, 10)
+        .expect("direct clear start");
+    assert_eq!(
+        fixture
+            .store
+            .read("panel")
+            .expect("healthy")
+            .expect("record")
+            .ledger
+            .session_id,
+        "direct-clear"
+    );
+
+    // Case B: SessionEnd(reason: "clear") followed directly by UserPromptSubmit on the new session.
+    fixture.input.event.hook_event_name = "SessionEnd".into();
+    fixture.input.event.reason = Some("clear".into());
+    fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "host", &fixture.input, 11)
+        .expect("clear end");
+    fixture.input.event.session_id = "prompt-after-clear".into();
+    fixture.input.event.prompt_id = Some("p-next".into());
+    fixture.input.event.reason = None;
+    fixture.input.event.source = None;
+    fixture.input.event.hook_event_name = "UserPromptSubmit".into();
+    fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "host", &fixture.input, 12)
+        .expect("prompt adopts new session after deliberate exit");
+
+    let record = fixture.store.read("panel").expect("healthy").expect("record");
+    assert_eq!(record.ledger.session_id, "prompt-after-clear");
+    assert_eq!(record.ledger.state, TurnState::Working);
+}

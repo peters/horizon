@@ -303,6 +303,56 @@ impl Board {
         true
     }
 
+    /// Synchronizes a live panel's session binding when a lifecycle hook record
+    /// authenticated by that launch's `owner_token` reports an in-process
+    /// session change (such as `/clear`).
+    pub fn sync_observed_work_session(
+        &mut self,
+        id: PanelId,
+        owner_token: &str,
+        ledger: &crate::agent_work::TurnLedger,
+    ) -> bool {
+        if !ledger.heard_an_event() || ledger.session_id.is_empty() {
+            return false;
+        }
+        let Some(kind) = self
+            .panel(id)
+            .filter(|panel| panel.work_owner_token() == Some(owner_token))
+            .map(|panel| panel.kind)
+        else {
+            return false;
+        };
+        self.apply_unique_observed_work_session(id, kind, &ledger.session_id, ledger.updated_at_millis)
+    }
+
+    fn sync_panel_work_session_from_store(&mut self, id: PanelId) -> bool {
+        let Some((kind, (session_id, updated_at))) = self
+            .panel(id)
+            .and_then(|panel| Some((panel.kind, panel.observed_work_session_from_store()?)))
+        else {
+            return false;
+        };
+        self.apply_unique_observed_work_session(id, kind, &session_id, updated_at)
+    }
+
+    fn apply_unique_observed_work_session(
+        &mut self,
+        id: PanelId,
+        kind: crate::PanelKind,
+        session_id: &str,
+        updated_at_millis: i64,
+    ) -> bool {
+        if self
+            .panels
+            .iter()
+            .any(|candidate| candidate.id != id && candidate.kind == kind && candidate.session_id() == Some(session_id))
+        {
+            return false;
+        }
+        self.panel_mut(id)
+            .is_some_and(|panel| panel.apply_observed_work_session(session_id, updated_at_millis))
+    }
+
     /// Restart a panel's terminal process in-place, preserving identity and
     /// session binding.
     ///
@@ -317,12 +367,13 @@ impl Board {
                 "Reconnect the cloud to attach to its existing remote session".into(),
             ));
         }
+        let _ = self.sync_panel_work_session_from_store(id);
         let panel = self
             .panels
             .iter_mut()
             .find(|p| p.id == id)
             .ok_or_else(|| Error::Pty(format!("panel {} not found", id.0)))?;
-        panel.restart()?;
+        panel.restart_inner(false)?;
         if let Some(wake) = &self.output_wake {
             panel.attach_output_wake(wake);
         }

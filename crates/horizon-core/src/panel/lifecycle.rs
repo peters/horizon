@@ -1,5 +1,5 @@
 use crate::error::{Error, Result};
-use crate::runtime_state::claude_session_transcript_exists;
+use crate::runtime_state::{AgentSessionBinding, claude_session_transcript_exists};
 use crate::ssh::SshConnectionStatus;
 use crate::terminal::{Terminal, TerminalSpawnOptions};
 
@@ -7,9 +7,59 @@ use super::spawn::{
     AgentLaunchContext, agent_env, current_unix_millis, kitty_keyboard_for_kind, resolve_launch_command,
     scrollback_limit_for_kind,
 };
-use super::{DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, Panel, PanelContent, PanelKind};
+use super::{DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, Panel, PanelContent, PanelKind, PanelResume};
 
 impl Panel {
+    pub(crate) fn work_owner_token(&self) -> Option<&str> {
+        self.terminal()
+            .and_then(|terminal| terminal.work_owner.as_deref())
+            .map(crate::agent_work::WorkOwner::token)
+    }
+
+    pub(crate) fn observed_work_session_from_store(&self) -> Option<(String, i64)> {
+        if self.child_exited() || !self.kind.supports_session_binding() {
+            return None;
+        }
+        self.terminal()
+            .and_then(|terminal| terminal.work_owner.as_deref())
+            .and_then(crate::agent_work::WorkOwner::observed_session)
+    }
+
+    pub(crate) fn apply_observed_work_session(&mut self, session_id: &str, updated_at_millis: i64) -> bool {
+        if self.child_exited()
+            || !self.kind.supports_session_binding()
+            || !valid_observed_session_id(self.kind, session_id)
+        {
+            return false;
+        }
+        let resume_changed = if let PanelResume::Session { session_id: current } = &mut self.resume {
+            if current == session_id {
+                false
+            } else {
+                session_id.clone_into(current);
+                true
+            }
+        } else {
+            false
+        };
+        if self
+            .session_binding
+            .as_ref()
+            .is_some_and(|binding| binding.kind == self.kind && binding.session_id == session_id)
+        {
+            return resume_changed;
+        }
+        let cwd = self.launch_cwd.as_ref().map(|path| path.display().to_string());
+        self.session_binding = Some(AgentSessionBinding::new(
+            self.kind,
+            session_id.to_owned(),
+            cwd,
+            None,
+            Some(updated_at_millis),
+        ));
+        true
+    }
+
     /// Restart panel content while keeping the same identity and layout.
     /// Terminal agent panels resume their existing session. Browser panels
     /// only schedule an asynchronous relaunch; `Ok(())` confirms that the
@@ -23,6 +73,10 @@ impl Panel {
     /// unverifiable saved history or launch ownership, and incomplete shutdown
     /// of the previous process.
     pub fn restart(&mut self) -> Result<()> {
+        self.restart_inner(true)
+    }
+
+    pub(crate) fn restart_inner(&mut self, sync_from_store: bool) -> Result<()> {
         if self.remote_workspace.is_some() {
             return Err(Error::State(
                 "Remote development has been removed. Restart cannot run this retired task locally.".into(),
@@ -31,6 +85,9 @@ impl Panel {
         if let PanelContent::Browser(browser) = &mut self.content {
             browser.relaunch();
             return Ok(());
+        }
+        if sync_from_store && let Some((session_id, updated_at)) = self.observed_work_session_from_store() {
+            let _ = self.apply_observed_work_session(&session_id, updated_at);
         }
 
         let work_brief = self.requested_work_brief()?;
@@ -135,5 +192,119 @@ impl Panel {
                 let _ = browser.shutdown_with_timeout(std::time::Duration::from_secs(2));
             }
         }
+    }
+}
+
+fn valid_observed_session_id(kind: PanelKind, session_id: &str) -> bool {
+    !session_id.is_empty()
+        && session_id.len() <= 512
+        && session_id != "."
+        && session_id != ".."
+        && !session_id.contains(['/', '\\'])
+        && !session_id.chars().any(char::is_control)
+        && (kind != PanelKind::Claude
+            || session_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::agent_work::{HookInput, TurnLedger, WorkOwner, WorkStore};
+    use crate::{Board, PanelId, PanelOptions, WorkspaceId};
+
+    fn spawn_claude_panel(board: &mut Board, workspace: WorkspaceId, cwd: &Path, session_id: &str) -> PanelId {
+        board
+            .create_panel(
+                PanelOptions {
+                    kind: PanelKind::Claude,
+                    command: Some("sleep".into()),
+                    args: vec!["30".into()],
+                    cwd: Some(cwd.to_path_buf()),
+                    resume: PanelResume::Session {
+                        session_id: session_id.into(),
+                    },
+                    session_binding: Some(AgentSessionBinding::new(
+                        PanelKind::Claude,
+                        session_id.into(),
+                        Some(cwd.display().to_string()),
+                        Some("old label".into()),
+                        Some(1),
+                    )),
+                    ..PanelOptions::default()
+                },
+                workspace,
+            )
+            .expect("claude panel")
+    }
+
+    fn apply_clear_start(store: &WorkStore, local_id: &str, cwd: &Path, session_id: &str, at: i64) -> TurnLedger {
+        let transcript = cwd.join(format!("{session_id}.jsonl"));
+        std::fs::write(&transcript, "{}\n").expect("transcript");
+        let input: HookInput = serde_json::from_value(serde_json::json!({
+            "session_id": session_id,
+            "hook_event_name": "SessionStart",
+            "source": "clear",
+            "cwd": cwd,
+            "transcript_path": transcript,
+        }))
+        .expect("input");
+        store
+            .apply_hook(local_id, PanelKind::Claude, "owner-1", &input, at)
+            .expect("clear hook");
+        store.read(local_id).expect("healthy").expect("record").ledger
+    }
+
+    #[test]
+    fn observed_work_session_updates_binding_only_for_matching_live_owner_and_unique_session() {
+        let temp = tempfile::tempdir().expect("fixture");
+        let store = WorkStore::new(temp.path());
+        let mut board = Board::new();
+        let workspace = board.create_workspace("alpha");
+        let first = spawn_claude_panel(&mut board, workspace, temp.path(), "s1");
+        let second = spawn_claude_panel(&mut board, workspace, temp.path(), "occupied");
+
+        let local_id = board.panel(first).expect("panel").local_id.clone();
+        store
+            .register_owner(&local_id, PanelKind::Claude, "owner-1", Some("s1"), temp.path())
+            .expect("register");
+        board
+            .panel_mut(first)
+            .expect("panel")
+            .terminal_mut()
+            .expect("terminal")
+            .work_owner = Some(WorkOwner::for_test(store.clone(), &local_id, "owner-1"));
+
+        let ledger = apply_clear_start(&store, &local_id, temp.path(), "s2", 20);
+        assert!(!board.sync_observed_work_session(first, "wrong-owner", &ledger));
+        assert_eq!(board.panel(first).expect("panel").session_id(), Some("s1"));
+
+        let mut occupied = ledger.clone();
+        occupied.session_id = "occupied".into();
+        assert!(!board.sync_observed_work_session(first, "owner-1", &occupied));
+        assert_eq!(board.panel(second).expect("panel").session_id(), Some("occupied"));
+
+        assert!(board.sync_observed_work_session(first, "owner-1", &ledger));
+        assert!(!board.sync_observed_work_session(first, "owner-1", &ledger));
+        let updated = board.panel(first).expect("panel");
+        assert_eq!(updated.session_id(), Some("s2"));
+        assert_eq!(
+            updated.resume,
+            PanelResume::Session {
+                session_id: "s2".into()
+            }
+        );
+        assert_eq!(updated.session_binding.as_ref().and_then(|b| b.label.as_deref()), None);
+
+        let _ = apply_clear_start(&store, &local_id, temp.path(), "s3", 30);
+        let (observed_id, observed_at) = board
+            .panel(first)
+            .expect("panel")
+            .observed_work_session_from_store()
+            .expect("observed from store");
+        assert_eq!((observed_id.as_str(), observed_at), ("s3", 30));
     }
 }

@@ -1,3 +1,4 @@
+use std::fmt;
 use std::io::{self, Read};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -6,6 +7,23 @@ use horizon_core::PanelKind;
 use horizon_core::agent_work::{HookInput, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore};
 
 const MAX_HOOK_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug)]
+enum HookError {
+    Save(io::Error),
+    Invalidation,
+}
+
+impl fmt::Display for HookError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Save(error) => error.fmt(f),
+            Self::Invalidation => {
+                f.write_str("agent work evidence could not be invalidated; continuation requires manual review")
+            }
+        }
+    }
+}
 
 /// Runs before tracing, plugin installation, or GUI startup. The command is
 /// inert without the panel-specific environment set by an opted-in launch.
@@ -21,22 +39,24 @@ pub(crate) fn run_if_requested() -> bool {
         .unwrap_or_default()
         .as_millis();
     let now = i64::try_from(now).unwrap_or(i64::MAX);
-    let result = context.process(io::stdin().lock(), now);
-    if let Ok(Some(additional_context)) = &result {
-        println!(
-            "{}",
-            serde_json::json!({"hookSpecificOutput": {"hookEventName":"SessionStart", "additionalContext":additional_context}})
-        );
-    }
-    if let Err(error) = result {
-        if context.store.invalidate(&context.panel, &context.owner).is_err() {
+    match context.process(io::stdin().lock(), now) {
+        Ok(Some(additional_context)) => {
+            println!(
+                "{}",
+                serde_json::json!({"hookSpecificOutput": {"hookEventName":"SessionStart", "additionalContext":additional_context}})
+            );
+        }
+        Ok(None) => {}
+        Err(HookError::Invalidation) => {
             eprintln!("agent work evidence could not be invalidated; continuation requires manual review");
             // Exit 2 can make a Stop hook continue the agent. Recorder errors
             // must report failure without changing provider turn behavior.
             std::process::exit(3);
         }
-        eprintln!("agent work hook could not save evidence ({:?})", error.kind());
-        std::process::exit(1);
+        Err(HookError::Save(error)) => {
+            eprintln!("agent work hook could not save evidence ({:?})", error.kind());
+            std::process::exit(1);
+        }
     }
     true
 }
@@ -67,8 +87,36 @@ impl HookContext {
         })
     }
 
-    fn process(&self, input: impl Read, now: i64) -> io::Result<Option<String>> {
-        let token = self.store.begin_hook(&self.panel, &self.owner)?;
+    fn fail(&self, error: io::Error) -> HookError {
+        if self.store.invalidate(&self.panel, &self.owner).is_err() {
+            HookError::Invalidation
+        } else {
+            HookError::Save(error)
+        }
+    }
+
+    fn process(&self, input: impl Read, now: i64) -> Result<Option<String>, HookError> {
+        let token = self
+            .store
+            .begin_hook(&self.panel, &self.owner)
+            .map_err(|error| self.fail(error))?;
+        let input = match self.read_and_apply(input, now) {
+            Ok(input) => input,
+            Err(error) => {
+                // Invalidate launch health before removing the in-flight marker so
+                // concurrent readers never observe an unvetoed window.
+                let failure = self.fail(error);
+                let _ = self.store.finish_hook(&self.panel, &self.owner, &token);
+                return Err(failure);
+            }
+        };
+        self.store
+            .finish_hook(&self.panel, &self.owner, &token)
+            .map_err(|error| self.fail(error))?;
+        self.resume_context(&input, now).map_err(|error| self.fail(error))
+    }
+
+    fn read_and_apply(&self, input: impl Read, now: i64) -> io::Result<HookInput> {
         let mut bytes = Vec::new();
         input.take(MAX_HOOK_BYTES + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_HOOK_BYTES {
@@ -78,7 +126,10 @@ impl HookContext {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid lifecycle input"))?;
         self.store
             .apply_hook(&self.panel, self.kind, &self.owner, &input, now)?;
-        self.store.finish_hook(&self.panel, &self.owner, &token)?;
+        Ok(input)
+    }
+
+    fn resume_context(&self, input: &HookInput, now: i64) -> io::Result<Option<String>> {
         if input.event.hook_event_name == "SessionStart"
             && input.event.source.as_deref() == Some("resume")
             && let Some(record) = self.store.read(&self.panel)?
@@ -99,8 +150,29 @@ impl HookContext {
 mod tests {
     use super::*;
 
+    fn pending_markers(root: &std::path::Path) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut stack = vec![root.join("agent-work/health")];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                    && name.contains(".pending.")
+                {
+                    found.push(name.to_owned());
+                }
+            }
+        }
+        found
+    }
+
     #[test]
-    fn malformed_and_oversized_inputs_do_not_create_evidence() {
+    fn malformed_oversized_and_rejected_inputs_invalidate_health_without_leaking_pending_markers() {
         let temp = tempfile::tempdir().expect("fixture");
         let context = HookContext {
             store: WorkStore::new(temp.path()),
@@ -114,11 +186,112 @@ mod tests {
             .expect("register");
         let malformed = context.process(b"not JSON".as_slice(), 1).expect_err("malformed input");
         assert_eq!(malformed.to_string(), "invalid lifecycle input");
+        assert_eq!(pending_markers(temp.path()), Vec::<String>::new());
+
         let oversized = context
             .process(io::repeat(b' ').take(MAX_HOOK_BYTES + 1), 1)
             .expect_err("oversized input");
         assert_eq!(oversized.to_string(), "hook input exceeds limit");
+        assert_eq!(pending_markers(temp.path()), Vec::<String>::new());
+
+        // A rejected hook event (hijack from another session on an active turn, or wrong owner)
+        // also removes its pending marker immediately.
+        let transcript = temp.path().join("transcript.jsonl");
+        std::fs::write(&transcript, "{}\n").expect("transcript");
+        let wrong_session = serde_json::to_vec(&serde_json::json!({
+            "session_id": "foreign-session",
+            "prompt_id": "p",
+            "hook_event_name": "Stop",
+            "cwd": temp.path(),
+            "transcript_path": transcript,
+        }))
+        .expect("json");
+        assert!(context.process(wrong_session.as_slice(), 2).is_err());
+        assert_eq!(pending_markers(temp.path()), Vec::<String>::new());
+
+        let wrong_owner = HookContext {
+            owner: "wrong-owner".into(),
+            ..HookContext {
+                store: WorkStore::new(temp.path()),
+                panel: "panel".into(),
+                owner: "owner".into(),
+                kind: PanelKind::Claude,
+            }
+        };
+        assert!(wrong_owner.process(wrong_session.as_slice(), 3).is_err());
+        assert_eq!(pending_markers(temp.path()), Vec::<String>::new());
         assert!(context.store.read("panel").is_err());
+    }
+
+    #[test]
+    fn clear_session_sequence_succeeds_without_errors_or_pending_markers() {
+        use horizon_core::agent_work::TurnState;
+
+        let temp = tempfile::tempdir().expect("fixture");
+        let context = HookContext {
+            store: WorkStore::new(temp.path()),
+            panel: "panel".into(),
+            owner: "owner".into(),
+            kind: PanelKind::Claude,
+        };
+        context
+            .store
+            .register_owner("panel", PanelKind::Claude, "owner", Some("s1"), temp.path())
+            .expect("register");
+        let t1 = temp.path().join("s1.jsonl");
+        let t2 = temp.path().join("s2.jsonl");
+        std::fs::write(&t1, "{}\n").expect("t1");
+        std::fs::write(&t2, "{}\n").expect("t2");
+
+        let events = [
+            (
+                10,
+                serde_json::json!({"session_id":"s1","hook_event_name":"SessionStart","source":"startup","cwd":temp.path(),"transcript_path":t1}),
+            ),
+            (
+                11,
+                serde_json::json!({"session_id":"s1","prompt_id":"p1","hook_event_name":"UserPromptSubmit","cwd":temp.path(),"transcript_path":t1}),
+            ),
+            (
+                12,
+                serde_json::json!({"session_id":"s1","prompt_id":"p1","hook_event_name":"SessionEnd","reason":"clear","cwd":temp.path(),"transcript_path":t1}),
+            ),
+            (
+                13,
+                serde_json::json!({"session_id":"s2","hook_event_name":"SessionStart","source":"clear","cwd":temp.path(),"transcript_path":t2}),
+            ),
+            (
+                14,
+                serde_json::json!({"session_id":"s2","prompt_id":"p2","hook_event_name":"UserPromptSubmit","cwd":temp.path(),"transcript_path":t2}),
+            ),
+            (
+                15,
+                serde_json::json!({"session_id":"s2","prompt_id":"p2","hook_event_name":"PreToolUse","tool_name":"Read","tool_use_id":"u1","cwd":temp.path(),"transcript_path":t2}),
+            ),
+            (
+                16,
+                serde_json::json!({"session_id":"s2","prompt_id":"p2","hook_event_name":"PostToolUse","tool_name":"Read","tool_use_id":"u1","cwd":temp.path(),"transcript_path":t2}),
+            ),
+        ];
+        for (at, payload) in events {
+            let bytes = serde_json::to_vec(&payload).expect("payload");
+            assert!(
+                context.process(bytes.as_slice(), at).expect("hook succeeds").is_none(),
+                "clear sequence produces no resume brief"
+            );
+            assert_eq!(pending_markers(temp.path()), Vec::<String>::new());
+        }
+
+        let record = context
+            .store
+            .read("panel")
+            .expect("launch health stays valid")
+            .expect("work record");
+        assert_eq!(record.ledger.session_id, "s2");
+        assert_eq!(record.ledger.prompt_id.as_deref(), Some("p2"));
+        assert_eq!(record.ledger.state, TurnState::Working);
+        assert!(!record.ledger.deliberate_exit);
+        assert!(record.ledger.ended_at_millis.is_none());
     }
     #[test]
     fn resume_context_is_metadata_only_and_only_for_the_first_matching_launch() {
