@@ -2,10 +2,11 @@
 //!
 //! The channel is the MCP contract of that host, so a command reaches the page
 //! as the call of one tool. The contract is semantic: a click names an element or
-//! one point of the page, and it presses the left button. A keyboard key, an
-//! untargeted page scroll, a navigation and a left click at a point cross it. The
-//! button state of a drag and a click of another mouse button do not, so this
-//! module names that difference instead of dropping the command.
+//! one point of the page, and it presses the left button without keyboard
+//! modifiers. A keyboard key, an untargeted page scroll, a navigation and an
+//! unmodified left click at a point cross it. The button state of a drag, a
+//! modified click and a click of another mouse button do not, so this module
+//! names that difference instead of dropping the command or its modifiers.
 
 use browserctl_core::{
     BrowserButton, BrowserCommand, BrowserEditCommand, BrowserInput, BrowserKey, BrowserKeyChord, BrowserModifiers,
@@ -37,9 +38,10 @@ impl HostAction {
 ///
 /// # Errors
 /// Returns [`RemoteHostRefusal::Button`] for a click of a mouse button other
-/// than the left one, [`RemoteHostRefusal::Text`] for text that the US layout
-/// cannot press, and [`RemoteHostRefusal::Unsupported`] for a command that a
-/// page of a host does not take from this panel.
+/// than the left one, [`RemoteHostRefusal::ModifiedClick`] for a left click
+/// with a keyboard modifier, [`RemoteHostRefusal::Text`] for text that the US
+/// layout cannot press, and [`RemoteHostRefusal::Unsupported`] for a command
+/// that a page of a host does not take from this panel.
 pub(super) fn translate(command: &BrowserCommand, panel_id: &str) -> Result<Vec<HostAction>, RemoteHostRefusal> {
     let actions = match command {
         BrowserCommand::Navigate(url) => vec![HostAction {
@@ -85,14 +87,24 @@ fn input_actions(input: &BrowserInput, panel_id: &str) -> Result<Vec<HostAction>
         // go.
         BrowserInput::MouseMove { .. } | BrowserInput::KeyUp { .. } | BrowserInput::MousePress { .. } => Vec::new(),
         // One release is one click, and the contract presses the left button
-        // only. The contract counts the clicks of a sequence itself, so a count
-        // taken from the click count of the release would press again for every
-        // release before it, and a double click would reach the page as three
-        // presses. A double click therefore crosses as two single clicks: the
-        // page gets as many presses as the person made.
-        BrowserInput::MouseRelease { x, y, button, .. } => {
+        // only, without keyboard modifiers. The contract counts the clicks of a
+        // sequence itself, so a count taken from the click count of the release
+        // would press again for every release before it, and a double click
+        // would reach the page as three presses. A double click therefore
+        // crosses as two single clicks: the page gets as many presses as the
+        // person made.
+        BrowserInput::MouseRelease {
+            x,
+            y,
+            button,
+            modifiers,
+            ..
+        } => {
             if *button != BrowserButton::Left {
                 return Err(RemoteHostRefusal::Button);
+            }
+            if *modifiers != BrowserModifiers::none() {
+                return Err(RemoteHostRefusal::ModifiedClick);
             }
             vec![HostAction::act(
                 panel_id,

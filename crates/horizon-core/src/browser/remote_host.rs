@@ -14,11 +14,12 @@
 //! becomes one click at its point, and the press alone becomes nothing, so a drag
 //! does not cross: the release of a drag clicks where the pointer let go. The
 //! contract counts the clicks of a sequence itself, so a double click crosses as
-//! two single clicks, and a click of another mouse button does not cross at all.
+//! two single clicks; a click with a keyboard modifier or of another mouse button
+//! does not cross at all.
 //! Only a release of the person inside the page reaches this channel: the widget
 //! keeps a release outside the page and a release that ends its own capture. A
-//! page that needs a drag or another button uses the display of that machine in
-//! a device panel.
+//! page that needs a drag, a modified click or another button uses the display of
+//! that machine in a device panel.
 //!
 //! The actor of the pages of a panel is [`PANEL_ACTOR`], which no agent has, so a
 //! page of a panel and a page of an agent never appear in each other's list.
@@ -49,7 +50,7 @@ pub const PANEL_ACTOR: &str = "horizon:person:browser-panel";
 
 /// The note that a panel of a browser host shows while it is ready: what the
 /// channel carries, and the input limits that it keeps.
-pub const HOST_INPUT_NOTE: &str = "A left click on this page reaches the host at its point; a drag does not cross, and another mouse button or a text character outside the US layout is refused.";
+pub const HOST_INPUT_NOTE: &str = "A left click on this page reaches the host at its point; a drag does not cross, and a modified click, another mouse button or a text character outside the US layout is refused.";
 
 /// The note that a panel of a browser host shows about its backend: the page
 /// lives on the machine of the host, so another entry in the settings cannot
@@ -108,6 +109,8 @@ impl RemoteHostFailure {
 pub enum RemoteHostRefusal {
     /// The contract clicks with the left button only.
     Button,
+    /// The contract clicks without keyboard modifiers.
+    ModifiedClick,
     /// The contract takes no text that the US layout cannot press.
     Text,
     /// A page of a host does not take this command from a panel.
@@ -120,6 +123,7 @@ impl RemoteHostRefusal {
     pub const fn code(self) -> &'static str {
         match self {
             Self::Button => "remote_host_button_unsupported",
+            Self::ModifiedClick => "remote_host_modified_click_unsupported",
             Self::Text => "remote_host_text_unsupported",
             Self::Unsupported => "remote_host_command_unsupported",
         }
@@ -131,6 +135,9 @@ impl RemoteHostRefusal {
         match self {
             Self::Button => {
                 "A page of a browser host takes a left click only. Use that button on the display of that machine in a device panel."
+            }
+            Self::ModifiedClick => {
+                "A page of a browser host takes an unmodified left click only. Use a modified click on the display of that machine in a device panel."
             }
             Self::Text => {
                 "A page of a browser host takes only the text that the US keyboard layout can press. Type the text on the display of that machine in a device panel."

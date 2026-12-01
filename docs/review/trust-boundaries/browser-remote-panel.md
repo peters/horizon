@@ -100,6 +100,12 @@ a key press on the focused element, a page scroll, a navigation, a viewport.
   that names the device panel of the machine as the way to use that button. The
   contract clicks with the left button only, so a right-button release that
   crossed would act as a left click on the page.
+- A left click with a keyboard modifier (`Control`, `Alt`, `Meta` or `Shift`) does
+  not cross. The channel refuses it with `remote_host_modified_click_unsupported`,
+  and the person sees one line that names the device panel of the machine as the
+  way to use a modified click. `browser_act` click carries no modifiers, so
+  forwarding the release without them would turn a `Control`/`Meta` link click or a
+  `Shift` range click into an unmodified left click on the page.
 - Text crosses as one key press for each character that the US layout holds. A
   character that the layout does not hold is refused with
   `remote_host_text_unsupported`, and it is never sent as page script.

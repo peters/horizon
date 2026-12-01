@@ -137,10 +137,10 @@ page scroll, the navigation and the fixed limit of the pointer.
 4. Examine the two lines below the chrome.
 
    Result: the first line is `A left click on this page reaches the host at its
-   point; a drag does not cross, and another mouse button or a text character
-   outside the US layout is refused.` The second line is `This panel keeps the
-   browser host that it was created with; a new panel follows the settings.` No
-   local upload advice line appears.
+   point; a drag does not cross, and a modified click, another mouse button or a
+   text character outside the US layout is refused.` The second line is `This panel
+   keeps the browser host that it was created with; a new panel follows the
+   settings.` No local upload advice line appears.
 
 5. Drag a corner of the panel to make the panel smaller.
 
@@ -231,7 +231,14 @@ page scroll, the navigation and the fixed limit of the pointer.
    the line that a page of a browser host takes a left click only, and that names
    the display of that machine in a device panel.
 
-7. Press the left button inside the page, move the pointer to the left of the
+7. Hold Ctrl (or Shift, Alt or Meta) and click a link of the page with the left
+   button.
+
+   Result: the page does not change, and no plain left click reaches the host. The
+   panel shows the line that a page of a browser host takes an unmodified left
+   click only, and that names the display of that machine in a device panel.
+
+8. Press the left button inside the page, move the pointer to the left of the
    page, and release it there. Do it again and release above the page, then on
    the chrome of the panel, then outside the Horizon window.
 

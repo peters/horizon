@@ -475,8 +475,8 @@ fn a_release_reaches_the_host_as_one_click_at_its_point() {
         "the panel states what a click carries and what it does not"
     );
     assert!(
-        HOST_INPUT_NOTE.contains("drag does not cross"),
-        "the line states the pointer limit that stays: {HOST_INPUT_NOTE}"
+        HOST_INPUT_NOTE.contains("drag does not cross") && HOST_INPUT_NOTE.contains("modified click"),
+        "the line states the pointer limits that stay: {HOST_INPUT_NOTE}"
     );
 }
 
@@ -560,6 +560,81 @@ fn a_release_of_another_mouse_button_is_refused_and_the_panel_names_the_left_cli
         "a right click never reaches the page as a left click: {:?}",
         clicks(&script)
     );
+}
+
+#[test]
+fn a_modified_left_release_is_refused_and_never_clicks_without_its_modifier() {
+    assert_eq!(
+        RemoteHostRefusal::ModifiedClick.code(),
+        "remote_host_modified_click_unsupported",
+        "the reason is typed"
+    );
+    for modifiers in [
+        BrowserModifiers {
+            ctrl: true,
+            ..BrowserModifiers::none()
+        },
+        BrowserModifiers {
+            alt: true,
+            ..BrowserModifiers::none()
+        },
+        BrowserModifiers {
+            meta: true,
+            ..BrowserModifiers::none()
+        },
+        BrowserModifiers {
+            shift: true,
+            ..BrowserModifiers::none()
+        },
+    ] {
+        let script = Script::new();
+        let mut panel = panel(&script);
+        assert_eq!(settled(&mut panel), BrowserStatus::Ready);
+        let press = BrowserCommand::Input(BrowserInput::MousePress {
+            x: 30.5,
+            y: 40.25,
+            button: browserctl_core::BrowserButton::Left,
+            click_count: 1,
+            buttons: 1,
+            modifiers,
+        });
+        let release = BrowserCommand::Input(BrowserInput::MouseRelease {
+            x: 30.5,
+            y: 40.25,
+            button: browserctl_core::BrowserButton::Left,
+            click_count: 1,
+            buttons: 0,
+            modifiers,
+        });
+        assert!(panel.try_send(press), "the press is queued and becomes nothing");
+        assert!(
+            panel.try_send(release),
+            "the release is queued and the channel refuses it: {modifiers:?}"
+        );
+        let deadline = Instant::now() + DEADLINE;
+        loop {
+            panel.drain_events();
+            if panel.navigation_error.is_some() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the panel never showed the reason of the modified click: {modifiers:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            panel.navigation_error.as_deref(),
+            Some(RemoteHostRefusal::ModifiedClick.message()),
+            "the panel names the unmodified left click and the device panel: {modifiers:?}"
+        );
+        assert!(
+            clicks(&script).is_empty(),
+            "a modified click never reaches the page as an unmodified left click: {modifiers:?} {:?}",
+            clicks(&script)
+        );
+        panel.stop();
+    }
 }
 
 #[test]
