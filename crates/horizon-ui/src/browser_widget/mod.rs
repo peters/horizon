@@ -348,7 +348,7 @@ fn route_page_ime(ui: &Ui, body: &render::BodyOutput, page_keyboard_active: bool
 fn prepare_panel(ui: &Ui, panel: &mut Panel, state: &mut BrowserUiState) {
     if let Some(browser) = panel.browser() {
         state.synchronize_backend(browser.backend());
-        if supports_panel_zoom(browser) && state.zoom.sync_from_slot(browser.frame_slot.zoom_percent()) {
+        if backend_supports_page_zoom(browser) && state.zoom.sync_from_slot(browser.frame_slot.zoom_percent()) {
             ui.ctx().request_repaint();
         }
     }
@@ -387,12 +387,15 @@ fn restore_host_focus(ui: &Ui, state: &mut BrowserUiState, request: Option<bool>
     }
 }
 
-pub(crate) fn supports_panel_zoom(browser: &horizon_core::browser::BrowserPanelState) -> bool {
+fn backend_supports_page_zoom(browser: &horizon_core::browser::BrowserPanelState) -> bool {
     !browser.is_remote()
         && !browser.is_remote_host()
         && matches!(browser.backend(), BackendKind::ChromiumCdp | BackendKind::FirefoxBidi)
         && browser.backend_capabilities().viewport
-        && !browser.frame_slot.has_explicit_viewport()
+}
+
+pub(crate) fn supports_panel_zoom(browser: &horizon_core::browser::BrowserPanelState) -> bool {
+    backend_supports_page_zoom(browser) && !browser.frame_slot.has_explicit_viewport()
 }
 
 fn explicit_viewport(browser: &horizon_core::browser::BrowserPanelState) -> Option<(u32, u32)> {

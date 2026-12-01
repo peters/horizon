@@ -63,22 +63,23 @@ impl BrowserZoomState {
 
     pub(super) fn select_ui(&mut self, percent: u32) -> bool {
         let clamped = percent.clamp(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT);
-        let changed = self.requested_percent != clamped;
+        let changed = self.requested_percent != clamped || !self.is_ui_owned();
         self.requested_percent = clamped;
         self.source = ZoomSource::Ui;
         changed
     }
 
     pub(super) fn sync_from_slot(&mut self, slot_percent: u32) -> bool {
+        if let Some(pos) = self.in_flight.iter().rposition(|&sent| sent == slot_percent) {
+            self.in_flight.drain(..=pos);
+            self.last_slot_percent = slot_percent;
+            return false;
+        }
         if slot_percent == self.last_slot_percent {
             return false;
         }
-        self.last_slot_percent = slot_percent;
-        if let Some(pos) = self.in_flight.iter().position(|&sent| sent == slot_percent) {
-            self.in_flight.drain(..=pos);
-            return false;
-        }
         self.in_flight.clear();
+        self.last_slot_percent = slot_percent;
         self.requested_percent = slot_percent;
         self.effective_percent = slot_percent;
         self.last_sent_percent = slot_percent;

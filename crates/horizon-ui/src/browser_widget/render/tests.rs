@@ -320,6 +320,62 @@ fn mcp_browser_zoom_syncs_into_panel_state_without_clobbering_in_flight_ui_gestu
 }
 
 #[test]
+fn coalesced_and_round_trip_in_flight_zoom_queues_drain_cleanly() {
+    // 1. Single 100 -> 110 while backend still reports 100 for one frame:
+    //    must keep 110 without snapping back to 100, then settle when 110 lands.
+    let mut single = BrowserUiState::default();
+    assert!(single.zoom.select_ui(110));
+    single.zoom.set_effective_percent(110);
+    single.zoom.note_sent(110);
+    assert!(!single.zoom.sync_from_slot(100));
+    assert_eq!(single.zoom.requested_percent(), 110);
+    assert_eq!(single.zoom.effective_percent(), 110);
+    assert!(!single.zoom.sync_from_slot(110));
+    assert_eq!(single.zoom.requested_percent(), 110);
+
+    // 2. Round-trip 100 -> 110 -> 100 where backend settles at 100 before UI reads:
+    //    drains [110, 100], accepts a later MCP browser_zoom(110), and lets the
+    //    user pick 100% again with needs_send() == true.
+    let mut round_trip = BrowserUiState::default();
+    assert!(round_trip.zoom.select_ui(110));
+    round_trip.zoom.set_effective_percent(110);
+    round_trip.zoom.note_sent(110);
+    assert!(round_trip.zoom.select_ui(100));
+    round_trip.zoom.set_effective_percent(100);
+    round_trip.zoom.note_sent(100);
+
+    assert!(!round_trip.zoom.sync_from_slot(100));
+    assert_eq!(round_trip.zoom.requested_percent(), 100);
+
+    assert!(round_trip.zoom.sync_from_slot(110));
+    assert_eq!(round_trip.zoom.requested_percent(), 110);
+    assert_eq!(round_trip.zoom.effective_percent(), 110);
+
+    assert!(round_trip.zoom.select_ui(100));
+    round_trip.zoom.set_effective_percent(100);
+    assert!(round_trip.zoom.needs_send(), "picker selection 100% must send SetZoom");
+
+    // 3. Coalesced 100 -> 150 -> 200 -> 150 where backend reports 150:
+    //    rposition drains the whole [150, 200, 150] queue so a subsequent
+    //    MCP browser_zoom(200) is adopted instead of mistaken for an old echo.
+    let mut coalesced = BrowserUiState::default();
+    for percent in [150, 200, 150] {
+        assert!(coalesced.zoom.select_ui(percent));
+        coalesced.zoom.set_effective_percent(percent);
+        coalesced.zoom.note_sent(percent);
+    }
+    assert!(!coalesced.zoom.sync_from_slot(150));
+    assert_eq!(coalesced.zoom.requested_percent(), 150);
+
+    assert!(coalesced.zoom.sync_from_slot(200));
+    assert_eq!(coalesced.zoom.requested_percent(), 200);
+    assert_eq!(coalesced.zoom.effective_percent(), 200);
+    assert!(coalesced.zoom.select_ui(150));
+    coalesced.zoom.set_effective_percent(150);
+    assert!(coalesced.zoom.needs_send());
+}
+
+#[test]
 fn a_changed_effective_zoom_refreshes_the_idle_selector_then_settles() {
     use crate::test_egui::DiscardTextures;
     use std::time::Duration;
