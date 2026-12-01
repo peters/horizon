@@ -438,5 +438,7 @@ fn remote_host_to_machine_patch(
         size: facts.and_then(|info| info.size.clone()),
         place: facts.and_then(|info| info.place.clone()),
         price_per_hour: facts.and_then(|info| info.price_per_hour.clone()),
+        task: facts.and_then(|info| info.task.clone()),
+        started_at_millis: facts.and_then(|info| info.started_at_millis),
     })
 }

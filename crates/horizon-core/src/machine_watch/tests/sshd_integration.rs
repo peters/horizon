@@ -285,6 +285,8 @@ LogLevel ERROR
             size: None,
             place: None,
             price_per_hour: None,
+            task: None,
+            started_at_millis: None,
         }
     }
 }

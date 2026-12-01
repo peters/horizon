@@ -6,6 +6,7 @@
 //! untrusted local file or MCP input and is checked before it can reach disk,
 //! an `ssh` argument vector, or a remote `tmux` command string.
 
+mod facts;
 mod io;
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,9 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::ssh::SshConnection;
 
+pub use self::facts::{
+    MachineFacts, current_unix_millis, format_price_per_hour, format_uptime_millis, parse_hourly_rate,
+};
 use self::io::{MachinesFileLock, read_private_machines_bytes, write_private_machines_bytes};
 
 /// Maximum size in bytes accepted for `machines.json`.
@@ -33,7 +37,7 @@ pub const MAX_HOST_CHARS: usize = 253;
 pub const MAX_USER_CHARS: usize = 64;
 /// Maximum character length of a local key/known-hosts path or remote folder.
 pub const MAX_PATH_CHARS: usize = 512;
-/// Maximum character length of a display fact (`provider`, `size`, `place`, `price_per_hour`).
+/// Maximum character length of a display fact (`provider`, `size`, `place`, `price_per_hour`, `task`).
 pub const MAX_FACT_CHARS: usize = 64;
 
 /// A validated machine entry stored in `<horizon_home>/machines.json`.
@@ -60,45 +64,10 @@ pub struct RegisteredMachine {
     pub place: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price_per_hour: Option<String>,
-}
-
-/// Display metadata carried by a registered machine from `machines.json`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MachineFacts {
-    pub provider: Option<String>,
-    pub size: Option<String>,
-    pub place: Option<String>,
-    pub price_per_hour: Option<String>,
-}
-
-impl MachineFacts {
-    /// Secondary display line for a sidebar machine row: `size · place` when
-    /// present, otherwise `provider`, otherwise `fallback_host`.
-    #[must_use]
-    pub fn second_line(&self, fallback_host: &str) -> String {
-        match (self.size.as_deref(), self.place.as_deref()) {
-            (Some(size), Some(place)) => format!("{size} \u{00b7} {place}"),
-            (Some(size), None) => size.to_owned(),
-            (None, Some(place)) => place.to_owned(),
-            (None, None) => self.provider.clone().unwrap_or_else(|| fallback_host.to_owned()),
-        }
-    }
-
-    /// Hourly price label formatted with a `/h` suffix when absent.
-    #[must_use]
-    pub fn price_label(&self) -> Option<String> {
-        self.price_per_hour.as_deref().map(format_price_per_hour)
-    }
-}
-
-/// Format an hourly price fact without duplicating an existing `/h` or `/hr` suffix.
-#[must_use]
-pub fn format_price_per_hour(price: &str) -> String {
-    if price.ends_with("/h") || price.ends_with("/hr") {
-        price.to_owned()
-    } else {
-        format!("{price}/h")
-    }
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_millis: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -155,6 +124,8 @@ impl RegisteredMachine {
             size: self.size.clone(),
             place: self.place.clone(),
             price_per_hour: self.price_per_hour.clone(),
+            task: self.task.clone(),
+            started_at_millis: self.started_at_millis,
         }
     }
 
@@ -162,7 +133,7 @@ impl RegisteredMachine {
     #[must_use]
     pub fn display_tags(&self) -> Vec<String> {
         let mut tags = Vec::new();
-        for value in [&self.provider, &self.size, &self.place] {
+        for value in [&self.provider, &self.size, &self.place, &self.task] {
             if let Some(text) = value.as_deref() {
                 tags.push(text.to_string());
             }
@@ -257,6 +228,15 @@ pub fn validate_registered_machine(machine: &RegisteredMachine) -> Result<Regist
         .as_deref()
         .map(|value| validate_fact(value, "price_per_hour"))
         .transpose()?;
+    let task = machine
+        .task
+        .as_deref()
+        .map(|value| validate_fact(value, "task"))
+        .transpose()?;
+    let started_at_millis = machine
+        .started_at_millis
+        .map(|ts| validate_started_at_millis(&name, ts))
+        .transpose()?;
 
     Ok(RegisteredMachine {
         name,
@@ -270,7 +250,18 @@ pub fn validate_registered_machine(machine: &RegisteredMachine) -> Result<Regist
         size,
         place,
         price_per_hour,
+        task,
+        started_at_millis,
     })
+}
+
+fn validate_started_at_millis(name: &str, millis: i64) -> Result<i64> {
+    if millis <= 0 {
+        return Err(Error::State(format!(
+            "machine '{name}' has invalid started_at_millis {millis}"
+        )));
+    }
+    Ok(millis)
 }
 
 /// Validate a list of registered machines, enforcing [`MAX_REGISTERED_MACHINES`]
@@ -325,20 +316,37 @@ pub fn save_registered_machines(path: &Path, machines: &[RegisteredMachine]) -> 
 /// Optional string fields set to `None` keep an existing entry's stored value
 /// (or default to `None` when inserting a new entry), while `Some("")` clears
 /// that field to `None`. `port: None` preserves an existing port; `Some(0)` is
-/// rejected.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// rejected. `started_at_millis: None` keeps an existing timestamp (or
+/// auto-stamps the current wall clock when inserting a new machine with
+/// `price_per_hour` or `task`), `Some(0)` clears it to `None`, positive values
+/// set it explicitly, and negative values are rejected.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RegisteredMachinePatch {
     pub name: String,
     pub host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known_hosts_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price_per_hour: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_millis: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -358,6 +366,31 @@ impl PatchField {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PatchTimestamp {
+    Keep,
+    Clear,
+    Set(i64),
+}
+
+impl PatchTimestamp {
+    fn apply(self, existing: Option<i64>, auto_stamp_on_insert: bool) -> Option<i64> {
+        match self {
+            Self::Keep => {
+                if existing.is_some() {
+                    existing
+                } else if auto_stamp_on_insert {
+                    Some(current_unix_millis())
+                } else {
+                    None
+                }
+            }
+            Self::Clear => None,
+            Self::Set(millis) => Some(millis),
+        }
+    }
+}
+
 /// Validated representation of a [`RegisteredMachinePatch`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValidatedMachinePatch {
@@ -372,11 +405,21 @@ pub struct ValidatedMachinePatch {
     size: PatchField,
     place: PatchField,
     price_per_hour: PatchField,
+    task: PatchField,
+    started_at_millis: PatchTimestamp,
 }
 
 impl ValidatedMachinePatch {
     #[must_use]
     fn apply(self, existing: Option<&RegisteredMachine>) -> RegisteredMachine {
+        let price_per_hour = self
+            .price_per_hour
+            .apply(existing.and_then(|machine| machine.price_per_hour.as_deref()));
+        let task = self.task.apply(existing.and_then(|machine| machine.task.as_deref()));
+        let auto_stamp = existing.is_none() && (price_per_hour.is_some() || task.is_some());
+        let started_at_millis = self
+            .started_at_millis
+            .apply(existing.and_then(|machine| machine.started_at_millis), auto_stamp);
         RegisteredMachine {
             name: self.name,
             host: self.host,
@@ -396,9 +439,9 @@ impl ValidatedMachinePatch {
                 .apply(existing.and_then(|machine| machine.provider.as_deref())),
             size: self.size.apply(existing.and_then(|machine| machine.size.as_deref())),
             place: self.place.apply(existing.and_then(|machine| machine.place.as_deref())),
-            price_per_hour: self
-                .price_per_hour
-                .apply(existing.and_then(|machine| machine.price_per_hour.as_deref())),
+            price_per_hour,
+            task,
+            started_at_millis,
         }
     }
 }
@@ -411,20 +454,32 @@ fn validate_patch_field(raw: Option<&str>, validate: impl FnOnce(&str) -> Result
     }
 }
 
+fn validate_patch_timestamp(name: &str, raw: Option<i64>) -> Result<PatchTimestamp> {
+    match raw {
+        None => Ok(PatchTimestamp::Keep),
+        Some(0) => Ok(PatchTimestamp::Clear),
+        Some(millis) if millis > 0 => Ok(PatchTimestamp::Set(millis)),
+        Some(millis) => Err(Error::State(format!(
+            "machine '{name}' has invalid started_at_millis {millis}"
+        ))),
+    }
+}
+
 /// Validate a [`RegisteredMachinePatch`], allowing `Some("")` as a clear
 /// sentinel on optional string fields while enforcing every token validator on
 /// non-empty fields.
 ///
 /// # Errors
 ///
-/// Returns `Error::State` when `name`, `host`, `port: Some(0)`, or any
-/// non-empty optional field fails validation.
+/// Returns `Error::State` when `name`, `host`, `port: Some(0)`,
+/// `started_at_millis < 0`, or any non-empty optional field fails validation.
 pub fn validate_registered_machine_patch(patch: &RegisteredMachinePatch) -> Result<ValidatedMachinePatch> {
     let name = validate_machine_name(&patch.name)?;
     let host = validate_ssh_host(&patch.host)?;
     if patch.port == Some(0) {
         return Err(Error::State(format!("machine '{name}' has invalid port 0")));
     }
+    let started_at_millis = validate_patch_timestamp(&name, patch.started_at_millis)?;
     Ok(ValidatedMachinePatch {
         name,
         host,
@@ -443,6 +498,8 @@ pub fn validate_registered_machine_patch(patch: &RegisteredMachinePatch) -> Resu
         price_per_hour: validate_patch_field(patch.price_per_hour.as_deref(), |value| {
             validate_fact(value, "price_per_hour")
         })?,
+        task: validate_patch_field(patch.task.as_deref(), |value| validate_fact(value, "task"))?,
+        started_at_millis,
     })
 }
 
@@ -481,6 +538,8 @@ pub fn upsert_registered_machine(
     machine.size = validated.size;
     machine.place = validated.place;
     machine.price_per_hour = validated.price_per_hour;
+    machine.task = validated.task;
+    machine.started_at_millis = validated.started_at_millis;
     let _lock = MachinesFileLock::acquire(machines_path, true)?;
     let mut machines = load_registered_machines(machines_path)?;
     if let Some(existing) = machines

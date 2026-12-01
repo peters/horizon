@@ -24,13 +24,21 @@ tool (`--browser-mcp`).
 - **`set`** registers or partially updates a machine in
   `${HORIZON_HOME:-$HOME/.horizon}/machines.json` (mode `0600`) with required
   `name` and `host`, plus optional `user`, `port`, `identity_file`,
-  `known_hosts_file`, `folder`, `provider`, `size`, `place`, and
-  `price_per_hour`. Updating an existing machine (case-insensitive `name` match)
-  merges fields: omitting an optional field preserves its stored value, passing
-  `""` clears an optional string field (`user`, `identity_file`,
-  `known_hosts_file`, `folder`, `provider`, `size`, `place`, `price_per_hour`)
-  to unset, and omitting `port` preserves any stored port (`port: 0` is
-  rejected).
+  `known_hosts_file`, `folder`, `provider`, `size`, `place`, `price_per_hour`,
+  `task` (short status/purpose label shown on the sidebar row, up to 64
+  printable characters), and `started_at_millis` (Unix epoch milliseconds for
+  live uptime and accrued cost in the sidebar **Machines** section). Updating an
+  existing machine (case-insensitive `name` match) merges fields: omitting an
+  optional field preserves its stored value, passing `""` clears an optional
+  string field (`user`, `identity_file`, `known_hosts_file`, `folder`,
+  `provider`, `size`, `place`, `price_per_hour`, `task`) to unset, omitting
+  `port` preserves any stored port (`port: 0` is rejected), and omitting
+  `started_at_millis` auto-stamps the current wall clock on a new machine with
+  `price_per_hour` or `task`, preserves it on updates, and clears it to unset
+  when passed `0` (negative values are rejected). When `started_at_millis` is
+  set, the sidebar **Machines** row shows live elapsed runtime (and accrued cost
+  such as `24m · $0.24` when `price_per_hour` parses as a numeric rate) and
+  keeps the hourly rate and full spec in the hover tooltip.
 - **`remove`** removes a registered machine by `name` from `machines.json`.
 - **`list`** returns all registered machines from `machines.json`.
 - **`open`** focuses an existing SSH panel matching `(name, session)` or opens
@@ -275,11 +283,15 @@ Once SSH answers:
    }
    ```
 
-   Include `"folder"` (single clean absolute POSIX path) or `"price_per_hour"`
-   only when known. Later partial `set` calls can update one field (such as
-   `"folder"`) without repeating `"identity_file"` or facts, or pass `""` to
-   clear an optional string field. If the person asks to open a panel on the
-   machine right away, call `machine` with `operation: "open"` (`name`, optional
+   Include `"folder"` (single clean absolute POSIX path), `"price_per_hour"`, or
+   `"task"` (short label of what the machine is doing) when known; omitting
+   `"started_at_millis"` on a newly registered machine with `"price_per_hour"`
+   or `"task"` stamps the start time automatically so Horizon shows live uptime
+   and accrued cost in the sidebar. Later partial `set` calls can update one
+   field (such as `"task"` or `"folder"`) without repeating `"identity_file"` or
+   facts, or pass `""` to clear an optional string field (`0` clears
+   `"started_at_millis"`). If the person asks to open a panel on the machine
+   right away, call `machine` with `operation: "open"` (`name`, optional
    `session`, `preset`, `folder`, and `place_workspace`).
 
    **Fallback when Horizon MCP is not connected:** write or update
