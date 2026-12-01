@@ -1,0 +1,462 @@
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::ErrorKind;
+use std::net::TcpStream;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use horizon_sync_protocol::{
+    DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION, PanelSyncCursor, PanelSyncRequest,
+    Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame,
+    encode_envelope,
+};
+use socket2::{SockRef, TcpKeepalive};
+use tungstenite::{Message, WebSocket};
+
+use crate::auth::UpgradeCallback;
+use crate::server::{
+    HubState, SharedHub, apply_subscription, broadcast_board_summary, deliver_status_to_device,
+    dispatch_pending_inputs_to_node, flush_and_distribute, stage_line_batch, stage_screen_snapshot,
+};
+use crate::{DeviceInfo, Result, unix_now_ms, ws_transport_config};
+
+const MAX_CONTROL_QUEUE: usize = 512;
+const POLL_READ_TIMEOUT: Duration = Duration::from_millis(15);
+
+const fn env_of(payload: EnvelopePayload) -> SyncEnvelope {
+    SyncEnvelope { payload: Some(payload) }
+}
+
+pub(crate) struct SessionSlot {
+    pub(crate) device_id: String,
+    pub(crate) role: DeviceRole,
+    pub(crate) node_id: Option<String>,
+    pub(crate) disconnect: Arc<AtomicBool>,
+    pub(crate) visible_panels: HashSet<(String, String)>,
+    pub(crate) cursors: HashMap<(String, String), PanelSyncCursor>,
+    pub(crate) dispatched_inputs: HashSet<(String, u64)>,
+    pub(crate) control_queue: VecDeque<SyncEnvelope>,
+    pub(crate) coalesced_screens: HashMap<(String, String), ScreenSnapshot>,
+}
+
+impl SessionSlot {
+    fn new(device: &DeviceInfo, node_id: Option<String>, disconnect: Arc<AtomicBool>) -> Self {
+        Self {
+            device_id: device.device_id.clone(),
+            role: device.role,
+            node_id,
+            disconnect,
+            visible_panels: HashSet::new(),
+            cursors: HashMap::new(),
+            dispatched_inputs: HashSet::new(),
+            control_queue: VecDeque::new(),
+            coalesced_screens: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn push_control(&mut self, payload: EnvelopePayload) {
+        if self.control_queue.len() < MAX_CONTROL_QUEUE {
+            self.control_queue.push_back(env_of(payload));
+        }
+    }
+}
+
+struct ConnCtx<'a> {
+    ws: WebSocket<TcpStream>,
+    shared: &'a Arc<SharedHub>,
+    conn_id: u64,
+    disconnect: Arc<AtomicBool>,
+    stop: &'a AtomicBool,
+    ping_iv: Duration,
+    silence_to: Duration,
+}
+
+pub(crate) fn run_socket(stream: TcpStream, shared: &Arc<SharedHub>, stop: &AtomicBool) {
+    let (hello_to, ping_iv, silence_to) = {
+        let st = shared.lock();
+        (
+            st.config.hello_timeout,
+            st.config.ping_interval,
+            st.config.silence_timeout,
+        )
+    };
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(hello_to));
+    let _ = stream.set_write_timeout(Some(hello_to));
+    let ka = TcpKeepalive::new()
+        .with_time(Duration::from_secs(15))
+        .with_interval(Duration::from_secs(5));
+    let _ = SockRef::from(&stream).set_tcp_keepalive(&ka);
+
+    let mut auth_dev = None;
+    let cb = UpgradeCallback {
+        shared: shared.as_ref(),
+        authenticated: &mut auth_dev,
+    };
+    let Ok(mut ws) = tungstenite::accept_hdr_with_config(stream, cb, Some(ws_transport_config())) else {
+        return;
+    };
+    let Some(dev) = auth_dev else { return };
+    let Some(hello) = read_verified_hello(&mut ws, &dev) else {
+        return;
+    };
+
+    let disconnect = Arc::new(AtomicBool::new(false));
+    let Some(conn_id) = register_session(shared, &dev, &hello, Arc::clone(&disconnect), &mut ws) else {
+        return;
+    };
+    let _ = ws.get_ref().set_read_timeout(Some(POLL_READ_TIMEOUT));
+    let _ = ws
+        .get_ref()
+        .set_write_timeout(Some(silence_to.min(Duration::from_secs(2))));
+
+    let mut ctx = ConnCtx {
+        ws,
+        shared,
+        conn_id,
+        disconnect,
+        stop,
+        ping_iv,
+        silence_to,
+    };
+    ctx.io_loop();
+    unregister_session(shared, conn_id);
+    let _ = ctx.ws.close(None);
+}
+
+fn read_verified_hello(ws: &mut WebSocket<TcpStream>, dev: &DeviceInfo) -> Option<Hello> {
+    let Message::Binary(bytes) = ws.read().ok()? else {
+        send_fatal_error(ws, "binary_required", "expected binary Hello frame");
+        return None;
+    };
+    let hello = match decode_hello_frame(&bytes) {
+        Ok(h) => h,
+        Err(err) => {
+            send_fatal_error(ws, "invalid_hello", &err.to_string());
+            return None;
+        }
+    };
+    if DeviceRole::try_from(hello.role).ok() != Some(dev.role)
+        || hello.device_id != dev.device_id
+        || hello.node_id != dev.node_id
+    {
+        send_fatal_error(
+            ws,
+            "identity_mismatch",
+            "Hello device_id, node_id, or role violates token grant",
+        );
+        return None;
+    }
+    Some(hello)
+}
+
+fn register_session(
+    shared: &Arc<SharedHub>,
+    dev: &DeviceInfo,
+    hello: &Hello,
+    disconnect: Arc<AtomicBool>,
+    ws: &mut WebSocket<TcpStream>,
+) -> Option<u64> {
+    let now_ms = unix_now_ms();
+    let mut st = shared.lock();
+    let node_opt = (!hello.node_id.is_empty()).then(|| hello.node_id.clone());
+    if let Some(nid) = &node_opt
+        && let Err(err) =
+            st.store
+                .register_node_online(nid, &dev.device_id, &hello.display_name, hello.color_idx, now_ms)
+    {
+        drop(st);
+        send_fatal_error(ws, "node_identity_conflict", &err.to_string());
+        return None;
+    }
+    let conn_id = st.next_conn_id;
+    st.next_conn_id = st.next_conn_id.saturating_add(1);
+    if let Some(nid) = &node_opt
+        && let Some(prev) = st
+            .active_node_conn
+            .insert(nid.clone(), conn_id)
+            .and_then(|id| st.sessions.get(&id))
+    {
+        prev.disconnect.store(true, Ordering::Release);
+    }
+    let acked_seq = st.store.acked_input_seq(&dev.device_id).unwrap_or(0);
+    let caps = vec!["line_log_v2".into(), "paged_scrollback_v2".into()];
+    let mut slot = SessionSlot::new(dev, node_opt.clone(), disconnect);
+    slot.push_control(EnvelopePayload::Welcome(Welcome {
+        protocol_version: PROTOCOL_VERSION,
+        store_id: st.store.store_id().into(),
+        role: dev.role as i32,
+        capabilities: caps,
+        server_time_ms: now_ms,
+        acked_input_seq: acked_seq,
+    }));
+    for status in st
+        .store
+        .undelivered_statuses_for_device(&dev.device_id)
+        .unwrap_or_default()
+    {
+        let _ = st.store.mark_status_delivered(&dev.device_id, status.input_seq);
+        slot.push_control(EnvelopePayload::InputStatus(status));
+    }
+    if let Some(nid) = &node_opt
+        && let Ok(cursors) = st.store.panel_watermarks_for_node(nid)
+        && !cursors.is_empty()
+    {
+        slot.push_control(EnvelopePayload::PanelSyncRequest(PanelSyncRequest { cursors }));
+    }
+    st.sessions.insert(conn_id, slot);
+    broadcast_board_summary(&mut st);
+    if let Some(nid) = &node_opt {
+        dispatch_pending_inputs_to_node(&mut st, nid, now_ms);
+    }
+    Some(conn_id)
+}
+
+impl ConnCtx<'_> {
+    fn io_loop(&mut self) {
+        let (mut last_rx, mut last_ping, mut ping_seq) = (Instant::now(), Instant::now(), 0u64);
+        while !self.stop.load(Ordering::Acquire) && !self.disconnect.load(Ordering::Acquire) {
+            if last_rx.elapsed() >= self.silence_to {
+                break;
+            }
+            if last_ping.elapsed() >= self.ping_iv {
+                (ping_seq, last_ping) = (ping_seq.saturating_add(1), Instant::now());
+                if send_envelope(
+                    &mut self.ws,
+                    EnvelopePayload::Ping(Ping {
+                        seq: ping_seq,
+                        sent_at_ms: unix_now_ms(),
+                    }),
+                )
+                .is_err()
+                {
+                    break;
+                }
+            }
+            for env in collect_outbound_step(self.shared, self.conn_id) {
+                if encode_envelope(&env).is_ok_and(|b| self.ws.send(Message::Binary(b.into())).is_err()) {
+                    return;
+                }
+            }
+            match self.ws.read() {
+                Ok(Message::Binary(b)) => {
+                    last_rx = Instant::now();
+                    if !handle_inbound_binary(&mut self.ws, self.shared, self.conn_id, &b) {
+                        break;
+                    }
+                }
+                Ok(Message::Ping(_)) => {
+                    last_rx = Instant::now();
+                    let _ = self.ws.flush();
+                }
+                Ok(Message::Pong(_)) => last_rx = Instant::now(),
+                Ok(Message::Text(_)) => {
+                    send_fatal_error(
+                        &mut self.ws,
+                        "binary_required",
+                        "text WebSocket frames are not permitted",
+                    );
+                    break;
+                }
+                Ok(Message::Frame(_)) => {}
+                Err(tungstenite::Error::Io(ref e))
+                    if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Ok(Message::Close(_)) | Err(_) => break,
+            }
+        }
+    }
+}
+
+pub(crate) fn ensure_cursor<'a>(
+    cursors: &'a mut HashMap<(String, String), PanelSyncCursor>,
+    key: &(String, String),
+) -> &'a mut PanelSyncCursor {
+    cursors.entry(key.clone()).or_insert_with(|| PanelSyncCursor {
+        node_id: key.0.clone(),
+        panel_id: key.1.clone(),
+        ..Default::default()
+    })
+}
+
+fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Vec<SyncEnvelope> {
+    let mut st = shared.lock();
+    let mut out = Vec::new();
+    let Some(slot) = st.sessions.get_mut(&conn_id) else {
+        return out;
+    };
+    for _ in 0..8 {
+        let Some(env) = slot.control_queue.pop_front() else {
+            break;
+        };
+        out.push(env);
+    }
+    let visible: Vec<(String, String)> = slot.visible_panels.iter().cloned().collect();
+    for key in &visible {
+        if let Some(snap) = slot.coalesced_screens.remove(key) {
+            let cur = ensure_cursor(&mut slot.cursors, key);
+            (cur.epoch, cur.known_screen_rev) = (cur.epoch.max(snap.epoch), cur.known_screen_rev.max(snap.screen_rev));
+            out.push(env_of(EnvelopePayload::ScreenSnapshot(snap)));
+        }
+    }
+    let cursors: Vec<PanelSyncCursor> = slot.cursors.values().cloned().collect();
+    for cur in cursors {
+        if out.len() >= 12 {
+            break;
+        }
+        let is_vis = visible.contains(&(cur.node_id.clone(), cur.panel_id.clone()));
+        if let Ok((batches, maybe_scr, updated)) = st.store.catch_up_from_store(&cur, MAX_BATCH_LINES)
+            && let Some(slot) = st.sessions.get_mut(&conn_id)
+        {
+            out.extend(batches.into_iter().map(|b| env_of(EnvelopePayload::LineLogBatch(b))));
+            if is_vis && let Some(scr) = maybe_scr {
+                out.push(env_of(EnvelopePayload::ScreenSnapshot(scr)));
+            }
+            slot.cursors
+                .insert((updated.node_id.clone(), updated.panel_id.clone()), updated);
+        }
+    }
+    out
+}
+
+fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>, conn_id: u64, bytes: &[u8]) -> bool {
+    let env = match decode_and_sanitize_envelope(bytes) {
+        Ok(e) => e,
+        Err(err) => {
+            send_fatal_error(ws, "invalid_frame", &err.to_string());
+            return false;
+        }
+    };
+    let Some(payload) = env.payload else { return false };
+    let now_ms = unix_now_ms();
+    let accepted = {
+        let mut st = shared.lock();
+        let Some(s) = st.sessions.get(&conn_id) else {
+            return false;
+        };
+        let (dev_id, role, node_id, closing) = (
+            s.device_id.clone(),
+            s.role,
+            s.node_id.clone(),
+            s.disconnect.load(Ordering::Acquire),
+        );
+        if closing || !st.store.is_device_active(&dev_id).unwrap_or(false) {
+            return false;
+        }
+        if let Some(nid) = &node_id {
+            let _ = st.store.touch_node_seen(nid, now_ms);
+        }
+        dispatch_payload(&mut st, conn_id, &dev_id, role, node_id.as_deref(), payload, now_ms)
+    };
+    if !accepted {
+        send_fatal_error(ws, "policy_violation", "frame rejected by hub policy");
+    }
+    accepted
+}
+
+fn dispatch_payload(
+    st: &mut HubState,
+    cid: u64,
+    dev_id: &str,
+    role: DeviceRole,
+    owned: Option<&str>,
+    payload: EnvelopePayload,
+    now_ms: u64,
+) -> bool {
+    match payload {
+        EnvelopePayload::Ping(p) => {
+            if let Some(s) = st.sessions.get_mut(&cid) {
+                s.push_control(EnvelopePayload::Pong(Pong {
+                    seq: p.seq,
+                    sent_at_ms: p.sent_at_ms,
+                }));
+            }
+        }
+        EnvelopePayload::Pong(_) => {}
+        EnvelopePayload::NodePublish(m) if owned == Some(m.node_id.as_str()) => {
+            let Ok(changed) = st.store.apply_node_publish(&m, now_ms) else {
+                return false;
+            };
+            if changed {
+                broadcast_board_summary(st);
+            }
+        }
+        EnvelopePayload::LineLogBatch(b) => return stage_line_batch(st, owned, b, now_ms),
+        EnvelopePayload::ScreenSnapshot(s) => return stage_screen_snapshot(st, owned, s),
+        EnvelopePayload::SetSubscription(sub) => apply_subscription(st, cid, sub),
+        EnvelopePayload::PanelSyncRequest(req) => {
+            if let Some(slot) = st.sessions.get_mut(&cid) {
+                for cur in req.cursors {
+                    slot.cursors.insert((cur.node_id.clone(), cur.panel_id.clone()), cur);
+                }
+            }
+        }
+        EnvelopePayload::ScrollbackPageRequest(req) => {
+            let _ = flush_and_distribute(st, now_ms);
+            let Ok(maybe_resp) = st.store.page_scrollback(&req) else {
+                return false;
+            };
+            if let (Some(resp), Some(slot)) = (maybe_resp, st.sessions.get_mut(&cid)) {
+                slot.push_control(EnvelopePayload::ScrollbackPageResponse(resp));
+            }
+        }
+        EnvelopePayload::ClientInput(inp) if inp.device_id == dev_id => {
+            let Ok((ack, maybe_st)) = st.store.enqueue_client_input(role, &inp, now_ms) else {
+                return false;
+            };
+            if let Some(slot) = st.sessions.get_mut(&cid) {
+                slot.push_control(EnvelopePayload::InputAck(InputAck {
+                    device_id: dev_id.into(),
+                    acked_input_seq: ack,
+                }));
+                if let Some(status) = maybe_st {
+                    let _ = st.store.mark_status_delivered(dev_id, status.input_seq);
+                    slot.push_control(EnvelopePayload::InputStatus(status));
+                }
+            }
+            dispatch_pending_inputs_to_node(st, &inp.target_node_id, now_ms);
+        }
+        EnvelopePayload::InputStatus(status) => {
+            let Some(nid) = owned else { return false };
+            let Ok(maybe_clean) = st.store.record_input_status(nid, &status) else {
+                return false;
+            };
+            if let Some(clean) = maybe_clean {
+                deliver_status_to_device(st, &clean);
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64) {
+    let now_ms = unix_now_ms();
+    let mut st = shared.lock();
+    let _ = flush_and_distribute(&mut st, now_ms);
+    if let Some(slot) = st.sessions.remove(&conn_id)
+        && let Some(nid) = slot.node_id
+        && st.active_node_conn.get(&nid) == Some(&conn_id)
+    {
+        st.active_node_conn.remove(&nid);
+        let _ = st.store.set_node_offline(&nid, now_ms);
+        broadcast_board_summary(&mut st);
+    }
+}
+
+fn send_envelope(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayload) -> Result {
+    let bytes = encode_envelope(&env_of(payload))?;
+    ws.send(Message::Binary(bytes.into())).map_err(Box::new)?;
+    Ok(())
+}
+
+fn send_fatal_error(ws: &mut WebSocket<TcpStream>, code: &str, msg: &str) {
+    let _ = send_envelope(
+        ws,
+        EnvelopePayload::Error(ProtocolError {
+            code: code.into(),
+            message: msg.into(),
+            fatal: true,
+        }),
+    );
+    let _ = ws.close(None);
+}

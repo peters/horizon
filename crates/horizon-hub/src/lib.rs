@@ -1,0 +1,197 @@
+#![forbid(unsafe_code)]
+
+//! Multi-node binary WebSocket and SQLite persistence hub for Horizon Sync v2.
+//!
+//! ```
+//! use std::path::PathBuf;
+//! use horizon_hub::{DEFAULT_HUB_PORT, HubConfig};
+//!
+//! let cfg = HubConfig::loopback_default(PathBuf::from("hub.sqlite"));
+//! assert_eq!(cfg.bind.port(), DEFAULT_HUB_PORT);
+//! assert!(cfg.validate().is_ok());
+//! ```
+
+mod auth;
+mod queue;
+mod server;
+mod session;
+mod store;
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use horizon_sync_protocol::{
+    DEFAULT_INPUT_TTL_MS, DeviceRole, HELLO_TIMEOUT_MS, MAX_FRAME_BYTES, MAX_LABEL_CHARS, PING_INTERVAL_MS,
+    ProtocolValidationError, RetentionPolicy, SILENCE_TIMEOUT_MS, WireCodecError, sanitize_label, validate_sync_id,
+    validate_token_format,
+};
+use thiserror::Error;
+use tungstenite::client::IntoClientRequest as _;
+use tungstenite::http::{HeaderValue, Request};
+use tungstenite::protocol::WebSocketConfig;
+use zeroize::Zeroizing;
+
+pub use self::server::{HubHandle, start_hub};
+pub use self::store::HubStore;
+
+pub const DEFAULT_HUB_PORT: u16 = 8787;
+pub const DEFAULT_FLUSH_INTERVAL_MS: u64 = 120;
+pub const DEFAULT_PAIRING_TTL_MS: u64 = 600_000;
+pub const MAX_PAIRING_TTL_MS: u64 = 3_600_000;
+pub const MAX_ACTIVE_PAIRING_CODES: usize = 32;
+pub const MAX_REGISTERED_DEVICES: usize = 128;
+pub const MAX_CONCURRENT_SESSIONS: usize = 64;
+pub const MAX_HUB_INPUT_TTL_MS: u32 = DEFAULT_INPUT_TTL_MS;
+pub const AUTH_RATE_WINDOW_MS: u64 = 10_000;
+pub const MAX_AUTH_FAILURES_PER_WINDOW: usize = 20;
+
+pub const PAIRING_CODE_HEADER: &str = "X-Horizon-Pairing-Code";
+pub const DEVICE_ID_HEADER: &str = "X-Horizon-Device-Id";
+pub const DEVICE_NAME_HEADER: &str = "X-Horizon-Device-Name";
+pub const DEVICE_TOKEN_HEADER: &str = "X-Horizon-Device-Token";
+
+#[derive(Debug, Error)]
+pub enum HubError {
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("sqlite error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("websocket error: {0}")]
+    WebSocket(#[from] Box<tungstenite::Error>),
+    #[error("wire codec error: {0}")]
+    Codec(#[from] WireCodecError),
+    #[error("validation error: {0}")]
+    Validation(#[from] ProtocolValidationError),
+    #[error("authentication failed: {0}")]
+    Auth(&'static str),
+    #[error("authentication rate limit exceeded")]
+    RateLimited,
+    #[error("invalid hub configuration: {0}")]
+    Config(String),
+}
+
+pub type Result<T = ()> = std::result::Result<T, HubError>;
+
+#[derive(Clone, Debug)]
+pub struct HubConfig {
+    pub bind: SocketAddr,
+    pub db_path: PathBuf,
+    pub ping_interval: Duration,
+    pub silence_timeout: Duration,
+    pub hello_timeout: Duration,
+    pub flush_interval: Duration,
+    pub retention: RetentionPolicy,
+}
+
+impl HubConfig {
+    #[must_use]
+    pub fn new(bind: SocketAddr, db_path: PathBuf) -> Self {
+        Self {
+            bind,
+            db_path,
+            ping_interval: Duration::from_millis(PING_INTERVAL_MS),
+            silence_timeout: Duration::from_millis(SILENCE_TIMEOUT_MS),
+            hello_timeout: Duration::from_millis(HELLO_TIMEOUT_MS),
+            flush_interval: Duration::from_millis(DEFAULT_FLUSH_INTERVAL_MS),
+            retention: RetentionPolicy::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn loopback_default(db_path: PathBuf) -> Self {
+        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), DEFAULT_HUB_PORT);
+        Self::new(addr, db_path)
+    }
+
+    /// # Errors
+    /// Returns [`HubError::Config`] if timing intervals are zero or `silence_timeout <= ping_interval`.
+    pub fn validate(&self) -> Result {
+        if self.ping_interval.is_zero() || self.hello_timeout.is_zero() || self.flush_interval.is_zero() {
+            return Err(HubError::Config("hub intervals must be non-zero".into()));
+        }
+        (self.silence_timeout > self.ping_interval)
+            .then_some(())
+            .ok_or_else(|| HubError::Config("silence_timeout must exceed ping_interval".into()))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceInfo {
+    pub device_id: String,
+    pub display_name: String,
+    pub role: DeviceRole,
+    pub node_id: String,
+    pub created_at_ms: u64,
+    pub revoked_at_ms: Option<u64>,
+}
+
+pub struct IssuedDevice {
+    pub info: DeviceInfo,
+    pub bearer_token: Zeroizing<String>,
+}
+
+pub struct IssuedPairingCode {
+    pub code_id: String,
+    pub pairing_code: Zeroizing<String>,
+    pub role: DeviceRole,
+    pub node_id: String,
+    pub expires_at_ms: u64,
+}
+
+#[must_use]
+pub fn ws_transport_config() -> WebSocketConfig {
+    let cap = MAX_FRAME_BYTES.saturating_add(4_096);
+    WebSocketConfig::default()
+        .max_message_size(Some(cap))
+        .max_frame_size(Some(cap))
+        .accept_unmasked_frames(false)
+}
+
+fn ws_request_with_headers(url: &str, headers: &[(&'static str, &str, bool)]) -> Result<Request<()>> {
+    let mut req = url.into_client_request().map_err(Box::new)?;
+    for &(name, raw, sensitive) in headers {
+        if !raw.is_empty() {
+            let mut val = HeaderValue::from_str(raw).map_err(|_| HubError::Config(format!("invalid header {name}")))?;
+            val.set_sensitive(sensitive);
+            req.headers_mut().insert(name, val);
+        }
+    }
+    Ok(req)
+}
+
+/// # Errors
+/// Returns [`HubError`] if the URL or bearer token header is invalid.
+pub fn build_bearer_ws_request(url: &str, token: &str) -> Result<Request<()>> {
+    validate_token_format(token)?;
+    ws_request_with_headers(url, &[("Authorization", &format!("Bearer {token}"), true)])
+}
+
+/// # Errors
+/// Returns [`HubError`] if the URL, pairing code, or device identifier is invalid.
+pub fn build_pairing_ws_request(url: &str, code: &str, device_id: &str, display_name: &str) -> Result<Request<()>> {
+    validate_token_format(code)?;
+    validate_sync_id(device_id, "device_id")?;
+    let clean = sanitize_label(display_name, MAX_LABEL_CHARS);
+    let hdrs = [
+        (PAIRING_CODE_HEADER, code, true),
+        (DEVICE_ID_HEADER, device_id, false),
+        (DEVICE_NAME_HEADER, &clean, false),
+    ];
+    ws_request_with_headers(url, &hdrs)
+}
+
+#[must_use]
+pub fn recordable_log_target(metadata: &tracing::Metadata<'_>) -> bool {
+    let t = metadata.target();
+    !(t == "tungstenite" || t.starts_with("tungstenite::"))
+}
+
+#[must_use]
+pub fn unix_now_ms() -> u64 {
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    u64::try_from(ms).unwrap_or(i64::MAX as u64)
+}

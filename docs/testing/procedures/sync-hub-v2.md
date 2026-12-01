@@ -1,0 +1,70 @@
+---
+procedure: sync-hub-v2
+feature: Multi-node Sync v2 persistence and routing hub
+platforms: [linux, macos]
+cost: none
+destructive: no
+secrets: none
+owner: peters
+---
+
+# Sync hub v2 test procedure
+
+## 1. Purpose
+
+This procedure tests the `horizon-hub` crate. It checks multi-node ownership
+isolation, SHA-256 device token and single-use pairing code verification,
+half-open silence timeouts, offline SQLite reads, `PanelSyncCursor` catch-up,
+1-slot screen coalescing, and durable `ClientInput` deduplication and TTL
+expiry across a fault-injecting loopback TCP proxy.
+
+## 2. Applicability
+
+- Candidate: each build that changes `crates/horizon-hub`.
+- Platforms: Linux and macOS.
+- This procedure does not test: external TLS reverse proxies, PTY execution, or
+  candidate windows.
+
+## 3. Equipment and preconditions
+
+- A checkout of the candidate commit.
+- The Rust toolchain from the repository Quick Start.
+
+## 4. Setup
+
+1. Go to the root of the candidate checkout.
+
+   Result: `Cargo.toml` lists `crates/horizon-hub` in `workspace.members`.
+
+## 5. Tasks
+
+### 5.1 SYNC-HUB-PROXY — Fault-injecting proxy, persistence, and role checks
+
+1. Run the `horizon-hub` integration and documentation test suites.
+
+   ```bash
+   cargo test --locked -p horizon-hub
+   cargo test --locked -p horizon-hub --doc
+   ```
+
+   Result: `half_open_node_times_out_while_sibling_and_offline_reads_survive`,
+   `cross_node_isolation_and_stalled_subscriber_catch_up_converge`,
+   `pairing_code_redemption_hashing_rate_limit_and_live_revocation`,
+   `durable_input_dedup_role_enforcement_and_ttl_expiry_under_outage`, and the
+   crate documentation test pass with zero warnings.
+
+## 6. Pass criteria
+
+- SYNC-HUB-PROXY passes on each platform in the candidate run.
+
+## 7. Cleanup
+
+1. Do nothing. Temporary SQLite files and loopback listeners close when each
+   test finishes.
+
+   Result: No test process or temporary folder stays alive.
+
+## 8. Record of results
+
+Put the results in the pull request. CI runs this task in the `libs` shard on
+Linux and macOS.

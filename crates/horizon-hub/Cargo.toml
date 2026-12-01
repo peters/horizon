@@ -1,0 +1,32 @@
+[package]
+name = "horizon-hub"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Multi-node binary WebSocket and SQLite persistence hub for Horizon Sync v2"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "horizon-hub"
+path = "src/main.rs"
+
+[dependencies]
+horizon-sync-protocol.workspace = true
+prost.workspace = true
+rusqlite.workspace = true
+sha2.workspace = true
+socket2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tungstenite.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

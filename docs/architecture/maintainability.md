@@ -45,6 +45,21 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `PanelMirrorState`, and `src/outbox.rs` holds `InputOutbox` and
   `evaluate_node_input`. The crate has no UI, PTY, or network dependencies.
 
+### `horizon-hub`
+
+- The `horizon-hub` crate runs the standalone multi-node binary WebSocket server
+  and private SQLite store for Horizon Sync v2, with no UI or PTY dependencies.
+  `src/lib.rs` owns `HubConfig`, `HubError`, protocol limits, and client HTTP
+  upgrade builders, and `src/main.rs` owns the `horizon-hub` CLI (`init`,
+  `issue-token`, `create-pairing-code`, `revoke-device`, `list-devices`, and
+  `serve`). `src/auth.rs` owns SHA-256 token and pairing digests, constant-time
+  comparison, `AuthRateLimiter`, and `UpgradeCallback`. `src/store.rs` owns
+  `0600` SQLite initialization and per-node catalog storage, and `src/queue.rs`
+  owns one-row-per-line `scrollback_lines`, `panel_screens`, `PanelSyncCursor`
+  catch-up, and the deduplicated `input_queue`. `src/server.rs` and
+  `src/session.rs` own `HubHandle`, batched SQLite flushes, `Ping`/`Pong`
+  silence timeouts, and one-slot coalesced screen delivery.
+
 ### `horizon-wayland`
 
 - Owns the Wayland protocol bridges winit 0.30 does not provide, currently
@@ -302,14 +317,15 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 ## File Size Policy
 
 The automated line-limit and `too_many_lines` suppression checks cover
-`horizon-browser-routines`, `horizon-core`, `horizon-sync-protocol`,
-`horizon-terminal`, and `horizon-ui`; extracting a new crate is
-not an escape hatch for oversized modules.
+`horizon-browser-routines`, `horizon-core`, `horizon-hub`,
+`horizon-sync-protocol`, `horizon-terminal`, and `horizon-ui`; extracting a new
+crate is not an escape hatch for oversized modules.
 
 - Start splitting a Rust source file before it reaches roughly 600 lines.
 - CI fails non-test Rust source files above 1000 lines in:
   - `crates/horizon-browser-routines/src`
   - `crates/horizon-core/src`
+  - `crates/horizon-hub/src`
   - `crates/horizon-sync-protocol/src`
   - `crates/horizon-terminal/src`
   - `crates/horizon-ui/src`
