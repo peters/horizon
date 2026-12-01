@@ -61,8 +61,8 @@ the guarantee and the limit of each boundary.
    private file, a host file or a VNC stream. Boundaries:
    `agent-session-pickup`, `agent-work-ledger`, `browser-remote-bridge`, `browser-remote-panel`,
    `casting`, `checkout-search`, `desktop-notifications`, `device-panel`,
-   `machine-watch`, `mobile-session`, `remote-browser-sessions`,
-   `remote-machine-panels`, `window-wake`.
+   `machine-watch`, `mobile-session`, `named-secrets`,
+   `remote-browser-sessions`, `remote-machine-panels`, `window-wake`.
 
 The standalone browser engine, MCP and CLI boundaries (`browser-profile-host`,
 `standalone-remote-host`, `browser-webauthn`, `browser-semantic-actions` and

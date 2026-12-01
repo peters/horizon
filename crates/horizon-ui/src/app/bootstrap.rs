@@ -2,9 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use egui::Context;
+use horizon_core::named_secrets::{NamedSecretVault, NamedSecretWorkbench};
 use horizon_core::remote_browser_credential::CredentialWorkbench;
 use horizon_core::{
     AgentSessionCatalog, AppShortcuts, Board, CanvasViewState, Config, RemoteHostCatalog, SessionStore, StartupDecision,
@@ -36,6 +38,7 @@ struct AppBootstrap {
     action_commands_cache: Vec<CommandEntry>,
     output_wake: horizon_core::OutputWake,
     undrawn: super::undrawn::Undrawn,
+    named_secrets: NamedSecretWorkbench,
 }
 
 impl HorizonApp {
@@ -79,6 +82,7 @@ impl HorizonApp {
         let undrawn = super::undrawn::Undrawn::default();
         let output_wake = undrawn.wake(egui_ctx);
         board.attach_output_wake(&output_wake);
+        let named_secrets = spawn_named_secrets(config, session_store.home(), egui_ctx);
 
         let bootstrap = AppBootstrap {
             config_path,
@@ -91,6 +95,7 @@ impl HorizonApp {
             action_commands_cache,
             output_wake,
             undrawn,
+            named_secrets,
         };
         let mut app = Self::initial_state(config, bootstrap);
         app.restore_saved_session_deletion_notice();
@@ -118,6 +123,7 @@ impl HorizonApp {
             action_commands_cache,
             output_wake,
             undrawn,
+            named_secrets,
         }: AppBootstrap,
     ) -> Self {
         let attention = super::attention::AttentionState::new(session_store.home().root());
@@ -181,6 +187,7 @@ impl HorizonApp {
             last_panel_output_at: Some(Instant::now()), browser_create_host: BrowserCreateHostState::default(),
             settings: None, settings_io: super::settings_io::SettingsIo::new(), settings_reload_pending: false,
             remote_browser_credentials: spawn_remote_browser_credentials(config),
+            named_secrets,
             session_manager: None,
             canvas_gesture: super::canvas_gesture::CanvasGesture::default(), pending_preset_pick: None,
             press_frame: super::press_frame::PressFrame::default(),
@@ -225,6 +232,14 @@ fn spawn_remote_browser_credentials(config: &Config) -> CredentialWorkbench {
     let mut workbench = CredentialWorkbench::spawn_platform();
     workbench.load_environment_bindings(&config.browser.remote);
     workbench
+}
+
+fn spawn_named_secrets(config: &Config, home: &horizon_core::HorizonHome, egui_ctx: &Context) -> NamedSecretWorkbench {
+    let vault = Arc::new(NamedSecretVault::from_home(home));
+    let names = config.secrets.secret_names();
+    let ctx = egui_ctx.clone();
+    let wake = Arc::new(move || ctx.request_repaint());
+    NamedSecretWorkbench::spawn(vault, &names, Some(wake))
 }
 
 fn configure_fonts() -> egui::FontDefinitions {

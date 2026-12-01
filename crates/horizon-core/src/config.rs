@@ -7,6 +7,7 @@ use crate::config_migration::{self, CURRENT_CONFIG_VERSION};
 use crate::config_store::{ConfigStore, StoreFault, StoredSettings};
 use crate::error::{Error, Result};
 use crate::horizon_home::HorizonHome;
+pub use crate::named_secrets::SecretsConfig;
 use crate::panel::{PanelKind, PanelResume};
 use crate::shortcuts::{AppShortcuts, ShortcutBinding};
 use crate::ssh::{DiscoveredSshHost, SshConnection, discover_ssh_hosts};
@@ -45,6 +46,8 @@ pub struct Config {
     pub remote_hosts: RemoteHostsConfig,
     #[serde(default)]
     pub browser_host: BrowserHostConfig,
+    #[serde(default, skip_serializing_if = "SecretsConfig::is_empty")]
+    pub secrets: SecretsConfig,
     #[serde(default = "default_presets")]
     pub presets: Vec<PresetConfig>,
     #[serde(default)]
@@ -70,6 +73,7 @@ impl Default for Config {
             browser: crate::browser::BrowserConfig::default(),
             remote_hosts: RemoteHostsConfig::default(),
             browser_host: BrowserHostConfig::default(),
+            secrets: SecretsConfig::default(),
             presets: default_presets(),
             workspaces: Vec::new(),
         }
@@ -589,6 +593,7 @@ impl Config {
         let _shortcuts = self.shortcuts.resolve()?;
         self.remote_hosts.validate()?;
         self.browser_host.validate()?;
+        self.secrets.validate().map_err(Error::Config)?;
         validate_ssh_connections(&self.presets, &self.workspaces)?;
         Ok(())
     }

@@ -318,6 +318,8 @@ pub struct HorizonApp {
     settings_reload_pending: bool,
     /// Session-only and OS-store provider credentials for remote browser targets.
     remote_browser_credentials: horizon_core::remote_browser_credential::CredentialWorkbench,
+    /// Local named-secret store worker and presence cache for Settings and agent launches.
+    named_secrets: horizon_core::named_secrets::NamedSecretWorkbench,
     session_manager: Option<RuntimeSessionManagerState>,
     canvas_gesture: canvas_gesture::CanvasGesture,
     press_frame: press_frame::PressFrame,
@@ -374,6 +376,13 @@ impl HorizonApp {
             // Worker answers arrive off-thread; keep frames coming until the
             // store has opened and every probe or write has reported.
             ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        self.named_secrets.poll();
+        if self.named_secrets.is_busy() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        if self.settings.is_some() {
+            self.named_secrets.refresh_if_stale();
         }
         if let Some(delay) = self.frame_stats.idle_refresh_after(now) {
             ctx.request_repaint_after(delay);

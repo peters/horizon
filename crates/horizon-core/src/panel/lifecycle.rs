@@ -4,8 +4,8 @@ use crate::ssh::SshConnectionStatus;
 use crate::terminal::{Terminal, TerminalSpawnOptions};
 
 use super::spawn::{
-    AgentLaunchContext, agent_env, current_unix_millis, kitty_keyboard_for_kind, resolve_launch_command,
-    scrollback_limit_for_kind,
+    AgentLaunchContext, current_unix_millis, kitty_keyboard_for_kind, prepare_terminal_env_and_replay,
+    resolve_launch_command, scrollback_limit_for_kind,
 };
 use super::{DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, Panel, PanelContent, PanelKind, PanelResume};
 
@@ -139,7 +139,15 @@ impl Panel {
         if work_brief.is_some() && !should_resume {
             return Err(Error::State("The saved conversation is no longer available.".into()));
         }
-        let mut env = agent_env(self.kind, &self.local_id, self.launch_command.is_none());
+        let mut replay_bytes = Vec::new();
+        let mut env = prepare_terminal_env_and_replay(
+            self.kind,
+            &self.local_id,
+            self.launch_command.is_none(),
+            self.ssh_connection.as_ref(),
+            self.machine.as_deref(),
+            &mut replay_bytes,
+        );
         let owned = self.preflight_restart_work(&program, &launch_args, &env, work_brief.as_deref())?;
         // Refuse unusable continuation targets while the existing terminal is
         // still available. Register the replacement owner only after teardown.
@@ -159,7 +167,7 @@ impl Panel {
             cell_height: DEFAULT_CELL_HEIGHT,
             scrollback_limit: scrollback_limit_for_kind(self.kind),
             window_id: self.id.0,
-            replay_bytes: Vec::new(),
+            replay_bytes,
             env,
             kitty_keyboard: kitty_keyboard_for_kind(self.kind),
         })?);

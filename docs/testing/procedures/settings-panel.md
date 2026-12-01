@@ -116,7 +116,7 @@ None of the steps deletes data, rents compute or changes access.
 4. Resize the window to 800 x 600 pixels and select each tab in turn.
 
    Result: The panel is 444 points wide with its right edge aligned to the
-   window edge. All six tabs fit on one row inside the panel, and wheel
+   window edge. All seven tabs fit on one row inside the panel, and wheel
    scrolling over the Settings pane scrolls Settings rather than any panel
    behind it.
 
@@ -141,7 +141,7 @@ None of the steps deletes data, rents compute or changes access.
 ## 8. Pass criteria
 
 - The panel keeps its width on every tab, with long lines in the editor, and
-  all six tabs stay on one row at 800 x 600.
+  all seven tabs stay on one row at 800 x 600.
 - Wide content scrolls inside the panel in both directions, and wheel scrolling
   over Settings never scrolls a terminal behind it.
 - The canvas stays visible beside the panel and stops cleanly at its left edge.

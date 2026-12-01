@@ -17,6 +17,7 @@ mod layout;
 mod local_store;
 pub mod machine_watch;
 pub mod machines_file;
+pub mod named_secrets;
 pub mod notify;
 mod open_files;
 mod opencode_paths;
@@ -52,8 +53,8 @@ pub use board::{
 };
 pub use config::{
     AppearanceConfig, AppearanceTheme, BrowserHostConfig, Config, FeaturesConfig, OverlaysConfig, PresetConfig,
-    RemoteHostsConfig, ShortcutsConfig, TerminalConfig, WindowConfig, WorkspaceConfig, browser_host, browser_mcp_args,
-    configure_browser_host,
+    RemoteHostsConfig, SecretsConfig, ShortcutsConfig, TerminalConfig, WindowConfig, WorkspaceConfig, browser_host,
+    browser_mcp_args, configure_browser_host,
 };
 pub use device::{DeviceInput, DevicePanelState, DeviceViewTarget};
 pub use error::{Error, Result};
@@ -64,8 +65,8 @@ pub use machines_file::{MachineFacts, RegisteredMachine};
 pub use notify::{Change, ChangeKind, Notice, NotificationSetting};
 pub use open_files::{OpenFileLimit, raise_limit};
 pub use panel::{
-    CloudWait, DEFAULT_PANEL_SIZE, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId, PanelKind, PanelLayout,
-    PanelOptions, PanelResume, SshConnectionEnd, browser_actor,
+    CloudWait, DEFAULT_PANEL_SIZE, NAMED_SECRETS_LATE_LINE, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId,
+    PanelKind, PanelLayout, PanelOptions, PanelResume, SshConnectionEnd, browser_actor, receives_named_secrets,
 };
 pub use place::{
     AfterConnectionLoss, ConnectionLoss, PlaceError, PlaceWorkspace, RECONNECT_RESET_AFTER, SESSION_KILL_TIMEOUT,

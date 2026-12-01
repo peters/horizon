@@ -204,7 +204,8 @@ impl HorizonApp {
             self.release_active_session_lease();
             *self.exit_save_deadline.insert(Instant::now() + MAX_SHUTDOWN_WAIT)
         };
-        if !self.session_store.runtime_states_pending() {
+        self.named_secrets.poll();
+        if !self.session_store.runtime_states_pending() && !self.named_secrets.is_busy() {
             if !self.session_store.flush_runtime_states(Duration::ZERO) {
                 tracing::warn!("exiting with a session save that failed");
             }
@@ -213,13 +214,21 @@ impl HorizonApp {
         if Instant::now() < deadline {
             return true;
         }
-        tracing::warn!("exiting before the session writer saved the newest board");
+        if self.named_secrets.is_busy() {
+            tracing::warn!("exiting before the named secrets worker finished pending operations");
+        }
+        if self.session_store.runtime_states_pending() {
+            tracing::warn!("exiting before the session writer saved the newest board");
+        }
         false
     }
 
     /// The session writer saves on its own thread; the last saves land before the exit,
     /// within the shutdown limit. The exit that runs without further frames uses it.
-    fn flush_session_saves_for_exit(&self) {
+    fn flush_session_saves_for_exit(&mut self) {
+        if !self.named_secrets.wait_until_idle(Duration::from_secs(2)) {
+            tracing::warn!("exiting before the named secrets worker finished pending operations");
+        }
         if !self.session_store.flush_runtime_states(MAX_SHUTDOWN_WAIT) {
             tracing::warn!("exiting before the session writer saved the newest board");
         }

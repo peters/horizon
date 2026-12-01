@@ -664,9 +664,48 @@ fn default_shell() -> String {
     std::env::var("SHELL").unwrap_or_else(|_| platform_default_shell().to_string())
 }
 
-pub(super) fn agent_env(kind: PanelKind, local_id: &str, uses_default_command: bool) -> HashMap<String, String> {
+/// Notice replayed into a restored local agent panel when the initial secret
+/// read did not answer within [`crate::named_secrets::PUBLISH_BOUND`].
+pub const NAMED_SECRETS_LATE_LINE: &str =
+    "The named secrets of this computer were not read in time, so this panel has none of them.\r\n";
+
+/// Whether a panel launch may receive named secrets in its child environment.
+///
+/// Only local CLI agent panels qualify: plain `Shell`, `Command`, `Ssh`,
+/// `Browser`, `Device`, and any panel carrying an `ssh_connection` or remote
+/// `machine` binding never receive named secrets.
+#[must_use]
+pub fn receives_named_secrets(kind: PanelKind, ssh_connection: Option<&SshConnection>, machine: Option<&str>) -> bool {
+    kind.is_agent() && ssh_connection.is_none() && machine.is_none()
+}
+
+pub(super) fn prepare_terminal_env_and_replay(
+    kind: PanelKind,
+    local_id: &str,
+    uses_default_command: bool,
+    ssh_connection: Option<&SshConnection>,
+    machine: Option<&str>,
+    replay_bytes: &mut Vec<u8>,
+) -> HashMap<String, String> {
+    if receives_named_secrets(kind, ssh_connection, machine) && crate::named_secrets::publish_timed_out() {
+        replay_bytes.extend_from_slice(NAMED_SECRETS_LATE_LINE.as_bytes());
+    }
+    agent_env_for_panel(kind, local_id, uses_default_command, ssh_connection, machine)
+}
+
+pub(crate) fn agent_env_for_panel(
+    kind: PanelKind,
+    local_id: &str,
+    uses_default_command: bool,
+    ssh_connection: Option<&SshConnection>,
+    machine: Option<&str>,
+) -> HashMap<String, String> {
     let mut env = HashMap::new();
-    // Nested launches must not inherit another panel's work-hook identity.
+    if receives_named_secrets(kind, ssh_connection, machine) {
+        crate::named_secrets::apply(&mut env);
+    }
+    // Nested launches must not inherit another panel's work-hook identity, and
+    // Horizon's own variables always win after named secrets are applied.
     for key in crate::agent_work::WORK_ENV_KEYS {
         env.insert(key.to_owned(), String::new());
     }
@@ -890,7 +929,7 @@ mod tests {
 
     #[test]
     fn agent_environment_exposes_a_stable_browser_actor() {
-        let env = agent_env(PanelKind::Codex, "panel-42", true);
+        let env = agent_env_for_panel(PanelKind::Codex, "panel-42", true, None, None);
         assert_eq!(env.get("HORIZON").map(String::as_str), Some("1"));
         assert_eq!(
             env.get("HORIZON_BROWSER_ACTOR").map(String::as_str),
@@ -900,7 +939,7 @@ mod tests {
             env.get(crate::browser::manifest::HOST_INSTANCE_ENV).map(String::as_str),
             Some(crate::browser::manifest::host_instance())
         );
-        let shell_env = agent_env(PanelKind::Shell, "panel-42", true);
+        let shell_env = agent_env_for_panel(PanelKind::Shell, "panel-42", true, None, None);
         for key in crate::agent_work::WORK_ENV_KEYS {
             assert_eq!(shell_env.get(key).map(String::as_str), Some(""));
         }
@@ -917,14 +956,14 @@ mod tests {
                 .map(String::as_str),
             Some(crate::browser::manifest::host_instance())
         );
-        let command_env = agent_env(PanelKind::Command, "cmd-7", true);
+        let command_env = agent_env_for_panel(PanelKind::Command, "cmd-7", true, None, None);
         assert_eq!(
             command_env
                 .get(crate::browser::manifest::live_host::PANEL_ACTOR_ENV)
                 .map(String::as_str),
             Some("horizon:panel:cmd-7")
         );
-        let ssh_env = agent_env(PanelKind::Ssh, "ssh-1", true);
+        let ssh_env = agent_env_for_panel(PanelKind::Ssh, "ssh-1", true, None, None);
         assert_eq!(
             ssh_env
                 .get(crate::browser::manifest::live_host::PANEL_ACTOR_ENV)
@@ -1030,11 +1069,11 @@ mod tests {
         );
         assert!(!custom.join(" ").contains("--no-leader"));
         assert_eq!(
-            agent_env(PanelKind::Grok, "custom", false)["HORIZON_BROWSER_MCP_EXECUTABLE"],
+            agent_env_for_panel(PanelKind::Grok, "custom", false, None, None)["HORIZON_BROWSER_MCP_EXECUTABLE"],
             ""
         );
-        let first = agent_env(PanelKind::Grok, "first", true);
-        let second = agent_env(PanelKind::Grok, "second", true);
+        let first = agent_env_for_panel(PanelKind::Grok, "first", true, None, None);
+        let second = agent_env_for_panel(PanelKind::Grok, "second", true, None, None);
         assert_ne!(first["HORIZON_BROWSER_ACTOR"], second["HORIZON_BROWSER_ACTOR"]);
         assert!(!first["HORIZON_BROWSER_MCP_EXECUTABLE"].is_empty());
         assert!(!first.contains_key("GROK_HOME"));
@@ -1057,7 +1096,7 @@ mod tests {
 
     #[test]
     fn claude_uses_horizon_native_scrollback() {
-        let claude_env = agent_env(PanelKind::Claude, "claude-panel", true);
+        let claude_env = agent_env_for_panel(PanelKind::Claude, "claude-panel", true, None, None);
 
         assert_eq!(
             claude_env
@@ -1065,8 +1104,14 @@ mod tests {
                 .map(String::as_str),
             Some("1")
         );
-        assert!(!agent_env(PanelKind::Codex, "codex-panel", true).contains_key("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN"));
-        assert!(!agent_env(PanelKind::Shell, "shell-panel", true).contains_key("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN"));
+        assert!(
+            !agent_env_for_panel(PanelKind::Codex, "codex-panel", true, None, None)
+                .contains_key("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN")
+        );
+        assert!(
+            !agent_env_for_panel(PanelKind::Shell, "shell-panel", true, None, None)
+                .contains_key("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN")
+        );
     }
 
     #[test]

@@ -242,6 +242,27 @@ guarantee that the code gives, and what the code does not guarantee.
     env inputs; an external `BrowserStackLocal` tunnel exposes local services
     configured by the user; unstopped sessions bill device minutes until the 90
     second idle timeout.
+- [`named-secrets`](trust-boundaries/named-secrets.md)
+  - Untrusted: secret names and values entered in **Settings** (**Secrets** or
+    `YAML`), `secrets` entries in `settings.sqlite` or `config.yaml`, and
+    `<horizon_home>/secrets` or `secrets.sqlite` paths on disk.
+  - Guarantees: `SecretName::parse` enforces `1..=64` `[A-Z][A-Z0-9_]*`
+    identifiers (`MAX_NAME_CHARS`) and `is_reserved` refuses `RESERVED_NAMES`
+    and `RESERVED_PREFIXES`; `SecretsConfig` caps at `MAX_NAMED_SECRETS` (`64`)
+    with `deny_unknown_fields`, and `check_value` enforces `1..=16_384`
+    single-line UTF-8 bytes (`MAX_VALUE_BYTES`) with zero secret bytes in
+    errors, `Debug`, `tracing`, `settings.sqlite`, `--export-config`, or
+    `RuntimeState`; `SecretStore` enforces `0700` directory and `0600`
+    `O_NOFOLLOW` regular user-owned `secrets.sqlite` (`journal_mode = DELETE`,
+    one connection per file); `receives_named_secrets` restricts injection to
+    local agent panels (`kind.is_agent() && ssh_connection.is_none() &&
+    machine.is_none()`); `NamedSecretWorkbench` keeps all SQLite I/O off the UI
+    thread, bounds startup waits to `PUBLISH_BOUND` (`2` s) on the startup
+    worker, and masks and zeroizes UI input buffers.
+  - Does not guarantee: secrecy from local agent child processes, isolation from
+    other processes of the same OS user, live environment updates inside
+    already-running panels, encryption of unencrypted `<horizon_home>` backups,
+    or elimination of in-memory characters while a value is actively typed.
 - [`remote-browser-sessions`](trust-boundaries/remote-browser-sessions.md)
   - Untrusted: agent-supplied `target` names and navigated URLs, portable
     remote-profile YAML imports, and remote WebDriver provider responses.
