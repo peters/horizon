@@ -15,8 +15,8 @@ use super::super::{
     PanelOptions, PanelResume,
 };
 use super::{
-    ResolvedTerminalLaunch, agent_env, current_unix_millis, default_shell, kitty_keyboard_for_kind,
-    resolve_terminal_launch, scrollback_limit_for_kind,
+    ResolvedTerminalLaunch, current_unix_millis, default_shell, kitty_keyboard_for_kind,
+    prepare_terminal_env_and_replay, resolve_terminal_launch, scrollback_limit_for_kind,
 };
 
 struct TerminalPanelBuildArgs {
@@ -191,7 +191,7 @@ pub(super) fn spawn_terminal(
     if let Some(failure) = working_directory_failure(id, &opts) {
         return placeholder_panel(id, workspace_id, opts, Placeholder::for_working_directory(&failure));
     }
-    let (transcript, replay_bytes, had_persisted_transcript_state) =
+    let (transcript, mut replay_bytes, had_persisted_transcript_state) =
         prepare_transcript_restore(id, opts.kind, opts.transcript_root.clone(), &local_id);
     let resolved_launch = resolve_spawn_launch(id, &opts, transcript.as_ref());
     let PanelOptions {
@@ -229,7 +229,14 @@ pub(super) fn spawn_terminal(
     let has_custom_name = name_is_custom.unwrap_or_else(|| name.is_some());
     let title = name.unwrap_or_else(|| default_terminal_title(id, saved_ssh_connection.as_ref()));
     let initial_ssh_status = (kind == PanelKind::Ssh).then_some(SshConnectionStatus::Connecting);
-    let mut env = agent_env(kind, &local_id, saved_command.is_none());
+    let mut env = prepare_terminal_env_and_replay(
+        kind,
+        &local_id,
+        saved_command.is_none(),
+        saved_ssh_connection.as_ref(),
+        machine.as_deref(),
+        &mut replay_bytes,
+    );
     let work_plan = crate::agent_work::WorkLaunch {
         panel: &local_id,
         kind,

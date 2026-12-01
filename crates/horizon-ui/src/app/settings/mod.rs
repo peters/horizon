@@ -6,12 +6,14 @@ mod remote_browsers;
 mod remote_devices;
 mod remote_recovery;
 mod remote_usage;
+mod secrets;
 mod shortcuts;
 #[cfg(test)]
 mod tests;
 mod yaml_editor;
 
 use egui::{Color32, Margin, Pos2, Rect, Stroke, Vec2};
+use horizon_core::named_secrets::NamedSecretWorkbench;
 use horizon_core::remote_browser_credential::CredentialWorkbench;
 use horizon_core::{Config, PanelId, ShortcutBinding, ShortcutKey, ShortcutModifiers};
 
@@ -25,12 +27,12 @@ pub(super) const SETTINGS_BAR_HEIGHT: f32 = 48.0;
 pub(super) const SETTINGS_PANEL_ID: &str = "settings_panel";
 
 const TAB_CORNER_RADIUS: f32 = 8.0;
-/// Compact horizontal button padding, gap, and label size so all six tabs
+/// Compact horizontal button padding, gap, and label size so all seven tabs
 /// stay readable on one row at the minimum 444 pt panel width without
 /// overflowing the panel edge.
-const TAB_BUTTON_PADDING: f32 = 3.0;
-const TAB_ITEM_GAP: f32 = 2.0;
-const TAB_LABEL_SIZE: f32 = 11.5;
+const TAB_BUTTON_PADDING: f32 = 2.0;
+const TAB_ITEM_GAP: f32 = 1.0;
+const TAB_LABEL_SIZE: f32 = 9.75;
 const SETTINGS_PANEL_MARGIN_X: i8 = 16;
 /// Minimum panel width: holds the tab row and widest controls without clipping
 /// in narrow windows (800 x 600 and up).
@@ -43,6 +45,7 @@ enum SettingsTab {
     Presets,
     RemoteBrowsers,
     RemoteDevices,
+    Secrets,
     Yaml,
 }
 
@@ -54,6 +57,7 @@ impl SettingsTab {
             Self::Presets => "Presets",
             Self::RemoteBrowsers => "Remote browsers",
             Self::RemoteDevices => "Remote Devices",
+            Self::Secrets => "Secrets",
             Self::Yaml => "YAML",
         }
     }
@@ -64,6 +68,7 @@ impl SettingsTab {
         Self::Presets,
         Self::RemoteBrowsers,
         Self::RemoteDevices,
+        Self::Secrets,
         Self::Yaml,
     ];
 }
@@ -89,6 +94,7 @@ pub(super) struct SettingsEditor {
     credential_inputs: remote_browsers::CredentialInputs,
     portable_profile: remote_browsers::PortableProfilePanel,
     provider_usage: remote_usage::UsagePanels,
+    secret_inputs: secrets::SecretInputs,
     #[cfg(target_os = "linux")]
     remote_devices: remote_devices::RemoteDevicesPanel,
 }
@@ -102,6 +108,7 @@ impl SettingsEditor {
         self.buffer.clone_from(&yaml);
         self.original = yaml;
         self.status = SettingsStatus::Saved;
+        self.secret_inputs.scrub();
     }
 
     #[cfg(test)]
@@ -143,6 +150,7 @@ impl HorizonApp {
                 credential_inputs: remote_browsers::CredentialInputs::default(),
                 portable_profile: remote_browsers::PortableProfilePanel::new(&self.config_path),
                 provider_usage: remote_usage::UsagePanels::default(),
+                secret_inputs: secrets::SecretInputs::default(),
                 #[cfg(target_os = "linux")]
                 remote_devices: remote_devices::RemoteDevicesPanel::default(),
             });
@@ -260,6 +268,7 @@ impl HorizonApp {
                 editor,
                 &mut self.remote_browser_credentials,
                 &mut self.browser_create_host.remote_allocations,
+                &mut self.named_secrets,
             );
             // A press in the bar is applied after the panel drew it.
             self.apply_settings_action(action);
@@ -311,7 +320,8 @@ impl HorizonApp {
     }
 
     fn close_settings(&mut self) {
-        if let Some(editor) = self.settings.take() {
+        if let Some(mut editor) = self.settings.take() {
+            editor.secret_inputs.scrub();
             if let Ok(config) = Config::from_yaml(&editor.original) {
                 self.apply_live_preview(&config);
             }
@@ -339,6 +349,7 @@ impl HorizonApp {
                         self.apply_live_preview(config);
                     }
                     if let Some(editor) = self.settings.as_mut() {
+                        editor.secret_inputs.scrub();
                         editor.buffer.clone_from(&original);
                         editor.editing_config = parsed;
                         editor.status = SettingsStatus::None;
@@ -350,6 +361,7 @@ impl HorizonApp {
                     .to_yaml()
                     .unwrap_or_else(|_| "workspaces: []\n".to_string());
                 if let Some(editor) = self.settings.as_mut() {
+                    editor.secret_inputs.scrub();
                     editor.editing_config = Config::from_yaml(&default_yaml).ok();
                     editor.buffer = default_yaml;
                     editor.status = SettingsStatus::LivePreview;
@@ -452,6 +464,9 @@ impl HorizonApp {
             self.remote_browser_credentials
                 .load_environment_bindings(&config.browser.remote);
         }
+        if self.template_config.secrets != config.secrets {
+            self.named_secrets.sync_names(&config.secrets.secret_names());
+        }
         self.template_config = config.clone();
         self.shortcuts = resolve_shortcuts(config);
         self.action_commands_cache =
@@ -506,6 +521,7 @@ fn render_settings_panel(
     editor: &mut SettingsEditor,
     credentials: &mut CredentialWorkbench,
     allocations: &mut horizon_core::browser::remote_recovery::RemoteAllocations,
+    named_secrets: &mut NamedSecretWorkbench,
 ) -> SettingsAction {
     let rect = panel_rect(ui);
     editor.panel_rect = Some(rect);
@@ -563,6 +579,7 @@ fn render_settings_panel(
                     editor,
                     credentials,
                     allocations,
+                    named_secrets,
                     available,
                     panel_state.general_view,
                 ),
@@ -572,12 +589,17 @@ fn render_settings_panel(
         .inner
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "GUI tab dispatch shares one scroll frame across independent settings workbenches"
+)]
 fn render_gui_tab(
     ui: &mut egui::Ui,
     tab: SettingsTab,
     editor: &mut SettingsEditor,
     credentials: &mut CredentialWorkbench,
     allocations: &mut horizon_core::browser::remote_recovery::RemoteAllocations,
+    named_secrets: &mut NamedSecretWorkbench,
     available: Vec2,
     general_view: general::GeneralView<'_>,
 ) {
@@ -586,6 +608,7 @@ fn render_gui_tab(
         credential_inputs,
         portable_profile,
         provider_usage,
+        secret_inputs,
         buffer,
         ..
     } = editor;
@@ -617,6 +640,7 @@ fn render_gui_tab(
                         provider_usage,
                     )
                 }
+                SettingsTab::Secrets => secrets::render(ui, config, named_secrets, secret_inputs),
                 // Yaml and RemoteDevices are handled before this function is called.
                 SettingsTab::Yaml | SettingsTab::RemoteDevices => return,
             };
@@ -688,4 +712,13 @@ fn section_card<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) 
 
 fn dim_label(ui: &mut egui::Ui, text: &str) {
     ui.add(egui::Label::new(egui::RichText::new(text).color(theme::FG_DIM()).size(11.0)).wrap());
+}
+
+fn action_row(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui), actions: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal_wrapped(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            actions(ui);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), content);
+        });
+    });
 }

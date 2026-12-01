@@ -141,6 +141,16 @@ fn panel_uses_dynamic_binding(panel: &horizon_core::Panel) -> bool {
     panel.kind.supports_session_binding() && !matches!(panel.resume, PanelResume::Session { .. })
 }
 
+fn runtime_state_has_local_agent_panel(runtime_state: &horizon_core::RuntimeState) -> bool {
+    runtime_state.workspaces.iter().any(|workspace| {
+        workspace.place.is_local()
+            && workspace.panels.iter().any(|panel| {
+                panel.remote_workspace.is_none()
+                    && horizon_core::receives_named_secrets(panel.kind, panel.ssh_connection.as_ref(), None)
+            })
+    })
+}
+
 impl HorizonApp {
     pub(super) fn activate_persistent_session(&mut self, session: &ResolvedSession) {
         self.release_active_session_lease();
@@ -221,6 +231,7 @@ impl HorizonApp {
 
     pub(super) fn runtime_state_needs_session_bootstrap(runtime_state: &horizon_core::RuntimeState) -> bool {
         runtime_state.needs_agent_binding_bootstrap()
+            || (horizon_core::named_secrets::publish_is_due() && runtime_state_has_local_agent_panel(runtime_state))
     }
 
     pub(super) fn spawn_startup_bootstrap(
@@ -228,6 +239,19 @@ impl HorizonApp {
     ) -> Receiver<StartupBootstrapOutcome> {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
+            let waits_for_secrets = runtime_state_has_local_agent_panel(&runtime_state);
+            if !runtime_state.needs_agent_binding_bootstrap() {
+                if waits_for_secrets {
+                    let _ =
+                        horizon_core::named_secrets::wait_until_published(horizon_core::named_secrets::PUBLISH_BOUND);
+                }
+                let _ = tx.send(StartupBootstrapOutcome::Ready(Box::new(StartupBootstrap {
+                    runtime_state,
+                    session_catalog: AgentSessionCatalog::default(),
+                    runtime_state_changed: false,
+                })));
+                return;
+            }
             let exact_session_ids = runtime_state.exact_session_ids_requiring_validation();
             let needs_live_claude_sessions = runtime_state.needs_agent_binding_bootstrap_for(PanelKind::Claude);
             let bootstrap_catalog = match AgentSessionCatalog::load_for_runtime_state(&runtime_state) {
@@ -270,6 +294,9 @@ impl HorizonApp {
                     },
                 )));
                 return;
+            }
+            if waits_for_secrets {
+                let _ = horizon_core::named_secrets::wait_until_published(horizon_core::named_secrets::PUBLISH_BOUND);
             }
             let _ = tx.send(StartupBootstrapOutcome::Ready(Box::new(StartupBootstrap {
                 runtime_state,

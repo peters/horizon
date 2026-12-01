@@ -67,15 +67,15 @@ impl PanelContent {
     }
 }
 
-#[cfg(test)]
-pub(crate) use self::spawn::launch_command_for_test;
 use self::spawn::spawn_panel;
 #[cfg(test)]
 use self::spawn::{
     AgentLaunchContext, kitty_keyboard_for_kind, platform_default_shell, resolve_launch_command,
     scrollback_limit_for_kind,
 };
-pub use self::spawn::{browser_actor, current_unix_millis};
+pub use self::spawn::{NAMED_SECRETS_LATE_LINE, browser_actor, current_unix_millis, receives_named_secrets};
+#[cfg(test)]
+pub(crate) use self::spawn::{agent_env_for_panel, launch_command_for_test};
 
 const DEFAULT_CELL_WIDTH: u16 = 8;
 const DEFAULT_CELL_HEIGHT: u16 = 17;
