@@ -329,6 +329,7 @@ fn remote_claude_settings_json_is_constant_valid_and_detects_explicit_settings_a
         );
         assert!(crate::machine_watch::WatchedAgentState::from_claim(expected_state).is_some());
     }
+    assert_eq!(hooks["SessionStart"][0]["matcher"].as_str(), Some("startup|clear"));
     assert_eq!(
         hooks["Notification"][0]["matcher"].as_str(),
         Some("permission_prompt|elicitation_dialog")

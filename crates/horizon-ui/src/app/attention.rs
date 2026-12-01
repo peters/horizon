@@ -605,6 +605,9 @@ impl HorizonApp {
     /// across open panels and unattached watched remote `tmux` sessions, or
     /// shows a quiet notice when no agent waits.
     pub(in crate::app) fn go_to_next_attention(&mut self, ctx: &egui::Context) {
+        if self.attention.wake.is_none() {
+            self.attention.wake = Some(ctx.clone());
+        }
         let mut steps: Vec<NextAttentionStep> = self
             .attention_targets()
             .into_iter()

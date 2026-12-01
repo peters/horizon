@@ -539,3 +539,176 @@ fn permanent_refusal_retries_only_once_while_same_ssh_panel_stays_connected() {
         "re-armed retry must also fire at most once while connected"
     );
 }
+
+#[cfg(unix)]
+fn write_concurrent_seen_ssh_script(dir: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let script_path = dir.join("mock-concurrent-seen-ssh.sh");
+    let d = dir.display();
+    std::fs::write(
+        &script_path,
+        format!(
+            r#"#!/bin/sh
+cat >/dev/null
+emit() {{
+  printf 'HZ\t1\nS\tsession-a\nS\tsession-b\nS\tsession-c\nS\tsession-tick\n'
+  printf 'P\t%%0\tsession-a\tclaude\t/workspace/a\t\t%s\n' "$1"
+  printf 'P\t%%1\tsession-b\tclaude\t/workspace/b\t\t%s\n' "$2"
+  printf 'P\t%%2\tsession-c\tclaude\t/workspace/c\t\t%s\n' "$3"
+  printf 'P\t%%3\tsession-tick\tclaude\t/workspace/t\t\t%s\nZ\n' "$4"
+}}
+emit working working working working
+emit done working done working
+while [ ! -f '{d}/b_needs_1' ]; do sleep 0.02; done
+emit done blocked done working
+while [ ! -f '{d}/unfocused_1' ]; do sleep 0.02; done
+emit done blocked done idle
+while [ ! -f '{d}/b_working' ]; do sleep 0.02; done
+emit done working done working
+while [ ! -f '{d}/b_needs_2' ]; do sleep 0.02; done
+emit done blocked done working
+while [ ! -f '{d}/unfocused_2' ]; do sleep 0.02; done
+emit done blocked done idle
+exec sleep 30
+"#
+        ),
+    )
+    .expect("write concurrent seen script");
+    std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    script_path
+}
+
+#[cfg(unix)]
+fn watched_state(watch: &MachineWatch, session: &str) -> Option<WatchedAgentState> {
+    watch
+        .snapshot()
+        .sessions("gpu-box")
+        .iter()
+        .find(|s| s.name == session)
+        .and_then(|s| s.agent.as_ref())
+        .map(|a| a.state)
+}
+
+#[cfg(unix)]
+fn assert_no_stale_unfocused_notice(
+    app: &mut crate::app::HorizonApp,
+    ctx: &egui::Context,
+    watch: &MachineWatch,
+    gate: &std::path::Path,
+    sink: &RecordingSink,
+    flush_at: Instant,
+) {
+    std::fs::write(gate, b"1").expect("gate");
+    wait_until("tick session Idle", || {
+        watched_state(watch, "session-tick") == Some(WatchedAgentState::Idle)
+    });
+    let unfocused = RawInput {
+        focused: false,
+        time: Some(ctx.input(|i| i.time)),
+        ..RawInput::default()
+    };
+    let _ = ctx.run_logic(&unfocused, |ctx| app.logic_pass(ctx));
+    app.notifications.poll(true, flush_at, ctx);
+    assert_eq!(sink.notices(), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn marking_session_seen_preserves_concurrent_peer_transitions_and_suppresses_stale_notifications() {
+    let (temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+
+    let sink = RecordingSink::default();
+    app.notifications = Notifications::with_sink(Box::new(sink.clone()));
+    let script_path = write_concurrent_seen_ssh_script(temp.path());
+    let watch = Arc::new(MachineWatch::with_program_and_delay(
+        script_path.display().to_string(),
+        |_| Duration::from_millis(20),
+    ));
+    app.machine_watch = MachineWatchController::with_watch(Arc::clone(&watch));
+    let _ = run_app_frame_with_input(&ctx, &mut app, raw_input([1200.0, 800.0], None));
+    app.remote_hosts_catalog.hosts.push(registered_host("gpu-box"));
+
+    let ws = app.board.create_workspace("main");
+    let local_panel = app
+        .board
+        .create_panel(
+            horizon_core::PanelOptions {
+                kind: PanelKind::Device,
+                command: Some("127.0.0.1:5900".to_owned()),
+                ..horizon_core::PanelOptions::default()
+            },
+            ws,
+        )
+        .expect("local panel");
+    let panel_a = app
+        .open_watched_machine_session("gpu-box", "session-a", &ctx)
+        .expect("attach session-a");
+    app.board.focus(local_panel);
+    app.poll_machine_watch(&ctx);
+
+    wait_until("initial Done/Working snapshot", || {
+        watched_state(&watch, "session-a") == Some(WatchedAgentState::Done)
+    });
+    app.poll_machine_watch(&ctx);
+    assert_eq!(
+        app.panel_attention_of(app.board.panel(panel_a).expect("panel_a")),
+        horizon_core::Attention::Done
+    );
+
+    // 1. `session-b` transitions Working -> NeedsYou right before `note_panel_attention_look(panel_a)`.
+    std::fs::write(temp.path().join("b_needs_1"), b"1").expect("b_needs_1");
+    wait_until("session-b NeedsYou #1", || {
+        watched_state(&watch, "session-b") == Some(WatchedAgentState::NeedsYou)
+    });
+    app.note_panel_attention_look(panel_a);
+    assert_eq!(
+        app.panel_attention_of(app.board.panel(panel_a).expect("panel_a")),
+        horizon_core::Attention::Idle
+    );
+    let waiting_b = app
+        .unattached_waiting_machine_sessions()
+        .into_iter()
+        .find(|s| s.session == "session-b")
+        .expect("session-b waiting");
+    assert_eq!(waiting_b.attention, horizon_core::Attention::NeedsYou);
+    assert!(waiting_b.since_millis > 0);
+
+    let flush_1 = Instant::now() + horizon_core::notify::GROUP + Duration::from_millis(50);
+    assert_no_stale_unfocused_notice(&mut app, &ctx, &watch, &temp.path().join("unfocused_1"), &sink, flush_1);
+
+    // 2. Re-arm `session-b` to Working, then transition Working -> NeedsYou right before `open_watched_machine_session`.
+    std::fs::write(temp.path().join("b_working"), b"1").expect("b_working");
+    wait_until("session-b Working", || {
+        watched_state(&watch, "session-b") == Some(WatchedAgentState::Working)
+    });
+    let focused = RawInput {
+        focused: true,
+        time: Some(ctx.input(|i| i.time)),
+        ..RawInput::default()
+    };
+    let _ = ctx.run_logic(&focused, |ctx| app.poll_machine_watch(ctx));
+
+    std::fs::write(temp.path().join("b_needs_2"), b"1").expect("b_needs_2");
+    wait_until("session-b NeedsYou #2", || {
+        watched_state(&watch, "session-b") == Some(WatchedAgentState::NeedsYou)
+    });
+    let panel_c = app
+        .open_watched_machine_session("gpu-box", "session-c", &ctx)
+        .expect("attach session-c");
+    assert_eq!(
+        app.panel_attention_of(app.board.panel(panel_c).expect("panel_c")),
+        horizon_core::Attention::Idle
+    );
+    let waiting_b_2 = app
+        .unattached_waiting_machine_sessions()
+        .into_iter()
+        .find(|s| s.session == "session-b")
+        .expect("session-b waiting");
+    assert!(waiting_b_2.since_millis > 0);
+
+    let flush_2 = flush_1 + horizon_core::notify::SPACING + horizon_core::notify::GROUP + Duration::from_millis(50);
+    assert_no_stale_unfocused_notice(&mut app, &ctx, &watch, &temp.path().join("unfocused_2"), &sink, flush_2);
+}

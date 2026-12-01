@@ -39,7 +39,7 @@ macro_rules! claude_tmux_state_hook {
 /// machine and interpolates no machine or user input.
 pub const REMOTE_CLAUDE_SETTINGS_JSON: &str = concat!(
     r#"{"hooks":{"#,
-    r#""SessionStart":[{"hooks":["#,
+    r#""SessionStart":[{"matcher":"startup|clear","hooks":["#,
     claude_tmux_state_hook!("idle"),
     r#"]}],"#,
     r#""UserPromptSubmit":[{"hooks":["#,

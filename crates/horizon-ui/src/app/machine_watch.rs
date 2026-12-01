@@ -162,7 +162,7 @@ pub(in crate::app) struct MachineWatchController {
     retried_refusals: BTreeSet<String>,
     reconciled: Option<u64>,
     programs: Option<u64>,
-    wake_installed: bool,
+    wake_ctx: Option<Context>,
     worker: Option<ReconcileWorker>,
 }
 
@@ -182,8 +182,18 @@ impl MachineWatchController {
             retried_refusals: BTreeSet::new(),
             reconciled: None,
             programs: None,
-            wake_installed: false,
+            wake_ctx: None,
             worker: None,
+        }
+    }
+
+    fn install_wake(&mut self, ctx: &Context) {
+        if self.wake_ctx.is_none() {
+            let wake_ctx = ctx.clone();
+            self.watch.set_on_change(Arc::new(move || {
+                wake_ctx.request_repaint();
+            }));
+            self.wake_ctx = Some(ctx.clone());
         }
     }
 
@@ -225,13 +235,7 @@ impl HorizonApp {
     /// unfocused desktop notifications for attached and unattached watched
     /// agent transitions.
     pub(in crate::app) fn poll_machine_watch(&mut self, ctx: &Context) {
-        if !self.machine_watch.wake_installed {
-            let wake_ctx = ctx.clone();
-            self.machine_watch.watch.set_on_change(Arc::new(move || {
-                wake_ctx.request_repaint();
-            }));
-            self.machine_watch.wake_installed = true;
-        }
+        self.machine_watch.install_wake(ctx);
 
         self.sync_machine_watch_programs();
         self.reconcile_machine_watch();
@@ -246,19 +250,24 @@ impl HorizonApp {
             }
         }
 
-        if self.machine_watch.snapshot.version != next.version {
-            let transitions = self.machine_agent_transitions(&next);
-            if !transitions.attached.is_empty() {
-                self.note_attention_changes(transitions.attached, ctx);
-            }
-            if !transitions.unattached.is_empty() {
-                self.note_panel_changes(transitions.unattached, ctx);
-            }
-            self.machine_watch.snapshot = next;
-            self.attention.bump_version();
-            ctx.request_repaint();
-        }
+        self.consume_watch_snapshot(next, ctx);
         self.retry_refused_machines_after_ssh_connect();
+    }
+
+    fn consume_watch_snapshot(&mut self, next: Arc<MachineWatchSnapshot>, ctx: &Context) {
+        if self.machine_watch.snapshot.version == next.version {
+            return;
+        }
+        let transitions = self.machine_agent_transitions(&next);
+        if !transitions.attached.is_empty() {
+            self.note_attention_changes(transitions.attached, ctx);
+        }
+        if !transitions.unattached.is_empty() {
+            self.note_panel_changes(transitions.unattached, ctx);
+        }
+        self.machine_watch.snapshot = next;
+        self.attention.bump_version();
+        ctx.request_repaint();
     }
 
     /// Return the watched remote agent [`Attention`] and transition timestamp of
@@ -328,38 +337,30 @@ impl HorizonApp {
         else {
             return false;
         };
-        self.mark_watched_session_seen(&machine, &session)
+        let wake = self
+            .machine_watch
+            .wake_ctx
+            .clone()
+            .or_else(|| self.attention.wake_context().cloned());
+        self.mark_watched_session_seen(&machine, &session, wake.as_ref())
     }
 
-    fn mark_watched_session_seen(&mut self, machine_name: &str, session_name: &str) -> bool {
+    fn mark_watched_session_seen(&mut self, machine_name: &str, session_name: &str, ctx: Option<&Context>) -> bool {
+        if let Some(ctx) = ctx {
+            self.machine_watch.install_wake(ctx);
+        }
         let current = self.machine_watch.watch.snapshot();
         let canonical = canonical_machine_name(&current, machine_name);
-        if !self.machine_watch.watch.mark_session_seen(&canonical, session_name) {
-            return false;
+        let changed = self.machine_watch.watch.mark_session_seen(&canonical, session_name);
+        let next = if changed {
+            self.machine_watch.watch.snapshot()
+        } else {
+            current
+        };
+        if let Some(ctx) = ctx {
+            self.consume_watch_snapshot(next, ctx);
         }
-        let next = self.machine_watch.watch.snapshot();
-        let now_millis = current_unix_millis();
-        if let Some(agent_state) = next
-            .sessions(&canonical)
-            .iter()
-            .find(|session| session.name == session_name)
-            .and_then(|session| session.agent.as_ref())
-            .map(|agent| agent.state)
-        {
-            self.machine_watch.last_agent_states.insert(
-                (canonical, session_name.to_owned()),
-                ObservedRemoteAgent {
-                    state: agent_state,
-                    since_millis: now_millis,
-                },
-            );
-        }
-        self.machine_watch.snapshot = next;
-        self.attention.bump_version();
-        if let Some(wake) = self.attention.wake_context() {
-            wake.request_repaint();
-        }
-        true
+        changed
     }
 
     fn retry_refused_machines_after_ssh_connect(&mut self) {
@@ -420,7 +421,7 @@ impl HorizonApp {
             return None;
         };
 
-        let _ = self.mark_watched_session_seen(machine_name, &valid_session);
+        let _ = self.mark_watched_session_seen(machine_name, &valid_session, Some(ctx));
 
         if let Some(existing) = self.find_attached_machine_session_panel(machine_name, &valid_session) {
             self.board.focus(existing);
