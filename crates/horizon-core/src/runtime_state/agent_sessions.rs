@@ -880,5 +880,96 @@ fn non_empty_text(text: &str) -> Option<String> {
     }
 }
 
+impl AgentSessionCatalog {
+    pub(crate) fn read_codex_git_facts_in_home(
+        home: &Path,
+        session_ids: &[&str],
+    ) -> HashMap<String, codex::CodexSessionGitLookup> {
+        codex::read_session_git_facts(home, session_ids)
+    }
+
+    pub(crate) fn find_session_transcript_in_home(home: &Path, kind: PanelKind, session_id: &str) -> Option<PathBuf> {
+        if saved_session_deletion_pending(kind, session_id) {
+            return None;
+        }
+        find_session_transcript_in_home(home, kind, session_id)
+    }
+}
+
+fn find_session_transcript_in_home(home: &Path, kind: PanelKind, session_id: &str) -> Option<PathBuf> {
+    match kind {
+        PanelKind::Claude => {
+            let projects_dir = home.join(".claude/projects");
+            if !projects_dir.is_dir() {
+                return None;
+            }
+            let unavailable = deletion::retained_claude_recovery_exclusions(&projects_dir).ok()?;
+            if unavailable.session_ids.contains(session_id) {
+                return None;
+            }
+            let mut files = Vec::new();
+            collect_claude_project_files(&projects_dir, &unavailable.artifact_directories, &mut files).ok()?;
+            files
+                .into_iter()
+                .filter(|(path, _)| path.file_stem().and_then(std::ffi::OsStr::to_str) == Some(session_id))
+                .max_by_key(|(_, updated_at)| *updated_at)
+                .map(|(path, _)| path)
+        }
+        PanelKind::Pi => {
+            let sessions_dir = home.join(".pi/agent/sessions");
+            if !sessions_dir.is_dir() {
+                return None;
+            }
+            let mut files = Vec::new();
+            collect_pi_session_files(&sessions_dir, &mut files);
+            files.sort_by_key(|(_, updated_at)| Reverse(*updated_at));
+            files.truncate(super::MAX_PI_SESSION_FILES);
+            for (path, _) in files {
+                if path.file_stem().and_then(std::ffi::OsStr::to_str) == Some(session_id)
+                    || pi_file_matches_session(&path, session_id)
+                {
+                    return Some(path);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn pi_file_matches_session(path: &Path, expected_id: &str) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.file_type().is_file() {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut reader = BufReader::new(file.take(64 * 1024));
+    let mut buf = Vec::new();
+    for _ in 0..8 {
+        buf.clear();
+        if reader.read_until(b'\n', &mut buf).ok().is_none_or(|n| n == 0) {
+            break;
+        }
+        let line = String::from_utf8_lossy(&buf);
+        let Ok(val) = serde_json::from_str::<Value>(line.trim_end_matches(['\r', '\n'])) else {
+            continue;
+        };
+        if val.get("recordType").is_some_and(Value::is_string)
+            || (val.get("type").and_then(Value::as_str) == Some("session")
+                && string_field(&val, &["parentSession", "parent_session"]).is_some_and(|p| !p.is_empty()))
+        {
+            return false;
+        }
+        if let Some(found) = extract_pi_session_id(&val) {
+            return found == expected_id;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests;

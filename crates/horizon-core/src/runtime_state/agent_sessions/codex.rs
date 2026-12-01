@@ -517,5 +517,94 @@ fn parse_thread_source(source: &str) -> CodexThreadSource {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CodexSessionGitLookup {
+    pub db_facts: crate::agent_work::RawSessionGitFacts,
+    pub rollout_path: Option<PathBuf>,
+}
+
+pub(super) fn read_session_git_facts(home: &Path, session_ids: &[&str]) -> HashMap<String, CodexSessionGitLookup> {
+    let mut out = HashMap::new();
+    if session_ids.is_empty() {
+        return out;
+    }
+    let Some(sqlite_path) = crate::local_store::codex_db_path_in(&home.join(".codex")) else {
+        return out;
+    };
+    let Ok(connection) = open_read_only_sqlite(&sqlite_path) else {
+        return out;
+    };
+    let cols = thread_columns(&connection);
+    let col = |name: &'static str| if cols.contains(name) { name } else { "NULL" };
+    let sql = format!(
+        "SELECT rollout_path, source, {}, {}, {}, {} FROM threads WHERE id = ?1 AND archived = 0",
+        col("git_branch"),
+        col("pr_number"),
+        col("pr_url"),
+        col("pull_request"),
+    );
+    let Ok(mut stmt) = connection.prepare(&sql) else {
+        return out;
+    };
+    for &session_id in session_ids {
+        if let Some(lookup) = query_codex_thread_row(&mut stmt, session_id) {
+            out.insert(session_id.to_owned(), lookup);
+        }
+    }
+    out
+}
+
+fn query_codex_thread_row(stmt: &mut rusqlite::Statement<'_>, session_id: &str) -> Option<CodexSessionGitLookup> {
+    let mut rows = stmt.query(params![session_id]).ok()?;
+    let row = rows.next().ok()??;
+    let source = parse_thread_source(&row.get::<_, String>(1).ok()?);
+    if source.malformed || source.is_parent_controlled {
+        return None;
+    }
+    let branch = row
+        .get::<_, String>(2)
+        .ok()
+        .and_then(|v| crate::agent_work::clean_branch_name(&v));
+    let pr = [3, 4, 5]
+        .into_iter()
+        .find_map(|i| sqlite_pr_value(row, i))
+        .map(|num| (num, branch.clone()));
+    let rollout_path = row
+        .get::<_, String>(0)
+        .ok()
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from);
+    (branch.is_some() || pr.is_some() || rollout_path.is_some()).then_some(CodexSessionGitLookup {
+        db_facts: crate::agent_work::RawSessionGitFacts {
+            branch,
+            pull_request: pr,
+        },
+        rollout_path,
+    })
+}
+
+fn thread_columns(connection: &Connection) -> HashSet<String> {
+    let Ok(mut stmt) = connection.prepare("PRAGMA table_info(threads)") else {
+        return HashSet::new();
+    };
+    let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(1)) else {
+        return HashSet::new();
+    };
+    rows.flatten().collect()
+}
+
+fn sqlite_pr_value(row: &Row<'_>, idx: usize) -> Option<u64> {
+    if let Ok(num) = row.get::<_, i64>(idx)
+        && let Ok(pos) = u64::try_from(num)
+    {
+        return (1..=crate::agent_work::MAX_PULL_REQUEST_NUMBER)
+            .contains(&pos)
+            .then_some(pos);
+    }
+    row.get::<_, String>(idx)
+        .ok()
+        .and_then(|s| crate::agent_work::parse_pull_request_str(&s))
+}
+
 #[cfg(test)]
 mod tests;

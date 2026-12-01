@@ -297,6 +297,7 @@ impl HorizonApp {
                 continue;
             }
             panel.workspace_id.hash(&mut hasher);
+            panel.launch_cwd.hash(&mut hasher);
             panel.title.hash(&mut hasher);
             panel.name_is_custom().hash(&mut hasher);
             panel.terminal_title.hash(&mut hasher);
@@ -315,6 +316,12 @@ impl HorizonApp {
     fn collect_open_thread_inputs(&self) -> Vec<OpenThreadInput> {
         let mut inputs =
             open_thread_inputs_from_board(&self.board, self.attention.board(), &self.template_config.presets);
+        for input in &mut inputs {
+            if let Some(facts) = self.attention.git_facts(&input.panel.local_id) {
+                input.branch.clone_from(&facts.branch);
+                input.pull_request.clone_from(&facts.pull_request);
+            }
+        }
         for panel in &self.board.panels {
             if !panel.visible || panel.transient || panel.kind != horizon_core::PanelKind::Ssh {
                 continue;
@@ -1260,6 +1267,102 @@ mod tests {
             a.sidebar_chrome.threads.list().not_open_count == 3
         });
         assert!(has_not_open_title(&app, "Open then closed"));
+        end_board_programs(&mut app);
+    }
+
+    fn set_git_head_branch(repo: &Path, branch: &str) {
+        std::fs::create_dir_all(repo.join(".git/objects")).expect("git objects");
+        std::fs::create_dir_all(repo.join(".git/refs/heads")).expect("git refs");
+        std::fs::write(repo.join(".git/HEAD"), format!("ref: refs/heads/{branch}\n")).expect("git HEAD");
+    }
+
+    #[test]
+    fn worker_populates_branch_and_pr_on_thread_rows_and_tracks_branch_switches() {
+        let (temp, mut app) = test_app();
+        app.template_config.features.sidebar_view = SidebarView::Threads;
+        let (pr_repo, work_repo) = (temp.path().join("horizon"), temp.path().join("localci"));
+        set_git_head_branch(&pr_repo, "feat/json-plan");
+        set_git_head_branch(&work_repo, "fix/runner-timeout");
+
+        let sid = "00000000-0000-4000-8000-000000000801";
+        let claude_dir = temp.path().join(".claude/projects/-horizon");
+        std::fs::create_dir_all(&claude_dir).expect("claude dir");
+        std::fs::write(
+            claude_dir.join(format!("{sid}.jsonl")),
+            concat!(
+                "{\"type\":\"user\",\"sessionId\":\"00000000-0000-4000-8000-000000000801\",\"gitBranch\":\"feat/json-plan\"}\n",
+                "{\"type\":\"pr-link\",\"prNumber\":142,\"prUrl\":\"https://github.com/peters/horizon/pull/142\"}\n",
+            ),
+        )
+        .expect("transcript");
+
+        let ws_hz = app.board.create_workspace("horizon");
+        app.board.workspace_mut(ws_hz).expect("ws").cwd = Some(pr_repo.clone());
+        let ws_lc = app.board.create_workspace("localci");
+        app.board.workspace_mut(ws_lc).expect("ws").cwd = Some(work_repo);
+
+        let mut pr_opts = live_agent_options("Claude Code", PanelKind::Claude, [80.0, 80.0]);
+        pr_opts.cwd = Some(pr_repo.clone());
+        pr_opts.resume = PanelResume::Session { session_id: sid.into() };
+        pr_opts.command = Some("sh".into());
+        pr_opts.args = vec!["-c".into(), "sleep 30".into()];
+        let p_review = app.board.create_panel(pr_opts, ws_hz).expect("review panel");
+        let review_local = app.board.panel(p_review).expect("panel").local_id.clone();
+
+        let (p_work, work_local) = add_agent(
+            &mut app,
+            ws_lc,
+            PanelKind::Codex,
+            [500.0, 80.0],
+            "Matrix runner timeout",
+        );
+        app.board.focus(p_work);
+
+        let now = horizon_core::current_unix_millis();
+        let mut init = TurnLedger::default();
+        init.session_id = sid.into();
+        init.updated_at_millis = now - 300_000;
+        let attn = app.attention.board_mut_for_test();
+        let _ = attn.observe_ledger(&review_local, &init, now - 300_000);
+        init.apply(&hook_event(sid, "UserPromptSubmit", None), now - 200_000);
+        init.apply(&hook_event(sid, "Stop", None), now - 60_000);
+        let _ = attn.observe_ledger(&review_local, &init, now - 60_000);
+        let _ = attn.observe_working(&work_local, true, false, now - 30_000);
+
+        let ctx = egui::Context::default();
+        let wait_facts = |app: &mut HorizonApp, step: &str, check: &dyn Fn(&HorizonApp) -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !check(app) {
+                app.refresh_attention(&ctx);
+                app.refresh_sidebar_threads(&ctx);
+                assert!(std::time::Instant::now() < deadline, "git facts timeout at {step}");
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+        };
+
+        wait_facts(&mut app, "initial", &|a| {
+            a.attention
+                .git_facts(&review_local)
+                .and_then(|f| f.pull_request.as_deref())
+                == Some("PR #142")
+                && a.attention.git_facts(&work_local).and_then(|f| f.branch.as_deref()) == Some("fix/runner-timeout")
+        });
+        run_sidebar(&ctx, &mut app, Vec::new());
+        let texts = drawn_strings(&run_sidebar(&ctx, &mut app, Vec::new()));
+        assert!(
+            texts.iter().any(|t| t == "PR #142") && texts.iter().any(|t| t == "fix/runner-timeout"),
+            "{texts:?}"
+        );
+
+        set_git_head_branch(&pr_repo, "main");
+        wait_facts(&mut app, "checkout main", &|a| {
+            a.attention.git_facts(&review_local).and_then(|f| f.branch.as_deref()) == Some("main")
+        });
+        let after_texts = drawn_strings(&run_sidebar(&ctx, &mut app, Vec::new()));
+        assert!(
+            !after_texts.iter().any(|t| t == "PR #142") && after_texts.iter().any(|t| t == "main"),
+            "{after_texts:?}"
+        );
         end_board_programs(&mut app);
     }
 }

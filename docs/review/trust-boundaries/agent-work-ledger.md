@@ -62,8 +62,23 @@ untrusted input.
 ## Horizon guarantees
 
 - **Metadata only.** Stored records keep session, prompt, tool IDs, timestamps,
-  `background_tasks` counts, `cwd`, and transcript path, never user prompts,
-  model replies, or tool arguments.
+  `background_tasks` counts, sanitized Git branch names (`MAX_BRANCH_CHARS` is
+  `96`, no control characters or spaces, never detached `HEAD`), positive
+  pull-request numbers (`1..=999_999_999`), `cwd`, and transcript path, never
+  user prompts, model replies, or tool arguments.
+- **Branch and pull-request facts stay sanitized and off the UI thread.**
+  `read_folder_branch` (`crates/horizon-core/src/agent_work/repository.rs`) reads
+  only Git `HEAD` metadata of local workspaces on `AttentionWorker`, and skips
+  remote SSH panels and machine-placed workspaces. `scan_jsonl_git_facts` checks
+  `symlink_metadata` and `File::metadata` for a regular file, caps each poll with
+  `Read::take` to `MAX_JSONL_SCAN_BYTES` (`16_777_216` bytes) and each buffered
+  line to `MAX_JSONL_LINE_BYTES` (`65_536` bytes), advances across oversized
+  multi-poll lines until the next newline, and carries forward the byte offset
+  and seen facts across file growths (resetting if the file identity changes or
+  the file shrinks). Horizon draws branch names and
+  `PR #<number>` labels in egui only and never passes them to a shell or child
+  command. When a folder switches to another branch, Horizon hides a pull
+  request that was recorded on the old branch.
 - **Observation is separate from work continuation.** Every Unix `Claude` launch
   is observed (`WorkLaunch::is_observed`), while automatic handoff preparation,
   shutdown cancellation, and seeded resume prompts run only when

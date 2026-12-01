@@ -1,17 +1,327 @@
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::horizon_home::HorizonHome;
 use crate::panel::current_unix_millis;
-use crate::runtime_state::LiveClaudePanelProbe;
-use crate::{PanelId, PanelKind};
+use crate::runtime_state::{AgentSessionCatalog, LiveClaudePanelProbe};
+use crate::{Board, PanelId, PanelKind};
 
+use super::repository::{
+    JsonlGitScanState, RawSessionGitFacts, ThreadGitFacts, read_folder_branch, resolve_thread_git_facts,
+    scan_jsonl_git_facts,
+};
 use super::{
     ResumePolicy, SuspendRecord, TranscriptSnapshot, TurnLedger, TurnState, WORK_EXECUTABLE_ENV, WORK_KIND_ENV,
     WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore,
 };
+
+const MISSING_TRANSCRIPT_COOLDOWN: Duration = Duration::from_secs(2);
+
+/// Snapshot of one visible local agent panel whose Git branch and pull request
+/// are resolved on the background attention worker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WatchedPanelGitTarget {
+    pub local_id: String,
+    pub kind: PanelKind,
+    pub cwd: Option<PathBuf>,
+    pub session_id: Option<String>,
+    pub work_owner_token: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PathStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+impl PathStamp {
+    fn of(path: &Path) -> Option<Self> {
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        Some(Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+enum CachedTranscriptPath {
+    Found(PathBuf),
+    Missing(Instant),
+}
+
+/// Worker-side cache of transcript and session-store Git metadata keyed by file
+/// modification stamps and byte offsets so unchanged stores are not re-parsed
+/// and growing transcripts scan only newly appended bytes.
+#[derive(Default)]
+pub struct SessionFactsCache {
+    jsonl_facts: HashMap<PathBuf, JsonlGitScanState>,
+    session_paths: HashMap<(PanelKind, String), CachedTranscriptPath>,
+    codex_stamp: Option<(Option<PathStamp>, Option<PathStamp>)>,
+    codex_entries: HashMap<String, (RawSessionGitFacts, Option<PathBuf>)>,
+}
+
+impl SessionFactsCache {
+    fn read_cached_jsonl(&mut self, path: &Path) -> Option<RawSessionGitFacts> {
+        if let Some(state) = self.jsonl_facts.get_mut(path) {
+            let result = scan_jsonl_git_facts(path, state);
+            if result.is_none() {
+                self.jsonl_facts.remove(path);
+            }
+            return result;
+        }
+        if self.jsonl_facts.len() >= 256
+            && let Some(evict) = self.jsonl_facts.keys().next().cloned()
+        {
+            self.jsonl_facts.remove(&evict);
+        }
+        let mut state = JsonlGitScanState::default();
+        let result = scan_jsonl_git_facts(path, &mut state)?;
+        self.jsonl_facts.insert(path.to_path_buf(), state);
+        Some(result)
+    }
+
+    fn read_store_facts(&mut self, home: &Path, kind: PanelKind, session_id: &str) -> RawSessionGitFacts {
+        match kind {
+            PanelKind::Claude | PanelKind::Pi => {
+                let key = (kind, session_id.to_owned());
+                match self.session_paths.get(&key).cloned() {
+                    Some(CachedTranscriptPath::Found(cached_path)) => {
+                        if let Some(facts) = self.read_cached_jsonl(&cached_path) {
+                            return facts;
+                        }
+                        self.session_paths.remove(&key);
+                    }
+                    Some(CachedTranscriptPath::Missing(checked_at))
+                        if checked_at.elapsed() < MISSING_TRANSCRIPT_COOLDOWN =>
+                    {
+                        return RawSessionGitFacts::default();
+                    }
+                    Some(CachedTranscriptPath::Missing(_)) | None => {}
+                }
+                if self.session_paths.len() >= 256 {
+                    self.session_paths.clear();
+                }
+                let Some(found) = AgentSessionCatalog::find_session_transcript_in_home(home, kind, session_id) else {
+                    self.session_paths
+                        .insert(key, CachedTranscriptPath::Missing(Instant::now()));
+                    return RawSessionGitFacts::default();
+                };
+                let facts = self.read_cached_jsonl(&found).unwrap_or_default();
+                self.session_paths.insert(key, CachedTranscriptPath::Found(found));
+                facts
+            }
+            PanelKind::Codex => {
+                let Some((mut facts, rollout_path)) = self.codex_entries.get(session_id).cloned() else {
+                    return RawSessionGitFacts::default();
+                };
+                if let Some(rollout) = rollout_path.as_deref()
+                    && let Some(rollout_facts) = self.read_cached_jsonl(rollout)
+                {
+                    if facts.branch.is_none() {
+                        facts.branch = rollout_facts.branch;
+                    }
+                    if facts.pull_request.is_none() {
+                        let branch = facts.branch.clone();
+                        facts.pull_request = rollout_facts.pull_request.map(|(n, b)| (n, b.or(branch)));
+                    }
+                }
+                facts
+            }
+            _ => RawSessionGitFacts::default(),
+        }
+    }
+
+    fn refresh_codex_batch(&mut self, home: &Path, codex_ids: &[&str]) {
+        if codex_ids.is_empty() {
+            return;
+        }
+        let Some(db_path) = crate::local_store::codex_db_path_in(&home.join(".codex")) else {
+            return;
+        };
+        let mut wal = db_path.as_os_str().to_os_string();
+        wal.push("-wal");
+        let stamp = (PathStamp::of(&db_path), PathStamp::of(Path::new(&wal)));
+        let stamp_changed = self.codex_stamp.as_ref() != Some(&stamp);
+        if stamp_changed {
+            self.codex_entries.clear();
+            self.codex_stamp = Some(stamp);
+        }
+        let missing: Vec<&str> = codex_ids
+            .iter()
+            .copied()
+            .filter(|id| !self.codex_entries.contains_key(*id))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let loaded = AgentSessionCatalog::read_codex_git_facts_in_home(home, &missing);
+        for id in missing {
+            let entry = loaded.get(id).map_or_else(
+                || (RawSessionGitFacts::default(), None),
+                |e| (e.db_facts.clone(), e.rollout_path.clone()),
+            );
+            self.codex_entries.insert(id.to_owned(), entry);
+        }
+    }
+
+    /// Resolves `local_id -> ThreadGitFacts` for `targets` off the UI thread,
+    /// reusing records already read during `poll` so each `WorkStore` file is
+    /// opened at most once per worker pass.
+    #[must_use]
+    pub fn resolve(
+        &mut self,
+        store: &WorkStore,
+        user_home: Option<&Path>,
+        targets: &[WatchedPanelGitTarget],
+        poll: &WatchedAgentPoll,
+    ) -> HashMap<String, ThreadGitFacts> {
+        if targets.is_empty() {
+            return HashMap::new();
+        }
+        let reconciled: HashMap<&str, &str> = poll
+            .sessions
+            .iter()
+            .map(|entry| (entry.local_id.as_str(), entry.session_id.as_str()))
+            .collect();
+        if let Some(home) = user_home {
+            let codex_ids: Vec<&str> = targets
+                .iter()
+                .filter(|t| t.kind == PanelKind::Codex)
+                .filter_map(|t| {
+                    reconciled
+                        .get(t.local_id.as_str())
+                        .copied()
+                        .or(t.session_id.as_deref())
+                        .filter(|sid| valid_observed_session_id(PanelKind::Codex, sid))
+                })
+                .collect();
+            self.refresh_codex_batch(home, &codex_ids);
+        }
+
+        let mut folder_branches: HashMap<PathBuf, Option<String>> = HashMap::new();
+        let mut resolved_map = HashMap::with_capacity(targets.len());
+        for target in targets {
+            let sid = reconciled
+                .get(target.local_id.as_str())
+                .copied()
+                .or(target.session_id.as_deref())
+                .filter(|s| valid_observed_session_id(target.kind, s));
+            let owned_record = polled_owned_record(store, target, sid, poll);
+            let effective_cwd = owned_record
+                .as_ref()
+                .map(|r| &r.cwd)
+                .filter(|p| p.is_absolute() && !p.as_os_str().is_empty())
+                .or(target.cwd.as_ref());
+            let folder_branch = effective_cwd.and_then(|cwd| {
+                folder_branches
+                    .entry(cwd.clone())
+                    .or_insert_with(|| read_folder_branch(cwd))
+                    .clone()
+            });
+            let ledger_facts = owned_record
+                .as_ref()
+                .map_or_else(RawSessionGitFacts::default, |r| r.ledger.git_facts());
+            let session_facts = self.resolve_session_facts(user_home, target.kind, sid, owned_record.as_ref());
+            let facts = resolve_thread_git_facts(folder_branch.as_deref(), &ledger_facts, &session_facts);
+            if facts.branch.is_some() || facts.pull_request.is_some() {
+                resolved_map.insert(target.local_id.clone(), facts);
+            }
+        }
+        resolved_map
+    }
+
+    fn resolve_session_facts(
+        &mut self,
+        user_home: Option<&Path>,
+        kind: PanelKind,
+        sid: Option<&str>,
+        owned_record: Option<&PolledWorkContext>,
+    ) -> RawSessionGitFacts {
+        let direct = owned_record
+            .filter(|r| !r.transcript_path.as_os_str().is_empty())
+            .and_then(|r| self.read_cached_jsonl(&r.transcript_path));
+        let had_direct_transcript = direct.is_some();
+        let mut session_facts = direct.unwrap_or_default();
+        let needs_store = kind == PanelKind::Codex || !had_direct_transcript;
+        if needs_store
+            && (session_facts.branch.is_none() || session_facts.pull_request.is_none())
+            && let (Some(home), Some(sid)) = (user_home, sid)
+        {
+            let from_store = self.read_store_facts(home, kind, sid);
+            if session_facts.branch.is_none() {
+                session_facts.branch = from_store.branch;
+            }
+            if session_facts.pull_request.is_none() {
+                session_facts.pull_request = from_store.pull_request;
+            }
+        }
+        session_facts
+    }
+}
+
+fn polled_owned_record(
+    store: &WorkStore,
+    target: &WatchedPanelGitTarget,
+    sid: Option<&str>,
+    poll: &WatchedAgentPoll,
+) -> Option<PolledWorkContext> {
+    let record = match poll.work_contexts.get(&target.local_id) {
+        Some(already_polled) => already_polled.clone(),
+        None => store
+            .read_report(&target.local_id)
+            .ok()
+            .flatten()
+            .map(|r| PolledWorkContext {
+                kind: r.kind,
+                owner_token: r.owner_token,
+                cwd: r.cwd,
+                transcript_path: r.transcript_path,
+                ledger: r.ledger,
+            }),
+    };
+    record.filter(|record| {
+        record.kind == target.kind
+            && (target.work_owner_token.as_deref() == Some(record.owner_token.as_str())
+                || (target.work_owner_token.is_none()
+                    && !record.ledger.session_id.is_empty()
+                    && sid == Some(record.ledger.session_id.as_str())))
+    })
+}
+
+/// Snapshots visible local agent panels on `board` without performing file or
+/// process I/O. Remote SSH panels and machine-placed workspaces are skipped.
+#[must_use]
+pub fn watched_panel_git_targets(board: &Board) -> Vec<WatchedPanelGitTarget> {
+    board
+        .panels
+        .iter()
+        .filter(|panel| {
+            panel.visible
+                && !panel.transient
+                && panel.kind.is_agent()
+                && panel.ssh_connection.is_none()
+                && panel.remote_workspace().is_none()
+        })
+        .filter_map(|panel| {
+            let workspace = board.workspace(panel.workspace_id)?;
+            if !workspace.place.is_local() {
+                return None;
+            }
+            let cwd = panel.launch_cwd.clone().or_else(|| workspace.cwd.clone());
+            Some(WatchedPanelGitTarget {
+                local_id: panel.local_id.clone(),
+                kind: panel.kind,
+                cwd,
+                session_id: panel.session_id().map(str::to_owned),
+                work_owner_token: panel.work_owner_token().map(str::to_owned),
+            })
+        })
+        .collect()
+}
 
 /// Snapshot of one live agent panel sent to background attention or shutdown workers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,11 +345,22 @@ pub struct ReconciledPanelSession {
     pub from_live_process: bool,
 }
 
+/// Work-record fields retained from one `WorkStore::read_report` pass.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolledWorkContext {
+    pub kind: PanelKind,
+    pub owner_token: String,
+    pub cwd: PathBuf,
+    pub transcript_path: PathBuf,
+    pub ledger: TurnLedger,
+}
+
 /// Combined result of one off-UI-thread `WorkStore` and live-PID registry poll.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WatchedAgentPoll {
     pub entries: Vec<(PanelId, String, Option<TurnLedger>)>,
     pub raw_records: Vec<(String, Option<(String, TurnLedger)>)>,
+    pub work_contexts: HashMap<String, Option<PolledWorkContext>>,
     pub sessions: Vec<ReconciledPanelSession>,
     pub foreign_claude_sessions: HashSet<String>,
 }
@@ -94,6 +415,7 @@ pub fn poll_watched_agent_panels(
 
     let mut entries = Vec::with_capacity(panels.len());
     let mut raw_records = Vec::with_capacity(panels.len());
+    let mut work_contexts = HashMap::with_capacity(panels.len());
     let mut sessions = Vec::new();
     for panel in panels {
         let live_sid = live_by_local_id
@@ -103,11 +425,18 @@ pub fn poll_watched_agent_panels(
             let _ = store.reconcile_live_session(&panel.local_id, panel.kind, owner_token, live_sid, now_millis);
         }
 
-        let record = store
-            .read_report(&panel.local_id)
-            .ok()
-            .flatten()
-            .map(|record| (record.owner_token, record.ledger));
+        let stored = store.read_report(&panel.local_id).ok().flatten();
+        work_contexts.insert(
+            panel.local_id.clone(),
+            stored.as_ref().map(|r| PolledWorkContext {
+                kind: r.kind,
+                owner_token: r.owner_token.clone(),
+                cwd: r.cwd.clone(),
+                transcript_path: r.transcript_path.clone(),
+                ledger: r.ledger.clone(),
+            }),
+        );
+        let record = stored.map(|record| (record.owner_token, record.ledger));
         let ledger = record.as_ref().map(|(_, ledger)| ledger.clone());
 
         if let Some(live_sid) = live_sid {
@@ -154,6 +483,7 @@ pub fn poll_watched_agent_panels(
     WatchedAgentPoll {
         entries,
         raw_records,
+        work_contexts,
         sessions,
         foreign_claude_sessions: live_snapshot.foreign_session_ids,
     }
@@ -517,5 +847,137 @@ mod tests {
     #[test]
     fn plugin_path_is_always_shell_quoted() {
         assert_eq!(quote_argument("a;'b"), "'a;'\\''b'");
+    }
+
+    fn init_git_repo_on_branch(repo_dir: &Path, branch: &str) -> (git2::Repository, git2::Oid) {
+        let mut init_opts = git2::RepositoryInitOptions::new();
+        init_opts.initial_head(branch);
+        let repo = git2::Repository::init_opts(repo_dir, &init_opts).expect("git init");
+        std::fs::write(repo_dir.join("a"), "1\n").expect("write");
+        let oid = {
+            let mut idx = repo.index().expect("idx");
+            idx.add_path(Path::new("a")).expect("add");
+            idx.write().expect("write");
+            let tree = repo.find_tree(idx.write_tree().expect("tree")).expect("tree");
+            let sig = git2::Signature::now("Test", "t@example.invalid").expect("sig");
+            repo.commit(Some("HEAD"), &sig, &sig, "c1", &tree, &[]).expect("commit")
+        };
+        (repo, oid)
+    }
+
+    fn seed_store_fixtures(home: &Path, claude_sid: &str, codex_sid: &str, pi_sid: &str) {
+        let write = |rel: &str, body: &str| {
+            let full = home.join(rel);
+            std::fs::create_dir_all(full.parent().expect("parent")).expect("dir");
+            std::fs::write(full, body).expect("write");
+        };
+        write(
+            &format!(".claude/projects/-repo/{claude_sid}.jsonl"),
+            "{\"type\":\"user\",\"sessionId\":\"00000000-0000-4000-8000-000000000201\",\"gitBranch\":\"feat/pr-142\"}\n{\"type\":\"pr-link\",\"prNumber\":142}\n",
+        );
+        write(
+            ".codex/rollout.jsonl",
+            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"00000000-0000-4000-8000-000000000202\",\"git\":{\"branch\":\"fix/runner-timeout\",\"prUrl\":\"https://github.com/peters/horizon/pull/155\"}}}\n",
+        );
+        let rollout = home.join(".codex/rollout.jsonl");
+        let conn = rusqlite::Connection::open(home.join(".codex/state_5.sqlite")).expect("sqlite");
+        conn.execute_batch("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL, cwd TEXT NOT NULL, updated_at INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);").expect("schema");
+        conn.execute(
+            "INSERT INTO threads VALUES (?1, ?2, 'cli', 'Matrix timeout', '/tmp/lc', 100, 0)",
+            rusqlite::params![codex_sid, rollout.display().to_string()],
+        )
+        .expect("insert");
+        write(
+            ".pi/agent/sessions/proj/2026_conv.jsonl",
+            &format!("{{\"type\":\"session\",\"id\":\"{pi_sid}\",\"gitBranch\":\"refactor/dock\",\"prNumber\":88}}\n"),
+        );
+    }
+
+    #[test]
+    fn session_facts_cache_resolves_claude_codex_pi_and_live_git_branches() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let home = dir.path().join("home");
+        let store = WorkStore::new(&dir.path().join(".horizon"));
+
+        let repo_dir = dir.path().join("repo");
+        let (repo, oid) = init_git_repo_on_branch(&repo_dir, "feat/pr-142");
+        let commit = repo.find_commit(oid).expect("commit");
+
+        let (claude_sid, codex_sid, pi_sid) = (
+            "00000000-0000-4000-8000-000000000201",
+            "00000000-0000-4000-8000-000000000202",
+            "00000000-0000-4000-8000-000000000203",
+        );
+        seed_store_fixtures(&home, claude_sid, codex_sid, pi_sid);
+
+        let mk_target = |id: &str, kind: PanelKind, cwd: Option<PathBuf>, sid: &str| WatchedPanelGitTarget {
+            local_id: id.into(),
+            kind,
+            cwd,
+            session_id: Some(sid.into()),
+            work_owner_token: None,
+        };
+        let mk_facts = |branch: &str, pr: Option<&str>| ThreadGitFacts {
+            branch: Some(branch.into()),
+            pull_request: pr.map(str::to_owned),
+        };
+        let targets = vec![
+            mk_target("p-claude", PanelKind::Claude, Some(repo_dir.clone()), claude_sid),
+            mk_target("p-codex", PanelKind::Codex, None, codex_sid),
+            mk_target("p-pi", PanelKind::Pi, None, pi_sid),
+        ];
+
+        let mut cache = SessionFactsCache::default();
+        let empty_poll = WatchedAgentPoll::default();
+        let first = cache.resolve(&store, Some(&home), &targets, &empty_poll);
+        assert_eq!(first.get("p-claude"), Some(&mk_facts("feat/pr-142", Some("PR #142"))));
+        assert_eq!(
+            first.get("p-codex"),
+            Some(&mk_facts("fix/runner-timeout", Some("PR #155")))
+        );
+        assert_eq!(first.get("p-pi"), Some(&mk_facts("refactor/dock", Some("PR #88"))));
+
+        repo.branch("main", &commit, false).expect("main branch");
+        repo.set_head("refs/heads/main").expect("checkout main");
+        {
+            use std::io::Write as _;
+            let mut rollout_file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(home.join(".codex/rollout.jsonl"))
+                .expect("open rollout");
+            writeln!(rollout_file, "{{\"type\":\"pr-link\",\"prNumber\":160}}").expect("append rollout");
+        }
+        let after_checkout = cache.resolve(&store, Some(&home), &targets, &empty_poll);
+        assert_eq!(after_checkout.get("p-claude"), Some(&mk_facts("main", None)));
+        assert_eq!(
+            after_checkout.get("p-codex"),
+            Some(&mk_facts("fix/runner-timeout", Some("PR #160")))
+        );
+
+        repo.set_head("refs/heads/feat/pr-142").expect("checkout feat");
+        let claude_tx = home.join(format!(".claude/projects/-repo/{claude_sid}.jsonl"));
+        let mut appended = std::fs::read_to_string(&claude_tx).expect("read claude tx");
+        let filler = "x".repeat(1024);
+        for seq in 0..96 {
+            let _ = std::fmt::Write::write_fmt(
+                &mut appended,
+                format_args!("{{\"type\":\"tool_result\",\"seq\":{seq},\"out\":\"{filler}\"}}\n"),
+            );
+        }
+        std::fs::write(&claude_tx, &appended).expect("append >64 KiB");
+        assert!(appended.len() > 96 * 1024);
+        let expected_pr = mk_facts("feat/pr-142", Some("PR #142"));
+        assert_eq!(
+            cache
+                .resolve(&store, Some(&home), &targets, &empty_poll)
+                .get("p-claude"),
+            Some(&expected_pr)
+        );
+        assert_eq!(
+            SessionFactsCache::default()
+                .resolve(&store, Some(&home), &targets, &empty_poll)
+                .get("p-claude"),
+            Some(&expected_pr)
+        );
     }
 }
