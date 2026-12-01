@@ -9,9 +9,31 @@ use super::super::canvas_drag::canvas_drag_delta;
 use super::super::canvas_scroll::{
     ScrollTarget, WheelStep, canvas_zoom_delta, reset_canvas_scroll, route_canvas_scroll,
 };
+use super::super::panels::{PanelScreenGeometry, panel_layer_salt};
 use super::super::shortcuts::shortcut_pressed;
 use super::super::{CanvasPanSpaceKeyState, HorizonApp};
 use super::support::fullscreen_panel_is_renderable;
+
+// These layers are covered by current dialog state, never their retained hit map.
+fn is_state_owned_dialog_layer(id: egui::Id) -> bool {
+    [
+        "palette_backdrop",
+        "palette_modal",
+        "remote_hosts_backdrop",
+        "remote_hosts_modal",
+        "session_manager_backdrop",
+        "session_manager_modal",
+        "ssh_upload_backdrop",
+        "ssh_upload_modal",
+    ]
+    .into_iter()
+    .any(|name| id == egui::Id::unique(name))
+        || ["dir_picker", "ssh_upload_destination_picker"].into_iter().any(|name| {
+            ["backdrop", "modal"]
+                .into_iter()
+                .any(|part| id == egui::Id::unique((name, part)))
+        })
+}
 
 impl CanvasPanSpaceKeyState {
     fn filter_terminal_events(
@@ -163,6 +185,137 @@ impl HorizonApp {
         }
     }
 
+    /// The panel under the pointer that zooms its own content, ignoring
+    /// anything covered by a fixed overlay. Panels are resolved with the
+    /// paint order the current viewport's renderer will use, so an overlapping
+    /// panel on top keeps the gesture, and the rectangle is the panel body the
+    /// widget itself tests.
+    pub(in crate::app) fn zoom_gesture_panel(
+        &self,
+        ctx: &Context,
+        visible_workspace: Option<WorkspaceId>,
+        panel_geometry: &[(PanelId, PanelScreenGeometry)],
+        pointer: Option<egui::Pos2>,
+    ) -> Option<PanelId> {
+        let pointer = pointer?;
+        // Fixed overlays paint above every panel: a pinch on the minimap or
+        // the settings panel must not reach the panel behind it. Only the
+        // overlays this viewport actually paints count.
+        if self
+            .overlay_exclusion_zones_for(ctx, visible_workspace)
+            .contains(pointer)
+            || ctx
+                .layer_id_at(pointer)
+                .is_some_and(|layer| self.is_workspace_header_layer(layer.id))
+        {
+            return None;
+        }
+        // Input precedes Area rendering. Predict its stack from egui's
+        // retained layer order, the current focus, and Area's promotion of
+        // newly visible layers. Missing layers enter in renderer call order.
+        let (topmost, geometry) = ctx.memory(|memory| {
+            let layer_count = memory.layer_ids().len();
+            panel_geometry
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, geometry))| geometry.screen_rect.contains(pointer))
+                .max_by_key(|(index, (panel_id, _))| {
+                    let focused = Some(*panel_id) == self.board.focused;
+                    let layer = egui::LayerId::new(
+                        if focused {
+                            egui::Order::Foreground
+                        } else {
+                            egui::Order::Middle
+                        },
+                        panel_layer_salt(*panel_id),
+                    );
+                    let paint_index = memory
+                        .layer_ids()
+                        .position(|candidate| candidate == layer)
+                        .unwrap_or_else(|| {
+                            let index = visible_workspace
+                                .and_then(|workspace| self.board.workspace(workspace))
+                                .and_then(|workspace| {
+                                    workspace.panels.iter().position(|candidate| candidate == panel_id)
+                                })
+                                .unwrap_or(*index);
+                            layer_count + index
+                        });
+                    (focused, !memory.areas().visible_last_frame(&layer), paint_index)
+                })
+                .map(|(_, panel)| panel)
+        })?;
+        geometry
+            .zoom_body
+            .is_some_and(|body| body.contains(pointer))
+            .then_some(*topmost)
+    }
+
+    fn is_workspace_header_layer(&self, id: egui::Id) -> bool {
+        self.board.workspaces.iter().any(|workspace| {
+            id == egui::Id::unique(("workspace_label", workspace.id.0))
+                || id == egui::Id::unique(("workspace_layout_toolbar", workspace.id.0))
+        })
+    }
+
+    pub(in crate::app) fn zoom_gesture_blocker(&self, ctx: &Context) -> Option<egui::Id> {
+        if let Some(dialog) = self.current_dialog_zoom_blocker(ctx) {
+            return Some(dialog);
+        }
+        let panel_layers = self
+            .board
+            .panels
+            .iter()
+            .map(|panel| panel.id)
+            .chain(self.panel_screen_order.iter().copied())
+            .flat_map(|id| [panel_layer_salt(id), egui::Id::unique(("panel_resize_layer", id.0))]);
+        let workspace_layers = self.board.workspaces.iter().flat_map(|workspace| {
+            [
+                egui::Id::unique(("workspace_label", workspace.id.0)),
+                egui::Id::unique(("workspace_layout_toolbar", workspace.id.0)),
+                egui::Id::unique(("detached_workspace_minimap", workspace.local_id.as_str())),
+            ]
+        });
+        let canvas_layers = [
+            egui::Id::unique("minimap_overlay"),
+            egui::Id::unique("empty_state_card"),
+        ];
+        crate::panel_zoom::blocking_layer(
+            ctx,
+            panel_layers.chain(workspace_layers).chain(canvas_layers),
+            is_state_owned_dialog_layer,
+        )
+    }
+
+    pub(in crate::app) fn fullscreen_zoom_gesture_blocker(
+        &self,
+        ctx: &Context,
+        view_changed: bool,
+    ) -> Option<egui::Id> {
+        if !view_changed {
+            return self.zoom_gesture_blocker(ctx);
+        }
+        self.current_dialog_zoom_blocker(ctx)
+    }
+
+    fn current_dialog_zoom_blocker(&self, ctx: &Context) -> Option<egui::Id> {
+        // Root dialogs have interactive backdrops; uploads and session pickers
+        // belong to one viewport. Current state is authoritative even before a
+        // new dialog has painted.
+        let root_dialog = ctx.viewport_id() == egui::ViewportId::ROOT
+            && (self.command_palette.is_some()
+                || self.dir_picker.is_some()
+                || self.remote_hosts_overlay.is_some()
+                || self.session_manager.is_some());
+        let dialog_blocks = root_dialog
+            || super::super::panels::session_picker_panel(ctx).is_some_and(|panel| self.board.panel(panel).is_some())
+            || self
+                .ssh_upload_flow
+                .as_ref()
+                .is_some_and(|flow| flow.targets_viewport(ctx.viewport_id()));
+        dialog_blocks.then(|| egui::Id::unique("active_dialog_zoom"))
+    }
+
     #[profiling::function]
     pub(in super::super) fn handle_canvas_pan(&mut self, ctx: &Context) {
         self.handle_canvas_pan_in_rect(ctx, self.canvas_rect(ctx), None);
@@ -175,6 +328,9 @@ impl HorizonApp {
         canvas_rect: Rect,
         visible_workspace: Option<WorkspaceId>,
     ) {
+        // Every frame's wheel phases count, including frames where nothing
+        // zooms, or a gesture's end could be missed before the next starts.
+        crate::panel_zoom::gesture_generation(ctx);
         if self.host_dialog_open()
             || super::super::panels::session_picker_panel(ctx).is_some_and(|panel| self.board.panel(panel).is_some())
             || self.preset_picker_rect(ctx).is_some_and(|rect| {
@@ -261,8 +417,18 @@ impl HorizonApp {
         self.canvas_pan_input_claimed =
             pointer_in_canvas && (self.middle_pan_active || space_drag_claimed || primary_canvas_drag.is_some());
         // Zoom and pan come from different wheel events, so a frame can do
-        // both: plain wheels still route below.
-        if pointer_in_canvas && (zoom_delta - 1.0).abs() > f32::EPSILON {
+        // both: plain wheels still route below. A panel that zooms its own
+        // content owns the gesture over its body, and the first owner keeps
+        // the whole gesture while egui smooths it.
+        let zooming = (zoom_delta - 1.0).abs() > f32::EPSILON;
+        let pointer_over_panel_zoom = zooming && {
+            let candidate = self.zoom_gesture_blocker(ctx).or_else(|| {
+                self.zoom_gesture_panel(ctx, visible_workspace, &panel_geometry, pointer_position)
+                    .map(panel_layer_salt)
+            });
+            crate::panel_zoom::gesture_owner(ctx, candidate).is_some()
+        };
+        if pointer_in_canvas && !pointer_over_panel_zoom && zooming {
             let anchor = pointer_position.unwrap_or_else(|| canvas_rect.center());
             if self.zoom_canvas_at(canvas_rect, anchor, self.canvas_view.zoom * zoom_delta) {
                 self.clear_terminal_selections();
@@ -283,7 +449,7 @@ impl HorizonApp {
             self.board.focused.filter(|id| hits(*id)).or_else(|| {
                 if let Some(layer) = ctx.layer_id_at(position)
                     && let Some((id, _)) = panel_geometry.iter().find(|(id, geometry)| {
-                        layer.id == egui::Id::unique(("panel", id.0)) && geometry.screen_rect.contains(position)
+                        layer.id == panel_layer_salt(*id) && geometry.screen_rect.contains(position)
                     })
                 {
                     return Some(*id);

@@ -702,7 +702,7 @@ A Device panel (`kind: device`) connects to a loopback VNC server or to a remote
 
 1. Start a VNC server on `127.0.0.1:5900` (or `[::1]:5900`) that accepts shared connections without a VNC password. For a remote machine, press **Ctrl+Shift+H**, switch to **VNC**, and open the host — Horizon runs `ssh -W 127.0.0.1:<port>` and requires the host key to already be trusted in `known_hosts`.
 2. The picture starts read-only. Turn **Interact** on in the panel you want to drive, then click the image. Your mouse and keyboard go to that desktop until you click outside the image or turn **Interact** off. Agents leave **Interact** off.
-3. **View controls** on the panel choose **Fit** or **1:1**, a crop, and local frame-rate and image-size limits. After Horizon restarts, a restored Device panel stays disconnected until you press **Reconnect**.
+3. Use the zoom selector on the panel for **Fit** or **25%–400%** magnification (or pinch / hold the zoom modifier and scroll over the image), and open **View controls** for a crop and local frame-rate and image-size limits. After Horizon restarts, a restored Device panel stays disconnected until you press **Reconnect**.
 4. An agent in the workspace can open and inspect viewers with the `device_panel` MCP tool (`create`, `list`, `inspect`, `screenshot`, `video`, `visibility`, `reveal`, `reconnect`, `close`). Standalone desktop input and native app testing live in [`peters/appctl`](https://github.com/peters/appctl).
 
 ```yaml

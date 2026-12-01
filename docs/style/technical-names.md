@@ -44,6 +44,7 @@ thing. Write a UI label exactly as the UI shows it, in bold, for example
 | board | The Horizon canvas that holds workspaces and panels. | canvas (in procedures) |
 | workspace | A named group of panels on the board. | — |
 | menu search field | The search control at the top of a menu. The **Move to Workspace** menu uses one. | search bar, default text frame |
+| zoom selector | The control of a panel that selects **Fit** or a zoom percentage from **25%** to **400%**. | zoom dropdown, zoom menu |
 | panel | One terminal, agent, browser or cloud area on the board. | window, pane, tile |
 | session | The saved state of a board. An ephemeral session is not saved. | profile |
 | Sessions dialog | The dialog of **Menu** › **Sessions**. It lists the saved sessions of the candidate. | session manager, session window |

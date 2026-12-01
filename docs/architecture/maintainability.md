@@ -179,6 +179,11 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   path: window-scoped XInput 2.4 pinch and focus events on X11, and the
   `horizon-wayland` bridge on Wayland. Older X11 servers and compositors
   without pointer gestures retain keyboard/scroll zoom.
+- `panel_zoom.rs` (with unit tests in `panel_zoom/tests.rs`) owns panel zoom
+  stops (`25%`–`400%` plus `Fit`), cached zoom selector labels, and
+  viewport-scoped gesture latches across smoothed frames. `device_widget/`
+  draws the zoom selector, anchors the zoomed image under the pointer, and
+  clips VNC input to the visible area (`device_widget/tests/zoom.rs`).
 - `app/bootstrap.rs` constructs the initial application state and configures
   startup-only fonts and install discovery. It does not own per-frame polling,
   provider actions, or remote execution lifetime.

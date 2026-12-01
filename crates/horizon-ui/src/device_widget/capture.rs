@@ -45,7 +45,7 @@ impl DeviceUiState {
         self.controls.options.for_desktop(desktop).layout(desktop).ok()
     }
 
-    pub(super) fn forward_input(&mut self, ui: &Ui, response: &egui::Response) {
+    pub(super) fn forward_input(&mut self, ui: &Ui, response: &egui::Response, visible_rect: egui::Rect) {
         let Some(layout) = self.image_layout() else {
             return;
         };
@@ -61,13 +61,13 @@ impl DeviceUiState {
                 .ctx()
                 .layer_transform_from_global(response.layer_id)
                 .map_or(position, |transform| transform * position);
-            if response.rect.contains(local) && ui.ctx().layer_id_at(position) == Some(response.layer_id) {
+            if visible_rect.contains(local) && ui.ctx().layer_id_at(position) == Some(response.layer_id) {
                 response.request_focus();
             } else {
                 response.surrender_focus();
             }
         }
-        let mut events = self.pointer_input(ui, response, &layout);
+        let mut events = self.pointer_input(ui, response, visible_rect, &layout);
         // Widget focus survives the window losing OS focus (Alt-Tab), after
         // which no key-up is guaranteed; treat that as the end of capture.
         let window_focused = ui.input(|input| input.viewport().focused.unwrap_or(true));
@@ -86,7 +86,15 @@ impl DeviceUiState {
     /// Pointer input is replayed per event rather than sampled once per frame:
     /// a click whose press and release land in one frame, or several moves
     /// coalesced by a slow repaint, must all reach the desktop.
-    fn pointer_input(&mut self, ui: &Ui, response: &egui::Response, layout: &ImageLayout) -> Vec<InputEvent> {
+    fn pointer_input(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        visible_rect: egui::Rect,
+        layout: &ImageLayout,
+    ) -> Vec<InputEvent> {
+        let frame_wheel_zooms = crate::panel_zoom::frame_wheel_zooms(ui);
+        let zoom_modifier = ui.ctx().options(|options| options.input_options.zoom_modifier);
         let pointer_events: Vec<egui::Event> = ui.input(|input| {
             input
                 .events
@@ -106,9 +114,13 @@ impl DeviceUiState {
         // Event positions are global; the image rect lives in this panel's
         // layer, which the canvas pans and zooms.
         let from_global = ui.ctx().layer_transform_from_global(ui.layer_id());
-        let mapped = |pos: egui::Pos2| {
-            let local = from_global.map_or(pos, |transform| transform * pos);
-            desktop_point(response.rect, layout, local)
+        let to_local = |pos: egui::Pos2| from_global.map_or(pos, |transform| transform * pos);
+        let mapped_visible = |pos: egui::Pos2| {
+            let local = to_local(pos);
+            visible_rect
+                .contains(local)
+                .then(|| desktop_point(response.rect, layout, local))
+                .flatten()
         };
         // Each event is judged by the layer on top where it happened: this
         // panel's layer, not a popup, modal or overlapping panel. egui's own
@@ -131,7 +143,7 @@ impl DeviceUiState {
                 egui::Event::PointerMoved(pos) => {
                     // Over the image only while this panel is on top there, so
                     // hovering a popup or panel on top does not move the desktop.
-                    let inside = mapped(pos).filter(|_| on_top_at(pos));
+                    let inside = mapped_visible(pos).filter(|_| on_top_at(pos));
                     if inside.is_some() || self.input.buttons() != 0 {
                         let buttons = self.input.buttons();
                         events.extend(self.input.pointer(inside, buttons));
@@ -143,9 +155,9 @@ impl DeviceUiState {
                     let Some(bit) = button_bit(button) else {
                         continue;
                     };
-                    let inside = mapped(pos);
-                    // Presses start on the image and only when no other layer
-                    // or widget is on top of it; releases end a drag anywhere.
+                    let inside = mapped_visible(pos);
+                    // Presses start on the visible image and only when no other
+                    // layer or widget is on top of it; releases end a drag anywhere.
                     let press = pressed && inside.is_some() && on_top_at(pos);
                     if press || (!pressed && self.input.buttons() & bit != 0) {
                         let buttons = if pressed {
@@ -153,7 +165,12 @@ impl DeviceUiState {
                         } else {
                             self.input.buttons() & !bit
                         };
-                        events.extend(self.input.pointer(inside, buttons));
+                        let at = if pressed {
+                            inside
+                        } else {
+                            desktop_point(response.rect, layout, to_local(pos))
+                        };
+                        events.extend(self.input.pointer(at, buttons));
                     }
                 }
                 // The pointer left the window; a release there never reaches
@@ -165,11 +182,21 @@ impl DeviceUiState {
                     }
                 }
                 // A wheel event belongs to whatever was under the pointer when
-                // it happened, not where the pointer ended the frame.
-                egui::Event::MouseWheel { unit, delta, .. } => {
+                // it happened, not where the pointer ended the frame. Wheels
+                // spent on panel zoom stay local so the remote desktop does
+                // not zoom or scroll a second time.
+                egui::Event::MouseWheel {
+                    unit, delta, modifiers, ..
+                } => {
+                    if crate::panel_zoom::wheel_is_zoom(modifiers, zoom_modifier, frame_wheel_zooms) {
+                        continue;
+                    }
                     // The notch goes where the pointer is now; the desktop may
                     // still hold an older position if no move preceded it.
-                    let at = self.pointer_global.filter(|pos| on_top_at(*pos)).and_then(mapped);
+                    let at = self
+                        .pointer_global
+                        .filter(|pos| on_top_at(*pos))
+                        .and_then(mapped_visible);
                     if let Some(point) = at {
                         let buttons = self.input.buttons();
                         events.extend(self.input.pointer(Some(point), buttons));
