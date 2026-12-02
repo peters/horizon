@@ -1499,14 +1499,14 @@ mod tests {
     }
 
     #[test]
-    fn codex_panels_disable_kitty_keyboard_protocol() {
-        assert!(!kitty_keyboard_for_kind(PanelKind::Codex));
+    fn all_interactive_panels_enable_kitty_keyboard_protocol() {
+        assert!(kitty_keyboard_for_kind(PanelKind::Codex));
         assert!(kitty_keyboard_for_kind(PanelKind::Claude));
         assert!(kitty_keyboard_for_kind(PanelKind::OpenCode));
         assert!(kitty_keyboard_for_kind(PanelKind::Agy));
         assert!(kitty_keyboard_for_kind(PanelKind::KiloCode));
         assert!(kitty_keyboard_for_kind(PanelKind::Pi));
-        assert!(!kitty_keyboard_for_kind(PanelKind::Grok));
+        assert!(kitty_keyboard_for_kind(PanelKind::Grok));
         assert!(kitty_keyboard_for_kind(PanelKind::Shell));
         assert!(kitty_keyboard_for_kind(PanelKind::Ssh));
     }

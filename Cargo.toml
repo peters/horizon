@@ -72,7 +72,11 @@ security-framework = "3.7.0"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
 rmcp = { version = "3.5.0", default-features = false, features = ["macros", "server", "transport-io"] }
 schemars = "1.2.2"
-alacritty_terminal = "0.26.0"
+# Pin past 0.26.0 for upstream commit 5421470 (alacritty#9071), which fixes
+# the keyboard_mode_stack overflow panic after 4096 `CSI > 1 u` pushes.
+# Remove this pin once alacritty_terminal > 0.26.0 (0.26.1 or 0.27.0) is released.
+# See docs/architecture/alacritty-terminal-pin.md.
+alacritty_terminal = { git = "https://github.com/alacritty/alacritty.git", rev = "542147067dd016fc5f49120ef0ba605a98a4e3a7" }
 # `clipboard` is not in eframe's feature set when its defaults are off. Without it
 # egui-winit keeps the clipboard inside the process, so no clipboard shortcut ever
 # reads or writes the desktop clipboard.
