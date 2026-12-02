@@ -65,11 +65,15 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
    Result: The popover header badge changes to `Connected`, `studio-box` appears under **Synced Devices** as `Online · 1 panel`, and `/tmp/hz-sync-smoke/ui-home/.horizon/sync-bearer-token` exists with mode `0600` while `settings.sqlite` contains no token or pairing code.
 
-### 6.3 `SYNC-UI-03` — Live mirror panel and `On <device>` chip
+### 6.3 `SYNC-UI-03` — Live mirror panels (terminal and browser) and `On <device>` chip
 
 1. Close or move aside the popover and inspect the synced workspace on the canvas.
 
-   Result: A transient mirror panel renders the live ANSI color output from `studio-box` and displays the green `On studio-box` chip in its titlebar without spawning a local shell process.
+   Result: Transient mirror panels render the live ANSI color output and live mirrored browser frames from `studio-box` and display the green `On studio-box` chip in their titlebar without spawning a local shell or local Chromium process. Mirrored browser panels hide the local engine picker, forward pointer, scroll, keyboard, and URL navigation actions to `studio-box`, and send zero `BrowserWatch` targets when scrolled off-screen.
+
+2. If the viewer configures a local `BrowserHostConfig` matching the published `BrowserHostRef` (`host_id`, `scheme`, `port`), inspect the reconciled panel.
+
+   Result: Horizon attaches directly to that locally configured remote browser host instead of streaming frames through the hub, and falls back cleanly to a synced frame mirror when no local match exists.
 
 ### 6.4 `SYNC-UI-04` — Offline node transition and cached output retention
 

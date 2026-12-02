@@ -10,9 +10,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use horizon_core::browser::{BrowserPanelState, FrameSlot};
 use horizon_core::sync::{
-    SyncAttention, SyncInputRecord, SyncNodeCatalog, SyncPanelKind, SyncPanelRegistration, SyncPublisher,
-    SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
+    SyncAttention, SyncBrowserFrameFormat, SyncBrowserHandle, SyncBrowserPanelMeta, SyncBrowserWatchTarget,
+    SyncInputRecord, SyncNodeCatalog, SyncPanelKind, SyncPanelRegistration, SyncPublisher, SyncPublisherConfig,
+    SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
 };
 use horizon_core::{Terminal, TerminalSpawnOptions};
 use horizon_hub::{HubConfig, HubHandle, start_hub, unix_now_ms};
@@ -467,4 +469,190 @@ fn external_hub_netem_qualification_harness() {
     pty_b.write_input(b"exit\n");
     assert!(sub.shutdown(ms(2_000)) && pub_a.shutdown(ms(2_000)) && pub_b.shutdown(ms(2_000)));
     assert!(pty_a.shutdown_with_timeout(ms(2_000)) && pty_b.shutdown_with_timeout(ms(2_000)));
+}
+
+fn sqlite_footprint_bytes(path: &Path) -> u64 {
+    let base = path.as_os_str().to_string_lossy();
+    ["", "-wal", "-shm"]
+        .iter()
+        .map(|s| std::fs::metadata(format!("{base}{s}")).map_or(0, |m| m.len()))
+        .sum()
+}
+
+fn solid_rgb(width: u32, height: u32, color: [u8; 3]) -> Vec<u8> {
+    let pixels = (width as usize) * (height as usize);
+    let mut rgb = Vec::with_capacity(pixels * 3);
+    for _ in 0..pixels {
+        rgb.extend_from_slice(&color);
+    }
+    rgb
+}
+
+fn spawn_pty_and_browser_node(addr: SocketAddr, tok: &str, nid: &str) -> (SyncPublisher, Terminal, Arc<FrameSlot>) {
+    let sh = format!("stty -echo; printf 'BOOT-{nid}\\n'; while IFS= read -r c; do eval \"$c\"; done");
+    let term = Terminal::spawn(TerminalSpawnOptions {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), sh],
+        cwd: None,
+        rows: 12,
+        cols: 72,
+        cell_width: 8,
+        cell_height: 16,
+        scrollback_limit: 400,
+        window_id: 11,
+        replay_bytes: Vec::new(),
+        env: HashMap::new(),
+        kitty_keyboard: false,
+    })
+    .expect("spawn pty");
+    let (dev, wid) = (format!("dev-{nid}"), format!("ws-{nid}"));
+    let mut cfg = SyncPublisherConfig::new(&format!("ws://{addr}/sync"), tok, &dev, nid, nid);
+    (cfg.ping_interval, cfg.silence_timeout, cfg.poll_interval) = (ms(400), ms(8_000), ms(15));
+    (cfg.reconnect_min, cfg.reconnect_max) = (ms(35), ms(110));
+    let pub_h = SyncPublisher::start(cfg).expect("start publisher");
+    let mut ws = SyncWorkspaceSummary::default();
+    (ws.workspace_id, ws.name, ws.cwd) = (wid.clone(), nid.into(), "/tmp".into());
+    let mut pty_reg = SyncPanelRegistration::new("pa-1", &wid, "pa-1", SyncPanelKind::Shell, Some(term.sync_handle()));
+    pty_reg.summary.attention = SyncAttention::Working as i32;
+    let frame_slot = Arc::new(FrameSlot::new());
+    let browser_handle = SyncBrowserHandle::new(Arc::clone(&frame_slot), Arc::new(|| true), Arc::new(|_| true));
+    let browser_reg = SyncPanelRegistration::new_browser(
+        "br-1",
+        &wid,
+        "Docs",
+        SyncBrowserPanelMeta {
+            url: "https://example.com/docs".into(),
+            page_title: "Docs".into(),
+            loading: false,
+            viewport_width: 320,
+            viewport_height: 180,
+            can_go_back: false,
+            can_go_forward: false,
+            browser_host_ref: None,
+        },
+        browser_handle,
+    );
+    pub_h.set_catalog(SyncNodeCatalog {
+        workspaces: vec![ws],
+        panels: vec![pty_reg, browser_reg],
+    });
+    (pub_h, term, frame_slot)
+}
+
+fn slot_seq(slot: &FrameSlot) -> u64 {
+    slot.latest().map_or(0, |f| f.seq)
+}
+
+fn start_synthetic_browser_feeder(src_slot: Arc<FrameSlot>) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
+    let stop_feeder = Arc::new(AtomicBool::new(false));
+    let feeder_stop = Arc::clone(&stop_feeder);
+    let handle = std::thread::spawn(move || {
+        let mut step = 1u8;
+        while !feeder_stop.load(Ordering::Acquire) {
+            let color = [step.wrapping_mul(37), 80, 200u8.wrapping_sub(step.wrapping_mul(19))];
+            let _ = src_slot.store_rgb(320, 180, solid_rgb(320, 180, color));
+            step = step.wrapping_add(1);
+            sleep(ms(90));
+        }
+    });
+    (stop_feeder, handle)
+}
+
+#[test]
+fn browser_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (hub_db, sub_db) = (tmp.path().join("hub.sqlite"), tmp.path().join("sub-cache.sqlite"));
+    let mut hub_cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), hub_db.clone());
+    (hub_cfg.ping_interval, hub_cfg.silence_timeout, hub_cfg.flush_interval) = (ms(400), ms(8_000), ms(15));
+    hub_cfg.retention = RetentionPolicy::new(500, 131_072);
+    let hub = start_hub(&hub_cfg).expect("start hub");
+
+    let pub_proxy = ImpairedLinkProxy::start(hub.local_addr(), 150, 20, 50, 180);
+    let sub_proxy = ImpairedLinkProxy::start(hub.local_addr(), 150, 20, 50, 180);
+    let (tok_a, _, code) = issue_qualification_creds(&hub);
+
+    let (mut pub_a, mut pty_a, src_slot) = spawn_pty_and_browser_node(pub_proxy.addr, &tok_a, "node-a");
+    let mut sub = start_subscriber(sub_proxy.addr, &code, &sub_db);
+    let mut mir_a = attach_mirror(&sub, "node-a", "pa-1");
+    let (browser_mirror, browser_handle) = BrowserPanelState::synced_mirror("m-br-1", None, DeviceRole::Full);
+    let mirror_slot = Arc::clone(&browser_mirror.frame_slot);
+    sub.attach_browser_mirror("node-a", "br-1", &browser_handle);
+    sub.set_visible_panels(vec![pref("node-a", "pa-1")]);
+    sub.set_browser_watches(vec![SyncBrowserWatchTarget {
+        node_id: "node-a".into(),
+        panel_id: "br-1".into(),
+        max_width: 320,
+        max_height: 180,
+        max_fps: 10,
+        quality: 70,
+        preferred_format: SyncBrowserFrameFormat::Jpeg as i32,
+    }]);
+    let (stop_feeder, feeder) = start_synthetic_browser_feeder(src_slot);
+
+    wait_until(
+        ms(6_000),
+        "initial browser and pty mirror online over 300ms RTT",
+        || sub.is_online() && slot_seq(&mirror_slot) >= 1,
+    );
+    pty_a.write_input(b"i=0;while [ $i -lt 10 ];do printf 'pty-live-%02d\\n' $i;i=$((i+1));done\n");
+    wait_until(ms(8_000), "steady-state pty + browser convergence", || {
+        mirror_ready(&sub, "node-a", "pa-1", &["pty-live-00", "pty-live-09"]) && slot_seq(&mirror_slot) >= 3
+    });
+
+    sleep(ms(150));
+    let hub_db_before = sqlite_footprint_bytes(&hub_db);
+    let sub_db_before = sqlite_footprint_bytes(&sub_db);
+    let v_before = slot_seq(&mirror_slot);
+    wait_until(ms(4_000), "browser frames stream without SQLite growth", || {
+        slot_seq(&mirror_slot) >= v_before + 5
+    });
+    assert!(hub.browser_frame_cache_bytes() > 0);
+    assert!(
+        sqlite_footprint_bytes(&hub_db) <= hub_db_before + 32_768,
+        "hub SQLite grew unexpectedly during browser streaming: before={hub_db_before} after={}",
+        sqlite_footprint_bytes(&hub_db)
+    );
+    assert_eq!(sqlite_footprint_bytes(&sub_db), sub_db_before);
+
+    let blackout_t0 = Instant::now();
+    sub_proxy.set_blackout(true);
+    wait_until(ms(3_000), "subscriber offline during blackout", || !sub.is_online());
+    pty_a.write_input(b"i=0;while [ $i -lt 20 ];do printf 'pty-gap-%02d\\n' $i;i=$((i+1));done\n");
+    for k in 0..4 {
+        mir_a.write_input(format!("printf 'KEY-BR-%02d\\n' {k}\n").as_bytes());
+    }
+    let rem = ms(5_000).saturating_sub(blackout_t0.elapsed());
+    if !rem.is_zero() {
+        sleep(rem);
+    }
+
+    let v_pre_reconnect = slot_seq(&mirror_slot);
+    sub_proxy.ctrl.stall_mod.store(0, Ordering::Relaxed);
+    sub_proxy.set_blackout(false);
+    wait_until(ms(4_000), "subscriber reconnect over 300ms RTT", || sub.is_online());
+    let online_at = Instant::now();
+    wait_until(ms(2_500), "terminal catch-up unaffected by browser frames", || {
+        mirror_ready(&sub, "node-a", "pa-1", &["pty-gap-00", "pty-gap-19"]) && term_count(&mut mir_a, "pty-gap-19") == 1
+    });
+    assert!(
+        online_at.elapsed() < Duration::from_secs(1),
+        "expected terminal catch-up < 1s alongside browser streaming, took {:?}",
+        online_at.elapsed()
+    );
+    wait_until(
+        ms(6_000),
+        "fresh browser frame and offline keystrokes delivered",
+        || {
+            slot_seq(&mirror_slot) > v_pre_reconnect
+                && mirror_ready(&sub, "node-a", "pa-1", &["KEY-BR-00", "KEY-BR-03"])
+                && term_count(&mut mir_a, "KEY-BR-03") == 1
+        },
+    );
+
+    stop_feeder.store(true, Ordering::Release);
+    let _ = feeder.join();
+    sub.set_browser_watches(Vec::new());
+    pty_a.write_input(b"exit\n");
+    assert!(sub.shutdown(ms(2_000)) && pub_a.shutdown(ms(2_000)));
+    assert!(pty_a.shutdown_with_timeout(ms(2_000)));
 }

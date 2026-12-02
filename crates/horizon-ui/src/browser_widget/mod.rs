@@ -435,6 +435,7 @@ fn restore_host_focus(ui: &Ui, state: &mut BrowserUiState, request: Option<bool>
 fn backend_supports_page_zoom(browser: &horizon_core::browser::BrowserPanelState) -> bool {
     !browser.is_remote()
         && !browser.is_remote_host()
+        && !browser.is_sync_mirror()
         && matches!(browser.backend(), BackendKind::ChromiumCdp | BackendKind::FirefoxBidi)
         && browser.backend_capabilities().viewport
 }

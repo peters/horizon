@@ -7,7 +7,7 @@ use egui::{
     Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2,
 };
 use horizon_core::sync::SyncDeviceRole;
-use horizon_core::{Config, Panel, PanelId};
+use horizon_core::{Config, PanelId};
 use zeroize::Zeroizing;
 
 use super::{CtrlOp, NOTICE_TTL, SUMMARY_POLL};
@@ -357,31 +357,66 @@ impl HorizonApp {
         changed
     }
 
-    fn sync_visible_and_paged_mirrors(&mut self) {
+    pub(super) fn sync_visible_and_paged_mirrors(&mut self) {
         let Some(sub) = &self.sync.pub_sub.1 else { return };
-        let (mut vis_in, mut pages) = (Vec::with_capacity(self.sync.panels.len()), Vec::new());
+        let (mut vis_in, mut pages, mut next_br) = (Vec::with_capacity(self.sync.panels.len()), Vec::new(), Vec::new());
         let d_map = &self.detached_workspaces;
         for ((nid, pid), (id, fresh, paged)) in &mut self.sync.panels {
-            let det = d_map.values().any(|d| d.panel_screen_rects.contains_key(id));
-            let root = self.fullscreen_panel == Some(*id) || self.panel_screen_rects.contains_key(id);
-            let drawn = self.board.panel(*id).is_some_and(|p| p.visible) && (root || det);
-            vis_in.push(((nid.clone(), pid.clone()), drawn, *fresh));
+            let det_rect = d_map.values().find_map(|d| d.panel_screen_rects.get(id).copied());
+            let root_rect = self.panel_screen_rects.get(id).copied();
+            let full = self.fullscreen_panel == Some(*id);
+            let drawn =
+                self.board.panel(*id).is_some_and(|p| p.visible) && (full || root_rect.is_some() || det_rect.is_some());
+            let is_browser_mirror = self
+                .board
+                .panel(*id)
+                .and_then(horizon_core::Panel::browser)
+                .is_some_and(horizon_core::browser::BrowserPanelState::is_sync_mirror);
+            if !is_browser_mirror {
+                vis_in.push(((nid.clone(), pid.clone()), drawn, *fresh));
+            }
             if drawn {
                 *fresh = false;
-                let term_opt = self.board.panel(*id).and_then(Panel::terminal);
-                if let Some((t, m)) = term_opt.zip(sub.panel_mirror(nid, pid)) {
-                    let sb = (t.scrollback(), t.history_size());
-                    if let Some(e) = Config::should_request_scrollback_page(sb, (m.epoch(), m.base_line_no()), *paged) {
-                        *paged = Some(e);
-                        pages.push((nid.clone(), pid.clone(), e.0, e.1));
+                if let Some(panel) = self.board.panel(*id) {
+                    if let Some((t, m)) = panel.terminal().zip(sub.panel_mirror(nid, pid)) {
+                        let sb = (t.scrollback(), t.history_size());
+                        if let Some(e) =
+                            Config::should_request_scrollback_page(sb, (m.epoch(), m.base_line_no()), *paged)
+                        {
+                            *paged = Some(e);
+                            pages.push((nid.clone(), pid.clone(), e.0, e.1));
+                        }
+                    } else if is_browser_mirror {
+                        let rect = root_rect.or(det_rect);
+                        let focused = self.board.focused == Some(*id) || full;
+                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                        let (w, h) = rect.map_or((1_280, 720), |r| {
+                            let rw = ((r.width().round() as u32).saturating_add(8) / 16) * 16;
+                            let rh = ((r.height().round() as u32).saturating_add(8) / 16) * 16;
+                            (rw.clamp(160, 1_920), rh.clamp(120, 1_200))
+                        });
+                        next_br.push(horizon_core::sync::SyncBrowserWatchTarget {
+                            node_id: nid.clone(),
+                            panel_id: pid.clone(),
+                            max_width: w,
+                            max_height: h,
+                            max_fps: if focused { 10 } else { 4 },
+                            quality: if focused { 75 } else { 55 },
+                            preferred_format: horizon_core::sync::SyncBrowserFrameFormat::Jpeg as i32,
+                        });
                     }
                 }
             }
         }
+        next_br.sort_by(|a, b| (&a.node_id, &a.panel_id).cmp(&(&b.node_id, &b.panel_id)));
         let next_vis = Config::compute_visible_sync_panels(&vis_in);
         if next_vis != self.sync.visible {
             self.sync.visible.clone_from(&next_vis);
             sub.set_visible_panels(next_vis);
+        }
+        if next_br != self.sync.browser_watches {
+            self.sync.browser_watches.clone_from(&next_br);
+            sub.set_browser_watches(next_br);
         }
         for (nid, pid, ep, base) in pages {
             let _ = sub.request_scrollback_page(&nid, &pid, ep, base, 200);

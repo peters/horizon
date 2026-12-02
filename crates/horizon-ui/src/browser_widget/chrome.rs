@@ -110,7 +110,7 @@ pub fn show(
     if upload_note_applies(
         matches!(browser.status, horizon_core::browser::BrowserStatus::Ready),
         browser.frame_slot.file_chooser().supported(),
-        browser.is_remote_host(),
+        browser.is_remote_host() || browser.is_sync_mirror(),
     ) {
         let message = "Manual upload selection is unavailable. Use local Chromium, or update local Firefox to a build with file-dialog support.";
         ui.label(RichText::new(message).size(10.5).color(theme::PALETTE_YELLOW()));
@@ -127,7 +127,11 @@ fn zoom_picker(ui: &mut Ui, browser: &BrowserPanelState, state: &mut BrowserUiSt
     if !super::supports_panel_zoom(browser) {
         let reason = if browser.frame_slot.has_explicit_viewport() {
             "Page zoom is unavailable while browser_resize pins the viewport"
-        } else if browser.is_remote() || browser.is_remote_host() || browser.backend() == BackendKind::SafariWebDriver {
+        } else if browser.is_remote()
+            || browser.is_remote_host()
+            || browser.is_sync_mirror()
+            || browser.backend() == BackendKind::SafariWebDriver
+        {
             "Page zoom requires local Chromium or Firefox"
         } else {
             "Page zoom is unavailable while the viewport is fixed"
@@ -180,7 +184,11 @@ fn remote_identity_header(
 
 /// The picker acts only for an interactive local panel that is not teaching.
 fn picker_enabled(browser: &BrowserPanelState, interactive: bool) -> bool {
-    interactive && browser.teach().is_none() && !browser.is_remote() && !browser.is_remote_host()
+    interactive
+        && browser.teach().is_none()
+        && !browser.is_remote()
+        && !browser.is_remote_host()
+        && !browser.is_sync_mirror()
 }
 
 /// The SSH target of the browser host of this panel. The target is the name that
@@ -203,7 +211,7 @@ fn backend_picker(
 ) -> bool {
     // Remote panels show the family and disclosure on the identity header.
     // A picker on that row would be a second fixed control.
-    if browser.is_remote() {
+    if browser.is_remote() || browser.is_sync_mirror() {
         return false;
     }
     // The engine of a page of a browser host is fixed by the profile of that

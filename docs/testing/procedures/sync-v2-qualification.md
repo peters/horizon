@@ -60,10 +60,10 @@ This procedure qualifies Horizon Sync v2 end to end for default-enabled rollout:
    cargo test -p horizon-core --test sync_netem_qualification
    ```
 
-   Result: `two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout` completes in `< 20 s` and verifies:
-   - Live pairing, 2-node catalog publication, and live keystroke echo over `150 ms ± 20 ms` one-way latency (`300 ms` RTT) and `2%` retransmit stalls.
-   - Real `>= 5 s` subscriber blackout plus mid-stream publisher disconnect while both `/bin/sh` PTYs emit ANSI SGR lines and 12 valid offline keystrokes + 1 short-TTL input queue locally.
-   - Post-reconnect scrollback and screen catch-up in `< 1 s`.
+   Result: `two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout` and `browser_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout` each complete in `< 20 s` and verify:
+   - Live pairing, 2-node catalog publication, live keystroke echo, and concurrent on-demand browser frame streaming over `150 ms ± 20 ms` one-way latency (`300 ms` RTT) and `2%` retransmit stalls.
+   - Real `>= 5 s` subscriber blackout plus mid-stream publisher disconnect while both `/bin/sh` PTYs emit ANSI SGR lines, 12 valid offline keystrokes + 1 short-TTL input queue locally, and browser frames keep updating.
+   - Post-reconnect scrollback and screen catch-up in `< 1 s` (unaffected by concurrent browser frame streaming), zero SQLite growth on hub or subscriber from browser frames, and fresh single-frame browser recovery after reconnect.
    - `0` lost keystrokes, `0` duplicated keystrokes (`count == 1` across both PTYs and mirrors even across socket flaps), `0` executions of the TTL-expired input (`InputOutcome::Expired`), and 100% line-for-line convergence.
 
 ### 5.3 `QUAL-03` — Kernel `ip netns` + `tc netem` qualification (Linux `CAP_NET_ADMIN`)

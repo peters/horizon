@@ -10,12 +10,14 @@ use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::time::{Duration, Instant};
 
 use egui::Context;
+use horizon_core::browser::BrowserPanelState;
 use horizon_core::sync::{
-    SyncBoardSummary, SyncDeviceRole, SyncNodeCatalog, SyncPanelRef, SyncPanelRegistration, SyncPanelSummary,
-    SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
+    SyncBoardSummary, SyncBrowserWatchTarget, SyncDeviceRole, SyncNodeCatalog, SyncPanelRef, SyncPanelRegistration,
+    SyncPanelSummary, SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
+    SyncWorkspaceSummary, match_local_browser_host_ref,
 };
 use horizon_core::{
-    Board, Config, DEFAULT_PANEL_SIZE, OutputWake, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId,
+    Board, Config, DEFAULT_PANEL_SIZE, OutputWake, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId, PanelKind,
     WORKSPACE_COLORS, WorkspaceId, WorkspaceLayout,
 };
 use zeroize::Zeroizing;
@@ -64,6 +66,7 @@ pub(super) struct SyncController {
     origins: HashMap<PanelId, OriginBadge>,
     dismissed: HashSet<PanelKey>,
     visible: Vec<SyncPanelRef>,
+    browser_watches: Vec<SyncBrowserWatchTarget>,
     inputs: (Option<String>, HashSet<u64>),
     notice: Option<(String, Instant)>,
     status_error: Option<String>,
@@ -95,7 +98,7 @@ impl SyncController {
     fn dispatch_configure(&mut self, cfg: &Config, pairing: Option<Zeroizing<String>>, ctx: &Context) {
         self.cfg_gen.2 = self.cfg_gen.2.wrapping_add(1);
         (self.cfg_gen.1, self.flags[2], self.cursors.1) = (Some(cfg.sync.fingerprint()), false, None);
-        (self.dismissed, self.visible) = Default::default();
+        (self.dismissed, self.visible, self.browser_watches) = Default::default();
         let old = (self.pub_sub.0.take(), self.pub_sub.1.take());
         let (g, root, b_cfg) = (self.cfg_gen.2, self.cfg_gen.0.clone(), Box::new(cfg.clone()));
         self.flags[0] = self.send_op(Some(ctx), CtrlOp::Configure(g, old, root, b_cfg, pairing));
@@ -128,7 +131,7 @@ impl SyncController {
             board.close_panel(pid);
         }
         let _ = prune_ws(&mut self.ws_map, board);
-        (self.panels, self.origins, self.visible) = Default::default();
+        (self.panels, self.origins, self.visible, self.browser_watches) = Default::default();
     }
 
     pub(super) fn reap_closed(&mut self, board: &mut Board) -> bool {
@@ -181,7 +184,7 @@ impl SyncController {
             remote_keys.insert(key.clone());
             if ps.node_id != local_nid && !self.dismissed.contains(&key) {
                 live.insert(key);
-                changed |= self.upsert(sum, ps, b, w);
+                changed |= self.upsert(cfg, sum, ps, b, w);
             }
         }
         self.dismissed.retain(|k| remote_keys.contains(k));
@@ -197,7 +200,14 @@ impl SyncController {
         changed | prune_ws(&mut self.ws_map, b)
     }
 
-    fn upsert(&mut self, sum: &SyncBoardSummary, ps: &SyncPanelSummary, b: &mut Board, w: &OutputWake) -> bool {
+    fn upsert(
+        &mut self,
+        cfg: &Config,
+        sum: &SyncBoardSummary,
+        ps: &SyncPanelSummary,
+        b: &mut Board,
+        w: &OutputWake,
+    ) -> bool {
         let key = (ps.node_id.clone(), ps.panel_id.clone());
         let node = sum.nodes.iter().find(|n| n.node_id == ps.node_id);
         let raw_dev = node.map_or("", |n| n.display_name.trim());
@@ -223,11 +233,34 @@ impl SyncController {
         };
         let id = PanelId(SYNC_PANEL_ID_BASE + self.cursors.0.max(1));
         self.cursors.0 = self.cursors.0.max(1).saturating_add(1);
-        let (term, handle) = horizon_core::Terminal::spawn_synced_mirror(24, 80, PANEL_SCROLLBACK_LIMIT);
-        term.attach_output_wake(w);
-        sub.attach_mirror(&ps.node_id, &ps.panel_id, &handle);
         let kind = Config::from_sync_panel_kind(ps.kind);
-        let mut panel = Panel::from_content(id, ws_id, kind, PanelContent::Terminal(term));
+        let content = if kind == PanelKind::Browser {
+            let direct_backend = ps
+                .browser_meta
+                .as_ref()
+                .and_then(|m| m.browser_host_ref.as_ref())
+                .and_then(|href| match_local_browser_host_ref(Some(&cfg.browser_host), href));
+            let browser_state = if let Some(backend) = direct_backend {
+                let init_url = ps
+                    .browser_meta
+                    .as_ref()
+                    .map(|m| m.url.clone())
+                    .filter(|u| !u.is_empty());
+                BrowserPanelState::start_remote_host(&ps.panel_id, &cfg.browser, init_url, &backend)
+            } else {
+                let (state, handle) =
+                    BrowserPanelState::synced_mirror(&ps.panel_id, ps.browser_meta.as_ref(), cfg.sync.device_role());
+                sub.attach_browser_mirror(&ps.node_id, &ps.panel_id, &handle);
+                state
+            };
+            PanelContent::Browser(Box::new(browser_state))
+        } else {
+            let (term, handle) = horizon_core::Terminal::spawn_synced_mirror(24, 80, PANEL_SCROLLBACK_LIMIT);
+            term.attach_output_wake(w);
+            sub.attach_mirror(&ps.node_id, &ps.panel_id, &handle);
+            PanelContent::Terminal(term)
+        };
+        let mut panel = Panel::from_content(id, ws_id, kind, content);
         panel.transient = true;
         let p_name = ps.name.trim();
         let _ = panel.rename([p_name, kind.display_name()][usize::from(p_name.is_empty())]);
@@ -371,7 +404,12 @@ impl HorizonApp {
         if self.sync.session_key.as_ref() != Some(&s_key) {
             self.sync.session_key = Some(s_key);
             (self.sync.ws_map, self.sync.panels, self.sync.origins) = Default::default();
-            (self.sync.dismissed, self.sync.visible, self.sync.cursors.2) = Default::default();
+            (
+                self.sync.dismissed,
+                self.sync.visible,
+                self.sync.browser_watches,
+                self.sync.cursors.2,
+            ) = Default::default();
         }
         let fp = cfg.sync.fingerprint();
         if self.sync.cfg_gen.1 != Some(fp) {
@@ -406,7 +444,7 @@ impl HorizonApp {
 
     fn next_sync_catalog(&mut self) -> Option<SyncNodeCatalog> {
         let b = &self.board;
-        let ok = |p: &&Panel| !p.transient && p.visible && p.terminal().is_some();
+        let ok = |p: &&Panel| !p.transient && p.visible && (p.terminal().is_some() || p.browser().is_some());
         let pub_p: Vec<_> = b.panels.iter().filter(ok).collect();
         let mut h = DefaultHasher::new();
         self.attention.version().hash(&mut h);
@@ -417,6 +455,16 @@ impl HorizonApp {
             let title = p.display_title();
             (p.id.0, &p.local_id, p.workspace_id.0, title.as_ref(), p.child_exited()).hash(&mut h);
             std::mem::discriminant(&self.panel_attention_of(p)).hash(&mut h);
+            if let Some(br) = p.browser() {
+                (
+                    br.display_url(),
+                    br.title.as_str(),
+                    br.loading,
+                    br.remote_host_target(),
+                    br.remote_host_profile(),
+                )
+                    .hash(&mut h);
+            }
         }
         let fp = h.finish();
         if self.sync.cursors.1 == Some(fp) {
@@ -434,13 +482,29 @@ impl HorizonApp {
                 workspaces.push(s);
             }
         }
+        let ws_local_ids: HashMap<WorkspaceId, String> =
+            b.workspaces.iter().map(|w| (w.id, w.local_id.clone())).collect();
+        let att_by_id: HashMap<PanelId, horizon_core::Attention> =
+            pub_p.iter().map(|p| (p.id, self.panel_attention_of(p))).collect();
         let mut panels = Vec::with_capacity(pub_p.len());
-        for p in pub_p {
-            let ws_id = b.workspace(p.workspace_id).map_or("default", |w| w.local_id.as_str());
-            let (title, kind) = (p.display_title(), Config::to_sync_panel_kind(p.kind));
-            let th = p.terminal().map(horizon_core::Terminal::sync_handle);
-            let mut reg = SyncPanelRegistration::new(&p.local_id, ws_id, &title, kind, th);
-            reg.summary.attention = Config::to_sync_attention(p.child_exited(), self.panel_attention_of(p)) as i32;
+        for p in &mut self.board.panels {
+            if p.transient || !p.visible || (p.terminal().is_none() && p.browser().is_none()) {
+                continue;
+            }
+            let ws_id = ws_local_ids.get(&p.workspace_id).map_or("default", String::as_str);
+            let title = p.display_title().into_owned();
+            let att = att_by_id.get(&p.id).copied().unwrap_or(horizon_core::Attention::Idle);
+            let exited = p.child_exited();
+            let mut reg = if let Some(br) = p.browser_mut() {
+                let meta = br.sync_browser_meta();
+                let handle = br.sync_handle();
+                SyncPanelRegistration::new_browser(&p.local_id, ws_id, &title, meta, handle)
+            } else {
+                let kind = Config::to_sync_panel_kind(p.kind);
+                let th = p.terminal().map(horizon_core::Terminal::sync_handle);
+                SyncPanelRegistration::new(&p.local_id, ws_id, &title, kind, th)
+            };
+            reg.summary.attention = Config::to_sync_attention(exited, att) as i32;
             panels.push(reg);
         }
         Some(SyncNodeCatalog { workspaces, panels })
@@ -492,5 +556,97 @@ mod tests {
         let _ = app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake);
         assert!(app.board.panels.is_empty() && app.board.workspaces.is_empty());
         assert!(app.sync.dismissed.contains(&("studio".into(), "p1".into())));
+    }
+
+    #[test]
+    fn synced_browser_panel_reconciles_watches_by_visibility_and_falls_back_on_unmatched_host() {
+        let (tmp, mut app) = test_app();
+        let u = "ws://127.0.0.1:9/sync";
+        let a = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
+        let s_cfg = SyncSubscriberConfig::new(u, a, tmp.path().join("c2.db"), "d2", "L", SyncDeviceRole::Full);
+        app.sync.pub_sub.1 = Some(SyncSubscriber::start(s_cfg).expect("sub"));
+
+        // Local browser panel is included in next_sync_catalog with BrowserPanelMeta
+        let local_ws = app.board.create_workspace("Local");
+        let mut local_br = BrowserPanelState::inert();
+        local_br.url = Some("https://example.com/local".into());
+        local_br.title = "Local Page".into();
+        let mut local_panel = Panel::from_content(
+            PanelId(500),
+            local_ws,
+            PanelKind::Browser,
+            PanelContent::Browser(Box::new(local_br)),
+        );
+        local_panel.local_id = "local-br-1".into();
+        app.board.panels.push(local_panel);
+        app.board.workspace_mut(local_ws).expect("ws").add_panel(PanelId(500));
+        let cat = app.next_sync_catalog().expect("catalog");
+        let pub_br = cat
+            .panels
+            .iter()
+            .find(|p| p.summary.panel_id == "local-br-1")
+            .expect("pub br");
+        assert!(pub_br.browser.is_some());
+        assert_eq!(
+            pub_br.summary.browser_meta.as_ref().map(|m| m.url.as_str()),
+            Some("https://example.com/local")
+        );
+
+        // Remote browser panel with unmatched BrowserHostRef falls back cleanly to Mode B (sync mirror)
+        let (mut n, mut rw): (SyncNodeSummary, SyncWorkspaceSummary) = Default::default();
+        (n.node_id, n.display_name, n.online) = ("studio".into(), "Studio".into(), true);
+        (rw.node_id, rw.workspace_id, rw.name) = ("studio".into(), "w1".into(), "Web".into());
+        let mut rp = SyncPanelSummary::default();
+        (rp.node_id, rp.workspace_id, rp.panel_id) = ("studio".into(), "w1".into(), "br-remote".into());
+        rp.kind = horizon_core::sync::SyncPanelKind::Browser as i32;
+        rp.browser_meta = Some(horizon_core::sync::SyncBrowserPanelMeta {
+            url: "https://example.com/remote".into(),
+            page_title: "Remote".into(),
+            loading: false,
+            viewport_width: 1_280,
+            viewport_height: 720,
+            can_go_back: false,
+            can_go_forward: false,
+            browser_host_ref: Some(horizon_core::sync::SyncBrowserHostRef {
+                ssh_target: "untrusted@other-host".into(),
+                profile: "work".into(),
+                page_id: "page-9".into(),
+            }),
+        });
+        let mut sum = SyncBoardSummary::default();
+        (sum.store_id, sum.board_rev, sum.nodes, sum.workspaces, sum.panels) =
+            ("s1".into(), 1, vec![n], vec![rw], vec![rp]);
+        let wake = app.output_wake.clone();
+        assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+        let mir_id = app
+            .sync
+            .panels
+            .get(&("studio".into(), "br-remote".into()))
+            .expect("mir")
+            .0;
+        let mir_panel = app.board.panel(mir_id).expect("panel");
+        assert!(mir_panel.transient && mir_panel.kind == PanelKind::Browser);
+        assert!(mir_panel.browser().is_some_and(BrowserPanelState::is_sync_mirror));
+        assert!(!mir_panel.browser().is_some_and(BrowserPanelState::is_remote_host));
+
+        // Off-screen browser mirror produces 0 BrowserWatch targets; drawn mirror produces 1 target
+        app.sync_visible_and_paged_mirrors();
+        assert!(app.sync.browser_watches.is_empty());
+        app.panel_screen_rects.insert(
+            mir_id,
+            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 496.0)),
+        );
+        app.sync_visible_and_paged_mirrors();
+        assert_eq!(app.sync.browser_watches.len(), 1);
+        assert_eq!(
+            (
+                app.sync.browser_watches[0].max_width,
+                app.sync.browser_watches[0].max_height
+            ),
+            (800, 496)
+        );
+        app.panel_screen_rects.remove(&mir_id);
+        app.sync_visible_and_paged_mirrors();
+        assert!(app.sync.browser_watches.is_empty());
     }
 }
