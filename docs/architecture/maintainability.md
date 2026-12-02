@@ -333,9 +333,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   - `home_cli` (crate-root module): `horizon home` CLI parser (`home_cli/mod.rs`),
     foreground daemon that connects `HeadlessHomeRunner` and `SyncHomeService`
     (`home_cli/daemon.rs`), private Unix control socket and JSON wire codec
-    (`home_cli/ipc.rs` and `home_cli/ipc/codec.rs`), Linux `systemd --user` and
-    macOS `launchd` unit generators and lifecycle helpers (`home_cli/service.rs`),
-    and `H4` terminal output text and device lookup (`home_cli/format.rs`).
+    (`home_cli/ipc.rs` and `home_cli/ipc/codec.rs`), per-instance `systemd --user`
+    and `launchd` lifecycle and unit renderers (`home_cli/service.rs` and
+    `home_cli/service/render.rs`), and `H4` terminal output text (`home_cli/format.rs`).
   - `notify`: desktop-focus observation and grouped desktop notice scheduling
     for `Attention` transitions from `app/attention.rs`
   - `panel_chrome`: panel titlebar chrome, badges, and rename UI

@@ -23,8 +23,8 @@ use super::ipc::{
     MAX_IPC_FRAME_BYTES, send_control_request,
 };
 use super::service::{
-    ServiceSpec, launch_agent_label, launch_agent_plist_path, render_launch_agent_plist, render_systemd_unit,
-    systemd_unit_name, systemd_unit_path,
+    ServiceSpec, launch_agent_plist_path, remove_service_unit_file, render_launch_agent_plist, render_systemd_unit,
+    systemd_unit_path, write_private_service_file,
 };
 use super::{HomeCommand, parse_home_args};
 use crate::app::headless::HeadlessStopHandle;
@@ -224,23 +224,37 @@ Horizon home is running on cloud-node.
 
 #[test]
 fn systemd_and_launchd_service_generators_escape_paths_and_reject_injection() {
-    assert_eq!(systemd_unit_name(), "horizon-home.service");
-    assert_eq!(launch_agent_label(), "io.horizon.home");
+    let default_spec = ServiceSpec {
+        executable: PathBuf::from("/usr/local/bin/horizon"),
+        home_root: PathBuf::from("/home/alice/.horizon"),
+        default_home_root: Some(PathBuf::from("/home/alice/.horizon")),
+        config_path: PathBuf::from("/home/alice/.horizon/config.yaml"),
+        horizon_home_override: None,
+        path_env: Some("/usr/local/bin:/usr/bin".into()),
+        log_file: PathBuf::from("/home/alice/.horizon/logs/home.log"),
+        port: None,
+    };
+    assert_eq!(default_spec.systemd_unit_name(), "horizon-home.service");
+    assert_eq!(default_spec.launchd_label(), "io.horizon.home");
     assert_eq!(
-        systemd_unit_path(None, Path::new("/home/alice")),
+        systemd_unit_path(&default_spec, None, Path::new("/home/alice")),
         PathBuf::from("/home/alice/.config/systemd/user/horizon-home.service")
     );
     assert_eq!(
-        systemd_unit_path(Some(Path::new("/custom/xdg")), Path::new("/home/alice")),
+        systemd_unit_path(&default_spec, Some(Path::new("/custom/xdg")), Path::new("/home/alice")),
         PathBuf::from("/custom/xdg/systemd/user/horizon-home.service")
     );
     assert_eq!(
-        launch_agent_plist_path(Path::new("/Users/alice")),
+        launch_agent_plist_path(&default_spec, Path::new("/Users/alice")),
         PathBuf::from("/Users/alice/Library/LaunchAgents/io.horizon.home.plist")
     );
+    let default_plist = render_launch_agent_plist(&default_spec).expect("render default launchd plist");
+    assert!(default_plist.contains("<string>io.horizon.home</string>"));
 
     let spec = ServiceSpec {
         executable: PathBuf::from("/opt/Horizon 100%/bin/horizon$1"),
+        home_root: PathBuf::from("/home/alice/.horizon&custom"),
+        default_home_root: Some(PathBuf::from("/home/alice/.horizon")),
         config_path: PathBuf::from("/home/alice/.horizon/config \"main\".yaml"),
         horizon_home_override: Some(PathBuf::from("/home/alice/.horizon&custom")),
         path_env: Some("/usr/local/bin:/usr/bin".into()),
@@ -258,7 +272,8 @@ fn systemd_and_launchd_service_generators_escape_paths_and_reject_injection() {
     assert!(unit.contains("WantedBy=default.target"));
 
     let plist = render_launch_agent_plist(&spec).expect("render launchd plist");
-    assert!(plist.contains("<string>io.horizon.home</string>"));
+    let expected_label_tag = format!("<string>{}</string>", spec.launchd_label());
+    assert!(plist.contains(&expected_label_tag), "{plist}");
     assert!(plist.contains("<string>/opt/Horizon 100%/bin/horizon$1</string>"));
     assert!(plist.contains("<string>/home/alice/.horizon/config &quot;main&quot;.yaml</string>"));
     assert!(plist.contains("<string>/home/alice/.horizon&amp;custom</string>"));
@@ -279,6 +294,89 @@ fn systemd_and_launchd_service_generators_escape_paths_and_reject_injection() {
     };
     assert!(render_systemd_unit(&bad_relative).is_err());
     assert!(render_launch_agent_plist(&bad_relative).is_err());
+}
+
+#[test]
+fn service_names_preserve_default_and_isolate_custom_homes_and_configs() {
+    let make_spec = |home_root: &str, cfg: &str| ServiceSpec {
+        executable: PathBuf::from("/usr/local/bin/horizon"),
+        home_root: PathBuf::from(home_root),
+        default_home_root: Some(PathBuf::from("/home/alice/.horizon")),
+        config_path: PathBuf::from(cfg),
+        horizon_home_override: Some(PathBuf::from(home_root)),
+        path_env: Some("/usr/bin:/bin".into()),
+        log_file: PathBuf::from(home_root).join("logs/home.log"),
+        port: None,
+    };
+
+    let default_spec = make_spec("/home/alice/.horizon", "/home/alice/.horizon/config.yaml");
+    assert_eq!(default_spec.instance_suffix(), None);
+    assert_eq!(default_spec.systemd_unit_name(), "horizon-home.service");
+    assert_eq!(default_spec.launchd_label(), "io.horizon.home");
+    assert_eq!(default_spec.launchd_plist_name(), "io.horizon.home.plist");
+
+    let custom_home_a = make_spec("/srv/home-a", "/srv/home-a/config.yaml");
+    let custom_home_a_lexical = make_spec("/srv/home-a/./sub/..", "/srv/home-a/./config.yaml");
+    let custom_home_b = make_spec("/srv/home-b", "/srv/home-b/config.yaml");
+    let custom_cfg = make_spec("/home/alice/.horizon", "/home/alice/.horizon/alt-settings.sqlite");
+
+    let suffix_a = custom_home_a.instance_suffix().expect("custom home suffix");
+    assert_eq!(suffix_a.len(), 12);
+    assert!(
+        suffix_a
+            .chars()
+            .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
+    );
+    assert_eq!(
+        custom_home_a.systemd_unit_name(),
+        format!("horizon-home-{suffix_a}.service")
+    );
+    assert_eq!(custom_home_a.launchd_label(), format!("io.horizon.home.{suffix_a}"));
+    assert_eq!(
+        custom_home_a.launchd_plist_name(),
+        format!("io.horizon.home.{suffix_a}.plist")
+    );
+    assert_eq!(
+        custom_home_a.systemd_unit_name(),
+        custom_home_a_lexical.systemd_unit_name()
+    );
+    assert_eq!(custom_home_a.launchd_label(), custom_home_a_lexical.launchd_label());
+
+    assert_ne!(custom_home_a.systemd_unit_name(), custom_home_b.systemd_unit_name());
+    assert_ne!(custom_home_a.launchd_label(), custom_home_b.launchd_label());
+    assert_ne!(custom_cfg.systemd_unit_name(), default_spec.systemd_unit_name());
+    assert_ne!(custom_cfg.systemd_unit_name(), custom_home_a.systemd_unit_name());
+    assert_ne!(custom_cfg.launchd_label(), default_spec.launchd_label());
+
+    // Write default, home-a, and home-b unit + plist files into a single user home and verify
+    // removing home-a leaves both default and home-b intact.
+    let temp = tempfile::tempdir().expect("tempdir");
+    let user_home = temp.path().join("alice");
+    for spec in [&default_spec, &custom_home_a, &custom_home_b] {
+        let unit_path = systemd_unit_path(spec, None, &user_home);
+        let plist_path = launch_agent_plist_path(spec, &user_home);
+        write_private_service_file(&unit_path, render_systemd_unit(spec).expect("unit").as_bytes())
+            .expect("write unit");
+        write_private_service_file(&plist_path, render_launch_agent_plist(spec).expect("plist").as_bytes())
+            .expect("write plist");
+    }
+
+    let unit_a = systemd_unit_path(&custom_home_a, None, &user_home);
+    let plist_a = launch_agent_plist_path(&custom_home_a, &user_home);
+    assert!(remove_service_unit_file(&unit_a).expect("remove unit a"));
+    assert!(remove_service_unit_file(&plist_a).expect("remove plist a"));
+    assert!(!unit_a.exists());
+    assert!(!plist_a.exists());
+
+    let default_unit =
+        std::fs::read_to_string(systemd_unit_path(&default_spec, None, &user_home)).expect("default unit still exists");
+    let unit_b =
+        std::fs::read_to_string(systemd_unit_path(&custom_home_b, None, &user_home)).expect("home-b unit still exists");
+    let plist_b = std::fs::read_to_string(launch_agent_plist_path(&custom_home_b, &user_home))
+        .expect("home-b plist still exists");
+    assert!(default_unit.contains("/home/alice/.horizon/config.yaml"));
+    assert!(unit_b.contains("/srv/home-b/config.yaml"));
+    assert!(plist_b.contains(&format!("<string>{}</string>", custom_home_b.launchd_label())));
 }
 
 #[test]
@@ -375,6 +473,27 @@ fn ipc_recovers_stale_socket_rejects_symlinks_and_bounds_malformed_frames() {
         send_control_request(&home, &ControlRequest::Status),
         Ok(ControlResponse::Status(_))
     ));
+
+    // Delayed client write: on BSD/macOS, accepted sockets inherit O_NONBLOCK from the
+    // non-blocking listener unless explicitly cleared. Connect first, sleep so `accept_loop`
+    // enters `read_bounded_line` before any request bytes arrive, then send a valid request.
+    {
+        let mut delayed = UnixStream::connect(&sock_path).expect("connect delayed client");
+        delayed
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("set delayed read timeout");
+        std::thread::sleep(Duration::from_millis(60));
+        delayed
+            .write_all(b"{\"v\":1,\"op\":\"status\"}\n")
+            .and_then(|()| delayed.flush())
+            .expect("write delayed request");
+        let mut reply = String::new();
+        BufReader::new(&mut delayed)
+            .read_line(&mut reply)
+            .expect("read delayed status reply");
+        assert!(reply.contains("\"ok\":true"), "delayed reply: {reply}");
+        assert!(reply.contains("\"home_name\":\"cloud-node\""), "delayed reply: {reply}");
+    }
 
     server.shutdown();
     svc.lock().expect("lock").stop(Duration::from_secs(1));

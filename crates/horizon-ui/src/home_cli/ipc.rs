@@ -299,6 +299,12 @@ fn accept_loop(
     while !shutdown.load(Ordering::Acquire) && !stop_handle.is_stopped() {
         match listener.accept() {
             Ok((mut stream, _)) => {
+                // On BSD/macOS, accepted sockets inherit O_NONBLOCK from the listener;
+                // switch to blocking mode so SO_RCVTIMEO / SO_SNDTIMEO apply cleanly.
+                if let Err(error) = stream.set_nonblocking(false) {
+                    tracing::debug!(%error, "could not set accepted home control socket to blocking mode");
+                    continue;
+                }
                 let should_stop = handle_client(&mut stream, service, stop_handle);
                 if should_stop {
                     shutdown.store(true, Ordering::Release);

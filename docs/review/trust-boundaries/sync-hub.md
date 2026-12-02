@@ -201,20 +201,20 @@ code candidate on the home listeners is untrusted input.
   discovery probe as a failed attempt with a pairing code.
 - **The `horizon home` control socket and user service files stay private and bounded.**
   In `crates/horizon-ui/src/home_cli/ipc.rs`, `ControlServer::bind` creates
-  `<horizon_root>/home-ctl` at mode `0700` through
-  `HorizonHome::prepare_private_subdir`, binds `ctl.sock` at mode `0600`, and
-  refuses symbolic links, non-socket files, foreign-user files, and group or
-  world permissions on both bind and client connection. Before `ControlServer`
-  removes a stale socket, it checks that no live home answers and examines the
-  socket metadata again; at shutdown it removes `ctl.sock` only when `(dev, ino)`
-  matches the socket that this process bound. Each control connection reads at
-  most one line of `MAX_IPC_FRAME_BYTES` (`16_384` bytes) within a `5 s` timeout
-  and validates the JSON schema. In `crates/horizon-ui/src/home_cli/service.rs`,
-  `render_systemd_unit` and `render_launch_agent_plist` require absolute UTF-8
-  paths, refuse NUL and newline control characters, escape reserved `systemd`
-  and XML characters, write unit files atomically at mode `0600`, refuse
-  symbolic links, and never write pairing codes or bearer tokens into unit files
-  or log files.
+  `<horizon_root>/home-ctl` at mode `0700` and binds `ctl.sock` at mode `0600`,
+  and both sides refuse symbolic links, foreign owners, and wider modes. Stale
+  cleanup checks that no live home answers and rechecks metadata, and shutdown
+  removes `ctl.sock` only when `(dev, ino)` matches. Each accepted socket clears
+  `O_NONBLOCK`, reads one line up to `MAX_IPC_FRAME_BYTES` (`16_384` bytes)
+  within `5 s`, and checks the JSON schema. In
+  `crates/horizon-ui/src/home_cli/service.rs` and
+  `crates/horizon-ui/src/home_cli/service/render.rs`, a non-default
+  `HORIZON_HOME` or `--config` path adds a 12-character SHA-256 suffix to the
+  unit name and `launchd` label. Thus `horizon home` and `horizon home stop` on
+  one home never overwrite or stop another home's service. Both renderers
+  require absolute UTF-8 paths, refuse NUL and newline characters, escape
+  `systemd` and XML characters, and write `0600` non-symlink files with zero
+  secrets.
 
 ## What the guarantees do not cover
 

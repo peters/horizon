@@ -116,56 +116,148 @@ fn horizon_home_cli_binary_starts_detached_daemon_issues_codes_lists_devices_and
     assert!(!after_stop.status.success());
 }
 
+fn run_horizon_cli_isolated_service(
+    cwd: &Path,
+    user_home: &Path,
+    horizon_home: &Path,
+    service_dir: &Path,
+    args: &[&str],
+) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_horizon"))
+        .args(args)
+        .current_dir(cwd)
+        .env_clear()
+        .env("PATH", "/nonexistent-bin")
+        .env("HOME", user_home)
+        .env("HORIZON_HOME", horizon_home)
+        .env("HORIZON_HOME_SERVICE_DIR", service_dir)
+        .env("HORIZON_AGENT_INTEGRATIONS", "off")
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn horizon cli with isolated service dir")
+}
+
+fn match_service_files(
+    service_dir: &Path,
+    expected_one: &str,
+    expected_two: &str,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let entries: Vec<_> = std::fs::read_dir(service_dir)
+        .expect("read service_dir")
+        .map(|entry| entry.expect("dir entry").path())
+        .collect();
+    assert_eq!(
+        entries.len(),
+        2,
+        "two distinct homes must write two distinct service files: {entries:?}"
+    );
+
+    let mut matched_one = None;
+    let mut matched_two = None;
+    for path in &entries {
+        let name = path.file_name().and_then(|n| n.to_str()).expect("utf8 filename");
+        #[cfg(target_os = "linux")]
+        assert!(
+            name.starts_with("horizon-home-")
+                && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("service")),
+            "unexpected Linux unit filename: {name}"
+        );
+        #[cfg(target_os = "macos")]
+        assert!(
+            name.starts_with("io.horizon.home.")
+                && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("plist")),
+            "unexpected macOS plist filename: {name}"
+        );
+        let body = std::fs::read_to_string(path).expect("read service file");
+        if body.contains(expected_one) {
+            matched_one = Some(path.clone());
+        } else if body.contains(expected_two) {
+            matched_two = Some(path.clone());
+        }
+    }
+    (
+        matched_one.expect("service file containing absolute relative-config path"),
+        matched_two.expect("service file for second HORIZON_HOME"),
+    )
+}
+
 #[test]
-fn horizon_home_cli_accepts_relative_config_without_no_service() {
+fn horizon_home_cli_accepts_relative_config_and_isolates_multiple_home_services() {
     let temp = tempfile::tempdir().expect("tempdir");
     let work_dir = temp.path().join("workdir");
     let user_home = temp.path().join("user-home");
     let horizon_home = user_home.join(".horizon");
+    let second_home = temp.path().join("second-home");
     let service_dir = temp.path().join("service-units");
     std::fs::create_dir_all(&work_dir).expect("create work_dir");
-    std::fs::create_dir_all(&horizon_home).expect("create horizon_home");
-    std::fs::set_permissions(&horizon_home, std::fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+    for dir in [&horizon_home, &second_home] {
+        std::fs::create_dir_all(dir).expect("create home dir");
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+    }
     std::fs::create_dir_all(&service_dir).expect("create service_dir");
+    let canon_work_dir = std::fs::canonicalize(&work_dir).unwrap_or_else(|_| work_dir.clone());
 
-    // Exercise `horizon --config my-settings.sqlite home` WITHOUT `--no-service` and with a empty
-    // PATH for service managers so systemd/launchd activation deterministically writes the unit
-    // file into `service_dir` and falls back to the detached background process.
-    let started = Command::new(env!("CARGO_BIN_EXE_horizon"))
-        .args(["--config", "my-settings.sqlite", "home", "--port", "0"])
-        .current_dir(&work_dir)
-        .env_clear()
-        .env("PATH", "/nonexistent-bin")
-        .env("HOME", &user_home)
-        .env("HORIZON_HOME", &horizon_home)
-        .env("HORIZON_HOME_SERVICE_DIR", &service_dir)
-        .env("HORIZON_AGENT_INTEGRATIONS", "off")
-        .stdin(Stdio::null())
-        .output()
-        .expect("spawn horizon with relative --config");
-    assert!(
-        started.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&started.stderr)
+    let started_one = run_horizon_cli_isolated_service(
+        &work_dir,
+        &user_home,
+        &horizon_home,
+        &service_dir,
+        &["--config", "my-settings.sqlite", "home", "--port", "0"],
     );
-    assert!(String::from_utf8_lossy(&started.stdout).contains("Horizon home is running on "));
-
-    let expected_abs = work_dir.join("my-settings.sqlite");
-    #[cfg(target_os = "linux")]
-    {
-        let unit = std::fs::read_to_string(service_dir.join("horizon-home.service")).expect("read unit");
-        assert!(unit.contains(&expected_abs.display().to_string()), "{unit}");
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let plist = std::fs::read_to_string(service_dir.join("io.horizon.home.plist")).expect("read plist");
-        assert!(plist.contains(&expected_abs.display().to_string()), "{plist}");
-    }
-
-    let stop_out = run_horizon_cli_in(&work_dir, &user_home, &horizon_home, &service_dir, &["home", "stop"]);
     assert!(
-        stop_out.status.success(),
+        started_one.status.success(),
         "stderr: {}",
-        String::from_utf8_lossy(&stop_out.stderr)
+        String::from_utf8_lossy(&started_one.stderr)
     );
+    assert!(String::from_utf8_lossy(&started_one.stdout).contains("Horizon home is running on "));
+
+    let started_two = run_horizon_cli_isolated_service(
+        &user_home,
+        &user_home,
+        &second_home,
+        &service_dir,
+        &["home", "--port", "0"],
+    );
+    assert!(
+        started_two.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&started_two.stderr)
+    );
+    assert!(String::from_utf8_lossy(&started_two.stdout).contains("Horizon home is running on "));
+
+    let expected_abs = canon_work_dir.join("my-settings.sqlite").display().to_string();
+    let second_home_str = second_home.display().to_string();
+    let (unit_one, unit_two) = match_service_files(&service_dir, &expected_abs, &second_home_str);
+
+    // Stopping Home 1 removes ONLY Home 1's service file and leaves Home 2 running.
+    let stop_one = run_horizon_cli_isolated_service(
+        &work_dir,
+        &user_home,
+        &horizon_home,
+        &service_dir,
+        &["--config", "my-settings.sqlite", "home", "stop"],
+    );
+    assert!(
+        stop_one.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&stop_one.stderr)
+    );
+    assert!(!unit_one.exists(), "Home 1 service file must be removed on stop");
+    assert!(unit_two.exists(), "Home 2 service file must remain untouched");
+
+    let second_still_alive = run_horizon_cli(&user_home, &second_home, &service_dir, &["home", "devices"]);
+    assert!(
+        second_still_alive.status.success(),
+        "Home 2 must still be running; stderr: {}",
+        String::from_utf8_lossy(&second_still_alive.stderr)
+    );
+
+    let stop_two =
+        run_horizon_cli_isolated_service(&user_home, &user_home, &second_home, &service_dir, &["home", "stop"]);
+    assert!(
+        stop_two.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&stop_two.stderr)
+    );
+    assert!(!unit_two.exists(), "Home 2 service file must be removed on stop");
 }

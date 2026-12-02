@@ -99,9 +99,11 @@ wakes at once and `HeadlessHomeRunner::shutdown` runs these bounded steps:
   `horizon home`, `horizon home code [--view-and-approve]`,
   `horizon home devices`, `horizon home revoke <device>`, and
   `horizon home stop` talk to the live home process.
-- **User service and fallback.** `home_cli/service.rs` writes
+- **User service and fallback.** `home_cli/service.rs` and
+  `home_cli/service/render.rs` write
   `~/.config/systemd/user/horizon-home.service` on Linux and
-  `~/Library/LaunchAgents/io.horizon.home.plist` on macOS so the home stays in
-  operation after logout and after a restart of the node. When `systemd --user`
-  or `launchd` is not available (for example in a container), `horizon home`
+  `~/Library/LaunchAgents/io.horizon.home.plist` on macOS. A custom
+  `HORIZON_HOME` or `--config` path adds a 12-character SHA-256 suffix to the
+  unit name and `launchd` label. Thus separate homes do not overwrite or stop
+  each other. If `systemd --user` or `launchd` is not available, `horizon home`
   starts a detached `horizon home run` process in its own process group.

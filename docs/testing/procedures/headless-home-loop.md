@@ -80,8 +80,8 @@ idle `Condvar` waits, and bounded `RuntimeState` saves.
    env -u DISPLAY -u WAYLAND_DISPLAY cargo test -p horizon-ui --test home_cli -- --nocapture
    ```
 
-   Result: The candidate starts a detached home process, prints the `H4` summary,
-   makes a **View & approve** pairing code, lists devices, and stops cleanly.
+   Result: Two tests pass. Each home writes its own service file, and
+   `horizon home stop` on one home keeps the second home in operation.
 
 ### 5.4 HL-04 — Examine strict Clippy on binary targets
 

@@ -180,7 +180,7 @@ pub(crate) fn run_home_command(command: &HomeCommand, horizon_home: &HorizonHome
         HomeCommand::Code { view_and_approve } => execute_code(horizon_home, *view_and_approve),
         HomeCommand::Devices => execute_devices(horizon_home),
         HomeCommand::Revoke { target } => execute_revoke(horizon_home, target),
-        HomeCommand::Stop => execute_stop(horizon_home),
+        HomeCommand::Stop => execute_stop(horizon_home, config_path),
     };
     match outcome {
         Ok(()) => 0,
@@ -322,8 +322,10 @@ fn execute_revoke(horizon_home: &HorizonHome, target: &str) -> Result<(), String
     }
 }
 
-fn execute_stop(horizon_home: &HorizonHome) -> Result<(), String> {
-    let service_stopped = stop_installed_user_service()?;
+fn execute_stop(horizon_home: &HorizonHome, config_path: &Path) -> Result<(), String> {
+    let abs_config_path = service::absolutize_path(config_path, "config path")?;
+    let spec = ServiceSpec::for_stop(horizon_home, &abs_config_path)?;
+    let service_stopped = stop_installed_user_service(&spec)?;
     let ipc_stopped = match send_control_request(horizon_home, &ControlRequest::Stop) {
         Ok(ControlResponse::Stopped) => true,
         Ok(_) => return Err("unexpected control response for 'horizon home stop'".into()),

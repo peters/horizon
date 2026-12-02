@@ -422,28 +422,37 @@ impl HorizonApp {
         self.sync.home_service = Some(service);
     }
 
+    fn poll_attached_sync_home(
+        &mut self,
+        ctx: &Context,
+        home: &Arc<Mutex<SyncHomeService>>,
+        had_panel_output: bool,
+    ) -> bool {
+        let s_key = (
+            self.active_session.as_ref().map(|s| s.session_id.clone()),
+            self.startup_receiver.is_some(),
+        );
+        if self.sync.session_key.as_ref() != Some(&s_key) {
+            self.sync.session_key = Some(s_key);
+            self.sync.cursors.1 = None;
+        }
+        let next_cat = self.next_sync_catalog();
+        let changed = next_cat.is_some();
+        {
+            let svc = home.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(cat) = next_cat {
+                svc.set_catalog(cat);
+            } else if had_panel_output {
+                svc.notify_output();
+            }
+        }
+        ctx.request_repaint_after(Duration::from_millis(250));
+        changed
+    }
+
     pub(super) fn poll_sync(&mut self, ctx: &Context, had_panel_output: bool) -> bool {
         if let Some(home) = self.sync.home_service.clone() {
-            let s_key = (
-                self.active_session.as_ref().map(|s| s.session_id.clone()),
-                self.startup_receiver.is_some(),
-            );
-            if self.sync.session_key.as_ref() != Some(&s_key) {
-                self.sync.session_key = Some(s_key);
-                self.sync.cursors.1 = None;
-            }
-            let next_cat = self.next_sync_catalog();
-            let changed = next_cat.is_some();
-            {
-                let svc = home.lock().unwrap_or_else(PoisonError::into_inner);
-                if let Some(cat) = next_cat {
-                    svc.set_catalog(cat);
-                } else if had_panel_output {
-                    svc.notify_output();
-                }
-            }
-            ctx.request_repaint_after(Duration::from_millis(250));
-            return changed;
+            return self.poll_attached_sync_home(ctx, &home, had_panel_output);
         }
         let sc = &self.template_config.sync;
         let active_cfg = sc.effective_enabled() && !sc.effective_hub_url().is_empty();
