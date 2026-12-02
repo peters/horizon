@@ -378,7 +378,8 @@ guarantee that the code gives, and what the code does not guarantee.
   - Untrusted: TCP sockets, HTTP upgrade headers (`Authorization`,
     `X-Horizon-Pairing-Code`, `X-Horizon-Device-Id`, `X-Horizon-Device-Name`),
     bearer token and pairing code candidates, binary WebSocket frames handled by
-    `crates/horizon-hub`, and `<db_path>` filesystem entries.
+    `crates/horizon-hub`, `<db_path>` filesystem entries, and CLI arguments to
+    `deploy/horizon-hub/install-hub.sh` and `deploy/horizon-hub/provision-hetzner.sh`.
   - Guarantees: `UpgradeCallback` verifies valid credentials first while
     `AuthRateLimiter` tracks failed upgrades per peer IP
     (`MAX_TRACKED_AUTH_IPS = 256`, `MAX_AUTH_FAILURES_PER_WINDOW = 20` per
@@ -403,11 +404,18 @@ guarantee that the code gives, and what the code does not guarantee.
     range checks, `(device_id, input_seq)` deduplication,
     `authorize_input_for_role`, `MAX_PENDING_INPUTS_PER_DEVICE` (`64`), and
     `MAX_HUB_INPUT_TTL_MS` (`30_000`) expiry without running shell commands;
-    `HubStore::open` refuses symlinks and checks `0700`/`0600` Unix modes.
+    `HubStore::open` refuses symlinks and checks `0700`/`0600` Unix modes,
+    `deploy/horizon-hub/horizon-hub.service` and `deploy/horizon-hub/Caddyfile`
+    bind `127.0.0.1:8787` behind TLS `443/tcp` `/sync` under a hardened
+    `horizon-hub` service user, `deploy/horizon-hub/install-hub.sh` validates
+    paths/FQDNs/symlinks, and `deploy/horizon-hub/provision-hetzner.sh` defaults
+    to `--dry-run` unless `--confirm-create` is passed.
   - Does not guarantee: built-in TLS on non-loopback `--bind` addresses without
-    an external TLS terminator, truthfulness of bounded publications under an
-    authenticated node's own `node_id`, or isolation from another local process
-    of the same operating-system user.
+    Caddy or an external TLS terminator, per-remote-IP failed-upgrade buckets
+    behind a loopback proxy (though valid credentials still verify first),
+    truthfulness of bounded publications under an authenticated node's own
+    `node_id`, or isolation from another local process of the same
+    operating-system user.
 - [`sync-protocol`](trust-boundaries/sync-protocol.md) (added after this audit)
   - Untrusted: every binary protobuf v2 wire frame decoded by
     `crates/horizon-sync-protocol` (`Hello`, `Welcome`, `BoardSummary`,
@@ -478,9 +486,10 @@ guarantee that the code gives, and what the code does not guarantee.
     `Terminal::spawn_synced_mirror` runs with no PTY (`event_sender: None`,
     `child_pid: None`), clamped grid dimensions, and `MODE_RESET` resets before
     `ansi::Processor` renders SGR-sanitized lines; `SyncConfig` defaults to
-    `enabled: false`, `Config::read_sync_token` / `Config::write_sync_token` keep
-    bearer tokens in `0600` non-symlink files outside `settings.sqlite` and
-    `runtime_state.yaml`, `SyncController` runs start/stop/token I/O on
+    `enabled: true` (`HORIZON_SYNC_V2` / `HORIZON_SYNC_ENABLED` overrides) with
+    zero worker threads or sync disk I/O while `hub_url` is empty,
+    `Config::read_sync_token` / `Config::write_sync_token` keep bearer tokens in
+    `0600` non-symlink files outside `settings.sqlite` and `runtime_state.yaml`, `SyncController` runs start/stop/token I/O on
     `horizon-sync-ctrl` off the UI thread, and mirror panels set
     `panel.transient = true` while `RuntimeState::from_board_with_detached_workspaces`
     excludes transient-only mirror workspaces and `SyncController::reap_closed`

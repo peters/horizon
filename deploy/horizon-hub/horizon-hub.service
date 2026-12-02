@@ -1,0 +1,35 @@
+[Unit]
+Description=Horizon Sync v2 Hub
+Documentation=https://github.com/peters/horizon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=horizon-hub
+Group=horizon-hub
+WorkingDirectory=/var/lib/horizon-hub
+StateDirectory=horizon-hub
+StateDirectoryMode=0700
+UMask=0077
+Environment=RUST_LOG=horizon_hub=info
+ExecStart=/usr/local/bin/horizon-hub serve --db /var/lib/horizon-hub/hub.sqlite --bind 127.0.0.1:8787
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/horizon-hub
+
+[Install]
+WantedBy=multi-user.target

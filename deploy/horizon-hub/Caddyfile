@@ -1,0 +1,17 @@
+{
+	auto_https disable_redirects
+}
+
+{$HORIZON_HUB_DOMAIN} {
+	@sync_ws {
+		path /sync
+	}
+	handle @sync_ws {
+		reverse_proxy 127.0.0.1:8787 {
+			flush_interval -1
+		}
+	}
+	handle {
+		respond "not found" 404
+	}
+}

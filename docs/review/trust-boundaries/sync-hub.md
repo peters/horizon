@@ -1,15 +1,18 @@
 ---
-applyTo: "crates/horizon-hub/**"
+applyTo: "crates/horizon-hub/**,deploy/horizon-hub/**"
 ---
 
 # Trust boundary of the sync hub
 
 The `horizon-hub` crate runs the multi-node binary WebSocket server and the
-private SQLite store for Horizon Sync v2. The files live in
+private SQLite store for Horizon Sync v2, and `deploy/horizon-hub` ships its
+production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/lib.rs`, `crates/horizon-hub/src/main.rs`,
 `crates/horizon-hub/src/auth.rs`, `crates/horizon-hub/src/store.rs`,
-`crates/horizon-hub/src/queue.rs`, `crates/horizon-hub/src/server.rs`, and
-`crates/horizon-hub/src/session.rs`. The module boundary notes are in
+`crates/horizon-hub/src/queue.rs`, `crates/horizon-hub/src/server.rs`,
+`crates/horizon-hub/src/session.rs`, `deploy/horizon-hub/horizon-hub.service`,
+`deploy/horizon-hub/Caddyfile`, `deploy/horizon-hub/install-hub.sh`, and
+`deploy/horizon-hub/provision-hetzner.sh`. The module boundary notes are in
 `docs/architecture/maintainability.md`.
 
 ## Untrusted: HTTP upgrade requests, tokens, pairing codes, and peer sockets
@@ -42,7 +45,7 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   disconnect live sockets of that `device_id`, and keep sibling sessions open.
   Every inbound frame rechecks `is_device_active`.
 
-## Untrusted: multi-node publications, terminal logs, inputs, and database paths
+## Untrusted: multi-node publications, terminal logs, inputs, database paths, and deployment CLI inputs
 
 - **Each node owns only its granted `node_id`.** `Hello` must match the exact
   `device_id`, `role`, and `node_id` of the authenticated device record.
@@ -72,19 +75,35 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `MAX_HUB_INPUT_TTL_MS` (`30_000` ms). `sweep_expired_inputs` marks undelivered
   expired inputs `InputOutcome::Expired` so late node reconnects never run them.
   The hub never runs shell commands.
-- **Database paths refuse symlinks and open permissions.** `HubStore::open`
-  refuses symlinked parent folders and non-regular database files, creates new
-  parent folders at mode `0700`, and creates or checks the SQLite file at mode
-  `0600` (`mode & 0o077 == 0`) on Unix. Default `--bind` is loopback
-  `127.0.0.1:8787` (`DEFAULT_HUB_PORT`).
+- **Database paths and deployment scripts enforce loopback binding, sandboxed service execution, and dry-run cloud safety.**
+  `HubStore::open` refuses symlinked parent folders and non-regular database
+  files, creates new parent folders at mode `0700`, and creates or checks the
+  SQLite file at mode `0600` (`mode & 0o077 == 0`) on Unix. Default `--bind` is
+  loopback `127.0.0.1:8787` (`DEFAULT_HUB_PORT`). `deploy/horizon-hub/horizon-hub.service`
+  runs `horizon-hub` as the dedicated unprivileged `horizon-hub` system user on
+  `127.0.0.1:8787` with `UMask=0077`, `NoNewPrivileges=true`,
+  `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`,
+  `PrivateDevices=true`, and `ReadWritePaths` restricted to the state folder.
+  `deploy/horizon-hub/Caddyfile` terminates TLS on `443/tcp` (`auto_https disable_redirects`),
+  reverse-proxies only `/sync` to `127.0.0.1:8787`, and returns `404` on all
+  other paths. `deploy/horizon-hub/install-hub.sh` checks absolute path syntax
+  (refusing `/home` and `/root` under `ProtectHome=true`), FQDN syntax, regular
+  executable files, non-symlink state paths, preflight `caddy` / `caddy.service`
+  presence before host mutation, rendered unit paths for `--install-prefix` and
+  `--state-dir`, `0700` state folders, and `0600` database permissions, and
+  supports `--dry-run`.
+  `deploy/horizon-hub/provision-hetzner.sh` validates CLI arguments, opens only
+  `443/tcp` (plus optional CIDR-scoped `22/tcp`), never prints provider tokens,
+  and defaults to `--dry-run` unless `--confirm-create` is passed explicitly.
 
 ## What the guarantees do not cover
 
-- **TLS termination belongs to an external reverse proxy on non-loopback binds.**
+- **TLS termination belongs to Caddy or an external tunnel on non-loopback links.**
   `start_hub` speaks plaintext HTTP/WebSocket on `HubConfig::bind` and logs a
-  warning when `--bind` is not a loopback address. Production deployments across
-  untrusted networks must place a TLS proxy or encrypted tunnel in front of the
-  listener.
+  warning when `--bind` is not a loopback address. Behind a loopback reverse
+  proxy (`127.0.0.1`), `UpgradeCallback` sees `peer_ip = 127.0.0.1`, so failed
+  unauthenticated upgrades share the loopback `AuthRateLimiter` bucket while
+  valid bearer tokens and pairing codes still verify before rate-limit checks.
 - **An authenticated `Full` node controls the content of its own `node_id`.**
   A node with a valid `DeviceRole::Full` token can publish arbitrary bounded
   panel metadata and SGR text under its granted `node_id`.

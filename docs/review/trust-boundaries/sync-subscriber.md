@@ -9,7 +9,7 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/runtime_state.rs`, `crates/horizon-core/src/sync.rs`,
 `crates/horizon-core/src/sync/cache.rs`, and
 `crates/horizon-core/src/sync/subscriber.rs`),
-`crates/horizon-core/src/terminal/mirror.rs`, and the feature-flagged UI
+`crates/horizon-core/src/terminal/mirror.rs`, and the Sync v2 UI
 controller (`crates/horizon-ui/src/app/sync.rs` and
 `crates/horizon-ui/src/app/sync/ui.rs`) connect to a Horizon Sync v2 hub off the
 UI thread, persist redeemed bearer tokens in a `0600` file separate from
@@ -75,11 +75,15 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   disabling mouse reporting, alternate screen, cursor-key mode, and autowrap) and
   feeds sanitized SGR text into `ansi::Processor`, so remote output cannot spawn
   processes, write clipboard OSC sequences, or inject PTY query replies.
-- **Feature-flagged UI keeps token files private, keeps I/O off the UI thread, and isolates transient mirrors.**
-  `SyncConfig` defaults to `enabled: false` (`HORIZON_SYNC_ENABLED` overrides in
-  isolated runs) and validates `ws://` hub URLs, `validate_sync_id` node/device
-  identifiers, and `MAX_LABEL_CHARS` (`128`) display names before saving non-secret
-  settings to `settings.sqlite`. Pairing codes stay in `Zeroizing<String>` draft
+- **Sync UI keeps idle sessions zero-overhead, keeps token files private, keeps I/O off the UI thread, and isolates transient mirrors.**
+  `SyncConfig` defaults to `enabled: true` (`HORIZON_SYNC_V2` and
+  `HORIZON_SYNC_ENABLED` override in isolated or disabled runs) with an empty
+  `hub_url`; while `effective_hub_url()` is empty and no sync runtime is active,
+  `HorizonApp::poll_sync` spawns zero `horizon-sync-*` worker threads and reads
+  or writes zero sync files on disk, even if the **Device Sync** popover is
+  opened. `SyncConfig::validate` checks `ws://` hub URLs, `validate_sync_id`
+  node/device identifiers, and `MAX_LABEL_CHARS` (`128`) display names before
+  saving non-secret settings to `settings.sqlite`. Pairing codes stay in `Zeroizing<String>` draft
   buffers and are cleared on submission; redeemed bearer tokens are written only
   to `<horizon_root>/sync-bearer-token` (or `<horizon_root>/sync-node-token`) via
   `Config::write_sync_token` (`create_new` `0600` temp file, `sync_all`, atomic

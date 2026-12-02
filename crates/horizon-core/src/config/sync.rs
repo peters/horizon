@@ -19,10 +19,6 @@ use crate::error::{Error, Result};
 use crate::panel::PanelKind;
 use crate::sync::SyncInputRecord;
 
-const fn default_true() -> bool {
-    true
-}
-
 const KINDS: [(PanelKind, SyncPanelKind); 12] = [
     (PanelKind::Shell, SyncPanelKind::Shell),
     (PanelKind::Ssh, SyncPanelKind::Ssh),
@@ -55,16 +51,14 @@ pub struct SyncConfig {
     pub device_id: String,
     pub display_name: String,
     pub role: SyncRole,
-    #[serde(default = "default_true")]
     pub publish_local: bool,
-    #[serde(default = "default_true")]
     pub subscribe_remote: bool,
 }
 
 impl Default for SyncConfig {
     fn default() -> Self {
         let (hub_url, node_id, device_id, display_name) = Default::default();
-        let (enabled, role, publish_local, subscribe_remote) = (false, SyncRole::Full, true, true);
+        let (enabled, role, publish_local, subscribe_remote) = (true, SyncRole::Full, true, true);
         Self {
             enabled,
             hub_url,
@@ -102,11 +96,9 @@ impl SyncConfig {
 
     #[must_use]
     pub fn effective_enabled(&self) -> bool {
-        match env_trimmed("HORIZON_SYNC_ENABLED").as_deref() {
-            Some(v) if v == "1" || v.eq_ignore_ascii_case("true") => true,
-            Some(v) if v == "0" || v.eq_ignore_ascii_case("false") => false,
-            _ => self.enabled,
-        }
+        env_bool("HORIZON_SYNC_V2")
+            .or_else(|| env_bool("HORIZON_SYNC_ENABLED"))
+            .unwrap_or(self.enabled)
     }
 
     #[must_use]
@@ -227,14 +219,11 @@ impl Config {
     /// # Errors
     /// Returns [`Error::State`] or [`Error::Io`] if `root` is unsafe or removal fails.
     pub fn delete_sync_token(root: &Path, is_pub: bool) -> Result<()> {
-        let res = std::fs::remove_file(token_target(root, is_pub)?.1);
-        res.or_else(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                Ok(())
-            } else {
-                Err(Error::Io(e))
-            }
-        })
+        match std::fs::remove_file(token_target(root, is_pub)?.1) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(Error::Io(e)),
+        }
     }
 
     #[must_use]
@@ -350,6 +339,14 @@ fn token_target(root: &Path, is_pub: bool) -> Result<(&'static str, PathBuf)> {
     Ok((spec.0, root.join(spec.1)))
 }
 
+fn env_bool(name: &str) -> Option<bool> {
+    match env_trimmed(name).as_deref() {
+        Some(v) if v == "1" || v.eq_ignore_ascii_case("true") => Some(true),
+        Some(v) if v == "0" || v.eq_ignore_ascii_case("false") => Some(false),
+        _ => None,
+    }
+}
+
 fn env_trimmed(name: &str) -> Option<String> {
     std::env::var(name).ok().and_then(|v| non_empty(&v))
 }
@@ -395,20 +392,20 @@ mod tests {
     #[test]
     fn sync_config_and_view_helpers_round_trip_deterministically() {
         let def = Config::default();
-        assert!(!def.sync.enabled && def.sync.publish_local && def.sync.subscribe_remote);
+        assert!(def.sync.enabled && def.sync.publish_local && def.sync.subscribe_remote && def.sync.hub_url.is_empty());
         assert!(!def.to_yaml().expect("yaml").contains("\nsync:"));
-        let yaml = "version: 13\nsync:\n  enabled: true\n  hub_url: ws://127.0.0.1:8787/sync\n  node_id: studio-box\n  role: view_and_approve\n  publish_local: false\n";
+        let off = Config::from_yaml("version: 14\nsync:\n  enabled: false\n").expect("off");
+        assert!(!off.sync.enabled && Config::from_yaml(&off.to_yaml().expect("y")).expect("rt").sync == off.sync);
+        let yaml = "version: 14\nsync:\n  hub_url: ws://127.0.0.1:8787/sync\n  node_id: studio-box\n  role: view_and_approve\n  publish_local: false\n";
         let parsed = Config::from_yaml(yaml).expect("parse");
         let rt = Config::from_yaml(&parsed.to_yaml().expect("yaml")).expect("rt");
-        assert!(parsed.sync.device_role() == DeviceRole::ViewAndApprove && rt.sync == parsed.sync);
-        assert!(Config::from_yaml("version: 13\nsync:\n  hub_url: https://bad.example/sync\n").is_err());
-        assert!(Config::from_yaml("version: 13\nsync:\n  node_id: 'bad space'\n").is_err());
-
-        let (k_b, k_a, k_c) = (
-            ("b".into(), "2".into()),
-            ("a".into(), "1".into()),
-            ("c".into(), "3".into()),
+        assert!(
+            parsed.sync.enabled && parsed.sync.device_role() == DeviceRole::ViewAndApprove && rt.sync == parsed.sync
         );
+        assert!(Config::from_yaml("version: 14\nsync:\n  hub_url: https://bad.example/sync\n").is_err());
+        assert!(Config::from_yaml("version: 14\nsync:\n  node_id: 'bad space'\n").is_err());
+
+        let [k_b, k_a, k_c] = [("b", "2"), ("a", "1"), ("c", "3")].map(|(n, p)| (n.into(), p.into()));
         let vis = Config::compute_visible_sync_panels(&[(k_b, true, false), (k_a, false, true), (k_c, false, false)]);
         assert!(vis.len() == 2 && vis[0].node_id == "a" && vis[1].node_id == "b");
         assert_eq!(Config::sync_origin_chip_label("studio", true), "On studio");

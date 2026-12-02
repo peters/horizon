@@ -59,6 +59,11 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   catch-up, and the deduplicated `input_queue`. `src/server.rs` and
   `src/session.rs` own `HubHandle`, batched SQLite flushes, `Ping`/`Pong`
   silence timeouts, and one-slot coalesced screen delivery.
+  `deploy/horizon-hub/` holds the loopback `horizon-hub.service` `systemd` unit,
+  TLS `443` `/sync` `Caddyfile`, idempotent `install-hub.sh`, and `--dry-run`
+  `provision-hetzner.sh` helper, while `scripts/qualify-sync-netem.sh` and
+  `crates/horizon-core/tests/sync_netem_qualification.rs` cover `300 ms` RTT,
+  `2%` loss, and `5 s` blackout qualification.
 
 ### `horizon-wayland`
 
@@ -175,10 +180,11 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   as the outbox. `terminal/mirror.rs` owns `Terminal::spawn_synced_mirror` and
   `SyncMirrorHandle` for PTY-less remote mirror terminals that converge from
   `PanelMirrorState` and forward `RawBytes` input through a registered sink.
-- `config/sync.rs` owns `SyncConfig` (default `enabled: false`), `SyncRole`, URL
-  and identifier validation, and private `0600` bearer-token file helpers on
-  `Config` (`read_sync_token`, `write_sync_token`, `delete_sync_token`) kept
-  separate from `settings.sqlite`.
+- `config/sync.rs` owns `SyncConfig` (default `enabled: true` with empty
+  `hub_url`, overridable via `HORIZON_SYNC_V2` or `HORIZON_SYNC_ENABLED`),
+  `SyncRole`, URL and identifier validation, and private `0600` bearer-token
+  file helpers on `Config` (`read_sync_token`, `write_sync_token`,
+  `delete_sync_token`) kept separate from `settings.sqlite`.
 - `sync.rs` owns `SyncPublisherConfig`, `SyncSubscriberConfig`,
   `SyncSubscriberAuth`, `SyncNodeCatalog`, the non-blocking `SyncPublisher`
   handle, `socket2` keepalive WebSocket handshakes, and jittered exponential
@@ -323,8 +329,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     result types in `session/types.rs` and loading/recovery rendering in
     `session/loading.rs`
   - `persistence`: runtime/config save glue
-  - `sync`: feature-flagged Sync v2 controller, `horizon-sync-ctrl` background
-    worker, catalog fingerprinting, transient mirror panel reconciliation, and
+  - `sync`: Sync v2 controller (zero worker threads or sync disk I/O while
+    `hub_url` is empty), `horizon-sync-ctrl` background worker, catalog
+    fingerprinting, transient mirror panel reconciliation, and
     visibility/scrollback-paging updates, with the toolbar Sync pill, pairing
     popover, `On <device>` titlebar chip, and input-failure banner in `sync/ui.rs`
   - `undrawn`: `eframe::App::logic` background pass for hidden, minimized, or
