@@ -79,8 +79,23 @@ impl ObservedKeyboardInputs {
             .push_back(observed);
     }
 
+    pub(crate) fn clear_standalone_functional_keys(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|event| !matches!(event.kind, KeyboardOutputKind::FunctionalOnly(_)));
+    }
+
     pub(crate) fn take_frame_key_events(&self, raw_input: &RawInput) -> Vec<FrameKeyEvent> {
         let mut observed = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let focus_changed = raw_input
+            .events
+            .iter()
+            .any(|event| matches!(event, Event::WindowFocused(_)));
+        if focus_changed {
+            observed.retain(|event| !matches!(event.kind, KeyboardOutputKind::FunctionalOnly(_)));
+        }
+
         let has_egui_keyboard = raw_input.events.iter().any(EventClassifier::is_keyboard_output);
         if has_egui_keyboard {
             return align_observed_keyboard_events(&raw_input.events, std::mem::take(&mut *observed));
@@ -907,6 +922,61 @@ mod tests {
                 .len(),
             1,
             "trailing Key observation must stay queued for its matching egui Event::Key"
+        );
+    }
+
+    #[test]
+    fn focus_change_discards_stale_functional_only_events_across_windows() {
+        let observed = super::ObservedKeyboardInputs::default();
+        observed
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push_back(observed_key(
+                KeyboardOutputKind::FunctionalOnly(KittyFunctionalKey::MediaPlay),
+                Key::Escape,
+                None,
+                true,
+                Modifiers::NONE,
+                None,
+            ));
+
+        // Returning focus to another viewport must not deliver stale
+        // standalone functional keys queued while a different window was active.
+        let refocused = RawInput {
+            focused: true,
+            events: vec![Event::WindowFocused(true)],
+            ..RawInput::default()
+        };
+        assert!(observed.take_frame_key_events(&refocused).is_empty());
+        assert!(
+            observed
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+        );
+
+        // Native focus loss also clears queued standalone functional keys.
+        observed
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push_back(observed_key(
+                KeyboardOutputKind::FunctionalOnly(KittyFunctionalKey::LeftShift),
+                Key::Escape,
+                None,
+                true,
+                Modifiers::SHIFT,
+                None,
+            ));
+        observed.clear_standalone_functional_keys();
+        assert!(
+            observed
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
         );
     }
 }

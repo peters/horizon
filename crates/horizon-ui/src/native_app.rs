@@ -324,6 +324,9 @@ impl ApplicationHandler<UserEvent> for KeyboardAwareApp<'_> {
         }
 
         match &event {
+            WindowEvent::Focused(_) | WindowEvent::Destroyed => {
+                self.observed_keyboard_inputs.clear_standalone_functional_keys();
+            }
             WindowEvent::ModifiersChanged(state) => {
                 let state = state.state();
                 let super_ = state.super_key();
