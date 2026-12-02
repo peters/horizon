@@ -245,14 +245,7 @@ impl HorizonApp {
             canvas_rect,
             egui::Id::unique(("detached_workspace_minimap", workspace_local_id)),
         );
-        if !self.host_dialog_open() && !session_picker_open {
-            self.handle_workspace_file_drop(ctx, workspace_id, canvas_rect);
-        }
-        self.render_ssh_upload_flow(ctx);
-        self.render_browser_file_chooser(ctx, Some(workspace_id));
-        if self.pan_target.is_some() {
-            ctx.request_repaint();
-        }
+        self.render_detached_overlays(ctx, workspace_id, canvas_rect, session_picker_open);
 
         self.finish_detached_device_presentation(ctx, workspace_id, canvas_rect);
         self.apply_deferred_browser_canvas_zoom(ctx, canvas_rect);
@@ -271,6 +264,24 @@ impl HorizonApp {
         self.panel_screen_order = saved_panel_screen_order;
         self.workspace_screen_rects = saved_workspace_screen_rects;
         self.canvas_backdrop_cache = saved_canvas_backdrop_cache;
+    }
+
+    fn render_detached_overlays(
+        &mut self,
+        ctx: &Context,
+        workspace_id: WorkspaceId,
+        canvas_rect: Rect,
+        session_picker_open: bool,
+    ) {
+        if !self.host_dialog_open() && !session_picker_open {
+            self.handle_workspace_file_drop(ctx, workspace_id, canvas_rect);
+        }
+        self.render_ssh_upload_flow(ctx);
+        self.render_browser_file_chooser(ctx, Some(workspace_id));
+        self.render_sync_notice(ctx);
+        if self.pan_target.is_some() {
+            ctx.request_repaint();
+        }
     }
 
     fn fit_detached_canvas_view_once(&mut self, ctx: &Context, workspace_id: WorkspaceId, workspace_local_id: &str) {

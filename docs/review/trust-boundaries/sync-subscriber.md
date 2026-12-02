@@ -19,6 +19,7 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 controller (`crates/horizon-ui/src/app/sync.rs`,
 `crates/horizon-ui/src/app/sync/board_mode.rs`,
 `crates/horizon-ui/src/app/sync/catalog.rs`,
+`crates/horizon-ui/src/app/sync/prompt.rs`,
 `crates/horizon-ui/src/app/sync/reconcile.rs`,
 `crates/horizon-ui/src/app/sync/actions/`, and
 `crates/horizon-ui/src/app/sync/ui.rs`) connect to a Horizon Sync v2 hub off the
@@ -184,7 +185,16 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   them through `SyncSubscriber::dismiss_panel`, and removes empty sync
   workspaces only when they leave `BoardSummary.workspaces` and hold no local
   panels; **Dismissed Mirrors** in the **Device Sync** popover lets the user
-  reopen dismissed mirrors in the current session or after a restart. `BoardViewMode`
+  reopen dismissed mirrors in the current session or after a restart.
+  `RemoteMirrorState` (`sync/prompt.rs`) caches each mirror panel's
+  `BoardSummary` attention state, `attention_updated_at_ms`, and active prompt
+  metadata (`active_prompt_id`, `active_prompt_label`, already sanitized and
+  bounded by the wire decoder) in memory only, for read-only display in the
+  **Threads** sidebar (`SYNC-41`), sidebar badges, and panel titlebar/border
+  overlays (`SYNC-42`), filtered by `BoardViewMode` so mirrors on hidden boards
+  do not leak across views; detached mirror windows also reap closed mirror
+  `panel_screen_rects` and prune removed workspaces without mutating local
+  state. `BoardViewMode`
   (`sync/board_mode.rs`) filters UI rendering, sidebar, minimap, search, and
   command palette to one board at a time (`RemoteNode` or `Local`) without
   mutating or deleting hidden local workspaces; `RuntimeState` persistence

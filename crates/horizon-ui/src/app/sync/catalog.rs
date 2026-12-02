@@ -114,7 +114,9 @@ impl HorizonApp {
                     f32_hash_bits(p.layout.size[1]),
                 )
                     .hash(&mut h);
-                std::mem::discriminant(&self.panel_attention_of(p)).hash(&mut h);
+                let (att, since_ms) = self.panel_attention_and_since(p);
+                let cause = self.attention.board().needs_you_cause(&p.local_id);
+                (std::mem::discriminant(&att), since_ms, cause).hash(&mut h);
                 if let Some(br) = p.browser() {
                     (
                         br.display_url(),
@@ -160,7 +162,9 @@ impl HorizonApp {
             }
             for &(pid, _) in &plan.panels {
                 if let Some(panel) = self.board.panel(pid) {
-                    att_by_id.insert(pid, self.panel_attention_of(panel));
+                    let (att, since_ms) = self.panel_attention_and_since(panel);
+                    let cause = self.attention.board().needs_you_cause(&panel.local_id);
+                    att_by_id.insert(pid, (att, since_ms, cause));
                 }
             }
         }
@@ -181,8 +185,13 @@ impl HorizonApp {
                 let Some(&idx) = panel_idx_map.get(&pid) else { continue };
                 let p = &mut self.board.panels[idx];
                 let title = p.display_title().into_owned();
-                let att = att_by_id.get(&pid).copied().unwrap_or(horizon_core::Attention::Idle);
+                let (att, since_ms, cause) =
+                    att_by_id
+                        .get(&pid)
+                        .copied()
+                        .unwrap_or((horizon_core::Attention::Idle, 0, None));
                 let exited = p.child_exited();
+                let att_ms = u64::try_from(since_ms.max(0)).unwrap_or(0);
                 let layout = p.layout;
                 let mut reg = if let Some(br) = p.browser_mut() {
                     let meta = br.sync_browser_meta();
@@ -201,6 +210,10 @@ impl HorizonApp {
                     reg
                 };
                 reg.summary.attention = Config::to_sync_attention(exited, att) as i32;
+                reg.summary.attention_updated_at_ms = att_ms;
+                if !exited && att == horizon_core::Attention::NeedsYou && p.terminal().is_some() {
+                    reg.active_prompt = Some(Config::sync_active_prompt_for_attention(&p.local_id, att_ms, cause));
+                }
                 reg.summary.sort_order = sort_order;
                 (reg.summary.position_x, reg.summary.position_y) = (layout.position[0], layout.position[1]);
                 (reg.summary.width, reg.summary.height) = (layout.size[0], layout.size[1]);

@@ -182,12 +182,44 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
    Result: After `Welcome` succeeds, the error clears and the toolbar returns to the green connected status (`Sync · Live` or `Sync · <N>`).
 
+### 6.10 `SYNC-UI-10` — Mirrored agent Threads view and attention states (`SYNC-41`, `SYNC-42`)
+
+1. On `studio-box`, open two agent panels (for example Claude and Codex) so one panel enters `Working` and one panel enters `Needs you`.
+
+   Result: `studio-box` publishes both agent panels with `attention`, `attention_updated_at_ms`, and an active prompt on the `Needs you` panel.
+
+2. On `desk-viewer`, examine the mirror panel titlebars, borders, and workspace sidebar rows.
+
+   Result: The `Needs you` mirror panel shows a yellow border accent, a `Needs you` titlebar badge, and a `Needs you` sidebar indicator; the `Working` mirror panel shows the `Working` indicator.
+
+3. On `desk-viewer`, switch the sidebar from **Workspaces** to **Threads**.
+
+   Result: The **Threads** view lists both mirrored agent panels under `Needs you` and `Working`.
+
+4. Resolve the `Needs you` turn on `studio-box` so the panel transitions to `Done` or `Idle`.
+
+   Result: On `desk-viewer`, the mirror panel badge, border accent, sidebar row, and **Threads** group update to the new state.
+
+### 6.11 `SYNC-UI-11` — Detached mirror workspaces and casting
+
+1. On `desk-viewer`, detach a synced mirror workspace into its own window.
+
+   Result: The detached window paints the `On studio-box` origin chip and attention badge, and receives live output while visible.
+
+2. On Linux, open the **Cast** control on an attached mirror panel in the main window, then compare with a detached mirror workspace.
+
+   Result: The attached mirror panel and workspace appear as available cast sources; the detached mirror workspace refuses casting with a main-window message.
+
+3. Close a mirror panel inside the detached mirror window.
+
+   Result: The mirror closes, stays dismissed, drops its hub subscription, and removes its stale detached screen rectangle.
+
 ## 7. Pass criteria
 
-- Automated tests in `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/config_store/sections.rs`, `crates/horizon-core/tests/sync_subscriber_e2e.rs`, `crates/horizon-core/tests/sync_netem_qualification.rs`, `crates/horizon-hub/tests/auth_and_inputs.rs`, and `crates/horizon-ui/src/app/sync.rs` pass.
+- Automated tests in `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/config_store/sections.rs`, `crates/horizon-core/tests/sync_subscriber_e2e.rs`, `crates/horizon-core/tests/sync_netem_qualification.rs`, `crates/horizon-hub/tests/auth_and_inputs.rs`, `crates/horizon-ui/src/app/sync.rs`, and `crates/horizon-ui/src/app/sync/prompt_tests.rs` pass.
 - Default `SyncConfig` (`enabled = true`, `hub_url = ""`) and upgraded untouched `v13` stores enable the toolbar **Sync** control at `version = 14` while spawning zero `horizon-sync-*` threads and creating zero `sync-*` files until a Hub URL is configured, whereas configured `v13` paused stores and `v14` opt-outs keep `sync.enabled = false`.
 - Redeemed bearer tokens are stored only in `0600` `<horizon_root>/sync-bearer-token` and never in `settings.sqlite` or `runtime_state.yaml`.
-- Tasks `SYNC-UI-01` through `SYNC-UI-09` match all expected results on the frozen candidate binary.
+- Tasks `SYNC-UI-01` through `SYNC-UI-11` match all expected results on the frozen candidate binary.
 
 ## 8. Cleanup
 

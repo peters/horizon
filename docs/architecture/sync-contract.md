@@ -130,8 +130,8 @@ The statuses below are from `main` at `a1cf3ba84` and this change, 2026-12-02.
 
 | ID | Requirement | Check | Status |
 |---|---|---|---|
-| SYNC-41 | The Threads view of the away device shows the agent sessions of the home board. | None | Not tested |
-| SYNC-42 | The attention state of a home panel shows on the away device. | None | Not tested |
+| SYNC-41 | The Threads view of the away device shows the agent sessions of the home board. | [`SYNC-UI-10`](../testing/procedures/sync-ui-v2.md) | Pass |
+| SYNC-42 | The attention state of a home panel shows on the away device. | [`SYNC-UI-10`](../testing/procedures/sync-ui-v2.md) | Pass |
 
 ### Setup and home
 

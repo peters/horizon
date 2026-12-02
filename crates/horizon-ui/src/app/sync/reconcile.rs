@@ -296,6 +296,7 @@ impl SyncController {
             }
         }
 
+        let mut removed_ids = Vec::new();
         let origins = &mut self.origins;
         let away_fit = &mut self.away_fitted_panels;
         let remote_sizes = &mut self.remote_panel_sizes;
@@ -304,11 +305,15 @@ impl SyncController {
                 origins.remove(&pid);
                 away_fit.remove(&pid);
                 remote_sizes.remove(&pid);
+                removed_ids.push(pid);
                 b.close_panel(pid);
                 changed = true;
                 false
             }
         });
+        for pid in removed_ids {
+            changed |= self.remove_remote_state(pid);
+        }
         changed |= prune_stale_remote_workspaces(&mut self.ws_map, &mut self.ws_owners, &live_ws, b);
         changed |= reorder_remote_workspaces(b, &desired_ws_ids);
 
@@ -467,7 +472,9 @@ impl SyncController {
             let prev_remote_size = has_explicit_panel_layout(ps)
                 .then(|| self.remote_panel_sizes.insert(pid, [ps.width, ps.height]))
                 .flatten();
-            return badge_changed | update_existing_panel(b, pid, ws_id, target_name, ps, prev_remote_size);
+            let remote_changed = self.upsert_remote_state(pid, ps);
+            let panel_changed = update_existing_panel(b, pid, ws_id, target_name, ps, prev_remote_size);
+            return badge_changed || remote_changed || panel_changed;
         }
 
         let Some(sub) = &self.pub_sub.1 else { return false };
@@ -505,6 +512,7 @@ impl SyncController {
             self.remote_panel_sizes.insert(id, [ps.width, ps.height]);
         }
         self.origins.insert(id, badge);
+        let _ = self.upsert_remote_state(id, ps);
         self.panels.insert(key, (id, true, None));
         true
     }

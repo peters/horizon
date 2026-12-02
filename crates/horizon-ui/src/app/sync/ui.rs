@@ -460,10 +460,8 @@ impl HorizonApp {
         bar: Rect,
         close: Rect,
         meter: bool,
-    ) {
-        let Some((_, chip_text, online)) = self.sync.origins.get(&id).cloned() else {
-            return;
-        };
+    ) -> Option<Rect> {
+        let (_, chip_text, online) = self.sync.origins.get(&id).cloned()?;
         let controls_left = [close.min.x, close.min.x - 26.0][usize::from(cfg!(target_os = "linux"))];
         let hist_w = [96.0, 56.0][usize::from(cfg!(target_os = "linux") && bar.width() < 380.0)];
         let right = [controls_left - 8.0, controls_left - hist_w - 16.0][usize::from(meter)];
@@ -474,7 +472,7 @@ impl HorizonApp {
         let galley = p.layout_no_wrap(chip_text.clone(), font.clone(), fg);
         let left = (right - (galley.size().x + 22.0)).max(bar.min.x + 64.0);
         if right <= left + 20.0 {
-            return;
+            return None;
         }
         let chip = Rect::from_min_size(Pos2::new(left, bar.center().y - 9.0), Vec2::new(right - left, 18.0));
         let fill = theme::blend(theme::PANEL_BG_ALT(), tint, 0.14);
@@ -489,13 +487,22 @@ impl HorizonApp {
             font.clone(),
             fg,
         );
-        self.paint_sync_fit_chip(ui, id, bar, chip, online, font);
+        let fit_rect = self.paint_sync_fit_chip(ui, id, bar, chip, online, font);
+        Some(fit_rect.unwrap_or(chip))
     }
 
-    fn paint_sync_fit_chip(&mut self, ui: &mut Ui, id: PanelId, bar: Rect, chip: Rect, online: bool, font: FontId) {
+    fn paint_sync_fit_chip(
+        &mut self,
+        ui: &mut Ui,
+        id: PanelId,
+        bar: Rect,
+        chip: Rect,
+        online: bool,
+        font: FontId,
+    ) -> Option<Rect> {
         let is_terminal = self.board.panel(id).is_some_and(|panel| panel.terminal().is_some());
         if !online || !is_terminal || self.template_config.sync.device_role() != SyncDeviceRole::Full {
-            return;
+            return None;
         }
         let fitted = self.sync.is_away_panel_fitted(id);
         let fit_label = if fitted { "Fitted" } else { "Fit" };
@@ -507,7 +514,7 @@ impl HorizonApp {
         let fit_right = chip.min.x - 6.0;
         let fit_left = fit_right - fit_w;
         if fit_left < bar.min.x + 90.0 {
-            return;
+            return None;
         }
         let fit_rect = Rect::from_min_size(Pos2::new(fit_left, bar.center().y - 9.0), Vec2::new(fit_w, 18.0));
         let fit_resp = ui
@@ -550,6 +557,7 @@ impl HorizonApp {
         if fit_resp.clicked() {
             self.toggle_sync_panel_fit(ui.ctx(), id);
         }
+        Some(fit_rect)
     }
 
     pub(in crate::app) fn render_sync_notice(&mut self, ctx: &Context) {
@@ -650,7 +658,14 @@ impl HorizonApp {
         let mut changed = self.reconcile_away_fit_outcomes(&recs);
         if let Some(sum) = sum_opt {
             self.sync.cursors.2 = Some(now);
+            let att_before = self.sync.remote_attention_version();
             changed = self.sync.reconcile(cfg, &sum, &mut self.board, &self.output_wake);
+            if changed {
+                self.prune_stale_detached_sync_workspaces();
+            }
+            if self.sync.remote_attention_version() != att_before {
+                self.attention.bump_version();
+            }
             let (local_nid, _, _) = cfg.sync.effective_identity();
             self.sync.cached_summary = Some(sum.clone());
             self.sync_board_mode_after_reconcile(ctx, &local_nid, &sum);

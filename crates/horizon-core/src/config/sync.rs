@@ -16,10 +16,11 @@ use url::Url;
 use zeroize::Zeroizing;
 
 use super::Config;
+use crate::agent_work::BlockedCause;
 use crate::attention::Attention;
 use crate::error::{Error, Result};
 use crate::panel::PanelKind;
-use crate::sync::SyncInputRecord;
+use crate::sync::{SyncActivePrompt, SyncInputRecord};
 
 const KINDS: [(PanelKind, SyncPanelKind); 12] = [
     (PanelKind::Shell, SyncPanelKind::Shell),
@@ -421,6 +422,44 @@ impl Config {
             (false, Attention::NeedsYou) => SyncAttention::NeedsYou,
         }
     }
+
+    #[must_use]
+    pub fn from_sync_attention(raw: i32) -> (Attention, bool) {
+        match SyncAttention::try_from(raw).unwrap_or(SyncAttention::Idle) {
+            SyncAttention::Working => (Attention::Working, false),
+            SyncAttention::Background => (Attention::Background, false),
+            SyncAttention::Done => (Attention::Done, false),
+            SyncAttention::NeedsYou => (Attention::NeedsYou, false),
+            SyncAttention::Exited => (Attention::Idle, true),
+            SyncAttention::Unspecified | SyncAttention::Idle => (Attention::Idle, false),
+        }
+    }
+
+    #[must_use]
+    pub fn sync_active_prompt_for_attention(
+        panel_local_id: &str,
+        since_millis: u64,
+        cause: Option<BlockedCause>,
+    ) -> SyncActivePrompt {
+        let mut slug = slug_id(panel_local_id);
+        if slug.is_empty() {
+            slug.push_str("panel");
+        }
+        // Leave room for "prompt:" (7), ":" (1), and up to 20 digits of `since_millis` within MAX_ID_BYTES.
+        slug.truncate(MAX_ID_BYTES.saturating_sub(32));
+        let prompt_id = format!("prompt:{slug}:{since_millis}");
+        let label = match cause {
+            Some(BlockedCause::Permission) => "Approve agent action?",
+            Some(BlockedCause::Question) => "Agent is waiting for your reply",
+            None => "Agent needs your input",
+        };
+        SyncActivePrompt {
+            prompt_id,
+            label: label.to_string(),
+            approve_bytes: b"y\r".to_vec(),
+            reject_bytes: b"n\r".to_vec(),
+        }
+    }
 }
 
 const fn token_spec(is_pub: bool) -> (&'static str, &'static str) {
@@ -602,6 +641,43 @@ mod tests {
         sum.panels.push(p);
         let rows = Config::sync_node_rows(Some(&sum), "local");
         assert!(rows.len() == 1 && rows[0].1 && !rows[0].3 && rows[0].2 == 1);
+
+        assert_eq!(
+            Config::from_sync_attention(SyncAttention::Idle as i32),
+            (Attention::Idle, false)
+        );
+        assert_eq!(
+            Config::from_sync_attention(SyncAttention::Working as i32),
+            (Attention::Working, false)
+        );
+        assert_eq!(
+            Config::from_sync_attention(SyncAttention::Background as i32),
+            (Attention::Background, false)
+        );
+        assert_eq!(
+            Config::from_sync_attention(SyncAttention::Done as i32),
+            (Attention::Done, false)
+        );
+        assert_eq!(
+            Config::from_sync_attention(SyncAttention::NeedsYou as i32),
+            (Attention::NeedsYou, false)
+        );
+        assert_eq!(
+            Config::from_sync_attention(SyncAttention::Exited as i32),
+            (Attention::Idle, true)
+        );
+
+        let perm = Config::sync_active_prompt_for_attention("panel-1", 1_700_000_000, Some(BlockedCause::Permission));
+        assert_eq!(perm.prompt_id, "prompt:panel-1:1700000000");
+        assert!(validate_sync_id(&perm.prompt_id, "prompt_id").is_ok());
+        assert_eq!(perm.label, "Approve agent action?");
+        assert_eq!(perm.approve_bytes, b"y\r");
+        assert_eq!(perm.reject_bytes, b"n\r");
+
+        let long_id = "x".repeat(200);
+        let q = Config::sync_active_prompt_for_attention(&long_id, 42, Some(BlockedCause::Question));
+        assert!(validate_sync_id(&q.prompt_id, "prompt_id").is_ok());
+        assert_eq!(q.label, "Agent is waiting for your reply");
     }
 
     #[test]
