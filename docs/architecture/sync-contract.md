@@ -72,7 +72,7 @@ The statuses below are from `main` at `a1cf3ba84` and this change, 2026-12-02.
 | SYNC-05 | Each workspace and each panel has the position and the size of the home board. | `RIG-02` | Pass |
 | SYNC-06 | A layout change on the home board shows on the away device. | `RIG-02` | Pass |
 | SYNC-07 | Each panel of the home board shows on the away device. A panel type with no mirror shows a placeholder. | `RIG-01` | Pass |
-| SYNC-08 | The away device shows the machines of the home workstation. | None | Not built |
+| SYNC-08 | The away device shows the machines of the home workstation. | `RIG-16` | Pass |
 | SYNC-09 | With sync on, the away device shows the home board only. A toolbar switch shows the local board. | `RIG-15` | Pass |
 
 ### Terminal
@@ -89,7 +89,7 @@ The statuses below are from `main` at `a1cf3ba84` and this change, 2026-12-02.
 | SYNC-17 | The mirror gets older scrollback when the person scrolls up. | `RIG-06` | Pass |
 | SYNC-18 | The scrollback limit and the history meter agree with the source. | `RIG-06` | Pass |
 | SYNC-19 | **Search across all terminals** finds text of a mirror panel. | `RIG-07` | Pass |
-| SYNC-20 | **Fit to this device** changes the size of the source terminal for one panel and gives the size back on release. | None | Not built |
+| SYNC-20 | **Fit to this device** changes the size of the source terminal for one panel and gives the size back on release. | `RIG-16` | Pass |
 
 ### Input and actions
 
@@ -101,7 +101,7 @@ The statuses below are from `main` at `a1cf3ba84` and this change, 2026-12-02.
 | SYNC-24 | Characters outside ASCII that the person types go to the source terminal unchanged. | `RIG-08` | Pass |
 | SYNC-25 | A new terminal that the person makes on the away device is a panel on the home workstation. | `RIG-09` | Fail |
 | SYNC-26 | The person can close, rename and move a home panel or a home workspace from the away device. | None | Not built |
-| SYNC-27 | The person can open a panel on a home machine from the away device. The away device needs no access of its own. | None | Not built |
+| SYNC-27 | The person can open a panel on a home machine from the away device. The away device needs no access of its own. | `RIG-16` | Pass |
 | SYNC-28 | A device with the **View & approve** role cannot send terminal input. It can answer an active prompt. | None | Not tested |
 
 ### Lifecycle

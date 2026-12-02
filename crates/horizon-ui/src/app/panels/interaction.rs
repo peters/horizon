@@ -225,7 +225,26 @@ impl HorizonApp {
                     ui.close();
                 }
             }
+            self.show_sync_mirror_panel_menu_items(ui, panel_id, outcome);
         });
+    }
+
+    fn show_sync_mirror_panel_menu_items(&self, ui: &mut egui::Ui, panel_id: PanelId, outcome: &mut PanelUiOutcome) {
+        if !self.sync.is_mirror_panel(panel_id) {
+            return;
+        }
+        if self.board.panel(panel_id).is_some_and(|p| p.terminal().is_some()) {
+            ui.separator();
+            let fit_label = if self.sync.is_away_panel_fitted(panel_id) {
+                "Release fit"
+            } else {
+                "Fit to this device"
+            };
+            if ui.button(fit_label).clicked() {
+                outcome.command = Some(PanelCommand::ToggleSyncFit);
+                ui.close();
+            }
+        }
     }
 
     fn resize_panel_in_environment(
@@ -237,6 +256,58 @@ impl HorizonApp {
         let _ = self
             .board
             .resize_panel_with_workspace_scope(panel_id, size, workspace_collision_ids);
+    }
+
+    fn commit_panel_terminal_resize(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        snapshot: &PanelSnapshot,
+        outcome: &PanelUiOutcome,
+    ) {
+        let resized_panel_size = if outcome.resize_delta == Vec2::ZERO {
+            snapshot.canvas_size
+        } else {
+            clamp_panel_size(snapshot.canvas_size + outcome.resize_delta)
+        };
+        let panel_rect = Rect::from_min_size(Pos2::ZERO, resized_panel_size);
+        let body_size = PanelFrame::new(panel_rect).body.size();
+        let viewport = viewport_for_available_space(ctx, body_size);
+        let is_mirror = self
+            .board
+            .panel(panel_id)
+            .and_then(horizon_core::Panel::terminal)
+            .is_some_and(horizon_core::Terminal::is_synced_mirror);
+        if is_mirror {
+            self.update_sync_panel_fit_if_active(panel_id, viewport.rows, viewport.cols);
+        } else {
+            let _ = self.commit_local_terminal_resize(
+                panel_id,
+                viewport.rows,
+                viewport.cols,
+                viewport.cell_width,
+                viewport.cell_height,
+            );
+        }
+        ctx.request_repaint();
+    }
+
+    pub(in crate::app) fn commit_local_terminal_resize(
+        &mut self,
+        panel_id: PanelId,
+        rows: u16,
+        cols: u16,
+        cell_width: u16,
+        cell_height: u16,
+    ) -> bool {
+        if self.sync.has_active_home_fit_lease(panel_id) {
+            return false;
+        }
+        let Some(panel) = self.board.panel_mut(panel_id) else {
+            return false;
+        };
+        panel.resize_immediately(rows, cols, cell_width, cell_height);
+        true
     }
 
     pub(super) fn apply_panel_outcome(
@@ -292,25 +363,7 @@ impl HorizonApp {
             self.mark_runtime_dirty();
         }
         if outcome.commit_terminal_resize {
-            let is_mirror = self
-                .board
-                .panel(panel_id)
-                .and_then(horizon_core::Panel::terminal)
-                .is_some_and(horizon_core::Terminal::is_synced_mirror);
-            if !is_mirror {
-                let resized_panel_size = if outcome.resize_delta == Vec2::ZERO {
-                    snapshot.canvas_size
-                } else {
-                    clamp_panel_size(snapshot.canvas_size + outcome.resize_delta)
-                };
-                let panel_rect = Rect::from_min_size(Pos2::ZERO, resized_panel_size);
-                let body_size = PanelFrame::new(panel_rect).body.size();
-                let viewport = viewport_for_available_space(ctx, body_size);
-                if let Some(panel) = self.board.panel_mut(panel_id) {
-                    panel.resize_immediately(viewport.rows, viewport.cols, viewport.cell_width, viewport.cell_height);
-                }
-            }
-            ctx.request_repaint();
+            self.commit_panel_terminal_resize(ctx, panel_id, snapshot, outcome);
         }
         match outcome.focus {
             PanelFocusRequest::Focus => {
@@ -318,8 +371,13 @@ impl HorizonApp {
             }
             PanelFocusRequest::None => {}
         }
-        if matches!(outcome.command, Some(PanelCommand::CreateWorkspace)) {
-            self.workspace_creates.push(panel_id);
+        match outcome.command {
+            Some(PanelCommand::CreateWorkspace) => self.workspace_creates.push(panel_id),
+            Some(PanelCommand::ToggleSyncFit) => {
+                let _ = self.toggle_sync_panel_fit(ctx, panel_id);
+                ctx.request_repaint();
+            }
+            Some(PanelCommand::Close | PanelCommand::StartRename) | None => {}
         }
         if outcome.duplicate_browser {
             match self.board.duplicate_browser_panel(panel_id) {

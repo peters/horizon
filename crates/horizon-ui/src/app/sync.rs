@@ -1,5 +1,6 @@
 //! Sync v2 UI orchestrator, background control worker, and mirror reconciliation.
 
+pub(super) mod actions;
 mod board_mode;
 mod catalog;
 mod reconcile;
@@ -13,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::sync::{
-    SyncBoardSummary, SyncBrowserWatchTarget, SyncDeviceRole, SyncHomeService, SyncPanelRef, SyncPublisher,
-    SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
+    SyncBoardSummary, SyncBrowserWatchTarget, SyncDeviceRole, SyncHomeService, SyncMachineSummary, SyncPanelRef,
+    SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
 };
 use horizon_core::{Board, Config, PanelId, SyncConfig, WorkspaceId};
 use zeroize::Zeroizing;
@@ -77,9 +78,66 @@ pub(super) struct SyncController {
     notice: Option<(String, Instant)>,
     status_error: Option<String>,
     draft: SyncDraft,
+    home_fit_leases: HashMap<PanelId, actions::HomeFitLease>,
+    away_fitted_panels: HashMap<PanelId, actions::AwayFitLease>,
+    remote_panel_sizes: HashMap<PanelId, [f32; 2]>,
 }
 
 impl SyncController {
+    pub(in crate::app) fn remote_workspace_key(&self, ws_id: WorkspaceId) -> Option<PanelKey> {
+        self.ws_map
+            .iter()
+            .find_map(|(key, &id)| (id == ws_id).then(|| key.clone()))
+    }
+
+    pub(in crate::app) fn remote_panel_key(&self, panel_id: PanelId) -> Option<PanelKey> {
+        self.panels
+            .iter()
+            .find_map(|(key, &(pid, _, _))| (pid == panel_id).then(|| key.clone()))
+    }
+
+    pub(in crate::app) fn is_mirror_workspace(&self, ws_id: WorkspaceId) -> bool {
+        self.ws_map.values().any(|&id| id == ws_id)
+    }
+
+    pub(in crate::app) fn is_mirror_panel(&self, panel_id: PanelId) -> bool {
+        self.origins.contains_key(&panel_id)
+    }
+
+    pub(in crate::app) fn is_away_panel_fitted(&self, panel_id: PanelId) -> bool {
+        self.away_fitted_panels.contains_key(&panel_id)
+    }
+
+    pub(in crate::app) fn has_active_home_fit_lease(&self, panel_id: PanelId) -> bool {
+        self.home_fit_leases.contains_key(&panel_id)
+    }
+
+    pub(in crate::app) fn remote_machines(&self, local_nid: &str) -> Vec<SyncMachineSummary> {
+        let Some(summary) = &self.cached_summary else {
+            return Vec::new();
+        };
+        summary
+            .machines
+            .iter()
+            .filter(|m| m.node_id != local_nid)
+            .cloned()
+            .collect()
+    }
+
+    pub(in crate::app) fn remote_node_display_name(&self, node_id: &str) -> String {
+        self.cached_summary
+            .as_ref()
+            .and_then(|sum| sum.nodes.iter().find(|n| n.node_id == node_id))
+            .map(|n| n.display_name.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(node_id)
+            .to_string()
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn set_cached_summary_for_test(&mut self, summary: SyncBoardSummary) {
+        self.cached_summary = Some(summary);
+    }
     fn is_online(&self) -> bool {
         if let Some(home) = &self.home_service {
             return home.lock().unwrap_or_else(PoisonError::into_inner).is_online();
@@ -129,6 +187,7 @@ impl SyncController {
         self.pending_identity_persist = None;
         (self.dismissed, self.visible, self.browser_watches) = Default::default();
         self.dismissed_hydrated = false;
+        actions::release_away_fit_leases_with_sub(self.pub_sub.1.as_ref(), &mut self.away_fitted_panels);
         let old = (self.pub_sub.0.take(), self.pub_sub.1.take());
         let (g, root, b_cfg) = (self.cfg_gen.2, self.cfg_gen.0.clone(), Box::new(cfg.clone()));
         self.flags[0] = self.send_op(Some(ctx), CtrlOp::Configure(g, old, root, b_cfg, pairing));
@@ -167,20 +226,27 @@ impl SyncController {
     }
 
     pub(super) fn clear_mirrors(&mut self, board: &mut Board) {
+        actions::release_away_fit_leases_with_sub(self.pub_sub.1.as_ref(), &mut self.away_fitted_panels);
         for &(pid, _, _) in self.panels.values() {
             board.close_panel(pid);
         }
         let _ = reconcile::prune_all_remote_workspaces(&mut self.ws_map, &mut self.ws_owners, board);
         (self.panels, self.origins, self.visible, self.browser_watches) = Default::default();
+        self.remote_panel_sizes.clear();
     }
 
     pub(super) fn reap_closed(&mut self, board: &mut Board) -> bool {
         let mut changed = false;
         let mut newly_dismissed = Vec::new();
+        let mut released = Vec::new();
         let (origins, dis) = (&mut self.origins, &mut self.dismissed);
         self.panels.retain(|k, &mut (pid, _, _)| {
             board.panel(pid).is_some() || {
                 origins.remove(&pid);
+                self.remote_panel_sizes.remove(&pid);
+                if let Some(entry) = self.away_fitted_panels.remove(&pid) {
+                    released.push(entry);
+                }
                 if dis.insert(k.clone()) {
                     newly_dismissed.push(k.clone());
                 }
@@ -191,6 +257,21 @@ impl SyncController {
         if let Some(sub) = &self.pub_sub.1 {
             for (nid, pid) in &newly_dismissed {
                 let _ = sub.dismiss_panel(nid, pid);
+            }
+            for lease in released {
+                let _ = sub.send_board_action(
+                    &lease.node_id,
+                    horizon_core::sync::SyncBoardAction {
+                        action: Some(horizon_core::sync::SyncBoardActionKind::FitPanel(
+                            horizon_core::sync::SyncFitPanelAction {
+                                panel_id: lease.remote_panel_id,
+                                rows: 0,
+                                cols: 0,
+                                release: true,
+                            },
+                        )),
+                    },
+                );
             }
         }
         let prev_ws_len = self.ws_map.len();
@@ -262,6 +343,7 @@ impl SyncController {
 
 impl Drop for SyncController {
     fn drop(&mut self) {
+        actions::release_away_fit_leases_with_sub(self.pub_sub.1.as_ref(), &mut self.away_fitted_panels);
         let old = (self.pub_sub.0.take(), self.pub_sub.1.take());
         if let Some(tx) = self.worker.0.take() {
             let _ = tx.send((None, CtrlOp::Shutdown(old, sync_channel(1).0)));
@@ -519,6 +601,7 @@ impl HorizonApp {
         let cfg = self.template_config.clone();
         self.capture_current_board_mode_view();
         let mut changed = self.sync.reap_closed(&mut self.board);
+        changed |= self.poll_inbound_board_actions(ctx);
         if self.sync.pub_sub.0.is_some() && self.startup_receiver.is_none() {
             match (self.next_sync_catalog(), &self.sync.pub_sub.0) {
                 (Some(cat), Some(p)) => p.set_catalog(cat),

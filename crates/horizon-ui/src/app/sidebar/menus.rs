@@ -174,6 +174,21 @@ impl HorizonApp {
                 self.queue_panel_restart(panel_id);
                 ui.close();
             }
+            if self.sync.is_mirror_panel(panel_id) && self.board.panel(panel_id).is_some_and(|p| p.terminal().is_some())
+            {
+                let fit_label = if self.sync.is_away_panel_fitted(panel_id) {
+                    "Release fit"
+                } else {
+                    "Fit to this device"
+                };
+                if ui
+                    .add(Button::new(egui::RichText::new(fit_label).size(12.0).color(theme::FG_SOFT())).frame(false))
+                    .clicked()
+                {
+                    actions.toggle_sync_fit = Some(panel_id);
+                    ui.close();
+                }
+            }
             if ui
                 .add(Button::new(egui::RichText::new("Close").size(12.0).color(theme::PALETTE_RED())).frame(false))
                 .clicked()

@@ -100,8 +100,13 @@ impl PanelUiOutcome {
 #[derive(Clone, Copy)]
 enum PanelCommand {
     Close,
+    ToggleSyncFit,
     CreateWorkspace,
     StartRename,
+}
+
+pub(in crate::app) fn panel_body_size_for_panel_size(panel_size: Vec2) -> Vec2 {
+    PanelFrame::new(Rect::from_min_size(Pos2::ZERO, panel_size)).body.size()
 }
 
 struct PanelFrame {
@@ -161,6 +166,7 @@ struct PanelBodyContext<'a> {
     /// Canvas points at the bottom of the body that the terminal scrollbar
     /// leaves to a corner resize grip; zero when the panel has no grip.
     terminal_scrollbar_bottom_clearance: f32,
+    terminal_resize_locked: bool,
 }
 
 fn show_sync_placeholder_body(ui: &mut egui::Ui, panel_name: &str, placeholder: &horizon_core::SyncPlaceholderState) {
@@ -225,6 +231,7 @@ fn show_panel_body_contents(
             body_context.terminal_grid_cache,
             body_context.terminal_scrollbar_bottom_clearance,
         )
+        .with_resize_locked(body_context.terminal_resize_locked)
         .show(
             ui,
             is_focused,
@@ -388,6 +395,7 @@ impl HorizonApp {
                         }
                         let mut reconnect_requested = false;
                         let interactive = !self.host_dialog_open() && session_picker_panel(ui.ctx()).is_none();
+                        let terminal_resize_locked = self.sync.has_active_home_fit_lease(panel_id);
                         if let Some(panel) = self.board.panel_mut(panel_id) {
                             let browser_state = if panel.kind == PanelKind::Browser {
                                 Some(self.panel_render_caches.browser_ui_state.entry(panel_id).or_default())
@@ -417,6 +425,7 @@ impl HorizonApp {
                                     browser_frame_has_pointer_button: frame_has_pointer_button,
                                     browser_fullscreen_active: true,
                                     terminal_scrollbar_bottom_clearance: 0.0,
+                                    terminal_resize_locked,
                                 },
                             );
                         }
@@ -696,24 +705,27 @@ impl HorizonApp {
                     session_id,
                 };
                 paint_panel_chrome(ui, chrome);
+                let rename_rect = snapshot.is_renaming.then(|| panel_title_content_rect(&chrome));
+
+                // Release the shared board borrow before mutable sync/rename/body calls below.
+                drop(display_title);
+
                 self.paint_sync_origin_chip(ui, panel_id, rects.titlebar, rects.close, snapshot.scrollback_limit > 0);
 
-                if snapshot.is_renaming {
+                if let Some(rect) = rename_rect {
                     outcome.rename_action = show_inline_rename_editor(
                         ui,
-                        panel_title_content_rect(&chrome),
+                        rect,
                         &mut self.panel_rename_buffer,
                         egui::FontId::proportional(13.0),
                     );
                 }
 
-                // Release the shared board borrow before the mutable borrow below.
-                drop(display_title);
-
                 // The corner grip owns the panel's bottom-right square, so the
                 // terminal scrollbar stops above it and stays reachable.
                 let terminal_scrollbar_bottom_clearance =
                     resize::scrollbar_bottom_clearance(rects.panel, self.canvas_view.zoom);
+                let terminal_resize_locked = self.sync.has_active_home_fit_lease(panel_id);
                 ui.scope_builder(
                     UiBuilder::new()
                         .max_rect(rects.body)
@@ -759,6 +771,7 @@ impl HorizonApp {
                                     browser_frame_has_pointer_button: scope.frame_has_pointer_button,
                                     browser_fullscreen_active: false,
                                     terminal_scrollbar_bottom_clearance,
+                                    terminal_resize_locked,
                                 },
                             ) {
                                 outcome.request_focus();
