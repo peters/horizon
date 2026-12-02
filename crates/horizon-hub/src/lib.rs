@@ -12,6 +12,7 @@
 //! ```
 
 mod auth;
+mod browser;
 mod queue;
 mod server;
 mod session;
