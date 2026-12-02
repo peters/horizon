@@ -49,13 +49,14 @@ fn home_stop_and_restart_preserves_active_workspace_and_viewport() {
         app.sync
             .reconcile(&app.template_config, &sum_online, &mut app.board, &wake)
     );
-    app.sync.cached_summary = Some(sum_online);
+    app.sync.cached_summary = Some(sum_online.clone());
+    app.sync_board_mode_after_reconcile(&ctx, "dev-away", &sum_online);
 
     let mike_ws = *app.sync.ws_map.get(&("rig-home".into(), "w3".into())).expect("mike ws");
     let mike_pos = app.board.workspace(mike_ws).expect("mike").position;
     app.board.focus_workspace(mike_ws);
     let _ = app.align_initial_view_to_workspace(&ctx, mike_ws);
-    app.capture_remote_restart_anchor();
+    app.capture_current_board_mode_view();
     let saved_camera = app.canvas_view;
 
     // 1. Home stops -> offline, active workspace & camera stay intact.
@@ -64,8 +65,8 @@ fn home_stop_and_restart_preserves_active_workspace_and_viewport() {
         app.sync
             .reconcile(&app.template_config, &sum_offline, &mut app.board, &wake)
     );
-    app.sync.cached_summary = Some(sum_offline);
-    app.restore_remote_restart_anchor(&ctx);
+    app.sync.cached_summary = Some(sum_offline.clone());
+    app.sync_board_mode_after_reconcile(&ctx, "dev-away", &sum_offline);
     assert_eq!(app.board.active_workspace, Some(mike_ws));
     assert_eq!(app.canvas_view, saved_camera);
 
@@ -75,8 +76,8 @@ fn home_stop_and_restart_preserves_active_workspace_and_viewport() {
         app.sync
             .reconcile(&app.template_config, &sum_restarted, &mut app.board, &wake)
     );
-    app.sync.cached_summary = Some(sum_restarted);
-    app.restore_remote_restart_anchor(&ctx);
+    app.sync.cached_summary = Some(sum_restarted.clone());
+    app.sync_board_mode_after_reconcile(&ctx, "dev-away", &sum_restarted);
 
     let mike_ws_after = *app
         .sync
@@ -99,19 +100,19 @@ fn home_stop_and_restart_preserves_active_workspace_and_viewport() {
     let _ = app
         .sync
         .reconcile(&app.template_config, &sum_empty, &mut app.board, &wake);
-    app.sync.cached_summary = Some(sum_empty);
-    app.restore_remote_restart_anchor(&ctx);
+    app.sync.cached_summary = Some(sum_empty.clone());
+    app.sync_board_mode_after_reconcile(&ctx, "dev-away", &sum_empty);
 
     let sum_v3 = make_sum(5, true, "v3-");
     assert!(app.sync.reconcile(&app.template_config, &sum_v3, &mut app.board, &wake));
-    app.sync.cached_summary = Some(sum_v3);
-    app.restore_remote_restart_anchor(&ctx);
+    app.sync.cached_summary = Some(sum_v3.clone());
+    app.sync_board_mode_after_reconcile(&ctx, "dev-away", &sum_v3);
 
     let active_ws = app.board.active_workspace.expect("active ws restored");
     let active = app.board.workspace(active_ws).expect("ws");
-    assert!(active.name.starts_with("Mike"), "expected Mike, got {}", active.name);
+    assert_eq!(active.name, "Mike");
     assert_eq!(active.position, mike_pos);
-    assert!(app.remote_workspace_intersects_viewport(&ctx, active_ws));
+    assert!(app.workspace_intersects_viewport(&ctx, active_ws));
 }
 
 #[test]
@@ -257,9 +258,10 @@ fn clicking_sidebar_close_button_on_focused_mirror_panel_closes_and_dismisses_it
     };
     let wake = app.output_wake.clone();
     assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
-    app.sync.cached_summary = Some(sum);
+    app.sync.cached_summary = Some(sum.clone());
 
     let ctx = Context::default();
+    app.sync_board_mode_after_reconcile(&ctx, "dev-away", &sum);
     let run = |app: &mut HorizonApp, events: Vec<egui::Event>| {
         let mut input = crate::app::test_support::raw_input([1200.0, 800.0], None);
         input.events = events;
@@ -311,7 +313,9 @@ fn clicking_sidebar_close_button_on_focused_mirror_panel_closes_and_dismisses_it
 }
 
 #[test]
-fn restart_anchor_does_not_hijack_local_selection_other_node_or_manual_pan() {
+fn board_mode_reconcile_does_not_hijack_local_selection_other_node_or_manual_pan() {
+    use super::super::board_mode::BoardViewMode;
+
     let ctx = Context::default();
     let (tmp, mut app) = test_app();
     let local_ws = app.board.create_workspace("Local Notes");
@@ -349,7 +353,8 @@ fn restart_anchor_does_not_hijack_local_selection_other_node_or_manual_pan() {
 
     let sum1 = make_sum(1);
     assert!(app.sync.reconcile(&app.template_config, &sum1, &mut app.board, &wake));
-    app.sync.cached_summary = Some(sum1);
+    app.sync.cached_summary = Some(sum1.clone());
+    app.sync_board_mode_after_reconcile(&ctx, "dev-away", &sum1);
 
     let mike_ws = *app
         .sync
@@ -362,38 +367,35 @@ fn restart_anchor_does_not_hijack_local_selection_other_node_or_manual_pan() {
         .get(&("rig-other".into(), "w-other".into()))
         .expect("other ws");
     app.board.focus_workspace(mike_ws);
-    app.capture_remote_restart_anchor();
+    app.capture_current_board_mode_view();
 
     // 1. Panning away from the active remote workspace stays panned across subsequent polls.
     app.canvas_view.pan_offset = [-9_000.0, -9_000.0];
     let panned_camera = app.canvas_view;
     let sum2 = make_sum(2);
-    app.capture_remote_restart_anchor();
+    app.capture_current_board_mode_view();
     let _ = app.sync.reconcile(&app.template_config, &sum2, &mut app.board, &wake);
-    app.sync.cached_summary = Some(sum2);
-    app.restore_remote_restart_anchor(&ctx);
+    app.sync.cached_summary = Some(sum2.clone());
+    app.sync_board_mode_after_reconcile(&ctx, "dev-away", &sum2);
     assert_eq!(app.board.active_workspace, Some(mike_ws));
     assert_eq!(app.canvas_view, panned_camera);
 
-    // 2. Selecting a local workspace stays selected across subsequent polls.
-    app.board.focus_workspace(local_ws);
-    app.capture_remote_restart_anchor();
-    assert!(app.sync.remote_restart_anchor.is_none());
+    // 2. Switching to Local board stays in Local across subsequent polls.
+    app.switch_board_view_mode(&ctx, BoardViewMode::Local);
     let sum3 = make_sum(3);
     let _ = app.sync.reconcile(&app.template_config, &sum3, &mut app.board, &wake);
-    app.sync.cached_summary = Some(sum3);
-    app.restore_remote_restart_anchor(&ctx);
+    app.sync.cached_summary = Some(sum3.clone());
+    app.sync_board_mode_after_reconcile(&ctx, "dev-away", &sum3);
+    assert_eq!(app.board_view_mode(), &BoardViewMode::Local);
     assert_eq!(app.board.active_workspace, Some(local_ws));
 
-    // 3. Switching from one remote node's workspace to another stays on the newly selected node.
-    app.board.focus_workspace(mike_ws);
-    app.capture_remote_restart_anchor();
-    app.board.focus_workspace(other_ws);
-    app.capture_remote_restart_anchor();
+    // 3. Switching to another remote node stays on that node across subsequent polls.
+    app.switch_board_view_mode(&ctx, BoardViewMode::RemoteNode("rig-other".into()));
     let sum4 = make_sum(4);
     let _ = app.sync.reconcile(&app.template_config, &sum4, &mut app.board, &wake);
-    app.sync.cached_summary = Some(sum4);
-    app.restore_remote_restart_anchor(&ctx);
+    app.sync.cached_summary = Some(sum4.clone());
+    app.sync_board_mode_after_reconcile(&ctx, "dev-away", &sum4);
+    assert_eq!(app.board_view_mode(), &BoardViewMode::RemoteNode("rig-other".into()));
     assert_eq!(app.board.active_workspace, Some(other_ws));
 }
 

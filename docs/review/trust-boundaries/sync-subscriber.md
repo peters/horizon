@@ -17,6 +17,7 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/subscriber.rs`),
 `crates/horizon-core/src/terminal/mirror.rs`, and the Sync v2 UI
 controller (`crates/horizon-ui/src/app/sync.rs`,
+`crates/horizon-ui/src/app/sync/board_mode.rs`,
 `crates/horizon-ui/src/app/sync/catalog.rs`,
 `crates/horizon-ui/src/app/sync/reconcile.rs`, and
 `crates/horizon-ui/src/app/sync/ui.rs`) connect to a Horizon Sync v2 hub off the
@@ -181,7 +182,12 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   them through `SyncSubscriber::dismiss_panel`, and removes empty sync
   workspaces only when they leave `BoardSummary.workspaces` and hold no local
   panels; **Dismissed Mirrors** in the **Device Sync** popover lets the user
-  reopen dismissed mirrors in the current session or after a restart. Transient workspaces and
+  reopen dismissed mirrors in the current session or after a restart. `BoardViewMode`
+  (`sync/board_mode.rs`) filters UI rendering, sidebar, minimap, search, and
+  command palette to one board at a time (`RemoteNode` or `Local`) without
+  mutating or deleting hidden local workspaces; `RuntimeState` persistence
+  continues to save local workspaces and exclude transient mirrors regardless of
+  the active view mode. Transient workspaces and
   mirrors are also excluded from local `SyncNodeCatalog` publication and agent
   thread continuation, and local or hub input rejections (`Expired`, `PromptStale`,
   `RoleDenied`, `TargetMissing`, outbox full) surface as explicit dismissible

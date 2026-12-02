@@ -6,9 +6,11 @@ impl HorizonApp {
     /// Render the inline search input in the toolbar. When active, a
     /// dropdown with results appears below the input field.
     pub(in crate::app) fn render_toolbar_search(&mut self, ui: &mut egui::Ui) {
-        let overlay = self.search_overlay.get_or_insert_with(SearchOverlay::new_inactive);
-
-        let action = overlay.show_toolbar_input(ui, &self.board);
+        let mut overlay = self.search_overlay.take().unwrap_or_else(SearchOverlay::new_inactive);
+        let action = overlay.show_toolbar_input_filtered(ui, &self.board, |panel_id| {
+            self.is_panel_visible_in_board_mode(panel_id)
+        });
+        self.search_overlay = Some(overlay);
         match action {
             SearchAction::None => {}
             SearchAction::FocusPanel {

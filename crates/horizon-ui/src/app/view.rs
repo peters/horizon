@@ -43,7 +43,9 @@ impl HorizonApp {
         if let Some(workspace_id) = self
             .board
             .active_workspace
-            .filter(|workspace_id| !self.workspace_is_detached(*workspace_id))
+            .filter(|workspace_id| {
+                !self.workspace_is_detached(*workspace_id) && self.is_workspace_visible_in_board_mode(*workspace_id)
+            })
             .or_else(|| self.leftmost_workspace_id())
             && let Some((pos, size)) = self.workspace_focus_frame(workspace_id)
         {
@@ -117,7 +119,9 @@ impl HorizonApp {
             .and_then(|panel_id| self.board.panel_workspace_id(panel_id))
             .or(self.board.active_workspace);
         preferred_workspace
-            .filter(|workspace_id| !self.workspace_is_detached(*workspace_id))
+            .filter(|workspace_id| {
+                !self.workspace_is_detached(*workspace_id) && self.is_workspace_visible_in_board_mode(*workspace_id)
+            })
             .and_then(|workspace_id| {
                 self.visible_workspace_screen_center(ctx, workspace_id)
                     .map(|screen_center| (workspace_id, screen_center))
@@ -126,7 +130,10 @@ impl HorizonApp {
                 self.board
                     .workspaces
                     .iter()
-                    .filter(|workspace| !self.workspace_is_detached(workspace.id))
+                    .filter(|workspace| {
+                        !self.workspace_is_detached(workspace.id)
+                            && self.is_workspace_visible_in_board_mode(workspace.id)
+                    })
                     .find_map(|workspace| {
                         self.visible_workspace_screen_center(ctx, workspace.id)
                             .map(|screen_center| (workspace.id, screen_center))
@@ -352,7 +359,9 @@ impl HorizonApp {
     fn active_attached_workspace_id(&self) -> Option<WorkspaceId> {
         self.board
             .active_workspace
-            .filter(|workspace_id| !self.workspace_is_detached(*workspace_id))
+            .filter(|workspace_id| {
+                !self.workspace_is_detached(*workspace_id) && self.is_workspace_visible_in_board_mode(*workspace_id)
+            })
             .or_else(|| self.leftmost_workspace_id())
     }
 

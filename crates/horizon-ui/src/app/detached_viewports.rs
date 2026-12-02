@@ -29,10 +29,9 @@ impl HorizonApp {
     /// other consumer must share this predicate, or the minimap's corner
     /// becomes a phantom zone that eats clicks with nothing drawn there.
     pub(super) fn any_attached_workspace(&self) -> bool {
-        self.board
-            .workspaces
-            .iter()
-            .any(|workspace| !self.workspace_is_detached(workspace.id))
+        self.board.workspaces.iter().any(|workspace| {
+            !self.workspace_is_detached(workspace.id) && self.is_workspace_visible_in_board_mode(workspace.id)
+        })
     }
 
     pub(super) fn workspace_collision_scope(
@@ -44,7 +43,10 @@ impl HorizonApp {
                 self.board
                     .workspaces
                     .iter()
-                    .filter(|workspace| !self.workspace_is_detached(workspace.id))
+                    .filter(|workspace| {
+                        !self.workspace_is_detached(workspace.id)
+                            && self.is_workspace_visible_in_board_mode(workspace.id)
+                    })
                     .map(|workspace| workspace.id)
                     .collect()
             },

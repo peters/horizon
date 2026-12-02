@@ -35,7 +35,9 @@ impl HorizonApp {
         self.board
             .workspaces
             .iter()
-            .filter(|workspace| !self.workspace_is_detached(workspace.id))
+            .filter(|workspace| {
+                !self.workspace_is_detached(workspace.id) && self.is_workspace_visible_in_board_mode(workspace.id)
+            })
             .min_by(|left, right| {
                 left.position[0]
                     .partial_cmp(&right.position[0])

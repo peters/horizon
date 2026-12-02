@@ -279,7 +279,10 @@ impl HorizonApp {
             .filter(|panel| panel.visible)
             .filter(|panel| match visible_workspace {
                 Some(workspace_id) => panel.workspace_id == workspace_id,
-                None => !self.workspace_is_detached(panel.workspace_id),
+                None => {
+                    !self.workspace_is_detached(panel.workspace_id)
+                        && self.is_workspace_visible_in_board_mode(panel.workspace_id)
+                }
             })
             .filter_map(|panel| {
                 self.panel_screen_geometry(panel, canvas_rect)
@@ -332,7 +335,9 @@ impl HorizonApp {
         let Some(panel_id) = self.fullscreen_panel else {
             return;
         };
-        if !self.board.panel(panel_id).is_some_and(|panel| panel.visible) {
+        if !self.board.panel(panel_id).is_some_and(|panel| panel.visible)
+            || !self.is_panel_visible_in_board_mode(panel_id)
+        {
             self.fullscreen_panel = None;
             return;
         }
@@ -450,7 +455,11 @@ impl HorizonApp {
             self.board
                 .panels
                 .iter()
-                .filter(|panel| panel.visible && !self.workspace_is_detached(panel.workspace_id))
+                .filter(|panel| {
+                    panel.visible
+                        && !self.workspace_is_detached(panel.workspace_id)
+                        && self.is_workspace_visible_in_board_mode(panel.workspace_id)
+                })
                 .enumerate()
                 .map(|(index, panel)| (panel.id, index)),
         );

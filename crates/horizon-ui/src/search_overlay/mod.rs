@@ -88,6 +88,11 @@ impl SearchOverlay {
         self.request_focus = true;
     }
 
+    /// Request a fresh search on the next frame (for example after switching boards).
+    pub(crate) fn mark_dirty(&mut self) {
+        self.options_dirty = true;
+    }
+
     /// Clear the query and results.
     pub(crate) fn clear(&mut self) {
         self.query.clear();
@@ -119,10 +124,15 @@ impl SearchOverlay {
         self.input_focused
     }
 
-    /// Render the search input inline in the toolbar. Returns an action
-    /// if the user selects a result or cancels.
-    pub(crate) fn show_toolbar_input(&mut self, ui: &mut egui::Ui, board: &Board) -> SearchAction {
-        self.maybe_refresh_results(ui.ctx(), board);
+    /// Render the search input inline in the toolbar, filtering matches to visible panels.
+    pub(crate) fn show_toolbar_input_filtered(
+        &mut self,
+        ui: &mut egui::Ui,
+        board: &Board,
+        panel_visible: impl Fn(PanelId) -> bool,
+    ) -> SearchAction {
+        let terminal_output_changed = self.should_refresh_for_terminal_output(board);
+        self.maybe_refresh_results_filtered(ui.ctx(), board, terminal_output_changed, Instant::now(), &panel_visible);
 
         let input_width = ui.available_width();
         let input_rect = ui.allocate_space(Vec2::new(input_width, TOOLBAR_INPUT_HEIGHT)).1;
@@ -234,11 +244,6 @@ impl SearchOverlay {
     const DEBOUNCE: Duration = Duration::from_millis(150);
     const LIVE_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 
-    fn maybe_refresh_results(&mut self, ctx: &Context, board: &Board) {
-        let terminal_output_changed = self.should_refresh_for_terminal_output(board);
-        self.maybe_refresh_results_at(ctx, board, terminal_output_changed, Instant::now());
-    }
-
     fn should_refresh_for_terminal_output(&self, board: &Board) -> bool {
         !self.query.is_empty() && board.panels.iter().any(horizon_core::Panel::had_recent_output)
     }
@@ -248,7 +253,19 @@ impl SearchOverlay {
         self.query_changed_at = Some(now);
     }
 
+    #[cfg(test)]
     fn maybe_refresh_results_at(&mut self, ctx: &Context, board: &Board, terminal_output_changed: bool, now: Instant) {
+        self.maybe_refresh_results_filtered(ctx, board, terminal_output_changed, now, &|_| true);
+    }
+
+    fn maybe_refresh_results_filtered(
+        &mut self,
+        ctx: &Context,
+        board: &Board,
+        terminal_output_changed: bool,
+        now: Instant,
+        panel_visible: &dyn Fn(PanelId) -> bool,
+    ) {
         if terminal_output_changed {
             self.pending_terminal_refresh = true;
         }
@@ -290,7 +307,10 @@ impl SearchOverlay {
             case_sensitive: self.case_sensitive,
             regex: self.regex_mode,
         };
-        self.cached_results = search_board(board, &self.query, &options);
+        let mut results = search_board(board, &self.query, &options);
+        results.panels.retain(|panel| panel_visible(panel.panel_id));
+        results.total_matches = results.panels.iter().map(|panel| panel.matches.len()).sum();
+        self.cached_results = results;
         self.rebuild_display_rows();
         self.pending_terminal_refresh = false;
         self.last_refresh_at = Some(now);

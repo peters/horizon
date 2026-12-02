@@ -408,6 +408,25 @@ pointer near the target, move it with `mousemove_relative`, then click.
    `devices` omits `HOME_LOCAL_DEVICE_ID`, `revoke` disconnects the away device,
    and `stop` keeps paired records.
 
+### 6.15 `RIG-15` — Home board and local board switch
+
+1. Start the away candidate with one local workspace `Local Notes` and sync
+   active against the home candidate.
+
+   Result: The away candidate shows the home workspaces (`Zeta`, `Alpha`, `Mike`)
+   with no device suffix. The local workspace `Local Notes` stays out of view in
+   the sidebar, canvas, minimap, search, and command palette.
+
+2. Select **Local** in the toolbar board switch next to the **Sync** button.
+
+   Result: The away candidate shows `Local Notes` only and keeps the local board
+   selected across sync updates.
+
+3. Select the home name in the toolbar board switch.
+
+   Result: The away candidate shows the home board again and keeps `Local Notes`
+   saved on disk.
+
 ## 7. Pass criteria
 
 - Each task gives its result on the recorded candidate.

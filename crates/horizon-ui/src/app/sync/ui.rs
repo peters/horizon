@@ -10,7 +10,7 @@ use horizon_core::sync::SyncDeviceRole;
 use horizon_core::{Config, PanelId, SyncConfig};
 use zeroize::Zeroizing;
 
-use super::{CtrlOp, NOTICE_TTL, RemoteRestartAnchor, SUMMARY_POLL, SyncController};
+use super::{CtrlOp, NOTICE_TTL, SUMMARY_POLL, SyncController};
 use crate::app::root_chrome::{ROOT_TOOLBAR_BUTTON_GAP, ROOT_TOOLBAR_BUTTON_HEIGHT, RootToolbarLayout};
 use crate::app::{HorizonApp, TOOLBAR_HEIGHT, util};
 use crate::theme;
@@ -85,11 +85,17 @@ impl SyncController {
 }
 
 pub(in crate::app) const ROOT_TOOLBAR_SYNC_WIDTH: f32 = 104.0;
+pub(in crate::app) const ROOT_TOOLBAR_BOARD_SWITCH_WIDTH: f32 = 152.0;
 const CLUSTER_GAP: f32 = 12.0;
 const BRAND_COMPACT_WIDTH: f32 = 72.0;
 const SEARCH_MIN_WIDTH: f32 = 180.0;
 const SEARCH_MAX_WIDTH: f32 = 420.0;
 const POPOVER_WIDTH: f32 = 352.0;
+
+pub(in crate::app) struct ToolbarSyncSlots {
+    pub(in crate::app) sync_rect: Rect,
+    pub(in crate::app) board_switch_rect: Option<Rect>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SyncVisualState {
@@ -199,11 +205,23 @@ fn sync_state_color(state: SyncVisualState) -> Color32 {
     }
 }
 
-pub(in crate::app) fn reserve_toolbar_sync_slot(viewport: Rect, layout: &mut RootToolbarLayout) -> Rect {
+pub(in crate::app) fn reserve_toolbar_sync_slots(
+    viewport: Rect,
+    layout: &mut RootToolbarLayout,
+    show_board_switch: bool,
+) -> ToolbarSyncSlots {
     let sync_left = layout.actions_rect.min.x - ROOT_TOOLBAR_BUTTON_GAP - ROOT_TOOLBAR_SYNC_WIDTH;
     let size = Vec2::new(ROOT_TOOLBAR_SYNC_WIDTH, ROOT_TOOLBAR_BUTTON_HEIGHT);
     let sync_rect = Rect::from_min_size(Pos2::new(sync_left, layout.actions_rect.min.y), size);
-    let (mut left_b, right_b) = (layout.brand_rect.max.x + CLUSTER_GAP, sync_rect.min.x - CLUSTER_GAP);
+    let board_switch_rect = show_board_switch.then(|| {
+        let switch_left = sync_rect.min.x - ROOT_TOOLBAR_BUTTON_GAP - ROOT_TOOLBAR_BOARD_SWITCH_WIDTH;
+        Rect::from_min_size(
+            Pos2::new(switch_left, layout.actions_rect.min.y),
+            Vec2::new(ROOT_TOOLBAR_BOARD_SWITCH_WIDTH, ROOT_TOOLBAR_BUTTON_HEIGHT),
+        )
+    });
+    let right_cluster_min_x = board_switch_rect.map_or(sync_rect.min.x, |rect| rect.min.x);
+    let (mut left_b, right_b) = (layout.brand_rect.max.x + CLUSTER_GAP, right_cluster_min_x - CLUSTER_GAP);
     if right_b - left_b < SEARCH_MIN_WIDTH && layout.show_tagline {
         layout.show_tagline = false;
         layout.brand_rect.max.x = layout.brand_rect.min.x + BRAND_COMPACT_WIDTH;
@@ -213,7 +231,10 @@ pub(in crate::app) fn reserve_toolbar_sync_slot(viewport: Rect, layout: &mut Roo
     let width = avail.min(SEARCH_MAX_WIDTH);
     let center = Pos2::new(left_b + avail * 0.5, viewport.min.y + TOOLBAR_HEIGHT * 0.5);
     layout.search_rect = Rect::from_center_size(center, Vec2::new(width, TOOLBAR_HEIGHT - 14.0));
-    sync_rect
+    ToolbarSyncSlots {
+        sync_rect,
+        board_switch_rect,
+    }
 }
 
 impl HorizonApp {
@@ -562,147 +583,12 @@ impl HorizonApp {
         if let Some(sum) = sum_opt {
             self.sync.cursors.2 = Some(now);
             changed = self.sync.reconcile(cfg, &sum, &mut self.board, &self.output_wake);
-            self.sync.cached_summary = Some(sum);
-            self.restore_remote_restart_anchor(ctx);
+            let (local_nid, _, _) = cfg.sync.effective_identity();
+            self.sync.cached_summary = Some(sum.clone());
+            self.sync_board_mode_after_reconcile(ctx, &local_nid, &sum);
         }
         self.sync_visible_and_paged_mirrors();
         changed
-    }
-
-    pub(super) fn capture_remote_restart_anchor(&mut self) {
-        if let Some(anchor) = &self.sync.remote_restart_anchor
-            && anchor.pending_restore
-            && self.board.active_workspace == anchor.fallback_active
-        {
-            return;
-        }
-        let Some(active_ws) = self.board.active_workspace else {
-            return;
-        };
-        let Some(((node_id, ws_id), _)) = self.sync.ws_map.iter().find(|(_, id)| **id == active_ws) else {
-            // The user selected a local workspace; never pull them back to an older remote anchor.
-            self.sync.remote_restart_anchor = None;
-            return;
-        };
-        let Some(ws) = self.board.workspace(active_ws) else {
-            return;
-        };
-        self.sync.remote_restart_anchor = Some(RemoteRestartAnchor {
-            node_id: node_id.clone(),
-            workspace_id: ws_id.clone(),
-            local_ws_id: active_ws,
-            workspace_name: ws.name.clone(),
-            camera: self.canvas_view,
-            pending_restore: false,
-            fallback_active: None,
-        });
-    }
-
-    pub(super) fn restore_remote_restart_anchor(&mut self, ctx: &Context) {
-        let Some(anchor) = self.sync.remote_restart_anchor.clone() else {
-            return;
-        };
-        if !anchor.pending_restore {
-            return;
-        }
-        let node_has_ws = self
-            .sync
-            .ws_map
-            .iter()
-            .any(|((nid, _), id)| nid == &anchor.node_id && self.board.workspace(*id).is_some());
-        if !node_has_ws {
-            return;
-        }
-        let target_ws = self
-            .sync
-            .ws_map
-            .get(&(anchor.node_id.clone(), anchor.workspace_id.clone()))
-            .copied()
-            .filter(|id| self.board.workspace(*id).is_some())
-            .or_else(|| {
-                self.sync
-                    .ws_map
-                    .iter()
-                    .filter(|((nid, _), _)| nid == &anchor.node_id)
-                    .find_map(|(_, &id)| {
-                        self.board
-                            .workspace(id)
-                            .is_some_and(|ws| ws.name == anchor.workspace_name)
-                            .then_some(id)
-                    })
-            })
-            .or_else(|| {
-                self.sync.ws_map.iter().find_map(|((nid, _), &id)| {
-                    (nid == &anchor.node_id && self.board.workspace(id).is_some()).then_some(id)
-                })
-            });
-        if let Some(ws_id) = target_ws {
-            self.board.active_workspace = Some(ws_id);
-            if self
-                .board
-                .focused
-                .is_none_or(|pid| self.board.panel_workspace_id(pid) != Some(ws_id))
-            {
-                self.board.focused = self.board.workspace(ws_id).and_then(|ws| ws.panels.first().copied());
-            }
-            self.canvas_view = anchor.camera;
-            if !self.remote_workspace_intersects_viewport(ctx, ws_id) {
-                let _ = self.align_initial_view_to_workspace(ctx, ws_id);
-            }
-            if let Some(a) = &mut self.sync.remote_restart_anchor {
-                a.pending_restore = false;
-                a.fallback_active = None;
-            }
-            self.capture_remote_restart_anchor();
-        }
-    }
-
-    pub(super) fn remote_workspace_intersects_viewport(
-        &self,
-        ctx: &Context,
-        workspace_id: horizon_core::WorkspaceId,
-    ) -> bool {
-        let canvas_rect = self.canvas_rect(ctx);
-        if !canvas_rect.is_positive() || !canvas_rect.width().is_finite() || !canvas_rect.height().is_finite() {
-            return true;
-        }
-        let Some((pos, size)) = self.workspace_focus_frame(workspace_id) else {
-            return false;
-        };
-        let screen_min = self.canvas_to_screen(canvas_rect, pos);
-        let screen_size = self.canvas_size_to_screen(size);
-        Rect::from_min_size(screen_min, screen_size).intersects(canvas_rect)
-    }
-
-    pub(super) fn reopen_dismissed_mirror(&mut self, node_id: &str, panel_id: &str, ctx: &Context) {
-        let key = (node_id.to_string(), panel_id.to_string());
-        self.sync.dismissed.remove(&key);
-        if let Some(sub) = &self.sync.pub_sub.1 {
-            let _ = sub.reopen_panel(node_id, panel_id);
-        }
-        if let Some(sum) = self.sync.cached_summary.clone() {
-            let cfg = self.template_config.clone();
-            let _ = self.sync.reconcile(&cfg, &sum, &mut self.board, &self.output_wake);
-        }
-        if let Some(&(pid, _, _)) = self.sync.panels.get(&key)
-            && self.board.panel(pid).is_some()
-        {
-            self.board.focus(pid);
-            self.reveal_panel_visible(ctx, pid);
-        }
-        ctx.request_repaint();
-    }
-
-    pub(super) fn reopen_all_dismissed_mirrors(&mut self, ctx: &Context) {
-        self.sync.dismissed.clear();
-        if let Some(sub) = &self.sync.pub_sub.1 {
-            let _ = sub.reopen_all_panels();
-        }
-        if let Some(sum) = self.sync.cached_summary.clone() {
-            let cfg = self.template_config.clone();
-            let _ = self.sync.reconcile(&cfg, &sum, &mut self.board, &self.output_wake);
-        }
-        ctx.request_repaint();
     }
 
     pub(super) fn sync_visible_and_paged_mirrors(&mut self) {

@@ -28,16 +28,24 @@ impl HorizonApp {
     }
 
     pub(in crate::app) fn render_command_palette(&mut self, ctx: &Context) {
+        if self.command_palette.is_none() {
+            return;
+        }
+
+        let mut hidden_workspace_ids = detached_workspace_ids(&self.board, &self.detached_workspaces);
+        for workspace in &self.board.workspaces {
+            if !self.is_workspace_visible_in_board_mode(workspace.id) {
+                hidden_workspace_ids.insert(workspace.id);
+            }
+        }
+        let workspace_entries =
+            command_palette_workspace_entries(&self.board, &hidden_workspace_ids, self.board.active_workspace);
+        let panel_entries = command_palette_panel_entries(&self.board, &hidden_workspace_ids);
+        let preset_entries = command_palette_preset_entries(&self.presets);
+
         let Some(palette) = self.command_palette.as_mut() else {
             return;
         };
-
-        let detached_workspace_ids = detached_workspace_ids(&self.board, &self.detached_workspaces);
-        let workspace_entries =
-            command_palette_workspace_entries(&self.board, &detached_workspace_ids, self.board.active_workspace);
-        let panel_entries = command_palette_panel_entries(&self.board, &detached_workspace_ids);
-        let preset_entries = command_palette_preset_entries(&self.presets);
-
         let action = palette.show(
             ctx,
             &workspace_entries,

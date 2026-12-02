@@ -116,14 +116,16 @@ struct SidebarWorkspaceDragState {
 
 impl HorizonApp {
     fn has_attached_workspace(&self) -> bool {
-        self.board
-            .workspaces
-            .iter()
-            .any(|workspace| !self.workspace_is_detached(workspace.id))
+        self.board.workspaces.iter().any(|workspace| {
+            !self.workspace_is_detached(workspace.id) && self.is_workspace_visible_in_board_mode(workspace.id)
+        })
     }
 
     fn active_workspace_local_id(&self) -> Option<&str> {
-        let active_id = self.board.active_workspace?;
+        let active_id = self
+            .board
+            .active_workspace
+            .filter(|id| self.is_workspace_visible_in_board_mode(*id))?;
         self.board
             .workspace(active_id)
             .map(|workspace| workspace.local_id.as_str())
@@ -143,7 +145,10 @@ impl HorizonApp {
         self.sidebar_chrome
             .folds
             .retain_existing(|local_id| workspaces.iter().any(|workspace| workspace.local_id == local_id));
-        let active_id = self.board.active_workspace;
+        let active_id = self
+            .board
+            .active_workspace
+            .filter(|id| self.is_workspace_visible_in_board_mode(*id));
         let active_local_id = active_id.and_then(|id| {
             self.board
                 .workspaces
@@ -202,6 +207,7 @@ impl HorizonApp {
         self.board
             .workspaces
             .iter()
+            .filter(|workspace| self.is_workspace_visible_in_board_mode(workspace.id))
             .map(|workspace| {
                 let is_active = self.board.active_workspace == Some(workspace.id);
                 let has_panels = workspace

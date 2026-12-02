@@ -15,9 +15,10 @@ impl HorizonApp {
     pub(in crate::app) fn render_toolbar(&mut self, ctx: &Context) {
         let viewport = util::viewport_local_rect(ctx);
         let mut layout = root_toolbar_layout(viewport);
-        let sync_rect = self
+        let show_board_switch = self.sync_board_switcher_visible();
+        let sync_slots = self
             .sync_toolbar_visible()
-            .then(|| crate::app::sync::ui::reserve_toolbar_sync_slot(viewport, &mut layout));
+            .then(|| crate::app::sync::ui::reserve_toolbar_sync_slots(viewport, &mut layout, show_board_switch));
 
         egui::Area::new(Id::unique("toolbar"))
             .fixed_pos(viewport.min)
@@ -41,8 +42,11 @@ impl HorizonApp {
 
                 Self::render_toolbar_brand(ui, &layout);
                 self.render_toolbar_search_rect(ui, &layout);
-                if let Some(rect) = sync_rect {
-                    self.render_toolbar_sync_item(ui, rect);
+                if let Some(slots) = &sync_slots {
+                    if let Some(switch_rect) = slots.board_switch_rect {
+                        self.render_toolbar_board_switcher(ui, switch_rect);
+                    }
+                    self.render_toolbar_sync_item(ui, slots.sync_rect);
                 }
                 self.render_toolbar_actions(ui, &layout);
             });
