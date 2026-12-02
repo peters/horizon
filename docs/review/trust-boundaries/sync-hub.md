@@ -9,8 +9,9 @@ private SQLite store for Horizon Sync v2, and `deploy/horizon-hub` ships its
 production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/lib.rs`, `crates/horizon-hub/src/main.rs`,
 `crates/horizon-hub/src/auth.rs`, `crates/horizon-hub/src/browser.rs`,
-`crates/horizon-hub/src/store.rs`, `crates/horizon-hub/src/queue.rs`,
-`crates/horizon-hub/src/server.rs`, `crates/horizon-hub/src/session.rs`, `deploy/horizon-hub/horizon-hub.service`,
+`crates/horizon-hub/src/probe.rs`, `crates/horizon-hub/src/store.rs`,
+`crates/horizon-hub/src/queue.rs`, `crates/horizon-hub/src/server.rs`,
+`crates/horizon-hub/src/session.rs`, `deploy/horizon-hub/horizon-hub.service`,
 `deploy/horizon-hub/Caddyfile`, `deploy/horizon-hub/install-hub.sh`, and
 `deploy/horizon-hub/provision-hetzner.sh`. The module boundary notes are in
 `docs/architecture/maintainability.md`.
@@ -20,6 +21,16 @@ production service, TLS proxy, and provisioning bundle. The files live in
 Every TCP socket, HTTP upgrade header, bearer token candidate, pairing code
 candidate, and WebSocket frame from a network peer is untrusted input.
 
+- **Unauthenticated `GET /sync/probe` checks return bounded home identity with zero auth penalty.**
+  `try_serve_probe` peeks at initial TCP bytes within `hello_timeout` before
+  `UpgradeCallback` runs. Non-probe requests keep all bytes in the socket buffer
+  for `tungstenite::accept_hdr_with_config`. A `GET /sync/probe` request reads at
+  most `4_096` header bytes, never touches `AuthRateLimiter` or `pairing_codes`,
+  and closes the socket after HTTP `200`. The JSON body sends only
+  `horizon_sync_probe` (`1`), `protocol_version` (`2`), cleaned `home_name`
+  (`MAX_LABEL_CHARS`), and a valid online `node_id` (or empty). It never sends
+  `store_id`, `device_id`, workspace names, panel titles, tokens, or pairing
+  codes.
 - **Pre-upgrade checks gate every WebSocket session.** `UpgradeCallback` runs
   before the HTTP `101` upgrade completes. It refuses missing or ambiguous
   authentication headers with HTTP `401`. Valid bearer tokens and active pairing

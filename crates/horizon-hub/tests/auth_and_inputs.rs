@@ -686,3 +686,105 @@ fn verify_pairing_node_id_conflicts_and_revocation(
     assert!(recv_until(publisher_ws, Duration::from_millis(250), |_| false).is_none());
     assert!(recv_until(reconnected_sub, Duration::from_millis(250), |_| false).is_none());
 }
+
+#[test]
+fn sync_probe_answers_without_leaking_secrets_or_penalizing_auth_limiter() {
+    use std::io::{Read, Write};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_hub(&fast_hub_config(tmp.path().join("hub.sqlite"))).expect("start hub");
+    let addr = hub.local_addr();
+    let (tok, pair) = hub
+        .with_store(|s| {
+            let now = unix_now_ms();
+            let d = s.issue_device("dev-secret-id", "Owner", DeviceRole::Full, "node-home", now)?;
+            let c = s.create_pairing_code(DeviceRole::ViewAndApprove, "", 60_000, now)?;
+            Ok::<_, HubError>((d.bearer_token, c))
+        })
+        .expect("issue auth");
+
+    let send_probe = |target: SocketAddr| -> String {
+        let mut s = TcpStream::connect(target).expect("probe connect");
+        s.set_read_timeout(Some(Duration::from_secs(1))).expect("read to");
+        s.write_all(b"GET /sync/probe HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .expect("write probe");
+        let mut out = String::new();
+        s.read_to_string(&mut out).expect("read probe");
+        out
+    };
+
+    let initial = send_probe(addr);
+    assert!(initial.starts_with("HTTP/1.1 200 OK\r\n"));
+    assert!(
+        initial.ends_with(r#"{"horizon_sync_probe":1,"protocol_version":2,"home_name":"Horizon Home","node_id":""}"#)
+    );
+
+    let stream = TcpStream::connect(addr).expect("ws connect");
+    stream.set_read_timeout(Some(Duration::from_millis(40))).expect("to");
+    let url = format!("ws://{addr}/sync");
+    let req = build_bearer_ws_request(&url, &tok).expect("bearer");
+    let (mut ws_node, _) = client_with_config(req, stream, Some(ws_transport_config())).expect("ws");
+    send_payload(
+        &mut ws_node,
+        EnvelopePayload::Hello(Hello {
+            protocol_version: PROTOCOL_VERSION,
+            device_id: "dev-secret-id".into(),
+            display_name: "Studio Workstation".into(),
+            role: DeviceRole::Full as i32,
+            node_id: "node-home".into(),
+            ..Default::default()
+        }),
+    );
+    assert_recv(&mut ws_node, |p| matches!(p, EnvelopePayload::Welcome(_)));
+    send_payload(
+        &mut ws_node,
+        EnvelopePayload::NodePublish(NodePublish {
+            node_id: "node-home".into(),
+            catalog_rev: 1,
+            workspaces: vec![WorkspaceSummary {
+                node_id: "node-home".into(),
+                workspace_id: "ws-secret".into(),
+                name: "PrivateWorkspaceName".into(),
+                ..Default::default()
+            }],
+            panels: vec![PanelSummary {
+                node_id: "node-home".into(),
+                panel_id: "pn-secret".into(),
+                workspace_id: "ws-secret".into(),
+                name: "PrivatePanelTitle".into(),
+                kind: PanelKind::Shell as i32,
+                ..Default::default()
+            }],
+        }),
+    );
+    std::thread::sleep(Duration::from_millis(40));
+
+    for _ in 0..50 {
+        let resp = send_probe(addr);
+        assert!(resp.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(resp.ends_with(
+            r#"{"horizon_sync_probe":1,"protocol_version":2,"home_name":"Studio Workstation","node_id":"node-home"}"#
+        ));
+        assert!(!resp.contains(hub.store_id()));
+        assert!(!resp.contains("dev-secret-id"));
+        assert!(!resp.contains("PrivateWorkspaceName"));
+        assert!(!resp.contains("PrivatePanelTitle"));
+        assert!(!resp.contains(tok.as_str()));
+        assert!(!resp.contains(pair.pairing_code.as_str()));
+    }
+
+    // 50 probes recorded zero failures in AuthRateLimiter and left pairing_codes untouched.
+    let bad = build_bearer_ws_request(&url, "00000000000000000000000000000000").expect("bad");
+    assert_eq!(http_rejection_code(addr, bad), Some(401));
+    let pair_req = build_pairing_ws_request(&url, &pair.pairing_code, "dev-after-probe", "Viewer").expect("pair");
+    let (_ws_paired, pair_resp) =
+        client_with_config(pair_req, TcpStream::connect(addr).expect("tcp"), None).expect("redeem after probes");
+    assert!(pair_resp.headers().contains_key(DEVICE_TOKEN_HEADER));
+
+    let hub_named = start_hub(&fast_hub_config(tmp.path().join("hub-named.sqlite")).with_home_name("  North\tHome\n"))
+        .expect("named hub");
+    let named_resp = send_probe(hub_named.local_addr());
+    assert!(
+        named_resp.ends_with(r#"{"horizon_sync_probe":1,"protocol_version":2,"home_name":"North Home","node_id":""}"#)
+    );
+}

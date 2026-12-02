@@ -13,6 +13,7 @@
 
 mod auth;
 mod browser;
+mod probe;
 mod queue;
 mod server;
 mod session;
@@ -37,6 +38,9 @@ pub use self::server::{HubHandle, start_hub};
 pub use self::store::HubStore;
 
 pub const DEFAULT_HUB_PORT: u16 = 8787;
+pub const SYNC_PROBE_PATH: &str = "/sync/probe";
+pub const SYNC_PROBE_VERSION: u32 = 1;
+pub const DEFAULT_HOME_NAME: &str = "Horizon Home";
 pub const DEFAULT_FLUSH_INTERVAL_MS: u64 = 120;
 pub const DEFAULT_PAIRING_TTL_MS: u64 = 600_000;
 pub const MAX_PAIRING_TTL_MS: u64 = 3_600_000;
@@ -79,6 +83,7 @@ pub type Result<T = ()> = std::result::Result<T, HubError>;
 pub struct HubConfig {
     pub bind: SocketAddr,
     pub db_path: PathBuf,
+    pub home_name: String,
     pub ping_interval: Duration,
     pub silence_timeout: Duration,
     pub hello_timeout: Duration,
@@ -92,12 +97,19 @@ impl HubConfig {
         Self {
             bind,
             db_path,
+            home_name: String::new(),
             ping_interval: Duration::from_millis(PING_INTERVAL_MS),
             silence_timeout: Duration::from_millis(SILENCE_TIMEOUT_MS),
             hello_timeout: Duration::from_millis(HELLO_TIMEOUT_MS),
             flush_interval: Duration::from_millis(DEFAULT_FLUSH_INTERVAL_MS),
             retention: RetentionPolicy::default(),
         }
+    }
+
+    #[must_use]
+    pub fn with_home_name(mut self, home_name: impl Into<String>) -> Self {
+        self.home_name = home_name.into();
+        self
     }
 
     #[must_use]

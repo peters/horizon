@@ -57,7 +57,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `issue-token`, `create-pairing-code`, `revoke-device`, `list-devices`, and
   `serve`). `src/auth.rs` owns SHA-256 token and normalized short pairing
   digests, 20-attempt pairing cancellation, constant-time comparison,
-  `AuthRateLimiter`, and `UpgradeCallback`. `src/browser.rs` owns
+  `AuthRateLimiter`, and `UpgradeCallback`. `src/probe.rs` owns the bounded
+  unauthenticated `GET /sync/probe` HTTP responder. `src/browser.rs` owns
   the RAM-only latest-slot `BrowserFrameCache`, `BrowserWatchDemand`
   aggregation, and per-subscriber 1-in-flight `BrowserFrameAck` pacing.
   `src/store.rs` owns `0600` SQLite initialization and per-node catalog
@@ -204,7 +205,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `horizon://pair` links and short pairing codes.
   `sync/publisher.rs` owns hub-watermark scrollback export, `store_id`
   rollover resets, and deduplicated `ClientInput` / `PromptAction` routing on the
-  `horizon-sync-pub` thread. `sync/cache.rs` owns `SyncSubscriberCache` (`0600`
+  `horizon-sync-pub` thread. `sync/discover.rs` and `sync/discover/probe.rs` own
+  bounded `tailscale status --json` peer parsing, concurrent `/sync/probe`
+  checks, and the non-blocking `SyncHomeDiscovery` worker handle. `sync/cache.rs`
+  owns `SyncSubscriberCache` (`0600`
   per-row SQLite storage for cached boards, scrollback, screens, and durable
   `InputOutbox` rows), and `sync/subscriber.rs` owns `SyncSubscriber` on the
   `horizon-sync-sub` thread with exclusive worker ownership of

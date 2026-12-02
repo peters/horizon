@@ -12,13 +12,14 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure tests the `horizon-hub` crate and the shared short pairing code
-and pairing link contract. It checks multi-node ownership isolation, SHA-256
-device token and 40-bit `XXXX-XXXX` short pairing code verification, 20-attempt
-pairing code cancellation, `horizon://pair` link checks, half-open silence
-timeouts, offline SQLite reads, `PanelSyncCursor` catch-up, 1-slot screen
-coalescing, and durable `ClientInput` deduplication and TTL expiry across a
-fault-injecting loopback TCP proxy.
+This procedure tests the `horizon-hub` crate, tailnet home discovery, and the
+shared short pairing code and pairing link contract. It checks multi-node
+ownership isolation, SHA-256 device token and 40-bit `XXXX-XXXX` short pairing
+code verification, 20-attempt pairing code cancellation, unauthenticated
+`/sync/probe` discovery with zero rate-limit or pairing-attempt penalty,
+`horizon://pair` link checks, half-open silence timeouts, offline SQLite reads,
+`PanelSyncCursor` catch-up, 1-slot screen coalescing, and durable `ClientInput`
+deduplication and TTL expiry across a fault-injecting loopback TCP proxy.
 
 ## 2. Applicability
 
@@ -48,16 +49,20 @@ fault-injecting loopback TCP proxy.
    ```bash
    cargo test --locked -p horizon-hub
    cargo test --locked -p horizon-hub --doc
+   cargo test --locked -p horizon-core --test sync_discovery
    ```
 
    Result: `half_open_node_times_out_while_sibling_and_offline_reads_survive`,
    `cross_node_isolation_and_stalled_subscriber_catch_up_converge`,
    `pairing_code_redemption_hashing_rate_limit_and_live_revocation`,
+   `sync_probe_answers_without_leaking_secrets_or_penalizing_auth_limiter`,
    `durable_input_dedup_role_enforcement_and_ttl_expiry_under_outage`,
    `browser_demand_aggregation_zero_sqlite_growth_and_owner_isolation`,
    `fault_proxy_1_in_flight_coalescing_blackout_recovery_and_role_enforcement`,
-   `browser_frame_cache_enforces_lru_cap_and_monotonic_revisions`, and the
-   crate documentation test pass with zero warnings.
+   `browser_frame_cache_enforces_lru_cap_and_monotonic_revisions`,
+   `probe_home_endpoint_distinguishes_valid_hubs_dead_ports_and_never_triggers_rate_limiter`,
+   `probe_peers_and_worker_handle_discover_and_sort_tailnet_homes_off_ui_thread`,
+   and the crate documentation test pass with zero warnings.
 
 ### 5.2 SYNC-SHORT-PAIRING — Short pairing codes, 20-attempt cancellation, and pairing links
 

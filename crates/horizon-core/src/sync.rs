@@ -1,5 +1,6 @@
 mod browser;
 mod cache;
+mod discover;
 mod pairing_link;
 mod publisher;
 mod subscriber;
@@ -18,6 +19,12 @@ pub use self::browser::{
     browser_command_to_action, decode_browser_frame_rgb, match_local_browser_host_ref,
 };
 pub use self::cache::{SyncInputRecord, SyncSubscriberCache};
+pub use self::discover::{
+    DEFAULT_PROBE_TIMEOUT, DEFAULT_SYNC_DISCOVERY_PORT, DEFAULT_TAILSCALE_CMD_TIMEOUT, DiscoveredHome, DiscoveryReport,
+    MAX_DISCOVERY_CONCURRENCY, MAX_DISCOVERY_PEERS, MAX_PROBE_RESPONSE_BYTES, SYNC_PROBE_PATH, SYNC_PROBE_VERSION,
+    SyncHomeDiscovery, TailnetPeer, TailnetSnapshot, discover_tailnet_homes, parse_tailscale_peers_json,
+    probe_home_endpoint, probe_peers,
+};
 pub use self::pairing_link::{
     PairingLink, PairingLinkError, ParsedPairingInput, format_pairing_link, parse_pairing_input, parse_pairing_link,
 };
@@ -78,6 +85,8 @@ pub enum SyncPublisherError {
     Codec(#[from] WireCodecError),
     #[error("hub handshake failed: {0}")]
     Handshake(String),
+    #[error("home discovery failed: {0}")]
+    Discovery(String),
 }
 
 #[derive(Clone)]

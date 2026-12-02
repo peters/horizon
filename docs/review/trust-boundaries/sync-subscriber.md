@@ -9,6 +9,8 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/runtime_state.rs`, `crates/horizon-core/src/sync.rs`,
 `crates/horizon-core/src/sync/browser.rs`,
 `crates/horizon-core/src/sync/cache.rs`,
+`crates/horizon-core/src/sync/discover.rs`,
+`crates/horizon-core/src/sync/discover/probe.rs`,
 `crates/horizon-core/src/sync/pairing_link.rs`, and
 `crates/horizon-core/src/sync/subscriber.rs`),
 `crates/horizon-core/src/terminal/mirror.rs`, and the Sync v2 UI
@@ -190,13 +192,19 @@ probe reply is untrusted input.
   pairing code in a `Zeroizing` buffer, redacts it in `Debug`, and never writes
   a pairing code or pairing link to disk.
 - **Tailnet discovery and peer probes run on a worker thread without secrets.**
-  A worker thread runs `tailscale status --json` directly with no shell, as
-  `crates/horizon-core/src/remote_hosts.rs` does, with bounded output and wait
-  time. For each online peer, the worker thread sends a bounded probe to the
-  sync port with short timeouts for connect and read. The probe sends no
-  credential or board data and cleans peer labels before display. Each saved
-  home on an away device keeps its redeemed bearer token in its own `0600` token
-  file.
+  `discover_tailnet_homes` and `SyncHomeDiscovery` run `tailscale status --json`
+  directly with no shell, bounded to `DEFAULT_TAILSCALE_CMD_TIMEOUT` (`5` s) and
+  `16 MiB` of output. `parse_tailscale_peers_json` checks
+  `BackendState == "Running"`, cleans DNS names, skips `self_ips`, ranks
+  personal and workstation peers ahead of tagged fleet nodes, and caps peers at
+  `MAX_DISCOVERY_PEERS` (`1_024`). `probe_peers` uses at most
+  `MAX_DISCOVERY_CONCURRENCY` (`32`) worker threads and caps each `/sync/probe`
+  check at `timeout` (`DEFAULT_PROBE_TIMEOUT` = `450` ms) and
+  `MAX_PROBE_RESPONSE_BYTES` (`4_096` bytes). It checks `horizon_sync_probe == 1`,
+  `protocol_version == 2`, and `validate_sync_id` on `node_id`, cleans
+  `home_name` with `sanitize_label`, and sends no credential or board data.
+  Each saved home on an away device keeps its redeemed bearer token in its own
+  `0600` token file.
 
 ## What the guarantees do not cover
 

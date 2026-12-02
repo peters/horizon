@@ -91,6 +91,17 @@ impl HubStore {
         &self.store_id
     }
 
+    pub(crate) fn primary_online_node(&self) -> Result<Option<(String, String)>> {
+        self.conn
+            .query_row(
+                "SELECT node_id, display_name FROM nodes WHERE online != 0 ORDER BY node_id ASC LIMIT 1",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
     pub(crate) fn imm_tx(&mut self) -> Result<Transaction<'_>> {
         self.conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
