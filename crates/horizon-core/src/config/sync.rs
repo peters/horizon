@@ -394,16 +394,16 @@ mod tests {
         let def = Config::default();
         assert!(def.sync.enabled && def.sync.publish_local && def.sync.subscribe_remote && def.sync.hub_url.is_empty());
         assert!(!def.to_yaml().expect("yaml").contains("\nsync:"));
-        let off = Config::from_yaml("version: 13\nsync:\n  enabled: false\n").expect("off");
+        let off = Config::from_yaml("version: 14\nsync:\n  enabled: false\n").expect("off");
         assert!(!off.sync.enabled && Config::from_yaml(&off.to_yaml().expect("y")).expect("rt").sync == off.sync);
-        let yaml = "version: 13\nsync:\n  hub_url: ws://127.0.0.1:8787/sync\n  node_id: studio-box\n  role: view_and_approve\n  publish_local: false\n";
+        let yaml = "version: 14\nsync:\n  hub_url: ws://127.0.0.1:8787/sync\n  node_id: studio-box\n  role: view_and_approve\n  publish_local: false\n";
         let parsed = Config::from_yaml(yaml).expect("parse");
         let rt = Config::from_yaml(&parsed.to_yaml().expect("yaml")).expect("rt");
         assert!(
             parsed.sync.enabled && parsed.sync.device_role() == DeviceRole::ViewAndApprove && rt.sync == parsed.sync
         );
-        assert!(Config::from_yaml("version: 13\nsync:\n  hub_url: https://bad.example/sync\n").is_err());
-        assert!(Config::from_yaml("version: 13\nsync:\n  node_id: 'bad space'\n").is_err());
+        assert!(Config::from_yaml("version: 14\nsync:\n  hub_url: https://bad.example/sync\n").is_err());
+        assert!(Config::from_yaml("version: 14\nsync:\n  node_id: 'bad space'\n").is_err());
 
         let [k_b, k_a, k_c] = [("b", "2"), ("a", "1"), ("c", "3")].map(|(n, p)| (n.into(), p.into()));
         let vis = Config::compute_visible_sync_panels(&[(k_b, true, false), (k_a, false, true), (k_c, false, false)]);

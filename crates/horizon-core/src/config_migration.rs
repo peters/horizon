@@ -1,13 +1,13 @@
 use crate::config::{
-    Config, PresetConfig, default_claude_preset, default_codex_preset, default_kilo_preset, default_opencode_preset,
-    insert_missing_agy_presets, insert_missing_browser_preset, insert_missing_grok_presets,
+    Config, PresetConfig, SyncConfig, default_claude_preset, default_codex_preset, default_kilo_preset,
+    default_opencode_preset, insert_missing_agy_presets, insert_missing_browser_preset, insert_missing_grok_presets,
     insert_missing_kilo_presets, insert_missing_opencode_presets, insert_missing_pi_presets, migrate_agy_presets,
 };
 use crate::error::{Error, Result};
 use crate::panel::{PanelKind, PanelResume};
 use crate::shortcuts::ShortcutBinding;
 
-pub const CURRENT_CONFIG_VERSION: u32 = 13;
+pub const CURRENT_CONFIG_VERSION: u32 = 14;
 
 /// Run any pending migrations on `config` and write back to disk.
 ///
@@ -45,6 +45,7 @@ pub fn migrate_in_memory(config: &mut Config) -> Result<bool> {
             10 => migrate_v10_to_v11(config),
             11 => migrate_v11_to_v12(config),
             12 => migrate_v12_to_v13(config),
+            13 => migrate_v13_to_v14(config),
             _ => {
                 return Err(Error::Config(format!(
                     "unknown config version {version}, expected 1..={CURRENT_CONFIG_VERSION}"
@@ -165,6 +166,19 @@ fn migrate_v11_to_v12(config: &mut Config) {
 /// alias previously prevented `v11 -> v12` from inserting it.
 fn migrate_v12_to_v13(config: &mut Config) {
     migrate_agy_presets(&mut config.presets);
+}
+
+/// v13 -> v14: enable Sync v2 by default on upgraded stores whose `sync`
+/// section still holds the untouched v13 default (`enabled: false` with empty
+/// `hub_url` and default fields). Customized sync sections stay unchanged.
+fn migrate_v13_to_v14(config: &mut Config) {
+    let v13_default = SyncConfig {
+        enabled: false,
+        ..SyncConfig::default()
+    };
+    if config.sync == v13_default {
+        config.sync.enabled = true;
+    }
 }
 
 /// Remove every preset matching `should_remove`, then insert `replacement()`
@@ -1223,5 +1237,47 @@ presets:
         migrate_v12_to_v13(&mut win_config);
         assert_eq!(win_config.presets.len(), 1);
         assert_eq!(win_config.presets[0].kind, PanelKind::Agy);
+    }
+
+    #[test]
+    fn v13_to_v14_enables_untouched_sync_store_and_preserves_configured_or_v14_opt_out() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.yaml");
+        let mut v13 = Config {
+            version: 13,
+            ..Config::default()
+        };
+        v13.sync.enabled = false;
+        Config::save(&path, &v13).expect("save v13 store");
+
+        let upgraded = Config::load(Some(&path)).expect("load and migrate v13 store");
+        assert_eq!(upgraded.version, CURRENT_CONFIG_VERSION);
+        assert!(upgraded.sync.enabled);
+        let persisted = crate::config_store::ConfigStore::resolve(&path)
+            .load()
+            .expect("open store")
+            .expect("persisted store");
+        assert_eq!(persisted.config.version, CURRENT_CONFIG_VERSION);
+        assert!(persisted.config.sync.enabled);
+
+        let mut v14_opt_out = upgraded;
+        v14_opt_out.sync.enabled = false;
+        Config::save(&path, &v14_opt_out).expect("save v14 opt-out");
+        let reloaded_v14 = Config::load(Some(&path)).expect("reload v14 store");
+        assert_eq!(reloaded_v14.version, CURRENT_CONFIG_VERSION);
+        assert!(!reloaded_v14.sync.enabled);
+
+        let paused_path = dir.path().join("paused.yaml");
+        let mut v13_paused = Config {
+            version: 13,
+            ..Config::default()
+        };
+        v13_paused.sync.enabled = false;
+        v13_paused.sync.hub_url = "ws://127.0.0.1:8787/sync".to_string();
+        Config::save(&paused_path, &v13_paused).expect("save v13 paused store");
+        let reloaded_paused = Config::load(Some(&paused_path)).expect("load v13 paused store");
+        assert_eq!(reloaded_paused.version, CURRENT_CONFIG_VERSION);
+        assert!(!reloaded_paused.sync.enabled);
+        assert_eq!(reloaded_paused.sync.hub_url, "ws://127.0.0.1:8787/sync");
     }
 }
