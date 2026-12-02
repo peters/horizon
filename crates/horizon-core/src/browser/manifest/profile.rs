@@ -13,7 +13,7 @@ mod ipc;
 use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
 use browserctl_control::paths::safe_local_id;
 use schemars::JsonSchema;
@@ -215,17 +215,9 @@ pub fn default_profile_root(home: &HorizonHome) -> PathBuf {
     home.root().join("browser-profiles")
 }
 
-struct MutationRegistry {
-    active: Mutex<HashMap<PathBuf, usize>>,
-    changed: Condvar,
-}
-
-fn mutation_registry() -> &'static MutationRegistry {
-    static REGISTRY: OnceLock<MutationRegistry> = OnceLock::new();
-    REGISTRY.get_or_init(|| MutationRegistry {
-        active: Mutex::new(HashMap::new()),
-        changed: Condvar::new(),
-    })
+fn mutation_registry() -> &'static Mutex<HashMap<PathBuf, usize>> {
+    static REGISTRY: OnceLock<Mutex<HashMap<PathBuf, usize>>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// RAII reservation held while a background `browser_profile` `clear` or
@@ -238,9 +230,7 @@ pub struct ProfileMutationGuard {
 
 impl Drop for ProfileMutationGuard {
     fn drop(&mut self) {
-        let registry = mutation_registry();
-        let mut active = registry
-            .active
+        let mut active = mutation_registry()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for path in &self.paths {
@@ -251,7 +241,6 @@ impl Drop for ProfileMutationGuard {
                 }
             }
         }
-        registry.changed.notify_all();
     }
 }
 
@@ -272,9 +261,7 @@ pub fn reserve_profile_mutation(
     if is_safe_literal_profile_dir_name(profile_id) {
         paths.push(profile_root.join(profile_id));
     }
-    let registry = mutation_registry();
-    let mut active = registry
-        .active
+    let mut active = mutation_registry()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     for path in &paths {
@@ -284,20 +271,15 @@ pub fn reserve_profile_mutation(
     Some(ProfileMutationGuard { paths })
 }
 
-/// Block until any in-flight `browser_profile` clear/delete on `profile_dir`
-/// has finished so a newly started browser never races with `remove_dir_all`.
-pub fn wait_for_profile_mutation(profile_dir: &Path) {
-    let registry = mutation_registry();
-    let mut active = registry
-        .active
+/// Non-blocking check for whether a `browser_profile` clear/delete is in flight
+/// for `profile_dir`, so browser startup can defer via `PendingRelaunch`
+/// without blocking the UI thread.
+#[must_use]
+pub fn is_profile_mutation_pending(profile_dir: &Path) -> bool {
+    mutation_registry()
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    while active.contains_key(profile_dir) {
-        active = registry
-            .changed
-            .wait(active)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-    }
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains_key(profile_dir)
 }
 
 /// Collect the local profile directories currently held by browser panels on `board`.
@@ -885,10 +867,12 @@ mod tests {
     }
 
     #[test]
-    fn mutation_reservation_blocks_concurrent_launch_until_guard_drops() {
+    fn mutation_reservation_reports_pending_until_guard_drops() {
         let temp = tempfile::tempdir().expect("tempdir");
         let root = temp.path().join("browser-profiles");
         let target = root.join(safe_local_id("race-panel"));
+        assert!(!is_profile_mutation_pending(&target));
+
         let guard = reserve_profile_mutation(
             &root,
             &BrowserProfileOperation::Delete {
@@ -896,21 +880,9 @@ mod tests {
             },
         )
         .expect("guard");
+        assert!(is_profile_mutation_pending(&target));
 
-        let (tx, rx) = std::sync::mpsc::channel();
-        let wait_target = target.clone();
-        let waiter = std::thread::spawn(move || {
-            wait_for_profile_mutation(&wait_target);
-            tx.send(()).expect("notify");
-        });
-
-        assert!(
-            rx.recv_timeout(Duration::from_millis(50)).is_err(),
-            "waiter must block while reservation is held"
-        );
         drop(guard);
-        rx.recv_timeout(Duration::from_secs(2))
-            .expect("waiter must resume after guard drops");
-        waiter.join().expect("join");
+        assert!(!is_profile_mutation_pending(&target));
     }
 }
