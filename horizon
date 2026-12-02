@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+
+# Cargo resolves the target directory, platform and linker environment. Keep
+# the caller's working directory so relative Horizon arguments still work.
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec cargo run --manifest-path "$root/Cargo.toml" --locked --release --bin horizon -- "$@"

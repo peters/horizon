@@ -9,6 +9,7 @@ mod browser_widget;
 mod clipboard_image;
 mod command_palette;
 mod command_registry;
+mod desktop_profile;
 mod device_widget;
 mod dir_picker;
 mod icon_button;
@@ -51,6 +52,7 @@ fn main() -> eframe::Result {
     if agent_work_hook::run_if_requested() {
         return Ok(());
     }
+    let mut checkpoint = std::time::Instant::now();
     init_tracing();
     // Every mode below opens files: a terminal its PTY, a browser host link the
     // pipes of its `ssh` child, a browser panel more. macOS gives this process
@@ -69,7 +71,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
-    let cli_args = match parse_cli_args(std::env::args().skip(1)) {
+    let mut cli_args = match parse_cli_args(std::env::args().skip(1)) {
         Ok(args) => args,
         Err(problem) => {
             eprintln!("error: {problem}");
@@ -77,26 +79,73 @@ fn main() -> eframe::Result {
             plugin_install::exit_after_releasing_plugins(2);
         }
     };
+    if cli_args.command.is_none() {
+        desktop_profile::start(
+            checkpoint,
+            horizon_home.root(),
+            cli_args.profile_ui,
+            cli_args.profile_file.take(),
+        );
+    }
+    desktop_profile::checkpoint(&mut checkpoint, "home_and_arguments");
     let resolved_config_path =
         Config::resolve_path(cli_args.config_path.as_deref()).unwrap_or_else(|| horizon_home.config_path());
     let session_store = SessionStore::new(horizon_home.clone(), resolved_config_path.clone());
     if cli_args.command.is_none() && try_wake_running_window(&horizon_home, &session_store, &cli_args) {
+        desktop_profile::checkpoint(&mut checkpoint, "wake_existing_window");
+        desktop_profile::finish();
         return Ok(());
     }
+    desktop_profile::checkpoint(&mut checkpoint, "check_existing_window");
 
     let agent_integrations = AgentIntegrations::from_environment();
     let browser_host = plugin_install::browser_host_setting(&resolved_config_path);
     horizon_core::configure_browser_host(browser_host.clone());
+    desktop_profile::checkpoint(&mut checkpoint, "browser_host_config");
     let _agent_plugin_host = agent_integrations.install_plugins(&horizon_home, browser_host.as_ref());
+    desktop_profile::checkpoint(&mut checkpoint, "install_agent_plugins");
     if let Some(command) = cli_args.command.as_ref() {
         run_command(command, &resolved_config_path);
     }
     #[cfg(target_os = "linux")]
     agent_integrations.install_desktop_entry();
     let config = load_config_or_exit(&resolved_config_path);
+    desktop_profile::checkpoint(&mut checkpoint, "desktop_entry_and_config");
     let startup = prepare_startup(&session_store, &config, &cli_args);
 
+    desktop_profile::checkpoint(&mut checkpoint, "prepare_session");
     let window = startup_window_config(&startup, &config.window);
+    let options = native_window_options(&window);
+
+    let observed_keyboard_inputs = input::ObservedKeyboardInputs::default();
+    let app_keyboard_inputs = observed_keyboard_inputs.clone();
+    let device_requests = app::DeviceRequestBridge::with_home_root(horizon_home.root().to_path_buf());
+    let device_requests_for_app = Arc::clone(&device_requests);
+    desktop_profile::checkpoint(&mut checkpoint, "window_options");
+    native_app::run_native_with_keyboard_observer(
+        branding::APP_NAME,
+        options,
+        Box::new(move |cc| {
+            desktop_profile::checkpoint(&mut checkpoint, "native_window_and_gpu");
+            log_graphics_adapter(cc);
+            let host = HorizonApp::new(
+                cc,
+                &config,
+                resolved_config_path.clone(),
+                session_store.clone(),
+                startup.clone(),
+                app_keyboard_inputs.clone(),
+            );
+            device_requests_for_app.install(host, cc.egui_ctx.clone());
+            desktop_profile::checkpoint(&mut checkpoint, "construct_app");
+            Ok(Box::new(app::BridgeApp::new(device_requests_for_app)))
+        }),
+        observed_keyboard_inputs,
+        device_requests,
+    )
+}
+
+fn native_window_options(window: &WindowConfig) -> eframe::NativeOptions {
     // Clamp to reasonable bounds so we don't open larger than the screen.
     let width = window.width.clamp(800.0, 7680.0);
     let height = window.height.clamp(600.0, 4320.0);
@@ -118,7 +167,7 @@ fn main() -> eframe::Result {
     }
 
     let has_saved_position = window.x.is_some();
-    let options = eframe::NativeOptions {
+    eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Wgpu,
         centered: !has_saved_position,
@@ -135,31 +184,7 @@ fn main() -> eframe::Result {
             ..Default::default()
         },
         ..Default::default()
-    };
-
-    let observed_keyboard_inputs = input::ObservedKeyboardInputs::default();
-    let app_keyboard_inputs = observed_keyboard_inputs.clone();
-    let device_requests = app::DeviceRequestBridge::with_home_root(horizon_home.root().to_path_buf());
-    let device_requests_for_app = Arc::clone(&device_requests);
-    native_app::run_native_with_keyboard_observer(
-        branding::APP_NAME,
-        options,
-        Box::new(move |cc| {
-            log_graphics_adapter(cc);
-            let host = HorizonApp::new(
-                cc,
-                &config,
-                resolved_config_path.clone(),
-                session_store.clone(),
-                startup.clone(),
-                app_keyboard_inputs.clone(),
-            );
-            device_requests_for_app.install(host, cc.egui_ctx.clone());
-            Ok(Box::new(app::BridgeApp::new(device_requests_for_app)))
-        }),
-        observed_keyboard_inputs,
-        device_requests,
-    )
+    }
 }
 
 /// Attempts to wake a running or hidden Horizon window sharing `horizon_home`.
@@ -604,7 +629,8 @@ fn init_tracing() {
     }
 }
 
-const CLI_USAGE: &str = "usage: horizon [--config <path>] [--ephemeral] [--new-session] [--blank]
+const CLI_USAGE: &str =
+    "usage: horizon [--config <path>] [--ephemeral] [--new-session] [--blank] [--profile-ui] [--profile-ui-file <path>]
        horizon [--config <path>] --export-config [<path>]
        horizon [--config <path>] --export-remote-profile <path>
        horizon [--config <path>] --import-remote-profile <path>";
@@ -619,6 +645,8 @@ struct CliArgs {
     config_path: Option<PathBuf>,
     new_session: bool,
     ephemeral: bool,
+    profile_ui: bool,
+    profile_file: Option<PathBuf>,
     blank: bool,
     command: Option<Command>,
 }
@@ -639,6 +667,8 @@ fn parse_cli_args(args: impl IntoIterator<Item = String>) -> Result<CliArgs, Str
     let mut config_path = None;
     let mut new_session = false;
     let mut ephemeral = false;
+    let mut profile_ui = false;
+    let mut profile_file = None;
     let mut blank = false;
     let mut command: Option<Command> = None;
 
@@ -673,6 +703,8 @@ fn parse_cli_args(args: impl IntoIterator<Item = String>) -> Result<CliArgs, Str
             "--new-session" => new_session = true,
             "--ephemeral" => ephemeral = true,
             "--blank" => blank = true,
+            "--profile-ui" => profile_ui = true,
+            "--profile-ui-file" => profile_file = Some(operand(&arg)?),
             _ => {}
         }
     }
@@ -681,6 +713,8 @@ fn parse_cli_args(args: impl IntoIterator<Item = String>) -> Result<CliArgs, Str
         config_path,
         new_session,
         ephemeral,
+        profile_ui,
+        profile_file,
         blank,
         command,
     })

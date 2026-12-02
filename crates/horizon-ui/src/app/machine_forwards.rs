@@ -222,6 +222,7 @@ impl MachinePortForwardsController {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         let layer = egui::LayerId::new(egui::Order::Tooltip, popup.get_id());
         let shown = popup.show(|ui| {
+            let _timing = crate::desktop_profile::menu("forward");
             if menu_btn(ui, "Stop port forward", 12.0, theme::PALETTE_RED()) {
                 stop = true;
                 ui.close();

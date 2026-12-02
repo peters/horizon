@@ -37,10 +37,13 @@ impl HorizonApp {
         let kind = options.kind;
         normalize_new_panel_resume(&mut options);
         options.transcript_root.clone_from(&self.transcript_root);
-        let options = self.placed_options(options, workspace_id)?;
+        let options = self.placed_options(options, workspace_id).inspect_err(|_| {
+            crate::desktop_profile::panel(kind, started.elapsed(), std::time::Duration::ZERO, false);
+        })?;
         let placed = Instant::now();
         let result = self.board.create_panel(options, workspace_id);
         let finished = Instant::now();
+        crate::desktop_profile::panel(kind, placed - started, finished - placed, result.is_ok());
         let total = finished.saturating_duration_since(started);
         if total >= SLOW_OPERATION_WARN_THRESHOLD {
             tracing::warn!(

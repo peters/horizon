@@ -384,6 +384,7 @@ fn show_machine_context_menu(response: &egui::Response, row: &MachineSidebarRow,
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
     let popup_layer = egui::LayerId::new(egui::Order::Tooltip, popup.get_id());
     let shown = popup.show(|ui| {
+        let _timing = crate::desktop_profile::menu("machine");
         ui.set_min_width(185.0);
         for (label, preset) in [
             ("Open tmux Shell", MachinePanelPreset::Shell),

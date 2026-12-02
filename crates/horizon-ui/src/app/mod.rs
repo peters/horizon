@@ -467,6 +467,12 @@ impl HorizonApp {
         self.restamp_browser_manifests_for_placement();
         let frame_end = Instant::now();
         let total = frame_end.saturating_duration_since(frame_start);
+        crate::desktop_profile::phases([
+            inputs_done - frame_start,
+            transitions_done - inputs_done,
+            render_done - transitions_done,
+            frame_end - render_done,
+        ]);
         if total >= SLOW_OPERATION_WARN_THRESHOLD {
             tracing::warn!(
                 total_ms = total.as_millis(),
@@ -488,6 +494,7 @@ impl eframe::App for HorizonApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let start = crate::desktop_profile::begin_ui();
         for state in self.panel_render_caches.device_ui_state.values_mut() {
             state.begin_frame();
         }
@@ -503,6 +510,7 @@ impl eframe::App for HorizonApp {
             state.finish_frame(ui.ctx());
         }
         self.complete_settled_device_reveals(ui.ctx());
+        crate::desktop_profile::finish_ui(start, self.board.panels.len());
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -563,6 +571,7 @@ impl eframe::App for HorizonApp {
     }
 
     fn on_exit(&mut self) {
+        crate::desktop_profile::finish();
         self.abandon_device_reveals("Horizon is exiting");
         self.sync
             .shutdown_bounded(&mut self.board, Duration::from_millis(1_500));

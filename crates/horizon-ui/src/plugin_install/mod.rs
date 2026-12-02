@@ -582,6 +582,7 @@ pub(crate) fn exit_after_releasing_plugins(code: i32) -> ! {
     crate::screenshot::clear_exports();
     crate::device_widget::clear_recordings();
     release_held_agent_plugin_host();
+    crate::desktop_profile::finish();
     std::process::exit(code);
 }
 

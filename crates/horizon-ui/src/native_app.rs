@@ -71,6 +71,7 @@ struct KeyboardAwareApp<'app> {
     transfer_worker: Option<transfer::TransferWorker>,
 
     native_window_liveness: NativeWindowLiveness,
+    input_latency: crate::desktop_profile::InputLatency,
     // `pinch` borrows the platform display through raw FFI, so it must be
     // declared before `display_handle`: fields drop in declaration order, and
     // that ordering is what keeps the display alive on the unwind path too,
@@ -100,6 +101,7 @@ impl<'app> KeyboardAwareApp<'app> {
             #[cfg(target_os = "linux")]
             transfer_worker: None,
             native_window_liveness: NativeWindowLiveness::default(),
+            input_latency: crate::desktop_profile::InputLatency::default(),
             #[cfg(target_os = "linux")]
             pinch: None,
             #[cfg(target_os = "linux")]
@@ -245,6 +247,8 @@ impl ApplicationHandler<UserEvent> for KeyboardAwareApp<'_> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, window_id: winit::window::WindowId, event: WindowEvent) {
+        let _input_to_redraw = self.input_latency.observe(window_id, &event);
+        let _timing = crate::desktop_profile::window_operation(&event);
         #[cfg(target_os = "linux")]
         if let Some(pinch) = &mut self.pinch {
             pinch.observe_window(window_id, &event);
@@ -352,6 +356,7 @@ impl ApplicationHandler<UserEvent> for KeyboardAwareApp<'_> {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
+        let _timing = crate::desktop_profile::operation("native_user_event");
         if self.native_window_liveness.is_root_destroyed() {
             return;
         }

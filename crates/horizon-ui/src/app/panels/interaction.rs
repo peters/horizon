@@ -140,6 +140,7 @@ impl HorizonApp {
         let popup =
             egui::Popup::context_menu(drag_response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         popup.show(|ui| {
+            let _timing = crate::desktop_profile::menu("panel");
             ui.set_min_width(180.0);
             if kind == PanelKind::Browser {
                 let supported = self

@@ -382,6 +382,7 @@ pub(super) fn show_thread_context_menu(
     let popup_layer = egui::LayerId::new(Order::Tooltip, popup.get_id());
     let mut chosen = None;
     let shown = popup.show(|ui| {
+        let _timing = crate::desktop_profile::menu("thread");
         ui.set_min_width(152.0);
         let is_pinned = row.mark == Some(ThreadMark::Pinned);
         let is_resolved = row.mark == Some(ThreadMark::Resolved);

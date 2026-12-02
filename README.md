@@ -255,7 +255,7 @@ git clone https://github.com/peters/horizon.git
 cd horizon
 git lfs install
 git lfs pull
-cargo run --release
+./horizon
 ```
 
 > Requires **Git LFS** for bundled assets and **Rust 1.95+**. AV1 recording builds on x86_64 also need **NASM 2.15+** on `PATH`; ARM64 uses the platform C compiler's assembler. Linux needs system headers for GPU rendering — see [AGENTS.md](AGENTS.md#prerequisites) for installation commands.
@@ -441,6 +441,8 @@ are omitted when saving, so existing files need no migration for this feature.
 Provider-backed overview controls and workspace setup remain separate integration work.
 
 ### Launch flags
+
+Use `./horizon --profile-ui` from a source checkout, or `horizon --profile-ui` with an installed binary, to record timing data for one launch. Run `python3 scripts/ui-stalls.py --follow` from the checkout to see slow operations while you work. The capture contains operation names, counts and durations. It stays in `diagnostics/ui` under your Horizon home. See the [desktop profiling procedure](docs/testing/procedures/desktop-latency-profile.md).
 
 | Flag | What it does |
 |:-----|:-------------|
