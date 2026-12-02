@@ -99,8 +99,8 @@ The statuses below are from `main` at `a1cf3ba84` and this change, 2026-12-02.
 | SYNC-22 | Control keys and arrow keys go to the source terminal. | `RIG-08` | Pass |
 | SYNC-23 | A full-screen program on the source follows key presses from the mirror. | `RIG-08` | Pass |
 | SYNC-24 | Characters outside ASCII that the person types go to the source terminal unchanged. | `RIG-08` | Pass |
-| SYNC-25 | A new terminal that the person makes on the away device is a panel on the home workstation. | `RIG-09` | Fail |
-| SYNC-26 | The person can close, rename and move a home panel or a home workspace from the away device. | None | Not built |
+| SYNC-25 | A new terminal that the person makes on the away device is a panel on the home workstation. | `RIG-09` | Pass |
+| SYNC-26 | The person can close, rename and move a home panel or a home workspace from the away device. | `RIG-17` | Pass |
 | SYNC-27 | The person can open a panel on a home machine from the away device. The away device needs no access of its own. | `RIG-16` | Pass |
 | SYNC-28 | A device with the **View & approve** role cannot send terminal input. It can answer an active prompt. | None | Not tested |
 

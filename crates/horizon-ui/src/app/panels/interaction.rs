@@ -233,8 +233,8 @@ impl HorizonApp {
         if !self.sync.is_mirror_panel(panel_id) {
             return;
         }
+        ui.separator();
         if self.board.panel(panel_id).is_some_and(|p| p.terminal().is_some()) {
-            ui.separator();
             let fit_label = if self.sync.is_away_panel_fitted(panel_id) {
                 "Release fit"
             } else {
@@ -242,6 +242,13 @@ impl HorizonApp {
             };
             if ui.button(fit_label).clicked() {
                 outcome.command = Some(PanelCommand::ToggleSyncFit);
+                ui.close();
+            }
+        }
+        if self.template_config.sync.device_role() == horizon_core::sync::SyncDeviceRole::Full {
+            let close_home = egui::RichText::new("Close on home").color(crate::theme::PALETTE_RED());
+            if ui.button(close_home).clicked() {
+                outcome.command = Some(PanelCommand::CloseOnHome);
                 ui.close();
             }
         }
@@ -336,7 +343,10 @@ impl HorizonApp {
             RenameEditAction::Commit => {
                 if self.renaming_panel == Some(panel_id) {
                     let name = self.panel_rename_buffer.trim().to_string();
-                    if !name.is_empty() && self.board.rename_panel(panel_id, &name) {
+                    if !name.is_empty()
+                        && !self.try_remote_rename_panel(panel_id, &name)
+                        && self.board.rename_panel(panel_id, &name)
+                    {
                         self.mark_runtime_dirty();
                     }
                     self.clear_panel_rename();
@@ -357,6 +367,13 @@ impl HorizonApp {
             snapshot.canvas_position,
             outcome,
         );
+        if outcome.drag.stopped
+            && self.sync.is_mirror_panel(panel_id)
+            && let Some(panel) = self.board.panel(panel_id)
+        {
+            let pos = panel.layout.position;
+            let _ = self.try_remote_move_panel(panel_id, None, pos, [0.0, 0.0]);
+        }
         if !self.canvas_pan_input_claimed && outcome.resize_delta != Vec2::ZERO {
             let new_size = clamp_panel_size(snapshot.canvas_size + outcome.resize_delta);
             self.resize_panel_in_environment(panel_id, [new_size.x, new_size.y], workspace_collision_ids);
@@ -375,6 +392,10 @@ impl HorizonApp {
             Some(PanelCommand::CreateWorkspace) => self.workspace_creates.push(panel_id),
             Some(PanelCommand::ToggleSyncFit) => {
                 let _ = self.toggle_sync_panel_fit(ctx, panel_id);
+                ctx.request_repaint();
+            }
+            Some(PanelCommand::CloseOnHome) => {
+                let _ = self.try_remote_close_panel_on_home(panel_id);
                 ctx.request_repaint();
             }
             Some(PanelCommand::Close | PanelCommand::StartRename) | None => {}

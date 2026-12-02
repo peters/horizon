@@ -1,6 +1,7 @@
 //! Home-side execution of inbound [`SyncBoardAction`] commands, away-side dispatch,
 //! non-secret machine catalog publishing, and Fit-to-This-Device lease management.
 
+mod board;
 pub(in crate::app::sync) mod fit_lease;
 mod machines;
 #[cfg(test)]
@@ -60,9 +61,16 @@ impl HorizonApp {
             return (SyncInputOutcome::TargetMissing, "empty board action".into());
         };
         match kind {
+            SyncBoardActionKind::CreatePanel(a) => self.exec_create_panel(ctx, &a),
+            SyncBoardActionKind::CreateWorkspace(a) => self.exec_create_workspace(ctx, &a),
+            SyncBoardActionKind::ClosePanel(a) => self.exec_close_panel(&a),
+            SyncBoardActionKind::RenamePanel(a) => self.exec_rename_panel(&a),
+            SyncBoardActionKind::MovePanel(a) => self.exec_move_panel(&a),
+            SyncBoardActionKind::CloseWorkspace(a) => self.exec_close_workspace(&a),
+            SyncBoardActionKind::RenameWorkspace(a) => self.exec_rename_workspace(&a),
+            SyncBoardActionKind::MoveWorkspace(a) => self.exec_move_workspace(&a),
             SyncBoardActionKind::OpenMachinePanel(a) => self.exec_open_machine_panel(ctx, &a),
             SyncBoardActionKind::FitPanel(a) => self.exec_fit_panel(device_id, &a, Instant::now()),
-            _ => (SyncInputOutcome::TargetMissing, "board action not enabled".into()),
         }
     }
 

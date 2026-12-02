@@ -376,7 +376,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     mirrored agent attention state, sidebar Threads entries, and
     titlebar/border attention overlays in `sync/prompt.rs` (tested in
     `sync/prompt_tests.rs`), home-side inbound board action execution and
-    away-side dispatch in `sync/actions/` (`mod.rs`, `machines.rs` for
+    away-side dispatch in `sync/actions/` (`mod.rs`, `board.rs` for remote
+    workspace and panel create/rename/move/close actions, `machines.rs` for
     non-secret home machine publishing and remote open, `fit_lease.rs` for
     300-second Fit-to-This-Device resize leases, and `tests.rs`), the toolbar
     Sync pill, pairing popover, `On <device>` and `Fit`/`Fitted` titlebar

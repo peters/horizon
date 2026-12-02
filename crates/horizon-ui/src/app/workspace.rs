@@ -38,6 +38,8 @@ struct WorkspaceVisual {
     panel_count: usize,
     layout: Option<WorkspaceLayout>,
     capabilities: WorkspaceLayoutCapabilities,
+    is_remote_mirror: bool,
+    can_close_on_home: bool,
     /// The cast button shows as on: a cast of this workspace runs or its picker is open.
     #[cfg(target_os = "linux")]
     casting: bool,
@@ -60,6 +62,7 @@ enum WorkspaceAction {
     ArrangeLayout(WorkspaceLayout),
     SetPlace(WorkspacePlace),
     CloseAllPanels,
+    CloseOnHome,
     Detach,
     #[cfg(target_os = "linux")]
     Cast,
@@ -153,6 +156,8 @@ impl HorizonApp {
         let mut arrange_workspace = None;
         let mut set_workspace_place = None;
         let mut close_workspace_panels = None;
+        let mut close_workspace_on_home = None;
+        let mut moved_remote_workspaces = Vec::new();
         let mut focus_workspace_view = None;
         let mut fit_workspace_view = None;
         let mut dock_workspace = None;
@@ -188,6 +193,9 @@ impl HorizonApp {
                     workspace.screen_rect.translate(interaction.drag_delta),
                     &visuals,
                 );
+                if workspace.is_remote_mirror {
+                    moved_remote_workspaces.push(workspace.id);
+                }
             }
             if interaction.start_rename {
                 start_rename_workspace = Some((workspace.id, workspace.name.clone()));
@@ -227,6 +235,9 @@ impl HorizonApp {
                     focus_workspace = Some(workspace.id);
                     close_workspace_panels = Some(workspace.id);
                 }
+                Some(WorkspaceAction::CloseOnHome) => {
+                    close_workspace_on_home = Some(workspace.id);
+                }
                 None => {}
             }
         }
@@ -241,7 +252,10 @@ impl HorizonApp {
             RenameEditAction::Commit => {
                 if let Some(workspace_id) = self.renaming_workspace {
                     let name = self.rename_buffer.trim().to_string();
-                    if !name.is_empty() && self.board.rename_workspace(workspace_id, &name) {
+                    if !name.is_empty()
+                        && !self.try_remote_rename_workspace(workspace_id, &name)
+                        && self.board.rename_workspace(workspace_id, &name)
+                    {
                         self.mark_runtime_dirty();
                     }
                     self.clear_workspace_rename();
@@ -291,6 +305,9 @@ impl HorizonApp {
         if let Some(workspace_id) = close_workspace_panels {
             self.close_workspace_panels(workspace_id);
         }
+        if let Some(workspace_id) = close_workspace_on_home {
+            let _ = self.try_remote_close_workspace_on_home(workspace_id);
+        }
 
         if !self.canvas_pan_input_claimed {
             for (workspace_id, delta) in pending_workspace_moves {
@@ -313,6 +330,11 @@ impl HorizonApp {
                 )
             {
                 self.mark_runtime_dirty();
+            }
+            for workspace_id in moved_remote_workspaces {
+                if let Some(pos) = self.board.workspace(workspace_id).map(|ws| ws.position) {
+                    let _ = self.try_remote_move_workspace(workspace_id, pos);
+                }
             }
         }
     }
@@ -401,6 +423,9 @@ impl HorizonApp {
                     panel_count: workspace.panels.len(),
                     layout: workspace.layout,
                     capabilities: self.workspace_layout_capabilities(workspace.id),
+                    is_remote_mirror: self.sync.is_mirror_workspace(workspace.id),
+                    can_close_on_home: self.sync.is_mirror_workspace(workspace.id)
+                        && self.template_config.sync.device_role() == horizon_core::sync::SyncDeviceRole::Full,
                     #[cfg(target_os = "linux")]
                     casting: self.workspace_cast_highlighted(workspace.id),
                 })
@@ -486,6 +511,8 @@ mod tests {
                 can_detach: true,
                 can_remove_empty: false,
             },
+            is_remote_mirror: false,
+            can_close_on_home: false,
             #[cfg(target_os = "linux")]
             casting: false,
         }

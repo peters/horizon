@@ -213,9 +213,16 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   goes offline, the role leaves `Full`, a renewal send fails, or the hub/home
   reports a non-`Delivered` `InputStatus`), and restore original terminal
   dimensions on holder release, mirror close, reconfigure/shutdown, or
-  300-second lease expiry, and local or hub input rejections (`Expired`,
-  `PromptStale`, `RoleDenied`, `TargetMissing`, outbox full) surface as explicit
-  dismissible notices.
+  300-second lease expiry, remote board CRUD actions (`CreatePanel`,
+  `CreateWorkspace`, `ClosePanel`, `RenamePanel`, `MovePanel`, `CloseWorkspace`,
+  `RenameWorkspace`, `MoveWorkspace`) forward from mirror workspaces and panels
+  to the owning home node on `DeviceRole::Full` devices (without spawning local
+  panels inside mirror workspaces, reassigning mirror panels into local
+  workspaces, or optimistically renaming when a send is rejected; standard
+  mirror `×` close still dismisses locally while **Close on home** / **Close
+  Workspace on Home** are shown only on `DeviceRole::Full` devices), and local
+  or hub input rejections (`Expired`, `PromptStale`, `RoleDenied`,
+  `TargetMissing`, outbox full) surface as explicit dismissible notices.
 
 ## Home setup, pairing links, and tailnet discovery
 
@@ -283,8 +290,3 @@ probe reply is untrusted input.
   terminal lines published through the configured hub, and `DeviceRole::Full`
   mirror input forwarding sends user keystrokes to the target `(node_id, panel_id)`
   named by that board.
-- **UI execution of workspace and panel CRUD `BoardAction` variants is not wired on this head.**
-  `OpenMachinePanel` and `FitPanel` are wired end-to-end across home and away
-  UI; workspace and panel create/rename/move/close `BoardAction` variants
-  currently return `InputOutcome::TargetMissing` on the home node and land in
-  the follow-up remote board-actions UI PR.

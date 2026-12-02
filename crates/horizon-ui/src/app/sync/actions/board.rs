@@ -1,0 +1,305 @@
+//! Home-side execution and away-side forwarding for remote panel and workspace actions
+//! (`SYNC-25`, `SYNC-26`).
+
+use std::path::Path;
+
+use egui::{Context, Vec2};
+use horizon_core::sync::{
+    SyncBoardActionKind, SyncClosePanelAction, SyncCloseWorkspaceAction, SyncCreatePanelAction,
+    SyncCreateWorkspaceAction, SyncDeviceRole, SyncInputOutcome, SyncMovePanelAction, SyncMoveWorkspaceAction,
+    SyncRenamePanelAction, SyncRenameWorkspaceAction,
+};
+use horizon_core::{Config, PanelId, PanelKind, PanelOptions, WORKSPACE_COLORS, WorkspaceId};
+
+use crate::app::HorizonApp;
+use crate::app::util::clamp_panel_size;
+
+impl HorizonApp {
+    pub(super) fn exec_create_panel(&mut self, ctx: &Context, a: &SyncCreatePanelAction) -> (SyncInputOutcome, String) {
+        let Some(ws_id) = self.resolve_local_home_workspace(&a.workspace_id) else {
+            return (SyncInputOutcome::TargetMissing, "workspace not found".into());
+        };
+        let kind = Config::from_sync_panel_kind(a.kind);
+        let mut options = self.presets.iter().find(|preset| preset.kind == kind).map_or_else(
+            || PanelOptions {
+                kind,
+                ..PanelOptions::default()
+            },
+            |preset| preset.to_panel_options(&self.template_config.browser),
+        );
+        if !a.name.trim().is_empty() {
+            options.name = Some(a.name.trim().to_string());
+            options.name_is_custom = Some(true);
+        }
+        if !a.command.trim().is_empty() {
+            options.command = Some(a.command.trim().to_string());
+        }
+        if !a.cwd.trim().is_empty() {
+            let path = Path::new(a.cwd.trim());
+            if path.is_dir() {
+                options.cwd = Some(path.to_path_buf());
+            }
+        }
+        match self.create_panel_with_options(options, ws_id) {
+            Ok(panel_id) => {
+                self.reveal_new_panel(ctx, ws_id, panel_id);
+                (SyncInputOutcome::Delivered, String::new())
+            }
+            Err(error) => (SyncInputOutcome::TargetMissing, error.to_string()),
+        }
+    }
+
+    pub(super) fn exec_create_workspace(
+        &mut self,
+        ctx: &Context,
+        a: &SyncCreateWorkspaceAction,
+    ) -> (SyncInputOutcome, String) {
+        let name = if a.name.trim().is_empty() {
+            format!("Workspace {}", self.board.workspaces.len() + 1)
+        } else {
+            a.name.trim().to_string()
+        };
+        let ws_id = self.create_workspace_visible(ctx, &name);
+        if let Some(ws) = self.board.workspace_mut(ws_id)
+            && a.color_idx > 0
+        {
+            ws.color_idx = (a.color_idx as usize) % WORKSPACE_COLORS.len();
+        }
+        if !a.cwd.trim().is_empty() {
+            let path = Path::new(a.cwd.trim());
+            if path.is_dir() {
+                let _ = self.board.set_workspace_directory(ws_id, Some(path));
+            }
+        }
+        (SyncInputOutcome::Delivered, String::new())
+    }
+
+    pub(super) fn exec_close_panel(&mut self, a: &SyncClosePanelAction) -> (SyncInputOutcome, String) {
+        let Some(pid) = self.resolve_local_home_panel(&a.panel_id) else {
+            return (SyncInputOutcome::TargetMissing, "panel not found".into());
+        };
+        self.sync.home_fit_leases.remove(&pid);
+        self.close_panel(pid);
+        self.panel_screen_rects.remove(&pid);
+        self.terminal_body_screen_rects.remove(&pid);
+        (SyncInputOutcome::Delivered, String::new())
+    }
+
+    pub(super) fn exec_rename_panel(&mut self, a: &SyncRenamePanelAction) -> (SyncInputOutcome, String) {
+        let Some(pid) = self.resolve_local_home_panel(&a.panel_id) else {
+            return (SyncInputOutcome::TargetMissing, "panel not found".into());
+        };
+        let _ = self.board.rename_panel(pid, a.name.trim());
+        (SyncInputOutcome::Delivered, String::new())
+    }
+
+    pub(super) fn exec_move_panel(&mut self, a: &SyncMovePanelAction) -> (SyncInputOutcome, String) {
+        let Some(pid) = self.resolve_local_home_panel(&a.panel_id) else {
+            return (SyncInputOutcome::TargetMissing, "panel not found".into());
+        };
+        let mut reassigned = false;
+        if !a.target_workspace_id.is_empty() {
+            let Some(target_ws) = self.resolve_local_home_workspace(&a.target_workspace_id) else {
+                return (SyncInputOutcome::TargetMissing, "target workspace not found".into());
+            };
+            if self.board.panel_workspace_id(pid) != Some(target_ws) {
+                self.board.assign_panel_to_workspace(pid, target_ws);
+                reassigned = true;
+            }
+        }
+        let has_size = a.width > 0.0 && a.height > 0.0;
+        if has_size {
+            let clamped = clamp_panel_size(Vec2::new(a.width, a.height));
+            let _ = self.board.resize_panel(pid, [clamped.x, clamped.y]);
+        }
+        let skip_zero_pos = reassigned && !has_size && a.position_x == 0.0 && a.position_y == 0.0;
+        if !skip_zero_pos && a.position_x.is_finite() && a.position_y.is_finite() {
+            let _ = self.board.move_panel(pid, [a.position_x, a.position_y]);
+        }
+        (SyncInputOutcome::Delivered, String::new())
+    }
+
+    pub(super) fn exec_close_workspace(&mut self, a: &SyncCloseWorkspaceAction) -> (SyncInputOutcome, String) {
+        let Some(ws_id) = self.resolve_local_home_workspace(&a.workspace_id) else {
+            return (SyncInputOutcome::TargetMissing, "workspace not found".into());
+        };
+        if let Some(panel_ids) = self.board.workspace(ws_id).map(|ws| ws.panels.clone()) {
+            for pid in panel_ids {
+                self.sync.home_fit_leases.remove(&pid);
+            }
+        }
+        self.close_workspace_panels(ws_id);
+        let _ = self.board.remove_empty_workspace(ws_id);
+        (SyncInputOutcome::Delivered, String::new())
+    }
+
+    pub(super) fn exec_rename_workspace(&mut self, a: &SyncRenameWorkspaceAction) -> (SyncInputOutcome, String) {
+        let Some(ws_id) = self.resolve_local_home_workspace(&a.workspace_id) else {
+            return (SyncInputOutcome::TargetMissing, "workspace not found".into());
+        };
+        let _ = self.board.rename_workspace(ws_id, a.name.trim());
+        (SyncInputOutcome::Delivered, String::new())
+    }
+
+    pub(super) fn exec_move_workspace(&mut self, a: &SyncMoveWorkspaceAction) -> (SyncInputOutcome, String) {
+        let Some(ws_id) = self.resolve_local_home_workspace(&a.workspace_id) else {
+            return (SyncInputOutcome::TargetMissing, "workspace not found".into());
+        };
+        self.board.move_workspace(ws_id, [a.position_x, a.position_y]);
+        (SyncInputOutcome::Delivered, String::new())
+    }
+
+    /// If `workspace_id` is a synced mirror workspace, forward panel creation to the owning
+    /// home node instead of creating a local panel (`SYNC-25`).
+    pub(in crate::app) fn try_remote_create_panel(
+        &mut self,
+        workspace_id: WorkspaceId,
+        kind: PanelKind,
+        name: &str,
+        command: Option<&str>,
+    ) -> bool {
+        let Some((node_id, remote_ws_id)) = self.sync.remote_workspace_key(workspace_id) else {
+            return false;
+        };
+        let _ = self.send_sync_board_action(
+            &node_id,
+            SyncBoardActionKind::CreatePanel(SyncCreatePanelAction {
+                workspace_id: remote_ws_id,
+                kind: Config::to_sync_panel_kind(kind) as i32,
+                name: name.to_string(),
+                cwd: String::new(),
+                command: command.unwrap_or_default().to_string(),
+            }),
+        );
+        true
+    }
+
+    /// When viewing a remote home board with [`SyncDeviceRole::Full`] access, send
+    /// `CreateWorkspace` to that home node instead of creating a local workspace.
+    pub(in crate::app) fn try_remote_create_workspace(&mut self, name: &str) -> bool {
+        if self.template_config.sync.device_role() != SyncDeviceRole::Full {
+            return false;
+        }
+        let Some(node_id) = self.sync.board_mode.active_remote_node().map(str::to_string) else {
+            return false;
+        };
+        if self.sync.pub_sub.1.is_none() {
+            return false;
+        }
+        let _ = self.send_sync_board_action(
+            &node_id,
+            SyncBoardActionKind::CreateWorkspace(SyncCreateWorkspaceAction {
+                name: name.to_string(),
+                cwd: String::new(),
+                color_idx: 0,
+            }),
+        );
+        true
+    }
+
+    pub(in crate::app) fn try_remote_rename_panel(&mut self, panel_id: PanelId, name: &str) -> bool {
+        let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel_id) else {
+            return false;
+        };
+        if self.send_sync_board_action(
+            &node_id,
+            SyncBoardActionKind::RenamePanel(SyncRenamePanelAction {
+                panel_id: remote_panel_id,
+                name: name.to_string(),
+            }),
+        ) {
+            let _ = self.board.rename_panel(panel_id, name);
+        }
+        true
+    }
+
+    pub(in crate::app) fn try_remote_move_panel(
+        &mut self,
+        panel_id: PanelId,
+        target_workspace_id: Option<WorkspaceId>,
+        pos: [f32; 2],
+        size: [f32; 2],
+    ) -> bool {
+        let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel_id) else {
+            return false;
+        };
+        let target_remote_ws = match target_workspace_id {
+            Some(ws_id) => match self.sync.remote_workspace_key(ws_id) {
+                Some((target_node, remote_ws)) if target_node == node_id => remote_ws,
+                // Never fall through and move a transient mirror panel into a local or foreign workspace.
+                _ => return true,
+            },
+            None => String::new(),
+        };
+        let _ = self.send_sync_board_action(
+            &node_id,
+            SyncBoardActionKind::MovePanel(SyncMovePanelAction {
+                panel_id: remote_panel_id,
+                target_workspace_id: target_remote_ws,
+                position_x: pos[0],
+                position_y: pos[1],
+                width: size[0],
+                height: size[1],
+            }),
+        );
+        true
+    }
+
+    pub(in crate::app) fn try_remote_close_panel_on_home(&mut self, panel_id: PanelId) -> bool {
+        let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel_id) else {
+            return false;
+        };
+        self.release_sync_panel_fit(panel_id);
+        let _ = self.send_sync_board_action(
+            &node_id,
+            SyncBoardActionKind::ClosePanel(SyncClosePanelAction {
+                panel_id: remote_panel_id,
+            }),
+        );
+        true
+    }
+
+    pub(in crate::app) fn try_remote_rename_workspace(&mut self, workspace_id: WorkspaceId, name: &str) -> bool {
+        let Some((node_id, remote_ws_id)) = self.sync.remote_workspace_key(workspace_id) else {
+            return false;
+        };
+        if self.send_sync_board_action(
+            &node_id,
+            SyncBoardActionKind::RenameWorkspace(SyncRenameWorkspaceAction {
+                workspace_id: remote_ws_id,
+                name: name.to_string(),
+            }),
+        ) {
+            let _ = self.board.rename_workspace(workspace_id, name);
+        }
+        true
+    }
+
+    pub(in crate::app) fn try_remote_move_workspace(&mut self, workspace_id: WorkspaceId, pos: [f32; 2]) -> bool {
+        let Some((node_id, remote_ws_id)) = self.sync.remote_workspace_key(workspace_id) else {
+            return false;
+        };
+        let _ = self.send_sync_board_action(
+            &node_id,
+            SyncBoardActionKind::MoveWorkspace(SyncMoveWorkspaceAction {
+                workspace_id: remote_ws_id,
+                position_x: pos[0],
+                position_y: pos[1],
+            }),
+        );
+        true
+    }
+
+    pub(in crate::app) fn try_remote_close_workspace_on_home(&mut self, workspace_id: WorkspaceId) -> bool {
+        let Some((node_id, remote_ws_id)) = self.sync.remote_workspace_key(workspace_id) else {
+            return false;
+        };
+        let _ = self.send_sync_board_action(
+            &node_id,
+            SyncBoardActionKind::CloseWorkspace(SyncCloseWorkspaceAction {
+                workspace_id: remote_ws_id,
+            }),
+        );
+        true
+    }
+}

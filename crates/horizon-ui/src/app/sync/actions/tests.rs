@@ -6,13 +6,15 @@ use horizon_core::machine_watch::{
     MachineWatchLink, MachineWatchSnapshot, MachineWatchState, WatchedAgent, WatchedAgentState, WatchedSession,
 };
 use horizon_core::sync::{
-    SyncAttention, SyncBoardAction, SyncBoardActionKind, SyncBoardSummary, SyncDeviceRole, SyncFitPanelAction,
-    SyncInputOutcome, SyncNodeSummary, SyncOpenMachinePanelAction, SyncPanelKind, SyncPanelSummary, SyncSubscriber,
+    SyncAttention, SyncBoardAction, SyncBoardActionKind, SyncBoardSummary, SyncClosePanelAction,
+    SyncCloseWorkspaceAction, SyncCreatePanelAction, SyncCreateWorkspaceAction, SyncDeviceRole, SyncFitPanelAction,
+    SyncInputOutcome, SyncMovePanelAction, SyncMoveWorkspaceAction, SyncNodeSummary, SyncOpenMachinePanelAction,
+    SyncPanelKind, SyncPanelSummary, SyncRenamePanelAction, SyncRenameWorkspaceAction, SyncSubscriber,
     SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
 };
 use horizon_core::{
-    MachineFacts, PanelKind, PanelOptions, RemoteHost, RemoteHostCatalog, RemoteHostSources, RemoteHostStatus,
-    SshConnection,
+    MachineFacts, PanelKind, PanelOptions, PresetConfig, RemoteHost, RemoteHostCatalog, RemoteHostSources,
+    RemoteHostStatus, SshConnection,
 };
 
 use super::fit_lease::{FIT_LEASE_RENEW_INTERVAL, FIT_LEASE_TTL};
@@ -309,4 +311,291 @@ fn away_fit_renewal_clears_lease_on_send_failure_or_missing_subscriber() {
     app.sync.pub_sub.1 = None;
     assert!(app.renew_away_fit_leases(t_due + FIT_LEASE_RENEW_INTERVAL));
     assert!(!app.sync.is_away_panel_fitted(mirror_pid));
+}
+
+#[test]
+fn home_executes_workspace_board_actions() {
+    let ctx = Context::default();
+    let (_tmp, mut app) = test_app();
+    let _ws1 = app.board.create_workspace("Home");
+
+    let (oc, _) = app.execute_inbound_board_action(
+        &ctx,
+        "away-1",
+        SyncBoardAction {
+            action: Some(SyncBoardActionKind::CreateWorkspace(SyncCreateWorkspaceAction {
+                name: "API".into(),
+                cwd: String::new(),
+                color_idx: 2,
+            })),
+        },
+    );
+    assert_eq!(oc, SyncInputOutcome::Delivered);
+    assert_eq!(app.board.workspaces.len(), 2);
+    let ws2 = app.board.workspaces[1].id;
+    let ws2_local = app.board.workspaces[1].local_id.clone();
+
+    let (oc, _) = app.execute_inbound_board_action(
+        &ctx,
+        "away-1",
+        SyncBoardAction {
+            action: Some(SyncBoardActionKind::RenameWorkspace(SyncRenameWorkspaceAction {
+                workspace_id: ws2_local.clone(),
+                name: "Backend".into(),
+            })),
+        },
+    );
+    assert_eq!(oc, SyncInputOutcome::Delivered);
+    assert_eq!(app.board.workspace(ws2).expect("ws2").name, "Backend");
+
+    let (oc, _) = app.execute_inbound_board_action(
+        &ctx,
+        "away-1",
+        SyncBoardAction {
+            action: Some(SyncBoardActionKind::MoveWorkspace(SyncMoveWorkspaceAction {
+                workspace_id: ws2_local.clone(),
+                position_x: 420.0,
+                position_y: 180.0,
+            })),
+        },
+    );
+    assert_eq!(oc, SyncInputOutcome::Delivered);
+    assert_eq!(app.board.workspace(ws2).expect("ws2").position, [420.0, 180.0]);
+
+    let (oc, _) = app.execute_inbound_board_action(
+        &ctx,
+        "away-1",
+        SyncBoardAction {
+            action: Some(SyncBoardActionKind::CloseWorkspace(SyncCloseWorkspaceAction {
+                workspace_id: ws2_local,
+            })),
+        },
+    );
+    assert_eq!(oc, SyncInputOutcome::Delivered);
+    assert!(app.board.workspace(ws2).is_none());
+}
+
+#[test]
+fn home_executes_panel_board_actions() {
+    let ctx = Context::default();
+    let (_tmp, mut app) = test_app();
+    let ws1 = app.board.create_workspace("Home");
+    let ws2 = app.board.create_workspace("Backend");
+    let ws1_local = app.board.workspace(ws1).expect("ws1").local_id.clone();
+    let ws2_local = app.board.workspace(ws2).expect("ws2").local_id.clone();
+
+    let (oc, detail) = app.execute_inbound_board_action(
+        &ctx,
+        "away-1",
+        SyncBoardAction {
+            action: Some(SyncBoardActionKind::CreatePanel(SyncCreatePanelAction {
+                workspace_id: ws1_local,
+                kind: SyncPanelKind::Shell as i32,
+                name: "RemoteShell".into(),
+                cwd: String::new(),
+                command: String::new(),
+            })),
+        },
+    );
+    assert_eq!(oc, SyncInputOutcome::Delivered, "{detail}");
+    assert_eq!(app.board.panels.len(), 1);
+    let pid = app.board.panels[0].id;
+    let panel_local = app.board.panels[0].local_id.clone();
+    assert_eq!(app.board.panels[0].title, "RemoteShell");
+
+    let (oc, _) = app.execute_inbound_board_action(
+        &ctx,
+        "away-1",
+        SyncBoardAction {
+            action: Some(SyncBoardActionKind::RenamePanel(SyncRenamePanelAction {
+                panel_id: panel_local.clone(),
+                name: "RenamedShell".into(),
+            })),
+        },
+    );
+    assert_eq!(oc, SyncInputOutcome::Delivered);
+    assert_eq!(app.board.panel(pid).expect("panel").title, "RenamedShell");
+
+    let (oc, _) = app.execute_inbound_board_action(
+        &ctx,
+        "away-1",
+        SyncBoardAction {
+            action: Some(SyncBoardActionKind::MovePanel(SyncMovePanelAction {
+                panel_id: panel_local.clone(),
+                target_workspace_id: ws2_local,
+                position_x: 150.0,
+                position_y: 90.0,
+                width: 640.0,
+                height: 420.0,
+            })),
+        },
+    );
+    assert_eq!(oc, SyncInputOutcome::Delivered);
+    assert_eq!(app.board.panel_workspace_id(pid), Some(ws2));
+    assert_eq!(app.board.panel(pid).expect("panel").layout.size, [640.0, 420.0]);
+
+    let (oc, _) = app.execute_inbound_board_action(
+        &ctx,
+        "away-1",
+        SyncBoardAction {
+            action: Some(SyncBoardActionKind::ClosePanel(SyncClosePanelAction {
+                panel_id: panel_local,
+            })),
+        },
+    );
+    assert_eq!(oc, SyncInputOutcome::Delivered);
+    assert!(app.board.panel(pid).is_none());
+    app.board.shutdown_terminal_panels();
+}
+
+#[test]
+fn away_new_terminal_in_mirror_workspace_forwards_create_panel_without_local_spawn() {
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    let u = "ws://127.0.0.1:9/sync";
+    let auth = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
+    let s_cfg = SyncSubscriberConfig::new(
+        u,
+        auth,
+        tmp.path().join("away-create.db"),
+        "away-1",
+        "Away",
+        SyncDeviceRole::Full,
+    );
+    app.sync.pub_sub.1 = Some(SyncSubscriber::start(s_cfg).expect("sub"));
+
+    let mut node = SyncNodeSummary::default();
+    (node.node_id, node.display_name, node.online) = ("home-node".into(), "Home".into(), true);
+    let mut rws = SyncWorkspaceSummary::default();
+    (rws.node_id, rws.workspace_id, rws.name) = ("home-node".into(), "ws-home".into(), "Work".into());
+    let mut rpn = SyncPanelSummary::default();
+    (rpn.node_id, rpn.workspace_id, rpn.panel_id, rpn.name) =
+        ("home-node".into(), "ws-home".into(), "p-home".into(), "Shell".into());
+    rpn.kind = SyncPanelKind::Shell as i32;
+    let sum = SyncBoardSummary {
+        store_id: "store-1".into(),
+        board_rev: 1,
+        nodes: vec![node],
+        workspaces: vec![rws],
+        panels: vec![rpn],
+        machines: Vec::new(),
+    };
+    let wake = app.output_wake.clone();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    let mirror_ws = app.board.workspaces[0].id;
+    app.board.active_workspace = Some(mirror_ws);
+
+    app.add_panel_to_workspace(
+        &ctx,
+        mirror_ws,
+        PresetConfig {
+            name: "Shell".into(),
+            alias: None,
+            kind: PanelKind::Shell,
+            command: None,
+            args: Vec::new(),
+            resume: horizon_core::PanelResume::Fresh,
+            ssh_connection: None,
+        },
+        None,
+    );
+    assert_eq!(
+        app.board.panels.len(),
+        1,
+        "must not spawn a local panel in a mirror workspace"
+    );
+    assert!(app.dir_picker.is_none());
+    let recs = app.sync.pub_sub.1.as_ref().expect("sub").input_records();
+    assert_eq!(recs.len(), 1);
+    assert_eq!(recs[0].target_node_id, "home-node");
+    assert!(recs[0].target_panel_id.is_empty());
+}
+
+#[test]
+fn away_create_new_workspace_routes_to_home_in_full_mode_and_switches_local_in_view_only_mode() {
+    use super::super::board_mode::BoardViewMode;
+
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    let u = "ws://127.0.0.1:9/sync";
+    let auth = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
+    let s_cfg = SyncSubscriberConfig::new(
+        u,
+        auth,
+        tmp.path().join("away-create-ws.db"),
+        "away-1",
+        "Away",
+        SyncDeviceRole::Full,
+    );
+    app.sync.pub_sub.1 = Some(SyncSubscriber::start(s_cfg).expect("sub"));
+    app.template_config.sync.set_device_role(SyncDeviceRole::Full);
+
+    let mut node = SyncNodeSummary::default();
+    (node.node_id, node.display_name, node.online) = ("home-node".into(), "Home".into(), true);
+    let mut rws = SyncWorkspaceSummary::default();
+    (rws.node_id, rws.workspace_id, rws.name) = ("home-node".into(), "ws-home".into(), "Work".into());
+    let sum = SyncBoardSummary {
+        store_id: "store-1".into(),
+        board_rev: 1,
+        nodes: vec![node],
+        workspaces: vec![rws],
+        panels: Vec::new(),
+        machines: Vec::new(),
+    };
+    let wake = app.output_wake.clone();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    app.sync.cached_summary = Some(sum.clone());
+    app.sync_board_mode_after_reconcile(&ctx, "away-1", &sum);
+    assert_eq!(app.board_view_mode(), &BoardViewMode::RemoteNode("home-node".into()));
+    let ws_count_before = app.board.workspaces.len();
+
+    // 1. In Home mode with Full role, `+` creates a workspace on home and stays in Home mode.
+    app.create_new_workspace(&ctx, None);
+    assert_eq!(app.board_view_mode(), &BoardViewMode::RemoteNode("home-node".into()));
+    assert_eq!(
+        app.board.workspaces.len(),
+        ws_count_before,
+        "must not create a local workspace when forwarding to home"
+    );
+    let recs = app.sync.pub_sub.1.as_ref().expect("sub").input_records();
+    assert_eq!(recs.len(), 1);
+    assert_eq!(recs[0].target_node_id, "home-node");
+
+    // 2. In Home mode with ViewAndApprove role, `+` creates a local workspace and switches to Local.
+    app.template_config.sync.set_device_role(SyncDeviceRole::ViewAndApprove);
+    app.create_new_workspace(&ctx, None);
+    assert_eq!(app.board_view_mode(), &BoardViewMode::Local);
+    assert_eq!(app.board.workspaces.len(), ws_count_before + 1);
+    assert_eq!(app.sync.pub_sub.1.as_ref().expect("sub").input_records().len(), 1);
+
+    // 3. In Local mode even with Full role, `+` creates a local workspace and stays in Local.
+    app.template_config.sync.set_device_role(SyncDeviceRole::Full);
+    app.create_new_workspace(&ctx, None);
+    assert_eq!(app.board_view_mode(), &BoardViewMode::Local);
+    assert_eq!(app.board.workspaces.len(), ws_count_before + 2);
+    assert_eq!(app.sync.pub_sub.1.as_ref().expect("sub").input_records().len(), 1);
+}
+
+#[test]
+fn away_view_only_role_rejects_remote_crud_without_local_spawn_or_rename() {
+    let (_ctx, tmp, mut app, mirror_pid) = setup_away_fit_mirror("away-view-crud.db");
+    let mirror_ws = app.board.panel(mirror_pid).expect("mirror").workspace_id;
+    let local_ws = app.board.create_workspace("Local");
+    app.template_config.sync.set_device_role(SyncDeviceRole::ViewAndApprove);
+    app.sync.pub_sub.1 = Some(mk_sub(&tmp, "away-view-only.db", SyncDeviceRole::ViewAndApprove));
+
+    // Remote create_panel is intercepted (no local spawn) and rejected by the ViewAndApprove subscriber.
+    assert!(app.try_remote_create_panel(mirror_ws, PanelKind::Shell, "Denied", None));
+    assert_eq!(app.board.panels.len(), 1);
+    assert!(app.sync.pub_sub.1.as_ref().expect("sub").input_records().is_empty());
+
+    // Rejected rename does not optimistically rename the mirror panel or workspace locally.
+    assert!(app.try_remote_rename_panel(mirror_pid, "Nope"));
+    assert_eq!(app.board.panel(mirror_pid).expect("mirror").title, "Shell");
+    assert!(app.try_remote_rename_workspace(mirror_ws, "NopeWs"));
+    assert_eq!(app.board.workspace(mirror_ws).expect("mirror ws").name, "Work");
+
+    // Moving a mirror panel into a local workspace is consumed without reassigning locally.
+    assert!(app.try_remote_move_panel(mirror_pid, Some(local_ws), [0.0, 0.0], [0.0, 0.0]));
+    assert_eq!(app.board.panel_workspace_id(mirror_pid), Some(mirror_ws));
 }
