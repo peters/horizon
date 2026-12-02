@@ -408,22 +408,35 @@ fn reconcile_prunes_stale_dismissed_panels_for_online_nodes_only() {
     app.sync.dismissed.insert(("rig-offline".into(), "p-off".into()));
     app.sync.dismissed_hydrated = true;
 
-    let sum = SyncBoardSummary {
+    let empty_online = SyncBoardSummary {
         store_id: "s1".into(),
-        board_rev: 2,
+        board_rev: 1,
         nodes: vec![
             mk_node("rig-home", "rig-home", true),
             mk_node("rig-offline", "rig-offline", false),
         ],
-        workspaces: vec![mk_ws("rig-home", "w1", "Zeta", 0, [0.0, 0.0], 0)],
-        panels: vec![mk_panel(
-            ("rig-home", "w1", "p-live"),
-            "live",
-            SyncPanelKind::Shell,
-            0,
-            ([20.0, 60.0], [400.0, 200.0]),
-        )],
+        workspaces: Vec::new(),
+        panels: Vec::new(),
     };
+    let _ = app
+        .sync
+        .reconcile(&app.template_config, &empty_online, &mut app.board, &wake);
+    assert_eq!(
+        app.sync.dismissed.len(),
+        3,
+        "online empty-catalog restart must preserve dismissed panels"
+    );
+
+    let mut sum = empty_online;
+    sum.board_rev = 2;
+    sum.workspaces = vec![mk_ws("rig-home", "w1", "Zeta", 0, [0.0, 0.0], 0)];
+    sum.panels = vec![mk_panel(
+        ("rig-home", "w1", "p-live"),
+        "live",
+        SyncPanelKind::Shell,
+        0,
+        ([20.0, 60.0], [400.0, 200.0]),
+    )];
     let _ = app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake);
 
     assert!(app.sync.dismissed.contains(&("rig-home".into(), "p-live".into())));

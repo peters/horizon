@@ -69,9 +69,12 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `horizon-sync-sub` to write to SQLite off the UI thread (including on offline
   wakeups and worker shutdown). Whenever `horizon-sync-sub` applies a live
   `BoardSummary`, it atomically prunes stale `dismissed_panels` rows (and
-  in-memory dismissed keys / pending dismiss ops) for nodes reported
-  `online = true` whose panel IDs no longer appear in `summary.panels`, while
-  retaining dismissed keys for offline nodes until they reconnect.
+  in-memory dismissed keys / pending dismiss ops) only for nodes reported
+  `online = true` whose live summary carries a non-empty panel catalog and
+  omits those panel IDs, so offline nodes and empty-catalog home-restart
+  transitions preserve dismissals for surviving `panel_id`s.
+  `SyncController::poll_sync` also withholds local catalog publication until
+  `startup_receiver` finishes restoring local panels.
   `SyncSubscriberCache` is owned exclusively by the `horizon-sync-sub` worker
   thread after `SyncSubscriber::start` hydrates initial snapshot state, and the
   shared `SubscriberMem` mutex is never held across SQLite or WebSocket I/O.

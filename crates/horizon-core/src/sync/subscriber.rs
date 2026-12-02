@@ -650,10 +650,11 @@ fn live_browser_handles(slot: &mut Vec<WeakBrowserMirrorHandle>) -> Vec<SyncBrow
 
 fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary: &BoardSummary) -> bool {
     let (mut gone, mut mirror_updates, mut browser_meta_updates) = (Vec::new(), Vec::new(), Vec::new());
-    let online_nodes: HashSet<&str> = summary
+    let nodes_with_panels: HashSet<&str> = summary.panels.iter().map(|p| p.node_id.as_str()).collect();
+    let prunable_nodes: HashSet<&str> = summary
         .nodes
         .iter()
-        .filter(|n| n.online)
+        .filter(|n| n.online && nodes_with_panels.contains(n.node_id.as_str()))
         .map(|n| n.node_id.as_str())
         .collect();
     let live_panels: HashSet<(&str, &str)> = summary
@@ -663,13 +664,13 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
         .collect();
     {
         let mut st = sh.lock();
-        if !online_nodes.is_empty() {
+        if !prunable_nodes.is_empty() {
             st.dismissed.retain(|(nid, pid)| {
-                !online_nodes.contains(nid.as_str()) || live_panels.contains(&(nid.as_str(), pid.as_str()))
+                !prunable_nodes.contains(nid.as_str()) || live_panels.contains(&(nid.as_str(), pid.as_str()))
             });
             st.dismissed_ops.retain(|op| match op {
                 DismissedOp::Dismiss(nid, pid) => {
-                    !online_nodes.contains(nid.as_str()) || live_panels.contains(&(nid.as_str(), pid.as_str()))
+                    !prunable_nodes.contains(nid.as_str()) || live_panels.contains(&(nid.as_str(), pid.as_str()))
                 }
                 DismissedOp::Reopen(_, _) | DismissedOp::ReopenAll => true,
             });
@@ -811,9 +812,9 @@ mod tests {
         }
         assert!(flush_staged(&mut cache, &sh, false).is_ok());
 
-        let summary = BoardSummary {
+        let empty_online = BoardSummary {
             store_id: "s1".into(),
-            board_rev: 2,
+            board_rev: 1,
             nodes: vec![
                 NodeSummary {
                     node_id: "home-a".into(),
@@ -828,14 +829,21 @@ mod tests {
                     ..Default::default()
                 },
             ],
-            panels: vec![PanelSummary {
-                node_id: "home-a".into(),
-                workspace_id: "w1".into(),
-                panel_id: "live-p".into(),
-                ..Default::default()
-            }],
+            panels: Vec::new(),
             ..Default::default()
         };
+        assert!(apply_board_summary(&mut cache, &sh, &empty_online));
+        assert_eq!(sh.lock().dismissed.len(), 3);
+        assert_eq!(cache.load_dismissed_panels().expect("db preserved").len(), 3);
+
+        let mut summary = empty_online;
+        summary.board_rev = 2;
+        summary.panels = vec![PanelSummary {
+            node_id: "home-a".into(),
+            workspace_id: "w1".into(),
+            panel_id: "live-p".into(),
+            ..Default::default()
+        }];
         assert!(apply_board_summary(&mut cache, &sh, &summary));
 
         let mem_dismissed = sh.lock().dismissed.clone();

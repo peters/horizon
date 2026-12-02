@@ -457,7 +457,7 @@ impl HorizonApp {
         let cfg = self.template_config.clone();
         self.capture_remote_restart_anchor();
         let mut changed = self.sync.reap_closed(&mut self.board);
-        if self.sync.pub_sub.0.is_some() {
+        if self.sync.pub_sub.0.is_some() && self.startup_receiver.is_none() {
             match (self.next_sync_catalog(), &self.sync.pub_sub.0) {
                 (Some(cat), Some(p)) => p.set_catalog(cat),
                 (None, Some(p)) if had_panel_output => p.notify_output(),

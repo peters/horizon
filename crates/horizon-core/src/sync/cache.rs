@@ -318,13 +318,14 @@ fn imm_tx(conn: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
 }
 
 fn prune_stale_dismissed_rows(tx: &Transaction<'_>, summary: &BoardSummary) -> rusqlite::Result<()> {
-    let online_nodes: HashSet<&str> = summary
+    let nodes_with_panels: HashSet<&str> = summary.panels.iter().map(|p| p.node_id.as_str()).collect();
+    let prunable_nodes: HashSet<&str> = summary
         .nodes
         .iter()
-        .filter(|n| n.online)
+        .filter(|n| n.online && nodes_with_panels.contains(n.node_id.as_str()))
         .map(|n| n.node_id.as_str())
         .collect();
-    if online_nodes.is_empty() {
+    if prunable_nodes.is_empty() {
         return Ok(());
     }
     let live_panels: HashSet<(&str, &str)> = summary
@@ -338,7 +339,7 @@ fn prune_stale_dismissed_rows(tx: &Transaction<'_>, summary: &BoardSummary) -> r
         let mut out = Vec::new();
         for row in rows {
             let (nid, pid) = row?;
-            if online_nodes.contains(nid.as_str()) && !live_panels.contains(&(nid.as_str(), pid.as_str())) {
+            if prunable_nodes.contains(nid.as_str()) && !live_panels.contains(&(nid.as_str(), pid.as_str())) {
                 out.push((nid, pid));
             }
         }
@@ -515,9 +516,9 @@ mod tests {
             ])
             .expect("seed dismissed");
 
-        let summary = BoardSummary {
+        let empty_online = BoardSummary {
             store_id: "store-1".into(),
-            board_rev: 2,
+            board_rev: 1,
             nodes: vec![
                 NodeSummary {
                     node_id: "home-a".into(),
@@ -532,14 +533,24 @@ mod tests {
                     ..Default::default()
                 },
             ],
-            panels: vec![PanelSummary {
-                node_id: "home-a".into(),
-                workspace_id: "w1".into(),
-                panel_id: "live-p".into(),
-                ..Default::default()
-            }],
+            panels: Vec::new(),
             ..Default::default()
         };
+        cache.save_board_summary(&empty_online, &[]).expect("empty online");
+        assert_eq!(
+            cache.load_dismissed_panels().expect("preserved during restart").len(),
+            3,
+            "online node with empty panel catalog must not prune dismissals during restart"
+        );
+
+        let mut summary = empty_online;
+        summary.board_rev = 2;
+        summary.panels = vec![PanelSummary {
+            node_id: "home-a".into(),
+            workspace_id: "w1".into(),
+            panel_id: "live-p".into(),
+            ..Default::default()
+        }];
         cache.save_board_summary(&summary, &[]).expect("save summary");
 
         let remaining = cache.load_dismissed_panels().expect("load after prune");

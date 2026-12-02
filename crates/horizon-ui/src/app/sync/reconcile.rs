@@ -313,13 +313,14 @@ impl SyncController {
     }
 
     fn prune_stale_dismissed(&mut self, sum: &SyncBoardSummary) {
-        let online_nodes: HashSet<&str> = sum
+        let nodes_with_panels: HashSet<&str> = sum.panels.iter().map(|p| p.node_id.as_str()).collect();
+        let prunable_nodes: HashSet<&str> = sum
             .nodes
             .iter()
-            .filter(|n| n.online)
+            .filter(|n| n.online && nodes_with_panels.contains(n.node_id.as_str()))
             .map(|n| n.node_id.as_str())
             .collect();
-        if online_nodes.is_empty() {
+        if prunable_nodes.is_empty() {
             return;
         }
         let summary_panels: HashSet<(&str, &str)> = sum
@@ -328,7 +329,7 @@ impl SyncController {
             .map(|p| (p.node_id.as_str(), p.panel_id.as_str()))
             .collect();
         self.dismissed.retain(|(nid, pid)| {
-            !online_nodes.contains(nid.as_str()) || summary_panels.contains(&(nid.as_str(), pid.as_str()))
+            !prunable_nodes.contains(nid.as_str()) || summary_panels.contains(&(nid.as_str(), pid.as_str()))
         });
     }
 
