@@ -71,7 +71,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
-    let cli_args = match parse_cli_args(std::env::args().skip(1)) {
+    let mut cli_args = match parse_cli_args(std::env::args().skip(1)) {
         Ok(args) => args,
         Err(problem) => {
             eprintln!("error: {problem}");
@@ -80,7 +80,12 @@ fn main() -> eframe::Result {
         }
     };
     if cli_args.command.is_none() {
-        desktop_profile::start(checkpoint, horizon_home.root(), cli_args.profile_ui);
+        desktop_profile::start(
+            checkpoint,
+            horizon_home.root(),
+            cli_args.profile_ui,
+            cli_args.profile_file.take(),
+        );
     }
     desktop_profile::checkpoint(&mut checkpoint, "home_and_arguments");
     let resolved_config_path =
@@ -624,7 +629,8 @@ fn init_tracing() {
     }
 }
 
-const CLI_USAGE: &str = "usage: horizon [--config <path>] [--ephemeral] [--new-session] [--blank] [--profile-ui]
+const CLI_USAGE: &str =
+    "usage: horizon [--config <path>] [--ephemeral] [--new-session] [--blank] [--profile-ui] [--profile-ui-file <path>]
        horizon [--config <path>] --export-config [<path>]
        horizon [--config <path>] --export-remote-profile <path>
        horizon [--config <path>] --import-remote-profile <path>";
@@ -640,6 +646,7 @@ struct CliArgs {
     new_session: bool,
     ephemeral: bool,
     profile_ui: bool,
+    profile_file: Option<PathBuf>,
     blank: bool,
     command: Option<Command>,
 }
@@ -661,6 +668,7 @@ fn parse_cli_args(args: impl IntoIterator<Item = String>) -> Result<CliArgs, Str
     let mut new_session = false;
     let mut ephemeral = false;
     let mut profile_ui = false;
+    let mut profile_file = None;
     let mut blank = false;
     let mut command: Option<Command> = None;
 
@@ -696,6 +704,7 @@ fn parse_cli_args(args: impl IntoIterator<Item = String>) -> Result<CliArgs, Str
             "--ephemeral" => ephemeral = true,
             "--blank" => blank = true,
             "--profile-ui" => profile_ui = true,
+            "--profile-ui-file" => profile_file = Some(operand(&arg)?),
             _ => {}
         }
     }
@@ -705,6 +714,7 @@ fn parse_cli_args(args: impl IntoIterator<Item = String>) -> Result<CliArgs, Str
         new_session,
         ephemeral,
         profile_ui,
+        profile_file,
         blank,
         command,
     })

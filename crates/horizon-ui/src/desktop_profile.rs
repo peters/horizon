@@ -36,27 +36,33 @@ enum Sample {
     Frame(&'static str, Duration, Duration, [Duration; 4], usize),
 }
 
-pub(crate) fn start(started: Instant, home: &Path, requested: bool) {
-    if std::env::var("HORIZON_UI_PROFILE_PID").is_ok_and(|pid| pid.parse::<u32>().ok() != Some(std::process::id())) {
-        return;
-    }
+pub(crate) fn start(started: Instant, home: &Path, requested: bool, file_path: Option<PathBuf>) {
     let epoch = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .saturating_sub(started.elapsed());
     let pid = std::process::id();
-    let explicit_path = std::env::var_os("HORIZON_UI_PROFILE").map(PathBuf::from);
+    // A launcher may collect its own timings before it execs this process.
+    // Its child shells inherit the environment but have a different PID.
+    let launcher_path = std::env::var("HORIZON_UI_PROFILE_PID")
+        .ok()
+        .filter(|owner| owner.parse::<u32>().ok() == Some(pid))
+        .and_then(|_| std::env::var_os("HORIZON_UI_PROFILE"))
+        .map(PathBuf::from);
     let dir = home.join("diagnostics/ui");
-    if !requested && explicit_path.is_none() && !dir.join("enabled").is_file() {
+    if !requested && file_path.is_none() && launcher_path.is_none() && !dir.join("enabled").is_file() {
         return;
     }
     let (send, recv) = mpsc::sync_channel(1024);
     if let Err(error) = std::thread::Builder::new().name("ui-profile".into()).spawn(move || {
         let mut options = OpenOptions::new();
         options.mode(0o600).write(true);
-        let file = match explicit_path {
-            Some(path) => options.create(true).append(true).open(path),
-            None => DirBuilder::new()
+        let file = if let Some(path) = file_path {
+            options.create_new(true).open(path)
+        } else if let Some(path) = launcher_path {
+            options.create(true).append(true).open(path)
+        } else {
+            DirBuilder::new()
                 .recursive(true)
                 .mode(0o700)
                 .create(&dir)
@@ -64,7 +70,7 @@ pub(crate) fn start(started: Instant, home: &Path, requested: bool) {
                     options
                         .create_new(true)
                         .open(dir.join(format!("run-{}-{pid}.log", epoch.as_millis())))
-                }),
+                })
         };
         let result = file.and_then(|mut file| {
             writeln!(file, "process_epoch_ms={} pid={pid}", epoch.as_millis())?;
