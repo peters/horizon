@@ -394,3 +394,96 @@ fn assert_refused_publisher_error(url: &str, redeemed: &str) {
     assert!(!wrong_pub.is_online());
     assert!(wrong_pub.shutdown(ms(2_000)));
 }
+
+#[test]
+fn mirror_forwards_non_ascii_utf8_input_unchanged_to_source_pty_and_syncs_history_meter() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let capture_file = tmp.path().join("utf8-captured.txt");
+    let hub = new_hub(&tmp.path().join("hub-utf8.sqlite"));
+
+    let mut env = HashMap::new();
+    env.insert("LANG".into(), "C.UTF-8".into());
+    env.insert("LC_ALL".into(), "C.UTF-8".into());
+    env.insert("UTF8_OUT".into(), capture_file.display().to_string());
+    let sh = "stty -echo; printf 'UTF8-READY\\n'; IFS= read -r line; printf '%s' \"$line\" > \"$UTF8_OUT.tmp\" && mv \"$UTF8_OUT.tmp\" \"$UTF8_OUT\"; printf 'ECHO:%s\\n' \"$line\"; sleep 5";
+    let mut pty = Terminal::spawn(TerminalSpawnOptions {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), sh.into()],
+        cwd: None,
+        rows: 8,
+        cols: 80,
+        cell_width: 8,
+        cell_height: 16,
+        scrollback_limit: 24_000,
+        window_id: 11,
+        replay_bytes: Vec::new(),
+        env,
+        kitty_keyboard: false,
+    })
+    .expect("pty");
+
+    let node_tok = hub
+        .with_store(|st| {
+            st.issue_device(
+                "dev-utf8-node",
+                "utf8-node",
+                DeviceRole::Full,
+                "utf8-node",
+                unix_now_ms(),
+            )
+        })
+        .expect("node tok")
+        .bearer_token
+        .to_string();
+    let sub_tok = hub
+        .with_store(|st| st.issue_device("dev-sub", "utf8-sub", DeviceRole::Full, "", unix_now_ms()))
+        .expect("sub tok")
+        .bearer_token
+        .to_string();
+
+    let url = format!("ws://{}/sync", hub.local_addr());
+    let mut pub_cfg = SyncPublisherConfig::new(&url, &node_tok, "dev-utf8-node", "utf8-node", "UTF8 Node");
+    (pub_cfg.ping_interval, pub_cfg.silence_timeout, pub_cfg.poll_interval) = (ms(250), ms(5_000), ms(15));
+    (pub_cfg.reconnect_min, pub_cfg.reconnect_max) = (ms(40), ms(150));
+    let mut pub_h = SyncPublisher::start(pub_cfg).expect("pub");
+
+    let mut ws = SyncWorkspaceSummary::default();
+    (ws.workspace_id, ws.name, ws.cwd) = ("ws-u".into(), "UTF8".into(), "/tmp".into());
+    let pn = SyncPanelRegistration::new("p-utf8", "ws-u", "utf8", SyncPanelKind::Shell, Some(pty.sync_handle()));
+    let mut cat = SyncNodeCatalog::default();
+    (cat.workspaces, cat.panels) = (vec![ws], vec![pn]);
+    pub_h.set_catalog(cat);
+
+    let mut sub = start_sub(
+        hub.local_addr(),
+        (&sub_tok, false),
+        &tmp.path().join("sub-utf8.sqlite"),
+        DeviceRole::Full,
+    );
+    wait_until("utf8 board summary", || {
+        sub.board_summary().is_some_and(|b| {
+            b.panels
+                .iter()
+                .any(|p| p.panel_id == "p-utf8" && p.scrollback_limit == 24_000)
+        })
+    });
+
+    let (mut mirror, mirror_h) = Terminal::spawn_synced_mirror(8, 80, 24_000);
+    sub.attach_mirror("utf8-node", "p-utf8", &mirror_h);
+    sub.set_visible_panels(vec![pref("utf8-node", "p-utf8")]);
+    wait_until("utf8 ready on mirror", || term_has(&mut mirror, "UTF8-READY"));
+    assert_eq!(mirror.history_meter_counts().1, 24_000);
+
+    let sample = "æøå ÆØÅ → 日本語 한글";
+    let input = format!("{sample}\n");
+    mirror.write_input(input.as_bytes());
+    wait_until("utf8 echoed back to mirror", || term_has(&mut mirror, sample));
+    wait_until("utf8 captured file written", || capture_file.exists());
+    let captured = std::fs::read(&capture_file).expect("read captured utf8");
+    assert_eq!(captured, sample.as_bytes());
+
+    assert!(sub.shutdown(ms(2_000)));
+    assert!(pub_h.shutdown(ms(2_000)));
+    pty.write_input(b"\x03");
+    assert!(pty.shutdown_with_timeout(ms(2_000)));
+}

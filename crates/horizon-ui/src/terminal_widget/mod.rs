@@ -6,13 +6,16 @@ mod render;
 mod scrollbar;
 
 use egui::{Context, FontId, Vec2};
-use horizon_core::Panel;
+use horizon_core::{Panel, Terminal};
 
 use self::ime::{clear_terminal_ime_state, publish_terminal_ime_output};
 pub(crate) use self::input::SSH_RECONNECT_SHORTCUT;
 pub(crate) use self::input::TerminalSelectionDragState;
 use self::input::{PointerSupport, handle_terminal_keyboard_input, handle_terminal_pointer_input};
-use self::layout::{GridMetrics, terminal_interaction, terminal_layout, terminal_viewport_size};
+use self::layout::{
+    GridMetrics, mirror_body_size, quantize_mirror_font_size, scaled_grid_metrics, terminal_interaction,
+    terminal_layout, terminal_viewport_size,
+};
 pub(crate) use self::render::TerminalGridCache;
 use self::render::{render_cursor, render_grid};
 use self::scrollbar::render_scrollbar;
@@ -61,22 +64,15 @@ impl<'a> TerminalView<'a> {
         selection_drag: &mut TerminalSelectionDragState,
         keyboard: TerminalKeyboardContext<'_>,
     ) -> bool {
-        let metrics = grid_metrics(ui.ctx());
-        let char_width = metrics.char_width;
         clipboard_paste::keep_frames(ui.ctx());
-        let line_height = metrics.line_height;
+        let available = ui.available_size();
+        let (metrics, visible_rows, visible_cols) = self.resolve_viewport(ui.ctx(), available);
         let layout = terminal_layout(
-            ui.available_size(),
-            char_width,
-            line_height,
+            available,
+            metrics.char_width,
+            metrics.line_height,
             self.scrollbar_bottom_clearance,
         );
-        let viewport = terminal_viewport_size(ui.available_size(), char_width, line_height);
-        let new_cols = viewport.cols;
-        let new_rows = viewport.rows;
-
-        self.panel
-            .resize(new_rows, new_cols, viewport.cell_width, viewport.cell_height);
 
         let interaction = terminal_interaction(ui, layout, self.panel.id.0, interactive);
         if interactive {
@@ -87,8 +83,8 @@ impl<'a> TerminalView<'a> {
                 is_active_panel,
                 PointerSupport {
                     metrics: &metrics,
-                    visible_rows: new_rows,
-                    visible_cols: new_cols,
+                    visible_rows,
+                    visible_cols,
                     primary_selection: keyboard.primary_selection,
                     selection_drag,
                 },
@@ -135,6 +131,7 @@ impl<'a> TerminalView<'a> {
             let scrollbar_highlighted = interaction.scrollbar.hovered() || interaction.scrollbar.dragged();
             let mut grid_cache = self.grid_cache.take();
             terminal.with_renderable_content(|content| {
+                let mirror_revision = terminal.mirror_revision();
                 let cursor = content.cursor;
                 let display_offset = content.display_offset;
                 // Pointer reporting does not change grid pixels. Output and selection
@@ -145,6 +142,7 @@ impl<'a> TerminalView<'a> {
                     interaction.layout.body,
                     content,
                     &metrics,
+                    mirror_revision,
                     grid_cache.as_deref_mut(),
                     allow_grid_cache,
                 );
@@ -160,7 +158,7 @@ impl<'a> TerminalView<'a> {
                     ui,
                     interaction.layout.scrollbar,
                     display_offset,
-                    usize::from(new_rows),
+                    usize::from(visible_rows),
                     history_size,
                     scrollbar_highlighted,
                 );
@@ -182,6 +180,19 @@ impl<'a> TerminalView<'a> {
 
         interaction.body.clicked()
     }
+
+    fn resolve_viewport(&mut self, ctx: &Context, available: Vec2) -> (GridMetrics, u16, u16) {
+        if let Some((rows, cols)) = self.panel.terminal().and_then(Terminal::mirror_dimensions) {
+            let metrics = mirror_grid_metrics(ctx, available, rows, cols);
+            return (metrics, rows, cols);
+        }
+
+        let metrics = grid_metrics(ctx);
+        let viewport = terminal_viewport_size(available, metrics.char_width, metrics.line_height);
+        self.panel
+            .resize(viewport.rows, viewport.cols, viewport.cell_width, viewport.cell_height);
+        (metrics, viewport.rows, viewport.cols)
+    }
 }
 
 fn grid_metrics(ctx: &Context) -> GridMetrics {
@@ -194,6 +205,29 @@ fn grid_metrics(ctx: &Context) -> GridMetrics {
         line_height,
         font_id,
     }
+}
+
+fn mirror_grid_metrics(ctx: &Context, available: Vec2, rows: u16, cols: u16) -> GridMetrics {
+    let base = grid_metrics(ctx);
+    let body_size = mirror_body_size(available);
+    let mut metrics = scaled_grid_metrics(&base, body_size, rows, cols);
+    if metrics.font_id.size < base.font_id.size {
+        let max_char_width = body_size.x / f32::from(cols.max(2));
+        let max_line_height = body_size.y / f32::from(rows.max(1));
+        let mut font_id = metrics.font_id.clone();
+        let mut measured_width = ctx.fonts_mut(|fonts| fonts.glyph_width(&font_id, 'M'));
+        if measured_width > max_char_width && measured_width > f32::EPSILON {
+            let adjusted = quantize_mirror_font_size(font_id.size * (max_char_width / measured_width));
+            font_id = FontId::monospace(adjusted);
+            measured_width = ctx.fonts_mut(|fonts| fonts.glyph_width(&font_id, 'M'));
+        }
+        metrics.char_width = measured_width.min(max_char_width).max(f32::EPSILON);
+        metrics.line_height = (font_id.size * LINE_HEIGHT_FACTOR)
+            .min(max_line_height)
+            .max(f32::EPSILON);
+        metrics.font_id = font_id;
+    }
+    metrics
 }
 
 /// The cell size the terminal widget converts wheel deltas into lines with.

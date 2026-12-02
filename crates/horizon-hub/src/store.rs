@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use horizon_sync_protocol::{
-    BoardSummary, MAX_LABEL_CHARS, MAX_SYNC_NODES, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, NodePublish,
-    NodeSummary, PanelSummary, ProtocolValidationError, sanitize_label,
+    BoardSummary, MAX_LABEL_CHARS, MAX_SYNC_NODES, MAX_SYNC_SCROLLBACK_LINES, MAX_SYNC_TOTAL_PANELS,
+    MAX_SYNC_WORKSPACES, NodePublish, NodeSummary, PanelSummary, ProtocolValidationError, sanitize_label,
 };
 use prost::Message;
 use rusqlite::{Connection, OptionalExtension as _, Params, Row, Transaction, TransactionBehavior, params};
@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS input_queue (device_id TEXT NOT NULL, input_seq INTEG
 CREATE INDEX IF NOT EXISTS idx_input_node_pending ON input_queue (target_node_id, outcome, expires_at_ms);
 ";
 const SQL_UPSERT_NODE: &str = "INSERT INTO nodes (node_id, owner_device_id, display_name, color_idx, online, last_seen_ms, catalog_rev) VALUES (?1, ?2, ?3, ?4, 1, ?5, 0) ON CONFLICT(node_id) DO UPDATE SET display_name = excluded.display_name, color_idx = excluded.color_idx, online = 1, last_seen_ms = excluded.last_seen_ms";
-const SQL_SUMMARY_PANELS: &str = "SELECT p.proto, COALESCE(l.epoch, 0), COALESCE(l.tail_line_no, 0), COALESCE(s.epoch, 0), COALESCE(s.screen_rev, 0) FROM panels p LEFT JOIN panel_logs l ON l.node_id = p.node_id AND l.panel_id = p.panel_id LEFT JOIN panel_screens s ON s.node_id = p.node_id AND s.panel_id = p.panel_id ORDER BY p.node_id ASC, p.workspace_id ASC, p.sort_order ASC, p.panel_id ASC";
+const SQL_SUMMARY_PANELS: &str = "SELECT p.proto, COALESCE(l.epoch, 0), COALESCE(l.base_line_no, 0), COALESCE(l.tail_line_no, 0), COALESCE(s.epoch, 0), COALESCE(s.screen_rev, 0) FROM panels p LEFT JOIN panel_logs l ON l.node_id = p.node_id AND l.panel_id = p.panel_id LEFT JOIN panel_screens s ON s.node_id = p.node_id AND s.panel_id = p.panel_id ORDER BY p.node_id ASC, p.workspace_id ASC, p.sort_order ASC, p.panel_id ASC";
 const SQL_PANEL_HEADS: &str = "SELECT p.node_id, p.panel_id, COALESCE(l.epoch, 0), COALESCE(l.tail_line_no, 0), COALESCE(s.epoch, 0), COALESCE(s.screen_rev, 0) FROM panels p LEFT JOIN panel_logs l ON l.node_id = p.node_id AND l.panel_id = p.panel_id LEFT JOIN panel_screens s ON s.node_id = p.node_id AND s.panel_id = p.panel_id";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -284,12 +284,24 @@ impl HubStore {
                 from_i64(r.get(2)?),
                 from_i64(r.get(3)?),
                 from_i64(r.get(4)?),
+                from_i64(r.get(5)?),
             ))
         })?;
         let mut panels = Vec::with_capacity(rows.len());
-        for (blob, log_ep, tail, scr_ep, scr_rev) in rows {
+        for (blob, log_ep, log_base, tail, scr_ep, scr_rev) in rows {
             if let Ok(mut p) = PanelSummary::decode(blob.as_slice()) {
-                if (log_ep, tail) >= (p.epoch, p.tail_line_no) {
+                if log_ep > 0 && (log_ep, tail) >= (p.epoch, p.tail_line_no) {
+                    let cap = if p.scrollback_limit > 0 {
+                        u64::from(p.scrollback_limit)
+                    } else {
+                        MAX_SYNC_SCROLLBACK_LINES as u64
+                    };
+                    let log_hist = tail.saturating_sub(log_base).min(cap);
+                    p.history_lines = if log_ep > p.epoch {
+                        log_hist
+                    } else {
+                        p.history_lines.max(log_hist).min(cap)
+                    };
                     (p.epoch, p.tail_line_no) = (log_ep, tail);
                 }
                 if scr_ep >= p.epoch {

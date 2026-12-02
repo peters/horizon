@@ -899,4 +899,30 @@ mod tests {
             observed_key: None,
         }
     }
+
+    #[test]
+    fn non_ascii_utf8_text_and_ime_commits_forward_unchanged_in_mirror_mode() {
+        let mirror_mode = TermMode::SHOW_CURSOR | TermMode::LINE_WRAP;
+        let events = [
+            text_event("æøå "),
+            text_event("ÆØÅ "),
+            key_event(Key::I, Some(Key::I), Some("i"), true, false, Modifiers::ALT),
+            text_event("→"),
+            key_event(Key::I, Some(Key::I), Some("i"), false, false, Modifiers::ALT),
+            text_event(" "),
+            TerminalInputEvent {
+                event: Event::Ime(egui::ImeEvent::Commit("日本語".to_owned())),
+                key_without_modifiers_text: None,
+                observed_key: None,
+            },
+            text_event(" "),
+            TerminalInputEvent {
+                event: Event::Ime(egui::ImeEvent::Commit("한글".to_owned())),
+                key_without_modifiers_text: None,
+                observed_key: None,
+            },
+        ];
+
+        assert_eq!(forward_bytes(&events, mirror_mode), "æøå ÆØÅ → 日本語 한글".as_bytes());
+    }
 }

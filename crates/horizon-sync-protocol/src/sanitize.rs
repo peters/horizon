@@ -10,10 +10,10 @@ use crate::{
     Attention, BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello, InputOutcome,
     MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES, MAX_CAPABILITIES, MAX_COORDINATE_MAGNITUDE, MAX_ID_BYTES, MAX_LABEL_CHARS,
     MAX_PATH_BYTES, MAX_PROMPT_REPLY_BYTES, MAX_RAW_INPUT_BYTES, MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS,
-    MAX_SYNC_CURSORS, MAX_SYNC_LINE_BYTES, MAX_SYNC_NODES, MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOKEN_BYTES,
-    MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MIN_SYNC_TOKEN_BYTES,
-    PROTOCOL_VERSION, PanelKind, PanelSummary, PanelSyncCursor, PromptAction, PromptDecision, ScreenSnapshot,
-    SyncEnvelope, WorkspaceSummary, effective_client_input_ttl_ms,
+    MAX_SYNC_CURSORS, MAX_SYNC_LINE_BYTES, MAX_SYNC_NODES, MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_SCROLLBACK_LINES,
+    MAX_SYNC_TOKEN_BYTES, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS,
+    MIN_SYNC_TOKEN_BYTES, PROTOCOL_VERSION, PanelKind, PanelSummary, PanelSyncCursor, PromptAction, PromptDecision,
+    ScreenSnapshot, SyncEnvelope, WorkspaceSummary, effective_client_input_ttl_ms,
 };
 
 const MAX_SGR_PARAM_BYTES: usize = 48;
@@ -309,6 +309,14 @@ fn sanitize_panel_summary(
     p.title = sanitize_label(&p.title, MAX_LABEL_CHARS);
     p.active_prompt_label = sanitize_label(&p.active_prompt_label, MAX_LABEL_CHARS);
     (p.rows, p.cols) = (p.rows.min(MAX_TERMINAL_ROWS), p.cols.min(MAX_TERMINAL_COLS));
+    let max_sb = u32::try_from(MAX_SYNC_SCROLLBACK_LINES).unwrap_or(u32::MAX);
+    p.scrollback_limit = p.scrollback_limit.min(max_sb);
+    let hist_cap = if p.scrollback_limit > 0 {
+        u64::from(p.scrollback_limit)
+    } else {
+        MAX_SYNC_SCROLLBACK_LINES as u64
+    };
+    p.history_lines = p.history_lines.min(hist_cap);
     if let Some(meta) = p.browser_meta.take() {
         p.browser_meta = Some(sanitize_browser_panel_meta(meta)?);
     }

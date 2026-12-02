@@ -483,6 +483,12 @@ fn build_panel_summaries(
         (item.rows, item.cols) = tr.map_or((24, 80), |t| t.grid.prev_dims);
         (item.epoch, item.tail_line_no, item.screen_rev) =
             tr.map_or((0, 0, 0), |t| (t.grid.epoch, t.grid.tail_line_no, t.grid.screen_rev));
+        if let Some(term) = &p.terminal {
+            item.scrollback_limit = term.scrollback_limit();
+        }
+        if let Some(t) = tr {
+            item.history_lines = t.grid.history_lines();
+        }
         (item.position_x, item.position_y) = (clamp_coord(item.position_x), clamp_coord(item.position_y));
         (item.width, item.height) = (clamp_size(item.width), clamp_size(item.height));
         (item.active_prompt_id, item.active_prompt_label) = match &p.active_prompt {
@@ -492,7 +498,12 @@ fn build_panel_summaries(
             _ => (String::new(), String::new()),
         };
         let mut norm = item.clone();
-        (norm.tail_line_no, norm.screen_rev, norm.attention_updated_at_ms) = (0, 0, 0);
+        (
+            norm.tail_line_no,
+            norm.screen_rev,
+            norm.attention_updated_at_ms,
+            norm.history_lines,
+        ) = (0, 0, 0, 0);
         wire.push(item);
         sig.push(norm);
     }

@@ -91,11 +91,19 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   and `MAX_SCROLLBACK_PAGE_LIMIT` (`512`). `Terminal::spawn_synced_mirror` creates
   an `alacritty_terminal::Term` with `event_sender: None`, `child_pid: None`, and
   clamped grid bounds (`1..=MAX_TERMINAL_ROWS`, `2..=MAX_TERMINAL_COLS`,
-  `1..=MAX_SYNC_SCROLLBACK_LINES`). `PanelMirrorState` runs `sanitize_ansi_sgr_line`
+  `1..=MAX_SYNC_SCROLLBACK_LINES`). Remote history meter metadata
+  (`scrollback_limit`, `history_lines`) received from `BoardSummary` or live
+  mirror states is clamped to `1..=MAX_SYNC_SCROLLBACK_LINES` and never lets an
+  untrusted hub inflate local grid allocation or override local scrollback paging
+  bounds. `PanelMirrorState` runs `sanitize_ansi_sgr_line`
   before `build_mirror_vt_bytes` resets terminal modes (`MODE_RESET`
-  disabling mouse reporting, alternate screen, cursor-key mode, and autowrap) and
+  disabling mouse reporting, alternate screen, origin mode, scroll margins,
+  non-ASCII G0 charsets, cursor-key mode, and autowrap) and
   feeds sanitized SGR text into `ansi::Processor`, so remote output cannot spawn
-  processes, write clipboard OSC sequences, or inject PTY query replies.
+  processes, write clipboard OSC sequences, or inject PTY query replies. Mirror
+  panels keep the source terminal's exact `(rows, cols)` grid and scale only the
+  rendered cell/font metrics inside the panel viewport without sending automatic
+  resizes back to the source terminal.
 - **Sync UI keeps idle sessions zero-overhead, keeps token files private, keeps I/O off the UI thread, and isolates transient mirrors.**
   `SyncConfig` defaults to `enabled: true` (`HORIZON_SYNC_V2` and
   `HORIZON_SYNC_ENABLED` override in isolated or disabled runs) with an empty

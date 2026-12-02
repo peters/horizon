@@ -174,7 +174,14 @@ impl HorizonApp {
                 } else {
                     let kind = Config::to_sync_panel_kind(p.kind);
                     let th = p.terminal().map(horizon_core::Terminal::sync_handle);
-                    SyncPanelRegistration::new(&p.local_id, ws_id, &title, kind, th)
+                    let mut reg = SyncPanelRegistration::new(&p.local_id, ws_id, &title, kind, th);
+                    if let Some(term) = p.terminal() {
+                        reg.summary.rows = u32::from(term.rows());
+                        reg.summary.cols = u32::from(term.cols());
+                        reg.summary.scrollback_limit = u32::try_from(term.scrollback_limit()).unwrap_or(u32::MAX);
+                        reg.summary.history_lines = term.history_size() as u64;
+                    }
+                    reg
                 };
                 reg.summary.attention = Config::to_sync_attention(exited, att) as i32;
                 reg.summary.sort_order = sort_order;

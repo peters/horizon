@@ -48,7 +48,7 @@ work in progress.
 | Not built | Horizon has no function for this requirement. |
 | Not tested | The function exists, but no check ran. |
 
-The statuses below are from `main` at `c562f820c` and this change, 2026-12-02.
+The statuses below are from `main` at `badfc9b1b` and this change, 2026-12-02.
 
 ## Check values
 
@@ -79,15 +79,15 @@ The statuses below are from `main` at `c562f820c` and this change, 2026-12-02.
 
 | ID | Requirement | Check | Status |
 |---|---|---|---|
-| SYNC-10 | A mirror panel shows the full source screen. No column and no row is out of view. | `RIG-03` | Fail |
-| SYNC-11 | The newest row of the source screen is in view. | `RIG-03` | Fail |
+| SYNC-10 | A mirror panel shows the full source screen. No column and no row is out of view. | `RIG-03` | Pass |
+| SYNC-11 | The newest row of the source screen is in view. | `RIG-03` | Pass |
 | SYNC-12 | Text attributes and colors agree with the source: SGR attributes, 16 colors, 256 colors and true color. | `RIG-04` | Pass |
 | SYNC-13 | Unicode text and box drawing agree with the source. | `RIG-04` | Pass |
 | SYNC-14 | The panel name and the terminal title agree with the source. | `RIG-04` | Pass |
 | SYNC-15 | Output of the source shows on the mirror in less than two seconds on a good network. | `RIG-05` | Pass |
-| SYNC-16 | A mirror shows no character that the source does not show. | `RIG-05` | Fail |
+| SYNC-16 | A mirror shows no character that the source does not show. | `RIG-05` | Pass |
 | SYNC-17 | The mirror gets older scrollback when the person scrolls up. | `RIG-06` | Pass |
-| SYNC-18 | The scrollback limit and the history meter agree with the source. | `RIG-06` | Fail |
+| SYNC-18 | The scrollback limit and the history meter agree with the source. | `RIG-06` | Pass |
 | SYNC-19 | **Search across all terminals** finds text of a mirror panel. | `RIG-07` | Pass |
 | SYNC-20 | **Fit to this device** changes the size of the source terminal for one panel and gives the size back on release. | None | Not built |
 
@@ -98,7 +98,7 @@ The statuses below are from `main` at `c562f820c` and this change, 2026-12-02.
 | SYNC-21 | Text that the person types in a mirror panel goes to the source terminal one time. | `RIG-08` | Pass |
 | SYNC-22 | Control keys and arrow keys go to the source terminal. | `RIG-08` | Pass |
 | SYNC-23 | A full-screen program on the source follows key presses from the mirror. | `RIG-08` | Pass |
-| SYNC-24 | Characters outside ASCII that the person types go to the source terminal unchanged. | None | Not tested |
+| SYNC-24 | Characters outside ASCII that the person types go to the source terminal unchanged. | `RIG-08` | Pass |
 | SYNC-25 | A new terminal that the person makes on the away device is a panel on the home workstation. | `RIG-09` | Fail |
 | SYNC-26 | The person can close, rename and move a home panel or a home workspace from the away device. | None | Not built |
 | SYNC-27 | The person can open a panel on a home machine from the away device. The away device needs no access of its own. | None | Not built |

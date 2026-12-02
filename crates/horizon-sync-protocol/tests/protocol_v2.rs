@@ -3,10 +3,10 @@ use prost::Message;
 use horizon_sync_protocol::{
     Attention, BoardSummary, ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS, DeviceRole, EnvelopePayload, Hello,
     InputAck, InputOutbox, InputOutcome, InputStatus, MAX_FRAME_BYTES, MAX_HELLO_BYTES, MAX_SYNC_LINE_BYTES,
-    NodePublish, PROTOCOL_VERSION, PROTOCOL_VERSION_V2, PanelKind, PanelMirrorState, PanelPublisherState, PanelSummary,
-    PromptAction, RedactedToken, RetentionPolicy, ScrollbackPageRequest, SyncEnvelope, Welcome, WireCodecError,
-    WorkspaceSummary, decode_and_sanitize_envelope, decode_envelope, decode_hello_frame, encode_envelope,
-    evaluate_node_input, sanitize_ansi_sgr_line, token_matches,
+    MAX_SYNC_SCROLLBACK_LINES, NodePublish, PROTOCOL_VERSION, PROTOCOL_VERSION_V2, PanelKind, PanelMirrorState,
+    PanelPublisherState, PanelSummary, PromptAction, RedactedToken, RetentionPolicy, ScrollbackPageRequest,
+    SyncEnvelope, Welcome, WireCodecError, WorkspaceSummary, decode_and_sanitize_envelope, decode_envelope,
+    decode_hello_frame, encode_envelope, evaluate_node_input, sanitize_ansi_sgr_line, token_matches,
 };
 
 struct Rng(u64);
@@ -422,4 +422,49 @@ fn sort_order_coexists_with_unknown_fields_and_legacy_zero_default() {
     assert_eq!(decoded.workspaces[0].sort_order, 9);
     assert_eq!(decoded.workspaces[1].sort_order, 0);
     assert_eq!(decoded.panels[0].sort_order, 11);
+}
+
+#[test]
+fn panel_summary_scrollback_limit_and_history_lines_roundtrip_and_clamp() {
+    const { assert!(MAX_SYNC_SCROLLBACK_LINES >= 24_000) };
+    let make_panel = |pid: &str, limit: u32, hist: u64| PanelSummary {
+        node_id: "n1".into(),
+        panel_id: pid.into(),
+        workspace_id: "w1".into(),
+        name: pid.into(),
+        scrollback_limit: limit,
+        history_lines: hist,
+        ..Default::default()
+    };
+    let board = BoardSummary {
+        store_id: "store-sb".into(),
+        board_rev: 1,
+        panels: vec![
+            make_panel("normal", 24_000, 2_968),
+            make_panel("over-limit", u32::MAX, u64::MAX),
+            make_panel("over-panel-cap", 500, 9_999),
+            make_panel("legacy-zero", 0, 1_234),
+        ],
+        ..Default::default()
+    };
+    let EnvelopePayload::BoardSummary(clean) = roundtrip_wire(EnvelopePayload::BoardSummary(board)) else {
+        panic!("expected BoardSummary");
+    };
+    let max_sb_u32 = u32::try_from(MAX_SYNC_SCROLLBACK_LINES).expect("u32");
+    assert_eq!(
+        (clean.panels[0].scrollback_limit, clean.panels[0].history_lines),
+        (24_000, 2_968)
+    );
+    assert_eq!(
+        (clean.panels[1].scrollback_limit, clean.panels[1].history_lines),
+        (max_sb_u32, MAX_SYNC_SCROLLBACK_LINES as u64)
+    );
+    assert_eq!(
+        (clean.panels[2].scrollback_limit, clean.panels[2].history_lines),
+        (500, 500)
+    );
+    assert_eq!(
+        (clean.panels[3].scrollback_limit, clean.panels[3].history_lines),
+        (0, 1_234)
+    );
 }

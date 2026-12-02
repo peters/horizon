@@ -308,6 +308,14 @@ pointer near the target, move it with `mousemove_relative`, then click.
 
    Result: The source pager and the mirror show `less-line-0500`.
 
+4. Focus the `bash-input` mirror.
+
+5. Send the line `printf '%s' 'æøå ÆØÅ → 日本語 한글' > "$RIG/utf8-ok"` with the
+   real path (`SYNC-24`).
+
+   Result: The file `$RIG/utf8-ok` exists and holds the exact UTF-8 bytes
+   `æøå ÆØÅ → 日本語 한글` unchanged, and the mirror shows the same characters.
+
 ### 6.9 `RIG-09` — New terminal on the away device
 
 1. On the away candidate, with the workspace `Mike` active, press

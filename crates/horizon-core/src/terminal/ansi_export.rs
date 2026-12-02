@@ -11,8 +11,8 @@ use alacritty_terminal::term::cell::{Cell, Flags as F};
 use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, NamedColor as N};
 use horizon_sync_protocol::{
-    LineLogBatch, MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES, MAX_SYNC_LINE_BYTES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS,
-    ScreenSnapshot,
+    LineLogBatch, MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES, MAX_SYNC_LINE_BYTES, MAX_SYNC_SCROLLBACK_LINES,
+    MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, ScreenSnapshot,
 };
 
 use super::{OutputWakeState, Terminal, TerminalEventProxy};
@@ -55,6 +55,10 @@ pub(crate) struct GridScrollTracker {
 }
 
 impl GridScrollTracker {
+    pub(crate) fn history_lines(&self) -> u64 {
+        self.prev_history_size as u64
+    }
+
     fn bump_epoch(&mut self, dims: (u32, u32), hist: usize, anchor: Option<(usize, String)>) {
         self.epoch = self.epoch.max(self.epoch_floor).saturating_add(1).max(1);
         self.epoch_floor = self.epoch;
@@ -109,12 +113,18 @@ pub struct SyncTerminalHandle {
     sender: Option<Arc<Mutex<EventLoopSender>>>,
     shutdown_complete: Arc<AtomicBool>,
     work_owner: Option<Arc<crate::agent_work::WorkOwner>>,
+    scrollback_limit: usize,
 }
 
 impl SyncTerminalHandle {
     #[must_use]
     pub fn export_count(&self) -> u64 {
         self.output_wake.export_count()
+    }
+
+    pub(crate) fn scrollback_limit(&self) -> u32 {
+        let clamped = self.scrollback_limit.clamp(1, MAX_SYNC_SCROLLBACK_LINES);
+        u32::try_from(clamped).unwrap_or(u32::MAX)
     }
 
     pub(crate) fn is_live(&self) -> bool {
@@ -193,6 +203,7 @@ impl Terminal {
             sender: self.event_sender.clone().map(|s| Arc::new(Mutex::new(s))),
             shutdown_complete: Arc::clone(&self.shutdown_complete),
             work_owner: self.work_owner.clone(),
+            scrollback_limit: self.scrollback_limit,
         }
     }
 }

@@ -40,7 +40,10 @@ input.
   `MAX_SYNC_TOTAL_PANELS` (`256`), `MAX_SUBSCRIBED_PANELS` (`64`),
   `MAX_SYNC_CURSORS` (`256`), `MAX_BATCH_LINES` (`512`), `MAX_BATCH_ANSI_BYTES`
   (`262_144`), `MAX_SCROLLBACK_PAGE_LIMIT` (`512`), `MAX_TERMINAL_ROWS` (`500`),
-  `MAX_TERMINAL_COLS` (`1_000`), and `MAX_COORDINATE_MAGNITUDE` (`1_000_000.0`).
+  `MAX_TERMINAL_COLS` (`1_000`), `MAX_SYNC_SCROLLBACK_LINES` (`24_000`), and
+  `MAX_COORDINATE_MAGNITUDE` (`1_000_000.0`). `PanelSummary.scrollback_limit` is
+  clamped to `MAX_SYNC_SCROLLBACK_LINES`, and `PanelSummary.history_lines` is
+  clamped to `scrollback_limit` (when non-zero) or `MAX_SYNC_SCROLLBACK_LINES`.
 - **Unknown future protobuf fields and enum numbers do not drop updates.**
   `BoardSummary`, `Welcome`, and `InputStatus` keep known items when a peer
   sends unknown protobuf field tags. `WorkspaceSummary.sort_order` (field `9`)
@@ -95,7 +98,7 @@ input.
   refuse or drop expired entries after a reconnect.
 - **Scrollback and screen reducers bound memory and refuse stale revisions.**
   `PanelPublisherState` and `PanelMirrorState` cap scrollback to
-  `RetentionPolicy` (`MAX_SYNC_SCROLLBACK_LINES = 5_000`,
+  `RetentionPolicy` (`MAX_SYNC_SCROLLBACK_LINES = 24_000`,
   `MAX_SYNC_PANEL_ANSI_BYTES = 262_144`) and drop older epochs on rollover.
   They cap buffered out-of-order batches and apply `ScreenSnapshot` updates only
   when `(epoch, screen_rev)` advances.

@@ -292,16 +292,23 @@ impl HorizonApp {
             self.mark_runtime_dirty();
         }
         if outcome.commit_terminal_resize {
-            let resized_panel_size = if outcome.resize_delta == Vec2::ZERO {
-                snapshot.canvas_size
-            } else {
-                clamp_panel_size(snapshot.canvas_size + outcome.resize_delta)
-            };
-            let panel_rect = Rect::from_min_size(Pos2::ZERO, resized_panel_size);
-            let body_size = PanelFrame::new(panel_rect).body.size();
-            let viewport = viewport_for_available_space(ctx, body_size);
-            if let Some(panel) = self.board.panel_mut(panel_id) {
-                panel.resize_immediately(viewport.rows, viewport.cols, viewport.cell_width, viewport.cell_height);
+            let is_mirror = self
+                .board
+                .panel(panel_id)
+                .and_then(horizon_core::Panel::terminal)
+                .is_some_and(horizon_core::Terminal::is_synced_mirror);
+            if !is_mirror {
+                let resized_panel_size = if outcome.resize_delta == Vec2::ZERO {
+                    snapshot.canvas_size
+                } else {
+                    clamp_panel_size(snapshot.canvas_size + outcome.resize_delta)
+                };
+                let panel_rect = Rect::from_min_size(Pos2::ZERO, resized_panel_size);
+                let body_size = PanelFrame::new(panel_rect).body.size();
+                let viewport = viewport_for_available_space(ctx, body_size);
+                if let Some(panel) = self.board.panel_mut(panel_id) {
+                    panel.resize_immediately(viewport.rows, viewport.cols, viewport.cell_width, viewport.cell_height);
+                }
             }
             ctx.request_repaint();
         }

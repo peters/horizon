@@ -173,6 +173,8 @@ message PanelSummary {
   uint64 attention_updated_at_ms = 19;
   BrowserPanelMeta browser_meta = 20;
   uint32 sort_order = 21;
+  uint32 scrollback_limit = 22;
+  uint64 history_lines = 23;
 }
 
 // Hub-wide compact catalog pushed to connected peers.
