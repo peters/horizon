@@ -232,6 +232,44 @@ fn outcome_of(records: &[SyncInputRecord], seq: u64) -> Option<InputOutcome> {
     records.iter().find(|r| r.input_seq == seq).and_then(|r| r.outcome)
 }
 
+fn mirror_ready(sub: &SyncSubscriber, nid: &str, pid: &str, needles: &[&str]) -> bool {
+    sub.panel_mirror(nid, pid)
+        .is_some_and(|m| m.needs_catch_up().is_none() && needles.iter().all(|s| mirror_count(&m, s) == 1))
+}
+
+fn hub_tails(hub: &HubHandle) -> (bool, u64, u64) {
+    hub.with_store(|s| {
+        let b = s.board_summary().expect("board_summary");
+        let two_on = b.nodes.len() == 2 && b.nodes.iter().all(|n| n.online);
+        let ta = b
+            .panels
+            .iter()
+            .find(|p| p.panel_id == "pa-1")
+            .map_or(0, |p| p.tail_line_no);
+        let tb = b
+            .panels
+            .iter()
+            .find(|p| p.panel_id == "pb-1")
+            .map_or(0, |p| p.tail_line_no);
+        (two_on, ta, tb)
+    })
+}
+
+fn issue_qualification_creds(hub: &HubHandle) -> (String, String, String) {
+    hub.with_store(|s| {
+        let now = unix_now_ms();
+        let a = s.issue_device("dev-node-a", "node-a", DeviceRole::Full, "node-a", now)?;
+        let b = s.issue_device("dev-node-b", "node-b", DeviceRole::Full, "node-b", now)?;
+        let c = s.create_pairing_code(DeviceRole::Full, "", 120_000, now)?;
+        Ok::<_, horizon_hub::HubError>((
+            a.bearer_token.to_string(),
+            b.bearer_token.to_string(),
+            c.pairing_code.to_string(),
+        ))
+    })
+    .expect("credentials")
+}
+
 #[test]
 fn two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -243,20 +281,7 @@ fn two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     // 150ms +- 20ms one-way delay in each direction = 300ms RTT, plus 2% (1/50) TCP retransmit stall.
     let pub_proxy = ImpairedLinkProxy::start(hub.local_addr(), 150, 20, 50, 180);
     let sub_proxy = ImpairedLinkProxy::start(hub.local_addr(), 150, 20, 50, 180);
-
-    let (tok_a, tok_b, code) = hub
-        .with_store(|s| {
-            let now = unix_now_ms();
-            let a = s.issue_device("dev-node-a", "node-a", DeviceRole::Full, "node-a", now)?;
-            let b = s.issue_device("dev-node-b", "node-b", DeviceRole::Full, "node-b", now)?;
-            let c = s.create_pairing_code(DeviceRole::Full, "", 120_000, now)?;
-            Ok::<_, horizon_hub::HubError>((
-                a.bearer_token.to_string(),
-                b.bearer_token.to_string(),
-                c.pairing_code.to_string(),
-            ))
-        })
-        .expect("credentials");
+    let (tok_a, tok_b, code) = issue_qualification_creds(&hub);
 
     let (mut pub_a, mut pty_a) = spawn_pty_node(pub_proxy.addr, &tok_a, "node-a", "pa-1");
     let (mut pub_b, mut pty_b) = spawn_pty_node(pub_proxy.addr, &tok_b, "node-b", "pb-1");
@@ -279,11 +304,13 @@ fn two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     for k in 0..6 {
         mir_a.write_input(format!("printf 'KEY-LIVE-%02d\\n' {k}\n").as_bytes());
     }
-    wait_until(ms(6_000), "steady-state 300ms RTT + 2% stall convergence", || {
-        term_count(&mut mir_a, "a-live-19") == 1
-            && term_count(&mut mir_b, "b-live-09") == 1
+    wait_until(ms(8_000), "steady-state 300ms RTT + 2% stall convergence", || {
+        mirror_ready(&sub, "node-a", "pa-1", &["a-live-00", "a-live-19", "KEY-LIVE-05"])
+            && mirror_ready(&sub, "node-b", "pb-1", &["b-live-00", "b-live-09"])
             && term_count(&mut mir_a, "KEY-LIVE-05") == 1
+            && term_count(&mut mir_b, "b-live-09") == 1
     });
+    let (_, pre_a, pre_b) = hub_tails(&hub);
 
     // Inject a full 5s subscriber link blackout plus mid-stream publisher sever while PTYs emit and user types.
     let blackout_t0 = Instant::now();
@@ -293,14 +320,8 @@ fn two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout() {
 
     pty_a.write_input(b"i=20;while [ $i -lt 60 ];do printf '\\033[33ma-gap-%02d\\033[0m\\n' $i;i=$((i+1));done\n");
     pty_b.write_input(b"i=10;while [ $i -lt 25 ];do printf '\\033[35mb-gap-%02d\\033[0m\\n' $i;i=$((i+1));done\n");
-    let exp_seq = sub
-        .enqueue_input(
-            "node-a",
-            "pa-1",
-            ClientInputPayload::RawBytes(b"printf 'EXPIRED-NEVER\\n'\n".to_vec()),
-            90,
-        )
-        .expect("enqueue short ttl");
+    let exp_raw = ClientInputPayload::RawBytes(b"printf 'EXPIRED-NEVER\\n'\n".to_vec());
+    let exp_seq = sub.enqueue_input("node-a", "pa-1", exp_raw, 90).expect("short ttl");
     for k in 0..8 {
         mir_a.write_input(format!("printf 'KEY-GAP-A-%02d\\n' {k}\n").as_bytes());
     }
@@ -308,14 +329,17 @@ fn two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout() {
         mir_b.write_input(format!("printf 'KEY-GAP-B-%02d\\n' {k}\n").as_bytes());
     }
 
-    sleep(ms(3_600));
+    sleep(ms(2_500));
     pub_proxy.set_blackout(false);
+    wait_until(ms(6_000), "publishers flush gap scrollback to hub", || {
+        let (two_on, ta, tb) = hub_tails(&hub);
+        two_on && ta >= pre_a + 38 && tb >= pre_b + 14
+    });
     let rem = ms(5_000).saturating_sub(blackout_t0.elapsed());
     if !rem.is_zero() {
         sleep(rem);
     }
-    let blackout_held = blackout_t0.elapsed();
-    assert!(blackout_held >= ms(5_000) && !sub.is_online());
+    assert!(blackout_t0.elapsed() >= ms(5_000) && !sub.is_online());
     assert_eq!(outcome_of(&sub.input_records(), exp_seq), Some(InputOutcome::Expired));
 
     // Lift subscriber blackout with 300ms RTT still active (stall_mod disabled on the catch-up turn for determinism).
@@ -323,8 +347,11 @@ fn two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     sub_proxy.set_blackout(false);
     wait_until(ms(4_000), "subscriber reconnect over 300ms RTT", || sub.is_online());
     let online_at = Instant::now();
-    wait_until(ms(2_000), "post-blackout scrollback & screen catch-up", || {
-        term_count(&mut mir_a, "a-gap-59") == 1 && term_count(&mut mir_b, "b-gap-24") == 1
+    wait_until(ms(2_500), "post-blackout scrollback & screen catch-up", || {
+        mirror_ready(&sub, "node-a", "pa-1", &["a-gap-20", "a-gap-59"])
+            && mirror_ready(&sub, "node-b", "pb-1", &["b-gap-10", "b-gap-24"])
+            && term_count(&mut mir_a, "a-gap-59") == 1
+            && term_count(&mut mir_b, "b-gap-24") == 1
     });
     let catchup_elapsed = online_at.elapsed();
     assert!(
@@ -334,13 +361,16 @@ fn two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout() {
 
     // Re-enable 2% stall and sever once during keystroke status flight to verify deduplication.
     sub_proxy.ctrl.stall_mod.store(50, Ordering::Relaxed);
-    wait_until(ms(6_000), "all queued offline keystrokes delivered", || {
-        term_count(&mut mir_a, "KEY-GAP-A-07") == 1 && term_count(&mut mir_b, "KEY-GAP-B-03") == 1
+    wait_until(ms(8_000), "all queued offline keystrokes delivered", || {
+        mirror_ready(&sub, "node-a", "pa-1", &["a-gap-20", "KEY-GAP-A-00", "KEY-GAP-A-07"])
+            && mirror_ready(&sub, "node-b", "pb-1", &["b-gap-10", "KEY-GAP-B-00", "KEY-GAP-B-03"])
     });
     sub_proxy.sever_once();
     mir_a.write_input(b"printf 'POST-FLAP-OK\\n'\n");
-    wait_until(ms(5_000), "post-flap keystroke", || {
+    wait_until(ms(8_000), "post-flap keystroke and full catch-up", || {
         term_count(&mut mir_a, "POST-FLAP-OK") == 1
+            && mirror_ready(&sub, "node-a", "pa-1", &["a-gap-20", "KEY-GAP-A-07", "POST-FLAP-OK"])
+            && mirror_ready(&sub, "node-b", "pb-1", &["b-gap-10", "KEY-GAP-B-03"])
     });
 
     assert_exact_convergence(&sub, &mut pty_a, &mut pty_b);
@@ -419,10 +449,15 @@ fn external_hub_netem_qualification_harness() {
     }
     wait_until(ms(12_000), "netem final convergence", || sub.is_online());
     let last = step.saturating_sub(1);
-    wait_until(ms(8_000), "netem tail lines", || {
-        term_count(&mut mir_a, &format!("NETEM-A-{last:03}")) == 1
-            && term_count(&mut mir_b, &format!("NETEM-B-{last:03}")) == 1
-            && term_count(&mut mir_a, &format!("NETEM-KEY-{last:03}")) == 1
+    let last_a = format!("NETEM-A-{last:03}");
+    let last_b = format!("NETEM-B-{last:03}");
+    let last_k = format!("NETEM-KEY-{last:03}");
+    wait_until(ms(10_000), "netem tail lines and scrollback catch-up", || {
+        term_count(&mut mir_a, &last_a) == 1
+            && term_count(&mut mir_b, &last_b) == 1
+            && term_count(&mut mir_a, &last_k) == 1
+            && mirror_ready(&sub, "node-a", "pa-1", &["NETEM-KEY-000", &last_k])
+            && mirror_ready(&sub, "node-b", "pb-1", &["NETEM-B-000", &last_b])
     });
     let ma = sub.panel_mirror("node-a", "pa-1").expect("ma");
     for idx in 0..step {
