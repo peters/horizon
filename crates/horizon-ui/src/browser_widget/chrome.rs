@@ -62,6 +62,7 @@ pub fn show(
                 .copy_button(ui, interactive && crate::screenshot::browser_available(browser), || {
                     crate::screenshot::browser_image(browser)
                 });
+        clicked |= remote_host_upload_button(ui, browser, interactive);
         clicked |= super::orientation::controls(ui, browser, interactive);
         clicked |= backend_picker(ui, panel_id, browser, interactive);
         clicked |= zoom_picker(ui, browser, state, interactive);
@@ -201,6 +202,31 @@ fn remote_host_label(ui: &mut Ui, browser: &BrowserPanelState) {
         RichText::new(target).size(10.0).color(theme::FG_SOFT()),
     ))
     .on_hover_text("This page belongs to a browser host on this SSH target");
+}
+
+fn remote_host_upload_button(ui: &mut Ui, browser: &BrowserPanelState, interactive: bool) -> bool {
+    if !browser.is_remote_host() {
+        return false;
+    }
+    let enabled = interactive
+        && matches!(browser.status, horizon_core::browser::BrowserStatus::Ready)
+        && browser.remote_host_is_live()
+        && browser.frame_slot.file_chooser().request().is_none();
+    let response = ui.add_enabled(
+        enabled,
+        egui::Button::new(RichText::new("Upload").size(11.0))
+            .min_size(vec2(0.0, 22.0))
+            .fill(theme::PANEL_BG_ALT())
+            .corner_radius(6)
+            .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE())),
+    );
+    response.widget_info(|| nav_widget_info("Upload file", enabled));
+    let response = response.on_hover_text_at_pointer("Choose a local file to upload to this remote host page");
+    if response.clicked() {
+        let _ = browser.request_remote_host_file_chooser();
+        return true;
+    }
+    false
 }
 
 fn backend_picker(
@@ -1047,5 +1073,37 @@ mod tests {
         );
         assert_eq!(label(false, false, Some("codex")).as_deref(), Some("agent: codex"));
         assert_eq!(label(false, false, None), None);
+    }
+
+    #[test]
+    fn remote_host_upload_button_appears_only_on_remote_host_panels() {
+        let mut local = BrowserPanelState::inert();
+        local.status = BrowserStatus::Ready;
+        let mut state = crate::browser_widget::BrowserUiState::default();
+        let local_labels = crate::test_egui::accesskit_labels(|ui| {
+            super::show(ui, horizon_core::PanelId(1), &mut local, &mut state, true);
+        });
+        assert!(
+            !local_labels.iter().any(|(label, _)| label == "Upload file"),
+            "a local panel does not render the remote host Upload button: {local_labels:?}"
+        );
+
+        let backend = horizon_core::browser::RemoteHostBackend::new("browser-vm", Some("mail".to_string()))
+            .expect("one SSH name");
+        let mut remote = BrowserPanelState::start_remote_host(
+            "panel-upload-button",
+            &horizon_core::browser::BrowserConfig::default(),
+            None,
+            &backend,
+        );
+        remote.status = BrowserStatus::Ready;
+        let remote_labels = crate::test_egui::accesskit_labels(|ui| {
+            super::show(ui, horizon_core::PanelId(2), &mut remote, &mut state, true);
+        });
+        assert!(
+            remote_labels.iter().any(|(label, _)| label == "Upload file"),
+            "a remote host panel renders the Upload button: {remote_labels:?}"
+        );
+        remote.stop();
     }
 }

@@ -16,9 +16,12 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use browserctl_core::{BackendKind, BrowserCommand, BrowserEventWaker, FrameSlot};
+use browserctl_core::{
+    BackendKind, BrowserButton, BrowserCommand, BrowserEventWaker, BrowserInput, BrowserModifiers, FrameSlot,
+};
 
 use super::client::{ClientError, McpClient};
+use super::file_chooser::{self, ChooserStep, FileInputTarget, HostStager, PendingChooser};
 use super::input::translate;
 use super::{RemoteHostFailure, RemoteHostRefusal};
 
@@ -43,9 +46,12 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 const PREDECESSOR_WAIT: Duration = Duration::from_secs(SHUTDOWN_GRACE.as_secs() + 2);
 
 /// The transport of one panel to its browser host: the standard streams of the
-/// MCP server, and the way to stop it.
+/// MCP server, an optional file stager, and the way to stop it.
 pub(super) trait HostChannel: Send {
     fn take_streams(&mut self) -> Option<(Box<dyn Write + Send>, Box<dyn BufRead + Send>)>;
+    fn take_stager(&mut self) -> Option<Box<dyn HostStager>> {
+        None
+    }
     fn stop(&mut self);
 }
 
@@ -90,9 +96,15 @@ pub(super) type HostOpener = Box<dyn FnOnce() -> Result<Box<dyn HostChannel>, Re
 /// so a stop that arrives during the open still stops it.
 type ChannelSlot = Arc<Mutex<Option<Box<dyn HostChannel>>>>;
 
+/// Commands queued from the UI thread to the remote host pump thread.
+pub(super) enum ViewCommand {
+    Browser(BrowserCommand),
+    ChooseFile,
+}
+
 /// One live connection of a panel to its browser host.
 pub(super) struct HostView {
-    tx: mpsc::SyncSender<BrowserCommand>,
+    tx: mpsc::SyncSender<ViewCommand>,
     alive: Weak<()>,
     latest: Arc<Mutex<Option<HostViewState>>>,
     waker: Arc<Mutex<Option<BrowserEventWaker>>>,
@@ -161,10 +173,18 @@ impl HostView {
                     return;
                 }
             };
+            let stager = opened.take_stager();
             let streams = opened.take_streams();
             *lock(&channel) = Some(opened);
             let ended = match streams {
-                Some((input, output)) => drive(McpClient::start(input, output), &commands, &shared, &page, backend),
+                Some((input, output)) => drive(
+                    McpClient::start(input, output),
+                    stager.as_deref(),
+                    &commands,
+                    &shared,
+                    &page,
+                    backend,
+                ),
                 None => Some((RemoteHostFailure::STOPPED, None)),
             };
             // Drop the receiver before the last state, so a send cannot succeed
@@ -189,7 +209,13 @@ impl HostView {
 
     /// Queue one command for the page of the host.
     pub(super) fn send(&self, command: BrowserCommand) -> bool {
-        self.can_send() && self.tx.try_send(command).is_ok()
+        self.can_send() && self.tx.try_send(ViewCommand::Browser(command)).is_ok()
+    }
+
+    /// Queue a request to open Horizon's local file chooser for a file input on
+    /// the host page.
+    pub(super) fn request_file_chooser(&self) -> bool {
+        self.can_send() && self.tx.try_send(ViewCommand::ChooseFile).is_ok()
     }
 
     /// Whether the pump still reads the queue. A full queue can still refuse one
@@ -295,20 +321,35 @@ impl NoteKind {
 /// Returns the failure that ended the channel, or `None` for a normal stop.
 fn drive(
     mut client: McpClient,
-    commands: &mpsc::Receiver<BrowserCommand>,
+    stager: Option<&dyn HostStager>,
+    commands: &mpsc::Receiver<ViewCommand>,
     shared: &Shared,
     page: &HostPage,
     backend: BackendKind,
 ) -> Option<(RemoteHostFailure, Option<String>)> {
-    run(&mut client, commands, shared, page, backend).err()
+    let mut pending_chooser: Option<PendingChooser> = None;
+    let outcome = run(
+        &mut client,
+        stager,
+        commands,
+        shared,
+        page,
+        backend,
+        &mut pending_chooser,
+    );
+    file_chooser::close_chooser(&shared.frames, &mut pending_chooser);
+    shared.frames.file_chooser().relay_supported(false);
+    outcome.err()
 }
 
 fn run(
     client: &mut McpClient,
-    commands: &mpsc::Receiver<BrowserCommand>,
+    stager: Option<&dyn HostStager>,
+    commands: &mpsc::Receiver<ViewCommand>,
     shared: &Shared,
     page: &HostPage,
     backend: BackendKind,
+    pending_chooser: &mut Option<PendingChooser>,
 ) -> Result<(), (RemoteHostFailure, Option<String>)> {
     client.initialize(CALL_TIMEOUT).map_err(|error| failure_of(&error))?;
     let mut state = HostViewState::starting(backend);
@@ -332,65 +373,214 @@ fn run(
     };
     apply_panel(&mut state, created.value.get("panel"));
     state.ready = true;
+    if stager.is_some() {
+        shared.frames.file_chooser().relay_supported(true);
+    }
     publish(shared, Some(state.clone()));
 
-    // The note of a panel is the live reason of the last call that the host
-    // refused, and it belongs to the kind of call that was refused. A frame that
-    // the host could not capture while the page was still loading is not a
-    // reason about the input, so the first frame that arrives clears it; a
-    // command that the host refused stays until a command succeeds.
-    let mut note = NoteKind::default();
+    let mut pump = PumpLoop {
+        client,
+        stager,
+        shared,
+        panel_id: &panel_id,
+        state: &mut state,
+        note: NoteKind::default(),
+        pending_chooser,
+        cached_file_inputs: Vec::new(),
+    };
     let mut ticks = 0u32;
-    while !shared.stop.load(Ordering::Acquire) {
+    while !pump.shared.stop.load(Ordering::Acquire) {
+        pump.poll_chooser()?;
+        pump.process_commands(commands)?;
+        pump.poll_screenshot()?;
+        ticks = ticks.wrapping_add(1);
+        pump.refresh_periodic_state(ticks);
+        publish(pump.shared, Some(pump.state.clone()));
+        std::thread::sleep(POLL);
+    }
+    // The page of the host belongs to this panel, so it closes with the panel.
+    let _ = pump
+        .client
+        .call("browser_close", &panel_arguments(pump.panel_id), CALL_TIMEOUT);
+    Ok(())
+}
+
+struct PumpLoop<'a> {
+    client: &'a mut McpClient,
+    stager: Option<&'a dyn HostStager>,
+    shared: &'a Shared,
+    panel_id: &'a str,
+    state: &'a mut HostViewState,
+    note: NoteKind,
+    pending_chooser: &'a mut Option<PendingChooser>,
+    cached_file_inputs: Vec<FileInputTarget>,
+}
+
+impl PumpLoop<'_> {
+    fn poll_chooser(&mut self) -> Result<(), (RemoteHostFailure, Option<String>)> {
+        match file_chooser::poll_chooser(
+            self.client,
+            self.stager,
+            &self.shared.frames,
+            self.panel_id,
+            self.pending_chooser,
+            CALL_TIMEOUT,
+        ) {
+            ChooserStep::Waiting | ChooserStep::Retrying => Ok(()),
+            ChooserStep::Finished => {
+                self.note.clear(self.state, NoteKind::Command);
+                Ok(())
+            }
+            ChooserStep::TransportFailed(error) => Err(failure_of(&error)),
+        }
+    }
+
+    fn process_commands(
+        &mut self,
+        commands: &mpsc::Receiver<ViewCommand>,
+    ) -> Result<(), (RemoteHostFailure, Option<String>)> {
         for command in commands.try_iter().take(MAX_COMMANDS) {
-            let actions = match translate(&command, &panel_id) {
-                Ok(actions) => actions,
-                Err(refusal) => {
-                    state.note = Some(refused_note(refusal));
-                    note = NoteKind::Command;
-                    continue;
-                }
-            };
-            for action in actions {
-                match client.call(action.tool, &action.arguments, CALL_TIMEOUT) {
-                    Ok(_) => note.clear(&mut state, NoteKind::Command),
-                    Err(ClientError::Refused(reason)) => {
-                        state.note = Some(reason);
-                        note = NoteKind::Command;
-                    }
-                    Err(error) => return Err(failure_of(&error)),
-                }
+            match command {
+                ViewCommand::ChooseFile => self.open_default_file_chooser()?,
+                ViewCommand::Browser(command) => self.dispatch_browser_command(&command)?,
             }
         }
-        match client.call("browser_screenshot", &panel_arguments(&panel_id), CALL_TIMEOUT) {
-            Ok(frame) => {
-                note.clear(&mut state, NoteKind::Frame);
-                if let Some(png) = frame.image.as_deref() {
-                    let _ = shared.frames.store_base64_png(png);
+        Ok(())
+    }
+
+    fn dispatch_browser_command(
+        &mut self,
+        command: &BrowserCommand,
+    ) -> Result<(), (RemoteHostFailure, Option<String>)> {
+        if matches!(
+            command,
+            BrowserCommand::Navigate(_) | BrowserCommand::Reload | BrowserCommand::Back | BrowserCommand::Forward
+        ) {
+            file_chooser::close_chooser(&self.shared.frames, self.pending_chooser);
+            self.cached_file_inputs.clear();
+        }
+        if self.stager.is_some()
+            && let BrowserCommand::Input(BrowserInput::MouseRelease {
+                x,
+                y,
+                button: BrowserButton::Left,
+                modifiers,
+                ..
+            }) = command
+            && *modifiers == BrowserModifiers::none()
+            && file_chooser::pick_for_point(&self.cached_file_inputs, *x, *y).is_some()
+            && self.try_open_clicked_file_chooser(*x, *y)?
+        {
+            return Ok(());
+        }
+        let actions = match translate(command, self.panel_id) {
+            Ok(actions) => actions,
+            Err(refusal) => {
+                self.state.note = Some(refused_note(refusal));
+                self.note = NoteKind::Command;
+                return Ok(());
+            }
+        };
+        for action in actions {
+            match self.client.call(action.tool, &action.arguments, CALL_TIMEOUT) {
+                Ok(_) => self.note.clear(self.state, NoteKind::Command),
+                Err(ClientError::Refused(reason)) => {
+                    self.state.note = Some(reason);
+                    self.note = NoteKind::Command;
                 }
+                Err(error) => return Err(failure_of(&error)),
+            }
+        }
+        Ok(())
+    }
+
+    fn poll_screenshot(&mut self) -> Result<(), (RemoteHostFailure, Option<String>)> {
+        match self
+            .client
+            .call("browser_screenshot", &panel_arguments(self.panel_id), CALL_TIMEOUT)
+        {
+            Ok(frame) => {
+                self.note.clear(self.state, NoteKind::Frame);
+                if let Some(png) = frame.image.as_deref() {
+                    let _ = self.shared.frames.store_base64_png(png);
+                }
+                Ok(())
             }
             Err(ClientError::Refused(reason)) => {
                 // The page has no frame at this moment: it is loading, or the
                 // first paint has not happened. The panel keeps reading the
                 // page, and the log keeps the reason of this attempt.
                 tracing::debug!(%reason, "the page of the host has no frame at this moment");
-                state.note = Some(reason);
-                note = NoteKind::Frame;
+                self.state.note = Some(reason);
+                self.note = NoteKind::Frame;
+                Ok(())
             }
-            Err(error) => return Err(failure_of(&error)),
+            Err(error) => Err(failure_of(&error)),
         }
-        ticks = ticks.wrapping_add(1);
-        if ticks.is_multiple_of(STATE_EVERY)
-            && let Ok(panel) = client.call("browser_panel", &panel_arguments(&panel_id), CALL_TIMEOUT)
-        {
-            apply_panel(&mut state, Some(&panel.value));
-        }
-        publish(shared, Some(state.clone()));
-        std::thread::sleep(POLL);
     }
-    // The page of the host belongs to this panel, so it closes with the panel.
-    let _ = client.call("browser_close", &panel_arguments(&panel_id), CALL_TIMEOUT);
-    Ok(())
+
+    fn refresh_periodic_state(&mut self, ticks: u32) {
+        if ticks.is_multiple_of(STATE_EVERY)
+            && let Ok(panel) = self
+                .client
+                .call("browser_panel", &panel_arguments(self.panel_id), CALL_TIMEOUT)
+        {
+            let previous_url = self.state.url.clone();
+            apply_panel(self.state, Some(&panel.value));
+            if !self.state.url.is_empty() && self.state.url != previous_url {
+                file_chooser::close_chooser(&self.shared.frames, self.pending_chooser);
+                self.cached_file_inputs.clear();
+            }
+        }
+        if self.stager.is_some()
+            && (ticks == 1 || ticks.is_multiple_of(STATE_EVERY))
+            && let Ok(inputs) = file_chooser::query_file_inputs(self.client, self.panel_id, CALL_TIMEOUT)
+        {
+            self.cached_file_inputs = inputs;
+        }
+    }
+
+    fn open_default_file_chooser(&mut self) -> Result<(), (RemoteHostFailure, Option<String>)> {
+        match file_chooser::query_file_inputs(self.client, self.panel_id, CALL_TIMEOUT) {
+            Ok(inputs) => {
+                self.cached_file_inputs = inputs;
+                if let Some(target) = file_chooser::pick_default(&self.cached_file_inputs) {
+                    file_chooser::close_chooser(&self.shared.frames, self.pending_chooser);
+                    *self.pending_chooser =
+                        Some(file_chooser::open_chooser(&self.shared.frames, target, &self.state.url));
+                    self.note.clear(self.state, NoteKind::Command);
+                } else {
+                    self.state.note = Some("This page has no file upload input.".to_string());
+                    self.note = NoteKind::Command;
+                }
+                Ok(())
+            }
+            Err(ClientError::Refused(reason)) => {
+                self.state.note = Some(reason);
+                self.note = NoteKind::Command;
+                Ok(())
+            }
+            Err(error) => Err(failure_of(&error)),
+        }
+    }
+
+    fn try_open_clicked_file_chooser(&mut self, x: f64, y: f64) -> Result<bool, (RemoteHostFailure, Option<String>)> {
+        match file_chooser::query_file_inputs(self.client, self.panel_id, CALL_TIMEOUT) {
+            Ok(inputs) => {
+                self.cached_file_inputs = inputs;
+                if let Some(target) = file_chooser::pick_for_point(&self.cached_file_inputs, x, y) {
+                    file_chooser::close_chooser(&self.shared.frames, self.pending_chooser);
+                    *self.pending_chooser =
+                        Some(file_chooser::open_chooser(&self.shared.frames, target, &self.state.url));
+                    self.note.clear(self.state, NoteKind::Command);
+                    return Ok(true);
+                }
+                Ok(false)
+            }
+            Err(ClientError::Refused(_)) => Ok(false),
+            Err(error) => Err(failure_of(&error)),
+        }
+    }
 }
 
 fn failure_of(error: &ClientError) -> (RemoteHostFailure, Option<String>) {

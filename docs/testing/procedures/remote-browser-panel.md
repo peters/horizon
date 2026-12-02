@@ -392,9 +392,37 @@ GNOME Keyring or `kwalletd` behind `gnome-keyring-daemon`.
    Result: the host refuses the fifth page with its typed reason, and the panel
    shows a state with Retry instead of a page.
 
+### 6.10 R10 — choose a local file for a host page
+
+1. In the panel of step 6.2, open a page that contains an `<input type="file">`
+   (for example `data:text/html,<input type=file id=f>` or a web app upload form).
+
+2. Click the visible `<input type="file">` on the page (or click **Upload** in
+   the panel toolbar for a styled/hidden file input).
+
+   Result: Horizon's local file chooser modal opens, showing the origin of the
+   remote page and the input's `accept` filter.
+
+3. Select a local file (or drop one onto the modal) and click **Upload**.
+
+   Result: Horizon stages the file into a temporary directory under
+   `<remote_root>/browser-staging/panel-*`, attaches it via `set_files`, closes
+   the modal, and removes the remote staging directory immediately after the
+   call. The next frame of the remote page shows the selected filename.
+
+4. Open the chooser again and press **Cancel** (or Escape).
+
+   Result: the modal closes without staging any file or sending `set_files`.
+
+5. Navigate to a page with no `<input type="file">` and click **Upload** in the
+   panel toolbar.
+
+   Result: no modal opens, and the panel note reports
+   `This page has no file upload input.`.
+
 ## 7. Pass criteria
 
-- R1 to R9 pass, and R8 shows `locked` after a relock and no allocation of a
+- R1 to R10 pass, and R8 shows `locked` after a relock and no allocation of a
   refused create.
 - Retry of a panel whose host stopped keeps the SSH target and the profile, and
   the panel paints a page of that host again.
