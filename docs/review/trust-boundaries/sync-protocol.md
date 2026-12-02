@@ -30,6 +30,12 @@ input.
   `MAX_SYNC_TOKEN_BYTES` (`512`) printable non-whitespace ASCII bytes.
   `token_matches` compares valid tokens in constant time. `RedactedToken` prints
   `RedactedToken([REDACTED])` in `Debug` and zeroizes its buffer on drop.
+- **A short pairing code uses a fixed 32-character alphabet.** For the home
+  setup, a pairing code has eight characters from an alphabet of 32 characters
+  (40 bits). The format check accepts the code with or without a hyphen, in
+  upper case or lower case. It converts a valid code to one standard form and
+  refuses any other length or character. Bearer tokens stay separate from
+  pairing codes and keep the 16-byte to 512-byte format above.
 - **Identifiers, labels, paths, coordinates, and counts stay bounded.**
   `validate_sync_id` accepts `1..=MAX_ID_BYTES` (`128`) ASCII `[A-Za-z0-9._:-]`
   bytes with no initial `-`. `sanitize_label` removes control characters and

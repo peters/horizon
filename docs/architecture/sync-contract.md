@@ -133,6 +133,22 @@ The statuses below are from `main` at `badfc9b1b` and this change, 2026-12-02.
 | SYNC-41 | The Threads view of the away device shows the agent sessions of the home board. | None | Not tested |
 | SYNC-42 | The attention state of a home panel shows on the away device. | None | Not tested |
 
+### Setup and home
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| SYNC-43 | A person makes a computer the home in **Device Sync** with one action. No separate hub program is necessary. | None | Not built |
+| SYNC-44 | The home shows a pairing code of eight characters. The code pairs one device and stops after 10 minutes. | None | Not built |
+| SYNC-45 | The role of a device is set on the home when the code is made. | None | Not built |
+| SYNC-46 | The home shows each paired device with its name, role and online state. **Revoke** disconnects a device at once. | None | Not built |
+| SYNC-47 | An away device pairs with a home and a pairing code, or with one pairing link. It needs no URL, node ID or device ID. | None | Not built |
+| SYNC-48 | An away device shows each home that it finds on the tailnet. | None | Not built |
+| SYNC-49 | An away device keeps more than one home and shows the board of one home at a time. | None | Not built |
+| SYNC-50 | The toolbar control and the popover show a different state for a refused code, a removed device, a home that is not reachable and a home that is offline. | None | Not built |
+| SYNC-51 | `horizon home` runs a home on a computer with no display. Its subcommands make a code, list the devices, revoke a device and stop the home. | None | Not built |
+| SYNC-52 | The home listens only on the loopback address and on the tailnet address of the computer. | None | Not built |
+| SYNC-53 | A setup with a separate hub continues to work after the update. | None | Not built |
+
 ## Out of scope
 
 - Browser panel content. See

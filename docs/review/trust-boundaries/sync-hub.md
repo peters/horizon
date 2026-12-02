@@ -138,6 +138,30 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `443/tcp` (plus optional CIDR-scoped `22/tcp`), never prints provider tokens,
   and defaults to `--dry-run` unless `--confirm-create` is passed explicitly.
 
+## Home mode: hub in the process, listen addresses, pairing codes, and probes
+
+When a computer runs as a home, `horizon-core` starts `horizon-hub` inside the
+Horizon process. Each TCP connection, HTTP request, discovery probe, and pairing
+code candidate on the home listeners is untrusted input.
+
+- **The home store and the listen addresses stay private.** The home stores the
+  hub state in `sync-home.sqlite` inside the Horizon root with mode `0600`. It
+  refuses symlinks and wider file modes. The home listens only on the loopback
+  address (`127.0.0.1`) and on the tailnet address of the computer. It never
+  listens on `0.0.0.0` or `::`.
+- **A short pairing code uses a SHA-256 digest and a failed-attempt limit.** A
+  pairing code has eight characters from an alphabet of 32 characters (40 bits).
+  The hub accepts the code with or without a hyphen, in upper case or lower
+  case, for one use within 10 minutes. SQLite stores only the SHA-256 digest of
+  the standard form and never stores the plaintext code. After 20 failed
+  attempts with a pairing code, the hub cancels each active pairing code at
+  once.
+- **Discovery probes stay separate from authentication.** The hub answers a
+  discovery probe without credentials and sends only bounded fields for the home
+  name and readiness. A probe reply never contains tokens, pairing codes,
+  workspace names, panel titles, or terminal text. The hub does not count a
+  discovery probe as a failed attempt with a pairing code.
+
 ## What the guarantees do not cover
 
 - **TLS termination belongs to Caddy or an external tunnel on non-loopback links.**
@@ -146,6 +170,11 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   proxy (`127.0.0.1`), `UpgradeCallback` sees `peer_ip = 127.0.0.1`, so failed
   unauthenticated upgrades share the loopback `AuthRateLimiter` bucket while
   valid bearer tokens and pairing codes still verify before rate-limit checks.
+- **Peers in the same tailnet can reach the tailnet listener of a home.** On a
+  tailnet address, the tailnet encrypts the `ws://` link. Any peer in the same
+  tailnet can send discovery probes or pairing code attempts up to the
+  20-attempt limit. A peer without a valid pairing code or bearer token cannot
+  read the board or send actions.
 - **An authenticated `Full` node controls the content of its own `node_id`.**
   A node with a valid `DeviceRole::Full` token can publish arbitrary bounded
   panel metadata and SGR text under its granted `node_id`.
