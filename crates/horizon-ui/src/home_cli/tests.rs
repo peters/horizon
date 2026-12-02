@@ -281,6 +281,25 @@ fn systemd_and_launchd_service_generators_escape_paths_and_reject_injection() {
     assert!(render_launch_agent_plist(&bad_relative).is_err());
 }
 
+#[test]
+fn service_spec_from_environment_absolutizes_relative_config_path() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = private_home(&temp);
+    let relative_cfg = Path::new("nested/my-settings.sqlite");
+
+    let spec = ServiceSpec::from_environment(&home, relative_cfg, Some(9443)).expect("from_environment");
+    assert!(spec.config_path.is_absolute(), "config_path: {:?}", spec.config_path);
+    assert!(spec.config_path.ends_with(relative_cfg));
+    assert!(spec.log_file.is_absolute(), "log_file: {:?}", spec.log_file);
+
+    let cfg_str = spec.config_path.to_str().expect("utf8 config_path");
+    let unit = render_systemd_unit(&spec).expect("systemd unit with relative input");
+    assert!(unit.contains(cfg_str), "{unit}");
+
+    let plist = render_launch_agent_plist(&spec).expect("launchd plist with relative input");
+    assert!(plist.contains(cfg_str), "{plist}");
+}
+
 fn private_home(temp: &tempfile::TempDir) -> HorizonHome {
     let root = temp.path().join(".horizon");
     std::fs::create_dir_all(&root).expect("create root");

@@ -79,19 +79,25 @@ impl ServiceSpec {
         port: Option<u16>,
     ) -> Result<Self, String> {
         let exe = std::env::current_exe().map_err(|error| format!("cannot locate current executable: {error}"))?;
-        let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+        let exe = std::fs::canonicalize(&exe)
+            .ok()
+            .or_else(|| absolutize_path(&exe, "executable path").ok())
+            .unwrap_or(exe);
+        let abs_config_path = absolutize_path(config_path, "config path")?;
+        let abs_home_root = absolutize_path(horizon_home.root(), "Horizon home")?;
+        let abs_home = HorizonHome::from_root(abs_home_root.clone());
         let horizon_home_override = std::env::var_os("HORIZON_HOME")
             .filter(|val| !val.is_empty())
-            .map(|_| horizon_home.root().to_path_buf());
+            .map(|_| abs_home_root);
         let path_env = std::env::var("PATH")
             .ok()
             .filter(|val| !val.trim().is_empty() && !has_line_or_nul_controls(val));
-        let log_dir = horizon_home
+        let log_dir = abs_home
             .prepare_private_subdir("logs")
             .map_err(|error| error.to_string())?;
         Ok(Self {
             executable: exe,
-            config_path: config_path.to_path_buf(),
+            config_path: abs_config_path,
             horizon_home_override,
             path_env,
             log_file: log_dir.join("home.log"),
@@ -460,6 +466,18 @@ fn run_command_bounded(program: &str, args: &[&str], timeout: Duration) -> Optio
         success: status.success(),
         stdout,
     })
+}
+
+pub(crate) fn absolutize_path(path: &Path, label: &str) -> Result<PathBuf, String> {
+    if path.as_os_str().is_empty() {
+        return Err(format!("{label} must not be empty"));
+    }
+    if path.is_absolute() {
+        return Ok(path.to_path_buf());
+    }
+    std::path::absolute(path)
+        .or_else(|_| std::env::current_dir().map(|cwd| cwd.join(path)))
+        .map_err(|error| format!("cannot resolve {label} '{}': {error}", path.display()))
 }
 
 fn checked_abs_utf8<'a>(path: &'a Path, label: &str) -> Result<&'a str, String> {

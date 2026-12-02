@@ -208,8 +208,9 @@ fn execute_start(
         return Ok(());
     }
 
-    let config = crate::load_config(config_path)?;
-    let store = SessionStore::new(horizon_home.clone(), config_path.to_path_buf());
+    let abs_config_path = service::absolutize_path(config_path, "config path")?;
+    let config = crate::load_config(&abs_config_path)?;
+    let store = SessionStore::new(horizon_home.clone(), abs_config_path.clone());
     if let Ok(StartupDecision::Choose(StartupChooser {
         reason: StartupPromptReason::LiveConflict,
         ..
@@ -222,7 +223,7 @@ fn execute_start(
         );
     }
 
-    let spec = ServiceSpec::from_environment(horizon_home, config_path, port)?;
+    let spec = ServiceSpec::from_environment(horizon_home, &abs_config_path, port)?;
     let skip_service = no_service || env_truthy(NO_SERVICE_ENV);
     let mut spawned_child: Option<Child> = None;
     let service_note = if skip_service {
@@ -252,10 +253,11 @@ fn execute_run(
     device_name: Option<String>,
     dns_name: Option<String>,
 ) -> Result<(), String> {
-    let config = crate::load_config(config_path)?;
+    let abs_config_path = service::absolutize_path(config_path, "config path")?;
+    let config = crate::load_config(&abs_config_path)?;
     run_home_daemon(
         horizon_home,
-        config_path.to_path_buf(),
+        abs_config_path,
         config,
         HomeDaemonOptions {
             port,
