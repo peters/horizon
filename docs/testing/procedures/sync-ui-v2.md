@@ -19,6 +19,7 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 - Candidate: builds that include `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/config_migration.rs`, and `crates/horizon-ui/src/app/sync.rs`.
 - Platforms: Linux (isolated `Xvfb` desktop) and macOS.
 - Related procedure: `docs/testing/procedures/sync-v2-qualification.md` covers `300 ms` RTT, `2%` loss, and `5 s` blackout qualification plus Hub deployment scripts.
+- Related procedure: [the sync contract procedure](sync-contract.md) compares a home board with its mirror for [the sync contract](../../architecture/sync-contract.md).
 
 ## 3. Safety
 

@@ -1,0 +1,156 @@
+# Sync contract
+
+This document is the contract of Horizon Sync v2. It says what a person sees and
+can do on a second device. Each requirement has an ID, a check and a status.
+
+A change to sync must keep each requirement that has the status Pass. A change
+that makes a requirement pass must add its check and update its status here.
+
+The findings behind the statuses are in
+[issue #2147](https://github.com/peters/horizon/issues/2147). The procedure that
+gives the results is
+[the sync contract procedure](../testing/procedures/sync-contract.md).
+
+## The model
+
+Sync has one home workstation and one or more away devices.
+
+- The **home workstation** is where the work runs. It owns the board, the
+  terminals, the agents and the machines.
+- An **away device** is a device that a person uses in a different place. When
+  sync is on, it works against the home workstation.
+
+Sync is not a merge of two equal boards. An away device shows the home board
+and sends its actions to the home workstation.
+
+Two decisions follow from this model:
+
+1. **One board at a time.** With sync on, the away device shows the home board
+   as its board. Its local workspaces stay on the device, out of view. A switch
+   in the toolbar changes between the home board and the local board.
+2. **Scale the view, do not resize the source.** A mirror panel shows the full
+   source screen at a scale that fits the panel. The newest row is in view. The
+   source terminal keeps its size. A separate action for one panel, **Fit to
+   this device**, changes the size of the source terminal while the person works
+   from the away device. The source gets its size back when the person releases
+   the panel.
+
+The second decision protects the work on the home workstation. An agent draws
+its full screen again at each size change, so an automatic resize disturbs
+work in progress.
+
+## Status values
+
+| Status | Meaning |
+|---|---|
+| Pass | The check ran on the commit in the status column and agreed. |
+| Fail | The check ran and did not agree. The issue has the detail. |
+| Not built | Horizon has no function for this requirement. |
+| Not tested | The function exists, but no check ran. |
+
+The statuses below are from `main` at `8c7c55832`, 2026-12-02.
+
+## Check values
+
+| Check | Meaning |
+|---|---|
+| `RIG-nn` | A task of [the sync contract procedure](../testing/procedures/sync-contract.md). |
+| Real | A comparison of a real home board with the catalog that the hub serves. |
+| Setup | Seen one time while the test setup was made. No repeatable check exists. |
+| None | No check exists. The change that builds the function adds one. |
+
+## Requirements
+
+### Board
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| SYNC-01 | The away device shows each workspace of the home board, also a workspace with no terminal panel. | Real | Fail |
+| SYNC-02 | The workspaces have the order of the home board. The order is the same after each start. | `RIG-01` | Fail |
+| SYNC-03 | The panels of a workspace have the order of the home board. | `RIG-01` | Fail |
+| SYNC-04 | A workspace has the name and the color of the home board, with no device suffix. | `RIG-01` | Fail |
+| SYNC-05 | Each workspace and each panel has the position and the size of the home board. | `RIG-02` | Fail |
+| SYNC-06 | A layout change on the home board shows on the away device. | `RIG-02` | Fail |
+| SYNC-07 | Each panel of the home board shows on the away device. A panel type with no mirror shows a placeholder. | Real | Fail |
+| SYNC-08 | The away device shows the machines of the home workstation. | None | Not built |
+| SYNC-09 | With sync on, the away device shows the home board only. A toolbar switch shows the local board. | None | Not built |
+
+### Terminal
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| SYNC-10 | A mirror panel shows the full source screen. No column and no row is out of view. | `RIG-03` | Fail |
+| SYNC-11 | The newest row of the source screen is in view. | `RIG-03` | Fail |
+| SYNC-12 | Text attributes and colors agree with the source: SGR attributes, 16 colors, 256 colors and true color. | `RIG-04` | Pass |
+| SYNC-13 | Unicode text and box drawing agree with the source. | `RIG-04` | Pass |
+| SYNC-14 | The panel name and the terminal title agree with the source. | `RIG-04` | Pass |
+| SYNC-15 | Output of the source shows on the mirror in less than two seconds on a good network. | `RIG-05` | Pass |
+| SYNC-16 | A mirror shows no character that the source does not show. | `RIG-05` | Fail |
+| SYNC-17 | The mirror gets older scrollback when the person scrolls up. | `RIG-06` | Pass |
+| SYNC-18 | The scrollback limit and the history meter agree with the source. | `RIG-06` | Fail |
+| SYNC-19 | **Search across all terminals** finds text of a mirror panel. | `RIG-07` | Pass |
+| SYNC-20 | **Fit to this device** changes the size of the source terminal for one panel and gives the size back on release. | None | Not built |
+
+### Input and actions
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| SYNC-21 | Text that the person types in a mirror panel goes to the source terminal one time. | `RIG-08` | Pass |
+| SYNC-22 | Control keys and arrow keys go to the source terminal. | `RIG-08` | Pass |
+| SYNC-23 | A full-screen program on the source follows key presses from the mirror. | `RIG-08` | Pass |
+| SYNC-24 | Characters outside ASCII that the person types go to the source terminal unchanged. | None | Not tested |
+| SYNC-25 | A new terminal that the person makes on the away device is a panel on the home workstation. | `RIG-09` | Fail |
+| SYNC-26 | The person can close, rename and move a home panel or a home workspace from the away device. | None | Not built |
+| SYNC-27 | The person can open a panel on a home machine from the away device. The away device needs no access of its own. | None | Not built |
+| SYNC-28 | A device with the **View & approve** role cannot send terminal input. It can answer an active prompt. | None | Not tested |
+
+### Lifecycle
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| SYNC-29 | A new panel on the home board shows on the away device. | `RIG-10` | Pass |
+| SYNC-30 | A panel that closes on the home board goes away on the away device. | None | Not tested |
+| SYNC-31 | When the home workstation stops, each mirror shows `On <device> · Offline` and keeps its output. | `RIG-11` | Pass |
+| SYNC-32 | When the home workstation starts again, the away device shows the new board and the same view as before. | `RIG-11` | Fail |
+| SYNC-33 | Each close control of a mirror panel closes it. | `RIG-12` | Fail |
+| SYNC-34 | A mirror that the person closed can be opened again, and stays closed after a restart. | `RIG-12` | Fail |
+| SYNC-35 | A mirror panel is not published back to the hub. | `RIG-09` | Pass |
+
+### Pairing, identity and status
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| SYNC-36 | A person pairs a device in **Device Sync** with no environment variable and no manual token. | Setup | Fail |
+| SYNC-37 | Each workstation gets its own default identity. Two workstations do not get the same device ID. | Setup | Fail |
+| SYNC-38 | The person can set the sync identity in **Device Sync** with no restart. | None | Not built |
+| SYNC-39 | The toolbar control shows when sync is configured but the hub refuses the connection. | Setup | Fail |
+| SYNC-40 | With an empty hub URL, Horizon starts no sync thread and writes no sync file. | [`SYNC-UI-01`](../testing/procedures/sync-ui-v2.md) | Pass |
+
+### Agents
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| SYNC-41 | The Threads view of the away device shows the agent sessions of the home board. | None | Not tested |
+| SYNC-42 | The attention state of a home panel shows on the away device. | None | Not tested |
+
+## Out of scope
+
+- Browser panel content. See
+  [issue #2143](https://github.com/peters/horizon/issues/2143). SYNC-07 covers
+  the placeholder only.
+- Network quality. See
+  [the qualification procedure](../testing/procedures/sync-v2-qualification.md).
+- The hub and its trust boundary. See
+  [the hub guide](../guides/sync-hub.md) and
+  [the hub trust boundary](../review/trust-boundaries/sync-hub.md).
+
+## Rules for a change to sync
+
+1. Before you change sync, read this contract and find the requirements that
+   your change touches.
+2. Run the checks of those requirements before and after the change.
+3. If a requirement with the status Pass fails after the change, the change is
+   not ready.
+4. When a change makes a requirement pass, add an automatic test where a test
+   can cover it. Catalog data (order, layout, published items) needs no display.
+5. Update the status and the commit in this document in the same pull request.
