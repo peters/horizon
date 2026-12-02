@@ -145,10 +145,9 @@ fn read_verified_hello(ws: &mut WebSocket<TcpStream>, dev: &DeviceInfo) -> Optio
             return None;
         }
     };
-    if DeviceRole::try_from(hello.role).ok() != Some(dev.role)
-        || hello.device_id != dev.device_id
-        || hello.node_id != dev.node_id
-    {
+    let node_ok = hello.node_id == dev.node_id
+        || (dev.role == DeviceRole::Full && !dev.node_id.is_empty() && hello.node_id.is_empty());
+    if DeviceRole::try_from(hello.role).ok() != Some(dev.role) || hello.device_id != dev.device_id || !node_ok {
         send_fatal_error(
             ws,
             "identity_mismatch",
@@ -206,13 +205,15 @@ fn register_session(
         server_time_ms: now_ms,
         acked_input_seq: acked_seq,
     }));
-    for status in st
-        .store
-        .undelivered_statuses_for_device(&dev.device_id)
-        .unwrap_or_default()
-    {
-        let _ = st.store.mark_status_delivered(&dev.device_id, status.input_seq);
-        slot.push_control(EnvelopePayload::InputStatus(status));
+    if node_opt.is_none() {
+        for status in st
+            .store
+            .undelivered_statuses_for_device(&dev.device_id)
+            .unwrap_or_default()
+        {
+            let _ = st.store.mark_status_delivered(&dev.device_id, status.input_seq);
+            slot.push_control(EnvelopePayload::InputStatus(status));
+        }
     }
     if let Some(nid) = &node_opt
         && let Ok(cursors) = st.store.panel_watermarks_for_node(nid)

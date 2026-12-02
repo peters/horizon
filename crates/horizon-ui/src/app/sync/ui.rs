@@ -3,11 +3,11 @@
 use std::time::Instant;
 
 use egui::{
-    Align, Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Frame, Id, Key, Layout, Margin, Order, Pos2,
-    Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2,
+    Align, Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Frame, Id, Key, Label, Layout, Margin, Order,
+    Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2,
 };
 use horizon_core::sync::SyncDeviceRole;
-use horizon_core::{Config, PanelId};
+use horizon_core::{Config, PanelId, SyncConfig};
 use zeroize::Zeroizing;
 
 use super::{CtrlOp, NOTICE_TTL, SUMMARY_POLL};
@@ -15,16 +15,26 @@ use crate::app::root_chrome::{ROOT_TOOLBAR_BUTTON_GAP, ROOT_TOOLBAR_BUTTON_HEIGH
 use crate::app::{HorizonApp, TOOLBAR_HEIGHT, util};
 use crate::theme;
 
-pub(in crate::app) const ROOT_TOOLBAR_SYNC_WIDTH: f32 = 96.0;
+pub(in crate::app) const ROOT_TOOLBAR_SYNC_WIDTH: f32 = 104.0;
 const CLUSTER_GAP: f32 = 12.0;
 const BRAND_COMPACT_WIDTH: f32 = 72.0;
 const SEARCH_MIN_WIDTH: f32 = 180.0;
 const SEARCH_MAX_WIDTH: f32 = 420.0;
 const POPOVER_WIDTH: f32 = 352.0;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SyncVisualState {
+    Connecting,
+    Error,
+    Online,
+    Offline,
+}
+
 #[derive(Clone)]
 pub(super) struct SyncDraft {
     pub hub_url: String,
+    pub node_id: String,
+    pub device_id: String,
     pub display_name: String,
     pub role: SyncDeviceRole,
     pub publish_local: bool,
@@ -34,10 +44,12 @@ pub(super) struct SyncDraft {
 
 impl Default for SyncDraft {
     fn default() -> Self {
-        let (hub_url, display_name, pairing_code) = Default::default();
+        let (hub_url, node_id, device_id, display_name, pairing_code) = Default::default();
         let (role, publish_local, subscribe_remote) = (SyncDeviceRole::Full, true, true);
         Self {
             hub_url,
+            node_id,
+            device_id,
             display_name,
             role,
             publish_local,
@@ -50,19 +62,79 @@ impl Default for SyncDraft {
 impl SyncDraft {
     pub(super) fn from_config(cfg: &Config) -> Self {
         let sc = &cfg.sync;
-        let (_, _, default_name) = sc.effective_identity();
+        let (default_node, default_device, default_name) = sc.effective_identity();
+        let node_id = match sc.node_id.trim() {
+            "" => default_node,
+            s => s.into(),
+        };
+        let device_id = match sc.device_id.trim() {
+            "" => default_device,
+            s => s.into(),
+        };
         let display_name = match sc.display_name.trim() {
             "" => default_name,
             s => s.into(),
         };
         Self {
             hub_url: sc.effective_hub_url(),
+            node_id,
+            device_id,
             display_name,
             role: sc.device_role(),
             publish_local: sc.publish_local,
             subscribe_remote: sc.subscribe_remote,
             pairing_code: Zeroizing::new(String::new()),
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SyncStatusInput<'a> {
+    pub busy: bool,
+    pub configured: bool,
+    pub online: bool,
+    pub live_nodes: usize,
+    pub has_rows: bool,
+    pub error: Option<&'a str>,
+}
+
+pub(super) fn toolbar_sync_presentation(input: SyncStatusInput<'_>) -> (SyncVisualState, String) {
+    if input.busy {
+        (SyncVisualState::Connecting, "Sync…".into())
+    } else if input.configured && input.error.is_some() {
+        (SyncVisualState::Error, "Sync · Error".into())
+    } else if input.online {
+        let label = if input.live_nodes > 0 {
+            format!("Sync · {}", input.live_nodes)
+        } else {
+            "Sync · Live".into()
+        };
+        (SyncVisualState::Online, label)
+    } else if input.has_rows {
+        (SyncVisualState::Offline, "Sync · Off".into())
+    } else {
+        (SyncVisualState::Offline, "Sync".into())
+    }
+}
+
+pub(super) fn popover_sync_status(input: SyncStatusInput<'_>) -> (SyncVisualState, &'static str) {
+    if input.busy {
+        (SyncVisualState::Connecting, "Connecting…")
+    } else if input.configured && input.error.is_some() {
+        (SyncVisualState::Error, "Error")
+    } else if input.online {
+        (SyncVisualState::Online, "Connected")
+    } else {
+        (SyncVisualState::Offline, "Offline")
+    }
+}
+
+fn sync_state_color(state: SyncVisualState) -> Color32 {
+    match state {
+        SyncVisualState::Connecting => theme::PALETTE_YELLOW(),
+        SyncVisualState::Error => theme::PALETTE_RED(),
+        SyncVisualState::Online => theme::PALETTE_GREEN(),
+        SyncVisualState::Offline => theme::FG_DIM(),
     }
 }
 
@@ -92,19 +164,23 @@ impl HorizonApp {
         let (local_nid, _, _) = self.template_config.sync.effective_identity();
         let rows = Config::sync_node_rows(self.sync.cached_summary.as_ref(), &local_nid);
         let live_n = rows.iter().filter(|r| r.1).count();
-        let live_opt = (live_n > 0).then(|| format!("Sync · {live_n}"));
-        let live_txt = live_opt.unwrap_or_else(|| "Sync · Live".into());
-        let off_txt = ["Sync · Off", "Sync"][usize::from(rows.is_empty())];
-        let (dot_color, label) = if self.sync.flags[0] {
-            (theme::PALETTE_YELLOW(), "Sync…".into())
-        } else if self.sync.is_online() {
-            (theme::PALETTE_GREEN(), live_txt)
-        } else {
-            (theme::FG_DIM(), off_txt.into())
-        };
+        let configured = !self.template_config.sync.effective_hub_url().is_empty() || self.sync.has_active_runtime();
+        let active_err = self.sync.active_error();
+        let (state, label) = toolbar_sync_presentation(SyncStatusInput {
+            busy: self.sync.flags[0],
+            configured,
+            online: self.sync.is_online(),
+            live_nodes: live_n,
+            has_rows: !rows.is_empty(),
+            error: active_err.as_deref(),
+        });
+        let dot_color = sync_state_color(state);
 
         let resp = ui.interact(rect, Id::unique("toolbar_sync_btn"), Sense::click());
-        let response = resp.on_hover_cursor(CursorIcon::PointingHand);
+        let mut response = resp.on_hover_cursor(CursorIcon::PointingHand);
+        if configured && let Some(err) = active_err.as_deref() {
+            response = response.on_hover_text(format!("Device Sync error: {err}"));
+        }
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Device Sync"));
         let active = self.sync.flags[3];
         let fill = if active {
@@ -114,7 +190,13 @@ impl HorizonApp {
         } else {
             theme::PANEL_BG_ALT()
         };
-        let b_base = [theme::BORDER_SUBTLE(), theme::ACCENT()][usize::from(active)];
+        let b_base = if active {
+            theme::ACCENT()
+        } else if state == SyncVisualState::Error {
+            theme::PALETTE_RED()
+        } else {
+            theme::BORDER_SUBTLE()
+        };
         let stroke = Stroke::new(1.0, theme::alpha(b_base, 210));
         let p = ui.painter();
         p.rect_filled(rect, CornerRadius::same(10), fill);
@@ -125,8 +207,8 @@ impl HorizonApp {
         p.text(txt_pos, Align2::LEFT_CENTER, label, FontId::proportional(11.5), fg);
         if response.clicked() {
             self.sync.flags[3] = !active;
-            if !active {
-                self.sync.status_error = None;
+            if !active && !self.sync.flags[4] {
+                self.sync.draft = SyncDraft::from_config(&self.template_config);
             }
         }
     }
@@ -144,6 +226,8 @@ impl HorizonApp {
         let anchor = Pos2::new(anchor_x, vp.min.y + TOOLBAR_HEIGHT + 6.0);
         let (local_nid, _, _) = self.template_config.sync.effective_identity();
         let rows = Config::sync_node_rows(self.sync.cached_summary.as_ref(), &local_nid);
+        let configured = !self.template_config.sync.effective_hub_url().is_empty() || self.sync.has_active_runtime();
+        let active_err = self.sync.active_error();
         let (mut do_connect, mut do_unpair) = (false, false);
 
         egui::Area::new(Id::unique("sync_popover_area"))
@@ -157,9 +241,9 @@ impl HorizonApp {
                 card.stroke(b_str).inner_margin(Margin::same(14)).show(ui, |ui| {
                     ui.set_width(POPOVER_WIDTH - 28.0);
                     ui.spacing_mut().item_spacing.y = 8.0;
-                    self.render_popover_header(ui);
-                    if let Some(err) = &self.sync.status_error {
-                        ui.label(RichText::new(err).size(11.0).color(theme::PALETTE_RED()));
+                    self.render_popover_header(ui, configured, active_err.as_deref());
+                    if let Some(err) = active_err.as_deref() {
+                        render_error_banner(ui, err);
                     }
                     render_node_list(ui, &rows);
                     ui.separator();
@@ -174,13 +258,16 @@ impl HorizonApp {
         }
     }
 
-    fn render_popover_header(&mut self, ui: &mut Ui) {
-        let (on, busy) = (self.sync.is_online(), self.sync.flags[0]);
-        let st_txt = [["Offline", "Connected"][usize::from(on)], "Connecting…"][usize::from(busy)];
-        let st_col = [
-            [theme::FG_DIM(), theme::PALETTE_GREEN()][usize::from(on)],
-            theme::PALETTE_YELLOW(),
-        ][usize::from(busy)];
+    fn render_popover_header(&mut self, ui: &mut Ui, configured: bool, active_err: Option<&str>) {
+        let (state, st_txt) = popover_sync_status(SyncStatusInput {
+            busy: self.sync.flags[0],
+            configured,
+            online: self.sync.is_online(),
+            live_nodes: 0,
+            has_rows: false,
+            error: active_err,
+        });
+        let st_col = sync_state_color(state);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Device Sync").size(13.5).strong().color(theme::FG()));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -201,6 +288,7 @@ impl HorizonApp {
         ui.label(RichText::new("Device name").size(11.0).color(theme::FG_SOFT()));
         let n_ed = TextEdit::singleline(&mut self.sync.draft.display_name).hint_text("Workstation");
         ui.add(n_ed.desired_width(f32::INFINITY));
+        render_identity_fields(ui, &mut self.sync.draft);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Role:").size(11.0).color(theme::FG_SOFT()));
             let roles = [
@@ -242,11 +330,13 @@ impl HorizonApp {
         });
     }
 
-    fn apply_sync_draft_and_connect(&mut self, ctx: &Context) {
+    pub(super) fn apply_sync_draft_and_connect(&mut self, ctx: &Context) {
         let mut cfg = self.template_config.clone();
         cfg.sync.enabled = true;
         cfg.sync.set_device_role(self.sync.draft.role);
         cfg.sync.hub_url = self.sync.draft.hub_url.trim().into();
+        cfg.sync.node_id = self.sync.draft.node_id.trim().into();
+        cfg.sync.device_id = self.sync.draft.device_id.trim().into();
         cfg.sync.display_name = self.sync.draft.display_name.trim().into();
         cfg.sync.publish_local = self.sync.draft.publish_local;
         cfg.sync.subscribe_remote = self.sync.draft.subscribe_remote;
@@ -260,6 +350,11 @@ impl HorizonApp {
         self.sync.status_error = None;
         self.template_config = cfg.clone();
         self.settings_io.save_config(self.config_path.clone(), cfg.clone());
+        if cfg.sync.effective_hub_url().is_empty() && !self.sync.has_active_runtime() {
+            self.sync.cfg_gen.1 = Some(cfg.sync.fingerprint());
+            self.sync.draft = SyncDraft::from_config(&cfg);
+            return;
+        }
         self.sync.dispatch_configure(&cfg, pairing, ctx);
     }
 
@@ -329,7 +424,9 @@ impl HorizonApp {
         let redeemed = (!self.sync.flags[2]).then(|| self.sync.pub_sub.1.as_ref()?.redeemed_bearer_token());
         if let Some(tok) = redeemed.flatten() {
             self.sync.flags[2] = true;
-            let op = CtrlOp::SaveToken(self.sync.cfg_gen.0.clone(), tok);
+            let allow_publish = cfg.sync.publish_local && cfg.sync.device_role() == SyncDeviceRole::Full;
+            let start_pub = (allow_publish && self.sync.pub_sub.0.is_none()).then(|| Box::new(cfg.clone()));
+            let op = CtrlOp::SaveToken(self.sync.cfg_gen.2, self.sync.cfg_gen.0.clone(), tok, start_pub);
             let _ = self.sync.send_op(Some(ctx), op);
         }
         let now = Instant::now();
@@ -422,6 +519,42 @@ impl HorizonApp {
             let _ = sub.request_scrollback_page(&nid, &pid, ep, base, 200);
         }
     }
+}
+
+fn render_identity_fields(ui: &mut Ui, draft: &mut SyncDraft) {
+    let (node_env, dev_env) = SyncConfig::identity_env_overrides();
+    ui.label(RichText::new("Node ID").size(11.0).color(theme::FG_SOFT()));
+    let nid_ed = TextEdit::singleline(&mut draft.node_id).hint_text("auto from hostname");
+    ui.add(nid_ed.desired_width(f32::INFINITY));
+    if node_env {
+        ui.label(
+            RichText::new("Overridden by HORIZON_SYNC_NODE_ID")
+                .size(10.0)
+                .color(theme::PALETTE_YELLOW()),
+        );
+    }
+    ui.label(RichText::new("Device ID").size(11.0).color(theme::FG_SOFT()));
+    let did_ed = TextEdit::singleline(&mut draft.device_id).hint_text("auto per workstation");
+    ui.add(did_ed.desired_width(f32::INFINITY));
+    if dev_env {
+        ui.label(
+            RichText::new("Overridden by HORIZON_SYNC_DEVICE_ID")
+                .size(10.0)
+                .color(theme::PALETTE_YELLOW()),
+        );
+    }
+}
+
+fn render_error_banner(ui: &mut Ui, err: &str) {
+    let stroke = Stroke::new(1.0, theme::alpha(theme::PALETTE_RED(), 120));
+    Frame::new()
+        .fill(theme::alpha(theme::PALETTE_RED(), 22))
+        .corner_radius(CornerRadius::same(8))
+        .stroke(stroke)
+        .inner_margin(Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.add(Label::new(RichText::new(err).size(11.0).color(theme::PALETTE_RED())).wrap());
+        });
 }
 
 fn render_node_list(ui: &mut Ui, rows: &[(String, bool, usize, bool)]) {

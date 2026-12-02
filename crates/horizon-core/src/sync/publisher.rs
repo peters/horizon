@@ -165,16 +165,23 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &PublisherSl
 
     while !slot.is_stopped() {
         let known = rt.store_id.clone().unwrap_or_default();
-        if let Ok((mut ws, welcome)) = connect_node_ws(cfg, &known) {
-            let connected_at = Instant::now();
-            rt.on_welcome(&welcome);
-            run_session(&mut ws, cfg, slot, &mut rt);
-            let _ = ws.close(None);
-            if slot.is_stopped() {
-                return;
+        match connect_node_ws(cfg, &known) {
+            Ok((mut ws, welcome)) => {
+                let connected_at = Instant::now();
+                slot.set_status(true, None);
+                rt.on_welcome(&welcome);
+                run_session(&mut ws, cfg, slot, &mut rt);
+                slot.set_online(false);
+                let _ = ws.close(None);
+                if slot.is_stopped() {
+                    return;
+                }
+                if connected_at.elapsed() >= cfg.reconnect_min {
+                    delay = cfg.reconnect_min;
+                }
             }
-            if connected_at.elapsed() >= cfg.reconnect_min {
-                delay = cfg.reconnect_min;
+            Err(err) => {
+                slot.set_status(false, Some(err.to_string()));
             }
         }
         let wait = next_backoff_delay(&mut delay, cfg.reconnect_min, cfg.reconnect_max, &mut rng);
@@ -329,7 +336,10 @@ impl SessionCtx<'_> {
                             true
                         }
                         Some(EnvelopePayload::ClientInput(inp)) => self.handle_client_input(inp),
-                        Some(EnvelopePayload::Error(err)) => !err.fatal,
+                        Some(EnvelopePayload::Error(err)) => {
+                            self.slot.set_error(Some(format!("{}: {}", err.code, err.message)));
+                            !err.fatal
+                        }
                         _ => true,
                     };
                     if !ok {

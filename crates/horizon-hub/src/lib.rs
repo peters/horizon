@@ -51,6 +51,7 @@ pub const PAIRING_CODE_HEADER: &str = "X-Horizon-Pairing-Code";
 pub const DEVICE_ID_HEADER: &str = "X-Horizon-Device-Id";
 pub const DEVICE_NAME_HEADER: &str = "X-Horizon-Device-Name";
 pub const DEVICE_TOKEN_HEADER: &str = "X-Horizon-Device-Token";
+pub const NODE_ID_HEADER: &str = "X-Horizon-Node-Id";
 
 #[derive(Debug, Error)]
 pub enum HubError {
@@ -171,13 +172,30 @@ pub fn build_bearer_ws_request(url: &str, token: &str) -> Result<Request<()>> {
 /// # Errors
 /// Returns [`HubError`] if the URL, pairing code, or device identifier is invalid.
 pub fn build_pairing_ws_request(url: &str, code: &str, device_id: &str, display_name: &str) -> Result<Request<()>> {
+    build_pairing_ws_request_with_node(url, code, device_id, display_name, "")
+}
+
+/// # Errors
+/// Returns [`HubError`] if the URL, pairing code, device identifier, or optional node identifier is invalid.
+pub fn build_pairing_ws_request_with_node(
+    url: &str,
+    code: &str,
+    device_id: &str,
+    display_name: &str,
+    node_id: &str,
+) -> Result<Request<()>> {
     validate_token_format(code)?;
     validate_sync_id(device_id, "device_id")?;
+    let trimmed_node = node_id.trim();
+    if !trimmed_node.is_empty() {
+        validate_sync_id(trimmed_node, "node_id")?;
+    }
     let clean = sanitize_label(display_name, MAX_LABEL_CHARS);
     let hdrs = [
         (PAIRING_CODE_HEADER, code, true),
         (DEVICE_ID_HEADER, device_id, false),
         (DEVICE_NAME_HEADER, &clean, false),
+        (NODE_ID_HEADER, trimmed_node, false),
     ];
     ws_request_with_headers(url, &hdrs)
 }

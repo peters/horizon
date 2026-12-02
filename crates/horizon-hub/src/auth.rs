@@ -14,7 +14,7 @@ use crate::store::{HubStore, clean_or_default, count_rows, from_i64, query_vec, 
 use crate::{
     AUTH_RATE_WINDOW_MS, DEFAULT_PAIRING_TTL_MS, DEVICE_ID_HEADER, DEVICE_NAME_HEADER, DEVICE_TOKEN_HEADER, DeviceInfo,
     HubError, IssuedDevice, IssuedPairingCode, MAX_ACTIVE_PAIRING_CODES, MAX_AUTH_FAILURES_PER_WINDOW,
-    MAX_PAIRING_TTL_MS, MAX_REGISTERED_DEVICES, PAIRING_CODE_HEADER, Result, unix_now_ms,
+    MAX_PAIRING_TTL_MS, MAX_REGISTERED_DEVICES, NODE_ID_HEADER, PAIRING_CODE_HEADER, Result, unix_now_ms,
 };
 
 const MAX_TRACKED_AUTH_IPS: usize = 256;
@@ -181,8 +181,27 @@ impl HubStore {
     /// # Errors
     /// Returns [`HubError`] if the pairing code is invalid, expired, redeemed, or `device_id` already exists.
     pub fn redeem_pairing_code(&mut self, code: &str, dev_id: &str, name: &str, now_ms: u64) -> Result<IssuedDevice> {
+        self.redeem_pairing_code_with_node(code, dev_id, name, "", now_ms)
+    }
+
+    /// # Errors
+    /// Returns [`HubError`] if the pairing code is invalid, expired, redeemed, `device_id` already exists,
+    /// or `requested_node_id` is invalid, forbidden for the code's role, mismatches the code's bound node,
+    /// or is already owned by another device or node.
+    pub fn redeem_pairing_code_with_node(
+        &mut self,
+        code: &str,
+        dev_id: &str,
+        name: &str,
+        requested_node_id: &str,
+        now_ms: u64,
+    ) -> Result<IssuedDevice> {
         validate_token_format(code).map_err(|_| HubError::Auth("invalid pairing code format"))?;
         validate_sync_id(dev_id, "device_id")?;
+        let req_node = requested_node_id.trim();
+        if !req_node.is_empty() {
+            validate_sync_id(req_node, "node_id")?;
+        }
         let (now_i, candidate) = (sql_i64(now_ms)?, sha256_digest(code));
         let rows = query_vec(&self.conn, SQL_ACTIVE_CODES, params![now_i], |r| {
             Ok((
@@ -200,13 +219,15 @@ impl HubStore {
                 hit = Some((cid, role, node_id));
             }
         }
-        let (code_id, role, node_id) = hit.ok_or(HubError::Auth("invalid, expired, or redeemed pairing code"))?;
+        let (code_id, role, code_node_id) = hit.ok_or(HubError::Auth("invalid, expired, or redeemed pairing code"))?;
+        let effective_node_id = resolve_pairing_node_id(role, &code_node_id, req_node)?;
         let tx = self.imm_tx()?;
+        check_node_id_available_tx(&tx, &effective_node_id, dev_id)?;
         let upd = "UPDATE pairing_codes SET redeemed_at_ms = ?1, redeemed_device_id = ?2 WHERE code_id = ?3 AND redeemed_at_ms IS NULL AND expires_at_ms >= ?1";
         if tx.execute(upd, params![now_i, dev_id, code_id])? != 1 {
             return Err(HubError::Auth("pairing code already redeemed"));
         }
-        let issued = insert_new_device_tx(&tx, dev_id, name, role, &node_id, now_ms, now_i)?;
+        let issued = insert_new_device_tx(&tx, dev_id, name, role, &effective_node_id, now_ms, now_i)?;
         tx.commit()?;
         Ok(issued)
     }
@@ -289,6 +310,48 @@ fn insert_new_device_tx(
     })
 }
 
+fn resolve_pairing_node_id(role: DeviceRole, code_node_id: &str, req_node: &str) -> Result<String> {
+    let effective = if code_node_id.is_empty() {
+        req_node
+    } else {
+        if !req_node.is_empty() && req_node != code_node_id {
+            return Err(HubError::Auth("requested node_id does not match pairing code"));
+        }
+        code_node_id
+    };
+    validate_role_and_node(role, effective)?;
+    Ok(effective.into())
+}
+
+fn check_node_id_available_tx(tx: &Connection, node_id: &str, dev_id: &str) -> Result {
+    if node_id.is_empty() {
+        return Ok(());
+    }
+    let device_conflict = tx
+        .query_row(
+            "SELECT 1 FROM devices WHERE node_id = ?1 AND revoked_at_ms IS NULL AND device_id != ?2",
+            params![node_id, dev_id],
+            |r| r.get::<_, i32>(0),
+        )
+        .optional()?
+        .is_some();
+    if device_conflict {
+        return Err(HubError::Auth("node_id already owned by another active device"));
+    }
+    let node_conflict = tx
+        .query_row(
+            "SELECT 1 FROM nodes WHERE node_id = ?1 AND owner_device_id != ?2",
+            params![node_id, dev_id],
+            |r| r.get::<_, i32>(0),
+        )
+        .optional()?
+        .is_some();
+    if node_conflict {
+        return Err(HubError::Auth("node_id already owned by another node"));
+    }
+    Ok(())
+}
+
 fn validate_role_and_node(role: DeviceRole, node_id: &str) -> Result {
     if role == DeviceRole::Unspecified || (!node_id.is_empty() && role != DeviceRole::Full) {
         return Err(verr(ProtocolValidationError::RoleDenied));
@@ -324,8 +387,12 @@ fn verify_request(
             .get(DEVICE_NAME_HEADER)
             .and_then(|v| v.to_str().ok())
             .unwrap_or("Paired Peer");
+        let req_node = match h.get(NODE_ID_HEADER) {
+            Some(v) => v.to_str().map_err(|_| HubError::Auth("invalid node id header"))?.trim(),
+            None => "",
+        };
         store
-            .redeem_pairing_code(code.trim(), dev_id.trim(), name, now_ms)
+            .redeem_pairing_code_with_node(code.trim(), dev_id.trim(), name, req_node, now_ms)
             .map(|d| (d.info, Some(d.bearer_token)))
     } else {
         Err(HubError::Auth("missing authentication header"))

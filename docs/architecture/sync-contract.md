@@ -120,10 +120,10 @@ The statuses below are from `main` at `8c7c55832`, 2026-12-02.
 
 | ID | Requirement | Check | Status |
 |---|---|---|---|
-| SYNC-36 | A person pairs a device in **Device Sync** with no environment variable and no manual token. | Setup | Fail |
-| SYNC-37 | Each workstation gets its own default identity. Two workstations do not get the same device ID. | Setup | Fail |
-| SYNC-38 | The person can set the sync identity in **Device Sync** with no restart. | None | Not built |
-| SYNC-39 | The toolbar control shows when sync is configured but the hub refuses the connection. | Setup | Fail |
+| SYNC-36 | A person pairs a device in **Device Sync** with no environment variable and no manual token. | [`SYNC-UI-06`](../testing/procedures/sync-ui-v2.md) | Pass |
+| SYNC-37 | Each workstation gets its own default identity. Two workstations do not get the same device ID. | [`SYNC-UI-07`](../testing/procedures/sync-ui-v2.md) | Pass |
+| SYNC-38 | The person can set the sync identity in **Device Sync** with no restart. | [`SYNC-UI-08`](../testing/procedures/sync-ui-v2.md) | Pass |
+| SYNC-39 | The toolbar control shows when sync is configured but the hub refuses the connection. | [`SYNC-UI-09`](../testing/procedures/sync-ui-v2.md) | Pass |
 | SYNC-40 | With an empty hub URL, Horizon starts no sync thread and writes no sync file. | [`SYNC-UI-01`](../testing/procedures/sync-ui-v2.md) | Pass |
 
 ### Agents

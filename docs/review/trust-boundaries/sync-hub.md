@@ -33,22 +33,42 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `HubStore::issue_device` and `HubStore::create_pairing_code` store only the
   32-byte `sha256_digest` in `devices.token_sha256` and
   `pairing_codes.code_sha256`. `HubStore::authenticate_bearer` and
-  `HubStore::redeem_pairing_code` compare digests in constant time with
-  `digest_matches`. Active devices cap at `MAX_REGISTERED_DEVICES` (`128`), and
-  active pairing codes cap at `MAX_ACTIVE_PAIRING_CODES` (`32`) with TTL bounds
-  `DEFAULT_PAIRING_TTL_MS` (`600_000` ms) and `MAX_PAIRING_TTL_MS`
+  `HubStore::redeem_pairing_code_with_node` compare digests in constant time
+  with `digest_matches`. Active devices cap at `MAX_REGISTERED_DEVICES` (`128`),
+  and active pairing codes cap at `MAX_ACTIVE_PAIRING_CODES` (`32`) with TTL
+  bounds `DEFAULT_PAIRING_TTL_MS` (`600_000` ms) and `MAX_PAIRING_TTL_MS`
   (`3_600_000` ms). Each pairing code is single-use and refuses duplicate
-  `device_id` registration. Outbound token headers set `set_sensitive(true)`,
-  and `recordable_log_target` filters `tungstenite` log targets.
+  `device_id` registration. During pairing redemption, `verify_request` accepts
+  an optional `X-Horizon-Node-Id` header (`NODE_ID_HEADER`) and validates it
+  with `validate_sync_id`. If the pairing code has `DeviceRole::Full` and an
+  empty `node_id`, redemption binds `devices.node_id` to `X-Horizon-Node-Id`
+  only if no other active device in `devices` and no other owner in `nodes` owns
+  that `node_id`. If the pairing code already specifies a non-empty `node_id`,
+  redemption enforces it and rejects any mismatched `X-Horizon-Node-Id`.
+  `DeviceRole::ViewAndApprove` pairing codes reject any non-empty
+  `X-Horizon-Node-Id`. A failed `X-Horizon-Node-Id` check rolls back the
+  immediate transaction and does not consume the pairing code. Outbound token
+  headers set `set_sensitive(true)`, and `recordable_log_target` filters
+  `tungstenite` log targets.
 - **Revocation disconnects only the revoked device.** `HubStore::revoke_device`
   and `HubHandle::revoke_device` set `revoked_at_ms`, mark owned nodes offline,
-  disconnect live sockets of that `device_id`, and keep sibling sessions open.
-  Every inbound frame rechecks `is_device_active`.
+  disconnect live sockets of that `device_id` (both publisher and subscriber
+  sessions when present), and keep sibling devices open. Every inbound frame
+  rechecks `is_device_active`.
 
 ## Untrusted: multi-node publications, terminal logs, inputs, database paths, and deployment CLI inputs
 
 - **Each node owns only its granted `node_id`.** `Hello` must match the exact
-  `device_id`, `role`, and `node_id` of the authenticated device record.
+  `device_id` and `role` of the authenticated device record. A
+  `DeviceRole::Full` device with a non-empty `dev.node_id` may open both a
+  publisher session (`hello.node_id == dev.node_id`) and a subscriber session
+  (`hello.node_id.is_empty()`) with the same `device_id` and bearer token; any
+  other `hello.node_id` fails with fatal `identity_mismatch`. Subscriber
+  sessions (`slot.node_id == None`) cannot publish nodes, logs, screens, browser
+  frames, or node input statuses. `register_session` and
+  `deliver_status_to_device` deliver `InputStatus` frames and mark
+  `status_delivered` only for subscriber slots (`slot.node_id.is_none()`), so a
+  sibling publisher session cannot consume subscriber status updates.
   `start_hub` calls `HubStore::reset_presence` once at server startup so opening
   `HubStore::open` from CLI commands keeps live node presence unchanged.
   `register_node_online` binds `nodes.owner_device_id` on first registration,

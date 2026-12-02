@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use horizon_sync_protocol::{
@@ -10,6 +10,7 @@ use horizon_sync_protocol::{
     validate_sync_id, validate_token_format,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use url::Url;
 use zeroize::Zeroizing;
 
@@ -107,12 +108,26 @@ impl SyncConfig {
     }
 
     #[must_use]
+    pub fn identity_env_overrides() -> (bool, bool) {
+        (
+            env_trimmed("HORIZON_SYNC_NODE_ID").is_some(),
+            env_trimmed("HORIZON_SYNC_DEVICE_ID").is_some(),
+        )
+    }
+
+    #[must_use]
     pub fn effective_identity(&self) -> (String, String, String) {
-        let host = env_trimmed("HOSTNAME").map(|s| slug_id(&s)).filter(|s| !s.is_empty());
+        let os_host = resolve_system_hostname();
+        let machine_id = read_machine_id();
+        self.effective_identity_with(os_host.as_deref(), machine_id.as_deref())
+    }
+
+    fn effective_identity_with(&self, os_host: Option<&str>, machine_id: Option<&[u8]>) -> (String, String, String) {
+        let host = os_host.map(slug_id).filter(|s| !s.is_empty());
         let env_n = env_trimmed("HORIZON_SYNC_NODE_ID");
         let raw_node = env_n.or_else(|| non_empty(&self.node_id)).or(host);
         let node_id = valid_or_slug(raw_node.as_deref().unwrap_or("workstation"), "workstation");
-        let dev_fb = slug_id(&format!("dev-{node_id}"));
+        let dev_fb = default_device_id(&node_id, machine_id);
         let raw_dev = env_trimmed("HORIZON_SYNC_DEVICE_ID").or_else(|| non_empty(&self.device_id));
         let device_id = valid_or_slug(raw_dev.as_deref().unwrap_or(&dev_fb), &dev_fb);
         let raw_nm = env_trimmed("HORIZON_SYNC_DISPLAY_NAME").or_else(|| non_empty(&self.display_name));
@@ -364,6 +379,76 @@ fn valid_or_slug(raw: &str, fb: &str) -> String {
     if s.is_empty() { fb.to_string() } else { s }
 }
 
+fn resolve_system_hostname() -> Option<String> {
+    #[cfg(unix)]
+    {
+        let uname = rustix::system::uname();
+        if let Some(name) = uname.nodename().to_str().ok().and_then(non_empty) {
+            return Some(name);
+        }
+    }
+    if let Some(name) = env_trimmed("HOSTNAME") {
+        return Some(name);
+    }
+    #[cfg(unix)]
+    if let Some(name) = std::fs::read_to_string("/etc/hostname")
+        .ok()
+        .and_then(|s| non_empty(&s))
+    {
+        return Some(name);
+    }
+    #[cfg(not(unix))]
+    if let Some(name) = env_trimmed("COMPUTERNAME") {
+        return Some(name);
+    }
+    None
+}
+
+fn read_machine_id() -> Option<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    const CANDIDATES: &[&str] = &[
+        "/etc/machine-id",
+        "/var/lib/dbus/machine-id",
+        "/Library/Preferences/SystemConfiguration/preferences.plist",
+    ];
+    #[cfg(all(unix, not(target_os = "macos")))]
+    const CANDIDATES: &[&str] = &["/etc/machine-id", "/var/lib/dbus/machine-id"];
+    #[cfg(not(unix))]
+    const CANDIDATES: &[&str] = &[];
+
+    for path in CANDIDATES {
+        if let Some(bytes) = read_bounded_id_bytes(Path::new(path)) {
+            return Some(bytes);
+        }
+    }
+    None
+}
+
+fn read_bounded_id_bytes(path: &Path) -> Option<Vec<u8>> {
+    const MAX_MACHINE_ID_BYTES: u64 = 65_536;
+    let file = std::fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(MAX_MACHINE_ID_BYTES).read_to_end(&mut buf).ok()?;
+    let trimmed = buf.trim_ascii();
+    (!trimmed.is_empty()).then(|| trimmed.to_vec())
+}
+
+fn default_device_id(node_id: &str, machine_id: Option<&[u8]>) -> String {
+    let base = slug_id(&format!("dev-{node_id}"));
+    let Some(mid) = machine_id.map(<[u8]>::trim_ascii).filter(|b| !b.is_empty()) else {
+        return base;
+    };
+    let digest = Sha256::digest(mid);
+    let suffix = format!("{:02x}{:02x}{:02x}{:02x}", digest[0], digest[1], digest[2], digest[3]);
+    let max_base = MAX_ID_BYTES.saturating_sub(suffix.len() + 1);
+    let trimmed_base = base[..base.len().min(max_base)].trim_end_matches('-');
+    if trimmed_base.is_empty() {
+        format!("dev-{suffix}")
+    } else {
+        format!("{trimmed_base}-{suffix}")
+    }
+}
+
 fn slug_id(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len().min(MAX_ID_BYTES));
     for b in raw.bytes() {
@@ -491,5 +576,48 @@ mod tests {
         symlink(&decoy, &path).expect("symlink");
         assert!(Config::read_sync_token(&root, false).is_err());
         assert!(Config::write_sync_token(&root, false, secret).is_err());
+    }
+
+    #[test]
+    fn default_identity_uses_hostname_and_unique_machine_suffix() {
+        let cfg = SyncConfig::default();
+        let (n1, d1, l1) = cfg.effective_identity_with(Some("Studio-Box.Local"), Some(b"machine-id-alpha\n"));
+        let (n2, d2, l2) = cfg.effective_identity_with(Some("Studio-Box.Local"), Some(b"machine-id-beta\n"));
+        let (_, d1_same, _) = cfg.effective_identity_with(Some("Studio-Box.Local"), Some(b"machine-id-alpha"));
+        assert_eq!(n1, "studio-box.local");
+        assert_eq!(n2, "studio-box.local");
+        assert_eq!(l1, "studio-box.local");
+        assert_eq!(l2, "studio-box.local");
+        assert_eq!(d1, d1_same);
+        assert_ne!(d1, d2);
+        assert!(d1.starts_with("dev-studio-box.local-"));
+        assert!(validate_sync_id(&d1, "device_id").is_ok());
+        assert!(validate_sync_id(&d2, "device_id").is_ok());
+
+        let (fallback_node_a, fallback_dev_a, _) = cfg.effective_identity_with(None, Some(b"host-1"));
+        let (fallback_node_b, fallback_dev_b, _) = cfg.effective_identity_with(None, Some(b"host-2"));
+        assert_eq!(
+            (fallback_node_a.as_str(), fallback_node_b.as_str()),
+            ("workstation", "workstation")
+        );
+        assert_ne!(fallback_dev_a, fallback_dev_b);
+
+        let long_host = "a".repeat(MAX_ID_BYTES + 20);
+        let (_, long_d1, _) = cfg.effective_identity_with(Some(&long_host), Some(b"host-1"));
+        let (_, long_d2, _) = cfg.effective_identity_with(Some(&long_host), Some(b"host-2"));
+        assert!(long_d1.len() <= MAX_ID_BYTES && long_d2.len() <= MAX_ID_BYTES);
+        assert_ne!(long_d1, long_d2);
+        assert!(validate_sync_id(&long_d1, "device_id").is_ok());
+
+        let explicit = SyncConfig {
+            node_id: "custom-node".into(),
+            device_id: "custom-dev".into(),
+            ..SyncConfig::default()
+        };
+        let (en, ed, _) = explicit.effective_identity_with(Some("other-host"), Some(b"machine-id-alpha"));
+        assert_eq!((en.as_str(), ed.as_str()), ("custom-node", "custom-dev"));
+
+        #[cfg(unix)]
+        assert!(resolve_system_hostname().is_some());
     }
 }

@@ -126,12 +126,64 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
    Result: Across both starts, `settings.sqlite` keeps `version` at `14` and `"enabled":false` in `sync`, the root toolbar does not show the **Sync** button, `/proc/<pid>/task/*/comm` contains zero `horizon-sync-*` threads, and zero `sync-*` files exist in `/tmp/hz-sync-smoke/v13-home/.horizon`.
 
+### 6.6 `SYNC-UI-06` — Single-step UI pairing for publishing and mirroring (`SYNC-36`)
+
+1. Create an unbound `full` pairing code on the hub with no `--node-id` flag:
+
+   ```bash
+   HOME_PAIR_CODE=$(horizon-hub create-pairing-code --db /tmp/hz-sync-smoke/hub.sqlite --role full | sed -n 's/^pairing_code=//p')
+   ```
+
+   Result: `horizon-hub` prints one single-use `full` pairing code.
+
+2. Start a fresh candidate `horizon --ephemeral` in `/tmp/hz-sync-smoke/home-ui` with no `HORIZON_SYNC_*` environment variables and open one local shell panel.
+
+   Result: Horizon starts with one local terminal panel and shows the `Sync` button in the toolbar.
+
+3. Open **Device Sync**, enter `ws://127.0.0.1:18787/sync` in **Hub URL**, enter `home-ui` in **Node ID**, enter `dev-home-ui` in **Device ID**, keep **Full access**, **Publish local**, and **Mirror remote** enabled, paste `$HOME_PAIR_CODE` into **Single-use pairing code**, and click **Pair & Connect**.
+
+   Result: Horizon writes only `0600` `sync-bearer-token`, connects both its subscriber and publisher sessions with no manual `issue-token` step and no environment variable, lists `home-ui (this device)` as `Online · 1 panel` in **Device Sync**, and shows its published panel on a second paired device.
+
+### 6.7 `SYNC-UI-07` — Unique default workstation identity (`SYNC-37`)
+
+1. Start the candidate `horizon --ephemeral` on a workstation with no `HORIZON_SYNC_*` environment variables and default settings, then click **Sync** to open **Device Sync**.
+
+   Result: **Node ID** shows the OS hostname slug instead of the generic `workstation` fallback (unless the host is named `workstation`), **Device ID** includes the deterministic per-machine suffix, and zero `sync-*` files are written while **Hub URL** is empty.
+
+2. Compare default identities from two machines with different machine IDs (or run `default_identity_uses_hostname_and_unique_machine_suffix` in `horizon-core`).
+
+   Result: Two workstations produce distinct default `device_id` values even when both have the same hostname.
+
+### 6.8 `SYNC-UI-08` — Edit sync identity in Device Sync with no restart (`SYNC-38`)
+
+1. In an open **Device Sync** popover with an active hub connection, enter an invalid **Node ID** containing spaces (`bad node`) and click **Save & Reconnect**.
+
+   Result: **Device Sync** shows a red validation error banner and does not overwrite the saved `sync` settings.
+
+2. Change **Node ID** and **Device ID** to valid identifiers (for example `workstation-renamed` and `dev-renamed-1`) and click **Save & Reconnect** without restarting Horizon.
+
+   Result: Horizon persists the new `node_id` and `device_id` to `settings.sqlite` and immediately dispatches a live reconnect with the updated identity.
+
+3. Repeat the identity edit while **Hub URL** is empty.
+
+   Result: Horizon persists the new `node_id` and `device_id` to `settings.sqlite` and spawns zero `horizon-sync-*` threads (`SYNC-40`).
+
+### 6.9 `SYNC-UI-09` — Toolbar and popover error status on refused connection (`SYNC-39`)
+
+1. Configure **Hub URL** in **Device Sync** to a reachable hub with an invalid or revoked token (or a stopped hub listener) so the hub refuses the connection.
+
+   Result: Within one poll cycle, the toolbar button displays a red dot and `Sync · Error` with a hover tooltip describing the refusal, and opening **Device Sync** shows the red `Error` status pill and a wrapped red error banner without clearing the error on click.
+
+2. Re-pair or restore a valid connection to the hub.
+
+   Result: After `Welcome` succeeds, the error clears and the toolbar returns to the green connected status (`Sync · Live` or `Sync · <N>`).
+
 ## 7. Pass criteria
 
-- Automated tests in `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/config_store/sections.rs`, `crates/horizon-core/tests/sync_netem_qualification.rs`, and `crates/horizon-ui/src/app/sync.rs` pass.
+- Automated tests in `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/config_store/sections.rs`, `crates/horizon-core/tests/sync_subscriber_e2e.rs`, `crates/horizon-core/tests/sync_netem_qualification.rs`, `crates/horizon-hub/tests/auth_and_inputs.rs`, and `crates/horizon-ui/src/app/sync.rs` pass.
 - Default `SyncConfig` (`enabled = true`, `hub_url = ""`) and upgraded untouched `v13` stores enable the toolbar **Sync** control at `version = 14` while spawning zero `horizon-sync-*` threads and creating zero `sync-*` files until a Hub URL is configured, whereas configured `v13` paused stores and `v14` opt-outs keep `sync.enabled = false`.
 - Redeemed bearer tokens are stored only in `0600` `<horizon_root>/sync-bearer-token` and never in `settings.sqlite` or `runtime_state.yaml`.
-- Tasks `SYNC-UI-01` through `SYNC-UI-05` match all expected results on the frozen candidate binary.
+- Tasks `SYNC-UI-01` through `SYNC-UI-09` match all expected results on the frozen candidate binary.
 
 ## 8. Cleanup
 

@@ -40,7 +40,7 @@ type CtrlMsg = (Option<Context>, CtrlOp);
 
 pub(super) enum CtrlOp {
     Configure(u64, OldPair, PathBuf, Box<Config>, Option<Zeroizing<String>>),
-    SaveToken(PathBuf, Zeroizing<String>),
+    SaveToken(u64, PathBuf, Zeroizing<String>, Option<Box<Config>>),
     Unpair(u64, OldPair, PathBuf),
     Shutdown(OldPair, SyncSender<()>),
     #[cfg(test)]
@@ -49,7 +49,7 @@ pub(super) enum CtrlOp {
 
 enum CtrlEvent {
     Configured(u64, OldPair, bool, Option<String>),
-    TokenSaved(Option<String>),
+    TokenSaved(u64, Option<SyncPublisher>, Option<String>),
 }
 
 #[derive(Default)]
@@ -76,6 +76,14 @@ pub(super) struct SyncController {
 impl SyncController {
     fn is_online(&self) -> bool {
         self.pub_sub.1.as_ref().is_some_and(SyncSubscriber::is_online)
+            || (self.pub_sub.1.is_none() && self.pub_sub.0.as_ref().is_some_and(SyncPublisher::is_online))
+    }
+
+    pub(super) fn active_error(&self) -> Option<String> {
+        self.status_error
+            .clone()
+            .or_else(|| self.pub_sub.1.as_ref().and_then(SyncSubscriber::last_error))
+            .or_else(|| self.pub_sub.0.as_ref().and_then(SyncPublisher::last_error))
     }
 
     fn has_active_runtime(&self) -> bool {
@@ -159,8 +167,21 @@ impl SyncController {
                     (self.pub_sub, self.cursors.1) = (pair, None);
                 }
                 CtrlEvent::Configured(_, pair, _, _) => stop_old_pair(pair),
-                CtrlEvent::TokenSaved(Some(err)) => self.status_error = Some(err),
-                CtrlEvent::TokenSaved(None) => self.flags[1] = true,
+                CtrlEvent::TokenSaved(g, maybe_pub, err) => {
+                    if g == self.cfg_gen.2 {
+                        if let Some(msg) = err {
+                            self.status_error = Some(msg);
+                        } else {
+                            self.flags[1] = true;
+                        }
+                        if let Some(p) = maybe_pub
+                            && self.pub_sub.0.is_none()
+                        {
+                            self.pub_sub.0 = Some(p);
+                            self.cursors.1 = None;
+                        }
+                    }
+                }
             }
         }
     }
@@ -312,9 +333,18 @@ fn run_ctrl_worker(cmd_rx: &Receiver<(Option<Context>, CtrlOp)>, evt_tx: &Sender
                 let (pair, has_tok, err) = start_pair(&root, &cfg, pairing);
                 let _ = evt_tx.send(CtrlEvent::Configured(g, pair, has_tok, err));
             }
-            CtrlOp::SaveToken(root, token) => {
-                let res = Config::write_sync_token(&root, false, &token);
-                let _ = evt_tx.send(CtrlEvent::TokenSaved(res.err().map(|e| e.to_string())));
+            CtrlOp::SaveToken(g, root, token, maybe_pub_cfg) => {
+                let mut err = Config::write_sync_token(&root, false, &token)
+                    .err()
+                    .map(|e| e.to_string());
+                let started_pub = maybe_pub_cfg.and_then(|cfg| match start_publisher_for_config(&cfg, &token) {
+                    Ok(p) => Some(p),
+                    Err(e) => {
+                        err.get_or_insert(e);
+                        None
+                    }
+                });
+                let _ = evt_tx.send(CtrlEvent::TokenSaved(g, started_pub, err));
             }
             CtrlOp::Unpair(g, old, root) => {
                 stop_old_pair(old);
@@ -335,6 +365,17 @@ fn run_ctrl_worker(cmd_rx: &Receiver<(Option<Context>, CtrlOp)>, evt_tx: &Sender
     }
 }
 
+fn start_publisher_for_config(cfg: &Config, tok: &str) -> Result<SyncPublisher, String> {
+    let sc = &cfg.sync;
+    let url = sc.effective_hub_url();
+    let (nid, did, name) = sc.effective_identity();
+    let env_d = std::env::var("HORIZON_SYNC_NODE_DEVICE_ID").ok();
+    let p_dev = env_d.filter(|s| !s.trim().is_empty()).unwrap_or(did);
+    let mut p_cfg = SyncPublisherConfig::new(&url, tok, &p_dev, &nid, &name);
+    (p_cfg.poll_interval, p_cfg.reconnect_min, p_cfg.reconnect_max) = (POLL_STEP, RECONN_MIN, RECONN_MAX);
+    SyncPublisher::start(p_cfg).map_err(|e| e.to_string())
+}
+
 fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> (OldPair, bool, Option<String>) {
     let sc = &cfg.sync;
     let url = sc.effective_hub_url();
@@ -349,26 +390,28 @@ fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> (Ol
     };
     let (nid, did, name) = sc.effective_identity();
     let (has_tok, mut err, mut p_out, mut s_out) = (sub_tok.is_some() || pub_tok.is_some(), None, None, None);
-    let fb_pub = (!sc.subscribe_remote).then_some(sub_tok.as_ref()).flatten();
     let allow_publish = sc.publish_local && sc.device_role() == SyncDeviceRole::Full;
-    if let Some(tok) = pub_tok.as_ref().or(fb_pub).filter(|_| allow_publish) {
-        let env_d = std::env::var("HORIZON_SYNC_NODE_DEVICE_ID").ok();
-        let p_dev = env_d.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| did.clone());
-        let mut p_cfg = SyncPublisherConfig::new(&url, tok, &p_dev, &nid, &name);
-        (p_cfg.poll_interval, p_cfg.reconnect_min, p_cfg.reconnect_max) = (POLL_STEP, RECONN_MIN, RECONN_MAX);
-        let r = SyncPublisher::start(p_cfg);
-        p_out = r.inspect_err(|e| err = Some(e.to_string())).ok();
+    let c_opt = code.filter(|c| !c.trim().is_empty());
+    let pub_fallback = c_opt.is_none().then_some(sub_tok.as_ref()).flatten();
+    if let Some(tok) = pub_tok.as_ref().or(pub_fallback).filter(|_| allow_publish) {
+        p_out = start_publisher_for_config(cfg, tok)
+            .inspect_err(|e| err = Some(e.clone()))
+            .ok();
     }
     if sc.subscribe_remote {
-        let c_opt = code.filter(|c| !c.trim().is_empty());
         let c_auth = c_opt.map(|c| SyncSubscriberAuth::pairing_code(c.trim()));
         if let Some(auth) = c_auth.or_else(|| sub_tok.as_ref().map(|t| SyncSubscriberAuth::bearer(t))) {
             let db = root.join(format!("sync-cache-{did}.sqlite"));
             let mut s_cfg = SyncSubscriberConfig::new(&url, auth, db, &did, &name, sc.device_role());
+            if allow_publish {
+                s_cfg.node_id.clone_from(&nid);
+            }
             (s_cfg.poll_interval, s_cfg.reconnect_min, s_cfg.reconnect_max) = (POLL_STEP, RECONN_MIN, RECONN_MAX);
             let r = SyncSubscriber::start(s_cfg);
             s_out = r.inspect_err(|e| err = Some(e.to_string())).ok();
         }
+    } else if c_opt.is_some() {
+        err = Some("Enable Mirror remote while redeeming a pairing code".into());
     }
     ((p_out, s_out), has_tok, err)
 }
@@ -424,7 +467,7 @@ impl HorizonApp {
         if self.sync.notice.as_ref().is_some_and(|(_, u)| Instant::now() >= *u) {
             self.sync.notice = None;
         }
-        if self.sync.flags[0] || self.sync.pub_sub.1.is_some() {
+        if self.sync.flags[0] || self.sync.pub_sub.0.is_some() || self.sync.pub_sub.1.is_some() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
         changed
@@ -699,5 +742,136 @@ mod tests {
             assert_eq!(app.sync.browser_watches.len(), 1);
             app.panel_screen_rects.remove(&pid);
         }
+    }
+
+    #[test]
+    fn sync_draft_edits_identity_live_preserves_zero_idle_and_starts_dual_runtime_from_single_token() {
+        let ctx = Context::default();
+        let (tmp, mut app) = test_app();
+        app.sync.cfg_gen.0 = tmp.path().join(".horizon");
+
+        // Invalid node_id is rejected without mutating config or spawning workers.
+        app.sync.draft.node_id = "bad space".into();
+        app.apply_sync_draft_and_connect(&ctx);
+        assert!(app.sync.status_error.is_some());
+        assert!(app.template_config.sync.node_id.is_empty());
+        assert!(app.sync.worker.0.is_none());
+
+        // Editing node_id and device_id while hub_url is empty persists config with zero threads/files (SYNC-40).
+        app.sync.draft.hub_url.clear();
+        app.sync.draft.node_id = "studio-box".into();
+        app.sync.draft.device_id = "dev-studio-1".into();
+        app.apply_sync_draft_and_connect(&ctx);
+        assert!(app.sync.status_error.is_none());
+        assert_eq!(app.template_config.sync.node_id, "studio-box");
+        assert_eq!(app.template_config.sync.device_id, "dev-studio-1");
+        assert!(app.sync.worker.0.is_none());
+        let has_sync_files = std::fs::read_dir(&app.sync.cfg_gen.0)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("sync-"));
+        assert!(!has_sync_files);
+
+        // Editing identity with a configured hub_url reconfigures live without restart (SYNC-38).
+        app.sync.draft.hub_url = "ws://127.0.0.1:9/sync".into();
+        app.sync.draft.node_id = "studio-box-2".into();
+        app.sync.draft.device_id = "dev-studio-2".into();
+        let gen_before = app.sync.cfg_gen.2;
+        app.apply_sync_draft_and_connect(&ctx);
+        assert!(app.sync.status_error.is_none());
+        assert_eq!(app.template_config.sync.node_id, "studio-box-2");
+        assert_eq!(app.template_config.sync.device_id, "dev-studio-2");
+        assert_eq!(app.sync.cfg_gen.2, gen_before + 1);
+        assert!(app.sync.flags[0]);
+        app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+
+        // Single saved sync-bearer-token starts BOTH publisher and subscriber for Full role (SYNC-36).
+        let root = tmp.path().join("dual-home");
+        Config::write_sync_token(&root, false, "tok_0123456789abcdef0123456789abcdef").expect("write token");
+        let cfg = Config {
+            sync: horizon_core::SyncConfig {
+                hub_url: "ws://127.0.0.1:9/sync".into(),
+                node_id: "dual-node".into(),
+                device_id: "dev-dual".into(),
+                ..horizon_core::SyncConfig::default()
+            },
+            ..Config::default()
+        };
+        let ((pub_h, sub_h), has_tok, err) = start_pair(&root, &cfg, None);
+        assert!(has_tok && err.is_none());
+        assert!(pub_h.is_some() && sub_h.is_some());
+        stop_old_pair((pub_h, sub_h));
+    }
+
+    #[test]
+    fn sync_toolbar_and_popover_surface_refused_connection_errors() {
+        use self::ui::{SyncStatusInput, SyncVisualState, popover_sync_status, toolbar_sync_presentation};
+
+        let status = |busy, configured, online, live_nodes, has_rows, error| SyncStatusInput {
+            busy,
+            configured,
+            online,
+            live_nodes,
+            has_rows,
+            error,
+        };
+        assert_eq!(
+            toolbar_sync_presentation(status(false, false, false, 0, false, None)),
+            (SyncVisualState::Offline, "Sync".into())
+        );
+        assert_eq!(
+            toolbar_sync_presentation(status(false, true, false, 0, false, Some("HTTP error: 401"))),
+            (SyncVisualState::Error, "Sync · Error".into())
+        );
+        assert_eq!(
+            toolbar_sync_presentation(status(false, true, true, 1, true, Some("identity_mismatch"))),
+            (SyncVisualState::Error, "Sync · Error".into())
+        );
+        assert_eq!(
+            toolbar_sync_presentation(status(true, true, false, 0, false, Some("err"))),
+            (SyncVisualState::Connecting, "Sync…".into())
+        );
+        assert_eq!(
+            toolbar_sync_presentation(status(false, true, true, 2, true, None)),
+            (SyncVisualState::Online, "Sync · 2".into())
+        );
+        assert_eq!(
+            popover_sync_status(status(false, true, false, 0, false, Some("HTTP error: 401"))),
+            (SyncVisualState::Error, "Error")
+        );
+        assert_eq!(
+            popover_sync_status(status(false, true, true, 0, false, None)),
+            (SyncVisualState::Online, "Connected")
+        );
+
+        // Verify SyncController::active_error() surfaces live subscriber connection refusal.
+        let (tmp, mut app) = test_app();
+        let closed_listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let closed_addr = closed_listener.local_addr().expect("addr");
+        drop(closed_listener);
+        let url = format!("ws://{closed_addr}/sync");
+        let auth = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
+        let mut s_cfg = SyncSubscriberConfig::new(
+            &url,
+            auth,
+            tmp.path().join("err.db"),
+            "d-err",
+            "Err",
+            SyncDeviceRole::Full,
+        );
+        (s_cfg.reconnect_min, s_cfg.reconnect_max, s_cfg.poll_interval) = (
+            Duration::from_millis(40),
+            Duration::from_millis(120),
+            Duration::from_millis(15),
+        );
+        app.sync.pub_sub.1 = Some(SyncSubscriber::start(s_cfg).expect("sub"));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while app.sync.active_error().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(app.sync.active_error().is_some());
+        app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
     }
 }

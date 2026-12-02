@@ -250,3 +250,103 @@ fn verify_cache_paging_and_rollover(dir: &Path, proxy: &FaultProxy, cache_db: &P
     wait_until("rollover term", || !term_has(&mut term_roll, "a-row-00"));
     assert!(sub3.shutdown(ms(2_000)));
 }
+
+#[test]
+fn single_pairing_token_runs_publisher_and_subscriber_and_surfaces_connection_errors() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = new_hub(&tmp.path().join("hub.sqlite"));
+    let url = format!("ws://{}/sync", hub.local_addr());
+
+    assert_refused_subscriber_error(&url, &tmp.path().join("bad-sub.sqlite"));
+
+    // Single-step pairing with node_id binds the token for both subscriber and publisher.
+    let pair = hub
+        .with_store(|s| s.create_pairing_code(DeviceRole::Full, "", 60_000, unix_now_ms()))
+        .expect("pairing code");
+    let mut sub_cfg = SyncSubscriberConfig::new(
+        &url,
+        SyncSubscriberAuth::pairing_code(&pair.pairing_code),
+        tmp.path().join("home-sub.sqlite"),
+        "dev-home",
+        "Home Box",
+        DeviceRole::Full,
+    );
+    sub_cfg.node_id = "home-box".into();
+    (sub_cfg.ping_interval, sub_cfg.silence_timeout, sub_cfg.poll_interval) = (ms(250), ms(5_000), ms(15));
+    (sub_cfg.reconnect_min, sub_cfg.reconnect_max) = (ms(40), ms(150));
+    let mut sub = SyncSubscriber::start(sub_cfg).expect("start sub");
+    wait_until("pair redeem and online", || {
+        sub.is_online() && sub.redeemed_bearer_token().is_some()
+    });
+    assert!(sub.last_error().is_none());
+    let redeemed = sub.redeemed_bearer_token().expect("redeemed");
+
+    assert_refused_publisher_error(&url, &redeemed);
+
+    // Same redeemed bearer token runs the publisher for home-box concurrently with the subscriber.
+    let mut pub_cfg = SyncPublisherConfig::new(&url, &redeemed, "dev-home", "home-box", "Home Box");
+    (pub_cfg.ping_interval, pub_cfg.silence_timeout, pub_cfg.poll_interval) = (ms(250), ms(5_000), ms(15));
+    (pub_cfg.reconnect_min, pub_cfg.reconnect_max) = (ms(40), ms(150));
+    let mut pub_h = SyncPublisher::start(pub_cfg).expect("start pub");
+    let mut ws = SyncWorkspaceSummary::default();
+    (ws.workspace_id, ws.name, ws.cwd) = ("ws-home".into(), "Work".into(), "/tmp".into());
+    let pn = SyncPanelRegistration::new("p-home", "ws-home", "Shell", SyncPanelKind::Shell, None);
+    pub_h.set_catalog(SyncNodeCatalog {
+        workspaces: vec![ws],
+        panels: vec![pn],
+    });
+    wait_until("publisher online and mirrored in board summary", || {
+        pub_h.is_online()
+            && pub_h.last_error().is_none()
+            && sub.board_summary().is_some_and(|b| {
+                b.nodes.iter().any(|n| n.node_id == "home-box" && n.online)
+                    && b.panels
+                        .iter()
+                        .any(|p| p.node_id == "home-box" && p.panel_id == "p-home")
+            })
+    });
+    assert!(pub_h.shutdown(ms(2_000)) && sub.shutdown(ms(2_000)));
+}
+
+fn assert_refused_subscriber_error(url: &str, db_path: &Path) {
+    let mut bad_sub_cfg = SyncSubscriberConfig::new(
+        url,
+        SyncSubscriberAuth::bearer("bad_token_0123456789abcdef012345"),
+        db_path.into(),
+        "dev-bad-sub",
+        "Bad Sub",
+        DeviceRole::Full,
+    );
+    (
+        bad_sub_cfg.reconnect_min,
+        bad_sub_cfg.reconnect_max,
+        bad_sub_cfg.poll_interval,
+    ) = (ms(40), ms(120), ms(15));
+    let mut bad_sub = SyncSubscriber::start(bad_sub_cfg).expect("start bad sub");
+    wait_until("bad sub error", || bad_sub.last_error().is_some());
+    let sub_err = bad_sub.last_error().expect("sub err");
+    assert!(
+        sub_err.contains("401"),
+        "expected 401 in subscriber error, got: {sub_err}"
+    );
+    assert!(!bad_sub.is_online());
+    assert!(bad_sub.shutdown(ms(2_000)));
+}
+
+fn assert_refused_publisher_error(url: &str, redeemed: &str) {
+    let mut wrong_pub_cfg = SyncPublisherConfig::new(url, redeemed, "dev-home", "wrong-node", "Wrong");
+    (
+        wrong_pub_cfg.reconnect_min,
+        wrong_pub_cfg.reconnect_max,
+        wrong_pub_cfg.poll_interval,
+    ) = (ms(40), ms(120), ms(15));
+    let mut wrong_pub = SyncPublisher::start(wrong_pub_cfg).expect("start wrong pub");
+    wait_until("wrong pub error", || wrong_pub.last_error().is_some());
+    let pub_err = wrong_pub.last_error().expect("pub err");
+    assert!(
+        pub_err.contains("identity_mismatch"),
+        "expected identity_mismatch in publisher error, got: {pub_err}"
+    );
+    assert!(!wrong_pub.is_online());
+    assert!(wrong_pub.shutdown(ms(2_000)));
+}

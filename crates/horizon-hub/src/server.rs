@@ -335,7 +335,7 @@ pub(crate) fn dispatch_pending_inputs_to_node(st: &mut HubState, node_id: &str, 
 pub(crate) fn deliver_status_to_device(st: &mut HubState, status: &InputStatus) {
     let mut delivered = false;
     for slot in st.sessions.values_mut() {
-        if slot.device_id == status.device_id {
+        if slot.device_id == status.device_id && slot.node_id.is_none() {
             slot.push_control(EnvelopePayload::InputStatus(status.clone()));
             delivered = true;
         }

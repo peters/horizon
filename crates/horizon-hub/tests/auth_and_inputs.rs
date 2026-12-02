@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use horizon_hub::{
     DEVICE_TOKEN_HEADER, HubConfig, HubError, HubStore, MAX_AUTH_FAILURES_PER_WINDOW, build_bearer_ws_request,
-    build_pairing_ws_request, start_hub, unix_now_ms, ws_transport_config,
+    build_pairing_ws_request, build_pairing_ws_request_with_node, start_hub, unix_now_ms, ws_transport_config,
 };
 use horizon_sync_protocol::{
     Attention, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello, InputOutcome, InputStatus,
@@ -490,4 +490,173 @@ fn drain_mirror_until(ws: &mut WebSocket<TcpStream>, mirror: &mut PanelMirrorSta
         (mirror.epoch(), mirror.tail_line_no(), mirror.known_screen_rev()),
         (epoch, tail, rev)
     );
+}
+
+#[test]
+fn pairing_code_binds_requested_node_id_and_allows_dual_sessions_with_isolation() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_hub(&fast_hub_config(tmp.path().join("hub.sqlite"))).expect("start hub");
+    let url = format!("ws://{}/sync", hub.local_addr());
+
+    let pair_full = hub
+        .with_store(|s| s.create_pairing_code(DeviceRole::Full, "", 60_000, unix_now_ms()))
+        .expect("pair full");
+    let req = build_pairing_ws_request_with_node(&url, &pair_full.pairing_code, "dev-dual", "Dual Box", "dual-node")
+        .expect("pair req");
+    let stream = TcpStream::connect(hub.local_addr()).expect("tcp");
+    stream.set_read_timeout(Some(Duration::from_millis(40))).expect("to");
+    let (mut subscriber_ws, resp) = client_with_config(req, stream, Some(ws_transport_config())).expect("redeem dual");
+    let dual_tok = resp
+        .headers()
+        .get(DEVICE_TOKEN_HEADER)
+        .expect("token header")
+        .to_str()
+        .expect("utf8")
+        .to_string();
+
+    let hello_sub = Hello {
+        protocol_version: PROTOCOL_VERSION,
+        device_id: "dev-dual".into(),
+        display_name: "Dual Box".into(),
+        role: DeviceRole::Full as i32,
+        ..Default::default()
+    };
+    send_payload(&mut subscriber_ws, EnvelopePayload::Hello(hello_sub));
+    assert_recv(&mut subscriber_ws, |p| matches!(p, EnvelopePayload::Welcome(_)));
+
+    // Same bearer token and device_id can concurrently open the publisher session for dual-node.
+    let mut publisher_ws = connect_peer(hub.local_addr(), &dual_tok, "dev-dual", DeviceRole::Full, "dual-node");
+    let pub_msg = NodePublish {
+        node_id: "dual-node".into(),
+        catalog_rev: 1,
+        workspaces: vec![WorkspaceSummary {
+            node_id: "dual-node".into(),
+            workspace_id: "ws-d".into(),
+            name: "Dual".into(),
+            ..Default::default()
+        }],
+        panels: vec![PanelSummary {
+            node_id: "dual-node".into(),
+            panel_id: "pd-1".into(),
+            workspace_id: "ws-d".into(),
+            title: "pd-1".into(),
+            ..Default::default()
+        }],
+    };
+    send_payload(&mut publisher_ws, EnvelopePayload::NodePublish(pub_msg));
+    assert_recv(
+        &mut subscriber_ws,
+        |p| matches!(p, EnvelopePayload::BoardSummary(b) if b.nodes.iter().any(|n| n.node_id == "dual-node" && n.online)),
+    );
+
+    // Spoofing another node_id with dev-dual's token is rejected with identity_mismatch.
+    let spoof_req = build_bearer_ws_request(&url, &dual_tok).expect("spoof req");
+    let spoof_tcp = TcpStream::connect(hub.local_addr()).expect("tcp");
+    spoof_tcp.set_read_timeout(Some(Duration::from_millis(40))).expect("to");
+    let (mut ws_spoof, _) = client_with_config(spoof_req, spoof_tcp, Some(ws_transport_config())).expect("ws");
+    let bad_hello = Hello {
+        protocol_version: PROTOCOL_VERSION,
+        device_id: "dev-dual".into(),
+        role: DeviceRole::Full as i32,
+        node_id: "other-node".into(),
+        ..Default::default()
+    };
+    send_payload(&mut ws_spoof, EnvelopePayload::Hello(bad_hello));
+    assert_recv(
+        &mut ws_spoof,
+        |p| matches!(p, EnvelopePayload::Error(e) if e.fatal && e.code == "identity_mismatch"),
+    );
+
+    let mut reconnected_sub = verify_dual_session_status_delivery(&hub, subscriber_ws, &mut publisher_ws, &dual_tok);
+    verify_pairing_node_id_conflicts_and_revocation(&hub, &url, &mut publisher_ws, &mut reconnected_sub);
+}
+
+fn verify_dual_session_status_delivery(
+    hub: &horizon_hub::HubHandle,
+    mut subscriber_ws: WebSocket<TcpStream>,
+    publisher_ws: &mut WebSocket<TcpStream>,
+    dual_tok: &str,
+) -> WebSocket<TcpStream> {
+    let tok_target = issue(hub, "dev-target", DeviceRole::Full, "node-a");
+    let mut ws_target = connect_peer(hub.local_addr(), &tok_target, "dev-target", DeviceRole::Full, "node-a");
+    publish_prompt_panel(&mut ws_target);
+    let inp = make_input("dev-dual", 1, 5_000, ClientInputPayload::RawBytes(b"hi\n".to_vec()));
+    send_payload(&mut subscriber_ws, EnvelopePayload::ClientInput(inp));
+    assert_recv(
+        &mut ws_target,
+        |p| matches!(p, EnvelopePayload::ClientInput(c) if c.device_id == "dev-dual" && c.input_seq == 1),
+    );
+    let _ = subscriber_ws.get_ref().shutdown(Shutdown::Both);
+    drop(subscriber_ws);
+    std::thread::sleep(Duration::from_millis(50));
+
+    let delivered = InputStatus {
+        device_id: "dev-dual".into(),
+        input_seq: 1,
+        outcome: InputOutcome::Delivered as i32,
+        detail: String::new(),
+    };
+    send_payload(&mut ws_target, EnvelopePayload::InputStatus(delivered));
+    assert!(
+        recv_until(publisher_ws, Duration::from_millis(80), |p| matches!(
+            p,
+            EnvelopePayload::InputStatus(_)
+        ))
+        .is_none()
+    );
+    let mut reconnected_sub = connect_peer(hub.local_addr(), dual_tok, "dev-dual", DeviceRole::Full, "");
+    assert_status(&mut reconnected_sub, 1, InputOutcome::Delivered);
+    reconnected_sub
+}
+
+fn verify_pairing_node_id_conflicts_and_revocation(
+    hub: &horizon_hub::HubHandle,
+    url: &str,
+    publisher_ws: &mut WebSocket<TcpStream>,
+    reconnected_sub: &mut WebSocket<TcpStream>,
+) {
+    // Conflicting X-Horizon-Node-Id is rejected without consuming the pairing code.
+    let pair_other = hub
+        .with_store(|s| s.create_pairing_code(DeviceRole::Full, "", 60_000, unix_now_ms()))
+        .expect("pair other");
+    let conflict_req =
+        build_pairing_ws_request_with_node(url, &pair_other.pairing_code, "dev-stealer", "Stealer", "dual-node")
+            .expect("conflict req");
+    assert_eq!(http_rejection_code(hub.local_addr(), conflict_req), Some(401));
+    let free_req =
+        build_pairing_ws_request_with_node(url, &pair_other.pairing_code, "dev-stealer", "Stealer", "free-node")
+            .expect("free req");
+    let (_ws_free, free_resp) =
+        client_with_config(free_req, TcpStream::connect(hub.local_addr()).expect("tcp"), None).expect("free ok");
+    assert!(free_resp.headers().contains_key(DEVICE_TOKEN_HEADER));
+
+    // Pre-bound pairing code rejects mismatched X-Horizon-Node-Id and accepts matching one.
+    let pair_fixed = hub
+        .with_store(|s| s.create_pairing_code(DeviceRole::Full, "fixed-node", 60_000, unix_now_ms()))
+        .expect("pair fixed");
+    let wrong_req =
+        build_pairing_ws_request_with_node(url, &pair_fixed.pairing_code, "dev-fixed", "Fixed", "wrong-node")
+            .expect("wrong req");
+    assert_eq!(http_rejection_code(hub.local_addr(), wrong_req), Some(401));
+    let match_req =
+        build_pairing_ws_request_with_node(url, &pair_fixed.pairing_code, "dev-fixed", "Fixed", "fixed-node")
+            .expect("match req");
+    let (_ws_fixed, fixed_resp) =
+        client_with_config(match_req, TcpStream::connect(hub.local_addr()).expect("tcp"), None).expect("fixed ok");
+    assert!(fixed_resp.headers().contains_key(DEVICE_TOKEN_HEADER));
+
+    // ViewAndApprove pairing code rejects non-empty X-Horizon-Node-Id.
+    let pair_view = hub
+        .with_store(|s| s.create_pairing_code(DeviceRole::ViewAndApprove, "", 60_000, unix_now_ms()))
+        .expect("pair view");
+    let view_node_req =
+        build_pairing_ws_request_with_node(url, &pair_view.pairing_code, "dev-view-bad", "Viewer", "view-node")
+            .expect("view req");
+    assert_eq!(http_rejection_code(hub.local_addr(), view_node_req), Some(401));
+
+    // Revoking dev-dual disconnects both its publisher and subscriber sessions.
+    assert!(hub.revoke_device("dev-dual").expect("revoke"));
+    std::thread::sleep(Duration::from_millis(60));
+    assert!(recv_until(publisher_ws, Duration::from_millis(250), |_| false).is_none());
+    assert!(recv_until(reconnected_sub, Duration::from_millis(250), |_| false).is_none());
 }
