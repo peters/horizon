@@ -26,11 +26,7 @@ pub(crate) use presets::{
     insert_missing_kilo_presets, insert_missing_opencode_presets, insert_missing_pi_presets, migrate_agy_presets,
 };
 pub use remote_hosts::RemoteHostsConfig;
-pub use sync::{
-    SyncConfig, SyncNodeStatusRow, SyncRole, SyncTokenKind, collect_input_failure_notice, compute_visible_sync_panels,
-    delete_sync_token, from_sync_panel_kind, node_status_rows, origin_chip_label, read_sync_token,
-    should_request_scrollback_page, to_sync_attention, to_sync_panel_kind, write_sync_token,
-};
+pub use sync::SyncConfig;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Config {

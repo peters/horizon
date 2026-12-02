@@ -176,9 +176,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `SyncMirrorHandle` for PTY-less remote mirror terminals that converge from
   `PanelMirrorState` and forward `RawBytes` input through a registered sink.
 - `config/sync.rs` owns `SyncConfig` (default `enabled: false`), `SyncRole`, URL
-  and identifier validation, and private `0600` bearer-token file helpers
-  (`read_sync_token`, `write_sync_token`, `delete_sync_token`) kept separate from
-  `settings.sqlite`.
+  and identifier validation, and private `0600` bearer-token file helpers on
+  `Config` (`read_sync_token`, `write_sync_token`, `delete_sync_token`) kept
+  separate from `settings.sqlite`.
 - `sync.rs` owns `SyncPublisherConfig`, `SyncSubscriberConfig`,
   `SyncSubscriberAuth`, `SyncNodeCatalog`, the non-blocking `SyncPublisher`
   handle, `socket2` keepalive WebSocket handshakes, and jittered exponential

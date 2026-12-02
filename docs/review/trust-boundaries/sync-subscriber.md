@@ -1,11 +1,12 @@
 ---
-applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/cache.rs,crates/horizon-core/src/sync/subscriber.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/cache.rs,crates/horizon-core/src/sync/subscriber.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**"
 ---
 
 # Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
 
-The `horizon-core` sync configuration and subscriber modules
-(`crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/sync.rs`,
+The `horizon-core` sync configuration, runtime-state persistence, and subscriber
+modules (`crates/horizon-core/src/config/sync.rs`,
+`crates/horizon-core/src/runtime_state.rs`, `crates/horizon-core/src/sync.rs`,
 `crates/horizon-core/src/sync/cache.rs`, and
 `crates/horizon-core/src/sync/subscriber.rs`),
 `crates/horizon-core/src/terminal/mirror.rs`, and the feature-flagged UI
@@ -81,17 +82,23 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   settings to `settings.sqlite`. Pairing codes stay in `Zeroizing<String>` draft
   buffers and are cleared on submission; redeemed bearer tokens are written only
   to `<horizon_root>/sync-bearer-token` (or `<horizon_root>/sync-node-token`) via
-  `write_sync_token` (`create_new` `0600` temp file, `sync_all`, atomic rename,
-  and symlink/mode checks in `read_sync_token`) on the `horizon-sync-ctrl`
-  background thread, never to `settings.sqlite` or `runtime_state.yaml`.
-  `SyncController` runs `SyncPublisher::start`, `SyncSubscriber::start`, token file
-  reads/writes/deletes, and worker `shutdown` on `horizon-sync-ctrl` with
-  generation tags so stale worker completions are discarded without blocking a UI
-  frame. Remote panels are created with `panel.transient = true` so they are
-  excluded from `RuntimeState` persistence, local `SyncNodeCatalog` publication,
-  and agent thread continuation, and local or hub input rejections (`Expired`,
-  `PromptStale`, `RoleDenied`, `TargetMissing`, outbox full) surface as explicit
-  dismissible notices.
+  `Config::write_sync_token` (`create_new` `0600` temp file, `sync_all`, atomic
+  rename, and symlink/mode checks in `Config::read_sync_token`) on the
+  `horizon-sync-ctrl` background thread, never to `settings.sqlite` or
+  `runtime_state.yaml`. `SyncController` runs `SyncPublisher::start`,
+  `SyncSubscriber::start`, token file reads/writes/deletes, and worker `shutdown`
+  on `horizon-sync-ctrl` with generation tags so stale worker completions are
+  discarded without blocking a UI frame. Remote panels are created with
+  `panel.transient = true` so `RuntimeState::from_board_with_detached_workspaces`
+  excludes transient panels, workspaces whose panels are all transient, and
+  transient `active_workspace_local_id`, `focused_panel_local_id`, and
+  `detached_workspaces` references on autosave or unclean exit, while
+  `SyncController::reap_closed` records closed mirrors in `dismissed` and removes
+  empty sync workspaces regardless of which UI surface closed the panel. Transient
+  mirrors are also excluded from local `SyncNodeCatalog` publication and agent
+  thread continuation, and local or hub input rejections (`Expired`, `PromptStale`,
+  `RoleDenied`, `TargetMissing`, outbox full) surface as explicit dismissible
+  notices.
 
 ## What the guarantees do not cover
 

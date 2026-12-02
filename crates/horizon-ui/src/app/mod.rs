@@ -461,7 +461,7 @@ impl HorizonApp {
             Self::render_root_viewport_stabilizing_overlay(ctx);
         }
         let render_done = Instant::now();
-        let active_frame = had_panel_output || sync_activity;
+        let active_frame = had_panel_output || sync_activity || self.sync.reap_closed(&mut self.board);
         self.finalize_frame(ctx, active_frame, workspace_count_before, panel_count_before);
         // Last, after every phase that can move or hide a panel this frame.
         self.restamp_browser_manifests_for_placement();

@@ -453,11 +453,13 @@ guarantee that the code gives, and what the code does not guarantee.
     `Terminal::spawn_synced_mirror` runs with no PTY (`event_sender: None`,
     `child_pid: None`), clamped grid dimensions, and `MODE_RESET` resets before
     `ansi::Processor` renders SGR-sanitized lines; `SyncConfig` defaults to
-    `enabled: false`, `read_sync_token` / `write_sync_token` keep bearer tokens
-    in `0600` non-symlink files outside `settings.sqlite` and
+    `enabled: false`, `Config::read_sync_token` / `Config::write_sync_token` keep
+    bearer tokens in `0600` non-symlink files outside `settings.sqlite` and
     `runtime_state.yaml`, `SyncController` runs start/stop/token I/O on
     `horizon-sync-ctrl` off the UI thread, and mirror panels set
-    `panel.transient = true` with visible notices for rejected inputs.
+    `panel.transient = true` while `RuntimeState::from_board_with_detached_workspaces`
+    excludes transient-only mirror workspaces and `SyncController::reap_closed`
+    prunes empty sync workspaces and surfaces rejected inputs.
   - Does not guarantee: built-in `wss://` TLS without an external tunnel,
     isolation against another local process of the same OS user, or authenticity
     beyond what the configured hub publishes.
