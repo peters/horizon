@@ -22,8 +22,8 @@ use zeroize::Zeroizing;
 use super::browser::{SyncBrowserMirrorHandle, WeakBrowserMirrorHandle, decode_browser_frame_rgb};
 use super::cache::{DismissedOp, MAX_DISMISSED_PANELS, prepare_input};
 use super::{
-    PubResult, SyncError, SyncInputRecord, SyncMirrorHandle, SyncSubscriberCache, SyncSubscriberConfig, connect_sub_ws,
-    next_backoff_delay, send_payload,
+    PubResult, SyncError, SyncInputRecord, SyncMirrorHandle, SyncPromptAction, SyncSubscriberCache,
+    SyncSubscriberConfig, connect_sub_ws, next_backoff_delay, send_payload,
 };
 use crate::current_unix_millis;
 use crate::terminal::WeakMirrorHandle;
@@ -91,6 +91,11 @@ impl SyncSubscriber {
         let b = std::thread::Builder::new().name("horizon-sync-sub".into());
         let spawn = move || run_subscriber_worker(config, cache, &bg);
         Ok(Self(shared, Some(b.spawn(spawn)?)))
+    }
+
+    #[must_use]
+    pub fn role(&self) -> DeviceRole {
+        self.0.0.1
     }
 
     #[must_use]
@@ -229,6 +234,17 @@ impl SyncSubscriber {
             &self.0,
             (target_node_id, ""),
             ClientInputPayload::BoardAction(action),
+            DEFAULT_INPUT_TTL_MS,
+        )
+    }
+
+    /// # Errors
+    /// Returns [`SyncError`] when validation, role authorization, or outbox capacity fails.
+    pub fn send_prompt_action(&self, node_id: &str, panel_id: &str, action: SyncPromptAction) -> PubResult<u64> {
+        enqueue_mem(
+            &self.0,
+            (node_id, panel_id),
+            ClientInputPayload::PromptAction(action),
             DEFAULT_INPUT_TTL_MS,
         )
     }

@@ -35,6 +35,8 @@ pub(super) struct PointerSupport<'a> {
     pub visible_cols: u16,
     pub primary_selection: &'a PrimarySelection,
     pub selection_drag: &'a mut TerminalSelectionDragState,
+    pub input_blocked: bool,
+    pub input_blocked_triggered: &'a mut bool,
 }
 
 struct PointerContext<'a> {
@@ -51,6 +53,7 @@ struct PointerContext<'a> {
     primary_selection: &'a PrimarySelection,
     ui_ctx: egui::Context,
     frame_time: f64,
+    input_blocked: bool,
 }
 
 pub(super) fn handle_terminal_pointer_input(
@@ -67,6 +70,8 @@ pub(super) fn handle_terminal_pointer_input(
         visible_cols,
         primary_selection,
         selection_drag,
+        input_blocked,
+        input_blocked_triggered,
     } = support;
     if interaction.body.clicked() {
         interaction.body.request_focus();
@@ -125,6 +130,7 @@ pub(super) fn handle_terminal_pointer_input(
         primary_selection,
         ui_ctx: ui.ctx().clone(),
         frame_time: ui.input(|input| input.time),
+        input_blocked,
     };
     let selection_drag_threshold = ui.ctx().options(|options| options.input_options.max_click_dist);
 
@@ -135,6 +141,7 @@ pub(super) fn handle_terminal_pointer_input(
         &frame_events,
         selection_drag,
         selection_drag_threshold,
+        input_blocked_triggered,
     );
     let local_scrollback_changed = handle_pointer_events(
         &events,
@@ -153,9 +160,12 @@ pub(super) fn handle_terminal_pointer_input(
     );
 
     handle_scrollbar_drag(ui, panel, interaction, visible_rows);
+    update_hyperlink_hover_cursor(ui, panel, &pointer_context);
+}
 
+fn update_hyperlink_hover_cursor(ui: &egui::Ui, panel: &Panel, pointer: &PointerContext<'_>) {
     // OSC 8 hyperlinks are plain-clickable; URLs and paths still need Ctrl/Cmd.
-    if let Some(point) = pointer_context.hovered_point
+    if let Some(point) = pointer.hovered_point
         && let Some(terminal) = panel.terminal()
     {
         let modifiers = ui.input(|input| input.modifiers);
@@ -328,7 +338,7 @@ fn handle_pointer_events(
                         point,
                     )
                 {
-                    local_scrollback_changed |= apply_wheel_action(panel, action);
+                    local_scrollback_changed |= apply_wheel_action(panel, action, pointer.input_blocked);
                 }
             }
             _ => {}
@@ -337,10 +347,10 @@ fn handle_pointer_events(
     local_scrollback_changed
 }
 
-fn apply_wheel_action(panel: &mut Panel, action: input::WheelAction) -> bool {
+fn apply_wheel_action(panel: &mut Panel, action: input::WheelAction, input_blocked: bool) -> bool {
     match action {
         input::WheelAction::Pty(bytes) => {
-            if !bytes.is_empty() {
+            if !input_blocked && !bytes.is_empty() {
                 panel.write_input(&bytes);
             }
             false
@@ -367,6 +377,9 @@ fn finish_captured_primary_gesture(
     else {
         return;
     };
+    if pointer.input_blocked {
+        return;
+    }
     let body = pointer.interaction.layout.body;
     if let Some(point) = grid_point_from_position(
         body,
@@ -390,6 +403,9 @@ fn handle_pointer_motion(
     modifiers: egui::Modifiers,
     event_index: usize,
 ) {
+    if pointer.input_blocked {
+        return;
+    }
     let frame = pointer.ui_ctx.cumulative_frame_nr();
     if suppress_unowned_primary_motion(selection_drag, panel.id, pointer_buttons, frame, event_index) {
         return;
@@ -494,6 +510,7 @@ fn handle_terminal_body_pointer_actions(
     frame_events: &PointerFrameEvents,
     selection_drag: &mut TerminalSelectionDragState,
     selection_drag_threshold: f32,
+    input_blocked_triggered: &mut bool,
 ) -> SelectionFrameOutcome {
     let mut outcome = SelectionFrameOutcome::default();
     let body_pointer_pos = pointer
@@ -506,9 +523,13 @@ fn handle_terminal_body_pointer_actions(
         && !pty_mouse_reporting_enabled(pointer.terminal_mode, pointer.current_modifiers)
         && should_request_primary_paste(PointerButton::Middle, true, pointer.current_modifiers)
     {
-        pointer
-            .primary_selection
-            .request_paste(panel.id, pointer.ui_ctx.clone());
+        if pointer.input_blocked {
+            *input_blocked_triggered = true;
+        } else {
+            pointer
+                .primary_selection
+                .request_paste(panel.id, pointer.ui_ctx.clone());
+        }
         return outcome;
     }
 
@@ -652,7 +673,8 @@ fn handle_pointer_button(
 
     if pointer_button_starts_local_selection(pointer.terminal_mode, button, pressed, modifiers) {
         start_local_selection_at(panel, pointer, pos);
-    } else if pointer_button_routes_to_pty_mouse(pointer.terminal_mode, button, modifiers)
+    } else if !pointer.input_blocked
+        && pointer_button_routes_to_pty_mouse(pointer.terminal_mode, button, modifiers)
         && let Some(point) = grid_point_from_position(
             pointer.interaction.layout.body,
             pos,

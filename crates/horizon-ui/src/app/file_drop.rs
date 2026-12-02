@@ -306,6 +306,10 @@ impl HorizonApp {
     }
 
     pub(super) fn paste_native_text_into_terminal(&mut self, panel_id: PanelId, payload: &str, focus: bool) -> bool {
+        if self.sync.is_mirror_input_blocked(panel_id) {
+            self.sync.show_view_and_approve_notice();
+            return false;
+        }
         let did_paste = {
             let Some(panel) = self.board.panel_mut(panel_id) else {
                 return false;

@@ -1,13 +1,16 @@
 use egui::{Pos2, Rect, Vec2};
 use horizon_core::agent_work::{BlockedCause, TurnLedger, TurnState};
 use horizon_core::sync::{
-    SyncAttention, SyncBoardSummary, SyncDeviceRole, SyncNodeSummary, SyncPanelKind, SyncPanelSummary, SyncSubscriber,
-    SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
+    SyncAttention, SyncBoardSummary, SyncDeviceRole, SyncNodeSummary, SyncPanelKind, SyncPanelSummary,
+    SyncPromptAction, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
 };
 use horizon_core::{Attention, Panel, PanelContent, PanelId, PanelKind, Terminal, ThreadGroupKind, ThreadTarget};
 
+use super::VIEW_AND_APPROVE_NOTICE;
 use crate::app::HorizonApp;
 use crate::app::test_support::test_app;
+use crate::primary_selection::PrimarySelectionPaste;
+use crate::test_egui::DiscardTextures;
 
 fn start_test_subscriber(tmp: &tempfile::TempDir, name: &str, role: SyncDeviceRole) -> SyncSubscriber {
     let auth = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
@@ -416,4 +419,167 @@ fn detached_mirror_workspace_tracks_visibility_reaps_close_and_checks_casting() 
     app.prune_stale_detached_sync_workspaces();
     assert!(app.board.workspace(ws_id).is_none());
     assert!(!app.detached_workspaces.contains_key(&ws_local));
+}
+
+#[test]
+fn view_and_approve_mirror_blocks_terminal_input_with_notice_while_allowing_prompt_actions() {
+    let ctx = egui::Context::default();
+    let (tmp, mut app) = test_app();
+    app.sync.pub_sub.1 = Some(start_test_subscriber(
+        &tmp,
+        "sub-view-approve",
+        SyncDeviceRole::ViewAndApprove,
+    ));
+    let mut p = remote_panel(
+        "studio",
+        "ws-1",
+        "p-agent",
+        "Claude",
+        SyncPanelKind::Claude,
+        SyncAttention::NeedsYou,
+        1_700_000_000,
+    );
+    p.active_prompt_id = "prompt-approve-99".into();
+    p.active_prompt_label = "Approve agent action?".into();
+    let sum = summary_with_panels(vec![p], 1);
+    let wake = app.output_wake.clone();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+
+    let mir_id = app
+        .sync
+        .panels
+        .get(&("studio".into(), "p-agent".into()))
+        .expect("mir")
+        .0;
+    assert!(app.sync.is_mirror_input_blocked(mir_id));
+
+    assert!(!app.paste_native_text_into_terminal(mir_id, "echo nope", false));
+    assert_eq!(
+        app.sync.notice.as_ref().map(|(msg, _)| msg.as_str()),
+        Some(VIEW_AND_APPROVE_NOTICE)
+    );
+    app.sync.notice = None;
+    app.deliver_primary_paste(&PrimarySelectionPaste {
+        panel_id: mir_id,
+        text: "middle paste".into(),
+    });
+    assert_eq!(
+        app.sync.notice.as_ref().map(|(msg, _)| msg.as_str()),
+        Some(VIEW_AND_APPROVE_NOTICE)
+    );
+
+    let _ = ctx
+        .run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = app.render_sync_prompt_bar(ui, mir_id, true);
+            });
+        })
+        .discard_textures();
+    app.dispatch_sync_prompt_action(
+        "studio",
+        "p-agent",
+        SyncPromptAction::approve("prompt-approve-99"),
+        &ctx,
+    );
+    let recs = app.sync.pub_sub.1.as_ref().expect("sub").input_records();
+    assert_eq!(recs.len(), 1);
+    assert_eq!(
+        (recs[0].target_node_id.as_str(), recs[0].target_panel_id.as_str()),
+        ("studio", "p-agent")
+    );
+}
+
+fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::epaint::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+        egui::epaint::Shape::Vec(children) => {
+            for child in children {
+                collect_shape_texts(child, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn render_prompt_bar_texts(app: &mut HorizonApp, panel_id: PanelId) -> Vec<String> {
+    let ctx = egui::Context::default();
+    let output = ctx
+        .run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = app.render_sync_prompt_bar(ui, panel_id, true);
+            });
+        })
+        .discard_textures();
+    let mut texts = Vec::new();
+    for clipped in &output.shapes {
+        collect_shape_texts(&clipped.shape, &mut texts);
+    }
+    texts
+}
+
+#[test]
+fn prompt_bar_shows_approve_reject_only_for_permission_prompts_and_keeps_reply_for_all() {
+    use horizon_core::{SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION};
+
+    let (tmp, mut app) = test_app();
+    app.sync.pub_sub.1 = Some(start_test_subscriber(
+        &tmp,
+        "sub-prompt-bar",
+        SyncDeviceRole::ViewAndApprove,
+    ));
+    let wake = app.output_wake.clone();
+
+    let mut p = remote_panel(
+        "studio",
+        "ws-1",
+        "p-agent",
+        "Claude",
+        SyncPanelKind::Claude,
+        SyncAttention::NeedsYou,
+        1_700_000_001,
+    );
+    p.active_prompt_id = "prompt:p-agent:1".into();
+    p.active_prompt_label = SYNC_PROMPT_LABEL_PERMISSION.into();
+    let sum_perm = summary_with_panels(vec![p.clone()], 1);
+    assert!(
+        app.sync
+            .reconcile(&app.template_config, &sum_perm, &mut app.board, &wake)
+    );
+    let mir_id = app
+        .sync
+        .panels
+        .get(&("studio".into(), "p-agent".into()))
+        .expect("mir")
+        .0;
+
+    let perm_texts = render_prompt_bar_texts(&mut app, mir_id);
+    assert!(perm_texts.iter().any(|t| t == "Approve"));
+    assert!(perm_texts.iter().any(|t| t == "Reject"));
+    assert!(perm_texts.iter().any(|t| t == "Send"));
+
+    // Question prompt omits Approve/Reject and keeps Reply + Send.
+    p.active_prompt_id = "prompt:p-agent:2".into();
+    p.active_prompt_label = SYNC_PROMPT_LABEL_QUESTION.into();
+    let sum_question = summary_with_panels(vec![p.clone()], 2);
+    assert!(
+        app.sync
+            .reconcile(&app.template_config, &sum_question, &mut app.board, &wake)
+    );
+    let question_texts = render_prompt_bar_texts(&mut app, mir_id);
+    assert!(!question_texts.iter().any(|t| t == "Approve"));
+    assert!(!question_texts.iter().any(|t| t == "Reject"));
+    assert!(question_texts.iter().any(|t| t == "Send"));
+
+    // Generic input prompt (cause == None) also omits Approve/Reject and keeps Reply + Send.
+    p.active_prompt_id = "prompt:p-agent:3".into();
+    p.active_prompt_label = SYNC_PROMPT_LABEL_INPUT.into();
+    let sum_generic = summary_with_panels(vec![p], 3);
+    assert!(
+        app.sync
+            .reconcile(&app.template_config, &sum_generic, &mut app.board, &wake)
+    );
+    let generic_texts = render_prompt_bar_texts(&mut app, mir_id);
+    assert!(!generic_texts.iter().any(|t| t == "Approve"));
+    assert!(!generic_texts.iter().any(|t| t == "Reject"));
+    assert!(generic_texts.iter().any(|t| t == "Send"));
 }

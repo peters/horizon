@@ -102,7 +102,7 @@ The statuses below are from `main` at `a1cf3ba84` and this change, 2026-12-02.
 | SYNC-25 | A new terminal that the person makes on the away device is a panel on the home workstation. | `RIG-09` | Pass |
 | SYNC-26 | The person can close, rename and move a home panel or a home workspace from the away device. | `RIG-17` | Pass |
 | SYNC-27 | The person can open a panel on a home machine from the away device. The away device needs no access of its own. | `RIG-16` | Pass |
-| SYNC-28 | A device with the **View & approve** role cannot send terminal input. It can answer an active prompt. | None | Not tested |
+| SYNC-28 | A device with the **View & approve** role cannot send terminal input. It can answer an active prompt. | [`SYNC-UI-12`](../testing/procedures/sync-ui-v2.md) | Pass |
 
 ### Lifecycle
 
