@@ -1,6 +1,6 @@
 ---
 procedure: sync-ui-v2
-feature: Sync v2 toolbar popover, pairing, zero-idle startup, and mirror panels
+feature: Sync v2 toolbar popover, pairing, v13-to-v14 store upgrade, zero-idle startup, and mirror panels
 platforms: [linux, macos]
 cost: none
 destructive: no
@@ -12,11 +12,11 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure proves that Sync v2 shows the toolbar **Sync** control by default while spawning zero sync worker threads or disk files when `sync.hub_url` is empty, pairs a Horizon desktop window with `horizon-hub` through a single-use pairing code, shows per-node online and offline status in the **Device Sync** popover, renders live remote panels with an `On <device>` header chip, and preserves cached terminal output when a remote node disconnects.
+This procedure proves that Sync v2 shows the toolbar **Sync** control by default on fresh homes and upgraded `v13` `settings.sqlite` stores while preserving configured or `v14` opt-outs, spawns zero sync worker threads or disk files when `sync.hub_url` is empty, pairs a Horizon desktop window with `horizon-hub` through a single-use pairing code, shows per-node online and offline status in the **Device Sync** popover, renders live remote panels with an `On <device>` header chip, and preserves cached terminal output when a remote node disconnects.
 
 ## 2. Applicability
 
-- Candidate: builds that include `crates/horizon-core/src/config/sync.rs` and `crates/horizon-ui/src/app/sync.rs`.
+- Candidate: builds that include `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/config_migration.rs`, and `crates/horizon-ui/src/app/sync.rs`.
 - Platforms: Linux (isolated `Xvfb` desktop) and macOS.
 - Related procedure: `docs/testing/procedures/sync-v2-qualification.md` covers `300 ms` RTT, `2%` loss, and `5 s` blackout qualification plus Hub deployment scripts.
 
@@ -26,9 +26,9 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
 ## 4. Equipment and preconditions
 
-- Built `horizon` (`horizon-ui`) and `horizon-hub` binaries from the candidate commit.
+- Built `horizon` (`horizon-ui`) and `horizon-hub` binaries from the candidate commit, plus `sqlite3`.
 - On Linux headless hosts: `Xvfb`, `openbox` (or equivalent window manager), `xdotool`, and `ffmpeg`.
-- Isolated home directories under `/tmp` (`pub-home` and `ui-home`) with synthetic terminal output only.
+- Isolated home directories under `/tmp` (`pub-home`, `ui-home`, and `v13-home`) with synthetic terminal output only.
 
 ## 5. Setup
 
@@ -77,16 +77,60 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
    Result: The mirror panel titlebar chip updates to `On studio-box · Offline`, the **Sync** popover updates `studio-box` to `Offline · 1 panel`, and the previously rendered terminal lines remain readable in the mirror panel.
 
+### 6.5 `SYNC-UI-05` — Upgrade from a `v13` store
+
+1. Create an isolated store in `/tmp/hz-sync-smoke/v13-home/.horizon/settings.sqlite` (either by starting a pre-migration `v13` build in `HOME=/tmp/hz-sync-smoke/v13-home` and saving one setting, or by importing a minimal `config.yaml` once with the candidate binary and stopping `horizon`), then set `settings.sqlite` to the untouched `v13` `sync` row:
+
+   ```bash
+   mkdir -p /tmp/hz-sync-smoke/v13-home/.horizon
+   printf 'version: 14\nappearance:\n  theme: dark\n' >/tmp/hz-sync-smoke/v13-home/.horizon/config.yaml
+   # Start candidate horizon --ephemeral once in HOME=/tmp/hz-sync-smoke/v13-home so it creates settings.sqlite, then stop it.
+   sqlite3 /tmp/hz-sync-smoke/v13-home/.horizon/settings.sqlite <<'SQL'
+   UPDATE settings SET data = '13' WHERE section = 'version';
+   UPDATE settings SET data = '{"enabled":false,"hub_url":"","node_id":"","device_id":"","display_name":"","role":"full","publish_local":true,"subscribe_remote":true}' WHERE section = 'sync';
+   SQL
+   ```
+
+   Start the candidate `horizon --ephemeral` in `HOME=/tmp/hz-sync-smoke/v13-home` with no `HORIZON_SYNC_*` environment variables.
+
+   Result: The root toolbar shows the **Sync** button (clicking it opens **Device Sync**), `sqlite3 /tmp/hz-sync-smoke/v13-home/.horizon/settings.sqlite "SELECT section, data FROM settings WHERE section IN ('version', 'sync') ORDER BY section;"` shows `version|14` and `"enabled":true` in `sync`, `/proc/<pid>/task/*/comm` contains zero `horizon-sync-*` threads, and `/tmp/hz-sync-smoke/v13-home/.horizon` contains zero `sync-*` files. Stop `horizon`.
+
+2. Seed `settings.sqlite` as a `v13` store whose `sync` row has `enabled: false` and a configured `hub_url`:
+
+   ```bash
+   sqlite3 /tmp/hz-sync-smoke/v13-home/.horizon/settings.sqlite <<'SQL'
+   UPDATE settings SET data = '13' WHERE section = 'version';
+   UPDATE settings SET data = '{"enabled":false,"hub_url":"ws://127.0.0.1:18787/sync","node_id":"","device_id":"","display_name":"","role":"full","publish_local":true,"subscribe_remote":true}' WHERE section = 'sync';
+   SQL
+   ```
+
+   Start the candidate `horizon --ephemeral` in `HOME=/tmp/hz-sync-smoke/v13-home` with no `HORIZON_SYNC_*` environment variables.
+
+   Result: `settings.sqlite` migrates `version` to `14` while preserving `"enabled":false` and `"hub_url":"ws://127.0.0.1:18787/sync"` in `sync`, the root toolbar does not show the **Sync** button, and `/proc/<pid>/task/*/comm` contains zero `horizon-sync-*` threads. Stop `horizon`.
+
+3. Set the `v14` store to explicit opt-out (`enabled: false` with empty `hub_url`):
+
+   ```bash
+   sqlite3 /tmp/hz-sync-smoke/v13-home/.horizon/settings.sqlite <<'SQL'
+   UPDATE settings SET data = '14' WHERE section = 'version';
+   UPDATE settings SET data = '{"enabled":false,"hub_url":"","node_id":"","device_id":"","display_name":"","role":"full","publish_local":true,"subscribe_remote":true}' WHERE section = 'sync';
+   SQL
+   ```
+
+   Start the candidate `horizon --ephemeral` in `HOME=/tmp/hz-sync-smoke/v13-home` with no `HORIZON_SYNC_*` environment variables, then stop and restart it once more.
+
+   Result: Across both starts, `settings.sqlite` keeps `version` at `14` and `"enabled":false` in `sync`, the root toolbar does not show the **Sync** button, `/proc/<pid>/task/*/comm` contains zero `horizon-sync-*` threads, and zero `sync-*` files exist in `/tmp/hz-sync-smoke/v13-home/.horizon`.
+
 ## 7. Pass criteria
 
-- Automated tests in `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/config_store/sections.rs`, `crates/horizon-core/tests/sync_netem_qualification.rs`, and `crates/horizon-ui/src/app/sync.rs` pass.
-- Default `SyncConfig` (`enabled = true`, `hub_url = ""`) spawns zero sync threads and creates zero sync files until a Hub URL is configured.
+- Automated tests in `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/config_store/sections.rs`, `crates/horizon-core/tests/sync_netem_qualification.rs`, and `crates/horizon-ui/src/app/sync.rs` pass.
+- Default `SyncConfig` (`enabled = true`, `hub_url = ""`) and upgraded untouched `v13` stores enable the toolbar **Sync** control at `version = 14` while spawning zero `horizon-sync-*` threads and creating zero `sync-*` files until a Hub URL is configured, whereas configured `v13` paused stores and `v14` opt-outs keep `sync.enabled = false`.
 - Redeemed bearer tokens are stored only in `0600` `<horizon_root>/sync-bearer-token` and never in `settings.sqlite` or `runtime_state.yaml`.
-- Tasks `SYNC-UI-01` through `SYNC-UI-04` match all expected results on the frozen candidate binary.
+- Tasks `SYNC-UI-01` through `SYNC-UI-05` match all expected results on the frozen candidate binary.
 
 ## 8. Cleanup
 
-1. Stop both `horizon` processes, `horizon-hub`, `openbox`, and `Xvfb`, then remove `/tmp/hz-sync-smoke`.
+1. Stop all `horizon` processes, `horizon-hub`, `openbox`, and `Xvfb`, then remove `/tmp/hz-sync-smoke`.
 
    Result: No background test processes or temporary sync directories remain.
 

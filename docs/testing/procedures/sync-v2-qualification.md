@@ -14,13 +14,13 @@ owner: peters
 
 This procedure qualifies Horizon Sync v2 end to end for default-enabled rollout:
 
-1. Default startup (`sync.enabled = true`, `sync.hub_url = ""`) shows the toolbar **Sync** control while spawning zero `horizon-sync-*` threads and creating zero `sync-*` files on disk until configured.
+1. Default startup (`sync.enabled = true`, `sync.hub_url = ""`) and `v13 -> v14` store upgrades show the toolbar **Sync** control (while preserving configured or `v14` opt-outs) and spawn zero `horizon-sync-*` threads and create zero `sync-*` files on disk until configured.
 2. Two live PTY publisher nodes, `horizon-hub`, `SyncSubscriber`, and PTY-less mirror terminals maintain 100% scrollback and screen convergence, `< 1 s` post-reconnect catch-up, and `0` lost or duplicated keystrokes across `300 ms` RTT (`150 ms ± 20 ms` each way), `2%` packet loss / retransmit stalls, and `5 s` full link blackouts.
 3. Production deployment scripts (`deploy/horizon-hub/install-hub.sh` and `deploy/horizon-hub/provision-hetzner.sh`) validate inputs and support safe `--dry-run` execution without mutating host or cloud state.
 
 ## 2. Applicability
 
-- Candidate: builds touching `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/sync*`, `crates/horizon-hub/**`, `crates/horizon-ui/src/app/sync*`, `deploy/horizon-hub/**`, or `scripts/qualify-sync-netem.sh`.
+- Candidate: builds touching `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/sync*`, `crates/horizon-hub/**`, `crates/horizon-ui/src/app/sync*`, `deploy/horizon-hub/**`, or `scripts/qualify-sync-netem.sh`.
 - Platforms:
   - Deterministic CI impairment suite + UI smoke: Linux and macOS.
   - Kernel `ip netns` + `tc netem` harness: Linux hosts with `root` / `CAP_NET_ADMIN` and `sch_netem`.
@@ -82,9 +82,9 @@ This procedure qualifies Horizon Sync v2 end to end for default-enabled rollout:
 
    Result: The toolbar renders the **Sync** pill, `/proc/<pid>/task/*/comm` contains zero `horizon-sync-*` threads, and `/tmp/hz-sync-smoke/ui-home/.horizon` contains zero `sync-*` files (both before and after opening the **Device Sync** popover prior to entering a Hub URL).
 
-2. Pair with a local `horizon-hub` and live `studio-box` publisher via single-use pairing code in **Device Sync**, verify live `On studio-box` ANSI streaming, stop `studio-box`, and verify transition to `On studio-box · Offline` with cached output preserved.
+2. Pair with a local `horizon-hub` and live `studio-box` publisher via single-use pairing code in **Device Sync**, verify live `On studio-box` ANSI streaming, stop `studio-box`, verify transition to `On studio-box · Offline` with cached output preserved, and verify `v13 -> v14` store migration and opt-out preservation.
 
-   Result: Matches `SYNC-UI-01` through `SYNC-UI-04` in `docs/testing/procedures/sync-ui-v2.md`.
+   Result: Matches `SYNC-UI-01` through `SYNC-UI-05` in `docs/testing/procedures/sync-ui-v2.md`.
 
 ## 6. Pass criteria
 
