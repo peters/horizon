@@ -3,8 +3,11 @@ use std::sync::{Arc, Mutex};
 
 use egui::{Event, Key, Modifiers, RawInput};
 use winit::event::KeyEvent;
-use winit::keyboard::{Key as WinitKey, KeyCode, NamedKey, PhysicalKey};
+use winit::keyboard::{Key as WinitKey, KeyCode, KeyLocation, NamedKey, PhysicalKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+
+use super::functional_key::KittyFunctionalKey;
+use super::keyboard::ExtraModifiers;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TerminalInputEvent {
@@ -30,6 +33,32 @@ impl TerminalInputEvent {
             .as_ref()
             .is_some_and(FrameKeyEvent::is_plain_ctrl_c_copy_command)
     }
+
+    pub(crate) fn extra_modifiers(&self) -> ExtraModifiers {
+        self.observed_key
+            .as_ref()
+            .map_or_else(ExtraModifiers::default, |frame| frame.extra_modifiers)
+    }
+
+    pub(crate) fn functional_key(&self) -> Option<KittyFunctionalKey> {
+        self.observed_key.as_ref().and_then(|frame| frame.functional_key)
+    }
+
+    pub(crate) fn standalone_functional_key(
+        &self,
+    ) -> Option<(KittyFunctionalKey, bool, bool, Modifiers, ExtraModifiers)> {
+        let frame = self.observed_key.as_ref()?;
+        match frame.kind {
+            KeyboardOutputKind::FunctionalOnly(functional_key) => Some((
+                functional_key,
+                frame.pressed,
+                frame.repeat,
+                frame.modifiers,
+                frame.extra_modifiers,
+            )),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -39,8 +68,8 @@ pub(crate) struct ObservedKeyboardInputs(
 );
 
 impl ObservedKeyboardInputs {
-    pub(crate) fn observe(&self, event: &KeyEvent, modifiers: Modifiers) {
-        let Some(observed) = ObservedKeyboardEvent::from_winit(event, modifiers) else {
+    pub(crate) fn observe(&self, event: &KeyEvent, modifiers: Modifiers, extra_modifiers: ExtraModifiers) {
+        let Some(observed) = ObservedKeyboardEvent::from_winit(event, modifiers, extra_modifiers) else {
             return;
         };
 
@@ -50,13 +79,42 @@ impl ObservedKeyboardInputs {
             .push_back(observed);
     }
 
+    pub(crate) fn clear_standalone_functional_keys(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|event| !matches!(event.kind, KeyboardOutputKind::FunctionalOnly(_)));
+    }
+
     pub(crate) fn take_frame_key_events(&self, raw_input: &RawInput) -> Vec<FrameKeyEvent> {
-        if !raw_input.events.iter().any(EventClassifier::is_keyboard_output) {
+        let mut observed = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let focus_changed = raw_input
+            .events
+            .iter()
+            .any(|event| matches!(event, Event::WindowFocused(_)));
+        if focus_changed {
+            observed.retain(|event| !matches!(event.kind, KeyboardOutputKind::FunctionalOnly(_)));
+        }
+
+        let has_egui_keyboard = raw_input.events.iter().any(EventClassifier::is_keyboard_output);
+        if has_egui_keyboard {
+            return align_observed_keyboard_events(&raw_input.events, std::mem::take(&mut *observed));
+        }
+
+        if !raw_input.focused {
             return Vec::new();
         }
 
-        let mut observed = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        align_observed_keyboard_events(&raw_input.events, std::mem::take(&mut *observed))
+        let mut frame_key_events = Vec::new();
+        while observed
+            .front()
+            .is_some_and(|candidate| matches!(candidate.kind, KeyboardOutputKind::FunctionalOnly(_)))
+        {
+            if let Some(observed_event) = observed.pop_front() {
+                frame_key_events.push(FrameKeyEvent::from_observed(observed_event));
+            }
+        }
+        frame_key_events
     }
 }
 
@@ -65,6 +123,14 @@ pub(crate) fn terminal_input_events(events: &[Event], frame_key_events: Vec<Fram
     let mut terminal_events = Vec::with_capacity(events.len());
 
     for event in events {
+        while frame_key_events
+            .front()
+            .is_some_and(|candidate| matches!(candidate.kind, KeyboardOutputKind::FunctionalOnly(_)))
+        {
+            if let Some(frame_key) = frame_key_events.pop_front() {
+                terminal_events.push(TerminalInputEvent::new(Event::PointerGone, Some(frame_key)));
+            }
+        }
         let observed_key = match event {
             Event::Key {
                 key,
@@ -84,6 +150,12 @@ pub(crate) fn terminal_input_events(events: &[Event], frame_key_events: Vec<Fram
         terminal_events.push(TerminalInputEvent::new(event.clone(), observed_key));
     }
 
+    while let Some(frame_key) = frame_key_events.pop_front() {
+        if matches!(frame_key.kind, KeyboardOutputKind::FunctionalOnly(_)) {
+            terminal_events.push(TerminalInputEvent::new(Event::PointerGone, Some(frame_key)));
+        }
+    }
+
     terminal_events
 }
 
@@ -93,11 +165,28 @@ pub(crate) struct FrameKeyEvent {
     key: Key,
     physical_key: Option<Key>,
     pressed: bool,
+    repeat: bool,
     modifiers: Modifiers,
+    extra_modifiers: ExtraModifiers,
+    functional_key: Option<KittyFunctionalKey>,
     pub(crate) key_without_modifiers_text: Option<String>,
 }
 
 impl FrameKeyEvent {
+    fn from_observed(observed: ObservedKeyboardEvent) -> Self {
+        Self {
+            kind: observed.kind,
+            key: observed.key,
+            physical_key: observed.physical_key,
+            pressed: observed.pressed,
+            repeat: observed.repeat,
+            modifiers: observed.modifiers,
+            extra_modifiers: observed.extra_modifiers,
+            functional_key: observed.functional_key,
+            key_without_modifiers_text: observed.key_without_modifiers_text,
+        }
+    }
+
     fn matches(&self, key: Key, physical_key: Option<Key>, pressed: bool, modifiers: Modifiers) -> bool {
         self.kind == KeyboardOutputKind::Key
             && self.key == key
@@ -133,6 +222,7 @@ enum KeyboardOutputKind {
     Cut,
     Copy,
     Paste,
+    FunctionalOnly(KittyFunctionalKey),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,30 +231,57 @@ struct ObservedKeyboardEvent {
     key: Key,
     physical_key: Option<Key>,
     pressed: bool,
+    repeat: bool,
     modifiers: Modifiers,
+    extra_modifiers: ExtraModifiers,
+    functional_key: Option<KittyFunctionalKey>,
     key_without_modifiers_text: Option<String>,
 }
 
 impl ObservedKeyboardEvent {
-    fn from_winit(event: &KeyEvent, modifiers: Modifiers) -> Option<Self> {
+    fn from_winit(event: &KeyEvent, modifiers: Modifiers, extra_modifiers: ExtraModifiers) -> Option<Self> {
         Self::from_keys(
             &event.logical_key,
             event.physical_key,
+            event.location,
             event.state.is_pressed(),
+            event.repeat,
             modifiers,
+            extra_modifiers,
             &event.key_without_modifiers(),
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn from_keys(
         logical_key: &WinitKey,
         physical_key: PhysicalKey,
+        location: KeyLocation,
         pressed: bool,
+        repeat: bool,
         modifiers: Modifiers,
+        extra_modifiers: ExtraModifiers,
         unmodified_key: &WinitKey,
     ) -> Option<Self> {
-        let physical_key = physical_key_from_winit(physical_key);
-        let key = key_from_winit_key(logical_key).or(physical_key)?;
+        let functional_key = KittyFunctionalKey::from_winit(logical_key, physical_key, location);
+        let mapped_physical_key = physical_key_from_winit(physical_key);
+        let Some(key) = key_from_winit_key(logical_key).or(mapped_physical_key) else {
+            let fk = functional_key?;
+            return Some(Self {
+                kind: KeyboardOutputKind::FunctionalOnly(fk),
+                key: Key::Escape,
+                physical_key: None,
+                pressed,
+                repeat,
+                modifiers,
+                extra_modifiers,
+                functional_key: Some(fk),
+                key_without_modifiers_text: unmodified_key
+                    .to_text()
+                    .filter(|text| !text.is_empty())
+                    .map(ToOwned::to_owned),
+            });
+        };
         let kind = if pressed && is_cut_command(modifiers, key) {
             KeyboardOutputKind::Cut
         } else if pressed && is_copy_command(modifiers, key) {
@@ -178,9 +295,12 @@ impl ObservedKeyboardEvent {
         Some(Self {
             kind,
             key,
-            physical_key,
+            physical_key: mapped_physical_key,
             pressed,
+            repeat,
             modifiers,
+            extra_modifiers,
+            functional_key,
             key_without_modifiers_text: unmodified_key
                 .to_text()
                 .filter(|text| !text.is_empty())
@@ -210,6 +330,14 @@ fn align_observed_keyboard_events(events: &[Event], observed: VecDeque<ObservedK
     let mut frame_key_events = Vec::new();
 
     for event in events {
+        while observed
+            .front()
+            .is_some_and(|candidate| matches!(candidate.kind, KeyboardOutputKind::FunctionalOnly(_)))
+        {
+            if let Some(observed_event) = observed.pop_front() {
+                frame_key_events.push(FrameKeyEvent::from_observed(observed_event));
+            }
+        }
         match event {
             Event::Key {
                 key,
@@ -221,59 +349,37 @@ fn align_observed_keyboard_events(events: &[Event], observed: VecDeque<ObservedK
                 if let Some(observed_event) = consume_matching(&mut observed, |candidate| {
                     candidate.matches_key_event(*key, *physical_key, *pressed, *modifiers)
                 }) {
-                    frame_key_events.push(FrameKeyEvent {
-                        kind: observed_event.kind,
-                        key: observed_event.key,
-                        physical_key: observed_event.physical_key,
-                        pressed: observed_event.pressed,
-                        modifiers: observed_event.modifiers,
-                        key_without_modifiers_text: observed_event.key_without_modifiers_text,
-                    });
+                    frame_key_events.push(FrameKeyEvent::from_observed(observed_event));
                 }
             }
             Event::Cut => {
                 if let Some(observed_event) =
                     consume_matching(&mut observed, |candidate| candidate.kind == KeyboardOutputKind::Cut)
                 {
-                    frame_key_events.push(FrameKeyEvent {
-                        kind: observed_event.kind,
-                        key: observed_event.key,
-                        physical_key: observed_event.physical_key,
-                        pressed: observed_event.pressed,
-                        modifiers: observed_event.modifiers,
-                        key_without_modifiers_text: observed_event.key_without_modifiers_text,
-                    });
+                    frame_key_events.push(FrameKeyEvent::from_observed(observed_event));
                 }
             }
             Event::Copy => {
                 if let Some(observed_event) =
                     consume_matching(&mut observed, |candidate| candidate.kind == KeyboardOutputKind::Copy)
                 {
-                    frame_key_events.push(FrameKeyEvent {
-                        kind: observed_event.kind,
-                        key: observed_event.key,
-                        physical_key: observed_event.physical_key,
-                        pressed: observed_event.pressed,
-                        modifiers: observed_event.modifiers,
-                        key_without_modifiers_text: observed_event.key_without_modifiers_text,
-                    });
+                    frame_key_events.push(FrameKeyEvent::from_observed(observed_event));
                 }
             }
             Event::Paste(_) => {
                 if let Some(observed_event) =
                     consume_matching(&mut observed, |candidate| candidate.kind == KeyboardOutputKind::Paste)
                 {
-                    frame_key_events.push(FrameKeyEvent {
-                        kind: observed_event.kind,
-                        key: observed_event.key,
-                        physical_key: observed_event.physical_key,
-                        pressed: observed_event.pressed,
-                        modifiers: observed_event.modifiers,
-                        key_without_modifiers_text: observed_event.key_without_modifiers_text,
-                    });
+                    frame_key_events.push(FrameKeyEvent::from_observed(observed_event));
                 }
             }
             _ => {}
+        }
+    }
+
+    while let Some(observed_event) = observed.pop_front() {
+        if matches!(observed_event.kind, KeyboardOutputKind::FunctionalOnly(_)) {
+            frame_key_events.push(FrameKeyEvent::from_observed(observed_event));
         }
     }
 
@@ -496,20 +602,66 @@ fn function_key_from_key_code(key: KeyCode) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::{
-        FrameKeyEvent, KeyboardOutputKind, ObservedKeyboardEvent, align_observed_keyboard_events, terminal_input_events,
+        ExtraModifiers, FrameKeyEvent, KeyboardOutputKind, KittyFunctionalKey, ObservedKeyboardEvent,
+        align_observed_keyboard_events, terminal_input_events,
     };
     use egui::{Event, Key, Modifiers, RawInput};
 
+    fn frame_key(
+        kind: KeyboardOutputKind,
+        key: Key,
+        physical_key: Option<Key>,
+        pressed: bool,
+        modifiers: Modifiers,
+        key_without_modifiers_text: Option<&str>,
+    ) -> FrameKeyEvent {
+        FrameKeyEvent {
+            kind,
+            key,
+            physical_key,
+            pressed,
+            repeat: false,
+            modifiers,
+            extra_modifiers: ExtraModifiers::default(),
+            functional_key: None,
+            key_without_modifiers_text: key_without_modifiers_text.map(ToOwned::to_owned),
+        }
+    }
+
+    fn observed_key(
+        kind: KeyboardOutputKind,
+        key: Key,
+        physical_key: Option<Key>,
+        pressed: bool,
+        modifiers: Modifiers,
+        key_without_modifiers_text: Option<&str>,
+    ) -> ObservedKeyboardEvent {
+        ObservedKeyboardEvent {
+            kind,
+            key,
+            physical_key,
+            pressed,
+            repeat: false,
+            modifiers,
+            extra_modifiers: ExtraModifiers::default(),
+            functional_key: None,
+            key_without_modifiers_text: key_without_modifiers_text.map(ToOwned::to_owned),
+        }
+    }
+
     #[test]
     fn remapped_physical_function_key_keeps_unicode_metadata_through_event_alignment() {
-        use winit::keyboard::{Key as WinitKey, KeyCode, PhysicalKey};
+        use winit::keyboard::{Key as WinitKey, KeyCode, KeyLocation, PhysicalKey};
 
         let logical = WinitKey::Character("æ".into());
         let observed = ObservedKeyboardEvent::from_keys(
             &logical,
             PhysicalKey::Code(KeyCode::F19),
+            KeyLocation::Standard,
             true,
+            false,
             Modifiers::NONE,
+            ExtraModifiers::default(),
             &logical,
         )
         .expect("physical function key is observed");
@@ -556,6 +708,36 @@ mod tests {
     }
 
     #[test]
+    fn standalone_functional_keys_survive_event_alignment() {
+        use winit::keyboard::{Key as WinitKey, KeyCode, KeyLocation, NamedKey, PhysicalKey};
+
+        let observed = ObservedKeyboardEvent::from_keys(
+            &WinitKey::Named(NamedKey::Shift),
+            PhysicalKey::Code(KeyCode::ShiftLeft),
+            KeyLocation::Left,
+            true,
+            false,
+            Modifiers::SHIFT,
+            ExtraModifiers::default(),
+            &WinitKey::Named(NamedKey::Shift),
+        )
+        .expect("left shift is observed");
+        let aligned = align_observed_keyboard_events(&[], [observed].into());
+        let terminal = terminal_input_events(&[], aligned);
+        assert_eq!(terminal.len(), 1);
+        assert_eq!(
+            terminal[0].standalone_functional_key(),
+            Some((
+                KittyFunctionalKey::LeftShift,
+                true,
+                false,
+                Modifiers::SHIFT,
+                ExtraModifiers::default()
+            ))
+        );
+    }
+
+    #[test]
     fn copy_command_keeps_its_origin_and_following_key_context() {
         let events = vec![
             Event::Copy,
@@ -569,22 +751,22 @@ mod tests {
         ];
 
         let observed = [
-            ObservedKeyboardEvent {
-                kind: KeyboardOutputKind::Copy,
-                key: Key::C,
-                physical_key: Some(Key::C),
-                pressed: true,
-                modifiers: Modifiers::CTRL,
-                key_without_modifiers_text: Some("c".to_owned()),
-            },
-            ObservedKeyboardEvent {
-                kind: KeyboardOutputKind::Key,
-                key: Key::OpenBracket,
-                physical_key: Some(Key::OpenBracket),
-                pressed: true,
-                modifiers: Modifiers::SHIFT,
-                key_without_modifiers_text: Some("å".to_owned()),
-            },
+            observed_key(
+                KeyboardOutputKind::Copy,
+                Key::C,
+                Some(Key::C),
+                true,
+                Modifiers::CTRL,
+                Some("c"),
+            ),
+            observed_key(
+                KeyboardOutputKind::Key,
+                Key::OpenBracket,
+                Some(Key::OpenBracket),
+                true,
+                Modifiers::SHIFT,
+                Some("å"),
+            ),
         ]
         .into();
 
@@ -593,22 +775,22 @@ mod tests {
         assert_eq!(
             frame,
             vec![
-                FrameKeyEvent {
-                    kind: KeyboardOutputKind::Copy,
-                    key: Key::C,
-                    physical_key: Some(Key::C),
-                    pressed: true,
-                    modifiers: Modifiers::CTRL,
-                    key_without_modifiers_text: Some("c".to_owned()),
-                },
-                FrameKeyEvent {
-                    kind: KeyboardOutputKind::Key,
-                    key: Key::OpenBracket,
-                    physical_key: Some(Key::OpenBracket),
-                    pressed: true,
-                    modifiers: Modifiers::SHIFT,
-                    key_without_modifiers_text: Some("å".to_owned()),
-                },
+                frame_key(
+                    KeyboardOutputKind::Copy,
+                    Key::C,
+                    Some(Key::C),
+                    true,
+                    Modifiers::CTRL,
+                    Some("c")
+                ),
+                frame_key(
+                    KeyboardOutputKind::Key,
+                    Key::OpenBracket,
+                    Some(Key::OpenBracket),
+                    true,
+                    Modifiers::SHIFT,
+                    Some("å")
+                ),
             ]
         );
     }
@@ -626,45 +808,33 @@ mod tests {
             Event::Text("Å".to_owned()),
         ];
 
-        let terminal_events = terminal_input_events(
-            &events,
-            vec![FrameKeyEvent {
-                kind: KeyboardOutputKind::Key,
-                key: Key::OpenBracket,
-                physical_key: Some(Key::OpenBracket),
-                pressed: true,
-                modifiers: Modifiers::SHIFT,
-                key_without_modifiers_text: Some("å".to_owned()),
-            }],
+        let expected = frame_key(
+            KeyboardOutputKind::Key,
+            Key::OpenBracket,
+            Some(Key::OpenBracket),
+            true,
+            Modifiers::SHIFT,
+            Some("å"),
         );
+        let terminal_events = terminal_input_events(&events, vec![expected.clone()]);
 
         assert_eq!(terminal_events[0].key_without_modifiers_text.as_deref(), Some("å"));
         assert_eq!(terminal_events[1].key_without_modifiers_text, None);
-        assert_eq!(
-            terminal_events[0].observed_key,
-            Some(FrameKeyEvent {
-                kind: KeyboardOutputKind::Key,
-                key: Key::OpenBracket,
-                physical_key: Some(Key::OpenBracket),
-                pressed: true,
-                modifiers: Modifiers::SHIFT,
-                key_without_modifiers_text: Some("å".to_owned()),
-            })
-        );
+        assert_eq!(terminal_events[0].observed_key, Some(expected));
     }
 
     #[test]
     fn terminal_input_events_keep_copy_shortcut_origin() {
         let terminal_events = terminal_input_events(
             &[Event::Copy],
-            vec![FrameKeyEvent {
-                kind: KeyboardOutputKind::Copy,
-                key: Key::C,
-                physical_key: Some(Key::C),
-                pressed: true,
-                modifiers: Modifiers::CTRL,
-                key_without_modifiers_text: Some("c".to_owned()),
-            }],
+            vec![frame_key(
+                KeyboardOutputKind::Copy,
+                Key::C,
+                Some(Key::C),
+                true,
+                Modifiers::CTRL,
+                Some("c"),
+            )],
         );
 
         assert!(terminal_events[0].is_plain_ctrl_c_copy_command());
@@ -677,14 +847,14 @@ mod tests {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push_back(ObservedKeyboardEvent {
-                kind: KeyboardOutputKind::Key,
-                key: Key::A,
-                physical_key: Some(Key::A),
-                pressed: true,
-                modifiers: Modifiers::NONE,
-                key_without_modifiers_text: Some("a".to_owned()),
-            });
+            .push_back(observed_key(
+                KeyboardOutputKind::Key,
+                Key::A,
+                Some(Key::A),
+                true,
+                Modifiers::NONE,
+                Some("a"),
+            ));
 
         let frame = observed.take_frame_key_events(&RawInput::default());
         assert!(frame.is_empty());
@@ -695,5 +865,118 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .len();
         assert_eq!(remaining, 1);
+    }
+
+    #[test]
+    fn unfocused_viewport_does_not_drain_functional_only_or_key_events() {
+        let observed = super::ObservedKeyboardInputs::default();
+        {
+            let mut queue = observed.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            queue.push_back(observed_key(
+                KeyboardOutputKind::FunctionalOnly(KittyFunctionalKey::MediaPlay),
+                Key::Escape,
+                None,
+                true,
+                Modifiers::NONE,
+                None,
+            ));
+            queue.push_back(observed_key(
+                KeyboardOutputKind::Key,
+                Key::A,
+                Some(Key::A),
+                true,
+                Modifiers::NONE,
+                Some("a"),
+            ));
+        }
+
+        let unfocused = RawInput {
+            focused: false,
+            ..RawInput::default()
+        };
+        assert!(observed.take_frame_key_events(&unfocused).is_empty());
+        assert_eq!(
+            observed
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len(),
+            2
+        );
+
+        let focused = RawInput {
+            focused: true,
+            ..RawInput::default()
+        };
+        let taken = observed.take_frame_key_events(&focused);
+        assert_eq!(taken.len(), 1);
+        assert_eq!(
+            taken[0].kind,
+            KeyboardOutputKind::FunctionalOnly(KittyFunctionalKey::MediaPlay)
+        );
+        assert_eq!(
+            observed
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len(),
+            1,
+            "trailing Key observation must stay queued for its matching egui Event::Key"
+        );
+    }
+
+    #[test]
+    fn focus_change_discards_stale_functional_only_events_across_windows() {
+        let observed = super::ObservedKeyboardInputs::default();
+        observed
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push_back(observed_key(
+                KeyboardOutputKind::FunctionalOnly(KittyFunctionalKey::MediaPlay),
+                Key::Escape,
+                None,
+                true,
+                Modifiers::NONE,
+                None,
+            ));
+
+        // Returning focus to another viewport must not deliver stale
+        // standalone functional keys queued while a different window was active.
+        let refocused = RawInput {
+            focused: true,
+            events: vec![Event::WindowFocused(true)],
+            ..RawInput::default()
+        };
+        assert!(observed.take_frame_key_events(&refocused).is_empty());
+        assert!(
+            observed
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+        );
+
+        // Native focus loss also clears queued standalone functional keys.
+        observed
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push_back(observed_key(
+                KeyboardOutputKind::FunctionalOnly(KittyFunctionalKey::LeftShift),
+                Key::Escape,
+                None,
+                true,
+                Modifiers::SHIFT,
+                None,
+            ));
+        observed.clear_standalone_functional_keys();
+        assert!(
+            observed
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+        );
     }
 }

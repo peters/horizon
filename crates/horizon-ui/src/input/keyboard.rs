@@ -1,13 +1,26 @@
 use alacritty_terminal::term::TermMode;
 use egui::{Key, Modifiers};
 
-use super::sequence::{SequenceRequest, build_sequence};
+use super::functional_key::KittyFunctionalKey;
+use super::sequence::{SequenceRequest, build_functional_sequence, build_sequence};
+
+/// Additional Kitty keyboard protocol modifiers that `egui::Modifiers` does not
+/// carry natively (Linux Super, Hyper, Meta, Caps Lock, Num Lock).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExtraModifiers {
+    pub super_key: bool,
+    pub hyper: bool,
+    pub meta: bool,
+    pub caps_lock: bool,
+    pub num_lock: bool,
+}
 
 #[derive(Clone, Copy)]
 pub struct KeyIdentity<'a> {
     pub key: Key,
     pub physical_key: Option<Key>,
     pub key_without_modifiers_text: Option<&'a str>,
+    pub functional_key: Option<KittyFunctionalKey>,
 }
 
 impl<'a> KeyIdentity<'a> {
@@ -16,7 +29,14 @@ impl<'a> KeyIdentity<'a> {
             key,
             physical_key,
             key_without_modifiers_text,
+            functional_key: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_functional_key(mut self, functional_key: Option<KittyFunctionalKey>) -> Self {
+        self.functional_key = functional_key;
+        self
     }
 
     pub(super) fn remapped_text(self) -> Option<&'a str> {
@@ -36,6 +56,7 @@ pub struct KeyEventContext {
     pub pressed: bool,
     pub repeat: bool,
     pub modifiers: Modifiers,
+    pub extra_modifiers: ExtraModifiers,
     pub mode: TermMode,
 }
 
@@ -45,8 +66,15 @@ impl KeyEventContext {
             pressed,
             repeat,
             modifiers,
+            extra_modifiers: ExtraModifiers::default(),
             mode,
         }
+    }
+
+    #[must_use]
+    pub fn with_extra_modifiers(mut self, extra_modifiers: ExtraModifiers) -> Self {
+        self.extra_modifiers = extra_modifiers;
+        self
     }
 }
 
@@ -67,6 +95,12 @@ pub fn translate_key_event_with_physical(
     let remapped_text = key_identity.remapped_text();
     let text = remapped_text
         .map(ToOwned::to_owned)
+        .or_else(|| {
+            key_identity
+                .functional_key
+                .and_then(KittyFunctionalKey::keypad_text)
+                .map(ToOwned::to_owned)
+        })
         .or_else(|| printable_text(key_identity.key, context.modifiers));
     let control = control_modifier(context.modifiers);
     let kitty = context.mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL);
@@ -76,7 +110,9 @@ pub fn translate_key_event_with_physical(
             key: key_identity.key,
             physical_key: key_identity.physical_key,
             key_without_modifiers_text: key_identity.key_without_modifiers_text,
+            functional_key: key_identity.functional_key,
             modifiers: context.modifiers,
+            extra_modifiers: context.extra_modifiers,
             mode: context.mode,
             pressed: context.pressed,
             repeat: context.repeat,
@@ -88,6 +124,7 @@ pub fn translate_key_event_with_physical(
             .flatten()
             .filter(|_| {
                 remapped_text.is_some()
+                    || key_identity.functional_key.is_some()
                     || should_suppress_text_for_key(key_identity.key, context.modifiers, context.mode)
             })
             .map(ToOwned::to_owned);
@@ -99,7 +136,12 @@ pub fn translate_key_event_with_physical(
     }
 
     if remapped_text.is_none()
-        && let Some(bytes) = named_key_sequence(key_identity.key, context.modifiers, context.mode)
+        && let Some(bytes) = named_key_sequence(
+            key_identity.key,
+            context.modifiers,
+            context.extra_modifiers,
+            context.mode,
+        )
     {
         return Some(KeyTranslation {
             bytes,
@@ -136,6 +178,32 @@ pub fn translate_key_event_with_physical(
     None
 }
 
+pub fn translate_functional_key_event(
+    functional_key: KittyFunctionalKey,
+    context: KeyEventContext,
+) -> Option<KeyTranslation> {
+    if !context.pressed && !context.mode.contains(TermMode::REPORT_EVENT_TYPES) {
+        return None;
+    }
+    if !context.mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL) {
+        return None;
+    }
+
+    let bytes = build_functional_sequence(
+        functional_key,
+        context.modifiers,
+        context.extra_modifiers,
+        context.mode,
+        context.pressed,
+        context.repeat,
+    )?;
+    let suppress_text = context
+        .pressed
+        .then(|| functional_key.keypad_text().map(ToOwned::to_owned))
+        .flatten();
+    Some(KeyTranslation { bytes, suppress_text })
+}
+
 pub fn translate_text_event(
     key_identity: KeyIdentity<'_>,
     text: &str,
@@ -149,7 +217,9 @@ pub fn translate_text_event(
         key: key_identity.key,
         physical_key: key_identity.physical_key,
         key_without_modifiers_text: key_identity.key_without_modifiers_text,
+        functional_key: key_identity.functional_key,
         modifiers: context.modifiers,
+        extra_modifiers: context.extra_modifiers,
         mode: context.mode,
         pressed: context.pressed,
         repeat: context.repeat,
@@ -198,7 +268,7 @@ pub fn should_defer_textual_key(
 }
 
 pub(super) fn control_modifier(modifiers: Modifiers) -> bool {
-    modifiers.ctrl || modifiers.command
+    modifiers.ctrl || (modifiers.command && !modifiers.mac_cmd)
 }
 
 pub(super) fn control_character(key: Key) -> Option<u8> {
@@ -248,8 +318,13 @@ pub(super) fn control_character(key: Key) -> Option<u8> {
     }
 }
 
-fn named_key_sequence(key: Key, modifiers: Modifiers, mode: TermMode) -> Option<Vec<u8>> {
-    if mode.contains(TermMode::APP_CURSOR) && !any_modifiers(modifiers) {
+fn named_key_sequence(
+    key: Key,
+    modifiers: Modifiers,
+    extra_modifiers: ExtraModifiers,
+    mode: TermMode,
+) -> Option<Vec<u8>> {
+    if mode.contains(TermMode::APP_CURSOR) && !any_modifiers(modifiers, extra_modifiers) {
         let app_cursor = match key {
             Key::ArrowUp => Some(&b"\x1bOA"[..]),
             Key::ArrowDown => Some(&b"\x1bOB"[..]),
@@ -272,7 +347,9 @@ fn named_key_sequence(key: Key, modifiers: Modifiers, mode: TermMode) -> Option<
         key,
         physical_key: None,
         key_without_modifiers_text: None,
+        functional_key: None,
         modifiers,
+        extra_modifiers,
         mode: TermMode::NONE,
         pressed: true,
         repeat: false,
@@ -299,8 +376,14 @@ fn legacy_c0_sequence(key: Key, modifiers: Modifiers) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn any_modifiers(modifiers: Modifiers) -> bool {
-    modifiers.alt || modifiers.shift || control_modifier(modifiers)
+fn any_modifiers(modifiers: Modifiers, extra: ExtraModifiers) -> bool {
+    modifiers.alt
+        || modifiers.shift
+        || control_modifier(modifiers)
+        || modifiers.mac_cmd
+        || extra.super_key
+        || extra.hyper
+        || extra.meta
 }
 
 pub(super) fn base_key_text(key: Key, physical_key: Option<Key>) -> Option<String> {

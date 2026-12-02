@@ -1,3 +1,4 @@
+mod functional_key;
 mod ime_commit;
 mod keyboard;
 mod mouse;
@@ -7,10 +8,11 @@ mod sequence;
 mod terminal_local;
 mod winit_keyboard;
 
+pub use functional_key::KittyFunctionalKey;
 pub(crate) use ime_commit::ImeCommitNormalizer;
 pub use keyboard::{
-    KeyEventContext, KeyIdentity, KeyTranslation, paste_bytes, should_defer_textual_key,
-    translate_key_event_with_physical, translate_text_event,
+    ExtraModifiers, KeyEventContext, KeyIdentity, KeyTranslation, paste_bytes, should_defer_textual_key,
+    translate_functional_key_event, translate_key_event_with_physical, translate_text_event,
 };
 pub use mouse::{WheelAction, mouse_button_report, mouse_motion_report, wheel_action};
 pub(crate) use terminal_local::{TerminalLocalCommand, terminal_local_command};
@@ -483,5 +485,231 @@ mod tests {
 
             assert!(translation.is_none(), "{name}");
         }
+    }
+
+    type KittyConformanceCase<'a> = (
+        &'a str,
+        super::KeyIdentity<'a>,
+        Modifiers,
+        super::ExtraModifiers,
+        TermMode,
+        bool,
+        &'a [u8],
+    );
+
+    fn assert_kitty_conformance(cases: &[KittyConformanceCase<'_>]) {
+        for &(name, identity, modifiers, extra, mode, pressed, expected) in cases {
+            let translation = translate_key_event_with_physical(
+                identity,
+                super::KeyEventContext::new(pressed, false, modifiers, mode).with_extra_modifiers(extra),
+            )
+            .unwrap_or_else(|| panic!("expected bytes for {name}"));
+            assert_eq!(translation.bytes, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn kitty_keyboard_protocol_conformance_table() {
+        let dis = TermMode::DISAMBIGUATE_ESC_CODES;
+        let none = super::ExtraModifiers::default();
+        let sup = super::ExtraModifiers {
+            super_key: true,
+            ..none
+        };
+        let all_mod = super::ExtraModifiers {
+            super_key: true,
+            hyper: true,
+            meta: true,
+            caps_lock: true,
+            num_lock: true,
+        };
+        let id = |key, text| super::KeyIdentity::new(key, Some(key), text);
+
+        assert_kitty_conformance(&[
+            (
+                "Esc",
+                id(Key::Escape, None),
+                Modifiers::NONE,
+                none,
+                dis,
+                true,
+                b"\x1b[27u",
+            ),
+            (
+                "Enter",
+                id(Key::Enter, None),
+                Modifiers::NONE,
+                none,
+                dis,
+                true,
+                b"\x1b[13u",
+            ),
+            ("Tab", id(Key::Tab, None), Modifiers::NONE, none, dis, true, b"\x1b[9u"),
+            (
+                "Shift+Tab",
+                id(Key::Tab, None),
+                Modifiers::SHIFT,
+                none,
+                dis,
+                true,
+                b"\x1b[9;2u",
+            ),
+            (
+                "Backspace",
+                id(Key::Backspace, None),
+                Modifiers::NONE,
+                none,
+                dis,
+                true,
+                b"\x1b[127u",
+            ),
+            (
+                "Ctrl+C",
+                id(Key::C, Some("c")),
+                Modifiers::CTRL,
+                none,
+                dis,
+                true,
+                b"\x1b[99;5u",
+            ),
+            (
+                "macOS Command+A -> Super",
+                id(Key::A, Some("a")),
+                Modifiers::MAC_CMD | Modifiers::COMMAND,
+                none,
+                dis,
+                true,
+                b"\x1b[97;9u",
+            ),
+            (
+                "Linux Super+A -> Super",
+                id(Key::A, Some("a")),
+                Modifiers::NONE,
+                sup,
+                dis,
+                true,
+                b"\x1b[97;9u",
+            ),
+            (
+                "macOS Ctrl+Command+A -> Control|Super",
+                id(Key::A, Some("a")),
+                Modifiers::CTRL | Modifiers::MAC_CMD | Modifiers::COMMAND,
+                none,
+                dis,
+                true,
+                b"\x1b[97;13u",
+            ),
+            (
+                "All 8 modifier bits -> 256",
+                id(Key::A, Some("a")),
+                Modifiers::SHIFT | Modifiers::ALT | Modifiers::CTRL,
+                all_mod,
+                dis,
+                true,
+                b"\x1b[97;256u",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn kitty_keyboard_protocol_keypad_and_remapped_conformance_table() {
+        let dis = TermMode::DISAMBIGUATE_ESC_CODES;
+        let all = TermMode::DISAMBIGUATE_ESC_CODES | TermMode::REPORT_ALL_KEYS_AS_ESC;
+        let none = super::ExtraModifiers::default();
+        let id = |key, text| super::KeyIdentity::new(key, Some(key), text);
+        let kp = |key, text, fk| id(key, text).with_functional_key(Some(fk));
+
+        assert_kitty_conformance(&[
+            (
+                "Keypad 0",
+                kp(Key::Num0, Some("0"), super::KittyFunctionalKey::Kp0),
+                Modifiers::NONE,
+                none,
+                dis,
+                true,
+                b"\x1b[57399u",
+            ),
+            (
+                "Ctrl+Keypad Enter",
+                kp(Key::Enter, None, super::KittyFunctionalKey::KpEnter),
+                Modifiers::CTRL,
+                none,
+                dis,
+                true,
+                b"\x1b[57414;5u",
+            ),
+            (
+                "Remapped F19->æ in disambiguate",
+                id(Key::F19, Some("æ")),
+                Modifiers::NONE,
+                none,
+                dis,
+                true,
+                "æ".as_bytes(),
+            ),
+            (
+                "Remapped Ctrl+F19->æ in disambiguate",
+                id(Key::F19, Some("æ")),
+                Modifiers::CTRL,
+                none,
+                dis,
+                true,
+                b"\x1b[230;5u",
+            ),
+            (
+                "Remapped F19->æ in report-all",
+                id(Key::F19, Some("æ")),
+                Modifiers::NONE,
+                none,
+                all,
+                true,
+                b"\x1b[230u",
+            ),
+            (
+                "Remapped F19->æ release in report-all+event-types",
+                id(Key::F19, Some("æ")),
+                Modifiers::NONE,
+                none,
+                all | TermMode::REPORT_EVENT_TYPES,
+                false,
+                b"\x1b[230;1:3u",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn standalone_media_and_modifier_functional_keys_follow_kitty_mode_rules() {
+        let disambiguate = TermMode::DISAMBIGUATE_ESC_CODES;
+        let report_all = TermMode::DISAMBIGUATE_ESC_CODES | TermMode::REPORT_ALL_KEYS_AS_ESC;
+
+        let media = super::translate_functional_key_event(
+            super::KittyFunctionalKey::MediaPlay,
+            super::KeyEventContext::new(true, false, Modifiers::NONE, disambiguate),
+        )
+        .expect("media play in disambiguate mode");
+        assert_eq!(media.bytes, b"\x1b[57428u");
+
+        assert!(
+            super::translate_functional_key_event(
+                super::KittyFunctionalKey::LeftShift,
+                super::KeyEventContext::new(true, false, Modifiers::SHIFT, disambiguate),
+            )
+            .is_none(),
+            "standalone modifier keys must not emit in disambiguate-only mode"
+        );
+
+        let left_shift = super::translate_functional_key_event(
+            super::KittyFunctionalKey::LeftShift,
+            super::KeyEventContext::new(true, false, Modifiers::SHIFT, report_all),
+        )
+        .expect("left shift in report-all mode");
+        assert_eq!(left_shift.bytes, b"\x1b[57441;2u");
+
+        let right_ctrl_release = super::translate_functional_key_event(
+            super::KittyFunctionalKey::RightControl,
+            super::KeyEventContext::new(false, false, Modifiers::CTRL, report_all | TermMode::REPORT_EVENT_TYPES),
+        )
+        .expect("right control release in report-all + event-types");
+        assert_eq!(right_ctrl_release.bytes, b"\x1b[57448;5:3u");
     }
 }

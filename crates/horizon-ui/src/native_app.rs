@@ -6,7 +6,7 @@ use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 
 use super::app::DeviceRequestBridge;
-use super::input::ObservedKeyboardInputs;
+use super::input::{ExtraModifiers, ObservedKeyboardInputs};
 
 #[cfg(target_os = "linux")]
 mod pinch;
@@ -62,6 +62,7 @@ struct KeyboardAwareApp<'app> {
     observed_keyboard_inputs: ObservedKeyboardInputs,
     device_requests: Arc<DeviceRequestBridge>,
     modifiers: egui::Modifiers,
+    extra_modifiers: ExtraModifiers,
     #[cfg(target_os = "linux")]
     image_paste_keys: std::collections::HashSet<(winit::window::WindowId, winit::keyboard::PhysicalKey)>,
     #[cfg(target_os = "linux")]
@@ -93,6 +94,7 @@ impl<'app> KeyboardAwareApp<'app> {
             observed_keyboard_inputs,
             device_requests,
             modifiers: egui::Modifiers::default(),
+            extra_modifiers: ExtraModifiers::default(),
             #[cfg(target_os = "linux")]
             image_paste_keys: std::collections::HashSet::new(),
             #[cfg(target_os = "linux")]
@@ -322,6 +324,9 @@ impl ApplicationHandler<UserEvent> for KeyboardAwareApp<'_> {
         }
 
         match &event {
+            WindowEvent::Focused(_) | WindowEvent::Destroyed => {
+                self.observed_keyboard_inputs.clear_standalone_functional_keys();
+            }
             WindowEvent::ModifiersChanged(state) => {
                 let state = state.state();
                 let super_ = state.super_key();
@@ -336,11 +341,13 @@ impl ApplicationHandler<UserEvent> for KeyboardAwareApp<'_> {
                         state.control_key()
                     },
                 };
+                self.extra_modifiers.super_key = super_;
             }
             WindowEvent::KeyboardInput {
                 event, is_synthetic, ..
             } if !(*is_synthetic && event.state == ElementState::Pressed) => {
-                self.observed_keyboard_inputs.observe(event, self.modifiers);
+                self.observed_keyboard_inputs
+                    .observe(event, self.modifiers, self.extra_modifiers);
             }
             _ => {}
         }
