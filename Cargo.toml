@@ -38,6 +38,7 @@ horizon-browser-routines = { path = "crates/horizon-browser-routines", version =
 horizon-core = { path = "crates/horizon-core", version = "0.2.7" }
 horizon-wayland = { path = "crates/horizon-wayland", version = "0.2.7" }
 horizon-sync-protocol = { path = "crates/horizon-sync-protocol" }
+horizon-hub = { path = "crates/horizon-hub" }
 prost = "0.14.6"
 prost-build = "0.14.6"
 protox = "0.10.0"

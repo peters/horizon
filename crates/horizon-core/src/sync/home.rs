@@ -1,0 +1,458 @@
+mod tailnet;
+
+use std::fmt;
+use std::io::ErrorKind;
+use std::net::{IpAddr, SocketAddr, TcpListener};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+pub use self::tailnet::{
+    HomeTailnetDiscovery, HomeTailnetState, MAX_TAILSCALE_STATUS_BYTES, TAILSCALE_STATUS_TIMEOUT,
+    discover_home_tailnet, parse_home_tailnet_status, resolve_home_listen_addrs,
+};
+use self::tailnet::{non_empty_trimmed, trim_dns_name};
+use horizon_hub::{DEFAULT_FLUSH_INTERVAL_MS, HubConfig, HubError, HubHandle, start_hub, unix_now_ms};
+pub use horizon_hub::{DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS};
+use horizon_sync_protocol::{
+    DeviceRole, HELLO_TIMEOUT_MS, MAX_LABEL_CHARS, PING_INTERVAL_MS, SILENCE_TIMEOUT_MS, sanitize_label,
+    validate_sync_id,
+};
+use zeroize::Zeroizing;
+
+use super::{SyncError, SyncNodeCatalog, SyncPublisher, SyncPublisherConfig, SyncRetentionPolicy};
+use crate::{Config, Error as CoreError};
+
+pub const HOME_DB_FILENAME: &str = "sync-home.sqlite";
+pub const HOME_LOCAL_TOKEN_FILENAME: &str = "sync-home-local-token";
+pub const HOME_LOCAL_DEVICE_ID: &str = "__horizon_home_local__";
+
+#[derive(Clone)]
+pub struct HomePairingCode {
+    pub code_id: String,
+    pub pairing_code: Zeroizing<String>,
+    pub role: DeviceRole,
+    pub expires_at_ms: u64,
+}
+
+impl HomePairingCode {
+    #[must_use]
+    pub fn code(&self) -> &str {
+        self.pairing_code.as_str()
+    }
+}
+
+impl fmt::Debug for HomePairingCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HomePairingCode")
+            .field("code_id", &self.code_id)
+            .field("pairing_code", &"[REDACTED]")
+            .field("role", &self.role)
+            .field("expires_at_ms", &self.expires_at_ms)
+            .finish()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HomePairedDevice {
+    pub device_id: String,
+    pub display_name: String,
+    pub role: DeviceRole,
+    pub online: bool,
+    pub created_at_ms: u64,
+    pub last_seen_ms: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct SyncHomeConfig {
+    pub horizon_root: PathBuf,
+    pub node_id: String,
+    pub display_name: String,
+    pub color_idx: u32,
+    pub port: u16,
+    pub tailnet_ips: Option<Vec<IpAddr>>,
+    pub tailnet_device_name: Option<String>,
+    pub tailnet_dns_name: Option<String>,
+    pub retention: SyncRetentionPolicy,
+    pub ping_interval: Duration,
+    pub silence_timeout: Duration,
+    pub hello_timeout: Duration,
+    pub flush_interval: Duration,
+    pub poll_interval: Duration,
+    pub reconnect_min: Duration,
+    pub reconnect_max: Duration,
+}
+
+impl SyncHomeConfig {
+    #[must_use]
+    pub fn new(horizon_root: PathBuf, node_id: impl Into<String>, display_name: impl Into<String>) -> Self {
+        Self {
+            horizon_root,
+            node_id: node_id.into(),
+            display_name: display_name.into(),
+            color_idx: 0,
+            port: DEFAULT_HUB_PORT,
+            tailnet_ips: None,
+            tailnet_device_name: None,
+            tailnet_dns_name: None,
+            retention: SyncRetentionPolicy::default(),
+            ping_interval: Duration::from_millis(PING_INTERVAL_MS),
+            silence_timeout: Duration::from_millis(SILENCE_TIMEOUT_MS),
+            hello_timeout: Duration::from_millis(HELLO_TIMEOUT_MS),
+            flush_interval: Duration::from_millis(DEFAULT_FLUSH_INTERVAL_MS),
+            poll_interval: Duration::from_millis(40),
+            reconnect_min: Duration::from_millis(200),
+            reconnect_max: Duration::from_secs(5),
+        }
+    }
+
+    #[must_use]
+    pub const fn with_port(mut self, port: u16) -> Self {
+        self.port = port;
+        self
+    }
+
+    #[must_use]
+    pub fn with_tailnet_ips(mut self, ips: Vec<IpAddr>) -> Self {
+        self.tailnet_ips = Some(ips);
+        self
+    }
+
+    #[must_use]
+    pub fn with_tailnet_metadata(mut self, device_name: impl Into<String>, dns_name: Option<String>) -> Self {
+        self.tailnet_device_name = Some(device_name.into());
+        self.tailnet_dns_name = dns_name;
+        self
+    }
+
+    /// # Errors
+    /// Returns [`SyncError`] if `horizon_root`, `node_id`, listen addresses, or timing bounds are invalid.
+    pub fn validate(&self) -> Result<(), SyncError> {
+        let is_sym = std::fs::symlink_metadata(&self.horizon_root).is_ok_and(|m| m.file_type().is_symlink());
+        if self.horizon_root.as_os_str().is_empty() || is_sym {
+            return Err(SyncError::HomeConfig(
+                "invalid or symlinked horizon_root for home service".into(),
+            ));
+        }
+        validate_sync_id(&self.node_id, "node_id")?;
+        let zero_timer = [
+            self.ping_interval,
+            self.hello_timeout,
+            self.flush_interval,
+            self.poll_interval,
+            self.reconnect_min,
+        ]
+        .contains(&Duration::ZERO);
+        if zero_timer || self.silence_timeout <= self.ping_interval || self.reconnect_max < self.reconnect_min {
+            return Err(SyncError::InvalidTiming("invalid timer bounds"));
+        }
+        if let Some(ips) = &self.tailnet_ips {
+            let _ = resolve_home_listen_addrs(self.port, ips)?;
+        }
+        Ok(())
+    }
+}
+
+/// In-process Horizon Sync v2 Home service combining `horizon-hub` and a local `SyncPublisher`.
+pub struct SyncHomeService {
+    hub: HubHandle,
+    publisher: SyncPublisher,
+    tailnet: HomeTailnetState,
+    db_path: PathBuf,
+    node_id: String,
+    stopped: bool,
+}
+
+impl SyncHomeService {
+    /// Start the in-process hub on `<horizon_root>/sync-home.sqlite` and connect the local publisher.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if validation, private file initialization, socket binding, or thread spawn fails.
+    pub fn start(cfg: SyncHomeConfig) -> Result<Self, SyncError> {
+        cfg.validate()?;
+        let clean_label = sanitize_label(&cfg.display_name, MAX_LABEL_CHARS);
+        let display_name = if clean_label.is_empty() {
+            cfg.node_id.clone()
+        } else {
+            clean_label
+        };
+        let db_path = cfg.horizon_root.join(HOME_DB_FILENAME);
+        let (hub, tailnet) = start_home_hub(&cfg, &db_path, &display_name)?;
+        let token = provision_local_publisher_token(&hub, &cfg.horizon_root, &cfg.node_id, &display_name)?;
+        let loopback_url = format!("ws://{}/sync", hub.local_addr());
+        let mut pub_cfg =
+            SyncPublisherConfig::new(&loopback_url, &token, HOME_LOCAL_DEVICE_ID, &cfg.node_id, &display_name);
+        pub_cfg.color_idx = cfg.color_idx;
+        pub_cfg.ping_interval = cfg.ping_interval;
+        pub_cfg.silence_timeout = cfg.silence_timeout;
+        pub_cfg.hello_timeout = cfg.hello_timeout;
+        pub_cfg.poll_interval = cfg.poll_interval;
+        pub_cfg.reconnect_min = cfg.reconnect_min;
+        pub_cfg.reconnect_max = cfg.reconnect_max;
+        pub_cfg.stop_on_identity_mismatch = true;
+        let publisher = SyncPublisher::start(pub_cfg)?;
+        Ok(Self {
+            hub,
+            publisher,
+            tailnet,
+            db_path,
+            node_id: cfg.node_id,
+            stopped: false,
+        })
+    }
+
+    pub fn set_catalog(&self, catalog: SyncNodeCatalog) {
+        if !self.stopped {
+            self.publisher.set_catalog(catalog);
+        }
+    }
+
+    pub fn notify_output(&self) {
+        if !self.stopped {
+            self.publisher.notify_output();
+        }
+    }
+
+    #[must_use]
+    pub fn is_online(&self) -> bool {
+        !self.stopped && self.publisher.is_online()
+    }
+
+    #[must_use]
+    pub fn last_error(&self) -> Option<String> {
+        self.publisher.last_error()
+    }
+
+    #[must_use]
+    pub const fn tailnet_state(&self) -> &HomeTailnetState {
+        &self.tailnet
+    }
+
+    #[must_use]
+    pub fn loopback_ws_url(&self) -> String {
+        format!("ws://{}/sync", self.hub.local_addr())
+    }
+
+    #[must_use]
+    pub fn tailnet_ws_url(&self) -> Option<String> {
+        self.tailnet
+            .listen_addrs
+            .iter()
+            .skip(1)
+            .find(|addr| addr.is_ipv4())
+            .or_else(|| self.tailnet.listen_addrs.get(1))
+            .map(|addr| format!("ws://{addr}/sync"))
+    }
+
+    #[must_use]
+    pub fn db_path(&self) -> &Path {
+        &self.db_path
+    }
+
+    #[must_use]
+    pub fn store_id(&self) -> &str {
+        self.hub.store_id()
+    }
+
+    #[must_use]
+    pub fn node_id(&self) -> &str {
+        &self.node_id
+    }
+
+    /// Create a fresh 10-minute single-use pairing code for `role`, cancelling any unredeemed code (`SYNC-45`).
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if the service is stopped, `role` is invalid, or SQLite fails.
+    pub fn create_code(&self, role: DeviceRole) -> Result<HomePairingCode, SyncError> {
+        if self.stopped {
+            return Err(SyncError::HomeConfig("home service is stopped".into()));
+        }
+        let issued = self.hub.create_pairing_code(role, "", DEFAULT_PAIRING_TTL_MS, true)?;
+        Ok(HomePairingCode {
+            code_id: issued.code_id,
+            pairing_code: issued.pairing_code,
+            role: issued.role,
+            expires_at_ms: issued.expires_at_ms,
+        })
+    }
+
+    /// List active paired away devices, excluding the internal loopback home publisher (`SYNC-46`).
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on SQLite failure.
+    pub fn devices(&self) -> Result<Vec<HomePairedDevice>, SyncError> {
+        let mut out = Vec::new();
+        for d in self.hub.devices()? {
+            if d.device_id != HOME_LOCAL_DEVICE_ID {
+                out.push(HomePairedDevice {
+                    device_id: d.device_id,
+                    display_name: d.display_name,
+                    role: d.role,
+                    online: d.online,
+                    created_at_ms: d.created_at_ms,
+                    last_seen_ms: d.last_seen_ms,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Revoke a paired away device and disconnect its live session immediately (`SYNC-46`).
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if `device_id` names the internal home publisher or SQLite fails.
+    pub fn revoke(&self, device_id: &str) -> Result<bool, SyncError> {
+        let trimmed = device_id.trim();
+        if trimmed == HOME_LOCAL_DEVICE_ID {
+            return Err(SyncError::HomeConfig(
+                "cannot revoke internal home publisher device".into(),
+            ));
+        }
+        Ok(self.hub.revoke_device(trimmed)?)
+    }
+
+    pub fn stop(&mut self, timeout: Duration) {
+        if !self.stopped {
+            self.stopped = true;
+            let started = Instant::now();
+            let _ = self.publisher.shutdown(timeout);
+            let rem = timeout.saturating_sub(started.elapsed()).max(Duration::from_millis(50));
+            let _ = self.hub.stop_with_timeout(rem);
+        }
+    }
+}
+
+impl Drop for SyncHomeService {
+    fn drop(&mut self) {
+        self.stop(Duration::from_millis(200));
+    }
+}
+
+fn build_hub_config(cfg: &SyncHomeConfig, db_path: &Path, home_name: &str, bind_addrs: Vec<SocketAddr>) -> HubConfig {
+    let mut hub_cfg = HubConfig::with_bind_addrs(bind_addrs, db_path.to_path_buf()).with_home_name(home_name);
+    hub_cfg.ping_interval = cfg.ping_interval;
+    hub_cfg.silence_timeout = cfg.silence_timeout;
+    hub_cfg.hello_timeout = cfg.hello_timeout;
+    hub_cfg.flush_interval = cfg.flush_interval;
+    hub_cfg.retention = cfg.retention;
+    hub_cfg
+}
+
+fn start_home_hub(
+    cfg: &SyncHomeConfig,
+    db_path: &Path,
+    home_name: &str,
+) -> Result<(HubHandle, HomeTailnetState), SyncError> {
+    if let Some(explicit_ips) = &cfg.tailnet_ips {
+        let req_addrs = resolve_home_listen_addrs(cfg.port, explicit_ips)?;
+        let hub = start_hub(&build_hub_config(cfg, db_path, home_name, req_addrs))?;
+        let state = build_tailnet_state(cfg, home_name, true, None, None, hub.local_addrs());
+        return Ok((hub, state));
+    }
+    let disc = discover_home_tailnet();
+    let req_addrs = resolve_home_listen_addrs(cfg.port, &disc.tailnet_ips)?;
+    let hub = match start_hub(&build_hub_config(cfg, db_path, home_name, req_addrs)) {
+        Ok(h) => h,
+        Err(HubError::Io(err)) if err.kind() == ErrorKind::AddrNotAvailable && !disc.tailnet_ips.is_empty() => {
+            let bindable: Vec<IpAddr> = disc
+                .tailnet_ips
+                .iter()
+                .copied()
+                .filter(|&ip| TcpListener::bind(SocketAddr::new(ip, 0)).is_ok())
+                .collect();
+            start_hub(&build_hub_config(
+                cfg,
+                db_path,
+                home_name,
+                resolve_home_listen_addrs(cfg.port, &bindable)?,
+            ))?
+        }
+        Err(err) => return Err(err.into()),
+    };
+    let state = build_tailnet_state(
+        cfg,
+        home_name,
+        disc.tailscale_online,
+        Some(disc.device_name.as_str()),
+        disc.dns_name,
+        hub.local_addrs(),
+    );
+    Ok((hub, state))
+}
+
+fn build_tailnet_state(
+    cfg: &SyncHomeConfig,
+    fallback_name: &str,
+    online_hint: bool,
+    disc_name: Option<&str>,
+    disc_dns: Option<String>,
+    bound_addrs: &[SocketAddr],
+) -> HomeTailnetState {
+    let listen_addrs = bound_addrs.to_vec();
+    let tailnet_ips: Vec<IpAddr> = listen_addrs.iter().skip(1).map(SocketAddr::ip).collect();
+    let device_name = cfg
+        .tailnet_device_name
+        .as_deref()
+        .and_then(non_empty_trimmed)
+        .or_else(|| disc_name.and_then(non_empty_trimmed))
+        .unwrap_or_else(|| fallback_name.to_string());
+    let dns_name = cfg.tailnet_dns_name.as_deref().and_then(trim_dns_name).or(disc_dns);
+    HomeTailnetState {
+        tailscale_online: online_hint && !tailnet_ips.is_empty(),
+        device_name,
+        dns_name,
+        tailnet_ips,
+        listen_addrs,
+    }
+}
+
+fn provision_local_publisher_token(
+    hub: &HubHandle,
+    horizon_root: &Path,
+    node_id: &str,
+    display_name: &str,
+) -> Result<Zeroizing<String>, SyncError> {
+    let existing =
+        Config::read_named_sync_token(horizon_root, HOME_LOCAL_TOKEN_FILENAME, None).map_err(map_core_token_err)?;
+    let issued = hub.with_store(|store| {
+        store.ensure_local_publisher_device(
+            HOME_LOCAL_DEVICE_ID,
+            display_name,
+            node_id,
+            existing.as_deref().map(String::as_str),
+            unix_now_ms(),
+        )
+    })?;
+    if let Some(fresh) = issued {
+        Config::write_named_sync_token(horizon_root, HOME_LOCAL_TOKEN_FILENAME, &fresh.bearer_token)
+            .map_err(map_core_token_err)?;
+        return Ok(fresh.bearer_token);
+    }
+    existing.ok_or_else(|| SyncError::HomeConfig("missing local home publisher token after verification".into()))
+}
+
+fn map_core_token_err(err: CoreError) -> SyncError {
+    match err {
+        CoreError::Io(io) => SyncError::Io(io),
+        other => SyncError::HomeConfig(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HomePairingCode;
+    use horizon_sync_protocol::DeviceRole;
+    use zeroize::Zeroizing;
+
+    #[test]
+    fn home_pairing_code_debug_redacts_secret() {
+        let code = HomePairingCode {
+            code_id: "pair-123".into(),
+            pairing_code: Zeroizing::new("super_secret_pairing_code_value".into()),
+            role: DeviceRole::Full,
+            expires_at_ms: 42,
+        };
+        let dbg = format!("{code:?}");
+        assert!(dbg.contains("[REDACTED]"));
+        assert!(!dbg.contains("super_secret_pairing_code_value"));
+    }
+}

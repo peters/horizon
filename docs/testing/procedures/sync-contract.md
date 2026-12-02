@@ -381,6 +381,28 @@ pointer near the target, move it with `mousemove_relative`, then click.
 
    Result: The workspace `Mike` goes away from the away candidate.
 
+### 6.14 `RIG-14` — Check the in-process Home service
+
+1. Run the Home service integration tests of `horizon-core`.
+
+   ```bash
+   cargo test -p horizon-core --test sync_home_service
+   ```
+
+   Result: Two tests pass. `SyncHomeService::start` refuses `0.0.0.0` and `::`,
+   makes `0600` `sync-home.sqlite` and `sync-home-local-token`, and publishes
+   the home board with no external `horizon-hub` process.
+
+2. Run the multi-address hub and device-status tests of `horizon-hub`.
+
+   ```bash
+   cargo test -p horizon-hub --test auth_and_inputs multi_address_binding_device_presence_and_atomic_pairing_code_cancellation
+   ```
+
+   Result: The test passes. A new `create_code` call cancels the old code,
+   `devices` omits `HOME_LOCAL_DEVICE_ID`, `revoke` disconnects the away device,
+   and `stop` keeps paired records.
+
 ## 7. Pass criteria
 
 - Each task gives its result on the recorded candidate.

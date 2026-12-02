@@ -788,3 +788,169 @@ fn sync_probe_answers_without_leaking_secrets_or_penalizing_auth_limiter() {
         named_resp.ends_with(r#"{"horizon_sync_probe":1,"protocol_version":2,"home_name":"North Home","node_id":""}"#)
     );
 }
+
+#[test]
+fn multi_address_binding_device_presence_and_atomic_pairing_code_cancellation() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db_path = tmp.path().join("multi-hub.sqlite");
+    let second_ip: std::net::IpAddr = if std::net::TcpListener::bind("127.0.0.2:0").is_ok() {
+        "127.0.0.2".parse().expect("v4")
+    } else {
+        "::1".parse().expect("v6")
+    };
+    let mut cfg = HubConfig::with_bind_addrs(
+        vec!["127.0.0.1:0".parse().expect("loopback"), SocketAddr::new(second_ip, 0)],
+        db_path,
+    );
+    cfg.ping_interval = Duration::from_millis(80);
+    cfg.silence_timeout = Duration::from_secs(5);
+    cfg.hello_timeout = Duration::from_millis(1_000);
+    cfg.flush_interval = Duration::from_millis(25);
+
+    let hub = start_hub(&cfg).expect("start multi-bind hub");
+    assert_eq!(hub.local_addrs().len(), 2);
+    assert_eq!(hub.local_addr(), hub.local_addrs()[0]);
+    assert_eq!(hub.local_addrs()[0].port(), hub.local_addrs()[1].port());
+    assert_eq!(hub.local_addrs()[1].ip(), second_ip);
+
+    let code_first = hub
+        .create_pairing_code(DeviceRole::ViewAndApprove, "", 0, true)
+        .expect("first code");
+    let code_second = hub
+        .create_pairing_code(DeviceRole::Full, "", 0, true)
+        .expect("second code cancels first");
+
+    let second_addr = hub.local_addrs()[1];
+    let second_url = format!("ws://{second_addr}/sync");
+    let cancelled_req = build_pairing_ws_request(&second_url, &code_first.pairing_code, "dev-cancelled", "Cancelled")
+        .expect("cancelled req");
+    assert_eq!(http_rejection_code(second_addr, cancelled_req), Some(401));
+
+    let redeem_stream = TcpStream::connect(second_addr).expect("connect second listener");
+    redeem_stream
+        .set_read_timeout(Some(Duration::from_millis(40)))
+        .expect("timeout");
+    let valid_req =
+        build_pairing_ws_request(&second_url, &code_second.pairing_code, "dev-away", "Away Phone").expect("valid req");
+    let (mut ws_away, resp) =
+        client_with_config(valid_req, redeem_stream, Some(ws_transport_config())).expect("redeem on second addr");
+    let away_tok = resp
+        .headers()
+        .get(DEVICE_TOKEN_HEADER)
+        .expect("token")
+        .to_str()
+        .expect("utf8")
+        .to_string();
+    send_payload(
+        &mut ws_away,
+        EnvelopePayload::Hello(Hello {
+            protocol_version: PROTOCOL_VERSION,
+            device_id: "dev-away".into(),
+            display_name: "Away Phone".into(),
+            role: DeviceRole::Full as i32,
+            ..Default::default()
+        }),
+    );
+    assert_recv(&mut ws_away, |p| matches!(p, EnvelopePayload::Welcome(_)));
+
+    let live = hub.devices().expect("devices while online");
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].device_id, "dev-away");
+    assert_eq!(live[0].role, DeviceRole::Full);
+    assert!(live[0].online);
+    let seen_connect = live[0].last_seen_ms;
+    assert!(seen_connect > 0);
+
+    std::thread::sleep(Duration::from_millis(10));
+    send_payload(
+        &mut ws_away,
+        EnvelopePayload::Ping(Ping {
+            seq: 1,
+            sent_at_ms: unix_now_ms(),
+        }),
+    );
+    assert_recv(&mut ws_away, |p| matches!(p, EnvelopePayload::Pong(_)));
+    let seen_hb = hub.devices().expect("devices after heartbeat")[0].last_seen_ms;
+    assert!(seen_hb >= seen_connect);
+
+    let _ = ws_away.close(None);
+    let _ = ws_away.get_ref().shutdown(Shutdown::Both);
+    drop(ws_away);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while hub.devices().expect("devices").iter().any(|d| d.online) {
+        assert!(Instant::now() < deadline, "timed out waiting for offline transition");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let offline = hub.devices().expect("devices while offline");
+    assert_eq!(offline.len(), 1);
+    assert!(!offline[0].online);
+    assert!(offline[0].last_seen_ms >= seen_hb);
+
+    let mut ws_reconn = connect_peer(hub.local_addr(), &away_tok, "dev-away", DeviceRole::Full, "");
+    assert!(hub.devices().expect("reconnected")[0].online);
+    assert!(hub.revoke_device("dev-away").expect("revoke"));
+    assert!(hub.devices().expect("after revoke").is_empty());
+    assert!(recv_until(&mut ws_reconn, Duration::from_millis(250), |_| false).is_none());
+}
+
+#[test]
+fn nonblocking_listeners_serve_probe_and_websocket_and_stop_within_timeout_budget() {
+    use std::io::{Read, Write};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let second_ip: std::net::IpAddr = if std::net::TcpListener::bind("127.0.0.2:0").is_ok() {
+        "127.0.0.2".parse().expect("v4")
+    } else {
+        "::1".parse().expect("v6")
+    };
+    let mut cfg = HubConfig::with_bind_addrs(
+        vec!["127.0.0.1:0".parse().expect("loopback"), SocketAddr::new(second_ip, 0)],
+        tmp.path().join("nb-stop.sqlite"),
+    )
+    .with_home_name("Fjord Home");
+    cfg.ping_interval = Duration::from_millis(80);
+    cfg.silence_timeout = Duration::from_secs(5);
+    cfg.hello_timeout = Duration::from_secs(3);
+    cfg.flush_interval = Duration::from_millis(25);
+
+    let hub = start_hub(&cfg).expect("start hub");
+    let second_addr = hub.local_addrs()[1];
+
+    let mut probe_tcp = TcpStream::connect(second_addr).expect("probe connect");
+    probe_tcp
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .expect("probe read timeout");
+    probe_tcp
+        .write_all(b"GET /sync/probe HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .expect("probe write");
+    let mut probe_out = String::new();
+    probe_tcp.read_to_string(&mut probe_out).expect("probe read");
+    assert!(
+        probe_out.ends_with(r#"{"horizon_sync_probe":1,"protocol_version":2,"home_name":"Fjord Home","node_id":""}"#)
+    );
+
+    let tok = issue(&hub, "dev-nb", DeviceRole::ViewAndApprove, "");
+    let mut ws = connect_peer(second_addr, &tok, "dev-nb", DeviceRole::ViewAndApprove, "");
+    send_payload(&mut ws, EnvelopePayload::Ping(Ping { seq: 9, sent_at_ms: 1 }));
+    assert_recv(&mut ws, |p| matches!(p, EnvelopePayload::Pong(pong) if pong.seq == 9));
+
+    let stop_started = Instant::now();
+    assert!(hub.stop_with_timeout(Duration::from_millis(400)));
+    assert!(stop_started.elapsed() < Duration::from_millis(400));
+    drop(ws);
+
+    // Even when a stalled pre-upgrade socket holds hello_timeout (3s), stop_with_timeout joins
+    // all non-blocking accept threads immediately and honors the caller's short timeout budget.
+    let mut stalled_cfg = fast_hub_config(tmp.path().join("nb-stalled.sqlite"));
+    stalled_cfg.hello_timeout = Duration::from_secs(3);
+    let stalled_hub = start_hub(&stalled_cfg).expect("start stalled hub");
+    let stalled_client = TcpStream::connect(stalled_hub.local_addr()).expect("stalled connect");
+    std::thread::sleep(Duration::from_millis(30));
+
+    let budget_started = Instant::now();
+    assert!(!stalled_hub.stop_with_timeout(Duration::from_millis(80)));
+    assert!(budget_started.elapsed() < Duration::from_millis(500));
+    let _ = stalled_client.shutdown(Shutdown::Both);
+    drop(stalled_client);
+    assert!(stalled_hub.stop_with_timeout(Duration::from_millis(500)));
+}

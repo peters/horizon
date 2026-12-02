@@ -1,5 +1,6 @@
-use std::collections::{HashMap, HashSet};
-use std::net::IpAddr;
+mod upgrade;
+
+use std::collections::HashSet;
 
 use horizon_sync_protocol::{
     DeviceRole, MAX_PAIRING_CODE_FAILED_ATTEMPTS, ProtocolValidationError, encode_short_pairing_code,
@@ -7,21 +8,17 @@ use horizon_sync_protocol::{
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
 use sha2::{Digest as _, Sha256};
-use tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
-use tungstenite::http::{HeaderValue, StatusCode};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::server::{HubState, SharedHub};
+pub(crate) use self::upgrade::{AuthRateLimiter, UpgradeCallback};
 use crate::store::{HubStore, clean_or_default, count_rows, from_i64, query_vec, sql_i64, verr};
 use crate::{
-    AUTH_RATE_WINDOW_MS, DEFAULT_PAIRING_TTL_MS, DEVICE_ID_HEADER, DEVICE_NAME_HEADER, DEVICE_TOKEN_HEADER, DeviceInfo,
-    HubError, IssuedDevice, IssuedPairingCode, MAX_ACTIVE_PAIRING_CODES, MAX_AUTH_FAILURES_PER_WINDOW,
-    MAX_PAIRING_TTL_MS, MAX_REGISTERED_DEVICES, NODE_ID_HEADER, PAIRING_CODE_HEADER, Result, unix_now_ms,
+    DEFAULT_PAIRING_TTL_MS, DeviceInfo, HubError, IssuedDevice, IssuedPairingCode, MAX_ACTIVE_PAIRING_CODES,
+    MAX_PAIRING_TTL_MS, MAX_REGISTERED_DEVICES, Result,
 };
 
-const MAX_TRACKED_AUTH_IPS: usize = 256;
-const SQL_DEVICES: &str = "SELECT device_id, display_name, role, token_sha256, node_id, created_at_ms, revoked_at_ms FROM devices ORDER BY created_at_ms ASC, device_id ASC";
+const SQL_DEVICES: &str = "SELECT device_id, display_name, role, token_sha256, node_id, created_at_ms, revoked_at_ms, last_seen_ms FROM devices ORDER BY created_at_ms ASC, device_id ASC";
 const SQL_ACTIVE_CODES: &str = "SELECT code_id, code_sha256, role, node_id FROM pairing_codes WHERE redeemed_at_ms IS NULL AND expires_at_ms > ?1 AND failed_attempts < ?2";
 
 pub(crate) fn sha256_digest(raw: &str) -> [u8; 32] {
@@ -49,52 +46,6 @@ fn generate_pairing_entropy() -> Result<Zeroizing<[u8; 5]>> {
     let mut buf = Zeroizing::new([0u8; 5]);
     buf.copy_from_slice(&Uuid::new_v4().as_bytes()[..5]);
     Ok(buf)
-}
-
-fn extract_bearer_token(header_value: &str) -> Option<&str> {
-    let (scheme, rest) = header_value.trim().split_once(' ')?;
-    scheme
-        .eq_ignore_ascii_case("bearer")
-        .then_some(rest.trim())
-        .filter(|t| !t.is_empty())
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct FailureWindow {
-    window_start_ms: u64,
-    failures: usize,
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct AuthRateLimiter {
-    by_source: HashMap<Option<IpAddr>, FailureWindow>,
-}
-
-impl AuthRateLimiter {
-    pub(crate) fn record_failure_is_limited(&mut self, source: Option<IpAddr>, now_ms: u64) -> bool {
-        if !self.by_source.contains_key(&source) && self.by_source.len() >= MAX_TRACKED_AUTH_IPS {
-            self.by_source
-                .retain(|_, w| now_ms.saturating_sub(w.window_start_ms) < AUTH_RATE_WINDOW_MS);
-            if self.by_source.len() >= MAX_TRACKED_AUTH_IPS
-                && let Some(oldest) = self
-                    .by_source
-                    .iter()
-                    .min_by_key(|(_, w)| w.window_start_ms)
-                    .map(|(&k, _)| k)
-            {
-                self.by_source.remove(&oldest);
-            }
-        }
-        let win = self.by_source.entry(source).or_default();
-        if now_ms.saturating_sub(win.window_start_ms) >= AUTH_RATE_WINDOW_MS {
-            *win = FailureWindow {
-                window_start_ms: now_ms,
-                failures: 0,
-            };
-        }
-        win.failures = win.failures.saturating_add(1);
-        win.failures > MAX_AUTH_FAILURES_PER_WINDOW
-    }
 }
 
 impl HubStore {
@@ -142,6 +93,76 @@ impl HubStore {
     }
 
     /// # Errors
+    /// Returns [`HubError`] if validation fails, another device owns `node_id`, cap is exceeded, or SQLite fails.
+    pub fn ensure_local_publisher_device(
+        &mut self,
+        id: &str,
+        name: &str,
+        node_id: &str,
+        existing_token: Option<&str>,
+        now_ms: u64,
+    ) -> Result<Option<IssuedDevice>> {
+        validate_sync_id(id, "device_id")?;
+        validate_sync_id(node_id, "node_id")?;
+        let (clean_name, now_i) = (clean_or_default(name, id), sql_i64(now_ms)?);
+        if let Some(tok) = existing_token
+            && let Ok(info) = self.authenticate_bearer(tok)
+            && info.device_id == id
+            && info.role == DeviceRole::Full
+        {
+            let tx = self.imm_tx()?;
+            check_node_id_available_tx(&tx, node_id, id)?;
+            if info.node_id != node_id || info.display_name != clean_name {
+                let sql =
+                    "UPDATE devices SET display_name = ?1, node_id = ?2 WHERE device_id = ?3 AND revoked_at_ms IS NULL";
+                tx.execute(sql, params![clean_name, node_id, id])?;
+            }
+            tx.commit()?;
+            return Ok(None);
+        }
+        let tx = self.imm_tx()?;
+        check_node_id_available_tx(&tx, node_id, id)?;
+        let active_q = "SELECT 1 FROM devices WHERE device_id = ?1 AND revoked_at_ms IS NULL";
+        let already_active = tx
+            .query_row(active_q, params![id], |r| r.get::<_, i32>(0))
+            .optional()?
+            .is_some();
+        if !already_active
+            && count_rows(&tx, "SELECT COUNT(*) FROM devices WHERE revoked_at_ms IS NULL")? >= MAX_REGISTERED_DEVICES
+        {
+            return Err(HubError::Auth("maximum registered devices reached"));
+        }
+        let token = generate_secret_token();
+        let upsert = "INSERT INTO devices (device_id, display_name, role, token_sha256, node_id, created_at_ms, revoked_at_ms, last_seen_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, 0) ON CONFLICT(device_id) DO UPDATE SET display_name = excluded.display_name, role = excluded.role, token_sha256 = excluded.token_sha256, node_id = excluded.node_id, revoked_at_ms = NULL";
+        let digest = sha256_digest(&token);
+        tx.execute(
+            upsert,
+            params![
+                id,
+                clean_name,
+                DeviceRole::Full as i32,
+                digest.as_slice(),
+                node_id,
+                now_i
+            ],
+        )?;
+        tx.commit()?;
+        let info = DeviceInfo {
+            device_id: id.into(),
+            display_name: clean_name,
+            role: DeviceRole::Full,
+            node_id: node_id.into(),
+            created_at_ms: now_ms,
+            revoked_at_ms: None,
+            last_seen_ms: 0,
+        };
+        Ok(Some(IssuedDevice {
+            info,
+            bearer_token: token,
+        }))
+    }
+
+    /// # Errors
     /// Returns [`HubError`] if role/node validation fails or active pairing code cap is exceeded.
     pub fn create_pairing_code(
         &mut self,
@@ -150,6 +171,19 @@ impl HubStore {
         ttl_ms: u64,
         now_ms: u64,
     ) -> Result<IssuedPairingCode> {
+        self.create_pairing_code_with_options(role, node_id, ttl_ms, now_ms, false)
+    }
+
+    /// # Errors
+    /// Returns [`HubError`] if role/node validation fails or active pairing code cap is exceeded.
+    pub fn create_pairing_code_with_options(
+        &mut self,
+        role: DeviceRole,
+        node_id: &str,
+        ttl_ms: u64,
+        now_ms: u64,
+        cancel_existing_active: bool,
+    ) -> Result<IssuedPairingCode> {
         validate_role_and_node(role, node_id)?;
         let eff_ttl = if ttl_ms == 0 {
             DEFAULT_PAIRING_TTL_MS
@@ -157,15 +191,28 @@ impl HubStore {
             ttl_ms.min(MAX_PAIRING_TTL_MS)
         };
         let expires_at_ms = now_ms.saturating_add(eff_ttl);
-        let (now_i, exp_i) = (sql_i64(now_ms)?, sql_i64(expires_at_ms)?);
+        let (now_i, exp_i, max_fail) = (
+            sql_i64(now_ms)?,
+            sql_i64(expires_at_ms)?,
+            i64::from(MAX_PAIRING_CODE_FAILED_ATTEMPTS),
+        );
         let tx = self.imm_tx()?;
+        if cancel_existing_active {
+            tx.execute(
+                "UPDATE pairing_codes SET expires_at_ms = ?1 WHERE redeemed_at_ms IS NULL AND expires_at_ms > ?1",
+                params![now_i],
+            )?;
+        }
         tx.execute(
-            "DELETE FROM pairing_codes WHERE redeemed_at_ms IS NULL AND expires_at_ms <= ?1",
-            params![now_i],
+            "DELETE FROM pairing_codes WHERE redeemed_at_ms IS NULL AND (expires_at_ms < ?1 OR failed_attempts >= ?2)",
+            params![now_i, max_fail],
         )?;
-        if count_rows(&tx, "SELECT COUNT(*) FROM pairing_codes WHERE redeemed_at_ms IS NULL")?
-            >= MAX_ACTIVE_PAIRING_CODES
-        {
+        let active_codes: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM pairing_codes WHERE redeemed_at_ms IS NULL AND expires_at_ms > ?1 AND failed_attempts < ?2",
+            params![now_i, max_fail],
+            |r| r.get(0),
+        )?;
+        if usize::try_from(active_codes).unwrap_or(0) >= MAX_ACTIVE_PAIRING_CODES {
             return Err(HubError::Config("maximum active pairing codes reached".into()));
         }
         let code_id = format!("pair-{}", &Uuid::new_v4().simple().to_string()[..12]);
@@ -309,6 +356,7 @@ fn load_devices(conn: &Connection) -> Result<Vec<(DeviceInfo, Vec<u8>)>> {
             node_id: r.get(4)?,
             created_at_ms: from_i64(r.get(5)?),
             revoked_at_ms: rev,
+            last_seen_ms: from_i64(r.get(7)?),
         };
         Ok((info, r.get(3)?))
     })
@@ -355,6 +403,7 @@ fn insert_new_device_tx(
         node_id: node_id.into(),
         created_at_ms: now_ms,
         revoked_at_ms: None,
+        last_seen_ms: 0,
     };
     Ok(IssuedDevice {
         info,
@@ -413,107 +462,4 @@ fn validate_role_and_node(role: DeviceRole, node_id: &str) -> Result {
         .transpose()
         .map(|_| ())
         .map_err(Into::into)
-}
-
-fn verify_request(
-    store: &mut HubStore,
-    limiter: &mut AuthRateLimiter,
-    peer_ip: Option<IpAddr>,
-    req: &Request,
-    now_ms: u64,
-) -> Result<(DeviceInfo, Option<Zeroizing<String>>)> {
-    let h = req.headers();
-    let res = if h.contains_key("Authorization") && h.contains_key(PAIRING_CODE_HEADER) {
-        store.record_failed_pairing_attempt(now_ms)?;
-        Err(HubError::Auth("ambiguous authentication headers"))
-    } else if let Some(auth_hdr) = h.get("Authorization") {
-        auth_hdr
-            .to_str()
-            .ok()
-            .and_then(extract_bearer_token)
-            .ok_or(HubError::Auth("malformed Authorization header"))
-            .and_then(|tok| store.authenticate_bearer(tok))
-            .map(|info| (info, None))
-    } else if let Some(code_val) = h.get(PAIRING_CODE_HEADER) {
-        redeem_pairing_header(store, h, code_val, now_ms)
-    } else {
-        Err(HubError::Auth("missing authentication header"))
-    };
-    if res.is_err() && limiter.record_failure_is_limited(peer_ip, now_ms) {
-        return Err(HubError::RateLimited);
-    }
-    res
-}
-
-fn redeem_pairing_header(
-    store: &mut HubStore,
-    h: &tungstenite::http::HeaderMap,
-    code_val: &HeaderValue,
-    now_ms: u64,
-) -> Result<(DeviceInfo, Option<Zeroizing<String>>)> {
-    let Ok(code) = code_val.to_str() else {
-        store.record_failed_pairing_attempt(now_ms)?;
-        return Err(HubError::Auth("invalid pairing code header"));
-    };
-    let Some(dev_id) = h.get(DEVICE_ID_HEADER).and_then(|v| v.to_str().ok()) else {
-        store.record_failed_pairing_attempt(now_ms)?;
-        return Err(HubError::Auth("missing device id"));
-    };
-    let name = h
-        .get(DEVICE_NAME_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("Paired Peer");
-    let req_node = match h.get(NODE_ID_HEADER) {
-        Some(v) => {
-            let Ok(s) = v.to_str() else {
-                store.record_failed_pairing_attempt(now_ms)?;
-                return Err(HubError::Auth("invalid node id header"));
-            };
-            s.trim()
-        }
-        None => "",
-    };
-    store
-        .redeem_pairing_code_with_node(code.trim(), dev_id.trim(), name, req_node, now_ms)
-        .map(|d| (d.info, Some(d.bearer_token)))
-}
-
-pub(crate) struct UpgradeCallback<'a> {
-    pub(crate) shared: &'a SharedHub,
-    pub(crate) peer_ip: Option<IpAddr>,
-    pub(crate) authenticated: &'a mut Option<DeviceInfo>,
-}
-
-impl Callback for UpgradeCallback<'_> {
-    fn on_request(self, req: &Request, mut response: Response) -> std::result::Result<Response, ErrorResponse> {
-        let verified = {
-            let mut st = self.shared.lock();
-            let HubState { store, limiter, .. } = &mut *st;
-            verify_request(store, limiter, self.peer_ip, req, unix_now_ms())
-        };
-        match verified {
-            Ok((info, maybe_token)) => {
-                if let Some(token) = maybe_token {
-                    let Ok(mut tok_hdr) = HeaderValue::from_str(token.as_str()) else {
-                        return Err(http_error(StatusCode::INTERNAL_SERVER_ERROR, "token header error"));
-                    };
-                    tok_hdr.set_sensitive(true);
-                    response.headers_mut().insert(DEVICE_TOKEN_HEADER, tok_hdr);
-                    if let Ok(id_hdr) = HeaderValue::from_str(&info.device_id) {
-                        response.headers_mut().insert(DEVICE_ID_HEADER, id_hdr);
-                    }
-                }
-                *self.authenticated = Some(info);
-                Ok(response)
-            }
-            Err(HubError::RateLimited) => Err(http_error(StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded")),
-            Err(_) => Err(http_error(StatusCode::UNAUTHORIZED, "unauthorized")),
-        }
-    }
-}
-
-fn http_error(status: StatusCode, msg: &str) -> ErrorResponse {
-    let mut resp = ErrorResponse::new(Some(msg.to_string()));
-    *resp.status_mut() = status;
-    resp
 }

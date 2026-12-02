@@ -11,6 +11,8 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/cache.rs`,
 `crates/horizon-core/src/sync/discover.rs`,
 `crates/horizon-core/src/sync/discover/probe.rs`,
+`crates/horizon-core/src/sync/home.rs`,
+`crates/horizon-core/src/sync/home/tailnet.rs`,
 `crates/horizon-core/src/sync/pairing_link.rs`, and
 `crates/horizon-core/src/sync/subscriber.rs`),
 `crates/horizon-core/src/terminal/mirror.rs`, and the Sync v2 UI
@@ -135,7 +137,10 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `<horizon_root>/sync-node-token`) via `Config::write_sync_token` (`create_new`
   `0600` temp file, `sync_all`, atomic rename, and symlink/mode checks in
   `Config::read_sync_token`) on the `horizon-sync-ctrl` background thread, never
-  to `settings.sqlite` or `runtime_state.yaml`. When `publish_local` is enabled
+  to `settings.sqlite` or `runtime_state.yaml`. `Config::read_named_sync_token`
+  and `Config::write_named_sync_token` apply the same `0600` non-symlink rules
+  to `<horizon_root>/sync-home-local-token` for `SyncHomeService` in
+  `crates/horizon-core/src/sync/home.rs`. When `publish_local` is enabled
   with `DeviceRole::Full` and `subscribe_remote` is enabled, `horizon-sync-ctrl`
   starts the single-token fallback `SyncPublisher` (with
   `stop_on_identity_mismatch = true`) only after `SyncSubscriber` receives
@@ -173,12 +178,16 @@ probe reply is untrusted input.
 
 - **The home service runs off the UI thread with a private store and private listeners.**
   Before the person selects a role in **Device Sync**, Horizon starts no sync
-  worker thread and writes no sync file. On a home, a worker thread starts
-  `horizon-hub` in the Horizon process with `sync-home.sqlite` (`0600`) in the
-  Horizon root. The home listens only on `127.0.0.1` and on the tailnet address
-  of the computer, and never on `0.0.0.0` or `::`. **Revoke** and
-  **Stop being home** run on a worker thread and disconnect the affected device
-  sessions at once.
+  worker thread and writes no sync file. On a home, a worker thread calls
+  `SyncHomeService::start` in `crates/horizon-core/src/sync/home.rs`, which
+  starts `horizon-hub` in the Horizon process on `sync-home.sqlite` (`0600`) and
+  stores the `HOME_LOCAL_DEVICE_ID` bearer token in `sync-home-local-token`
+  (`0600`) through `Config::write_named_sync_token`. `resolve_home_listen_addrs`
+  binds `127.0.0.1` first and adds only non-wildcard tailnet addresses of the
+  computer, never `0.0.0.0` or `::`. `SyncHomeService::devices` omits
+  `HOME_LOCAL_DEVICE_ID`, while `SyncHomeService::revoke` (**Revoke**) and
+  `SyncHomeService::stop` (**Stop being home**) run on a worker thread and
+  disconnect the affected device sessions at once.
 - **Pairing codes and pairing links stay in memory with strict field checks.**
   `PairingLink::parse` (`parse_pairing_link`) and `parse_pairing_input` parse a
   pairing link of the form `horizon://pair?home=<host>[:<port>]&code=<code>` in
@@ -192,14 +201,18 @@ probe reply is untrusted input.
   pairing code in a `Zeroizing` buffer, redacts it in `Debug`, and never writes
   a pairing code or pairing link to disk.
 - **Tailnet discovery and peer probes run on a worker thread without secrets.**
-  `discover_tailnet_homes` and `SyncHomeDiscovery` run `tailscale status --json`
-  directly with no shell, bounded to `DEFAULT_TAILSCALE_CMD_TIMEOUT` (`5` s) and
-  `16 MiB` of output. `parse_tailscale_peers_json` checks
-  `BackendState == "Running"`, cleans DNS names, skips `self_ips`, ranks
-  personal and workstation peers ahead of tagged fleet nodes, and caps peers at
-  `MAX_DISCOVERY_PEERS` (`1_024`). `probe_peers` uses at most
-  `MAX_DISCOVERY_CONCURRENCY` (`32`) worker threads and caps each `/sync/probe`
-  check at `timeout` (`DEFAULT_PROBE_TIMEOUT` = `450` ms) and
+  `discover_home_tailnet` runs `tailscale status --json` directly with no shell
+  and closed standard input (with macOS path fallbacks when `tailscale` is
+  missing from `PATH`), caps output at `MAX_TAILSCALE_STATUS_BYTES`
+  (`16_777_216` bytes), and stops the child after `TAILSCALE_STATUS_TIMEOUT`
+  (`3` s). `discover_tailnet_homes` and `SyncHomeDiscovery` run
+  `tailscale status --json` directly with no shell, bounded to
+  `DEFAULT_TAILSCALE_CMD_TIMEOUT` (`5` s) and `16 MiB` of output.
+  `parse_tailscale_peers_json` checks `BackendState == "Running"`, cleans DNS
+  names, skips `self_ips`, ranks personal and workstation peers ahead of tagged
+  fleet nodes, and caps peers at `MAX_DISCOVERY_PEERS` (`1_024`). `probe_peers`
+  uses at most `MAX_DISCOVERY_CONCURRENCY` (`32`) worker threads and caps each
+  `/sync/probe` check at `timeout` (`DEFAULT_PROBE_TIMEOUT` = `450` ms) and
   `MAX_PROBE_RESPONSE_BYTES` (`4_096` bytes). It checks `horizon_sync_probe == 1`,
   `protocol_version == 2`, and `validate_sync_id` on `node_id`, cleans
   `home_name` with `sanitize_label`, and sends no credential or board data.

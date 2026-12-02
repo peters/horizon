@@ -1,6 +1,7 @@
 mod browser;
 mod cache;
 mod discover;
+mod home;
 mod pairing_link;
 mod publisher;
 mod subscriber;
@@ -24,6 +25,12 @@ pub use self::discover::{
     MAX_DISCOVERY_CONCURRENCY, MAX_DISCOVERY_PEERS, MAX_PROBE_RESPONSE_BYTES, SYNC_PROBE_PATH, SYNC_PROBE_VERSION,
     SyncHomeDiscovery, TailnetPeer, TailnetSnapshot, discover_tailnet_homes, parse_tailscale_peers_json,
     probe_home_endpoint, probe_peers,
+};
+pub use self::home::{
+    DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HOME_DB_FILENAME, HOME_LOCAL_DEVICE_ID, HOME_LOCAL_TOKEN_FILENAME,
+    HomePairedDevice, HomePairingCode, HomeTailnetDiscovery, HomeTailnetState, MAX_TAILSCALE_STATUS_BYTES,
+    SyncHomeConfig, SyncHomeService, TAILSCALE_STATUS_TIMEOUT, discover_home_tailnet, parse_home_tailnet_status,
+    resolve_home_listen_addrs,
 };
 pub use self::pairing_link::{
     PairingLink, PairingLinkError, ParsedPairingInput, format_pairing_link, parse_pairing_input, parse_pairing_link,
@@ -71,10 +78,14 @@ pub enum SyncPublisherError {
     InvalidTiming(&'static str),
     #[error("invalid sync cache: {0}")]
     InvalidCache(String),
+    #[error("invalid home service configuration: {0}")]
+    HomeConfig(String),
     #[error("sync input outbox is full")]
     OutboxFull,
     #[error(transparent)]
     Validation(#[from] ProtocolValidationError),
+    #[error(transparent)]
+    Hub(#[from] horizon_hub::HubError),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("sqlite error: {0}")]
