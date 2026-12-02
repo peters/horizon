@@ -2021,6 +2021,7 @@ dependencies = [
  "horizon-hub",
  "horizon-sync-protocol",
  "horizon-terminal",
+ "image",
  "keyring-core",
  "libc",
  "profiling",

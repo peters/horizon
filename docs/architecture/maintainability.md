@@ -193,7 +193,12 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 - `sync.rs` owns `SyncPublisherConfig`, `SyncSubscriberConfig`,
   `SyncSubscriberAuth`, `SyncNodeCatalog`, the non-blocking `SyncPublisher`
   handle, `socket2` keepalive WebSocket handshakes, and jittered exponential
-  backoff. `sync/publisher.rs` owns hub-watermark scrollback export, `store_id`
+  backoff. `sync/browser.rs` owns `SyncBrowserHandle`, `SyncBrowserMirrorHandle`,
+  the off-UI-thread `BrowserFrameExporter`, bounded JPEG decoding into
+  `FrameSlot`, `BrowserAction`/`BrowserCommand` conversion, and strict
+  `match_local_browser_host_ref` matching, while `browser/sync_mirror.rs`
+  bridges `BrowserPanelState` to Sync v2 mirrors and publisher action channels.
+  `sync/publisher.rs` owns hub-watermark scrollback export, `store_id`
   rollover resets, and deduplicated `ClientInput` / `PromptAction` routing on the
   `horizon-sync-pub` thread. `sync/cache.rs` owns `SyncSubscriberCache` (`0600`
   per-row SQLite storage for cached boards, scrollback, screens, and durable

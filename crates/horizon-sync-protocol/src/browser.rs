@@ -266,8 +266,9 @@ fn validate_pointer(p: BrowserPointerEvent) -> VResult<BrowserPointerEvent> {
         && (0.0..=1.0).contains(&p.norm_x)
         && (0.0..=1.0).contains(&p.norm_y);
     ensure(coords_ok, VErr::InvalidGeometry("browser_action.pointer"))?;
+    let button_ok = if p.phase == 3 { p.button <= 0x1F } else { p.button <= 2 };
     ensure(
-        p.button <= 2 && (1..=4).contains(&p.phase),
+        button_ok && (1..=4).contains(&p.phase),
         VErr::InvalidPayload("browser_action.pointer"),
     )?;
     Ok(p)
@@ -295,6 +296,16 @@ fn validate_key(k: BrowserKeyEvent) -> VResult<BrowserKeyEvent> {
     ensure(
         !k.key.chars().any(char::is_control),
         VErr::InvalidPayload("browser_action.key"),
+    )?;
+    ensure(
+        k.text.len() <= MAX_BROWSER_KEY_LEN,
+        VErr::FieldTooLong("browser_action.key.text", MAX_BROWSER_KEY_LEN),
+    )?;
+    ensure(
+        k.text
+            .chars()
+            .all(|c| !c.is_control() || matches!(c, '\r' | '\n' | '\t')),
+        VErr::InvalidPayload("browser_action.key.text"),
     )?;
     Ok(k)
 }

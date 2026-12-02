@@ -10,7 +10,7 @@ overruns, epoch resets on terminal resize, and `ClientInput` (`RawBytes` and
 ```bash
 cargo fmt --all -- --check
 ./scripts/check-maintainability.sh
-RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-core --test sync_publisher_pty
+RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-core --test sync_publisher_pty --test sync_browser
 HORIZON_CI_SHARD=libs bash scripts/ci-cargo-test-shard.sh
 cargo clippy --locked --all-targets --features trace-profiling -- -D warnings
 cargo clippy --locked --workspace --lib --bins --examples -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
