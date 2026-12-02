@@ -306,7 +306,7 @@ impl Config {
     #[must_use]
     pub fn from_sync_panel_kind(raw: i32) -> PanelKind {
         match SyncPanelKind::try_from(raw).unwrap_or(SyncPanelKind::Shell) {
-            SyncPanelKind::Device => PanelKind::Command,
+            SyncPanelKind::Browser | SyncPanelKind::Device => PanelKind::Command,
             sk => {
                 let hit = KINDS.iter().find(|(_, c)| *c == sk);
                 hit.map_or(PanelKind::Shell, |(k, _)| *k)

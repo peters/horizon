@@ -463,10 +463,15 @@ pub fn browser_command_to_action(command: &BrowserCommand, viewport: (u32, u32))
                 phase: 2,
                 modifiers: modifiers_to_wire(*modifiers),
             }),
-            BrowserInput::MouseMove { x, y, modifiers, .. } => BrowserActionKind::Pointer(BrowserPointerEvent {
+            BrowserInput::MouseMove {
+                x,
+                y,
+                buttons,
+                modifiers,
+            } => BrowserActionKind::Pointer(BrowserPointerEvent {
                 norm_x: norm(*x, vw),
                 norm_y: norm(*y, vh),
-                button: 0,
+                button: *buttons & 0x1F,
                 phase: 3,
                 modifiers: modifiers_to_wire(*modifiers),
             }),
@@ -521,7 +526,7 @@ fn pointer_to_commands(p: &BrowserPointerEvent, vw: f64, vh: f64) -> Vec<Browser
         3 => vec![BrowserCommand::Input(BrowserInput::MouseMove {
             x,
             y,
-            buttons: 0,
+            buttons: p.button & 0x1F,
             modifiers,
         })],
         4 => vec![

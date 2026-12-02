@@ -280,3 +280,49 @@ fn browser_host_ref_matches_only_exact_local_config() {
     assert!(match_local_browser_host_ref(Some(&local), &other_profile).is_none());
     assert!(match_local_browser_host_ref(None, &matching).is_none());
 }
+
+#[test]
+fn mouse_move_preserves_held_buttons_across_wire_roundtrip() {
+    use horizon_core::browser::{BrowserInput, BrowserModifiers};
+    use horizon_core::sync::{browser_action_to_commands, browser_command_to_action};
+    use horizon_sync_protocol::{
+        ClientInput, ClientInputPayload, EnvelopePayload, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope,
+    };
+
+    for held in [0u32, 1, 2, 4] {
+        let cmd = BrowserCommand::Input(BrowserInput::MouseMove {
+            x: 320.0,
+            y: 180.0,
+            buttons: held,
+            modifiers: BrowserModifiers::none(),
+        });
+        let action = browser_command_to_action(&cmd, (640, 360)).expect("action");
+        let wire = encode_envelope(&SyncEnvelope {
+            payload: Some(EnvelopePayload::ClientInput(ClientInput {
+                device_id: "dev-1".into(),
+                input_seq: 1,
+                target_node_id: "node-a".into(),
+                target_panel_id: "br-1".into(),
+                created_at_ms: 1_000,
+                ttl_ms: 2_000,
+                payload: Some(ClientInputPayload::BrowserAction(action)),
+            })),
+        })
+        .expect("encode");
+        let decoded = decode_and_sanitize_envelope(&wire).expect("decode");
+        let Some(EnvelopePayload::ClientInput(ci)) = decoded.payload else {
+            panic!("expected ClientInput");
+        };
+        let Some(ClientInputPayload::BrowserAction(act)) = ci.payload else {
+            panic!("expected BrowserAction");
+        };
+        let cmds = browser_action_to_commands(&act, (640, 360));
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [BrowserCommand::Input(BrowserInput::MouseMove { buttons, .. })] if *buttons == held
+            ),
+            "expected buttons={held}, got {cmds:?}"
+        );
+    }
+}
