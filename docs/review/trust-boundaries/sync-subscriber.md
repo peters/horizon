@@ -104,8 +104,9 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   performs zero file I/O on the UI thread: it resolves the OS hostname via
   cached `rustix::system::uname()` (with `HOSTNAME` fallback) and appends a
   short deterministic SHA-256 suffix from `CACHED_MACHINE_ID`, which is
-  populated read-only off the UI thread via `SyncConfig::warm_machine_id_cache`
-  on `horizon-sync-ctrl` without writing any file to disk. `SyncConfig::validate`
+  populated read-only off the UI thread via `SyncConfig::warm_machine_id_cache_async`
+  at GUI startup and `SyncConfig::warm_machine_id_cache` on `horizon-sync-ctrl`
+  without writing any file to disk. `SyncConfig::validate`
   checks `ws://` hub URLs, `validate_sync_id` node/device identifiers, and
   `MAX_LABEL_CHARS` (`128`) display names before saving non-secret settings to
   `settings.sqlite` and reconfiguring live without a restart. Pairing codes stay

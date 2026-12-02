@@ -120,6 +120,18 @@ impl SyncConfig {
         let _ = CACHED_MACHINE_ID.get_or_init(read_machine_id);
     }
 
+    pub fn warm_machine_id_cache_async() {
+        static WARM_STARTED: std::sync::Once = std::sync::Once::new();
+        WARM_STARTED.call_once(|| {
+            if CACHED_MACHINE_ID.get().is_some() {
+                return;
+            }
+            let _ = std::thread::Builder::new()
+                .name("host-identity".into())
+                .spawn(Self::warm_machine_id_cache);
+        });
+    }
+
     #[must_use]
     pub fn effective_identity(&self) -> (String, String, String) {
         let os_host = resolve_system_hostname();

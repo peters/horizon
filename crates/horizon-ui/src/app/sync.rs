@@ -60,7 +60,6 @@ pub(super) struct SyncController {
     session_key: Option<(Option<String>, bool)>,
     flags: [bool; 5],
     fallback_pub_dispatched: bool,
-    pub_is_fallback: bool,
     worker: (Option<Sender<CtrlMsg>>, Option<Receiver<CtrlEvent>>),
     pub_sub: OldPair,
     cursors: (u64, Option<u64>, Option<Instant>, Option<String>),
@@ -84,18 +83,10 @@ impl SyncController {
     }
 
     pub(super) fn active_error(&self) -> Option<String> {
-        if let Some(err) = &self.status_error {
-            return Some(err.clone());
-        }
-        if let Some(err) = self.pub_sub.1.as_ref().and_then(SyncSubscriber::last_error) {
-            return Some(err);
-        }
-        let pub_err = self.pub_sub.0.as_ref().and_then(SyncPublisher::last_error)?;
-        let sub_online = self.pub_sub.1.as_ref().is_some_and(SyncSubscriber::is_online);
-        if self.pub_is_fallback && sub_online && pub_err.contains("identity_mismatch") {
-            return None;
-        }
-        Some(pub_err)
+        self.status_error
+            .clone()
+            .or_else(|| self.pub_sub.1.as_ref().and_then(SyncSubscriber::last_error))
+            .or_else(|| self.pub_sub.0.as_ref().and_then(SyncPublisher::last_error))
     }
 
     fn has_active_runtime(&self) -> bool {
@@ -118,7 +109,7 @@ impl SyncController {
     fn dispatch_configure(&mut self, cfg: &Config, pairing: Option<Zeroizing<String>>, ctx: &Context) {
         self.cfg_gen.2 = self.cfg_gen.2.wrapping_add(1);
         (self.cfg_gen.1, self.flags[2], self.cursors.1) = (Some(cfg.sync.fingerprint()), false, None);
-        (self.fallback_pub_dispatched, self.pub_is_fallback) = (false, false);
+        self.fallback_pub_dispatched = false;
         (self.dismissed, self.visible, self.browser_watches) = Default::default();
         let old = (self.pub_sub.0.take(), self.pub_sub.1.take());
         let (g, root, b_cfg) = (self.cfg_gen.2, self.cfg_gen.0.clone(), Box::new(cfg.clone()));
@@ -129,7 +120,7 @@ impl SyncController {
         self.cfg_gen.2 = self.cfg_gen.2.wrapping_add(1);
         self.clear_mirrors(board);
         (self.cached_summary, self.flags[1], self.flags[2]) = (None, false, false);
-        (self.fallback_pub_dispatched, self.pub_is_fallback) = (false, false);
+        self.fallback_pub_dispatched = false;
         let old = (self.pub_sub.0.take(), self.pub_sub.1.take());
         let op = CtrlOp::Unpair(self.cfg_gen.2, old, self.cfg_gen.0.clone());
         self.flags[0] = self.send_op(Some(ctx), op);
@@ -178,7 +169,7 @@ impl SyncController {
                         let _ = r.outcome.map(|_| self.inputs.1.insert(r.input_seq));
                     }
                     (self.flags[0], self.flags[1], self.status_error) = (false, has_tok, err);
-                    (self.pub_sub, self.cursors.1, self.pub_is_fallback) = (pair, None, false);
+                    (self.pub_sub, self.cursors.1) = (pair, None);
                 }
                 CtrlEvent::Configured(_, pair, _, _) => stop_old_pair(pair),
                 CtrlEvent::TokenSaved(g, maybe_pub, err) => {
@@ -192,7 +183,6 @@ impl SyncController {
                             && self.pub_sub.0.is_none()
                         {
                             self.pub_sub.0 = Some(p);
-                            self.pub_is_fallback = true;
                             self.cursors.1 = None;
                         }
                     }
@@ -206,7 +196,6 @@ impl SyncController {
                             && self.pub_sub.0.is_none()
                         {
                             self.pub_sub.0 = Some(p);
-                            self.pub_is_fallback = true;
                             self.cursors.1 = None;
                         }
                     }
@@ -862,7 +851,7 @@ mod tests {
         assert!(only_publisher.is_some() && only_subscriber.is_none());
         stop_old_pair((only_publisher, only_subscriber));
 
-        // Fallback publisher starts off-UI-thread via StartFallbackPublisher and marks pub_is_fallback.
+        // Fallback publisher starts off-UI-thread via StartFallbackPublisher.
         let cfg_generation = app.sync.cfg_gen.2;
         assert!(app.sync.send_op(
             Some(&ctx),
@@ -873,7 +862,7 @@ mod tests {
             app.sync.drain_events();
             std::thread::sleep(Duration::from_millis(15));
         }
-        assert!(app.sync.pub_sub.0.is_some() && app.sync.pub_is_fallback);
+        assert!(app.sync.pub_sub.0.is_some());
         app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
     }
 
