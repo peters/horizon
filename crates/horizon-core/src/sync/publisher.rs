@@ -8,8 +8,8 @@ use horizon_sync_protocol::{
     MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES,
     MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary,
     NodePublish, PanelKind, PanelSummary, PanelSyncCursor, Ping, Pong, PromptDecision, Welcome, WorkspaceSummary,
-    decode_and_sanitize_envelope, evaluate_node_input, sanitize_label, sanitize_path_display, validate_machine_name,
-    validate_machine_session, validate_sync_id,
+    decode_and_sanitize_envelope, effective_client_input_ttl_ms, evaluate_node_input, sanitize_label,
+    sanitize_path_display, validate_machine_name, validate_machine_session, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
@@ -377,7 +377,8 @@ impl SessionCtx<'_> {
     }
 
     fn flush_board_action_results(&mut self) -> bool {
-        let pending: Vec<InputStatus> = self.slot.board_action_results_lock().drain(..).collect();
+        let mut pending = self.slot.sweep_expired_board_actions(now_ms());
+        pending.extend(self.slot.board_action_results_lock().drain(..));
         for status in pending {
             self.rt
                 .in_flight_board_actions
@@ -437,11 +438,15 @@ impl SessionCtx<'_> {
                 self.record_recent_input(inp.device_id, inp.input_seq, status.clone());
                 return send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_ok();
             }
-            queue.push_back(SyncInboundBoardAction {
+            let expires_at_ms = inp
+                .created_at_ms
+                .saturating_add(u64::from(effective_client_input_ttl_ms(&inp)));
+            let item = SyncInboundBoardAction {
                 device_id: inp.device_id,
                 input_seq: inp.input_seq,
                 action: action.clone(),
-            });
+            };
+            queue.push_back((item, expires_at_ms));
             drop(queue);
             self.rt.in_flight_board_actions.insert(key);
             return true;

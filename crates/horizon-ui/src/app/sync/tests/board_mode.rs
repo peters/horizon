@@ -23,6 +23,7 @@ fn mirror_workspace_keeps_exact_home_name_and_color_without_device_suffix() {
             0,
             ([20.0, 60.0], [520.0, 340.0]),
         )],
+        machines: Vec::new(),
     };
 
     assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
@@ -75,6 +76,7 @@ fn home_vs_local_board_mode_isolates_workspaces_and_preserves_local_state() {
             0,
             ([20.0, 60.0], [520.0, 340.0]),
         )],
+        machines: Vec::new(),
     };
     assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
     app.sync.cached_summary = Some(sum.clone());
@@ -163,6 +165,7 @@ fn creating_local_workspace_in_home_mode_switches_to_local_and_stays_visible() {
             0,
             ([20.0, 60.0], [520.0, 340.0]),
         )],
+        machines: Vec::new(),
     };
 
     let sum1 = make_sum(1);

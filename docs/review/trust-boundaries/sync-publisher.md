@@ -62,9 +62,13 @@ from a local child process PTY is untrusted input.
   `PromptAction` inputs whose `prompt_id` does not match the panel's current
   `active_prompt` return `InputOutcome::PromptStale` without writing to the PTY.
   Validated `ClientInputPayload::BoardAction` frames queue into a bounded
-  `MAX_INBOUND_BOARD_ACTIONS` (`64`) buffer drained by the home workstation UI
-  through `SyncPublisher::take_board_actions`, which reports terminal outcomes
-  back through `SyncPublisher::complete_board_action`. `build_machine_summaries`
+  `MAX_INBOUND_BOARD_ACTIONS` (`64`) buffer with their computed
+  `created_at_ms + effective_client_input_ttl_ms` deadline. Both
+  `SyncPublisher::take_board_actions` and the publisher worker's periodic sweep
+  drop any queued action whose deadline has passed, clear its in-flight key,
+  and emit `InputOutcome::Expired` so an expired action never executes after
+  the hub expires it. Non-expired actions drained by the home workstation UI
+  report terminal outcomes back through `SyncPublisher::complete_board_action`. `build_machine_summaries`
   publishes only validated non-secret `MachineSummary` metadata (`MAX_SYNC_MACHINES`
   = `32`, `MAX_SYNC_MACHINE_SESSIONS` = `32`) and never publishes SSH hosts,
   ports, users, or key paths. The publisher worker itself never spawns panels or

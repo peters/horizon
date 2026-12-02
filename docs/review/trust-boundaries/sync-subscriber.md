@@ -190,12 +190,9 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   continues to save local workspaces and exclude transient mirrors regardless of
   the active view mode. Transient workspaces and
   mirrors are also excluded from local `SyncNodeCatalog` publication and agent
-  thread continuation, remote machines from `BoardSummary.machines` open only
-  through `BoardAction::OpenMachinePanel` on the owning home node (never opening
-  direct SSH from the away device), `FitPanel` leases restore original terminal
-  dimensions on release, mirror close, shutdown, or lease expiry, and local or
-  hub input rejections (`Expired`, `PromptStale`, `RoleDenied`, `TargetMissing`,
-  outbox full) surface as explicit dismissible notices.
+  thread continuation, and local or hub input rejections (`Expired`,
+  `PromptStale`, `RoleDenied`, `TargetMissing`, outbox full) surface as explicit
+  dismissible notices.
 
 ## Home setup, pairing links, and tailnet discovery
 
@@ -263,3 +260,9 @@ probe reply is untrusted input.
   terminal lines published through the configured hub, and `DeviceRole::Full`
   mirror input forwarding sends user keystrokes to the target `(node_id, panel_id)`
   named by that board.
+- **UI execution of `BoardAction` commands and `BoardSummary.machines` is not wired on this head.**
+  `SyncSubscriber::send_board_action`, `BoardSummary.machines` persistence, and
+  `SyncPublisher::take_board_actions` / `complete_board_action` are implemented
+  in the protocol, hub, and core crates; UI sidebar rendering of remote machines,
+  `OpenMachinePanel` dispatch, `FitPanel` lease lifecycle, and remote board
+  mutation wiring land in follow-up UI PRs.

@@ -362,7 +362,7 @@ const MAX_BOARD_ACTION_RESULTS: usize = 256;
 pub(crate) struct PublisherSlot {
     pub(crate) catalog: Mutex<Option<SyncNodeCatalog>>,
     pub(crate) status: Mutex<(bool, Option<String>)>,
-    pub(crate) board_actions: Mutex<VecDeque<SyncInboundBoardAction>>,
+    pub(crate) board_actions: Mutex<VecDeque<(SyncInboundBoardAction, u64)>>,
     pub(crate) board_action_results: Mutex<VecDeque<InputStatus>>,
     pub(crate) stop: AtomicBool,
     pub(crate) condvar: Condvar,
@@ -389,12 +389,37 @@ impl PublisherSlot {
         self.status_lock().1 = error;
     }
 
-    pub(crate) fn board_actions_lock(&self) -> std::sync::MutexGuard<'_, VecDeque<SyncInboundBoardAction>> {
+    pub(crate) fn board_actions_lock(&self) -> std::sync::MutexGuard<'_, VecDeque<(SyncInboundBoardAction, u64)>> {
         self.board_actions.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn board_action_results_lock(&self) -> std::sync::MutexGuard<'_, VecDeque<InputStatus>> {
         self.board_action_results.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn push_board_action_results(&self, statuses: impl IntoIterator<Item = InputStatus>) {
+        let mut results = self.board_action_results_lock();
+        for status in statuses {
+            if results.len() >= MAX_BOARD_ACTION_RESULTS {
+                results.pop_front();
+            }
+            results.push_back(status);
+        }
+        drop(results);
+        self.condvar.notify_all();
+    }
+
+    pub(crate) fn sweep_expired_board_actions(&self, now_ms: u64) -> Vec<InputStatus> {
+        let mut expired = Vec::new();
+        self.board_actions_lock().retain(|(item, expires_at_ms)| {
+            if *expires_at_ms <= now_ms {
+                expired.push(expired_board_action_status(item.device_id.clone(), item.input_seq));
+                false
+            } else {
+                true
+            }
+        });
+        expired
     }
 
     pub(crate) fn is_stopped(&self) -> bool {
@@ -442,10 +467,22 @@ impl SyncPublisher {
         self.0.condvar.notify_all();
     }
 
-    /// Drain validated inbound [`SyncBoardAction`] commands queued by the publisher worker.
+    /// Drain validated, non-expired inbound [`SyncBoardAction`] commands queued by the publisher worker.
     #[must_use]
     pub fn take_board_actions(&self) -> Vec<SyncInboundBoardAction> {
-        self.0.board_actions_lock().drain(..).collect()
+        let now_ms = u64::try_from(crate::current_unix_millis()).unwrap_or(0);
+        let (mut live, mut expired) = (Vec::new(), Vec::new());
+        for (item, expires_at_ms) in self.0.board_actions_lock().drain(..) {
+            if expires_at_ms <= now_ms {
+                expired.push(expired_board_action_status(item.device_id, item.input_seq));
+            } else {
+                live.push(item);
+            }
+        }
+        if !expired.is_empty() {
+            self.0.push_board_action_results(expired);
+        }
+        live
     }
 
     /// Report the terminal delivery outcome for a previously taken [`SyncInboundBoardAction`].
@@ -459,13 +496,7 @@ impl SyncPublisher {
             outcome: outcome as i32,
             detail: sanitize_label(detail, MAX_LABEL_CHARS),
         };
-        let mut results = self.0.board_action_results_lock();
-        if results.len() >= MAX_BOARD_ACTION_RESULTS {
-            results.pop_front();
-        }
-        results.push_back(status);
-        drop(results);
-        self.0.condvar.notify_all();
+        self.0.push_board_action_results([status]);
     }
 
     #[must_use]
@@ -636,4 +667,13 @@ pub(crate) fn next_backoff_delay(cur: &mut Duration, min: Duration, max: Duratio
     let z = (*rng ^ (*rng >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     let j = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     Duration::from_millis(base_ms.saturating_mul(850 + ((j ^ (j >> 31)) % 301)) / 1_000).clamp(min, max)
+}
+
+fn expired_board_action_status(device_id: String, input_seq: u64) -> InputStatus {
+    InputStatus {
+        device_id,
+        input_seq,
+        outcome: SyncInputOutcome::Expired as i32,
+        detail: String::new(),
+    }
 }
