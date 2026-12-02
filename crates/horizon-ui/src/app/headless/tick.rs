@@ -1,0 +1,240 @@
+//! Deterministic per-pass execution for [`HorizonApp`] when running without a window.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use egui::Context;
+
+use super::{DEFAULT_ACTIVE_TICK_INTERVAL, HeadlessTickOutcome, HeadlessTickPhase, default_headless_manifest_root};
+use crate::app::HorizonApp;
+use crate::app::session::{StartupBootstrapFailure, StartupBootstrapFailureAction};
+use crate::app::undrawn::{HOOK_TAKES, READ_TAKES};
+
+const SESSION_LEASE_WAKE_INTERVAL: Duration = Duration::from_secs(2);
+
+impl HorizonApp {
+    /// Executes one deterministic headless tick with no window or renderer.
+    #[allow(dead_code)]
+    pub(crate) fn step_headless_tick(&mut self, ctx: &Context) -> HeadlessTickOutcome {
+        let manifest_root = default_headless_manifest_root(&self.session_store);
+        self.step_headless_tick_inner(ctx, &manifest_root, false, None)
+    }
+
+    pub(super) fn step_headless_tick_inner(
+        &mut self,
+        ctx: &Context,
+        manifest_root: &Path,
+        check_window_wake: bool,
+        baseline_counts: Option<(usize, usize)>,
+    ) -> HeadlessTickOutcome {
+        self.undrawn.arm_headless();
+        self.board.attach_output_wake(&self.output_wake);
+        self.browser_create_host.io.wake_with(ctx);
+
+        self.remote_browser_credentials.poll();
+        if self.remote_browser_credentials.is_busy() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        self.named_secrets.poll();
+        if self.named_secrets.is_busy() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        let host_io_applied = self.apply_browser_host_io();
+        self.apply_settings_io(ctx);
+        self.poll_headless_window_wake(ctx, check_window_wake);
+
+        if self.is_shutting_down() {
+            return HeadlessTickOutcome {
+                phase: HeadlessTickPhase::ShuttingDown,
+                active: true,
+                ..HeadlessTickOutcome::default()
+            };
+        }
+
+        if self.poll_session_switch(ctx) {
+            self.refresh_active_session_lease();
+            self.poll_lease_answers();
+            ctx.request_repaint_after(DEFAULT_ACTIVE_TICK_INTERVAL);
+            return HeadlessTickOutcome {
+                active: true,
+                ..HeadlessTickOutcome::default()
+            };
+        }
+
+        if !self.complete_headless_startup(ctx) {
+            self.refresh_active_session_lease();
+            self.poll_lease_answers();
+            ctx.request_repaint_after(Duration::from_millis(16));
+            return HeadlessTickOutcome {
+                active: true,
+                ..HeadlessTickOutcome::default()
+            };
+        }
+
+        self.finish_headless_post_startup(ctx);
+        let (workspace_count_before, panel_count_before) =
+            baseline_counts.unwrap_or((self.board.workspaces.len(), self.board.panels.len()));
+
+        let now = Instant::now();
+        self.poll_saved_session_deletion(ctx);
+        self.apply_attention_reads(ctx);
+
+        let panel_output = self.board.process_output();
+        let _ = self.note_panel_output(panel_output);
+        let _ = self.board.take_terminal_clipboard_writes();
+        let had_panel_output =
+            panel_output.activity.terminal || panel_output.activity.browser || panel_output.activity.answered_query;
+        if panel_output.activity.terminal {
+            ctx.request_repaint_after(HOOK_TAKES);
+        } else if self.has_unobserved_working_agent() {
+            ctx.request_repaint_after(horizon_core::WORKING_STALE_AFTER);
+        }
+
+        let host_activity = self.poll_headless_host_queues(ctx, manifest_root);
+        self.maybe_refresh_session_catalog(ctx);
+        let pickup_activity = self.poll_session_pickup(ctx);
+        self.poll_remote_hosts_refresh(ctx);
+        self.poll_reconnects(ctx, now);
+        self.poll_ssh_upload_flow();
+        self.poll_config_reload();
+
+        let sync_activity = self.poll_sync(ctx, had_panel_output);
+        self.apply_panel_transitions(ctx);
+        self.normalize_workspace_state(ctx);
+        self.apply_pending_workspace_changes();
+        self.poll_machine_watch(ctx);
+        self.refresh_attention(ctx);
+
+        let follows = self.attention.reads() && !self.undrawn.follows_read();
+        self.undrawn.set_follows_read(follows);
+        if follows {
+            ctx.request_repaint_after(READ_TAKES);
+        }
+
+        let reaped_mirrors = self.sync.reap_closed(&mut self.board);
+        self.finalize_headless_persistence(ctx, now, workspace_count_before, panel_count_before);
+        let _ = self.restamp_browser_manifests_for_placement();
+
+        let active = had_panel_output
+            || sync_activity
+            || reaped_mirrors
+            || host_io_applied
+            || host_activity
+            || pickup_activity
+            || self.settings_io.is_busy()
+            || self.browser_create_host.io.busy()
+            || !self.browser_create_host.pending.is_empty()
+            || !self.browser_create_host.pending_closes.is_empty()
+            || self.board.has_pending_browser_cleanup();
+
+        HeadlessTickOutcome {
+            phase: HeadlessTickPhase::Running,
+            had_panel_output,
+            sync_activity,
+            active,
+        }
+    }
+
+    fn complete_headless_startup(&mut self, ctx: &Context) -> bool {
+        if self.startup_chooser.is_some() {
+            return false;
+        }
+        if self.poll_startup_bootstrap() {
+            return true;
+        }
+        if let Some(failure) = &self.startup_bootstrap_failure {
+            match failure {
+                StartupBootstrapFailure::ExactValidationFailed { message, .. } => {
+                    tracing::warn!(%message, "continuing headless startup without unverified exact resumes");
+                    self.handle_startup_bootstrap_failure(StartupBootstrapFailureAction::ContinueWithoutExactResumes);
+                }
+                StartupBootstrapFailure::WorkerDisconnected => {
+                    tracing::warn!(
+                        "startup bootstrap worker disconnected; continuing headless startup without exact resumes"
+                    );
+                    self.handle_startup_bootstrap_failure(StartupBootstrapFailureAction::ContinueWithoutExactResumes);
+                }
+                StartupBootstrapFailure::RecoverySaveFailed { message } => {
+                    tracing::warn!(%message, "opening headless session in memory after recovery save failed");
+                    self.handle_startup_bootstrap_failure(StartupBootstrapFailureAction::OpenWithoutSaving);
+                }
+            }
+            if matches!(
+                self.startup_bootstrap_failure,
+                Some(StartupBootstrapFailure::RecoverySaveFailed { .. })
+            ) {
+                self.handle_startup_bootstrap_failure(StartupBootstrapFailureAction::OpenWithoutSaving);
+            }
+        }
+        let ready = self.startup_receiver.is_none() && self.startup_bootstrap_failure.is_none();
+        if ready {
+            ctx.request_repaint();
+        }
+        ready
+    }
+
+    fn finish_headless_post_startup(&mut self, ctx: &Context) {
+        // No OS window manager resizes a headless home, so clear the viewport
+        // stabilizer immediately so workspace organization and autosave proceed.
+        self.root_viewport_stabilizer = None;
+        let organization_was_requested = self.startup_workspace_organization_pending;
+        let aligned_leftmost_workspace = self.apply_startup_workspace_organization(ctx);
+        if !self.initial_pan_done {
+            let preserve_restored_selection = organization_was_requested && self.startup_selection_restored;
+            self.seed_initial_pan(ctx, aligned_leftmost_workspace, preserve_restored_selection);
+        }
+        if self.remote_hosts_last_refresh.is_none() {
+            self.maybe_start_remote_hosts_refresh(ctx);
+        }
+    }
+
+    fn poll_headless_host_queues(&mut self, ctx: &Context, manifest_root: &Path) -> bool {
+        let browser_create_activity = self.poll_browser_create_requests(ctx);
+        let device_activity = self.drain_device_panel_requests(ctx, Some(manifest_root));
+        self.settle_device_reveals_without_frame();
+        let machine_activity = self.drain_machine_requests(ctx, Some(manifest_root));
+        let profile_activity = self.drain_browser_profile_requests(Some(manifest_root));
+        #[cfg(target_os = "linux")]
+        self.drain_cast_requests(ctx, Some(manifest_root));
+        let forward_activity = self.poll_machine_forwards(ctx);
+
+        browser_create_activity || device_activity || machine_activity || profile_activity || forward_activity
+    }
+
+    fn finalize_headless_persistence(
+        &mut self,
+        ctx: &Context,
+        now: Instant,
+        workspace_count_before: usize,
+        panel_count_before: usize,
+    ) {
+        self.dispatch_session_kills();
+        self.refresh_active_session_lease();
+        self.poll_lease_answers();
+
+        if (self.board.workspaces.len() != workspace_count_before || self.board.panels.len() != panel_count_before)
+            && !self.auto_save_runtime_state()
+        {
+            self.mark_runtime_dirty();
+        }
+        self.flush_runtime_if_dirty();
+        if let Some(remaining) = self.remaining_runtime_save_debounce(now) {
+            ctx.request_repaint_after(remaining);
+        }
+        if self.holds_session_lease() {
+            ctx.request_repaint_after(SESSION_LEASE_WAKE_INTERVAL);
+        }
+    }
+
+    pub(super) fn flush_settings_io_bounded(&mut self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        while self.take_settings_reply() {}
+        while self.settings_io.is_busy() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+            while self.take_settings_reply() {}
+        }
+        if self.settings_io.is_busy() {
+            tracing::warn!("exiting headless home before settings worker finished pending writes");
+        }
+    }
+}

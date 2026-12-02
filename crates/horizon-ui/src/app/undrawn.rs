@@ -19,11 +19,11 @@ use horizon_core::Wake;
 use super::HorizonApp;
 
 /// The wait for the read of the agent states, which a worker thread makes.
-const READ_TAKES: Duration = Duration::from_millis(100);
+pub(in crate::app) const READ_TAKES: Duration = Duration::from_millis(100);
 
 /// The wait for the hook of an agent, which writes the state of a turn after
 /// the last output of that turn. It is longer than the time between two reads.
-const HOOK_TAKES: Duration = Duration::from_millis(600);
+pub(in crate::app) const HOOK_TAKES: Duration = Duration::from_millis(600);
 
 /// A call for the pass books this many milliseconds, and no call goes out
 /// while the book is that far ahead of the clock. So eight calls go at once,
@@ -90,6 +90,20 @@ impl Undrawn {
     pub(in crate::app) fn note_frame(&mut self, ctx: &Context) {
         self.frame = Some(mark(ctx));
         self.asks.store(false, Ordering::Release);
+    }
+
+    /// Arms terminal event wakes permanently for a headless home that never
+    /// draws a frame.
+    pub(in crate::app) fn arm_headless(&self) {
+        self.asks.store(true, Ordering::Release);
+    }
+
+    pub(in crate::app) const fn follows_read(&self) -> bool {
+        self.follows
+    }
+
+    pub(in crate::app) fn set_follows_read(&mut self, follows: bool) {
+        self.follows = follows;
     }
 
     /// Whether the pass that runs now draws nothing. A frame that starts takes

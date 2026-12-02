@@ -39,6 +39,7 @@ mod device_tests;
 mod file_drop;
 mod file_drop_highlight;
 mod frame_stats;
+pub(crate) mod headless;
 mod keep_running;
 mod lifecycle;
 mod machine_forwards;

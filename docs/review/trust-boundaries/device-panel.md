@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/browser/manifest/device.rs,crates/horizon-core/src/browser/manifest/device/**,crates/horizon-core/src/browser/manifest/live_host.rs,crates/horizon-core/src/device.rs,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/device_widget/**,crates/horizon-ui/src/app/device_requests.rs,crates/horizon-ui/src/app/device_requests/**,crates/horizon-ui/src/app/device_request_pump.rs,crates/horizon-ui/src/app/device_presentation.rs,crates/horizon-ui/src/app/device_reveal_wait.rs"
+applyTo: "crates/horizon-core/src/browser/manifest/device.rs,crates/horizon-core/src/browser/manifest/device/**,crates/horizon-core/src/browser/manifest/live_host.rs,crates/horizon-core/src/device.rs,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/device_widget/**,crates/horizon-ui/src/app/device_requests.rs,crates/horizon-ui/src/app/device_requests/**,crates/horizon-ui/src/app/device_request_pump.rs,crates/horizon-ui/src/app/device_presentation.rs,crates/horizon-ui/src/app/device_reveal_wait.rs,crates/horizon-ui/src/app/headless.rs,crates/horizon-ui/src/app/headless/**"
 ---
 
 # Native VNC Device panel
@@ -59,7 +59,9 @@ All three inputs are untrusted.
   windows run. `DeviceRequestBridge`
   (`crates/horizon-ui/src/app/device_request_pump.rs`) writes the lease at
   watcher start and removes it off the UI thread when shutdown starts or the
-  watcher stops. Browser screenshots use `browserctl-control`'s separate
+  watcher stops. `HeadlessHomeRunner`
+  (`crates/horizon-ui/src/app/headless.rs`) writes the lease at bootstrap and
+  removes it at shutdown or drop. Browser screenshots use `browserctl-control`'s separate
   screenshot queue and cannot deserialize through `DevicePanelInput`. Another
   owner's viewer cannot be changed. Restored viewers stay stopped until
   explicitly reconnected. `reveal` applies only before the viewer presents a

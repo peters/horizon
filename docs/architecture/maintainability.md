@@ -313,6 +313,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   - `canvas_drag`: viewport-local ownership for primary drags starting on empty canvas
   - `lifecycle`: frame orchestration and repaint pacing, with application-exit
     ownership and persistence sequencing in `lifecycle/shutdown.rs`
+  - `headless`: windowless home runner (`HeadlessHomeRunner` in `headless.rs`
+    and `HorizonApp::step_headless_tick` in `headless/tick.rs`) that operates
+    `HorizonApp` through `Context::run_logic` and a `Condvar` with no window or
+    GPU. See [home workstation with no window](headless-home.md).
   - `notify`: desktop-focus observation and grouped desktop notice scheduling
     for `Attention` transitions from `app/attention.rs`
   - `panel_chrome`: panel titlebar chrome, badges, and rename UI
