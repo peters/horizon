@@ -457,7 +457,10 @@ pointer near the target, move it with `mousemove_relative`, then click.
    Result: The home candidate changes the size of the source terminal to match
    the away mirror size, and the mirror title bar shows **Fitted**. Dragging
    the resize grip of the `colors` panel on the home candidate does not
-   override the fitted terminal size while the lease stays active.
+   override the fitted terminal size while the lease stays active. If a second
+   away device selects **Fit** on the same panel while the first lease is
+   active, the home candidate rejects the request (`fitted by another device`),
+   keeps the first device's size, and the second device clears **Fitted**.
 
 4. Keep the `colors` mirror fitted for more than 300 seconds while connected,
    then stop the away candidate without releasing fit and wait 300 seconds.

@@ -32,8 +32,7 @@ fn sample_registered_host(name: &str) -> RemoteHost {
         },
         sources: RemoteHostSources {
             machines_file: true,
-            ssh_config: false,
-            tailscale: false,
+            ..RemoteHostSources::default()
         },
         status: RemoteHostStatus::Unknown,
         last_seen_secs: None,
@@ -47,8 +46,7 @@ fn sample_registered_host(name: &str) -> RemoteHost {
             size: Some("NVIDIA A40".to_owned()),
             place: Some("EU-SE-1".to_owned()),
             price_per_hour: Some("$0.59/h".to_owned()),
-            task: None,
-            started_at_millis: None,
+            ..MachineFacts::default()
         }),
     }
 }
@@ -83,13 +81,11 @@ fn home_collect_sync_machines_excludes_ssh_secrets_and_includes_watched_sessions
     let machines = app.collect_sync_machines();
     assert_eq!(machines.len(), 1);
     let m = &machines[0];
-    assert_eq!(m.name, "gpu-box");
-    assert_eq!(m.provider, "RunPod");
-    assert_eq!(m.size, "NVIDIA A40");
-    assert_eq!(m.place, "EU-SE-1");
-    assert_eq!(m.price_per_hour, "$0.59/h");
-    assert_eq!(m.folder, "/workspace/repo");
-    assert_eq!(m.status, "connected");
+    assert_eq!([&m.name, &m.provider, &m.size], ["gpu-box", "RunPod", "NVIDIA A40"]);
+    assert_eq!(
+        [&m.place, &m.price_per_hour, &m.folder, &m.status],
+        ["EU-SE-1", "$0.59/h", "/workspace/repo", "connected"]
+    );
     assert_eq!(m.sessions.len(), 1);
     assert_eq!(m.sessions[0].session, "train_1");
     assert_eq!(m.sessions[0].attention, SyncAttention::NeedsYou as i32);
@@ -98,10 +94,7 @@ fn home_collect_sync_machines_excludes_ssh_secrets_and_includes_watched_sessions
     // Security invariant: SSH target/credentials must never appear in published metadata.
     let debug_repr = format!("{m:?}");
     for secret in ["10.99.0.42", "2222", "secret-user", "id_secret", "bastion.internal"] {
-        assert!(
-            !debug_repr.contains(secret),
-            "secret leaked into SyncMachineSummary: {secret}"
-        );
+        assert!(!debug_repr.contains(secret), "secret leaked: {secret}");
     }
 }
 
@@ -112,47 +105,42 @@ fn home_executes_open_machine_panel_for_registered_machine_and_rejects_unknown()
     let ws = app.board.create_workspace("Cloud");
     let ws_local = app.board.workspace(ws).expect("ws").local_id.clone();
     let mut host = sample_registered_host("gpu-box");
-    host.ssh_connection.host = "127.0.0.1".into();
-    host.ssh_connection.port = Some(1);
+    (host.ssh_connection.host, host.ssh_connection.port) = ("127.0.0.1".into(), Some(1));
     app.remote_hosts_catalog = RemoteHostCatalog {
         hosts: vec![host],
         refreshed_at: None,
     };
+    let open_act = |name: &str, sess: &str| SyncBoardAction {
+        action: Some(SyncBoardActionKind::OpenMachinePanel(SyncOpenMachinePanelAction {
+            machine_name: name.into(),
+            session: sess.into(),
+            preset: "shell".into(),
+            folder: String::new(),
+            workspace_id: ws_local.clone(),
+        })),
+    };
 
-    let (missing, _) = app.execute_inbound_board_action(
-        &ctx,
-        "away-1",
-        SyncBoardAction {
-            action: Some(SyncBoardActionKind::OpenMachinePanel(SyncOpenMachinePanelAction {
-                machine_name: "unknown-box".into(),
-                session: String::new(),
-                preset: "shell".into(),
-                folder: String::new(),
-                workspace_id: ws_local.clone(),
-            })),
-        },
-    );
+    let (missing, _) = app.execute_inbound_board_action(&ctx, "away-1", open_act("unknown-box", ""));
     assert_eq!(missing, SyncInputOutcome::TargetMissing);
 
-    let (opened, detail) = app.execute_inbound_board_action(
-        &ctx,
-        "away-1",
-        SyncBoardAction {
-            action: Some(SyncBoardActionKind::OpenMachinePanel(SyncOpenMachinePanelAction {
-                machine_name: "gpu-box".into(),
-                session: "work_1".into(),
-                preset: "shell".into(),
-                folder: String::new(),
-                workspace_id: ws_local,
-            })),
-        },
-    );
+    let (opened, detail) = app.execute_inbound_board_action(&ctx, "away-1", open_act("gpu-box", "work_1"));
     assert_eq!(opened, SyncInputOutcome::Delivered, "{detail}");
+    let p = &app.board.panels[0];
     assert_eq!(app.board.panels.len(), 1);
-    assert_eq!(app.board.panels[0].kind, PanelKind::Ssh);
-    assert_eq!(app.board.panels[0].machine(), Some("gpu-box"));
-    assert_eq!(app.board.panels[0].machine_session(), Some("work_1"));
+    assert_eq!(
+        (p.kind, p.machine(), p.machine_session()),
+        (PanelKind::Ssh, Some("gpu-box"), Some("work_1"))
+    );
     app.board.shutdown_terminal_panels();
+}
+
+fn fit_act(panel_id: &str, rows: u32, cols: u32, release: bool) -> SyncFitPanelAction {
+    SyncFitPanelAction {
+        panel_id: panel_id.into(),
+        rows,
+        cols,
+        release,
+    }
 }
 
 fn term_size(app: &crate::app::HorizonApp, pid: horizon_core::PanelId) -> Option<(u16, u16)> {
@@ -164,25 +152,19 @@ fn term_size(app: &crate::app::HorizonApp, pid: horizon_core::PanelId) -> Option
 
 fn mk_sub(tmp: &tempfile::TempDir, db: &str, role: SyncDeviceRole) -> SyncSubscriber {
     let auth = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
-    let cfg = SyncSubscriberConfig::new(
-        "ws://127.0.0.1:9/sync",
-        auth,
-        tmp.path().join(db),
-        "away-1",
-        "Away",
-        role,
-    );
+    let u = "ws://127.0.0.1:9/sync";
+    let cfg = SyncSubscriberConfig::new(u, auth, tmp.path().join(db), "away-1", "Away", role);
     SyncSubscriber::start(cfg).expect("sub")
 }
 
-fn setup_away_fit_mirror(
-    db_name: &str,
-) -> (
+type AwayFit = (
     Context,
     tempfile::TempDir,
     crate::app::HorizonApp,
     horizon_core::PanelId,
-) {
+);
+
+fn setup_away_fit_mirror(db_name: &str) -> AwayFit {
     let ctx = Context::default();
     ctx.begin_pass(egui::RawInput::default());
     let mut init_out = ctx.end_pass();
@@ -230,65 +212,48 @@ fn home_fit_panel_lease_resizes_restores_on_release_and_expires_after_ttl() {
     let local_id = app.board.panel(pid).expect("panel").local_id.clone();
 
     let t0 = Instant::now();
-    let (oc, _) = app.exec_fit_panel(
-        "away-1",
-        &SyncFitPanelAction {
-            panel_id: local_id.clone(),
-            rows: 42,
-            cols: 132,
-            release: false,
-        },
-        t0,
-    );
+    let (oc, _) = app.exec_fit_panel("away-1", &fit_act(&local_id, 42, 132, false), t0);
     assert_eq!(oc, SyncInputOutcome::Delivered);
     assert!(app.sync.has_active_home_fit_lease(pid));
     assert_eq!(term_size(&app, pid), Some((42, 132)));
 
-    // Second fit update preserves original (24, 80).
+    // Second fit update from holder preserves original (24, 80); another device is rejected.
     let (oc, _) = app.exec_fit_panel(
         "away-1",
-        &SyncFitPanelAction {
-            panel_id: local_id.clone(),
-            rows: 36,
-            cols: 100,
-            release: false,
-        },
+        &fit_act(&local_id, 36, 100, false),
         t0 + Duration::from_secs(5),
     );
     assert_eq!(oc, SyncInputOutcome::Delivered);
+    assert_eq!(term_size(&app, pid), Some((36, 100)));
+
+    let (oc_other, detail) = app.exec_fit_panel(
+        "away-2",
+        &fit_act(&local_id, 20, 60, false),
+        t0 + Duration::from_secs(6),
+    );
+    assert_eq!(oc_other, SyncInputOutcome::TargetMissing);
+    assert!(detail.contains("another device"));
     assert_eq!(term_size(&app, pid), Some((36, 100)));
 
     // Local resize-commit while a home fit lease is active must not override the leased grid.
     assert!(!app.commit_local_terminal_resize(pid, 24, 80, 8, 17));
     assert_eq!(term_size(&app, pid), Some((36, 100)));
 
-    // Release restores original (24, 80).
-    let (oc, _) = app.exec_fit_panel(
-        "away-1",
-        &SyncFitPanelAction {
-            panel_id: local_id.clone(),
-            rows: 0,
-            cols: 0,
-            release: true,
-        },
-        t0 + Duration::from_secs(10),
-    );
+    // Holder release restores original (24, 80); non-holder release is ignored.
+    let _ = app.exec_fit_panel("away-2", &fit_act(&local_id, 0, 0, true), t0 + Duration::from_secs(9));
+    assert!(app.sync.has_active_home_fit_lease(pid));
+    let (oc, _) = app.exec_fit_panel("away-1", &fit_act(&local_id, 0, 0, true), t0 + Duration::from_secs(10));
     assert_eq!(oc, SyncInputOutcome::Delivered);
     assert!(!app.sync.has_active_home_fit_lease(pid));
     assert_eq!(term_size(&app, pid), Some((24, 80)));
 
-    // Lease expiry also restores original (24, 80).
-    let _ = app.exec_fit_panel(
-        "away-1",
-        &SyncFitPanelAction {
-            panel_id: local_id,
-            rows: 50,
-            cols: 140,
-            release: false,
-        },
-        t0,
-    );
-    assert!(app.expire_home_fit_leases(t0 + FIT_LEASE_TTL + Duration::from_secs(1)));
+    // After lease TTL expiry, another device can take over while preserving original (24, 80).
+    let _ = app.exec_fit_panel("away-1", &fit_act(&local_id, 50, 140, false), t0);
+    let t_exp = t0 + FIT_LEASE_TTL + Duration::from_secs(1);
+    let (oc_take, _) = app.exec_fit_panel("away-2", &fit_act(&local_id, 30, 90, false), t_exp);
+    assert_eq!(oc_take, SyncInputOutcome::Delivered);
+    assert_eq!(term_size(&app, pid), Some((30, 90)));
+    assert!(app.expire_home_fit_leases(t_exp + FIT_LEASE_TTL + Duration::from_secs(1)));
     assert!(!app.sync.has_active_home_fit_lease(pid));
     assert_eq!(term_size(&app, pid), Some((24, 80)));
     app.board.shutdown_terminal_panels();
@@ -333,6 +298,13 @@ fn away_fit_renewal_clears_lease_on_send_failure_or_missing_subscriber() {
 
     // 2. Missing subscriber at renewal time also clears Fitted state.
     app.sync.pub_sub.1 = Some(mk_sub(&tmp, "away-renew2.db", SyncDeviceRole::Full));
+    assert!(app.toggle_sync_panel_fit(&ctx, mirror_pid));
+    let mut rec = app.sync.pub_sub.1.as_ref().expect("sub").input_records()[0].clone();
+    rec.outcome = Some(SyncInputOutcome::TargetMissing);
+    rec.detail = "fitted by another device".into();
+    assert!(app.reconcile_away_fit_outcomes(&[rec]));
+    assert!(!app.sync.is_away_panel_fitted(mirror_pid));
+
     assert!(app.toggle_sync_panel_fit(&ctx, mirror_pid));
     app.sync.pub_sub.1 = None;
     assert!(app.renew_away_fit_leases(t_due + FIT_LEASE_RENEW_INTERVAL));

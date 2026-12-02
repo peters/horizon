@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use egui::{Context, Vec2};
 use horizon_core::sync::{
-    SyncBoardAction, SyncBoardActionKind, SyncDeviceRole, SyncFitPanelAction, SyncInputOutcome, SyncSubscriber,
+    SyncBoardAction, SyncBoardActionKind, SyncDeviceRole, SyncFitPanelAction, SyncInputOutcome, SyncInputRecord,
+    SyncSubscriber,
 };
 use horizon_core::{Board, Panel, PanelId};
 
@@ -40,6 +41,7 @@ pub(in crate::app::sync) struct AwayFitLease {
     pub rows: u16,
     pub cols: u16,
     pub last_refreshed_at: Instant,
+    pub last_input_seq: u64,
 }
 
 impl HorizonApp {
@@ -108,13 +110,16 @@ impl HorizonApp {
         }
         let target_rows = u16::try_from(a.rows).unwrap_or(u16::MAX).max(1);
         let target_cols = u16::try_from(a.cols).unwrap_or(u16::MAX).max(2);
-        let (original_rows, original_cols) = self
-            .sync
-            .home_fit_leases
-            .get(&pid)
-            .map_or((cur_rows, cur_cols), |existing| {
+        let (original_rows, original_cols) = match self.sync.home_fit_leases.get(&pid) {
+            Some(existing) if existing.leased_by_device_id != device_id => {
+                if now.saturating_duration_since(existing.leased_at) < FIT_LEASE_TTL {
+                    return (SyncInputOutcome::TargetMissing, "fitted by another device".into());
+                }
                 (existing.original_rows, existing.original_cols)
-            });
+            }
+            Some(existing) => (existing.original_rows, existing.original_cols),
+            None => (cur_rows, cur_cols),
+        };
         self.sync.home_fit_leases.insert(
             pid,
             HomeFitLease {
@@ -155,7 +160,7 @@ impl HorizonApp {
         let viewport = viewport_for_available_space(ctx, body_size);
         let rows = viewport.rows.max(1);
         let cols = viewport.cols.max(2);
-        let ok = self.send_sync_board_action(
+        let Some(input_seq) = self.send_sync_board_action_seq(
             &node_id,
             SyncBoardActionKind::FitPanel(SyncFitPanelAction {
                 panel_id: remote_panel_id.clone(),
@@ -163,20 +168,21 @@ impl HorizonApp {
                 cols: u32::from(cols),
                 release: false,
             }),
+        ) else {
+            return false;
+        };
+        self.sync.away_fitted_panels.insert(
+            panel_id,
+            AwayFitLease {
+                node_id,
+                remote_panel_id,
+                rows,
+                cols,
+                last_refreshed_at: Instant::now(),
+                last_input_seq: input_seq,
+            },
         );
-        if ok {
-            self.sync.away_fitted_panels.insert(
-                panel_id,
-                AwayFitLease {
-                    node_id,
-                    remote_panel_id,
-                    rows,
-                    cols,
-                    last_refreshed_at: Instant::now(),
-                },
-            );
-        }
-        ok
+        true
     }
 
     /// Re-send updated dimensions when an already-fitted mirror panel is resized on the away device.
@@ -189,7 +195,7 @@ impl HorizonApp {
         if prev.rows == rows && prev.cols == cols {
             return;
         }
-        if self.send_sync_board_action(
+        if let Some(input_seq) = self.send_sync_board_action_seq(
             &prev.node_id,
             SyncBoardActionKind::FitPanel(SyncFitPanelAction {
                 panel_id: prev.remote_panel_id.clone(),
@@ -206,9 +212,25 @@ impl HorizonApp {
                     rows,
                     cols,
                     last_refreshed_at: Instant::now(),
+                    last_input_seq: input_seq,
                 },
             );
         }
+    }
+
+    /// Clear any local **Fitted** state whose latest `FitPanel` command received a non-`Delivered`
+    /// terminal status (such as `TargetMissing` when another device holds the lease).
+    pub(in crate::app::sync) fn reconcile_away_fit_outcomes(&mut self, recs: &[SyncInputRecord]) -> bool {
+        if self.sync.away_fitted_panels.is_empty() {
+            return false;
+        }
+        let before = self.sync.away_fitted_panels.len();
+        self.sync.away_fitted_panels.retain(|_, lease| {
+            !recs.iter().any(|rec| {
+                rec.input_seq == lease.last_input_seq && rec.outcome.is_some_and(|oc| oc != SyncInputOutcome::Delivered)
+            })
+        });
+        self.sync.away_fitted_panels.len() != before
     }
 
     /// Renew active away fit leases every [`FIT_LEASE_RENEW_INTERVAL`] and drop any lease
@@ -238,7 +260,7 @@ impl HorizonApp {
                 changed = true;
                 continue;
             }
-            let ok = self.send_sync_board_action(
+            if let Some(input_seq) = self.send_sync_board_action_seq(
                 &lease.node_id,
                 SyncBoardActionKind::FitPanel(SyncFitPanelAction {
                     panel_id: lease.remote_panel_id.clone(),
@@ -246,10 +268,10 @@ impl HorizonApp {
                     cols: u32::from(lease.cols),
                     release: false,
                 }),
-            );
-            if ok {
+            ) {
                 if let Some(active) = self.sync.away_fitted_panels.get_mut(&panel_id) {
                     active.last_refreshed_at = now;
+                    active.last_input_seq = input_seq;
                 }
             } else {
                 self.sync.away_fitted_panels.remove(&panel_id);

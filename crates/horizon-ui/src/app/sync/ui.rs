@@ -647,7 +647,7 @@ impl HorizonApp {
         if let Some(t) = Config::collect_input_failure_notice(l_err.as_deref(), p_err, &recs, seen) {
             self.sync.notice = Some((t, now + NOTICE_TTL));
         }
-        let mut changed = false;
+        let mut changed = self.reconcile_away_fit_outcomes(&recs);
         if let Some(sum) = sum_opt {
             self.sync.cursors.2 = Some(now);
             changed = self.sync.reconcile(cfg, &sum, &mut self.board, &self.output_wake);

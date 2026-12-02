@@ -194,14 +194,18 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   thread continuation, remote machines from `BoardSummary.machines` render
   read-only metadata in the sidebar and open sessions only through
   `BoardAction::OpenMachinePanel` on the owning home node (never opening direct
-  SSH from the away device), `FitPanel` leases apply bounded resize overrides on
-  the home node (skipping local terminal resize commits while leased), renew
-  every 60 seconds from the away device (clearing local **Fitted** state if the
-  subscriber stops, the mirror goes offline, the role leaves `Full`, or a
-  renewal send fails), and restore original terminal dimensions on holder
-  release, mirror close, reconfigure/shutdown, or 300-second lease expiry, and
-  local or hub input rejections (`Expired`, `PromptStale`, `RoleDenied`,
-  `TargetMissing`, outbox full) surface as explicit dismissible notices.
+  SSH from the away device), `FitPanel` leases enforce a single active holder
+  per home panel (rejecting another device with `TargetMissing` `"fitted by
+  another device"` while the current lease is unexpired, and allowing takeover
+  after 300-second expiry while preserving the original dimensions), skip local
+  terminal resize commits while leased, renew every 60 seconds from the away
+  device (clearing local **Fitted** state if the subscriber stops, the mirror
+  goes offline, the role leaves `Full`, a renewal send fails, or the hub/home
+  reports a non-`Delivered` `InputStatus`), and restore original terminal
+  dimensions on holder release, mirror close, reconfigure/shutdown, or
+  300-second lease expiry, and local or hub input rejections (`Expired`,
+  `PromptStale`, `RoleDenied`, `TargetMissing`, outbox full) surface as explicit
+  dismissible notices.
 
 ## Home setup, pairing links, and tailnet discovery
 
