@@ -43,10 +43,7 @@ impl HorizonApp {
                 Self::render_toolbar_brand(ui, &layout);
                 self.render_toolbar_search_rect(ui, &layout);
                 if let Some(slots) = &sync_slots {
-                    if let Some(switch_rect) = slots.board_switch_rect {
-                        self.render_toolbar_board_switcher(ui, switch_rect);
-                    }
-                    self.render_toolbar_sync_item(ui, slots.sync_rect);
+                    self.render_sync_toolbar_control(ui, slots);
                 }
                 self.render_toolbar_actions(ui, &layout);
             });

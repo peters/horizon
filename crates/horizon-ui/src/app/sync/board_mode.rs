@@ -1,15 +1,14 @@
-//! Board view mode (`Local` vs synced `RemoteNode`), toolbar board switcher,
-//! restart viewport continuity, and dismissed-mirror reopen actions.
+//! Board view mode (`Local` vs synced `RemoteNode`), restart viewport continuity,
+//! and dismissed-mirror reopen actions.
 
 use std::collections::HashMap;
 
-use egui::{Align2, Context, CornerRadius, CursorIcon, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
+use egui::{Context, Rect};
 use horizon_core::sync::SyncBoardSummary;
 use horizon_core::{CanvasViewState, PanelId, WorkspaceId};
 
 use super::SyncController;
 use crate::app::HorizonApp;
-use crate::theme;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::app) enum BoardViewMode {
@@ -163,77 +162,6 @@ impl HorizonApp {
     pub(in crate::app) fn sync_board_switcher_visible(&self) -> bool {
         let (local_nid, _, _) = self.template_config.sync.effective_identity();
         !self.sync.remote_board_targets(&local_nid).is_empty()
-    }
-
-    pub(in crate::app) fn render_toolbar_board_switcher(&mut self, ui: &mut Ui, rect: Rect) {
-        let (local_nid, _, _) = self.template_config.sync.effective_identity();
-        let targets = self.sync.remote_board_targets(&local_nid);
-        if targets.is_empty() {
-            return;
-        }
-        let active_remote_idx = match self.board_view_mode() {
-            BoardViewMode::RemoteNode(nid) => targets.iter().position(|(id, _, _)| id == nid).unwrap_or(0),
-            BoardViewMode::Local => self
-                .sync
-                .board_mode
-                .last_remote_node
-                .as_deref()
-                .and_then(|last| targets.iter().position(|(id, _, _)| id == last))
-                .unwrap_or(0),
-        };
-        let (ref remote_id, ref remote_name, remote_online) = targets[active_remote_idx];
-        let is_local = self.sync.is_local_board_mode();
-        let split_x = rect.min.x + rect.width() * 0.62;
-        let home_rect = Rect::from_min_max(rect.min, Pos2::new(split_x, rect.max.y));
-        let local_rect = Rect::from_min_max(Pos2::new(split_x, rect.min.y), rect.max);
-
-        let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::same(10), theme::PANEL_BG_ALT());
-        painter.rect_stroke(
-            rect,
-            CornerRadius::same(10),
-            Stroke::new(1.0, theme::alpha(theme::BORDER_SUBTLE(), 210)),
-            StrokeKind::Inside,
-        );
-
-        let home_resp = ui
-            .interact(home_rect, Id::unique("toolbar_board_switch_home"), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand);
-        let home_spoken = format!("Show {remote_name} board");
-        home_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, home_spoken.clone()));
-        let local_resp = ui
-            .interact(local_rect, Id::unique("toolbar_board_switch_local"), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand);
-        local_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Show Local board"));
-
-        paint_board_switch_segment(
-            ui,
-            home_rect,
-            remote_name,
-            Some(remote_online),
-            !is_local,
-            home_resp.hovered() || home_resp.has_focus(),
-        );
-        paint_board_switch_segment(
-            ui,
-            local_rect,
-            "Local",
-            None,
-            is_local,
-            local_resp.hovered() || local_resp.has_focus(),
-        );
-
-        let ctx = ui.ctx().clone();
-        if home_resp.clicked() {
-            let next_id = if !is_local && targets.len() > 1 {
-                targets[(active_remote_idx + 1) % targets.len()].0.clone()
-            } else {
-                remote_id.clone()
-            };
-            self.switch_board_view_mode(&ctx, BoardViewMode::RemoteNode(next_id));
-        } else if local_resp.clicked() {
-            self.switch_board_view_mode(&ctx, BoardViewMode::Local);
-        }
     }
 
     pub(in crate::app) fn switch_to_local_for_created_workspace(&mut self, ctx: &Context) -> bool {
@@ -517,60 +445,5 @@ impl HorizonApp {
         let _ = self.sync.reconcile(&cfg, &sum, &mut self.board, &self.output_wake);
         let (local_nid, _, _) = cfg.sync.effective_identity();
         self.sync_board_mode_after_reconcile(ctx, &local_nid, &sum);
-    }
-}
-
-fn paint_board_switch_segment(ui: &Ui, rect: Rect, label: &str, online_dot: Option<bool>, active: bool, hovered: bool) {
-    let inner = rect.shrink(2.0);
-    let painter = ui.painter();
-    if active {
-        painter.rect_filled(inner, CornerRadius::same(8), theme::alpha(theme::ACCENT(), 44));
-        painter.rect_stroke(
-            inner,
-            CornerRadius::same(8),
-            Stroke::new(1.0, theme::alpha(theme::ACCENT(), 180)),
-            StrokeKind::Inside,
-        );
-    } else if hovered {
-        painter.rect_filled(
-            inner,
-            CornerRadius::same(8),
-            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.08),
-        );
-    }
-    let fg = if active { theme::ACCENT() } else { theme::FG_SOFT() };
-    let font = FontId::proportional(11.0);
-    let clipped = ui.painter_at(inner);
-    if let Some(online) = online_dot {
-        let dot_color = if online {
-            theme::PALETTE_GREEN()
-        } else {
-            theme::FG_DIM()
-        };
-        clipped.circle_filled(Pos2::new(inner.min.x + 8.0, inner.center().y), 3.0, dot_color);
-        let text_left = inner.min.x + 15.0;
-        let max_w = (inner.max.x - text_left - 4.0).max(8.0);
-        let mut job = egui::text::LayoutJob::single_section(
-            label.to_string(),
-            egui::TextFormat {
-                font_id: font,
-                color: fg,
-                ..Default::default()
-            },
-        );
-        job.wrap = egui::text::TextWrapping {
-            max_width: max_w,
-            max_rows: 1,
-            break_anywhere: true,
-            overflow_character: Some('\u{2026}'),
-        };
-        let galley = clipped.layout_job(job);
-        clipped.galley(
-            Pos2::new(text_left, inner.center().y - galley.size().y * 0.5),
-            galley,
-            fg,
-        );
-    } else {
-        clipped.text(inner.center(), Align2::CENTER_CENTER, label, font, fg);
     }
 }
