@@ -62,23 +62,15 @@ impl Default for SyncDraft {
 impl SyncDraft {
     pub(super) fn from_config(cfg: &Config) -> Self {
         let sc = &cfg.sync;
-        let (default_node, default_device, default_name) = sc.effective_identity();
-        let node_id = match sc.node_id.trim() {
-            "" => default_node,
-            s => s.into(),
-        };
-        let device_id = match sc.device_id.trim() {
-            "" => default_device,
-            s => s.into(),
-        };
+        let (_, _, default_name) = sc.effective_identity();
         let display_name = match sc.display_name.trim() {
             "" => default_name,
             s => s.into(),
         };
         Self {
             hub_url: sc.effective_hub_url(),
-            node_id,
-            device_id,
+            node_id: sc.node_id.trim().into(),
+            device_id: sc.device_id.trim().into(),
             display_name,
             role: sc.device_role(),
             publish_local: sc.publish_local,
@@ -288,7 +280,8 @@ impl HorizonApp {
         ui.label(RichText::new("Device name").size(11.0).color(theme::FG_SOFT()));
         let n_ed = TextEdit::singleline(&mut self.sync.draft.display_name).hint_text("Workstation");
         ui.add(n_ed.desired_width(f32::INFINITY));
-        render_identity_fields(ui, &mut self.sync.draft);
+        let (default_node, default_device, _) = self.template_config.sync.effective_identity();
+        render_identity_fields(ui, &mut self.sync.draft, &default_node, &default_device);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Role:").size(11.0).color(theme::FG_SOFT()));
             let roles = [
@@ -421,12 +414,35 @@ impl HorizonApp {
     }
 
     pub(super) fn poll_sync_sub(&mut self, cfg: &Config, ctx: &Context) -> bool {
+        let allow_publish = cfg.sync.publish_local && cfg.sync.device_role() == SyncDeviceRole::Full;
+        let has_grant = self
+            .sync
+            .pub_sub
+            .1
+            .as_ref()
+            .and_then(horizon_core::sync::SyncSubscriber::has_node_publish_grant);
         let redeemed = (!self.sync.flags[2]).then(|| self.sync.pub_sub.1.as_ref()?.redeemed_bearer_token());
         if let Some(tok) = redeemed.flatten() {
             self.sync.flags[2] = true;
-            let allow_publish = cfg.sync.publish_local && cfg.sync.device_role() == SyncDeviceRole::Full;
-            let start_pub = (allow_publish && self.sync.pub_sub.0.is_none()).then(|| Box::new(cfg.clone()));
+            let start_now = allow_publish
+                && self.sync.pub_sub.0.is_none()
+                && !self.sync.fallback_pub_dispatched
+                && has_grant == Some(true);
+            if start_now {
+                self.sync.fallback_pub_dispatched = true;
+            }
+            let start_pub = start_now.then(|| Box::new(cfg.clone()));
             let op = CtrlOp::SaveToken(self.sync.cfg_gen.2, self.sync.cfg_gen.0.clone(), tok, start_pub);
+            let _ = self.sync.send_op(Some(ctx), op);
+        }
+        if allow_publish
+            && self.sync.pub_sub.0.is_none()
+            && !self.sync.fallback_pub_dispatched
+            && has_grant == Some(true)
+        {
+            self.sync.fallback_pub_dispatched = true;
+            let op =
+                CtrlOp::StartFallbackPublisher(self.sync.cfg_gen.2, self.sync.cfg_gen.0.clone(), Box::new(cfg.clone()));
             let _ = self.sync.send_op(Some(ctx), op);
         }
         let now = Instant::now();
@@ -521,10 +537,10 @@ impl HorizonApp {
     }
 }
 
-fn render_identity_fields(ui: &mut Ui, draft: &mut SyncDraft) {
+fn render_identity_fields(ui: &mut Ui, draft: &mut SyncDraft, default_node: &str, default_device: &str) {
     let (node_env, dev_env) = SyncConfig::identity_env_overrides();
     ui.label(RichText::new("Node ID").size(11.0).color(theme::FG_SOFT()));
-    let nid_ed = TextEdit::singleline(&mut draft.node_id).hint_text("auto from hostname");
+    let nid_ed = TextEdit::singleline(&mut draft.node_id).hint_text(default_node);
     ui.add(nid_ed.desired_width(f32::INFINITY));
     if node_env {
         ui.label(
@@ -534,7 +550,7 @@ fn render_identity_fields(ui: &mut Ui, draft: &mut SyncDraft) {
         );
     }
     ui.label(RichText::new("Device ID").size(11.0).color(theme::FG_SOFT()));
-    let did_ed = TextEdit::singleline(&mut draft.device_id).hint_text("auto per workstation");
+    let did_ed = TextEdit::singleline(&mut draft.device_id).hint_text(default_device);
     ui.add(did_ed.desired_width(f32::INFINITY));
     if dev_env {
         ui.label(

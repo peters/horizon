@@ -258,6 +258,7 @@ fn single_pairing_token_runs_publisher_and_subscriber_and_surfaces_connection_er
     let url = format!("ws://{}/sync", hub.local_addr());
 
     assert_refused_subscriber_error(&url, &tmp.path().join("bad-sub.sqlite"));
+    assert_legacy_full_token_has_no_publish_grant(&hub, &url, &tmp.path().join("legacy-sub.sqlite"));
 
     // Single-step pairing with node_id binds the token for both subscriber and publisher.
     let pair = hub
@@ -276,7 +277,7 @@ fn single_pairing_token_runs_publisher_and_subscriber_and_surfaces_connection_er
     (sub_cfg.reconnect_min, sub_cfg.reconnect_max) = (ms(40), ms(150));
     let mut sub = SyncSubscriber::start(sub_cfg).expect("start sub");
     wait_until("pair redeem and online", || {
-        sub.is_online() && sub.redeemed_bearer_token().is_some()
+        sub.is_online() && sub.redeemed_bearer_token().is_some() && sub.has_node_publish_grant() == Some(true)
     });
     assert!(sub.last_error().is_none());
     let redeemed = sub.redeemed_bearer_token().expect("redeemed");
@@ -306,6 +307,46 @@ fn single_pairing_token_runs_publisher_and_subscriber_and_surfaces_connection_er
             })
     });
     assert!(pub_h.shutdown(ms(2_000)) && sub.shutdown(ms(2_000)));
+    assert_reconnected_publish_grant(&url, &redeemed, &tmp.path().join("home-sub.sqlite"));
+}
+
+fn assert_reconnected_publish_grant(url: &str, redeemed: &str, db_path: &Path) {
+    let mut cfg = SyncSubscriberConfig::new(
+        url,
+        SyncSubscriberAuth::bearer(redeemed),
+        db_path.into(),
+        "dev-home",
+        "Home Box",
+        DeviceRole::Full,
+    );
+    (cfg.reconnect_min, cfg.reconnect_max, cfg.poll_interval) = (ms(40), ms(120), ms(15));
+    let mut sub_reconn = SyncSubscriber::start(cfg).expect("restart sub");
+    wait_until("reconnected grant", || {
+        sub_reconn.is_online() && sub_reconn.has_node_publish_grant() == Some(true)
+    });
+    assert!(sub_reconn.shutdown(ms(2_000)));
+}
+
+fn assert_legacy_full_token_has_no_publish_grant(hub: &HubHandle, url: &str, db_path: &Path) {
+    let legacy_tok = hub
+        .with_store(|s| s.issue_device("dev-legacy", "Legacy", DeviceRole::Full, "", unix_now_ms()))
+        .expect("legacy token")
+        .bearer_token;
+    let mut cfg = SyncSubscriberConfig::new(
+        url,
+        SyncSubscriberAuth::bearer(&legacy_tok),
+        db_path.into(),
+        "dev-legacy",
+        "Legacy",
+        DeviceRole::Full,
+    );
+    (cfg.reconnect_min, cfg.reconnect_max, cfg.poll_interval) = (ms(40), ms(120), ms(15));
+    let mut sub = SyncSubscriber::start(cfg).expect("legacy sub");
+    wait_until("legacy sub online without publish grant", || {
+        sub.is_online() && sub.has_node_publish_grant() == Some(false)
+    });
+    assert!(sub.last_error().is_none());
+    assert!(sub.shutdown(ms(2_000)));
 }
 
 fn assert_refused_subscriber_error(url: &str, db_path: &Path) {
@@ -340,8 +381,11 @@ fn assert_refused_publisher_error(url: &str, redeemed: &str) {
         wrong_pub_cfg.reconnect_max,
         wrong_pub_cfg.poll_interval,
     ) = (ms(40), ms(120), ms(15));
+    wrong_pub_cfg.stop_on_identity_mismatch = true;
     let mut wrong_pub = SyncPublisher::start(wrong_pub_cfg).expect("start wrong pub");
-    wait_until("wrong pub error", || wrong_pub.last_error().is_some());
+    wait_until("wrong pub error and clean stop", || {
+        wrong_pub.last_error().is_some() && wrong_pub.is_finished()
+    });
     let pub_err = wrong_pub.last_error().expect("pub err");
     assert!(
         pub_err.contains("identity_mismatch"),

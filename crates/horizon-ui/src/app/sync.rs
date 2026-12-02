@@ -18,7 +18,7 @@ use horizon_core::sync::{
 };
 use horizon_core::{
     Board, Config, DEFAULT_PANEL_SIZE, OutputWake, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId, PanelKind,
-    WORKSPACE_COLORS, WorkspaceId, WorkspaceLayout,
+    SyncConfig, WORKSPACE_COLORS, WorkspaceId, WorkspaceLayout,
 };
 use zeroize::Zeroizing;
 
@@ -41,6 +41,7 @@ type CtrlMsg = (Option<Context>, CtrlOp);
 pub(super) enum CtrlOp {
     Configure(u64, OldPair, PathBuf, Box<Config>, Option<Zeroizing<String>>),
     SaveToken(u64, PathBuf, Zeroizing<String>, Option<Box<Config>>),
+    StartFallbackPublisher(u64, PathBuf, Box<Config>),
     Unpair(u64, OldPair, PathBuf),
     Shutdown(OldPair, SyncSender<()>),
     #[cfg(test)]
@@ -50,6 +51,7 @@ pub(super) enum CtrlOp {
 enum CtrlEvent {
     Configured(u64, OldPair, bool, Option<String>),
     TokenSaved(u64, Option<SyncPublisher>, Option<String>),
+    FallbackPublisherStarted(u64, Option<SyncPublisher>, Option<String>),
 }
 
 #[derive(Default)]
@@ -57,6 +59,8 @@ pub(super) struct SyncController {
     cfg_gen: (PathBuf, Option<u64>, u64),
     session_key: Option<(Option<String>, bool)>,
     flags: [bool; 5],
+    fallback_pub_dispatched: bool,
+    pub_is_fallback: bool,
     worker: (Option<Sender<CtrlMsg>>, Option<Receiver<CtrlEvent>>),
     pub_sub: OldPair,
     cursors: (u64, Option<u64>, Option<Instant>, Option<String>),
@@ -80,10 +84,18 @@ impl SyncController {
     }
 
     pub(super) fn active_error(&self) -> Option<String> {
-        self.status_error
-            .clone()
-            .or_else(|| self.pub_sub.1.as_ref().and_then(SyncSubscriber::last_error))
-            .or_else(|| self.pub_sub.0.as_ref().and_then(SyncPublisher::last_error))
+        if let Some(err) = &self.status_error {
+            return Some(err.clone());
+        }
+        if let Some(err) = self.pub_sub.1.as_ref().and_then(SyncSubscriber::last_error) {
+            return Some(err);
+        }
+        let pub_err = self.pub_sub.0.as_ref().and_then(SyncPublisher::last_error)?;
+        let sub_online = self.pub_sub.1.as_ref().is_some_and(SyncSubscriber::is_online);
+        if self.pub_is_fallback && sub_online && pub_err.contains("identity_mismatch") {
+            return None;
+        }
+        Some(pub_err)
     }
 
     fn has_active_runtime(&self) -> bool {
@@ -106,6 +118,7 @@ impl SyncController {
     fn dispatch_configure(&mut self, cfg: &Config, pairing: Option<Zeroizing<String>>, ctx: &Context) {
         self.cfg_gen.2 = self.cfg_gen.2.wrapping_add(1);
         (self.cfg_gen.1, self.flags[2], self.cursors.1) = (Some(cfg.sync.fingerprint()), false, None);
+        (self.fallback_pub_dispatched, self.pub_is_fallback) = (false, false);
         (self.dismissed, self.visible, self.browser_watches) = Default::default();
         let old = (self.pub_sub.0.take(), self.pub_sub.1.take());
         let (g, root, b_cfg) = (self.cfg_gen.2, self.cfg_gen.0.clone(), Box::new(cfg.clone()));
@@ -116,6 +129,7 @@ impl SyncController {
         self.cfg_gen.2 = self.cfg_gen.2.wrapping_add(1);
         self.clear_mirrors(board);
         (self.cached_summary, self.flags[1], self.flags[2]) = (None, false, false);
+        (self.fallback_pub_dispatched, self.pub_is_fallback) = (false, false);
         let old = (self.pub_sub.0.take(), self.pub_sub.1.take());
         let op = CtrlOp::Unpair(self.cfg_gen.2, old, self.cfg_gen.0.clone());
         self.flags[0] = self.send_op(Some(ctx), op);
@@ -164,7 +178,7 @@ impl SyncController {
                         let _ = r.outcome.map(|_| self.inputs.1.insert(r.input_seq));
                     }
                     (self.flags[0], self.flags[1], self.status_error) = (false, has_tok, err);
-                    (self.pub_sub, self.cursors.1) = (pair, None);
+                    (self.pub_sub, self.cursors.1, self.pub_is_fallback) = (pair, None, false);
                 }
                 CtrlEvent::Configured(_, pair, _, _) => stop_old_pair(pair),
                 CtrlEvent::TokenSaved(g, maybe_pub, err) => {
@@ -178,6 +192,21 @@ impl SyncController {
                             && self.pub_sub.0.is_none()
                         {
                             self.pub_sub.0 = Some(p);
+                            self.pub_is_fallback = true;
+                            self.cursors.1 = None;
+                        }
+                    }
+                }
+                CtrlEvent::FallbackPublisherStarted(g, maybe_pub, err) => {
+                    if g == self.cfg_gen.2 {
+                        if let Some(msg) = err {
+                            self.status_error = Some(msg);
+                        }
+                        if let Some(p) = maybe_pub
+                            && self.pub_sub.0.is_none()
+                        {
+                            self.pub_sub.0 = Some(p);
+                            self.pub_is_fallback = true;
                             self.cursors.1 = None;
                         }
                     }
@@ -326,6 +355,7 @@ fn stop_old_pair((a, b): OldPair) {
 }
 
 fn run_ctrl_worker(cmd_rx: &Receiver<(Option<Context>, CtrlOp)>, evt_tx: &Sender<CtrlEvent>) {
+    SyncConfig::warm_machine_id_cache();
     while let Ok((ctx, op)) = cmd_rx.recv() {
         match op {
             CtrlOp::Configure(g, old, root, cfg, pairing) => {
@@ -337,7 +367,7 @@ fn run_ctrl_worker(cmd_rx: &Receiver<(Option<Context>, CtrlOp)>, evt_tx: &Sender
                 let mut err = Config::write_sync_token(&root, false, &token)
                     .err()
                     .map(|e| e.to_string());
-                let started_pub = maybe_pub_cfg.and_then(|cfg| match start_publisher_for_config(&cfg, &token) {
+                let started_pub = maybe_pub_cfg.and_then(|cfg| match start_publisher_for_config(&cfg, &token, true) {
                     Ok(p) => Some(p),
                     Err(e) => {
                         err.get_or_insert(e);
@@ -345,6 +375,17 @@ fn run_ctrl_worker(cmd_rx: &Receiver<(Option<Context>, CtrlOp)>, evt_tx: &Sender
                     }
                 });
                 let _ = evt_tx.send(CtrlEvent::TokenSaved(g, started_pub, err));
+            }
+            CtrlOp::StartFallbackPublisher(g, root, cfg) => {
+                let (started_pub, err) = match Config::read_sync_token(&root, false) {
+                    Ok(Some(tok)) => match start_publisher_for_config(&cfg, &tok, true) {
+                        Ok(p) => (Some(p), None),
+                        Err(e) => (None, Some(e)),
+                    },
+                    Ok(None) => (None, None),
+                    Err(e) => (None, Some(e.to_string())),
+                };
+                let _ = evt_tx.send(CtrlEvent::FallbackPublisherStarted(g, started_pub, err));
             }
             CtrlOp::Unpair(g, old, root) => {
                 stop_old_pair(old);
@@ -365,7 +406,11 @@ fn run_ctrl_worker(cmd_rx: &Receiver<(Option<Context>, CtrlOp)>, evt_tx: &Sender
     }
 }
 
-fn start_publisher_for_config(cfg: &Config, tok: &str) -> Result<SyncPublisher, String> {
+fn start_publisher_for_config(
+    cfg: &Config,
+    tok: &str,
+    stop_on_identity_mismatch: bool,
+) -> Result<SyncPublisher, String> {
     let sc = &cfg.sync;
     let url = sc.effective_hub_url();
     let (nid, did, name) = sc.effective_identity();
@@ -373,10 +418,12 @@ fn start_publisher_for_config(cfg: &Config, tok: &str) -> Result<SyncPublisher, 
     let p_dev = env_d.filter(|s| !s.trim().is_empty()).unwrap_or(did);
     let mut p_cfg = SyncPublisherConfig::new(&url, tok, &p_dev, &nid, &name);
     (p_cfg.poll_interval, p_cfg.reconnect_min, p_cfg.reconnect_max) = (POLL_STEP, RECONN_MIN, RECONN_MAX);
+    p_cfg.stop_on_identity_mismatch = stop_on_identity_mismatch;
     SyncPublisher::start(p_cfg).map_err(|e| e.to_string())
 }
 
 fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> (OldPair, bool, Option<String>) {
+    SyncConfig::warm_machine_id_cache();
     let sc = &cfg.sync;
     let url = sc.effective_hub_url();
     if !sc.effective_enabled() || url.is_empty() {
@@ -392,9 +439,11 @@ fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> (Ol
     let (has_tok, mut err, mut p_out, mut s_out) = (sub_tok.is_some() || pub_tok.is_some(), None, None, None);
     let allow_publish = sc.publish_local && sc.device_role() == SyncDeviceRole::Full;
     let c_opt = code.filter(|c| !c.trim().is_empty());
-    let pub_fallback = c_opt.is_none().then_some(sub_tok.as_ref()).flatten();
-    if let Some(tok) = pub_tok.as_ref().or(pub_fallback).filter(|_| allow_publish) {
-        p_out = start_publisher_for_config(cfg, tok)
+    let fb_pub = (!sc.subscribe_remote && c_opt.is_none())
+        .then_some(sub_tok.as_ref())
+        .flatten();
+    if let Some(tok) = pub_tok.as_ref().or(fb_pub).filter(|_| allow_publish) {
+        p_out = start_publisher_for_config(cfg, tok, false)
             .inspect_err(|e| err = Some(e.clone()))
             .ok();
     }
@@ -787,22 +836,45 @@ mod tests {
         assert!(app.sync.flags[0]);
         app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
 
-        // Single saved sync-bearer-token starts BOTH publisher and subscriber for Full role (SYNC-36).
+        // With subscribe_remote = true and only sync-bearer-token, start_pair starts only the subscriber
+        // eagerly so legacy tokens without node_publish_grant_v1 never spawn a doomed publisher.
         let root = tmp.path().join("dual-home");
         Config::write_sync_token(&root, false, "tok_0123456789abcdef0123456789abcdef").expect("write token");
         let cfg = Config {
-            sync: horizon_core::SyncConfig {
+            sync: SyncConfig {
                 hub_url: "ws://127.0.0.1:9/sync".into(),
                 node_id: "dual-node".into(),
                 device_id: "dev-dual".into(),
-                ..horizon_core::SyncConfig::default()
+                ..SyncConfig::default()
             },
             ..Config::default()
         };
-        let ((pub_h, sub_h), has_tok, err) = start_pair(&root, &cfg, None);
+        let ((publisher, subscriber), has_tok, err) = start_pair(&root, &cfg, None);
         assert!(has_tok && err.is_none());
-        assert!(pub_h.is_some() && sub_h.is_some());
-        stop_old_pair((pub_h, sub_h));
+        assert!(publisher.is_none() && subscriber.is_some());
+        stop_old_pair((publisher, subscriber));
+
+        // Publish-only mode (subscribe_remote = false) still starts the publisher from sync-bearer-token eagerly.
+        let mut pub_only = cfg.clone();
+        pub_only.sync.subscribe_remote = false;
+        let ((only_publisher, only_subscriber), only_has_tok, only_err) = start_pair(&root, &pub_only, None);
+        assert!(only_has_tok && only_err.is_none());
+        assert!(only_publisher.is_some() && only_subscriber.is_none());
+        stop_old_pair((only_publisher, only_subscriber));
+
+        // Fallback publisher starts off-UI-thread via StartFallbackPublisher and marks pub_is_fallback.
+        let cfg_generation = app.sync.cfg_gen.2;
+        assert!(app.sync.send_op(
+            Some(&ctx),
+            CtrlOp::StartFallbackPublisher(cfg_generation, root, Box::new(cfg))
+        ));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while app.sync.pub_sub.0.is_none() && Instant::now() < deadline {
+            app.sync.drain_events();
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(app.sync.pub_sub.0.is_some() && app.sync.pub_is_fallback);
+        app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
     }
 
     #[test]

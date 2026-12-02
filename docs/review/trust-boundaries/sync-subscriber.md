@@ -101,10 +101,11 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `HorizonApp::poll_sync` spawns zero `horizon-sync-*` worker threads and reads
   or writes zero sync files on disk, even if the **Device Sync** popover is
   opened or local identity fields are edited. `SyncConfig::effective_identity`
-  resolves the OS hostname via safe `rustix::system::uname()` (falling back to
-  `HOSTNAME`, `/etc/hostname`, and `"workstation"`) and appends a short
-  deterministic SHA-256 suffix from read-only platform machine-ID inputs to the
-  default `device_id` without writing any file to disk. `SyncConfig::validate`
+  performs zero file I/O on the UI thread: it resolves the OS hostname via
+  cached `rustix::system::uname()` (with `HOSTNAME` fallback) and appends a
+  short deterministic SHA-256 suffix from `CACHED_MACHINE_ID`, which is
+  populated read-only off the UI thread via `SyncConfig::warm_machine_id_cache`
+  on `horizon-sync-ctrl` without writing any file to disk. `SyncConfig::validate`
   checks `ws://` hub URLs, `validate_sync_id` node/device identifiers, and
   `MAX_LABEL_CHARS` (`128`) display names before saving non-secret settings to
   `settings.sqlite` and reconfiguring live without a restart. Pairing codes stay
@@ -114,10 +115,14 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `0600` temp file, `sync_all`, atomic rename, and symlink/mode checks in
   `Config::read_sync_token`) on the `horizon-sync-ctrl` background thread, never
   to `settings.sqlite` or `runtime_state.yaml`. When `publish_local` is enabled
-  with `DeviceRole::Full`, `horizon-sync-ctrl` reuses the single redeemed
-  `sync-bearer-token` for both `SyncSubscriber` and `SyncPublisher` (and starts
-  `SyncPublisher` automatically after pairing redemption), while honoring
-  explicit `HORIZON_SYNC_NODE_TOKEN` and `HORIZON_SYNC_NODE_DEVICE_ID` overrides.
+  with `DeviceRole::Full` and `subscribe_remote` is enabled, `horizon-sync-ctrl`
+  starts the single-token fallback `SyncPublisher` (with
+  `stop_on_identity_mismatch = true`) only after `SyncSubscriber` receives
+  `CAPABILITY_NODE_PUBLISH_GRANT_V1` (`"node_publish_grant_v1"`) in
+  `Welcome.capabilities`, so legacy `Full` tokens with empty `node_id` stay
+  subscriber-only with no retry loop or false toolbar error while explicit
+  `HORIZON_SYNC_NODE_TOKEN` and `HORIZON_SYNC_NODE_DEVICE_ID` overrides continue
+  to start eagerly.
   `SyncController` runs `SyncPublisher::start`, `SyncSubscriber::start`, token
   file reads/writes/deletes, and worker `shutdown` on `horizon-sync-ctrl` with
   generation tags so stale worker completions are discarded without blocking a

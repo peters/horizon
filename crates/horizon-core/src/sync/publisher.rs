@@ -181,7 +181,13 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &PublisherSl
                 }
             }
             Err(err) => {
-                slot.set_status(false, Some(err.to_string()));
+                let msg = err.to_string();
+                let should_stop = cfg.stop_on_identity_mismatch && msg.contains("identity_mismatch");
+                slot.set_status(false, Some(msg));
+                if should_stop {
+                    slot.stop.store(true, std::sync::atomic::Ordering::Release);
+                    return;
+                }
             }
         }
         let wait = next_backoff_delay(&mut delay, cfg.reconnect_min, cfg.reconnect_max, &mut rng);
@@ -337,7 +343,11 @@ impl SessionCtx<'_> {
                         }
                         Some(EnvelopePayload::ClientInput(inp)) => self.handle_client_input(inp),
                         Some(EnvelopePayload::Error(err)) => {
+                            let is_mismatch = err.code == "identity_mismatch";
                             self.slot.set_error(Some(format!("{}: {}", err.code, err.message)));
+                            if self.cfg.stop_on_identity_mismatch && is_mismatch {
+                                self.slot.stop.store(true, std::sync::atomic::Ordering::Release);
+                            }
                             !err.fatal
                         }
                         _ => true,

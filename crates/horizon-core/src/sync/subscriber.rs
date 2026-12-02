@@ -8,12 +8,13 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     Attention, BROWSER_ACTION_MAX_TTL_MS, BoardSummary, BrowserFrame, BrowserFrameAck, BrowserWatch,
-    BrowserWatchTarget, ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS, DeviceRole, EnvelopePayload,
-    InputOutcome, MAX_BROWSER_FPS, MAX_BROWSER_QUALITY, MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH,
-    MAX_BROWSER_WATCH_TARGETS, MAX_PENDING_INPUTS_PER_DEVICE, MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS,
-    MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, PanelMirrorState,
-    PanelRef, PanelSyncRequest, Ping, Pong, ProtocolValidationError, RetentionPolicy, ScrollbackPageRequest,
-    SetSubscription, decode_and_sanitize_envelope, is_input_expired, validate_sync_id,
+    BrowserWatchTarget, CAPABILITY_NODE_PUBLISH_GRANT_V1, ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS,
+    DeviceRole, EnvelopePayload, InputOutcome, MAX_BROWSER_FPS, MAX_BROWSER_QUALITY, MAX_BROWSER_VIEWPORT_HEIGHT,
+    MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MAX_PENDING_INPUTS_PER_DEVICE, MAX_SCROLLBACK_PAGE_LIMIT,
+    MAX_SUBSCRIBED_PANELS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT,
+    MIN_BROWSER_VIEWPORT_WIDTH, PanelMirrorState, PanelRef, PanelSyncRequest, Ping, Pong, ProtocolValidationError,
+    RetentionPolicy, ScrollbackPageRequest, SetSubscription, decode_and_sanitize_envelope, is_input_expired,
+    validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 use zeroize::Zeroizing;
@@ -42,6 +43,7 @@ fn now_ms() -> u64 {
 struct SubscriberMem {
     core: (bool, Option<String>, Option<Zeroizing<String>>, Option<BoardSummary>),
     last_error: Option<String>,
+    node_publish_grant: Option<bool>,
     mirrors: HashMap<PanelKey, PanelMirrorState>,
     attached: HashMap<PanelKey, Vec<WeakMirrorHandle>>,
     browser_mirrors: HashMap<PanelKey, Vec<WeakBrowserMirrorHandle>>,
@@ -95,6 +97,10 @@ impl SyncSubscriber {
     #[must_use]
     pub fn last_error(&self) -> Option<String> {
         self.0.lock().last_error.clone()
+    }
+    #[must_use]
+    pub fn has_node_publish_grant(&self) -> Option<bool> {
+        self.0.lock().node_publish_grant
     }
     #[must_use]
     pub fn redeemed_bearer_token(&self) -> Option<Zeroizing<String>> {
@@ -322,10 +328,19 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                 let _ = flush_staged(&mut cache, shared, false);
                 match cache.apply_welcome(&welcome) {
                     Ok(changed) => {
+                        let has_publish_grant = welcome
+                            .capabilities
+                            .iter()
+                            .any(|c| c == CAPABILITY_NODE_PUBLISH_GRANT_V1);
                         let hs = {
                             let mut m = shared.lock();
-                            (m.core.0, m.core.1, m.dirty, m.last_error) =
-                                (true, Some(welcome.store_id), (true, true, true), None);
+                            (m.core.0, m.core.1, m.dirty, m.last_error, m.node_publish_grant) = (
+                                true,
+                                Some(welcome.store_id),
+                                (true, true, true),
+                                None,
+                                Some(has_publish_grant),
+                            );
                             changed.then(|| {
                                 (m.core.3, m.pages.1, m.outbox.0) = (None, VecDeque::new(), 1);
                                 (m.mirrors, m.outbox.1) = Default::default();

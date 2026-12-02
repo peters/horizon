@@ -24,11 +24,12 @@ pub use horizon_sync_protocol::{
     BrowserAction as SyncBrowserAction, BrowserActionKind as SyncBrowserActionKind, BrowserFrame as SyncBrowserFrame,
     BrowserFrameFormat as SyncBrowserFrameFormat, BrowserHostRef as SyncBrowserHostRef,
     BrowserPanelMeta as SyncBrowserPanelMeta, BrowserWatchTarget as SyncBrowserWatchTarget,
-    CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1, DeviceRole as SyncDeviceRole,
-    InputOutcome as SyncInputOutcome, NodeSummary as SyncNodeSummary, PanelKind as SyncPanelKind,
-    PanelMirrorState as SyncPanelMirrorState, PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary,
-    PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision, RetentionPolicy as SyncRetentionPolicy,
-    ScrollbackPageResponse as SyncScrollbackPage, WorkspaceSummary as SyncWorkspaceSummary,
+    CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
+    DeviceRole as SyncDeviceRole, InputOutcome as SyncInputOutcome, NodeSummary as SyncNodeSummary,
+    PanelKind as SyncPanelKind, PanelMirrorState as SyncPanelMirrorState, PanelRef as SyncPanelRef,
+    PanelSummary as SyncPanelSummary, PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision,
+    RetentionPolicy as SyncRetentionPolicy, ScrollbackPageResponse as SyncScrollbackPage,
+    WorkspaceSummary as SyncWorkspaceSummary,
 };
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, MAX_FRAME_BYTES, MAX_LABEL_CHARS, PING_INTERVAL_MS,
@@ -87,6 +88,7 @@ pub struct SyncPublisherConfig {
     pub poll_interval: Duration,
     pub reconnect_min: Duration,
     pub reconnect_max: Duration,
+    pub stop_on_identity_mismatch: bool,
 }
 
 impl fmt::Debug for SyncPublisherConfig {
@@ -115,6 +117,7 @@ impl SyncPublisherConfig {
             poll_interval: Duration::from_millis(40),
             reconnect_min: Duration::from_millis(500),
             reconnect_max: Duration::from_secs(30),
+            stop_on_identity_mismatch: false,
         }
     }
 
@@ -336,6 +339,11 @@ impl SyncPublisher {
     #[must_use]
     pub fn last_error(&self) -> Option<String> {
         self.0.status_lock().1.clone()
+    }
+
+    #[must_use]
+    pub fn is_finished(&self) -> bool {
+        self.1.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
     pub fn set_catalog(&self, catalog: SyncNodeCatalog) {

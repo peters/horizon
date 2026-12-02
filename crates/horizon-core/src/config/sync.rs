@@ -3,6 +3,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use horizon_sync_protocol::{
     Attention as SyncAttention, BoardSummary as SyncBoardSummary, DeviceRole, InputOutcome as SyncInputOutcome,
@@ -115,11 +116,23 @@ impl SyncConfig {
         )
     }
 
+    pub fn warm_machine_id_cache() {
+        let _ = CACHED_MACHINE_ID.get_or_init(read_machine_id);
+    }
+
     #[must_use]
     pub fn effective_identity(&self) -> (String, String, String) {
         let os_host = resolve_system_hostname();
-        let machine_id = read_machine_id();
-        self.effective_identity_with(os_host.as_deref(), machine_id.as_deref())
+        self.effective_identity_from_cache(os_host.as_deref(), &CACHED_MACHINE_ID)
+    }
+
+    fn effective_identity_from_cache(
+        &self,
+        os_host: Option<&str>,
+        cache: &OnceLock<Option<Vec<u8>>>,
+    ) -> (String, String, String) {
+        let machine_id = cache.get().and_then(Option::as_deref);
+        self.effective_identity_with(os_host, machine_id)
     }
 
     fn effective_identity_with(&self, os_host: Option<&str>, machine_id: Option<&[u8]>) -> (String, String, String) {
@@ -379,22 +392,20 @@ fn valid_or_slug(raw: &str, fb: &str) -> String {
     if s.is_empty() { fb.to_string() } else { s }
 }
 
+#[cfg(unix)]
+static CACHED_UNAME_HOSTNAME: OnceLock<Option<String>> = OnceLock::new();
+static CACHED_MACHINE_ID: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+
 fn resolve_system_hostname() -> Option<String> {
     #[cfg(unix)]
     {
-        let uname = rustix::system::uname();
-        if let Some(name) = uname.nodename().to_str().ok().and_then(non_empty) {
-            return Some(name);
+        let cached =
+            CACHED_UNAME_HOSTNAME.get_or_init(|| rustix::system::uname().nodename().to_str().ok().and_then(non_empty));
+        if let Some(name) = cached {
+            return Some(name.clone());
         }
     }
     if let Some(name) = env_trimmed("HOSTNAME") {
-        return Some(name);
-    }
-    #[cfg(unix)]
-    if let Some(name) = std::fs::read_to_string("/etc/hostname")
-        .ok()
-        .and_then(|s| non_empty(&s))
-    {
         return Some(name);
     }
     #[cfg(not(unix))]
@@ -619,5 +630,33 @@ mod tests {
 
         #[cfg(unix)]
         assert!(resolve_system_hostname().is_some());
+    }
+
+    #[test]
+    fn effective_identity_avoids_disk_reads_until_machine_id_cache_is_warmed() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let cfg = SyncConfig::default();
+        let cache: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+        let reads = AtomicUsize::new(0);
+
+        let (n0, d0, _) = cfg.effective_identity_from_cache(Some("my-host"), &cache);
+        assert_eq!((n0.as_str(), d0.as_str()), ("my-host", "dev-my-host"));
+        assert!(cache.get().is_none());
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+
+        let _ = cache.get_or_init(|| {
+            reads.fetch_add(1, Ordering::SeqCst);
+            Some(b"machine-xyz\n".to_vec())
+        });
+        let (n1, d1, _) = cfg.effective_identity_from_cache(Some("my-host"), &cache);
+        let (_, expected_d, _) = cfg.effective_identity_with(Some("my-host"), Some(b"machine-xyz"));
+        assert_eq!((n1.as_str(), d1.as_str()), ("my-host", expected_d.as_str()));
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+
+        SyncConfig::warm_machine_id_cache();
+        let (live_n, live_d, _) = cfg.effective_identity();
+        assert!(validate_sync_id(&live_n, "node_id").is_ok());
+        assert!(validate_sync_id(&live_d, "device_id").is_ok());
     }
 }

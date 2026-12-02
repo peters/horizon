@@ -63,7 +63,10 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `DeviceRole::Full` device with a non-empty `dev.node_id` may open both a
   publisher session (`hello.node_id == dev.node_id`) and a subscriber session
   (`hello.node_id.is_empty()`) with the same `device_id` and bearer token; any
-  other `hello.node_id` fails with fatal `identity_mismatch`. Subscriber
+  other `hello.node_id` fails with fatal `identity_mismatch`. `register_session`
+  advertises `CAPABILITY_NODE_PUBLISH_GRANT_V1` (`"node_publish_grant_v1"`) in
+  `Welcome.capabilities` only when `dev.role == DeviceRole::Full` and
+  `dev.node_id` is non-empty. Subscriber
   sessions (`slot.node_id == None`) cannot publish nodes, logs, screens, browser
   frames, or node input statuses. `register_session` and
   `deliver_status_to_device` deliver `InputStatus` frames and mark

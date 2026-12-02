@@ -7,10 +7,11 @@ use horizon_hub::{
     build_pairing_ws_request, build_pairing_ws_request_with_node, start_hub, unix_now_ms, ws_transport_config,
 };
 use horizon_sync_protocol::{
-    Attention, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello, InputOutcome, InputStatus,
-    LineLogBatch, MAX_SUBSCRIBED_PANELS, NodePublish, PROTOCOL_VERSION, PanelKind, PanelMirrorState, PanelRef,
-    PanelSummary, PanelSyncCursor, PanelSyncRequest, Ping, Pong, PromptAction, RetentionPolicy, ScreenSnapshot,
-    SetSubscription, SyncEnvelope, WorkspaceSummary, decode_and_sanitize_envelope, encode_envelope,
+    Attention, CAPABILITY_NODE_PUBLISH_GRANT_V1, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello,
+    InputOutcome, InputStatus, LineLogBatch, MAX_SUBSCRIBED_PANELS, NodePublish, PROTOCOL_VERSION, PanelKind,
+    PanelMirrorState, PanelRef, PanelSummary, PanelSyncCursor, PanelSyncRequest, Ping, Pong, PromptAction,
+    RetentionPolicy, ScreenSnapshot, SetSubscription, SyncEnvelope, WorkspaceSummary, decode_and_sanitize_envelope,
+    encode_envelope,
 };
 use rusqlite::Connection;
 use tungstenite::client::client_with_config;
@@ -522,7 +523,11 @@ fn pairing_code_binds_requested_node_id_and_allows_dual_sessions_with_isolation(
         ..Default::default()
     };
     send_payload(&mut subscriber_ws, EnvelopePayload::Hello(hello_sub));
-    assert_recv(&mut subscriber_ws, |p| matches!(p, EnvelopePayload::Welcome(_)));
+    assert_recv(
+        &mut subscriber_ws,
+        |p| matches!(p, EnvelopePayload::Welcome(w) if w.capabilities.iter().any(|c| c == CAPABILITY_NODE_PUBLISH_GRANT_V1)),
+    );
+    assert_legacy_full_welcome_has_no_publish_grant(&hub, &url);
 
     // Same bearer token and device_id can concurrently open the publisher session for dual-node.
     let mut publisher_ws = connect_peer(hub.local_addr(), &dual_tok, "dev-dual", DeviceRole::Full, "dual-node");
@@ -569,6 +574,27 @@ fn pairing_code_binds_requested_node_id_and_allows_dual_sessions_with_isolation(
 
     let mut reconnected_sub = verify_dual_session_status_delivery(&hub, subscriber_ws, &mut publisher_ws, &dual_tok);
     verify_pairing_node_id_conflicts_and_revocation(&hub, &url, &mut publisher_ws, &mut reconnected_sub);
+}
+
+fn assert_legacy_full_welcome_has_no_publish_grant(hub: &horizon_hub::HubHandle, url: &str) {
+    let legacy_tok = issue(hub, "dev-legacy-full", DeviceRole::Full, "");
+    let legacy_req = build_bearer_ws_request(url, &legacy_tok).expect("legacy req");
+    let legacy_tcp = TcpStream::connect(hub.local_addr()).expect("tcp");
+    legacy_tcp
+        .set_read_timeout(Some(Duration::from_millis(40)))
+        .expect("to");
+    let (mut legacy_ws, _) = client_with_config(legacy_req, legacy_tcp, Some(ws_transport_config())).expect("ws");
+    let legacy_hello = Hello {
+        protocol_version: PROTOCOL_VERSION,
+        device_id: "dev-legacy-full".into(),
+        role: DeviceRole::Full as i32,
+        ..Default::default()
+    };
+    send_payload(&mut legacy_ws, EnvelopePayload::Hello(legacy_hello));
+    assert_recv(
+        &mut legacy_ws,
+        |p| matches!(p, EnvelopePayload::Welcome(w) if !w.capabilities.iter().any(|c| c == CAPABILITY_NODE_PUBLISH_GRANT_V1)),
+    );
 }
 
 fn verify_dual_session_status_delivery(
