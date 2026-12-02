@@ -801,8 +801,11 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   circle with a right-aligned disclosure chevron, closed by default). Each
   thread row is 46 high with an 8 px horizontal card inset and radius 10. Open
   rows use a solid 30 x 30 workspace tile (radius 9) and fill
-  `blend(PANEL_BG_ALT, accent, 0.20)` when focused; `NOT OPEN` rows use a
-  30 x 30 dashed outline tile (radius 9, no fill) and a right-aligned JetBrains
+  `blend(PANEL_BG_ALT, accent, 0.20)` when focused; live Claude sessions running
+  outside Horizon use a lightly tinted 30 x 30 outlined tile (`0.10` fill,
+  `1.2` stroke) with `Outside` / `Outside · <branch>` (or `<cause> · outside` in
+  `PALETTE_YELLOW`) and never spawn a duplicate panel on click; `NOT OPEN` rows
+  use a 30 x 30 dashed outline tile (radius 9, no fill) and a right-aligned JetBrains
   Mono 10 `Resume` action in `ACCENT` (in place of the open row's `FG_DIM`
   compact duration). Line 1 is the Inter 13 weight 620 task title (with
   hover-only 17 x 17 `Pin` and `Resolve` vector icon controls at the right edge

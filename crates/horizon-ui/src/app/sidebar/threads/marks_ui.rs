@@ -5,16 +5,16 @@ use egui::{
     Button, Color32, CursorIcon, Order, Painter, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Vec2,
     WidgetInfo, pos2,
 };
-use horizon_core::thread_list::{ThreadMark, ThreadRow};
+use horizon_core::thread_list::{ExternalThread, ThreadMark, ThreadRow, ThreadTarget};
 use horizon_core::{Attention, ThreadGroupKind};
 
 use crate::theme;
 
 use super::super::caption::Counts;
-use super::super::text;
+use super::super::{rows, text};
 use super::{
-    GROUP_COUNT_GAP, GROUP_DOT_GAP, GROUP_DOT_SIDE, GROUP_FONT, GROUP_HEADER_HEIGHT, GROUP_LEFT_INSET,
-    GROUP_LETTER_SPACING, RIGHT_INSET,
+    CARD_RADIUS, GROUP_COUNT_GAP, GROUP_DOT_GAP, GROUP_DOT_SIDE, GROUP_FONT, GROUP_HEADER_HEIGHT, GROUP_LEFT_INSET,
+    GROUP_LETTER_SPACING, HOVER_ALPHA, MONO_SIZE, RIGHT_INSET, TILE_RADIUS, paint_two_line_body,
 };
 
 const CHEVRON_SIDE: f32 = 18.0;
@@ -23,9 +23,10 @@ const ACTION_SIDE: f32 = 17.0;
 const ACTION_GAP: f32 = 2.0;
 pub(super) const HOVER_ACTIONS_RESERVE: f32 = ACTION_SIDE * 2.0 + ACTION_GAP + 4.0;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct ThreadMarkAction {
-    pub row: ThreadRow,
+    pub group_idx: usize,
+    pub row_idx: usize,
     pub next_mark: Option<ThreadMark>,
 }
 
@@ -201,16 +202,21 @@ fn paint_chevron(painter: &Painter, center: Pos2, open: bool, color: Color32) {
     }
 }
 
-/// Paints a small corner attention dot on a `Pinned` or `Resolved` open tile so
+/// Paints a small corner attention dot on a `Pinned` or `Resolved` live tile so
 /// its underlying turn state remains visible outside its state group.
 pub(super) fn paint_marked_tile_attention(painter: &Painter, tile: Rect, row: &ThreadRow) {
     if row.mark.is_none() {
         return;
     }
-    let Some(panel) = row.open_panel() else {
+    let attention = match &row.target {
+        ThreadTarget::OpenPanel(panel) => Some(panel.attention),
+        ThreadTarget::ExternalSession(ext) => Some(ext.attention),
+        ThreadTarget::NotOpenSession(_) => None,
+    };
+    let Some(attention) = attention else {
         return;
     };
-    let dot_color = match panel.attention {
+    let dot_color = match attention {
         Attention::NeedsYou => Some(theme::PALETTE_YELLOW()),
         Attention::Done => Some(theme::ACCENT()),
         Attention::Working | Attention::Background => Some(theme::PALETTE_GREEN()),
@@ -221,6 +227,42 @@ pub(super) fn paint_marked_tile_attention(painter: &Painter, tile: Rect, row: &T
         painter.circle_filled(center, 4.4, theme::BG_ELEVATED());
         painter.circle_filled(center, 3.0, color);
     }
+}
+
+/// Paints an outlined, lightly tinted tile for a live external Claude session.
+pub(super) fn paint_external_tile(ui: &egui::Ui, tile: Rect, initials: &str, accent: Color32, matched_workspace: bool) {
+    let painter = ui.painter();
+    let fill = theme::blend(theme::PANEL_BG_ALT(), accent, 0.10);
+    let outline = if matched_workspace {
+        theme::alpha(accent, 195)
+    } else {
+        theme::BORDER_STRONG()
+    };
+    painter.rect_filled(tile, TILE_RADIUS, fill);
+    painter.rect_stroke(tile, TILE_RADIUS, Stroke::new(1.2_f32, outline), StrokeKind::Inside);
+    let letters_color = theme::ensure_terminal_text_contrast(theme::blend(accent, theme::FG(), 0.35), fill);
+    let letters = text::line(ui, initials, 12.0, text::BOLD, letters_color, tile.width());
+    painter.galley(tile.center() - letters.size() * 0.5, letters, letters_color);
+}
+
+/// Formats the hover tooltip for a live external Claude session row.
+pub(super) fn external_row_tooltip(row: &ThreadRow, ext: &ExternalThread) -> String {
+    let mut lines = vec![row.title.clone(), format!("Running outside Horizon (PID {})", ext.pid)];
+    if let Some(ws) = &row.workspace {
+        lines.push(format!("Workspace: {}", ws.name));
+    } else if let Some(cwd) = &ext.cwd {
+        let clean_cwd = horizon_core::session_pickup::one_line(
+            &cwd.to_string_lossy(),
+            horizon_core::session_pickup::MAX_TITLE_CHARS,
+        );
+        if !clean_cwd.is_empty() {
+            lines.push(format!("Folder: {clean_cwd}"));
+        }
+    }
+    if let Some(status) = &ext.status {
+        lines.push(format!("Status: {status}"));
+    }
+    lines.join("\n")
 }
 
 /// Renders hover-only Pin and Resolve icon buttons at the top-right of `card`
@@ -278,12 +320,14 @@ pub(super) fn render_hover_mark_buttons(
 
     let action = if clicked_here(ui, &pin_resp, pin_rect) {
         Some(ThreadMarkAction {
-            row: row.clone(),
+            group_idx,
+            row_idx,
             next_mark: (!is_pinned).then_some(ThreadMark::Pinned),
         })
     } else if clicked_here(ui, &resolve_resp, resolve_rect) {
         Some(ThreadMarkAction {
-            row: row.clone(),
+            group_idx,
+            row_idx,
             next_mark: (!is_resolved).then_some(ThreadMark::Resolved),
         })
     } else {
@@ -326,7 +370,12 @@ fn paint_action_icon(painter: &Painter, rect: Rect, active: bool, hovered: bool,
 }
 
 /// Attaches a right-click context menu for pinning/unpinning and resolving/reopening `row`.
-pub(super) fn show_thread_context_menu(response: &Response, row: &ThreadRow) -> Option<ThreadMarkAction> {
+pub(super) fn show_thread_context_menu(
+    response: &Response,
+    row: &ThreadRow,
+    group_idx: usize,
+    row_idx: usize,
+) -> Option<ThreadMarkAction> {
     let popup = egui::Popup::context_menu(response)
         .kind(egui::PopupKind::Tooltip)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
@@ -347,7 +396,8 @@ pub(super) fn show_thread_context_menu(response: &Response, row: &ThreadRow) -> 
             .clicked()
         {
             chosen = Some(ThreadMarkAction {
-                row: row.clone(),
+                group_idx,
+                row_idx,
                 next_mark: (!is_pinned).then_some(ThreadMark::Pinned),
             });
             ui.close();
@@ -357,7 +407,8 @@ pub(super) fn show_thread_context_menu(response: &Response, row: &ThreadRow) -> 
             .clicked()
         {
             chosen = Some(ThreadMarkAction {
-                row: row.clone(),
+                group_idx,
+                row_idx,
                 next_mark: (!is_resolved).then_some(ThreadMark::Resolved),
             });
             ui.close();
@@ -369,4 +420,77 @@ pub(super) fn show_thread_context_menu(response: &Response, row: &ThreadRow) -> 
             .memory_mut(|memory| memory.areas_mut().set_sublayer(response.layer_id, popup_layer));
     }
     chosen
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "External row rendering passes pre-resolved card geometry, row model, and persistent indices without per-row allocations"
+)]
+pub(super) fn render_external_thread_row(
+    ui: &mut egui::Ui,
+    card: Rect,
+    row: &ThreadRow,
+    ext: &ExternalThread,
+    tile_accent: Color32,
+    group_idx: usize,
+    row_idx: usize,
+    visible: bool,
+) -> Option<ThreadMarkAction> {
+    let row_id = ui.make_persistent_id(("sidebar_thread_external", &ext.session_id, ext.pid));
+    let response = ui.interact(card, row_id, Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::labeled(
+            egui::Role::Button,
+            true,
+            format!(
+                "{} (outside Horizon)",
+                text::panel_spoken(row.kind, &row.title, ext.attention)
+            ),
+        )
+    });
+    let mut mark_press = show_thread_context_menu(&response, row, group_idx, row_idx);
+
+    if visible {
+        let pointer_in_card = ui.rect_contains_pointer(card);
+        if response.hovered() || pointer_in_card {
+            ui.painter()
+                .rect_filled(card, CARD_RADIUS, theme::alpha(theme::PANEL_BG_ALT(), HOVER_ALPHA));
+        }
+        if response.has_focus() {
+            ui.painter()
+                .rect_stroke(card, CARD_RADIUS, Stroke::new(2.0_f32, theme::FG()), StrokeKind::Inside);
+        }
+        let tile = rows::tile_rect(card);
+        paint_external_tile(ui, tile, &row.tile_initials, tile_accent, row.workspace.is_some());
+        paint_marked_tile_attention(ui.painter(), tile, row);
+
+        let title_color = if ext.attention.shows_badge() {
+            theme::FG()
+        } else {
+            theme::blend(theme::FG(), theme::FG_SOFT(), 0.25)
+        };
+        let end_galley =
+            (!ext.state_duration.is_empty()).then(|| text::mono(ui, &ext.state_duration, MONO_SIZE, theme::FG_DIM()));
+        let end_width = end_galley.as_ref().map_or(0.0, |g| g.size().x);
+        let reserve = if pointer_in_card { HOVER_ACTIONS_RESERVE } else { 0.0 };
+        let (_, second_center) =
+            paint_two_line_body(ui, card, tile, row, tile_accent, false, title_color, end_width, reserve);
+        if let Some(galley) = end_galley {
+            let pos = pos2(
+                card.max.x - RIGHT_INSET - galley.size().x,
+                second_center - galley.size().y * 0.5,
+            );
+            ui.painter().galley(pos, galley, theme::FG_DIM());
+        }
+        let mut over_controls = false;
+        if pointer_in_card {
+            let (hover_action, over_btns) = render_hover_mark_buttons(ui, card, row, group_idx, row_idx);
+            over_controls = over_btns;
+            mark_press = mark_press.or(hover_action);
+        }
+        if response.hovered() && !over_controls {
+            response.on_hover_text(external_row_tooltip(row, ext));
+        }
+    }
+    mark_press
 }

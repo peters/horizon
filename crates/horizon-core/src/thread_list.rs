@@ -1,11 +1,18 @@
 //! Agent threads grouped by state for the sidebar Threads view and start page.
 //! Nothing here reads files, spawns processes, or scrapes terminal text.
 
+mod external;
 mod marks;
 #[cfg(test)]
 mod tests;
 
+pub use external::{
+    ExternalClaudeSession, ExternalThread, MAX_EXTERNAL_CLAUDE_SESSIONS, MAX_EXTERNAL_CWD_BYTES,
+    MAX_EXTERNAL_STATUS_CHARS, external_claude_status_attention,
+};
 pub use marks::{MAX_THREAD_MARKS, ThreadMark, ThreadMarkKey, ThreadMarks};
+
+use self::external::collect_external_rows;
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -141,8 +148,10 @@ impl ThreadWorkspaceFolder {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ThreadFact {
     NeedsYouCause(BlockedCause),
+    ExternalNeedsYou(String),
     PullRequest(String),
     Branch(String),
+    External(String),
     Age(String),
 }
 
@@ -151,7 +160,9 @@ impl ThreadFact {
     pub fn text(&self) -> &str {
         match self {
             Self::NeedsYouCause(cause) => cause.word(),
-            Self::PullRequest(v) | Self::Branch(v) | Self::Age(v) => v.as_str(),
+            Self::ExternalNeedsYou(v) | Self::PullRequest(v) | Self::Branch(v) | Self::External(v) | Self::Age(v) => {
+                v.as_str()
+            }
         }
     }
 }
@@ -189,6 +200,7 @@ pub struct NotOpenThread {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ThreadTarget {
     OpenPanel(OpenPanelThread),
+    ExternalSession(ExternalThread),
     NotOpenSession(NotOpenThread),
 }
 
@@ -216,6 +228,15 @@ impl ThreadRow {
     }
 
     #[must_use]
+    pub const fn external_session(&self) -> Option<&ExternalThread> {
+        if let ThreadTarget::ExternalSession(external) = &self.target {
+            Some(external)
+        } else {
+            None
+        }
+    }
+
+    #[must_use]
     pub const fn not_open_session(&self) -> Option<&NotOpenThread> {
         if let ThreadTarget::NotOpenSession(s) = &self.target {
             Some(s)
@@ -230,6 +251,7 @@ impl ThreadRow {
             ThreadTarget::OpenPanel(panel) => {
                 ThreadMarkKey::for_open(self.kind, &panel.local_id, panel.session_id.as_deref())
             }
+            ThreadTarget::ExternalSession(external) => ThreadMarkKey::session(self.kind, &external.session_id),
             ThreadTarget::NotOpenSession(session) => ThreadMarkKey::session(self.kind, &session.row.session_id),
         }
     }
@@ -290,6 +312,7 @@ impl ThreadGroup {
 pub struct ThreadList {
     pub groups: Vec<ThreadGroup>,
     pub open_count: usize,
+    pub external_count: usize,
     pub not_open_count: usize,
 }
 
@@ -315,6 +338,27 @@ impl ThreadList {
     #[must_use]
     pub fn build_with_marks<S: BuildHasher>(
         open_threads: Vec<OpenThreadInput>,
+        workspace_folders: &[ThreadWorkspaceFolder],
+        pickup: &PickupList,
+        extra_open_sessions: &HashSet<AgentSessionKey, S>,
+        marks: &ThreadMarks,
+        now_millis: i64,
+    ) -> Self {
+        Self::build_with_external(
+            open_threads,
+            &[],
+            workspace_folders,
+            pickup,
+            extra_open_sessions,
+            marks,
+            now_millis,
+        )
+    }
+
+    #[must_use]
+    pub fn build_with_external<S: BuildHasher>(
+        open_threads: Vec<OpenThreadInput>,
+        external_sessions: &[ExternalClaudeSession],
         workspace_folders: &[ThreadWorkspaceFolder],
         pickup: &PickupList,
         extra_open_sessions: &HashSet<AgentSessionKey, S>,
@@ -352,6 +396,19 @@ impl ThreadList {
             open_count += 1;
         }
 
+        let external_rows = collect_external_rows(
+            external_sessions,
+            workspace_folders,
+            &mut open_sessions,
+            marks,
+            now_millis,
+        );
+        let external_count = external_rows.len();
+        for row in external_rows {
+            let target_group = placement_group(row.base_group, row.mark);
+            buckets[target_group as usize].push(row);
+        }
+
         let not_open_rows = collect_not_open_rows(pickup, workspace_folders, &open_sessions, marks);
         let not_open_count = not_open_rows.len();
         for row in not_open_rows {
@@ -376,6 +433,7 @@ impl ThreadList {
         Self {
             groups,
             open_count,
+            external_count,
             not_open_count,
         }
     }
@@ -413,7 +471,9 @@ impl ThreadList {
 
     #[must_use]
     pub const fn total_count(&self) -> usize {
-        self.open_count.saturating_add(self.not_open_count)
+        self.open_count
+            .saturating_add(self.external_count)
+            .saturating_add(self.not_open_count)
     }
 
     #[must_use]
@@ -618,17 +678,9 @@ fn resolve_open_fact(input: &OpenThreadInput, group: ThreadGroupKind) -> Option<
 
 fn sort_open_bucket(rows: &mut [ThreadRow], group: ThreadGroupKind) {
     if matches!(group, ThreadGroupKind::NeedsYou | ThreadGroupKind::ReadyForReview) {
-        rows.sort_by_key(|r| {
-            r.open_panel()
-                .map_or((i64::MAX, u64::MAX), |p| (p.since_millis, p.panel_id.0))
-        });
+        rows.sort_by(|l, r| live_urgency_key(l).cmp(&live_urgency_key(r)));
     } else {
-        rows.sort_by_key(|r| {
-            r.open_panel()
-                .map_or((Reverse(i64::MIN), Reverse(i64::MIN), u64::MAX), |p| {
-                    (Reverse(p.last_activity_millis), Reverse(p.since_millis), p.panel_id.0)
-                })
-        });
+        rows.sort_by(|l, r| live_recency_key(l).cmp(&live_recency_key(r)));
     }
 }
 
@@ -649,15 +701,46 @@ fn compare_within_base_group(left: &ThreadRow, right: &ThreadRow) -> std::cmp::O
         left.base_group,
         ThreadGroupKind::NeedsYou | ThreadGroupKind::ReadyForReview
     ) {
-        let l_key = left
-            .open_panel()
-            .map_or((i64::MAX, u64::MAX), |p| (p.since_millis, p.panel_id.0));
-        let r_key = right
-            .open_panel()
-            .map_or((i64::MAX, u64::MAX), |p| (p.since_millis, p.panel_id.0));
-        l_key.cmp(&r_key)
+        live_urgency_key(left).cmp(&live_urgency_key(right))
     } else {
         compare_by_recent_activity(left, right)
+    }
+}
+
+fn live_urgency_key(row: &ThreadRow) -> (i64, u8, u64, &str) {
+    match &row.target {
+        ThreadTarget::OpenPanel(p) => (p.since_millis, 0, p.panel_id.0, p.local_id.as_str()),
+        ThreadTarget::ExternalSession(e) => (
+            if e.since_millis > 0 {
+                e.since_millis
+            } else {
+                i64::MAX - 1
+            },
+            1,
+            u64::from(e.pid),
+            e.session_id.as_str(),
+        ),
+        ThreadTarget::NotOpenSession(s) => (i64::MAX, 2, 0, s.row.session_id.as_str()),
+    }
+}
+
+fn live_recency_key(row: &ThreadRow) -> (Reverse<i64>, Reverse<i64>, (u8, u64, &str)) {
+    match &row.target {
+        ThreadTarget::OpenPanel(p) => (
+            Reverse(p.last_activity_millis),
+            Reverse(p.since_millis),
+            row_tie_key(row),
+        ),
+        ThreadTarget::ExternalSession(e) => (
+            Reverse(e.last_activity_millis),
+            Reverse(e.since_millis),
+            row_tie_key(row),
+        ),
+        ThreadTarget::NotOpenSession(s) => (
+            Reverse(s.updated_at_millis.unwrap_or(i64::MIN)),
+            Reverse(i64::MIN),
+            row_tie_key(row),
+        ),
     }
 }
 
@@ -673,6 +756,7 @@ fn compare_by_recent_activity(left: &ThreadRow, right: &ThreadRow) -> std::cmp::
 fn row_activity_millis(row: &ThreadRow) -> Option<i64> {
     match &row.target {
         ThreadTarget::OpenPanel(panel) => Some(panel.last_activity_millis),
+        ThreadTarget::ExternalSession(external) => Some(external.last_activity_millis),
         ThreadTarget::NotOpenSession(session) => session.updated_at_millis,
     }
 }
@@ -680,7 +764,8 @@ fn row_activity_millis(row: &ThreadRow) -> Option<i64> {
 fn row_tie_key(row: &ThreadRow) -> (u8, u64, &str) {
     match &row.target {
         ThreadTarget::OpenPanel(panel) => (0, panel.panel_id.0, panel.local_id.as_str()),
-        ThreadTarget::NotOpenSession(session) => (1, 0, session.row.session_id.as_str()),
+        ThreadTarget::ExternalSession(external) => (1, u64::from(external.pid), external.session_id.as_str()),
+        ThreadTarget::NotOpenSession(session) => (2, 0, session.row.session_id.as_str()),
     }
 }
 

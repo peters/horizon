@@ -12,13 +12,13 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure proves that the sidebar switches cleanly between the Workspaces view and the Threads view. It also proves group sequence, Git branch and pull-request facts, pinned and resolved thread marks, panel focus, session resume, frame cache behavior, and restart persistence.
+This procedure proves that the sidebar switches cleanly between the Workspaces view and the Threads view. It also proves group sequence, Git branch and pull-request facts, pinned and resolved thread marks, live external Claude sessions, panel focus, session resume, frame cache behavior, and restart persistence.
 
 ## 2. Applicability
 
 - Candidate: any source build or release build that includes `sidebar/threads.rs`.
 - Platforms: Linux (isolated desktop) and macOS (dedicated desktop session).
-- This procedure does not test: external live sessions.
+- This procedure does not test: claude.ai remote web projects.
 
 ## 3. Safety
 
@@ -131,6 +131,18 @@ This procedure proves that the sidebar switches cleanly between the Workspaces v
 
    Result: No panel opens, and the sidebar shows a red notice that points to **Settings**, **Presets**.
 
+3. Start a helper process outside Horizon. Immediately write `<private_home>/.claude/sessions/<helper_pid>.json` with `pid`, a canonical `sessionId`, `cwd`, `name`, `status` (`"working"` or `"permission"`), and `startedAt` set to the helper process start time in Unix milliseconds (within 5 seconds before and 120 seconds after the operating-system process start time; on Linux, if you include `procStart`, set it to the start ticks in `/proc/<helper_pid>/stat`).
+
+   Result: Within one worker poll, the external Claude session appears in its matching state group with its registry `name`, `Outside` fact, and outlined tile, and clicking the row opens no duplicate panel.
+
+4. Start a second helper process outside Horizon and write `<private_home>/.claude/sessions/<second_pid>.json` without `startedAt`, then update `<second_pid>.json` with a stale `startedAt` set 10 minutes before the helper process started.
+
+   Result: No live external row appears for `<second_pid>.json` in either state.
+
+5. Stop both helper processes and remove `<helper_pid>.json` and `<second_pid>.json`.
+
+   Result: Within one worker poll, the valid external row leaves the live state group.
+
 ### 6.5 STV-PERSIST — Selected view and thread marks across a restart
 
 1. Leave **Threads** selected with one pinned thread and one resolved thread, then close the candidate window cleanly.
@@ -151,6 +163,7 @@ This procedure proves that the sidebar switches cleanly between the Workspaces v
 - The **Threads** view shows non-empty groups in the exact sequence (**PINNED**, **NEEDS YOU**, **READY FOR REVIEW**, **WORKING**, **IDLE**, **NOT OPEN**, **RESOLVED**) with exact counts.
 - Open thread rows show the folder's Git branch on **WORKING** and **IDLE**, and show `PR #<n>` (falling back to the branch) on **READY FOR REVIEW** only while on that pull request's branch.
 - Pinning moves a thread to **PINNED** at the top, and resolving moves a thread to **RESOLVED** at the bottom (closed by default).
+- Live Claude sessions running outside Horizon show their registry `name` and state group without spawning a duplicate panel on click.
 - Attention transitions move thread rows between groups without a restart.
 - A click on an open thread row focuses its panel and moves the board to it.
 - **Resume** opens a closed session in the workspace of its folder.

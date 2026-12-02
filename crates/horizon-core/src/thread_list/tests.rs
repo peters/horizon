@@ -12,9 +12,10 @@ use crate::session_pickup::{MAX_TITLE_CHARS, PickupFolder, PickupList, PickupRow
 use crate::workspace::{Workspace, WorkspaceId};
 
 use super::{
-    MAX_THREAD_MARKS, NOT_OPEN_PREVIEW_LIMIT, OpenPanelThread, OpenThreadInput, THREADS_CAPTION, ThreadFact,
-    ThreadGroupKind, ThreadList, ThreadMark, ThreadMarkKey, ThreadMarks, ThreadRow, ThreadTarget, ThreadWorkspace,
-    ThreadWorkspaceFolder, agent_short_label, agent_task_title, compact_state_duration, workspace_initials,
+    ExternalClaudeSession, MAX_THREAD_MARKS, NOT_OPEN_PREVIEW_LIMIT, OpenPanelThread, OpenThreadInput, THREADS_CAPTION,
+    ThreadFact, ThreadGroupKind, ThreadList, ThreadMark, ThreadMarkKey, ThreadMarks, ThreadRow, ThreadTarget,
+    ThreadWorkspace, ThreadWorkspaceFolder, agent_short_label, agent_task_title, compact_state_duration,
+    external_claude_status_attention, workspace_initials,
 };
 
 const NOW: i64 = 1_700_000_000_000;
@@ -596,4 +597,144 @@ fn thread_marks_enforce_mutual_exclusion_upgrade_bindings_cap_entries_and_round_
         marks.set_for_session(PanelKind::Codex, &format!("sid-{idx}"), Some(ThreadMark::Resolved));
     }
     assert_eq!(marks.pinned().len() + marks.resolved().len(), MAX_THREAD_MARKS);
+}
+
+#[test]
+fn external_claude_status_tokens_map_to_attention_and_causes() {
+    for (status, expected) in [
+        (
+            Some("permission"),
+            (Attention::NeedsYou, Some(BlockedCause::Permission)),
+        ),
+        (Some("question"), (Attention::NeedsYou, Some(BlockedCause::Question))),
+        (Some("waiting"), (Attention::NeedsYou, None)),
+        (Some("ready"), (Attention::Done, None)),
+        (Some("shell"), (Attention::Working, None)),
+        (Some("idle"), (Attention::Idle, None)),
+        (None, (Attention::Idle, None)),
+    ] {
+        assert_eq!(external_claude_status_attention(status), expected, "{status:?}");
+    }
+}
+
+fn test_external(
+    sid: &str,
+    pid: u32,
+    cwd: &str,
+    name: Option<&str>,
+    status: &str,
+    branch: &str,
+    mins: i64,
+) -> ExternalClaudeSession {
+    let ts = Some(NOW - mins * MINUTE);
+    ExternalClaudeSession {
+        session_id: sid.to_owned(),
+        pid,
+        cwd: Some(PathBuf::from(cwd)),
+        name: name.map(str::to_owned),
+        status: Some(status.to_owned()),
+        branch: Some(branch.to_owned()),
+        started_at_millis: ts,
+        updated_at_millis: ts,
+        status_updated_at_millis: ts,
+    }
+}
+
+#[test]
+fn external_claude_sessions_deduplicate_open_and_not_open_and_support_marks() {
+    let horizon = ws(1, "horizon", 0);
+    let folders = [ThreadWorkspaceFolder::new(horizon.clone(), "/work/horizon", None)];
+    let (sid_open, sid_wait, sid_work, sid_pin, sid_closed) = (
+        session_uuid(70),
+        session_uuid(71),
+        session_uuid(72),
+        session_uuid(73),
+        session_uuid(74),
+    );
+    let mut open_row = open(
+        1,
+        PanelKind::Claude,
+        &horizon,
+        "Open in Horizon",
+        Attention::Working,
+        2 * MINUTE,
+    );
+    open_row.panel.session_id = Some(sid_open.clone());
+
+    let externals = vec![
+        test_external(
+            &sid_open,
+            4001,
+            "/work/horizon",
+            Some("Duplicate"),
+            "working",
+            "main",
+            1,
+        ),
+        test_external(
+            &sid_wait,
+            4002,
+            "/work/horizon",
+            Some("External gate"),
+            "permission",
+            "feat/ext",
+            4,
+        ),
+        test_external(&sid_work, 4003, "/work/other-repo", None, "thinking", "fix/wire", 1),
+        test_external(&sid_pin, 4004, "/work/horizon", Some("Pinned ext"), "idle", "main", 5),
+    ];
+    let rows = vec![
+        ready_row(PanelKind::Claude, 72, "Stale pickup copy", "1m ago"),
+        ready_row(PanelKind::Claude, 74, "Closed session", "2d ago"),
+    ];
+    let pickup = PickupList::new(vec![pickup_folder("/work/horizon", "horizon", rows)])
+        .with_updated_at(PanelKind::Claude, &sid_work, NOW - MINUTE)
+        .with_updated_at(PanelKind::Claude, &sid_closed, NOW - 2 * DAY);
+
+    let mut marks = ThreadMarks::default();
+    marks.set_for_session(PanelKind::Claude, &sid_pin, Some(ThreadMark::Pinned));
+
+    let list = ThreadList::build_with_external(
+        vec![open_row],
+        &externals,
+        &folders,
+        &pickup,
+        &HashSet::new(),
+        &marks,
+        NOW,
+    );
+    assert_eq!(list.open_count, 1);
+    assert_eq!(list.external_count, 3);
+    assert_eq!(list.not_open_count, 1);
+    assert_eq!(list.total_count(), 5);
+
+    let pinned = list.group(ThreadGroupKind::Pinned).expect("pinned");
+    assert_eq!(pinned.rows[0].title, "Pinned ext");
+    assert_eq!(
+        pinned.rows[0].fact.as_ref().map(ThreadFact::text),
+        Some("Outside \u{00B7} main")
+    );
+    assert!(pinned.rows[0].external_session().is_some());
+
+    let needs_you = list.group(ThreadGroupKind::NeedsYou).expect("needs you");
+    assert_eq!(needs_you.rows[0].title, "External gate");
+    assert_eq!(
+        needs_you.rows[0].fact.as_ref().map(ThreadFact::text),
+        Some("Permission \u{00B7} outside")
+    );
+    assert_eq!(needs_you.rows[0].tile_initials, "H");
+    assert_eq!(needs_you.rows[0].external_session().expect("ext").state_duration, "4m");
+
+    let working = list.group(ThreadGroupKind::Working).expect("working");
+    assert_eq!(working.rows.len(), 2);
+    assert_eq!(working.rows[0].title, "other-repo");
+    assert_eq!(working.rows[0].tile_initials, "OR");
+    assert_eq!(
+        working.rows[0].fact.as_ref().map(ThreadFact::text),
+        Some("Outside \u{00B7} fix/wire")
+    );
+    assert_eq!(
+        list.group(ThreadGroupKind::NotOpen).expect("not open").rows[0].title,
+        "Closed session"
+    );
 }

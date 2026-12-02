@@ -226,6 +226,9 @@ impl ThreadMarks {
             super::ThreadTarget::OpenPanel(panel) => {
                 self.set_for_open(row.kind, &panel.local_id, panel.session_id.as_deref(), mark)
             }
+            super::ThreadTarget::ExternalSession(external) => {
+                self.set_for_session(row.kind, &external.session_id, mark)
+            }
             super::ThreadTarget::NotOpenSession(session) => {
                 self.set_for_session(row.kind, &session.row.session_id, mark)
             }

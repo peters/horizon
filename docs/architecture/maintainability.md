@@ -308,7 +308,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     host shortcuts saved as presets in `remote_hosts/shortcuts.rs`
   - `sidebar`: sidebar rendering and deferred sidebar actions, with the cached
     `Workspaces` | `Threads` view switch and grouped thread rows (including
-    worker-cached Git branch and `PR #<n>` facts from `app/attention.rs`) in
+    worker-cached Git branch, `PR #<n>`, and live external Claude session facts
+    from `app/attention.rs` and `horizon_core::thread_list::external`) in
     `sidebar/threads.rs` and `sidebar/threads/marks_ui.rs`, the root toolbar in
     `sidebar/toolbar.rs` (its Menu in
     `sidebar/toolbar/buttons.rs`), and the described Menu rows in
