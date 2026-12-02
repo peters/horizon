@@ -82,3 +82,28 @@ wakes at once and `HeadlessHomeRunner::shutdown` runs these bounded steps:
    `Ssh`, and `Command` recorders).
 6. Run `HorizonApp::run_exit_cleanup` to stop watchers and browser panels,
    reconcile agent sessions, save `RuntimeState`, and release the session lease.
+
+## The `horizon home` command and user service
+
+`crates/horizon-ui/src/home_cli/` connects `HeadlessHomeRunner` to
+`SyncHomeService` for a node with no display (`SYNC-51`):
+
+- **`horizon home run`.** `home_cli/daemon.rs` loads `Config`, records `node_id`
+  one time in `settings.sqlite` when `sync.node_id` is empty, starts
+  `HeadlessHomeRunner` and `SyncHomeService`, and attaches `SyncHomeService` to
+  `SyncController` so `HorizonApp::poll_sync` publishes the board through the
+  single loopback `SyncPublisher`. It ignores `SIGHUP` and stops cleanly on
+  `SIGTERM`, `SIGINT`, or a `stop` control request.
+- **Local control socket.** `home_cli/ipc.rs` listens on
+  `<horizon_root>/home-ctl/ctl.sock` (`0700` folder, `0600` socket) so
+  `horizon home`, `horizon home code [--view-and-approve]`,
+  `horizon home devices`, `horizon home revoke <device>`, and
+  `horizon home stop` talk to the live home process.
+- **User service and fallback.** `home_cli/service.rs` and
+  `home_cli/service/render.rs` write
+  `~/.config/systemd/user/horizon-home.service` on Linux and
+  `~/Library/LaunchAgents/io.horizon.home.plist` on macOS. A custom
+  `HORIZON_HOME` or `--config` path adds a 12-character SHA-256 suffix to the
+  unit name and `launchd` label. Thus separate homes do not overwrite or stop
+  each other. If `systemd --user` or `launchd` is not available, `horizon home`
+  starts a detached `horizon home run` process in its own process group.

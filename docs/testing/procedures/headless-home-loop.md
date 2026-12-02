@@ -12,17 +12,19 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure makes sure that `HeadlessHomeRunner` and `run_headless_home_loop`
-operate `HorizonApp` with no display server. It examines session bootstrap, PTY
-event reads, agent attention, `machine` MCP queues, `SyncNodeCatalog`
-publication, idle `Condvar` waits, and bounded `RuntimeState` saves.
+This procedure makes sure that `HeadlessHomeRunner`, `run_headless_home_loop`,
+and `horizon home` operate `HorizonApp` and `SyncHomeService` with no display
+server (`SYNC-51`). It examines session bootstrap, PTY event reads, agent
+attention, `machine` MCP queues, `SyncNodeCatalog` publication, pairing code
+generation, away device pairing and revocation, user service file generation,
+idle `Condvar` waits, and bounded `RuntimeState` saves.
 
 ## 2. Applicability
 
-- Candidate: a source build that includes `crates/horizon-ui/src/app/headless.rs`.
+- Candidate: a source build that includes `crates/horizon-ui/src/app/headless.rs`
+  and `crates/horizon-ui/src/home_cli/`.
 - Platforms: Linux and macOS.
-- This procedure does not test the `horizon home` CLI subcommand or network
-  quality over a remote hub.
+- This procedure does not test network quality over an external relay.
 
 ## 3. Equipment and preconditions
 
@@ -58,7 +60,30 @@ publication, idle `Condvar` waits, and bounded `RuntimeState` saves.
 
    Result: All tests in `app::undrawn::tests` pass.
 
-### 5.3 HL-03 — Examine strict Clippy on binary targets
+### 5.3 HL-03 — Run the `horizon home` CLI, IPC, and user service tests
+
+1. Run the `home_cli` unit and end-to-end daemon tests with `DISPLAY` and
+   `WAYLAND_DISPLAY` unset.
+
+   ```sh
+   env -u DISPLAY -u WAYLAND_DISPLAY cargo test -p horizon-ui home_cli -- --nocapture
+   ```
+
+   Result: All tests in `home_cli::tests` pass, such as `H4` output text,
+   `systemd` and `launchd` file rules, control socket symlink refusal, live
+   `SyncSubscriber` pairing, terminal echo, device revocation, and clean stop.
+
+2. Run the `horizon home` binary integration test with `DISPLAY` and
+   `WAYLAND_DISPLAY` unset.
+
+   ```sh
+   env -u DISPLAY -u WAYLAND_DISPLAY cargo test -p horizon-ui --test home_cli -- --nocapture
+   ```
+
+   Result: Two tests pass. Each home writes its own service file, and
+   `horizon home stop` on one home keeps the second home in operation.
+
+### 5.4 HL-04 — Examine strict Clippy on binary targets
 
 1. Run strict Clippy on library, binary, and example targets.
 
@@ -77,7 +102,14 @@ publication, idle `Condvar` waits, and bounded `RuntimeState` saves.
   - The idle loop blocks on its `Condvar` instead of a busy loop.
   - `HeadlessStopHandle::stop` and `run_headless_home_loop` stop within `2 s`,
     save `RuntimeState`, and release both `LiveHostLease` and `SessionLease`.
-- `HL-02` and `HL-03` exit with status `0`.
+- `HL-03` passes with `DISPLAY` and `WAYLAND_DISPLAY` unset:
+  - `horizon home` prints the `H4` address, pairing code, pairing link, device
+    state, and subcommands.
+  - An away `SyncSubscriber` pairs with the printed pairing link, reads live
+    terminal output, sends terminal input, shows as `Online` in `devices`, and
+    disconnects at once when revoked.
+  - `horizon home stop` stops the home within `5 s` and removes `ctl.sock`.
+- `HL-02` and `HL-04` exit with status `0`.
 
 ## 7. Cleanup
 

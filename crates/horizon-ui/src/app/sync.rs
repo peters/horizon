@@ -8,12 +8,13 @@ pub(super) mod ui;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::sync::{
-    SyncBoardSummary, SyncBrowserWatchTarget, SyncDeviceRole, SyncPanelRef, SyncPublisher, SyncPublisherConfig,
-    SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
+    SyncBoardSummary, SyncBrowserWatchTarget, SyncDeviceRole, SyncHomeService, SyncPanelRef, SyncPublisher,
+    SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
 };
 use horizon_core::{Board, Config, PanelId, SyncConfig, WorkspaceId};
 use zeroize::Zeroizing;
@@ -59,6 +60,7 @@ pub(super) struct SyncController {
     fallback_pub_dispatched: bool,
     pending_identity_persist: Option<(String, String)>,
     worker: (Option<Sender<CtrlMsg>>, Option<Receiver<CtrlEvent>>),
+    home_service: Option<Arc<Mutex<SyncHomeService>>>,
     pub_sub: OldPair,
     cursors: (u64, Option<u64>, Option<Instant>, Option<String>),
     cached_summary: Option<SyncBoardSummary>,
@@ -79,11 +81,20 @@ pub(super) struct SyncController {
 
 impl SyncController {
     fn is_online(&self) -> bool {
+        if let Some(home) = &self.home_service {
+            return home.lock().unwrap_or_else(PoisonError::into_inner).is_online();
+        }
         self.pub_sub.1.as_ref().is_some_and(SyncSubscriber::is_online)
             || (self.pub_sub.1.is_none() && self.pub_sub.0.as_ref().is_some_and(SyncPublisher::is_online))
     }
 
     pub(super) fn active_error(&self) -> Option<String> {
+        if let Some(home) = &self.home_service {
+            return self
+                .status_error
+                .clone()
+                .or_else(|| home.lock().unwrap_or_else(PoisonError::into_inner).last_error());
+        }
         self.status_error
             .clone()
             .or_else(|| self.pub_sub.1.as_ref().and_then(SyncSubscriber::last_error))
@@ -91,7 +102,11 @@ impl SyncController {
     }
 
     fn has_active_runtime(&self) -> bool {
-        self.flags[0] || self.pub_sub.0.is_some() || self.pub_sub.1.is_some() || !self.panels.is_empty()
+        self.home_service.is_some()
+            || self.flags[0]
+            || self.pub_sub.0.is_some()
+            || self.pub_sub.1.is_some()
+            || !self.panels.is_empty()
     }
 
     pub(super) fn send_op(&mut self, ctx: Option<&Context>, op: CtrlOp) -> bool {
@@ -135,11 +150,16 @@ impl SyncController {
 
     pub(super) fn shutdown_bounded(&mut self, board: &mut Board, timeout: Duration) {
         self.clear_mirrors(board);
+        let started = Instant::now();
+        if let Some(home) = self.home_service.take() {
+            home.lock().unwrap_or_else(PoisonError::into_inner).stop(timeout);
+        }
+        let rem = timeout.saturating_sub(started.elapsed());
         let old = (self.pub_sub.0.take(), self.pub_sub.1.take());
         if let Some(tx) = self.worker.0.take() {
             let (ack_tx, ack_rx) = sync_channel(1);
             if tx.send((None, CtrlOp::Shutdown(old, ack_tx))).is_ok() {
-                let _ = ack_rx.recv_timeout(timeout);
+                let _ = ack_rx.recv_timeout(rem);
             }
         } else {
             stop_old_pair(old);
@@ -394,7 +414,46 @@ fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> Sta
 }
 
 impl HorizonApp {
+    pub(crate) fn attach_sync_home_service(&mut self, service: Arc<Mutex<SyncHomeService>>) {
+        self.sync.clear_mirrors(&mut self.board);
+        let old = (self.sync.pub_sub.0.take(), self.sync.pub_sub.1.take());
+        stop_old_pair(old);
+        self.sync.cursors.1 = None;
+        self.sync.home_service = Some(service);
+    }
+
+    fn poll_attached_sync_home(
+        &mut self,
+        ctx: &Context,
+        home: &Arc<Mutex<SyncHomeService>>,
+        had_panel_output: bool,
+    ) -> bool {
+        let s_key = (
+            self.active_session.as_ref().map(|s| s.session_id.clone()),
+            self.startup_receiver.is_some(),
+        );
+        if self.sync.session_key.as_ref() != Some(&s_key) {
+            self.sync.session_key = Some(s_key);
+            self.sync.cursors.1 = None;
+        }
+        let next_cat = self.next_sync_catalog();
+        let changed = next_cat.is_some();
+        {
+            let svc = home.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(cat) = next_cat {
+                svc.set_catalog(cat);
+            } else if had_panel_output {
+                svc.notify_output();
+            }
+        }
+        ctx.request_repaint_after(Duration::from_millis(250));
+        changed
+    }
+
     pub(super) fn poll_sync(&mut self, ctx: &Context, had_panel_output: bool) -> bool {
+        if let Some(home) = self.sync.home_service.clone() {
+            return self.poll_attached_sync_home(ctx, &home, had_panel_output);
+        }
         let sc = &self.template_config.sync;
         let active_cfg = sc.effective_enabled() && !sc.effective_hub_url().is_empty();
         if !active_cfg && !self.sync.has_active_runtime() && !self.sync.flags[3] {

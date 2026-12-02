@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-hub/**,crates/horizon-core/src/sync/home.rs,crates/horizon-core/src/sync/home/**,deploy/horizon-hub/**"
+applyTo: "crates/horizon-hub/**,crates/horizon-core/src/sync/home.rs,crates/horizon-core/src/sync/home/**,crates/horizon-ui/src/home_cli/**,deploy/horizon-hub/**"
 ---
 
 # Trust boundary of the sync hub
@@ -203,6 +203,22 @@ code candidate on the home listeners is untrusted input.
   name and readiness. A probe reply never contains tokens, pairing codes,
   workspace names, panel titles, or terminal text. The hub does not count a
   discovery probe as a failed attempt with a pairing code.
+- **The `horizon home` control socket and user service files stay private and bounded.**
+  In `crates/horizon-ui/src/home_cli/ipc.rs`, `ControlServer::bind` creates
+  `<horizon_root>/home-ctl` at mode `0700` and binds `ctl.sock` at mode `0600`,
+  and both sides refuse symbolic links, foreign owners, and wider modes. Stale
+  cleanup checks that no live home answers and rechecks metadata, and shutdown
+  removes `ctl.sock` only when `(dev, ino)` matches. Each accepted socket clears
+  `O_NONBLOCK`, reads one line up to `MAX_IPC_FRAME_BYTES` (`16_384` bytes)
+  within `5 s`, and checks the JSON schema. In
+  `crates/horizon-ui/src/home_cli/service.rs` and
+  `crates/horizon-ui/src/home_cli/service/render.rs`, a non-default
+  `HORIZON_HOME` or `--config` path adds a 12-character SHA-256 suffix to the
+  unit name and `launchd` label. Thus `horizon home` and `horizon home stop` on
+  one home never overwrite or stop another home's service. Both renderers
+  require absolute UTF-8 paths, refuse NUL and newline characters, escape
+  `systemd` and XML characters, and write `0600` non-symlink files with zero
+  secrets.
 
 ## What the guarantees do not cover
 

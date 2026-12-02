@@ -1,0 +1,456 @@
+//! CLI parser and command handlers for `horizon home` (`SYNC-51`, screen `H4`).
+
+pub(crate) mod daemon;
+pub(crate) mod format;
+pub(crate) mod ipc;
+pub(crate) mod service;
+
+use std::fs::OpenOptions;
+use std::net::IpAddr;
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::os::unix::process::CommandExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use horizon_core::sync::{DEFAULT_HUB_PORT, SyncDeviceRole};
+use horizon_core::{HorizonHome, SessionStore, StartupChooser, StartupDecision, StartupPromptReason};
+
+use self::daemon::{HomeDaemonOptions, run_home_daemon};
+use self::format::{format_code_output, format_devices_output, format_home_summary};
+use self::ipc::{
+    ControlIpcError, ControlRequest, ControlResponse, send_control_request, socket_exists_live_or_present,
+};
+use self::service::{ServiceActivation, ServiceSpec, activate_user_service, stop_installed_user_service};
+
+const START_READY_TIMEOUT: Duration = Duration::from_secs(10);
+const STOP_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+const POLL_INTERVAL: Duration = Duration::from_millis(25);
+const NO_SERVICE_ENV: &str = "HORIZON_HOME_NO_SERVICE";
+
+pub(crate) const HOME_USAGE: &str = "\
+usage: horizon [--config <path>] home [--no-service] [--port <port>]
+       horizon [--config <path>] home code [--view-and-approve]
+       horizon [--config <path>] home devices
+       horizon [--config <path>] home revoke <device>
+       horizon [--config <path>] home stop
+       horizon [--config <path>] home run [--port <port>]";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum HomeCommand {
+    Start {
+        no_service: bool,
+        port: Option<u16>,
+    },
+    Run {
+        port: u16,
+        tailnet_ips: Option<Vec<IpAddr>>,
+        device_name: Option<String>,
+        dns_name: Option<String>,
+    },
+    Code {
+        view_and_approve: bool,
+    },
+    Devices,
+    Revoke {
+        target: String,
+    },
+    Stop,
+    Help,
+}
+
+impl HomeCommand {
+    #[must_use]
+    pub(crate) const fn needs_agent_plugins(&self) -> bool {
+        matches!(self, Self::Run { .. })
+    }
+}
+
+/// Parses arguments following `horizon home`. Also accepts `--config <path>` / `-c <path>`
+/// after `home` if `config_path` was not already supplied before `home`.
+pub(crate) fn parse_home_args<I>(
+    args: &mut std::iter::Peekable<I>,
+    config_path: &mut Option<PathBuf>,
+) -> Result<HomeCommand, String>
+where
+    I: Iterator<Item = String>,
+{
+    let mut subcommand: Option<String> = None;
+    let mut no_service = false;
+    let mut port: Option<u16> = None;
+    let mut view_and_approve = false;
+    let mut tailnet_ips: Vec<IpAddr> = Vec::new();
+    let mut has_tailnet_ip_flag = false;
+    let mut device_name: Option<String> = None;
+    let mut dns_name: Option<String> = None;
+    let mut revoke_target: Option<String> = None;
+
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--help" | "-h" | "help" if subcommand.is_none() => return Ok(HomeCommand::Help),
+            "--help" | "-h" => return Ok(HomeCommand::Help),
+            "--config" | "-c" => {
+                let value = next_non_flag_value(args, &arg)?;
+                *config_path = Some(PathBuf::from(value));
+            }
+            "run" | "code" | "devices" | "revoke" | "stop" if subcommand.is_none() => {
+                subcommand = Some(arg);
+            }
+            "--no-service" if subcommand.is_none() => {
+                no_service = true;
+            }
+            "--port" if subcommand.is_none() || subcommand.as_deref() == Some("run") => {
+                let raw = next_non_flag_value(args, "--port")?;
+                let parsed: u16 = raw.parse().map_err(|_| format!("invalid --port '{raw}'"))?;
+                port = Some(parsed);
+            }
+            "--tailnet-ip" if subcommand.as_deref() == Some("run") => {
+                let raw = next_non_flag_value(args, "--tailnet-ip")?;
+                let ip: IpAddr = raw.parse().map_err(|_| format!("invalid --tailnet-ip '{raw}'"))?;
+                has_tailnet_ip_flag = true;
+                tailnet_ips.push(ip);
+            }
+            "--device-name" if subcommand.as_deref() == Some("run") => {
+                device_name = Some(next_non_flag_value(args, "--device-name")?);
+            }
+            "--dns-name" if subcommand.as_deref() == Some("run") => {
+                dns_name = Some(next_non_flag_value(args, "--dns-name")?);
+            }
+            "--view-and-approve" if subcommand.as_deref() == Some("code") => {
+                view_and_approve = true;
+            }
+            value if subcommand.as_deref() == Some("revoke") && !value.starts_with('-') && revoke_target.is_none() => {
+                if value.trim().is_empty() {
+                    return Err("horizon home revoke requires a non-empty <device>".into());
+                }
+                revoke_target = Some(value.to_owned());
+            }
+            other => {
+                return Err(format!("unexpected argument '{other}' for 'horizon home'"));
+            }
+        }
+    }
+
+    match subcommand.as_deref() {
+        None => Ok(HomeCommand::Start { no_service, port }),
+        Some("run") => Ok(HomeCommand::Run {
+            port: port.unwrap_or(DEFAULT_HUB_PORT),
+            tailnet_ips: has_tailnet_ip_flag.then_some(tailnet_ips),
+            device_name,
+            dns_name,
+        }),
+        Some("code") => Ok(HomeCommand::Code { view_and_approve }),
+        Some("devices") => Ok(HomeCommand::Devices),
+        Some("revoke") => {
+            let target = revoke_target.ok_or_else(|| "horizon home revoke requires <device>".to_owned())?;
+            Ok(HomeCommand::Revoke { target })
+        }
+        Some("stop") => Ok(HomeCommand::Stop),
+        Some(other) => Err(format!("unknown home subcommand '{other}'")),
+    }
+}
+
+fn next_non_flag_value<I: Iterator<Item = String>>(args: &mut I, flag: &str) -> Result<String, String> {
+    match args.next() {
+        Some(value) if !value.trim().is_empty() && !value.starts_with('-') => Ok(value),
+        _ => Err(format!("{flag} requires a value")),
+    }
+}
+
+pub(crate) fn run_home_command(command: &HomeCommand, horizon_home: &HorizonHome, config_path: &Path) -> i32 {
+    let outcome = match command {
+        HomeCommand::Help => {
+            println!("{HOME_USAGE}");
+            Ok(())
+        }
+        HomeCommand::Start { no_service, port } => execute_start(horizon_home, config_path, *no_service, *port),
+        HomeCommand::Run {
+            port,
+            tailnet_ips,
+            device_name,
+            dns_name,
+        } => execute_run(
+            horizon_home,
+            config_path,
+            *port,
+            tailnet_ips.clone(),
+            device_name.clone(),
+            dns_name.clone(),
+        ),
+        HomeCommand::Code { view_and_approve } => execute_code(horizon_home, *view_and_approve),
+        HomeCommand::Devices => execute_devices(horizon_home),
+        HomeCommand::Revoke { target } => execute_revoke(horizon_home, target),
+        HomeCommand::Stop => execute_stop(horizon_home, config_path),
+    };
+    match outcome {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("error: {error}");
+            1
+        }
+    }
+}
+
+fn execute_start(
+    horizon_home: &HorizonHome,
+    config_path: &Path,
+    no_service: bool,
+    port: Option<u16>,
+) -> Result<(), String> {
+    if let Ok(ControlResponse::CodeCreated { status, code }) = send_control_request(
+        horizon_home,
+        &ControlRequest::CreateCode {
+            role: SyncDeviceRole::Full,
+        },
+    ) {
+        let rendered = format_home_summary(&status, &code, None)?;
+        print!("{rendered}");
+        return Ok(());
+    }
+
+    let abs_config_path = service::absolutize_path(config_path, "config path")?;
+    let config = crate::load_config(&abs_config_path)?;
+    let store = SessionStore::new(horizon_home.clone(), abs_config_path.clone());
+    if let Ok(StartupDecision::Choose(StartupChooser {
+        reason: StartupPromptReason::LiveConflict,
+        ..
+    })) = store.prepare_startup(&config)
+    {
+        return Err(
+            "another Horizon window already holds the live session for this HORIZON_HOME; \
+             close that window or enable Home in Device Sync there."
+                .into(),
+        );
+    }
+
+    let spec = ServiceSpec::from_environment(horizon_home, &abs_config_path, port)?;
+    let skip_service = no_service || env_truthy(NO_SERVICE_ENV);
+    let mut spawned_child: Option<Child> = None;
+    let service_note = if skip_service {
+        spawned_child = Some(spawn_detached_daemon(&spec)?);
+        None
+    } else {
+        match activate_user_service(&spec)? {
+            ServiceActivation::Managed { note } => note,
+            ServiceActivation::DetachedFallback { note } => {
+                spawned_child = Some(spawn_detached_daemon(&spec)?);
+                Some(note)
+            }
+        }
+    };
+
+    let (status, code) = wait_for_running_home_and_code(horizon_home, &mut spawned_child, &spec.log_file)?;
+    let rendered = format_home_summary(&status, &code, service_note.as_deref())?;
+    print!("{rendered}");
+    Ok(())
+}
+
+fn execute_run(
+    horizon_home: &HorizonHome,
+    config_path: &Path,
+    port: u16,
+    tailnet_ips: Option<Vec<IpAddr>>,
+    device_name: Option<String>,
+    dns_name: Option<String>,
+) -> Result<(), String> {
+    let abs_config_path = service::absolutize_path(config_path, "config path")?;
+    let config = crate::load_config(&abs_config_path)?;
+    run_home_daemon(
+        horizon_home,
+        abs_config_path,
+        config,
+        HomeDaemonOptions {
+            port,
+            tailnet_ips,
+            device_name,
+            dns_name,
+            install_signal_handlers: true,
+            ready_tx: None,
+        },
+    )
+}
+
+fn execute_code(horizon_home: &HorizonHome, view_and_approve: bool) -> Result<(), String> {
+    let role = if view_and_approve {
+        SyncDeviceRole::ViewAndApprove
+    } else {
+        SyncDeviceRole::Full
+    };
+    match send_control_request(horizon_home, &ControlRequest::CreateCode { role }) {
+        Ok(ControlResponse::CodeCreated { status, code }) => {
+            let rendered = format_code_output(&status, &code)?;
+            print!("{rendered}");
+            Ok(())
+        }
+        Ok(_) => Err("unexpected control response for 'horizon home code'".into()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn execute_devices(horizon_home: &HorizonHome) -> Result<(), String> {
+    match send_control_request(horizon_home, &ControlRequest::Devices) {
+        Ok(ControlResponse::Devices {
+            home_name,
+            devices,
+            now_ms,
+        }) => {
+            let rendered = format_devices_output(&home_name, &devices, now_ms);
+            print!("{rendered}");
+            Ok(())
+        }
+        Ok(_) => Err("unexpected control response for 'horizon home devices'".into()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn execute_revoke(horizon_home: &HorizonHome, target: &str) -> Result<(), String> {
+    match send_control_request(
+        horizon_home,
+        &ControlRequest::Revoke {
+            target: target.to_owned(),
+        },
+    ) {
+        Ok(ControlResponse::Revoked {
+            device_id,
+            display_name,
+        }) => {
+            println!("Revoked {display_name} ({device_id}).");
+            Ok(())
+        }
+        Ok(_) => Err("unexpected control response for 'horizon home revoke'".into()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn execute_stop(horizon_home: &HorizonHome, config_path: &Path) -> Result<(), String> {
+    let abs_config_path = service::absolutize_path(config_path, "config path")?;
+    let spec = ServiceSpec::for_stop(horizon_home, &abs_config_path)?;
+    let service_stopped = stop_installed_user_service(&spec)?;
+    let ipc_stopped = match send_control_request(horizon_home, &ControlRequest::Stop) {
+        Ok(ControlResponse::Stopped) => true,
+        Ok(_) => return Err("unexpected control response for 'horizon home stop'".into()),
+        Err(ControlIpcError::NotRunning) => false,
+        Err(error) => return Err(error.to_string()),
+    };
+
+    if !service_stopped && !ipc_stopped {
+        return Err(ControlIpcError::NotRunning.to_string());
+    }
+
+    let deadline = Instant::now() + STOP_WAIT_TIMEOUT;
+    while Instant::now() < deadline {
+        if matches!(
+            send_control_request(horizon_home, &ControlRequest::Status),
+            Err(ControlIpcError::NotRunning)
+        ) && !socket_exists_live_or_present(horizon_home)
+        {
+            println!("Stopped Horizon home.");
+            return Ok(());
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+
+    if matches!(
+        send_control_request(horizon_home, &ControlRequest::Status),
+        Err(ControlIpcError::NotRunning)
+    ) {
+        println!("Stopped Horizon home.");
+        Ok(())
+    } else {
+        Err("timed out waiting for Horizon home to finish stopping".into())
+    }
+}
+
+fn spawn_detached_daemon(spec: &ServiceSpec) -> Result<Child, String> {
+    let stdout_file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(&spec.log_file)
+        .map_err(|error| format!("cannot open {}: {error}", spec.log_file.display()))?;
+    let stderr_file = stdout_file
+        .try_clone()
+        .map_err(|error| format!("cannot clone log handle: {error}"))?;
+
+    let mut cmd = Command::new(&spec.executable);
+    cmd.arg("--config").arg(&spec.config_path).arg("home").arg("run");
+    if let Some(port) = spec.port {
+        cmd.arg("--port").arg(port.to_string());
+    }
+    if let Some(root) = &spec.horizon_home_override {
+        cmd.env("HORIZON_HOME", root);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::from(stdout_file))
+        .stderr(Stdio::from(stderr_file))
+        .process_group(0);
+
+    cmd.spawn()
+        .map_err(|error| format!("failed to start background Horizon home daemon: {error}"))
+}
+
+fn wait_for_running_home_and_code(
+    horizon_home: &HorizonHome,
+    spawned_child: &mut Option<Child>,
+    log_file: &Path,
+) -> Result<(format::HomeStatusView, horizon_core::sync::HomePairingCode), String> {
+    let deadline = Instant::now() + START_READY_TIMEOUT;
+    loop {
+        match send_control_request(
+            horizon_home,
+            &ControlRequest::CreateCode {
+                role: SyncDeviceRole::Full,
+            },
+        ) {
+            Ok(ControlResponse::CodeCreated { status, code }) => return Ok((status, code)),
+            Ok(_) => return Err("unexpected control response while starting Horizon home".into()),
+            Err(ControlIpcError::UnsafePath(reason)) => return Err(format!("unsafe control socket path: {reason}")),
+            Err(
+                ControlIpcError::NotRunning
+                | ControlIpcError::AlreadyRunning
+                | ControlIpcError::Remote(_)
+                | ControlIpcError::Transport(_),
+            ) => {}
+        }
+
+        if let Some(child) = spawned_child.as_mut()
+            && let Ok(Some(exit_status)) = child.try_wait()
+        {
+            let tail = read_log_tail(log_file);
+            if tail.is_empty() {
+                return Err(format!("Horizon home daemon exited early with {exit_status}"));
+            }
+            return Err(format!("Horizon home daemon exited early ({exit_status}): {tail}"));
+        }
+
+        if Instant::now() >= deadline {
+            let tail = read_log_tail(log_file);
+            if tail.is_empty() {
+                return Err("timed out waiting for Horizon home service to become ready".into());
+            }
+            return Err(format!(
+                "timed out waiting for Horizon home service to become ready ({tail})"
+            ));
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+fn read_log_tail(log_file: &Path) -> String {
+    let Ok(bytes) = std::fs::read(log_file) else {
+        return String::new();
+    };
+    let start = bytes.len().saturating_sub(2048);
+    String::from_utf8_lossy(&bytes[start..])
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .map_or_else(String::new, |line| line.trim().to_owned())
+}
+
+fn env_truthy(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|val| matches!(val.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
+#[cfg(test)]
+mod tests;
