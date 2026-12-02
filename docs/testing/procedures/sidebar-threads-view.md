@@ -131,13 +131,17 @@ This procedure proves that the sidebar switches cleanly between the Workspaces v
 
    Result: No panel opens, and the sidebar shows a red notice that points to **Settings**, **Presets**.
 
-3. Start a helper process outside Horizon and write `<private_home>/.claude/sessions/<helper_pid>.json` with `pid`, a canonical `sessionId`, `cwd`, `name`, and `status` (`"working"` or `"permission"`).
+3. Start a helper process outside Horizon. Immediately write `<private_home>/.claude/sessions/<helper_pid>.json` with `pid`, a canonical `sessionId`, `cwd`, `name`, `status` (`"working"` or `"permission"`), and `startedAt` set to the helper process start time in Unix milliseconds (within 5 seconds before and 120 seconds after the operating-system process start time; on Linux, if you include `procStart`, set it to the start ticks in `/proc/<helper_pid>/stat`).
 
    Result: Within one worker poll, the external Claude session appears in its matching state group with its registry `name`, `Outside` fact, and outlined tile, and clicking the row opens no duplicate panel.
 
-4. Stop the helper process and remove `<helper_pid>.json`.
+4. Start a second helper process outside Horizon and write `<private_home>/.claude/sessions/<second_pid>.json` without `startedAt`, then update `<second_pid>.json` with a stale `startedAt` set 10 minutes before the helper process started.
 
-   Result: Within one worker poll, the external row leaves the live state group.
+   Result: No live external row appears for `<second_pid>.json` in either state.
+
+5. Stop both helper processes and remove `<helper_pid>.json` and `<second_pid>.json`.
+
+   Result: Within one worker poll, the valid external row leaves the live state group.
 
 ### 6.5 STV-PERSIST — Selected view and thread marks across a restart
 

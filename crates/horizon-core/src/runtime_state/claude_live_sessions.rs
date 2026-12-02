@@ -7,6 +7,7 @@ use serde_json::Value;
 const MAX_REGISTRY_ENTRIES: usize = 4096;
 const MAX_REGISTRY_ENTRY_BYTES: u64 = 64 * 1024;
 const MAX_PROCESS_TREE_DEPTH: usize = 16;
+#[cfg(any(target_os = "linux", test))]
 const LINUX_USER_HZ: u64 = 100;
 const START_EARLY_TOLERANCE_MILLIS: i64 = 5_000;
 const START_LATE_TOLERANCE_MILLIS: i64 = 120_000;
