@@ -119,6 +119,57 @@ mod tests {
         );
     }
 
+    #[test]
+    fn replaying_8200_kitty_keyboard_mode_pushes_keeps_terminal_alive() {
+        let (term, _event_rx) = replay_test_term();
+        let mut payload = Vec::with_capacity(8200 * 6 + 6);
+        for _ in 0..8200 {
+            payload.extend_from_slice(b"\x1b[>1u");
+        }
+        payload.extend_from_slice(b"alive\r\n");
+
+        replay_terminal_bytes(&term, &payload);
+
+        let locked = term.lock();
+        assert!(
+            locked
+                .mode()
+                .contains(alacritty_terminal::term::TermMode::DISAMBIGUATE_ESC_CODES),
+            "terminal should retain Kitty keyboard mode after 8200 pushes"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawning_panel_with_8200_replayed_kitty_keyboard_pushes_stays_alive() {
+        let mut payload = Vec::with_capacity(8200 * 6);
+        for _ in 0..8200 {
+            payload.extend_from_slice(b"\x1b[>1u");
+        }
+
+        let mut terminal = crate::terminal::Terminal::spawn(crate::terminal::TerminalSpawnOptions {
+            program: "/bin/sh".to_string(),
+            args: vec!["-c".to_string(), "sleep 5".to_string()],
+            cwd: None,
+            rows: 24,
+            cols: 80,
+            cell_width: 8,
+            cell_height: 16,
+            scrollback_limit: 256,
+            window_id: 99,
+            replay_bytes: payload,
+            env: std::collections::HashMap::new(),
+            kitty_keyboard: true,
+        })
+        .expect("spawn terminal with 8200 replayed kitty mode pushes");
+
+        assert!(
+            !terminal.child_exited(),
+            "panel should stay alive after replaying 8200 keyboard mode pushes"
+        );
+        terminal.end_program("kitty-replay-8200-test");
+    }
+
     fn replay_test_term() -> (Arc<FairMutex<Term<TerminalEventProxy>>>, mpsc::Receiver<Event>) {
         let (event_tx, event_rx) = mpsc::channel();
         let dimensions = TerminalDimensions::new(24, 80);

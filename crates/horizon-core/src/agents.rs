@@ -142,7 +142,7 @@ const CODEX: AgentDefinition = AgentDefinition {
     resume_mode: AgentResumeMode::ExactSubcommand { subcommand: "resume" },
     session_validation: AgentSessionValidationMode::ParentThreadRoots,
     integration: AgentIntegrationKind::CodexMcp,
-    kitty_keyboard: false,
+    kitty_keyboard: true,
     prompt_mode: AgentPromptMode::Argument,
 };
 
@@ -227,8 +227,7 @@ const PI: AgentDefinition = AgentDefinition {
 
 /// xAI's Grok Build CLI (`grok`). Resumes by exact session id via
 /// `--resume <session-id>`; it has no flag to pre-assign ids for fresh
-/// sessions, and its ratatui TUI is driven without the kitty keyboard
-/// protocol (same posture as Codex).
+/// sessions.
 const GROK: AgentDefinition = AgentDefinition {
     id: "grok",
     display_name: "Grok",
@@ -241,7 +240,7 @@ const GROK: AgentDefinition = AgentDefinition {
     },
     session_validation: AgentSessionValidationMode::None,
     integration: AgentIntegrationKind::GrokMcp,
-    kitty_keyboard: false,
+    kitty_keyboard: true,
     prompt_mode: AgentPromptMode::Paste,
 };
 
@@ -434,7 +433,19 @@ mod tests {
                 fresh_session_flag: None,
             }
         );
-        assert!(!definition.kitty_keyboard);
+        assert!(definition.kitty_keyboard);
+    }
+
+    #[test]
+    fn all_builtin_agents_enable_kitty_keyboard_protocol() {
+        for &kind in super::all_agent_kinds() {
+            let definition = agent_definition(kind).expect("builtin agent definition");
+            assert!(
+                definition.kitty_keyboard,
+                "{} should enable kitty keyboard protocol",
+                definition.id
+            );
+        }
     }
 
     #[test]
