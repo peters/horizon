@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/terminal/ansi_export.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -41,6 +41,16 @@ from a local child process PTY is untrusted input.
   sessions skip history backlog polling until returning to the primary screen, and
   `Welcome.store_id` changes reset cached hub watermarks so full state republishes
   to a new store.
+- **Browser frame export runs strictly off the UI thread and strictly on demand.**
+  `BrowserFrameExporter` reads `FrameSlot` only on the `horizon-sync-pub` worker
+  thread while `BrowserWatchDemand.active_watchers > 0`, performing zero captures
+  or encodes when no peer watches the panel. It skips unchanged frames via a
+  64-bit FNV-1a content hash, downscales RGB8 buffers to the demanded bounds,
+  and steps down JPEG quality as needed to stay within `MAX_BROWSER_FRAME_BYTES`
+  (`524_288` bytes). Inbound `ClientInputPayload::BrowserAction` frames are
+  evaluated with `BROWSER_ACTION_MAX_TTL_MS` (`5_000` ms), deduplicated in
+  `recent_inputs`, re-validated on URL navigation (`http://` / `https://` only),
+  and dispatched only to live registered browser panels.
 - **Inbound `ClientInput` frames require target, TTL, live-PTY, and prompt checks.**
   Every inbound binary frame passes `decode_and_sanitize_envelope`.
   `handle_client_input` ignores inputs for other `node_id`s, deduplicates

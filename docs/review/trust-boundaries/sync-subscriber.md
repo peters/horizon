@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/cache.rs,crates/horizon-core/src/sync/subscriber.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/cache.rs,crates/horizon-core/src/sync/subscriber.rs,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**"
 ---
 
 # Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
@@ -63,6 +63,17 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `InputOutcome::Expired` without network transmission, while hub-acknowledged
   rows await authoritative `InputStatus` delivery and completed records prune to
   `MAX_COMPLETED_RECORDS` (`256`).
+- **Mirrored browser frames decode off the UI thread with zero disk persistence and strict local-host matching.**
+  `SyncSubscriber` sends `BrowserWatch` only for explicitly requested targets
+  (capped at `MAX_BROWSER_WATCH_TARGETS = 16`). Inbound `BrowserFrame` payloads
+  never write to `SyncSubscriberCache` SQLite; `decode_browser_frame_rgb` checks
+  JPEG header dimensions against `MAX_BROWSER_VIEWPORT_WIDTH` (`1_920`) by
+  `MAX_BROWSER_VIEWPORT_HEIGHT` (`1_200`) before allocating RGB buffers on
+  `horizon-sync-sub`, writes decoded RGB8 directly into the attached
+  `FrameSlot`, and replies with `BrowserFrameAck`. `match_local_browser_host_ref`
+  accepts a remote `BrowserHostRef` only when both `ssh_target` and `profile`
+  match this computer's own locally configured `BrowserHostConfig` exactly,
+  never opening SSH to untrusted targets.
 - **Subscriptions are visibility-scoped and mirror terminals run without a PTY.**
   `set_visible_panels` deduplicates valid `(node_id, panel_id)` pairs and caps
   active screen subscriptions at `MAX_SUBSCRIBED_PANELS` (`64`), while

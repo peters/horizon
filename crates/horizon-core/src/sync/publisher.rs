@@ -11,6 +11,7 @@ use horizon_sync_protocol::{
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
+use super::browser::BrowserFrameExporter;
 use super::{
     PublisherSlot, SyncActivePrompt, SyncNodeCatalog, SyncPanelRegistration, SyncPublisherConfig, connect_node_ws,
     next_backoff_delay, send_payload,
@@ -45,6 +46,7 @@ struct PublisherRuntime {
     catalog_rev: Option<u64>,
     last_sig: Option<(Vec<WorkspaceSummary>, Vec<PanelSummary>)>,
     panels: HashMap<String, PanelTrack>,
+    browser_exporter: BrowserFrameExporter,
     hub_epochs: HashMap<String, u64>,
     recent_inputs: VecDeque<(String, u64, InputStatus)>,
 }
@@ -53,6 +55,7 @@ impl PublisherRuntime {
     fn on_welcome(&mut self, welcome: &Welcome) {
         let store_changed = self.store_id.as_deref().is_some_and(|prev| prev != welcome.store_id);
         (self.store_id, self.last_sig, self.initial_synced) = (Some(welcome.store_id.clone()), None, false);
+        self.browser_exporter.reset();
         if store_changed {
             (self.catalog_rev, self.hub_epochs, self.recent_inputs) = (None, HashMap::new(), VecDeque::new());
             for t in self.panels.values_mut() {
@@ -131,6 +134,7 @@ impl PublisherRuntime {
     fn prune_missing_panels(&mut self, live: &HashSet<&str>) {
         let all: Vec<_> = self.panels.iter().map(|(k, t)| (k.clone(), t.grid.epoch)).collect();
         self.panels.retain(|id, _| live.contains(id.as_str()));
+        self.browser_exporter.prune_missing(live);
         for (id, ep) in all {
             if !live.contains(id.as_str()) {
                 self.record_epoch(&id, ep);
@@ -278,6 +282,15 @@ impl SessionCtx<'_> {
             }
             self.rt.record_epoch(&panel_id, pub_ep);
         }
+        let browser_frames = self
+            .rt
+            .browser_exporter
+            .export_due_frames(&self.cfg.node_id, &panels, Instant::now());
+        for frame in browser_frames {
+            if send_payload(self.ws, EnvelopePayload::BrowserFrame(frame)).is_err() {
+                return false;
+            }
+        }
         true
     }
 
@@ -307,6 +320,12 @@ impl SessionCtx<'_> {
                         Some(EnvelopePayload::PanelSyncRequest(req)) => {
                             self.rt.apply_hub_cursors(&self.cfg.node_id, req.cursors);
                             self.rt.initial_synced = true;
+                            true
+                        }
+                        Some(EnvelopePayload::BrowserWatchDemand(demand)) => {
+                            if demand.node_id == self.cfg.node_id {
+                                self.rt.browser_exporter.apply_demand(demand);
+                            }
                             true
                         }
                         Some(EnvelopePayload::ClientInput(inp)) => self.handle_client_input(inp),
@@ -345,15 +364,26 @@ impl SessionCtx<'_> {
         let panel = cat
             .as_ref()
             .and_then(|c| c.panels.iter().find(|p| p.summary.panel_id == inp.target_panel_id));
-        let term = panel.and_then(|p| p.terminal.as_ref());
-        let prompt = panel.and_then(|p| p.active_prompt.as_ref());
-        let pid = prompt.map(|p| p.prompt_id.as_str());
-        let live = term.is_some_and(crate::SyncTerminalHandle::is_live);
-        let mut outcome = evaluate_node_input(DeviceRole::Full, &inp, now_ms(), live, pid);
-        let bytes = resolve_input_bytes(&inp, prompt);
-        if outcome == InputOutcome::Delivered && !term.zip(bytes).is_some_and(|(t, b)| t.write_input(&b)) {
-            outcome = InputOutcome::TargetMissing;
-        }
+        let outcome = if let Some(ClientInputPayload::BrowserAction(action)) = &inp.payload {
+            let browser = panel.and_then(|p| p.browser.as_ref());
+            let live = browser.is_some_and(super::SyncBrowserHandle::is_live);
+            let mut oc = evaluate_node_input(DeviceRole::Full, &inp, now_ms(), live, None);
+            if oc == InputOutcome::Delivered && !browser.is_some_and(|b| b.dispatch_action(action)) {
+                oc = InputOutcome::TargetMissing;
+            }
+            oc
+        } else {
+            let term = panel.and_then(|p| p.terminal.as_ref());
+            let prompt = panel.and_then(|p| p.active_prompt.as_ref());
+            let pid = prompt.map(|p| p.prompt_id.as_str());
+            let live = term.is_some_and(crate::SyncTerminalHandle::is_live);
+            let mut oc = evaluate_node_input(DeviceRole::Full, &inp, now_ms(), live, pid);
+            let bytes = resolve_input_bytes(&inp, prompt);
+            if oc == InputOutcome::Delivered && !term.zip(bytes).is_some_and(|(t, b)| t.write_input(&b)) {
+                oc = InputOutcome::TargetMissing;
+            }
+            oc
+        };
         let mut status = InputStatus::default();
         (status.device_id, status.input_seq, status.outcome) = (inp.device_id.clone(), inp.input_seq, outcome as i32);
         if self.rt.recent_inputs.len() >= MAX_RECENT_INPUTS {

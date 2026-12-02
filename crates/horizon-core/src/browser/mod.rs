@@ -28,6 +28,7 @@ pub use browserctl_control::remote_release;
 pub use browserctl_control::remote_slots;
 pub mod remote_usage;
 mod shared_session;
+mod sync_mirror;
 pub mod teach;
 
 pub use browserctl_core::remote;
@@ -102,6 +103,8 @@ pub struct BrowserPanelState {
     /// The browser host of another machine that holds the page of this panel,
     /// with the channel that reads its frames; `None` for a local browser.
     remote_host: Option<remote_host::RemoteHostSlot>,
+    sync_mirror: Option<crate::sync::SyncBrowserMirrorHandle>,
+    sync_publisher: Option<sync_mirror::SyncPublisherBridge>,
     /// User-typed navigation kept as the display and retry target until the
     /// driver commits a reachable page, so the input is never discarded.
     pending_user_navigation: Option<String>,
@@ -133,6 +136,9 @@ impl BrowserPanelState {
     /// its driver is still recovering or waiting to relaunch.
     #[must_use]
     pub fn has_ended(&self) -> bool {
+        if self.is_sync_mirror() {
+            return false;
+        }
         if self.is_remote_host() {
             return !self.status.is_alive();
         }
@@ -169,6 +175,8 @@ impl BrowserPanelState {
             orientation_queue_rejection: None,
             remote: None,
             remote_host: None,
+            sync_mirror: None,
+            sync_publisher: None,
             pending_user_navigation: None,
             user_navigations: std::sync::atomic::AtomicU32::new(0),
             persisted_config_changed: false,
@@ -234,6 +242,8 @@ impl BrowserPanelState {
             orientation_queue_rejection: None,
             remote: None,
             remote_host: None,
+            sync_mirror: None,
+            sync_publisher: None,
             pending_user_navigation: None,
             user_navigations: std::sync::atomic::AtomicU32::new(0),
             persisted_config_changed: profile_root_resolved,
@@ -250,6 +260,9 @@ impl BrowserPanelState {
     /// browser returns the user to where they were rather than the panel's
     /// initial URL.
     pub fn relaunch(&mut self) {
+        if self.is_sync_mirror() {
+            return;
+        }
         if self.is_remote_host() {
             self.relaunch_remote_host();
             return;
@@ -307,7 +320,9 @@ impl BrowserPanelState {
 
     #[must_use]
     pub fn backend_capabilities(&self) -> BackendCapabilities {
-        if self.is_remote() {
+        if self.is_sync_mirror() {
+            Self::sync_mirror_capabilities()
+        } else if self.is_remote() {
             BackendCapabilities::remote_session()
         } else if self.is_remote_host() {
             self.remote_host_capabilities()
@@ -456,6 +471,16 @@ impl BrowserPanelState {
 
     #[must_use]
     pub fn needs_event_waker(&self) -> bool {
+        if self.is_sync_mirror() {
+            return self.needs_sync_mirror_waker();
+        }
+        if self
+            .sync_publisher
+            .as_ref()
+            .is_some_and(sync_mirror::SyncPublisherBridge::needs_waker)
+        {
+            return true;
+        }
         if self.is_remote_host() {
             return self.needs_remote_host_waker();
         }
@@ -463,6 +488,13 @@ impl BrowserPanelState {
     }
 
     pub fn set_event_waker(&self, callback: BrowserEventWaker) {
+        if self.is_sync_mirror() {
+            self.set_sync_mirror_waker(callback);
+            return;
+        }
+        if let Some(bridge) = &self.sync_publisher {
+            bridge.set_waker(Arc::clone(&callback));
+        }
         if self.is_remote_host() {
             self.set_remote_host_waker(callback);
             return;
@@ -487,6 +519,9 @@ impl BrowserPanelState {
     /// Queue a command only when the driver session currently exists.
     #[must_use]
     pub fn try_send(&self, command: BrowserCommand) -> bool {
+        if self.is_sync_mirror() {
+            return self.try_send_sync_mirror(&command);
+        }
         if self.is_remote_host() {
             if self.remote_host_refusal(&command).is_some() {
                 return false;
@@ -652,10 +687,14 @@ impl BrowserPanelState {
     /// Drain driver events into panel state, separating visible activity from
     /// URL changes that must dirty the persisted runtime state.
     pub fn drain_events(&mut self) -> BrowserDrainOutput {
+        if self.is_sync_mirror() {
+            return self.drain_sync_mirror();
+        }
         let orientation_expired = self.expire_orientation_pending();
+        let sync_dispatched = self.drain_sync_publisher_actions();
         if self.is_remote_host() {
             let mut output = self.drain_remote_host();
-            output.had_output |= orientation_expired;
+            output.had_output |= orientation_expired || sync_dispatched;
             return output;
         }
         let relaunched = self.continue_pending_relaunch();
@@ -666,7 +705,7 @@ impl BrowserPanelState {
             .map(|session| session.event_rx.try_iter().collect::<Vec<_>>())
             .unwrap_or_default();
         let mut output = BrowserDrainOutput {
-            had_output: relaunched || config_changed || orientation_expired,
+            had_output: relaunched || config_changed || orientation_expired || sync_dispatched,
             config_changed,
             ..BrowserDrainOutput::default()
         };
@@ -1016,6 +1055,8 @@ mod tests {
             orientation_queue_rejection: None,
             remote: None,
             remote_host: None,
+            sync_mirror: None,
+            sync_publisher: None,
             pending_user_navigation: None,
             user_navigations: std::sync::atomic::AtomicU32::new(0),
             persisted_config_changed: false,
@@ -1065,6 +1106,8 @@ mod tests {
             orientation_queue_rejection: None,
             remote: None,
             remote_host: None,
+            sync_mirror: None,
+            sync_publisher: None,
             pending_user_navigation: None,
             user_navigations: std::sync::atomic::AtomicU32::new(0),
             persisted_config_changed: false,
@@ -1108,6 +1151,8 @@ mod tests {
             orientation_queue_rejection: None,
             remote: None,
             remote_host: None,
+            sync_mirror: None,
+            sync_publisher: None,
             pending_user_navigation: None,
             user_navigations: std::sync::atomic::AtomicU32::new(0),
             persisted_config_changed: false,
@@ -1159,6 +1204,8 @@ mod tests {
             orientation_queue_rejection: None,
             remote: None,
             remote_host: None,
+            sync_mirror: None,
+            sync_publisher: None,
             pending_user_navigation: None,
             user_navigations: std::sync::atomic::AtomicU32::new(0),
             persisted_config_changed: false,
@@ -1227,6 +1274,8 @@ mod tests {
             orientation_queue_rejection: None,
             remote: None,
             remote_host: None,
+            sync_mirror: None,
+            sync_publisher: None,
             pending_user_navigation: None,
             user_navigations: std::sync::atomic::AtomicU32::new(0),
             persisted_config_changed: false,
@@ -1319,6 +1368,8 @@ mod tests {
             orientation_queue_rejection: None,
             remote: None,
             remote_host: None,
+            sync_mirror: None,
+            sync_publisher: None,
             pending_user_navigation: None,
             user_navigations: std::sync::atomic::AtomicU32::new(0),
             persisted_config_changed: false,
@@ -1364,6 +1415,8 @@ mod tests {
             orientation_queue_rejection: None,
             remote: None,
             remote_host: None,
+            sync_mirror: None,
+            sync_publisher: None,
             pending_user_navigation: None,
             user_navigations: std::sync::atomic::AtomicU32::new(0),
             persisted_config_changed: false,
@@ -1408,6 +1461,8 @@ mod tests {
             orientation_queue_rejection: None,
             remote: None,
             remote_host: None,
+            sync_mirror: None,
+            sync_publisher: None,
             pending_user_navigation: None,
             user_navigations: std::sync::atomic::AtomicU32::new(0),
             persisted_config_changed: false,
@@ -1455,6 +1510,8 @@ mod tests {
             orientation_queue_rejection: None,
             remote: None,
             remote_host: None,
+            sync_mirror: None,
+            sync_publisher: None,
             pending_user_navigation: None,
             user_navigations: std::sync::atomic::AtomicU32::new(0),
             persisted_config_changed: false,

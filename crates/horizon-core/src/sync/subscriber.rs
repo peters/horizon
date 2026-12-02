@@ -7,14 +7,18 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    Attention, BoardSummary, ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS, DeviceRole, EnvelopePayload,
-    InputOutcome, MAX_PENDING_INPUTS_PER_DEVICE, MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS, PanelMirrorState,
+    Attention, BROWSER_ACTION_MAX_TTL_MS, BoardSummary, BrowserFrame, BrowserFrameAck, BrowserWatch,
+    BrowserWatchTarget, ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS, DeviceRole, EnvelopePayload,
+    InputOutcome, MAX_BROWSER_FPS, MAX_BROWSER_QUALITY, MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH,
+    MAX_BROWSER_WATCH_TARGETS, MAX_PENDING_INPUTS_PER_DEVICE, MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS,
+    MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, PanelMirrorState,
     PanelRef, PanelSyncRequest, Ping, Pong, ProtocolValidationError, RetentionPolicy, ScrollbackPageRequest,
     SetSubscription, decode_and_sanitize_envelope, is_input_expired, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 use zeroize::Zeroizing;
 
+use super::browser::{SyncBrowserMirrorHandle, WeakBrowserMirrorHandle, decode_browser_frame_rgb};
 use super::cache::prepare_input;
 use super::{
     PubResult, SyncError, SyncInputRecord, SyncMirrorHandle, SyncSubscriberCache, SyncSubscriberConfig, connect_sub_ws,
@@ -39,8 +43,10 @@ struct SubscriberMem {
     core: (bool, Option<String>, Option<Zeroizing<String>>, Option<BoardSummary>),
     mirrors: HashMap<PanelKey, PanelMirrorState>,
     attached: HashMap<PanelKey, Vec<WeakMirrorHandle>>,
+    browser_mirrors: HashMap<PanelKey, Vec<WeakBrowserMirrorHandle>>,
     visible_panels: Vec<PanelRef>,
-    dirty: (bool, bool),
+    browser_watches: Vec<BrowserWatchTarget>,
+    dirty: (bool, bool, bool),
     pages: (u64, VecDeque<ScrollbackPageRequest>),
     outbox: (u64, VecDeque<ClientInput>, Vec<SyncInputRecord>, Option<String>),
 }
@@ -118,6 +124,53 @@ impl SyncSubscriber {
         if st.visible_panels != clean {
             (st.visible_panels, st.dirty.0) = (clean, true);
             self.0.wake(st);
+        }
+    }
+
+    pub fn set_browser_watches(&self, targets: Vec<BrowserWatchTarget>) {
+        let (mut seen, mut clean) = (HashSet::new(), Vec::new());
+        for mut t in targets {
+            let valid = validate_sync_id(&t.node_id, "id").is_ok() && validate_sync_id(&t.panel_id, "id").is_ok();
+            if valid && seen.insert((t.node_id.clone(), t.panel_id.clone())) && clean.len() < MAX_BROWSER_WATCH_TARGETS
+            {
+                t.max_width = t
+                    .max_width
+                    .clamp(MIN_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_VIEWPORT_WIDTH);
+                t.max_height = t
+                    .max_height
+                    .clamp(MIN_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_HEIGHT);
+                t.max_fps = t.max_fps.clamp(MIN_BROWSER_FPS, MAX_BROWSER_FPS);
+                t.quality = t.quality.clamp(MIN_BROWSER_QUALITY, MAX_BROWSER_QUALITY);
+                clean.push(t);
+            }
+        }
+        let mut st = self.0.lock();
+        if st.browser_watches != clean {
+            (st.browser_watches, st.dirty.2) = (clean, true);
+            self.0.wake(st);
+        }
+    }
+
+    pub fn attach_browser_mirror(&self, node_id: &str, panel_id: &str, handle: &SyncBrowserMirrorHandle) {
+        let (sh, nid, pid) = (Arc::clone(&self.0), node_id.to_string(), panel_id.to_string());
+        handle.set_action_sink(Some(Arc::new(move |action| {
+            let payload = ClientInputPayload::BrowserAction(action);
+            enqueue_mem(&sh, (&nid, &pid), payload, BROWSER_ACTION_MAX_TTL_MS).is_ok()
+        })));
+        let mut st = self.0.lock();
+        let key = (node_id.to_string(), panel_id.to_string());
+        let meta = st.core.3.as_ref().and_then(|b| {
+            b.panels
+                .iter()
+                .find(|p| p.node_id == node_id && p.panel_id == panel_id)
+                .and_then(|p| p.browser_meta.clone())
+        });
+        let slot = st.browser_mirrors.entry(key).or_default();
+        slot.retain(|w| w.strong_count() > 0);
+        slot.push(handle.downgrade());
+        drop(st);
+        if let Some(m) = meta {
+            handle.apply_meta(m);
         }
     }
 
@@ -264,7 +317,7 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
             if let Ok(changed) = cache.apply_welcome(&welcome) {
                 let hs = {
                     let mut m = shared.lock();
-                    (m.core.0, m.core.1, m.dirty) = (true, Some(welcome.store_id), (true, true));
+                    (m.core.0, m.core.1, m.dirty) = (true, Some(welcome.store_id), (true, true, true));
                     changed.then(|| {
                         (m.core.3, m.pages.1, m.outbox.0) = (None, VecDeque::new(), 1);
                         (m.mirrors, m.outbox.1) = Default::default();
@@ -312,15 +365,21 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
 }
 
 fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> bool {
-    let (sub_opt, due, pages) = {
+    let (sub_opt, br_watch_opt, due, pages) = {
         let mut m = ctx.2.lock();
         let sub = std::mem::take(&mut m.dirty.0).then(|| build_subscription(&m, ctx.3.0));
+        let br_watch = std::mem::take(&mut m.dirty.2).then(|| BrowserWatch {
+            targets: m.browser_watches.clone(),
+        });
         let due = std::mem::take(&mut m.dirty.1) || sw.elapsed() >= Duration::from_millis(80);
-        (sub, due, m.pages.1.drain(..).collect::<Vec<_>>())
+        (sub, br_watch, due, m.pages.1.drain(..).collect::<Vec<_>>())
     };
     let r_st = flush_staged(ctx.1, ctx.2, false);
     let Ok(persisted) = r_st else { return false };
     if sub_opt.is_some_and(|s| send_payload(ctx.0, EnvelopePayload::SetSubscription(s)).is_err()) {
+        return false;
+    }
+    if br_watch_opt.is_some_and(|w| send_payload(ctx.0, EnvelopePayload::BrowserWatch(w)).is_err()) {
         return false;
     }
     if due || persisted {
@@ -354,6 +413,7 @@ fn read_inbound(ctx: &mut SubRun<'_>, rx: &mut Instant) -> bool {
                     Some(EnvelopePayload::BoardSummary(b)) => apply_board_summary(ctx.1, ctx.2, &b),
                     Some(EnvelopePayload::InputAck(a)) => ctx.1.apply_input_ack(&a).is_ok() && sync_view(ctx.1, ctx.2),
                     Some(EnvelopePayload::InputStatus(s)) => ctx.1.apply_status(&s).is_ok() && sync_view(ctx.1, ctx.2),
+                    Some(EnvelopePayload::BrowserFrame(frame)) => apply_browser_frame(ctx, &frame),
                     Some(EnvelopePayload::Error(err)) => !err.fatal,
                     Some(ref p) => update_panel(ctx, p),
                     None => true,
@@ -442,8 +502,46 @@ fn panel_state(b: &BoardSummary, nid: &str, pid: &str) -> (bool, bool) {
     (!known, known)
 }
 
+fn apply_browser_frame(ctx: &mut SubRun<'_>, frame: &BrowserFrame) -> bool {
+    let key = (frame.node_id.clone(), frame.panel_id.clone());
+    let handles = {
+        let mut m = ctx.2.lock();
+        m.browser_mirrors
+            .get_mut(&key)
+            .map_or_else(Vec::new, live_browser_handles)
+    };
+    if !handles.is_empty() {
+        let existing_arc = handles[0].frame_slot().latest();
+        let existing = existing_arc.as_deref().map(|f| (f.width, f.height, f.rgb.as_slice()));
+        if let Some((w, h, rgb)) = decode_browser_frame_rgb(frame, existing) {
+            for (idx, handle) in handles.iter().enumerate() {
+                if idx + 1 == handles.len() {
+                    handle.apply_decoded_rgb(w, h, rgb);
+                    break;
+                }
+                handle.apply_decoded_rgb(w, h, rgb.clone());
+            }
+        }
+    }
+    send_payload(
+        ctx.0,
+        EnvelopePayload::BrowserFrameAck(BrowserFrameAck {
+            node_id: frame.node_id.clone(),
+            panel_id: frame.panel_id.clone(),
+            frame_rev: frame.frame_rev,
+        }),
+    )
+    .is_ok()
+}
+
+fn live_browser_handles(slot: &mut Vec<WeakBrowserMirrorHandle>) -> Vec<SyncBrowserMirrorHandle> {
+    let mut out = Vec::with_capacity(slot.len());
+    slot.retain(|w| SyncBrowserMirrorHandle::from_weak(w).map(|h| out.push(h)).is_some());
+    out
+}
+
 fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary: &BoardSummary) -> bool {
-    let (mut gone, mut exit_updates) = (Vec::new(), Vec::new());
+    let (mut gone, mut exit_updates, mut browser_meta_updates) = (Vec::new(), Vec::new(), Vec::new());
     {
         let mut st = sh.lock();
         st.mirrors.retain(|k, _| {
@@ -456,6 +554,19 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
             exit_updates.extend(live_handles(hs).into_iter().map(|h| (h, ex)));
         }
         st.attached.retain(|_, hs| !hs.is_empty());
+        for ((nid, pid), hs) in &mut st.browser_mirrors {
+            let meta = summary
+                .panels
+                .iter()
+                .find(|p| p.node_id == *nid && p.panel_id == *pid)
+                .and_then(|p| p.browser_meta.clone());
+            if let Some(m) = meta {
+                browser_meta_updates.extend(live_browser_handles(hs).into_iter().map(|h| (h, m.clone())));
+            } else {
+                let _ = live_browser_handles(hs);
+            }
+        }
+        st.browser_mirrors.retain(|_, hs| !hs.is_empty());
         st.core.3 = Some(summary.clone());
     }
     let _ = cache
@@ -463,6 +574,9 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
         .inspect_err(|e| tracing::warn!("{e}"));
     for (h, ex) in exit_updates {
         h.set_exited(ex);
+    }
+    for (h, m) in browser_meta_updates {
+        h.apply_meta(m);
     }
     true
 }

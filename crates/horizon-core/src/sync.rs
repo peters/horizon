@@ -1,3 +1,4 @@
+mod browser;
 mod cache;
 mod publisher;
 mod subscriber;
@@ -11,11 +12,19 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+pub use self::browser::{
+    SyncBrowserActionSink, SyncBrowserHandle, SyncBrowserLiveFn, SyncBrowserMirrorHandle, browser_action_to_commands,
+    browser_command_to_action, decode_browser_frame_rgb, match_local_browser_host_ref,
+};
 pub use self::cache::{SyncInputRecord, SyncSubscriberCache};
 pub use self::subscriber::SyncSubscriber;
 pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
 pub use horizon_sync_protocol::{
-    Attention as SyncAttention, BoardSummary as SyncBoardSummary, DeviceRole as SyncDeviceRole,
+    Attention as SyncAttention, BROWSER_ACTION_MAX_TTL_MS, BoardSummary as SyncBoardSummary,
+    BrowserAction as SyncBrowserAction, BrowserActionKind as SyncBrowserActionKind, BrowserFrame as SyncBrowserFrame,
+    BrowserFrameFormat as SyncBrowserFrameFormat, BrowserHostRef as SyncBrowserHostRef,
+    BrowserPanelMeta as SyncBrowserPanelMeta, BrowserWatchTarget as SyncBrowserWatchTarget,
+    CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1, DeviceRole as SyncDeviceRole,
     InputOutcome as SyncInputOutcome, NodeSummary as SyncNodeSummary, PanelKind as SyncPanelKind,
     PanelMirrorState as SyncPanelMirrorState, PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary,
     PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision, RetentionPolicy as SyncRetentionPolicy,
@@ -228,6 +237,7 @@ pub struct SyncPanelRegistration {
     pub summary: SyncPanelSummary,
     pub active_prompt: Option<SyncActivePrompt>,
     pub terminal: Option<SyncTerminalHandle>,
+    pub browser: Option<SyncBrowserHandle>,
 }
 
 impl SyncPanelRegistration {
@@ -240,7 +250,16 @@ impl SyncPanelRegistration {
             summary,
             active_prompt: None,
             terminal,
+            browser: None,
         }
+    }
+
+    #[must_use]
+    pub fn new_browser(id: &str, ws: &str, name: &str, meta: SyncBrowserPanelMeta, browser: SyncBrowserHandle) -> Self {
+        let mut reg = Self::new(id, ws, name, SyncPanelKind::Browser, None);
+        reg.summary.browser_meta = Some(meta);
+        reg.browser = Some(browser);
+        reg
     }
 }
 
@@ -346,7 +365,12 @@ pub(crate) fn connect_node_ws(cfg: &SyncPublisherConfig, known: &str) -> PubResu
     (hello.protocol_version, hello.role, hello.color_idx) = (PROTOCOL_VERSION, DeviceRole::Full as i32, cfg.color_idx);
     (hello.device_id, hello.node_id, hello.known_store_id) = (cfg.device_id.clone(), cfg.node_id.clone(), known.into());
     hello.display_name = if clean.is_empty() { cfg.node_id.clone() } else { clean };
-    hello.capabilities = vec!["line_log_v2".into(), "paged_scrollback_v2".into()];
+    hello.capabilities = vec![
+        "line_log_v2".into(),
+        "paged_scrollback_v2".into(),
+        CAPABILITY_BROWSER_FRAMES_V1.into(),
+        CAPABILITY_BROWSER_HOST_REF_V1.into(),
+    ];
     send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;
 
@@ -395,7 +419,12 @@ pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, out: &
     let mut h = Hello::default();
     (h.protocol_version, h.role) = (PROTOCOL_VERSION, cfg.role as i32);
     (h.device_id, h.display_name, h.known_store_id) = (cfg.device_id.clone(), eff_name, known.into());
-    h.capabilities = vec!["line_log_v2".into(), "paged_scrollback_v2".into()];
+    h.capabilities = vec![
+        "line_log_v2".into(),
+        "paged_scrollback_v2".into(),
+        CAPABILITY_BROWSER_FRAMES_V1.into(),
+        CAPABILITY_BROWSER_HOST_REF_V1.into(),
+    ];
     send_payload(&mut ws, EnvelopePayload::Hello(h))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, cfg.role)?;
     let (ms, sock) = (Duration::from_millis, ws.get_ref());
