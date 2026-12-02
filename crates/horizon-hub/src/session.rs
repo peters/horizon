@@ -79,7 +79,7 @@ struct ConnCtx<'a> {
     silence_to: Duration,
 }
 
-pub(crate) fn run_socket(stream: TcpStream, shared: &Arc<SharedHub>, stop: &AtomicBool) {
+pub(crate) fn run_socket(mut stream: TcpStream, shared: &Arc<SharedHub>, stop: &AtomicBool) {
     let (hello_to, ping_iv, silence_to) = {
         let st = shared.lock();
         (
@@ -95,6 +95,10 @@ pub(crate) fn run_socket(stream: TcpStream, shared: &Arc<SharedHub>, stop: &Atom
         .with_time(Duration::from_secs(15))
         .with_interval(Duration::from_secs(5));
     let _ = SockRef::from(&stream).set_tcp_keepalive(&ka);
+
+    if crate::probe::try_serve_probe(&mut stream, shared.as_ref(), hello_to) {
+        return;
+    }
 
     let peer_ip = stream.peer_addr().ok().map(|a| a.ip());
     let mut auth_dev = None;

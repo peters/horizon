@@ -20,7 +20,7 @@ struct CliOpts {
     db_path: PathBuf,
     bind: SocketAddr,
     role: DeviceRole,
-    name: String,
+    name: Option<String>,
     node_id: String,
     device_id: String,
     ttl_secs: u64,
@@ -46,7 +46,7 @@ fn parse_cli(mut args: impl Iterator<Item = String>) -> Result<Option<CliOpts>> 
         db_path: home.join(".horizon/hub.sqlite"),
         bind: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), DEFAULT_HUB_PORT),
         role: DeviceRole::Full,
-        name: String::from("Peer"),
+        name: None,
         node_id: String::new(),
         device_id: String::new(),
         ttl_secs: 600,
@@ -66,7 +66,7 @@ fn parse_cli(mut args: impl Iterator<Item = String>) -> Result<Option<CliOpts>> 
                     other => return Err(HubError::Config(format!("invalid --role '{other}'"))),
                 };
             }
-            "--name" => opts.name = next_val(&mut args, "--name")?,
+            "--name" => opts.name = Some(next_val(&mut args, "--name")?),
             "--node-id" => opts.node_id = next_val(&mut args, "--node-id")?,
             "--device-id" => opts.device_id = next_val(&mut args, "--device-id")?,
             "--ttl-secs" => {
@@ -85,7 +85,11 @@ fn run_cli() -> Result {
         return Ok(());
     };
     if opts.sub == "serve" {
-        let handle = start_hub(&HubConfig::new(opts.bind, opts.db_path.clone()))?;
+        let mut cfg = HubConfig::new(opts.bind, opts.db_path.clone());
+        if let Some(name) = &opts.name {
+            cfg.home_name.clone_from(name);
+        }
+        let handle = start_hub(&cfg)?;
         if !opts.bind.ip().is_loopback() {
             tracing::warn!(bind = %handle.local_addr(), "non-loopback plaintext bind; place a TLS terminator in front of this listener");
         }
@@ -104,7 +108,8 @@ fn run_cli() -> Result {
             } else {
                 opts.device_id
             };
-            let d = store.issue_device(&id, &opts.name, opts.role, &opts.node_id, now_ms)?;
+            let name = opts.name.as_deref().unwrap_or("Peer");
+            let d = store.issue_device(&id, name, opts.role, &opts.node_id, now_ms)?;
             println!("device_id={}\ntoken={}", d.info.device_id, d.bearer_token.as_str());
         }
         "create-pairing-code" => {
