@@ -30,7 +30,13 @@ impl HorizonApp {
             .board
             .panel(panel_id)
             .and_then(horizon_core::Panel::remote_workspace);
-        render_destination_search(ui, launcher, &self.board.workspaces, current, |workspace| {
+        let visible_workspaces: Vec<&Workspace> = self
+            .board
+            .workspaces
+            .iter()
+            .filter(|workspace| self.is_workspace_visible_in_board_mode(workspace.id))
+            .collect();
+        render_destination_search_refs(ui, launcher, &visible_workspaces, current, |workspace| {
             workspace
                 .remote_workspace
                 .as_ref()
@@ -39,10 +45,22 @@ impl HorizonApp {
     }
 }
 
+#[cfg(test)]
 fn render_destination_search(
     ui: &mut Ui,
     launcher: &Response,
     workspaces: &[Workspace],
+    current: WorkspaceId,
+    can_move: impl Fn(&Workspace) -> bool,
+) -> Option<WorkspaceId> {
+    let refs: Vec<&Workspace> = workspaces.iter().collect();
+    render_destination_search_refs(ui, launcher, &refs, current, can_move)
+}
+
+fn render_destination_search_refs(
+    ui: &mut Ui,
+    launcher: &Response,
+    workspaces: &[&Workspace],
     current: WorkspaceId,
     can_move: impl Fn(&Workspace) -> bool,
 ) -> Option<WorkspaceId> {
@@ -77,8 +95,9 @@ fn render_destination_search(
         search.request_focus();
     }
     let query = state.query.trim().to_lowercase();
-    let matches: Vec<_> = workspaces
+    let matches: Vec<&Workspace> = workspaces
         .iter()
+        .copied()
         .filter(|workspace| workspace.name.to_lowercase().contains(&query))
         .collect();
     let eligible: Vec<_> = matches

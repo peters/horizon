@@ -1,5 +1,6 @@
 //! Sync v2 UI orchestrator, background control worker, and mirror reconciliation.
 
+mod board_mode;
 mod catalog;
 mod reconcile;
 pub(super) mod ui;
@@ -14,9 +15,10 @@ use horizon_core::sync::{
     SyncBoardSummary, SyncBrowserWatchTarget, SyncDeviceRole, SyncPanelRef, SyncPublisher, SyncPublisherConfig,
     SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
 };
-use horizon_core::{Board, CanvasViewState, Config, PanelId, SyncConfig, WorkspaceId};
+use horizon_core::{Board, Config, PanelId, SyncConfig, WorkspaceId};
 use zeroize::Zeroizing;
 
+use self::board_mode::BoardModeState;
 use self::ui::SyncDraft;
 use super::HorizonApp;
 
@@ -49,17 +51,6 @@ enum CtrlEvent {
     FallbackPublisherStarted(u64, Option<SyncPublisher>, Option<String>),
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct RemoteRestartAnchor {
-    pub node_id: String,
-    pub workspace_id: String,
-    pub local_ws_id: WorkspaceId,
-    pub workspace_name: String,
-    pub camera: CanvasViewState,
-    pub pending_restore: bool,
-    pub fallback_active: Option<WorkspaceId>,
-}
-
 #[derive(Default)]
 pub(super) struct SyncController {
     cfg_gen: (PathBuf, Option<u64>, u64),
@@ -72,12 +63,12 @@ pub(super) struct SyncController {
     cursors: (u64, Option<u64>, Option<Instant>, Option<String>),
     cached_summary: Option<SyncBoardSummary>,
     ws_map: HashMap<PanelKey, WorkspaceId>,
+    ws_owners: HashMap<WorkspaceId, PanelKey>,
     panels: HashMap<PanelKey, MirrorEntry>,
     origins: HashMap<PanelId, OriginBadge>,
     dismissed: HashSet<PanelKey>,
     dismissed_hydrated: bool,
-    remote_restart_anchor: Option<RemoteRestartAnchor>,
-    remembered_ws_positions: HashMap<PanelKey, [f32; 2]>,
+    board_mode: BoardModeState,
     visible: Vec<SyncPanelRef>,
     browser_watches: Vec<SyncBrowserWatchTarget>,
     inputs: (Option<String>, HashSet<u64>),
@@ -133,8 +124,7 @@ impl SyncController {
         self.clear_mirrors(board);
         self.dismissed.clear();
         self.dismissed_hydrated = false;
-        self.remote_restart_anchor = None;
-        self.remembered_ws_positions.clear();
+        self.board_mode.reset_to_local();
         (self.cached_summary, self.flags[1], self.flags[2]) = (None, false, false);
         self.fallback_pub_dispatched = false;
         self.pending_identity_persist = None;
@@ -160,7 +150,7 @@ impl SyncController {
         for &(pid, _, _) in self.panels.values() {
             board.close_panel(pid);
         }
-        let _ = reconcile::prune_all_remote_workspaces(&mut self.ws_map, board);
+        let _ = reconcile::prune_all_remote_workspaces(&mut self.ws_map, &mut self.ws_owners, board);
         (self.panels, self.origins, self.visible, self.browser_watches) = Default::default();
     }
 
@@ -184,7 +174,13 @@ impl SyncController {
             }
         }
         let prev_ws_len = self.ws_map.len();
-        self.ws_map.retain(|_, &mut id| board.workspace(id).is_some());
+        self.ws_map.retain(|_, &mut id| {
+            board.workspace(id).is_some() || {
+                self.ws_owners.remove(&id);
+                false
+            }
+        });
+        self.ws_owners.retain(|&id, _| board.workspace(id).is_some());
         changed || self.ws_map.len() != prev_ws_len
     }
 
@@ -415,7 +411,13 @@ impl HorizonApp {
         );
         if self.sync.session_key.as_ref() != Some(&s_key) {
             self.sync.session_key = Some(s_key);
-            (self.sync.ws_map, self.sync.panels, self.sync.origins) = Default::default();
+            (
+                self.sync.ws_map,
+                self.sync.ws_owners,
+                self.sync.panels,
+                self.sync.origins,
+            ) = Default::default();
+            self.sync.board_mode.reset_to_local();
             self.sync.dismissed = self
                 .sync
                 .pub_sub
@@ -433,6 +435,7 @@ impl HorizonApp {
             if !active_cfg || !cfg.sync.subscribe_remote {
                 self.sync.clear_mirrors(&mut self.board);
                 self.sync.cached_summary = None;
+                self.sync.board_mode.reset_to_local();
             }
             if active_cfg || self.sync.has_active_runtime() {
                 self.sync.dispatch_configure(&cfg, None, ctx);
@@ -455,7 +458,7 @@ impl HorizonApp {
             self.settings_io.save_config(self.config_path.clone(), next);
         }
         let cfg = self.template_config.clone();
-        self.capture_remote_restart_anchor();
+        self.capture_current_board_mode_view();
         let mut changed = self.sync.reap_closed(&mut self.board);
         if self.sync.pub_sub.0.is_some() && self.startup_receiver.is_none() {
             match (self.next_sync_catalog(), &self.sync.pub_sub.0) {

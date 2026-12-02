@@ -68,12 +68,12 @@ The statuses below are from `main` at `a1cf3ba84` and this change, 2026-12-02.
 | SYNC-01 | The away device shows each workspace of the home board, also a workspace with no terminal panel. | `RIG-01` | Pass |
 | SYNC-02 | The workspaces have the order of the home board. The order is the same after each start. | `RIG-01` | Pass |
 | SYNC-03 | The panels of a workspace have the order of the home board. | `RIG-01` | Pass |
-| SYNC-04 | A workspace has the name and the color of the home board, with no device suffix. | `RIG-01` | Fail |
+| SYNC-04 | A workspace has the name and the color of the home board, with no device suffix. | `RIG-01` | Pass |
 | SYNC-05 | Each workspace and each panel has the position and the size of the home board. | `RIG-02` | Pass |
 | SYNC-06 | A layout change on the home board shows on the away device. | `RIG-02` | Pass |
 | SYNC-07 | Each panel of the home board shows on the away device. A panel type with no mirror shows a placeholder. | `RIG-01` | Pass |
 | SYNC-08 | The away device shows the machines of the home workstation. | None | Not built |
-| SYNC-09 | With sync on, the away device shows the home board only. A toolbar switch shows the local board. | None | Not built |
+| SYNC-09 | With sync on, the away device shows the home board only. A toolbar switch shows the local board. | `RIG-15` | Pass |
 
 ### Terminal
 

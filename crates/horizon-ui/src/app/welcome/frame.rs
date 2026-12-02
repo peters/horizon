@@ -116,10 +116,22 @@ impl HorizonApp {
     /// Whether the first page shows: no workspace, no panel, and no side-panel
     /// overlay covering the canvas.
     pub(in crate::app) fn welcome_page_visible(&self) -> bool {
+        let visible_workspaces = self
+            .board
+            .workspaces
+            .iter()
+            .filter(|workspace| self.is_workspace_visible_in_board_mode(workspace.id))
+            .count();
+        let visible_panels = self
+            .board
+            .panels
+            .iter()
+            .filter(|panel| self.is_workspace_visible_in_board_mode(panel.workspace_id))
+            .count();
         welcome_page_shows(
-            self.board.workspaces.len(),
-            self.board.panels.len(),
-            self.fixed_overlays_visible(),
+            visible_workspaces,
+            visible_panels,
+            self.fixed_overlays_visible() && self.sync.is_local_board_mode(),
         )
     }
 }

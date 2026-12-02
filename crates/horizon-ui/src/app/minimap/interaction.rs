@@ -323,7 +323,9 @@ fn scope_has_content(app: &HorizonApp, scope: MinimapScope) -> bool {
 
 pub(super) fn scope_includes_workspace(app: &HorizonApp, scope: MinimapScope, workspace_id: WorkspaceId) -> bool {
     match scope {
-        MinimapScope::Attached => !app.workspace_is_detached(workspace_id),
+        MinimapScope::Attached => {
+            !app.workspace_is_detached(workspace_id) && app.is_workspace_visible_in_board_mode(workspace_id)
+        }
         MinimapScope::Workspace(target_workspace_id) => target_workspace_id == workspace_id,
     }
 }

@@ -1,3 +1,4 @@
+mod board_mode;
 mod lifecycle;
 
 use super::*;
@@ -546,7 +547,7 @@ fn reconcile_preserves_order_full_layout_live_updates_and_restart_determinism() 
         snap1,
         vec![
             (
-                "Zeta · rig-home".into(),
+                "Zeta".into(),
                 [0.0, 0.0],
                 vec![
                     ("colors".into(), [20.0, 60.0], [900.0, 420.0]),
@@ -554,16 +555,16 @@ fn reconcile_preserves_order_full_layout_live_updates_and_restart_determinism() 
                 ],
             ),
             (
-                "Alpha · rig-home".into(),
+                "Alpha".into(),
                 [0.0, 800.0],
                 vec![("bash-input".into(), [20.0, 860.0], [700.0, 360.0])],
             ),
             (
-                "Mike · rig-home".into(),
+                "Mike".into(),
                 [1_500.0, 0.0],
                 vec![("ticker".into(), [1_520.0, 60.0], [400.0, 200.0])],
             ),
-            ("Empty · rig-home".into(), [2_500.0, 0.0], vec![]),
+            ("Empty".into(), [2_500.0, 0.0], vec![]),
         ]
     );
 

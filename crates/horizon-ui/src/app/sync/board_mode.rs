@@ -1,0 +1,576 @@
+//! Board view mode (`Local` vs synced `RemoteNode`), toolbar board switcher,
+//! restart viewport continuity, and dismissed-mirror reopen actions.
+
+use std::collections::HashMap;
+
+use egui::{Align2, Context, CornerRadius, CursorIcon, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
+use horizon_core::sync::SyncBoardSummary;
+use horizon_core::{CanvasViewState, PanelId, WorkspaceId};
+
+use super::SyncController;
+use crate::app::HorizonApp;
+use crate::theme;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) enum BoardViewMode {
+    #[default]
+    Local,
+    RemoteNode(String),
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct RemoteViewSnapshot {
+    pub active_workspace_id: Option<String>,
+    pub active_workspace_name: Option<String>,
+    pub active_panel_id: Option<String>,
+    pub camera: Option<CanvasViewState>,
+    pub ws_positions_by_name: HashMap<String, [f32; 2]>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LocalViewSnapshot {
+    pub active_workspace: Option<WorkspaceId>,
+    pub focused_panel: Option<PanelId>,
+    pub camera: CanvasViewState,
+}
+
+#[derive(Default)]
+pub(super) struct BoardModeState {
+    pub mode: BoardViewMode,
+    pub user_chose_local: bool,
+    pub local_view: Option<LocalViewSnapshot>,
+    pub remote_views: HashMap<String, RemoteViewSnapshot>,
+    pub last_remote_node: Option<String>,
+    pub pending_remote_restore: Option<String>,
+}
+
+impl BoardModeState {
+    pub(super) fn is_local(&self) -> bool {
+        matches!(self.mode, BoardViewMode::Local)
+    }
+
+    pub(super) fn active_remote_node(&self) -> Option<&str> {
+        match &self.mode {
+            BoardViewMode::Local => None,
+            BoardViewMode::RemoteNode(node_id) => Some(node_id.as_str()),
+        }
+    }
+
+    pub(super) fn reset_to_local(&mut self) {
+        self.mode = BoardViewMode::Local;
+        self.user_chose_local = false;
+        self.last_remote_node = None;
+        self.pending_remote_restore = None;
+    }
+
+    pub(super) fn remembered_ws_position(&self, node_id: &str, ws_name: &str) -> Option<[f32; 2]> {
+        self.remote_views
+            .get(node_id)
+            .and_then(|snap| snap.ws_positions_by_name.get(ws_name).copied())
+    }
+
+    pub(super) fn record_ws_position(&mut self, node_id: &str, ws_name: &str, pos: [f32; 2]) {
+        if ws_name.is_empty() {
+            return;
+        }
+        self.remote_views
+            .entry(node_id.to_string())
+            .or_default()
+            .ws_positions_by_name
+            .insert(ws_name.to_string(), pos);
+    }
+}
+
+impl SyncController {
+    pub(super) fn workspace_owner(&self, ws_id: WorkspaceId) -> Option<(&str, &str)> {
+        self.ws_owners
+            .get(&ws_id)
+            .map(|(node_id, remote_ws_id)| (node_id.as_str(), remote_ws_id.as_str()))
+    }
+
+    pub(in crate::app) fn is_local_board_mode(&self) -> bool {
+        self.board_mode.is_local()
+    }
+
+    /// Returns `(node_id, display_name, online)` for synced remote nodes (excluding `local_nid`).
+    pub(super) fn remote_board_targets(&self, local_nid: &str) -> Vec<(String, String, bool)> {
+        let mut by_id: HashMap<String, (String, bool)> = HashMap::new();
+        if let Some(sum) = &self.cached_summary {
+            for node in &sum.nodes {
+                if node.node_id == local_nid {
+                    continue;
+                }
+                let trimmed = node.display_name.trim();
+                let name = if trimmed.is_empty() {
+                    node.node_id.clone()
+                } else {
+                    trimmed.to_string()
+                };
+                by_id.insert(node.node_id.clone(), (name, node.online));
+            }
+        }
+        for (node_id, _) in self.ws_owners.values() {
+            if node_id != local_nid {
+                by_id.entry(node_id.clone()).or_insert_with(|| (node_id.clone(), false));
+            }
+        }
+        let mut out: Vec<_> = by_id
+            .into_iter()
+            .map(|(node_id, (name, online))| (node_id, name, online))
+            .collect();
+        out.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)).then_with(|| a.0.cmp(&b.0)));
+        out
+    }
+
+    pub(super) fn primary_remote_node(&self, local_nid: &str, sum: &SyncBoardSummary) -> Option<String> {
+        let has_ws = |nid: &str| self.ws_owners.values().any(|(owner, _)| owner == nid);
+        if let Some(last) = &self.board_mode.last_remote_node
+            && last != local_nid
+            && (has_ws(last) || sum.nodes.iter().any(|n| n.node_id == *last))
+        {
+            return Some(last.clone());
+        }
+        sum.nodes
+            .iter()
+            .find(|n| n.node_id != local_nid && n.online && has_ws(&n.node_id))
+            .or_else(|| sum.nodes.iter().find(|n| n.node_id != local_nid && has_ws(&n.node_id)))
+            .or_else(|| sum.nodes.iter().find(|n| n.node_id != local_nid && n.online))
+            .map(|n| n.node_id.clone())
+    }
+}
+
+impl HorizonApp {
+    pub(in crate::app) fn board_view_mode(&self) -> &BoardViewMode {
+        &self.sync.board_mode.mode
+    }
+
+    pub(in crate::app) fn is_workspace_visible_in_board_mode(&self, workspace_id: WorkspaceId) -> bool {
+        match &self.sync.board_mode.mode {
+            BoardViewMode::Local => self.sync.workspace_owner(workspace_id).is_none(),
+            BoardViewMode::RemoteNode(node_id) => self
+                .sync
+                .workspace_owner(workspace_id)
+                .is_some_and(|(owner, _)| owner == node_id),
+        }
+    }
+
+    pub(in crate::app) fn is_panel_visible_in_board_mode(&self, panel_id: PanelId) -> bool {
+        self.board
+            .panel(panel_id)
+            .is_some_and(|panel| self.is_workspace_visible_in_board_mode(panel.workspace_id))
+    }
+
+    pub(in crate::app) fn sync_board_switcher_visible(&self) -> bool {
+        let (local_nid, _, _) = self.template_config.sync.effective_identity();
+        !self.sync.remote_board_targets(&local_nid).is_empty()
+    }
+
+    pub(in crate::app) fn render_toolbar_board_switcher(&mut self, ui: &mut Ui, rect: Rect) {
+        let (local_nid, _, _) = self.template_config.sync.effective_identity();
+        let targets = self.sync.remote_board_targets(&local_nid);
+        if targets.is_empty() {
+            return;
+        }
+        let active_remote_idx = match self.board_view_mode() {
+            BoardViewMode::RemoteNode(nid) => targets.iter().position(|(id, _, _)| id == nid).unwrap_or(0),
+            BoardViewMode::Local => self
+                .sync
+                .board_mode
+                .last_remote_node
+                .as_deref()
+                .and_then(|last| targets.iter().position(|(id, _, _)| id == last))
+                .unwrap_or(0),
+        };
+        let (ref remote_id, ref remote_name, remote_online) = targets[active_remote_idx];
+        let is_local = self.sync.is_local_board_mode();
+        let split_x = rect.min.x + rect.width() * 0.62;
+        let home_rect = Rect::from_min_max(rect.min, Pos2::new(split_x, rect.max.y));
+        let local_rect = Rect::from_min_max(Pos2::new(split_x, rect.min.y), rect.max);
+
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(10), theme::PANEL_BG_ALT());
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(10),
+            Stroke::new(1.0, theme::alpha(theme::BORDER_SUBTLE(), 210)),
+            StrokeKind::Inside,
+        );
+
+        let home_resp = ui
+            .interact(home_rect, Id::unique("toolbar_board_switch_home"), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        let home_spoken = format!("Show {remote_name} board");
+        home_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, home_spoken.clone()));
+        let local_resp = ui
+            .interact(local_rect, Id::unique("toolbar_board_switch_local"), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        local_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Show Local board"));
+
+        paint_board_switch_segment(
+            ui,
+            home_rect,
+            remote_name,
+            Some(remote_online),
+            !is_local,
+            home_resp.hovered() || home_resp.has_focus(),
+        );
+        paint_board_switch_segment(
+            ui,
+            local_rect,
+            "Local",
+            None,
+            is_local,
+            local_resp.hovered() || local_resp.has_focus(),
+        );
+
+        let ctx = ui.ctx().clone();
+        if home_resp.clicked() {
+            let next_id = if !is_local && targets.len() > 1 {
+                targets[(active_remote_idx + 1) % targets.len()].0.clone()
+            } else {
+                remote_id.clone()
+            };
+            self.switch_board_view_mode(&ctx, BoardViewMode::RemoteNode(next_id));
+        } else if local_resp.clicked() {
+            self.switch_board_view_mode(&ctx, BoardViewMode::Local);
+        }
+    }
+
+    pub(in crate::app) fn switch_to_local_for_created_workspace(&mut self, ctx: &Context) -> bool {
+        if self.sync.is_local_board_mode() {
+            return false;
+        }
+        self.switch_board_view_mode(ctx, BoardViewMode::Local);
+        true
+    }
+
+    pub(in crate::app) fn capture_current_board_mode_view(&mut self) {
+        match self.sync.board_mode.mode.clone() {
+            BoardViewMode::Local => {
+                let active_workspace = self
+                    .board
+                    .active_workspace
+                    .filter(|ws_id| self.is_workspace_visible_in_board_mode(*ws_id));
+                let focused_panel = self
+                    .board
+                    .focused
+                    .filter(|panel_id| self.is_panel_visible_in_board_mode(*panel_id));
+                self.sync.board_mode.local_view = Some(LocalViewSnapshot {
+                    active_workspace,
+                    focused_panel,
+                    camera: self.canvas_view,
+                });
+            }
+            BoardViewMode::RemoteNode(node_id) => {
+                let ws_positions: Vec<(String, [f32; 2])> = self
+                    .board
+                    .workspaces
+                    .iter()
+                    .filter(|ws| {
+                        self.sync
+                            .workspace_owner(ws.id)
+                            .is_some_and(|(owner, _)| owner == node_id)
+                    })
+                    .map(|ws| (ws.name.clone(), ws.position))
+                    .collect();
+                for (name, pos) in ws_positions {
+                    self.sync.board_mode.record_ws_position(&node_id, &name, pos);
+                }
+                let active_ws_info = self.board.active_workspace.and_then(|ws_id| {
+                    let (owner, remote_ws_id) = self.sync.workspace_owner(ws_id)?;
+                    if owner != node_id {
+                        return None;
+                    }
+                    let ws = self.board.workspace(ws_id)?;
+                    Some((remote_ws_id.to_string(), ws.name.clone()))
+                });
+                let active_panel_id = self.board.focused.and_then(|pid| {
+                    self.sync
+                        .panels
+                        .iter()
+                        .find(|((owner, _), (id, _, _))| owner == &node_id && *id == pid)
+                        .map(|((_, remote_pid), _)| remote_pid.clone())
+                });
+                let snap = self.sync.board_mode.remote_views.entry(node_id).or_default();
+                if let Some((remote_ws_id, ws_name)) = active_ws_info {
+                    snap.active_workspace_id = Some(remote_ws_id);
+                    snap.active_workspace_name = Some(ws_name);
+                    snap.camera = Some(self.canvas_view);
+                }
+                if active_panel_id.is_some() {
+                    snap.active_panel_id = active_panel_id;
+                }
+            }
+        }
+    }
+
+    pub(in crate::app) fn switch_board_view_mode(&mut self, ctx: &Context, next: BoardViewMode) {
+        if self.sync.board_mode.mode == next {
+            return;
+        }
+        self.capture_current_board_mode_view();
+        let remote_target = match &next {
+            BoardViewMode::Local => None,
+            BoardViewMode::RemoteNode(node_id) => Some(node_id.clone()),
+        };
+        self.sync.board_mode.user_chose_local = remote_target.is_none();
+        if let Some(ref node_id) = remote_target {
+            self.sync.board_mode.last_remote_node = Some(node_id.clone());
+        }
+        self.sync.board_mode.mode = next;
+        if self
+            .fullscreen_panel
+            .is_some_and(|panel_id| !self.is_panel_visible_in_board_mode(panel_id))
+        {
+            self.fullscreen_panel = None;
+        }
+        self.pan_target = None;
+        if let Some(overlay) = &mut self.search_overlay {
+            overlay.mark_dirty();
+        }
+        match remote_target.as_deref() {
+            None => self.restore_local_board_view(ctx),
+            Some(node_id) => self.restore_remote_board_view(ctx, node_id, true),
+        }
+        ctx.request_repaint();
+    }
+
+    fn restore_local_board_view(&mut self, ctx: &Context) {
+        let saved = self.sync.board_mode.local_view;
+        let target_ws = saved
+            .and_then(|s| s.active_workspace)
+            .filter(|ws_id| self.board.workspace(*ws_id).is_some() && self.is_workspace_visible_in_board_mode(*ws_id))
+            .or_else(|| {
+                self.board
+                    .workspaces
+                    .iter()
+                    .find(|ws| self.is_workspace_visible_in_board_mode(ws.id))
+                    .map(|ws| ws.id)
+            });
+        let target_panel = saved
+            .and_then(|s| s.focused_panel)
+            .filter(|pid| self.is_panel_visible_in_board_mode(*pid))
+            .or_else(|| {
+                target_ws
+                    .and_then(|ws_id| self.board.workspace(ws_id))
+                    .and_then(|ws| ws.panels.first().copied())
+            });
+        self.board.active_workspace = target_ws;
+        self.board.focused = target_panel;
+        if let Some(saved) = saved {
+            self.canvas_view = saved.camera;
+        } else if let Some(ws_id) = target_ws {
+            let _ = self.align_initial_view_to_workspace(ctx, ws_id);
+        }
+    }
+
+    fn restore_remote_board_view(&mut self, ctx: &Context, node_id: &str, restoring_camera: bool) {
+        let snap = self.sync.board_mode.remote_views.get(node_id).cloned();
+        let target_ws = self.resolve_remote_workspace_target(node_id, snap.as_ref());
+        let target_panel = snap
+            .as_ref()
+            .and_then(|s| s.active_panel_id.as_deref())
+            .and_then(|remote_pid| {
+                self.sync
+                    .panels
+                    .get(&(node_id.to_string(), remote_pid.to_string()))
+                    .map(|&(pid, _, _)| pid)
+            })
+            .filter(|pid| self.board.panel(*pid).is_some())
+            .or_else(|| {
+                target_ws
+                    .and_then(|ws_id| self.board.workspace(ws_id))
+                    .and_then(|ws| ws.panels.first().copied())
+            });
+
+        self.board.active_workspace = target_ws;
+        self.board.focused = target_panel;
+        if restoring_camera && let Some(camera) = snap.as_ref().and_then(|s| s.camera) {
+            self.canvas_view = camera;
+        }
+        if let Some(ws_id) = target_ws {
+            let needs_frame =
+                snap.as_ref().and_then(|s| s.camera).is_none() || !self.workspace_intersects_viewport(ctx, ws_id);
+            if needs_frame {
+                let _ = self.align_initial_view_to_workspace(ctx, ws_id);
+            }
+        }
+    }
+
+    fn resolve_remote_workspace_target(&self, node_id: &str, snap: Option<&RemoteViewSnapshot>) -> Option<WorkspaceId> {
+        if let Some(remote_ws_id) = snap.and_then(|s| s.active_workspace_id.as_deref())
+            && let Some(&ws_id) = self.sync.ws_map.get(&(node_id.to_string(), remote_ws_id.to_string()))
+            && self.board.workspace(ws_id).is_some()
+        {
+            return Some(ws_id);
+        }
+        if let Some(ws_name) = snap.and_then(|s| s.active_workspace_name.as_deref())
+            && let Some(ws) = self.board.workspaces.iter().find(|ws| {
+                ws.name == ws_name
+                    && self
+                        .sync
+                        .workspace_owner(ws.id)
+                        .is_some_and(|(owner, _)| owner == node_id)
+            })
+        {
+            return Some(ws.id);
+        }
+        self.board
+            .workspaces
+            .iter()
+            .find(|ws| {
+                self.sync
+                    .workspace_owner(ws.id)
+                    .is_some_and(|(owner, _)| owner == node_id)
+            })
+            .map(|ws| ws.id)
+    }
+
+    pub(super) fn workspace_intersects_viewport(&self, ctx: &Context, workspace_id: WorkspaceId) -> bool {
+        let canvas_rect = self.canvas_rect(ctx);
+        if !canvas_rect.is_positive() || !canvas_rect.width().is_finite() || !canvas_rect.height().is_finite() {
+            return true;
+        }
+        let Some((pos, size)) = self.workspace_focus_frame(workspace_id) else {
+            return false;
+        };
+        let screen_min = self.canvas_to_screen(canvas_rect, pos);
+        let screen_size = self.canvas_size_to_screen(size);
+        Rect::from_min_size(screen_min, screen_size).intersects(canvas_rect)
+    }
+
+    pub(super) fn sync_board_mode_after_reconcile(&mut self, ctx: &Context, local_nid: &str, sum: &SyncBoardSummary) {
+        if self.sync.board_mode.is_local() {
+            if !self.sync.board_mode.user_chose_local
+                && let Some(primary) = self.sync.primary_remote_node(local_nid, sum)
+            {
+                let has_ws = self.sync.ws_owners.values().any(|(owner, _)| owner == &primary);
+                if has_ws {
+                    self.switch_board_view_mode(ctx, BoardViewMode::RemoteNode(primary));
+                }
+            }
+            return;
+        }
+
+        let Some(node_id) = self.sync.board_mode.active_remote_node().map(str::to_string) else {
+            return;
+        };
+        let has_node_ws = self.sync.ws_owners.values().any(|(owner, _)| owner == &node_id);
+        if !has_node_ws {
+            self.sync.board_mode.pending_remote_restore = Some(node_id);
+            return;
+        }
+        let needs_restore = self.sync.board_mode.pending_remote_restore.as_deref() == Some(node_id.as_str());
+        let active_valid = self.board.active_workspace.is_some_and(|ws_id| {
+            self.board.workspace(ws_id).is_some() && self.is_workspace_visible_in_board_mode(ws_id)
+        });
+        if needs_restore || !active_valid {
+            self.sync.board_mode.pending_remote_restore = None;
+            self.restore_remote_board_view(ctx, &node_id, false);
+        } else if let Some(active_ws) = self.board.active_workspace
+            && self
+                .board
+                .focused
+                .is_none_or(|pid| !self.is_panel_visible_in_board_mode(pid))
+        {
+            self.board.focused = self
+                .board
+                .workspace(active_ws)
+                .and_then(|ws| ws.panels.first().copied());
+        }
+        self.capture_current_board_mode_view();
+    }
+
+    pub(super) fn reopen_dismissed_mirror(&mut self, node_id: &str, panel_id: &str, ctx: &Context) {
+        let key = (node_id.to_string(), panel_id.to_string());
+        self.sync.dismissed.remove(&key);
+        if let Some(sub) = &self.sync.pub_sub.1 {
+            let _ = sub.reopen_panel(node_id, panel_id);
+        }
+        self.reconcile_cached_summary(ctx);
+        if self.sync.board_mode.mode != BoardViewMode::RemoteNode(node_id.to_string()) {
+            self.switch_board_view_mode(ctx, BoardViewMode::RemoteNode(node_id.to_string()));
+        }
+        if let Some(&(pid, _, _)) = self.sync.panels.get(&key)
+            && self.board.panel(pid).is_some()
+        {
+            self.board.focus(pid);
+            self.reveal_panel_visible(ctx, pid);
+        }
+        ctx.request_repaint();
+    }
+
+    pub(super) fn reopen_all_dismissed_mirrors(&mut self, ctx: &Context) {
+        self.sync.dismissed.clear();
+        if let Some(sub) = &self.sync.pub_sub.1 {
+            let _ = sub.reopen_all_panels();
+        }
+        self.reconcile_cached_summary(ctx);
+        ctx.request_repaint();
+    }
+
+    fn reconcile_cached_summary(&mut self, ctx: &Context) {
+        let Some(sum) = self.sync.cached_summary.clone() else {
+            return;
+        };
+        let cfg = self.template_config.clone();
+        let _ = self.sync.reconcile(&cfg, &sum, &mut self.board, &self.output_wake);
+        let (local_nid, _, _) = cfg.sync.effective_identity();
+        self.sync_board_mode_after_reconcile(ctx, &local_nid, &sum);
+    }
+}
+
+fn paint_board_switch_segment(ui: &Ui, rect: Rect, label: &str, online_dot: Option<bool>, active: bool, hovered: bool) {
+    let inner = rect.shrink(2.0);
+    let painter = ui.painter();
+    if active {
+        painter.rect_filled(inner, CornerRadius::same(8), theme::alpha(theme::ACCENT(), 44));
+        painter.rect_stroke(
+            inner,
+            CornerRadius::same(8),
+            Stroke::new(1.0, theme::alpha(theme::ACCENT(), 180)),
+            StrokeKind::Inside,
+        );
+    } else if hovered {
+        painter.rect_filled(
+            inner,
+            CornerRadius::same(8),
+            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.08),
+        );
+    }
+    let fg = if active { theme::ACCENT() } else { theme::FG_SOFT() };
+    let font = FontId::proportional(11.0);
+    let clipped = ui.painter_at(inner);
+    if let Some(online) = online_dot {
+        let dot_color = if online {
+            theme::PALETTE_GREEN()
+        } else {
+            theme::FG_DIM()
+        };
+        clipped.circle_filled(Pos2::new(inner.min.x + 8.0, inner.center().y), 3.0, dot_color);
+        let text_left = inner.min.x + 15.0;
+        let max_w = (inner.max.x - text_left - 4.0).max(8.0);
+        let mut job = egui::text::LayoutJob::single_section(
+            label.to_string(),
+            egui::TextFormat {
+                font_id: font,
+                color: fg,
+                ..Default::default()
+            },
+        );
+        job.wrap = egui::text::TextWrapping {
+            max_width: max_w,
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('\u{2026}'),
+        };
+        let galley = clipped.layout_job(job);
+        clipped.galley(
+            Pos2::new(text_left, inner.center().y - galley.size().y * 0.5),
+            galley,
+            fg,
+        );
+    } else {
+        clipped.text(inner.center(), Align2::CENTER_CENTER, label, font, fg);
+    }
+}

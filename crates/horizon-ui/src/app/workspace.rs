@@ -329,7 +329,10 @@ impl HorizonApp {
             .workspaces
             .iter()
             .filter_map(|workspace| {
-                if self.workspace_is_detached(workspace.id) && visible_detached_workspace != Some(workspace.id) {
+                if visible_detached_workspace != Some(workspace.id)
+                    && (self.workspace_is_detached(workspace.id)
+                        || !self.is_workspace_visible_in_board_mode(workspace.id))
+                {
                     return None;
                 }
 

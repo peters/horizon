@@ -33,11 +33,7 @@ fn node_display_and_online<'a>(sum: &'a SyncBoardSummary, node_id: &'a str) -> (
 
 fn remote_workspace_display_name(raw_name: &str, dev: &str) -> String {
     let trimmed = raw_name.trim();
-    if trimmed.is_empty() || trimmed == dev {
-        dev.into()
-    } else {
-        format!("{trimmed} · {dev}")
-    }
+    if trimmed.is_empty() { dev.into() } else { trimmed.into() }
 }
 
 fn remove_workspace_force(board: &mut Board, id: WorkspaceId) {
@@ -49,9 +45,14 @@ fn remove_workspace_force(board: &mut Board, id: WorkspaceId) {
     }
 }
 
-pub(super) fn prune_all_remote_workspaces(ws_map: &mut HashMap<PanelKey, WorkspaceId>, board: &mut Board) -> bool {
+pub(super) fn prune_all_remote_workspaces(
+    ws_map: &mut HashMap<PanelKey, WorkspaceId>,
+    ws_owners: &mut HashMap<WorkspaceId, PanelKey>,
+    board: &mut Board,
+) -> bool {
     let mut changed = false;
     ws_map.retain(|_, &mut id| {
+        ws_owners.remove(&id);
         if !board.workspace_holds_nothing(id) {
             if let Some(ws) = board.workspace_mut(id) {
                 ws.transient = false;
@@ -62,19 +63,26 @@ pub(super) fn prune_all_remote_workspaces(ws_map: &mut HashMap<PanelKey, Workspa
         changed = true;
         false
     });
+    ws_owners.clear();
     changed
 }
 
 fn prune_stale_remote_workspaces(
     ws_map: &mut HashMap<PanelKey, WorkspaceId>,
+    ws_owners: &mut HashMap<WorkspaceId, PanelKey>,
     live_ws: &HashSet<PanelKey>,
     board: &mut Board,
 ) -> bool {
     let mut changed = false;
     ws_map.retain(|key, &mut id| {
         if live_ws.contains(key) {
-            return board.workspace(id).is_some();
+            if board.workspace(id).is_some() {
+                return true;
+            }
+            ws_owners.remove(&id);
+            return false;
         }
+        ws_owners.remove(&id);
         if board.workspace_holds_nothing(id) {
             remove_workspace_force(board, id);
             changed = true;
@@ -238,14 +246,9 @@ impl SyncController {
         }
         for ((nid, _), &ws_id) in &self.ws_map {
             if let Some(ws) = b.workspace(ws_id) {
-                self.remembered_ws_positions
-                    .insert((nid.clone(), ws.name.clone()), ws.position);
+                self.board_mode.record_ws_position(nid, &ws.name, ws.position);
             }
         }
-        let anchor_was_active = self
-            .remote_restart_anchor
-            .as_ref()
-            .is_some_and(|anchor| !anchor.pending_restore && b.active_workspace == Some(anchor.local_ws_id));
         let mut changed = self.reap_closed(b);
         let (local_nid, _, _) = cfg.sync.effective_identity();
         self.prune_stale_dismissed(sum);
@@ -300,8 +303,7 @@ impl SyncController {
                 false
             }
         });
-        changed |= prune_stale_remote_workspaces(&mut self.ws_map, &live_ws, b);
-        self.update_restart_anchor_after_reconcile(anchor_was_active, b);
+        changed |= prune_stale_remote_workspaces(&mut self.ws_map, &mut self.ws_owners, &live_ws, b);
         changed |= reorder_remote_workspaces(b, &desired_ws_ids);
 
         let mirror_ids: HashSet<PanelId> = self.panels.values().map(|&(pid, _, _)| pid).collect();
@@ -333,21 +335,6 @@ impl SyncController {
         });
     }
 
-    fn update_restart_anchor_after_reconcile(&mut self, anchor_was_active: bool, b: &Board) {
-        let Some(anchor) = &mut self.remote_restart_anchor else {
-            return;
-        };
-        if anchor_was_active && b.workspace(anchor.local_ws_id).is_none() {
-            anchor.pending_restore = true;
-            anchor.fallback_active = b.active_workspace;
-        } else if !anchor.pending_restore
-            && let Some(((nid, remote_ws_id), _)) = self.ws_map.iter().find(|(_, id)| **id == anchor.local_ws_id)
-            && nid == &anchor.node_id
-        {
-            anchor.workspace_id.clone_from(remote_ws_id);
-        }
-    }
-
     fn resolve_remote_workspace(
         &mut self,
         sum: &SyncBoardSummary,
@@ -366,6 +353,7 @@ impl SyncController {
             ws.transient = true;
         }
         live_ws.insert(ws_key.clone());
+        self.ws_owners.insert(id, ws_key.clone());
         self.ws_map.insert(ws_key, id);
         desired_ws_ids.push(id);
         (id, true)
@@ -422,6 +410,7 @@ impl SyncController {
             .map(|(old_key, &ws_id)| (old_key.clone(), ws_id));
         if let Some((old_key, id)) = retiring_match {
             self.ws_map.remove(&old_key);
+            self.ws_owners.insert(id, ws_key.clone());
             self.ws_map.insert(ws_key, id);
             if let Some(ws) = b.workspace_mut(id) {
                 ws.color_idx = target_color;
@@ -434,11 +423,7 @@ impl SyncController {
             return (id, true);
         }
 
-        let create_pos = target_pos.or_else(|| {
-            self.remembered_ws_positions
-                .get(&(rw.node_id.clone(), target_name.clone()))
-                .copied()
-        });
+        let create_pos = target_pos.or_else(|| self.board_mode.remembered_ws_position(&rw.node_id, &target_name));
         let id = match create_pos {
             Some(pos) => b.create_workspace_at(&target_name, pos),
             None => b.create_workspace(&target_name),
@@ -448,6 +433,7 @@ impl SyncController {
             ws.layout = None;
             ws.transient = true;
         }
+        self.ws_owners.insert(id, ws_key.clone());
         self.ws_map.insert(ws_key, id);
         (id, true)
     }

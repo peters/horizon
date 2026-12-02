@@ -22,16 +22,18 @@ impl HorizonApp {
     }
 
     pub(super) fn create_workspace_visible(&mut self, ctx: &Context, name: &str) -> WorkspaceId {
-        let workspace_count_before = self.board.workspaces.len();
+        let switched_to_local = self.switch_to_local_for_created_workspace(ctx);
+        let workspace_count_before = self.visible_board_workspace_count();
         let workspace_id = self.board.create_workspace(name);
-        self.reveal_initial_workspace(ctx, workspace_id, workspace_count_before);
+        self.reveal_created_workspace(ctx, workspace_id, workspace_count_before, switched_to_local);
         workspace_id
     }
 
     pub(super) fn create_workspace_at_visible(&mut self, ctx: &Context, name: &str, position: [f32; 2]) -> WorkspaceId {
-        let workspace_count_before = self.board.workspaces.len();
+        let switched_to_local = self.switch_to_local_for_created_workspace(ctx);
+        let workspace_count_before = self.visible_board_workspace_count();
         let workspace_id = self.board.create_workspace_at(name, position);
-        self.reveal_initial_workspace(ctx, workspace_id, workspace_count_before);
+        self.reveal_created_workspace(ctx, workspace_id, workspace_count_before, switched_to_local);
         workspace_id
     }
 
@@ -43,7 +45,9 @@ impl HorizonApp {
         if let Some(workspace_id) = self
             .board
             .active_workspace
-            .filter(|workspace_id| !self.workspace_is_detached(*workspace_id))
+            .filter(|workspace_id| {
+                !self.workspace_is_detached(*workspace_id) && self.is_workspace_visible_in_board_mode(*workspace_id)
+            })
             .or_else(|| self.leftmost_workspace_id())
             && let Some((pos, size)) = self.workspace_focus_frame(workspace_id)
         {
@@ -117,7 +121,9 @@ impl HorizonApp {
             .and_then(|panel_id| self.board.panel_workspace_id(panel_id))
             .or(self.board.active_workspace);
         preferred_workspace
-            .filter(|workspace_id| !self.workspace_is_detached(*workspace_id))
+            .filter(|workspace_id| {
+                !self.workspace_is_detached(*workspace_id) && self.is_workspace_visible_in_board_mode(*workspace_id)
+            })
             .and_then(|workspace_id| {
                 self.visible_workspace_screen_center(ctx, workspace_id)
                     .map(|screen_center| (workspace_id, screen_center))
@@ -126,7 +132,10 @@ impl HorizonApp {
                 self.board
                     .workspaces
                     .iter()
-                    .filter(|workspace| !self.workspace_is_detached(workspace.id))
+                    .filter(|workspace| {
+                        !self.workspace_is_detached(workspace.id)
+                            && self.is_workspace_visible_in_board_mode(workspace.id)
+                    })
                     .find_map(|workspace| {
                         self.visible_workspace_screen_center(ctx, workspace.id)
                             .map(|screen_center| (workspace.id, screen_center))
@@ -338,6 +347,30 @@ impl HorizonApp {
         true
     }
 
+    fn visible_board_workspace_count(&self) -> usize {
+        self.board
+            .workspaces
+            .iter()
+            .filter(|workspace| self.is_workspace_visible_in_board_mode(workspace.id))
+            .count()
+    }
+
+    fn reveal_created_workspace(
+        &mut self,
+        ctx: &Context,
+        workspace_id: WorkspaceId,
+        workspace_count_before: usize,
+        switched_to_local: bool,
+    ) {
+        if switched_to_local || workspace_count_before == 0 {
+            self.board.focus_workspace(workspace_id);
+            if let Some((pos, size)) = self.workspace_focus_frame(workspace_id) {
+                self.pan_to_canvas_pos_aligned(ctx, pos, size, true);
+            }
+            self.capture_current_board_mode_view();
+        }
+    }
+
     fn reveal_initial_workspace(&mut self, ctx: &Context, workspace_id: WorkspaceId, workspace_count_before: usize) {
         if workspace_count_before != 0 {
             return;
@@ -352,7 +385,9 @@ impl HorizonApp {
     fn active_attached_workspace_id(&self) -> Option<WorkspaceId> {
         self.board
             .active_workspace
-            .filter(|workspace_id| !self.workspace_is_detached(*workspace_id))
+            .filter(|workspace_id| {
+                !self.workspace_is_detached(*workspace_id) && self.is_workspace_visible_in_board_mode(*workspace_id)
+            })
             .or_else(|| self.leftmost_workspace_id())
     }
 
