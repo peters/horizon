@@ -306,6 +306,7 @@ impl HorizonApp {
     }
 
     fn finish_panel_restart(&mut self, panel_id: PanelId) {
+        let _timing = crate::desktop_profile::operation("restart_panel");
         if let Err(error) = self.board.restart_panel_presynced(panel_id) {
             tracing::error!(panel_id = panel_id.0, %error, "failed to restart panel");
         } else {

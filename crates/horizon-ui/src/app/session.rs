@@ -487,6 +487,7 @@ impl HorizonApp {
     }
 
     fn restore_startup_runtime_state(&mut self, runtime_state: &horizon_core::RuntimeState) {
+        let mut checkpoint = Instant::now();
         self.reset_native_file_input();
         self.browser_create_host.io.replace_board();
         self.attention.reset_board();
@@ -505,6 +506,7 @@ impl HorizonApp {
         // delete queued before the restore removes nothing.
         self.keep_restored_transcripts();
         self.startup_selection_restored = runtime_state_selection_was_restored(&self.board, &runtime_state);
+        crate::desktop_profile::checkpoint(&mut checkpoint, "restore_board");
     }
 
     pub(super) fn refresh_active_session_lease(&mut self) {

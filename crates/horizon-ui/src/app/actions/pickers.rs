@@ -123,8 +123,10 @@ impl HorizonApp {
         let popup_id = Id::unique("canvas_preset_picker");
         let canvas_rect = self.canvas_rect(ctx);
         let screen_pos = self.canvas_to_screen(canvas_rect, Pos2::new(canvas_pos[0], canvas_pos[1]));
-        let (popup_rect, selected_action) =
-            self.show_preset_picker_popup(ctx, popup_id, screen_pos, target_workspace, canvas_pos);
+        let (popup_rect, selected_action) = {
+            let _timing = crate::desktop_profile::menu("preset_picker");
+            self.show_preset_picker_popup(ctx, popup_id, screen_pos, target_workspace, canvas_pos)
+        };
 
         if let Some(action) = selected_action {
             self.pending_preset_pick = None;

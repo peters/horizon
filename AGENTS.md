@@ -443,6 +443,8 @@ Multi-machine validation (e.g. macOS/Metal on one box, Linux/CUDA on another) is
 
 ### Performance Profiling
 
+- On a workstation with desktop profiling enabled, read the recent UI stalls with `python3 scripts/ui-stalls.py`. Use `--follow` to observe the live window during development and `--file` to select one capture. Keep workstation traces private. See [the desktop profile procedure](docs/testing/procedures/desktop-latency-profile.md).
+
 - Prefer repeatable workloads over ad-hoc observation: profile idle, panning, mouse-move, resize, and scroll as separate cases instead of treating "high CPU" as one bucket
 - Start with `cargo build --profile profiling --features trace-profiling`, then use `HORIZON_TRACE_SPANS=1 RUST_LOG=info target/profiling/horizon` or `scripts/profile.sh <seconds>`; the script already falls back to traced spans when `perf` is blocked
 - Keep before/after comparisons workload-matched: same board layout, same interaction script, same binary profile, same tracing mode, and the same isolated runtime state (`HOME`, config, and session inputs)

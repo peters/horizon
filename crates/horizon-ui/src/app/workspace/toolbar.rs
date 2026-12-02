@@ -113,6 +113,7 @@ pub(super) fn show_workspace_context_menu(
     let shown = egui::Popup::context_menu(response)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
+            let _timing = crate::desktop_profile::menu("workspace");
             ui.set_min_width(160.0);
             ui.label(egui::RichText::new("Workspace").size(11.0).color(theme::FG_DIM()));
             if ui

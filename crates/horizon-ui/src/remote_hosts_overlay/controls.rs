@@ -153,6 +153,7 @@ pub(super) fn render_row_menu(
     };
     let popup = Popup::context_menu(row).open_memory(open).width(ROW_MENU_WIDTH);
     show_card_popup(ui, popup, row.layer_id, |ui| {
+        let _timing = crate::desktop_profile::menu("remote_host");
         let mut picked = None;
         for choice in RowMenuChoice::choices(is_registered_machine) {
             if matches!(

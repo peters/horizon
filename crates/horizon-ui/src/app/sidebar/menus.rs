@@ -22,6 +22,7 @@ impl HorizonApp {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         let popup_layer = egui::LayerId::new(egui::Order::Tooltip, popup.get_id());
         let shown = popup.show(|ui| {
+            let _timing = crate::desktop_profile::menu("sidebar_workspace");
             ui.set_min_width(160.0);
             ui.label(egui::RichText::new("Arrange Panels").size(11.0).color(theme::FG_DIM()));
             if ui
@@ -125,6 +126,7 @@ impl HorizonApp {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         let popup_layer = egui::LayerId::new(egui::Order::Tooltip, popup.get_id());
         let shown = popup.show(|ui| {
+            let _timing = crate::desktop_profile::menu("sidebar_panel");
             ui.set_min_width(160.0);
             if let Some(destination) = self.show_workspace_destination(ui, response, panel_id, workspace.id) {
                 self.board.assign_panel_to_workspace(panel_id, destination);
