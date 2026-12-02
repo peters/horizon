@@ -201,7 +201,7 @@ impl HorizonApp {
     }
 
     #[profiling::function]
-    fn poll_config_reload(&mut self) {
+    pub(super) fn poll_config_reload(&mut self) {
         // Skip while settings editor is open (it manages its own save/reload).
         if self.settings.is_some() {
             return;

@@ -400,6 +400,32 @@ impl HorizonApp {
         }
     }
 
+    /// Claims fresh window-wake requests on a background worker and answers each
+    /// with [`KEEP_RUNNING_OFF`] because a headless home owns no window to show.
+    pub(in crate::app) fn poll_headless_window_wake(&mut self, ctx: &Context, check_disk: bool) {
+        if !self.holds_session_lease() {
+            return;
+        }
+        let home_root = self.session_store.home().root().to_path_buf();
+        if check_disk {
+            self.window_wake.request_claim(home_root.clone(), ctx.clone());
+        }
+        for request in self.window_wake.poll_claimed() {
+            let reason = if self.shutdown_progress.is_some() || self.pending_session_switch.is_some() {
+                WINDOW_BUSY
+            } else {
+                KEEP_RUNNING_OFF
+            };
+            self.window_wake.send_answer(
+                home_root.clone(),
+                request,
+                Answer::Refused {
+                    reason: reason.to_owned(),
+                },
+            );
+        }
+    }
+
     /// Opens the over-window confirmation modal for closing all panels in a
     /// workspace. Empty workspaces need no confirmation.
     pub(in crate::app) fn request_close_workspace_panels(&mut self, workspace_id: WorkspaceId) {

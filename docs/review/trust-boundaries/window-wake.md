@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/window_wake.rs,crates/horizon-ui/src/app/keep_running.rs,crates/horizon-ui/src/app/device_request_pump.rs,crates/horizon-ui/src/main.rs"
+applyTo: "crates/horizon-core/src/window_wake.rs,crates/horizon-ui/src/app/keep_running.rs,crates/horizon-ui/src/app/device_request_pump.rs,crates/horizon-ui/src/app/headless.rs,crates/horizon-ui/src/app/headless/**,crates/horizon-ui/src/main.rs"
 ---
 
 # Trust boundary of window wake requests
@@ -54,7 +54,10 @@ see or write the folder.
    not hide and does not claim wake requests; if a lease write or heartbeat
    fails, `holds_session_lease` becomes `false` until a later write succeeds. A
    visible window configured with `Quit` answers `Answer::Refused`
-   (`KEEP_RUNNING_OFF`) so the caller opens its own window.
+   (`KEEP_RUNNING_OFF`) so the caller opens its own window. A headless home
+   runner (`crates/horizon-ui/src/app/headless.rs`) owns no window and answers
+   `Answer::Refused` (`KEEP_RUNNING_OFF`, or `WINDOW_BUSY` during shutdown or a
+   session switch).
 6. **No wake directory I/O on the UI thread.** `has_pending` runs on the
    `DeviceRequestBridge` watcher thread and notifies the UI thread with an
    atomic flag; `claim`, `answer` and `prune` run on the background

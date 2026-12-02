@@ -4,6 +4,8 @@ use horizon_core::{DetachedWorkspaceState, RuntimeState};
 
 use super::{HorizonApp, SLOW_OPERATION_WARN_THRESHOLD};
 
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
+
 impl HorizonApp {
     pub(super) fn save_recovered_startup_runtime_state(&self, runtime_state: &RuntimeState) -> Result<(), String> {
         let Some(active_session) = self.active_session.as_ref().filter(|session| session.persistent) else {
@@ -18,8 +20,12 @@ impl HorizonApp {
         self.runtime_dirty_since.get_or_insert_with(Instant::now);
     }
 
+    pub(super) fn remaining_runtime_save_debounce(&self, now: Instant) -> Option<Duration> {
+        self.runtime_dirty_since
+            .map(|since| SAVE_DEBOUNCE.saturating_sub(now.saturating_duration_since(since)))
+    }
+
     pub(super) fn flush_runtime_if_dirty(&mut self) {
-        const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
         if let Some(since) = self.runtime_dirty_since
             && since.elapsed() >= SAVE_DEBOUNCE
         {

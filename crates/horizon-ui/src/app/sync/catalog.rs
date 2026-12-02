@@ -120,7 +120,7 @@ impl HorizonApp {
         (h.finish(), planned)
     }
 
-    pub(super) fn next_sync_catalog(&mut self) -> Option<SyncNodeCatalog> {
+    pub(in crate::app) fn next_sync_catalog(&mut self) -> Option<SyncNodeCatalog> {
         let (fp, planned) = self.plan_sync_catalog();
         if self.sync.cursors.1 == Some(fp) {
             return None;
