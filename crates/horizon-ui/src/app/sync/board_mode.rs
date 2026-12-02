@@ -236,7 +236,15 @@ impl HorizonApp {
         }
     }
 
-    pub(super) fn capture_current_board_mode_view(&mut self) {
+    pub(in crate::app) fn switch_to_local_for_created_workspace(&mut self, ctx: &Context) -> bool {
+        if self.sync.is_local_board_mode() {
+            return false;
+        }
+        self.switch_board_view_mode(ctx, BoardViewMode::Local);
+        true
+    }
+
+    pub(in crate::app) fn capture_current_board_mode_view(&mut self) {
         match self.sync.board_mode.mode.clone() {
             BoardViewMode::Local => {
                 let active_workspace = self

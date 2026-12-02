@@ -144,3 +144,71 @@ fn home_vs_local_board_mode_isolates_workspaces_and_preserves_local_state() {
     assert!(!app.is_workspace_visible_in_board_mode(local_ws));
     assert_eq!(app.board.active_workspace, Some(mike_ws));
 }
+
+#[test]
+fn creating_local_workspace_in_home_mode_switches_to_local_and_stays_visible() {
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    attach_stub_subscriber(&mut app, &tmp, "sync09-create-ws");
+    let wake = app.output_wake.clone();
+    let make_sum = |rev: u64| SyncBoardSummary {
+        store_id: "s1".into(),
+        board_rev: rev,
+        nodes: vec![mk_node("rig-home", "Home Studio", true)],
+        workspaces: vec![mk_ws("rig-home", "w-mike", "Mike", 0, [0.0, 0.0], 3)],
+        panels: vec![mk_panel(
+            ("rig-home", "w-mike", "p-tick"),
+            "ticker",
+            SyncPanelKind::Shell,
+            0,
+            ([20.0, 60.0], [520.0, 340.0]),
+        )],
+    };
+
+    let sum1 = make_sum(1);
+    assert!(app.sync.reconcile(&app.template_config, &sum1, &mut app.board, &wake));
+    app.sync.cached_summary = Some(sum1.clone());
+    app.sync_board_mode_after_reconcile(&ctx, "dev-away", &sum1);
+    let mike_ws = *app
+        .sync
+        .ws_map
+        .get(&("rig-home".into(), "w-mike".into()))
+        .expect("mike ws");
+    assert_eq!(app.board_view_mode(), &BoardViewMode::RemoteNode("rig-home".into()));
+
+    // 1. Creating a local workspace via sidebar/create_workspace_visible switches to Local and stays visible.
+    let ws1 = app.create_workspace_visible(&ctx, "Scratch");
+    assert_eq!(app.board_view_mode(), &BoardViewMode::Local);
+    assert!(app.is_workspace_visible_in_board_mode(ws1));
+    assert!(!app.is_workspace_visible_in_board_mode(mike_ws));
+    assert_eq!(app.board.active_workspace, Some(ws1));
+
+    let sum2 = make_sum(2);
+    let _ = app.sync.reconcile(&app.template_config, &sum2, &mut app.board, &wake);
+    app.sync.cached_summary = Some(sum2.clone());
+    app.sync_board_mode_after_reconcile(&ctx, "dev-away", &sum2);
+    assert_eq!(
+        app.board_view_mode(),
+        &BoardViewMode::Local,
+        "summary poll must not yank newly created local workspace back to Home"
+    );
+    assert_eq!(app.board.active_workspace, Some(ws1));
+    assert!(app.is_workspace_visible_in_board_mode(ws1));
+
+    // 2. Switching back to Home restores Mike, and create_workspace_at_visible switches to Local cleanly too.
+    app.switch_board_view_mode(&ctx, BoardViewMode::RemoteNode("rig-home".into()));
+    assert_eq!(app.board_view_mode(), &BoardViewMode::RemoteNode("rig-home".into()));
+    assert_eq!(app.board.active_workspace, Some(mike_ws));
+
+    let ws2 = app.create_workspace_at_visible(&ctx, "Canvas Local", [600.0, 200.0]);
+    assert_eq!(app.board_view_mode(), &BoardViewMode::Local);
+    assert!(app.is_workspace_visible_in_board_mode(ws2));
+    assert_eq!(app.board.active_workspace, Some(ws2));
+
+    let sum3 = make_sum(3);
+    let _ = app.sync.reconcile(&app.template_config, &sum3, &mut app.board, &wake);
+    app.sync.cached_summary = Some(sum3.clone());
+    app.sync_board_mode_after_reconcile(&ctx, "dev-away", &sum3);
+    assert_eq!(app.board_view_mode(), &BoardViewMode::Local);
+    assert_eq!(app.board.active_workspace, Some(ws2));
+}

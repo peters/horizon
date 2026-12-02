@@ -22,16 +22,18 @@ impl HorizonApp {
     }
 
     pub(super) fn create_workspace_visible(&mut self, ctx: &Context, name: &str) -> WorkspaceId {
-        let workspace_count_before = self.board.workspaces.len();
+        let switched_to_local = self.switch_to_local_for_created_workspace(ctx);
+        let workspace_count_before = self.visible_board_workspace_count();
         let workspace_id = self.board.create_workspace(name);
-        self.reveal_initial_workspace(ctx, workspace_id, workspace_count_before);
+        self.reveal_created_workspace(ctx, workspace_id, workspace_count_before, switched_to_local);
         workspace_id
     }
 
     pub(super) fn create_workspace_at_visible(&mut self, ctx: &Context, name: &str, position: [f32; 2]) -> WorkspaceId {
-        let workspace_count_before = self.board.workspaces.len();
+        let switched_to_local = self.switch_to_local_for_created_workspace(ctx);
+        let workspace_count_before = self.visible_board_workspace_count();
         let workspace_id = self.board.create_workspace_at(name, position);
-        self.reveal_initial_workspace(ctx, workspace_id, workspace_count_before);
+        self.reveal_created_workspace(ctx, workspace_id, workspace_count_before, switched_to_local);
         workspace_id
     }
 
@@ -343,6 +345,30 @@ impl HorizonApp {
         self.canvas_view.set_pan_offset([pan_offset.x, pan_offset.y]);
         self.mark_runtime_dirty();
         true
+    }
+
+    fn visible_board_workspace_count(&self) -> usize {
+        self.board
+            .workspaces
+            .iter()
+            .filter(|workspace| self.is_workspace_visible_in_board_mode(workspace.id))
+            .count()
+    }
+
+    fn reveal_created_workspace(
+        &mut self,
+        ctx: &Context,
+        workspace_id: WorkspaceId,
+        workspace_count_before: usize,
+        switched_to_local: bool,
+    ) {
+        if switched_to_local || workspace_count_before == 0 {
+            self.board.focus_workspace(workspace_id);
+            if let Some((pos, size)) = self.workspace_focus_frame(workspace_id) {
+                self.pan_to_canvas_pos_aligned(ctx, pos, size, true);
+            }
+            self.capture_current_board_mode_view();
+        }
     }
 
     fn reveal_initial_workspace(&mut self, ctx: &Context, workspace_id: WorkspaceId, workspace_count_before: usize) {

@@ -427,6 +427,14 @@ pointer near the target, move it with `mousemove_relative`, then click.
    Result: The away candidate shows the home board again and keeps `Local Notes`
    saved on disk.
 
+4. While the home board shows, select `+` in the sidebar to make a new
+   workspace.
+
+   Result: Horizon switches to **Local**, shows the new local workspace in the
+   sidebar and on the canvas, and keeps **Local** selected across sync updates.
+   Selecting the home name in the toolbar board switch shows the home board
+   again.
+
 ## 7. Pass criteria
 
 - Each task gives its result on the recorded candidate.
