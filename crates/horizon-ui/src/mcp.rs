@@ -11,6 +11,7 @@ use horizon_core::browser::manifest::{
     device::{self, DevicePanelInput, Operation, Outcome},
     live_host::{self, LiveHostResolution, PANEL_ACTOR_ENV},
     machine::{self, MachineOperation, MachineOutcome},
+    profile::{self, BrowserProfileOperation, BrowserProfileOutcome},
 };
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt as _,
@@ -172,6 +173,17 @@ impl HorizonMcpServer {
     )]
     async fn machine(&self, Parameters(input): Parameters<MachineOperation>) -> Result<Json<MachineOutcome>, String> {
         dispatch_machine_for(&self.caller, input).await.map(Json)
+    }
+
+    #[tool(
+        name = "browser_profile",
+        description = "Inspect, clear, or delete the stored session state (cookies, site storage, caches, and sign-ins) of local Horizon browser profiles under <horizon_home>/browser-profiles. Operations: list, clear(profile_id,backend?), delete(profile_id). Clear removes cookies, storage, and sign-in state inside the profile (for one backend: chromium, firefox, or safari, or all backends when omitted) while keeping the empty private profile directory intact. Delete permanently removes the entire profile directory. When a single live Horizon host runs in this Horizon home (or the caller runs inside a Horizon panel), requests route to the live host (live_host_notified: true) and clear/delete refuse with profile_in_use if any open browser panel or pending teardown uses that profile; close the panel(s) first with browser_close. When zero Horizon hosts run, list, clear, and delete execute directly against the profile root (live_host_notified: false). When multiple Horizon windows run for an external caller, clear and delete refuse with ambiguous_host so an open panel in another window is never corrupted; list still succeeds. Symlinks and path traversal are refused with typed codes."
+    )]
+    async fn browser_profile(
+        &self,
+        Parameters(input): Parameters<BrowserProfileOperation>,
+    ) -> Result<Json<BrowserProfileOutcome>, String> {
+        dispatch_browser_profile_for(&self.caller, input).await.map(Json)
     }
 }
 
@@ -504,6 +516,131 @@ impl Drop for PendingMachineRequest {
     }
 }
 
+async fn dispatch_browser_profile_for(
+    caller: &McpCallerIdentity,
+    operation: BrowserProfileOperation,
+) -> Result<BrowserProfileOutcome, String> {
+    dispatch_browser_profile_for_at(None, caller, operation, HOST_REQUEST_TIMEOUT, HOST_RESPONSE_HEADROOM).await
+}
+
+pub(crate) async fn dispatch_browser_profile_for_at(
+    root: Option<&Path>,
+    caller: &McpCallerIdentity,
+    operation: BrowserProfileOperation,
+    request_timeout: Duration,
+    response_headroom: Duration,
+) -> Result<BrowserProfileOutcome, String> {
+    let op_name = operation.operation_name();
+    if let Err(reason) = operation.validate() {
+        return Ok(BrowserProfileOutcome::failed(op_name, "invalid_input", reason, false));
+    }
+
+    let profile_root = root.map_or_else(
+        || profile::default_profile_root(&horizon_core::HorizonHome::resolve()),
+        |dir| profile::default_profile_root(&horizon_core::HorizonHome::from_root(dir.to_path_buf())),
+    );
+
+    let (actor, host) = match caller.resolve_at(root) {
+        Ok(resolved) => resolved,
+        Err(CallerResolutionError::MissingInjectedHost) => {
+            return Ok(BrowserProfileOutcome::failed(
+                op_name,
+                "host_identity_missing",
+                "browser_profile requires HORIZON_BROWSER_HOST_INSTANCE when a Horizon panel actor is set",
+                false,
+            ));
+        }
+        Err(CallerResolutionError::NoRunningHost) => {
+            return tokio::task::spawn_blocking(move || {
+                profile::execute_profile_operation(
+                    &profile_root,
+                    &operation,
+                    &std::collections::BTreeSet::new(),
+                    false,
+                    false,
+                )
+            })
+            .await
+            .map_err(|error| error.to_string());
+        }
+        Err(CallerResolutionError::MultipleRunningHosts) => {
+            if operation.is_mutating() {
+                return Ok(BrowserProfileOutcome::failed(
+                    op_name,
+                    "ambiguous_host",
+                    "Multiple Horizon windows are running in this Horizon home; launch the agent inside the target Horizon window to clear or delete a browser profile",
+                    false,
+                ));
+            }
+            return tokio::task::spawn_blocking(move || {
+                profile::execute_profile_operation(
+                    &profile_root,
+                    &operation,
+                    &std::collections::BTreeSet::new(),
+                    false,
+                    false,
+                )
+            })
+            .await
+            .map_err(|error| error.to_string());
+        }
+    };
+
+    let identity = AgentIdentity::new(&actor, Some(&host));
+    let request = match root {
+        Some(root) => profile::enqueue_at(root, identity, operation, request_timeout),
+        None => profile::enqueue(identity, operation, request_timeout),
+    }
+    .map_err(|error| error.to_string())?;
+    let pending = PendingBrowserProfileRequest {
+        root: root.map(Path::to_path_buf),
+        request,
+    };
+    let deadline = Instant::now() + request_timeout + response_headroom;
+    loop {
+        let result = match pending.root.as_deref() {
+            Some(root) => profile::take_result_at(root, &pending.request),
+            None => profile::take_result(&pending.request),
+        }
+        .map_err(|error| error.to_string())?;
+        if let Some(result) = result {
+            return Ok(result);
+        }
+        if Instant::now() >= deadline {
+            pending.cancel().map_err(|error| error.to_string())?;
+            return Ok(BrowserProfileOutcome::failed(
+                op_name,
+                "host_timeout",
+                "The Horizon host did not answer within 15 seconds. Run browser_profile list before retrying a mutation; it may have completed.",
+                false,
+            ));
+        }
+        tokio::time::sleep(HOST_POLL_INTERVAL).await;
+    }
+}
+
+struct PendingBrowserProfileRequest {
+    root: Option<std::path::PathBuf>,
+    request: profile::Request,
+}
+
+impl PendingBrowserProfileRequest {
+    fn cancel(&self) -> std::io::Result<()> {
+        match self.root.as_deref() {
+            Some(root) => profile::cancel_at(root, &self.request),
+            None => profile::cancel(&self.request),
+        }
+    }
+}
+
+impl Drop for PendingBrowserProfileRequest {
+    fn drop(&mut self) {
+        if let Err(error) = self.cancel() {
+            tracing::warn!(%error, "could not remove pending browser_profile request");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,6 +661,7 @@ mod tests {
         "browser_network_watch",
         "browser_orientation",
         "browser_panel",
+        "browser_profile",
         "browser_provider_devices",
         "browser_provider_usage",
         "browser_query",
@@ -579,7 +717,10 @@ mod tests {
             .map(|tool| tool.name.into_owned())
             .collect();
         horizon_tools.sort();
-        assert_eq!(horizon_tools, vec!["cast", "device_panel", "machine"]);
+        assert_eq!(
+            horizon_tools,
+            vec!["browser_profile", "cast", "device_panel", "machine"]
+        );
         let schemas = serde_json::to_string(&server.horizon_router.list_all()).unwrap_or_default();
         assert!(!schemas.contains("browser_ws"));
         assert!(!schemas.contains("manifest_path"));
@@ -900,5 +1041,99 @@ mod tests {
         assert!(live_set.ok && live_set.live_host_notified);
         assert_eq!(live_set.machines.as_ref().map(Vec::len), Some(1));
         drop(lease);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn browser_profile_dispatch_covers_offline_live_host_and_multi_host_guards() {
+        let root = tempfile::tempdir().expect("isolated root");
+        let caller = McpCallerIdentity::from_env_values(None, None, None, "prof1");
+        let p_dir = horizon_core::HorizonHome::from_root(root.path().to_path_buf()).browser_profile_dir("p1");
+        std::fs::create_dir_all(p_dir.join("chromium")).expect("chromium dir");
+        std::fs::write(p_dir.join("chromium/Cookies"), b"secret-cookie").expect("cookies");
+
+        // Zero running hosts -> executes directly against profile root.
+        let listed = dispatch_browser_profile_for_at(
+            Some(root.path()),
+            &caller,
+            BrowserProfileOperation::List,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("list");
+        assert!(listed.ok && !listed.live_host_notified);
+        assert_eq!(listed.profiles.as_ref().map(Vec::len), Some(1));
+
+        let cleared = dispatch_browser_profile_for_at(
+            Some(root.path()),
+            &caller,
+            BrowserProfileOperation::Clear {
+                profile_id: "p1".into(),
+                backend: None,
+            },
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("clear");
+        assert!(cleared.ok && !cleared.live_host_notified);
+        assert!(p_dir.is_dir() && !p_dir.join("chromium").exists());
+
+        // Two live hosts -> refuses mutating delete with ambiguous_host while list succeeds.
+        let lease_one = live_host::LiveHostLease::acquire_at(root.path(), "host-one").expect("lease one");
+        let lease_two = live_host::LiveHostLease::acquire_at(root.path(), "host-two").expect("lease two");
+        let ambiguous = dispatch_browser_profile_for_at(
+            Some(root.path()),
+            &caller,
+            BrowserProfileOperation::Delete {
+                profile_id: "p1".into(),
+            },
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("ambiguous delete");
+        assert!(!ambiguous.ok);
+        assert_eq!(ambiguous.code.as_deref(), Some("ambiguous_host"));
+        assert!(p_dir.exists());
+        drop(lease_two);
+
+        // Single live host -> routes through queue and deletes profile.
+        let root_path = root.path().to_path_buf();
+        let responder = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let requests = profile::claim_at(&root_path, "host-one").expect("claim");
+                if let Some(req) = requests.first() {
+                    let outcome = profile::execute_profile_operation(
+                        &root_path.join("browser-profiles"),
+                        &req.operation,
+                        &std::collections::BTreeSet::new(),
+                        false,
+                        true,
+                    );
+                    profile::complete_at(&root_path, req, outcome).expect("complete");
+                    return;
+                }
+                assert!(Instant::now() < deadline, "no browser_profile request reached host-one");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let deleted = dispatch_browser_profile_for_at(
+            Some(root.path()),
+            &caller,
+            BrowserProfileOperation::Delete {
+                profile_id: "p1".into(),
+            },
+            Duration::from_secs(2),
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("live delete");
+        responder.join().expect("responder joined");
+        assert!(deleted.ok && deleted.live_host_notified);
+        assert!(!p_dir.exists());
+        drop(lease_one);
     }
 }

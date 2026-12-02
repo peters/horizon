@@ -53,6 +53,7 @@ impl HorizonApp {
         self.retire_starting_browser_creates();
         self.refuse_claimed_device_requests();
         self.refuse_claimed_machine_requests();
+        self.refuse_claimed_browser_profile_requests();
         #[cfg(target_os = "linux")]
         self.refuse_claimed_cast_requests();
     }

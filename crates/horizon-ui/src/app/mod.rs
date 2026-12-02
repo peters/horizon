@@ -12,6 +12,7 @@ mod browser_duplicate;
 mod browser_file_chooser;
 mod browser_host_io;
 mod browser_manifest_stamp;
+mod browser_profile_requests;
 mod browser_provider_catalog;
 mod browser_provider_usage;
 mod browser_recovery;
@@ -259,6 +260,8 @@ pub struct HorizonApp {
     pub(in crate::app) device_claim: device_requests::claim::DeviceClaimState,
     /// Claimed `machine` MCP requests, background catalog/file jobs, and pending answers.
     pub(in crate::app) machine_claim: machine_requests::MachineClaimState,
+    /// Claimed `browser_profile` MCP requests, background profile jobs, and pending answers.
+    pub(in crate::app) browser_profile_claim: browser_profile_requests::BrowserProfileClaimState,
     canvas_grid_cache: CanvasGridCache,
     canvas_backdrop_cache: canvas_backdrop::BackdropCache,
     frame_stats: FrameStats,
