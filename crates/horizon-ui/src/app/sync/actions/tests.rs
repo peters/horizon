@@ -15,7 +15,7 @@ use horizon_core::{
     SshConnection,
 };
 
-use super::fit_lease::FIT_LEASE_TTL;
+use super::fit_lease::{FIT_LEASE_RENEW_INTERVAL, FIT_LEASE_TTL};
 use crate::app::test_support::test_app;
 
 fn sample_registered_host(name: &str) -> RemoteHost {
@@ -155,6 +155,62 @@ fn home_executes_open_machine_panel_for_registered_machine_and_rejects_unknown()
     app.board.shutdown_terminal_panels();
 }
 
+fn term_size(app: &crate::app::HorizonApp, pid: horizon_core::PanelId) -> Option<(u16, u16)> {
+    app.board
+        .panel(pid)
+        .and_then(|p| p.terminal())
+        .map(|t| (t.rows(), t.cols()))
+}
+
+fn mk_sub(tmp: &tempfile::TempDir, db: &str, role: SyncDeviceRole) -> SyncSubscriber {
+    let auth = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
+    let cfg = SyncSubscriberConfig::new(
+        "ws://127.0.0.1:9/sync",
+        auth,
+        tmp.path().join(db),
+        "away-1",
+        "Away",
+        role,
+    );
+    SyncSubscriber::start(cfg).expect("sub")
+}
+
+fn setup_away_fit_mirror(
+    db_name: &str,
+) -> (
+    Context,
+    tempfile::TempDir,
+    crate::app::HorizonApp,
+    horizon_core::PanelId,
+) {
+    let ctx = Context::default();
+    ctx.begin_pass(egui::RawInput::default());
+    let mut init_out = ctx.end_pass();
+    init_out.textures_delta.clear();
+    let (tmp, mut app) = test_app();
+    app.sync.pub_sub.1 = Some(mk_sub(&tmp, db_name, SyncDeviceRole::Full));
+    let mut node = SyncNodeSummary::default();
+    (node.node_id, node.display_name, node.online) = ("home-node".into(), "Home".into(), true);
+    let mut rws = SyncWorkspaceSummary::default();
+    (rws.node_id, rws.workspace_id, rws.name) = ("home-node".into(), "ws-home".into(), "Work".into());
+    let mut rpn = SyncPanelSummary::default();
+    (rpn.node_id, rpn.workspace_id, rpn.panel_id, rpn.name) =
+        ("home-node".into(), "ws-home".into(), "p-home".into(), "Shell".into());
+    rpn.kind = SyncPanelKind::Shell as i32;
+    let sum = SyncBoardSummary {
+        store_id: "store-1".into(),
+        board_rev: 1,
+        nodes: vec![node],
+        workspaces: vec![rws],
+        panels: vec![rpn],
+        machines: Vec::new(),
+    };
+    let wake = app.output_wake.clone();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    let mirror_pid = app.board.panels[0].id;
+    (ctx, tmp, app, mirror_pid)
+}
+
 #[test]
 fn home_fit_panel_lease_resizes_restores_on_release_and_expires_after_ttl() {
     let (_tmp, mut app) = test_app();
@@ -186,13 +242,7 @@ fn home_fit_panel_lease_resizes_restores_on_release_and_expires_after_ttl() {
     );
     assert_eq!(oc, SyncInputOutcome::Delivered);
     assert!(app.sync.has_active_home_fit_lease(pid));
-    assert_eq!(
-        app.board
-            .panel(pid)
-            .and_then(|p| p.terminal())
-            .map(|t| (t.rows(), t.cols())),
-        Some((42, 132))
-    );
+    assert_eq!(term_size(&app, pid), Some((42, 132)));
 
     // Second fit update preserves original (24, 80).
     let (oc, _) = app.exec_fit_panel(
@@ -206,13 +256,11 @@ fn home_fit_panel_lease_resizes_restores_on_release_and_expires_after_ttl() {
         t0 + Duration::from_secs(5),
     );
     assert_eq!(oc, SyncInputOutcome::Delivered);
-    assert_eq!(
-        app.board
-            .panel(pid)
-            .and_then(|p| p.terminal())
-            .map(|t| (t.rows(), t.cols())),
-        Some((36, 100))
-    );
+    assert_eq!(term_size(&app, pid), Some((36, 100)));
+
+    // Local resize-commit while a home fit lease is active must not override the leased grid.
+    assert!(!app.commit_local_terminal_resize(pid, 24, 80, 8, 17));
+    assert_eq!(term_size(&app, pid), Some((36, 100)));
 
     // Release restores original (24, 80).
     let (oc, _) = app.exec_fit_panel(
@@ -227,13 +275,7 @@ fn home_fit_panel_lease_resizes_restores_on_release_and_expires_after_ttl() {
     );
     assert_eq!(oc, SyncInputOutcome::Delivered);
     assert!(!app.sync.has_active_home_fit_lease(pid));
-    assert_eq!(
-        app.board
-            .panel(pid)
-            .and_then(|p| p.terminal())
-            .map(|t| (t.rows(), t.cols())),
-        Some((24, 80))
-    );
+    assert_eq!(term_size(&app, pid), Some((24, 80)));
 
     // Lease expiry also restores original (24, 80).
     let _ = app.exec_fit_panel(
@@ -248,56 +290,15 @@ fn home_fit_panel_lease_resizes_restores_on_release_and_expires_after_ttl() {
     );
     assert!(app.expire_home_fit_leases(t0 + FIT_LEASE_TTL + Duration::from_secs(1)));
     assert!(!app.sync.has_active_home_fit_lease(pid));
-    assert_eq!(
-        app.board
-            .panel(pid)
-            .and_then(|p| p.terminal())
-            .map(|t| (t.rows(), t.cols())),
-        Some((24, 80))
-    );
+    assert_eq!(term_size(&app, pid), Some((24, 80)));
     app.board.shutdown_terminal_panels();
 }
 
 #[test]
 fn away_fit_toggle_sends_fit_updates_and_releases_on_close() {
-    let ctx = Context::default();
-    ctx.begin_pass(egui::RawInput::default());
-    let mut init_out = ctx.end_pass();
-    init_out.textures_delta.clear();
-    let (tmp, mut app) = test_app();
-    let u = "ws://127.0.0.1:9/sync";
-    let auth = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
-    let s_cfg = SyncSubscriberConfig::new(
-        u,
-        auth,
-        tmp.path().join("away.db"),
-        "away-1",
-        "Away",
-        SyncDeviceRole::Full,
-    );
-    app.sync.pub_sub.1 = Some(SyncSubscriber::start(s_cfg).expect("sub"));
+    let (ctx, _tmp, mut app, mirror_pid) = setup_away_fit_mirror("away.db");
 
-    let mut node = SyncNodeSummary::default();
-    (node.node_id, node.display_name, node.online) = ("home-node".into(), "Home".into(), true);
-    let mut rws = SyncWorkspaceSummary::default();
-    (rws.node_id, rws.workspace_id, rws.name) = ("home-node".into(), "ws-home".into(), "Work".into());
-    let mut rpn = SyncPanelSummary::default();
-    (rpn.node_id, rpn.workspace_id, rpn.panel_id, rpn.name) =
-        ("home-node".into(), "ws-home".into(), "p-home".into(), "Shell".into());
-    rpn.kind = SyncPanelKind::Shell as i32;
-    let sum = SyncBoardSummary {
-        store_id: "store-1".into(),
-        board_rev: 1,
-        nodes: vec![node],
-        workspaces: vec![rws],
-        panels: vec![rpn],
-        machines: Vec::new(),
-    };
-    let wake = app.output_wake.clone();
-    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
-    let mirror_pid = app.board.panels[0].id;
-
-    // SYNC-20: Fit toggle sends FitPanel(release=false), resize updates, and closing releases.
+    // SYNC-20: Fit toggle sends FitPanel(release=false), resize updates, renewal re-sends, and closing releases.
     assert!(app.toggle_sync_panel_fit(&ctx, mirror_pid));
     assert!(app.sync.is_away_panel_fitted(mirror_pid));
     assert_eq!(app.sync.pub_sub.1.as_ref().expect("sub").input_records().len(), 1);
@@ -305,8 +306,35 @@ fn away_fit_toggle_sends_fit_updates_and_releases_on_close() {
     app.update_sync_panel_fit_if_active(mirror_pid, 34, 96);
     assert_eq!(app.sync.pub_sub.1.as_ref().expect("sub").input_records().len(), 2);
 
+    // Periodic renewal after FIT_LEASE_RENEW_INTERVAL re-sends FitPanel(release=false).
+    let t_renew = Instant::now() + FIT_LEASE_RENEW_INTERVAL + Duration::from_secs(1);
+    assert!(!app.renew_away_fit_leases(t_renew));
+    assert!(app.sync.is_away_panel_fitted(mirror_pid));
+    assert_eq!(app.sync.pub_sub.1.as_ref().expect("sub").input_records().len(), 3);
+    assert!(!app.renew_away_fit_leases(t_renew + Duration::from_secs(5)));
+    assert_eq!(app.sync.pub_sub.1.as_ref().expect("sub").input_records().len(), 3);
+
     app.board.close_panel(mirror_pid);
     assert!(app.sync.reap_closed(&mut app.board));
     assert!(!app.sync.is_away_panel_fitted(mirror_pid));
-    assert_eq!(app.sync.pub_sub.1.as_ref().expect("sub").input_records().len(), 3);
+    assert_eq!(app.sync.pub_sub.1.as_ref().expect("sub").input_records().len(), 4);
+}
+
+#[test]
+fn away_fit_renewal_clears_lease_on_send_failure_or_missing_subscriber() {
+    let (ctx, tmp, mut app, mirror_pid) = setup_away_fit_mirror("away-renew.db");
+    let t_due = Instant::now() + FIT_LEASE_RENEW_INTERVAL + Duration::from_secs(1);
+
+    // 1. Send failure during renewal (e.g. subscriber rejects BoardAction) clears Fitted state.
+    assert!(app.toggle_sync_panel_fit(&ctx, mirror_pid));
+    app.sync.pub_sub.1 = Some(mk_sub(&tmp, "away-view.db", SyncDeviceRole::ViewAndApprove));
+    assert!(app.renew_away_fit_leases(t_due));
+    assert!(!app.sync.is_away_panel_fitted(mirror_pid));
+
+    // 2. Missing subscriber at renewal time also clears Fitted state.
+    app.sync.pub_sub.1 = Some(mk_sub(&tmp, "away-renew2.db", SyncDeviceRole::Full));
+    assert!(app.toggle_sync_panel_fit(&ctx, mirror_pid));
+    app.sync.pub_sub.1 = None;
+    assert!(app.renew_away_fit_leases(t_due + FIT_LEASE_RENEW_INTERVAL));
+    assert!(!app.sync.is_away_panel_fitted(mirror_pid));
 }

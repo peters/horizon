@@ -455,9 +455,19 @@ pointer near the target, move it with `mousemove_relative`, then click.
    device** in its context menu).
 
    Result: The home candidate changes the size of the source terminal to match
-   the away mirror size, and the mirror title bar shows **Fitted**.
+   the away mirror size, and the mirror title bar shows **Fitted**. Dragging
+   the resize grip of the `colors` panel on the home candidate does not
+   override the fitted terminal size while the lease stays active.
 
-4. Select **Fitted** (or **Release fit** in the context menu), or close the
+4. Keep the `colors` mirror fitted for more than 300 seconds while connected,
+   then stop the away candidate without releasing fit and wait 300 seconds.
+
+   Result: Periodic 60-second renewals keep the lease active while connected;
+   after the away candidate stops, the home candidate expires the lease after
+   300 seconds and sets the source terminal back to its initial columns and
+   rows.
+
+5. Select **Fitted** (or **Release fit** in the context menu), or close the
    mirror on the away candidate.
 
    Result: The home candidate sets the source terminal back to its initial

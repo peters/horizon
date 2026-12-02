@@ -18,6 +18,10 @@ use crate::terminal_widget::viewport_for_available_space;
 /// the home terminal's original grid dimensions.
 pub(in crate::app::sync) const FIT_LEASE_TTL: Duration = Duration::from_secs(300);
 
+/// Interval at which the away device renews an active Fit-to-This-Device lease so it
+/// stays alive well before [`FIT_LEASE_TTL`] expires on the home workstation.
+pub(in crate::app::sync) const FIT_LEASE_RENEW_INTERVAL: Duration = Duration::from_secs(60);
+
 const DEFAULT_CELL_W: u16 = 8;
 const DEFAULT_CELL_H: u16 = 17;
 
@@ -27,6 +31,15 @@ pub(in crate::app::sync) struct HomeFitLease {
     pub original_cols: u16,
     pub leased_by_device_id: String,
     pub leased_at: Instant,
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::app::sync) struct AwayFitLease {
+    pub node_id: String,
+    pub remote_panel_id: String,
+    pub rows: u16,
+    pub cols: u16,
+    pub last_refreshed_at: Instant,
 }
 
 impl HorizonApp {
@@ -152,9 +165,16 @@ impl HorizonApp {
             }),
         );
         if ok {
-            self.sync
-                .away_fitted_panels
-                .insert(panel_id, (node_id, remote_panel_id, rows, cols));
+            self.sync.away_fitted_panels.insert(
+                panel_id,
+                AwayFitLease {
+                    node_id,
+                    remote_panel_id,
+                    rows,
+                    cols,
+                    last_refreshed_at: Instant::now(),
+                },
+            );
         }
         ok
     }
@@ -163,36 +183,90 @@ impl HorizonApp {
     pub(in crate::app) fn update_sync_panel_fit_if_active(&mut self, panel_id: PanelId, rows: u16, cols: u16) {
         let rows = rows.max(1);
         let cols = cols.max(2);
-        let Some((node_id, remote_panel_id, prev_r, prev_c)) = self.sync.away_fitted_panels.get(&panel_id).cloned()
-        else {
+        let Some(prev) = self.sync.away_fitted_panels.get(&panel_id).cloned() else {
             return;
         };
-        if prev_r == rows && prev_c == cols {
+        if prev.rows == rows && prev.cols == cols {
             return;
         }
         if self.send_sync_board_action(
-            &node_id,
+            &prev.node_id,
             SyncBoardActionKind::FitPanel(SyncFitPanelAction {
-                panel_id: remote_panel_id.clone(),
+                panel_id: prev.remote_panel_id.clone(),
                 rows: u32::from(rows),
                 cols: u32::from(cols),
                 release: false,
             }),
         ) {
-            self.sync
-                .away_fitted_panels
-                .insert(panel_id, (node_id, remote_panel_id, rows, cols));
+            self.sync.away_fitted_panels.insert(
+                panel_id,
+                AwayFitLease {
+                    node_id: prev.node_id,
+                    remote_panel_id: prev.remote_panel_id,
+                    rows,
+                    cols,
+                    last_refreshed_at: Instant::now(),
+                },
+            );
         }
     }
 
+    /// Renew active away fit leases every [`FIT_LEASE_RENEW_INTERVAL`] and drop any lease
+    /// whose subscriber stopped, panel went offline, role is no longer `Full`, or send failed.
+    pub(super) fn renew_away_fit_leases(&mut self, now: Instant) -> bool {
+        if self.sync.away_fitted_panels.is_empty() {
+            return false;
+        }
+        let due: Vec<(PanelId, AwayFitLease)> = self
+            .sync
+            .away_fitted_panels
+            .iter()
+            .filter(|(_, lease)| now.saturating_duration_since(lease.last_refreshed_at) >= FIT_LEASE_RENEW_INTERVAL)
+            .map(|(&pid, lease)| (pid, lease.clone()))
+            .collect();
+        if due.is_empty() {
+            return false;
+        }
+        let role_ok = self.template_config.sync.device_role() == SyncDeviceRole::Full;
+        let sub_active = self.sync.pub_sub.1.is_some();
+        let mut changed = false;
+        for (panel_id, lease) in due {
+            let panel_online = self.board.panel(panel_id).is_some()
+                && self.sync.origins.get(&panel_id).is_some_and(|(_, _, online)| *online);
+            if !role_ok || !sub_active || !panel_online {
+                self.sync.away_fitted_panels.remove(&panel_id);
+                changed = true;
+                continue;
+            }
+            let ok = self.send_sync_board_action(
+                &lease.node_id,
+                SyncBoardActionKind::FitPanel(SyncFitPanelAction {
+                    panel_id: lease.remote_panel_id.clone(),
+                    rows: u32::from(lease.rows),
+                    cols: u32::from(lease.cols),
+                    release: false,
+                }),
+            );
+            if ok {
+                if let Some(active) = self.sync.away_fitted_panels.get_mut(&panel_id) {
+                    active.last_refreshed_at = now;
+                }
+            } else {
+                self.sync.away_fitted_panels.remove(&panel_id);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub(in crate::app) fn release_sync_panel_fit(&mut self, panel_id: PanelId) -> bool {
-        let Some((node_id, remote_panel_id, _, _)) = self.sync.away_fitted_panels.remove(&panel_id) else {
+        let Some(lease) = self.sync.away_fitted_panels.remove(&panel_id) else {
             return false;
         };
         self.send_sync_board_action(
-            &node_id,
+            &lease.node_id,
             SyncBoardActionKind::FitPanel(SyncFitPanelAction {
-                panel_id: remote_panel_id,
+                panel_id: lease.remote_panel_id,
                 rows: 0,
                 cols: 0,
                 release: true,
@@ -203,16 +277,16 @@ impl HorizonApp {
 
 pub(in crate::app::sync) fn release_away_fit_leases_with_sub(
     sub: Option<&SyncSubscriber>,
-    leases: &mut HashMap<PanelId, (String, String, u16, u16)>,
+    leases: &mut HashMap<PanelId, AwayFitLease>,
 ) {
     let entries: Vec<_> = leases.drain().collect();
     let Some(sub) = sub else { return };
-    for (_, (node_id, remote_panel_id, _, _)) in entries {
+    for (_, lease) in entries {
         let _ = sub.send_board_action(
-            &node_id,
+            &lease.node_id,
             SyncBoardAction {
                 action: Some(SyncBoardActionKind::FitPanel(SyncFitPanelAction {
-                    panel_id: remote_panel_id,
+                    panel_id: lease.remote_panel_id,
                     rows: 0,
                     cols: 0,
                     release: true,

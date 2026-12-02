@@ -280,10 +280,34 @@ impl HorizonApp {
             .is_some_and(horizon_core::Terminal::is_synced_mirror);
         if is_mirror {
             self.update_sync_panel_fit_if_active(panel_id, viewport.rows, viewport.cols);
-        } else if let Some(panel) = self.board.panel_mut(panel_id) {
-            panel.resize_immediately(viewport.rows, viewport.cols, viewport.cell_width, viewport.cell_height);
+        } else {
+            let _ = self.commit_local_terminal_resize(
+                panel_id,
+                viewport.rows,
+                viewport.cols,
+                viewport.cell_width,
+                viewport.cell_height,
+            );
         }
         ctx.request_repaint();
+    }
+
+    pub(in crate::app) fn commit_local_terminal_resize(
+        &mut self,
+        panel_id: PanelId,
+        rows: u16,
+        cols: u16,
+        cell_width: u16,
+        cell_height: u16,
+    ) -> bool {
+        if self.sync.has_active_home_fit_lease(panel_id) {
+            return false;
+        }
+        let Some(panel) = self.board.panel_mut(panel_id) else {
+            return false;
+        };
+        panel.resize_immediately(rows, cols, cell_width, cell_height);
+        true
     }
 
     pub(super) fn apply_panel_outcome(

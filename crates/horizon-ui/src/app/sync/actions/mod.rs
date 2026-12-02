@@ -12,14 +12,16 @@ use egui::Context;
 use horizon_core::sync::{SyncBoardAction, SyncBoardActionKind, SyncInboundBoardAction, SyncInputOutcome};
 use horizon_core::{PanelId, WorkspaceId};
 
-pub(super) use self::fit_lease::{HomeFitLease, release_away_fit_leases_with_sub};
+pub(super) use self::fit_lease::{AwayFitLease, HomeFitLease, release_away_fit_leases_with_sub};
 use super::NOTICE_TTL;
 use crate::app::HorizonApp;
 
 impl HorizonApp {
-    /// Drain inbound board actions from the local publisher and expire stale fit leases.
+    /// Drain inbound board actions from the local publisher and maintain fit leases.
     pub(super) fn poll_inbound_board_actions(&mut self, ctx: &Context) -> bool {
-        let mut changed = self.expire_home_fit_leases(Instant::now());
+        let now = Instant::now();
+        let mut changed = self.expire_home_fit_leases(now);
+        changed |= self.renew_away_fit_leases(now);
         let actions: Vec<SyncInboundBoardAction> = self
             .sync
             .pub_sub

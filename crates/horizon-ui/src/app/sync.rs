@@ -79,7 +79,7 @@ pub(super) struct SyncController {
     status_error: Option<String>,
     draft: SyncDraft,
     home_fit_leases: HashMap<PanelId, actions::HomeFitLease>,
-    away_fitted_panels: HashMap<PanelId, (String, String, u16, u16)>,
+    away_fitted_panels: HashMap<PanelId, actions::AwayFitLease>,
     remote_panel_sizes: HashMap<PanelId, [f32; 2]>,
 }
 
@@ -258,13 +258,13 @@ impl SyncController {
             for (nid, pid) in &newly_dismissed {
                 let _ = sub.dismiss_panel(nid, pid);
             }
-            for (node_id, remote_panel_id, _, _) in released {
+            for lease in released {
                 let _ = sub.send_board_action(
-                    &node_id,
+                    &lease.node_id,
                     horizon_core::sync::SyncBoardAction {
                         action: Some(horizon_core::sync::SyncBoardActionKind::FitPanel(
                             horizon_core::sync::SyncFitPanelAction {
-                                panel_id: remote_panel_id,
+                                panel_id: lease.remote_panel_id,
                                 rows: 0,
                                 cols: 0,
                                 release: true,
