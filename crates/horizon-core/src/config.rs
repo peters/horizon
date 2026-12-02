@@ -26,7 +26,10 @@ pub(crate) use presets::{
     insert_missing_kilo_presets, insert_missing_opencode_presets, insert_missing_pi_presets, migrate_agy_presets,
 };
 pub use remote_hosts::RemoteHostsConfig;
-pub use sync::{SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION, SyncConfig};
+pub use sync::{
+    MAX_SAVED_HOMES, SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION, SavedHome,
+    SyncConfig, SyncMode, SyncRole, normalize_home_ws_url,
+};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Config {

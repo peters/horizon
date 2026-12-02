@@ -56,10 +56,10 @@ pub use board::{
     WorkspaceDockSide, WorkspaceLayout,
 };
 pub use config::{
-    AppearanceConfig, AppearanceTheme, BrowserHostConfig, Config, FeaturesConfig, OverlaysConfig, PresetConfig,
-    RemoteHostsConfig, SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION,
-    SecretsConfig, ShortcutsConfig, SidebarView, SyncConfig, TerminalConfig, WindowConfig, WorkspaceConfig,
-    browser_host, browser_mcp_args, configure_browser_host,
+    AppearanceConfig, AppearanceTheme, BrowserHostConfig, Config, FeaturesConfig, MAX_SAVED_HOMES, OverlaysConfig,
+    PresetConfig, RemoteHostsConfig, SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION,
+    SavedHome, SecretsConfig, ShortcutsConfig, SidebarView, SyncConfig, SyncMode, SyncRole, TerminalConfig,
+    WindowConfig, WorkspaceConfig, browser_host, browser_mcp_args, configure_browser_host, normalize_home_ws_url,
 };
 pub use device::{DeviceInput, DevicePanelState, DeviceViewTarget};
 pub use error::{Error, Result};

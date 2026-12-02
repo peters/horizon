@@ -1,4 +1,5 @@
 use egui::{Context, Key, Pos2, RawInput, Rect, Vec2};
+use horizon_core::{SavedHome, SyncMode, SyncRole};
 
 use super::super::ui::popover::{SyncPopoverRoute, SyncPopoverRouteInput, SyncPopoverView, resolve_popover_route};
 use crate::app::test_support::test_app;
@@ -141,4 +142,56 @@ fn idle_popover_renders_without_spawning_sync_threads_or_writing_sync_files() {
     esc_out.textures_delta.clear();
     assert!(!app.sync.flags[3]);
     assert_eq!(app.sync.draft.popover_view, SyncPopoverView::Auto);
+}
+
+#[test]
+fn app_popover_route_input_reflects_guided_setup_mode_homes_and_legacy_hub() {
+    let (_tmp, mut app) = test_app();
+    assert!(!app.template_config.sync.guided_setup);
+    assert_eq!(
+        resolve_popover_route(app.sync_popover_route_input()),
+        SyncPopoverRoute::Advanced
+    );
+
+    app.template_config.sync.guided_setup = true;
+    assert_eq!(
+        resolve_popover_route(app.sync_popover_route_input()),
+        SyncPopoverRoute::ChooseRole
+    );
+
+    app.template_config.sync.hub_url = "ws://127.0.0.1:8787/sync".into();
+    assert_eq!(
+        resolve_popover_route(app.sync_popover_route_input()),
+        SyncPopoverRoute::Advanced
+    );
+
+    app.template_config.sync.mode = SyncMode::Home;
+    assert_eq!(
+        resolve_popover_route(app.sync_popover_route_input()),
+        SyncPopoverRoute::Home
+    );
+
+    app.template_config.sync.hub_url.clear();
+    app.template_config
+        .sync
+        .upsert_home(SavedHome {
+            id: "studio-home".into(),
+            name: "Studio".into(),
+            address: "100.64.0.10:8787".into(),
+            role: SyncRole::Full,
+            paired_at_ms: 1_000,
+            last_used_ms: 1_500,
+        })
+        .expect("upsert home");
+    assert!(app.template_config.sync.select_active_home("studio-home", 2_000));
+    assert_eq!(
+        resolve_popover_route(app.sync_popover_route_input()),
+        SyncPopoverRoute::ConnectedAway
+    );
+
+    app.template_config.sync.guided_setup = false;
+    assert_eq!(
+        resolve_popover_route(app.sync_popover_route_input()),
+        SyncPopoverRoute::Advanced
+    );
 }

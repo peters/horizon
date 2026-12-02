@@ -6,6 +6,7 @@ applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/
 
 The `horizon-core` sync configuration, runtime-state persistence, and subscriber
 modules (`crates/horizon-core/src/config/sync.rs`,
+`crates/horizon-core/src/config/sync/homes.rs`,
 `crates/horizon-core/src/config/sync/identity.rs`,
 `crates/horizon-core/src/config/sync/tokens.rs`,
 `crates/horizon-core/src/config/sync/view.rs`,
@@ -138,11 +139,25 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   resizes back to the source terminal.
 - **Sync UI keeps idle sessions zero-overhead, keeps token files private, keeps I/O off the UI thread, and isolates transient mirrors.**
   `SyncConfig` defaults to `enabled: true` (`HORIZON_SYNC_V2` and
-  `HORIZON_SYNC_ENABLED` override in isolated or disabled runs) with an empty
-  `hub_url`; while `effective_hub_url()` is empty and no sync runtime is active,
-  `HorizonApp::poll_sync` spawns zero `horizon-sync-*` worker threads and reads
-  or writes zero sync files on disk, even if the **Device Sync** popover is
-  opened or local identity fields are edited. `SyncConfig::effective_identity`
+  `HORIZON_SYNC_ENABLED` override in isolated or disabled runs),
+  `guided_setup: false` (`HORIZON_SYNC_GUIDED_SETUP` override), and
+  `mode: SyncMode::Off` with an empty `hub_url`, an empty `homes` list, and
+  `active_home_id: None` (`is_configured() == false`); while `effective_hub_url()`
+  is empty and no sync runtime is active, `HorizonApp::poll_sync` spawns zero
+  `horizon-sync-*` worker threads and reads or writes zero sync files on disk,
+  even if the **Device Sync** popover is opened or local identity fields are
+  edited. When an existing installation loads a separate-hub configuration with
+  no `mode`, `homes`, or `active_home_id`, `SyncConfig` keeps
+  `mode == SyncMode::Off` with `is_advanced_hub_configured() == true` and
+  `effective_hub_url()` equal to the configured `hub_url`. Legacy
+  `sync-bearer-token` and `sync-node-token` files remain untouched. `SyncConfig`
+  caps `homes` at `MAX_SAVED_HOMES` (`32`), checks each `id` with
+  `validate_home_id` (`validate_sync_id` plus rejection of `.`, `..`, `/`, `\`,
+  `:`, and NUL), and cleans `name` with `sanitize_label` (`MAX_LABEL_CHARS`).
+  `normalize_home_ws_url` accepts `<host>[:<port>]`, `[<ipv6>][:<port>]`, `ws://`,
+  or `wss://` with non-zero ports and refuses unbracketed IPv6 addresses, user
+  fields, query strings, fragments, whitespace, and control characters.
+  `SyncConfig::effective_identity`
   performs zero file I/O on the UI thread: it resolves the OS hostname via
   cached `rustix::system::uname()` (with `HOSTNAME` fallback) and appends a
   short deterministic SHA-256 suffix from `CACHED_MACHINE_ID`, which is
@@ -162,10 +177,17 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `<horizon_root>/sync-node-token`) via `Config::write_sync_token` (`create_new`
   `0600` temp file, `sync_all`, atomic rename, and symlink/mode checks in
   `Config::read_sync_token`) on the `horizon-sync-ctrl` background thread, never
-  to `settings.sqlite` or `runtime_state.yaml`. `Config::read_named_sync_token`
-  and `Config::write_named_sync_token` apply the same `0600` non-symlink rules
-  to `<horizon_root>/sync-home-local-token` for `SyncHomeService` in
-  `crates/horizon-core/src/sync/home.rs`. When `publish_local` is enabled
+  to `settings.sqlite` or `runtime_state.yaml`. `Config::read_named_sync_token`,
+  `Config::write_named_sync_token`, and `Config::delete_named_sync_token` apply
+  the same `0600` non-symlink rules to `<horizon_root>/sync-home-local-token`
+  for `SyncHomeService` in `crates/horizon-core/src/sync/home.rs`, and
+  `Config::sync_home_token_filename`, `Config::read_home_sync_token`,
+  `Config::write_home_sync_token`, and `Config::delete_home_sync_token` isolate
+  each saved away-mode home's bearer token in
+  `<horizon_root>/sync-home-token-<home_id>` and keep legacy
+  `sync-bearer-token`, `sync-node-token`, and `sync-home-local-token` files
+  unchanged. When
+  `publish_local` is enabled
   with `DeviceRole::Full` and `subscribe_remote` is enabled, `horizon-sync-ctrl`
   starts the single-token fallback `SyncPublisher` (with
   `stop_on_identity_mismatch = true`) only after `SyncSubscriber` receives
@@ -287,7 +309,8 @@ probe reply is untrusted input.
   `protocol_version == 2`, and `validate_sync_id` on `node_id`, cleans
   `home_name` with `sanitize_label`, and sends no credential or board data.
   Each saved home on an away device keeps its redeemed bearer token in its own
-  `0600` token file.
+  `0600` file `<horizon_root>/sync-home-token-<home_id>` validated by
+  `Config::sync_home_token_filename`.
 
 ## What the guarantees do not cover
 

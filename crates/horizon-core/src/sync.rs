@@ -2,7 +2,7 @@ mod browser;
 mod cache;
 mod discover;
 mod home;
-mod pairing_link;
+pub(crate) mod pairing_link;
 mod publisher;
 mod subscriber;
 
@@ -37,6 +37,7 @@ pub use self::pairing_link::{
     PairingLink, PairingLinkError, ParsedPairingInput, format_pairing_link, parse_pairing_input, parse_pairing_link,
 };
 pub use self::subscriber::SyncSubscriber;
+pub use crate::config::{MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normalize_home_ws_url};
 pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
 pub use horizon_sync_protocol::{
     Attention as SyncAttention, BROWSER_ACTION_MAX_TTL_MS, BoardAction as SyncBoardAction,
