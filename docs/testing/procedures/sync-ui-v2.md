@@ -154,6 +154,10 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
    Result: Two workstations produce distinct default `device_id` values even when both have the same hostname.
 
+3. Seed an already-paired isolated home with an existing `0600` `sync-bearer-token`, a configured `hub_url`, and empty `sync.node_id` and `sync.device_id` (matching a pre-upgrade installation), then start the candidate `horizon --ephemeral` with no `HORIZON_SYNC_*` environment variables.
+
+   Result: Horizon preserves the legacy default identity (`workstation` / `dev-workstation` or `HOSTNAME` / `dev-<HOSTNAME>`), keeps the existing `sync-cache-<device_id>.sqlite` store, persists the pinned identity to `settings.sqlite`, and reconnects without `identity_mismatch`.
+
 ### 6.8 `SYNC-UI-08` — Edit sync identity in Device Sync with no restart (`SYNC-38`)
 
 1. In an open **Device Sync** popover with an active hub connection, enter an invalid **Node ID** containing spaces (`bad node`) and click **Save & Reconnect**.

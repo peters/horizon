@@ -49,7 +49,7 @@ pub(super) enum CtrlOp {
 }
 
 enum CtrlEvent {
-    Configured(u64, OldPair, bool, Option<String>),
+    Configured(u64, OldPair, bool, Option<String>, Option<(String, String)>),
     TokenSaved(u64, Option<SyncPublisher>, Option<String>),
     FallbackPublisherStarted(u64, Option<SyncPublisher>, Option<String>),
 }
@@ -60,6 +60,7 @@ pub(super) struct SyncController {
     session_key: Option<(Option<String>, bool)>,
     flags: [bool; 5],
     fallback_pub_dispatched: bool,
+    pending_identity_persist: Option<(String, String)>,
     worker: (Option<Sender<CtrlMsg>>, Option<Receiver<CtrlEvent>>),
     pub_sub: OldPair,
     cursors: (u64, Option<u64>, Option<Instant>, Option<String>),
@@ -110,6 +111,7 @@ impl SyncController {
         self.cfg_gen.2 = self.cfg_gen.2.wrapping_add(1);
         (self.cfg_gen.1, self.flags[2], self.cursors.1) = (Some(cfg.sync.fingerprint()), false, None);
         self.fallback_pub_dispatched = false;
+        self.pending_identity_persist = None;
         (self.dismissed, self.visible, self.browser_watches) = Default::default();
         let old = (self.pub_sub.0.take(), self.pub_sub.1.take());
         let (g, root, b_cfg) = (self.cfg_gen.2, self.cfg_gen.0.clone(), Box::new(cfg.clone()));
@@ -121,6 +123,7 @@ impl SyncController {
         self.clear_mirrors(board);
         (self.cached_summary, self.flags[1], self.flags[2]) = (None, false, false);
         self.fallback_pub_dispatched = false;
+        self.pending_identity_persist = None;
         let old = (self.pub_sub.0.take(), self.pub_sub.1.take());
         let op = CtrlOp::Unpair(self.cfg_gen.2, old, self.cfg_gen.0.clone());
         self.flags[0] = self.send_op(Some(ctx), op);
@@ -163,15 +166,18 @@ impl SyncController {
     fn drain_events(&mut self) {
         while let Some(evt) = self.worker.1.as_ref().and_then(|rx| rx.try_recv().ok()) {
             match evt {
-                CtrlEvent::Configured(g, pair, has_tok, err) if g == self.cfg_gen.2 => {
+                CtrlEvent::Configured(g, pair, has_tok, err, pinned) if g == self.cfg_gen.2 => {
                     self.inputs.1.clear();
                     for r in pair.1.as_ref().map(SyncSubscriber::input_records).unwrap_or_default() {
                         let _ = r.outcome.map(|_| self.inputs.1.insert(r.input_seq));
                     }
                     (self.flags[0], self.flags[1], self.status_error) = (false, has_tok, err);
                     (self.pub_sub, self.cursors.1) = (pair, None);
+                    if let Some(id_pair) = pinned {
+                        self.pending_identity_persist = Some(id_pair);
+                    }
                 }
-                CtrlEvent::Configured(_, pair, _, _) => stop_old_pair(pair),
+                CtrlEvent::Configured(_, pair, _, _, _) => stop_old_pair(pair),
                 CtrlEvent::TokenSaved(g, maybe_pub, err) => {
                     if g == self.cfg_gen.2 {
                         if let Some(msg) = err {
@@ -349,8 +355,8 @@ fn run_ctrl_worker(cmd_rx: &Receiver<(Option<Context>, CtrlOp)>, evt_tx: &Sender
         match op {
             CtrlOp::Configure(g, old, root, cfg, pairing) => {
                 stop_old_pair(old);
-                let (pair, has_tok, err) = start_pair(&root, &cfg, pairing);
-                let _ = evt_tx.send(CtrlEvent::Configured(g, pair, has_tok, err));
+                let (pair, has_tok, err, pinned) = start_pair(&root, &cfg, pairing);
+                let _ = evt_tx.send(CtrlEvent::Configured(g, pair, has_tok, err, pinned));
             }
             CtrlOp::SaveToken(g, root, token, maybe_pub_cfg) => {
                 let mut err = Config::write_sync_token(&root, false, &token)
@@ -379,7 +385,7 @@ fn run_ctrl_worker(cmd_rx: &Receiver<(Option<Context>, CtrlOp)>, evt_tx: &Sender
             CtrlOp::Unpair(g, old, root) => {
                 stop_old_pair(old);
                 let msg = Config::delete_sync_token(&root, false).err().map(|e| e.to_string());
-                let _ = evt_tx.send(CtrlEvent::Configured(g, (None, None), false, msg));
+                let _ = evt_tx.send(CtrlEvent::Configured(g, (None, None), false, msg, None));
             }
             CtrlOp::Shutdown(old, ack) => {
                 stop_old_pair(old);
@@ -411,36 +417,64 @@ fn start_publisher_for_config(
     SyncPublisher::start(p_cfg).map_err(|e| e.to_string())
 }
 
-fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> (OldPair, bool, Option<String>) {
+type StartPairResult = (OldPair, bool, Option<String>, Option<(String, String)>);
+
+fn preserve_legacy_paired_identity(cfg: &Config) -> (Config, Option<(String, String)>) {
+    let (node_env, dev_env) = SyncConfig::identity_env_overrides();
+    let need_node = !node_env && cfg.sync.node_id.trim().is_empty();
+    let need_dev = !dev_env && cfg.sync.device_id.trim().is_empty();
+    if !need_node && !need_dev {
+        return (cfg.clone(), None);
+    }
+    let (legacy_node, legacy_dev) = cfg.sync.legacy_default_identity();
+    let mut pinned = cfg.clone();
+    if need_node {
+        pinned.sync.node_id = legacy_node;
+    }
+    if need_dev {
+        pinned.sync.device_id = legacy_dev;
+    }
+    let pair = (pinned.sync.node_id.clone(), pinned.sync.device_id.clone());
+    (pinned, Some(pair))
+}
+
+fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> StartPairResult {
     SyncConfig::warm_machine_id_cache();
     let sc = &cfg.sync;
     let url = sc.effective_hub_url();
     if !sc.effective_enabled() || url.is_empty() {
         let saved = Config::read_sync_token(root, false).ok().flatten();
-        return ((None, None), saved.is_some(), None);
+        return ((None, None), saved.is_some(), None, None);
     }
     let sub_res = Config::read_sync_token(root, false);
     let (sub_tok, pub_tok) = match sub_res.and_then(|s| Ok((s, Config::read_sync_token(root, true)?))) {
         Ok(pair) => pair,
-        Err(e) => return ((None, None), false, Some(e.to_string())),
+        Err(e) => return ((None, None), false, Some(e.to_string()), None),
     };
-    let (nid, did, name) = sc.effective_identity();
-    let (has_tok, mut err, mut p_out, mut s_out) = (sub_tok.is_some() || pub_tok.is_some(), None, None, None);
-    let allow_publish = sc.publish_local && sc.device_role() == SyncDeviceRole::Full;
     let c_opt = code.filter(|c| !c.trim().is_empty());
-    let fb_pub = (!sc.subscribe_remote && c_opt.is_none())
+    let has_tok = sub_tok.is_some() || pub_tok.is_some();
+    let (eff_cfg, pinned_id) = if has_tok && c_opt.is_none() {
+        preserve_legacy_paired_identity(cfg)
+    } else {
+        (cfg.clone(), None)
+    };
+    let eff_sc = &eff_cfg.sync;
+    let (nid, did, name) = eff_sc.effective_identity();
+    let (mut err, mut p_out, mut s_out) = (None, None, None);
+    let allow_publish = eff_sc.publish_local && eff_sc.device_role() == SyncDeviceRole::Full;
+    let fb_pub = (!eff_sc.subscribe_remote && c_opt.is_none())
         .then_some(sub_tok.as_ref())
         .flatten();
     if let Some(tok) = pub_tok.as_ref().or(fb_pub).filter(|_| allow_publish) {
-        p_out = start_publisher_for_config(cfg, tok, false)
+        p_out = start_publisher_for_config(&eff_cfg, tok, false)
             .inspect_err(|e| err = Some(e.clone()))
             .ok();
     }
-    if sc.subscribe_remote {
+    if eff_sc.subscribe_remote {
         let c_auth = c_opt.map(|c| SyncSubscriberAuth::pairing_code(c.trim()));
         if let Some(auth) = c_auth.or_else(|| sub_tok.as_ref().map(|t| SyncSubscriberAuth::bearer(t))) {
             let db = root.join(format!("sync-cache-{did}.sqlite"));
-            let mut s_cfg = SyncSubscriberConfig::new(&url, auth, db, &did, &name, sc.device_role());
+            let mut s_cfg = SyncSubscriberConfig::new(&url, auth, db, &did, &name, eff_sc.device_role());
             if allow_publish {
                 s_cfg.node_id.clone_from(&nid);
             }
@@ -451,7 +485,7 @@ fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> (Ol
     } else if c_opt.is_some() {
         err = Some("Enable Mirror remote while redeeming a pairing code".into());
     }
-    ((p_out, s_out), has_tok, err)
+    ((p_out, s_out), has_tok, err, pinned_id)
 }
 
 impl HorizonApp {
@@ -493,6 +527,20 @@ impl HorizonApp {
             }
         }
         self.sync.drain_events();
+        if let Some((nid, did)) = self.sync.pending_identity_persist.take() {
+            let mut next = self.template_config.clone();
+            if next.sync.node_id.trim().is_empty() {
+                next.sync.node_id = nid;
+            }
+            if next.sync.device_id.trim().is_empty() {
+                next.sync.device_id = did;
+            }
+            self.sync.cfg_gen.1 = Some(next.sync.fingerprint());
+            self.template_config = next.clone();
+            self.sync.draft = SyncDraft::from_config(&next);
+            self.settings_io.save_config(self.config_path.clone(), next);
+        }
+        let cfg = self.template_config.clone();
         let mut changed = self.sync.reap_closed(&mut self.board);
         if self.sync.pub_sub.0.is_some() {
             match (self.next_sync_catalog(), &self.sync.pub_sub.0) {
@@ -838,16 +886,34 @@ mod tests {
             },
             ..Config::default()
         };
-        let ((publisher, subscriber), has_tok, err) = start_pair(&root, &cfg, None);
-        assert!(has_tok && err.is_none());
+        let ((publisher, subscriber), has_tok, err, pinned) = start_pair(&root, &cfg, None);
+        assert!(has_tok && err.is_none() && pinned.is_none());
         assert!(publisher.is_none() && subscriber.is_some());
         stop_old_pair((publisher, subscriber));
+
+        // Upgraded pre-PR paired home with empty node_id/device_id preserves legacy default identity.
+        let legacy_cfg = Config {
+            sync: SyncConfig {
+                hub_url: "ws://127.0.0.1:9/sync".into(),
+                ..SyncConfig::default()
+            },
+            ..Config::default()
+        };
+        let (expected_legacy_node, expected_legacy_dev) = legacy_cfg.sync.legacy_default_identity();
+        let ((legacy_publisher, legacy_subscriber), leg_has_tok, leg_err, leg_pinned) =
+            start_pair(&root, &legacy_cfg, None);
+        assert!(leg_has_tok && leg_err.is_none());
+        assert!(legacy_publisher.is_none() && legacy_subscriber.is_some());
+        assert_eq!(leg_pinned, Some((expected_legacy_node, expected_legacy_dev.clone())));
+        assert!(root.join(format!("sync-cache-{expected_legacy_dev}.sqlite")).exists());
+        stop_old_pair((legacy_publisher, legacy_subscriber));
 
         // Publish-only mode (subscribe_remote = false) still starts the publisher from sync-bearer-token eagerly.
         let mut pub_only = cfg.clone();
         pub_only.sync.subscribe_remote = false;
-        let ((only_publisher, only_subscriber), only_has_tok, only_err) = start_pair(&root, &pub_only, None);
-        assert!(only_has_tok && only_err.is_none());
+        let ((only_publisher, only_subscriber), only_has_tok, only_err, only_pinned) =
+            start_pair(&root, &pub_only, None);
+        assert!(only_has_tok && only_err.is_none() && only_pinned.is_none());
         assert!(only_publisher.is_some() && only_subscriber.is_none());
         stop_old_pair((only_publisher, only_subscriber));
 

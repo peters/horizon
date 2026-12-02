@@ -424,6 +424,23 @@ impl HorizonApp {
         let redeemed = (!self.sync.flags[2]).then(|| self.sync.pub_sub.1.as_ref()?.redeemed_bearer_token());
         if let Some(tok) = redeemed.flatten() {
             self.sync.flags[2] = true;
+            let (node_env, dev_env) = SyncConfig::identity_env_overrides();
+            if (!node_env && self.template_config.sync.node_id.trim().is_empty())
+                || (!dev_env && self.template_config.sync.device_id.trim().is_empty())
+            {
+                let (nid, did, _) = cfg.sync.effective_identity();
+                let mut next = self.template_config.clone();
+                if !node_env && next.sync.node_id.trim().is_empty() {
+                    next.sync.node_id = nid;
+                }
+                if !dev_env && next.sync.device_id.trim().is_empty() {
+                    next.sync.device_id = did;
+                }
+                self.sync.cfg_gen.1 = Some(next.sync.fingerprint());
+                self.template_config = next.clone();
+                self.sync.draft = SyncDraft::from_config(&next);
+                self.settings_io.save_config(self.config_path.clone(), next);
+            }
             let start_now = allow_publish
                 && self.sync.pub_sub.0.is_none()
                 && !self.sync.fallback_pub_dispatched
@@ -431,7 +448,7 @@ impl HorizonApp {
             if start_now {
                 self.sync.fallback_pub_dispatched = true;
             }
-            let start_pub = start_now.then(|| Box::new(cfg.clone()));
+            let start_pub = start_now.then(|| Box::new(self.template_config.clone()));
             let op = CtrlOp::SaveToken(self.sync.cfg_gen.2, self.sync.cfg_gen.0.clone(), tok, start_pub);
             let _ = self.sync.send_op(Some(ctx), op);
         }

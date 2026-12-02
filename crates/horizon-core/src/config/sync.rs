@@ -138,6 +138,21 @@ impl SyncConfig {
         self.effective_identity_from_cache(os_host.as_deref(), &CACHED_MACHINE_ID)
     }
 
+    /// Pre-v14 default `(node_id, device_id)` derived only from `HOSTNAME` or `"workstation"`.
+    /// Used when upgrading an already-paired workstation whose saved config left identity blank.
+    #[must_use]
+    pub fn legacy_default_identity(&self) -> (String, String) {
+        let host = env_trimmed("HOSTNAME").map(|s| slug_id(&s)).filter(|s| !s.is_empty());
+        let raw_node = env_trimmed("HORIZON_SYNC_NODE_ID")
+            .or_else(|| non_empty(&self.node_id))
+            .or(host);
+        let node_id = valid_or_slug(raw_node.as_deref().unwrap_or("workstation"), "workstation");
+        let dev_fb = slug_id(&format!("dev-{node_id}"));
+        let raw_dev = env_trimmed("HORIZON_SYNC_DEVICE_ID").or_else(|| non_empty(&self.device_id));
+        let device_id = valid_or_slug(raw_dev.as_deref().unwrap_or(&dev_fb), &dev_fb);
+        (node_id, device_id)
+    }
+
     fn effective_identity_from_cache(
         &self,
         os_host: Option<&str>,

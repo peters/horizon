@@ -106,7 +106,12 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   short deterministic SHA-256 suffix from `CACHED_MACHINE_ID`, which is
   populated read-only off the UI thread via `SyncConfig::warm_machine_id_cache_async`
   at GUI startup and `SyncConfig::warm_machine_id_cache` on `horizon-sync-ctrl`
-  without writing any file to disk. `SyncConfig::validate`
+  without writing any file to disk. Already-paired installations that upgrade
+  with an existing `sync-bearer-token` or `sync-node-token` and blank
+  `node_id`/`device_id` pin `SyncConfig::legacy_default_identity` on
+  `horizon-sync-ctrl` so existing hub device grants and SQLite caches remain
+  valid, while newly paired installations persist their resolved identity on
+  token redemption. `SyncConfig::validate`
   checks `ws://` hub URLs, `validate_sync_id` node/device identifiers, and
   `MAX_LABEL_CHARS` (`128`) display names before saving non-secret settings to
   `settings.sqlite` and reconfiguring live without a restart. Pairing codes stay
