@@ -40,10 +40,12 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 - The `horizon-sync-protocol` crate owns the binary protobuf v2 wire contract in
   `proto/horizon_sync_v2.proto`. `build.rs` compiles the schema with `protox`
   and `prost-build` and requires no external `protoc` program. `src/lib.rs`
-  holds frame and token helpers, and `src/sanitize.rs` cleans terminal SGR lines
-  and wire metadata. `src/state.rs` holds `PanelPublisherState` and
-  `PanelMirrorState`, and `src/outbox.rs` holds `InputOutbox` and
-  `evaluate_node_input`. The crate has no UI, PTY, or network dependencies.
+  holds frame and token helpers, `src/browser.rs` validates browser panel
+  metadata, watch targets, frames, actions, and demand aggregation, and
+  `src/sanitize.rs` cleans terminal SGR lines and wire metadata. `src/state.rs`
+  holds `PanelPublisherState` and `PanelMirrorState`, and `src/outbox.rs` holds
+  `InputOutbox` and `evaluate_node_input`. The crate has no UI, PTY, or network
+  dependencies.
 
 ### `horizon-hub`
 
