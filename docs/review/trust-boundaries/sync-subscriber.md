@@ -86,8 +86,9 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `SyncSubscriberCache` is owned exclusively by the `horizon-sync-sub` worker
   thread after `SyncSubscriber::start` hydrates initial snapshot state, and the
   shared `SubscriberMem` mutex is never held across SQLite or WebSocket I/O.
-  `enqueue_input` and `attach_mirror`'s input sink validate payloads, `DeviceRole`
-  authorization (`authorize_input_for_role`), `effective_input_ttl_ms`, and
+  `enqueue_input`, `send_board_action`, and `attach_mirror`'s input sink validate
+  payloads, `DeviceRole` authorization (`authorize_input_for_role`, denying
+  `BoardAction` on `DeviceRole::ViewAndApprove`), `effective_input_ttl_ms`, and
   `MAX_PENDING_INPUTS_PER_DEVICE` (`64`) purely in memory, recording rejections in
   `last_input_error` and staging accepted `ClientInput` frames for `horizon-sync-sub`
   to persist to SQLite off the UI thread (including on offline wakeups and worker
@@ -189,9 +190,9 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   continues to save local workspaces and exclude transient mirrors regardless of
   the active view mode. Transient workspaces and
   mirrors are also excluded from local `SyncNodeCatalog` publication and agent
-  thread continuation, and local or hub input rejections (`Expired`, `PromptStale`,
-  `RoleDenied`, `TargetMissing`, outbox full) surface as explicit dismissible
-  notices.
+  thread continuation, and local or hub input rejections (`Expired`,
+  `PromptStale`, `RoleDenied`, `TargetMissing`, outbox full) surface as explicit
+  dismissible notices.
 
 ## Home setup, pairing links, and tailnet discovery
 
@@ -259,3 +260,9 @@ probe reply is untrusted input.
   terminal lines published through the configured hub, and `DeviceRole::Full`
   mirror input forwarding sends user keystrokes to the target `(node_id, panel_id)`
   named by that board.
+- **UI execution of `BoardAction` commands and `BoardSummary.machines` is not wired on this head.**
+  `SyncSubscriber::send_board_action`, `BoardSummary.machines` persistence, and
+  `SyncPublisher::take_board_actions` / `complete_board_action` are implemented
+  in the protocol, hub, and core crates; UI sidebar rendering of remote machines,
+  `OpenMachinePanel` dispatch, `FitPanel` lease lifecycle, and remote board
+  mutation wiring land in follow-up UI PRs.

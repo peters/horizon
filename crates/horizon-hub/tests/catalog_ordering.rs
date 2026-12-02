@@ -163,6 +163,7 @@ fn hub_preserves_workspace_and_panel_sort_order_and_empty_workspaces() {
             mk_panel("p-alpha-b", "ws-a", "bash-input", 0, [20.0, 860.0], [700.0, 360.0]),
             mk_panel("p-alpha-a", "ws-a", "pager", 1, [740.0, 860.0], [600.0, 360.0]),
         ],
+        machines: Vec::new(),
     };
     send_payload(&mut ws_node, EnvelopePayload::NodePublish(publish1));
 
@@ -197,6 +198,7 @@ fn hub_preserves_workspace_and_panel_sort_order_and_empty_workspaces() {
             mk_panel("p-zeta-1", "ws-z", "scroll", 0, [20.0, 60.0], [420.0, 600.0]),
             mk_panel("p-zeta-2", "ws-z", "colors", 1, [460.0, 60.0], [900.0, 420.0]),
         ],
+        machines: Vec::new(),
     };
     send_payload(&mut ws_node, EnvelopePayload::NodePublish(publish2));
 

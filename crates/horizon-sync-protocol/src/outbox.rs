@@ -154,6 +154,7 @@ pub fn evaluate_node_input(
             }
         }
         Some(ClientInputPayload::BrowserAction(a)) if a.action.is_some() => InputOutcome::Delivered,
+        Some(ClientInputPayload::BoardAction(a)) if a.action.is_some() => InputOutcome::Delivered,
         _ => InputOutcome::Unspecified,
     }
 }

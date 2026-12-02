@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
 
+use crate::board_action_rules::{sanitize_board_action, sanitize_machines};
 use crate::browser::{
     sanitize_browser_action, sanitize_browser_frame, sanitize_browser_frame_ack, sanitize_browser_panel_meta,
     sanitize_browser_watch, sanitize_browser_watch_demand,
@@ -187,6 +188,7 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
         EnvelopePayload::NodePublish(mut m) => {
             validate_sync_id(&m.node_id, "node_publish.node_id")?;
             sanitize_catalog(&mut m.workspaces, &mut m.panels, Some(m.node_id.as_str()))?;
+            sanitize_machines(&mut m.machines, Some(m.node_id.as_str()))?;
             EnvelopePayload::NodePublish(m)
         }
         EnvelopePayload::SetSubscription(m) => {
@@ -268,6 +270,7 @@ fn sanitize_board_summary(mut summary: BoardSummary) -> VResult<BoardSummary> {
         node.display_name = fallback_label(&node.display_name, &node.node_id);
     }
     sanitize_catalog(&mut summary.workspaces, &mut summary.panels, None)?;
+    sanitize_machines(&mut summary.machines, None)?;
     Ok(summary)
 }
 
@@ -341,7 +344,12 @@ fn sanitize_screen_snapshot(mut s: ScreenSnapshot) -> VResult<ScreenSnapshot> {
 
 fn sanitize_client_input(mut input: ClientInput) -> VResult<ClientInput> {
     validate_sync_id(&input.device_id, "client_input.device_id")?;
-    validate_id_pair(&input.target_node_id, &input.target_panel_id, "client_input.target")?;
+    validate_sync_id(&input.target_node_id, "client_input.target")?;
+    if matches!(input.payload, Some(ClientInputPayload::BoardAction(_))) {
+        validate_opt_id(&input.target_panel_id, "client_input.target")?;
+    } else {
+        validate_sync_id(&input.target_panel_id, "client_input.target")?;
+    }
     ensure(input.input_seq > 0, VErr::InvalidPayload("client_input.input_seq"))?;
     input.ttl_ms = effective_client_input_ttl_ms(&input);
     input.payload = Some(match input.payload {
@@ -352,6 +360,7 @@ fn sanitize_client_input(mut input: ClientInput) -> VResult<ClientInput> {
         }
         Some(ClientInputPayload::PromptAction(a)) => ClientInputPayload::PromptAction(sanitize_prompt_action(a)?),
         Some(ClientInputPayload::BrowserAction(a)) => ClientInputPayload::BrowserAction(sanitize_browser_action(a)?),
+        Some(ClientInputPayload::BoardAction(a)) => ClientInputPayload::BoardAction(sanitize_board_action(a)?),
         None => return Err(VErr::InvalidPayload("client_input.payload")),
     });
     Ok(input)
@@ -383,7 +392,7 @@ fn validate_id_pair(a: &str, b: &str, field: &'static str) -> VResult {
     validate_sync_id(a, field).and_then(|()| validate_sync_id(b, field))
 }
 
-fn validate_opt_id(raw: &str, field: &'static str) -> VResult {
+pub(crate) fn validate_opt_id(raw: &str, field: &'static str) -> VResult {
     if raw.is_empty() {
         return Ok(());
     }
@@ -425,7 +434,7 @@ fn check_count(count: usize, max: usize, field: &'static str) -> VResult {
     ensure(count <= max, VErr::CountExceeded(field, count, max))
 }
 
-fn check_owner(node_id: &mut String, owner: Option<&str>, field: &'static str) -> VResult {
+pub(crate) fn check_owner(node_id: &mut String, owner: Option<&str>, field: &'static str) -> VResult {
     if let Some(expected) = owner {
         if node_id.is_empty() {
             expected.clone_into(node_id);
@@ -436,7 +445,7 @@ fn check_owner(node_id: &mut String, owner: Option<&str>, field: &'static str) -
     validate_sync_id(node_id, field)
 }
 
-fn clamp_coords(coords: &mut [&mut f32]) -> VResult {
+pub(crate) fn clamp_coords(coords: &mut [&mut f32]) -> VResult {
     for val in coords {
         ensure(val.is_finite(), VErr::InvalidGeometry("coordinate"))?;
         **val = val.clamp(-MAX_COORDINATE_MAGNITUDE, MAX_COORDINATE_MAGNITUDE);

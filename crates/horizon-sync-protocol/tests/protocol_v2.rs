@@ -333,6 +333,7 @@ fn sort_order_roundtrips_through_sanitization_and_unknown_fields() {
         catalog_rev: 4,
         workspaces: vec![ws_zeta.clone(), ws_alpha.clone()],
         panels: vec![panel_a.clone(), panel_dev.clone()],
+        machines: Vec::new(),
     };
     let EnvelopePayload::NodePublish(clean_pub) = roundtrip_wire(EnvelopePayload::NodePublish(pub_msg)) else {
         panic!("expected node publish");
@@ -363,6 +364,7 @@ fn sort_order_roundtrips_through_sanitization_and_unknown_fields() {
         nodes: Vec::new(),
         workspaces: vec![ws_zeta, ws_alpha],
         panels: vec![panel_a, panel_dev],
+        machines: Vec::new(),
     };
     let EnvelopePayload::BoardSummary(clean_board) = roundtrip_wire(EnvelopePayload::BoardSummary(board)) else {
         panic!("expected board summary");

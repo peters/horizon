@@ -6,9 +6,10 @@ applyTo: "crates/horizon-sync-protocol/**"
 
 The `horizon-sync-protocol` crate defines the binary protobuf v2 wire schema,
 validation rules, terminal SGR sanitizer, browser frame and action validators,
-and deterministic mirror reducers.
+board action and machine summary validators, and deterministic mirror reducers.
 The files live in `crates/horizon-sync-protocol/proto/horizon_sync_v2.proto`,
 `crates/horizon-sync-protocol/src/lib.rs`,
+`crates/horizon-sync-protocol/src/board_action.rs`,
 `crates/horizon-sync-protocol/src/browser.rs`,
 `crates/horizon-sync-protocol/src/pairing_code.rs`,
 `crates/horizon-sync-protocol/src/sanitize.rs`,
@@ -90,12 +91,31 @@ input.
   non-empty authority and no whitespace or control characters (refusing
   `file://`, `javascript:`, `chrome://`, `about:`, and `data:`). Pointer and
   wheel normalized coordinates must be finite and in `[0.0, 1.0]`.
-- **Constrained roles cannot send raw terminal bytes, browser actions, or publish nodes.**
+- **Machine summaries carry non-secret display metadata only, and board actions stay bounded.**
+  `MachineSummary` includes only non-secret display fields (`node_id`, `name`,
+  `provider`, `size`, `place`, `price_per_hour`, `folder`, `status`, and
+  `sessions`) and never includes SSH host, port, user, identity file,
+  known-hosts file, or proxy-jump data. `sanitize_machines` caps machines at
+  `MAX_SYNC_MACHINES` (`32`), deduplicates `(node_id, name)` case-insensitively,
+  caps sessions per machine at `MAX_SYNC_MACHINE_SESSIONS` (`32`), checks
+  machine names (`validate_machine_name`, `1..=64` ASCII `[A-Za-z0-9._-]` with
+  no leading `-` or `.`) and session names (`validate_machine_session`, `1..=64`
+  ASCII `[A-Za-z0-9._-]` with no leading `-`), and cleans display fields.
+  `sanitize_board_action` validates every `BoardAction` variant: identifiers use
+  `validate_sync_id`, coordinates stay finite within `MAX_COORDINATE_MAGNITUDE`
+  with non-negative panel sizes, `CreatePanel.command` stays within
+  `MAX_BOARD_ACTION_COMMAND_BYTES` (`512`) with no control characters,
+  `OpenMachinePanel` checks `machine_name`, `session`, `preset`
+  (`MAX_MACHINE_PRESET_BYTES` = `32`), and `folder` with no control characters,
+  and `FitPanel` requires `rows` in `1..=MAX_TERMINAL_ROWS` and `cols` in
+  `2..=MAX_TERMINAL_COLS` when `release` is `false`. `sanitize_client_input`
+  allows an empty `target_panel_id` only for `ClientInputPayload::BoardAction`.
+- **Constrained roles cannot send raw terminal bytes, browser actions, board actions, or publish nodes.**
   `validate_and_sanitize_hello` refuses `DeviceRole::ViewAndApprove` peers with
   a non-empty `node_id`. `authorize_input_for_role` and `evaluate_node_input`
-  refuse `ClientInputPayload::RawBytes` (`MAX_RAW_INPUT_BYTES = 16_384`) and
-  `ClientInputPayload::BrowserAction` from `DeviceRole::ViewAndApprove` with
-  `InputOutcome::RoleDenied`. They restrict
+  refuse `ClientInputPayload::RawBytes` (`MAX_RAW_INPUT_BYTES = 16_384`),
+  `ClientInputPayload::BrowserAction`, and `ClientInputPayload::BoardAction`
+  from `DeviceRole::ViewAndApprove` with `InputOutcome::RoleDenied`. They restrict
   `ClientInputPayload::PromptAction` (`MAX_PROMPT_REPLY_BYTES = 4_096`) to a
   live panel with a matched `active_prompt_id` (`InputOutcome::PromptStale` or
   `InputOutcome::TargetMissing`).

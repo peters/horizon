@@ -386,6 +386,7 @@ fn sample_layout_catalog(updated: bool) -> SyncNodeCatalog {
                     ([20.0, 860.0], [640.0, 480.0]),
                 ),
             ],
+            machines: Vec::new(),
         };
     }
     SyncNodeCatalog {
@@ -412,6 +413,7 @@ fn sample_layout_catalog(updated: bool) -> SyncNodeCatalog {
                 ([700.0, 160.0], [600.0, 500.0]),
             ),
         ],
+        machines: Vec::new(),
     }
 }
 

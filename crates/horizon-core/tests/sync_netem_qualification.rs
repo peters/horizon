@@ -181,6 +181,7 @@ fn spawn_pty_node(addr: SocketAddr, tok: &str, nid: &str, pid: &str) -> (SyncPub
     pub_h.set_catalog(SyncNodeCatalog {
         workspaces: vec![ws],
         panels: vec![pn],
+        machines: Vec::new(),
     });
     (pub_h, term)
 }
@@ -535,6 +536,7 @@ fn spawn_pty_and_browser_node(addr: SocketAddr, tok: &str, nid: &str) -> (SyncPu
     pub_h.set_catalog(SyncNodeCatalog {
         workspaces: vec![ws],
         panels: vec![pty_reg, browser_reg],
+        machines: Vec::new(),
     });
     (pub_h, term, frame_slot)
 }

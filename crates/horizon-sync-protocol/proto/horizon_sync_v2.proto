@@ -177,6 +177,27 @@ message PanelSummary {
   uint64 history_lines = 23;
 }
 
+// Compact summary of a live tmux session watched on a registered machine.
+message MachineSessionSummary {
+  string session = 1;
+  Attention attention = 2;
+  PanelKind agent_kind = 3;
+}
+
+// Non-secret display metadata for a machine registered on a Horizon node.
+// Never carries SSH host, port, user, identity_file, known_hosts_file, or proxy_jump.
+message MachineSummary {
+  string node_id = 1;
+  string name = 2;
+  string provider = 3;
+  string size = 4;
+  string place = 5;
+  string price_per_hour = 6;
+  string folder = 7;
+  string status = 8;
+  repeated MachineSessionSummary sessions = 9;
+}
+
 // Hub-wide compact catalog pushed to connected peers.
 message BoardSummary {
   string store_id = 1;
@@ -184,14 +205,16 @@ message BoardSummary {
   repeated NodeSummary nodes = 3;
   repeated WorkspaceSummary workspaces = 4;
   repeated PanelSummary panels = 5;
+  repeated MachineSummary machines = 6;
 }
 
-// Node-to-hub catalog publication for workspaces and panels owned by `node_id`.
+// Node-to-hub catalog publication for workspaces, panels, and machines owned by `node_id`.
 message NodePublish {
   string node_id = 1;
   uint64 catalog_rev = 2;
   repeated WorkspaceSummary workspaces = 3;
   repeated PanelSummary panels = 4;
+  repeated MachineSummary machines = 5;
 }
 
 // Subscriber watermark used to resume or heal a panel's scrollback and screen.
@@ -372,7 +395,95 @@ message BrowserAction {
   }
 }
 
-// Device-sequenced reliable input or prompt approval with explicit TTL.
+// Remote panel creation inside an existing workspace on the target home node.
+message CreatePanelAction {
+  string workspace_id = 1;
+  PanelKind kind = 2;
+  string name = 3;
+  string cwd = 4;
+  string command = 5;
+}
+
+// Remote workspace creation on the target home node.
+message CreateWorkspaceAction {
+  string name = 1;
+  string cwd = 2;
+  uint32 color_idx = 3;
+}
+
+// Close a panel on the target home node.
+message ClosePanelAction {
+  string panel_id = 1;
+}
+
+// Rename a panel on the target home node.
+message RenamePanelAction {
+  string panel_id = 1;
+  string name = 2;
+}
+
+// Move, resize, or reassign a panel on the target home node.
+message MovePanelAction {
+  string panel_id = 1;
+  string target_workspace_id = 2;
+  float position_x = 3;
+  float position_y = 4;
+  float width = 5;
+  float height = 6;
+}
+
+// Close a workspace and its panels on the target home node.
+message CloseWorkspaceAction {
+  string workspace_id = 1;
+}
+
+// Rename a workspace on the target home node.
+message RenameWorkspaceAction {
+  string workspace_id = 1;
+  string name = 2;
+}
+
+// Move a workspace on the target home node.
+message MoveWorkspaceAction {
+  string workspace_id = 1;
+  float position_x = 2;
+  float position_y = 3;
+}
+
+// Open a machine SSH/tmux panel through the target home node using only non-secret identifiers.
+message OpenMachinePanelAction {
+  string machine_name = 1;
+  string session = 2;
+  string preset = 3;
+  string folder = 4;
+  string workspace_id = 5;
+}
+
+// Temporarily resize one home terminal to match the away device, or release the fit lease.
+message FitPanelAction {
+  string panel_id = 1;
+  uint32 rows = 2;
+  uint32 cols = 3;
+  bool release = 4;
+}
+
+// Board-level mutation or fit-lease action forwarded to a home node (requires `DEVICE_ROLE_FULL`).
+message BoardAction {
+  oneof action {
+    CreatePanelAction create_panel = 1;
+    CreateWorkspaceAction create_workspace = 2;
+    ClosePanelAction close_panel = 3;
+    RenamePanelAction rename_panel = 4;
+    MovePanelAction move_panel = 5;
+    CloseWorkspaceAction close_workspace = 6;
+    RenameWorkspaceAction rename_workspace = 7;
+    MoveWorkspaceAction move_workspace = 8;
+    OpenMachinePanelAction open_machine_panel = 9;
+    FitPanelAction fit_panel = 10;
+  }
+}
+
+// Device-sequenced reliable input, board action, or prompt approval with explicit TTL.
 message ClientInput {
   string device_id = 1;
   uint64 input_seq = 2;
@@ -384,6 +495,7 @@ message ClientInput {
     bytes raw_bytes = 7;
     PromptAction prompt_action = 8;
     BrowserAction browser_action = 9;
+    BoardAction board_action = 10;
   }
 }
 

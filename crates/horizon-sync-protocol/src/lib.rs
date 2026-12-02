@@ -12,6 +12,8 @@
 //! # Ok::<(), horizon_sync_protocol::WireCodecError>(())
 //! ```
 
+#[path = "board_action.rs"]
+mod board_action_rules;
 mod browser;
 mod outbox;
 mod pairing_code;
@@ -29,18 +31,20 @@ pub mod pb {
     include!(concat!(env!("OUT_DIR"), "/horizon.sync.v2.rs"));
 }
 
+pub use self::board_action_rules::*;
 pub use self::browser::*;
 pub use self::outbox::*;
 pub use self::pairing_code::*;
 pub use self::pb::{
-    browser_action::Action as BrowserActionKind, client_input::Payload as ClientInputPayload,
-    sync_envelope::Payload as EnvelopePayload, *,
+    board_action::Action as BoardActionKind, browser_action::Action as BrowserActionKind,
+    client_input::Payload as ClientInputPayload, sync_envelope::Payload as EnvelopePayload, *,
 };
 pub use self::sanitize::*;
 pub use self::state::*;
 
 pub const PROTOCOL_VERSION: u32 = 2;
 pub const PROTOCOL_VERSION_V2: u32 = PROTOCOL_VERSION;
+pub const CAPABILITY_BOARD_ACTIONS_V1: &str = "board-actions-v1";
 pub const CAPABILITY_BROWSER_FRAMES_V1: &str = "browser-frames-v1";
 pub const CAPABILITY_BROWSER_HOST_REF_V1: &str = "browser-host-ref-v1";
 pub const CAPABILITY_NODE_PUBLISH_GRANT_V1: &str = "node_publish_grant_v1";
@@ -59,6 +63,12 @@ pub const MAX_ID_BYTES: usize = 128;
 pub const MAX_LABEL_CHARS: usize = 128;
 pub const MAX_PATH_BYTES: usize = 1_024;
 pub const MAX_SYNC_NODES: usize = 32;
+pub const MAX_SYNC_MACHINES: usize = 32;
+pub const MAX_SYNC_MACHINE_SESSIONS: usize = 32;
+pub const MAX_MACHINE_NAME_BYTES: usize = 64;
+pub const MAX_MACHINE_SESSION_BYTES: usize = 64;
+pub const MAX_MACHINE_PRESET_BYTES: usize = 32;
+pub const MAX_BOARD_ACTION_COMMAND_BYTES: usize = 512;
 pub const MAX_SYNC_WORKSPACES: usize = 64;
 pub const MAX_SYNC_PANELS_PER_WORKSPACE: usize = 64;
 pub const MAX_SYNC_TOTAL_PANELS: usize = 256;

@@ -51,17 +51,28 @@ from a local child process PTY is untrusted input.
   evaluated with `BROWSER_ACTION_MAX_TTL_MS` (`5_000` ms), deduplicated in
   `recent_inputs`, re-validated on URL navigation (`http://` / `https://` only),
   and dispatched only to live registered browser panels.
-- **Inbound `ClientInput` frames require target, TTL, live-PTY, and prompt checks.**
+- **Inbound `ClientInput` frames require target, TTL, live-PTY, prompt, and queue bounds.**
   Every inbound binary frame passes `decode_and_sanitize_envelope`.
   `handle_client_input` ignores inputs for other `node_id`s, deduplicates
-  `(device_id, input_seq)` in a `MAX_RECENT_INPUTS` (`256`) ring so reconnect
-  replays never write twice to a PTY, and runs `evaluate_node_input` against
-  current wall-clock time, `SyncTerminalHandle::is_live`, and the panel's active
-  `prompt_id`. Expired inputs return `InputOutcome::Expired`, missing or exited
-  terminals return `InputOutcome::TargetMissing`, and `PromptAction` inputs
-  whose `prompt_id` does not match the panel's current `active_prompt` return
-  `InputOutcome::PromptStale` without writing to the PTY. The publisher never
-  spawns panels or runs shell commands outside existing registered PTYs.
+  `(device_id, input_seq)` in a `MAX_RECENT_INPUTS` (`256`) ring and in-flight
+  board-action set so reconnect replays never run twice, and runs
+  `evaluate_node_input` against current wall-clock time, `SyncTerminalHandle::is_live`,
+  and the panel's active `prompt_id`. Expired inputs return `InputOutcome::Expired`,
+  missing or exited terminals return `InputOutcome::TargetMissing`, and
+  `PromptAction` inputs whose `prompt_id` does not match the panel's current
+  `active_prompt` return `InputOutcome::PromptStale` without writing to the PTY.
+  Validated `ClientInputPayload::BoardAction` frames queue into a bounded
+  `MAX_INBOUND_BOARD_ACTIONS` (`64`) buffer with their computed
+  `created_at_ms + effective_client_input_ttl_ms` deadline. Both
+  `SyncPublisher::take_board_actions` and the publisher worker's periodic sweep
+  drop any queued action whose deadline has passed, clear its in-flight key,
+  and emit `InputOutcome::Expired` so an expired action never executes after
+  the hub expires it. Non-expired actions drained by the home workstation UI
+  report terminal outcomes back through `SyncPublisher::complete_board_action`. `build_machine_summaries`
+  publishes only validated non-secret `MachineSummary` metadata (`MAX_SYNC_MACHINES`
+  = `32`, `MAX_SYNC_MACHINE_SESSIONS` = `32`) and never publishes SSH hosts,
+  ports, users, or key paths. The publisher worker itself never spawns panels or
+  runs shell commands outside existing registered PTYs.
 
 ## What the guarantees do not cover
 
@@ -69,9 +80,10 @@ from a local child process PTY is untrusted input.
   `SyncPublisherConfig::validate` refuses `wss://` URLs with
   `SyncPublisherError::InvalidUrl`; non-loopback connections must run over an
   encrypted tunnel or local TLS proxy.
-- **A hub holding the node's bearer token can deliver `RawBytes` to live panels.**
+- **A hub holding the node's bearer token can deliver `RawBytes` and `BoardAction` frames.**
   Once a hub authenticates the handshake, the node trusts `ClientInput` frames
   from that hub to reflect the hub's `DeviceRole` enforcement; a compromised hub
-  can send `RawBytes` to any live terminal panel registered in `SyncNodeCatalog`.
+  can send `RawBytes` to any live terminal panel registered in `SyncNodeCatalog`
+  or queue validated `BoardAction` commands for the home workstation UI.
 - **Wall-clock skew affects TTL checks.** `evaluate_node_input` compares
   `created_at_ms + ttl_ms` against local `current_unix_millis`.

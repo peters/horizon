@@ -1,0 +1,202 @@
+use std::time::{Duration, Instant};
+
+use horizon_core::sync::{
+    SyncAttention, SyncBoardAction, SyncBoardActionKind, SyncClosePanelAction, SyncCreatePanelAction, SyncDeviceRole,
+    SyncFitPanelAction, SyncInputOutcome, SyncMachineSessionSummary, SyncMachineSummary, SyncNodeCatalog,
+    SyncOpenMachinePanelAction, SyncPanelKind, SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth,
+    SyncSubscriberConfig, SyncWorkspaceSummary,
+};
+use horizon_hub::{HubConfig, start_hub, unix_now_ms};
+use horizon_sync_protocol::ClientInputPayload;
+use tempfile::TempDir;
+
+fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if pred() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    panic!("condition not satisfied within {timeout:?}");
+}
+
+fn start_sync_cluster(tmp: &TempDir) -> (horizon_hub::HubHandle, SyncPublisher, SyncSubscriber, SyncSubscriber) {
+    let mut hub_cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), tmp.path().join("hub.sqlite"));
+    hub_cfg.flush_interval = Duration::from_millis(25);
+    let hub = start_hub(&hub_cfg).expect("hub");
+    let now = unix_now_ms();
+    let url = format!("ws://{}/sync", hub.local_addr());
+
+    let ms = Duration::from_millis;
+    let issue = |id, name, role, node| {
+        hub.with_store(|s| s.issue_device(id, name, role, node, now))
+            .expect("issue tok")
+            .bearer_token
+            .to_string()
+    };
+    let mut p_cfg = SyncPublisherConfig::new(
+        &url,
+        &issue("dev-home", "Home", SyncDeviceRole::Full, "node-home"),
+        "dev-home",
+        "node-home",
+        "Home",
+    );
+    (p_cfg.poll_interval, p_cfg.reconnect_min, p_cfg.reconnect_max) = (ms(15), ms(50), ms(200));
+    let publisher = SyncPublisher::start(p_cfg).expect("start pub");
+
+    let start_sub = |db, id, name, role| {
+        let tok = issue(id, name, role, "");
+        let auth = SyncSubscriberAuth::bearer(&tok);
+        let mut cfg = SyncSubscriberConfig::new(&url, auth, tmp.path().join(db), id, name, role);
+        cfg.poll_interval = ms(15);
+        SyncSubscriber::start(cfg).expect("start sub")
+    };
+    let sub_full = start_sub("sub-full.sqlite", "dev-away", "Away", SyncDeviceRole::Full);
+    let sub_view = start_sub("sub-view.sqlite", "dev-view", "Viewer", SyncDeviceRole::ViewAndApprove);
+    (hub, publisher, sub_full, sub_view)
+}
+
+fn sample_catalog_with_machine() -> SyncNodeCatalog {
+    let mut m = SyncMachineSummary {
+        name: "gpu-box".into(),
+        provider: "RunPod".into(),
+        status: "connected".into(),
+        ..Default::default()
+    };
+    m.sessions.push(SyncMachineSessionSummary {
+        session: "agent_1".into(),
+        attention: SyncAttention::NeedsYou as i32,
+        agent_kind: SyncPanelKind::Codex as i32,
+    });
+    SyncNodeCatalog {
+        workspaces: vec![SyncWorkspaceSummary {
+            workspace_id: "ws-1".into(),
+            name: "Main".into(),
+            ..Default::default()
+        }],
+        panels: Vec::new(),
+        machines: vec![m],
+    }
+}
+
+fn board_action(kind: SyncBoardActionKind) -> SyncBoardAction {
+    SyncBoardAction { action: Some(kind) }
+}
+
+fn shutdown_cluster(mut publisher: SyncPublisher, mut sub_full: SyncSubscriber, mut sub_view: SyncSubscriber) {
+    assert!(sub_view.shutdown(Duration::from_secs(2)));
+    assert!(sub_full.shutdown(Duration::from_secs(2)));
+    assert!(publisher.shutdown(Duration::from_secs(2)));
+}
+
+#[test]
+fn publisher_publishes_machines_and_roundtrips_board_actions_with_role_checks() {
+    let tmp = TempDir::new().expect("tmp");
+    let (_hub, publisher, sub_full, sub_view) = start_sync_cluster(&tmp);
+    publisher.set_catalog(sample_catalog_with_machine());
+
+    wait_until(Duration::from_secs(4), || {
+        sub_full
+            .board_summary()
+            .is_some_and(|b| b.machines.iter().any(|m| m.name == "gpu-box" && m.sessions.len() == 1))
+    });
+    let summary = sub_full.board_summary().expect("summary");
+    assert_eq!(summary.machines[0].node_id, "node-home");
+    assert_eq!(summary.machines[0].sessions[0].session, "agent_1");
+
+    // ViewAndApprove subscriber is rejected locally when attempting to send a BoardAction.
+    let create = SyncCreatePanelAction {
+        workspace_id: "ws-1".into(),
+        kind: SyncPanelKind::Shell as i32,
+        name: "Shell".into(),
+        ..Default::default()
+    };
+    assert!(
+        sub_view
+            .send_board_action("node-home", board_action(SyncBoardActionKind::CreatePanel(create)))
+            .is_err()
+    );
+
+    // Full subscriber sends OpenMachinePanel and FitPanel actions; home drains & completes them.
+    let open = SyncOpenMachinePanelAction {
+        machine_name: "gpu-box".into(),
+        session: "agent_1".into(),
+        preset: "codex".into(),
+        workspace_id: "ws-1".into(),
+        ..Default::default()
+    };
+    let seq1 = sub_full
+        .send_board_action("node-home", board_action(SyncBoardActionKind::OpenMachinePanel(open)))
+        .expect("send open machine");
+    let fit = SyncFitPanelAction {
+        panel_id: "p-missing".into(),
+        rows: 30,
+        cols: 100,
+        release: false,
+    };
+    let seq2 = sub_full
+        .send_board_action("node-home", board_action(SyncBoardActionKind::FitPanel(fit)))
+        .expect("send fit");
+
+    let mut received = Vec::new();
+    wait_until(Duration::from_secs(4), || {
+        received.extend(publisher.take_board_actions());
+        received.len() == 2
+    });
+    assert_eq!(
+        (received[0].device_id.as_str(), received[0].input_seq),
+        ("dev-away", seq1)
+    );
+    assert_eq!(received[1].input_seq, seq2);
+
+    publisher.complete_board_action(&received[0].device_id, seq1, SyncInputOutcome::Delivered, "");
+    publisher.complete_board_action(
+        &received[1].device_id,
+        seq2,
+        SyncInputOutcome::TargetMissing,
+        "panel not found",
+    );
+
+    wait_until(Duration::from_secs(4), || {
+        let recs = sub_full.input_records();
+        recs.iter()
+            .any(|r| r.input_seq == seq1 && r.outcome == Some(SyncInputOutcome::Delivered))
+            && recs.iter().any(|r| {
+                r.input_seq == seq2
+                    && r.outcome == Some(SyncInputOutcome::TargetMissing)
+                    && r.detail == "panel not found"
+            })
+    });
+    shutdown_cluster(publisher, sub_full, sub_view);
+}
+
+#[test]
+fn expired_queued_board_action_is_dropped_and_reported_expired() {
+    let tmp = TempDir::new().expect("tmp");
+    let (_hub, publisher, sub_full, sub_view) = start_sync_cluster(&tmp);
+    publisher.set_catalog(sample_catalog_with_machine());
+    wait_until(Duration::from_secs(4), || {
+        sub_full.board_summary().is_some_and(|b| !b.machines.is_empty())
+    });
+
+    let close = SyncClosePanelAction {
+        panel_id: "p-stale".into(),
+    };
+    let expired_seq = sub_full
+        .enqueue_input(
+            "node-home",
+            "",
+            ClientInputPayload::BoardAction(board_action(SyncBoardActionKind::ClosePanel(close))),
+            200,
+        )
+        .expect("enqueue short-ttl board action");
+    wait_until(Duration::from_secs(4), || {
+        sub_full
+            .input_records()
+            .iter()
+            .any(|r| r.input_seq == expired_seq && r.outcome == Some(SyncInputOutcome::Expired))
+    });
+    assert!(publisher.take_board_actions().is_empty());
+    shutdown_cluster(publisher, sub_full, sub_view);
+}

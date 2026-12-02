@@ -353,12 +353,16 @@ impl Config {
                 && seen.insert(r.input_seq)
                 && oc != SyncInputOutcome::Delivered
             {
-                let why = match oc {
-                    SyncInputOutcome::Expired => "expired before node reconnected",
-                    SyncInputOutcome::PromptStale => "prompt already resolved",
-                    SyncInputOutcome::RoleDenied => "device role is view & approve",
-                    SyncInputOutcome::TargetMissing => "remote panel closed",
-                    SyncInputOutcome::Unspecified | SyncInputOutcome::Delivered => "rejected",
+                let why = if r.detail.trim().is_empty() {
+                    match oc {
+                        SyncInputOutcome::Expired => "expired before node reconnected",
+                        SyncInputOutcome::PromptStale => "prompt already resolved",
+                        SyncInputOutcome::RoleDenied => "device role is view & approve",
+                        SyncInputOutcome::TargetMissing => "remote panel closed",
+                        SyncInputOutcome::Unspecified | SyncInputOutcome::Delivered => "rejected",
+                    }
+                } else {
+                    r.detail.trim()
                 };
                 out = Some(format!("Sync input to {} was not delivered ({why})", r.target_node_id));
             }

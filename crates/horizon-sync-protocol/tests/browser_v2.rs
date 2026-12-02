@@ -438,6 +438,7 @@ fn browser_panel_meta_and_backward_compat_with_older_peers() {
         catalog_rev: 1,
         workspaces: Vec::new(),
         panels: vec![summary.clone()],
+        machines: Vec::new(),
     });
     let EnvelopePayload::NodePublish(clean) = roundtrip(env).expect("publish") else {
         panic!("expected NodePublish");
@@ -469,6 +470,7 @@ fn browser_panel_meta_and_backward_compat_with_older_peers() {
         catalog_rev: 1,
         workspaces: Vec::new(),
         panels: vec![hostile],
+        machines: Vec::new(),
     });
     assert!(roundtrip(bad_env).is_err());
 

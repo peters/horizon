@@ -6,6 +6,7 @@ mod pairing_link;
 mod publisher;
 mod subscriber;
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::io::ErrorKind;
 use std::net::TcpStream;
@@ -38,23 +39,31 @@ pub use self::pairing_link::{
 pub use self::subscriber::SyncSubscriber;
 pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
 pub use horizon_sync_protocol::{
-    Attention as SyncAttention, BROWSER_ACTION_MAX_TTL_MS, BoardSummary as SyncBoardSummary,
-    BrowserAction as SyncBrowserAction, BrowserActionKind as SyncBrowserActionKind, BrowserFrame as SyncBrowserFrame,
+    Attention as SyncAttention, BROWSER_ACTION_MAX_TTL_MS, BoardAction as SyncBoardAction,
+    BoardActionKind as SyncBoardActionKind, BoardSummary as SyncBoardSummary, BrowserAction as SyncBrowserAction,
+    BrowserActionKind as SyncBrowserActionKind, BrowserFrame as SyncBrowserFrame,
     BrowserFrameFormat as SyncBrowserFrameFormat, BrowserHostRef as SyncBrowserHostRef,
     BrowserPanelMeta as SyncBrowserPanelMeta, BrowserWatchTarget as SyncBrowserWatchTarget,
-    CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
-    DeviceRole as SyncDeviceRole, InputOutcome as SyncInputOutcome, MAX_PAIRING_CODE_FAILED_ATTEMPTS,
-    NodeSummary as SyncNodeSummary, PAIRING_CODE_ALPHABET, PanelKind as SyncPanelKind,
-    PanelMirrorState as SyncPanelMirrorState, PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary,
-    PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision, RetentionPolicy as SyncRetentionPolicy,
-    SHORT_PAIRING_CODE_CHARS, ScrollbackPageResponse as SyncScrollbackPage, WorkspaceSummary as SyncWorkspaceSummary,
-    decode_short_pairing_code, encode_short_pairing_code, format_short_pairing_code, normalize_pairing_code,
-    validate_pairing_code_format,
+    CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
+    CAPABILITY_NODE_PUBLISH_GRANT_V1, ClosePanelAction as SyncClosePanelAction,
+    CloseWorkspaceAction as SyncCloseWorkspaceAction, CreatePanelAction as SyncCreatePanelAction,
+    CreateWorkspaceAction as SyncCreateWorkspaceAction, DeviceRole as SyncDeviceRole,
+    FitPanelAction as SyncFitPanelAction, InputOutcome as SyncInputOutcome, MAX_PAIRING_CODE_FAILED_ATTEMPTS,
+    MachineSessionSummary as SyncMachineSessionSummary, MachineSummary as SyncMachineSummary,
+    MovePanelAction as SyncMovePanelAction, MoveWorkspaceAction as SyncMoveWorkspaceAction,
+    NodeSummary as SyncNodeSummary, OpenMachinePanelAction as SyncOpenMachinePanelAction, PAIRING_CODE_ALPHABET,
+    PanelKind as SyncPanelKind, PanelMirrorState as SyncPanelMirrorState, PanelRef as SyncPanelRef,
+    PanelSummary as SyncPanelSummary, PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision,
+    RenamePanelAction as SyncRenamePanelAction, RenameWorkspaceAction as SyncRenameWorkspaceAction,
+    RetentionPolicy as SyncRetentionPolicy, SHORT_PAIRING_CODE_CHARS, ScrollbackPageResponse as SyncScrollbackPage,
+    WorkspaceSummary as SyncWorkspaceSummary, decode_short_pairing_code, encode_short_pairing_code,
+    format_short_pairing_code, normalize_pairing_code, validate_pairing_code_format,
 };
 use horizon_sync_protocol::{
-    DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, MAX_FRAME_BYTES, MAX_LABEL_CHARS, PING_INTERVAL_MS,
-    PROTOCOL_VERSION, ProtocolValidationError, SILENCE_TIMEOUT_MS, SyncEnvelope, Welcome, WireCodecError,
-    decode_and_sanitize_envelope, encode_envelope, sanitize_label, validate_sync_id, validate_token_format,
+    DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, InputStatus, MAX_FRAME_BYTES, MAX_LABEL_CHARS,
+    PING_INTERVAL_MS, PROTOCOL_VERSION, ProtocolValidationError, SILENCE_TIMEOUT_MS, SyncEnvelope, Welcome,
+    WireCodecError, decode_and_sanitize_envelope, encode_envelope, sanitize_label, validate_sync_id,
+    validate_token_format,
 };
 use socket2::{SockRef, TcpKeepalive};
 use thiserror::Error;
@@ -335,12 +344,26 @@ impl SyncPanelRegistration {
 pub struct SyncNodeCatalog {
     pub workspaces: Vec<SyncWorkspaceSummary>,
     pub panels: Vec<SyncPanelRegistration>,
+    pub machines: Vec<SyncMachineSummary>,
 }
+
+/// Validated inbound [`SyncBoardAction`] queued for the home workstation UI to execute.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SyncInboundBoardAction {
+    pub device_id: String,
+    pub input_seq: u64,
+    pub action: SyncBoardAction,
+}
+
+pub(crate) const MAX_INBOUND_BOARD_ACTIONS: usize = 64;
+const MAX_BOARD_ACTION_RESULTS: usize = 256;
 
 #[derive(Default)]
 pub(crate) struct PublisherSlot {
     pub(crate) catalog: Mutex<Option<SyncNodeCatalog>>,
     pub(crate) status: Mutex<(bool, Option<String>)>,
+    pub(crate) board_actions: Mutex<VecDeque<(SyncInboundBoardAction, u64)>>,
+    pub(crate) board_action_results: Mutex<VecDeque<InputStatus>>,
     pub(crate) stop: AtomicBool,
     pub(crate) condvar: Condvar,
 }
@@ -364,6 +387,39 @@ impl PublisherSlot {
 
     pub(crate) fn set_error(&self, error: Option<String>) {
         self.status_lock().1 = error;
+    }
+
+    pub(crate) fn board_actions_lock(&self) -> std::sync::MutexGuard<'_, VecDeque<(SyncInboundBoardAction, u64)>> {
+        self.board_actions.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn board_action_results_lock(&self) -> std::sync::MutexGuard<'_, VecDeque<InputStatus>> {
+        self.board_action_results.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn push_board_action_results(&self, statuses: impl IntoIterator<Item = InputStatus>) {
+        let mut results = self.board_action_results_lock();
+        for status in statuses {
+            if results.len() >= MAX_BOARD_ACTION_RESULTS {
+                results.pop_front();
+            }
+            results.push_back(status);
+        }
+        drop(results);
+        self.condvar.notify_all();
+    }
+
+    pub(crate) fn sweep_expired_board_actions(&self, now_ms: u64) -> Vec<InputStatus> {
+        let mut expired = Vec::new();
+        self.board_actions_lock().retain(|(item, expires_at_ms)| {
+            if *expires_at_ms <= now_ms {
+                expired.push(expired_board_action_status(item.device_id.clone(), item.input_seq));
+                false
+            } else {
+                true
+            }
+        });
+        expired
     }
 
     pub(crate) fn is_stopped(&self) -> bool {
@@ -409,6 +465,38 @@ impl SyncPublisher {
 
     pub fn notify_output(&self) {
         self.0.condvar.notify_all();
+    }
+
+    /// Drain validated, non-expired inbound [`SyncBoardAction`] commands queued by the publisher worker.
+    #[must_use]
+    pub fn take_board_actions(&self) -> Vec<SyncInboundBoardAction> {
+        let now_ms = u64::try_from(crate::current_unix_millis()).unwrap_or(0);
+        let (mut live, mut expired) = (Vec::new(), Vec::new());
+        for (item, expires_at_ms) in self.0.board_actions_lock().drain(..) {
+            if expires_at_ms <= now_ms {
+                expired.push(expired_board_action_status(item.device_id, item.input_seq));
+            } else {
+                live.push(item);
+            }
+        }
+        if !expired.is_empty() {
+            self.0.push_board_action_results(expired);
+        }
+        live
+    }
+
+    /// Report the terminal delivery outcome for a previously taken [`SyncInboundBoardAction`].
+    pub fn complete_board_action(&self, device_id: &str, input_seq: u64, outcome: SyncInputOutcome, detail: &str) {
+        if input_seq == 0 || validate_sync_id(device_id, "device_id").is_err() {
+            return;
+        }
+        let status = InputStatus {
+            device_id: device_id.to_string(),
+            input_seq,
+            outcome: outcome as i32,
+            detail: sanitize_label(detail, MAX_LABEL_CHARS),
+        };
+        self.0.push_board_action_results([status]);
     }
 
     #[must_use]
@@ -468,6 +556,7 @@ pub(crate) fn connect_node_ws(cfg: &SyncPublisherConfig, known: &str) -> PubResu
     hello.capabilities = vec![
         "line_log_v2".into(),
         "paged_scrollback_v2".into(),
+        CAPABILITY_BOARD_ACTIONS_V1.into(),
         CAPABILITY_BROWSER_FRAMES_V1.into(),
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
     ];
@@ -526,6 +615,7 @@ pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, out: &
     h.capabilities = vec![
         "line_log_v2".into(),
         "paged_scrollback_v2".into(),
+        CAPABILITY_BOARD_ACTIONS_V1.into(),
         CAPABILITY_BROWSER_FRAMES_V1.into(),
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
     ];
@@ -577,4 +667,13 @@ pub(crate) fn next_backoff_delay(cur: &mut Duration, min: Duration, max: Duratio
     let z = (*rng ^ (*rng >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     let j = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     Duration::from_millis(base_ms.saturating_mul(850 + ((j ^ (j >> 31)) % 301)) / 1_000).clamp(min, max)
+}
+
+fn expired_board_action_status(device_id: String, input_seq: u64) -> InputStatus {
+    InputStatus {
+        device_id,
+        input_seq,
+        outcome: SyncInputOutcome::Expired as i32,
+        detail: String::new(),
+    }
 }
