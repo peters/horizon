@@ -1,3 +1,5 @@
+mod lifecycle;
+
 use super::*;
 use crate::app::test_support::test_app;
 use horizon_core::browser::BrowserPanelState;

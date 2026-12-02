@@ -59,7 +59,15 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   clear `online = false` on every cached node so stale presence is never reported
   as live. When `Welcome.store_id` differs from the cached `store_id`,
   `apply_welcome` atomically deletes `cached_board`, `cached_panels`,
-  `cached_scrollback`, and `input_outbox` and resets attached `SyncMirrorHandle`s.
+  `cached_scrollback`, `input_outbox`, and `dismissed_panels`, and resets
+  attached `SyncMirrorHandle`s and in-memory dismissed state.
+  `load_dismissed_panels` validates each `dismissed_panels` row with
+  `validate_sync_id`, skips malformed rows, and caps the loaded set at
+  `MAX_DISMISSED_PANELS` (`1_024`). `SyncSubscriber::dismiss_panel`,
+  `reopen_panel`, and `reopen_all_panels` validate identifiers in memory,
+  enforce `MAX_DISMISSED_PANELS`, and stage `DismissedOp` entries for
+  `horizon-sync-sub` to write to SQLite off the UI thread (including on offline
+  wakeups and worker shutdown).
   `SyncSubscriberCache` is owned exclusively by the `horizon-sync-sub` worker
   thread after `SyncSubscriber::start` hydrates initial snapshot state, and the
   shared `SubscriberMem` mutex is never held across SQLite or WebSocket I/O.
@@ -152,10 +160,11 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   transient empty workspaces, workspaces whose panels are all transient, and
   transient `active_workspace_local_id`, `focused_panel_local_id`, and
   `detached_workspaces` references on autosave or unclean exit.
-  `SyncController::reap_closed` records closed mirrors in `dismissed` regardless
-  of which UI surface closed the panel, and `SyncController::reconcile` prunes a
-  remote workspace only when it leaves `BoardSummary.workspaces` and holds no
-  local panels. Transient workspaces and
+  `SyncController::reap_closed` records closed mirrors in `dismissed`, persists
+  them through `SyncSubscriber::dismiss_panel`, and removes empty sync
+  workspaces only when they leave `BoardSummary.workspaces` and hold no local
+  panels; **Dismissed Mirrors** in the **Device Sync** popover lets the user
+  reopen dismissed mirrors in the current session or after a restart. Transient workspaces and
   mirrors are also excluded from local `SyncNodeCatalog` publication and agent
   thread continuation, and local or hub input rejections (`Expired`, `PromptStale`,
   `RoleDenied`, `TargetMissing`, outbox full) surface as explicit dismissible

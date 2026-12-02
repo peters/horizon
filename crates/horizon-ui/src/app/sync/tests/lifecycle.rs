@@ -1,0 +1,311 @@
+use super::super::*;
+use super::{attach_stub_subscriber, mk_node, mk_panel, mk_ws};
+use crate::app::test_support::test_app;
+use horizon_core::sync::SyncPanelKind;
+
+#[test]
+fn home_stop_and_restart_preserves_active_workspace_and_viewport() {
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    attach_stub_subscriber(&mut app, &tmp, "sync32");
+    let wake = app.output_wake.clone();
+
+    let make_sum = |rev: u64, online: bool, prefix: &str| SyncBoardSummary {
+        store_id: "s1".into(),
+        board_rev: rev,
+        nodes: vec![mk_node("rig-home", "rig-home", online)],
+        workspaces: vec![
+            mk_ws("rig-home", &format!("{prefix}w1"), "Zeta", 0, [0.0, 0.0], 0),
+            mk_ws("rig-home", &format!("{prefix}w2"), "Alpha", 1, [0.0, 800.0], 1),
+            mk_ws("rig-home", &format!("{prefix}w3"), "Mike", 2, [1_500.0, 0.0], 2),
+        ],
+        panels: vec![
+            mk_panel(
+                ("rig-home", &format!("{prefix}w1"), &format!("{prefix}p1")),
+                "colors",
+                SyncPanelKind::Shell,
+                0,
+                ([20.0, 60.0], [520.0, 340.0]),
+            ),
+            mk_panel(
+                ("rig-home", &format!("{prefix}w2"), &format!("{prefix}p2")),
+                "bash",
+                SyncPanelKind::Shell,
+                0,
+                ([20.0, 860.0], [520.0, 340.0]),
+            ),
+            mk_panel(
+                ("rig-home", &format!("{prefix}w3"), &format!("{prefix}p3")),
+                "ticker",
+                SyncPanelKind::Shell,
+                0,
+                ([1_520.0, 60.0], [400.0, 200.0]),
+            ),
+        ],
+    };
+
+    let sum_online = make_sum(1, true, "");
+    assert!(
+        app.sync
+            .reconcile(&app.template_config, &sum_online, &mut app.board, &wake)
+    );
+    app.sync.cached_summary = Some(sum_online);
+
+    let mike_ws = *app.sync.ws_map.get(&("rig-home".into(), "w3".into())).expect("mike ws");
+    let mike_pos = app.board.workspace(mike_ws).expect("mike").position;
+    app.board.focus_workspace(mike_ws);
+    let _ = app.align_initial_view_to_workspace(&ctx, mike_ws);
+    app.capture_remote_restart_anchor();
+    let saved_camera = app.canvas_view;
+
+    // 1. Home stops -> offline, active workspace & camera stay intact.
+    let sum_offline = make_sum(2, false, "");
+    assert!(
+        app.sync
+            .reconcile(&app.template_config, &sum_offline, &mut app.board, &wake)
+    );
+    app.sync.cached_summary = Some(sum_offline);
+    app.restore_remote_restart_anchor(&ctx);
+    assert_eq!(app.board.active_workspace, Some(mike_ws));
+    assert_eq!(app.canvas_view, saved_camera);
+
+    // 2. Home restarts with fresh UUIDs -> Mike is rebound in place!
+    let sum_restarted = make_sum(3, true, "new-");
+    assert!(
+        app.sync
+            .reconcile(&app.template_config, &sum_restarted, &mut app.board, &wake)
+    );
+    app.sync.cached_summary = Some(sum_restarted);
+    app.restore_remote_restart_anchor(&ctx);
+
+    let mike_ws_after = *app
+        .sync
+        .ws_map
+        .get(&("rig-home".into(), "new-w3".into()))
+        .expect("rebound mike ws");
+    assert_eq!(mike_ws_after, mike_ws, "Mike keeps its WorkspaceId across restart");
+    assert_eq!(app.board.active_workspace, Some(mike_ws));
+    assert_eq!(app.board.workspace(mike_ws).expect("mike").position, mike_pos);
+    assert_eq!(app.canvas_view, saved_camera);
+
+    // 3. Intermediate empty catalog followed by fresh UUIDs restores Mike & camera cleanly.
+    let sum_empty = SyncBoardSummary {
+        store_id: "s1".into(),
+        board_rev: 4,
+        nodes: vec![mk_node("rig-home", "rig-home", true)],
+        workspaces: Vec::new(),
+        panels: Vec::new(),
+    };
+    let _ = app
+        .sync
+        .reconcile(&app.template_config, &sum_empty, &mut app.board, &wake);
+    app.sync.cached_summary = Some(sum_empty);
+    app.restore_remote_restart_anchor(&ctx);
+
+    let sum_v3 = make_sum(5, true, "v3-");
+    assert!(app.sync.reconcile(&app.template_config, &sum_v3, &mut app.board, &wake));
+    app.sync.cached_summary = Some(sum_v3);
+    app.restore_remote_restart_anchor(&ctx);
+
+    let active_ws = app.board.active_workspace.expect("active ws restored");
+    let active = app.board.workspace(active_ws).expect("ws");
+    assert!(active.name.starts_with("Mike"), "expected Mike, got {}", active.name);
+    assert_eq!(active.position, mike_pos);
+    assert!(app.remote_workspace_intersects_viewport(&ctx, active_ws));
+}
+
+#[test]
+fn dismissed_mirrors_persist_across_restart_and_reopen_from_ui() {
+    let ctx = Context::default();
+    let (tmp, mut app1) = test_app();
+    let db = tmp.path().join("sync34.db");
+    let start_sub = |path: PathBuf| {
+        let auth = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
+        let mut cfg = SyncSubscriberConfig::new(
+            "ws://127.0.0.1:9/sync",
+            auth,
+            path,
+            "dev-away",
+            "Away",
+            SyncDeviceRole::Full,
+        );
+        cfg.poll_interval = Duration::from_millis(15);
+        cfg.reconnect_min = Duration::from_millis(50);
+        cfg.reconnect_max = Duration::from_millis(100);
+        SyncSubscriber::start(cfg).expect("sub")
+    };
+    app1.sync.pub_sub.1 = Some(start_sub(db.clone()));
+
+    let sum = SyncBoardSummary {
+        store_id: "s1".into(),
+        board_rev: 1,
+        nodes: vec![mk_node("rig-home", "Home", true)],
+        workspaces: vec![mk_ws("rig-home", "w-mike", "Mike", 0, [0.0, 0.0], 2)],
+        panels: vec![
+            mk_panel(
+                ("rig-home", "w-mike", "p-tick"),
+                "ticker",
+                SyncPanelKind::Shell,
+                0,
+                ([20.0, 60.0], [400.0, 200.0]),
+            ),
+            mk_panel(
+                ("rig-home", "w-mike", "p-scroll"),
+                "scroll",
+                SyncPanelKind::Shell,
+                1,
+                ([440.0, 60.0], [400.0, 200.0]),
+            ),
+        ],
+    };
+    let wake1 = app1.output_wake.clone();
+    assert!(
+        app1.sync
+            .reconcile(&app1.template_config, &sum, &mut app1.board, &wake1)
+    );
+    app1.sync.cached_summary = Some(sum.clone());
+
+    let ticker_pid = app1
+        .sync
+        .panels
+        .get(&("rig-home".into(), "p-tick".into()))
+        .expect("ticker")
+        .0;
+    app1.close_panel(ticker_pid);
+    assert!(app1.sync.reap_closed(&mut app1.board));
+    assert!(app1.sync.dismissed.contains(&("rig-home".into(), "p-tick".into())));
+    assert!(
+        app1.sync
+            .pub_sub
+            .1
+            .as_mut()
+            .expect("sub")
+            .shutdown(Duration::from_secs(2))
+    );
+    drop(app1);
+
+    // Full away-device restart on the same SQLite cache keeps ticker dismissed.
+    let (_tmp2, mut app2) = test_app();
+    app2.sync.pub_sub.1 = Some(start_sub(db.clone()));
+    let wake2 = app2.output_wake.clone();
+    assert!(
+        app2.sync
+            .reconcile(&app2.template_config, &sum, &mut app2.board, &wake2)
+    );
+    app2.sync.cached_summary = Some(sum.clone());
+
+    assert!(!app2.sync.panels.contains_key(&("rig-home".into(), "p-tick".into())));
+    assert!(app2.sync.panels.contains_key(&("rig-home".into(), "p-scroll".into())));
+    let rows = app2.sync.dismissed_mirror_rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].panel_name, "ticker");
+    assert_eq!(rows[0].workspace_name, "Mike");
+
+    // Reopen ticker via UI action -> reappears immediately and stays open after restart.
+    app2.reopen_dismissed_mirror("rig-home", "p-tick", &ctx);
+    assert!(app2.sync.panels.contains_key(&("rig-home".into(), "p-tick".into())));
+    assert!(app2.sync.dismissed_mirror_rows().is_empty());
+    assert!(
+        app2.sync
+            .pub_sub
+            .1
+            .as_mut()
+            .expect("sub2")
+            .shutdown(Duration::from_secs(2))
+    );
+    drop(app2);
+
+    let (_tmp3, mut app3) = test_app();
+    app3.sync.pub_sub.1 = Some(start_sub(db));
+    let wake3 = app3.output_wake.clone();
+    assert!(
+        app3.sync
+            .reconcile(&app3.template_config, &sum, &mut app3.board, &wake3)
+    );
+    assert!(app3.sync.panels.contains_key(&("rig-home".into(), "p-tick".into())));
+    assert!(app3.sync.panels.contains_key(&("rig-home".into(), "p-scroll".into())));
+}
+
+#[test]
+fn clicking_sidebar_close_button_on_focused_mirror_panel_closes_and_dismisses_it() {
+    use crate::test_egui::DiscardTextures;
+    use egui::epaint::Shape;
+
+    let (tmp, mut app) = test_app();
+    attach_stub_subscriber(&mut app, &tmp, "sync33-sidebar");
+    let sum = SyncBoardSummary {
+        store_id: "s1".into(),
+        board_rev: 1,
+        nodes: vec![mk_node("rig-home", "rig-home", true)],
+        workspaces: vec![mk_ws("rig-home", "w-mike", "Mike", 0, [0.0, 0.0], 2)],
+        panels: vec![
+            mk_panel(
+                ("rig-home", "w-mike", "p-keep"),
+                "keep",
+                SyncPanelKind::Shell,
+                0,
+                ([20.0, 60.0], [400.0, 200.0]),
+            ),
+            mk_panel(
+                ("rig-home", "w-mike", "p-ticker"),
+                "ticker",
+                SyncPanelKind::Shell,
+                1,
+                ([440.0, 60.0], [400.0, 200.0]),
+            ),
+        ],
+    };
+    let wake = app.output_wake.clone();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    app.sync.cached_summary = Some(sum);
+
+    let ctx = Context::default();
+    let run = |app: &mut HorizonApp, events: Vec<egui::Event>| {
+        let mut input = crate::app::test_support::raw_input([1200.0, 800.0], None);
+        input.events = events;
+        ctx.run_ui(input, |ui| app.render_sidebar(ui.ctx())).discard_textures()
+    };
+    let click_at = |pos: egui::Pos2| {
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    };
+    let text_center = |output: &egui::FullOutput, target: &str| {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                Shape::Text(text) if text.galley.job.text == target => Some(text.pos + text.galley.size() * 0.5),
+                _ => None,
+            })
+            .expect(target)
+    };
+
+    run(&mut app, Vec::new());
+    let output = run(&mut app, Vec::new());
+    let ticker_pos = text_center(&output, "ticker");
+    run(&mut app, click_at(ticker_pos));
+    let output = run(&mut app, Vec::new());
+    let ticker_pos = text_center(&output, "ticker");
+    let ticker_close_pos = egui::pos2(crate::app::SIDEBAR_WIDTH - 21.0, ticker_pos.y);
+    run(&mut app, click_at(ticker_close_pos));
+
+    assert_eq!(app.board.panels.len(), 1, "SYNC-33: sidebar close must close mirror");
+    assert!(app.sync.dismissed.contains(&("rig-home".into(), "p-ticker".into())));
+    assert_eq!(
+        app.sync.pub_sub.1.as_ref().expect("sub").dismissed_panels(),
+        vec![("rig-home".into(), "p-ticker".into())]
+    );
+}

@@ -230,6 +230,30 @@ impl SyncController {
         if self.pub_sub.1.is_none() {
             return false;
         }
+        if !self.dismissed_hydrated
+            && let Some(sub) = &self.pub_sub.1
+        {
+            self.dismissed.extend(sub.dismissed_panels());
+            self.dismissed_hydrated = true;
+        }
+        for ((nid, _), &ws_id) in &self.ws_map {
+            if let Some(ws) = b.workspace(ws_id) {
+                self.remembered_ws_positions
+                    .insert((nid.clone(), ws.name.clone()), ws.position);
+            }
+        }
+        if let Some(anchor) = &mut self.remote_restart_anchor {
+            let has_valid_active = b.active_workspace.is_some_and(|ws_id| {
+                b.workspace(ws_id).is_some()
+                    && self
+                        .ws_map
+                        .iter()
+                        .any(|((nid, _), &id)| id == ws_id && nid == &anchor.node_id)
+            });
+            if !has_valid_active {
+                anchor.pending_restore = true;
+            }
+        }
         let mut changed = self.reap_closed(b);
         let (local_nid, _, _) = cfg.sync.effective_identity();
         let prev_store = (!sum.store_id.is_empty())
@@ -242,21 +266,23 @@ impl SyncController {
         }
 
         let sorted_ws = sorted_remote_workspaces(sum, &local_nid);
+        let incoming_ws_keys: HashSet<PanelKey> = sorted_ws
+            .iter()
+            .map(|rw| (rw.node_id.clone(), rw.workspace_id.clone()))
+            .collect();
         let mut live_ws: HashSet<PanelKey> = HashSet::with_capacity(sorted_ws.len());
         let mut desired_ws_ids: Vec<WorkspaceId> = Vec::with_capacity(sorted_ws.len());
         for rw in sorted_ws {
             live_ws.insert((rw.node_id.clone(), rw.workspace_id.clone()));
-            let (ws_id, ws_changed) = self.upsert_workspace(sum, rw, b);
+            let (ws_id, ws_changed) = self.upsert_workspace(sum, rw, &incoming_ws_keys, b);
             desired_ws_ids.push(ws_id);
             changed |= ws_changed;
         }
 
-        let mut remote_keys = HashSet::with_capacity(sum.panels.len());
         let mut live_panels = HashSet::new();
         let mut panels_by_ws: HashMap<WorkspaceId, Vec<PanelId>> = HashMap::new();
         for ps in sorted_summary_panels(sum) {
             let key = (ps.node_id.clone(), ps.panel_id.clone());
-            remote_keys.insert(key.clone());
             if ps.node_id == local_nid || self.dismissed.contains(&key) {
                 continue;
             }
@@ -272,7 +298,6 @@ impl SyncController {
             }
         }
 
-        self.dismissed.retain(|k| remote_keys.contains(k));
         let origins = &mut self.origins;
         self.panels.retain(|k, &mut (pid, _, _)| {
             live_panels.contains(k) || {
@@ -320,6 +345,7 @@ impl SyncController {
         &mut self,
         sum: &SyncBoardSummary,
         rw: &SyncWorkspaceSummary,
+        incoming_ws_keys: &HashSet<PanelKey>,
         b: &mut Board,
     ) -> (WorkspaceId, bool) {
         let ws_key = (rw.node_id.clone(), rw.workspace_id.clone());
@@ -353,7 +379,37 @@ impl SyncController {
             return (id, changed);
         }
 
-        let id = match target_pos {
+        // Rebind a retiring same-node mirror workspace with the same name so home
+        // restarts with fresh workspace UUIDs preserve WorkspaceId and camera focus.
+        let retiring_match = self
+            .ws_map
+            .iter()
+            .find(|(old_key, ws_id)| {
+                old_key.0 == rw.node_id
+                    && !incoming_ws_keys.contains(*old_key)
+                    && b.workspace(**ws_id).is_some_and(|ws| ws.name == target_name)
+            })
+            .map(|(old_key, &ws_id)| (old_key.clone(), ws_id));
+        if let Some((old_key, id)) = retiring_match {
+            self.ws_map.remove(&old_key);
+            self.ws_map.insert(ws_key, id);
+            if let Some(ws) = b.workspace_mut(id) {
+                ws.color_idx = target_color;
+                if let Some(pos) = target_pos {
+                    ws.position = pos;
+                }
+                ws.layout = None;
+                ws.transient = true;
+            }
+            return (id, true);
+        }
+
+        let create_pos = target_pos.or_else(|| {
+            self.remembered_ws_positions
+                .get(&(rw.node_id.clone(), target_name.clone()))
+                .copied()
+        });
+        let id = match create_pos {
             Some(pos) => b.create_workspace_at(&target_name, pos),
             None => b.create_workspace(&target_name),
         };
@@ -402,6 +458,9 @@ impl SyncController {
             panel.move_to([ps.position_x, ps.position_y]);
             panel.resize_layout([ps.width, ps.height]);
         } else {
+            if let Some(ws) = b.workspace(ws_id) {
+                panel.move_to(ws.position);
+            }
             panel.resize_layout(DEFAULT_PANEL_SIZE);
         }
         b.panels.push(panel);

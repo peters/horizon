@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::time::Duration;
 
@@ -12,9 +12,14 @@ use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehav
 
 use super::{PubResult, SyncError};
 
-const SCHEMA_SQL: &str = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; CREATE TABLE IF NOT EXISTS sub_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS cached_board (singleton INTEGER PRIMARY KEY CHECK (singleton=1), store_id TEXT NOT NULL, proto BLOB NOT NULL); CREATE TABLE IF NOT EXISTS cached_panels (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, epoch INTEGER NOT NULL, base_line_no INTEGER NOT NULL, tail_line_no INTEGER NOT NULL, screen_rev INTEGER NOT NULL, screen_proto BLOB, PRIMARY KEY (node_id, panel_id)) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS cached_scrollback (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, line_no INTEGER NOT NULL, ansi TEXT NOT NULL, PRIMARY KEY (node_id, panel_id, line_no)) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS input_outbox (input_seq INTEGER PRIMARY KEY, device_id TEXT NOT NULL, target_node_id TEXT NOT NULL, target_panel_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, ttl_ms INTEGER NOT NULL, acked INTEGER NOT NULL DEFAULT 0, outcome INTEGER, detail TEXT NOT NULL DEFAULT '', input_proto BLOB);";
+pub(super) const MAX_DISMISSED_PANELS: usize = 1_024;
+
+const SCHEMA_SQL: &str = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; CREATE TABLE IF NOT EXISTS sub_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS cached_board (singleton INTEGER PRIMARY KEY CHECK (singleton=1), store_id TEXT NOT NULL, proto BLOB NOT NULL); CREATE TABLE IF NOT EXISTS cached_panels (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, epoch INTEGER NOT NULL, base_line_no INTEGER NOT NULL, tail_line_no INTEGER NOT NULL, screen_rev INTEGER NOT NULL, screen_proto BLOB, PRIMARY KEY (node_id, panel_id)) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS cached_scrollback (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, line_no INTEGER NOT NULL, ansi TEXT NOT NULL, PRIMARY KEY (node_id, panel_id, line_no)) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS input_outbox (input_seq INTEGER PRIMARY KEY, device_id TEXT NOT NULL, target_node_id TEXT NOT NULL, target_panel_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, ttl_ms INTEGER NOT NULL, acked INTEGER NOT NULL DEFAULT 0, outcome INTEGER, detail TEXT NOT NULL DEFAULT '', input_proto BLOB); CREATE TABLE IF NOT EXISTS dismissed_panels (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, PRIMARY KEY (node_id, panel_id)) WITHOUT ROWID;";
 const SQL_RECORDS: &str = "SELECT input_seq, device_id, target_node_id, target_panel_id, created_at_ms, ttl_ms, acked, outcome, detail FROM input_outbox ORDER BY input_seq ASC";
 const SQL_PANELS: &str = "SELECT node_id, panel_id, epoch, base_line_no, tail_line_no, screen_proto FROM cached_panels";
+const SQL_DISMISSED: &str = "SELECT node_id, panel_id FROM dismissed_panels";
+const SQL_INS_DISMISSED: &str = "INSERT OR IGNORE INTO dismissed_panels VALUES (?1, ?2)";
+const SQL_DEL_DISMISSED: &str = "DELETE FROM dismissed_panels WHERE node_id=?1 AND panel_id=?2";
 const SQL_LINES: &str = "SELECT ansi FROM cached_scrollback WHERE node_id=?1 AND panel_id=?2 AND line_no>=?3 AND line_no<?4 ORDER BY line_no ASC";
 const SQL_INS_PANEL: &str = "INSERT OR REPLACE INTO cached_panels VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
 const SQL_INS_OUTBOX: &str = "INSERT OR IGNORE INTO input_outbox VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, NULL, '', ?7)";
@@ -26,6 +31,13 @@ const SQL_EXP: &str = "UPDATE input_outbox SET outcome=?1, detail='expired befor
 const SQL_PRUNE: &str = "DELETE FROM input_outbox WHERE outcome IS NOT NULL AND input_seq NOT IN (SELECT input_seq FROM input_outbox WHERE outcome IS NOT NULL ORDER BY input_seq DESC LIMIT 256)";
 const SQL_ACK: &str = "UPDATE input_outbox SET acked=1 WHERE outcome IS NULL AND input_seq<=?1";
 const SQL_STATUS: &str = "UPDATE input_outbox SET acked=1, outcome=?1, detail=?2, input_proto=NULL WHERE input_seq=?3";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum DismissedOp {
+    Dismiss(String, String),
+    Reopen(String, String),
+    ReopenAll,
+}
 
 type PanelMap = HashMap<(String, String), PanelMirrorState>;
 pub(super) type PrepCtx<'a> = (&'a str, DeviceRole, u64, u32, u64);
@@ -151,7 +163,7 @@ impl SyncSubscriberCache {
         let prev_s = meta_str(&tx, "store_id")?;
         let changed = prev_s.as_deref().is_some_and(|s| s != welcome.store_id);
         if changed {
-            tx.execute_batch("DELETE FROM cached_board; DELETE FROM cached_panels; DELETE FROM cached_scrollback; DELETE FROM input_outbox; INSERT OR REPLACE INTO sub_meta VALUES ('acked_input_seq','0'),('next_input_seq','1');")?;
+            tx.execute_batch("DELETE FROM cached_board; DELETE FROM cached_panels; DELETE FROM cached_scrollback; DELETE FROM input_outbox; DELETE FROM dismissed_panels; INSERT OR REPLACE INTO sub_meta VALUES ('acked_input_seq','0'),('next_input_seq','1');")?;
         }
         set_meta(&tx, "store_id", &welcome.store_id)?;
         let cur_acked = record_hub_ack(&tx, welcome.acked_input_seq)?;
@@ -256,6 +268,48 @@ impl SyncSubscriberCache {
         }
         Ok(())
     }
+
+    pub(super) fn load_dismissed_panels(&self) -> PubResult<HashSet<(String, String)>> {
+        let mut st = self.0.prepare(SQL_DISMISSED)?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = HashSet::new();
+        for row in rows {
+            let (nid, pid) = row?;
+            if validate_sync_id(&nid, "node_id").is_ok()
+                && validate_sync_id(&pid, "panel_id").is_ok()
+                && out.len() < MAX_DISMISSED_PANELS
+            {
+                out.insert((nid, pid));
+            }
+        }
+        Ok(out)
+    }
+
+    pub(super) fn apply_dismissed_ops(&mut self, ops: &[DismissedOp]) -> PubResult<()> {
+        if ops.is_empty() {
+            return Ok(());
+        }
+        let tx = imm_tx(&mut self.0)?;
+        for op in ops {
+            match op {
+                DismissedOp::Dismiss(nid, pid) => {
+                    if validate_sync_id(nid, "node_id").is_ok() && validate_sync_id(pid, "panel_id").is_ok() {
+                        let count: i64 = tx.query_row("SELECT COUNT(*) FROM dismissed_panels", [], |r| r.get(0))?;
+                        if usize::try_from(count.max(0)).unwrap_or(MAX_DISMISSED_PANELS) < MAX_DISMISSED_PANELS {
+                            tx.execute(SQL_INS_DISMISSED, params![nid, pid])?;
+                        }
+                    }
+                }
+                DismissedOp::Reopen(nid, pid) => {
+                    tx.execute(SQL_DEL_DISMISSED, params![nid, pid])?;
+                }
+                DismissedOp::ReopenAll => {
+                    tx.execute("DELETE FROM dismissed_panels", [])?;
+                }
+            }
+        }
+        tx.commit().map_err(Into::into)
+    }
 }
 
 fn imm_tx(conn: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
@@ -330,4 +384,85 @@ fn prepare_private_cache_file(path: &Path) -> PubResult<()> {
     #[cfg(unix)]
     std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::tempdir;
+
+    use super::*;
+
+    #[test]
+    fn dismissed_panels_persist_reopen_and_reset_on_store_id_change() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("sync-cache.sqlite");
+        let mut cache = SyncSubscriberCache::open(&path, "dev-away", RetentionPolicy::default()).expect("open");
+
+        let w1 = Welcome {
+            store_id: "store-1".into(),
+            ..Default::default()
+        };
+        assert!(!cache.apply_welcome(&w1).expect("welcome 1"));
+
+        cache
+            .apply_dismissed_ops(&[
+                DismissedOp::Dismiss("home".into(), "panel-a".into()),
+                DismissedOp::Dismiss("home".into(), "panel-b".into()),
+                DismissedOp::Dismiss("invalid space".into(), "panel-c".into()),
+            ])
+            .expect("dismiss ops");
+        drop(cache);
+
+        let mut reopened = SyncSubscriberCache::open(&path, "dev-away", RetentionPolicy::default()).expect("reopen");
+        let loaded = reopened.load_dismissed_panels().expect("load dismissed");
+        assert_eq!(loaded.len(), 2);
+        assert!(loaded.contains(&("home".into(), "panel-a".into())));
+        assert!(loaded.contains(&("home".into(), "panel-b".into())));
+
+        reopened
+            .apply_dismissed_ops(&[DismissedOp::Reopen("home".into(), "panel-a".into())])
+            .expect("reopen one");
+        let loaded = reopened.load_dismissed_panels().expect("load after reopen");
+        assert_eq!(loaded.len(), 1);
+        assert!(loaded.contains(&("home".into(), "panel-b".into())));
+
+        reopened
+            .apply_dismissed_ops(&[DismissedOp::ReopenAll])
+            .expect("reopen all");
+        assert!(reopened.load_dismissed_panels().expect("empty").is_empty());
+
+        reopened
+            .apply_dismissed_ops(&[DismissedOp::Dismiss("home".into(), "panel-b".into())])
+            .expect("dismiss again");
+        let w2 = Welcome {
+            store_id: "store-2".into(),
+            ..Default::default()
+        };
+        assert!(reopened.apply_welcome(&w2).expect("welcome 2"));
+        assert!(
+            reopened
+                .load_dismissed_panels()
+                .expect("cleared on store reset")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn load_dismissed_panels_ignores_untrusted_malformed_sqlite_rows() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("sync-cache-bad.sqlite");
+        let cache = SyncSubscriberCache::open(&path, "dev-away", RetentionPolicy::default()).expect("open");
+        cache
+            .0
+            .execute("INSERT INTO dismissed_panels VALUES ('bad id', 'p1')", [])
+            .expect("raw insert bad");
+        cache
+            .0
+            .execute("INSERT INTO dismissed_panels VALUES ('home', 'p2')", [])
+            .expect("raw insert good");
+
+        let loaded = cache.load_dismissed_panels().expect("load");
+        assert_eq!(loaded.len(), 1);
+        assert!(loaded.contains(&("home".into(), "p2".into())));
+    }
 }

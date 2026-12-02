@@ -20,7 +20,7 @@ use tungstenite::{Error as WsErr, Message, WebSocket};
 use zeroize::Zeroizing;
 
 use super::browser::{SyncBrowserMirrorHandle, WeakBrowserMirrorHandle, decode_browser_frame_rgb};
-use super::cache::prepare_input;
+use super::cache::{DismissedOp, MAX_DISMISSED_PANELS, prepare_input};
 use super::{
     PubResult, SyncError, SyncInputRecord, SyncMirrorHandle, SyncSubscriberCache, SyncSubscriberConfig, connect_sub_ws,
     next_backoff_delay, send_payload,
@@ -52,6 +52,8 @@ struct SubscriberMem {
     dirty: (bool, bool, bool),
     pages: (u64, VecDeque<ScrollbackPageRequest>),
     outbox: (u64, VecDeque<ClientInput>, Vec<SyncInputRecord>, Option<String>),
+    dismissed: HashSet<PanelKey>,
+    dismissed_ops: VecDeque<DismissedOp>,
 }
 
 struct SharedSub(SubPolicy, Mutex<SubscriberMem>, AtomicBool, Condvar);
@@ -82,6 +84,7 @@ impl SyncSubscriber {
         cache.persist_inputs(&[], now_ms())?;
         let mut m = SubscriberMem::default();
         (m.dirty.1, (m.core.1, m.core.3, m.mirrors, (m.outbox.0, m.outbox.2))) = (true, cache.load_snapshot()?);
+        m.dismissed = cache.load_dismissed_panels()?;
         let pol = (config.device_id.clone(), config.role, config.retention);
         let shared = Arc::new(SharedSub(pol, Mutex::new(m), AtomicBool::new(false), Condvar::new()));
         let bg = Arc::clone(&shared);
@@ -243,6 +246,53 @@ impl SyncSubscriber {
     }
 
     #[must_use]
+    pub fn dismissed_panels(&self) -> Vec<(String, String)> {
+        let mut out: Vec<_> = self.0.lock().dismissed.iter().cloned().collect();
+        out.sort();
+        out
+    }
+
+    #[must_use]
+    pub fn dismiss_panel(&self, node_id: &str, panel_id: &str) -> bool {
+        if validate_sync_id(node_id, "node_id").is_err() || validate_sync_id(panel_id, "panel_id").is_err() {
+            return false;
+        }
+        let key = (node_id.to_string(), panel_id.to_string());
+        let mut st = self.0.lock();
+        if st.dismissed.contains(&key) || st.dismissed.len() >= MAX_DISMISSED_PANELS {
+            return false;
+        }
+        st.dismissed.insert(key.clone());
+        st.dismissed_ops.push_back(DismissedOp::Dismiss(key.0, key.1));
+        self.0.wake(st);
+        true
+    }
+
+    #[must_use]
+    pub fn reopen_panel(&self, node_id: &str, panel_id: &str) -> bool {
+        if validate_sync_id(node_id, "node_id").is_err() || validate_sync_id(panel_id, "panel_id").is_err() {
+            return false;
+        }
+        let key = (node_id.to_string(), panel_id.to_string());
+        let mut st = self.0.lock();
+        let removed = st.dismissed.remove(&key);
+        st.dismissed_ops.push_back(DismissedOp::Reopen(key.0, key.1));
+        self.0.wake(st);
+        removed
+    }
+
+    #[must_use]
+    pub fn reopen_all_panels(&self) -> bool {
+        let mut st = self.0.lock();
+        let had_any = !st.dismissed.is_empty();
+        st.dismissed.clear();
+        st.dismissed_ops.clear();
+        st.dismissed_ops.push_back(DismissedOp::ReopenAll);
+        self.0.wake(st);
+        had_any
+    }
+
+    #[must_use]
     pub fn shutdown(&mut self, timeout: Duration) -> bool {
         self.0.signal_stop();
         let Some(handle) = self.1.take() else { return true };
@@ -305,7 +355,15 @@ fn sync_view(cache: &SyncSubscriberCache, sh: &SharedSub) -> bool {
 }
 
 fn flush_staged(cache: &mut SyncSubscriberCache, sh: &SharedSub, force_exp: bool) -> Result<bool, ()> {
-    let batch: Vec<_> = sh.lock().outbox.1.drain(..).collect();
+    let (batch, dis_ops): (Vec<_>, Vec<_>) = {
+        let mut m = sh.lock();
+        (m.outbox.1.drain(..).collect(), m.dismissed_ops.drain(..).collect())
+    };
+    if !dis_ops.is_empty() {
+        let _ = cache
+            .apply_dismissed_ops(&dis_ops)
+            .inspect_err(|e| tracing::warn!("sync cache dismissed persist failed: {e}"));
+    }
     if batch.is_empty() && !force_exp {
         return Ok(false);
     }
@@ -351,7 +409,7 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                             );
                             changed.then(|| {
                                 (m.core.3, m.pages.1, m.outbox.0) = (None, VecDeque::new(), 1);
-                                (m.mirrors, m.outbox.1) = Default::default();
+                                (m.mirrors, m.outbox.1, m.dismissed, m.dismissed_ops) = Default::default();
                                 m.attached.values_mut().flat_map(live_handles).collect::<Vec<_>>()
                             })
                         };
@@ -396,7 +454,7 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
             let _ = flush_staged(&mut cache, shared, true);
             let rem = deadline.saturating_duration_since(Instant::now());
             let m = shared.lock();
-            if m.outbox.1.is_empty() && !shared.2.load(Ordering::Acquire) {
+            if m.outbox.1.is_empty() && m.dismissed_ops.is_empty() && !shared.2.load(Ordering::Acquire) {
                 let _ = shared.3.wait_timeout(m, cfg.poll_interval.min(rem));
             }
         }
@@ -633,4 +691,73 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
         h.apply_meta(m);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::tempdir;
+
+    use super::*;
+    use crate::sync::SyncSubscriberAuth;
+
+    #[test]
+    fn subscriber_persists_dismissed_panels_across_restart_and_supports_reopen() {
+        let dir = tempdir().expect("tempdir");
+        let db = dir.path().join("sub-dismissed.sqlite");
+        let auth = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
+        let make_cfg = || {
+            let mut cfg = SyncSubscriberConfig::new(
+                "ws://127.0.0.1:9/sync",
+                auth.clone(),
+                db.clone(),
+                "dev-away",
+                "Away",
+                DeviceRole::Full,
+            );
+            cfg.poll_interval = Duration::from_millis(15);
+            cfg.reconnect_min = Duration::from_millis(50);
+            cfg.reconnect_max = Duration::from_millis(100);
+            cfg
+        };
+
+        let mut sub1 = SyncSubscriber::start(make_cfg()).expect("start 1");
+        assert!(sub1.dismissed_panels().is_empty());
+        assert!(sub1.dismiss_panel("rig-home", "panel-1"));
+        assert!(sub1.dismiss_panel("rig-home", "panel-2"));
+        assert!(
+            !sub1.dismiss_panel("rig-home", "panel-1"),
+            "duplicate dismiss is a no-op"
+        );
+        assert!(!sub1.dismiss_panel("bad space", "panel-3"), "invalid IDs are rejected");
+        assert_eq!(
+            sub1.dismissed_panels(),
+            vec![
+                ("rig-home".into(), "panel-1".into()),
+                ("rig-home".into(), "panel-2".into()),
+            ]
+        );
+        assert!(sub1.shutdown(Duration::from_secs(2)));
+
+        let mut sub2 = SyncSubscriber::start(make_cfg()).expect("start 2");
+        assert_eq!(
+            sub2.dismissed_panels(),
+            vec![
+                ("rig-home".into(), "panel-1".into()),
+                ("rig-home".into(), "panel-2".into()),
+            ]
+        );
+        assert!(sub2.reopen_panel("rig-home", "panel-1"));
+        assert_eq!(sub2.dismissed_panels(), vec![("rig-home".into(), "panel-2".into())]);
+        assert!(sub2.shutdown(Duration::from_secs(2)));
+
+        let mut sub3 = SyncSubscriber::start(make_cfg()).expect("start 3");
+        assert_eq!(sub3.dismissed_panels(), vec![("rig-home".into(), "panel-2".into())]);
+        assert!(sub3.reopen_all_panels());
+        assert!(sub3.dismissed_panels().is_empty());
+        assert!(sub3.shutdown(Duration::from_secs(2)));
+
+        let mut sub4 = SyncSubscriber::start(make_cfg()).expect("start 4");
+        assert!(sub4.dismissed_panels().is_empty());
+        assert!(sub4.shutdown(Duration::from_secs(2)));
+    }
 }

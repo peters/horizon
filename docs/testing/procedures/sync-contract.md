@@ -352,14 +352,19 @@ pointer near the target, move it with `mousemove_relative`, then click.
 1. On the away candidate, click the row of `ticker` in the sidebar, then click
    the close control of that row.
 
-   Result: The `ticker` mirror closes.
+   Result: The `ticker` mirror closes and does not come back.
 
-2. Start the away candidate again. On the mirror of a different panel, click
-   the close control in the title bar.
+2. Stop and start the away candidate again with the same state path. Wait 15
+   seconds.
+
+   Result: The `ticker` mirror stays closed after the restart.
+
+3. On the mirror of a different panel, click the close control in the title bar.
 
    Result: That mirror closes and does not come back in 15 seconds.
 
-3. Open the closed mirror again from the UI.
+4. Open the **Device Sync** popover, find the closed mirror under **Dismissed
+   Mirrors**, and click **Reopen**.
 
    Result: The mirror shows again with its output.
 

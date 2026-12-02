@@ -10,10 +10,79 @@ use horizon_core::sync::SyncDeviceRole;
 use horizon_core::{Config, PanelId, SyncConfig};
 use zeroize::Zeroizing;
 
-use super::{CtrlOp, NOTICE_TTL, SUMMARY_POLL};
+use super::{CtrlOp, NOTICE_TTL, RemoteRestartAnchor, SUMMARY_POLL, SyncController};
 use crate::app::root_chrome::{ROOT_TOOLBAR_BUTTON_GAP, ROOT_TOOLBAR_BUTTON_HEIGHT, RootToolbarLayout};
 use crate::app::{HorizonApp, TOOLBAR_HEIGHT, util};
 use crate::theme;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct DismissedMirrorRow {
+    pub node_id: String,
+    pub panel_id: String,
+    pub panel_name: String,
+    pub workspace_name: String,
+    pub node_name: String,
+}
+
+impl SyncController {
+    pub(super) fn dismissed_mirror_rows(&self) -> Vec<DismissedMirrorRow> {
+        let mut rows = Vec::new();
+        for (node_id, panel_id) in &self.dismissed {
+            if let Some(sum) = &self.cached_summary {
+                let Some(panel) = sum
+                    .panels
+                    .iter()
+                    .find(|p| p.node_id == *node_id && p.panel_id == *panel_id)
+                else {
+                    continue;
+                };
+                let panel_name = match panel.name.trim() {
+                    "" => panel.panel_id.clone(),
+                    name => name.to_string(),
+                };
+                let workspace_name = sum
+                    .workspaces
+                    .iter()
+                    .find(|w| w.node_id == *node_id && w.workspace_id == panel.workspace_id)
+                    .map(|w| w.name.trim())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&panel.workspace_id)
+                    .to_string();
+                let node_name = sum
+                    .nodes
+                    .iter()
+                    .find(|n| n.node_id == *node_id)
+                    .map(|n| n.display_name.trim())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(node_id.as_str())
+                    .to_string();
+                rows.push(DismissedMirrorRow {
+                    node_id: node_id.clone(),
+                    panel_id: panel_id.clone(),
+                    panel_name,
+                    workspace_name,
+                    node_name,
+                });
+            } else {
+                rows.push(DismissedMirrorRow {
+                    node_id: node_id.clone(),
+                    panel_id: panel_id.clone(),
+                    panel_name: panel_id.clone(),
+                    workspace_name: String::new(),
+                    node_name: node_id.clone(),
+                });
+            }
+        }
+        rows.sort_by(|a, b| {
+            a.node_name
+                .cmp(&b.node_name)
+                .then_with(|| a.workspace_name.cmp(&b.workspace_name))
+                .then_with(|| a.panel_name.cmp(&b.panel_name))
+                .then_with(|| a.panel_id.cmp(&b.panel_id))
+        });
+        rows
+    }
+}
 
 pub(in crate::app) const ROOT_TOOLBAR_SYNC_WIDTH: f32 = 104.0;
 const CLUSTER_GAP: f32 = 12.0;
@@ -218,9 +287,12 @@ impl HorizonApp {
         let anchor = Pos2::new(anchor_x, vp.min.y + TOOLBAR_HEIGHT + 6.0);
         let (local_nid, _, _) = self.template_config.sync.effective_identity();
         let rows = Config::sync_node_rows(self.sync.cached_summary.as_ref(), &local_nid);
+        let dismissed_rows = self.sync.dismissed_mirror_rows();
         let configured = !self.template_config.sync.effective_hub_url().is_empty() || self.sync.has_active_runtime();
         let active_err = self.sync.active_error();
         let (mut do_connect, mut do_unpair) = (false, false);
+        let mut reopen_one: Option<(String, String)> = None;
+        let mut reopen_all = false;
 
         egui::Area::new(Id::unique("sync_popover_area"))
             .order(Order::Tooltip)
@@ -238,11 +310,20 @@ impl HorizonApp {
                         render_error_banner(ui, err);
                     }
                     render_node_list(ui, &rows);
+                    if !dismissed_rows.is_empty() {
+                        ui.separator();
+                        render_dismissed_mirrors_section(ui, &dismissed_rows, &mut reopen_one, &mut reopen_all);
+                    }
                     ui.separator();
                     self.render_pairing_form(ui, &mut do_connect, &mut do_unpair);
                 });
             });
 
+        if reopen_all {
+            self.reopen_all_dismissed_mirrors(ctx);
+        } else if let Some((nid, pid)) = reopen_one {
+            self.reopen_dismissed_mirror(&nid, &pid, ctx);
+        }
         if do_connect {
             self.apply_sync_draft_and_connect(ctx);
         } else if do_unpair {
@@ -482,9 +563,149 @@ impl HorizonApp {
             self.sync.cursors.2 = Some(now);
             changed = self.sync.reconcile(cfg, &sum, &mut self.board, &self.output_wake);
             self.sync.cached_summary = Some(sum);
+            self.restore_remote_restart_anchor(ctx);
         }
         self.sync_visible_and_paged_mirrors();
         changed
+    }
+
+    pub(super) fn capture_remote_restart_anchor(&mut self) {
+        let Some(active_ws) = self.board.active_workspace else {
+            return;
+        };
+        let Some(((node_id, ws_id), _)) = self.sync.ws_map.iter().find(|(_, id)| **id == active_ws) else {
+            return;
+        };
+        let Some(ws) = self.board.workspace(active_ws) else {
+            return;
+        };
+        self.sync.remote_restart_anchor = Some(RemoteRestartAnchor {
+            node_id: node_id.clone(),
+            workspace_id: ws_id.clone(),
+            workspace_name: ws.name.clone(),
+            camera: self.canvas_view,
+            pending_restore: false,
+        });
+    }
+
+    pub(super) fn restore_remote_restart_anchor(&mut self, ctx: &Context) {
+        let Some(anchor) = self.sync.remote_restart_anchor.clone() else {
+            return;
+        };
+        let node_has_ws = self
+            .sync
+            .ws_map
+            .iter()
+            .any(|((nid, _), id)| nid == &anchor.node_id && self.board.workspace(*id).is_some());
+        if !node_has_ws {
+            if let Some(a) = &mut self.sync.remote_restart_anchor {
+                a.pending_restore = true;
+            }
+            return;
+        }
+        let active_is_on_node = self.board.active_workspace.is_some_and(|ws_id| {
+            self.board.workspace(ws_id).is_some()
+                && self
+                    .sync
+                    .ws_map
+                    .iter()
+                    .any(|((nid, _), id)| *id == ws_id && nid == &anchor.node_id)
+        });
+        if !anchor.pending_restore && active_is_on_node {
+            if let Some(active_ws) = self.board.active_workspace
+                && !self.remote_workspace_intersects_viewport(ctx, active_ws)
+            {
+                let _ = self.align_initial_view_to_workspace(ctx, active_ws);
+            }
+            self.capture_remote_restart_anchor();
+            return;
+        }
+        let target_ws = self
+            .sync
+            .ws_map
+            .get(&(anchor.node_id.clone(), anchor.workspace_id.clone()))
+            .copied()
+            .filter(|id| self.board.workspace(*id).is_some())
+            .or_else(|| {
+                self.sync
+                    .ws_map
+                    .iter()
+                    .filter(|((nid, _), _)| nid == &anchor.node_id)
+                    .find_map(|(_, &id)| {
+                        self.board
+                            .workspace(id)
+                            .is_some_and(|ws| ws.name == anchor.workspace_name)
+                            .then_some(id)
+                    })
+            })
+            .or_else(|| {
+                self.sync.ws_map.iter().find_map(|((nid, _), &id)| {
+                    (nid == &anchor.node_id && self.board.workspace(id).is_some()).then_some(id)
+                })
+            });
+        if let Some(ws_id) = target_ws {
+            self.board.active_workspace = Some(ws_id);
+            if self
+                .board
+                .focused
+                .is_none_or(|pid| self.board.panel_workspace_id(pid) != Some(ws_id))
+            {
+                self.board.focused = self.board.workspace(ws_id).and_then(|ws| ws.panels.first().copied());
+            }
+            self.canvas_view = anchor.camera;
+            if !self.remote_workspace_intersects_viewport(ctx, ws_id) {
+                let _ = self.align_initial_view_to_workspace(ctx, ws_id);
+            }
+            self.capture_remote_restart_anchor();
+        }
+    }
+
+    pub(super) fn remote_workspace_intersects_viewport(
+        &self,
+        ctx: &Context,
+        workspace_id: horizon_core::WorkspaceId,
+    ) -> bool {
+        let canvas_rect = self.canvas_rect(ctx);
+        if !canvas_rect.is_positive() || !canvas_rect.width().is_finite() || !canvas_rect.height().is_finite() {
+            return true;
+        }
+        let Some((pos, size)) = self.workspace_focus_frame(workspace_id) else {
+            return false;
+        };
+        let screen_min = self.canvas_to_screen(canvas_rect, pos);
+        let screen_size = self.canvas_size_to_screen(size);
+        Rect::from_min_size(screen_min, screen_size).intersects(canvas_rect)
+    }
+
+    pub(super) fn reopen_dismissed_mirror(&mut self, node_id: &str, panel_id: &str, ctx: &Context) {
+        let key = (node_id.to_string(), panel_id.to_string());
+        self.sync.dismissed.remove(&key);
+        if let Some(sub) = &self.sync.pub_sub.1 {
+            let _ = sub.reopen_panel(node_id, panel_id);
+        }
+        if let Some(sum) = self.sync.cached_summary.clone() {
+            let cfg = self.template_config.clone();
+            let _ = self.sync.reconcile(&cfg, &sum, &mut self.board, &self.output_wake);
+        }
+        if let Some(&(pid, _, _)) = self.sync.panels.get(&key)
+            && self.board.panel(pid).is_some()
+        {
+            self.board.focus(pid);
+            self.reveal_panel_visible(ctx, pid);
+        }
+        ctx.request_repaint();
+    }
+
+    pub(super) fn reopen_all_dismissed_mirrors(&mut self, ctx: &Context) {
+        self.sync.dismissed.clear();
+        if let Some(sub) = &self.sync.pub_sub.1 {
+            let _ = sub.reopen_all_panels();
+        }
+        if let Some(sum) = self.sync.cached_summary.clone() {
+            let cfg = self.template_config.clone();
+            let _ = self.sync.reconcile(&cfg, &sum, &mut self.board, &self.output_wake);
+        }
+        ctx.request_repaint();
     }
 
     pub(super) fn sync_visible_and_paged_mirrors(&mut self) {
@@ -624,6 +845,53 @@ fn render_node_list(ui: &mut Ui, rows: &[(String, bool, usize, bool)]) {
                     ui.label(RichText::new(title).size(12.0).strong().color(fg));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(RichText::new(format!("{st} · {pw}")).size(11.0).color(tint));
+                    });
+                });
+            });
+    }
+}
+
+fn render_dismissed_mirrors_section(
+    ui: &mut Ui,
+    rows: &[DismissedMirrorRow],
+    reopen_one: &mut Option<(String, String)>,
+    reopen_all: &mut bool,
+) {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!("Dismissed Mirrors ({})", rows.len()))
+                .size(11.0)
+                .strong()
+                .color(theme::FG_DIM()),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.small_button("Reopen all").clicked() {
+                *reopen_all = true;
+            }
+        });
+    });
+    for row in rows {
+        let stroke = Stroke::new(1.0, theme::BORDER_SUBTLE());
+        let card = Frame::new()
+            .fill(theme::BG_ELEVATED())
+            .corner_radius(CornerRadius::same(8));
+        card.stroke(stroke)
+            .inner_margin(Margin::symmetric(10, 5))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let sub = if row.workspace_name.is_empty() {
+                        row.node_name.clone()
+                    } else {
+                        format!("{} · {}", row.workspace_name, row.node_name)
+                    };
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(&row.panel_name).size(12.0).strong().color(theme::FG()));
+                        ui.label(RichText::new(sub).size(10.5).color(theme::FG_DIM()));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button("Reopen").clicked() {
+                            *reopen_one = Some((row.node_id.clone(), row.panel_id.clone()));
+                        }
                     });
                 });
             });
