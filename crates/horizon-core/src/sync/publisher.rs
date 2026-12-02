@@ -165,16 +165,29 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &PublisherSl
 
     while !slot.is_stopped() {
         let known = rt.store_id.clone().unwrap_or_default();
-        if let Ok((mut ws, welcome)) = connect_node_ws(cfg, &known) {
-            let connected_at = Instant::now();
-            rt.on_welcome(&welcome);
-            run_session(&mut ws, cfg, slot, &mut rt);
-            let _ = ws.close(None);
-            if slot.is_stopped() {
-                return;
+        match connect_node_ws(cfg, &known) {
+            Ok((mut ws, welcome)) => {
+                let connected_at = Instant::now();
+                slot.set_status(true, None);
+                rt.on_welcome(&welcome);
+                run_session(&mut ws, cfg, slot, &mut rt);
+                slot.set_online(false);
+                let _ = ws.close(None);
+                if slot.is_stopped() {
+                    return;
+                }
+                if connected_at.elapsed() >= cfg.reconnect_min {
+                    delay = cfg.reconnect_min;
+                }
             }
-            if connected_at.elapsed() >= cfg.reconnect_min {
-                delay = cfg.reconnect_min;
+            Err(err) => {
+                let msg = err.to_string();
+                let should_stop = cfg.stop_on_identity_mismatch && msg.contains("identity_mismatch");
+                slot.set_status(false, Some(msg));
+                if should_stop {
+                    slot.stop.store(true, std::sync::atomic::Ordering::Release);
+                    return;
+                }
             }
         }
         let wait = next_backoff_delay(&mut delay, cfg.reconnect_min, cfg.reconnect_max, &mut rng);
@@ -329,7 +342,14 @@ impl SessionCtx<'_> {
                             true
                         }
                         Some(EnvelopePayload::ClientInput(inp)) => self.handle_client_input(inp),
-                        Some(EnvelopePayload::Error(err)) => !err.fatal,
+                        Some(EnvelopePayload::Error(err)) => {
+                            let is_mismatch = err.code == "identity_mismatch";
+                            self.slot.set_error(Some(format!("{}: {}", err.code, err.message)));
+                            if self.cfg.stop_on_identity_mismatch && is_mismatch {
+                                self.slot.stop.store(true, std::sync::atomic::Ordering::Release);
+                            }
+                            !err.fatal
+                        }
                         _ => true,
                     };
                     if !ok {

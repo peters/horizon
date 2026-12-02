@@ -8,12 +8,13 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     Attention, BROWSER_ACTION_MAX_TTL_MS, BoardSummary, BrowserFrame, BrowserFrameAck, BrowserWatch,
-    BrowserWatchTarget, ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS, DeviceRole, EnvelopePayload,
-    InputOutcome, MAX_BROWSER_FPS, MAX_BROWSER_QUALITY, MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH,
-    MAX_BROWSER_WATCH_TARGETS, MAX_PENDING_INPUTS_PER_DEVICE, MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS,
-    MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, PanelMirrorState,
-    PanelRef, PanelSyncRequest, Ping, Pong, ProtocolValidationError, RetentionPolicy, ScrollbackPageRequest,
-    SetSubscription, decode_and_sanitize_envelope, is_input_expired, validate_sync_id,
+    BrowserWatchTarget, CAPABILITY_NODE_PUBLISH_GRANT_V1, ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS,
+    DeviceRole, EnvelopePayload, InputOutcome, MAX_BROWSER_FPS, MAX_BROWSER_QUALITY, MAX_BROWSER_VIEWPORT_HEIGHT,
+    MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MAX_PENDING_INPUTS_PER_DEVICE, MAX_SCROLLBACK_PAGE_LIMIT,
+    MAX_SUBSCRIBED_PANELS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT,
+    MIN_BROWSER_VIEWPORT_WIDTH, PanelMirrorState, PanelRef, PanelSyncRequest, Ping, Pong, ProtocolValidationError,
+    RetentionPolicy, ScrollbackPageRequest, SetSubscription, decode_and_sanitize_envelope, is_input_expired,
+    validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 use zeroize::Zeroizing;
@@ -41,6 +42,8 @@ fn now_ms() -> u64 {
 #[derive(Default)]
 struct SubscriberMem {
     core: (bool, Option<String>, Option<Zeroizing<String>>, Option<BoardSummary>),
+    last_error: Option<String>,
+    node_publish_grant: Option<bool>,
     mirrors: HashMap<PanelKey, PanelMirrorState>,
     attached: HashMap<PanelKey, Vec<WeakMirrorHandle>>,
     browser_mirrors: HashMap<PanelKey, Vec<WeakBrowserMirrorHandle>>,
@@ -90,6 +93,14 @@ impl SyncSubscriber {
     #[must_use]
     pub fn is_online(&self) -> bool {
         self.0.lock().core.0
+    }
+    #[must_use]
+    pub fn last_error(&self) -> Option<String> {
+        self.0.lock().last_error.clone()
+    }
+    #[must_use]
+    pub fn has_node_publish_grant(&self) -> Option<bool> {
+        self.0.lock().node_publish_grant
     }
     #[must_use]
     pub fn redeemed_bearer_token(&self) -> Option<Zeroizing<String>> {
@@ -311,44 +322,65 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
         let (known, mut redeemed) = (shared.lock().core.1.clone().unwrap_or_default(), None);
         let conn_res = connect_sub_ws(&mut cfg, &known, &mut redeemed);
         let _ = redeemed.map(|t| shared.lock().core.2 = Some(t));
-        if let Ok((mut ws, welcome)) = conn_res {
-            let connected_at = Instant::now();
-            let _ = flush_staged(&mut cache, shared, false);
-            if let Ok(changed) = cache.apply_welcome(&welcome) {
-                let hs = {
-                    let mut m = shared.lock();
-                    (m.core.0, m.core.1, m.dirty) = (true, Some(welcome.store_id), (true, true, true));
-                    changed.then(|| {
-                        (m.core.3, m.pages.1, m.outbox.0) = (None, VecDeque::new(), 1);
-                        (m.mirrors, m.outbox.1) = Default::default();
-                        m.attached.values_mut().flat_map(live_handles).collect::<Vec<_>>()
-                    })
-                };
-                if sync_view(&cache, shared) {
-                    let empty = PanelMirrorState::default();
-                    for h in hs.into_iter().flatten() {
-                        let _ = h.apply_mirror_state(&empty);
-                    }
-                    let (mut rx, mut lp, mut sw, mut sq) = (Instant::now(), Instant::now(), Instant::now(), 0u64);
-                    let s: SubSess = (cfg.initial_catchup_lines, HashSet::new(), HashMap::new());
-                    let mut ctx: SubRun<'_> = (&mut ws, &mut cache, shared, s);
-                    while !shared.2.load(Ordering::Acquire) && rx.elapsed() < cfg.silence_timeout {
-                        let ping_ok = lp.elapsed() < cfg.ping_interval || {
-                            (sq, lp) = (sq.saturating_add(1), Instant::now());
-                            let mut p = Ping::default();
-                            (p.seq, p.sent_at_ms) = (sq, now_ms());
-                            send_payload(ctx.0, EnvelopePayload::Ping(p)).is_ok()
+        match conn_res {
+            Ok((mut ws, welcome)) => {
+                let connected_at = Instant::now();
+                let _ = flush_staged(&mut cache, shared, false);
+                match cache.apply_welcome(&welcome) {
+                    Ok(changed) => {
+                        let has_publish_grant = welcome
+                            .capabilities
+                            .iter()
+                            .any(|c| c == CAPABILITY_NODE_PUBLISH_GRANT_V1);
+                        let hs = {
+                            let mut m = shared.lock();
+                            (m.core.0, m.core.1, m.dirty, m.last_error, m.node_publish_grant) = (
+                                true,
+                                Some(welcome.store_id),
+                                (true, true, true),
+                                None,
+                                Some(has_publish_grant),
+                            );
+                            changed.then(|| {
+                                (m.core.3, m.pages.1, m.outbox.0) = (None, VecDeque::new(), 1);
+                                (m.mirrors, m.outbox.1) = Default::default();
+                                m.attached.values_mut().flat_map(live_handles).collect::<Vec<_>>()
+                            })
                         };
-                        if !ping_ok || !flush_outbound(&mut ctx, &mut sw) || !read_inbound(&mut ctx, &mut rx) {
-                            break;
+                        if sync_view(&cache, shared) {
+                            let empty = PanelMirrorState::default();
+                            for h in hs.into_iter().flatten() {
+                                let _ = h.apply_mirror_state(&empty);
+                            }
+                            let (mut rx, mut lp, mut sw, mut sq) =
+                                (Instant::now(), Instant::now(), Instant::now(), 0u64);
+                            let s: SubSess = (cfg.initial_catchup_lines, HashSet::new(), HashMap::new());
+                            let mut ctx: SubRun<'_> = (&mut ws, &mut cache, shared, s);
+                            while !shared.2.load(Ordering::Acquire) && rx.elapsed() < cfg.silence_timeout {
+                                let ping_ok = lp.elapsed() < cfg.ping_interval || {
+                                    (sq, lp) = (sq.saturating_add(1), Instant::now());
+                                    let mut p = Ping::default();
+                                    (p.seq, p.sent_at_ms) = (sq, now_ms());
+                                    send_payload(ctx.0, EnvelopePayload::Ping(p)).is_ok()
+                                };
+                                if !ping_ok || !flush_outbound(&mut ctx, &mut sw) || !read_inbound(&mut ctx, &mut rx) {
+                                    break;
+                                }
+                            }
                         }
                     }
+                    Err(err) => {
+                        shared.lock().last_error = Some(err.to_string());
+                    }
+                }
+                shared.lock().core.0 = false;
+                let _ = ws.close(None);
+                if !shared.2.load(Ordering::Acquire) && connected_at.elapsed() >= cfg.reconnect_min {
+                    delay = cfg.reconnect_min;
                 }
             }
-            shared.lock().core.0 = false;
-            let _ = ws.close(None);
-            if !shared.2.load(Ordering::Acquire) && connected_at.elapsed() >= cfg.reconnect_min {
-                delay = cfg.reconnect_min;
+            Err(err) => {
+                shared.lock().last_error = Some(err.to_string());
             }
         }
         let deadline = Instant::now() + next_backoff_delay(&mut delay, cfg.reconnect_min, cfg.reconnect_max, &mut rng);
@@ -414,7 +446,10 @@ fn read_inbound(ctx: &mut SubRun<'_>, rx: &mut Instant) -> bool {
                     Some(EnvelopePayload::InputAck(a)) => ctx.1.apply_input_ack(&a).is_ok() && sync_view(ctx.1, ctx.2),
                     Some(EnvelopePayload::InputStatus(s)) => ctx.1.apply_status(&s).is_ok() && sync_view(ctx.1, ctx.2),
                     Some(EnvelopePayload::BrowserFrame(frame)) => apply_browser_frame(ctx, &frame),
-                    Some(EnvelopePayload::Error(err)) => !err.fatal,
+                    Some(EnvelopePayload::Error(err)) => {
+                        ctx.2.lock().last_error = Some(format!("{}: {}", err.code, err.message));
+                        !err.fatal
+                    }
                     Some(ref p) => update_panel(ctx, p),
                     None => true,
                 };

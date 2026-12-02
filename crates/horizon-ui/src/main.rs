@@ -80,6 +80,7 @@ fn main() -> eframe::Result {
         }
     };
     if cli_args.command.is_none() {
+        horizon_core::SyncConfig::warm_machine_id_cache_async();
         desktop_profile::start(
             checkpoint,
             horizon_home.root(),

@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1, DeviceRole, EnvelopePayload, Hello, InputAck,
-    MAX_BATCH_LINES, PROTOCOL_VERSION, PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError, ScreenSnapshot,
-    SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
+    CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, DeviceRole,
+    EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION, PanelSyncCursor, PanelSyncRequest, Ping, Pong,
+    ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame,
+    encode_envelope,
 };
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Message, WebSocket};
@@ -145,10 +146,9 @@ fn read_verified_hello(ws: &mut WebSocket<TcpStream>, dev: &DeviceInfo) -> Optio
             return None;
         }
     };
-    if DeviceRole::try_from(hello.role).ok() != Some(dev.role)
-        || hello.device_id != dev.device_id
-        || hello.node_id != dev.node_id
-    {
+    let node_ok = hello.node_id == dev.node_id
+        || (dev.role == DeviceRole::Full && !dev.node_id.is_empty() && hello.node_id.is_empty());
+    if DeviceRole::try_from(hello.role).ok() != Some(dev.role) || hello.device_id != dev.device_id || !node_ok {
         send_fatal_error(
             ws,
             "identity_mismatch",
@@ -191,12 +191,15 @@ fn register_session(
         false
     };
     let acked_seq = st.store.acked_input_seq(&dev.device_id).unwrap_or(0);
-    let caps = vec![
+    let mut caps = vec![
         "line_log_v2".into(),
         "paged_scrollback_v2".into(),
         CAPABILITY_BROWSER_FRAMES_V1.into(),
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
     ];
+    if dev.role == DeviceRole::Full && !dev.node_id.is_empty() {
+        caps.push(CAPABILITY_NODE_PUBLISH_GRANT_V1.into());
+    }
     let mut slot = SessionSlot::new(dev, node_opt.clone(), disconnect);
     slot.push_control(EnvelopePayload::Welcome(Welcome {
         protocol_version: PROTOCOL_VERSION,
@@ -206,13 +209,15 @@ fn register_session(
         server_time_ms: now_ms,
         acked_input_seq: acked_seq,
     }));
-    for status in st
-        .store
-        .undelivered_statuses_for_device(&dev.device_id)
-        .unwrap_or_default()
-    {
-        let _ = st.store.mark_status_delivered(&dev.device_id, status.input_seq);
-        slot.push_control(EnvelopePayload::InputStatus(status));
+    if node_opt.is_none() {
+        for status in st
+            .store
+            .undelivered_statuses_for_device(&dev.device_id)
+            .unwrap_or_default()
+        {
+            let _ = st.store.mark_status_delivered(&dev.device_id, status.input_seq);
+            slot.push_control(EnvelopePayload::InputStatus(status));
+        }
     }
     if let Some(nid) = &node_opt
         && let Ok(cursors) = st.store.panel_watermarks_for_node(nid)

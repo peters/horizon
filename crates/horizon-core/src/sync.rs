@@ -24,11 +24,12 @@ pub use horizon_sync_protocol::{
     BrowserAction as SyncBrowserAction, BrowserActionKind as SyncBrowserActionKind, BrowserFrame as SyncBrowserFrame,
     BrowserFrameFormat as SyncBrowserFrameFormat, BrowserHostRef as SyncBrowserHostRef,
     BrowserPanelMeta as SyncBrowserPanelMeta, BrowserWatchTarget as SyncBrowserWatchTarget,
-    CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1, DeviceRole as SyncDeviceRole,
-    InputOutcome as SyncInputOutcome, NodeSummary as SyncNodeSummary, PanelKind as SyncPanelKind,
-    PanelMirrorState as SyncPanelMirrorState, PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary,
-    PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision, RetentionPolicy as SyncRetentionPolicy,
-    ScrollbackPageResponse as SyncScrollbackPage, WorkspaceSummary as SyncWorkspaceSummary,
+    CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
+    DeviceRole as SyncDeviceRole, InputOutcome as SyncInputOutcome, NodeSummary as SyncNodeSummary,
+    PanelKind as SyncPanelKind, PanelMirrorState as SyncPanelMirrorState, PanelRef as SyncPanelRef,
+    PanelSummary as SyncPanelSummary, PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision,
+    RetentionPolicy as SyncRetentionPolicy, ScrollbackPageResponse as SyncScrollbackPage,
+    WorkspaceSummary as SyncWorkspaceSummary,
 };
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, MAX_FRAME_BYTES, MAX_LABEL_CHARS, PING_INTERVAL_MS,
@@ -87,6 +88,7 @@ pub struct SyncPublisherConfig {
     pub poll_interval: Duration,
     pub reconnect_min: Duration,
     pub reconnect_max: Duration,
+    pub stop_on_identity_mismatch: bool,
 }
 
 impl fmt::Debug for SyncPublisherConfig {
@@ -115,6 +117,7 @@ impl SyncPublisherConfig {
             poll_interval: Duration::from_millis(40),
             reconnect_min: Duration::from_millis(500),
             reconnect_max: Duration::from_secs(30),
+            stop_on_identity_mismatch: false,
         }
     }
 
@@ -167,6 +170,7 @@ pub struct SyncSubscriberConfig {
     pub auth: SyncSubscriberAuth,
     pub cache_path: PathBuf,
     pub device_id: String,
+    pub node_id: String,
     pub display_name: String,
     pub role: DeviceRole,
     pub retention: SyncRetentionPolicy,
@@ -194,6 +198,7 @@ impl SyncSubscriberConfig {
             auth,
             cache_path: db,
             device_id: id.into(),
+            node_id: String::new(),
             display_name: name.into(),
             role,
             retention: SyncRetentionPolicy::default(),
@@ -216,6 +221,13 @@ impl SyncSubscriberConfig {
         (p.hello_timeout, p.poll_interval) = (self.hello_timeout, self.poll_interval);
         (p.reconnect_min, p.reconnect_max) = (self.reconnect_min, self.reconnect_max);
         p.validate()?;
+        let trimmed_node = self.node_id.trim();
+        if !trimmed_node.is_empty() {
+            validate_sync_id(trimmed_node, "node_id")?;
+            if self.role != DeviceRole::Full {
+                return Err(SyncError::Validation(ProtocolValidationError::RoleDenied));
+            }
+        }
         if self.cache_path.as_os_str().is_empty() {
             return Err(SyncError::InvalidCache("cache_path must not be empty".into()));
         }
@@ -272,6 +284,7 @@ pub struct SyncNodeCatalog {
 #[derive(Default)]
 pub(crate) struct PublisherSlot {
     pub(crate) catalog: Mutex<Option<SyncNodeCatalog>>,
+    pub(crate) status: Mutex<(bool, Option<String>)>,
     pub(crate) stop: AtomicBool,
     pub(crate) condvar: Condvar,
 }
@@ -279,6 +292,22 @@ pub(crate) struct PublisherSlot {
 impl PublisherSlot {
     pub(crate) fn catalog_lock(&self) -> std::sync::MutexGuard<'_, Option<SyncNodeCatalog>> {
         self.catalog.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn status_lock(&self) -> std::sync::MutexGuard<'_, (bool, Option<String>)> {
+        self.status.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn set_status(&self, online: bool, error: Option<String>) {
+        *self.status_lock() = (online, error);
+    }
+
+    pub(crate) fn set_online(&self, online: bool) {
+        self.status_lock().0 = online;
+    }
+
+    pub(crate) fn set_error(&self, error: Option<String>) {
+        self.status_lock().1 = error;
     }
 
     pub(crate) fn is_stopped(&self) -> bool {
@@ -300,6 +329,21 @@ impl SyncPublisher {
         let b = std::thread::Builder::new().name("horizon-sync-pub".into());
         let worker = b.spawn(move || publisher::run_publisher_worker(&config, &bg))?;
         Ok(Self(slot, Some(worker)))
+    }
+
+    #[must_use]
+    pub fn is_online(&self) -> bool {
+        self.0.status_lock().0
+    }
+
+    #[must_use]
+    pub fn last_error(&self) -> Option<String> {
+        self.0.status_lock().1.clone()
+    }
+
+    #[must_use]
+    pub fn is_finished(&self) -> bool {
+        self.1.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
     pub fn set_catalog(&self, catalog: SyncNodeCatalog) {
@@ -404,6 +448,10 @@ pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, out: &
         set_ws_hdr(&mut req, "X-Horizon-Pairing-Code", code.as_str(), true)?;
         set_ws_hdr(&mut req, "X-Horizon-Device-Id", &cfg.device_id, false)?;
         set_ws_hdr(&mut req, "X-Horizon-Device-Name", &eff_name, false)?;
+        let trimmed_node = cfg.node_id.trim();
+        if !trimmed_node.is_empty() {
+            set_ws_hdr(&mut req, "X-Horizon-Node-Id", trimmed_node, false)?;
+        }
     }
     let cap = MAX_FRAME_BYTES.saturating_add(4_096);
     let mut ws_cfg = WebSocketConfig::default();

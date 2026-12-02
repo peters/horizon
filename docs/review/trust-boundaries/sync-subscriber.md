@@ -28,17 +28,25 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
 - **Configuration, credential handling, and transport bounds run before traffic.**
   `SyncSubscriberConfig::validate` checks the `ws://` hub URL, rejects
   `DeviceRole::Unspecified`, empty `cache_path`, invalid `device_id`
-  (`validate_sync_id`), invalid secret format (`validate_token_format`), and zero
-  or inverted timer bounds. `SyncSubscriberAuth` and `SyncSubscriberConfig` redact
-  credentials in `Debug`, store bearer tokens and pairing codes in `Zeroizing`
-  buffers, and mark `Authorization` and `X-Horizon-Pairing-Code` HTTP headers
-  sensitive via `set_sensitive(true)`. When a single-use pairing code is redeemed,
-  `connect_sub_ws` validates `X-Horizon-Device-Token` with `validate_token_format`
-  and switches to bearer authentication immediately after the HTTP 101 upgrade so
-  a mid-handshake drop never strands the redeemed credential. Plaintext bearer
-  tokens stay in memory (`redeemed_bearer_token`) and are never written to the
-  SQLite cache file. `connect_sub_ws` caps frames at `MAX_FRAME_BYTES + 4_096` and
-  sets bounded timeouts and `socket2` TCP keepalive (`15` s idle, `5` s interval).
+  (`validate_sync_id`), invalid optional `node_id` (and rejects non-empty
+  `node_id` for non-`Full` roles), invalid secret format
+  (`validate_token_format`), and zero or inverted timer bounds.
+  `SyncSubscriberAuth` and `SyncSubscriberConfig` redact credentials in `Debug`,
+  store bearer tokens and pairing codes in `Zeroizing` buffers, and mark
+  `Authorization` and `X-Horizon-Pairing-Code` HTTP headers sensitive via
+  `set_sensitive(true)`. During `PairingCode` redemption, `connect_sub_ws` sends
+  `X-Horizon-Node-Id` when `node_id` is non-empty so the hub binds the device's
+  node grant, while keeping `Hello.node_id` empty for the subscriber session.
+  When a single-use pairing code is redeemed, `connect_sub_ws` validates
+  `X-Horizon-Device-Token` with `validate_token_format` and switches to bearer
+  authentication immediately after the HTTP 101 upgrade so a mid-handshake drop
+  never strands the redeemed credential. Plaintext bearer tokens stay in memory
+  (`redeemed_bearer_token`) and are never written to the SQLite cache file.
+  `SyncSubscriber::last_error` and `SyncPublisher::last_error` record transport,
+  HTTP upgrade, handshake, and `ProtocolError` failures in memory and clear them
+  on a successful `Welcome`. `connect_sub_ws` caps frames at
+  `MAX_FRAME_BYTES + 4_096` and sets bounded timeouts and `socket2` TCP
+  keepalive (`15` s idle, `5` s interval).
 - **Private per-row SQLite cache enforces `0600` permissions, `store_id` resets, and TTLs.**
   `SyncSubscriberCache::open` refuses symlinks, non-regular files, and Unix file
   modes wider than `0600` (creating parent directories with `0700` and new cache
@@ -92,21 +100,45 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `hub_url`; while `effective_hub_url()` is empty and no sync runtime is active,
   `HorizonApp::poll_sync` spawns zero `horizon-sync-*` worker threads and reads
   or writes zero sync files on disk, even if the **Device Sync** popover is
-  opened. `SyncConfig::validate` checks `ws://` hub URLs, `validate_sync_id`
-  node/device identifiers, and `MAX_LABEL_CHARS` (`128`) display names before
-  saving non-secret settings to `settings.sqlite`. Pairing codes stay in `Zeroizing<String>` draft
-  buffers and are cleared on submission; redeemed bearer tokens are written only
-  to `<horizon_root>/sync-bearer-token` (or `<horizon_root>/sync-node-token`) via
-  `Config::write_sync_token` (`create_new` `0600` temp file, `sync_all`, atomic
-  rename, and symlink/mode checks in `Config::read_sync_token`) on the
-  `horizon-sync-ctrl` background thread, never to `settings.sqlite` or
-  `runtime_state.yaml`. `SyncController` runs `SyncPublisher::start`,
-  `SyncSubscriber::start`, token file reads/writes/deletes, and worker `shutdown`
-  on `horizon-sync-ctrl` with generation tags so stale worker completions are
-  discarded without blocking a UI frame. Remote panels are created with
-  `panel.transient = true` so `RuntimeState::from_board_with_detached_workspaces`
-  excludes transient panels, workspaces whose panels are all transient, and
-  transient `active_workspace_local_id`, `focused_panel_local_id`, and
+  opened or local identity fields are edited. `SyncConfig::effective_identity`
+  performs zero file I/O on the UI thread: it resolves the OS hostname via
+  cached `rustix::system::uname()` (with `HOSTNAME` fallback) and appends a
+  short deterministic SHA-256 suffix from `CACHED_MACHINE_ID`, which is
+  populated read-only off the UI thread via `SyncConfig::warm_machine_id_cache_async`
+  at GUI startup and `SyncConfig::warm_machine_id_cache` on `horizon-sync-ctrl`
+  without writing any file to disk. Already-paired installations that upgrade
+  with an existing `sync-bearer-token` or `sync-node-token` and blank
+  `node_id`/`device_id` pin `SyncConfig::legacy_default_identity` on
+  `horizon-sync-ctrl` so existing hub device grants and SQLite caches remain
+  valid, while newly paired installations persist their resolved identity on
+  token redemption. `SyncConfig::validate`
+  checks `ws://` hub URLs, `validate_sync_id` node/device identifiers, and
+  `MAX_LABEL_CHARS` (`128`) display names before saving non-secret settings to
+  `settings.sqlite` and reconfiguring live without a restart. Pairing codes stay
+  in `Zeroizing<String>` draft buffers and are cleared on submission; redeemed
+  bearer tokens are written only to `<horizon_root>/sync-bearer-token` (or
+  `<horizon_root>/sync-node-token`) via `Config::write_sync_token` (`create_new`
+  `0600` temp file, `sync_all`, atomic rename, and symlink/mode checks in
+  `Config::read_sync_token`) on the `horizon-sync-ctrl` background thread, never
+  to `settings.sqlite` or `runtime_state.yaml`. When `publish_local` is enabled
+  with `DeviceRole::Full` and `subscribe_remote` is enabled, `horizon-sync-ctrl`
+  starts the single-token fallback `SyncPublisher` (with
+  `stop_on_identity_mismatch = true`) only after `SyncSubscriber` receives
+  `CAPABILITY_NODE_PUBLISH_GRANT_V1` (`"node_publish_grant_v1"`) in
+  `Welcome.capabilities`, so legacy `Full` tokens with empty `node_id` stay
+  subscriber-only with no retry loop or false toolbar error while explicit
+  `HORIZON_SYNC_NODE_TOKEN` and `HORIZON_SYNC_NODE_DEVICE_ID` overrides continue
+  to start eagerly.
+  `SyncController` runs `SyncPublisher::start`, `SyncSubscriber::start`, token
+  file reads/writes/deletes, and worker `shutdown` on `horizon-sync-ctrl` with
+  generation tags so stale worker completions are discarded without blocking a
+  UI frame. When sync is configured and failing or refused, the toolbar control
+  and **Device Sync** popover surface `status_error`,
+  `SyncSubscriber::last_error`, and `SyncPublisher::last_error` in an explicit
+  error state. Remote panels are created with `panel.transient = true` so
+  `RuntimeState::from_board_with_detached_workspaces` excludes transient panels,
+  workspaces whose panels are all transient, and transient
+  `active_workspace_local_id`, `focused_panel_local_id`, and
   `detached_workspaces` references on autosave or unclean exit, while
   `SyncController::reap_closed` records closed mirrors in `dismissed` and removes
   empty sync workspaces regardless of which UI surface closed the panel. Transient

@@ -41,6 +41,7 @@ pub const PROTOCOL_VERSION: u32 = 2;
 pub const PROTOCOL_VERSION_V2: u32 = PROTOCOL_VERSION;
 pub const CAPABILITY_BROWSER_FRAMES_V1: &str = "browser-frames-v1";
 pub const CAPABILITY_BROWSER_HOST_REF_V1: &str = "browser-host-ref-v1";
+pub const CAPABILITY_NODE_PUBLISH_GRANT_V1: &str = "node_publish_grant_v1";
 pub const PING_INTERVAL_MS: u64 = 10_000;
 pub const SILENCE_TIMEOUT_MS: u64 = 25_000;
 pub const HELLO_TIMEOUT_MS: u64 = 5_000;
