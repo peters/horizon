@@ -35,7 +35,13 @@ By default, Horizon ships with the toolbar **Sync** control enabled and `sync.hu
 
 ## 3. Installing or Upgrading `horizon-hub`
 
-Build `horizon-hub` (`cargo build --release -p horizon-hub`), copy `target/release/horizon-hub` and `deploy/horizon-hub/` to the Linux host, and run `install-hub.sh`:
+On a fresh Ubuntu 24.04 or Debian host that will terminate public TLS on `443/tcp`, install the `caddy` package and its `caddy.service` unit once before running `install-hub.sh --domain ...` (`install-hub.sh` verifies that both `caddy` and `caddy.service` exist before changing the host):
+
+```bash
+sudo apt-get update && sudo apt-get install -y caddy
+```
+
+Build `horizon-hub` (`cargo build --release -p horizon-hub`), copy `target/release/horizon-hub` and `deploy/horizon-hub/` to the Linux host, and run `install-hub.sh` (re-running `install-hub.sh` upgrades the binary, updates unit files, and restarts active services cleanly):
 
 ```bash
 # Validate paths and preview actions without root:

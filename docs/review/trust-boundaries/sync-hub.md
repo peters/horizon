@@ -86,9 +86,12 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `PrivateDevices=true`, and `ReadWritePaths` restricted to the state folder.
   `deploy/horizon-hub/Caddyfile` terminates TLS on `443/tcp` (`auto_https disable_redirects`),
   reverse-proxies only `/sync` to `127.0.0.1:8787`, and returns `404` on all
-  other paths. `deploy/horizon-hub/install-hub.sh` checks absolute path syntax,
-  FQDN syntax, regular executable files, non-symlink state paths, `0700` state
-  folders, and `0600` database permissions, and supports `--dry-run`.
+  other paths. `deploy/horizon-hub/install-hub.sh` checks absolute path syntax
+  (refusing `/home` and `/root` under `ProtectHome=true`), FQDN syntax, regular
+  executable files, non-symlink state paths, preflight `caddy` / `caddy.service`
+  presence before host mutation, rendered unit paths for `--install-prefix` and
+  `--state-dir`, `0700` state folders, and `0600` database permissions, and
+  supports `--dry-run`.
   `deploy/horizon-hub/provision-hetzner.sh` validates CLI arguments, opens only
   `443/tcp` (plus optional CIDR-scoped `22/tcp`), never prints provider tokens,
   and defaults to `--dry-run` unless `--confirm-create` is passed explicitly.
