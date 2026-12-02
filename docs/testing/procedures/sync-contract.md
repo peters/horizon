@@ -3,7 +3,7 @@ procedure: sync-contract
 feature: Sync v2 contract between a home workstation and an away device
 platforms: [linux]
 cost: none
-destructive: no
+destructive: yes
 secrets: none
 owner: peters
 ---
@@ -56,7 +56,15 @@ The rig has three parts:
 
    Result: The report has the two digests and the commit.
 
-2. Make the pattern scripts in `$RIG`.
+2. Make the state path of the run and keep it in `RIG`.
+
+   ```bash
+   RIG=$(mktemp -d "$HOME/.cache/sync-rig-XXXXXX")
+   ```
+
+   Result: `$RIG` is a new, empty directory that only this run uses.
+
+3. Make the pattern scripts in `$RIG`.
 
    ```bash
    cat > "$RIG/colors.sh" <<'SH'
@@ -92,7 +100,7 @@ The rig has three parts:
 
    Result: `$RIG` has four executable scripts.
 
-3. Make the home board. Its workspace order is not alphabetical.
+4. Make the home board. Its workspace order is not alphabetical.
 
    ```bash
    cat > "$RIG/home.yaml" <<YAML
@@ -121,16 +129,17 @@ The rig has three parts:
    Result: `$RIG/home.yaml` has the workspaces `Zeta`, `Alpha`, `Mike` in that
    order.
 
-4. Start the rig hub.
+5. Start the rig hub.
 
    ```bash
    "$HUB" init --db "$RIG/hub.sqlite"
-   "$HUB" serve --db "$RIG/hub.sqlite" --bind 127.0.0.1:18788 &
+   "$HUB" serve --db "$RIG/hub.sqlite" --bind 127.0.0.1:18788 > "$RIG/hub.log" 2>&1 &
+   echo $! > "$RIG/hub.pid"
    ```
 
    Result: The hub log shows `horizon-hub listening`.
 
-5. Make two tokens for each candidate. Keep each token in a shell variable.
+6. Make two tokens for each candidate. Keep each token in a shell variable.
 
    ```bash
    tok() { "$HUB" issue-token --db "$RIG/hub.sqlite" --role full --name "$1" \
@@ -141,18 +150,21 @@ The rig has three parts:
 
    Result: Each of the four variables holds one token.
 
-6. Start one display with a window manager for each candidate.
+7. Start one display with a window manager for each candidate.
 
    ```bash
    for d in :97 :98; do
-     (setsid nohup Xvfb $d -screen 0 2200x1300x24 >/dev/null 2>&1 &); sleep 1
-     (DISPLAY=$d setsid nohup openbox >/dev/null 2>&1 &)
+     nohup Xvfb $d -screen 0 2200x1300x24 >/dev/null 2>&1 &
+     echo $! > "$RIG/xvfb$d.pid"; sleep 1
+     DISPLAY=$d nohup openbox >/dev/null 2>&1 &
+     echo $! > "$RIG/openbox$d.pid"
    done
    ```
 
-   Result: `xdpyinfo -display :97` and `xdpyinfo -display :98` answer.
+   Result: `xdpyinfo -display :97` and `xdpyinfo -display :98` answer, and `$RIG`
+   has four PID files for the displays.
 
-7. Start the home candidate.
+8. Start the home candidate.
 
    ```bash
    mkdir -p "$RIG/home-home" "$RIG/home-run"; chmod 700 "$RIG/home-run"
@@ -163,16 +175,19 @@ The rig has three parts:
      HORIZON_SYNC_DISPLAY_NAME=rig-home HORIZON_SYNC_NODE_TOKEN="$HOME_NODE" \
      HORIZON_SYNC_TOKEN="$HOME_SUB" \
      "$HORIZON" --ephemeral --config "$RIG/home.yaml" > "$RIG/home.log" 2>&1 &
+   echo $! > "$RIG/home.pid"
    ```
 
    Result: The home candidate window shows three workspaces and five panels.
 
-8. Start the away candidate with the same command. Use `away` for `home`,
-   `:97` for `:98`, the away tokens, and `--blank` in place of `--config`.
+9. Start the away candidate with the same command. Use `away` for `home`,
+   `:97` for `:98`, the away tokens, and `--blank` in place of `--config`. The
+   command then writes `$RIG/away.pid`.
 
    Result: After 25 seconds, the toolbar of the away candidate shows `Sync · 2`.
 
-9. Make sure that `/proc/<pid>/exe` of each candidate has the recorded SHA-256.
+10. Make sure that `/proc/<pid>/exe` has the recorded SHA-256, for the PID in
+    `$RIG/home.pid` and in `$RIG/away.pid`.
 
    Result: The two candidates are the recorded executable.
 
@@ -335,12 +350,25 @@ pointer near the target, move it with `mousemove_relative`, then click.
 
 ## 8. Cleanup
 
-1. Stop the two candidates, the rig hub, the two `openbox` processes and the two
-   `Xvfb` processes by their recorded process IDs.
+1. Stop the processes of the rig by the PID files in `$RIG`.
 
-   Result: No process of the rig runs.
+   ```bash
+   for f in home away hub openbox:97 openbox:98 xvfb:97 xvfb:98; do
+     kill "$(cat "$RIG/$f.pid")"
+   done
+   ```
+
+   Result: No process of the rig runs. No other process stopped.
+
+> **CAUTION:** DELETE ONLY THE STATE PATH THAT THIS RUN MADE IN SETUP STEP 2. If
+> `RIG` is empty or names a different directory, the command deletes data that
+> does not belong to the rig.
 
 2. Delete the state path of the run.
+
+   ```bash
+   rm -rf -- "${RIG:?}"
+   ```
 
    Result: The pattern scripts, the private homes and the hub store are gone.
 
