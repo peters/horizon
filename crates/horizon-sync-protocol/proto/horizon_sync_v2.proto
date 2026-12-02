@@ -123,6 +123,32 @@ message WorkspaceSummary {
   float position_y = 8;
 }
 
+// Encoded pixel format carried inside a `BrowserFrame`.
+enum BrowserFrameFormat {
+  BROWSER_FRAME_FORMAT_UNSPECIFIED = 0;
+  BROWSER_FRAME_FORMAT_JPEG = 1;
+  BROWSER_FRAME_FORMAT_WEBP = 2;
+}
+
+// Non-secret hint pointing at a remote `horizon-browser host` page.
+message BrowserHostRef {
+  string ssh_target = 1;
+  string profile = 2;
+  string page_id = 3;
+}
+
+// Compact browser panel state published inside `PanelSummary`.
+message BrowserPanelMeta {
+  string url = 1;
+  string page_title = 2;
+  bool loading = 3;
+  uint32 viewport_width = 4;
+  uint32 viewport_height = 5;
+  bool can_go_back = 6;
+  bool can_go_forward = 7;
+  BrowserHostRef browser_host_ref = 8;
+}
+
 // Compact panel metadata owned by `node_id`.
 message PanelSummary {
   string node_id = 1;
@@ -144,6 +170,7 @@ message PanelSummary {
   float width = 17;
   float height = 18;
   uint64 attention_updated_at_ms = 19;
+  BrowserPanelMeta browser_meta = 20;
 }
 
 // Hub-wide compact catalog pushed to connected peers.
@@ -239,6 +266,107 @@ message PromptAction {
   string reply_text = 3;
 }
 
+// Subscriber demand for one remote browser panel.
+message BrowserWatchTarget {
+  string node_id = 1;
+  string panel_id = 2;
+  uint32 max_width = 3;
+  uint32 max_height = 4;
+  uint32 max_fps = 5;
+  uint32 quality = 6;
+  BrowserFrameFormat preferred_format = 7;
+}
+
+// Subscriber-to-hub replacement of the active remote browser watch set.
+message BrowserWatch {
+  repeated BrowserWatchTarget targets = 1;
+}
+
+// Hub-to-node aggregated watcher demand for one browser panel.
+message BrowserWatchDemand {
+  string node_id = 1;
+  string panel_id = 2;
+  uint32 active_watchers = 3;
+  uint32 max_width = 4;
+  uint32 max_height = 5;
+  uint32 max_fps = 6;
+  uint32 quality = 7;
+  BrowserFrameFormat format = 8;
+}
+
+// Optional sub-rectangle within a `BrowserFrame` viewport.
+message BrowserDirtyRect {
+  uint32 x = 1;
+  uint32 y = 2;
+  uint32 width = 3;
+  uint32 height = 4;
+}
+
+// Latest-slot encoded browser frame (in-memory only, never persisted to SQLite).
+message BrowserFrame {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 frame_rev = 3;
+  uint32 viewport_width = 4;
+  uint32 viewport_height = 5;
+  BrowserFrameFormat format = 6;
+  bytes data = 7;
+  uint64 captured_at_ms = 8;
+  BrowserDirtyRect dirty_rect = 9;
+}
+
+// Subscriber-to-hub 1-in-flight pacing acknowledgement for `BrowserFrame`.
+message BrowserFrameAck {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 frame_rev = 3;
+}
+
+// Normalized pointer event relative to the remote browser viewport.
+message BrowserPointerEvent {
+  float norm_x = 1;
+  float norm_y = 2;
+  uint32 button = 3;
+  uint32 phase = 4;
+  uint32 modifiers = 5;
+}
+
+// Normalized scroll wheel event relative to the remote browser viewport.
+message BrowserWheelEvent {
+  float norm_x = 1;
+  float norm_y = 2;
+  float delta_x = 3;
+  float delta_y = 4;
+}
+
+// Keyboard key press or release forwarded to a remote browser panel.
+message BrowserKeyEvent {
+  string key = 1;
+  uint32 modifiers = 2;
+  bool down = 3;
+}
+
+// Viewport resize request forwarded to a remote browser panel.
+message BrowserViewportResize {
+  uint32 width = 1;
+  uint32 height = 2;
+}
+
+// Interactive action forwarded to a remote browser panel (requires `DEVICE_ROLE_FULL`).
+message BrowserAction {
+  oneof action {
+    BrowserPointerEvent pointer = 1;
+    BrowserWheelEvent wheel = 2;
+    BrowserKeyEvent key = 3;
+    string insert_text = 4;
+    string navigate_url = 5;
+    bool go_back = 6;
+    bool go_forward = 7;
+    bool reload = 8;
+    BrowserViewportResize resize = 9;
+  }
+}
+
 // Device-sequenced reliable input or prompt approval with explicit TTL.
 message ClientInput {
   string device_id = 1;
@@ -250,6 +378,7 @@ message ClientInput {
   oneof payload {
     bytes raw_bytes = 7;
     PromptAction prompt_action = 8;
+    BrowserAction browser_action = 9;
   }
 }
 
@@ -288,5 +417,10 @@ message SyncEnvelope {
     ClientInput client_input = 20;
     InputAck input_ack = 21;
     InputStatus input_status = 22;
+
+    BrowserWatch browser_watch = 30;
+    BrowserWatchDemand browser_watch_demand = 31;
+    BrowserFrame browser_frame = 32;
+    BrowserFrameAck browser_frame_ack = 33;
   }
 }

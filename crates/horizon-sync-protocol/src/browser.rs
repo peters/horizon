@@ -1,0 +1,336 @@
+use std::collections::HashSet;
+
+use crate::sanitize::ensure;
+use crate::{
+    BrowserAction, BrowserActionKind, BrowserDirtyRect, BrowserFrame, BrowserFrameAck, BrowserFrameFormat,
+    BrowserHostRef, BrowserKeyEvent, BrowserPanelMeta, BrowserPointerEvent, BrowserViewportResize, BrowserWatch,
+    BrowserWatchDemand, BrowserWatchTarget, BrowserWheelEvent, MAX_BROWSER_FPS, MAX_BROWSER_FRAME_BYTES,
+    MAX_BROWSER_INSERT_TEXT_BYTES, MAX_BROWSER_KEY_LEN, MAX_BROWSER_PROFILE_LEN, MAX_BROWSER_QUALITY,
+    MAX_BROWSER_SSH_TARGET_LEN, MAX_BROWSER_URL_LEN, MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH,
+    MAX_BROWSER_WATCH_TARGETS, MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY,
+    MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, ProtocolValidationError, sanitize_label, validate_sync_id,
+};
+
+type VResult<T = ()> = Result<T, ProtocolValidationError>;
+use ProtocolValidationError as VErr;
+
+/// # Errors
+/// Returns [`ProtocolValidationError::InvalidPayload`] or [`ProtocolValidationError::FieldTooLong`]
+/// when `raw` is not a bounded `http://` or `https://` URL without control characters.
+pub fn validate_browser_navigation_url(raw: &str) -> Result<String, ProtocolValidationError> {
+    let trimmed = raw.trim();
+    ensure(!trimmed.is_empty(), VErr::InvalidPayload("browser_action.navigate_url"))?;
+    ensure(
+        trimmed.len() <= MAX_BROWSER_URL_LEN,
+        VErr::FieldTooLong("browser_action.navigate_url", MAX_BROWSER_URL_LEN),
+    )?;
+    ensure(
+        !trimmed.chars().any(char::is_control) && !trimmed.chars().any(char::is_whitespace),
+        VErr::InvalidPayload("browser_action.navigate_url"),
+    )?;
+    let lower = trimmed.to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .ok_or(VErr::InvalidPayload("browser_action.navigate_url"))?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    ensure(
+        !authority.is_empty(),
+        VErr::InvalidPayload("browser_action.navigate_url"),
+    )?;
+    Ok(trimmed.to_string())
+}
+
+/// Sanitize a display-only URL in [`BrowserPanelMeta`] by removing control characters and capping length.
+#[must_use]
+pub fn sanitize_browser_display_url(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(MAX_BROWSER_URL_LEN));
+    for ch in raw.trim().chars().filter(|ch| !ch.is_control()) {
+        if out.len() + ch.len_utf8() > MAX_BROWSER_URL_LEN {
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Aggregate active [`BrowserWatchTarget`] requests for a single `(node_id, panel_id)` into one
+/// [`BrowserWatchDemand`], clamping each field to protocol bounds.
+#[must_use]
+pub fn aggregate_browser_watch_demand<'a>(
+    node_id: &str,
+    panel_id: &str,
+    targets: impl IntoIterator<Item = &'a BrowserWatchTarget>,
+) -> BrowserWatchDemand {
+    let mut active_watchers = 0u32;
+    let mut max_width = 0u32;
+    let mut max_height = 0u32;
+    let mut max_fps = 0u32;
+    let mut quality = 0u32;
+    let mut saw_webp = false;
+    let mut saw_jpeg = false;
+
+    for target in targets {
+        active_watchers = active_watchers.saturating_add(1);
+        max_width = max_width.max(clamp_width(target.max_width));
+        max_height = max_height.max(clamp_height(target.max_height));
+        max_fps = max_fps.max(clamp_fps(target.max_fps));
+        quality = quality.max(clamp_quality(target.quality));
+        match BrowserFrameFormat::try_from(target.preferred_format).unwrap_or(BrowserFrameFormat::Unspecified) {
+            BrowserFrameFormat::Webp => saw_webp = true,
+            BrowserFrameFormat::Jpeg => saw_jpeg = true,
+            BrowserFrameFormat::Unspecified => {}
+        }
+    }
+
+    if active_watchers == 0 {
+        return BrowserWatchDemand {
+            node_id: node_id.to_string(),
+            panel_id: panel_id.to_string(),
+            active_watchers: 0,
+            max_width: 0,
+            max_height: 0,
+            max_fps: 0,
+            quality: 0,
+            format: BrowserFrameFormat::Unspecified as i32,
+        };
+    }
+
+    // Prefer JPEG when any watcher requests JPEG (or none specifies WebP) for universal compatibility.
+    let format = if saw_webp && !saw_jpeg {
+        BrowserFrameFormat::Webp
+    } else {
+        BrowserFrameFormat::Jpeg
+    };
+
+    BrowserWatchDemand {
+        node_id: node_id.to_string(),
+        panel_id: panel_id.to_string(),
+        active_watchers,
+        max_width,
+        max_height,
+        max_fps,
+        quality,
+        format: format as i32,
+    }
+}
+
+pub(crate) fn sanitize_browser_panel_meta(mut meta: BrowserPanelMeta) -> VResult<BrowserPanelMeta> {
+    meta.url = sanitize_browser_display_url(&meta.url);
+    meta.page_title = sanitize_label(&meta.page_title, MAX_LABEL_CHARS);
+    meta.viewport_width = meta.viewport_width.min(MAX_BROWSER_VIEWPORT_WIDTH);
+    meta.viewport_height = meta.viewport_height.min(MAX_BROWSER_VIEWPORT_HEIGHT);
+    if let Some(host_ref) = meta.browser_host_ref {
+        meta.browser_host_ref = Some(sanitize_browser_host_ref(host_ref)?);
+    }
+    Ok(meta)
+}
+
+fn sanitize_browser_host_ref(mut host_ref: BrowserHostRef) -> VResult<BrowserHostRef> {
+    host_ref.ssh_target = host_ref.ssh_target.trim().to_string();
+    ensure(
+        !host_ref.ssh_target.is_empty()
+            && !host_ref.ssh_target.starts_with('-')
+            && !host_ref.ssh_target.chars().any(|c| c.is_control() || c.is_whitespace()),
+        VErr::InvalidPayload("browser_host_ref.ssh_target"),
+    )?;
+    ensure(
+        host_ref.ssh_target.len() <= MAX_BROWSER_SSH_TARGET_LEN,
+        VErr::FieldTooLong("browser_host_ref.ssh_target", MAX_BROWSER_SSH_TARGET_LEN),
+    )?;
+    host_ref.profile = host_ref.profile.trim().to_string();
+    if !host_ref.profile.is_empty() {
+        ensure(
+            valid_browser_profile(&host_ref.profile),
+            VErr::InvalidPayload("browser_host_ref.profile"),
+        )?;
+    }
+    validate_sync_id(&host_ref.page_id, "browser_host_ref.page_id")?;
+    Ok(host_ref)
+}
+
+fn valid_browser_profile(profile: &str) -> bool {
+    let len = profile.chars().count();
+    let ends_ok = profile
+        .chars()
+        .next()
+        .zip(profile.chars().next_back())
+        .is_some_and(|(a, b)| a.is_ascii_alphanumeric() && b.is_ascii_alphanumeric());
+    (1..=MAX_BROWSER_PROFILE_LEN).contains(&len)
+        && ends_ok
+        && profile
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+pub(crate) fn sanitize_browser_watch(mut watch: BrowserWatch) -> VResult<BrowserWatch> {
+    ensure(
+        watch.targets.len() <= MAX_BROWSER_WATCH_TARGETS,
+        VErr::CountExceeded("browser_watch.targets", watch.targets.len(), MAX_BROWSER_WATCH_TARGETS),
+    )?;
+    let mut seen = HashSet::with_capacity(watch.targets.len());
+    for target in &mut watch.targets {
+        validate_sync_id(&target.node_id, "browser_watch.node_id")?;
+        validate_sync_id(&target.panel_id, "browser_watch.panel_id")?;
+        ensure(
+            seen.insert((target.node_id.clone(), target.panel_id.clone())),
+            VErr::IdentityConflict("browser_watch.targets"),
+        )?;
+        target.max_width = clamp_width(target.max_width);
+        target.max_height = clamp_height(target.max_height);
+        target.max_fps = clamp_fps(target.max_fps);
+        target.quality = clamp_quality(target.quality);
+        target.preferred_format = BrowserFrameFormat::try_from(target.preferred_format).map_or(0, |v| v as i32);
+    }
+    Ok(watch)
+}
+
+pub(crate) fn sanitize_browser_watch_demand(mut demand: BrowserWatchDemand) -> VResult<BrowserWatchDemand> {
+    validate_sync_id(&demand.node_id, "browser_watch_demand.node_id")?;
+    validate_sync_id(&demand.panel_id, "browser_watch_demand.panel_id")?;
+    demand.format = BrowserFrameFormat::try_from(demand.format).map_or(0, |v| v as i32);
+    if demand.active_watchers > 0 {
+        demand.max_width = clamp_width(demand.max_width);
+        demand.max_height = clamp_height(demand.max_height);
+        demand.max_fps = clamp_fps(demand.max_fps);
+        demand.quality = clamp_quality(demand.quality);
+    }
+    Ok(demand)
+}
+
+pub(crate) fn sanitize_browser_frame(frame: BrowserFrame) -> VResult<BrowserFrame> {
+    validate_sync_id(&frame.node_id, "browser_frame.node_id")?;
+    validate_sync_id(&frame.panel_id, "browser_frame.panel_id")?;
+    ensure(frame.frame_rev > 0, VErr::InvalidPayload("browser_frame.frame_rev"))?;
+    let dims_ok = (1..=MAX_BROWSER_VIEWPORT_WIDTH).contains(&frame.viewport_width)
+        && (1..=MAX_BROWSER_VIEWPORT_HEIGHT).contains(&frame.viewport_height);
+    ensure(dims_ok, VErr::InvalidGeometry("browser_frame"))?;
+    ensure(!frame.data.is_empty(), VErr::InvalidPayload("browser_frame.data"))?;
+    ensure(
+        frame.data.len() <= MAX_BROWSER_FRAME_BYTES,
+        VErr::FieldTooLong("browser_frame.data", MAX_BROWSER_FRAME_BYTES),
+    )?;
+    let fmt = BrowserFrameFormat::try_from(frame.format).unwrap_or(BrowserFrameFormat::Unspecified);
+    ensure(
+        matches_encoded_magic(fmt, &frame.data),
+        VErr::InvalidPayload("browser_frame.format"),
+    )?;
+    if let Some(rect) = &frame.dirty_rect {
+        validate_dirty_rect(rect, frame.viewport_width, frame.viewport_height)?;
+    }
+    Ok(frame)
+}
+
+fn matches_encoded_magic(format: BrowserFrameFormat, data: &[u8]) -> bool {
+    match format {
+        BrowserFrameFormat::Jpeg => data.len() >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF,
+        BrowserFrameFormat::Webp => data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP",
+        BrowserFrameFormat::Unspecified => false,
+    }
+}
+
+fn validate_dirty_rect(rect: &BrowserDirtyRect, width: u32, height: u32) -> VResult {
+    let ok = rect.width > 0
+        && rect.height > 0
+        && rect.x.checked_add(rect.width).is_some_and(|end| end <= width)
+        && rect.y.checked_add(rect.height).is_some_and(|end| end <= height);
+    ensure(ok, VErr::InvalidGeometry("browser_frame.dirty_rect"))
+}
+
+pub(crate) fn sanitize_browser_frame_ack(ack: BrowserFrameAck) -> VResult<BrowserFrameAck> {
+    validate_sync_id(&ack.node_id, "browser_frame_ack.node_id")?;
+    validate_sync_id(&ack.panel_id, "browser_frame_ack.panel_id")?;
+    ensure(ack.frame_rev > 0, VErr::InvalidPayload("browser_frame_ack.frame_rev"))?;
+    Ok(ack)
+}
+
+pub(crate) fn sanitize_browser_action(mut action: BrowserAction) -> VResult<BrowserAction> {
+    action.action = Some(match action.action {
+        Some(BrowserActionKind::Pointer(p)) => BrowserActionKind::Pointer(validate_pointer(p)?),
+        Some(BrowserActionKind::Wheel(w)) => BrowserActionKind::Wheel(validate_wheel(w)?),
+        Some(BrowserActionKind::Key(k)) => BrowserActionKind::Key(validate_key(k)?),
+        Some(BrowserActionKind::InsertText(t)) => BrowserActionKind::InsertText(sanitize_insert_text(&t)?),
+        Some(BrowserActionKind::NavigateUrl(u)) => BrowserActionKind::NavigateUrl(validate_browser_navigation_url(&u)?),
+        Some(BrowserActionKind::GoBack(true)) => BrowserActionKind::GoBack(true),
+        Some(BrowserActionKind::GoForward(true)) => BrowserActionKind::GoForward(true),
+        Some(BrowserActionKind::Reload(true)) => BrowserActionKind::Reload(true),
+        Some(BrowserActionKind::Resize(r)) => BrowserActionKind::Resize(validate_resize(r)?),
+        _ => return Err(VErr::InvalidPayload("browser_action")),
+    });
+    Ok(action)
+}
+
+fn validate_pointer(p: BrowserPointerEvent) -> VResult<BrowserPointerEvent> {
+    let coords_ok = p.norm_x.is_finite()
+        && p.norm_y.is_finite()
+        && (0.0..=1.0).contains(&p.norm_x)
+        && (0.0..=1.0).contains(&p.norm_y);
+    ensure(coords_ok, VErr::InvalidGeometry("browser_action.pointer"))?;
+    ensure(
+        p.button <= 2 && (1..=4).contains(&p.phase),
+        VErr::InvalidPayload("browser_action.pointer"),
+    )?;
+    Ok(p)
+}
+
+fn validate_wheel(w: BrowserWheelEvent) -> VResult<BrowserWheelEvent> {
+    let ok = w.norm_x.is_finite()
+        && w.norm_y.is_finite()
+        && (0.0..=1.0).contains(&w.norm_x)
+        && (0.0..=1.0).contains(&w.norm_y)
+        && w.delta_x.is_finite()
+        && w.delta_y.is_finite()
+        && w.delta_x.abs() <= MAX_COORDINATE_MAGNITUDE
+        && w.delta_y.abs() <= MAX_COORDINATE_MAGNITUDE;
+    ensure(ok, VErr::InvalidGeometry("browser_action.wheel"))?;
+    Ok(w)
+}
+
+fn validate_key(k: BrowserKeyEvent) -> VResult<BrowserKeyEvent> {
+    ensure(!k.key.is_empty(), VErr::InvalidPayload("browser_action.key"))?;
+    ensure(
+        k.key.len() <= MAX_BROWSER_KEY_LEN,
+        VErr::FieldTooLong("browser_action.key", MAX_BROWSER_KEY_LEN),
+    )?;
+    ensure(
+        !k.key.chars().any(char::is_control),
+        VErr::InvalidPayload("browser_action.key"),
+    )?;
+    Ok(k)
+}
+
+fn sanitize_insert_text(raw: &str) -> VResult<String> {
+    ensure(
+        raw.len() <= MAX_BROWSER_INSERT_TEXT_BYTES,
+        VErr::FieldTooLong("browser_action.insert_text", MAX_BROWSER_INSERT_TEXT_BYTES),
+    )?;
+    let clean: String = raw
+        .chars()
+        .filter(|ch| matches!(ch, '\n' | '\t') || !ch.is_control())
+        .collect();
+    ensure(!clean.is_empty(), VErr::InvalidPayload("browser_action.insert_text"))?;
+    Ok(clean)
+}
+
+fn validate_resize(r: BrowserViewportResize) -> VResult<BrowserViewportResize> {
+    let ok = (MIN_BROWSER_VIEWPORT_WIDTH..=MAX_BROWSER_VIEWPORT_WIDTH).contains(&r.width)
+        && (MIN_BROWSER_VIEWPORT_HEIGHT..=MAX_BROWSER_VIEWPORT_HEIGHT).contains(&r.height);
+    ensure(ok, VErr::InvalidGeometry("browser_action.resize"))?;
+    Ok(r)
+}
+
+fn clamp_width(w: u32) -> u32 {
+    w.clamp(MIN_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_VIEWPORT_WIDTH)
+}
+
+fn clamp_height(h: u32) -> u32 {
+    h.clamp(MIN_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_HEIGHT)
+}
+
+fn clamp_fps(fps: u32) -> u32 {
+    fps.clamp(MIN_BROWSER_FPS, MAX_BROWSER_FPS)
+}
+
+fn clamp_quality(q: u32) -> u32 {
+    q.clamp(MIN_BROWSER_QUALITY, MAX_BROWSER_QUALITY)
+}

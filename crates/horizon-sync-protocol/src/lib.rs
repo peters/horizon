@@ -12,6 +12,7 @@
 //! # Ok::<(), horizon_sync_protocol::WireCodecError>(())
 //! ```
 
+mod browser;
 mod outbox;
 mod sanitize;
 mod state;
@@ -27,18 +28,25 @@ pub mod pb {
     include!(concat!(env!("OUT_DIR"), "/horizon.sync.v2.rs"));
 }
 
+pub use self::browser::*;
 pub use self::outbox::*;
-pub use self::pb::{client_input::Payload as ClientInputPayload, sync_envelope::Payload as EnvelopePayload, *};
+pub use self::pb::{
+    browser_action::Action as BrowserActionKind, client_input::Payload as ClientInputPayload,
+    sync_envelope::Payload as EnvelopePayload, *,
+};
 pub use self::sanitize::*;
 pub use self::state::*;
 
 pub const PROTOCOL_VERSION: u32 = 2;
 pub const PROTOCOL_VERSION_V2: u32 = PROTOCOL_VERSION;
+pub const CAPABILITY_BROWSER_FRAMES_V1: &str = "browser-frames-v1";
+pub const CAPABILITY_BROWSER_HOST_REF_V1: &str = "browser-host-ref-v1";
 pub const PING_INTERVAL_MS: u64 = 10_000;
 pub const SILENCE_TIMEOUT_MS: u64 = 25_000;
 pub const HELLO_TIMEOUT_MS: u64 = 5_000;
 pub const DEFAULT_INPUT_TTL_MS: u32 = 30_000;
 pub const MAX_INPUT_TTL_MS: u32 = 120_000;
+pub const BROWSER_ACTION_MAX_TTL_MS: u32 = 5_000;
 pub const MIN_SYNC_TOKEN_BYTES: usize = 16;
 pub const MAX_SYNC_TOKEN_BYTES: usize = 512;
 pub const MAX_FRAME_BYTES: usize = 1_048_576;
@@ -65,6 +73,23 @@ pub const MAX_RAW_INPUT_BYTES: usize = 16_384;
 pub const MAX_PROMPT_REPLY_BYTES: usize = 4_096;
 pub const MAX_PENDING_INPUTS_PER_DEVICE: usize = 64;
 pub const MAX_COORDINATE_MAGNITUDE: f32 = 1_000_000.0;
+pub const MAX_BROWSER_FRAME_BYTES: usize = 524_288;
+pub const MAX_BROWSER_WATCH_TARGETS: usize = 16;
+pub const MAX_BROWSER_HUB_FRAME_BYTES: usize = 33_554_432;
+pub const MIN_BROWSER_VIEWPORT_WIDTH: u32 = 160;
+pub const MAX_BROWSER_VIEWPORT_WIDTH: u32 = 1_920;
+pub const MIN_BROWSER_VIEWPORT_HEIGHT: u32 = 120;
+pub const MAX_BROWSER_VIEWPORT_HEIGHT: u32 = 1_200;
+pub const MIN_BROWSER_FPS: u32 = 1;
+pub const MAX_BROWSER_FPS: u32 = 10;
+pub const MIN_BROWSER_QUALITY: u32 = 30;
+pub const MAX_BROWSER_QUALITY: u32 = 85;
+pub const DEFAULT_BROWSER_QUALITY: u32 = 65;
+pub const MAX_BROWSER_URL_LEN: usize = 4_096;
+pub const MAX_BROWSER_KEY_LEN: usize = 64;
+pub const MAX_BROWSER_INSERT_TEXT_BYTES: usize = 4_096;
+pub const MAX_BROWSER_SSH_TARGET_LEN: usize = 255;
+pub const MAX_BROWSER_PROFILE_LEN: usize = 40;
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum WireCodecError {
