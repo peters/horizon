@@ -60,6 +60,10 @@ pub(super) fn encode(config: &Config) -> Result<Vec<Row>> {
             data: json(&config.browser_host)?,
         },
         Row {
+            section: "sync",
+            data: json(&config.sync)?,
+        },
+        Row {
             section: "secrets",
             data: json(&config.secrets)?,
         },
@@ -85,6 +89,7 @@ pub(super) fn decode(rows: &BTreeMap<String, String>) -> Result<Config> {
         browser,
         remote_hosts,
         browser_host,
+        sync,
         secrets,
         presets,
         workspaces,
@@ -99,6 +104,7 @@ pub(super) fn decode(rows: &BTreeMap<String, String>) -> Result<Config> {
         browser: section(rows, "browser")?.unwrap_or(browser),
         remote_hosts: section(rows, "remote_hosts")?.unwrap_or(remote_hosts),
         browser_host: section(rows, "browser_host")?.unwrap_or(browser_host),
+        sync: section(rows, "sync")?.unwrap_or(sync),
         secrets: section(rows, "secrets")?.unwrap_or(secrets),
         presets: scrubbed_section(rows, "presets")?.unwrap_or(presets),
         workspaces: scrubbed_section(rows, "workspaces")?.unwrap_or(workspaces),
@@ -184,6 +190,18 @@ mod tests {
             stored["browser_host"].contains("browser-vm"),
             "the entry is one row of the store"
         );
+    }
+
+    #[test]
+    fn sync_section_survives_a_store_round_trip() {
+        let mut config = Config::default();
+        config.sync.enabled = true;
+        config.sync.hub_url = "ws://127.0.0.1:8787/sync".to_string();
+        config.sync.display_name = "Studio Box".to_string();
+        let stored = rows(&config);
+        let decoded = decode(&stored).expect("decode");
+        assert_eq!(decoded.sync, config.sync);
+        assert!(stored["sync"].contains("Studio Box"));
     }
 
     #[test]

@@ -57,8 +57,11 @@ pub use board::{
 };
 pub use config::{
     AppearanceConfig, AppearanceTheme, BrowserHostConfig, Config, FeaturesConfig, OverlaysConfig, PresetConfig,
-    RemoteHostsConfig, SecretsConfig, ShortcutsConfig, SidebarView, TerminalConfig, WindowConfig, WorkspaceConfig,
-    browser_host, browser_mcp_args, configure_browser_host,
+    RemoteHostsConfig, SecretsConfig, ShortcutsConfig, SidebarView, SyncConfig, SyncNodeStatusRow, SyncRole,
+    SyncTokenKind, TerminalConfig, WindowConfig, WorkspaceConfig, browser_host, browser_mcp_args,
+    collect_input_failure_notice, compute_visible_sync_panels, configure_browser_host, delete_sync_token,
+    from_sync_panel_kind, node_status_rows, origin_chip_label, read_sync_token, should_request_scrollback_page,
+    to_sync_attention, to_sync_panel_kind, write_sync_token,
 };
 pub use device::{DeviceInput, DevicePanelState, DeviceViewTarget};
 pub use error::{Error, Result};

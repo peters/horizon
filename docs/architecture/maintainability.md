@@ -175,6 +175,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   as the outbox. `terminal/mirror.rs` owns `Terminal::spawn_synced_mirror` and
   `SyncMirrorHandle` for PTY-less remote mirror terminals that converge from
   `PanelMirrorState` and forward `RawBytes` input through a registered sink.
+- `config/sync.rs` owns `SyncConfig` (default `enabled: false`), `SyncRole`, URL
+  and identifier validation, and private `0600` bearer-token file helpers
+  (`read_sync_token`, `write_sync_token`, `delete_sync_token`) kept separate from
+  `settings.sqlite`.
 - `sync.rs` owns `SyncPublisherConfig`, `SyncSubscriberConfig`,
   `SyncSubscriberAuth`, `SyncNodeCatalog`, the non-blocking `SyncPublisher`
   handle, `socket2` keepalive WebSocket handshakes, and jittered exponential
@@ -318,6 +322,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     result types in `session/types.rs` and loading/recovery rendering in
     `session/loading.rs`
   - `persistence`: runtime/config save glue
+  - `sync`: feature-flagged Sync v2 controller, `horizon-sync-ctrl` background
+    worker, catalog fingerprinting, transient mirror panel reconciliation, and
+    visibility/scrollback-paging updates, with the toolbar Sync pill, pairing
+    popover, `On <device>` titlebar chip, and input-failure banner in `sync/ui.rs`
   - `undrawn`: `eframe::App::logic` background pass for hidden, minimized, or
     unpresented windows and bounded `TERMINAL_WAKE_PASS` proxy wakes
   - `view`: canvas pan/zoom state, coordinate transforms, and focus-to-bounds helpers

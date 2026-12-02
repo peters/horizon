@@ -183,7 +183,7 @@ impl HorizonApp {
             remote_hosts_refresh_rx: None,
             remote_hosts_refresh_in_flight: false, remote_hosts_last_refresh: None,
             machine_forwards: super::machine_forwards::MachinePortForwardsController::default(), session_kills: Vec::new(),
-            machine_watch: super::machine_watch::MachineWatchController::default(),
+            machine_watch: super::machine_watch::MachineWatchController::default(), sync: super::sync::SyncController::default(),
             reconnects: super::reconnect::ReconnectWaits::default(),
             last_panel_output_at: Some(Instant::now()), browser_create_host: BrowserCreateHostState::default(),
             settings: None, settings_io: super::settings_io::SettingsIo::new(), settings_reload_pending: false,

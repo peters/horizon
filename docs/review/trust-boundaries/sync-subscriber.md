@@ -1,16 +1,21 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/cache.rs,crates/horizon-core/src/sync/subscriber.rs,crates/horizon-core/src/terminal/mirror.rs"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/cache.rs,crates/horizon-core/src/sync/subscriber.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**"
 ---
 
-# Trust boundary of the sync subscriber, cache, and mirror terminals
+# Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
 
-The `horizon-core::sync` subscriber modules (`crates/horizon-core/src/sync.rs`,
+The `horizon-core` sync configuration and subscriber modules
+(`crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/sync.rs`,
 `crates/horizon-core/src/sync/cache.rs`, and
-`crates/horizon-core/src/sync/subscriber.rs`) and
-`crates/horizon-core/src/terminal/mirror.rs` connect to a Horizon Sync v2 hub off
-the UI thread, persist per-panel scrollback, screens, and sequenced outbound
-inputs in a private SQLite cache, and render remote panels into PTY-less mirror
-terminals. The module boundary notes are in `docs/architecture/maintainability.md`.
+`crates/horizon-core/src/sync/subscriber.rs`),
+`crates/horizon-core/src/terminal/mirror.rs`, and the feature-flagged UI
+controller (`crates/horizon-ui/src/app/sync.rs` and
+`crates/horizon-ui/src/app/sync/ui.rs`) connect to a Horizon Sync v2 hub off the
+UI thread, persist redeemed bearer tokens in a `0600` file separate from
+`settings.sqlite`, cache per-panel scrollback, screens, and sequenced outbound
+inputs in SQLite, and render remote panels into transient PTY-less mirror
+terminals. The module boundary notes are in
+`docs/architecture/maintainability.md`.
 
 ## Untrusted: hub WebSocket frames, HTTP upgrade headers, and SQLite cache rows
 
@@ -69,6 +74,24 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   disabling mouse reporting, alternate screen, cursor-key mode, and autowrap) and
   feeds sanitized SGR text into `ansi::Processor`, so remote output cannot spawn
   processes, write clipboard OSC sequences, or inject PTY query replies.
+- **Feature-flagged UI keeps token files private, keeps I/O off the UI thread, and isolates transient mirrors.**
+  `SyncConfig` defaults to `enabled: false` (`HORIZON_SYNC_ENABLED` overrides in
+  isolated runs) and validates `ws://` hub URLs, `validate_sync_id` node/device
+  identifiers, and `MAX_LABEL_CHARS` (`128`) display names before saving non-secret
+  settings to `settings.sqlite`. Pairing codes stay in `Zeroizing<String>` draft
+  buffers and are cleared on submission; redeemed bearer tokens are written only
+  to `<horizon_root>/sync-bearer-token` (or `<horizon_root>/sync-node-token`) via
+  `write_sync_token` (`create_new` `0600` temp file, `sync_all`, atomic rename,
+  and symlink/mode checks in `read_sync_token`) on the `horizon-sync-ctrl`
+  background thread, never to `settings.sqlite` or `runtime_state.yaml`.
+  `SyncController` runs `SyncPublisher::start`, `SyncSubscriber::start`, token file
+  reads/writes/deletes, and worker `shutdown` on `horizon-sync-ctrl` with
+  generation tags so stale worker completions are discarded without blocking a UI
+  frame. Remote panels are created with `panel.transient = true` so they are
+  excluded from `RuntimeState` persistence, local `SyncNodeCatalog` publication,
+  and agent thread continuation, and local or hub input rejections (`Expired`,
+  `PromptStale`, `RoleDenied`, `TargetMissing`, outbox full) surface as explicit
+  dismissible notices.
 
 ## What the guarantees do not cover
 

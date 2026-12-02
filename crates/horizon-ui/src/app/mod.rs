@@ -64,6 +64,7 @@ pub(crate) mod shortcuts;
 mod sidebar;
 mod ssh_upload;
 mod startup_session;
+mod sync;
 #[cfg(test)]
 mod test_support;
 mod transcript_deletes;
@@ -311,6 +312,7 @@ pub struct HorizonApp {
     remote_hosts_last_refresh: Option<Instant>,
     machine_forwards: machine_forwards::MachinePortForwardsController,
     machine_watch: machine_watch::MachineWatchController,
+    sync: sync::SyncController,
     reconnects: reconnect::ReconnectWaits,
     pub(in crate::app) session_kills: Vec<horizon_core::SessionKill>,
     last_panel_output_at: Option<Instant>,
@@ -437,6 +439,7 @@ impl HorizonApp {
         let (workspace_count_before, panel_count_before) = (self.board.workspaces.len(), self.board.panels.len());
         self.undrawn.note_frame(ctx);
         let had_panel_output = self.process_frame_inputs(ctx);
+        let sync_activity = self.poll_sync(ctx, had_panel_output);
         let inputs_done = Instant::now();
         self.apply_panel_transitions(ctx);
         self.normalize_workspace_state(ctx);
@@ -458,7 +461,8 @@ impl HorizonApp {
             Self::render_root_viewport_stabilizing_overlay(ctx);
         }
         let render_done = Instant::now();
-        self.finalize_frame(ctx, had_panel_output, workspace_count_before, panel_count_before);
+        let active_frame = had_panel_output || sync_activity;
+        self.finalize_frame(ctx, active_frame, workspace_count_before, panel_count_before);
         // Last, after every phase that can move or hide a panel this frame.
         self.restamp_browser_manifests_for_placement();
         let frame_end = Instant::now();
@@ -489,6 +493,7 @@ impl eframe::App for HorizonApp {
         }
         self.update_ui(ui);
         self.render_saved_session_deletion_notice(ui.ctx());
+        self.render_sync_notice(ui.ctx());
         #[cfg(target_os = "linux")]
         self.cast_frame(ui.ctx());
         self.record_root_device_presentation(ui.ctx());
@@ -559,6 +564,8 @@ impl eframe::App for HorizonApp {
 
     fn on_exit(&mut self) {
         self.abandon_device_reveals("Horizon is exiting");
+        self.sync
+            .shutdown_bounded(&mut self.board, Duration::from_millis(1_500));
         self.run_exit_cleanup();
         // macOS can leave Horizon running as a windowless app after eframe
         // has already torn down the viewport, so terminate explicitly.
