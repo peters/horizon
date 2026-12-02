@@ -80,12 +80,14 @@ struct SidebarActions {
     detach_workspace: Option<WorkspaceId>,
     reattach_workspace: Option<WorkspaceId>,
     close_panel: Option<PanelId>,
+    toggle_sync_fit: Option<PanelId>,
     close_all_in_workspace: Option<WorkspaceId>,
     remove_empty_workspace: Option<WorkspaceId>,
     clear_layout: Option<WorkspaceId>,
     arrange_layout: Option<(WorkspaceId, WorkspaceLayout)>,
     set_workspace_place: Option<(WorkspaceId, WorkspacePlace)>,
     open_machine_tmux: Option<(String, MachinePanelPreset)>,
+    open_remote_machine: Option<(String, String, Option<String>, MachinePanelPreset)>,
     place_active_workspace_on_machine: Option<String>,
     remove_machine: Option<String>,
     attach_machine_session: Option<(String, String)>,
@@ -728,6 +730,9 @@ impl HorizonApp {
             self.reattach_workspace(ctx, workspace_id);
         }
 
+        if let Some(panel_id) = actions.toggle_sync_fit {
+            let _ = self.toggle_sync_panel_fit(ctx, panel_id);
+        }
         if let Some(panel_id) = actions.close_panel {
             self.attention.cancel_restart(panel_id);
             self.close_panel(panel_id);
@@ -768,6 +773,9 @@ impl HorizonApp {
     }
 
     fn apply_sidebar_machine_actions(&mut self, ctx: &Context, actions: &SidebarActions) {
+        if let Some((ref node_id, ref machine_name, ref session, preset)) = actions.open_remote_machine {
+            let _ = self.open_remote_machine_panel(node_id, machine_name, session.as_deref(), preset);
+        }
         if let Some((ref machine_name, preset)) = actions.open_machine_tmux {
             if let Some(host) = self.remote_hosts_catalog.find(machine_name).cloned() {
                 let workspace_id = self.resolve_active_local_workspace(ctx, None);

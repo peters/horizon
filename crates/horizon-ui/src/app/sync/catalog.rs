@@ -4,7 +4,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-use horizon_core::sync::{SyncNodeCatalog, SyncPanelRegistration, SyncWorkspaceSummary};
+use horizon_core::sync::{SyncMachineSummary, SyncNodeCatalog, SyncPanelRegistration, SyncWorkspaceSummary};
 use horizon_core::{Board, Config, Panel, PanelId, WORKSPACE_COLORS, Workspace, WorkspaceId};
 
 use crate::app::HorizonApp;
@@ -49,7 +49,7 @@ fn ordered_publishable_panels<'a>(
 }
 
 impl HorizonApp {
-    fn plan_sync_catalog(&self) -> (u64, Vec<PlannedWorkspace>) {
+    fn plan_sync_catalog(&self, machines: &[SyncMachineSummary]) -> (u64, Vec<PlannedWorkspace>) {
         let b = &self.board;
         let panel_by_id: HashMap<PanelId, &Panel> = b
             .panels
@@ -61,6 +61,22 @@ impl HorizonApp {
         let mut planned = Vec::with_capacity(b.workspaces.len());
         let mut h = DefaultHasher::new();
         self.attention.version().hash(&mut h);
+        self.machine_watch.snapshot.version.hash(&mut h);
+        for mc in machines {
+            (
+                &mc.name,
+                &mc.provider,
+                &mc.size,
+                &mc.place,
+                &mc.price_per_hour,
+                &mc.folder,
+                &mc.status,
+            )
+                .hash(&mut h);
+            for sess in &mc.sessions {
+                (&sess.session, sess.attention, sess.agent_kind).hash(&mut h);
+            }
+        }
 
         for ws in &b.workspaces {
             let ws_panels = ordered_publishable_panels(ws, b, &panel_by_id);
@@ -121,7 +137,8 @@ impl HorizonApp {
     }
 
     pub(in crate::app) fn next_sync_catalog(&mut self) -> Option<SyncNodeCatalog> {
-        let (fp, planned) = self.plan_sync_catalog();
+        let machines = self.collect_sync_machines();
+        let (fp, planned) = self.plan_sync_catalog(&machines);
         if self.sync.cursors.1 == Some(fp) {
             return None;
         }
@@ -194,7 +211,7 @@ impl HorizonApp {
         Some(SyncNodeCatalog {
             workspaces,
             panels,
-            machines: Vec::new(),
+            machines,
         })
     }
 }

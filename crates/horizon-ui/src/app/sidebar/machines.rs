@@ -12,9 +12,12 @@ use std::time::Duration;
 
 use egui::{Button, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, WidgetInfo, pos2};
 use horizon_core::browser::manifest::machine::MachinePanelPreset;
-use horizon_core::machine_watch::MachineWatchState;
+use horizon_core::machine_watch::{
+    MachineWatchLink, MachineWatchState, WatchedAgent, WatchedAgentState, WatchedSession,
+};
 use horizon_core::machines_file::current_unix_millis;
-use horizon_core::{MachineFacts, PanelId, PanelKind, RemoteHost, SshConnectionStatus};
+use horizon_core::sync::{SyncAttention, SyncMachineSummary};
+use horizon_core::{Config, MachineFacts, PanelId, PanelKind, RemoteHost, SshConnectionStatus};
 
 use crate::theme;
 
@@ -81,6 +84,8 @@ pub(in crate::app) struct MachineSidebarRow {
     pub(in crate::app) has_live_uptime: bool,
     pub(in crate::app) state: MachineState,
     pub(in crate::app) panel: Option<PanelId>,
+    /// Owning sync node ID when this machine comes from a remote home workstation (`SYNC-08`/`SYNC-27`).
+    pub(in crate::app) remote_node: Option<String>,
 }
 
 /// Indicator box at the left of a machine card (`24x24`, `10` px inset).
@@ -96,9 +101,14 @@ pub(super) fn dot_center(card: Rect) -> Pos2 {
     indicator_rect(card).center()
 }
 
-/// What a left-click on a machine row triggers: focus its open panel or open a
-/// new `tmux` Shell panel in the active workspace.
+/// What a left-click on a machine row triggers: focus its open panel, open a
+/// new `tmux` Shell panel in the active workspace, or dispatch `OpenMachinePanel`
+/// through the owning home sync node for remote machines.
 pub(super) fn machine_click(row: &MachineSidebarRow, actions: &mut SidebarActions) {
+    if let Some(node_id) = &row.remote_node {
+        actions.open_remote_machine = Some((node_id.clone(), row.name.clone(), None, MachinePanelPreset::Shell));
+        return;
+    }
     match row.panel {
         Some(panel_id) => {
             actions.focus_panel = Some(panel_id);
@@ -111,18 +121,65 @@ pub(super) fn machine_click(row: &MachineSidebarRow, actions: &mut SidebarAction
 }
 
 impl HorizonApp {
-    /// Collects sidebar rows for machines originating from `<horizon_home>/machines.json`.
+    /// Collects sidebar rows for local registered machines and synced home workstation machines.
     pub(super) fn sidebar_machine_rows(&self) -> Vec<MachineSidebarRow> {
         self.sidebar_machine_rows_at(current_unix_millis())
     }
 
     pub(super) fn sidebar_machine_rows_at(&self, now_millis: i64) -> Vec<MachineSidebarRow> {
-        self.remote_hosts_catalog
+        let mut rows: Vec<MachineSidebarRow> = self
+            .remote_hosts_catalog
             .hosts
             .iter()
             .filter(|host| host.sources.machines_file)
             .map(|host| self.build_machine_sidebar_row(host, now_millis))
-            .collect()
+            .collect();
+        let (local_nid, _, _) = self.template_config.sync.effective_identity();
+        for remote in self.sync.remote_machines(&local_nid) {
+            rows.push(self.build_remote_machine_sidebar_row(&remote));
+        }
+        rows
+    }
+
+    fn build_remote_machine_sidebar_row(&self, machine: &SyncMachineSummary) -> MachineSidebarRow {
+        let dev_name = self.sync.remote_node_display_name(&machine.node_id);
+        let mut spec_parts = Vec::new();
+        if !machine.size.is_empty() {
+            spec_parts.push(machine.size.as_str());
+        }
+        if !machine.place.is_empty() {
+            spec_parts.push(machine.place.as_str());
+        }
+        if spec_parts.is_empty() && !machine.provider.is_empty() {
+            spec_parts.push(machine.provider.as_str());
+        }
+        let second_line = if spec_parts.is_empty() {
+            format!("On {dev_name}")
+        } else {
+            spec_parts.join(" \u{00b7} ")
+        };
+        let price = (!machine.price_per_hour.is_empty()).then(|| machine.price_per_hour.clone());
+        let mut tip_lines = vec![format!("On {dev_name}")];
+        if !spec_parts.is_empty() {
+            tip_lines.push(spec_parts.join(" \u{00b7} "));
+        }
+        if !machine.folder.is_empty() {
+            tip_lines.push(machine.folder.clone());
+        }
+        if let Some(p) = &price {
+            tip_lines.push(p.clone());
+        }
+        let state = parse_remote_machine_state(&machine.status);
+        MachineSidebarRow {
+            name: machine.name.clone(),
+            second_line,
+            price,
+            tooltip_details: Some(tip_lines.join("\n")),
+            has_live_uptime: false,
+            state,
+            panel: None,
+            remote_node: Some(machine.node_id.clone()),
+        }
     }
 
     fn build_machine_sidebar_row(&self, host: &RemoteHost, now_millis: i64) -> MachineSidebarRow {
@@ -142,10 +199,11 @@ impl HorizonApp {
             has_live_uptime,
             state,
             panel,
+            remote_node: None,
         }
     }
 
-    fn machine_connection_state(&self, machine_name: &str) -> (MachineState, Option<PanelId>) {
+    pub(in crate::app) fn machine_connection_state(&self, machine_name: &str) -> (MachineState, Option<PanelId>) {
         let mut saw_connected = false;
         let mut saw_connecting = false;
         let mut saw_reconnecting = false;
@@ -197,21 +255,39 @@ impl HorizonApp {
     }
 
     /// Renders the **`MACHINES`** section below workspaces whenever at least one
-    /// machine from `machines.json` is registered in `self.remote_hosts_catalog`.
+    /// local registered machine or synced home machine exists.
     pub(super) fn render_sidebar_machines(&mut self, ui: &mut egui::Ui, actions: &mut SidebarActions) {
         let rows = self.sidebar_machine_rows();
         if rows.is_empty() {
             return;
         }
         let watch_snapshot = Arc::clone(&self.machine_watch.snapshot);
+        let (local_nid, _, _) = self.template_config.sync.effective_identity();
+        let remote_machines = self.sync.remote_machines(&local_nid);
         let open_by_machine: Vec<BTreeSet<String>> = rows
             .iter()
-            .map(|row| self.open_machine_sessions_for(&row.name))
+            .map(|row| {
+                if row.remote_node.is_some() {
+                    BTreeSet::new()
+                } else {
+                    self.open_machine_sessions_for(&row.name)
+                }
+            })
             .collect();
         let count = self.sidebar_chrome.counts.text(caption::MACHINES, rows.len());
         let _ = caption::group(ui, caption::MACHINES, Some(count), &[]);
         for (row, open_sessions) in rows.iter().zip(&open_by_machine) {
-            let watch_state = watch_snapshot.machine(&row.name);
+            let synthetic_watch = row.remote_node.as_deref().and_then(|node_id| {
+                remote_machines
+                    .iter()
+                    .find(|m| m.node_id == node_id && m.name == row.name)
+                    .and_then(remote_machine_watch_state)
+            });
+            let watch_state = if row.remote_node.is_some() {
+                synthetic_watch.as_ref()
+            } else {
+                watch_snapshot.machine(&row.name)
+            };
             render_sidebar_machine_row(ui, row, watch_state, open_sessions, &mut self.machine_forwards, actions);
         }
         if rows.iter().any(|row| row.has_live_uptime) {
@@ -221,6 +297,50 @@ impl HorizonApp {
             self.terminal_keyboard_events.clear();
         }
     }
+}
+
+fn parse_remote_machine_state(status: &str) -> MachineState {
+    match status.trim().to_ascii_lowercase().as_str() {
+        "connected" => MachineState::Connected,
+        "connecting" => MachineState::Connecting,
+        "reconnecting" => MachineState::Reconnecting,
+        "disconnected" => MachineState::Disconnected,
+        _ => MachineState::Closed,
+    }
+}
+
+fn remote_machine_watch_state(machine: &SyncMachineSummary) -> Option<MachineWatchState> {
+    if machine.sessions.is_empty() {
+        return None;
+    }
+    let sessions = machine
+        .sessions
+        .iter()
+        .map(|s| {
+            let kind = Config::from_sync_panel_kind(s.agent_kind);
+            let agent = (s.agent_kind != 0 && kind.is_agent()).then(|| WatchedAgent {
+                kind,
+                state: match SyncAttention::try_from(s.attention).unwrap_or(SyncAttention::Idle) {
+                    SyncAttention::NeedsYou => WatchedAgentState::NeedsYou,
+                    SyncAttention::Done => WatchedAgentState::Done,
+                    SyncAttention::Working => WatchedAgentState::Working,
+                    _ => WatchedAgentState::Idle,
+                },
+                label: String::new(),
+            });
+            WatchedSession {
+                name: s.session.clone(),
+                agent,
+                folder: None,
+                command: None,
+            }
+        })
+        .collect();
+    Some(MachineWatchState {
+        machine: machine.name.clone(),
+        link: MachineWatchLink::Connected,
+        sessions,
+    })
 }
 
 fn machine_tooltip_details(facts: &MachineFacts, fallback_host: &str, badge: Option<&str>) -> Option<String> {
@@ -267,7 +387,7 @@ fn render_sidebar_machine_row(
     let (name_elided, line_elided) = paint_machine_row(ui, card, row);
     let response = ui.interact(
         row_rect,
-        ui.make_persistent_id(("sidebar_machine", row.name.as_str())),
+        ui.make_persistent_id(("sidebar_machine", row.remote_node.as_deref(), row.name.as_str())),
         Sense::click(),
     );
     let spoken = format!("{}, {}", row.name, row.state.spoken());
@@ -302,13 +422,19 @@ fn render_machine_sub_rows(
 ) {
     let guide_x = dot_center(card).x;
     let has_session_tree = watch_state.is_some_and(|s| s.link.is_connected() && !s.sessions.is_empty());
-    if let Some(fwd_action) = forwards.render_machine_rows(ui, &row.name, (guide_x, card.max.x, has_session_tree)) {
+    if row.remote_node.is_none()
+        && let Some(fwd_action) = forwards.render_machine_rows(ui, &row.name, (guide_x, card.max.x, has_session_tree))
+    {
         actions.machine_forward = Some(fwd_action);
     }
     if let Some(MachineSessionAction::Attach { machine, session }) =
         render_machine_session_rows(ui, &row.name, guide_x, watch_state, open_sessions)
     {
-        actions.attach_machine_session = Some((machine, session));
+        if let Some(node_id) = &row.remote_node {
+            actions.open_remote_machine = Some((node_id.clone(), machine, Some(session), MachinePanelPreset::Shell));
+        } else {
+            actions.attach_machine_session = Some((machine, session));
+        }
     }
 }
 
@@ -395,9 +521,16 @@ fn show_machine_context_menu(response: &egui::Response, row: &MachineSidebarRow,
                 .add(Button::new(egui::RichText::new(label).size(12.0).color(theme::FG_SOFT())).frame(false))
                 .clicked()
             {
-                actions.open_machine_tmux = Some((row.name.clone(), preset));
+                if let Some(node_id) = &row.remote_node {
+                    actions.open_remote_machine = Some((node_id.clone(), row.name.clone(), None, preset));
+                } else {
+                    actions.open_machine_tmux = Some((row.name.clone(), preset));
+                }
                 ui.close();
             }
+        }
+        if row.remote_node.is_some() {
+            return;
         }
         if ui
             .add(
@@ -656,6 +789,7 @@ mod tests {
             has_live_uptime: false,
             state: MachineState::Closed,
             panel: None,
+            remote_node: None,
         };
         let mut actions = SidebarActions::default();
         machine_click(&closed, &mut actions);
@@ -768,5 +902,65 @@ mod tests {
                 .is_empty()
         );
         app.board.shutdown_terminal_panels();
+    }
+
+    #[test]
+    fn renders_synced_remote_home_machines_and_sessions_without_local_machines_json() {
+        use horizon_core::sync::{
+            SyncAttention, SyncBoardSummary, SyncMachineSessionSummary, SyncMachineSummary, SyncNodeSummary,
+            SyncPanelKind,
+        };
+
+        let (_temp, mut app) = test_app();
+        let _ = app.board.create_workspace("Work");
+        app.sync.set_cached_summary_for_test(SyncBoardSummary {
+            store_id: "store-1".into(),
+            board_rev: 1,
+            nodes: vec![SyncNodeSummary {
+                node_id: "home-box".into(),
+                display_name: "Studio".into(),
+                color_idx: 0,
+                online: true,
+                last_seen_ms: 1,
+            }],
+            workspaces: Vec::new(),
+            panels: Vec::new(),
+            machines: vec![SyncMachineSummary {
+                node_id: "home-box".into(),
+                name: "remote-gpu".into(),
+                provider: "RunPod".into(),
+                size: "NVIDIA L40S".into(),
+                place: "EU-RO-1".into(),
+                price_per_hour: "$0.79/h".into(),
+                folder: "/workspace".into(),
+                status: "connected".into(),
+                sessions: vec![SyncMachineSessionSummary {
+                    session: "train_run".into(),
+                    attention: SyncAttention::NeedsYou as i32,
+                    agent_kind: SyncPanelKind::Claude as i32,
+                }],
+            }],
+        });
+
+        let rows = app.sidebar_machine_rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "remote-gpu");
+        assert_eq!(rows[0].remote_node.as_deref(), Some("home-box"));
+        assert_eq!(rows[0].state, MachineState::Connected);
+
+        let mut actions = SidebarActions::default();
+        machine_click(&rows[0], &mut actions);
+        assert_eq!(
+            actions.open_remote_machine,
+            Some(("home-box".into(), "remote-gpu".into(), None, MachinePanelPreset::Shell))
+        );
+        assert!(actions.open_machine_tmux.is_none());
+
+        let ctx = egui::Context::default();
+        let texts = rendered_texts(&ctx, &mut app);
+        assert!(texts.iter().any(|t| t == "MACHINES"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "remote-gpu"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "train_run"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "Needs you"), "{texts:?}");
     }
 }

@@ -30,6 +30,8 @@ pub struct TerminalView<'a> {
     /// Canvas points at the bottom of the available area that the scrollbar
     /// leaves to the panel's corner resize grip.
     scrollbar_bottom_clearance: f32,
+    /// When `true`, an active remote Fit-to-This-Device lease owns the PTY grid size.
+    resize_locked: bool,
 }
 
 pub struct TerminalKeyboardContext<'a> {
@@ -51,7 +53,13 @@ impl<'a> TerminalView<'a> {
             panel,
             grid_cache,
             scrollbar_bottom_clearance,
+            resize_locked: false,
         }
+    }
+
+    pub const fn with_resize_locked(mut self, locked: bool) -> Self {
+        self.resize_locked = locked;
+        self
     }
 
     /// Renders the terminal panel. Returns `true` if clicked (for focus tracking).
@@ -183,6 +191,12 @@ impl<'a> TerminalView<'a> {
 
     fn resolve_viewport(&mut self, ctx: &Context, available: Vec2) -> (GridMetrics, u16, u16) {
         if let Some((rows, cols)) = self.panel.terminal().and_then(Terminal::mirror_dimensions) {
+            let metrics = mirror_grid_metrics(ctx, available, rows, cols);
+            return (metrics, rows, cols);
+        }
+        if self.resize_locked
+            && let Some((rows, cols)) = self.panel.terminal().map(|t| (t.rows(), t.cols()))
+        {
             let metrics = mirror_grid_metrics(ctx, available, rows, cols);
             return (metrics, rows, cols);
         }

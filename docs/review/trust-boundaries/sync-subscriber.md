@@ -19,7 +19,8 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 controller (`crates/horizon-ui/src/app/sync.rs`,
 `crates/horizon-ui/src/app/sync/board_mode.rs`,
 `crates/horizon-ui/src/app/sync/catalog.rs`,
-`crates/horizon-ui/src/app/sync/reconcile.rs`, and
+`crates/horizon-ui/src/app/sync/reconcile.rs`,
+`crates/horizon-ui/src/app/sync/actions/`, and
 `crates/horizon-ui/src/app/sync/ui.rs`) connect to a Horizon Sync v2 hub off the
 UI thread, persist redeemed bearer tokens in a `0600` file separate from
 `settings.sqlite`, cache per-panel scrollback, screens, and sequenced outbound
@@ -190,9 +191,14 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   continues to save local workspaces and exclude transient mirrors regardless of
   the active view mode. Transient workspaces and
   mirrors are also excluded from local `SyncNodeCatalog` publication and agent
-  thread continuation, and local or hub input rejections (`Expired`,
-  `PromptStale`, `RoleDenied`, `TargetMissing`, outbox full) surface as explicit
-  dismissible notices.
+  thread continuation, remote machines from `BoardSummary.machines` render
+  read-only metadata in the sidebar and open sessions only through
+  `BoardAction::OpenMachinePanel` on the owning home node (never opening direct
+  SSH from the away device), `FitPanel` leases apply bounded resize overrides on
+  the home node and restore original terminal dimensions on holder release,
+  mirror close, reconfigure/shutdown, or 300-second lease expiry, and local or
+  hub input rejections (`Expired`, `PromptStale`, `RoleDenied`, `TargetMissing`,
+  outbox full) surface as explicit dismissible notices.
 
 ## Home setup, pairing links, and tailnet discovery
 
@@ -260,9 +266,8 @@ probe reply is untrusted input.
   terminal lines published through the configured hub, and `DeviceRole::Full`
   mirror input forwarding sends user keystrokes to the target `(node_id, panel_id)`
   named by that board.
-- **UI execution of `BoardAction` commands and `BoardSummary.machines` is not wired on this head.**
-  `SyncSubscriber::send_board_action`, `BoardSummary.machines` persistence, and
-  `SyncPublisher::take_board_actions` / `complete_board_action` are implemented
-  in the protocol, hub, and core crates; UI sidebar rendering of remote machines,
-  `OpenMachinePanel` dispatch, `FitPanel` lease lifecycle, and remote board
-  mutation wiring land in follow-up UI PRs.
+- **UI execution of workspace and panel CRUD `BoardAction` variants is not wired on this head.**
+  `OpenMachinePanel` and `FitPanel` are wired end-to-end across home and away
+  UI; workspace and panel create/rename/move/close `BoardAction` variants
+  currently return `InputOutcome::TargetMissing` on the home node and land in
+  the follow-up remote board-actions UI PR.

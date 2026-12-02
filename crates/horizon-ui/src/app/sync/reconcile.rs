@@ -152,7 +152,7 @@ fn reorder_remote_panels(
     true
 }
 
-fn apply_panel_layout(panel: &mut Panel, ps: &SyncPanelSummary) -> bool {
+fn apply_panel_layout(panel: &mut Panel, ps: &SyncPanelSummary, prev_remote_size: Option<[f32; 2]>) -> bool {
     if !has_explicit_panel_layout(ps) {
         return false;
     }
@@ -162,7 +162,8 @@ fn apply_panel_layout(panel: &mut Panel, ps: &SyncPanelSummary) -> bool {
         panel.move_to(pos);
         changed = true;
     }
-    if !vec2_close(panel.layout.size, size) {
+    let remote_size_changed = prev_remote_size.is_none_or(|prev| !vec2_close(prev, size));
+    if remote_size_changed && !vec2_close(panel.layout.size, size) {
         panel.resize_layout(size);
         changed = true;
     }
@@ -206,6 +207,7 @@ fn update_existing_panel(
     ws_id: WorkspaceId,
     target_name: &str,
     ps: &SyncPanelSummary,
+    prev_remote_size: Option<[f32; 2]>,
 ) -> bool {
     let mut changed = false;
     let old_ws = b.panel(pid).map(|p| p.workspace_id);
@@ -228,7 +230,7 @@ fn update_existing_panel(
             let _ = panel.rename(target_name);
             changed = true;
         }
-        changed |= apply_panel_layout(panel, ps);
+        changed |= apply_panel_layout(panel, ps, prev_remote_size);
     }
     changed
 }
@@ -295,9 +297,13 @@ impl SyncController {
         }
 
         let origins = &mut self.origins;
+        let away_fit = &mut self.away_fitted_panels;
+        let remote_sizes = &mut self.remote_panel_sizes;
         self.panels.retain(|k, &mut (pid, _, _)| {
             live_panels.contains(k) || {
                 origins.remove(&pid);
+                away_fit.remove(&pid);
+                remote_sizes.remove(&pid);
                 b.close_panel(pid);
                 changed = true;
                 false
@@ -458,7 +464,10 @@ impl SyncController {
             && b.panel(pid).is_some()
         {
             let badge_changed = self.origins.insert(pid, badge.clone()).as_ref() != Some(&badge);
-            return badge_changed | update_existing_panel(b, pid, ws_id, target_name, ps);
+            let prev_remote_size = has_explicit_panel_layout(ps)
+                .then(|| self.remote_panel_sizes.insert(pid, [ps.width, ps.height]))
+                .flatten();
+            return badge_changed | update_existing_panel(b, pid, ws_id, target_name, ps, prev_remote_size);
         }
 
         let Some(sub) = &self.pub_sub.1 else { return false };
@@ -491,6 +500,9 @@ impl SyncController {
         }
         if b.focused.is_none() {
             b.focus(id);
+        }
+        if explicit_layout {
+            self.remote_panel_sizes.insert(id, [ps.width, ps.height]);
         }
         self.origins.insert(id, badge);
         self.panels.insert(key, (id, true, None));

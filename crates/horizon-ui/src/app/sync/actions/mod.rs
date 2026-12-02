@@ -1,0 +1,89 @@
+//! Home-side execution of inbound [`SyncBoardAction`] commands, away-side dispatch,
+//! non-secret machine catalog publishing, and Fit-to-This-Device lease management.
+
+pub(in crate::app::sync) mod fit_lease;
+mod machines;
+#[cfg(test)]
+mod tests;
+
+use std::time::Instant;
+
+use egui::Context;
+use horizon_core::sync::{SyncBoardAction, SyncBoardActionKind, SyncInboundBoardAction, SyncInputOutcome};
+use horizon_core::{PanelId, WorkspaceId};
+
+pub(super) use self::fit_lease::{HomeFitLease, release_away_fit_leases_with_sub};
+use super::NOTICE_TTL;
+use crate::app::HorizonApp;
+
+impl HorizonApp {
+    /// Drain inbound board actions from the local publisher and expire stale fit leases.
+    pub(super) fn poll_inbound_board_actions(&mut self, ctx: &Context) -> bool {
+        let mut changed = self.expire_home_fit_leases(Instant::now());
+        let actions: Vec<SyncInboundBoardAction> = self
+            .sync
+            .pub_sub
+            .0
+            .as_ref()
+            .map(horizon_core::sync::SyncPublisher::take_board_actions)
+            .unwrap_or_default();
+        if actions.is_empty() {
+            return changed;
+        }
+        for item in actions {
+            let (outcome, detail) = self.execute_inbound_board_action(ctx, &item.device_id, item.action);
+            if let Some(publisher) = &self.sync.pub_sub.0 {
+                publisher.complete_board_action(&item.device_id, item.input_seq, outcome, &detail);
+            }
+            if outcome == SyncInputOutcome::Delivered {
+                changed = true;
+                self.sync.cursors.1 = None;
+                self.mark_runtime_dirty();
+            }
+        }
+        if changed {
+            ctx.request_repaint();
+        }
+        changed
+    }
+
+    /// Execute one validated inbound [`SyncBoardAction`] on the home workstation's [`horizon_core::Board`].
+    pub(super) fn execute_inbound_board_action(
+        &mut self,
+        ctx: &Context,
+        device_id: &str,
+        action: SyncBoardAction,
+    ) -> (SyncInputOutcome, String) {
+        let Some(kind) = action.action else {
+            return (SyncInputOutcome::TargetMissing, "empty board action".into());
+        };
+        match kind {
+            SyncBoardActionKind::OpenMachinePanel(a) => self.exec_open_machine_panel(ctx, &a),
+            SyncBoardActionKind::FitPanel(a) => self.exec_fit_panel(device_id, &a, Instant::now()),
+            _ => (SyncInputOutcome::TargetMissing, "board action not enabled".into()),
+        }
+    }
+
+    pub(super) fn resolve_local_home_workspace(&self, local_id: &str) -> Option<WorkspaceId> {
+        let ws_id = self.board.workspace_id_by_local_id(local_id)?;
+        (!self.sync.is_mirror_workspace(ws_id)).then_some(ws_id)
+    }
+
+    pub(super) fn resolve_local_home_panel(&self, local_id: &str) -> Option<PanelId> {
+        let pid = self.board.panel_id_by_local_id(local_id)?;
+        self.board.panel(pid).is_some_and(|p| !p.transient).then_some(pid)
+    }
+
+    pub(in crate::app) fn send_sync_board_action(&mut self, node_id: &str, action: SyncBoardActionKind) -> bool {
+        let Some(sub) = &self.sync.pub_sub.1 else {
+            return false;
+        };
+        match sub.send_board_action(node_id, SyncBoardAction { action: Some(action) }) {
+            Ok(_) => true,
+            Err(error) => {
+                self.sync.notice = Some((format!("Sync action rejected: {error}"), Instant::now() + NOTICE_TTL));
+                false
+            }
+        }
+    }
+}

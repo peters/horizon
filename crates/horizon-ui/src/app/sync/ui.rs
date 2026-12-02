@@ -453,15 +453,22 @@ impl HorizonApp {
         self.sync.dispatch_configure(&cfg, pairing, ctx);
     }
 
-    pub(in crate::app) fn paint_sync_origin_chip(&self, ui: &Ui, id: PanelId, bar: Rect, close: Rect, meter: bool) {
-        let Some((_, chip_text, online)) = self.sync.origins.get(&id) else {
+    pub(in crate::app) fn paint_sync_origin_chip(
+        &mut self,
+        ui: &mut Ui,
+        id: PanelId,
+        bar: Rect,
+        close: Rect,
+        meter: bool,
+    ) {
+        let Some((_, chip_text, online)) = self.sync.origins.get(&id).cloned() else {
             return;
         };
         let controls_left = [close.min.x, close.min.x - 26.0][usize::from(cfg!(target_os = "linux"))];
         let hist_w = [96.0, 56.0][usize::from(cfg!(target_os = "linux") && bar.width() < 380.0)];
         let right = [controls_left - 8.0, controls_left - hist_w - 16.0][usize::from(meter)];
-        let tint = [theme::FG_DIM(), theme::PALETTE_GREEN()][usize::from(*online)];
-        let fg = [theme::FG_SOFT(), theme::FG()][usize::from(*online)];
+        let tint = [theme::FG_DIM(), theme::PALETTE_GREEN()][usize::from(online)];
+        let fg = [theme::FG_SOFT(), theme::FG()][usize::from(online)];
         let font = FontId::proportional(10.0);
         let p = ui.painter_at(bar);
         let galley = p.layout_no_wrap(chip_text.clone(), font.clone(), fg);
@@ -478,10 +485,71 @@ impl HorizonApp {
         p.text(
             Pos2::new(chip.min.x + 15.0, chip.center().y),
             Align2::LEFT_CENTER,
-            chip_text,
-            font,
+            &chip_text,
+            font.clone(),
             fg,
         );
+        self.paint_sync_fit_chip(ui, id, bar, chip, online, font);
+    }
+
+    fn paint_sync_fit_chip(&mut self, ui: &mut Ui, id: PanelId, bar: Rect, chip: Rect, online: bool, font: FontId) {
+        let is_terminal = self.board.panel(id).is_some_and(|panel| panel.terminal().is_some());
+        if !online || !is_terminal || self.template_config.sync.device_role() != SyncDeviceRole::Full {
+            return;
+        }
+        let fitted = self.sync.is_away_panel_fitted(id);
+        let fit_label = if fitted { "Fitted" } else { "Fit" };
+        let fit_fg = if fitted { theme::ACCENT() } else { theme::FG_SOFT() };
+        let fit_galley = ui
+            .painter_at(bar)
+            .layout_no_wrap(fit_label.to_string(), font.clone(), fit_fg);
+        let fit_w = fit_galley.size().x + 14.0;
+        let fit_right = chip.min.x - 6.0;
+        let fit_left = fit_right - fit_w;
+        if fit_left < bar.min.x + 90.0 {
+            return;
+        }
+        let fit_rect = Rect::from_min_size(Pos2::new(fit_left, bar.center().y - 9.0), Vec2::new(fit_w, 18.0));
+        let fit_resp = ui
+            .interact(fit_rect, ui.make_persistent_id(("sync_fit_btn", id.0)), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(if fitted {
+                "Release fit — restore the home terminal's original size"
+            } else {
+                "Fit to this device — temporarily resize the home terminal to match this panel"
+            });
+        fit_resp.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                true,
+                if fitted { "Release fit" } else { "Fit to this device" },
+            )
+        });
+        let fit_fill = if fitted {
+            theme::alpha(theme::ACCENT(), 42)
+        } else if fit_resp.hovered() {
+            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.10)
+        } else {
+            theme::PANEL_BG_ALT()
+        };
+        let fit_stroke = Stroke::new(
+            1.0,
+            theme::alpha(
+                if fitted {
+                    theme::ACCENT()
+                } else {
+                    theme::BORDER_STRONG()
+                },
+                180,
+            ),
+        );
+        let p = ui.painter_at(bar);
+        p.rect_filled(fit_rect, CornerRadius::same(5), fit_fill);
+        p.rect_stroke(fit_rect, CornerRadius::same(5), fit_stroke, StrokeKind::Inside);
+        p.text(fit_rect.center(), Align2::CENTER_CENTER, fit_label, font, fit_fg);
+        if fit_resp.clicked() {
+            self.toggle_sync_panel_fit(ui.ctx(), id);
+        }
     }
 
     pub(in crate::app) fn render_sync_notice(&mut self, ctx: &Context) {

@@ -435,6 +435,34 @@ pointer near the target, move it with `mousemove_relative`, then click.
    Selecting the home name in the toolbar board switch shows the home board
    again.
 
+### 6.16 `RIG-16` — Home machines and Fit to this device (`SYNC-08`, `SYNC-20`, `SYNC-27`)
+
+1. Register a machine entry in the `machines.json` file of the home candidate
+   with no `machines.json` entry and no SSH key on the away candidate.
+
+   Result: The **Machines** section of the away sidebar shows the home machine
+   name, metadata, and any watched `tmux` sessions of the home workstation.
+
+2. On the away candidate, select the home machine row in the **Machines**
+   section of the sidebar.
+
+   Result: The home candidate opens the SSH/tmux panel locally, and the away
+   candidate shows its mirror without reading any local SSH keys.
+
+3. Note the columns and rows of the `colors` panel on the home candidate.
+   Change the width of the `colors` mirror on the away candidate to a smaller
+   width, then select **Fit** in the mirror title bar (or **Fit to this
+   device** in its context menu).
+
+   Result: The home candidate changes the size of the source terminal to match
+   the away mirror size, and the mirror title bar shows **Fitted**.
+
+4. Select **Fitted** (or **Release fit** in the context menu), or close the
+   mirror on the away candidate.
+
+   Result: The home candidate sets the source terminal back to its initial
+   columns and rows.
+
 ## 7. Pass criteria
 
 - Each task gives its result on the recorded candidate.
