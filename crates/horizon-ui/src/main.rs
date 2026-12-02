@@ -12,6 +12,7 @@ mod command_registry;
 mod desktop_profile;
 mod device_widget;
 mod dir_picker;
+mod home_cli;
 mod icon_button;
 mod input;
 #[cfg(any(test, target_os = "linux"))]
@@ -91,6 +92,15 @@ fn main() -> eframe::Result {
     desktop_profile::checkpoint(&mut checkpoint, "home_and_arguments");
     let resolved_config_path =
         Config::resolve_path(cli_args.config_path.as_deref()).unwrap_or_else(|| horizon_home.config_path());
+    if let Some(Command::Home(ref home_cmd)) = cli_args.command
+        && !home_cmd.needs_agent_plugins()
+    {
+        std::process::exit(home_cli::run_home_command(
+            home_cmd,
+            &horizon_home,
+            &resolved_config_path,
+        ));
+    }
     let session_store = SessionStore::new(horizon_home.clone(), resolved_config_path.clone());
     if cli_args.command.is_none() && try_wake_running_window(&horizon_home, &session_store, &cli_args) {
         desktop_profile::checkpoint(&mut checkpoint, "wake_existing_window");
@@ -106,7 +116,7 @@ fn main() -> eframe::Result {
     let _agent_plugin_host = agent_integrations.install_plugins(&horizon_home, browser_host.as_ref());
     desktop_profile::checkpoint(&mut checkpoint, "install_agent_plugins");
     if let Some(command) = cli_args.command.as_ref() {
-        run_command(command, &resolved_config_path);
+        run_command(command, &horizon_home, &resolved_config_path);
     }
     #[cfg(target_os = "linux")]
     agent_integrations.install_desktop_entry();
@@ -436,10 +446,11 @@ fn startup_chooser_window_config(chooser: &StartupChooser) -> WindowConfig {
 /// `--export-config [PATH]` writes the settings as YAML for a person or a tool.
 /// Horizon never reads that file: a setting changes in the Settings window.
 /// Run the one command of this launch and exit with its status.
-fn run_command(command: &Command, config_path: &std::path::Path) -> ! {
+fn run_command(command: &Command, horizon_home: &HorizonHome, config_path: &std::path::Path) -> ! {
     let code = match command {
         Command::ExportConfig(destination) => run_export_config_command(config_path, destination.as_deref()),
         Command::RemoteProfile(profile) => run_remote_profile_command(config_path, profile),
+        Command::Home(home_cmd) => home_cli::run_home_command(home_cmd, horizon_home, config_path),
     };
     plugin_install::exit_after_releasing_plugins(code)
 }
@@ -632,6 +643,7 @@ fn init_tracing() {
 
 const CLI_USAGE: &str =
     "usage: horizon [--config <path>] [--ephemeral] [--new-session] [--blank] [--profile-ui] [--profile-ui-file <path>]
+       horizon [--config <path>] home [code [--view-and-approve] | devices | revoke <device> | stop]
        horizon [--config <path>] --export-config [<path>]
        horizon [--config <path>] --export-remote-profile <path>
        horizon [--config <path>] --import-remote-profile <path>";
@@ -658,6 +670,7 @@ enum Command {
     /// Write the settings as YAML. `None` uses the settings path itself.
     ExportConfig(Option<PathBuf>),
     RemoteProfile(RemoteProfileCommand),
+    Home(home_cli::HomeCommand),
 }
 
 /// Parse the launch flags. The remote-profile commands take exactly one
@@ -683,6 +696,10 @@ fn parse_cli_args(args: impl IntoIterator<Item = String>) -> Result<CliArgs, Str
         };
         match arg.as_str() {
             "--config" | "-c" => config_path = Some(operand(&arg)?),
+            "home" => {
+                let home_cmd = home_cli::parse_home_args(&mut args, &mut config_path)?;
+                set_command(&mut command, Command::Home(home_cmd))?;
+            }
             "--export-config" => {
                 // The path is optional: with none, the export replaces the
                 // settings path, which is the file a person expects to read.
@@ -725,7 +742,7 @@ fn parse_cli_args(args: impl IntoIterator<Item = String>) -> Result<CliArgs, Str
 fn set_command(command: &mut Option<Command>, next: Command) -> Result<(), String> {
     if command.replace(next).is_some() {
         return Err(
-            "give one command only, once: --export-config, --export-remote-profile or --import-remote-profile"
+            "give one command only, once: home, --export-config, --export-remote-profile or --import-remote-profile"
                 .to_string(),
         );
     }

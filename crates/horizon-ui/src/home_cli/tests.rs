@@ -1,0 +1,379 @@
+mod e2e;
+
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::net::IpAddr;
+use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use horizon_core::HorizonHome;
+use horizon_core::sync::{
+    DEFAULT_HUB_PORT, HomePairedDevice, HomePairingCode, SyncDeviceRole, SyncHomeConfig, SyncHomeService,
+};
+use zeroize::Zeroizing;
+
+use super::format::{
+    HomeStatusView, RevokeResolveError, format_code_output, format_devices_output, format_home_summary,
+    resolve_revoke_target,
+};
+use super::ipc::{
+    CONTROL_SOCKET_NAME, CONTROL_SUBDIR, ControlIpcError, ControlRequest, ControlResponse, ControlServer,
+    MAX_IPC_FRAME_BYTES, send_control_request,
+};
+use super::service::{
+    ServiceSpec, launch_agent_label, launch_agent_plist_path, render_launch_agent_plist, render_systemd_unit,
+    systemd_unit_name, systemd_unit_path,
+};
+use super::{HomeCommand, parse_home_args};
+use crate::app::headless::HeadlessStopHandle;
+
+fn parse_home(raw: &[&str]) -> Result<(HomeCommand, Option<PathBuf>), String> {
+    let mut cfg = None;
+    let mut iter = raw.iter().map(|s| (*s).to_owned()).peekable();
+    let cmd = parse_home_args(&mut iter, &mut cfg)?;
+    Ok((cmd, cfg))
+}
+
+#[test]
+fn parse_home_args_accepts_subcommands_and_rejects_malformed_inputs() {
+    assert_eq!(
+        parse_home(&[]),
+        Ok((
+            HomeCommand::Start {
+                no_service: false,
+                port: None
+            },
+            None
+        ))
+    );
+    assert_eq!(
+        parse_home(&["--no-service", "--port", "9443", "--config", "custom.yaml"]),
+        Ok((
+            HomeCommand::Start {
+                no_service: true,
+                port: Some(9443)
+            },
+            Some(PathBuf::from("custom.yaml"))
+        ))
+    );
+    assert_eq!(
+        parse_home(&["code"]),
+        Ok((
+            HomeCommand::Code {
+                view_and_approve: false
+            },
+            None
+        ))
+    );
+    assert_eq!(
+        parse_home(&["code", "--view-and-approve"]),
+        Ok((HomeCommand::Code { view_and_approve: true }, None))
+    );
+    assert_eq!(parse_home(&["devices"]), Ok((HomeCommand::Devices, None)));
+    assert_eq!(
+        parse_home(&["revoke", "Work Laptop"]),
+        Ok((
+            HomeCommand::Revoke {
+                target: "Work Laptop".into()
+            },
+            None
+        ))
+    );
+    assert_eq!(parse_home(&["stop"]), Ok((HomeCommand::Stop, None)));
+    assert_eq!(parse_home(&["--help"]), Ok((HomeCommand::Help, None)));
+    assert_eq!(
+        parse_home(&[
+            "run",
+            "--port",
+            "0",
+            "--tailnet-ip",
+            "100.64.0.10",
+            "--device-name",
+            "cloud-node",
+            "--dns-name",
+            "cloud-node.example.ts.net"
+        ]),
+        Ok((
+            HomeCommand::Run {
+                port: 0,
+                tailnet_ips: Some(vec!["100.64.0.10".parse::<IpAddr>().expect("ip")]),
+                device_name: Some("cloud-node".into()),
+                dns_name: Some("cloud-node.example.ts.net".into()),
+            },
+            None
+        ))
+    );
+
+    for bad in [
+        &["unknown"][..],
+        &["code", "--bogus"],
+        &["devices", "extra"],
+        &["revoke"],
+        &["revoke", "   "],
+        &["revoke", "--flag"],
+        &["--port"],
+        &["--port", "70000"],
+        &["stop", "--view-and-approve"],
+    ] {
+        assert!(parse_home(bad).is_err(), "expected error for {bad:?}");
+    }
+}
+
+#[test]
+fn h4_summary_code_devices_and_revoke_matching_follow_spec() {
+    let status = HomeStatusView {
+        home_name: "cloud-node".into(),
+        node_id: "cloud-node".into(),
+        listen_port: DEFAULT_HUB_PORT,
+        tailscale_online: true,
+        dns_name: Some("cloud-node.example.ts.net".into()),
+        tailnet_ips: vec!["100.64.0.42".parse().expect("ip")],
+        devices: Vec::new(),
+        now_ms: 1_000_000,
+    };
+    let code = HomePairingCode {
+        code_id: "pair-1".into(),
+        pairing_code: Zeroizing::new("K7QF-29MX".into()),
+        role: SyncDeviceRole::Full,
+        expires_at_ms: 1_600_000,
+    };
+
+    let summary = format_home_summary(&status, &code, None).expect("format summary");
+    let expected = "\
+Horizon home is running on cloud-node.
+
+  Address  cloud-node.example.ts.net
+  Code     K7QF-29MX   Full access · single use · 10 min
+  Link     horizon://pair?home=cloud-node.example.ts.net&code=K7QF-29MX
+
+  Devices  none yet
+
+  New code  horizon home code [--view-and-approve]
+  Devices   horizon home devices
+  Remove    horizon home revoke <device>
+  Stop      horizon home stop
+";
+    assert_eq!(summary, expected);
+
+    let mut offline_ts = status.clone();
+    offline_ts.tailscale_online = false;
+    offline_ts.listen_port = 9443;
+    let va_code = HomePairingCode {
+        code_id: "pair-2".into(),
+        pairing_code: Zeroizing::new("ABCD-2345".into()),
+        role: SyncDeviceRole::ViewAndApprove,
+        expires_at_ms: 1_600_000,
+    };
+    let code_text = format_code_output(&offline_ts, &va_code).expect("code output");
+    assert!(code_text.contains("Tailscale is not on."));
+    assert!(code_text.contains("ABCD-2345   View & approve · single use · 10 min"));
+    assert!(code_text.contains("horizon://pair?home=127.0.0.1:9443&code=ABCD-2345"));
+
+    let devices = vec![
+        HomePairedDevice {
+            device_id: "dev-alpha".into(),
+            display_name: "Laptop".into(),
+            role: SyncDeviceRole::Full,
+            online: true,
+            created_at_ms: 100_000,
+            last_seen_ms: 1_000_000,
+        },
+        HomePairedDevice {
+            device_id: "dev-beta".into(),
+            display_name: "Phone".into(),
+            role: SyncDeviceRole::ViewAndApprove,
+            online: false,
+            created_at_ms: 100_000,
+            last_seen_ms: 700_000,
+        },
+        HomePairedDevice {
+            device_id: "dev-gamma".into(),
+            display_name: "Laptop".into(),
+            role: SyncDeviceRole::Full,
+            online: false,
+            created_at_ms: 100_000,
+            last_seen_ms: 0,
+        },
+    ];
+    let dev_table = format_devices_output("cloud-node", &devices, 1_000_000);
+    assert!(dev_table.contains("Laptop"));
+    assert!(dev_table.contains("dev-alpha"));
+    assert!(dev_table.contains("Online"));
+    assert!(dev_table.contains("Last seen 5m ago"));
+    assert!(format_devices_output("cloud-node", &[], 1_000_000).contains("none yet"));
+
+    assert_eq!(
+        resolve_revoke_target(&devices, "dev-alpha").map(|d| d.device_id.as_str()),
+        Ok("dev-alpha")
+    );
+    assert_eq!(
+        resolve_revoke_target(&devices, "phone").map(|d| d.device_id.as_str()),
+        Ok("dev-beta")
+    );
+    assert!(matches!(
+        resolve_revoke_target(&devices, "Laptop"),
+        Err(RevokeResolveError::Ambiguous { .. })
+    ));
+    assert!(matches!(
+        resolve_revoke_target(&devices, "missing"),
+        Err(RevokeResolveError::NotFound(_))
+    ));
+}
+
+#[test]
+fn systemd_and_launchd_service_generators_escape_paths_and_reject_injection() {
+    assert_eq!(systemd_unit_name(), "horizon-home.service");
+    assert_eq!(launch_agent_label(), "io.horizon.home");
+    assert_eq!(
+        systemd_unit_path(None, Path::new("/home/alice")),
+        PathBuf::from("/home/alice/.config/systemd/user/horizon-home.service")
+    );
+    assert_eq!(
+        systemd_unit_path(Some(Path::new("/custom/xdg")), Path::new("/home/alice")),
+        PathBuf::from("/custom/xdg/systemd/user/horizon-home.service")
+    );
+    assert_eq!(
+        launch_agent_plist_path(Path::new("/Users/alice")),
+        PathBuf::from("/Users/alice/Library/LaunchAgents/io.horizon.home.plist")
+    );
+
+    let spec = ServiceSpec {
+        executable: PathBuf::from("/opt/Horizon 100%/bin/horizon$1"),
+        config_path: PathBuf::from("/home/alice/.horizon/config \"main\".yaml"),
+        horizon_home_override: Some(PathBuf::from("/home/alice/.horizon&custom")),
+        path_env: Some("/usr/local/bin:/usr/bin".into()),
+        log_file: PathBuf::from("/home/alice/.horizon&custom/logs/home<1>.log"),
+        port: Some(9443),
+    };
+
+    let unit = render_systemd_unit(&spec).expect("render systemd unit");
+    assert!(unit.contains(
+        "ExecStart=\"/opt/Horizon 100%%/bin/horizon$$1\" \"--config\" \"/home/alice/.horizon/config \\\"main\\\".yaml\" \"home\" \"run\" \"--port\" \"9443\""
+    ));
+    assert!(unit.contains("Environment=\"HORIZON_HOME=/home/alice/.horizon&custom\""));
+    assert!(unit.contains("Restart=on-failure"));
+    assert!(unit.contains("RestartSec=3"));
+    assert!(unit.contains("WantedBy=default.target"));
+
+    let plist = render_launch_agent_plist(&spec).expect("render launchd plist");
+    assert!(plist.contains("<string>io.horizon.home</string>"));
+    assert!(plist.contains("<string>/opt/Horizon 100%/bin/horizon$1</string>"));
+    assert!(plist.contains("<string>/home/alice/.horizon/config &quot;main&quot;.yaml</string>"));
+    assert!(plist.contains("<string>/home/alice/.horizon&amp;custom</string>"));
+    assert!(plist.contains("<string>/home/alice/.horizon&amp;custom/logs/home&lt;1&gt;.log</string>"));
+    assert!(plist.contains("<key>RunAtLoad</key>\n  <true/>"));
+    assert!(plist.contains("<key>SuccessfulExit</key>\n    <false/>"));
+
+    let bad_newline = ServiceSpec {
+        config_path: PathBuf::from("/tmp/evil\nExecStart=/bin/sh"),
+        ..spec.clone()
+    };
+    assert!(render_systemd_unit(&bad_newline).is_err());
+    assert!(render_launch_agent_plist(&bad_newline).is_err());
+
+    let bad_relative = ServiceSpec {
+        executable: PathBuf::from("relative/horizon"),
+        ..spec
+    };
+    assert!(render_systemd_unit(&bad_relative).is_err());
+    assert!(render_launch_agent_plist(&bad_relative).is_err());
+}
+
+fn private_home(temp: &tempfile::TempDir) -> HorizonHome {
+    let root = temp.path().join(".horizon");
+    std::fs::create_dir_all(&root).expect("create root");
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+    HorizonHome::from_root(root)
+}
+
+fn start_test_home_service(home: &HorizonHome) -> Arc<Mutex<SyncHomeService>> {
+    let cfg = SyncHomeConfig::new(home.root().to_path_buf(), "cloud-node", "cloud-node")
+        .with_port(0)
+        .with_tailnet_ips(Vec::new());
+    Arc::new(Mutex::new(SyncHomeService::start(cfg).expect("start home service")))
+}
+
+#[test]
+fn ipc_recovers_stale_socket_rejects_symlinks_and_bounds_malformed_frames() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = private_home(&temp);
+
+    assert!(matches!(
+        send_control_request(&home, &ControlRequest::Status),
+        Err(ControlIpcError::NotRunning)
+    ));
+
+    // Create a stale dead socket and verify ControlServer::bind recovers cleanly.
+    let ctl_dir = home.prepare_private_subdir(CONTROL_SUBDIR).expect("ctl dir");
+    let sock_path = ctl_dir.join(CONTROL_SOCKET_NAME);
+    {
+        let stale = UnixListener::bind(&sock_path).expect("bind stale");
+        std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600)).expect("chmod 0600");
+        drop(stale);
+    }
+    assert!(std::fs::symlink_metadata(&sock_path).is_ok());
+
+    let svc = start_test_home_service(&home);
+    let stop = HeadlessStopHandle::new();
+    let mut server = ControlServer::bind(&home, Arc::clone(&svc), stop.clone()).expect("recover stale socket");
+
+    // Second bind while running must fail with AlreadyRunning.
+    assert!(matches!(
+        ControlServer::bind(&home, Arc::clone(&svc), stop.clone()),
+        Err(ControlIpcError::AlreadyRunning)
+    ));
+
+    // Malformed & oversized payloads return structured JSON error without crashing server.
+    for payload in [
+        "not-json\n".to_owned(),
+        format!(
+            "{{\"v\":1,\"op\":\"revoke\",\"target\":\"{}\"}}\n",
+            "x".repeat(MAX_IPC_FRAME_BYTES)
+        ),
+    ] {
+        let mut raw = UnixStream::connect(&sock_path).expect("connect raw");
+        raw.set_read_timeout(Some(Duration::from_secs(2))).expect("timeout");
+        if let Err(err) = raw.write_all(payload.as_bytes()) {
+            assert!(
+                matches!(
+                    err.kind(),
+                    std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+                ),
+                "unexpected write error: {err}"
+            );
+        }
+        let mut reply = String::new();
+        BufReader::new(&mut raw)
+            .read_line(&mut reply)
+            .expect("read error reply");
+        assert!(reply.contains("\"ok\":false"), "reply: {reply}");
+    }
+
+    // Server still answers valid Status requests right after malformed frames.
+    assert!(matches!(
+        send_control_request(&home, &ControlRequest::Status),
+        Ok(ControlResponse::Status(_))
+    ));
+
+    server.shutdown();
+    svc.lock().expect("lock").stop(Duration::from_secs(1));
+    assert!(!sock_path.exists(), "shutdown removes socket");
+
+    // Symlink at socket path must be rejected and target preserved.
+    let victim = temp.path().join("victim-file");
+    std::fs::write(&victim, b"keep").expect("victim");
+    std::os::unix::fs::symlink(&victim, &sock_path).expect("symlink sock");
+    let svc2 = start_test_home_service(&home);
+    assert!(matches!(
+        ControlServer::bind(&home, Arc::clone(&svc2), HeadlessStopHandle::new()),
+        Err(ControlIpcError::UnsafePath(_))
+    ));
+    assert!(matches!(
+        send_control_request(&home, &ControlRequest::Status),
+        Err(ControlIpcError::UnsafePath(_))
+    ));
+    assert!(victim.is_file(), "symlink target must never be unlinked");
+    svc2.lock().expect("lock").stop(Duration::from_secs(1));
+}

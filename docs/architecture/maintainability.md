@@ -330,6 +330,12 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     and `HorizonApp::step_headless_tick` in `headless/tick.rs`) that operates
     `HorizonApp` through `Context::run_logic` and a `Condvar` with no window or
     GPU. See [home workstation with no window](headless-home.md).
+  - `home_cli` (crate-root module): `horizon home` CLI parser (`home_cli/mod.rs`),
+    foreground daemon that connects `HeadlessHomeRunner` and `SyncHomeService`
+    (`home_cli/daemon.rs`), private Unix control socket and JSON wire codec
+    (`home_cli/ipc.rs` and `home_cli/ipc/codec.rs`), Linux `systemd --user` and
+    macOS `launchd` unit generators and lifecycle helpers (`home_cli/service.rs`),
+    and `H4` terminal output text and device lookup (`home_cli/format.rs`).
   - `notify`: desktop-focus observation and grouped desktop notice scheduling
     for `Attention` transitions from `app/attention.rs`
   - `panel_chrome`: panel titlebar chrome, badges, and rename UI

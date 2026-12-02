@@ -1,0 +1,190 @@
+//! Foreground `horizon home run` daemon orchestrating `HeadlessHomeRunner`, `SyncHomeService`,
+//! Unix signal handling, and the local Unix domain socket control server.
+
+use std::net::IpAddr;
+use std::path::PathBuf;
+use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+use horizon_core::sync::{DEFAULT_HUB_PORT, SyncHomeConfig, SyncHomeService};
+use horizon_core::{Config, HorizonHome, SessionStore, SyncConfig};
+use tokio::sync::oneshot;
+
+use super::ipc::{ControlIpcError, ControlRequest, ControlServer, send_control_request};
+use crate::app::headless::{HeadlessHomeOptions, HeadlessHomeRunner, HeadlessStopHandle};
+
+pub(crate) struct HomeDaemonOptions {
+    pub port: u16,
+    pub tailnet_ips: Option<Vec<IpAddr>>,
+    pub device_name: Option<String>,
+    pub dns_name: Option<String>,
+    pub install_signal_handlers: bool,
+    pub ready_tx: Option<SyncSender<Result<(), String>>>,
+}
+
+impl Default for HomeDaemonOptions {
+    fn default() -> Self {
+        Self {
+            port: DEFAULT_HUB_PORT,
+            tailnet_ips: None,
+            device_name: None,
+            dns_name: None,
+            install_signal_handlers: false,
+            ready_tx: None,
+        }
+    }
+}
+
+pub(crate) fn run_home_daemon(
+    horizon_home: &HorizonHome,
+    config_path: PathBuf,
+    mut config: Config,
+    mut options: HomeDaemonOptions,
+) -> Result<(), String> {
+    let ready_tx = options.ready_tx.take();
+    let result = start_and_drive_home_daemon(horizon_home, config_path, &mut config, options, ready_tx.as_ref());
+    if let Err(ref err) = result
+        && let Some(tx) = ready_tx
+    {
+        let _ = tx.send(Err(err.clone()));
+    }
+    result
+}
+
+fn start_and_drive_home_daemon(
+    horizon_home: &HorizonHome,
+    config_path: PathBuf,
+    config: &mut Config,
+    options: HomeDaemonOptions,
+    ready_tx: Option<&SyncSender<Result<(), String>>>,
+) -> Result<(), String> {
+    match send_control_request(horizon_home, &ControlRequest::Status) {
+        Ok(_) => return Err(ControlIpcError::AlreadyRunning.to_string()),
+        Err(ControlIpcError::UnsafePath(reason)) => return Err(format!("unsafe control socket path: {reason}")),
+        Err(
+            ControlIpcError::NotRunning
+            | ControlIpcError::AlreadyRunning
+            | ControlIpcError::Remote(_)
+            | ControlIpcError::Transport(_),
+        ) => {}
+    }
+
+    SyncConfig::warm_machine_id_cache();
+    let (node_id, _device_id, display_name) = config.sync.effective_identity();
+    if config.sync.node_id.trim().is_empty() && !SyncConfig::identity_env_overrides().0 {
+        config.sync.node_id.clone_from(&node_id);
+        if let Err(error) = Config::save(&config_path, config) {
+            tracing::warn!(%error, "could not persist generated home node_id to settings store");
+        }
+    }
+
+    let session_store = SessionStore::new(horizon_home.clone(), config_path.clone());
+    let mut runner = HeadlessHomeRunner::bootstrap(config, config_path, session_store, HeadlessHomeOptions::default())
+        .map_err(|error| error.to_string())?;
+
+    let mut home_cfg =
+        SyncHomeConfig::new(horizon_home.root().to_path_buf(), node_id, display_name).with_port(options.port);
+    if let Some(ips) = options.tailnet_ips {
+        home_cfg = home_cfg.with_tailnet_ips(ips);
+    }
+    if let Some(dev_name) = options.device_name {
+        home_cfg = home_cfg.with_tailnet_metadata(dev_name, options.dns_name);
+    } else if options.dns_name.is_some() {
+        home_cfg.tailnet_dns_name = options.dns_name;
+    }
+
+    let home_service = Arc::new(Mutex::new(
+        SyncHomeService::start(home_cfg).map_err(|error| error.to_string())?,
+    ));
+    runner.app_mut().attach_sync_home_service(Arc::clone(&home_service));
+
+    let mut ipc_server = ControlServer::bind(horizon_home, Arc::clone(&home_service), runner.stop_handle())
+        .map_err(|e| e.to_string())?;
+
+    let _ = runner.step_tick();
+    let signal_guard = if options.install_signal_handlers {
+        Some(spawn_signal_watcher(runner.stop_handle())?)
+    } else {
+        None
+    };
+
+    if let Some(tx) = ready_tx {
+        let _ = tx.send(Ok(()));
+    }
+
+    runner.run();
+    drop(signal_guard);
+    ipc_server.shutdown();
+    Ok(())
+}
+
+struct SignalWatcherGuard {
+    cancel_tx: Option<oneshot::Sender<()>>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl Drop for SignalWatcherGuard {
+    fn drop(&mut self) {
+        if let Some(tx) = self.cancel_tx.take() {
+            let _ = tx.send(());
+        }
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn spawn_signal_watcher(stop_handle: HeadlessStopHandle) -> Result<SignalWatcherGuard, String> {
+    let (cancel_tx, cancel_rx) = oneshot::channel();
+    let handle = std::thread::Builder::new()
+        .name("horizon-home-signals".into())
+        .spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_io().build() else {
+                return;
+            };
+            rt.block_on(wait_for_termination_signal(stop_handle, cancel_rx));
+        })
+        .map_err(|error| format!("failed to spawn signal watcher: {error}"))?;
+    Ok(SignalWatcherGuard {
+        cancel_tx: Some(cancel_tx),
+        handle: Some(handle),
+    })
+}
+
+async fn wait_for_termination_signal(stop_handle: HeadlessStopHandle, mut cancel_rx: oneshot::Receiver<()>) {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let Ok(mut sigterm) = signal(SignalKind::terminate()) else {
+        return;
+    };
+    let Ok(mut sigint) = signal(SignalKind::interrupt()) else {
+        return;
+    };
+    // Ignore SIGHUP so detached headless homes stay running when an SSH login shell closes.
+    let mut sighup = signal(SignalKind::hangup()).ok();
+
+    loop {
+        tokio::select! {
+            _ = &mut cancel_rx => break,
+            _ = sigterm.recv() => {
+                tracing::info!("received SIGTERM; stopping Horizon home");
+                stop_handle.stop();
+                break;
+            }
+            _ = sigint.recv() => {
+                tracing::info!("received SIGINT; stopping Horizon home");
+                stop_handle.stop();
+                break;
+            }
+            Some(()) = async {
+                match &mut sighup {
+                    Some(hup) => hup.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                tracing::debug!("ignoring SIGHUP in Horizon home daemon");
+            }
+        }
+    }
+}

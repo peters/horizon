@@ -63,6 +63,8 @@ pub use config::{
 pub use device::{DeviceInput, DevicePanelState, DeviceViewTarget};
 pub use error::{Error, Result};
 pub use folder_id::{folder_identity, lexical_folder_identity, same_folder};
+#[cfg(unix)]
+pub use horizon_home::current_effective_uid;
 pub use horizon_home::{HorizonHome, HorizonHomeError, browser_mcp_executable};
 pub use local_store::{codex_home_dir, grok_home_dir, user_home_dir};
 pub use machines_file::{MachineFacts, RegisteredMachine};

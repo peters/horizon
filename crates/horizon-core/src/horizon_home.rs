@@ -184,6 +184,33 @@ impl HorizonHome {
     pub fn browser_profile_dir(&self, local_id: &str) -> PathBuf {
         self.root.join("browser-profiles").join(safe_local_id(local_id))
     }
+
+    /// Prepares a private (`0700`, owner-only, non-symlink) subdirectory under `self.root`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HorizonHomeError`] if `self.root` or `name` is a symbolic link, belongs to
+    /// another user, or cannot be created with owner-only permissions.
+    pub fn prepare_private_subdir(&self, name: &str) -> Result<PathBuf, HorizonHomeError> {
+        prepare_private_root(&self.root)?;
+        let subdir = self.root.join(name);
+        prepare_private_root(&subdir)?;
+        Ok(subdir)
+    }
+
+    /// Verifies that `self.root` and `self.root.join(name)` already exist as private (`0700`,
+    /// owner-only, non-symlink) directories without creating missing directories.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HorizonHomeError`] if either path is missing, a symbolic link, not a directory,
+    /// owned by another user, or open to group/other users.
+    pub fn verify_private_subdir(&self, name: &str) -> Result<PathBuf, HorizonHomeError> {
+        verify_existing_private_dir(&self.root)?;
+        let subdir = self.root.join(name);
+        verify_existing_private_dir(&subdir)?;
+        Ok(subdir)
+    }
 }
 
 fn prepare_private_root(root: &Path) -> Result<(), HorizonHomeError> {
@@ -200,30 +227,42 @@ fn prepare_private_root(root: &Path) -> Result<(), HorizonHomeError> {
         });
     }
     // A symbolic link could lead the instance to another state folder, such as `~/.horizon`.
-    let metadata = std::fs::symlink_metadata(root).map_err(|source| HorizonHomeError::Create {
-        path: root.to_path_buf(),
+    verify_existing_private_dir(root)
+}
+
+fn verify_existing_private_dir(dir: &Path) -> Result<(), HorizonHomeError> {
+    let dir_buf = dir.components().collect::<PathBuf>();
+    let dir = dir_buf.as_path();
+    let metadata = std::fs::symlink_metadata(dir).map_err(|source| HorizonHomeError::Create {
+        path: dir.to_path_buf(),
         source,
     })?;
     if metadata.file_type().is_symlink() {
-        return Err(HorizonHomeError::Symlink(root.to_path_buf()));
+        return Err(HorizonHomeError::Symlink(dir.to_path_buf()));
     }
     if !metadata.is_dir() {
-        return Err(HorizonHomeError::NotDirectory(root.to_path_buf()));
+        return Err(HorizonHomeError::NotDirectory(dir.to_path_buf()));
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
-        if metadata.uid() != rustix::process::geteuid().as_raw() {
-            return Err(HorizonHomeError::NotOwned(root.to_path_buf()));
+        if metadata.uid() != current_effective_uid() {
+            return Err(HorizonHomeError::NotOwned(dir.to_path_buf()));
         }
         if metadata.mode() & 0o077 != 0 {
-            return Err(HorizonHomeError::NotPrivate(root.to_path_buf()));
+            return Err(HorizonHomeError::NotPrivate(dir.to_path_buf()));
         }
         if metadata.mode() & 0o700 != 0o700 {
-            return Err(HorizonHomeError::NotUsable(root.to_path_buf()));
+            return Err(HorizonHomeError::NotUsable(dir.to_path_buf()));
         }
     }
     Ok(())
+}
+
+#[cfg(unix)]
+#[must_use]
+pub fn current_effective_uid() -> u32 {
+    rustix::process::geteuid().as_raw()
 }
 
 /// Creates the missing directories of `root` with mode 700, whatever the umask, and leaves
