@@ -22,6 +22,10 @@ use crate::error::{Error, Result};
 use crate::panel::PanelKind;
 use crate::sync::{SyncActivePrompt, SyncInputRecord};
 
+pub const SYNC_PROMPT_LABEL_PERMISSION: &str = "Approve agent action?";
+pub const SYNC_PROMPT_LABEL_QUESTION: &str = "Agent is waiting for your reply";
+pub const SYNC_PROMPT_LABEL_INPUT: &str = "Agent needs your input";
+
 const KINDS: [(PanelKind, SyncPanelKind); 12] = [
     (PanelKind::Shell, SyncPanelKind::Shell),
     (PanelKind::Ssh, SyncPanelKind::Ssh),
@@ -448,16 +452,16 @@ impl Config {
         // Leave room for "prompt:" (7), ":" (1), and up to 20 digits of `since_millis` within MAX_ID_BYTES.
         slug.truncate(MAX_ID_BYTES.saturating_sub(32));
         let prompt_id = format!("prompt:{slug}:{since_millis}");
-        let label = match cause {
-            Some(BlockedCause::Permission) => "Approve agent action?",
-            Some(BlockedCause::Question) => "Agent is waiting for your reply",
-            None => "Agent needs your input",
+        let (label, approve_bytes, reject_bytes) = match cause {
+            Some(BlockedCause::Permission) => (SYNC_PROMPT_LABEL_PERMISSION, b"y\r".to_vec(), b"n\r".to_vec()),
+            Some(BlockedCause::Question) => (SYNC_PROMPT_LABEL_QUESTION, Vec::new(), Vec::new()),
+            None => (SYNC_PROMPT_LABEL_INPUT, Vec::new(), Vec::new()),
         };
         SyncActivePrompt {
             prompt_id,
             label: label.to_string(),
-            approve_bytes: b"y\r".to_vec(),
-            reject_bytes: b"n\r".to_vec(),
+            approve_bytes,
+            reject_bytes,
         }
     }
 }
@@ -670,14 +674,22 @@ mod tests {
         let perm = Config::sync_active_prompt_for_attention("panel-1", 1_700_000_000, Some(BlockedCause::Permission));
         assert_eq!(perm.prompt_id, "prompt:panel-1:1700000000");
         assert!(validate_sync_id(&perm.prompt_id, "prompt_id").is_ok());
-        assert_eq!(perm.label, "Approve agent action?");
+        assert_eq!(perm.label, SYNC_PROMPT_LABEL_PERMISSION);
         assert_eq!(perm.approve_bytes, b"y\r");
         assert_eq!(perm.reject_bytes, b"n\r");
 
         let long_id = "x".repeat(200);
         let q = Config::sync_active_prompt_for_attention(&long_id, 42, Some(BlockedCause::Question));
         assert!(validate_sync_id(&q.prompt_id, "prompt_id").is_ok());
-        assert_eq!(q.label, "Agent is waiting for your reply");
+        assert_eq!(q.label, SYNC_PROMPT_LABEL_QUESTION);
+        assert!(q.approve_bytes.is_empty());
+        assert!(q.reject_bytes.is_empty());
+
+        let generic = Config::sync_active_prompt_for_attention("panel-2", 99, None);
+        assert!(validate_sync_id(&generic.prompt_id, "prompt_id").is_ok());
+        assert_eq!(generic.label, SYNC_PROMPT_LABEL_INPUT);
+        assert!(generic.approve_bytes.is_empty());
+        assert!(generic.reject_bytes.is_empty());
     }
 
     #[test]

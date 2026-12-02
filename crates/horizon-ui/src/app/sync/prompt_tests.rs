@@ -240,6 +240,101 @@ fn mirrored_agent_panels_populate_threads_view_and_sidebar_attention_badges() {
 }
 
 #[test]
+fn remote_mirror_blocked_cause_matches_only_known_publisher_labels_and_omits_unknown_cause_in_threads() {
+    use super::RemoteMirrorState;
+    use horizon_core::{SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION, ThreadFact};
+
+    let state_with_label = |label: &str| RemoteMirrorState {
+        attention: Attention::NeedsYou,
+        active_prompt_label: label.to_owned(),
+        ..RemoteMirrorState::default()
+    };
+    assert_eq!(
+        state_with_label(SYNC_PROMPT_LABEL_PERMISSION).blocked_cause(),
+        Some(BlockedCause::Permission)
+    );
+    assert_eq!(
+        state_with_label(SYNC_PROMPT_LABEL_QUESTION).blocked_cause(),
+        Some(BlockedCause::Question)
+    );
+    assert_eq!(state_with_label(SYNC_PROMPT_LABEL_INPUT).blocked_cause(), None);
+    assert_eq!(state_with_label("Custom untrusted prompt").blocked_cause(), None);
+
+    let ctx = egui::Context::default();
+    let (tmp, mut app) = test_app();
+    app.sync.pub_sub.1 = Some(start_test_subscriber(&tmp, "sub-cause", SyncDeviceRole::Full));
+
+    let mut p_perm = remote_panel(
+        "studio",
+        "ws-1",
+        "p-perm",
+        "Perm agent",
+        SyncPanelKind::Claude,
+        SyncAttention::NeedsYou,
+        1_700_000_001,
+    );
+    p_perm.active_prompt_id = "prompt:p-perm:1".into();
+    p_perm.active_prompt_label = SYNC_PROMPT_LABEL_PERMISSION.into();
+
+    let mut p_question = remote_panel(
+        "studio",
+        "ws-1",
+        "p-question",
+        "Question agent",
+        SyncPanelKind::Codex,
+        SyncAttention::NeedsYou,
+        1_700_000_002,
+    );
+    p_question.active_prompt_id = "prompt:p-question:2".into();
+    p_question.active_prompt_label = SYNC_PROMPT_LABEL_QUESTION.into();
+
+    let mut p_generic = remote_panel(
+        "studio",
+        "ws-1",
+        "p-generic",
+        "Generic agent",
+        SyncPanelKind::Pi,
+        SyncAttention::NeedsYou,
+        1_700_000_003,
+    );
+    p_generic.active_prompt_id = "prompt:p-generic:3".into();
+    p_generic.active_prompt_label = SYNC_PROMPT_LABEL_INPUT.into();
+
+    let sum = summary_with_panels(vec![p_perm, p_question, p_generic], 1);
+    let wake = app.output_wake.clone();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    app.sync_board_mode_after_reconcile(&ctx, "away", &sum);
+    app.refresh_sidebar_threads_at(&ctx, 1_700_060_000);
+
+    let id_of = |pid: &str| app.sync.panels.get(&("studio".into(), pid.into())).expect("mirror").0;
+    let fact_of = |panel_id: PanelId| {
+        app.sidebar_chrome
+            .threads
+            .list()
+            .groups
+            .iter()
+            .find(|g| g.kind == ThreadGroupKind::NeedsYou)
+            .expect("NeedsYou group")
+            .rows
+            .iter()
+            .find(|r| matches!(&r.target, ThreadTarget::OpenPanel(p) if p.panel_id == panel_id))
+            .expect("row")
+            .fact
+            .clone()
+    };
+
+    assert_eq!(
+        fact_of(id_of("p-perm")),
+        Some(ThreadFact::NeedsYouCause(BlockedCause::Permission))
+    );
+    assert_eq!(
+        fact_of(id_of("p-question")),
+        Some(ThreadFact::NeedsYouCause(BlockedCause::Question))
+    );
+    assert_eq!(fact_of(id_of("p-generic")), None);
+}
+
+#[test]
 fn detached_mirror_workspace_tracks_visibility_reaps_close_and_checks_casting() {
     let (tmp, mut app) = test_app();
     app.sync.pub_sub.1 = Some(start_test_subscriber(&tmp, "sub-detached", SyncDeviceRole::Full));

@@ -470,8 +470,14 @@ impl SessionCtx<'_> {
             let live = term.is_some_and(crate::SyncTerminalHandle::is_live);
             let mut oc = evaluate_node_input(DeviceRole::Full, &inp, now_ms(), live, pid);
             let bytes = resolve_input_bytes(&inp, prompt);
-            if oc == InputOutcome::Delivered && !term.zip(bytes).is_some_and(|(t, b)| t.write_input(&b)) {
-                oc = InputOutcome::TargetMissing;
+            if oc == InputOutcome::Delivered {
+                match (term, bytes) {
+                    (Some(t), Some(b)) if t.write_input(&b) => {}
+                    (_, None) if matches!(&inp.payload, Some(ClientInputPayload::PromptAction(_))) => {
+                        oc = InputOutcome::PromptStale;
+                    }
+                    _ => oc = InputOutcome::TargetMissing,
+                }
             }
             oc
         };
@@ -486,8 +492,8 @@ fn resolve_input_bytes(inp: &ClientInput, prompt: Option<&SyncActivePrompt>) -> 
     match &inp.payload {
         Some(ClientInputPayload::RawBytes(bytes)) if !bytes.is_empty() => Some(bytes.clone()),
         Some(ClientInputPayload::PromptAction(act)) => match (prompt?, PromptDecision::try_from(act.decision).ok()?) {
-            (pr, PromptDecision::Approve) => Some(pr.approve_bytes.clone()),
-            (pr, PromptDecision::Reject) => Some(pr.reject_bytes.clone()),
+            (pr, PromptDecision::Approve) if !pr.approve_bytes.is_empty() => Some(pr.approve_bytes.clone()),
+            (pr, PromptDecision::Reject) if !pr.reject_bytes.is_empty() => Some(pr.reject_bytes.clone()),
             (_, PromptDecision::ReplyText) => {
                 let mut bytes = act.reply_text.as_bytes().to_vec();
                 if !bytes.ends_with(b"\r") && !bytes.ends_with(b"\n") {
@@ -495,7 +501,7 @@ fn resolve_input_bytes(inp: &ClientInput, prompt: Option<&SyncActivePrompt>) -> 
                 }
                 Some(bytes)
             }
-            (_, PromptDecision::Unspecified) => None,
+            _ => None,
         },
         _ => None,
     }
@@ -715,5 +721,53 @@ mod tests {
         let mut noisy = base;
         noisy.panels[0].summary.attention_updated_at_ms = 99_999;
         assert_eq!(catalog_sig(&noisy), base_sig);
+    }
+
+    #[test]
+    fn resolve_input_bytes_rejects_empty_approve_or_reject_bytes_while_allowing_reply() {
+        let question_prompt = SyncActivePrompt {
+            prompt_id: "prompt:p1:1".into(),
+            label: crate::SYNC_PROMPT_LABEL_QUESTION.into(),
+            approve_bytes: Vec::new(),
+            reject_bytes: Vec::new(),
+        };
+        let make_action = |decision: PromptDecision, reply: &str| ClientInput {
+            payload: Some(ClientInputPayload::PromptAction(horizon_sync_protocol::PromptAction {
+                prompt_id: "prompt:p1:1".into(),
+                decision: decision as i32,
+                reply_text: reply.into(),
+            })),
+            ..ClientInput::default()
+        };
+
+        assert_eq!(
+            resolve_input_bytes(&make_action(PromptDecision::Approve, ""), Some(&question_prompt)),
+            None
+        );
+        assert_eq!(
+            resolve_input_bytes(&make_action(PromptDecision::Reject, ""), Some(&question_prompt)),
+            None
+        );
+        assert_eq!(
+            resolve_input_bytes(
+                &make_action(PromptDecision::ReplyText, "core-tests"),
+                Some(&question_prompt)
+            ),
+            Some(b"core-tests\r".to_vec())
+        );
+
+        let perm_prompt = SyncActivePrompt {
+            approve_bytes: b"y\r".to_vec(),
+            reject_bytes: b"n\r".to_vec(),
+            ..question_prompt
+        };
+        assert_eq!(
+            resolve_input_bytes(&make_action(PromptDecision::Approve, ""), Some(&perm_prompt)),
+            Some(b"y\r".to_vec())
+        );
+        assert_eq!(
+            resolve_input_bytes(&make_action(PromptDecision::Reject, ""), Some(&perm_prompt)),
+            Some(b"n\r".to_vec())
+        );
     }
 }

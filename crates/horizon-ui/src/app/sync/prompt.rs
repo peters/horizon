@@ -3,7 +3,10 @@
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2};
 use horizon_core::agent_work::BlockedCause;
 use horizon_core::sync::SyncPanelSummary;
-use horizon_core::{Attention, Config, OpenPanelThread, OpenThreadInput, PanelId, ThreadWorkspace, agent_task_title};
+use horizon_core::{
+    Attention, Config, OpenPanelThread, OpenThreadInput, PanelId, SYNC_PROMPT_LABEL_PERMISSION,
+    SYNC_PROMPT_LABEL_QUESTION, ThreadWorkspace, agent_task_title,
+};
 
 use super::SyncController;
 use crate::app::HorizonApp;
@@ -41,13 +44,10 @@ impl RemoteMirrorState {
         if self.exited || self.attention != Attention::NeedsYou {
             return None;
         }
-        let lower = self.active_prompt_label.to_ascii_lowercase();
-        if lower.contains("approve") || lower.contains("permission") {
-            Some(BlockedCause::Permission)
-        } else if !lower.is_empty() {
-            Some(BlockedCause::Question)
-        } else {
-            None
+        match self.active_prompt_label.as_str() {
+            SYNC_PROMPT_LABEL_PERMISSION => Some(BlockedCause::Permission),
+            SYNC_PROMPT_LABEL_QUESTION => Some(BlockedCause::Question),
+            _ => None,
         }
     }
 }
