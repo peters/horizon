@@ -297,6 +297,16 @@ fn validate_key(k: BrowserKeyEvent) -> VResult<BrowserKeyEvent> {
         !k.key.chars().any(char::is_control),
         VErr::InvalidPayload("browser_action.key"),
     )?;
+    ensure(
+        k.text.len() <= MAX_BROWSER_KEY_LEN,
+        VErr::FieldTooLong("browser_action.key.text", MAX_BROWSER_KEY_LEN),
+    )?;
+    ensure(
+        k.text
+            .chars()
+            .all(|c| !c.is_control() || matches!(c, '\r' | '\n' | '\t')),
+        VErr::InvalidPayload("browser_action.key.text"),
+    )?;
     Ok(k)
 }
 

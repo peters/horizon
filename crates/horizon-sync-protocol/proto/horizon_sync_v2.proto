@@ -344,6 +344,7 @@ message BrowserKeyEvent {
   string key = 1;
   uint32 modifiers = 2;
   bool down = 3;
+  string text = 4;
 }
 
 // Viewport resize request forwarded to a remote browser panel.

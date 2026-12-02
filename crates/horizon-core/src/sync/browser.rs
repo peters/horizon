@@ -483,15 +483,19 @@ pub fn browser_command_to_action(command: &BrowserCommand, viewport: (u32, u32))
                 delta_x: *delta_x as f32,
                 delta_y: *delta_y as f32,
             }),
-            BrowserInput::KeyDown { key, modifiers, .. } => BrowserActionKind::Key(BrowserKeyEvent {
+            BrowserInput::KeyDown {
+                key, text, modifiers, ..
+            } => BrowserActionKind::Key(BrowserKeyEvent {
                 key: browser_key_to_wire(*key),
                 modifiers: modifiers_to_wire(*modifiers),
                 down: true,
+                text: text.clone().unwrap_or_default(),
             }),
             BrowserInput::KeyUp { key, modifiers, .. } => BrowserActionKind::Key(BrowserKeyEvent {
                 key: browser_key_to_wire(*key),
                 modifiers: modifiers_to_wire(*modifiers),
                 down: false,
+                text: String::new(),
             }),
             BrowserInput::InsertText { text } if !text.is_empty() => BrowserActionKind::InsertText(text.clone()),
             BrowserInput::InsertText { .. } => return None,
@@ -557,13 +561,25 @@ fn key_to_commands(k: &BrowserKeyEvent) -> Vec<BrowserCommand> {
     };
     let modifiers = wire_to_modifiers(k.modifiers);
     if k.down {
+        let text = if !k.text.is_empty() {
+            Some(k.text.clone())
+        } else if let BrowserKey::Char(c) = key
+            && !modifiers.ctrl
+            && !modifiers.alt
+            && !modifiers.meta
+        {
+            Some(if modifiers.shift {
+                c.to_uppercase().to_string()
+            } else {
+                c.to_string()
+            })
+        } else {
+            None
+        };
         vec![BrowserCommand::Input(BrowserInput::KeyDown {
             physical_key: Some(key),
             key,
-            text: match key {
-                BrowserKey::Char(c) if !modifiers.ctrl && !modifiers.alt && !modifiers.meta => Some(c.to_string()),
-                _ => None,
-            },
+            text,
             modifiers,
             repeat: false,
             edit_command: None,

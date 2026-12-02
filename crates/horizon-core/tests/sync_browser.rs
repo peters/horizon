@@ -326,3 +326,58 @@ fn mouse_move_preserves_held_buttons_across_wire_roundtrip() {
         );
     }
 }
+
+#[test]
+fn key_down_preserves_shifted_text_across_wire_roundtrip() {
+    use horizon_core::browser::{BrowserInput, BrowserKey, BrowserModifiers};
+    use horizon_core::sync::{browser_action_to_commands, browser_command_to_action};
+    use horizon_sync_protocol::{
+        ClientInput, ClientInputPayload, EnvelopePayload, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope,
+    };
+
+    let shift = BrowserModifiers {
+        shift: true,
+        ctrl: false,
+        alt: false,
+        meta: false,
+    };
+    for (ch, expected) in [('a', "A"), ('1', "!")] {
+        let cmd = BrowserCommand::Input(BrowserInput::KeyDown {
+            physical_key: Some(BrowserKey::Char(ch)),
+            key: BrowserKey::Char(ch),
+            text: Some(expected.into()),
+            modifiers: shift,
+            repeat: false,
+            edit_command: None,
+        });
+        let action = browser_command_to_action(&cmd, (640, 360)).expect("action");
+        let wire = encode_envelope(&SyncEnvelope {
+            payload: Some(EnvelopePayload::ClientInput(ClientInput {
+                device_id: "dev-1".into(),
+                input_seq: 1,
+                target_node_id: "node-a".into(),
+                target_panel_id: "br-1".into(),
+                created_at_ms: 1_000,
+                ttl_ms: 2_000,
+                payload: Some(ClientInputPayload::BrowserAction(action)),
+            })),
+        })
+        .expect("encode");
+        let decoded = decode_and_sanitize_envelope(&wire).expect("decode");
+        let Some(EnvelopePayload::ClientInput(ci)) = decoded.payload else {
+            panic!("expected ClientInput");
+        };
+        let Some(ClientInputPayload::BrowserAction(act)) = ci.payload else {
+            panic!("expected BrowserAction");
+        };
+        let cmds = browser_action_to_commands(&act, (640, 360));
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [BrowserCommand::Input(BrowserInput::KeyDown { text: Some(t), modifiers, .. })]
+                    if t == expected && modifiers.shift
+            ),
+            "expected shifted text {expected:?}, got {cmds:?}"
+        );
+    }
+}
