@@ -15,6 +15,7 @@ use crate::ssh::{DiscoveredSshHost, SshConnection, discover_ssh_hosts};
 mod browser_host;
 mod presets;
 mod remote_hosts;
+mod sync;
 
 pub use browser_host::{BrowserHostConfig, browser_host, browser_mcp_args, configure_browser_host};
 pub use presets::PresetConfig;
@@ -25,6 +26,7 @@ pub(crate) use presets::{
     insert_missing_kilo_presets, insert_missing_opencode_presets, insert_missing_pi_presets, migrate_agy_presets,
 };
 pub use remote_hosts::RemoteHostsConfig;
+pub use sync::SyncConfig;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Config {
@@ -46,6 +48,8 @@ pub struct Config {
     pub remote_hosts: RemoteHostsConfig,
     #[serde(default)]
     pub browser_host: BrowserHostConfig,
+    #[serde(default, skip_serializing_if = "SyncConfig::is_default")]
+    pub sync: SyncConfig,
     #[serde(default, skip_serializing_if = "SecretsConfig::is_empty")]
     pub secrets: SecretsConfig,
     #[serde(default = "default_presets")]
@@ -73,6 +77,7 @@ impl Default for Config {
             browser: crate::browser::BrowserConfig::default(),
             remote_hosts: RemoteHostsConfig::default(),
             browser_host: BrowserHostConfig::default(),
+            sync: SyncConfig::default(),
             secrets: SecretsConfig::default(),
             presets: default_presets(),
             workspaces: Vec::new(),
@@ -603,6 +608,7 @@ impl Config {
         let _shortcuts = self.shortcuts.resolve()?;
         self.remote_hosts.validate()?;
         self.browser_host.validate()?;
+        self.sync.validate()?;
         self.secrets.validate().map_err(Error::Config)?;
         validate_ssh_connections(&self.presets, &self.workspaces)?;
         Ok(())

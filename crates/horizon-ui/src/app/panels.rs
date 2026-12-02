@@ -656,6 +656,7 @@ impl HorizonApp {
                     session_id,
                 };
                 paint_panel_chrome(ui, chrome);
+                self.paint_sync_origin_chip(ui, panel_id, rects.titlebar, rects.close, snapshot.scrollback_limit > 0);
 
                 if snapshot.is_renaming {
                     outcome.rename_action = show_inline_rename_editor(

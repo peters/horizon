@@ -328,13 +328,13 @@ impl RuntimeState {
         board: &Board,
         window: WindowConfig,
         canvas_view: CanvasViewState,
-        detached_workspaces: Vec<DetachedWorkspaceState>,
+        mut detached_workspaces: Vec<DetachedWorkspaceState>,
     ) -> Self {
-        let workspaces = board
+        let workspaces: Vec<WorkspaceState> = board
             .workspaces
             .iter()
-            .map(|workspace| {
-                let panels = workspace
+            .filter_map(|workspace| {
+                let panels: Vec<PanelState> = workspace
                     .panels
                     .iter()
                     .filter_map(|panel_id| board.panel(*panel_id))
@@ -396,8 +396,11 @@ impl RuntimeState {
                         }
                     })
                     .collect();
+                if !workspace.panels.is_empty() && panels.is_empty() {
+                    return None;
+                }
 
-                WorkspaceState {
+                Some(WorkspaceState {
                     local_id: workspace.local_id.clone(),
                     remote_workspace: workspace.remote_workspace.clone(),
                     name: workspace.name.clone(),
@@ -407,9 +410,10 @@ impl RuntimeState {
                     template: workspace.template.clone(),
                     layout: workspace.layout,
                     panels,
-                }
+                })
             })
             .collect();
+        detached_workspaces.retain(|d| workspaces.iter().any(|w| w.local_id == d.workspace_local_id));
 
         Self {
             version: RUNTIME_STATE_VERSION,
@@ -419,10 +423,12 @@ impl RuntimeState {
             active_workspace_local_id: board
                 .active_workspace
                 .and_then(|workspace_id| board.workspace(workspace_id))
+                .filter(|ws| workspaces.iter().any(|w| w.local_id == ws.local_id))
                 .map(|workspace| workspace.local_id.clone()),
             focused_panel_local_id: board
                 .focused
                 .and_then(|panel_id| board.panel(panel_id))
+                .filter(|panel| !panel.transient)
                 .map(|panel| panel.local_id.clone()),
             detached_workspaces,
             workspaces,

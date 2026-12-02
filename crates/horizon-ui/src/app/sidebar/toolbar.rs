@@ -14,7 +14,10 @@ mod buttons;
 impl HorizonApp {
     pub(in crate::app) fn render_toolbar(&mut self, ctx: &Context) {
         let viewport = util::viewport_local_rect(ctx);
-        let layout = root_toolbar_layout(viewport);
+        let mut layout = root_toolbar_layout(viewport);
+        let sync_rect = self
+            .sync_toolbar_visible()
+            .then(|| crate::app::sync::ui::reserve_toolbar_sync_slot(viewport, &mut layout));
 
         egui::Area::new(Id::unique("toolbar"))
             .fixed_pos(viewport.min)
@@ -38,8 +41,12 @@ impl HorizonApp {
 
                 Self::render_toolbar_brand(ui, &layout);
                 self.render_toolbar_search_rect(ui, &layout);
+                if let Some(rect) = sync_rect {
+                    self.render_toolbar_sync_item(ui, rect);
+                }
                 self.render_toolbar_actions(ui, &layout);
             });
+        self.render_sync_popover(ctx);
     }
 
     fn render_toolbar_brand(ui: &mut egui::Ui, layout: &RootToolbarLayout) {
