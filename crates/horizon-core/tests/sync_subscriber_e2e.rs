@@ -9,11 +9,12 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use horizon_core::sync::{
-    SyncActivePrompt, SyncAttention, SyncInputRecord, SyncNodeCatalog, SyncPanelKind, SyncPanelRegistration,
-    SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
+    ParsedPairingInput, SyncActivePrompt, SyncAttention, SyncInputRecord, SyncNodeCatalog, SyncPanelKind,
+    SyncPanelRegistration, SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth,
+    SyncSubscriberConfig, SyncWorkspaceSummary, parse_pairing_input,
 };
 use horizon_core::{Terminal, TerminalSpawnOptions};
-use horizon_hub::{HubConfig, HubHandle, HubStore, start_hub, unix_now_ms};
+use horizon_hub::{DEFAULT_HUB_PORT, HubConfig, HubHandle, HubStore, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
     BoardSummary, ClientInputPayload, DeviceRole, InputOutcome, PanelMirrorState, PanelRef, PromptAction,
 };
@@ -486,4 +487,79 @@ fn mirror_forwards_non_ascii_utf8_input_unchanged_to_source_pty_and_syncs_histor
     assert!(pub_h.shutdown(ms(2_000)));
     pty.write_input(b"\x03");
     assert!(pty.shutdown_with_timeout(ms(2_000)));
+}
+
+#[test]
+fn short_pairing_code_and_pairing_link_redeem_via_subscriber() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = new_hub(&tmp.path().join("hub-short.sqlite"));
+    let addr = hub.local_addr();
+    let url = format!("ws://{addr}/sync");
+
+    let pair1 = hub
+        .with_store(|s| s.create_pairing_code(DeviceRole::Full, "", 0, unix_now_ms()))
+        .expect("pair1");
+    let lower_no_hyphen = pair1.pairing_code.replace('-', "").to_ascii_lowercase();
+    assert_eq!(lower_no_hyphen.len(), 8);
+
+    // BearerToken still enforces >= 16 bytes, rejecting short pairing codes.
+    let bad_bearer_cfg = SyncSubscriberConfig::new(
+        &url,
+        SyncSubscriberAuth::bearer(&lower_no_hyphen),
+        tmp.path().join("bad-bearer.sqlite"),
+        "dev-short-bad",
+        "Short Bad",
+        DeviceRole::Full,
+    );
+    assert!(bad_bearer_cfg.validate().is_err());
+
+    // PairingCode accepts lowercase hyphenless short codes and redeems via SyncSubscriber.
+    let mut sub1 = start_sub(
+        addr,
+        (&lower_no_hyphen, true),
+        &tmp.path().join("sub-short-1.sqlite"),
+        DeviceRole::Full,
+    );
+    wait_until("short code redeem", || {
+        sub1.is_online() && sub1.redeemed_bearer_token().is_some()
+    });
+    assert!(sub1.shutdown(ms(2_000)));
+
+    // Reusing the single-use short code via SyncSubscriber surfaces HTTP 401.
+    let mut replay_sub = start_sub(
+        addr,
+        (&pair1.pairing_code, true),
+        &tmp.path().join("sub-replay.sqlite"),
+        DeviceRole::Full,
+    );
+    wait_until("replay 401", || replay_sub.last_error().is_some());
+    assert!(replay_sub.last_error().expect("err").contains("401"));
+    assert!(replay_sub.shutdown(ms(2_000)));
+
+    // Pairing link roundtrips into hub_url + code and redeems via SyncSubscriber.
+    let pair2 = hub
+        .with_store(|s| s.create_pairing_code(DeviceRole::ViewAndApprove, "", 0, unix_now_ms()))
+        .expect("pair2");
+    let raw_link = format!(
+        "horizon://pair?home=127.0.0.1:{}&code={}",
+        addr.port(),
+        pair2.pairing_code.replace('-', "").to_ascii_lowercase()
+    );
+    let ParsedPairingInput::Link(link) = parse_pairing_input(&raw_link).expect("parse link") else {
+        panic!("expected Link variant");
+    };
+    let mut link_cfg = SyncSubscriberConfig::new(
+        &link.ws_hub_url(DEFAULT_HUB_PORT),
+        SyncSubscriberAuth::pairing_code(&link.normalized_code()),
+        tmp.path().join("sub-link.sqlite"),
+        "dev-from-link",
+        "Link Viewer",
+        DeviceRole::ViewAndApprove,
+    );
+    (link_cfg.reconnect_min, link_cfg.reconnect_max, link_cfg.poll_interval) = (ms(40), ms(120), ms(15));
+    let mut link_sub = SyncSubscriber::start(link_cfg).expect("start link sub");
+    wait_until("link sub online", || {
+        link_sub.is_online() && link_sub.redeemed_bearer_token().is_some()
+    });
+    assert!(link_sub.shutdown(ms(2_000)));
 }

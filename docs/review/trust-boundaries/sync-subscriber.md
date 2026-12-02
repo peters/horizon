@@ -7,7 +7,9 @@ applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/runtime
 The `horizon-core` sync configuration, runtime-state persistence, and subscriber
 modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/runtime_state.rs`, `crates/horizon-core/src/sync.rs`,
-`crates/horizon-core/src/sync/cache.rs`, and
+`crates/horizon-core/src/sync/browser.rs`,
+`crates/horizon-core/src/sync/cache.rs`,
+`crates/horizon-core/src/sync/pairing_link.rs`, and
 `crates/horizon-core/src/sync/subscriber.rs`),
 `crates/horizon-core/src/terminal/mirror.rs`, and the Sync v2 UI
 controller (`crates/horizon-ui/src/app/sync.rs`,
@@ -28,11 +30,12 @@ Every HTTP upgrade header and binary WebSocket frame from a hub (`Welcome`,
 blob or row read back from `SyncSubscriberCache` is untrusted input.
 
 - **Configuration, credential handling, and transport bounds run before traffic.**
-  `SyncSubscriberConfig::validate` checks the `ws://` hub URL, rejects
+  `SyncSubscriberConfig::validate` checks the `ws://` hub URL, refuses
   `DeviceRole::Unspecified`, empty `cache_path`, invalid `device_id`
-  (`validate_sync_id`), invalid optional `node_id` (and rejects non-empty
-  `node_id` for non-`Full` roles), invalid secret format
-  (`validate_token_format`), and zero or inverted timer bounds.
+  (`validate_sync_id`), invalid optional `node_id` (and non-empty `node_id` for
+  non-`Full` roles), and invalid timers. It checks `validate_token_format` for
+  `BearerToken` credentials and `validate_pairing_code_format` for `PairingCode`
+  credentials.
   `SyncSubscriberAuth` and `SyncSubscriberConfig` redact credentials in `Debug`,
   store bearer tokens and pairing codes in `Zeroizing` buffers, and mark
   `Authorization` and `X-Horizon-Pairing-Code` HTTP headers sensitive via
@@ -175,15 +178,17 @@ probe reply is untrusted input.
   **Stop being home** run on a worker thread and disconnect the affected device
   sessions at once.
 - **Pairing codes and pairing links stay in memory with strict field checks.**
-  Horizon parses a pairing link of the form
-  `horizon://pair?home=<host>[:<port>]&code=<code>` in memory and adds no URL
-  handler to the platform. The parser requires the exact `horizon://pair`
-  prefix with no user field, path, fragment, or unknown query key. It checks
-  `<host>` as a host name, IPv4 address, or `[<ipv6>]` address with no initial
-  `-`, space, or control character. It refuses an unbracketed IPv6 address. It
-  checks an optional `<port>` as a non-zero TCP port and checks `<code>` as an
-  eight-character pairing code. Horizon keeps the pairing code in a `Zeroizing`
-  buffer and never writes a pairing code or pairing link to disk.
+  `PairingLink::parse` (`parse_pairing_link`) and `parse_pairing_input` parse a
+  pairing link of the form `horizon://pair?home=<host>[:<port>]&code=<code>` in
+  memory, and Horizon adds no URL handler to the platform. The parser requires
+  the exact `horizon://pair` prefix with no user field, path, fragment,
+  duplicate query key, or unknown query key. It checks `<host>` as a host name,
+  IPv4 address, or `[<ipv6>]` address with no initial `-`, space, or control
+  character, refuses an unbracketed IPv6 address, and adds brackets in
+  `format_pairing_link`. It checks an optional `<port>` as a non-zero TCP port
+  and checks `<code>` as an eight-character pairing code. Horizon keeps the
+  pairing code in a `Zeroizing` buffer, redacts it in `Debug`, and never writes
+  a pairing code or pairing link to disk.
 - **Tailnet discovery and peer probes run on a worker thread without secrets.**
   A worker thread runs `tailscale status --json` directly with no shell, as
   `crates/horizon-core/src/remote_hosts.rs` does, with bounded output and wait

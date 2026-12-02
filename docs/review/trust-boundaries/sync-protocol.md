@@ -10,6 +10,7 @@ and deterministic mirror reducers.
 The files live in `crates/horizon-sync-protocol/proto/horizon_sync_v2.proto`,
 `crates/horizon-sync-protocol/src/lib.rs`,
 `crates/horizon-sync-protocol/src/browser.rs`,
+`crates/horizon-sync-protocol/src/pairing_code.rs`,
 `crates/horizon-sync-protocol/src/sanitize.rs`,
 `crates/horizon-sync-protocol/src/state.rs`, and
 `crates/horizon-sync-protocol/src/outbox.rs`. The module boundary notes are in
@@ -31,11 +32,14 @@ input.
   `token_matches` compares valid tokens in constant time. `RedactedToken` prints
   `RedactedToken([REDACTED])` in `Debug` and zeroizes its buffer on drop.
 - **A short pairing code uses a fixed 32-character alphabet.** For the home
-  setup, a pairing code has eight characters from an alphabet of 32 characters
-  (40 bits). The format check accepts the code with or without a hyphen, in
-  upper case or lower case. It converts a valid code to one standard form and
-  refuses any other length or character. Bearer tokens stay separate from
-  pairing codes and keep the 16-byte to 512-byte format above.
+  setup, `encode_short_pairing_code` and `decode_short_pairing_code` convert 5
+  entropy bytes (40 bits) into `SHORT_PAIRING_CODE_CHARS` (`8`) characters from
+  `PAIRING_CODE_ALPHABET` (`32` characters without `0`, `1`, `I`, or `O`).
+  `normalize_pairing_code` and `validate_pairing_code_format` accept a short
+  code with or without hyphens in upper case or lower case, convert it to one
+  standard eight-character uppercase form (while keeping valid legacy tokens),
+  and refuse ambiguous characters. Bearer tokens stay separate from pairing
+  codes and keep the 16-byte to 512-byte format above.
 - **Identifiers, labels, paths, coordinates, and counts stay bounded.**
   `validate_sync_id` accepts `1..=MAX_ID_BYTES` (`128`) ASCII `[A-Za-z0-9._:-]`
   bytes with no initial `-`. `sanitize_label` removes control characters and
