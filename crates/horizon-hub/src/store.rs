@@ -14,7 +14,7 @@ use crate::{HubError, Result};
 const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS hub_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS devices (device_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, role INTEGER NOT NULL, token_sha256 BLOB NOT NULL, node_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, revoked_at_ms INTEGER);
-CREATE TABLE IF NOT EXISTS pairing_codes (code_id TEXT PRIMARY KEY, code_sha256 BLOB NOT NULL, role INTEGER NOT NULL, node_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, redeemed_at_ms INTEGER, redeemed_device_id TEXT);
+CREATE TABLE IF NOT EXISTS pairing_codes (code_id TEXT PRIMARY KEY, code_sha256 BLOB NOT NULL, role INTEGER NOT NULL, node_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, redeemed_at_ms INTEGER, redeemed_device_id TEXT, failed_attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS nodes (node_id TEXT PRIMARY KEY, owner_device_id TEXT NOT NULL, display_name TEXT NOT NULL, color_idx INTEGER NOT NULL, online INTEGER NOT NULL, last_seen_ms INTEGER NOT NULL, catalog_rev INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workspaces (node_id TEXT NOT NULL, workspace_id TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, proto BLOB NOT NULL, PRIMARY KEY (node_id, workspace_id));
 CREATE TABLE IF NOT EXISTS panels (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, workspace_id TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, proto BLOB NOT NULL, PRIMARY KEY (node_id, panel_id));
@@ -53,7 +53,7 @@ impl HubStore {
         let conn = Connection::open(path)?;
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
         conn.execute_batch(SCHEMA_SQL)?;
-        ensure_sort_order_columns(&conn)?;
+        ensure_schema_columns(&conn)?;
         let fresh = format!("store-{}", Uuid::new_v4().simple());
         conn.execute(
             "INSERT OR IGNORE INTO hub_meta (key, value) VALUES ('store_id', ?1)",
@@ -320,20 +320,27 @@ impl HubStore {
     }
 }
 
-fn ensure_sort_order_columns(conn: &Connection) -> Result {
-    for (table, alter_sql) in [
+fn ensure_schema_columns(conn: &Connection) -> Result {
+    for (table, column, alter_sql) in [
         (
             "workspaces",
+            "sort_order",
             "ALTER TABLE workspaces ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
         ),
         (
             "panels",
+            "sort_order",
             "ALTER TABLE panels ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
+        ),
+        (
+            "pairing_codes",
+            "failed_attempts",
+            "ALTER TABLE pairing_codes ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0",
         ),
     ] {
         let pragma = format!("PRAGMA table_info({table})");
         let cols = query_vec(conn, &pragma, [], |r| r.get::<_, String>(1))?;
-        if !cols.iter().any(|name| name == "sort_order") {
+        if !cols.iter().any(|name| name == column) {
             conn.execute(alter_sql, [])?;
         }
     }

@@ -28,6 +28,8 @@ pub enum ProtocolValidationError {
     InvalidId(&'static str),
     #[error("authentication token must be {MIN_SYNC_TOKEN_BYTES}..={MAX_SYNC_TOKEN_BYTES} printable ASCII bytes")]
     InvalidToken,
+    #[error("invalid pairing code: {0}")]
+    InvalidPairingCode(&'static str),
     #[error("unsupported protocol version {0} (expected {PROTOCOL_VERSION})")]
     UnsupportedProtocolVersion(u32),
     #[error("device role is not permitted for this operation")]

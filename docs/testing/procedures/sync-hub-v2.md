@@ -12,15 +12,18 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure tests the `horizon-hub` crate. It checks multi-node ownership
-isolation, SHA-256 device token and single-use pairing code verification,
-half-open silence timeouts, offline SQLite reads, `PanelSyncCursor` catch-up,
-1-slot screen coalescing, and durable `ClientInput` deduplication and TTL
-expiry across a fault-injecting loopback TCP proxy.
+This procedure tests the `horizon-hub` crate and the shared short pairing code
+and pairing link contract. It checks multi-node ownership isolation, SHA-256
+device token and 40-bit `XXXX-XXXX` short pairing code verification, 20-attempt
+pairing code cancellation, `horizon://pair` link checks, half-open silence
+timeouts, offline SQLite reads, `PanelSyncCursor` catch-up, 1-slot screen
+coalescing, and durable `ClientInput` deduplication and TTL expiry across a
+fault-injecting loopback TCP proxy.
 
 ## 2. Applicability
 
-- Candidate: each build that changes `crates/horizon-hub`.
+- Candidate: each build that changes `crates/horizon-sync-protocol`,
+  `crates/horizon-hub`, or `crates/horizon-core/src/sync`.
 - Platforms: Linux and macOS.
 - This procedure does not test: external TLS reverse proxies, PTY execution, or
   candidate windows.
@@ -56,9 +59,26 @@ expiry across a fault-injecting loopback TCP proxy.
    `browser_frame_cache_enforces_lru_cap_and_monotonic_revisions`, and the
    crate documentation test pass with zero warnings.
 
+### 5.2 SYNC-SHORT-PAIRING — Short pairing codes, 20-attempt cancellation, and pairing links
+
+1. Run the short pairing code and pairing link unit and integration tests.
+
+   ```bash
+   cargo test --locked -p horizon-sync-protocol
+   cargo test --locked -p horizon-hub --test short_pairing_codes
+   cargo test --locked -p horizon-core --lib sync::pairing_link
+   cargo test --locked -p horizon-core --test sync_subscriber_e2e short_pairing_code_and_pairing_link_redeem_via_subscriber
+   ```
+
+   Result: 40-bit `XXXX-XXXX` short-code roundtrips, lowercase and hyphenless
+   redemption, single-use rules, 10-minute default expiry, legacy SQLite
+   migration, 20-attempt active-code cancellation, and `horizon://pair` link
+   checks with bracketed IPv6 and hostile URL refusal pass.
+
 ## 6. Pass criteria
 
-- SYNC-HUB-PROXY passes on each platform in the candidate run.
+- SYNC-HUB-PROXY and SYNC-SHORT-PAIRING pass on each platform in the candidate
+  run.
 
 ## 7. Cleanup
 

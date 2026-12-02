@@ -24,8 +24,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use horizon_sync_protocol::{
     DEFAULT_INPUT_TTL_MS, DeviceRole, HELLO_TIMEOUT_MS, MAX_FRAME_BYTES, MAX_LABEL_CHARS, PING_INTERVAL_MS,
-    ProtocolValidationError, RetentionPolicy, SILENCE_TIMEOUT_MS, WireCodecError, sanitize_label, validate_sync_id,
-    validate_token_format,
+    ProtocolValidationError, RetentionPolicy, SILENCE_TIMEOUT_MS, WireCodecError, sanitize_label,
+    validate_pairing_code_format, validate_sync_id, validate_token_format,
 };
 use thiserror::Error;
 use tungstenite::client::IntoClientRequest as _;
@@ -184,7 +184,7 @@ pub fn build_pairing_ws_request_with_node(
     display_name: &str,
     node_id: &str,
 ) -> Result<Request<()>> {
-    validate_token_format(code)?;
+    let _ = validate_pairing_code_format(code)?;
     validate_sync_id(device_id, "device_id")?;
     let trimmed_node = node_id.trim();
     if !trimmed_node.is_empty() {
@@ -192,7 +192,7 @@ pub fn build_pairing_ws_request_with_node(
     }
     let clean = sanitize_label(display_name, MAX_LABEL_CHARS);
     let hdrs = [
-        (PAIRING_CODE_HEADER, code, true),
+        (PAIRING_CODE_HEADER, code.trim_ascii(), true),
         (DEVICE_ID_HEADER, device_id, false),
         (DEVICE_NAME_HEADER, &clean, false),
         (NODE_ID_HEADER, trimmed_node, false),

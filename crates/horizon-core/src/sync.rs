@@ -1,5 +1,6 @@
 mod browser;
 mod cache;
+mod pairing_link;
 mod publisher;
 mod subscriber;
 
@@ -17,6 +18,9 @@ pub use self::browser::{
     browser_command_to_action, decode_browser_frame_rgb, match_local_browser_host_ref,
 };
 pub use self::cache::{SyncInputRecord, SyncSubscriberCache};
+pub use self::pairing_link::{
+    PairingLink, PairingLinkError, ParsedPairingInput, format_pairing_link, parse_pairing_input, parse_pairing_link,
+};
 pub use self::subscriber::SyncSubscriber;
 pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
 pub use horizon_sync_protocol::{
@@ -25,11 +29,13 @@ pub use horizon_sync_protocol::{
     BrowserFrameFormat as SyncBrowserFrameFormat, BrowserHostRef as SyncBrowserHostRef,
     BrowserPanelMeta as SyncBrowserPanelMeta, BrowserWatchTarget as SyncBrowserWatchTarget,
     CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
-    DeviceRole as SyncDeviceRole, InputOutcome as SyncInputOutcome, NodeSummary as SyncNodeSummary,
-    PanelKind as SyncPanelKind, PanelMirrorState as SyncPanelMirrorState, PanelRef as SyncPanelRef,
-    PanelSummary as SyncPanelSummary, PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision,
-    RetentionPolicy as SyncRetentionPolicy, ScrollbackPageResponse as SyncScrollbackPage,
-    WorkspaceSummary as SyncWorkspaceSummary,
+    DeviceRole as SyncDeviceRole, InputOutcome as SyncInputOutcome, MAX_PAIRING_CODE_FAILED_ATTEMPTS,
+    NodeSummary as SyncNodeSummary, PAIRING_CODE_ALPHABET, PanelKind as SyncPanelKind,
+    PanelMirrorState as SyncPanelMirrorState, PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary,
+    PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision, RetentionPolicy as SyncRetentionPolicy,
+    SHORT_PAIRING_CODE_CHARS, ScrollbackPageResponse as SyncScrollbackPage, WorkspaceSummary as SyncWorkspaceSummary,
+    decode_short_pairing_code, encode_short_pairing_code, format_short_pairing_code, normalize_pairing_code,
+    validate_pairing_code_format,
 };
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, MAX_FRAME_BYTES, MAX_LABEL_CHARS, PING_INTERVAL_MS,
@@ -124,18 +130,18 @@ impl SyncPublisherConfig {
     /// # Errors
     /// Returns [`SyncPublisherError`] when the URL, token, identifiers, or timers are invalid.
     pub fn validate(&self) -> PubResult<()> {
-        let parsed = Url::parse(&self.hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
-        if parsed.scheme() != "ws" || parsed.host_str().is_none_or(str::is_empty) {
-            return Err(SyncPublisherError::InvalidUrl("expected ws:// URL with host".into()));
-        }
+        validate_ws_endpoint_and_timers(
+            &self.hub_url,
+            self.ping_interval,
+            self.silence_timeout,
+            self.hello_timeout,
+            self.poll_interval,
+            self.reconnect_min,
+            self.reconnect_max,
+        )?;
         validate_token_format(&self.bearer_token)?;
         validate_sync_id(&self.device_id, "device_id")?;
         validate_sync_id(&self.node_id, "node_id")?;
-        let (p, r) = (self.ping_interval, self.reconnect_min);
-        let bad = [p, self.hello_timeout, self.poll_interval, r].contains(&Duration::ZERO);
-        if bad || self.silence_timeout <= p || self.reconnect_max < r {
-            return Err(SyncPublisherError::InvalidTiming("invalid timer bounds"));
-        }
         Ok(())
     }
 }
@@ -215,12 +221,22 @@ impl SyncSubscriberConfig {
     /// # Errors
     /// Returns [`SyncError`] when the URL, credentials, role, cache path, or timers are invalid.
     pub fn validate(&self) -> PubResult<()> {
-        let (SyncSubscriberAuth::BearerToken(s) | SyncSubscriberAuth::PairingCode(s)) = &self.auth;
-        let mut p = SyncPublisherConfig::new(&self.hub_url, s, &self.device_id, &self.device_id, &self.display_name);
-        (p.ping_interval, p.silence_timeout) = (self.ping_interval, self.silence_timeout);
-        (p.hello_timeout, p.poll_interval) = (self.hello_timeout, self.poll_interval);
-        (p.reconnect_min, p.reconnect_max) = (self.reconnect_min, self.reconnect_max);
-        p.validate()?;
+        validate_ws_endpoint_and_timers(
+            &self.hub_url,
+            self.ping_interval,
+            self.silence_timeout,
+            self.hello_timeout,
+            self.poll_interval,
+            self.reconnect_min,
+            self.reconnect_max,
+        )?;
+        match &self.auth {
+            SyncSubscriberAuth::BearerToken(token) => validate_token_format(token)?,
+            SyncSubscriberAuth::PairingCode(code) => {
+                let _ = validate_pairing_code_format(code)?;
+            }
+        }
+        validate_sync_id(&self.device_id, "device_id")?;
         let trimmed_node = self.node_id.trim();
         if !trimmed_node.is_empty() {
             validate_sync_id(trimmed_node, "node_id")?;
@@ -234,6 +250,26 @@ impl SyncSubscriberConfig {
         let denied = SyncError::Validation(ProtocolValidationError::RoleDenied);
         (self.role != DeviceRole::Unspecified).then_some(()).ok_or(denied)
     }
+}
+
+fn validate_ws_endpoint_and_timers(
+    hub_url: &str,
+    ping_interval: Duration,
+    silence_timeout: Duration,
+    hello_timeout: Duration,
+    poll_interval: Duration,
+    reconnect_min: Duration,
+    reconnect_max: Duration,
+) -> PubResult<()> {
+    let parsed = Url::parse(hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
+    if parsed.scheme() != "ws" || parsed.host_str().is_none_or(str::is_empty) {
+        return Err(SyncPublisherError::InvalidUrl("expected ws:// URL with host".into()));
+    }
+    let bad = [ping_interval, hello_timeout, poll_interval, reconnect_min].contains(&Duration::ZERO);
+    if bad || silence_timeout <= ping_interval || reconnect_max < reconnect_min {
+        return Err(SyncPublisherError::InvalidTiming("invalid timer bounds"));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -445,7 +481,7 @@ pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, out: &
     if let SyncSubscriberAuth::BearerToken(t) = &cfg.auth {
         set_ws_hdr(&mut req, "Authorization", &format!("Bearer {}", t.as_str()), true)?;
     } else if let SyncSubscriberAuth::PairingCode(code) = &cfg.auth {
-        set_ws_hdr(&mut req, "X-Horizon-Pairing-Code", code.as_str(), true)?;
+        set_ws_hdr(&mut req, "X-Horizon-Pairing-Code", code.trim_ascii(), true)?;
         set_ws_hdr(&mut req, "X-Horizon-Device-Id", &cfg.device_id, false)?;
         set_ws_hdr(&mut req, "X-Horizon-Device-Name", &eff_name, false)?;
         let trimmed_node = cfg.node_id.trim();

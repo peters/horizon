@@ -40,12 +40,13 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 - The `horizon-sync-protocol` crate owns the binary protobuf v2 wire contract in
   `proto/horizon_sync_v2.proto`. `build.rs` compiles the schema with `protox`
   and `prost-build` and requires no external `protoc` program. `src/lib.rs`
-  holds frame and token helpers, `src/browser.rs` validates browser panel
-  metadata, watch targets, frames, actions, and demand aggregation, and
-  `src/sanitize.rs` cleans terminal SGR lines and wire metadata. `src/state.rs`
-  holds `PanelPublisherState` and `PanelMirrorState`, and `src/outbox.rs` holds
-  `InputOutbox` and `evaluate_node_input`. The crate has no UI, PTY, or network
-  dependencies.
+  holds frame and token helpers, `src/pairing_code.rs` holds the 40-bit
+  `XXXX-XXXX` short pairing code codec and normalizer, `src/browser.rs`
+  validates browser panel metadata, watch targets, frames, actions, and demand
+  aggregation, and `src/sanitize.rs` cleans terminal SGR lines and wire
+  metadata. `src/state.rs` holds `PanelPublisherState` and `PanelMirrorState`,
+  and `src/outbox.rs` holds `InputOutbox` and `evaluate_node_input`. The crate
+  has no UI, PTY, or network dependencies.
 
 ### `horizon-hub`
 
@@ -54,8 +55,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `src/lib.rs` owns `HubConfig`, `HubError`, protocol limits, and client HTTP
   upgrade builders, and `src/main.rs` owns the `horizon-hub` CLI (`init`,
   `issue-token`, `create-pairing-code`, `revoke-device`, `list-devices`, and
-  `serve`). `src/auth.rs` owns SHA-256 token and pairing digests, constant-time
-  comparison, `AuthRateLimiter`, and `UpgradeCallback`. `src/browser.rs` owns
+  `serve`). `src/auth.rs` owns SHA-256 token and normalized short pairing
+  digests, 20-attempt pairing cancellation, constant-time comparison,
+  `AuthRateLimiter`, and `UpgradeCallback`. `src/browser.rs` owns
   the RAM-only latest-slot `BrowserFrameCache`, `BrowserWatchDemand`
   aggregation, and per-subscriber 1-in-flight `BrowserFrameAck` pacing.
   `src/store.rs` owns `0600` SQLite initialization and per-node catalog
@@ -198,6 +200,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `FrameSlot`, `BrowserAction`/`BrowserCommand` conversion, and strict
   `match_local_browser_host_ref` matching, while `browser/sync_mirror.rs`
   bridges `BrowserPanelState` to Sync v2 mirrors and publisher action channels.
+  `sync/pairing_link.rs` owns `PairingLink` and `parse_pairing_input` for
+  `horizon://pair` links and short pairing codes.
   `sync/publisher.rs` owns hub-watermark scrollback export, `store_id`
   rollover resets, and deduplicated `ClientInput` / `PromptAction` routing on the
   `horizon-sync-pub` thread. `sync/cache.rs` owns `SyncSubscriberCache` (`0600`

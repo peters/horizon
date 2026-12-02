@@ -14,6 +14,7 @@
 
 mod browser;
 mod outbox;
+mod pairing_code;
 mod sanitize;
 mod state;
 
@@ -30,6 +31,7 @@ pub mod pb {
 
 pub use self::browser::*;
 pub use self::outbox::*;
+pub use self::pairing_code::*;
 pub use self::pb::{
     browser_action::Action as BrowserActionKind, client_input::Payload as ClientInputPayload,
     sync_envelope::Payload as EnvelopePayload, *,

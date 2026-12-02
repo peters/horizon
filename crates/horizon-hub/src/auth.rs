@@ -1,7 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
-use horizon_sync_protocol::{DeviceRole, ProtocolValidationError, validate_sync_id, validate_token_format};
+use horizon_sync_protocol::{
+    DeviceRole, MAX_PAIRING_CODE_FAILED_ATTEMPTS, ProtocolValidationError, encode_short_pairing_code,
+    normalize_pairing_code, validate_sync_id, validate_token_format,
+};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use sha2::{Digest as _, Sha256};
 use tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
@@ -19,7 +22,7 @@ use crate::{
 
 const MAX_TRACKED_AUTH_IPS: usize = 256;
 const SQL_DEVICES: &str = "SELECT device_id, display_name, role, token_sha256, node_id, created_at_ms, revoked_at_ms FROM devices ORDER BY created_at_ms ASC, device_id ASC";
-const SQL_ACTIVE_CODES: &str = "SELECT code_id, code_sha256, role, node_id FROM pairing_codes WHERE redeemed_at_ms IS NULL AND expires_at_ms >= ?1";
+const SQL_ACTIVE_CODES: &str = "SELECT code_id, code_sha256, role, node_id FROM pairing_codes WHERE redeemed_at_ms IS NULL AND expires_at_ms > ?1 AND failed_attempts < ?2";
 
 pub(crate) fn sha256_digest(raw: &str) -> [u8; 32] {
     Sha256::digest(raw.as_bytes()).into()
@@ -33,8 +36,19 @@ fn generate_secret_token() -> Zeroizing<String> {
     Zeroizing::new(format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()))
 }
 
-fn generate_pairing_secret() -> Zeroizing<String> {
-    Zeroizing::new(Uuid::new_v4().simple().to_string())
+#[cfg(unix)]
+fn generate_pairing_entropy() -> Result<Zeroizing<[u8; 5]>> {
+    use std::io::Read as _;
+    let mut buf = Zeroizing::new([0u8; 5]);
+    std::fs::File::open("/dev/urandom")?.read_exact(buf.as_mut())?;
+    Ok(buf)
+}
+
+#[cfg(not(unix))]
+fn generate_pairing_entropy() -> Result<Zeroizing<[u8; 5]>> {
+    let mut buf = Zeroizing::new([0u8; 5]);
+    buf.copy_from_slice(&Uuid::new_v4().as_bytes()[..5]);
+    Ok(buf)
 }
 
 fn extract_bearer_token(header_value: &str) -> Option<&str> {
@@ -146,7 +160,7 @@ impl HubStore {
         let (now_i, exp_i) = (sql_i64(now_ms)?, sql_i64(expires_at_ms)?);
         let tx = self.imm_tx()?;
         tx.execute(
-            "DELETE FROM pairing_codes WHERE redeemed_at_ms IS NULL AND expires_at_ms < ?1",
+            "DELETE FROM pairing_codes WHERE redeemed_at_ms IS NULL AND expires_at_ms <= ?1",
             params![now_i],
         )?;
         if count_rows(&tx, "SELECT COUNT(*) FROM pairing_codes WHERE redeemed_at_ms IS NULL")?
@@ -155,13 +169,15 @@ impl HubStore {
             return Err(HubError::Config("maximum active pairing codes reached".into()));
         }
         let code_id = format!("pair-{}", &Uuid::new_v4().simple().to_string()[..12]);
-        let secret = generate_pairing_secret();
-        let sql = "INSERT INTO pairing_codes (code_id, code_sha256, role, node_id, created_at_ms, expires_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+        let entropy = generate_pairing_entropy()?;
+        let display_code = Zeroizing::new(encode_short_pairing_code(*entropy));
+        let canonical = Zeroizing::new(normalize_pairing_code(&display_code)?);
+        let sql = "INSERT INTO pairing_codes (code_id, code_sha256, role, node_id, created_at_ms, expires_at_ms, failed_attempts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)";
         tx.execute(
             sql,
             params![
                 code_id,
-                sha256_digest(&secret).as_slice(),
+                sha256_digest(&canonical).as_slice(),
                 role as i32,
                 node_id,
                 now_i,
@@ -171,7 +187,7 @@ impl HubStore {
         tx.commit()?;
         Ok(IssuedPairingCode {
             code_id,
-            pairing_code: secret,
+            pairing_code: display_code,
             role,
             node_id: node_id.into(),
             expires_at_ms,
@@ -196,14 +212,35 @@ impl HubStore {
         requested_node_id: &str,
         now_ms: u64,
     ) -> Result<IssuedDevice> {
-        validate_token_format(code).map_err(|_| HubError::Auth("invalid pairing code format"))?;
+        match self.try_redeem_pairing_code(code, dev_id, name, requested_node_id, now_ms) {
+            Ok(issued) => Ok(issued),
+            Err(err) => {
+                if !matches!(err, HubError::Sqlite(_)) {
+                    self.record_failed_pairing_attempt(now_ms)?;
+                }
+                Err(err)
+            }
+        }
+    }
+
+    fn try_redeem_pairing_code(
+        &mut self,
+        code: &str,
+        dev_id: &str,
+        name: &str,
+        requested_node_id: &str,
+        now_ms: u64,
+    ) -> Result<IssuedDevice> {
+        let canonical =
+            Zeroizing::new(normalize_pairing_code(code).map_err(|_| HubError::Auth("invalid pairing code format"))?);
         validate_sync_id(dev_id, "device_id")?;
         let req_node = requested_node_id.trim();
         if !req_node.is_empty() {
             validate_sync_id(req_node, "node_id")?;
         }
-        let (now_i, candidate) = (sql_i64(now_ms)?, sha256_digest(code));
-        let rows = query_vec(&self.conn, SQL_ACTIVE_CODES, params![now_i], |r| {
+        let (now_i, max_fail) = (sql_i64(now_ms)?, i64::from(MAX_PAIRING_CODE_FAILED_ATTEMPTS));
+        let candidate = sha256_digest(&canonical);
+        let rows = query_vec(&self.conn, SQL_ACTIVE_CODES, params![now_i, max_fail], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, Vec<u8>>(1)?,
@@ -223,13 +260,28 @@ impl HubStore {
         let effective_node_id = resolve_pairing_node_id(role, &code_node_id, req_node)?;
         let tx = self.imm_tx()?;
         check_node_id_available_tx(&tx, &effective_node_id, dev_id)?;
-        let upd = "UPDATE pairing_codes SET redeemed_at_ms = ?1, redeemed_device_id = ?2 WHERE code_id = ?3 AND redeemed_at_ms IS NULL AND expires_at_ms >= ?1";
-        if tx.execute(upd, params![now_i, dev_id, code_id])? != 1 {
+        let upd = "UPDATE pairing_codes SET redeemed_at_ms = ?1, redeemed_device_id = ?2 WHERE code_id = ?3 AND redeemed_at_ms IS NULL AND expires_at_ms > ?1 AND failed_attempts < ?4";
+        if tx.execute(upd, params![now_i, dev_id, code_id, max_fail])? != 1 {
             return Err(HubError::Auth("pairing code already redeemed"));
         }
         let issued = insert_new_device_tx(&tx, dev_id, name, role, &effective_node_id, now_ms, now_i)?;
         tx.commit()?;
         Ok(issued)
+    }
+
+    pub(crate) fn record_failed_pairing_attempt(&mut self, now_ms: u64) -> Result {
+        let (now_i, max_fail) = (sql_i64(now_ms)?, i64::from(MAX_PAIRING_CODE_FAILED_ATTEMPTS));
+        let tx = self.imm_tx()?;
+        tx.execute(
+            "UPDATE pairing_codes SET failed_attempts = failed_attempts + 1 WHERE redeemed_at_ms IS NULL AND expires_at_ms > ?1",
+            params![now_i],
+        )?;
+        tx.execute(
+            "UPDATE pairing_codes SET expires_at_ms = ?1 WHERE redeemed_at_ms IS NULL AND expires_at_ms > ?1 AND failed_attempts >= ?2",
+            params![now_i, max_fail],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// # Errors
@@ -372,28 +424,18 @@ fn verify_request(
 ) -> Result<(DeviceInfo, Option<Zeroizing<String>>)> {
     let h = req.headers();
     let res = if h.contains_key("Authorization") && h.contains_key(PAIRING_CODE_HEADER) {
+        store.record_failed_pairing_attempt(now_ms)?;
         Err(HubError::Auth("ambiguous authentication headers"))
-    } else if let Some(auth_hdr) = h.get("Authorization").and_then(|v| v.to_str().ok()) {
-        extract_bearer_token(auth_hdr)
+    } else if let Some(auth_hdr) = h.get("Authorization") {
+        auth_hdr
+            .to_str()
+            .ok()
+            .and_then(extract_bearer_token)
             .ok_or(HubError::Auth("malformed Authorization header"))
             .and_then(|tok| store.authenticate_bearer(tok))
             .map(|info| (info, None))
-    } else if let Some(code) = h.get(PAIRING_CODE_HEADER).and_then(|v| v.to_str().ok()) {
-        let dev_id = h
-            .get(DEVICE_ID_HEADER)
-            .and_then(|v| v.to_str().ok())
-            .ok_or(HubError::Auth("missing device id"))?;
-        let name = h
-            .get(DEVICE_NAME_HEADER)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("Paired Peer");
-        let req_node = match h.get(NODE_ID_HEADER) {
-            Some(v) => v.to_str().map_err(|_| HubError::Auth("invalid node id header"))?.trim(),
-            None => "",
-        };
-        store
-            .redeem_pairing_code_with_node(code.trim(), dev_id.trim(), name, req_node, now_ms)
-            .map(|d| (d.info, Some(d.bearer_token)))
+    } else if let Some(code_val) = h.get(PAIRING_CODE_HEADER) {
+        redeem_pairing_header(store, h, code_val, now_ms)
     } else {
         Err(HubError::Auth("missing authentication header"))
     };
@@ -401,6 +443,39 @@ fn verify_request(
         return Err(HubError::RateLimited);
     }
     res
+}
+
+fn redeem_pairing_header(
+    store: &mut HubStore,
+    h: &tungstenite::http::HeaderMap,
+    code_val: &HeaderValue,
+    now_ms: u64,
+) -> Result<(DeviceInfo, Option<Zeroizing<String>>)> {
+    let Ok(code) = code_val.to_str() else {
+        store.record_failed_pairing_attempt(now_ms)?;
+        return Err(HubError::Auth("invalid pairing code header"));
+    };
+    let Some(dev_id) = h.get(DEVICE_ID_HEADER).and_then(|v| v.to_str().ok()) else {
+        store.record_failed_pairing_attempt(now_ms)?;
+        return Err(HubError::Auth("missing device id"));
+    };
+    let name = h
+        .get(DEVICE_NAME_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("Paired Peer");
+    let req_node = match h.get(NODE_ID_HEADER) {
+        Some(v) => {
+            let Ok(s) = v.to_str() else {
+                store.record_failed_pairing_attempt(now_ms)?;
+                return Err(HubError::Auth("invalid node id header"));
+            };
+            s.trim()
+        }
+        None => "",
+    };
+    store
+        .redeem_pairing_code_with_node(code.trim(), dev_id.trim(), name, req_node, now_ms)
+        .map(|d| (d.info, Some(d.bearer_token)))
 }
 
 pub(crate) struct UpgradeCallback<'a> {

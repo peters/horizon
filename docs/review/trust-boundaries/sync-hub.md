@@ -32,9 +32,18 @@ candidate, and WebSocket frame from a network peer is untrusted input.
 - **SQLite stores only SHA-256 digests, never plaintext tokens or codes.**
   `HubStore::issue_device` and `HubStore::create_pairing_code` store only the
   32-byte `sha256_digest` in `devices.token_sha256` and
-  `pairing_codes.code_sha256`. `HubStore::authenticate_bearer` and
+  `pairing_codes.code_sha256`. `HubStore::create_pairing_code` reads 5 random
+  bytes from the OS CSPRNG, formats the `XXXX-XXXX` short code, and hashes only
+  the normalized 8-character code. `HubStore::authenticate_bearer` and
   `HubStore::redeem_pairing_code_with_node` compare digests in constant time
-  with `digest_matches`. Active devices cap at `MAX_REGISTERED_DEVICES` (`128`),
+  with `digest_matches`. `HubStore::redeem_pairing_code_with_node` normalizes
+  the input with `normalize_pairing_code` so lowercase and hyphenless short
+  codes match the stored digest. `HubStore::open` adds
+  `failed_attempts INTEGER NOT NULL DEFAULT 0` to `pairing_codes` when a legacy
+  store does not have that column. Each failed pairing upgrade or redemption
+  increments `failed_attempts` on active unredeemed codes and expires any code
+  at `MAX_PAIRING_CODE_FAILED_ATTEMPTS` (`20`). Active devices cap at
+  `MAX_REGISTERED_DEVICES` (`128`),
   and active pairing codes cap at `MAX_ACTIVE_PAIRING_CODES` (`32`) with TTL
   bounds `DEFAULT_PAIRING_TTL_MS` (`600_000` ms) and `MAX_PAIRING_TTL_MS`
   (`3_600_000` ms). Each pairing code is single-use and refuses duplicate
@@ -46,10 +55,10 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   that `node_id`. If the pairing code already specifies a non-empty `node_id`,
   redemption enforces it and rejects any mismatched `X-Horizon-Node-Id`.
   `DeviceRole::ViewAndApprove` pairing codes reject any non-empty
-  `X-Horizon-Node-Id`. A failed `X-Horizon-Node-Id` check rolls back the
-  immediate transaction and does not consume the pairing code. Outbound token
-  headers set `set_sensitive(true)`, and `recordable_log_target` filters
-  `tungstenite` log targets.
+  `X-Horizon-Node-Id`. A failed `X-Horizon-Node-Id` check rolls back device
+  insertion, keeps the code unredeemed below 20 attempts, and records one failed
+  attempt. Outbound token headers set `set_sensitive(true)`, and
+  `recordable_log_target` filters `tungstenite` log targets.
 - **Revocation disconnects only the revoked device.** `HubStore::revoke_device`
   and `HubHandle::revoke_device` set `revoked_at_ms`, mark owned nodes offline,
   disconnect live sockets of that `device_id` (both publisher and subscriber
@@ -154,8 +163,8 @@ code candidate on the home listeners is untrusted input.
   The hub accepts the code with or without a hyphen, in upper case or lower
   case, for one use within 10 minutes. SQLite stores only the SHA-256 digest of
   the standard form and never stores the plaintext code. After 20 failed
-  attempts with a pairing code, the hub cancels each active pairing code at
-  once.
+  attempts with a pairing code (`MAX_PAIRING_CODE_FAILED_ATTEMPTS`), the hub
+  cancels each active pairing code at once.
 - **Discovery probes stay separate from authentication.** The hub answers a
   discovery probe without credentials and sends only bounded fields for the home
   name and readiness. A probe reply never contains tokens, pairing codes,
