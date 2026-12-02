@@ -71,9 +71,9 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
    Result: Transient mirror panels render the live ANSI color output and live mirrored browser frames from `studio-box` and display the green `On studio-box` chip in their titlebar without spawning a local shell or local Chromium process. Mirrored browser panels hide the local engine picker, forward pointer, scroll, keyboard, and URL navigation actions to `studio-box`, and send zero `BrowserWatch` targets when scrolled off-screen.
 
-2. In the viewer's `browser_host` settings, set `ssh_target` and `profile` to the same values as the publisher's remote browser host (`BrowserHostRef`), then inspect the reconciled panel.
+2. In the viewer's `browser_host` settings, set `ssh_target` and `profile` to the same values as the publisher's remote browser host (`BrowserHostRef`). Inspect the reconciled panel while `studio-box` is online, then stop `studio-box` and inspect a newly reconciled panel.
 
-   Result: Horizon opens a page on that locally configured browser host over SSH without streaming frames through `horizon-hub`, shows no Sync mirror status, and keeps the panel out of terminal `SetSubscription` slots. When `ssh_target` or `profile` does not match, Horizon falls back to a synced frame mirror with no SSH connection.
+   Result: While `studio-box` is online (holding `PANEL_ACTOR` on that browser host), Horizon keeps the panel in Mode B (`synced_mirror`) so it does not collide with the publisher's live page. When `studio-box` is offline and `ssh_target` and `profile` match, Horizon opens a page on that locally configured browser host over SSH without streaming frames through `horizon-hub`, keeps the panel out of terminal `SetSubscription` slots, and falls back to a synced frame mirror if the remote browser host refuses or ends the session or if `studio-box` reconnects. When `ssh_target` or `profile` does not match, Horizon always uses a synced frame mirror with no SSH connection.
 
 ### 6.4 `SYNC-UI-04` — Offline node transition and cached output retention
 
