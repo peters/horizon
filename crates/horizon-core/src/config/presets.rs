@@ -64,13 +64,17 @@ pub(crate) fn default_opencode_preset() -> PresetConfig {
     }
 }
 
+/// Single Agy preset. `--mode auto` auto-approves workspace file edits and
+/// sandboxed terminal commands while evaluating out-of-sandbox commands
+/// automatically; safer than `--dangerously-skip-permissions` and the right
+/// default for hands-off use. Menu launches always start a fresh session.
 pub(crate) fn default_agy_preset() -> PresetConfig {
     PresetConfig {
         name: "Agy".to_string(),
         alias: Some("ag".to_string()),
         kind: PanelKind::Agy,
         command: None,
-        args: Vec::new(),
+        args: vec!["--mode".to_string(), "auto".to_string()],
         resume: PanelResume::Fresh,
         ssh_connection: None,
     }

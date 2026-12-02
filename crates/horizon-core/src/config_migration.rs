@@ -1,13 +1,14 @@
 use crate::config::{
-    Config, PresetConfig, SyncConfig, default_claude_preset, default_codex_preset, default_kilo_preset,
-    default_opencode_preset, insert_missing_agy_presets, insert_missing_browser_preset, insert_missing_grok_presets,
-    insert_missing_kilo_presets, insert_missing_opencode_presets, insert_missing_pi_presets, migrate_agy_presets,
+    Config, PresetConfig, SyncConfig, default_agy_preset, default_claude_preset, default_codex_preset,
+    default_kilo_preset, default_opencode_preset, insert_missing_agy_presets, insert_missing_browser_preset,
+    insert_missing_grok_presets, insert_missing_kilo_presets, insert_missing_opencode_presets,
+    insert_missing_pi_presets, migrate_agy_presets,
 };
 use crate::error::{Error, Result};
 use crate::panel::{PanelKind, PanelResume};
 use crate::shortcuts::ShortcutBinding;
 
-pub const CURRENT_CONFIG_VERSION: u32 = 14;
+pub const CURRENT_CONFIG_VERSION: u32 = 15;
 
 /// Run any pending migrations on `config` and write back to disk.
 ///
@@ -46,6 +47,7 @@ pub fn migrate_in_memory(config: &mut Config) -> Result<bool> {
             11 => migrate_v11_to_v12(config),
             12 => migrate_v12_to_v13(config),
             13 => migrate_v13_to_v14(config),
+            14 => migrate_v14_to_v15(config),
             _ => {
                 return Err(Error::Config(format!(
                     "unknown config version {version}, expected 1..={CURRENT_CONFIG_VERSION}"
@@ -179,6 +181,29 @@ fn migrate_v13_to_v14(config: &mut Config) {
     if config.sync == v13_default {
         config.sync.enabled = true;
     }
+}
+
+/// v14 -> v15: default untouched `Agy` presets to `--mode auto` so they match
+/// the hands-off default used by `Claude Code` (`--permission-mode auto`).
+/// Customized `Agy` presets (custom args, command, name, alias, resume mode,
+/// or SSH connection) stay unchanged.
+fn migrate_v14_to_v15(config: &mut Config) {
+    let default_args = default_agy_preset().args;
+    for preset in &mut config.presets {
+        if matches_default_v14_agy(preset) {
+            preset.args.clone_from(&default_args);
+        }
+    }
+}
+
+fn matches_default_v14_agy(preset: &PresetConfig) -> bool {
+    preset.name == "Agy"
+        && matches!(preset.alias.as_deref(), Some("ag") | None)
+        && preset.kind == PanelKind::Agy
+        && preset.command.is_none()
+        && preset.args.is_empty()
+        && preset.resume == PanelResume::Fresh
+        && preset.ssh_connection.is_none()
 }
 
 /// Remove every preset matching `should_remove`, then insert `replacement()`
@@ -1076,7 +1101,7 @@ presets:
         assert_eq!(agy.name, "Agy");
         assert_eq!(agy.alias.as_deref(), Some("ag"));
         assert_eq!(agy.resume, PanelResume::Fresh);
-        assert!(agy.args.is_empty());
+        assert_eq!(agy.args, vec!["--mode".to_string(), "auto".to_string()]);
     }
 
     #[test]
@@ -1189,6 +1214,7 @@ presets:
         assert_eq!(agy.name, "Agy");
         assert_eq!(agy.alias, None);
         assert_eq!(agy.resume, PanelResume::Fresh);
+        assert_eq!(agy.args, vec!["--mode".to_string(), "auto".to_string()]);
     }
 
     #[test]
@@ -1279,5 +1305,103 @@ presets:
         assert_eq!(reloaded_paused.version, CURRENT_CONFIG_VERSION);
         assert!(!reloaded_paused.sync.enabled);
         assert_eq!(reloaded_paused.sync.hub_url, "ws://127.0.0.1:8787/sync");
+    }
+
+    #[test]
+    fn v14_to_v15_adds_auto_mode_to_untouched_agy_and_preserves_custom_or_opt_out() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.yaml");
+        let mut v14 = Config {
+            version: 14,
+            ..Config::default()
+        };
+        let agy = v14
+            .presets
+            .iter_mut()
+            .find(|preset| preset.kind == PanelKind::Agy)
+            .expect("default agy preset");
+        agy.args.clear();
+        Config::save(&path, &v14).expect("save v14 store");
+
+        let upgraded = Config::load(Some(&path)).expect("load and migrate v14 store");
+        assert_eq!(upgraded.version, CURRENT_CONFIG_VERSION);
+        let upgraded_agy = upgraded
+            .presets
+            .iter()
+            .find(|preset| preset.kind == PanelKind::Agy)
+            .expect("upgraded agy preset");
+        assert_eq!(upgraded_agy.args, vec!["--mode".to_string(), "auto".to_string()]);
+        let persisted = crate::config_store::ConfigStore::resolve(&path)
+            .load()
+            .expect("open store")
+            .expect("persisted store");
+        assert_eq!(persisted.config.version, CURRENT_CONFIG_VERSION);
+        let persisted_agy = persisted
+            .config
+            .presets
+            .iter()
+            .find(|preset| preset.kind == PanelKind::Agy)
+            .expect("persisted agy preset");
+        assert_eq!(persisted_agy.args, vec!["--mode".to_string(), "auto".to_string()]);
+
+        let mut v15_opt_out = upgraded;
+        let opt_out_agy = v15_opt_out
+            .presets
+            .iter_mut()
+            .find(|preset| preset.kind == PanelKind::Agy)
+            .expect("v15 agy preset");
+        opt_out_agy.args.clear();
+        Config::save(&path, &v15_opt_out).expect("save v15 opt-out");
+        let reloaded_v15 = Config::load(Some(&path)).expect("reload v15 store");
+        assert_eq!(reloaded_v15.version, CURRENT_CONFIG_VERSION);
+        let reloaded_agy = reloaded_v15
+            .presets
+            .iter()
+            .find(|preset| preset.kind == PanelKind::Agy)
+            .expect("reloaded agy preset");
+        assert!(reloaded_agy.args.is_empty());
+
+        let yaml = "\
+version: 14
+presets:
+  - name: Agy
+    kind: agy
+    resume: fresh
+  - name: Agy
+    alias: ag
+    kind: agy
+    args:
+      - --mode
+      - plan
+    resume: fresh
+  - name: Agy
+    alias: ag
+    kind: agy
+    command: /usr/local/bin/agy
+    resume: fresh
+  - name: Custom Agy
+    alias: ag
+    kind: agy
+    resume: fresh
+  - name: Agy
+    alias: custom-ag
+    kind: agy
+    resume: fresh
+  - name: Agy
+    alias: ag
+    kind: agy
+    resume: last
+";
+        let mut custom: Config = serde_yaml::from_str(yaml).expect("should deserialize");
+        let migrated = migrate_in_memory(&mut custom).expect("v14 -> v15 migration");
+        assert!(migrated);
+        assert_eq!(custom.version, CURRENT_CONFIG_VERSION);
+        assert_eq!(custom.presets[0].alias, None);
+        assert_eq!(custom.presets[0].args, vec!["--mode".to_string(), "auto".to_string()]);
+        assert_eq!(custom.presets[1].args, vec!["--mode".to_string(), "plan".to_string()]);
+        assert!(custom.presets[2].args.is_empty());
+        assert!(custom.presets[3].args.is_empty());
+        assert!(custom.presets[4].args.is_empty());
+        assert!(custom.presets[5].args.is_empty());
     }
 }

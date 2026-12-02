@@ -21,7 +21,7 @@ pub use browser_host::{BrowserHostConfig, browser_host, browser_mcp_args, config
 pub use presets::PresetConfig;
 use presets::default_presets;
 pub(crate) use presets::{
-    default_claude_preset, default_codex_preset, default_kilo_preset, default_opencode_preset,
+    default_agy_preset, default_claude_preset, default_codex_preset, default_kilo_preset, default_opencode_preset,
     insert_missing_agy_presets, insert_missing_browser_preset, insert_missing_grok_presets,
     insert_missing_kilo_presets, insert_missing_opencode_presets, insert_missing_pi_presets, migrate_agy_presets,
 };
@@ -1232,7 +1232,7 @@ workspaces:
         assert_eq!(agy_presets[0].name, "Agy");
         assert_eq!(agy_presets[0].alias.as_deref(), Some("ag"));
         assert_eq!(agy_presets[0].command, None);
-        assert!(agy_presets[0].args.is_empty());
+        assert_eq!(agy_presets[0].args, vec!["--mode".to_string(), "auto".to_string()]);
         assert_eq!(agy_presets[0].resume, super::PanelResume::Fresh);
     }
 
