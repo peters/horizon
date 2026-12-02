@@ -82,14 +82,24 @@ impl ObservedKeyboardInputs {
     pub(crate) fn take_frame_key_events(&self, raw_input: &RawInput) -> Vec<FrameKeyEvent> {
         let mut observed = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let has_egui_keyboard = raw_input.events.iter().any(EventClassifier::is_keyboard_output);
-        let has_functional_only = observed
-            .iter()
-            .any(|event| matches!(event.kind, KeyboardOutputKind::FunctionalOnly(_)));
-        if !has_egui_keyboard && !has_functional_only {
+        if has_egui_keyboard {
+            return align_observed_keyboard_events(&raw_input.events, std::mem::take(&mut *observed));
+        }
+
+        if !raw_input.focused {
             return Vec::new();
         }
 
-        align_observed_keyboard_events(&raw_input.events, std::mem::take(&mut *observed))
+        let mut frame_key_events = Vec::new();
+        while observed
+            .front()
+            .is_some_and(|candidate| matches!(candidate.kind, KeyboardOutputKind::FunctionalOnly(_)))
+        {
+            if let Some(observed_event) = observed.pop_front() {
+                frame_key_events.push(FrameKeyEvent::from_observed(observed_event));
+            }
+        }
+        frame_key_events
     }
 }
 
@@ -840,5 +850,63 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .len();
         assert_eq!(remaining, 1);
+    }
+
+    #[test]
+    fn unfocused_viewport_does_not_drain_functional_only_or_key_events() {
+        let observed = super::ObservedKeyboardInputs::default();
+        {
+            let mut queue = observed.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            queue.push_back(observed_key(
+                KeyboardOutputKind::FunctionalOnly(KittyFunctionalKey::MediaPlay),
+                Key::Escape,
+                None,
+                true,
+                Modifiers::NONE,
+                None,
+            ));
+            queue.push_back(observed_key(
+                KeyboardOutputKind::Key,
+                Key::A,
+                Some(Key::A),
+                true,
+                Modifiers::NONE,
+                Some("a"),
+            ));
+        }
+
+        let unfocused = RawInput {
+            focused: false,
+            ..RawInput::default()
+        };
+        assert!(observed.take_frame_key_events(&unfocused).is_empty());
+        assert_eq!(
+            observed
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len(),
+            2
+        );
+
+        let focused = RawInput {
+            focused: true,
+            ..RawInput::default()
+        };
+        let taken = observed.take_frame_key_events(&focused);
+        assert_eq!(taken.len(), 1);
+        assert_eq!(
+            taken[0].kind,
+            KeyboardOutputKind::FunctionalOnly(KittyFunctionalKey::MediaPlay)
+        );
+        assert_eq!(
+            observed
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len(),
+            1,
+            "trailing Key observation must stay queued for its matching egui Event::Key"
+        );
     }
 }

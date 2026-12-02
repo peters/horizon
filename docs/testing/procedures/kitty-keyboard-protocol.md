@@ -48,7 +48,7 @@ This procedure proves that Horizon encodes Kitty keyboard protocol sequences cor
 1. Inside the Shell panel, enable Kitty keyboard disambiguation and inspect raw bytes:
 
    ```bash
-   printf '\033[>1u'; stty raw -echo; od -An -tx1 -N 16; stty sane; printf '\033[<u\n'
+   printf '\033[>1u'; stty raw -echo; od -An -tx1 -N 27; stty sane; printf '\033[<u\n'
    ```
 
    Result: The terminal waits for raw key input.
