@@ -102,7 +102,23 @@ pub(crate) fn handle_terminal_keyboard_input(
                     }
                 }
             }
-            _ => {}
+            _ => {
+                if let Some((functional_key, pressed, repeat, modifiers, extra_modifiers)) =
+                    event.standalone_functional_key()
+                {
+                    let emission = forwarder.on_standalone_functional_key(
+                        functional_key,
+                        pressed,
+                        repeat,
+                        modifiers,
+                        extra_modifiers,
+                        mode,
+                    );
+                    if !emission.bytes.is_empty() {
+                        terminal.write_input(&emission.bytes);
+                    }
+                }
+            }
         }
     }
 
@@ -210,6 +226,26 @@ impl KeyboardInputForwarder {
         InputEmission::raw_text(text)
     }
 
+    fn on_standalone_functional_key(
+        &mut self,
+        functional_key: input::KittyFunctionalKey,
+        pressed: bool,
+        repeat: bool,
+        modifiers: egui::Modifiers,
+        extra_modifiers: input::ExtraModifiers,
+        mode: TermMode,
+    ) -> InputEmission {
+        let context =
+            input::KeyEventContext::new(pressed, repeat, modifiers, mode).with_extra_modifiers(extra_modifiers);
+        let Some(translation) = input::translate_functional_key_event(functional_key, context) else {
+            return InputEmission::default();
+        };
+        if let Some(text) = translation.suppress_text {
+            self.suppressed_text.push_back(text);
+        }
+        InputEmission::pty(translation.bytes)
+    }
+
     fn on_key(&mut self, input_event: &TerminalInputEvent, mode: TermMode) -> InputEmission {
         let egui::Event::Key {
             key,
@@ -223,18 +259,24 @@ impl KeyboardInputForwarder {
             return InputEmission::default();
         };
 
+        let extra_modifiers = input_event.extra_modifiers();
+        let functional_key = input_event.functional_key();
         let key_identity =
-            input::KeyIdentity::new(*key, *physical_key, input_event.key_without_modifiers_text.as_deref());
-        let context = input::KeyEventContext::new(*pressed, *repeat, *modifiers, mode);
+            input::KeyIdentity::new(*key, *physical_key, input_event.key_without_modifiers_text.as_deref())
+                .with_functional_key(functional_key);
+        let context =
+            input::KeyEventContext::new(*pressed, *repeat, *modifiers, mode).with_extra_modifiers(extra_modifiers);
         let mut emission = InputEmission::default();
 
         if let Some(deferred) = self.deferred_text_key.as_mut() {
             if let Some(actual_text) = deferred.synthetic_text.as_deref() {
                 if !pressed && deferred.matches(*key, *physical_key) {
                     if let Some(translation) = input::translate_text_event(
-                        input::KeyIdentity::new(*key, *physical_key, deferred.key_without_modifiers_text.as_deref()),
+                        input::KeyIdentity::new(*key, *physical_key, deferred.key_without_modifiers_text.as_deref())
+                            .with_functional_key(deferred.functional_key),
                         actual_text,
-                        input::KeyEventContext::new(false, *repeat, *modifiers, mode),
+                        input::KeyEventContext::new(false, *repeat, *modifiers, mode)
+                            .with_extra_modifiers(extra_modifiers),
                     ) {
                         emission.bytes.extend_from_slice(&translation.bytes);
                     }
@@ -249,7 +291,7 @@ impl KeyboardInputForwarder {
                 deferred.release_seen = true;
                 deferred.release_translation = input::translate_key_event_with_physical(
                     key_identity,
-                    input::KeyEventContext::new(false, *repeat, *modifiers, mode),
+                    input::KeyEventContext::new(false, *repeat, *modifiers, mode).with_extra_modifiers(extra_modifiers),
                 );
                 return emission;
             } else if !deferred.matches(*key, *physical_key) {
@@ -269,7 +311,9 @@ impl KeyboardInputForwarder {
                     *key,
                     *physical_key,
                     input_event.key_without_modifiers_text.as_deref(),
+                    functional_key,
                     *modifiers,
+                    extra_modifiers,
                     Some(translation),
                 ));
                 return emission;
@@ -287,7 +331,9 @@ impl KeyboardInputForwarder {
                 *key,
                 *physical_key,
                 input_event.key_without_modifiers_text.as_deref(),
+                functional_key,
                 *modifiers,
+                extra_modifiers,
                 None,
             ));
         }
@@ -312,7 +358,9 @@ struct DeferredTextKey {
     key: Key,
     physical_key: Option<Key>,
     key_without_modifiers_text: Option<String>,
+    functional_key: Option<input::KittyFunctionalKey>,
     modifiers: egui::Modifiers,
+    extra_modifiers: input::ExtraModifiers,
     press_translation: Option<input::KeyTranslation>,
     release_translation: Option<input::KeyTranslation>,
     release_seen: bool,
@@ -324,14 +372,18 @@ impl DeferredTextKey {
         key: Key,
         physical_key: Option<Key>,
         key_without_modifiers_text: Option<&str>,
+        functional_key: Option<input::KittyFunctionalKey>,
         modifiers: egui::Modifiers,
+        extra_modifiers: input::ExtraModifiers,
         press_translation: Option<input::KeyTranslation>,
     ) -> Self {
         Self {
             key,
             physical_key,
             key_without_modifiers_text: key_without_modifiers_text.map(ToOwned::to_owned),
+            functional_key,
             modifiers,
+            extra_modifiers,
             press_translation,
             release_translation: None,
             release_seen: false,
@@ -354,16 +406,19 @@ impl DeferredTextKey {
         }
 
         if let Some(translation) = input::translate_text_event(
-            input::KeyIdentity::new(self.key, self.physical_key, self.key_without_modifiers_text.as_deref()),
+            input::KeyIdentity::new(self.key, self.physical_key, self.key_without_modifiers_text.as_deref())
+                .with_functional_key(self.functional_key),
             text,
-            input::KeyEventContext::new(true, false, self.modifiers, mode),
+            input::KeyEventContext::new(true, false, self.modifiers, mode).with_extra_modifiers(self.extra_modifiers),
         ) {
             let mut bytes = translation.bytes;
             if self.release_seen
                 && let Some(release) = input::translate_text_event(
-                    input::KeyIdentity::new(self.key, self.physical_key, self.key_without_modifiers_text.as_deref()),
+                    input::KeyIdentity::new(self.key, self.physical_key, self.key_without_modifiers_text.as_deref())
+                        .with_functional_key(self.functional_key),
                     text,
-                    input::KeyEventContext::new(false, false, self.modifiers, mode),
+                    input::KeyEventContext::new(false, false, self.modifiers, mode)
+                        .with_extra_modifiers(self.extra_modifiers),
                 )
             {
                 bytes.extend_from_slice(&release.bytes);
