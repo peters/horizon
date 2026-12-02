@@ -535,10 +535,9 @@ pub(crate) async fn dispatch_browser_profile_for_at(
         return Ok(BrowserProfileOutcome::failed(op_name, "invalid_input", reason, false));
     }
 
-    let profile_root = root.map_or_else(
-        || profile::default_profile_root(&horizon_core::HorizonHome::resolve()),
-        |dir| profile::default_profile_root(&horizon_core::HorizonHome::from_root(dir.to_path_buf())),
-    );
+    let home = root.map_or_else(horizon_core::HorizonHome::resolve, |dir| {
+        horizon_core::HorizonHome::from_root(dir.to_path_buf())
+    });
 
     let (actor, host) = match caller.resolve_at(root) {
         Ok(resolved) => resolved,
@@ -552,6 +551,7 @@ pub(crate) async fn dispatch_browser_profile_for_at(
         }
         Err(CallerResolutionError::NoRunningHost) => {
             return tokio::task::spawn_blocking(move || {
+                let profile_root = effective_profile_root_for_home(&home);
                 profile::execute_profile_operation(
                     &profile_root,
                     &operation,
@@ -573,6 +573,7 @@ pub(crate) async fn dispatch_browser_profile_for_at(
                 ));
             }
             return tokio::task::spawn_blocking(move || {
+                let profile_root = effective_profile_root_for_home(&home);
                 profile::execute_profile_operation(
                     &profile_root,
                     &operation,
@@ -622,6 +623,16 @@ pub(crate) async fn dispatch_browser_profile_for_at(
 struct PendingBrowserProfileRequest {
     root: Option<std::path::PathBuf>,
     request: profile::Request,
+}
+
+fn effective_profile_root_for_home(home: &horizon_core::HorizonHome) -> std::path::PathBuf {
+    let default_root = profile::default_profile_root(home);
+    let browser = horizon_core::Config::read(&home.config_path())
+        .ok()
+        .flatten()
+        .map(|config| config.browser)
+        .unwrap_or_default();
+    browser.effective_profile_root(&default_root)
 }
 
 impl PendingBrowserProfileRequest {
@@ -1135,5 +1146,56 @@ mod tests {
         assert!(deleted.ok && deleted.live_host_notified);
         assert!(!p_dir.exists());
         drop(lease_one);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn offline_browser_profile_respects_configured_profile_root() {
+        let root = tempfile::tempdir().expect("isolated root");
+        let custom_root = root.path().join("custom-profiles");
+        let home = horizon_core::HorizonHome::from_root(root.path().to_path_buf());
+        let mut config = horizon_core::Config::default();
+        config.browser.profile_root = Some(custom_root.clone());
+        horizon_core::Config::save(&home.config_path(), &config).expect("save config");
+
+        let p_dir = config
+            .browser
+            .panel_profile_dir_with_default_root("custom-p1", &profile::default_profile_root(&home));
+        std::fs::create_dir_all(p_dir.join("chromium")).expect("chromium dir");
+        std::fs::write(p_dir.join("chromium/Cookies"), b"custom-cookie").expect("cookies");
+
+        let caller = McpCallerIdentity::from_env_values(None, None, None, "profcust");
+        let listed = dispatch_browser_profile_for_at(
+            Some(root.path()),
+            &caller,
+            BrowserProfileOperation::List,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("list");
+        assert!(listed.ok && !listed.live_host_notified);
+        assert_eq!(
+            listed
+                .profiles
+                .as_ref()
+                .map(|p| p.iter().map(|e| e.profile_id.as_str()).collect::<Vec<_>>()),
+            Some(vec!["custom-p1"])
+        );
+
+        let cleared = dispatch_browser_profile_for_at(
+            Some(root.path()),
+            &caller,
+            BrowserProfileOperation::Clear {
+                profile_id: "custom-p1".into(),
+                backend: None,
+            },
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("clear");
+        assert!(cleared.ok);
+        assert!(p_dir.is_dir() && !p_dir.join("chromium").exists());
     }
 }

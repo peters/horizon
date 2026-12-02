@@ -376,6 +376,11 @@ impl BrowserPanelState {
     fn start_session(&mut self, initial_url: Option<String>, remote: Option<RemoteSessionRequest>) {
         let browser = self.config.clone();
         let home = crate::horizon_home::HorizonHome::resolve();
+        if remote.is_none() {
+            let profile_id = self.shared_profile_id().unwrap_or(&self.panel_local_id);
+            let profile_dir = profile_dir_for_home(&browser, &home, profile_id);
+            manifest::profile::wait_for_profile_mutation(&profile_dir);
+        }
         let capture_directory = self.capture_directory(&home);
         self.frame_slot.file_chooser().register_consumer();
         let session_config = session::BrowserSessionConfig {

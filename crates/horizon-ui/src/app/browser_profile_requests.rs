@@ -161,10 +161,14 @@ impl HorizonApp {
         let active_dirs = profile::active_profile_dirs_for_board(&self.board, &home, &self.template_config.browser);
         let pending_cleanup = self.board.has_pending_browser_cleanup();
         let operation = item.request.operation.clone();
+        let mutation_guard = profile::reserve_profile_mutation(&profile_root, &operation);
 
         self.browser_profile_claim.async_ops += 1;
         self.browser_create_host.io.then(
-            move || profile::execute_profile_operation(&profile_root, &operation, &active_dirs, pending_cleanup, true),
+            move || {
+                let _guard = mutation_guard;
+                profile::execute_profile_operation(&profile_root, &operation, &active_dirs, pending_cleanup, true)
+            },
             move |app, result| {
                 app.browser_profile_claim.async_ops -= 1;
                 let op = item.request.operation.operation_name();

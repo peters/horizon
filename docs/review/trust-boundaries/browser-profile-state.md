@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/browser/manifest/profile.rs,crates/horizon-ui/src/app/browser_profile_requests.rs"
+applyTo: "crates/horizon-core/src/browser/manifest/profile.rs,crates/horizon-core/src/browser/manifest/profile/**,crates/horizon-ui/src/app/browser_profile_requests.rs"
 ---
 
 # Trust boundary of browser profile session-state control
