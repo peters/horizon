@@ -113,10 +113,29 @@ a key press on the focused element, a page scroll, a navigation, a viewport.
 - The panel toolbar shows disabled **Fit** because the host bridge carries no
   zoom command. Zoom-modifier wheels over the body stay consumed locally and
   send no coordinates to the host.
-- A dropped local file, a video capture, a page zoom (`SetZoom`), a handoff and
-  the native select are refused with `remote_host_command_unsupported`. The
-  panel stages no file on the remote machine, so no copy of a local file leaves
-  this computer through the channel of a panel.
+- A dropped local file onto the page (`DropFiles`), a video capture, a page zoom
+  (`SetZoom`), a handoff and the native select are refused with
+  `remote_host_command_unsupported`.
+- A manual file choice (clicking a visible `<input type="file">` on the page or
+  clicking **Upload** in the panel toolbar) queries `input[type=file]` over the
+  MCP channel and opens Horizon's local file chooser modal via
+  `frame_slot.file_chooser().relay_open(...)`. Page code never supplies local
+  paths and never sees local host paths; only files explicitly confirmed by the
+  person in Horizon's modal leave this computer.
+- Before any byte leaves this computer, the pump thread (never the UI thread)
+  verifies that each chosen path is a regular file (never a directory, FIFO,
+  socket or device), respects the input's `multiple` and non-truncated `accept`
+  policy, and stays within the 32-file and 512 MiB per-file and total staging
+  limits.
+- Confirmed files are streamed over SSH into a fresh `0700` directory
+  `<remote_root>/browser-staging/panel-<pid>-<count>-<nanos>/<index>/<safe_name>`,
+  where the directory name uses no untrusted page text or filename and
+  `<safe_name>` sanitizes characters to ASCII alphanumerics, `.`, `-`, `_`
+  (capped at 120 characters, mapping `.`/`..`/empty to `file`).
+- After `browser_act` `set_files` returns — whether it succeeds, is refused by
+  the host, or fails on transport — and on any mid-stage failure, the panel
+  immediately removes the remote staging directory. Navigation or channel stop
+  closes any open chooser so a stale element ref is never reused.
 
 ## What the panel does not protect
 
@@ -138,6 +157,10 @@ a key press on the focused element, a page scroll, a navigation, a viewport.
   user that untrusted processes can not become.
 - The frames of the identity of the host are not authenticated beyond the SSH
   transport. A compromised remote machine can send any PNG as a frame.
+- A staged upload file is readable by the remote operating-system user for the
+  duration of the `set_files` call. A hard crash or lost SSH connection during
+  the call can leave one staging folder behind containing only files the person
+  confirmed in Horizon's file chooser.
 
 ## Lifecycle that a review must keep
 

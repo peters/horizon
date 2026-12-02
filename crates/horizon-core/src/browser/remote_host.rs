@@ -30,9 +30,12 @@
 //! typed state that the panel draws, so the window keeps painting.
 
 mod client;
+mod file_chooser;
 mod input;
 mod view;
 
+#[cfg(test)]
+mod file_chooser_tests;
 #[cfg(test)]
 mod tests;
 
@@ -213,6 +216,13 @@ impl HostChannel for SshChannel {
         let input = self.0.take_input()?;
         let output = self.0.take_output()?;
         Some((Box::new(input), Box::new(io::BufReader::new(output))))
+    }
+
+    fn take_stager(&mut self) -> Option<Box<dyn file_chooser::HostStager>> {
+        Some(Box::new(file_chooser::SshStager::new(
+            self.0.target().to_string(),
+            self.0.root().to_path_buf(),
+        )))
     }
 
     fn stop(&mut self) {
@@ -410,6 +420,17 @@ impl BrowserPanelState {
             profile: host.profile,
             failure: None,
         });
+    }
+
+    /// Ask the remote host panel to query its page for a file input and open
+    /// Horizon's local file chooser modal. Returns `false` for local panels or
+    /// when the channel is not accepting commands.
+    #[must_use]
+    pub fn request_remote_host_file_chooser(&self) -> bool {
+        self.remote_host
+            .as_ref()
+            .and_then(|host| host.view.as_ref())
+            .is_some_and(HostView::request_file_chooser)
     }
 
     pub(super) fn send_remote_host(&self, command: BrowserCommand) -> bool {
