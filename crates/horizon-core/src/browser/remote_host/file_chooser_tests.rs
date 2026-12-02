@@ -43,17 +43,6 @@ impl ChooserScript {
             .map(|(_, args)| args.clone())
             .collect()
     }
-
-    fn wait_for(&self, tool: &str) {
-        let deadline = Instant::now() + DEADLINE;
-        while Instant::now() < deadline {
-            if !self.calls_of(tool).is_empty() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        panic!("the peer was never asked {tool}");
-    }
 }
 
 fn answer(peer: UnixStream, script: &ChooserScript) {
@@ -372,8 +361,9 @@ fn clicking_a_visible_file_input_opens_the_chooser_instead_of_clicking() {
     let stager = FakeStager::new("/srv/state");
     let mut panel = panel_with_stager(&script, stager);
     settled(&mut panel);
-    script.wait_for("browser_query");
 
+    // Navigate and immediately click without waiting for any periodic refresh.
+    assert!(panel.try_send(BrowserCommand::Navigate("https://example.invalid/upload".to_string())));
     assert!(panel.try_send(BrowserCommand::Input(BrowserInput::MouseRelease {
         x: 50.0,
         y: 35.0,
@@ -384,6 +374,10 @@ fn clicking_a_visible_file_input_opens_the_chooser_instead_of_clicking() {
     })));
     let request = wait_for_chooser_open(&mut panel);
     assert!(request.relayed);
+    assert!(
+        !script.calls_of("browser_query").is_empty(),
+        "clicking queries live file inputs on demand"
+    );
     assert!(
         script
             .calls_of("browser_act")

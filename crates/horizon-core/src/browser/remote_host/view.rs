@@ -21,7 +21,7 @@ use browserctl_core::{
 };
 
 use super::client::{ClientError, McpClient};
-use super::file_chooser::{self, ChooserStep, FileInputTarget, HostStager, PendingChooser};
+use super::file_chooser::{self, ChooserStep, HostStager, PendingChooser};
 use super::input::translate;
 use super::{RemoteHostFailure, RemoteHostRefusal};
 
@@ -386,7 +386,6 @@ fn run(
         state: &mut state,
         note: NoteKind::default(),
         pending_chooser,
-        cached_file_inputs: Vec::new(),
     };
     let mut ticks = 0u32;
     while !pump.shared.stop.load(Ordering::Acquire) {
@@ -413,7 +412,6 @@ struct PumpLoop<'a> {
     state: &'a mut HostViewState,
     note: NoteKind,
     pending_chooser: &'a mut Option<PendingChooser>,
-    cached_file_inputs: Vec<FileInputTarget>,
 }
 
 impl PumpLoop<'_> {
@@ -457,7 +455,6 @@ impl PumpLoop<'_> {
             BrowserCommand::Navigate(_) | BrowserCommand::Reload | BrowserCommand::Back | BrowserCommand::Forward
         ) {
             file_chooser::close_chooser(&self.shared.frames, self.pending_chooser);
-            self.cached_file_inputs.clear();
         }
         if self.stager.is_some()
             && let BrowserCommand::Input(BrowserInput::MouseRelease {
@@ -468,7 +465,6 @@ impl PumpLoop<'_> {
                 ..
             }) = command
             && *modifiers == BrowserModifiers::none()
-            && file_chooser::pick_for_point(&self.cached_file_inputs, *x, *y).is_some()
             && self.try_open_clicked_file_chooser(*x, *y)?
         {
             return Ok(());
@@ -529,22 +525,14 @@ impl PumpLoop<'_> {
             apply_panel(self.state, Some(&panel.value));
             if !self.state.url.is_empty() && self.state.url != previous_url {
                 file_chooser::close_chooser(&self.shared.frames, self.pending_chooser);
-                self.cached_file_inputs.clear();
             }
-        }
-        if self.stager.is_some()
-            && (ticks == 1 || ticks.is_multiple_of(STATE_EVERY))
-            && let Ok(inputs) = file_chooser::query_file_inputs(self.client, self.panel_id, CALL_TIMEOUT)
-        {
-            self.cached_file_inputs = inputs;
         }
     }
 
     fn open_default_file_chooser(&mut self) -> Result<(), (RemoteHostFailure, Option<String>)> {
         match file_chooser::query_file_inputs(self.client, self.panel_id, CALL_TIMEOUT) {
             Ok(inputs) => {
-                self.cached_file_inputs = inputs;
-                if let Some(target) = file_chooser::pick_default(&self.cached_file_inputs) {
+                if let Some(target) = file_chooser::pick_default(&inputs) {
                     file_chooser::close_chooser(&self.shared.frames, self.pending_chooser);
                     *self.pending_chooser =
                         Some(file_chooser::open_chooser(&self.shared.frames, target, &self.state.url));
@@ -567,8 +555,7 @@ impl PumpLoop<'_> {
     fn try_open_clicked_file_chooser(&mut self, x: f64, y: f64) -> Result<bool, (RemoteHostFailure, Option<String>)> {
         match file_chooser::query_file_inputs(self.client, self.panel_id, CALL_TIMEOUT) {
             Ok(inputs) => {
-                self.cached_file_inputs = inputs;
-                if let Some(target) = file_chooser::pick_for_point(&self.cached_file_inputs, x, y) {
+                if let Some(target) = file_chooser::pick_for_point(&inputs, x, y) {
                     file_chooser::close_chooser(&self.shared.frames, self.pending_chooser);
                     *self.pending_chooser =
                         Some(file_chooser::open_chooser(&self.shared.frames, target, &self.state.url));
