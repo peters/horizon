@@ -1,4 +1,4 @@
-//! Feature-flagged Sync v2 UI orchestrator, background control worker, and mirror reconciliation.
+//! Sync v2 UI orchestrator, background control worker, and mirror reconciliation.
 
 pub(super) mod ui;
 
@@ -162,23 +162,17 @@ impl SyncController {
         }
     }
 
-    pub(super) fn reconcile(
-        &mut self,
-        cfg: &Config,
-        sum: &SyncBoardSummary,
-        board: &mut Board,
-        wake: &OutputWake,
-    ) -> bool {
+    pub(super) fn reconcile(&mut self, cfg: &Config, sum: &SyncBoardSummary, b: &mut Board, w: &OutputWake) -> bool {
         if self.pub_sub.1.is_none() {
             return false;
         }
-        let mut changed = self.reap_closed(board);
+        let mut changed = self.reap_closed(b);
         let (local_nid, _, _) = cfg.sync.effective_identity();
         let prev_store = (!sum.store_id.is_empty())
             .then(|| self.cursors.3.replace(sum.store_id.clone()))
             .flatten();
         if prev_store.is_some_and(|old| old != sum.store_id) {
-            self.clear_mirrors(board);
+            self.clear_mirrors(b);
             self.dismissed.clear();
         }
         let (mut remote_keys, mut live) = (HashSet::with_capacity(sum.panels.len()), HashSet::new());
@@ -187,7 +181,7 @@ impl SyncController {
             remote_keys.insert(key.clone());
             if ps.node_id != local_nid && !self.dismissed.contains(&key) {
                 live.insert(key);
-                changed |= self.upsert(sum, ps, board, wake);
+                changed |= self.upsert(sum, ps, b, w);
             }
         }
         self.dismissed.retain(|k| remote_keys.contains(k));
@@ -195,12 +189,12 @@ impl SyncController {
         self.panels.retain(|k, &mut (pid, _, _)| {
             live.contains(k) || {
                 origins.remove(&pid);
-                board.close_panel(pid);
+                b.close_panel(pid);
                 changed = true;
                 false
             }
         });
-        changed | prune_ws(&mut self.ws_map, board)
+        changed | prune_ws(&mut self.ws_map, b)
     }
 
     fn upsert(&mut self, sum: &SyncBoardSummary, ps: &SyncPanelSummary, b: &mut Board, w: &OutputWake) -> bool {
@@ -335,10 +329,8 @@ fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> (Ol
     let (nid, did, name) = sc.effective_identity();
     let (has_tok, mut err, mut p_out, mut s_out) = (sub_tok.is_some() || pub_tok.is_some(), None, None, None);
     let fb_pub = (!sc.subscribe_remote).then_some(sub_tok.as_ref()).flatten();
-    if sc.publish_local
-        && sc.device_role() == SyncDeviceRole::Full
-        && let Some(tok) = pub_tok.as_ref().or(fb_pub)
-    {
+    let allow_publish = sc.publish_local && sc.device_role() == SyncDeviceRole::Full;
+    if let Some(tok) = pub_tok.as_ref().or(fb_pub).filter(|_| allow_publish) {
         let env_d = std::env::var("HORIZON_SYNC_NODE_DEVICE_ID").ok();
         let p_dev = env_d.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| did.clone());
         let mut p_cfg = SyncPublisherConfig::new(&url, tok, &p_dev, &nid, &name);
@@ -362,8 +354,9 @@ fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> (Ol
 
 impl HorizonApp {
     pub(super) fn poll_sync(&mut self, ctx: &Context, had_panel_output: bool) -> bool {
-        let enabled = self.template_config.sync.effective_enabled();
-        if !enabled && !self.sync.has_active_runtime() && !self.sync.flags[3] {
+        let sc = &self.template_config.sync;
+        let active_cfg = sc.effective_enabled() && !sc.effective_hub_url().is_empty();
+        if !active_cfg && !self.sync.has_active_runtime() && !self.sync.flags[3] {
             return false;
         }
         let cfg = self.template_config.clone();
@@ -380,12 +373,17 @@ impl HorizonApp {
             (self.sync.ws_map, self.sync.panels, self.sync.origins) = Default::default();
             (self.sync.dismissed, self.sync.visible, self.sync.cursors.2) = Default::default();
         }
-        if self.sync.cfg_gen.1 != Some(cfg.sync.fingerprint()) {
-            if !enabled || !cfg.sync.subscribe_remote {
+        let fp = cfg.sync.fingerprint();
+        if self.sync.cfg_gen.1 != Some(fp) {
+            if !active_cfg || !cfg.sync.subscribe_remote {
                 self.sync.clear_mirrors(&mut self.board);
                 self.sync.cached_summary = None;
             }
-            self.sync.dispatch_configure(&cfg, None, ctx);
+            if active_cfg || self.sync.has_active_runtime() {
+                self.sync.dispatch_configure(&cfg, None, ctx);
+            } else {
+                self.sync.cfg_gen.1 = Some(fp);
+            }
         }
         self.sync.drain_events();
         let mut changed = self.sync.reap_closed(&mut self.board);
@@ -459,8 +457,12 @@ mod tests {
     fn sync_worker_never_stalls_ui_and_direct_board_close_dismisses_mirror_and_prunes_workspace() {
         let ctx = Context::default();
         let (tmp, mut app) = test_app();
+        assert!(app.sync_toolbar_visible() && !app.poll_sync(&ctx, false) && app.sync.worker.0.is_none());
+        app.sync.flags[3] = true;
+        assert!(!app.poll_sync(&ctx, false) && app.sync.worker.0.is_none());
+        app.sync.flags[3] = false;
         let u = "ws://127.0.0.1:9/sync";
-        (app.template_config.sync.enabled, app.template_config.sync.hub_url) = (true, u.into());
+        app.template_config.sync.hub_url = u.into();
         let ((h_tx, h_rx), (s_tx, s_rx)) = (channel::<()>(), channel::<()>());
         let rel = std::thread::spawn(move || _ = (s_rx.recv_timeout(Duration::from_secs(10)), h_tx.send(())));
         assert!(app.sync.send_op(Some(&ctx), CtrlOp::HoldUntil(h_rx)));
@@ -480,14 +482,9 @@ mod tests {
         (rw.node_id, rw.workspace_id, rw.name) = ("studio".into(), "w1".into(), "Build".into());
         let mut rp = SyncPanelSummary::default();
         (rp.node_id, rp.workspace_id, rp.panel_id) = ("studio".into(), "w1".into(), "p1".into());
-        let (store_id, board_rev, nodes, workspaces, panels) = ("s1".into(), 1, vec![n], vec![rw], vec![rp]);
-        let sum = SyncBoardSummary {
-            store_id,
-            board_rev,
-            nodes,
-            workspaces,
-            panels,
-        };
+        let mut sum = SyncBoardSummary::default();
+        (sum.store_id, sum.board_rev, sum.nodes, sum.workspaces, sum.panels) =
+            ("s1".into(), 1, vec![n], vec![rw], vec![rp]);
         let wake = app.output_wake.clone();
         assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
         assert_eq!((app.board.workspaces.len(), app.board.panels.len()), (1, 1));
