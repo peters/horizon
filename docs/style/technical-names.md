@@ -120,8 +120,11 @@ thing. Write a UI label exactly as the UI shows it, in bold, for example
 | Name | Meaning | Do not use |
 |---|---|---|
 | hub | The `horizon-hub` service. It keeps the catalog, the terminal screens and the input queue of the paired devices. | relay, sync server |
+| home | The computer, with or without a display, that runs the terminals, the agents, the machines and the hub in the Horizon process. It is the home workstation of the sync contract. | host, primary, main PC, home server |
 | home workstation | The workstation where the work runs. It owns the board, the terminals, the agents and the machines. | host, primary, main PC |
-| away device | A device that works against the home workstation while sync is on. | client, remote device, secondary |
+| away device | A second device that connects to a home, shows the board of that home and sends its actions to it. | client, remote device, secondary |
+| pairing code | A single-use code of eight characters from an alphabet of 32 characters. It pairs one away device with a home and stops after 10 minutes. | join code, invite code, token |
+| pairing link | A link of the form `horizon://pair?home=<host>[:<port>]&code=<code>` that fills the home address and the pairing code. An IPv6 address uses `[<ipv6>]` or `[<ipv6>]:<port>`. | invite link, join link, pairing URL |
 | home board | The board of the home workstation. | remote board, source board |
 | mirror panel | A panel on an away device that shows a terminal of the home workstation. It has no local process. | remote panel, synced panel |
 | source terminal | The terminal on the home workstation that a mirror panel shows. | origin terminal |

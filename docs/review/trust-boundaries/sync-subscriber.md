@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/cache.rs,crates/horizon-core/src/sync/subscriber.rs,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**"
 ---
 
 # Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
@@ -161,11 +161,48 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `RoleDenied`, `TargetMissing`, outbox full) surface as explicit dismissible
   notices.
 
+## Home setup, pairing links, and tailnet discovery
+
+Each pairing code, pairing link, `tailscale status --json` report, and peer
+probe reply is untrusted input.
+
+- **The home service runs off the UI thread with a private store and private listeners.**
+  Before the person selects a role in **Device Sync**, Horizon starts no sync
+  worker thread and writes no sync file. On a home, a worker thread starts
+  `horizon-hub` in the Horizon process with `sync-home.sqlite` (`0600`) in the
+  Horizon root. The home listens only on `127.0.0.1` and on the tailnet address
+  of the computer, and never on `0.0.0.0` or `::`. **Revoke** and
+  **Stop being home** run on a worker thread and disconnect the affected device
+  sessions at once.
+- **Pairing codes and pairing links stay in memory with strict field checks.**
+  Horizon parses a pairing link of the form
+  `horizon://pair?home=<host>[:<port>]&code=<code>` in memory and adds no URL
+  handler to the platform. The parser requires the exact `horizon://pair`
+  prefix with no user field, path, fragment, or unknown query key. It checks
+  `<host>` as a host name, IPv4 address, or `[<ipv6>]` address with no initial
+  `-`, space, or control character. It refuses an unbracketed IPv6 address. It
+  checks an optional `<port>` as a non-zero TCP port and checks `<code>` as an
+  eight-character pairing code. Horizon keeps the pairing code in a `Zeroizing`
+  buffer and never writes a pairing code or pairing link to disk.
+- **Tailnet discovery and peer probes run on a worker thread without secrets.**
+  A worker thread runs `tailscale status --json` directly with no shell, as
+  `crates/horizon-core/src/remote_hosts.rs` does, with bounded output and wait
+  time. For each online peer, the worker thread sends a bounded probe to the
+  sync port with short timeouts for connect and read. The probe sends no
+  credential or board data and cleans peer labels before display. Each saved
+  home on an away device keeps its redeemed bearer token in its own `0600` token
+  file.
+
 ## What the guarantees do not cover
 
 - **TLS encryption requires an external tunnel or reverse proxy.**
   `SyncSubscriberConfig::validate` accepts `ws://` URLs only; non-loopback hub
   connections must run over an encrypted tunnel or local TLS proxy.
+- **Tailnet discovery does not prove which peer is the intended home.** Any
+  online peer in the same tailnet can answer a discovery probe and report a
+  bounded label. The pairing code or the saved bearer token authenticates the
+  session when the person connects. Horizon registers no URL handler for
+  `horizon://pair` on the platform.
 - **Same-UID local processes can access process memory or `0600` files.**
   `0600` cache permissions protect against other OS users on the host, not
   another local process running under the same OS user.
