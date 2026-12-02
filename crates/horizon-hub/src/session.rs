@@ -6,14 +6,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION, PanelSyncCursor, PanelSyncRequest,
-    Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame,
-    encode_envelope,
+    CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1, DeviceRole, EnvelopePayload, Hello, InputAck,
+    MAX_BATCH_LINES, PROTOCOL_VERSION, PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError, ScreenSnapshot,
+    SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
 };
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Message, WebSocket};
 
 use crate::auth::UpgradeCallback;
+use crate::browser::{
+    BrowserSlotState, apply_browser_frame_ack, apply_browser_watch, ingest_browser_frame, on_node_disconnect,
+    recompute_browser_demands, sync_node_browser_demands,
+};
 use crate::server::{
     HubState, SharedHub, apply_panel_sync_request, apply_subscription, broadcast_board_summary,
     deliver_status_to_device, dispatch_pending_inputs_to_node, flush_and_distribute, refresh_panel_heads,
@@ -38,6 +42,7 @@ pub(crate) struct SessionSlot {
     pub(crate) dispatched_inputs: HashSet<(String, u64)>,
     pub(crate) control_queue: VecDeque<SyncEnvelope>,
     pub(crate) coalesced_screens: HashMap<(String, String), ScreenSnapshot>,
+    pub(crate) browser: BrowserSlotState,
 }
 
 impl SessionSlot {
@@ -52,6 +57,7 @@ impl SessionSlot {
             dispatched_inputs: HashSet::new(),
             control_queue: VecDeque::new(),
             coalesced_screens: HashMap::new(),
+            browser: BrowserSlotState::default(),
         }
     }
 
@@ -174,16 +180,23 @@ fn register_session(
     }
     let conn_id = st.next_conn_id;
     st.next_conn_id = st.next_conn_id.saturating_add(1);
-    if let Some(nid) = &node_opt
-        && let Some(prev) = st
-            .active_node_conn
-            .insert(nid.clone(), conn_id)
-            .and_then(|id| st.sessions.get(&id))
+    let replaced_node = if let Some(nid) = &node_opt
+        && let Some(prev_id) = st.active_node_conn.insert(nid.clone(), conn_id)
     {
-        prev.disconnect.store(true, Ordering::Release);
-    }
+        if let Some(prev) = st.sessions.get(&prev_id) {
+            prev.disconnect.store(true, Ordering::Release);
+        }
+        true
+    } else {
+        false
+    };
     let acked_seq = st.store.acked_input_seq(&dev.device_id).unwrap_or(0);
-    let caps = vec!["line_log_v2".into(), "paged_scrollback_v2".into()];
+    let caps = vec![
+        "line_log_v2".into(),
+        "paged_scrollback_v2".into(),
+        CAPABILITY_BROWSER_FRAMES_V1.into(),
+        CAPABILITY_BROWSER_HOST_REF_V1.into(),
+    ];
     let mut slot = SessionSlot::new(dev, node_opt.clone(), disconnect);
     slot.push_control(EnvelopePayload::Welcome(Welcome {
         protocol_version: PROTOCOL_VERSION,
@@ -210,7 +223,11 @@ fn register_session(
     st.sessions.insert(conn_id, slot);
     broadcast_board_summary(&mut st);
     if let Some(nid) = &node_opt {
+        if replaced_node {
+            on_node_disconnect(&mut st, nid);
+        }
         dispatch_pending_inputs_to_node(&mut st, nid, now_ms);
+        sync_node_browser_demands(&mut st, nid);
     }
     Some(conn_id)
 }
@@ -335,6 +352,20 @@ fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Vec<SyncEnvel
             slot.cursors.insert(key, updated);
         }
     }
+    if out.is_empty() {
+        let now = Instant::now();
+        let frames = {
+            let HubState {
+                sessions,
+                browser_frames,
+                ..
+            } = &mut *st;
+            sessions.get_mut(&conn_id).map_or_else(Vec::new, |slot| {
+                slot.browser.collect_ready_frames(browser_frames, now, 2)
+            })
+        };
+        out.extend(frames.into_iter().map(|f| env_of(EnvelopePayload::BrowserFrame(f))));
+    }
     out
 }
 
@@ -362,7 +393,9 @@ fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>,
         if closing || !st.store.is_device_active(&dev_id).unwrap_or(false) {
             return false;
         }
-        if let Some(nid) = &node_id {
+        if let Some(nid) = &node_id
+            && !matches!(payload, EnvelopePayload::BrowserFrame(_))
+        {
             let _ = st.store.touch_node_seen(nid, now_ms);
         }
         dispatch_payload(&mut st, conn_id, &dev_id, role, node_id.as_deref(), payload, now_ms)
@@ -439,6 +472,9 @@ fn dispatch_payload(
                 deliver_status_to_device(st, &clean);
             }
         }
+        EnvelopePayload::BrowserWatch(watch) => apply_browser_watch(st, cid, watch),
+        EnvelopePayload::BrowserFrame(frame) => return ingest_browser_frame(st, owned, frame),
+        EnvelopePayload::BrowserFrameAck(ack) => apply_browser_frame_ack(st, cid, &ack),
         _ => return false,
     }
     true
@@ -448,13 +484,19 @@ fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64) {
     let now_ms = unix_now_ms();
     let mut st = shared.lock();
     let _ = flush_and_distribute(&mut st, now_ms);
-    if let Some(slot) = st.sessions.remove(&conn_id)
-        && let Some(nid) = slot.node_id
-        && st.active_node_conn.get(&nid) == Some(&conn_id)
-    {
-        st.active_node_conn.remove(&nid);
-        let _ = st.store.set_node_offline(&nid, now_ms);
-        broadcast_board_summary(&mut st);
+    if let Some(slot) = st.sessions.remove(&conn_id) {
+        let watched = slot.browser.watched_keys();
+        if !watched.is_empty() {
+            recompute_browser_demands(&mut st, watched);
+        }
+        if let Some(nid) = slot.node_id
+            && st.active_node_conn.get(&nid) == Some(&conn_id)
+        {
+            st.active_node_conn.remove(&nid);
+            on_node_disconnect(&mut st, &nid);
+            let _ = st.store.set_node_offline(&nid, now_ms);
+            broadcast_board_summary(&mut st);
+        }
     }
 }
 

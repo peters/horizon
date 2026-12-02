@@ -50,7 +50,10 @@ expiry across a fault-injecting loopback TCP proxy.
    Result: `half_open_node_times_out_while_sibling_and_offline_reads_survive`,
    `cross_node_isolation_and_stalled_subscriber_catch_up_converge`,
    `pairing_code_redemption_hashing_rate_limit_and_live_revocation`,
-   `durable_input_dedup_role_enforcement_and_ttl_expiry_under_outage`, and the
+   `durable_input_dedup_role_enforcement_and_ttl_expiry_under_outage`,
+   `browser_demand_aggregation_zero_sqlite_growth_and_owner_isolation`,
+   `fault_proxy_1_in_flight_coalescing_blackout_recovery_and_role_enforcement`,
+   `browser_frame_cache_enforces_lru_cap_and_monotonic_revisions`, and the
    crate documentation test pass with zero warnings.
 
 ## 6. Pass criteria

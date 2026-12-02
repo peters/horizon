@@ -4,7 +4,7 @@ use horizon_sync_protocol::{
     ClientInput, DeviceRole, InputOutcome, InputStatus, LineLogBatch, MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES,
     MAX_PENDING_INPUTS_PER_DEVICE, MAX_SCROLLBACK_PAGE_LIMIT, PanelSyncCursor, ProtocolValidationError,
     RetentionPolicy, ScreenSnapshot, ScrollbackPageRequest, ScrollbackPageResponse, authorize_input_for_role,
-    effective_input_ttl_ms, sanitize_ansi_sgr_line,
+    effective_client_input_ttl_ms, sanitize_ansi_sgr_line,
 };
 use prost::Message as _;
 use rusqlite::{Connection, OptionalExtension as _, params};
@@ -246,7 +246,7 @@ impl HubStore {
                 MAX_PENDING_INPUTS_PER_DEVICE,
             )));
         }
-        let ttl_ms = effective_input_ttl_ms(inp.ttl_ms).min(MAX_HUB_INPUT_TTL_MS);
+        let ttl_ms = effective_client_input_ttl_ms(inp).min(MAX_HUB_INPUT_TTL_MS);
         let created = if inp.created_at_ms == 0 {
             now_ms
         } else {

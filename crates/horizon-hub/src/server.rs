@@ -5,11 +5,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use horizon_sync_protocol::{
-    EnvelopePayload, InputStatus, LineLogBatch, MAX_SUBSCRIBED_PANELS, MAX_SYNC_TOTAL_PANELS, PanelSyncCursor,
-    PanelSyncRequest, ScreenSnapshot, SetSubscription,
+    BrowserWatchDemand, EnvelopePayload, InputStatus, LineLogBatch, MAX_SUBSCRIBED_PANELS, MAX_SYNC_TOTAL_PANELS,
+    PanelSyncCursor, PanelSyncRequest, ScreenSnapshot, SetSubscription,
 };
 
 use crate::auth::AuthRateLimiter;
+use crate::browser::{BrowserFrameCache, prune_browser_state};
 use crate::session::{SessionSlot, ensure_cursor, run_socket};
 use crate::store::{PanelHead, sql_i64};
 use crate::{HubConfig, HubStore, MAX_CONCURRENT_SESSIONS, Result, unix_now_ms};
@@ -27,6 +28,8 @@ pub(crate) struct HubState {
     pub(crate) panel_heads: HashMap<(String, String), PanelHead>,
     pub(crate) staged_logs: Vec<LineLogBatch>,
     pub(crate) staged_screens: HashMap<(String, String), ScreenSnapshot>,
+    pub(crate) browser_frames: BrowserFrameCache,
+    pub(crate) browser_demands: HashMap<(String, String), BrowserWatchDemand>,
 }
 
 pub(crate) struct SharedHub(Mutex<HubState>);
@@ -62,6 +65,11 @@ impl HubHandle {
     #[must_use]
     pub fn tracked_cursor_count(&self) -> usize {
         self.shared.lock().sessions.values().map(|s| s.cursors.len()).sum()
+    }
+
+    #[must_use]
+    pub fn browser_frame_cache_bytes(&self) -> usize {
+        self.shared.lock().browser_frames.total_bytes()
     }
 
     /// # Errors
@@ -118,6 +126,8 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
         panel_heads,
         staged_logs: Vec::new(),
         staged_screens: HashMap::new(),
+        browser_frames: BrowserFrameCache::default(),
+        browser_demands: HashMap::new(),
     })));
     let (tick_hub, tick_stop, interval) = (Arc::clone(&shared), Arc::clone(&stop), config.flush_interval);
     std::thread::Builder::new()
@@ -183,6 +193,7 @@ pub(crate) fn refresh_panel_heads(st: &mut HubState) {
         slot.cursors
             .retain(|k, _| slot.visible_panels.contains(k) || st.panel_heads.contains_key(k));
     }
+    prune_browser_state(st);
 }
 
 pub(crate) fn flush_and_distribute(st: &mut HubState, now_ms: u64) -> Result {

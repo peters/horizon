@@ -55,12 +55,15 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   upgrade builders, and `src/main.rs` owns the `horizon-hub` CLI (`init`,
   `issue-token`, `create-pairing-code`, `revoke-device`, `list-devices`, and
   `serve`). `src/auth.rs` owns SHA-256 token and pairing digests, constant-time
-  comparison, `AuthRateLimiter`, and `UpgradeCallback`. `src/store.rs` owns
-  `0600` SQLite initialization and per-node catalog storage, and `src/queue.rs`
-  owns one-row-per-line `scrollback_lines`, `panel_screens`, `PanelSyncCursor`
-  catch-up, and the deduplicated `input_queue`. `src/server.rs` and
-  `src/session.rs` own `HubHandle`, batched SQLite flushes, `Ping`/`Pong`
-  silence timeouts, and one-slot coalesced screen delivery.
+  comparison, `AuthRateLimiter`, and `UpgradeCallback`. `src/browser.rs` owns
+  the RAM-only latest-slot `BrowserFrameCache`, `BrowserWatchDemand`
+  aggregation, and per-subscriber 1-in-flight `BrowserFrameAck` pacing.
+  `src/store.rs` owns `0600` SQLite initialization and per-node catalog
+  storage, and `src/queue.rs` owns one-row-per-line `scrollback_lines`,
+  `panel_screens`, `PanelSyncCursor` catch-up, and the deduplicated
+  `input_queue`. `src/server.rs` and `src/session.rs` own `HubHandle`, batched
+  SQLite flushes, `Ping`/`Pong` silence timeouts, one-slot coalesced screen
+  delivery, and lower-priority browser frame forwarding.
   `deploy/horizon-hub/` holds the loopback `horizon-hub.service` `systemd` unit,
   TLS `443` `/sync` `Caddyfile`, idempotent `install-hub.sh`, and `--dry-run`
   `provision-hetzner.sh` helper, while `scripts/qualify-sync-netem.sh` and

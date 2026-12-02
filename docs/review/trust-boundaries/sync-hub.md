@@ -8,9 +8,9 @@ The `horizon-hub` crate runs the multi-node binary WebSocket server and the
 private SQLite store for Horizon Sync v2, and `deploy/horizon-hub` ships its
 production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/lib.rs`, `crates/horizon-hub/src/main.rs`,
-`crates/horizon-hub/src/auth.rs`, `crates/horizon-hub/src/store.rs`,
-`crates/horizon-hub/src/queue.rs`, `crates/horizon-hub/src/server.rs`,
-`crates/horizon-hub/src/session.rs`, `deploy/horizon-hub/horizon-hub.service`,
+`crates/horizon-hub/src/auth.rs`, `crates/horizon-hub/src/browser.rs`,
+`crates/horizon-hub/src/store.rs`, `crates/horizon-hub/src/queue.rs`,
+`crates/horizon-hub/src/server.rs`, `crates/horizon-hub/src/session.rs`, `deploy/horizon-hub/horizon-hub.service`,
 `deploy/horizon-hub/Caddyfile`, `deploy/horizon-hub/install-hub.sh`, and
 `deploy/horizon-hub/provision-hetzner.sh`. The module boundary notes are in
 `docs/architecture/maintainability.md`.
@@ -53,9 +53,22 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `HubStore::open` from CLI commands keeps live node presence unchanged.
   `register_node_online` binds `nodes.owner_device_id` on first registration,
   refuses conflicting devices, and caps total nodes at `MAX_SYNC_NODES` (`32`).
-  `NodePublish`, `LineLogBatch`, `ScreenSnapshot`, and `InputStatus` frames
-  must match the session's owned `node_id`. Pruning panels in
-  `apply_node_publish` deletes rows only for that `node_id`.
+  `NodePublish`, `LineLogBatch`, `ScreenSnapshot`, `BrowserFrame`, and
+  `InputStatus` frames must match the session's owned `node_id`. Pruning panels
+  in `apply_node_publish` deletes rows and evicts cached browser frames only for
+  that `node_id`.
+- **Browser frames stay RAM-only with bounded LRU storage, demand aggregation, and lower outbound priority.**
+  `BrowserFrameCache` keeps at most one latest `BrowserFrame` per
+  `(node_id, panel_id)` in memory under a global `MAX_BROWSER_HUB_FRAME_BYTES`
+  (`32 MiB`) LRU cap and writes zero browser frame bytes to SQLite.
+  `BrowserSlotState` aggregates active `BrowserWatch` targets into
+  `BrowserWatchDemand` updates (sending `active_watchers = 0` when the last
+  watcher stops or disconnects), enforces per-subscriber 1-in-flight
+  `BrowserFrameAck` coalescing with a `3` s stale-in-flight recovery timeout,
+  and emits `BrowserFrame` payloads only on a lower-priority lane after control,
+  live screen, and terminal scrollback traffic. `enqueue_client_input` clamps
+  `BrowserAction` inputs to `BROWSER_ACTION_MAX_TTL_MS` (`5_000` ms) and rejects
+  them from `DeviceRole::ViewAndApprove` with `InputOutcome::RoleDenied`.
 - **Scrollback lines, screens, cursors, and inputs stay bounded and sanitized.**
   `flush_staged_terminal_state` stores one SQLite row per scrollback line in
   `scrollback_lines`, cleans each line with `sanitize_ansi_sgr_line`, drops old
