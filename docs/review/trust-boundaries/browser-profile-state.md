@@ -1,0 +1,65 @@
+---
+applyTo: "crates/horizon-core/src/browser/manifest/profile.rs,crates/horizon-core/src/browser/manifest/profile/**,crates/horizon-ui/src/app/browser_profile_requests.rs"
+---
+
+# Trust boundary of browser profile session-state control
+
+Horizon lets a person or an agent inspect, clear, and delete the stored session
+state (cookies, site storage, caches, and sign-ins) of local browser profiles
+through the public `browser_profile` MCP tool. This boundary covers the profile
+root under `<horizon_home>/browser-profiles/` (or a configured
+`browser.profile_root`), the `browser_profile` IPC queue under
+`<runtime-root>/runtime/browser-profile-requests/`, and the host worker that
+applies profile requests without running file I/O on the UI thread.
+
+## What is untrusted
+
+1. Every input to the public `browser_profile` MCP tool (`operation`,
+   `profile_id`, `backend`) and every file under
+   `<runtime-root>/runtime/browser-profile-requests/`.
+2. Directory entries, file types, symbolic links, and sizes inside the browser
+   profile root `<profile_root>`.
+
+## What the code guarantees
+
+1. **Identifier validation and confinement inside `<profile_root>`.**
+   `validate_profile_id` requires a non-empty string of at most 256 bytes with
+   no control characters. Profile lookup resolves `safe_local_id(profile_id)`
+   first (pure `%`-hex encoding, one path component, no path separators or
+   `..`). A literal fallback directory name is accepted only when it begins
+   with `profile-`, is at most 128 bytes, contains only ASCII alphanumeric
+   characters plus `-`, `_`, and `.`, and contains no `..`. Arbitrary paths
+   cannot escape `<profile_root>`.
+2. **No symbolic link traversal.** `list_profiles`, `clear_profile_state`, and
+   `delete_profile` examine `<profile_root>`, the target profile directory, and
+   each engine subdirectory with `symlink_metadata`. A symbolic link at
+   `<profile_root>`, at a profile directory, or at an explicit engine
+   subdirectory is refused with `symlink_refused` before any file is removed.
+   Size measurement uses `symlink_metadata` with bounded depth (`32`) and
+   bounded entry count (`100_000`) and never follows symbolic links.
+3. **Active-profile and multi-host refusal.** When a single live Horizon host
+   runs (or the caller runs inside a Horizon panel), requests route through the
+   private host queue (`0700` directory, `0600` atomic files, `O_NOFOLLOW`
+   reads bounded to `128 KiB`, exclusive queue lock). The live host collects
+   all browser profile directories held by open or disconnected browser panels
+   on the board and checks `board.has_pending_browser_cleanup()`. If a profile
+   is active or browser teardown is pending, `clear` and `delete` refuse with
+   `profile_in_use`. When multiple Horizon windows run for an external caller,
+   `clear` and `delete` refuse with `ambiguous_host`.
+4. **Private IPC files.** Queue files require `uid == geteuid()` and
+   `mode & 0o077 == 0` on Unix, reject oversized payloads above
+   `MAX_PROFILE_IPC_BYTES`, and verify `actor` and `host_instance` identity on
+   cancellation and result consumption.
+
+## What the code does not guarantee
+
+1. **External processes when no Horizon host is running.** When zero Horizon
+   windows run, `clear` and `delete` operate directly against `<profile_root>`
+   with `live_host_notified: false` and cannot detect an independent browser
+   process launched outside Horizon.
+2. **Remote browser hosts.** This tool manages local browser profile
+   directories only. Remote browser hosts on other machines manage their own
+   profile storage.
+3. **Filesystem ACLs or concurrent root modification.** On Unix, mode bits and
+   ownership checks do not inspect extended ACLs and do not defend against a
+   privileged local attacker modifying files concurrently.

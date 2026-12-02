@@ -668,15 +668,21 @@ impl BrowserPanelState {
     /// process and profile, making Retry safe. Polling is non-blocking so the
     /// recovery placeholder cannot freeze the UI.
     pub fn retry_ready(&mut self) -> bool {
-        let Some(signal) = &self.teardown_signal else {
-            return true;
-        };
-        if signal.is_complete() {
+        if let Some(signal) = &self.teardown_signal {
+            if !signal.is_complete() {
+                return false;
+            }
             self.teardown_signal = None;
-            true
-        } else {
-            false
         }
+        if !self.is_remote() {
+            let home = crate::horizon_home::HorizonHome::resolve();
+            let profile_id = self.shared_profile_id().unwrap_or(&self.panel_local_id);
+            let profile_dir = profile_dir_for_home(&self.config, &home, profile_id);
+            if manifest::profile::is_profile_mutation_pending(&profile_dir) {
+                return false;
+            }
+        }
+        true
     }
 
     #[doc(hidden)]

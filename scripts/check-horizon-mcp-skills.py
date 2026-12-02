@@ -14,6 +14,7 @@ OPERATIONS = [
     ('crates/horizon-core/src/browser/manifest/device.rs', 'Operation', 'horizon-device', set(), 'device_panel'),
     ('crates/horizon-core/src/browser/manifest/device.rs', 'VideoAction', 'horizon-device', set(), 'device_panel video'),
     ('crates/horizon-core/src/browser/manifest/machine.rs', 'MachineOperation', 'horizon-machines', set(), 'machine'),
+    ('crates/horizon-core/src/browser/manifest/profile.rs', 'BrowserProfileOperation', 'horizon-browser', set(), 'browser_profile'),
 ]
 
 
@@ -113,6 +114,8 @@ def check():
                 skill = 'horizon-device'
             elif name == 'machine':
                 skill = 'horizon-machines'
+            elif name == 'browser_profile':
+                skill = 'horizon-browser'
             if name not in documents.get(skill, ''):
                 errors.append(f'{relative}: {name} missing from {skill}')
             count += 1

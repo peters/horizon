@@ -481,4 +481,27 @@ not OS acknowledgement. Capture claims ownership and refuses another live owner,
 human steering, or pending handoff. It changes no focus, visibility, or canvas.
 Copy needed evidence before panel close or host exit; only eight exports remain.
 
+`browser_profile` operations are `list`, `clear`, and `delete`.
+Use `browser_profile` to inspect, clear, or permanently remove the stored
+session state (cookies, site storage, caches, and sign-ins) of local Horizon
+browser profiles under `<horizon_home>/browser-profiles`.
+- `list` reports each local profile's `profile_id`, detected `backends`,
+  `active` flag, `has_session_state`, and `size_bytes`.
+- `clear` removes cookies, site storage, caches, and sign-in state inside one
+  profile (`profile_id`, optional `backend`: `chromium`, `firefox`, or `safari`;
+  omit `backend` to clear all engines) while keeping the empty private profile
+  directory intact.
+- `delete` permanently removes the entire profile directory and all of its
+  state.
+When a single live Horizon host runs in this Horizon home (or you run inside a
+Horizon panel), requests route to the live host (`live_host_notified: true`)
+and `clear` or `delete` refuses with `profile_in_use` if an open browser panel
+or pending browser teardown still holds that profile; close the panel(s) first
+with `browser_close`. When zero Horizon hosts run, all three operations run
+directly against the profile root (`live_host_notified: false`). When multiple
+Horizon windows run for an external caller, `clear` and `delete` refuse with
+`ambiguous_host` while `list` still runs. Symlinks and invalid identifiers are
+refused with typed codes (`symlink_refused`, `invalid_input`,
+`profile_not_found`).
+
 Native VNC Device panels use `horizon-device`; Apple TV casting uses `horizon-cast`.
