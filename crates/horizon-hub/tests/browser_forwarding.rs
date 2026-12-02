@@ -471,3 +471,42 @@ fn fault_proxy_1_in_flight_coalescing_blackout_recovery_and_role_enforcement() {
     assert_eq!(recv_frame(&mut ws_reconn).frame_rev, 30);
     assert!(no_frame_within(&mut ws_reconn, Duration::from_millis(150)));
 }
+
+#[test]
+fn takeover_reconnect_resets_browser_frame_revisions() {
+    let tmp = TempDir::new().expect("tmp");
+    let mut cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), tmp.path().join("hub.sqlite"));
+    cfg.flush_interval = Duration::from_millis(40);
+    let hub = start_hub(&cfg).expect("hub");
+    let tok_a = issue_tok(&hub, "dev-a", "Node A", DeviceRole::Full, "node-a");
+    let tok_v = issue_tok(&hub, "dev-v", "Viewer", DeviceRole::Full, "");
+
+    let (mut ws_old, _) = connect_client(hub.local_addr(), &tok_a, mk_hello("dev-a", "node-a", DeviceRole::Full));
+    send_payload(
+        &mut ws_old,
+        EnvelopePayload::NodePublish(browser_publish("node-a", "br-1", "https://example.com")),
+    );
+
+    let (mut ws_v, _) = connect_client(hub.local_addr(), &tok_v, mk_hello("dev-v", "", DeviceRole::Full));
+    send_watch(&mut ws_v, "node-a", "br-1", (1_280, 720), 8, 70);
+    let _ = recv_demand(&mut ws_old, 1);
+
+    send_payload(
+        &mut ws_old,
+        EnvelopePayload::BrowserFrame(jpeg_frame("node-a", "br-1", 500, 1_024)),
+    );
+    assert_eq!(recv_frame(&mut ws_v).frame_rev, 500);
+    send_ack(&mut ws_v, "node-a", "br-1", 500);
+
+    // Reconnect node-a while ws_old is still open (takeover path).
+    let (mut ws_new, _) = connect_client(hub.local_addr(), &tok_a, mk_hello("dev-a", "node-a", DeviceRole::Full));
+    let _ = recv_demand(&mut ws_new, 1);
+
+    // Restarted node begins numbering frames from rev 1 again.
+    send_payload(
+        &mut ws_new,
+        EnvelopePayload::BrowserFrame(jpeg_frame("node-a", "br-1", 1, 1_024)),
+    );
+    assert_eq!(recv_frame(&mut ws_v).frame_rev, 1);
+    drop(ws_old);
+}

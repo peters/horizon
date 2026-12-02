@@ -180,14 +180,16 @@ fn register_session(
     }
     let conn_id = st.next_conn_id;
     st.next_conn_id = st.next_conn_id.saturating_add(1);
-    if let Some(nid) = &node_opt
-        && let Some(prev) = st
-            .active_node_conn
-            .insert(nid.clone(), conn_id)
-            .and_then(|id| st.sessions.get(&id))
+    let replaced_node = if let Some(nid) = &node_opt
+        && let Some(prev_id) = st.active_node_conn.insert(nid.clone(), conn_id)
     {
-        prev.disconnect.store(true, Ordering::Release);
-    }
+        if let Some(prev) = st.sessions.get(&prev_id) {
+            prev.disconnect.store(true, Ordering::Release);
+        }
+        true
+    } else {
+        false
+    };
     let acked_seq = st.store.acked_input_seq(&dev.device_id).unwrap_or(0);
     let caps = vec![
         "line_log_v2".into(),
@@ -221,6 +223,9 @@ fn register_session(
     st.sessions.insert(conn_id, slot);
     broadcast_board_summary(&mut st);
     if let Some(nid) = &node_opt {
+        if replaced_node {
+            on_node_disconnect(&mut st, nid);
+        }
         dispatch_pending_inputs_to_node(&mut st, nid, now_ms);
         sync_node_browser_demands(&mut st, nid);
     }
