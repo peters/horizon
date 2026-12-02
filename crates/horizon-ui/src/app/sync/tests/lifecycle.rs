@@ -309,3 +309,130 @@ fn clicking_sidebar_close_button_on_focused_mirror_panel_closes_and_dismisses_it
         vec![("rig-home".into(), "p-ticker".into())]
     );
 }
+
+#[test]
+fn restart_anchor_does_not_hijack_local_selection_other_node_or_manual_pan() {
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    let local_ws = app.board.create_workspace("Local Notes");
+    attach_stub_subscriber(&mut app, &tmp, "sync32-no-hijack");
+    let wake = app.output_wake.clone();
+
+    let make_sum = |rev: u64| SyncBoardSummary {
+        store_id: "s1".into(),
+        board_rev: rev,
+        nodes: vec![
+            mk_node("rig-home", "rig-home", true),
+            mk_node("rig-other", "rig-other", true),
+        ],
+        workspaces: vec![
+            mk_ws("rig-home", "w-mike", "Mike", 0, [0.0, 0.0], 2),
+            mk_ws("rig-other", "w-other", "Other", 0, [1_200.0, 0.0], 3),
+        ],
+        panels: vec![
+            mk_panel(
+                ("rig-home", "w-mike", "p1"),
+                "ticker",
+                SyncPanelKind::Shell,
+                0,
+                ([20.0, 60.0], [400.0, 200.0]),
+            ),
+            mk_panel(
+                ("rig-other", "w-other", "p2"),
+                "logs",
+                SyncPanelKind::Shell,
+                0,
+                ([1_220.0, 60.0], [400.0, 200.0]),
+            ),
+        ],
+    };
+
+    let sum1 = make_sum(1);
+    assert!(app.sync.reconcile(&app.template_config, &sum1, &mut app.board, &wake));
+    app.sync.cached_summary = Some(sum1);
+
+    let mike_ws = *app
+        .sync
+        .ws_map
+        .get(&("rig-home".into(), "w-mike".into()))
+        .expect("mike ws");
+    let other_ws = *app
+        .sync
+        .ws_map
+        .get(&("rig-other".into(), "w-other".into()))
+        .expect("other ws");
+    app.board.focus_workspace(mike_ws);
+    app.capture_remote_restart_anchor();
+
+    // 1. Panning away from the active remote workspace stays panned across subsequent polls.
+    app.canvas_view.pan_offset = [-9_000.0, -9_000.0];
+    let panned_camera = app.canvas_view;
+    let sum2 = make_sum(2);
+    app.capture_remote_restart_anchor();
+    let _ = app.sync.reconcile(&app.template_config, &sum2, &mut app.board, &wake);
+    app.sync.cached_summary = Some(sum2);
+    app.restore_remote_restart_anchor(&ctx);
+    assert_eq!(app.board.active_workspace, Some(mike_ws));
+    assert_eq!(app.canvas_view, panned_camera);
+
+    // 2. Selecting a local workspace stays selected across subsequent polls.
+    app.board.focus_workspace(local_ws);
+    app.capture_remote_restart_anchor();
+    assert!(app.sync.remote_restart_anchor.is_none());
+    let sum3 = make_sum(3);
+    let _ = app.sync.reconcile(&app.template_config, &sum3, &mut app.board, &wake);
+    app.sync.cached_summary = Some(sum3);
+    app.restore_remote_restart_anchor(&ctx);
+    assert_eq!(app.board.active_workspace, Some(local_ws));
+
+    // 3. Switching from one remote node's workspace to another stays on the newly selected node.
+    app.board.focus_workspace(mike_ws);
+    app.capture_remote_restart_anchor();
+    app.board.focus_workspace(other_ws);
+    app.capture_remote_restart_anchor();
+    let sum4 = make_sum(4);
+    let _ = app.sync.reconcile(&app.template_config, &sum4, &mut app.board, &wake);
+    app.sync.cached_summary = Some(sum4);
+    app.restore_remote_restart_anchor(&ctx);
+    assert_eq!(app.board.active_workspace, Some(other_ws));
+}
+
+#[test]
+fn reconcile_prunes_stale_dismissed_panels_for_online_nodes_only() {
+    let (tmp, mut app) = test_app();
+    attach_stub_subscriber(&mut app, &tmp, "sync34-prune-ui");
+    let wake = app.output_wake.clone();
+
+    app.sync.dismissed.insert(("rig-home".into(), "p-live".into()));
+    app.sync.dismissed.insert(("rig-home".into(), "p-gone".into()));
+    app.sync.dismissed.insert(("rig-offline".into(), "p-off".into()));
+    app.sync.dismissed_hydrated = true;
+
+    let sum = SyncBoardSummary {
+        store_id: "s1".into(),
+        board_rev: 2,
+        nodes: vec![
+            mk_node("rig-home", "rig-home", true),
+            mk_node("rig-offline", "rig-offline", false),
+        ],
+        workspaces: vec![mk_ws("rig-home", "w1", "Zeta", 0, [0.0, 0.0], 0)],
+        panels: vec![mk_panel(
+            ("rig-home", "w1", "p-live"),
+            "live",
+            SyncPanelKind::Shell,
+            0,
+            ([20.0, 60.0], [400.0, 200.0]),
+        )],
+    };
+    let _ = app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake);
+
+    assert!(app.sync.dismissed.contains(&("rig-home".into(), "p-live".into())));
+    assert!(
+        !app.sync.dismissed.contains(&("rig-home".into(), "p-gone".into())),
+        "stale dismissed key on online node must be pruned"
+    );
+    assert!(
+        app.sync.dismissed.contains(&("rig-offline".into(), "p-off".into())),
+        "dismissed key on offline node must be retained"
+    );
+}

@@ -67,7 +67,11 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `reopen_panel`, and `reopen_all_panels` validate identifiers in memory,
   enforce `MAX_DISMISSED_PANELS`, and stage `DismissedOp` entries for
   `horizon-sync-sub` to write to SQLite off the UI thread (including on offline
-  wakeups and worker shutdown).
+  wakeups and worker shutdown). Whenever `horizon-sync-sub` applies a live
+  `BoardSummary`, it atomically prunes stale `dismissed_panels` rows (and
+  in-memory dismissed keys / pending dismiss ops) for nodes reported
+  `online = true` whose panel IDs no longer appear in `summary.panels`, while
+  retaining dismissed keys for offline nodes until they reconnect.
   `SyncSubscriberCache` is owned exclusively by the `horizon-sync-sub` worker
   thread after `SyncSubscriber::start` hydrates initial snapshot state, and the
   shared `SubscriberMem` mutex is never held across SQLite or WebSocket I/O.

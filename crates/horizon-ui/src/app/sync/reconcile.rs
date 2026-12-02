@@ -242,20 +242,13 @@ impl SyncController {
                     .insert((nid.clone(), ws.name.clone()), ws.position);
             }
         }
-        if let Some(anchor) = &mut self.remote_restart_anchor {
-            let has_valid_active = b.active_workspace.is_some_and(|ws_id| {
-                b.workspace(ws_id).is_some()
-                    && self
-                        .ws_map
-                        .iter()
-                        .any(|((nid, _), &id)| id == ws_id && nid == &anchor.node_id)
-            });
-            if !has_valid_active {
-                anchor.pending_restore = true;
-            }
-        }
+        let anchor_was_active = self
+            .remote_restart_anchor
+            .as_ref()
+            .is_some_and(|anchor| !anchor.pending_restore && b.active_workspace == Some(anchor.local_ws_id));
         let mut changed = self.reap_closed(b);
         let (local_nid, _, _) = cfg.sync.effective_identity();
+        self.prune_stale_dismissed(sum);
         let prev_store = (!sum.store_id.is_empty())
             .then(|| self.cursors.3.replace(sum.store_id.clone()))
             .flatten();
@@ -308,6 +301,7 @@ impl SyncController {
             }
         });
         changed |= prune_stale_remote_workspaces(&mut self.ws_map, &live_ws, b);
+        self.update_restart_anchor_after_reconcile(anchor_was_active, b);
         changed |= reorder_remote_workspaces(b, &desired_ws_ids);
 
         let mirror_ids: HashSet<PanelId> = self.panels.values().map(|&(pid, _, _)| pid).collect();
@@ -316,6 +310,41 @@ impl SyncController {
             changed |= reorder_remote_panels(b, *ws_id, ordered, &mirror_ids);
         }
         changed
+    }
+
+    fn prune_stale_dismissed(&mut self, sum: &SyncBoardSummary) {
+        let online_nodes: HashSet<&str> = sum
+            .nodes
+            .iter()
+            .filter(|n| n.online)
+            .map(|n| n.node_id.as_str())
+            .collect();
+        if online_nodes.is_empty() {
+            return;
+        }
+        let summary_panels: HashSet<(&str, &str)> = sum
+            .panels
+            .iter()
+            .map(|p| (p.node_id.as_str(), p.panel_id.as_str()))
+            .collect();
+        self.dismissed.retain(|(nid, pid)| {
+            !online_nodes.contains(nid.as_str()) || summary_panels.contains(&(nid.as_str(), pid.as_str()))
+        });
+    }
+
+    fn update_restart_anchor_after_reconcile(&mut self, anchor_was_active: bool, b: &Board) {
+        let Some(anchor) = &mut self.remote_restart_anchor else {
+            return;
+        };
+        if anchor_was_active && b.workspace(anchor.local_ws_id).is_none() {
+            anchor.pending_restore = true;
+            anchor.fallback_active = b.active_workspace;
+        } else if !anchor.pending_restore
+            && let Some(((nid, remote_ws_id), _)) = self.ws_map.iter().find(|(_, id)| **id == anchor.local_ws_id)
+            && nid == &anchor.node_id
+        {
+            anchor.workspace_id.clone_from(remote_ws_id);
+        }
     }
 
     fn resolve_remote_workspace(

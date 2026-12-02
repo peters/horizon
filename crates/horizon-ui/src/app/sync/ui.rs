@@ -570,10 +570,18 @@ impl HorizonApp {
     }
 
     pub(super) fn capture_remote_restart_anchor(&mut self) {
+        if let Some(anchor) = &self.sync.remote_restart_anchor
+            && anchor.pending_restore
+            && self.board.active_workspace == anchor.fallback_active
+        {
+            return;
+        }
         let Some(active_ws) = self.board.active_workspace else {
             return;
         };
         let Some(((node_id, ws_id), _)) = self.sync.ws_map.iter().find(|(_, id)| **id == active_ws) else {
+            // The user selected a local workspace; never pull them back to an older remote anchor.
+            self.sync.remote_restart_anchor = None;
             return;
         };
         let Some(ws) = self.board.workspace(active_ws) else {
@@ -582,9 +590,11 @@ impl HorizonApp {
         self.sync.remote_restart_anchor = Some(RemoteRestartAnchor {
             node_id: node_id.clone(),
             workspace_id: ws_id.clone(),
+            local_ws_id: active_ws,
             workspace_name: ws.name.clone(),
             camera: self.canvas_view,
             pending_restore: false,
+            fallback_active: None,
         });
     }
 
@@ -592,32 +602,15 @@ impl HorizonApp {
         let Some(anchor) = self.sync.remote_restart_anchor.clone() else {
             return;
         };
+        if !anchor.pending_restore {
+            return;
+        }
         let node_has_ws = self
             .sync
             .ws_map
             .iter()
             .any(|((nid, _), id)| nid == &anchor.node_id && self.board.workspace(*id).is_some());
         if !node_has_ws {
-            if let Some(a) = &mut self.sync.remote_restart_anchor {
-                a.pending_restore = true;
-            }
-            return;
-        }
-        let active_is_on_node = self.board.active_workspace.is_some_and(|ws_id| {
-            self.board.workspace(ws_id).is_some()
-                && self
-                    .sync
-                    .ws_map
-                    .iter()
-                    .any(|((nid, _), id)| *id == ws_id && nid == &anchor.node_id)
-        });
-        if !anchor.pending_restore && active_is_on_node {
-            if let Some(active_ws) = self.board.active_workspace
-                && !self.remote_workspace_intersects_viewport(ctx, active_ws)
-            {
-                let _ = self.align_initial_view_to_workspace(ctx, active_ws);
-            }
-            self.capture_remote_restart_anchor();
             return;
         }
         let target_ws = self
@@ -655,6 +648,10 @@ impl HorizonApp {
             self.canvas_view = anchor.camera;
             if !self.remote_workspace_intersects_viewport(ctx, ws_id) {
                 let _ = self.align_initial_view_to_workspace(ctx, ws_id);
+            }
+            if let Some(a) = &mut self.sync.remote_restart_anchor {
+                a.pending_restore = false;
+                a.fallback_active = None;
             }
             self.capture_remote_restart_anchor();
         }

@@ -183,6 +183,7 @@ impl SyncSubscriberCache {
             tx.execute("DELETE FROM cached_panels WHERE node_id=?1 AND panel_id=?2", [nid, pid])?;
             tx.execute(SQL_DEL_SB, [nid, pid])?;
         }
+        prune_stale_dismissed_rows(&tx, summary)?;
         tx.commit().map_err(Into::into)
     }
 
@@ -314,6 +315,39 @@ impl SyncSubscriberCache {
 
 fn imm_tx(conn: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
     conn.transaction_with_behavior(TransactionBehavior::Immediate)
+}
+
+fn prune_stale_dismissed_rows(tx: &Transaction<'_>, summary: &BoardSummary) -> rusqlite::Result<()> {
+    let online_nodes: HashSet<&str> = summary
+        .nodes
+        .iter()
+        .filter(|n| n.online)
+        .map(|n| n.node_id.as_str())
+        .collect();
+    if online_nodes.is_empty() {
+        return Ok(());
+    }
+    let live_panels: HashSet<(&str, &str)> = summary
+        .panels
+        .iter()
+        .map(|p| (p.node_id.as_str(), p.panel_id.as_str()))
+        .collect();
+    let stale: Vec<(String, String)> = {
+        let mut st = tx.prepare(SQL_DISMISSED)?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (nid, pid) = row?;
+            if online_nodes.contains(nid.as_str()) && !live_panels.contains(&(nid.as_str(), pid.as_str())) {
+                out.push((nid, pid));
+            }
+        }
+        out
+    };
+    for (nid, pid) in stale {
+        tx.execute(SQL_DEL_DISMISSED, [nid, pid])?;
+    }
+    Ok(())
 }
 
 fn record_hub_ack(tx: &Transaction<'_>, seq: u64) -> PubResult<u64> {
@@ -464,5 +498,56 @@ mod tests {
         let loaded = cache.load_dismissed_panels().expect("load");
         assert_eq!(loaded.len(), 1);
         assert!(loaded.contains(&("home".into(), "p2".into())));
+    }
+
+    #[test]
+    fn save_board_summary_prunes_stale_dismissed_panels_for_online_nodes_only() {
+        use horizon_sync_protocol::{NodeSummary, PanelSummary};
+
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("sync-cache-prune.sqlite");
+        let mut cache = SyncSubscriberCache::open(&path, "dev-away", RetentionPolicy::default()).expect("open");
+        cache
+            .apply_dismissed_ops(&[
+                DismissedOp::Dismiss("home-a".into(), "live-p".into()),
+                DismissedOp::Dismiss("home-a".into(), "gone-p".into()),
+                DismissedOp::Dismiss("home-b".into(), "offline-p".into()),
+            ])
+            .expect("seed dismissed");
+
+        let summary = BoardSummary {
+            store_id: "store-1".into(),
+            board_rev: 2,
+            nodes: vec![
+                NodeSummary {
+                    node_id: "home-a".into(),
+                    display_name: "Home A".into(),
+                    online: true,
+                    ..Default::default()
+                },
+                NodeSummary {
+                    node_id: "home-b".into(),
+                    display_name: "Home B".into(),
+                    online: false,
+                    ..Default::default()
+                },
+            ],
+            panels: vec![PanelSummary {
+                node_id: "home-a".into(),
+                workspace_id: "w1".into(),
+                panel_id: "live-p".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        cache.save_board_summary(&summary, &[]).expect("save summary");
+
+        let remaining = cache.load_dismissed_panels().expect("load after prune");
+        assert!(remaining.contains(&("home-a".into(), "live-p".into())));
+        assert!(!remaining.contains(&("home-a".into(), "gone-p".into())));
+        assert!(
+            remaining.contains(&("home-b".into(), "offline-p".into())),
+            "offline node dismissals must not be pruned prematurely"
+        );
     }
 }

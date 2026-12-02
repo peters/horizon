@@ -53,9 +53,11 @@ enum CtrlEvent {
 pub(super) struct RemoteRestartAnchor {
     pub node_id: String,
     pub workspace_id: String,
+    pub local_ws_id: WorkspaceId,
     pub workspace_name: String,
     pub camera: CanvasViewState,
     pub pending_restore: bool,
+    pub fallback_active: Option<WorkspaceId>,
 }
 
 #[derive(Default)]

@@ -650,8 +650,30 @@ fn live_browser_handles(slot: &mut Vec<WeakBrowserMirrorHandle>) -> Vec<SyncBrow
 
 fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary: &BoardSummary) -> bool {
     let (mut gone, mut mirror_updates, mut browser_meta_updates) = (Vec::new(), Vec::new(), Vec::new());
+    let online_nodes: HashSet<&str> = summary
+        .nodes
+        .iter()
+        .filter(|n| n.online)
+        .map(|n| n.node_id.as_str())
+        .collect();
+    let live_panels: HashSet<(&str, &str)> = summary
+        .panels
+        .iter()
+        .map(|p| (p.node_id.as_str(), p.panel_id.as_str()))
+        .collect();
     {
         let mut st = sh.lock();
+        if !online_nodes.is_empty() {
+            st.dismissed.retain(|(nid, pid)| {
+                !online_nodes.contains(nid.as_str()) || live_panels.contains(&(nid.as_str(), pid.as_str()))
+            });
+            st.dismissed_ops.retain(|op| match op {
+                DismissedOp::Dismiss(nid, pid) => {
+                    !online_nodes.contains(nid.as_str()) || live_panels.contains(&(nid.as_str(), pid.as_str()))
+                }
+                DismissedOp::Reopen(_, _) | DismissedOp::ReopenAll => true,
+            });
+        }
         st.mirrors.retain(|k, _| {
             let keep = panel_state(summary, &k.0, &k.1).0;
             let _ = (!keep).then(|| gone.push(k.clone()));
@@ -759,5 +781,69 @@ mod tests {
         let mut sub4 = SyncSubscriber::start(make_cfg()).expect("start 4");
         assert!(sub4.dismissed_panels().is_empty());
         assert!(sub4.shutdown(Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn apply_board_summary_prunes_stale_dismissed_keys_in_memory_and_sqlite() {
+        use horizon_sync_protocol::{NodeSummary, PanelSummary};
+
+        let dir = tempdir().expect("tempdir");
+        let db = dir.path().join("sub-prune.sqlite");
+        let mut cache = SyncSubscriberCache::open(&db, "dev-away", RetentionPolicy::default()).expect("open");
+        let pol = ("dev-away".to_string(), DeviceRole::Full, RetentionPolicy::default());
+        let sh = SharedSub(
+            pol,
+            Mutex::new(SubscriberMem::default()),
+            AtomicBool::new(false),
+            Condvar::new(),
+        );
+        {
+            let mut st = sh.lock();
+            st.dismissed.insert(("home-a".into(), "live-p".into()));
+            st.dismissed.insert(("home-a".into(), "stale-p".into()));
+            st.dismissed.insert(("home-b".into(), "offline-p".into()));
+            st.dismissed_ops
+                .push_back(DismissedOp::Dismiss("home-a".into(), "live-p".into()));
+            st.dismissed_ops
+                .push_back(DismissedOp::Dismiss("home-a".into(), "stale-p".into()));
+            st.dismissed_ops
+                .push_back(DismissedOp::Dismiss("home-b".into(), "offline-p".into()));
+        }
+        assert!(flush_staged(&mut cache, &sh, false).is_ok());
+
+        let summary = BoardSummary {
+            store_id: "s1".into(),
+            board_rev: 2,
+            nodes: vec![
+                NodeSummary {
+                    node_id: "home-a".into(),
+                    display_name: "Home A".into(),
+                    online: true,
+                    ..Default::default()
+                },
+                NodeSummary {
+                    node_id: "home-b".into(),
+                    display_name: "Home B".into(),
+                    online: false,
+                    ..Default::default()
+                },
+            ],
+            panels: vec![PanelSummary {
+                node_id: "home-a".into(),
+                workspace_id: "w1".into(),
+                panel_id: "live-p".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(apply_board_summary(&mut cache, &sh, &summary));
+
+        let mem_dismissed = sh.lock().dismissed.clone();
+        assert!(mem_dismissed.contains(&("home-a".into(), "live-p".into())));
+        assert!(!mem_dismissed.contains(&("home-a".into(), "stale-p".into())));
+        assert!(mem_dismissed.contains(&("home-b".into(), "offline-p".into())));
+
+        let db_dismissed = cache.load_dismissed_panels().expect("load db");
+        assert_eq!(db_dismissed, mem_dismissed);
     }
 }
