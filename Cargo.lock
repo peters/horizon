@@ -2051,6 +2051,7 @@ name = "horizon-hub"
 version = "0.2.7"
 dependencies = [
  "horizon-sync-protocol",
+ "mio",
  "prost",
  "rusqlite",
  "sha2",

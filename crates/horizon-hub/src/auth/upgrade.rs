@@ -1,0 +1,164 @@
+use std::collections::HashMap;
+use std::net::IpAddr;
+
+use tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
+use tungstenite::http::{HeaderMap, HeaderValue, StatusCode};
+use zeroize::Zeroizing;
+
+use crate::server::{HubState, SharedHub};
+use crate::store::HubStore;
+use crate::{
+    AUTH_RATE_WINDOW_MS, DEVICE_ID_HEADER, DEVICE_NAME_HEADER, DEVICE_TOKEN_HEADER, DeviceInfo, HubError,
+    MAX_AUTH_FAILURES_PER_WINDOW, NODE_ID_HEADER, PAIRING_CODE_HEADER, Result, unix_now_ms,
+};
+
+const MAX_TRACKED_AUTH_IPS: usize = 256;
+
+fn extract_bearer_token(header_value: &str) -> Option<&str> {
+    let (scheme, rest) = header_value.trim().split_once(' ')?;
+    scheme
+        .eq_ignore_ascii_case("bearer")
+        .then_some(rest.trim())
+        .filter(|t| !t.is_empty())
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct FailureWindow {
+    window_start_ms: u64,
+    failures: usize,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct AuthRateLimiter {
+    by_source: HashMap<Option<IpAddr>, FailureWindow>,
+}
+
+impl AuthRateLimiter {
+    pub(crate) fn record_failure_is_limited(&mut self, source: Option<IpAddr>, now_ms: u64) -> bool {
+        if !self.by_source.contains_key(&source) && self.by_source.len() >= MAX_TRACKED_AUTH_IPS {
+            self.by_source
+                .retain(|_, w| now_ms.saturating_sub(w.window_start_ms) < AUTH_RATE_WINDOW_MS);
+            if self.by_source.len() >= MAX_TRACKED_AUTH_IPS
+                && let Some(oldest) = self
+                    .by_source
+                    .iter()
+                    .min_by_key(|(_, w)| w.window_start_ms)
+                    .map(|(&k, _)| k)
+            {
+                self.by_source.remove(&oldest);
+            }
+        }
+        let win = self.by_source.entry(source).or_default();
+        if now_ms.saturating_sub(win.window_start_ms) >= AUTH_RATE_WINDOW_MS {
+            *win = FailureWindow {
+                window_start_ms: now_ms,
+                failures: 0,
+            };
+        }
+        win.failures = win.failures.saturating_add(1);
+        win.failures > MAX_AUTH_FAILURES_PER_WINDOW
+    }
+}
+
+fn verify_request(
+    store: &mut HubStore,
+    limiter: &mut AuthRateLimiter,
+    peer_ip: Option<IpAddr>,
+    req: &Request,
+    now_ms: u64,
+) -> Result<(DeviceInfo, Option<Zeroizing<String>>)> {
+    let h = req.headers();
+    let res = if h.contains_key("Authorization") && h.contains_key(PAIRING_CODE_HEADER) {
+        store.record_failed_pairing_attempt(now_ms)?;
+        Err(HubError::Auth("ambiguous authentication headers"))
+    } else if let Some(auth_hdr) = h.get("Authorization") {
+        auth_hdr
+            .to_str()
+            .ok()
+            .and_then(extract_bearer_token)
+            .ok_or(HubError::Auth("malformed Authorization header"))
+            .and_then(|tok| store.authenticate_bearer(tok))
+            .map(|info| (info, None))
+    } else if let Some(code_val) = h.get(PAIRING_CODE_HEADER) {
+        redeem_pairing_header(store, h, code_val, now_ms)
+    } else {
+        Err(HubError::Auth("missing authentication header"))
+    };
+    if res.is_err() && limiter.record_failure_is_limited(peer_ip, now_ms) {
+        return Err(HubError::RateLimited);
+    }
+    res
+}
+
+fn redeem_pairing_header(
+    store: &mut HubStore,
+    h: &HeaderMap,
+    code_val: &HeaderValue,
+    now_ms: u64,
+) -> Result<(DeviceInfo, Option<Zeroizing<String>>)> {
+    let Ok(code) = code_val.to_str() else {
+        store.record_failed_pairing_attempt(now_ms)?;
+        return Err(HubError::Auth("invalid pairing code header"));
+    };
+    let Some(dev_id) = h.get(DEVICE_ID_HEADER).and_then(|v| v.to_str().ok()) else {
+        store.record_failed_pairing_attempt(now_ms)?;
+        return Err(HubError::Auth("missing device id"));
+    };
+    let name = h
+        .get(DEVICE_NAME_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("Paired Peer");
+    let req_node = match h.get(NODE_ID_HEADER) {
+        Some(v) => {
+            let Ok(s) = v.to_str() else {
+                store.record_failed_pairing_attempt(now_ms)?;
+                return Err(HubError::Auth("invalid node id header"));
+            };
+            s.trim()
+        }
+        None => "",
+    };
+    store
+        .redeem_pairing_code_with_node(code.trim(), dev_id.trim(), name, req_node, now_ms)
+        .map(|d| (d.info, Some(d.bearer_token)))
+}
+
+pub(crate) struct UpgradeCallback<'a> {
+    pub(crate) shared: &'a SharedHub,
+    pub(crate) peer_ip: Option<IpAddr>,
+    pub(crate) authenticated: &'a mut Option<DeviceInfo>,
+}
+
+impl Callback for UpgradeCallback<'_> {
+    fn on_request(self, req: &Request, mut response: Response) -> std::result::Result<Response, ErrorResponse> {
+        let verified = {
+            let mut st = self.shared.lock();
+            let HubState { store, limiter, .. } = &mut *st;
+            verify_request(store, limiter, self.peer_ip, req, unix_now_ms())
+        };
+        match verified {
+            Ok((info, maybe_token)) => {
+                if let Some(token) = maybe_token {
+                    let Ok(mut tok_hdr) = HeaderValue::from_str(token.as_str()) else {
+                        return Err(http_error(StatusCode::INTERNAL_SERVER_ERROR, "token header error"));
+                    };
+                    tok_hdr.set_sensitive(true);
+                    response.headers_mut().insert(DEVICE_TOKEN_HEADER, tok_hdr);
+                    if let Ok(id_hdr) = HeaderValue::from_str(&info.device_id) {
+                        response.headers_mut().insert(DEVICE_ID_HEADER, id_hdr);
+                    }
+                }
+                *self.authenticated = Some(info);
+                Ok(response)
+            }
+            Err(HubError::RateLimited) => Err(http_error(StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded")),
+            Err(_) => Err(http_error(StatusCode::UNAUTHORIZED, "unauthorized")),
+        }
+    }
+}
+
+fn http_error(status: StatusCode, msg: &str) -> ErrorResponse {
+    let mut resp = ErrorResponse::new(Some(msg.to_string()));
+    *resp.status_mut() = status;
+    resp
+}

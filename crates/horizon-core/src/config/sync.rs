@@ -203,12 +203,23 @@ impl Config {
     /// # Errors
     /// Returns [`Error::State`] if the token file is a symlink, has unsafe permissions, or fails validation.
     pub fn read_sync_token(root: &Path, is_pub: bool) -> Result<Option<Zeroizing<String>>> {
-        let (env_var, path) = token_target(root, is_pub)?;
-        if let Ok(raw_env) = std::env::var(env_var) {
+        let (env_var, fname) = token_spec(is_pub);
+        Self::read_named_sync_token(root, fname, Some(env_var))
+    }
+
+    pub(crate) fn read_named_sync_token(
+        root: &Path,
+        fname: &str,
+        env_var: Option<&str>,
+    ) -> Result<Option<Zeroizing<String>>> {
+        let path = checked_token_path(root, fname)?;
+        if let Some(var) = env_var
+            && let Ok(raw_env) = std::env::var(var)
+        {
             let env_z = Zeroizing::new(raw_env);
             let trimmed = env_z.trim();
             if !trimmed.is_empty() {
-                validate_token_format(trimmed).map_err(|e| Error::State(format!("invalid {env_var}: {e}")))?;
+                validate_token_format(trimmed).map_err(|e| Error::State(format!("invalid {var}: {e}")))?;
                 return Ok(Some(Zeroizing::new(trimmed.to_string())));
             }
         }
@@ -237,9 +248,13 @@ impl Config {
     /// # Errors
     /// Returns [`Error::State`] or [`Error::Io`] if validation, permissions, or atomic replacement fails.
     pub fn write_sync_token(root: &Path, is_pub: bool, token: &str) -> Result<()> {
+        Self::write_named_sync_token(root, token_spec(is_pub).1, token)
+    }
+
+    pub(crate) fn write_named_sync_token(root: &Path, fname: &str, token: &str) -> Result<()> {
         let clean = token.trim();
         validate_token_format(clean).map_err(|e| Error::State(format!("invalid sync token: {e}")))?;
-        let (_, path) = token_target(root, is_pub)?;
+        let path = checked_token_path(root, fname)?;
         if !root.exists() {
             std::fs::create_dir_all(root)?;
             #[cfg(unix)]
@@ -250,7 +265,6 @@ impl Config {
         }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let (pid, ns) = (std::process::id(), now.map_or(0, |d| d.as_nanos()));
-        let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("sync-token");
         let tmp = root.join(format!(".{fname}.tmp.{pid}.{ns}"));
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
@@ -274,7 +288,7 @@ impl Config {
     /// # Errors
     /// Returns [`Error::State`] or [`Error::Io`] if `root` is unsafe or removal fails.
     pub fn delete_sync_token(root: &Path, is_pub: bool) -> Result<()> {
-        match std::fs::remove_file(token_target(root, is_pub)?.1) {
+        match std::fs::remove_file(checked_token_path(root, token_spec(is_pub).1)?) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(Error::Io(e)),
@@ -405,16 +419,19 @@ impl Config {
     }
 }
 
-fn token_target(root: &Path, is_pub: bool) -> Result<(&'static str, PathBuf)> {
-    let sym = std::fs::symlink_metadata(root).is_ok_and(|m| m.file_type().is_symlink());
-    if root.as_os_str().is_empty() || sym {
-        return Err(Error::State("invalid or symlinked sync horizon_root".into()));
-    }
-    let spec = [
+const fn token_spec(is_pub: bool) -> (&'static str, &'static str) {
+    [
         ("HORIZON_SYNC_TOKEN", "sync-bearer-token"),
         ("HORIZON_SYNC_NODE_TOKEN", "sync-node-token"),
-    ][usize::from(is_pub)];
-    Ok((spec.0, root.join(spec.1)))
+    ][is_pub as usize]
+}
+
+fn checked_token_path(root: &Path, fname: &str) -> Result<PathBuf> {
+    let sym = std::fs::symlink_metadata(root).is_ok_and(|m| m.file_type().is_symlink());
+    if root.as_os_str().is_empty() || sym || fname.is_empty() || fname.contains(['/', '\\']) {
+        return Err(Error::State("invalid or symlinked sync horizon_root".into()));
+    }
+    Ok(root.join(fname))
 }
 
 fn env_bool(name: &str) -> Option<bool> {

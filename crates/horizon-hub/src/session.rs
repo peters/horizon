@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -136,6 +136,8 @@ pub(crate) fn run_socket(mut stream: TcpStream, shared: &Arc<SharedHub>, stop: &
     ctx.io_loop();
     unregister_session(shared, conn_id);
     let _ = ctx.ws.close(None);
+    let _ = ctx.ws.flush();
+    let _ = ctx.ws.get_ref().shutdown(Shutdown::Both);
 }
 
 fn read_verified_hello(ws: &mut WebSocket<TcpStream>, dev: &DeviceInfo) -> Option<Hello> {
@@ -195,6 +197,7 @@ fn register_session(
         false
     };
     let acked_seq = st.store.acked_input_seq(&dev.device_id).unwrap_or(0);
+    let _ = st.store.touch_device_seen(&dev.device_id, now_ms);
     let mut caps = vec![
         "line_log_v2".into(),
         "paged_scrollback_v2".into(),
@@ -276,9 +279,13 @@ impl ConnCtx<'_> {
                 }
                 Ok(Message::Ping(_)) => {
                     last_rx = Instant::now();
+                    touch_session_device(self.shared, self.conn_id);
                     let _ = self.ws.flush();
                 }
-                Ok(Message::Pong(_)) => last_rx = Instant::now(),
+                Ok(Message::Pong(_)) => {
+                    last_rx = Instant::now();
+                    touch_session_device(self.shared, self.conn_id);
+                }
                 Ok(Message::Text(_)) => {
                     send_fatal_error(
                         &mut self.ws,
@@ -402,6 +409,9 @@ fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>,
         if closing || !st.store.is_device_active(&dev_id).unwrap_or(false) {
             return false;
         }
+        if matches!(payload, EnvelopePayload::Ping(_) | EnvelopePayload::Pong(_)) {
+            let _ = st.store.touch_device_seen(&dev_id, now_ms);
+        }
         if let Some(nid) = &node_id
             && !matches!(payload, EnvelopePayload::BrowserFrame(_))
         {
@@ -489,11 +499,21 @@ fn dispatch_payload(
     true
 }
 
+fn touch_session_device(shared: &Arc<SharedHub>, conn_id: u64) {
+    let now_ms = unix_now_ms();
+    let st = shared.lock();
+    let Some(dev_id) = st.sessions.get(&conn_id).map(|s| s.device_id.clone()) else {
+        return;
+    };
+    let _ = st.store.touch_device_seen(&dev_id, now_ms);
+}
+
 fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64) {
     let now_ms = unix_now_ms();
     let mut st = shared.lock();
     let _ = flush_and_distribute(&mut st, now_ms);
     if let Some(slot) = st.sessions.remove(&conn_id) {
+        let _ = st.store.touch_device_seen(&slot.device_id, now_ms);
         let watched = slot.browser.watched_keys();
         if !watched.is_empty() {
             recompute_browser_demands(&mut st, watched);

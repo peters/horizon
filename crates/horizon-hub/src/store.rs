@@ -13,7 +13,7 @@ use crate::{HubError, Result};
 
 const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS hub_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS devices (device_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, role INTEGER NOT NULL, token_sha256 BLOB NOT NULL, node_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, revoked_at_ms INTEGER);
+CREATE TABLE IF NOT EXISTS devices (device_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, role INTEGER NOT NULL, token_sha256 BLOB NOT NULL, node_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, revoked_at_ms INTEGER, last_seen_ms INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS pairing_codes (code_id TEXT PRIMARY KEY, code_sha256 BLOB NOT NULL, role INTEGER NOT NULL, node_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, redeemed_at_ms INTEGER, redeemed_device_id TEXT, failed_attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS nodes (node_id TEXT PRIMARY KEY, owner_device_id TEXT NOT NULL, display_name TEXT NOT NULL, color_idx INTEGER NOT NULL, online INTEGER NOT NULL, last_seen_ms INTEGER NOT NULL, catalog_rev INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workspaces (node_id TEXT NOT NULL, workspace_id TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, proto BLOB NOT NULL, PRIMARY KEY (node_id, workspace_id));
@@ -194,6 +194,14 @@ impl HubStore {
         Ok(())
     }
 
+    pub(crate) fn touch_device_seen(&self, device_id: &str, now_ms: u64) -> Result {
+        self.conn.execute(
+            "UPDATE devices SET last_seen_ms = MAX(last_seen_ms, ?1) WHERE device_id = ?2",
+            params![sql_i64(now_ms)?, device_id],
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn apply_node_publish(&mut self, m: &NodePublish, now_ms: u64) -> Result<bool> {
         let (rev_i, now_i) = (sql_i64(m.catalog_rev)?, sql_i64(now_ms)?);
         if m.workspaces.iter().any(|w| w.node_id != m.node_id) || m.panels.iter().any(|p| p.node_id != m.node_id) {
@@ -347,6 +355,11 @@ fn ensure_schema_columns(conn: &Connection) -> Result {
             "pairing_codes",
             "failed_attempts",
             "ALTER TABLE pairing_codes ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0",
+        ),
+        (
+            "devices",
+            "last_seen_ms",
+            "ALTER TABLE devices ADD COLUMN last_seen_ms INTEGER NOT NULL DEFAULT 0",
         ),
     ] {
         let pragma = format!("PRAGMA table_info({table})");

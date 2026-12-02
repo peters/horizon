@@ -55,18 +55,22 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `src/lib.rs` owns `HubConfig`, `HubError`, protocol limits, and client HTTP
   upgrade builders, and `src/main.rs` owns the `horizon-hub` CLI (`init`,
   `issue-token`, `create-pairing-code`, `revoke-device`, `list-devices`, and
-  `serve`). `src/auth.rs` owns SHA-256 token and normalized short pairing
-  digests, 20-attempt pairing cancellation, constant-time comparison,
-  `AuthRateLimiter`, and `UpgradeCallback`. `src/probe.rs` owns the bounded
-  unauthenticated `GET /sync/probe` HTTP responder. `src/browser.rs` owns
+  `serve`). `src/auth.rs` and `src/auth/upgrade.rs` own SHA-256 token and
+  normalized short pairing digests, 20-attempt pairing cancellation,
+  constant-time comparison, `AuthRateLimiter`, and `UpgradeCallback`.
+  `src/probe.rs` owns the bounded unauthenticated `GET /sync/probe` HTTP
+  responder. `src/browser.rs` owns
   the RAM-only latest-slot `BrowserFrameCache`, `BrowserWatchDemand`
   aggregation, and per-subscriber 1-in-flight `BrowserFrameAck` pacing.
   `src/store.rs` owns `0600` SQLite initialization and per-node catalog
   storage, and `src/queue.rs` owns one-row-per-line `scrollback_lines`,
   `panel_screens`, `PanelSyncCursor` catch-up, and the deduplicated
-  `input_queue`. `src/server.rs` and `src/session.rs` own `HubHandle`, batched
-  SQLite flushes, `Ping`/`Pong` silence timeouts, one-slot coalesced screen
-  delivery, and lower-priority browser frame forwarding.
+  `input_queue`. `src/server.rs` and `src/session.rs` own `HubHandle`,
+  multi-address listener loops (`HubConfig::bind_addrs`), live `HubDeviceStatus`
+  presence and `devices.last_seen_ms` updates, atomic pairing-code cancellation
+  on `HubHandle::create_pairing_code`, batched SQLite flushes, `Ping`/`Pong`
+  silence timeouts, one-slot coalesced screen delivery, and lower-priority
+  browser frame forwarding.
   `deploy/horizon-hub/` holds the loopback `horizon-hub.service` `systemd` unit,
   TLS `443` `/sync` `Caddyfile`, idempotent `install-hub.sh`, and `--dry-run`
   `provision-hetzner.sh` helper, while `scripts/qualify-sync-netem.sh` and
@@ -207,7 +211,12 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   rollover resets, and deduplicated `ClientInput` / `PromptAction` routing on the
   `horizon-sync-pub` thread. `sync/discover.rs` and `sync/discover/probe.rs` own
   bounded `tailscale status --json` peer parsing, concurrent `/sync/probe`
-  checks, and the non-blocking `SyncHomeDiscovery` worker handle. `sync/cache.rs`
+  checks, and the non-blocking `SyncHomeDiscovery` worker handle.
+  `sync/home.rs` and `sync/home/tailnet.rs` own `SyncHomeService`,
+  `SyncHomeConfig`, `HomeTailnetState`, `resolve_home_listen_addrs`, and
+  `discover_home_tailnet`, which run the in-process hub on
+  `<horizon_root>/sync-home.sqlite` and `<horizon_root>/sync-home-local-token`
+  and bind `127.0.0.1` plus non-wildcard tailnet addresses. `sync/cache.rs`
   owns `SyncSubscriberCache` (`0600`
   per-row SQLite storage for cached boards, scrollback, screens, and durable
   `InputOutbox` rows), and `sync/subscriber.rs` owns `SyncSubscriber` on the

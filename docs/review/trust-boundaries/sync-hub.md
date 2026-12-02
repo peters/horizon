@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-hub/**,deploy/horizon-hub/**"
+applyTo: "crates/horizon-hub/**,crates/horizon-core/src/sync/home.rs,crates/horizon-core/src/sync/home/**,deploy/horizon-hub/**"
 ---
 
 # Trust boundary of the sync hub
@@ -8,12 +8,16 @@ The `horizon-hub` crate runs the multi-node binary WebSocket server and the
 private SQLite store for Horizon Sync v2, and `deploy/horizon-hub` ships its
 production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/lib.rs`, `crates/horizon-hub/src/main.rs`,
-`crates/horizon-hub/src/auth.rs`, `crates/horizon-hub/src/browser.rs`,
-`crates/horizon-hub/src/probe.rs`, `crates/horizon-hub/src/store.rs`,
-`crates/horizon-hub/src/queue.rs`, `crates/horizon-hub/src/server.rs`,
-`crates/horizon-hub/src/session.rs`, `deploy/horizon-hub/horizon-hub.service`,
+`crates/horizon-hub/src/auth.rs`, `crates/horizon-hub/src/auth/upgrade.rs`,
+`crates/horizon-hub/src/browser.rs`, `crates/horizon-hub/src/probe.rs`,
+`crates/horizon-hub/src/store.rs`, `crates/horizon-hub/src/queue.rs`,
+`crates/horizon-hub/src/server.rs`, `crates/horizon-hub/src/session.rs`,
+`deploy/horizon-hub/horizon-hub.service`,
 `deploy/horizon-hub/Caddyfile`, `deploy/horizon-hub/install-hub.sh`, and
-`deploy/horizon-hub/provision-hetzner.sh`. The module boundary notes are in
+`deploy/horizon-hub/provision-hetzner.sh`. In
+`crates/horizon-core/src/sync/home.rs` and
+`crates/horizon-core/src/sync/home/tailnet.rs`, `SyncHomeService` embeds this
+hub and a local publisher inside Horizon. The module boundary notes are in
 `docs/architecture/maintainability.md`.
 
 ## Untrusted: HTTP upgrade requests, tokens, pairing codes, and peer sockets
@@ -37,9 +41,11 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   codes always verify first; `AuthRateLimiter` tracks failed upgrade attempts per
   peer IP (`MAX_TRACKED_AUTH_IPS` = `256`) and answers failures above
   `MAX_AUTH_FAILURES_PER_WINDOW` (`20`) in each `AUTH_RATE_WINDOW_MS`
-  (`10_000` ms) window with HTTP `429`. Concurrent sockets cap at
-  `MAX_CONCURRENT_SESSIONS` (`64`), and `ws_transport_config` refuses unmasked
-  client frames and frames above `MAX_FRAME_BYTES + 4_096`.
+  (`10_000` ms) window with HTTP `429`. `start_hub` binds each unique address
+  in `HubConfig::bind_addrs` (or `HubConfig::bind` when `bind_addrs` is empty)
+  in non-blocking mode and shares `MAX_CONCURRENT_SESSIONS` (`64`) across all
+  listeners, while `ws_transport_config` refuses unmasked client frames and
+  frames above `MAX_FRAME_BYTES + 4_096`.
 - **SQLite stores only SHA-256 digests, never plaintext tokens or codes.**
   `HubStore::issue_device` and `HubStore::create_pairing_code` store only the
   32-byte `sha256_digest` in `devices.token_sha256` and
@@ -69,7 +75,12 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `X-Horizon-Node-Id`. A failed `X-Horizon-Node-Id` check rolls back device
   insertion, keeps the code unredeemed below 20 attempts, and records one failed
   attempt. Outbound token headers set `set_sensitive(true)`, and
-  `recordable_log_target` filters `tungstenite` log targets.
+  `recordable_log_target` filters `tungstenite` log targets. When
+  `cancel_existing_active` is `true`, `HubHandle::create_pairing_code` sets
+  `expires_at_ms = now_ms` on unredeemed codes in the same transaction.
+  `HubStore::open` adds `last_seen_ms` to `devices` on older stores,
+  `session.rs` updates it on connect, heartbeat, and disconnect, and
+  `HubHandle::devices` reports active `HubDeviceStatus` rows.
 - **Revocation disconnects only the revoked device.** `HubStore::revoke_device`
   and `HubHandle::revoke_device` set `revoked_at_ms`, mark owned nodes offline,
   disconnect live sockets of that `device_id` (both publisher and subscriber
@@ -164,11 +175,18 @@ When a computer runs as a home, `horizon-core` starts `horizon-hub` inside the
 Horizon process. Each TCP connection, HTTP request, discovery probe, and pairing
 code candidate on the home listeners is untrusted input.
 
-- **The home store and the listen addresses stay private.** The home stores the
-  hub state in `sync-home.sqlite` inside the Horizon root with mode `0600`. It
-  refuses symlinks and wider file modes. The home listens only on the loopback
-  address (`127.0.0.1`) and on the tailnet address of the computer. It never
-  listens on `0.0.0.0` or `::`.
+- **The home store and the listen addresses stay private.** `SyncHomeService::start`
+  stores the hub state in `sync-home.sqlite` (`0600`) inside the Horizon root,
+  refuses symlinks and wider file modes, and keeps the local publisher bearer
+  token for `HOME_LOCAL_DEVICE_ID` in `sync-home-local-token` (`0600`) through
+  `Config::write_named_sync_token` and `HubStore::ensure_local_publisher_device`.
+  `resolve_home_listen_addrs` puts the loopback address (`127.0.0.1`) first,
+  adds non-wildcard tailnet addresses from `discover_home_tailnet` (within
+  `MAX_TAILSCALE_STATUS_BYTES` and `TAILSCALE_STATUS_TIMEOUT`), and refuses
+  `0.0.0.0`, `::`, multicast, and broadcast addresses. `SyncHomeService::create_code`
+  cancels earlier unredeemed codes when it makes a new code, `SyncHomeService::devices`
+  omits `HOME_LOCAL_DEVICE_ID`, and `SyncHomeService::revoke` refuses
+  `HOME_LOCAL_DEVICE_ID` and disconnects revoked away devices at once.
 - **A short pairing code uses a SHA-256 digest and a failed-attempt limit.** A
   pairing code has eight characters from an alphabet of 32 characters (40 bits).
   The hub accepts the code with or without a hyphen, in upper case or lower

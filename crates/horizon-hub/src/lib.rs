@@ -82,6 +82,7 @@ pub type Result<T = ()> = std::result::Result<T, HubError>;
 #[derive(Clone, Debug)]
 pub struct HubConfig {
     pub bind: SocketAddr,
+    pub bind_addrs: Vec<SocketAddr>,
     pub db_path: PathBuf,
     pub home_name: String,
     pub ping_interval: Duration,
@@ -96,6 +97,7 @@ impl HubConfig {
     pub fn new(bind: SocketAddr, db_path: PathBuf) -> Self {
         Self {
             bind,
+            bind_addrs: Vec::new(),
             db_path,
             home_name: String::new(),
             ping_interval: Duration::from_millis(PING_INTERVAL_MS),
@@ -104,6 +106,17 @@ impl HubConfig {
             flush_interval: Duration::from_millis(DEFAULT_FLUSH_INTERVAL_MS),
             retention: RetentionPolicy::default(),
         }
+    }
+
+    #[must_use]
+    pub fn with_bind_addrs(bind_addrs: Vec<SocketAddr>, db_path: PathBuf) -> Self {
+        let primary = bind_addrs
+            .first()
+            .copied()
+            .unwrap_or_else(|| SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), DEFAULT_HUB_PORT));
+        let mut cfg = Self::new(primary, db_path);
+        cfg.bind_addrs = bind_addrs;
+        cfg
     }
 
     #[must_use]
@@ -138,6 +151,18 @@ pub struct DeviceInfo {
     pub node_id: String,
     pub created_at_ms: u64,
     pub revoked_at_ms: Option<u64>,
+    pub last_seen_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HubDeviceStatus {
+    pub device_id: String,
+    pub display_name: String,
+    pub role: DeviceRole,
+    pub node_id: String,
+    pub online: bool,
+    pub created_at_ms: u64,
+    pub last_seen_ms: u64,
 }
 
 pub struct IssuedDevice {

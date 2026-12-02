@@ -38,6 +38,7 @@ horizon-browser-routines = { path = "crates/horizon-browser-routines", version =
 horizon-core = { path = "crates/horizon-core", version = "0.2.7" }
 horizon-wayland = { path = "crates/horizon-wayland", version = "0.2.7" }
 horizon-sync-protocol = { path = "crates/horizon-sync-protocol" }
+horizon-hub = { path = "crates/horizon-hub" }
 prost = "0.14.6"
 prost-build = "0.14.6"
 protox = "0.10.0"
@@ -111,6 +112,7 @@ sha2 = { version = "0.11.0", default-features = false }
 regex = "1.13.1"
 arboard = "3.6.1"
 tokio = { version = "1.53.1", features = ["rt", "macros", "time"] }
+mio = { version = "1.2.2", features = ["net", "os-poll"] }
 
 [profile.release]
 # Thin LTO: fat LTO's whole-program codegen dominated release builds
