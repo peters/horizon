@@ -191,6 +191,10 @@ impl HorizonApp {
             }
         }
 
-        Some(SyncNodeCatalog { workspaces, panels })
+        Some(SyncNodeCatalog {
+            workspaces,
+            panels,
+            machines: Vec::new(),
+        })
     }
 }

@@ -86,8 +86,9 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `SyncSubscriberCache` is owned exclusively by the `horizon-sync-sub` worker
   thread after `SyncSubscriber::start` hydrates initial snapshot state, and the
   shared `SubscriberMem` mutex is never held across SQLite or WebSocket I/O.
-  `enqueue_input` and `attach_mirror`'s input sink validate payloads, `DeviceRole`
-  authorization (`authorize_input_for_role`), `effective_input_ttl_ms`, and
+  `enqueue_input`, `send_board_action`, and `attach_mirror`'s input sink validate
+  payloads, `DeviceRole` authorization (`authorize_input_for_role`, denying
+  `BoardAction` on `DeviceRole::ViewAndApprove`), `effective_input_ttl_ms`, and
   `MAX_PENDING_INPUTS_PER_DEVICE` (`64`) purely in memory, recording rejections in
   `last_input_error` and staging accepted `ClientInput` frames for `horizon-sync-sub`
   to persist to SQLite off the UI thread (including on offline wakeups and worker
@@ -189,9 +190,12 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   continues to save local workspaces and exclude transient mirrors regardless of
   the active view mode. Transient workspaces and
   mirrors are also excluded from local `SyncNodeCatalog` publication and agent
-  thread continuation, and local or hub input rejections (`Expired`, `PromptStale`,
-  `RoleDenied`, `TargetMissing`, outbox full) surface as explicit dismissible
-  notices.
+  thread continuation, remote machines from `BoardSummary.machines` open only
+  through `BoardAction::OpenMachinePanel` on the owning home node (never opening
+  direct SSH from the away device), `FitPanel` leases restore original terminal
+  dimensions on release, mirror close, shutdown, or lease expiry, and local or
+  hub input rejections (`Expired`, `PromptStale`, `RoleDenied`, `TargetMissing`,
+  outbox full) surface as explicit dismissible notices.
 
 ## Home setup, pairing links, and tailnet discovery
 

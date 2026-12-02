@@ -13,6 +13,7 @@ fn home_stop_and_restart_preserves_active_workspace_and_viewport() {
     let make_sum = |rev: u64, online: bool, prefix: &str| SyncBoardSummary {
         store_id: "s1".into(),
         board_rev: rev,
+        machines: Vec::new(),
         nodes: vec![mk_node("rig-home", "rig-home", online)],
         workspaces: vec![
             mk_ws("rig-home", &format!("{prefix}w1"), "Zeta", 0, [0.0, 0.0], 0),
@@ -93,6 +94,7 @@ fn home_stop_and_restart_preserves_active_workspace_and_viewport() {
     let sum_empty = SyncBoardSummary {
         store_id: "s1".into(),
         board_rev: 4,
+        machines: Vec::new(),
         nodes: vec![mk_node("rig-home", "rig-home", true)],
         workspaces: Vec::new(),
         panels: Vec::new(),
@@ -115,32 +117,34 @@ fn home_stop_and_restart_preserves_active_workspace_and_viewport() {
     assert!(app.workspace_intersects_viewport(&ctx, active_ws));
 }
 
+fn start_test_sub(path: PathBuf) -> SyncSubscriber {
+    let auth = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
+    let mut cfg = SyncSubscriberConfig::new(
+        "ws://127.0.0.1:9/sync",
+        auth,
+        path,
+        "dev-away",
+        "Away",
+        SyncDeviceRole::Full,
+    );
+    cfg.poll_interval = Duration::from_millis(15);
+    cfg.reconnect_min = Duration::from_millis(50);
+    cfg.reconnect_max = Duration::from_millis(100);
+    SyncSubscriber::start(cfg).expect("sub")
+}
+
 #[test]
 fn dismissed_mirrors_persist_across_restart_and_reopen_from_ui() {
     let ctx = Context::default();
     let (tmp, mut app1) = test_app();
     let db = tmp.path().join("sync34.db");
-    let start_sub = |path: PathBuf| {
-        let auth = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
-        let mut cfg = SyncSubscriberConfig::new(
-            "ws://127.0.0.1:9/sync",
-            auth,
-            path,
-            "dev-away",
-            "Away",
-            SyncDeviceRole::Full,
-        );
-        cfg.poll_interval = Duration::from_millis(15);
-        cfg.reconnect_min = Duration::from_millis(50);
-        cfg.reconnect_max = Duration::from_millis(100);
-        SyncSubscriber::start(cfg).expect("sub")
-    };
-    app1.sync.pub_sub.1 = Some(start_sub(db.clone()));
+    app1.sync.pub_sub.1 = Some(start_test_sub(db.clone()));
 
     let sum = SyncBoardSummary {
         store_id: "s1".into(),
         board_rev: 1,
         nodes: vec![mk_node("rig-home", "Home", true)],
+        machines: Vec::new(),
         workspaces: vec![mk_ws("rig-home", "w-mike", "Mike", 0, [0.0, 0.0], 2)],
         panels: vec![
             mk_panel(
@@ -187,7 +191,7 @@ fn dismissed_mirrors_persist_across_restart_and_reopen_from_ui() {
 
     // Full away-device restart on the same SQLite cache keeps ticker dismissed.
     let (_tmp2, mut app2) = test_app();
-    app2.sync.pub_sub.1 = Some(start_sub(db.clone()));
+    app2.sync.pub_sub.1 = Some(start_test_sub(db.clone()));
     let wake2 = app2.output_wake.clone();
     assert!(
         app2.sync
@@ -217,7 +221,7 @@ fn dismissed_mirrors_persist_across_restart_and_reopen_from_ui() {
     drop(app2);
 
     let (_tmp3, mut app3) = test_app();
-    app3.sync.pub_sub.1 = Some(start_sub(db));
+    app3.sync.pub_sub.1 = Some(start_test_sub(db));
     let wake3 = app3.output_wake.clone();
     assert!(
         app3.sync
@@ -238,6 +242,7 @@ fn clicking_sidebar_close_button_on_focused_mirror_panel_closes_and_dismisses_it
         store_id: "s1".into(),
         board_rev: 1,
         nodes: vec![mk_node("rig-home", "rig-home", true)],
+        machines: Vec::new(),
         workspaces: vec![mk_ws("rig-home", "w-mike", "Mike", 0, [0.0, 0.0], 2)],
         panels: vec![
             mk_panel(
@@ -325,6 +330,7 @@ fn board_mode_reconcile_does_not_hijack_local_selection_other_node_or_manual_pan
     let make_sum = |rev: u64| SyncBoardSummary {
         store_id: "s1".into(),
         board_rev: rev,
+        machines: Vec::new(),
         nodes: vec![
             mk_node("rig-home", "rig-home", true),
             mk_node("rig-other", "rig-other", true),
@@ -413,6 +419,7 @@ fn reconcile_prunes_stale_dismissed_panels_for_online_nodes_only() {
     let empty_online = SyncBoardSummary {
         store_id: "s1".into(),
         board_rev: 1,
+        machines: Vec::new(),
         nodes: vec![
             mk_node("rig-home", "rig-home", true),
             mk_node("rig-offline", "rig-offline", false),

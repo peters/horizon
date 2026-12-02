@@ -185,6 +185,7 @@ fn rig_board_summary(
                 ([1_520.0, 60.0], [400.0, 200.0]),
             ),
         ],
+        machines: Vec::new(),
     }
 }
 
@@ -221,6 +222,7 @@ fn sync_worker_never_stalls_ui_and_direct_board_close_dismisses_mirror_and_prune
             0,
             ([20.0, 60.0], [520.0, 340.0]),
         )],
+        machines: Vec::new(),
     };
     let wake = app.output_wake.clone();
     assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
@@ -295,6 +297,7 @@ fn synced_browser_panel_reconciles_watches_by_visibility_and_falls_back_on_unmat
         nodes: vec![mk_node("studio", "Studio", true)],
         workspaces: vec![mk_ws("studio", "w1", "Web", 0, [0.0, 0.0], 0)],
         panels: vec![rp],
+        machines: Vec::new(),
     };
     let wake = app.output_wake.clone();
     assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
@@ -364,6 +367,7 @@ fn matching_browser_host_ref_stays_on_sync_mirror_without_colliding_on_panel_act
             nodes: vec![mk_node("studio", "Studio", online)],
             workspaces: vec![mk_ws("studio", "w1", "Web", 0, [0.0, 0.0], 0)],
             panels: vec![rp],
+            machines: Vec::new(),
         }
     };
     let wake = app.output_wake.clone();
@@ -617,6 +621,7 @@ fn reconcile_creates_and_renders_placeholders_for_non_terminal_non_browser_panel
                 ([680.0, 60.0], [500.0, 400.0]),
             ),
         ],
+        machines: Vec::new(),
     };
     let wake = app.output_wake.clone();
     assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
@@ -694,6 +699,7 @@ fn reconcile_home_panel_close_removes_panel_and_preserves_live_empty_workspace()
                 ([940.0, 60.0], [420.0, 600.0]),
             ),
         ],
+        machines: Vec::new(),
     };
     assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
     assert_eq!((app.board.workspaces.len(), app.board.panels.len()), (1, 2));
@@ -901,6 +907,7 @@ fn synced_terminal_mirror_uses_summary_dimensions_and_scrollback_meter() {
         nodes: vec![mk_node("studio", "Studio", true)],
         workspaces: vec![mk_ws("studio", "w1", "Build", 0, [0.0, 0.0], 0)],
         panels: vec![rp],
+        machines: Vec::new(),
     };
     let wake = app.output_wake.clone();
     assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));

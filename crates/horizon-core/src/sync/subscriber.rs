@@ -220,6 +220,19 @@ impl SyncSubscriber {
         enqueue_mem(&self.0, (nid, pid), payload, ttl_ms)
     }
 
+    /// Enqueue a board-level action targeting `target_node_id` (requires [`DeviceRole::Full`]).
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] when validation, role authorization, or outbox capacity fails.
+    pub fn send_board_action(&self, target_node_id: &str, action: super::SyncBoardAction) -> PubResult<u64> {
+        enqueue_mem(
+            &self.0,
+            (target_node_id, ""),
+            ClientInputPayload::BoardAction(action),
+            DEFAULT_INPUT_TTL_MS,
+        )
+    }
+
     #[must_use]
     pub fn input_records(&self) -> Vec<SyncInputRecord> {
         let mut st = self.0.lock();

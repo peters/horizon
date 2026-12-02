@@ -296,6 +296,7 @@ fn single_pairing_token_runs_publisher_and_subscriber_and_surfaces_connection_er
     pub_h.set_catalog(SyncNodeCatalog {
         workspaces: vec![ws],
         panels: vec![pn],
+        machines: Vec::new(),
     });
     wait_until("publisher online and mirrored in board summary", || {
         pub_h.is_online()

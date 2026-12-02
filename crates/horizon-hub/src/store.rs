@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use horizon_sync_protocol::{
-    BoardSummary, MAX_LABEL_CHARS, MAX_SYNC_NODES, MAX_SYNC_SCROLLBACK_LINES, MAX_SYNC_TOTAL_PANELS,
+    BoardSummary, MAX_LABEL_CHARS, MAX_SYNC_MACHINES, MAX_SYNC_NODES, MAX_SYNC_SCROLLBACK_LINES, MAX_SYNC_TOTAL_PANELS,
     MAX_SYNC_WORKSPACES, NodePublish, NodeSummary, PanelSummary, ProtocolValidationError, sanitize_label,
 };
 use prost::Message;
@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS pairing_codes (code_id TEXT PRIMARY KEY, code_sha256 
 CREATE TABLE IF NOT EXISTS nodes (node_id TEXT PRIMARY KEY, owner_device_id TEXT NOT NULL, display_name TEXT NOT NULL, color_idx INTEGER NOT NULL, online INTEGER NOT NULL, last_seen_ms INTEGER NOT NULL, catalog_rev INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workspaces (node_id TEXT NOT NULL, workspace_id TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, proto BLOB NOT NULL, PRIMARY KEY (node_id, workspace_id));
 CREATE TABLE IF NOT EXISTS panels (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, workspace_id TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, proto BLOB NOT NULL, PRIMARY KEY (node_id, panel_id));
+CREATE TABLE IF NOT EXISTS machines (node_id TEXT NOT NULL, name TEXT NOT NULL, proto BLOB NOT NULL, PRIMARY KEY (node_id, name));
 CREATE TABLE IF NOT EXISTS panel_screens (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, epoch INTEGER NOT NULL, screen_rev INTEGER NOT NULL, proto BLOB NOT NULL, PRIMARY KEY (node_id, panel_id));
 CREATE TABLE IF NOT EXISTS panel_logs (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, epoch INTEGER NOT NULL, base_line_no INTEGER NOT NULL, tail_line_no INTEGER NOT NULL, total_bytes INTEGER NOT NULL, PRIMARY KEY (node_id, panel_id));
 CREATE TABLE IF NOT EXISTS scrollback_lines (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, epoch INTEGER NOT NULL, line_no INTEGER NOT NULL, text TEXT NOT NULL, byte_len INTEGER NOT NULL, PRIMARY KEY (node_id, panel_id, epoch, line_no));
@@ -204,7 +205,10 @@ impl HubStore {
 
     pub(crate) fn apply_node_publish(&mut self, m: &NodePublish, now_ms: u64) -> Result<bool> {
         let (rev_i, now_i) = (sql_i64(m.catalog_rev)?, sql_i64(now_ms)?);
-        if m.workspaces.iter().any(|w| w.node_id != m.node_id) || m.panels.iter().any(|p| p.node_id != m.node_id) {
+        if m.workspaces.iter().any(|w| w.node_id != m.node_id)
+            || m.panels.iter().any(|p| p.node_id != m.node_id)
+            || m.machines.iter().any(|mc| mc.node_id != m.node_id)
+        {
             return Err(verr(ProtocolValidationError::IdentityConflict("node_publish.node_id")));
         }
         let tx = self.imm_tx()?;
@@ -221,6 +225,7 @@ impl HubStore {
         }
         let tot_ws = count_other_node(&tx, "workspaces", &m.node_id)?.saturating_add(m.workspaces.len());
         let tot_pn = count_other_node(&tx, "panels", &m.node_id)?.saturating_add(m.panels.len());
+        let tot_mc = count_other_node(&tx, "machines", &m.node_id)?.saturating_add(m.machines.len());
         if tot_ws > MAX_SYNC_WORKSPACES {
             return Err(verr(ProtocolValidationError::CountExceeded(
                 "workspaces",
@@ -233,6 +238,13 @@ impl HubStore {
                 "panels",
                 tot_pn,
                 MAX_SYNC_TOTAL_PANELS,
+            )));
+        }
+        if tot_mc > MAX_SYNC_MACHINES {
+            return Err(verr(ProtocolValidationError::CountExceeded(
+                "machines",
+                tot_mc,
+                MAX_SYNC_MACHINES,
             )));
         }
         tx.execute("DELETE FROM workspaces WHERE node_id = ?1", params![m.node_id])?;
@@ -253,6 +265,13 @@ impl HubStore {
                     i64::from(p.sort_order),
                     p.encode_to_vec()
                 ],
+            )?;
+        }
+        tx.execute("DELETE FROM machines WHERE node_id = ?1", params![m.node_id])?;
+        for mc in &m.machines {
+            tx.execute(
+                "INSERT INTO machines (node_id, name, proto) VALUES (?1, ?2, ?3)",
+                params![m.node_id, mc.name, mc.encode_to_vec()],
             )?;
         }
         for tbl in ["panel_screens", "panel_logs", "scrollback_lines"] {
@@ -329,12 +348,18 @@ impl HubStore {
                 panels.push(p);
             }
         }
+        let machines = decode_blobs(
+            &self.conn,
+            "SELECT proto FROM machines ORDER BY node_id ASC, name ASC",
+            [],
+        )?;
         Ok(BoardSummary {
             store_id: self.store_id.clone(),
             board_rev: rev_s.parse().unwrap_or(1),
             nodes,
             workspaces,
             panels,
+            machines,
         })
     }
 }

@@ -4,17 +4,19 @@ use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputOutcome, InputStatus, MAX_COORDINATE_MAGNITUDE,
-    MAX_LABEL_CHARS, MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, NodePublish,
-    PanelSummary, PanelSyncCursor, Ping, Pong, PromptDecision, Welcome, WorkspaceSummary, decode_and_sanitize_envelope,
-    evaluate_node_input, sanitize_label, sanitize_path_display, validate_sync_id,
+    Attention, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputOutcome, InputStatus,
+    MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES,
+    MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary,
+    NodePublish, PanelKind, PanelSummary, PanelSyncCursor, Ping, Pong, PromptDecision, Welcome, WorkspaceSummary,
+    decode_and_sanitize_envelope, evaluate_node_input, sanitize_label, sanitize_path_display, validate_machine_name,
+    validate_machine_session, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
 use super::browser::BrowserFrameExporter;
 use super::{
-    PublisherSlot, SyncActivePrompt, SyncNodeCatalog, SyncPanelRegistration, SyncPublisherConfig, connect_node_ws,
-    next_backoff_delay, send_payload,
+    MAX_INBOUND_BOARD_ACTIONS, PublisherSlot, SyncActivePrompt, SyncInboundBoardAction, SyncNodeCatalog,
+    SyncPanelRegistration, SyncPublisherConfig, connect_node_ws, next_backoff_delay, send_payload,
 };
 use crate::current_unix_millis;
 use crate::terminal::GridScrollTracker;
@@ -44,11 +46,12 @@ struct PublisherRuntime {
     store_id: Option<String>,
     initial_synced: bool,
     catalog_rev: Option<u64>,
-    last_sig: Option<(Vec<WorkspaceSummary>, Vec<PanelSummary>)>,
+    last_sig: Option<(Vec<WorkspaceSummary>, Vec<PanelSummary>, Vec<MachineSummary>)>,
     panels: HashMap<String, PanelTrack>,
     browser_exporter: BrowserFrameExporter,
     hub_epochs: HashMap<String, u64>,
     recent_inputs: VecDeque<(String, u64, InputStatus)>,
+    in_flight_board_actions: HashSet<(String, u64)>,
 }
 
 impl PublisherRuntime {
@@ -58,6 +61,7 @@ impl PublisherRuntime {
         self.browser_exporter.reset();
         if store_changed {
             (self.catalog_rev, self.hub_epochs, self.recent_inputs) = (None, HashMap::new(), VecDeque::new());
+            self.in_flight_board_actions.clear();
             for t in self.panels.values_mut() {
                 (t.has_published, t.hub_acked) = (false, PanelSyncCursor::default());
                 (t.grid.epoch_floor, t.grid.published_floor) = (t.grid.epoch, 0);
@@ -231,6 +235,9 @@ fn run_session(ws: &mut Ws, cfg: &SyncPublisherConfig, slot: &PublisherSlot, rt:
         if !ctx.read_inbound_step(&mut last_rx) {
             return;
         }
+        if !ctx.flush_board_action_results() {
+            return;
+        }
         if (ctx.rt.initial_synced || Instant::now() >= grace) && !ctx.publish_step() {
             return;
         }
@@ -262,11 +269,12 @@ impl SessionCtx<'_> {
         }
 
         let (panel_summaries, sig_panels) = build_panel_summaries(&self.cfg.node_id, &panels, &self.rt.panels);
-        let next_sig = (workspaces.clone(), sig_panels);
+        let machines = build_machine_summaries(&self.cfg.node_id, &cat.machines);
+        let next_sig = (workspaces.clone(), sig_panels, machines.clone());
         if self.rt.last_sig.as_ref() != Some(&next_sig) {
             let mut msg = NodePublish::default();
             (msg.node_id, msg.catalog_rev) = (self.cfg.node_id.clone(), self.rt.catalog_rev.unwrap_or(0));
-            (msg.workspaces, msg.panels) = (workspaces, panel_summaries);
+            (msg.workspaces, msg.panels, msg.machines) = (workspaces, panel_summaries, machines);
             if send_payload(self.ws, EnvelopePayload::NodePublish(msg)).is_err() {
                 return false;
             }
@@ -368,6 +376,27 @@ impl SessionCtx<'_> {
         true
     }
 
+    fn flush_board_action_results(&mut self) -> bool {
+        let pending: Vec<InputStatus> = self.slot.board_action_results_lock().drain(..).collect();
+        for status in pending {
+            self.rt
+                .in_flight_board_actions
+                .remove(&(status.device_id.clone(), status.input_seq));
+            self.record_recent_input(status.device_id.clone(), status.input_seq, status.clone());
+            if send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_err() {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn record_recent_input(&mut self, device_id: String, input_seq: u64, status: InputStatus) {
+        if self.rt.recent_inputs.len() >= MAX_RECENT_INPUTS {
+            self.rt.recent_inputs.pop_front();
+        }
+        self.rt.recent_inputs.push_back((device_id, input_seq, status));
+    }
+
     fn handle_client_input(&mut self, inp: ClientInput) -> bool {
         if inp.target_node_id != self.cfg.node_id {
             return true;
@@ -379,6 +408,43 @@ impl SessionCtx<'_> {
             .find(|t| t.0 == inp.device_id && t.1 == inp.input_seq)
         {
             return send_payload(self.ws, EnvelopePayload::InputStatus(s.clone())).is_ok();
+        }
+        if let Some(ClientInputPayload::BoardAction(action)) = &inp.payload {
+            let key = (inp.device_id.clone(), inp.input_seq);
+            if self.rt.in_flight_board_actions.contains(&key) {
+                return true;
+            }
+            let oc = evaluate_node_input(DeviceRole::Full, &inp, now_ms(), true, None);
+            if oc != InputOutcome::Delivered {
+                let status = InputStatus {
+                    device_id: inp.device_id.clone(),
+                    input_seq: inp.input_seq,
+                    outcome: oc as i32,
+                    detail: String::new(),
+                };
+                self.record_recent_input(inp.device_id, inp.input_seq, status.clone());
+                return send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_ok();
+            }
+            let mut queue = self.slot.board_actions_lock();
+            if queue.len() >= MAX_INBOUND_BOARD_ACTIONS {
+                drop(queue);
+                let status = InputStatus {
+                    device_id: inp.device_id.clone(),
+                    input_seq: inp.input_seq,
+                    outcome: InputOutcome::TargetMissing as i32,
+                    detail: "board action queue full".into(),
+                };
+                self.record_recent_input(inp.device_id, inp.input_seq, status.clone());
+                return send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_ok();
+            }
+            queue.push_back(SyncInboundBoardAction {
+                device_id: inp.device_id,
+                input_seq: inp.input_seq,
+                action: action.clone(),
+            });
+            drop(queue);
+            self.rt.in_flight_board_actions.insert(key);
+            return true;
         }
         let cat = self.slot.catalog_lock().clone();
         let panel = cat
@@ -406,12 +472,7 @@ impl SessionCtx<'_> {
         };
         let mut status = InputStatus::default();
         (status.device_id, status.input_seq, status.outcome) = (inp.device_id.clone(), inp.input_seq, outcome as i32);
-        if self.rt.recent_inputs.len() >= MAX_RECENT_INPUTS {
-            self.rt.recent_inputs.pop_front();
-        }
-        self.rt
-            .recent_inputs
-            .push_back((inp.device_id, inp.input_seq, status.clone()));
+        self.record_recent_input(inp.device_id, inp.input_seq, status.clone());
         send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_ok()
     }
 }
@@ -510,6 +571,43 @@ fn build_panel_summaries(
     (wire, sig)
 }
 
+fn build_machine_summaries(node_id: &str, machines: &[MachineSummary]) -> Vec<MachineSummary> {
+    let mut seen = HashSet::new();
+    machines
+        .iter()
+        .filter(|m| validate_machine_name(&m.name, "machine.name").is_ok() && seen.insert(m.name.to_ascii_lowercase()))
+        .take(MAX_SYNC_MACHINES)
+        .map(|raw| {
+            let mut seen_sessions = HashSet::new();
+            let sessions: Vec<MachineSessionSummary> = raw
+                .sessions
+                .iter()
+                .filter(|s| {
+                    validate_machine_session(&s.session, "machine.session").is_ok()
+                        && seen_sessions.insert(s.session.as_str())
+                })
+                .take(MAX_SYNC_MACHINE_SESSIONS)
+                .map(|s| MachineSessionSummary {
+                    session: s.session.clone(),
+                    attention: Attention::try_from(s.attention).map_or(0, |v| v as i32),
+                    agent_kind: PanelKind::try_from(s.agent_kind).map_or(0, |v| v as i32),
+                })
+                .collect();
+            MachineSummary {
+                node_id: node_id.into(),
+                name: raw.name.clone(),
+                provider: sanitize_label(&raw.provider, MAX_LABEL_CHARS),
+                size: sanitize_label(&raw.size, MAX_LABEL_CHARS),
+                place: sanitize_label(&raw.place, MAX_LABEL_CHARS),
+                price_per_hour: sanitize_label(&raw.price_per_hour, MAX_LABEL_CHARS),
+                folder: sanitize_path_display(&raw.folder),
+                status: sanitize_label(&raw.status, MAX_LABEL_CHARS),
+                sessions,
+            }
+        })
+        .collect()
+}
+
 fn clean_or(raw: &str, fallback: &str) -> String {
     let clean = sanitize_label(raw, MAX_LABEL_CHARS);
     if clean.is_empty() { fallback.into() } else { clean }
@@ -556,6 +654,7 @@ mod tests {
         SyncNodeCatalog {
             workspaces: vec![ws],
             panels: vec![reg],
+            machines: Vec::new(),
         }
     }
 
