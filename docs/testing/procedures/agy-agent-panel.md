@@ -51,7 +51,7 @@ This procedure proves that Horizon creates, shows, and resumes an Agy agent pane
 
 1. Open the Settings window with `Ctrl+Shift+,` and select the **Presets** tab.
 
-   Result: The preset list shows an **Agy** preset with alias `ag` and kind **Agy**. The preset list does not show **Gemini CLI** or kind **Gemini**.
+   Result: The preset list shows an **Agy** preset with alias `ag`, kind **Agy**, and arguments `--mode auto`. The preset list does not show **Gemini CLI** or kind **Gemini**.
 
 2. Open the kind selector of a preset card.
 
@@ -69,7 +69,7 @@ This procedure proves that Horizon creates, shows, and resumes an Agy agent pane
 
 2. Inspect the panel titlebar and terminal output.
 
-   Result: The panel launches `agy` in the workspace directory with no implicit `--resume` flag. If `agy` is not on `PATH` inside the isolated fixture, the shell prints a clear command-not-found line and the panel remains open and interactive.
+   Result: The panel launches `agy --mode auto` in the workspace directory with no implicit `--resume` flag. If `agy` is not on `PATH` inside the isolated fixture, the shell prints a clear command-not-found line and the panel remains open and interactive.
 
 ### 5.3 AGY-3 — Session resume menu and catalog binding
 
@@ -79,7 +79,7 @@ This procedure proves that Horizon creates, shows, and resumes an Agy agent pane
 
 2. Right-click the Agy panel titlebar and select **Resume a session**.
 
-   Result: The picker shows the top-level conversation and hides the subagent row. Selecting the conversation restarts the panel with `agy --resume <conversation-id>`.
+   Result: The picker shows the top-level conversation and hides the subagent row. Selecting the conversation restarts the panel with `agy --resume <conversation-id> --mode auto`.
 
 ### 5.4 AGY-4 — Legacy Gemini config migration
 
@@ -101,12 +101,27 @@ This procedure proves that Horizon creates, shows, and resumes an Agy agent pane
 
    Result: Horizon migrates the config to version 13 without re-inserting `Agy`.
 
+### 5.6 AGY-6 — Auto-mode default migration (v14 to v15)
+
+1. Seed a version 14 config that contains an untouched default `Agy` preset (`name: Agy`, `alias: ag` or no alias, `kind: agy`, empty `args`, `resume: fresh`), then start Horizon with that isolated home.
+
+   Result: Horizon migrates the config to version 15 and sets `args` on the untouched `Agy` preset to `--mode auto`.
+
+2. Seed a version 14 config that contains a customized `Agy` preset (custom `args`, custom `command`, custom `name`, custom `alias`, or `resume: last`), then start Horizon with that isolated home.
+
+   Result: Horizon migrates the config to version 15 and keeps the customized `Agy` preset unchanged.
+
+3. Clear `args` on the `Agy` preset in a version 15 config and restart Horizon with that isolated home.
+
+   Result: Horizon keeps `args` empty and does not re-add `--mode auto`.
+
 ## 6. Pass criteria
 
-- **Agy** appears in default presets, the Settings kind selector, and the new-panel menu with badge `AG`.
+- **Agy** appears in default presets with arguments `--mode auto`, in the Settings kind selector, and in the new-panel menu with badge `AG`.
 - **Gemini** does not appear in default presets, the Settings kind selector, or the new-panel menu.
-- Existing configs with `kind: gemini` load without error and migrate to version 13 with the `Agy` preset.
+- Existing configs with `kind: gemini` load without error and migrate to the current config version with the `Agy` preset.
 - Version 12 configs with a custom `agy` command preset upgrade that preset to `kind: agy` under **Agents**, version 12 configs with an unrelated `ag` alias add `Agy` with no alias under **Agents**, and version 12 configs without either conflict do not re-insert a removed `Agy` preset.
+- Version 14 configs add `--mode auto` to untouched `Agy` presets without changing customized `Agy` presets or version 15 opt-outs.
 - The Agy session picker reads top-level rows from `conversation_summaries.db` and ignores subagent rows.
 
 ## 7. Cleanup
