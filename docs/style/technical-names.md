@@ -124,7 +124,7 @@ thing. Write a UI label exactly as the UI shows it, in bold, for example
 | home workstation | The workstation where the work runs. It owns the board, the terminals, the agents and the machines. | host, primary, main PC |
 | away device | A second device that connects to a home, shows the board of that home and sends its actions to it. | client, remote device, secondary |
 | pairing code | A single-use code of eight characters from an alphabet of 32 characters. It pairs one away device with a home and stops after 10 minutes. | join code, invite code, token |
-| pairing link | A link of the form `horizon://pair?home=<host>[:<port>]&code=<code>` that fills the home address and the pairing code. | invite link, join link, pairing URL |
+| pairing link | A link of the form `horizon://pair?home=<host>[:<port>]&code=<code>` that fills the home address and the pairing code. An IPv6 address uses `[<ipv6>]` or `[<ipv6>]:<port>`. | invite link, join link, pairing URL |
 | home board | The board of the home workstation. | remote board, source board |
 | mirror panel | A panel on an away device that shows a terminal of the home workstation. It has no local process. | remote panel, synced panel |
 | source terminal | The terminal on the home workstation that a mirror panel shows. | origin terminal |

@@ -179,10 +179,11 @@ probe reply is untrusted input.
   `horizon://pair?home=<host>[:<port>]&code=<code>` in memory and adds no URL
   handler to the platform. The parser requires the exact `horizon://pair`
   prefix with no user field, path, fragment, or unknown query key. It checks
-  `<host>` as a host name or IP address with no initial `-`, space, or control
-  character. It checks an optional `<port>` as a non-zero TCP port and checks
-  `<code>` as an eight-character pairing code. Horizon keeps the pairing code in
-  a `Zeroizing` buffer and never writes a pairing code or pairing link to disk.
+  `<host>` as a host name, IPv4 address, or `[<ipv6>]` address with no initial
+  `-`, space, or control character. It refuses an unbracketed IPv6 address. It
+  checks an optional `<port>` as a non-zero TCP port and checks `<code>` as an
+  eight-character pairing code. Horizon keeps the pairing code in a `Zeroizing`
+  buffer and never writes a pairing code or pairing link to disk.
 - **Tailnet discovery and peer probes run on a worker thread without secrets.**
   A worker thread runs `tailscale status --json` directly with no shell, as
   `crates/horizon-core/src/remote_hosts.rs` does, with bounded output and wait
