@@ -358,7 +358,6 @@ impl HorizonApp {
     }
 
     pub(super) fn sync_visible_and_paged_mirrors(&mut self) {
-        self.fallback_ended_remote_browser_hosts();
         let Some(sub) = &self.sync.pub_sub.1 else { return };
         let (mut vis_in, mut pages, mut next_br) = (Vec::with_capacity(self.sync.panels.len()), Vec::new(), Vec::new());
         let d_map = &self.detached_workspaces;
@@ -421,41 +420,6 @@ impl HorizonApp {
         }
         for (nid, pid, ep, base) in pages {
             let _ = sub.request_scrollback_page(&nid, &pid, ep, base, 200);
-        }
-    }
-
-    fn fallback_ended_remote_browser_hosts(&mut self) {
-        let ended: Vec<(String, String, PanelId)> = self
-            .sync
-            .panels
-            .iter()
-            .filter(|(_, (id, _, _))| {
-                self.board
-                    .panel(*id)
-                    .and_then(horizon_core::Panel::browser)
-                    .is_some_and(|br| br.is_remote_host() && br.has_ended())
-            })
-            .map(|((nid, pid), (id, _, _))| (nid.clone(), pid.clone(), *id))
-            .collect();
-        if ended.is_empty() {
-            return;
-        }
-        let Some(sub) = &self.sync.pub_sub.1 else { return };
-        let summary = sub.board_summary();
-        let role = self.template_config.sync.device_role();
-        for (nid, pid, id) in ended {
-            let meta = summary.as_ref().and_then(|s| {
-                s.panels
-                    .iter()
-                    .find(|p| p.node_id == nid && p.panel_id == pid)
-                    .and_then(|p| p.browser_meta.clone())
-            });
-            if let Some(panel) = self.board.panel_mut(id) {
-                let (state, handle) =
-                    horizon_core::browser::BrowserPanelState::synced_mirror(&pid, meta.as_ref(), role);
-                sub.attach_browser_mirror(&nid, &pid, &handle);
-                panel.content = horizon_core::PanelContent::Browser(Box::new(state));
-            }
         }
     }
 }

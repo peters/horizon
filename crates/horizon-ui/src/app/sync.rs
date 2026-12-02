@@ -14,7 +14,7 @@ use horizon_core::browser::BrowserPanelState;
 use horizon_core::sync::{
     SyncBoardSummary, SyncBrowserWatchTarget, SyncDeviceRole, SyncNodeCatalog, SyncPanelRef, SyncPanelRegistration,
     SyncPanelSummary, SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
-    SyncWorkspaceSummary, match_local_browser_host_ref,
+    SyncWorkspaceSummary,
 };
 use horizon_core::{
     Board, Config, DEFAULT_PANEL_SIZE, OutputWake, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId, PanelKind,
@@ -215,23 +215,9 @@ impl SyncController {
         let on = node.is_some_and(|n| n.online);
         let badge = (ps.node_id.clone(), Config::sync_origin_chip_label(dev, on), on);
         if let Some(&(pid, _, _)) = self.panels.get(&key)
-            && let Some(existing) = b.panel_mut(pid)
+            && b.panel(pid).is_some()
         {
-            let badge_changed = self.origins.insert(pid, badge.clone()).as_ref() != Some(&badge);
-            // Fall back to Mode B when a Mode A remote-host channel ended or the publisher is back
-            // online (where the publisher owns PANEL_ACTOR on that browser host).
-            if existing
-                .browser()
-                .is_some_and(|br| br.is_remote_host() && (br.has_ended() || on))
-                && let Some(sub) = &self.pub_sub.1
-            {
-                let (state, handle) =
-                    BrowserPanelState::synced_mirror(&ps.panel_id, ps.browser_meta.as_ref(), cfg.sync.device_role());
-                sub.attach_browser_mirror(&ps.node_id, &ps.panel_id, &handle);
-                existing.content = PanelContent::Browser(Box::new(state));
-                return true;
-            }
-            return badge_changed;
+            return self.origins.insert(pid, badge.clone()).as_ref() != Some(&badge);
         }
         let Some(sub) = &self.pub_sub.1 else { return false };
         let ws_key = (ps.node_id.clone(), ps.workspace_id.clone());
@@ -249,31 +235,13 @@ impl SyncController {
         self.cursors.0 = self.cursors.0.max(1).saturating_add(1);
         let kind = Config::from_sync_panel_kind(ps.kind);
         let content = if kind == PanelKind::Browser {
-            // While the publishing node is online, it already holds PANEL_ACTOR on its browser
-            // host; use Mode B frame mirroring to avoid a second-page refusal. When the publisher
-            // is offline and the viewer's local browser_host matches, open Mode A directly.
-            let direct_backend = (!on)
-                .then(|| {
-                    ps.browser_meta
-                        .as_ref()
-                        .and_then(|m| m.browser_host_ref.as_ref())
-                        .and_then(|href| match_local_browser_host_ref(Some(&cfg.browser_host), href))
-                })
-                .flatten();
-            let browser_state = if let Some(backend) = direct_backend {
-                let init_url = ps
-                    .browser_meta
-                    .as_ref()
-                    .map(|m| m.url.clone())
-                    .filter(|u| !u.is_empty());
-                BrowserPanelState::start_remote_host(&ps.panel_id, &cfg.browser, init_url, &backend)
-            } else {
-                let (state, handle) =
-                    BrowserPanelState::synced_mirror(&ps.panel_id, ps.browser_meta.as_ref(), cfg.sync.device_role());
-                sub.attach_browser_mirror(&ps.node_id, &ps.panel_id, &handle);
-                state
-            };
-            PanelContent::Browser(Box::new(browser_state))
+            // Reconcile synced browser panels as Mode B frame mirrors rather than opening a
+            // second PANEL_ACTOR page on a shared browser host (which would collide with the
+            // publisher's own page).
+            let (state, handle) =
+                BrowserPanelState::synced_mirror(&ps.panel_id, ps.browser_meta.as_ref(), cfg.sync.device_role());
+            sub.attach_browser_mirror(&ps.node_id, &ps.panel_id, &handle);
+            PanelContent::Browser(Box::new(state))
         } else {
             let (term, handle) = horizon_core::Terminal::spawn_synced_mirror(24, 80, PANEL_SCROLLBACK_LIMIT);
             term.attach_output_wake(w);
@@ -672,7 +640,7 @@ mod tests {
     }
 
     #[test]
-    fn mode_a_browser_panel_attaches_locally_and_stays_out_of_terminal_subscriptions() {
+    fn matching_browser_host_ref_stays_on_sync_mirror_without_colliding_on_panel_actor() {
         let (tmp, mut app) = test_app();
         app.template_config.browser_host.ssh_target = Some("peters@browser-vm.invalid".into());
         app.template_config.browser_host.profile = Some("work".into());
@@ -709,56 +677,27 @@ mod tests {
         };
         let wake = app.output_wake.clone();
 
-        // While the publisher is online, even a matching browser_host uses Mode B so it never
-        // collides with the publisher's live PANEL_ACTOR page on the same browser host.
-        let sum_online = make_summary(true, 1, "br-online");
-        assert!(
-            app.sync
-                .reconcile(&app.template_config, &sum_online, &mut app.board, &wake)
-        );
-        let online_pid = app
-            .sync
-            .panels
-            .get(&("studio".into(), "br-online".into()))
-            .expect("online panel")
-            .0;
-        let online_panel = app.board.panel(online_pid).expect("panel");
-        assert!(online_panel.browser().is_some_and(BrowserPanelState::is_sync_mirror));
-        assert!(!online_panel.browser().is_some_and(BrowserPanelState::is_remote_host));
+        for (online, rev, panel_id) in [(true, 1, "br-online"), (false, 2, "br-offline")] {
+            let sum = make_summary(online, rev, panel_id);
+            assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+            let pid = app
+                .sync
+                .panels
+                .get(&("studio".into(), panel_id.into()))
+                .expect("mirror panel")
+                .0;
+            let panel = app.board.panel(pid).expect("panel");
+            assert!(panel.browser().is_some_and(BrowserPanelState::is_sync_mirror));
+            assert!(!panel.browser().is_some_and(BrowserPanelState::is_remote_host));
 
-        // When the publisher is offline, a matching local browser_host attaches directly (Mode A)
-        // and stays out of both terminal SetSubscription and BrowserWatch sets.
-        let sum_offline = make_summary(false, 2, "br-mode-a");
-        assert!(
-            app.sync
-                .reconcile(&app.template_config, &sum_offline, &mut app.board, &wake)
-        );
-        let pid = app
-            .sync
-            .panels
-            .get(&("studio".into(), "br-mode-a".into()))
-            .expect("mode a panel")
-            .0;
-        let panel = app.board.panel(pid).expect("panel");
-        assert!(panel.browser().is_some_and(BrowserPanelState::is_remote_host));
-        assert!(!panel.browser().is_some_and(BrowserPanelState::is_sync_mirror));
-
-        app.panel_screen_rects.insert(
-            pid,
-            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 496.0)),
-        );
-        app.sync_visible_and_paged_mirrors();
-        assert!(app.sync.visible.is_empty());
-        assert!(app.sync.browser_watches.is_empty());
-
-        // When the publisher comes back online, the Mode A panel hands back to Mode B cleanly.
-        let sum_reconnected = make_summary(true, 3, "br-mode-a");
-        assert!(
-            app.sync
-                .reconcile(&app.template_config, &sum_reconnected, &mut app.board, &wake)
-        );
-        let panel_after = app.board.panel(pid).expect("panel after fallback");
-        assert!(panel_after.browser().is_some_and(BrowserPanelState::is_sync_mirror));
-        assert!(!panel_after.browser().is_some_and(BrowserPanelState::is_remote_host));
+            app.panel_screen_rects.insert(
+                pid,
+                egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 496.0)),
+            );
+            app.sync_visible_and_paged_mirrors();
+            assert!(app.sync.visible.is_empty());
+            assert_eq!(app.sync.browser_watches.len(), 1);
+            app.panel_screen_rects.remove(&pid);
+        }
     }
 }
