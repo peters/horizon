@@ -3,6 +3,7 @@
 pub(super) mod actions;
 mod board_mode;
 mod catalog;
+pub(super) mod prompt;
 mod reconcile;
 pub(super) mod ui;
 
@@ -21,6 +22,7 @@ use horizon_core::{Board, Config, PanelId, SyncConfig, WorkspaceId};
 use zeroize::Zeroizing;
 
 use self::board_mode::BoardModeState;
+use self::prompt::RemoteMirrorState;
 use self::ui::SyncDraft;
 use super::HorizonApp;
 
@@ -69,6 +71,8 @@ pub(super) struct SyncController {
     ws_owners: HashMap<WorkspaceId, PanelKey>,
     panels: HashMap<PanelKey, MirrorEntry>,
     origins: HashMap<PanelId, OriginBadge>,
+    remote_state: HashMap<PanelId, RemoteMirrorState>,
+    remote_attention_version: u64,
     dismissed: HashSet<PanelKey>,
     dismissed_hydrated: bool,
     board_mode: BoardModeState,
@@ -101,7 +105,7 @@ impl SyncController {
     }
 
     pub(in crate::app) fn is_mirror_panel(&self, panel_id: PanelId) -> bool {
-        self.origins.contains_key(&panel_id)
+        self.origins.contains_key(&panel_id) || self.remote_state.contains_key(&panel_id)
     }
 
     pub(in crate::app) fn is_away_panel_fitted(&self, panel_id: PanelId) -> bool {
@@ -231,14 +235,25 @@ impl SyncController {
             board.close_panel(pid);
         }
         let _ = reconcile::prune_all_remote_workspaces(&mut self.ws_map, &mut self.ws_owners, board);
-        (self.panels, self.origins, self.visible, self.browser_watches) = Default::default();
+        let had_remote = !self.remote_state.is_empty();
+        (
+            self.panels,
+            self.origins,
+            self.remote_state,
+            self.visible,
+            self.browser_watches,
+        ) = Default::default();
         self.remote_panel_sizes.clear();
+        if had_remote {
+            self.remote_attention_version = self.remote_attention_version.wrapping_add(1);
+        }
     }
 
     pub(super) fn reap_closed(&mut self, board: &mut Board) -> bool {
         let mut changed = false;
         let mut newly_dismissed = Vec::new();
         let mut released = Vec::new();
+        let mut closed_ids = Vec::new();
         let (origins, dis) = (&mut self.origins, &mut self.dismissed);
         self.panels.retain(|k, &mut (pid, _, _)| {
             board.panel(pid).is_some() || {
@@ -250,6 +265,7 @@ impl SyncController {
                 if dis.insert(k.clone()) {
                     newly_dismissed.push(k.clone());
                 }
+                closed_ids.push(pid);
                 changed = true;
                 false
             }
@@ -273,6 +289,9 @@ impl SyncController {
                     },
                 );
             }
+        }
+        for pid in closed_ids {
+            changed |= self.remove_remote_state(pid);
         }
         let prev_ws_len = self.ws_map.len();
         self.ws_map.retain(|_, &mut id| {
@@ -551,25 +570,7 @@ impl HorizonApp {
             self.startup_receiver.is_some(),
         );
         if self.sync.session_key.as_ref() != Some(&s_key) {
-            self.sync.session_key = Some(s_key);
-            (
-                self.sync.ws_map,
-                self.sync.ws_owners,
-                self.sync.panels,
-                self.sync.origins,
-            ) = Default::default();
-            self.sync.board_mode.reset_to_local();
-            self.sync.dismissed = self
-                .sync
-                .pub_sub
-                .1
-                .as_ref()
-                .map(SyncSubscriber::dismissed_panels)
-                .unwrap_or_default()
-                .into_iter()
-                .collect();
-            self.sync.dismissed_hydrated = self.sync.pub_sub.1.is_some();
-            (self.sync.visible, self.sync.browser_watches, self.sync.cursors.2) = Default::default();
+            self.reset_sync_session_state(s_key);
         }
         let fp = cfg.sync.fingerprint();
         if self.sync.cfg_gen.1 != Some(fp) {
@@ -600,7 +601,7 @@ impl HorizonApp {
         }
         let cfg = self.template_config.clone();
         self.capture_current_board_mode_view();
-        let mut changed = self.sync.reap_closed(&mut self.board);
+        let mut changed = self.reap_closed_sync_mirrors();
         changed |= self.poll_inbound_board_actions(ctx);
         if self.sync.pub_sub.0.is_some() && self.startup_receiver.is_none() {
             match (self.next_sync_catalog(), &self.sync.pub_sub.0) {
@@ -617,6 +618,59 @@ impl HorizonApp {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
         changed
+    }
+
+    fn reset_sync_session_state(&mut self, s_key: (Option<String>, bool)) {
+        self.sync.session_key = Some(s_key);
+        let had_remote = !self.sync.remote_state.is_empty();
+        (
+            self.sync.ws_map,
+            self.sync.ws_owners,
+            self.sync.panels,
+            self.sync.origins,
+            self.sync.remote_state,
+        ) = Default::default();
+        if had_remote {
+            self.sync.remote_attention_version = self.sync.remote_attention_version.wrapping_add(1);
+            self.attention.bump_version();
+        }
+        self.sync.board_mode.reset_to_local();
+        self.sync.dismissed = self
+            .sync
+            .pub_sub
+            .1
+            .as_ref()
+            .map(SyncSubscriber::dismissed_panels)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        self.sync.dismissed_hydrated = self.sync.pub_sub.1.is_some();
+        (self.sync.visible, self.sync.browser_watches, self.sync.cursors.2) = Default::default();
+    }
+
+    pub(super) fn reap_closed_sync_mirrors(&mut self) -> bool {
+        let att_before = self.sync.remote_attention_version();
+        let changed = self.sync.reap_closed(&mut self.board);
+        if changed {
+            self.prune_stale_detached_sync_workspaces();
+            if self.sync.remote_attention_version() != att_before {
+                self.attention.bump_version();
+            }
+            self.sync_visible_and_paged_mirrors();
+        }
+        changed
+    }
+
+    pub(super) fn prune_stale_detached_sync_workspaces(&mut self) {
+        self.detached_workspaces
+            .retain(|local_id, _| self.board.workspace_id_by_local_id(local_id).is_some());
+        self.pending_detached_window_position_restore
+            .retain(|local_id| self.detached_workspaces.contains_key(local_id));
+        for state in self.detached_workspaces.values_mut() {
+            state
+                .panel_screen_rects
+                .retain(|panel_id, _| self.board.panel(*panel_id).is_some());
+        }
     }
 }
 

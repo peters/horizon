@@ -26,7 +26,7 @@ pub(crate) use presets::{
     insert_missing_kilo_presets, insert_missing_opencode_presets, insert_missing_pi_presets, migrate_agy_presets,
 };
 pub use remote_hosts::RemoteHostsConfig;
-pub use sync::SyncConfig;
+pub use sync::{SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION, SyncConfig};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Config {

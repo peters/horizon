@@ -57,8 +57,9 @@ pub use board::{
 };
 pub use config::{
     AppearanceConfig, AppearanceTheme, BrowserHostConfig, Config, FeaturesConfig, OverlaysConfig, PresetConfig,
-    RemoteHostsConfig, SecretsConfig, ShortcutsConfig, SidebarView, SyncConfig, TerminalConfig, WindowConfig,
-    WorkspaceConfig, browser_host, browser_mcp_args, configure_browser_host,
+    RemoteHostsConfig, SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION,
+    SecretsConfig, ShortcutsConfig, SidebarView, SyncConfig, TerminalConfig, WindowConfig, WorkspaceConfig,
+    browser_host, browser_mcp_args, configure_browser_host,
 };
 pub use device::{DeviceInput, DevicePanelState, DeviceViewTarget};
 pub use error::{Error, Result};

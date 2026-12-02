@@ -149,7 +149,7 @@ impl HorizonApp {
             self.casting.last_capture = Some(capture_slot(self.casting.last_capture, Instant::now()));
         }
     }
-    pub(super) fn cast_source_rect(
+    pub(in crate::app) fn cast_source_rect(
         &self,
         workspace: WorkspaceId,
         source: &CastSource,

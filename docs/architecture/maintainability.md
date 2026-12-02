@@ -373,12 +373,14 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `sync/board_mode.rs`, local catalog planning and fingerprinting in
     `sync/catalog.rs`, transient mirror workspace and panel reconciliation
     (including read-only `SyncPlaceholder` panels) in `sync/reconcile.rs`,
-    home-side inbound board action execution and away-side dispatch in
-    `sync/actions/` (`mod.rs`, `machines.rs` for non-secret home machine
-    publishing and remote open, `fit_lease.rs` for 300-second
-    Fit-to-This-Device resize leases, and `tests.rs`), the toolbar Sync pill,
-    pairing popover, `On <device>` and `Fit`/`Fitted` titlebar chips,
-    input-failure banner, and visibility/scrollback-paging updates in
+    mirrored agent attention state, sidebar Threads entries, and
+    titlebar/border attention overlays in `sync/prompt.rs` (tested in
+    `sync/prompt_tests.rs`), home-side inbound board action execution and
+    away-side dispatch in `sync/actions/` (`mod.rs`, `machines.rs` for
+    non-secret home machine publishing and remote open, `fit_lease.rs` for
+    300-second Fit-to-This-Device resize leases, and `tests.rs`), the toolbar
+    Sync pill, pairing popover, `On <device>` and `Fit`/`Fitted` titlebar
+    chips, input-failure banner, and visibility/scrollback-paging updates in
     `sync/ui.rs`, and focused unit tests in `sync/tests.rs` and `sync/tests/`
   - `undrawn`: `eframe::App::logic` background pass for hidden, minimized, or
     unpresented windows and bounded `TERMINAL_WAKE_PASS` proxy wakes

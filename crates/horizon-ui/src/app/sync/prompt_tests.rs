@@ -1,0 +1,419 @@
+use egui::{Pos2, Rect, Vec2};
+use horizon_core::agent_work::{BlockedCause, TurnLedger, TurnState};
+use horizon_core::sync::{
+    SyncAttention, SyncBoardSummary, SyncDeviceRole, SyncNodeSummary, SyncPanelKind, SyncPanelSummary, SyncSubscriber,
+    SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
+};
+use horizon_core::{Attention, Panel, PanelContent, PanelId, PanelKind, Terminal, ThreadGroupKind, ThreadTarget};
+
+use crate::app::HorizonApp;
+use crate::app::test_support::test_app;
+
+fn start_test_subscriber(tmp: &tempfile::TempDir, name: &str, role: SyncDeviceRole) -> SyncSubscriber {
+    let auth = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
+    let cfg = SyncSubscriberConfig::new(
+        "ws://127.0.0.1:9/sync",
+        auth,
+        tmp.path().join(format!("{name}.sqlite")),
+        name,
+        "Away",
+        role,
+    );
+    SyncSubscriber::start(cfg).expect("subscriber")
+}
+
+fn remote_panel(
+    node_id: &str,
+    ws_id: &str,
+    panel_id: &str,
+    name: &str,
+    kind: SyncPanelKind,
+    attention: SyncAttention,
+    updated_at_ms: u64,
+) -> SyncPanelSummary {
+    let mut p = SyncPanelSummary::default();
+    (p.node_id, p.workspace_id, p.panel_id) = (node_id.into(), ws_id.into(), panel_id.into());
+    (p.name, p.kind, p.attention, p.attention_updated_at_ms) =
+        (name.into(), kind as i32, attention as i32, updated_at_ms);
+    p
+}
+
+fn summary_with_panels(panels: Vec<SyncPanelSummary>, rev: u64) -> SyncBoardSummary {
+    let mut node = SyncNodeSummary::default();
+    (node.node_id, node.display_name, node.online) = ("studio".into(), "Studio".into(), true);
+    let mut ws = SyncWorkspaceSummary::default();
+    (ws.node_id, ws.workspace_id, ws.name) = ("studio".into(), "ws-1".into(), "Agents".into());
+    let mut sum = SyncBoardSummary::default();
+    (sum.store_id, sum.board_rev, sum.nodes, sum.workspaces, sum.panels) =
+        ("store-1".into(), rev, vec![node], vec![ws], panels);
+    sum
+}
+
+fn group_panels(app: &HorizonApp, kind: ThreadGroupKind) -> Vec<PanelId> {
+    app.sidebar_chrome
+        .threads
+        .list()
+        .groups
+        .iter()
+        .filter(|g| g.kind == kind)
+        .flat_map(|g| g.rows.iter())
+        .filter_map(|r| match &r.target {
+            ThreadTarget::OpenPanel(p) => Some(p.panel_id),
+            _ => None,
+        })
+        .collect()
+}
+
+fn sample_mirrored_agent_panels() -> Vec<SyncPanelSummary> {
+    let mut p_needs = remote_panel(
+        "studio",
+        "ws-1",
+        "p-claude",
+        "Fix sync",
+        SyncPanelKind::Claude,
+        SyncAttention::NeedsYou,
+        1_700_000_000,
+    );
+    p_needs.active_prompt_id = "prompt:p-claude:1700000000".into();
+    p_needs.active_prompt_label = "Approve agent action?".into();
+    let p_work = remote_panel(
+        "studio",
+        "ws-1",
+        "p-codex",
+        "Refactor hub",
+        SyncPanelKind::Codex,
+        SyncAttention::Working,
+        1_700_005_000,
+    );
+    let p_done = remote_panel(
+        "studio",
+        "ws-1",
+        "p-pi",
+        "Write tests",
+        SyncPanelKind::Pi,
+        SyncAttention::Done,
+        1_700_010_000,
+    );
+    let p_shell = remote_panel(
+        "studio",
+        "ws-1",
+        "p-shell",
+        "Shell",
+        SyncPanelKind::Shell,
+        SyncAttention::Idle,
+        0,
+    );
+    vec![p_needs, p_work, p_done, p_shell]
+}
+
+#[test]
+fn publisher_catalog_emits_attention_timestamp_and_active_prompt_for_needs_you_agent() {
+    let (_tmp, mut app) = test_app();
+    let ws = app.board.create_workspace("Work");
+    let (term, _) = Terminal::spawn_synced_mirror(24, 80, 100);
+    let mut panel = Panel::from_content(PanelId(400), ws, PanelKind::Claude, PanelContent::Terminal(term));
+    panel.local_id = "claude-local-1".into();
+    panel.transient = false;
+    app.board.panels.push(panel);
+    app.board.workspace_mut(ws).expect("ws").add_panel(PanelId(400));
+
+    let mut ledger = TurnLedger::default();
+    ledger.session_id = "sess-1".into();
+    ledger.prompt_id = Some("turn-1".into());
+    ledger.state = TurnState::Blocked;
+    ledger.updated_at_millis = 1_700_000_123;
+    ledger.state_changed_at_millis = 1_700_000_123;
+    ledger.blocked_cause = Some(BlockedCause::Permission);
+    let _ = app
+        .attention
+        .board_mut_for_test()
+        .observe_ledger("claude-local-1", &ledger, 1_700_000_200);
+
+    let cat = app.next_sync_catalog().expect("catalog");
+    let reg = cat
+        .panels
+        .iter()
+        .find(|p| p.summary.panel_id == "claude-local-1")
+        .expect("published agent panel");
+    assert_eq!(reg.summary.attention, SyncAttention::NeedsYou as i32);
+    assert_eq!(reg.summary.attention_updated_at_ms, 1_700_000_123);
+    let prompt = reg.active_prompt.as_ref().expect("active prompt");
+    assert_eq!(prompt.prompt_id, "prompt:claude-local-1:1700000123");
+    assert_eq!(prompt.label, "Approve agent action?");
+    assert_eq!(prompt.approve_bytes, b"y\r");
+    assert_eq!(prompt.reject_bytes, b"n\r");
+
+    // Moving back to Working clears active_prompt and emits a fresh catalog.
+    let mut working = ledger;
+    working.state = TurnState::Working;
+    working.updated_at_millis = 1_700_000_500;
+    working.state_changed_at_millis = 1_700_000_500;
+    working.blocked_cause = None;
+    let _ = app
+        .attention
+        .board_mut_for_test()
+        .observe_ledger("claude-local-1", &working, 1_700_000_600);
+    let cat2 = app.next_sync_catalog().expect("updated catalog");
+    let reg2 = cat2
+        .panels
+        .iter()
+        .find(|p| p.summary.panel_id == "claude-local-1")
+        .expect("published agent panel");
+    assert_eq!(reg2.summary.attention, SyncAttention::Working as i32);
+    assert_eq!(reg2.summary.attention_updated_at_ms, 1_700_000_500);
+    assert!(reg2.active_prompt.is_none());
+}
+
+#[test]
+fn mirrored_agent_panels_populate_threads_view_and_sidebar_attention_badges() {
+    let ctx = egui::Context::default();
+    let (tmp, mut app) = test_app();
+    app.sync.pub_sub.1 = Some(start_test_subscriber(&tmp, "sub-threads", SyncDeviceRole::Full));
+
+    let mut panels = sample_mirrored_agent_panels();
+    let sum = summary_with_panels(panels.clone(), 1);
+    let wake = app.output_wake.clone();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    app.sync_board_mode_after_reconcile(&ctx, "away", &sum);
+
+    let id_of = |pid: &str| app.sync.panels.get(&("studio".into(), pid.into())).expect("mirror").0;
+    let (id_claude, id_codex, id_pi, id_shell) = (id_of("p-claude"), id_of("p-codex"), id_of("p-pi"), id_of("p-shell"));
+
+    assert_eq!(
+        app.panel_attention_of(app.board.panel(id_claude).expect("claude")),
+        Attention::NeedsYou
+    );
+    assert_eq!(
+        app.panel_attention_of(app.board.panel(id_codex).expect("codex")),
+        Attention::Working
+    );
+    assert_eq!(
+        app.panel_attention_of(app.board.panel(id_pi).expect("pi")),
+        Attention::Done
+    );
+    assert_eq!(
+        app.panel_attention_of(app.board.panel(id_shell).expect("shell")),
+        Attention::Idle
+    );
+
+    let ws_id = app.board.panel(id_claude).expect("claude").workspace_id;
+    let rows = app.read_sidebar_rows();
+    let ws_row = rows.get(&ws_id).expect("workspace row");
+    assert_eq!(ws_row.attention, Attention::NeedsYou);
+    assert_eq!((ws_row.waiting.needs_you, ws_row.waiting.done), (1, 1));
+
+    let targets = app.attention_targets();
+    assert!(
+        targets
+            .iter()
+            .any(|t| t.panel == id_claude && t.attention == Attention::NeedsYou)
+    );
+    assert!(
+        targets
+            .iter()
+            .any(|t| t.panel == id_pi && t.attention == Attention::Done)
+    );
+
+    app.refresh_sidebar_threads_at(&ctx, 1_700_060_000);
+    assert_eq!(group_panels(&app, ThreadGroupKind::NeedsYou), vec![id_claude]);
+    assert_eq!(group_panels(&app, ThreadGroupKind::ReadyForReview), vec![id_pi]);
+    assert_eq!(group_panels(&app, ThreadGroupKind::Working), vec![id_codex]);
+    assert!(!group_panels(&app, ThreadGroupKind::Idle).contains(&id_shell));
+
+    // Transition Claude from NeedsYou -> Idle and confirm Threads regrouping updates.
+    panels[0].attention = SyncAttention::Idle as i32;
+    panels[0].active_prompt_id.clear();
+    panels[0].active_prompt_label.clear();
+    let sum2 = summary_with_panels(panels, 2);
+    let ver_before = app.sync.remote_attention_version();
+    assert!(app.sync.reconcile(&app.template_config, &sum2, &mut app.board, &wake));
+    assert!(app.sync.remote_attention_version() > ver_before);
+    app.refresh_sidebar_threads_at(&ctx, 1_700_065_000);
+    assert!(group_panels(&app, ThreadGroupKind::NeedsYou).is_empty());
+    assert_eq!(group_panels(&app, ThreadGroupKind::Idle), vec![id_claude]);
+
+    // Switching to Local board mode hides remote mirror panels from Threads.
+    app.sync.board_mode.mode = super::super::board_mode::BoardViewMode::Local;
+    app.refresh_sidebar_threads_at(&ctx, 1_700_070_000);
+    assert!(group_panels(&app, ThreadGroupKind::Working).is_empty());
+    assert!(group_panels(&app, ThreadGroupKind::Idle).is_empty());
+}
+
+#[test]
+fn remote_mirror_blocked_cause_matches_only_known_publisher_labels_and_omits_unknown_cause_in_threads() {
+    use super::RemoteMirrorState;
+    use horizon_core::{SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION, ThreadFact};
+
+    let state_with_label = |label: &str| RemoteMirrorState {
+        attention: Attention::NeedsYou,
+        active_prompt_label: label.to_owned(),
+        ..RemoteMirrorState::default()
+    };
+    assert_eq!(
+        state_with_label(SYNC_PROMPT_LABEL_PERMISSION).blocked_cause(),
+        Some(BlockedCause::Permission)
+    );
+    assert_eq!(
+        state_with_label(SYNC_PROMPT_LABEL_QUESTION).blocked_cause(),
+        Some(BlockedCause::Question)
+    );
+    assert_eq!(state_with_label(SYNC_PROMPT_LABEL_INPUT).blocked_cause(), None);
+    assert_eq!(state_with_label("Custom untrusted prompt").blocked_cause(), None);
+
+    let ctx = egui::Context::default();
+    let (tmp, mut app) = test_app();
+    app.sync.pub_sub.1 = Some(start_test_subscriber(&tmp, "sub-cause", SyncDeviceRole::Full));
+
+    let mut p_perm = remote_panel(
+        "studio",
+        "ws-1",
+        "p-perm",
+        "Perm agent",
+        SyncPanelKind::Claude,
+        SyncAttention::NeedsYou,
+        1_700_000_001,
+    );
+    p_perm.active_prompt_id = "prompt:p-perm:1".into();
+    p_perm.active_prompt_label = SYNC_PROMPT_LABEL_PERMISSION.into();
+
+    let mut p_question = remote_panel(
+        "studio",
+        "ws-1",
+        "p-question",
+        "Question agent",
+        SyncPanelKind::Codex,
+        SyncAttention::NeedsYou,
+        1_700_000_002,
+    );
+    p_question.active_prompt_id = "prompt:p-question:2".into();
+    p_question.active_prompt_label = SYNC_PROMPT_LABEL_QUESTION.into();
+
+    let mut p_generic = remote_panel(
+        "studio",
+        "ws-1",
+        "p-generic",
+        "Generic agent",
+        SyncPanelKind::Pi,
+        SyncAttention::NeedsYou,
+        1_700_000_003,
+    );
+    p_generic.active_prompt_id = "prompt:p-generic:3".into();
+    p_generic.active_prompt_label = SYNC_PROMPT_LABEL_INPUT.into();
+
+    let sum = summary_with_panels(vec![p_perm, p_question, p_generic], 1);
+    let wake = app.output_wake.clone();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    app.sync_board_mode_after_reconcile(&ctx, "away", &sum);
+    app.refresh_sidebar_threads_at(&ctx, 1_700_060_000);
+
+    let id_of = |pid: &str| app.sync.panels.get(&("studio".into(), pid.into())).expect("mirror").0;
+    let fact_of = |panel_id: PanelId| {
+        app.sidebar_chrome
+            .threads
+            .list()
+            .groups
+            .iter()
+            .find(|g| g.kind == ThreadGroupKind::NeedsYou)
+            .expect("NeedsYou group")
+            .rows
+            .iter()
+            .find(|r| matches!(&r.target, ThreadTarget::OpenPanel(p) if p.panel_id == panel_id))
+            .expect("row")
+            .fact
+            .clone()
+    };
+
+    assert_eq!(
+        fact_of(id_of("p-perm")),
+        Some(ThreadFact::NeedsYouCause(BlockedCause::Permission))
+    );
+    assert_eq!(
+        fact_of(id_of("p-question")),
+        Some(ThreadFact::NeedsYouCause(BlockedCause::Question))
+    );
+    assert_eq!(fact_of(id_of("p-generic")), None);
+}
+
+#[test]
+fn detached_mirror_workspace_tracks_visibility_reaps_close_and_checks_casting() {
+    let (tmp, mut app) = test_app();
+    app.sync.pub_sub.1 = Some(start_test_subscriber(&tmp, "sub-detached", SyncDeviceRole::Full));
+    let p = remote_panel(
+        "studio",
+        "ws-1",
+        "p-det",
+        "Remote Build",
+        SyncPanelKind::Shell,
+        SyncAttention::Idle,
+        0,
+    );
+    let sum = summary_with_panels(vec![p], 1);
+    let wake = app.output_wake.clone();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+
+    let mir_id = app.sync.panels.get(&("studio".into(), "p-det".into())).expect("mir").0;
+    let ws_id = app.board.panel(mir_id).expect("panel").workspace_id;
+    let ws_local = app.board.workspace(ws_id).expect("ws").local_id.clone();
+
+    // While attached, mirror is visible when present in root screen rects.
+    app.panel_screen_rects.insert(
+        mir_id,
+        Rect::from_min_size(Pos2::new(40.0, 60.0), Vec2::new(600.0, 360.0)),
+    );
+    app.sync_visible_and_paged_mirrors();
+    assert_eq!(app.sync.visible.len(), 1);
+
+    // Detach the mirror workspace: visibility tracks the detached viewport's panel_screen_rects.
+    app.detach_workspace(ws_id);
+    app.panel_screen_rects.remove(&mir_id);
+    app.detached_workspaces
+        .get_mut(&ws_local)
+        .expect("detached")
+        .panel_screen_rects
+        .insert(
+            mir_id,
+            Rect::from_min_size(Pos2::new(20.0, 40.0), Vec2::new(600.0, 360.0)),
+        );
+    app.sync_visible_and_paged_mirrors();
+    assert_eq!(app.sync.visible.len(), 1);
+    assert_eq!(app.sync.visible[0].panel_id, "p-det");
+
+    #[cfg(target_os = "linux")]
+    {
+        let ctx = egui::Context::default();
+        let panel_local = app.board.panel(mir_id).expect("panel").local_id.clone();
+        let err = app
+            .cast_source_rect(
+                ws_id,
+                &horizon_core::browser::manifest::cast::CastSource::Panel { id: panel_local },
+                &ctx,
+            )
+            .expect_err("detached mirror panel cannot cast directly");
+        assert!(err.contains("main Horizon window"));
+    }
+
+    // Closing the mirror panel from the detached window dismisses it, removes its stale detached
+    // screen rect, and drops it from sync.visible while preserving the remote empty workspace (SYNC-01).
+    app.board.close_panel(mir_id);
+    assert!(app.reap_closed_sync_mirrors());
+    assert!(app.sync.dismissed.contains(&("studio".into(), "p-det".into())));
+    assert!(app.sync.visible.is_empty());
+    assert!(
+        !app.detached_workspaces
+            .get(&ws_local)
+            .expect("detached")
+            .panel_screen_rects
+            .contains_key(&mir_id)
+    );
+
+    // When the home workstation removes that workspace, reconcile + prune removes the detached entry.
+    let mut empty_sum = summary_with_panels(Vec::new(), 2);
+    empty_sum.workspaces.clear();
+    assert!(
+        app.sync
+            .reconcile(&app.template_config, &empty_sum, &mut app.board, &wake)
+    );
+    app.prune_stale_detached_sync_workspaces();
+    assert!(app.board.workspace(ws_id).is_none());
+    assert!(!app.detached_workspaces.contains_key(&ws_local));
+}

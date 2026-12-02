@@ -559,6 +559,13 @@ impl HorizonApp {
 
                 let (history_size, scrollback_limit) =
                     terminal.map_or((0, 0), horizon_core::Terminal::history_meter_counts);
+                let agent_status = match self.sync.mirror_attention_and_since(panel.id) {
+                    Some((horizon_core::Attention::Working | horizon_core::Attention::Background, _)) => {
+                        AgentStatus::Working
+                    }
+                    Some(_) => AgentStatus::Idle,
+                    None => panel.agent_status(),
+                };
 
                 Some(PanelSnapshot {
                     screen_rect: geometry.screen_rect,
@@ -567,7 +574,7 @@ impl HorizonApp {
                     canvas_size,
                     current_workspace_id: panel.workspace_id,
                     kind: panel.kind,
-                    agent_status: panel.agent_status(),
+                    agent_status,
                     history_size,
                     scrollback_limit,
                     workspace_accent,
@@ -710,7 +717,14 @@ impl HorizonApp {
                 // Release the shared board borrow before mutable sync/rename/body calls below.
                 drop(display_title);
 
-                self.paint_sync_origin_chip(ui, panel_id, rects.titlebar, rects.close, snapshot.scrollback_limit > 0);
+                self.paint_sync_panel_overlays(
+                    ui,
+                    panel_id,
+                    rects.panel,
+                    rects.titlebar,
+                    rects.close,
+                    snapshot.scrollback_limit > 0,
+                );
 
                 if let Some(rect) = rename_rect {
                     outcome.rename_action = show_inline_rename_editor(

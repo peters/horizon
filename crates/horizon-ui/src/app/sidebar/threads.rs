@@ -103,7 +103,7 @@ impl ThreadsState {
         self.was_threads_view = false;
     }
 
-    pub(super) fn list(&self) -> &ThreadList {
+    pub(in crate::app) fn list(&self) -> &ThreadList {
         &self.cache.list
     }
 
@@ -234,7 +234,7 @@ impl HorizonApp {
         self.refresh_sidebar_threads_at(ctx, current_unix_millis());
     }
 
-    pub(super) fn refresh_sidebar_threads_at(&mut self, ctx: &Context, now_millis: i64) {
+    pub(in crate::app) fn refresh_sidebar_threads_at(&mut self, ctx: &Context, now_millis: i64) {
         let entered_threads = !std::mem::replace(&mut self.sidebar_chrome.threads.was_threads_view, true);
         let key = self.threads_cache_key();
         if !self.sidebar_chrome.threads.cache.is_fresh(key, now_millis) || entered_threads {
@@ -288,6 +288,7 @@ impl HorizonApp {
         let mut hasher = DefaultHasher::new();
         self.board.focused.hash(&mut hasher);
         self.board.thread_marks.hash(&mut hasher);
+        self.sync.remote_attention_version().hash(&mut hasher);
         self.template_config.presets.len().hash(&mut hasher);
         for preset in &self.template_config.presets {
             preset.kind.hash(&mut hasher);
@@ -304,8 +305,9 @@ impl HorizonApp {
             panel.local_id.hash(&mut hasher);
             panel.kind.hash(&mut hasher);
             panel.session_id().hash(&mut hasher);
+            let is_sync_mirror = self.sync.is_mirror_panel(panel.id);
             if !panel.visible
-                || panel.transient
+                || (panel.transient && !is_sync_mirror)
                 || (!panel.kind.is_agent() && panel.kind != horizon_core::PanelKind::Ssh)
             {
                 continue;
@@ -399,6 +401,7 @@ impl HorizonApp {
                 },
             });
         }
+        self.collect_synced_mirror_thread_inputs(&mut inputs);
         inputs
     }
 

@@ -396,6 +396,7 @@ impl HorizonApp {
     pub(in crate::app) fn has_unobserved_working_agent(&self) -> bool {
         self.board.panels.iter().any(|panel| {
             panel.kind.is_agent()
+                && !self.sync.is_mirror_panel(panel.id)
                 && !panel.child_exited()
                 && panel.agent_status() == horizon_core::AgentStatus::Working
                 && !self.attention.states.from_ledger(&panel.local_id)
@@ -505,7 +506,7 @@ impl HorizonApp {
         let mut changed = false;
         let mut moved = Vec::new();
         for panel in &self.board.panels {
-            if !title_reports_state(panel.kind) {
+            if !title_reports_state(panel.kind) || self.sync.is_mirror_panel(panel.id) {
                 continue;
             }
             let is_focused = focused.as_deref() == Some(panel.local_id.as_str());
@@ -552,7 +553,7 @@ impl HorizonApp {
         let mut changed = false;
         let mut moved = Vec::new();
         for panel in &self.board.panels {
-            if !panel.kind.is_agent() {
+            if !panel.kind.is_agent() || self.sync.is_mirror_panel(panel.id) {
                 continue;
             }
             let is_focused = focused.as_deref() == Some(panel.local_id.as_str());
@@ -654,13 +655,20 @@ impl HorizonApp {
         self.attention.state(local_id)
     }
 
-    /// The visible attention state of `panel`, including watched remote agent
-    /// `tmux` sessions attached via `PanelKind::Ssh`.
+    /// The visible attention state of `panel`, including synced mirror panels
+    /// and watched remote agent `tmux` sessions attached via `PanelKind::Ssh`.
     pub(in crate::app) fn panel_attention_of(&self, panel: &horizon_core::Panel) -> Attention {
         self.panel_attention_and_since(panel).0
     }
 
-    fn panel_attention_and_since(&self, panel: &horizon_core::Panel) -> (Attention, i64) {
+    pub(in crate::app) fn panel_attention_and_since(&self, panel: &horizon_core::Panel) -> (Attention, i64) {
+        if let Some((attention, since_millis)) = self.sync.mirror_attention_and_since(panel.id) {
+            return if panel.child_exited() {
+                (Attention::Idle, 0)
+            } else {
+                (attention, since_millis)
+            };
+        }
         if panel.kind == PanelKind::Ssh {
             return self.watched_ssh_panel_attention(panel).unwrap_or((Attention::Idle, 0));
         }
