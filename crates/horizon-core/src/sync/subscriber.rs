@@ -22,8 +22,9 @@ use zeroize::Zeroizing;
 use super::browser::{SyncBrowserMirrorHandle, WeakBrowserMirrorHandle, decode_browser_frame_rgb};
 use super::cache::{DismissedOp, MAX_DISMISSED_PANELS, prepare_input};
 use super::{
-    PubResult, SyncError, SyncInputRecord, SyncMirrorHandle, SyncPromptAction, SyncSubscriberCache,
-    SyncSubscriberConfig, connect_sub_ws, next_backoff_delay, send_payload,
+    PubResult, SyncConnectionFailure, SyncError, SyncInputRecord, SyncMirrorHandle, SyncPromptAction,
+    SyncSubscriberAuth, SyncSubscriberCache, SyncSubscriberConfig, classify_protocol_error,
+    classify_subscriber_failure, connect_sub_ws, next_backoff_delay, send_payload,
 };
 use crate::current_unix_millis;
 use crate::terminal::WeakMirrorHandle;
@@ -44,6 +45,8 @@ struct SubscriberMem {
     core: (bool, Option<String>, Option<Zeroizing<String>>, Option<BoardSummary>),
     granted_role: Option<DeviceRole>,
     last_error: Option<String>,
+    last_failure: Option<SyncConnectionFailure>,
+    retry_requested: bool,
     node_publish_grant: Option<bool>,
     mirrors: HashMap<PanelKey, PanelMirrorState>,
     attached: HashMap<PanelKey, Vec<WeakMirrorHandle>>,
@@ -111,6 +114,20 @@ impl SyncSubscriber {
     #[must_use]
     pub fn last_error(&self) -> Option<String> {
         self.0.lock().last_error.clone()
+    }
+    #[must_use]
+    pub fn last_failure(&self) -> Option<SyncConnectionFailure> {
+        self.0.lock().last_failure.clone()
+    }
+    /// Wake the subscriber worker out of reconnect backoff immediately without blocking the UI thread.
+    pub fn retry_now(&self) {
+        let mut st = self.0.lock();
+        st.retry_requested = true;
+        if !st.core.0 {
+            st.last_failure = None;
+            st.last_error = None;
+        }
+        self.0.wake(st);
     }
     #[must_use]
     pub fn has_node_publish_grant(&self) -> Option<bool> {
@@ -422,8 +439,9 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
     while !shared.2.load(Ordering::Acquire) {
         let _ = flush_staged(&mut cache, shared, false);
         let (known, mut redeemed) = (shared.lock().core.1.clone().unwrap_or_default(), None);
+        let was_pairing = matches!(cfg.auth, SyncSubscriberAuth::PairingCode(_));
         let conn_res = connect_sub_ws(&mut cfg, &known, &mut redeemed);
-        let _ = redeemed.map(|t| shared.lock().core.2 = Some(t));
+        let _ = redeemed.as_ref().map(|t| shared.lock().core.2 = Some(t.clone()));
         match conn_res {
             Ok((mut ws, welcome)) => {
                 let connected_at = Instant::now();
@@ -440,13 +458,22 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                         let hs = {
                             let mut m = shared.lock();
                             m.granted_role = granted_role;
-                            (m.core.0, m.core.1, m.dirty, m.last_error, m.node_publish_grant) = (
+                            (
+                                m.core.0,
+                                m.core.1,
+                                m.dirty,
+                                m.last_error,
+                                m.last_failure,
+                                m.node_publish_grant,
+                            ) = (
                                 true,
                                 Some(welcome.store_id),
                                 (true, true, true),
                                 None,
+                                None,
                                 Some(has_publish_grant),
                             );
+                            m.retry_requested = false;
                             changed.then(|| {
                                 (m.core.3, m.pages.1, m.outbox.0) = (None, VecDeque::new(), 1);
                                 (m.mirrors, m.outbox.1, m.dismissed, m.dismissed_ops) = Default::default();
@@ -476,7 +503,9 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                         }
                     }
                     Err(err) => {
-                        shared.lock().last_error = Some(err.to_string());
+                        let mut m = shared.lock();
+                        m.last_failure = Some(SyncConnectionFailure::Other(err.to_string()));
+                        m.last_error = Some(err.to_string());
                     }
                 }
                 shared.lock().core.0 = false;
@@ -486,20 +515,59 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                 }
             }
             Err(err) => {
-                shared.lock().last_error = Some(err.to_string());
+                if record_connect_error(shared, &err, was_pairing && redeemed.is_none()) {
+                    wait_reconnect(&mut cache, shared, &cfg, &mut delay, None);
+                    continue;
+                }
             }
         }
         let deadline = Instant::now() + next_backoff_delay(&mut delay, cfg.reconnect_min, cfg.reconnect_max, &mut rng);
-        while Instant::now() < deadline && !shared.2.load(Ordering::Acquire) {
-            let _ = flush_staged(&mut cache, shared, true);
-            let rem = deadline.saturating_duration_since(Instant::now());
-            let m = shared.lock();
-            if m.outbox.1.is_empty() && m.dismissed_ops.is_empty() && !shared.2.load(Ordering::Acquire) {
-                let _ = shared.3.wait_timeout(m, cfg.poll_interval.min(rem));
-            }
-        }
+        wait_reconnect(&mut cache, shared, &cfg, &mut delay, Some(deadline));
     }
     let _ = flush_staged(&mut cache, shared, true);
+}
+
+fn record_connect_error(shared: &SharedSub, err: &SyncError, using_pairing_code: bool) -> bool {
+    let failure = classify_subscriber_failure(err, using_pairing_code);
+    let terminal_auth = matches!(
+        failure,
+        SyncConnectionFailure::RefusedPairingCode | SyncConnectionFailure::RemovedDevice
+    );
+    let mut m = shared.lock();
+    let keep_auth = matches!(err, SyncError::HttpRejected { status: 429, .. })
+        && matches!(
+            m.last_failure,
+            Some(SyncConnectionFailure::RefusedPairingCode | SyncConnectionFailure::RemovedDevice)
+        );
+    if !keep_auth {
+        m.last_failure = Some(failure);
+    }
+    m.last_error = Some(err.to_string());
+    terminal_auth
+}
+
+fn wait_reconnect(
+    cache: &mut SyncSubscriberCache,
+    shared: &SharedSub,
+    cfg: &SyncSubscriberConfig,
+    delay: &mut Duration,
+    deadline: Option<Instant>,
+) {
+    while !shared.2.load(Ordering::Acquire) && deadline.is_none_or(|d| Instant::now() < d) {
+        let _ = flush_staged(cache, shared, true);
+        let mut m = shared.lock();
+        if m.retry_requested {
+            m.retry_requested = false;
+            *delay = cfg.reconnect_min;
+            break;
+        }
+        if m.outbox.1.is_empty() && m.dismissed_ops.is_empty() && !shared.2.load(Ordering::Acquire) {
+            let wait = deadline.map_or(cfg.poll_interval, |d| {
+                cfg.poll_interval.min(d.saturating_duration_since(Instant::now()))
+            });
+            let _ = shared.3.wait_timeout(m, wait);
+        }
+    }
 }
 
 fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> bool {
@@ -553,7 +621,9 @@ fn read_inbound(ctx: &mut SubRun<'_>, rx: &mut Instant) -> bool {
                     Some(EnvelopePayload::InputStatus(s)) => ctx.1.apply_status(&s).is_ok() && sync_view(ctx.1, ctx.2),
                     Some(EnvelopePayload::BrowserFrame(frame)) => apply_browser_frame(ctx, &frame),
                     Some(EnvelopePayload::Error(err)) => {
-                        ctx.2.lock().last_error = Some(format!("{}: {}", err.code, err.message));
+                        let mut m = ctx.2.lock();
+                        m.last_failure = Some(classify_protocol_error(&err.code, &err.message));
+                        m.last_error = Some(format!("{}: {}", err.code, err.message));
                         !err.fatal
                     }
                     Some(ref p) => update_panel(ctx, p),

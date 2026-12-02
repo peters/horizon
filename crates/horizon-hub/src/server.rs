@@ -126,6 +126,18 @@ impl HubHandle {
         self.shared.lock().browser_frames.total_bytes()
     }
 
+    /// Count distinct online connected devices in memory, excluding `excluded_device_id`.
+    #[must_use]
+    pub fn online_device_count_excluding(&self, excluded_device_id: &str) -> usize {
+        let st = self.shared.lock();
+        st.sessions
+            .values()
+            .filter(|s| !s.disconnect.load(Ordering::Acquire) && s.device_id != excluded_device_id)
+            .map(|s| s.device_id.as_str())
+            .collect::<HashSet<_>>()
+            .len()
+    }
+
     /// # Errors
     /// Returns [`HubError`] on SQLite failure.
     pub fn devices(&self) -> Result<Vec<HubDeviceStatus>> {

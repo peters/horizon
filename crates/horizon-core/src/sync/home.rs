@@ -236,6 +236,15 @@ impl SyncHomeService {
         !self.stopped && self.publisher.is_online()
     }
 
+    /// Count distinct online away devices in memory (excluding the internal home publisher, zero SQLite I/O).
+    #[must_use]
+    pub fn online_away_device_count(&self) -> usize {
+        if self.stopped {
+            return 0;
+        }
+        self.hub.online_device_count_excluding(HOME_LOCAL_DEVICE_ID)
+    }
+
     #[must_use]
     pub fn last_error(&self) -> Option<String> {
         self.publisher.last_error()

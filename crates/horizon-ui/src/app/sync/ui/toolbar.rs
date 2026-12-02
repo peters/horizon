@@ -1,15 +1,18 @@
 //! Toolbar **Sync** control button, `<Home> | Local` board switcher, and slot reservation.
 
-use egui::{Align2, CornerRadius, CursorIcon, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
-use horizon_core::Config;
+use egui::{
+    Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
+};
 
-use super::{SyncDraft, SyncPopoverView, SyncStatusInput, SyncVisualState, sync_state_color};
+#[cfg(test)]
+use super::SyncStatusInput;
+use super::state::{MAX_TOOLBAR_SYNC_WIDTH, MIN_TOOLBAR_SYNC_WIDTH, toolbar_sync_width_for_text};
+use super::{SyncDraft, SyncPopoverView, SyncVisualState, sync_state_color};
 use crate::app::root_chrome::{ROOT_TOOLBAR_BUTTON_GAP, ROOT_TOOLBAR_BUTTON_HEIGHT, RootToolbarLayout};
 use crate::app::sync::board_mode::BoardViewMode;
 use crate::app::{HorizonApp, TOOLBAR_HEIGHT};
 use crate::theme;
 
-pub(in crate::app) const ROOT_TOOLBAR_SYNC_WIDTH: f32 = 104.0;
 pub(in crate::app) const ROOT_TOOLBAR_BOARD_SWITCH_WIDTH: f32 = 152.0;
 const CLUSTER_GAP: f32 = 12.0;
 const BRAND_COMPACT_WIDTH: f32 = 72.0;
@@ -21,6 +24,7 @@ pub(in crate::app) struct ToolbarSyncSlots {
     pub(in crate::app) board_switch_rect: Option<Rect>,
 }
 
+#[cfg(test)]
 pub(in crate::app::sync) fn toolbar_sync_presentation(input: SyncStatusInput<'_>) -> (SyncVisualState, String) {
     if input.busy {
         (SyncVisualState::Connecting, "Sync…".into())
@@ -40,21 +44,13 @@ pub(in crate::app::sync) fn toolbar_sync_presentation(input: SyncStatusInput<'_>
     }
 }
 
-pub(in crate::app) fn reserve_toolbar_sync_slots(
-    viewport: Rect,
-    layout: &mut RootToolbarLayout,
-    show_board_switch: bool,
-) -> ToolbarSyncSlots {
-    reserve_toolbar_sync_slots_with_width(viewport, layout, show_board_switch, ROOT_TOOLBAR_SYNC_WIDTH)
-}
-
 pub(in crate::app) fn reserve_toolbar_sync_slots_with_width(
     viewport: Rect,
     layout: &mut RootToolbarLayout,
     show_board_switch: bool,
     sync_width: f32,
 ) -> ToolbarSyncSlots {
-    let clamped_sync_width = sync_width.max(ROOT_TOOLBAR_SYNC_WIDTH);
+    let clamped_sync_width = sync_width.clamp(MIN_TOOLBAR_SYNC_WIDTH, MAX_TOOLBAR_SYNC_WIDTH);
     let sync_left = layout.actions_rect.min.x - ROOT_TOOLBAR_BUTTON_GAP - clamped_sync_width;
     let size = Vec2::new(clamped_sync_width, ROOT_TOOLBAR_BUTTON_HEIGHT);
     let sync_rect = Rect::from_min_size(Pos2::new(sync_left, layout.actions_rect.min.y), size);
@@ -94,44 +90,31 @@ impl HorizonApp {
         self.template_config.sync.effective_enabled() || self.sync.has_active_runtime() || self.sync.flags[3]
     }
 
+    pub(in crate::app) fn sync_toolbar_width(&self, ctx: &Context) -> f32 {
+        let (control_state, _) = self.sync_control_state();
+        let label = control_state.toolbar_label();
+        let text_w = ctx.fonts_mut(|fonts| {
+            fonts
+                .layout_no_wrap(label, FontId::proportional(11.5), Color32::WHITE)
+                .size()
+                .x
+        });
+        toolbar_sync_width_for_text(text_w)
+    }
+
     pub(in crate::app) fn render_toolbar_sync_item(&mut self, ui: &mut Ui, rect: Rect) {
-        let (local_nid, _, _) = self.template_config.sync.effective_identity();
-        let rows = Config::sync_node_rows(self.sync.cached_summary.as_ref(), &local_nid);
-        let live_n = rows.iter().filter(|r| r.1).count();
-        let configured = self.template_config.sync.is_configured() || self.sync.has_active_runtime();
-        let active_err = self.sync.active_error();
-        let (state, label) = if self.sync.is_home_mode_active(&self.template_config) {
-            if self.sync.home.is_starting() && self.sync.home.snapshot.is_none() {
-                (SyncVisualState::Connecting, "Sync…".into())
-            } else if !self.sync.is_online() && active_err.is_some() {
-                (SyncVisualState::Error, "Sync · Error".into())
-            } else {
-                let online_away = self.sync.home.online_device_count();
-                let txt = if online_away > 0 {
-                    format!("Home · {online_away}")
-                } else {
-                    "Home".into()
-                };
-                (SyncVisualState::Online, txt)
-            }
-        } else {
-            toolbar_sync_presentation(SyncStatusInput {
-                busy: self.sync.flags[0],
-                configured,
-                online: self.sync.is_online(),
-                live_nodes: live_n,
-                has_rows: !rows.is_empty(),
-                error: active_err.as_deref(),
-            })
-        };
+        let (control_state, _) = self.sync_control_state();
+        let state = control_state.visual_state();
+        let label = control_state.toolbar_label();
         let dot_color = sync_state_color(state);
 
         let resp = ui.interact(rect, Id::unique("toolbar_sync_btn"), Sense::click());
         let mut response = resp.on_hover_cursor(CursorIcon::PointingHand);
-        if configured && let Some(err) = active_err.as_deref() {
-            response = response.on_hover_text(format!("Device Sync error: {err}"));
+        if state == SyncVisualState::Error {
+            response = response.on_hover_text(control_state.popover_text());
         }
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Device Sync"));
+        let spoken = format!("Device Sync: {label}");
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, spoken.clone()));
         let active = self.sync.flags[3];
         let fill = if active {
             theme::alpha(theme::ACCENT(), 40)
@@ -153,8 +136,29 @@ impl HorizonApp {
         p.rect_stroke(rect, CornerRadius::same(10), stroke, StrokeKind::Inside);
         p.circle_filled(Pos2::new(rect.min.x + 12.0, rect.center().y), 3.5, dot_color);
         let fg = [theme::FG_SOFT(), theme::ACCENT()][usize::from(active)];
-        let txt_pos = Pos2::new(rect.min.x + 21.0, rect.center().y);
-        p.text(txt_pos, Align2::LEFT_CENTER, label, FontId::proportional(11.5), fg);
+        let text_left = rect.min.x + 21.0;
+        let max_w = (rect.max.x - text_left - 8.0).max(12.0);
+        let mut job = egui::text::LayoutJob::single_section(
+            label,
+            egui::TextFormat {
+                font_id: FontId::proportional(11.5),
+                color: fg,
+                ..Default::default()
+            },
+        );
+        job.wrap = egui::text::TextWrapping {
+            max_width: max_w,
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('\u{2026}'),
+        };
+        let clipped = ui.painter_at(rect);
+        let galley = clipped.layout_job(job);
+        clipped.galley(
+            Pos2::new(text_left, rect.center().y - galley.size().y * 0.5),
+            galley,
+            fg,
+        );
         if response.clicked() {
             self.sync.flags[3] = !active;
             if !active && !self.sync.flags[4] {

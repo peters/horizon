@@ -16,9 +16,15 @@ impl HorizonApp {
         let viewport = util::viewport_local_rect(ctx);
         let mut layout = root_toolbar_layout(viewport);
         let show_board_switch = self.sync_board_switcher_visible();
-        let sync_slots = self
-            .sync_toolbar_visible()
-            .then(|| crate::app::sync::ui::reserve_toolbar_sync_slots(viewport, &mut layout, show_board_switch));
+        let sync_slots = self.sync_toolbar_visible().then(|| {
+            let sync_width = self.sync_toolbar_width(ctx);
+            crate::app::sync::ui::reserve_toolbar_sync_slots_with_width(
+                viewport,
+                &mut layout,
+                show_board_switch,
+                sync_width,
+            )
+        });
 
         egui::Area::new(Id::unique("toolbar"))
             .fixed_pos(viewport.min)

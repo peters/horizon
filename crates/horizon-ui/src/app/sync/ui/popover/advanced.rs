@@ -1,28 +1,31 @@
 //! Separate-hub **Advanced setup** Device Sync popover form, node list, and dismissed mirrors.
 
 use egui::{
-    Align, Context, CornerRadius, Frame, Id, Label, Layout, Margin, Order, Pos2, RichText, Sense, Stroke, TextEdit, Ui,
-    Vec2,
+    Align, Context, CornerRadius, Frame, Id, Layout, Margin, Order, Pos2, RichText, Sense, Stroke, StrokeKind,
+    TextEdit, Ui, Vec2,
 };
 use horizon_core::sync::SyncDeviceRole;
 use horizon_core::{Config, SyncConfig};
 use zeroize::Zeroizing;
 
-use super::{POPOVER_WIDTH, SyncPopoverView, popover_sync_status};
-use crate::app::sync::ui::{DismissedMirrorRow, SyncDraft, SyncStatusInput, paint_inline_pill, sync_state_color};
+use super::{GUIDED_POPOVER_WIDTH, POPOVER_WIDTH, SyncPopoverView};
+use crate::app::sync::ui::banners::{SyncBannerAction, render_status_pill, render_sync_banner};
+use crate::app::sync::ui::state::SyncControlState;
+use crate::app::sync::ui::{DismissedMirrorRow, SyncDraft};
 use crate::app::{HorizonApp, TOOLBAR_HEIGHT, util};
 use crate::theme;
 
 pub(super) fn show_advanced_sync_popover(app: &mut HorizonApp, ctx: &Context) {
+    let guided = app.template_config.sync.effective_guided_setup();
+    let width = if guided { GUIDED_POPOVER_WIDTH } else { POPOVER_WIDTH };
     let vp = util::viewport_local_rect(ctx);
-    let anchor_x = (vp.max.x - POPOVER_WIDTH - 14.0).max(vp.min.x + 12.0);
+    let anchor_x = (vp.max.x - width - 14.0).max(vp.min.x + 12.0);
     let anchor = Pos2::new(anchor_x, vp.min.y + TOOLBAR_HEIGHT + 6.0);
     let (local_nid, _, _) = app.template_config.sync.effective_identity();
     let rows = Config::sync_node_rows(app.sync.cached_summary.as_ref(), &local_nid);
     let dismissed_rows = app.sync.dismissed_mirror_rows();
-    let configured = !app.template_config.sync.effective_hub_url().is_empty() || app.sync.has_active_runtime();
-    let active_err = app.sync.active_error();
-    let (mut do_connect, mut do_unpair) = (false, false);
+    let (control_state, banner) = app.sync_control_state();
+    let (mut do_connect, mut do_unpair, mut do_retry) = (false, false, false);
     let mut reopen_one: Option<(String, String)> = None;
     let mut reopen_all = false;
 
@@ -30,27 +33,48 @@ pub(super) fn show_advanced_sync_popover(app: &mut HorizonApp, ctx: &Context) {
         .order(Order::Tooltip)
         .fixed_pos(anchor)
         .show(ctx, |ui| {
-            let b_str = Stroke::new(1.0, theme::BORDER_STRONG());
-            let card = Frame::new()
-                .fill(theme::PANEL_BG())
-                .corner_radius(CornerRadius::same(12));
-            card.stroke(b_str).inner_margin(Margin::same(14)).show(ui, |ui| {
-                ui.set_width(POPOVER_WIDTH - 28.0);
-                ui.spacing_mut().item_spacing.y = 8.0;
-                app.render_advanced_popover_header(ui, configured, active_err.as_deref());
-                if let Some(err) = active_err.as_deref() {
-                    render_error_banner(ui, err);
-                }
-                render_node_list(ui, &rows);
-                if !dismissed_rows.is_empty() {
+            let (radius, border_stroke) = if guided {
+                (
+                    CornerRadius::same(14),
+                    Stroke::new(1.0, theme::alpha(theme::ACCENT(), 60)),
+                )
+            } else {
+                (CornerRadius::same(12), Stroke::new(1.0, theme::BORDER_STRONG()))
+            };
+            let card = Frame::new().fill(theme::PANEL_BG()).corner_radius(radius);
+            let resp = card
+                .stroke(border_stroke)
+                .inner_margin(Margin::same(14))
+                .show(ui, |ui| {
+                    ui.set_width(width - 28.0);
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    app.render_advanced_popover_header(ui, &control_state);
+                    if let Some(ref b) = banner
+                        && render_sync_banner(ui, b) == SyncBannerAction::Retry
+                    {
+                        do_retry = true;
+                    }
+                    render_node_list(ui, &rows);
+                    if !dismissed_rows.is_empty() {
+                        ui.separator();
+                        render_dismissed_mirrors_section(ui, &dismissed_rows, &mut reopen_one, &mut reopen_all);
+                    }
                     ui.separator();
-                    render_dismissed_mirrors_section(ui, &dismissed_rows, &mut reopen_one, &mut reopen_all);
-                }
-                ui.separator();
-                app.render_pairing_form(ui, &mut do_connect, &mut do_unpair);
-            });
+                    app.render_pairing_form(ui, &mut do_connect, &mut do_unpair);
+                });
+            if guided {
+                ui.painter().rect_stroke(
+                    resp.response.rect.expand(1.5),
+                    CornerRadius::same(15),
+                    Stroke::new(1.5, theme::alpha(theme::ACCENT(), 18)),
+                    StrokeKind::Outside,
+                );
+            }
         });
 
+    if do_retry {
+        app.retry_sync_connection(ctx);
+    }
     if reopen_all {
         app.reopen_all_dismissed_mirrors(ctx);
     } else if let Some((nid, pid)) = reopen_one {
@@ -64,16 +88,9 @@ pub(super) fn show_advanced_sync_popover(app: &mut HorizonApp, ctx: &Context) {
 }
 
 impl HorizonApp {
-    fn render_advanced_popover_header(&mut self, ui: &mut Ui, configured: bool, active_err: Option<&str>) {
-        let (state, st_txt) = popover_sync_status(SyncStatusInput {
-            busy: self.sync.flags[0],
-            configured,
-            online: self.sync.is_online(),
-            live_nodes: 0,
-            has_rows: false,
-            error: active_err,
-        });
-        let st_col = sync_state_color(state);
+    fn render_advanced_popover_header(&mut self, ui: &mut Ui, state: &SyncControlState) {
+        let pill_label = state.popover_pill_label();
+        let visual = state.visual_state();
         ui.horizontal(|ui| {
             if self.template_config.sync.effective_guided_setup()
                 && !self.template_config.sync.is_advanced_hub_configured()
@@ -88,7 +105,7 @@ impl HorizonApp {
                     self.sync.flags[3] = false;
                     self.sync.draft.popover_view = SyncPopoverView::Auto;
                 }
-                paint_inline_pill(ui, st_txt, st_col);
+                render_status_pill(ui, &pill_label, visual);
             });
         });
     }
@@ -202,18 +219,6 @@ fn render_identity_fields(ui: &mut Ui, draft: &mut SyncDraft, default_node: &str
                 .color(theme::PALETTE_YELLOW()),
         );
     }
-}
-
-fn render_error_banner(ui: &mut Ui, err: &str) {
-    let stroke = Stroke::new(1.0, theme::alpha(theme::PALETTE_RED(), 120));
-    Frame::new()
-        .fill(theme::alpha(theme::PALETTE_RED(), 22))
-        .corner_radius(CornerRadius::same(8))
-        .stroke(stroke)
-        .inner_margin(Margin::symmetric(10, 6))
-        .show(ui, |ui| {
-            ui.add(Label::new(RichText::new(err).size(11.0).color(theme::PALETTE_RED())).wrap());
-        });
 }
 
 fn render_node_list(ui: &mut Ui, rows: &[(String, bool, usize, bool)]) {

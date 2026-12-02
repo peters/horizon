@@ -1,0 +1,184 @@
+---
+procedure: sync-control-states
+feature: Device Sync toolbar control states, failure classification, and popover status banners
+platforms: [linux, macos]
+cost: none
+destructive: no
+secrets: none
+owner: peters
+---
+
+# Device Sync control states and banners test procedure
+
+## 1. Purpose
+
+This procedure proves that the toolbar control and the **Device Sync** popover
+show distinct states for all eight `A4` states and the three status banners. It
+covers requirement `SYNC-50` of
+[the sync contract](../../architecture/sync-contract.md).
+
+## 2. Applicability
+
+- Candidate: a build that includes `crates/horizon-ui/src/app/sync/ui/state.rs`
+  and `crates/horizon-ui/src/app/sync/ui/banners.rs`.
+- Platforms: Linux desktop or `Xvfb` with `openbox` and `xdotool`; macOS for
+  unit and local desktop checks.
+- This procedure does not test: guided setup screens `H1`–`H3`, `A1`, `A3`, or
+  multi-home switching.
+
+## 3. Safety
+
+> **CAUTION:** USE PRIVATE TEMPORARY DIRECTORIES ONLY. If a test writes into
+> `~/.horizon`, it changes saved settings or credentials.
+
+## 4. Equipment and preconditions
+
+- Rust toolchain version 1.95 or newer.
+- Candidate `horizon` and `horizon-hub` binaries (debug or release).
+- Private temporary directories under `/tmp` for the hub, home instance, and
+  away instance.
+- Synthetic home and device names only, for example `cloud-node` and `laptop`.
+
+## 5. Setup
+
+1. Record the SHA-256 digest of the `horizon` and `horizon-hub` binaries.
+
+   Result: You have both digests for the test record.
+
+2. Make isolated temporary directories under `/tmp` for the hub, home, and away
+   instances.
+
+   Result: No state touches the real `~/.horizon` directory or real tailnet
+   devices.
+
+3. Start the isolated `horizon-hub` or an in-process home service on loopback
+   with synthetic home name `cloud-node`.
+
+   Result: The hub accepts WebSocket connections on `127.0.0.1:<port>/sync`.
+
+## 6. Tasks
+
+### 6.1 CTRL-01 — Unit and integration state classification checks
+
+1. Run the `control_states` test module in `horizon-ui`.
+
+   ```bash
+   cargo test -p horizon-ui control_states -- --nocapture
+   ```
+
+   Result: All tests pass. The tests prove all eight `A4` states, dynamic
+   toolbar button width bounds, all three banners with **Retry** click output,
+   live `RefusedPairingCode` and `RemovedDevice` classification, `retry_now`
+   backoff wakeup, and toolbar and popover output for `guided_setup: false` and
+   `guided_setup: true`.
+
+### 6.2 CTRL-02 — Idle and connecting states
+
+1. Start the away candidate with sync enabled and no configured home or hub.
+
+   Result: The toolbar control shows `Sync` with a muted dot. When you open the
+   popover, the header pill shows `Not set up`. Horizon starts no sync worker
+   thread and writes no sync file.
+
+2. Start a pairing or reconnect action while the worker thread connects.
+
+   Result: The toolbar control shows `Sync...` with an amber dot. When you open
+   the popover, the header pill shows `Connecting...`.
+
+### 6.3 CTRL-03 — Refused pairing code
+
+1. Pair the away candidate against `cloud-node` with a wrong or expired code,
+   for example `AAAA-BBBB`.
+
+   Result: The toolbar control shows `Sync · Error` with a red dot and red
+   border, never neutral `Sync`. When you open the popover, the header pill
+   shows `Error` and the text
+   `This code does not work. Make a new code on the home.`
+
+### 6.4 CTRL-04 — Unreachable home and Retry action
+
+1. Set the away candidate to a saved home `cloud-node` on a closed loopback
+   port with no server on that port.
+
+   Result: The toolbar control shows `Sync · Error` with a red dot and red
+   border. When you open the popover, the header pill shows `Error` and the red
+   banner shows title `Cannot reach cloud-node`, text
+   `Make sure that Tailscale is on.`, and a **Retry** button.
+
+2. Start the home service on that port.
+
+   Result: The loopback port accepts WebSocket connections.
+
+3. Click **Retry** in the red banner.
+
+   Result: The subscriber wakes from reconnect backoff at once without UI-thread
+   I/O and connects or reports the next authentication state.
+
+### 6.5 CTRL-05 — Connected home and home offline
+
+1. Pair the away candidate with a valid code from `cloud-node`.
+
+   Result: The mirrored workspace appears. The toolbar control becomes wider to
+   fit `cloud-node` with a green dot. The popover header pill shows `Connected`.
+
+2. Stop `cloud-node` while the away candidate stays open.
+
+   Result: The toolbar control shows `cloud-node · Offline` with a muted dot.
+   The mirrored board keeps its last terminal output. When you open the popover,
+   the header pill shows `Offline` and the amber banner shows
+   `cloud-node is offline` with text
+   `You see its last output. The board connects again when the home starts.`
+
+### 6.6 CTRL-06 — Home removed this device
+
+1. Start `cloud-node` again.
+
+   Result: `cloud-node` accepts connections on its loopback port.
+
+2. Revoke the away device on `cloud-node`.
+
+   Result: The hub disconnects the away session and rejects reconnect with HTTP
+   `401`. The away toolbar control shows `Sync · Error` with a red dot and red
+   border. When you open the popover, the header pill shows `Error` and the text
+   `The home removed this device. Pair again to connect.`
+
+### 6.7 CTRL-07 — Home mode counts and Tailscale off banner
+
+1. Run a Horizon instance in Home mode with Tailscale off and zero online away
+   devices.
+
+   Result: The toolbar control shows `Home` with a green dot. When you open the
+   popover, the header pill shows `Home` and the amber banner shows
+   `Tailscale is not on` with text
+   `Other devices cannot reach this home. Start Tailscale on this computer.`
+
+2. Connect two away devices to the home.
+
+   Result: The toolbar control shows `Home · 2` with a green dot. When you open
+   the popover, the header pill shows `Home · 2 online`.
+
+## 7. Pass criteria
+
+- Tasks `CTRL-01` through `CTRL-07` pass with no regressions.
+- Every refused code, removed device, and unreachable failure shows
+  `Sync · Error` in the toolbar, never neutral `Sync`.
+- Toolbar labels widen for home names and clamp cleanly within the toolbar
+  width bounds.
+
+## 8. Cleanup
+
+1. Stop the temporary `horizon`, `horizon-hub`, `openbox`, and `Xvfb`
+   processes.
+
+   Result: No test process runs.
+
+2. Delete the temporary `/tmp` state directories.
+
+   Result: No temporary files stay on disk.
+
+## 9. Record of results
+
+Put the test results and animated GIF in the pull request body. If a formal
+qualification record is necessary, write a report in `docs/testing/reports/`
+from [the report template](../reports/TEMPLATE.md). Keep private evidence out of
+the repository.

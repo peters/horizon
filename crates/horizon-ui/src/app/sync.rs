@@ -17,8 +17,9 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::sync::{
-    SyncBoardSummary, SyncBrowserWatchTarget, SyncDeviceRole, SyncHomeService, SyncMachineSummary, SyncMode,
-    SyncPanelRef, SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
+    SyncBoardSummary, SyncBrowserWatchTarget, SyncConnectionFailure, SyncDeviceRole, SyncHomeService,
+    SyncMachineSummary, SyncMode, SyncPanelRef, SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth,
+    SyncSubscriberConfig,
 };
 use horizon_core::{Board, Config, PanelId, SyncConfig, WorkspaceId};
 use zeroize::Zeroizing;
@@ -95,6 +96,7 @@ pub(super) struct SyncController {
     inputs: (Option<String>, HashSet<u64>),
     notice: Option<(String, Instant)>,
     status_error: Option<String>,
+    had_live_remote_session: bool,
     draft: SyncDraft,
     away: AwayUiController,
     home_fit_leases: HashMap<PanelId, actions::HomeFitLease>,
@@ -180,6 +182,25 @@ impl SyncController {
             .or_else(|| self.pub_sub.0.as_ref().and_then(SyncPublisher::last_error))
     }
 
+    pub(super) fn active_failure(&self) -> Option<SyncConnectionFailure> {
+        if self.status_error.is_some() || self.home_service.is_some() {
+            return None;
+        }
+        self.pub_sub.1.as_ref().and_then(SyncSubscriber::last_failure)
+    }
+
+    pub(super) fn home_status_snapshot(&self) -> (bool, usize, bool) {
+        let Some(home) = &self.home_service else {
+            return (false, 0, true);
+        };
+        let guard = home.lock().unwrap_or_else(PoisonError::into_inner);
+        (
+            true,
+            guard.online_away_device_count(),
+            guard.tailnet_state().tailscale_online,
+        )
+    }
+
     fn has_active_runtime(&self) -> bool {
         self.home_service.is_some()
             || self.home.is_starting()
@@ -211,6 +232,7 @@ impl SyncController {
         (self.dismissed, self.visible, self.browser_watches) = Default::default();
         self.dismissed_hydrated = false;
         actions::release_away_fit_leases_with_sub(self.pub_sub.1.as_ref(), &mut self.away_fitted_panels);
+        self.had_live_remote_session = false;
         let old = (self.pub_sub.0.take(), self.pub_sub.1.take());
         let (g, root, b_cfg) = (self.cfg_gen.2, self.cfg_gen.0.clone(), Box::new(cfg.clone()));
         self.flags[0] = self.send_op(Some(ctx), CtrlOp::Configure(g, old, root, b_cfg, pairing));
@@ -222,6 +244,7 @@ impl SyncController {
         self.clear_mirrors(board);
         self.dismissed.clear();
         self.dismissed_hydrated = false;
+        self.had_live_remote_session = false;
         self.board_mode.reset_to_local();
         (self.cached_summary, self.flags[1], self.flags[2]) = (None, false, false);
         self.fallback_pub_dispatched = false;
@@ -609,6 +632,7 @@ impl HorizonApp {
                 self.sync.clear_mirrors(&mut self.board);
                 self.sync.cached_summary = None;
                 self.sync.board_mode.reset_to_local();
+                self.sync.had_live_remote_session = false;
             }
             if active_cfg || self.sync.has_active_runtime() {
                 self.sync.dispatch_configure(&cfg, None, ctx);
@@ -668,6 +692,7 @@ impl HorizonApp {
             self.attention.bump_version();
         }
         self.sync.board_mode.reset_to_local();
+        self.sync.had_live_remote_session = false;
         self.sync.dismissed = self
             .sync
             .pub_sub
@@ -679,6 +704,18 @@ impl HorizonApp {
             .collect();
         self.sync.dismissed_hydrated = self.sync.pub_sub.1.is_some();
         (self.sync.visible, self.sync.browser_watches, self.sync.cursors.2) = Default::default();
+    }
+
+    pub(super) fn retry_sync_connection(&mut self, ctx: &Context) {
+        if let Some(sub) = &self.sync.pub_sub.1 {
+            sub.retry_now();
+            ctx.request_repaint();
+            return;
+        }
+        if self.template_config.sync.effective_enabled() && self.template_config.sync.is_configured() {
+            let cfg = self.template_config.clone();
+            self.sync.dispatch_configure(&cfg, None, ctx);
+        }
     }
 
     pub(super) fn reap_closed_sync_mirrors(&mut self) -> bool {
