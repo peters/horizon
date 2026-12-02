@@ -2,8 +2,9 @@ use std::collections::VecDeque;
 
 use crate::sanitize::ensure;
 use crate::{
-    ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS, DeviceRole, InputAck, InputOutcome, InputStatus,
-    MAX_INPUT_TTL_MS, MAX_PENDING_INPUTS_PER_DEVICE, PromptDecision, ProtocolValidationError, Welcome,
+    BROWSER_ACTION_MAX_TTL_MS, ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS, DeviceRole, InputAck,
+    InputOutcome, InputStatus, MAX_INPUT_TTL_MS, MAX_PENDING_INPUTS_PER_DEVICE, PromptDecision,
+    ProtocolValidationError, Welcome,
 };
 
 #[must_use]
@@ -15,8 +16,28 @@ pub fn effective_input_ttl_ms(ttl_ms: u32) -> u32 {
 }
 
 #[must_use]
+pub fn effective_client_input_ttl_ms(input: &ClientInput) -> u32 {
+    if matches!(input.payload, Some(ClientInputPayload::BrowserAction(_))) {
+        return if input.ttl_ms == 0 {
+            BROWSER_ACTION_MAX_TTL_MS
+        } else {
+            input.ttl_ms.min(BROWSER_ACTION_MAX_TTL_MS)
+        };
+    }
+    effective_input_ttl_ms(input.ttl_ms)
+}
+
+#[must_use]
 pub fn is_input_expired(created_at_ms: u64, ttl_ms: u32, now_ms: u64) -> bool {
     now_ms > created_at_ms.saturating_add(u64::from(effective_input_ttl_ms(ttl_ms)))
+}
+
+#[must_use]
+pub fn is_client_input_expired(input: &ClientInput, now_ms: u64) -> bool {
+    now_ms
+        > input
+            .created_at_ms
+            .saturating_add(u64::from(effective_client_input_ttl_ms(input)))
 }
 
 /// # Errors
@@ -70,7 +91,8 @@ impl InputOutbox {
         let cap_ok = self.pending.len() < MAX_PENDING_INPUTS_PER_DEVICE;
         let next = cap_ok.then(|| self.next_input_seq.checked_add(1)).flatten()?;
         input.device_id.clone_from(&self.device_id);
-        (input.input_seq, input.ttl_ms) = (self.next_input_seq, effective_input_ttl_ms(input.ttl_ms));
+        let ttl_ms = effective_client_input_ttl_ms(&input);
+        (input.input_seq, input.ttl_ms) = (self.next_input_seq, ttl_ms);
         self.next_input_seq = next;
         self.pending.push_back(input.clone());
         Some(input)
@@ -92,7 +114,7 @@ impl InputOutbox {
     pub fn prune_and_collect_replay(&mut self, now_ms: u64) -> (Vec<u64>, Vec<ClientInput>) {
         let mut expired = Vec::new();
         self.pending.retain(|item| {
-            let exp = is_input_expired(item.created_at_ms, item.ttl_ms, now_ms);
+            let exp = is_client_input_expired(item, now_ms);
             if exp {
                 expired.push(item.input_seq);
             }
@@ -114,7 +136,7 @@ pub fn evaluate_node_input(
     if authorize_input_for_role(role, input).is_err() {
         return InputOutcome::RoleDenied;
     }
-    if is_input_expired(input.created_at_ms, input.ttl_ms, now_ms) {
+    if is_client_input_expired(input, now_ms) {
         return InputOutcome::Expired;
     }
     if !live {
@@ -131,6 +153,7 @@ pub fn evaluate_node_input(
                 InputOutcome::PromptStale
             }
         }
+        Some(ClientInputPayload::BrowserAction(a)) if a.action.is_some() => InputOutcome::Delivered,
         _ => InputOutcome::Unspecified,
     }
 }

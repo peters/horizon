@@ -2,6 +2,10 @@ use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
 
+use crate::browser::{
+    sanitize_browser_action, sanitize_browser_frame, sanitize_browser_frame_ack, sanitize_browser_panel_meta,
+    sanitize_browser_watch, sanitize_browser_watch_demand,
+};
 use crate::{
     Attention, BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello, InputOutcome,
     MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES, MAX_CAPABILITIES, MAX_COORDINATE_MAGNITUDE, MAX_ID_BYTES, MAX_LABEL_CHARS,
@@ -9,7 +13,7 @@ use crate::{
     MAX_SYNC_CURSORS, MAX_SYNC_LINE_BYTES, MAX_SYNC_NODES, MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOKEN_BYTES,
     MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MIN_SYNC_TOKEN_BYTES,
     PROTOCOL_VERSION, PanelKind, PanelSummary, PanelSyncCursor, PromptAction, PromptDecision, ScreenSnapshot,
-    SyncEnvelope, WorkspaceSummary, effective_input_ttl_ms,
+    SyncEnvelope, WorkspaceSummary, effective_client_input_ttl_ms,
 };
 
 const MAX_SGR_PARAM_BYTES: usize = 48;
@@ -228,6 +232,12 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
             m.detail = sanitize_label(&m.detail, MAX_LABEL_CHARS);
             EnvelopePayload::InputStatus(m)
         }
+        EnvelopePayload::BrowserWatch(m) => EnvelopePayload::BrowserWatch(sanitize_browser_watch(m)?),
+        EnvelopePayload::BrowserWatchDemand(m) => {
+            EnvelopePayload::BrowserWatchDemand(sanitize_browser_watch_demand(m)?)
+        }
+        EnvelopePayload::BrowserFrame(m) => EnvelopePayload::BrowserFrame(sanitize_browser_frame(m)?),
+        EnvelopePayload::BrowserFrameAck(m) => EnvelopePayload::BrowserFrameAck(sanitize_browser_frame_ack(m)?),
     };
     Ok(SyncEnvelope { payload: Some(clean) })
 }
@@ -299,6 +309,9 @@ fn sanitize_panel_summary(
     p.title = sanitize_label(&p.title, MAX_LABEL_CHARS);
     p.active_prompt_label = sanitize_label(&p.active_prompt_label, MAX_LABEL_CHARS);
     (p.rows, p.cols) = (p.rows.min(MAX_TERMINAL_ROWS), p.cols.min(MAX_TERMINAL_COLS));
+    if let Some(meta) = p.browser_meta.take() {
+        p.browser_meta = Some(sanitize_browser_panel_meta(meta)?);
+    }
     clamp_coords(&mut [&mut p.position_x, &mut p.position_y, &mut p.width, &mut p.height])
 }
 
@@ -320,7 +333,7 @@ fn sanitize_client_input(mut input: ClientInput) -> VResult<ClientInput> {
     validate_sync_id(&input.device_id, "client_input.device_id")?;
     validate_id_pair(&input.target_node_id, &input.target_panel_id, "client_input.target")?;
     ensure(input.input_seq > 0, VErr::InvalidPayload("client_input.input_seq"))?;
-    input.ttl_ms = effective_input_ttl_ms(input.ttl_ms);
+    input.ttl_ms = effective_client_input_ttl_ms(&input);
     input.payload = Some(match input.payload {
         Some(ClientInputPayload::RawBytes(bytes)) => {
             ensure(!bytes.is_empty(), VErr::InvalidPayload("raw_bytes"))?;
@@ -328,6 +341,7 @@ fn sanitize_client_input(mut input: ClientInput) -> VResult<ClientInput> {
             ClientInputPayload::RawBytes(bytes)
         }
         Some(ClientInputPayload::PromptAction(a)) => ClientInputPayload::PromptAction(sanitize_prompt_action(a)?),
+        Some(ClientInputPayload::BrowserAction(a)) => ClientInputPayload::BrowserAction(sanitize_browser_action(a)?),
         None => return Err(VErr::InvalidPayload("client_input.payload")),
     });
     Ok(input)

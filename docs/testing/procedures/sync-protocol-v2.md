@@ -49,7 +49,13 @@ duplication, reorder, scrollback overflow, and epoch resets.
    Result: `randomized_loss_duplication_reorder_overflow_and_epoch_resets_converge`,
    `forward_compatibility_preserves_summary_with_unknown_fields_and_enums`,
    `sanitization_bounds_roles_and_outbox_hold`,
-   `paged_scrollback_and_u64_max_wire_boundaries_never_panic`, and the crate
+   `paged_scrollback_and_u64_max_wire_boundaries_never_panic`,
+   `browser_watch_demand_and_frame_roundtrip_and_clamping`,
+   `browser_frame_jpeg_webp_dirty_rect_and_ack_roundtrip`,
+   `browser_frame_bounds_magic_and_dirty_rect_are_enforced`,
+   `browser_action_url_coordinates_ttl_and_role_enforcement`,
+   `browser_action_rejects_invalid_and_accepts_valid_variants`,
+   `browser_panel_meta_and_backward_compat_with_older_peers`, and the crate
    documentation test pass with zero warnings.
 
 ## 6. Pass criteria

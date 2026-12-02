@@ -1,0 +1,495 @@
+use prost::Message;
+
+use horizon_sync_protocol::{
+    BROWSER_ACTION_MAX_TTL_MS, BrowserAction, BrowserActionKind, BrowserDirtyRect, BrowserFrame, BrowserFrameAck,
+    BrowserFrameFormat, BrowserHostRef, BrowserKeyEvent, BrowserPanelMeta, BrowserPointerEvent, BrowserViewportResize,
+    BrowserWatch, BrowserWatchTarget, BrowserWheelEvent, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
+    ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputOutbox, InputOutcome, MAX_BROWSER_FPS,
+    MAX_BROWSER_FRAME_BYTES, MAX_BROWSER_QUALITY, MAX_BROWSER_URL_LEN, MAX_BROWSER_VIEWPORT_WIDTH,
+    MAX_BROWSER_WATCH_TARGETS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT,
+    MIN_BROWSER_VIEWPORT_WIDTH, PanelKind, PanelSummary, ProtocolValidationError, SyncEnvelope, WireCodecError,
+    aggregate_browser_watch_demand, decode_and_sanitize_envelope, decode_envelope, encode_envelope,
+    evaluate_node_input, validate_browser_navigation_url,
+};
+
+fn roundtrip(payload: EnvelopePayload) -> Result<EnvelopePayload, WireCodecError> {
+    let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) })?;
+    let dec = decode_and_sanitize_envelope(&bytes)?;
+    Ok(dec.payload.expect("payload"))
+}
+
+fn sample_jpeg(size: usize) -> Vec<u8> {
+    let mut bytes = vec![0xFF, 0xD8, 0xFF, 0xE0];
+    bytes.resize(size.max(4), 0xAB);
+    bytes
+}
+
+fn sample_webp(size: usize) -> Vec<u8> {
+    let mut bytes = b"RIFF\x24\x00\x00\x00WEBPVP8 ".to_vec();
+    bytes.resize(size.max(16), 0xCD);
+    bytes
+}
+
+#[test]
+fn browser_watch_demand_and_frame_roundtrip_and_clamping() {
+    assert_eq!(CAPABILITY_BROWSER_FRAMES_V1, "browser-frames-v1");
+    assert_eq!(CAPABILITY_BROWSER_HOST_REF_V1, "browser-host-ref-v1");
+
+    let watch = BrowserWatch {
+        targets: vec![BrowserWatchTarget {
+            node_id: "node-a".into(),
+            panel_id: "br-1".into(),
+            max_width: 99_999,
+            max_height: 10,
+            max_fps: 60,
+            quality: 5,
+            preferred_format: 999,
+        }],
+    };
+    let EnvelopePayload::BrowserWatch(clean) = roundtrip(EnvelopePayload::BrowserWatch(watch)).expect("watch") else {
+        panic!("expected BrowserWatch");
+    };
+    let t = &clean.targets[0];
+    assert_eq!(t.max_width, MAX_BROWSER_VIEWPORT_WIDTH);
+    assert_eq!(t.max_height, MIN_BROWSER_VIEWPORT_HEIGHT);
+    assert_eq!(t.max_fps, MAX_BROWSER_FPS);
+    assert_eq!(t.quality, MIN_BROWSER_QUALITY);
+    assert_eq!(t.preferred_format, BrowserFrameFormat::Unspecified as i32);
+
+    // Duplicate target rejected
+    let dup = BrowserWatch {
+        targets: vec![t.clone(), t.clone()],
+    };
+    assert!(matches!(
+        roundtrip(EnvelopePayload::BrowserWatch(dup)),
+        Err(WireCodecError::Validation(ProtocolValidationError::IdentityConflict(_)))
+    ));
+
+    // Too many targets rejected
+    let too_many = BrowserWatch {
+        targets: (0..=MAX_BROWSER_WATCH_TARGETS)
+            .map(|i| BrowserWatchTarget {
+                node_id: "node-a".into(),
+                panel_id: format!("br-{i}"),
+                max_width: 800,
+                max_height: 600,
+                max_fps: 5,
+                quality: 70,
+                preferred_format: BrowserFrameFormat::Jpeg as i32,
+            })
+            .collect(),
+    };
+    assert!(matches!(
+        roundtrip(EnvelopePayload::BrowserWatch(too_many)),
+        Err(WireCodecError::Validation(ProtocolValidationError::CountExceeded(
+            _,
+            _,
+            _
+        )))
+    ));
+
+    // Demand aggregation takes max across watchers and returns zeroed demand when empty
+    let empty = aggregate_browser_watch_demand("node-a", "br-1", []);
+    assert_eq!(empty.active_watchers, 0);
+    let demand = aggregate_browser_watch_demand(
+        "node-a",
+        "br-1",
+        &[
+            BrowserWatchTarget {
+                node_id: "node-a".into(),
+                panel_id: "br-1".into(),
+                max_width: 800,
+                max_height: 600,
+                max_fps: 4,
+                quality: 50,
+                preferred_format: BrowserFrameFormat::Webp as i32,
+            },
+            BrowserWatchTarget {
+                node_id: "node-a".into(),
+                panel_id: "br-1".into(),
+                max_width: 1_280,
+                max_height: 720,
+                max_fps: 8,
+                quality: 80,
+                preferred_format: BrowserFrameFormat::Webp as i32,
+            },
+        ],
+    );
+    assert_eq!(
+        (
+            demand.active_watchers,
+            demand.max_width,
+            demand.max_height,
+            demand.max_fps,
+            demand.quality,
+            demand.format
+        ),
+        (2, 1_280, 720, 8, 80, BrowserFrameFormat::Webp as i32)
+    );
+    let EnvelopePayload::BrowserWatchDemand(d_wire) =
+        roundtrip(EnvelopePayload::BrowserWatchDemand(demand)).expect("demand")
+    else {
+        panic!("expected demand");
+    };
+    assert_eq!(d_wire.active_watchers, 2);
+}
+
+#[test]
+fn browser_frame_jpeg_webp_dirty_rect_and_ack_roundtrip() {
+    let jpeg = BrowserFrame {
+        node_id: "node-a".into(),
+        panel_id: "br-1".into(),
+        frame_rev: 1,
+        viewport_width: 1_280,
+        viewport_height: 720,
+        format: BrowserFrameFormat::Jpeg as i32,
+        data: sample_jpeg(4_096),
+        captured_at_ms: 12_345,
+        dirty_rect: Some(BrowserDirtyRect {
+            x: 10,
+            y: 20,
+            width: 300,
+            height: 200,
+        }),
+    };
+    assert!(roundtrip(EnvelopePayload::BrowserFrame(jpeg.clone())).is_ok());
+
+    let webp = BrowserFrame {
+        format: BrowserFrameFormat::Webp as i32,
+        data: sample_webp(2_048),
+        dirty_rect: None,
+        ..jpeg.clone()
+    };
+    assert!(roundtrip(EnvelopePayload::BrowserFrame(webp)).is_ok());
+
+    let ack = BrowserFrameAck {
+        node_id: "node-a".into(),
+        panel_id: "br-1".into(),
+        frame_rev: 1,
+    };
+    assert!(roundtrip(EnvelopePayload::BrowserFrameAck(ack)).is_ok());
+}
+
+#[test]
+fn browser_frame_bounds_magic_and_dirty_rect_are_enforced() {
+    let base = BrowserFrame {
+        node_id: "node-a".into(),
+        panel_id: "br-1".into(),
+        frame_rev: 1,
+        viewport_width: 800,
+        viewport_height: 600,
+        format: BrowserFrameFormat::Jpeg as i32,
+        data: sample_jpeg(128),
+        captured_at_ms: 100,
+        dirty_rect: None,
+    };
+
+    // Oversized frame (> 512 KiB)
+    let mut big = base.clone();
+    big.data = sample_jpeg(MAX_BROWSER_FRAME_BYTES + 1);
+    assert!(matches!(
+        roundtrip(EnvelopePayload::BrowserFrame(big)),
+        Err(WireCodecError::Validation(ProtocolValidationError::FieldTooLong(_, _)))
+    ));
+
+    // Wrong magic bytes (PNG disguised as JPEG)
+    let mut bad_magic = base.clone();
+    bad_magic.data = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    assert!(roundtrip(EnvelopePayload::BrowserFrame(bad_magic)).is_err());
+
+    // Dirty rect out of viewport bounds or u32 overflow
+    for rect in [
+        BrowserDirtyRect {
+            x: 700,
+            y: 0,
+            width: 101,
+            height: 50,
+        },
+        BrowserDirtyRect {
+            x: u32::MAX,
+            y: 0,
+            width: 10,
+            height: 10,
+        },
+        BrowserDirtyRect {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 10,
+        },
+    ] {
+        let mut f = base.clone();
+        f.dirty_rect = Some(rect);
+        assert!(roundtrip(EnvelopePayload::BrowserFrame(f)).is_err());
+    }
+
+    // Zero frame_rev rejected on frame and ack
+    let mut zero_rev = base;
+    zero_rev.frame_rev = 0;
+    assert!(roundtrip(EnvelopePayload::BrowserFrame(zero_rev)).is_err());
+    assert!(
+        roundtrip(EnvelopePayload::BrowserFrameAck(BrowserFrameAck {
+            node_id: "node-a".into(),
+            panel_id: "br-1".into(),
+            frame_rev: 0,
+        }))
+        .is_err()
+    );
+}
+
+#[test]
+fn browser_action_url_coordinates_ttl_and_role_enforcement() {
+    assert_eq!(
+        validate_browser_navigation_url("https://example.com/path?a=1").expect("https"),
+        "https://example.com/path?a=1"
+    );
+    assert_eq!(
+        validate_browser_navigation_url("http://127.0.0.1:3000/").expect("http"),
+        "http://127.0.0.1:3000/"
+    );
+    for bad in [
+        "",
+        "http://",
+        "https://",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "chrome://settings",
+        "about:blank",
+        "data:text/html,<h1>hi</h1>",
+        "https://example.com/\nnewline",
+        &format!("https://example.com/{}", "a".repeat(MAX_BROWSER_URL_LEN)),
+    ] {
+        assert!(validate_browser_navigation_url(bad).is_err(), "must reject {bad}");
+    }
+
+    let mk_input = |action: BrowserActionKind, ttl_ms: u32| ClientInput {
+        device_id: "dev-1".into(),
+        input_seq: 1,
+        target_node_id: "node-a".into(),
+        target_panel_id: "br-1".into(),
+        created_at_ms: 10_000,
+        ttl_ms,
+        payload: Some(ClientInputPayload::BrowserAction(BrowserAction {
+            action: Some(action),
+        })),
+    };
+
+    // Valid actions roundtrip and clamp TTL to BROWSER_ACTION_MAX_TTL_MS (5000 ms)
+    let click = mk_input(
+        BrowserActionKind::Pointer(BrowserPointerEvent {
+            norm_x: 0.5,
+            norm_y: 0.25,
+            button: 0,
+            phase: 4,
+            modifiers: 0,
+        }),
+        60_000,
+    );
+    let EnvelopePayload::ClientInput(clean_click) = roundtrip(EnvelopePayload::ClientInput(click)).expect("click")
+    else {
+        panic!("expected ClientInput");
+    };
+    assert_eq!(clean_click.ttl_ms, BROWSER_ACTION_MAX_TTL_MS);
+
+    // Role enforcement: ViewAndApprove is RoleDenied; Full is Delivered within TTL and Expired past 5s
+    assert_eq!(
+        evaluate_node_input(DeviceRole::ViewAndApprove, &clean_click, 11_000, true, None),
+        InputOutcome::RoleDenied
+    );
+    assert_eq!(
+        evaluate_node_input(DeviceRole::Full, &clean_click, 14_999, true, None),
+        InputOutcome::Delivered
+    );
+    assert_eq!(
+        evaluate_node_input(DeviceRole::Full, &clean_click, 15_001, true, None),
+        InputOutcome::Expired
+    );
+    assert_eq!(
+        evaluate_node_input(DeviceRole::Full, &clean_click, 11_000, false, None),
+        InputOutcome::TargetMissing
+    );
+
+    // Outbox enforces 5s TTL on browser actions
+    let mut outbox = InputOutbox::new("dev-1");
+    let queued = outbox
+        .enqueue(mk_input(
+            BrowserActionKind::NavigateUrl("https://horizon.dev".into()),
+            0,
+        ))
+        .expect("enqueue");
+    assert_eq!(queued.ttl_ms, BROWSER_ACTION_MAX_TTL_MS);
+    assert_eq!(outbox.prune_and_collect_replay(15_001), (vec![1], Vec::new()));
+}
+
+#[test]
+fn browser_action_rejects_invalid_and_accepts_valid_variants() {
+    let mk_input = |action: BrowserActionKind, ttl_ms: u32| ClientInput {
+        device_id: "dev-1".into(),
+        input_seq: 1,
+        target_node_id: "node-a".into(),
+        target_panel_id: "br-1".into(),
+        created_at_ms: 10_000,
+        ttl_ms,
+        payload: Some(ClientInputPayload::BrowserAction(BrowserAction {
+            action: Some(action),
+        })),
+    };
+
+    // Invalid pointer / wheel / key / resize / false bool flags are rejected
+    let invalid_actions = [
+        BrowserActionKind::Pointer(BrowserPointerEvent {
+            norm_x: f32::NAN,
+            norm_y: 0.5,
+            button: 0,
+            phase: 4,
+            modifiers: 0,
+        }),
+        BrowserActionKind::Pointer(BrowserPointerEvent {
+            norm_x: 1.01,
+            norm_y: 0.5,
+            button: 0,
+            phase: 4,
+            modifiers: 0,
+        }),
+        BrowserActionKind::Pointer(BrowserPointerEvent {
+            norm_x: 0.5,
+            norm_y: 0.5,
+            button: 9,
+            phase: 4,
+            modifiers: 0,
+        }),
+        BrowserActionKind::Wheel(BrowserWheelEvent {
+            norm_x: -0.1,
+            norm_y: 0.5,
+            delta_x: 0.0,
+            delta_y: 120.0,
+        }),
+        BrowserActionKind::Key(BrowserKeyEvent {
+            key: String::new(),
+            modifiers: 0,
+            down: true,
+        }),
+        BrowserActionKind::NavigateUrl("javascript:alert(1)".into()),
+        BrowserActionKind::GoBack(false),
+        BrowserActionKind::Resize(BrowserViewportResize { width: 50, height: 600 }),
+    ];
+    for act in invalid_actions {
+        assert!(roundtrip(EnvelopePayload::ClientInput(mk_input(act, 1_000))).is_err());
+    }
+
+    // Valid resize, wheel, key, insert_text, reload
+    for act in [
+        BrowserActionKind::Wheel(BrowserWheelEvent {
+            norm_x: 0.5,
+            norm_y: 0.5,
+            delta_x: 0.0,
+            delta_y: -120.0,
+        }),
+        BrowserActionKind::Key(BrowserKeyEvent {
+            key: "Enter".into(),
+            modifiers: 0,
+            down: true,
+        }),
+        BrowserActionKind::InsertText("hello\tworld".into()),
+        BrowserActionKind::GoBack(true),
+        BrowserActionKind::GoForward(true),
+        BrowserActionKind::Reload(true),
+        BrowserActionKind::Resize(BrowserViewportResize {
+            width: MIN_BROWSER_VIEWPORT_WIDTH,
+            height: MIN_BROWSER_VIEWPORT_HEIGHT,
+        }),
+    ] {
+        assert!(roundtrip(EnvelopePayload::ClientInput(mk_input(act, 2_000))).is_ok());
+    }
+    assert_eq!(MIN_BROWSER_FPS, 1);
+    assert_eq!(MAX_BROWSER_QUALITY, 85);
+}
+
+#[test]
+fn browser_panel_meta_and_backward_compat_with_older_peers() {
+    let summary = PanelSummary {
+        node_id: "node-a".into(),
+        panel_id: "br-1".into(),
+        workspace_id: "ws-1".into(),
+        name: "Browser".into(),
+        title: "Docs".into(),
+        kind: PanelKind::Browser as i32,
+        browser_meta: Some(BrowserPanelMeta {
+            url: "https://example.com\x07/docs".into(),
+            page_title: "Example\nDocs".into(),
+            loading: true,
+            viewport_width: 9_999,
+            viewport_height: 800,
+            can_go_back: true,
+            can_go_forward: false,
+            browser_host_ref: Some(BrowserHostRef {
+                ssh_target: "peters@browser-vm".into(),
+                profile: "work-1".into(),
+                page_id: "page-42".into(),
+            }),
+        }),
+        ..Default::default()
+    };
+
+    let env = EnvelopePayload::NodePublish(horizon_sync_protocol::NodePublish {
+        node_id: "node-a".into(),
+        catalog_rev: 1,
+        workspaces: Vec::new(),
+        panels: vec![summary.clone()],
+    });
+    let EnvelopePayload::NodePublish(clean) = roundtrip(env).expect("publish") else {
+        panic!("expected NodePublish");
+    };
+    let meta = clean.panels[0].browser_meta.as_ref().expect("browser_meta");
+    assert_eq!(meta.url, "https://example.com/docs");
+    assert_eq!(meta.page_title, "Example Docs");
+    assert_eq!(meta.viewport_width, MAX_BROWSER_VIEWPORT_WIDTH);
+    assert_eq!(meta.viewport_height, 800);
+    let host_ref = meta.browser_host_ref.as_ref().expect("host_ref");
+    assert_eq!(
+        (
+            host_ref.ssh_target.as_str(),
+            host_ref.profile.as_str(),
+            host_ref.page_id.as_str()
+        ),
+        ("peters@browser-vm", "work-1", "page-42")
+    );
+
+    // Reject SSH option injection in BrowserHostRef
+    let mut hostile = summary;
+    hostile.browser_meta.as_mut().expect("meta").browser_host_ref = Some(BrowserHostRef {
+        ssh_target: "-oProxyCommand=id".into(),
+        profile: String::new(),
+        page_id: "page-1".into(),
+    });
+    let bad_env = EnvelopePayload::NodePublish(horizon_sync_protocol::NodePublish {
+        node_id: "node-a".into(),
+        catalog_rev: 1,
+        workspaces: Vec::new(),
+        panels: vec![hostile],
+    });
+    assert!(roundtrip(bad_env).is_err());
+
+    // Older peers without browser_meta field still decode identically
+    let legacy = PanelSummary {
+        node_id: "node-a".into(),
+        panel_id: "term-1".into(),
+        workspace_id: "ws-1".into(),
+        kind: PanelKind::Shell as i32,
+        ..Default::default()
+    };
+    let raw = legacy.encode_to_vec();
+    let decoded = PanelSummary::decode(raw.as_slice()).expect("decode legacy");
+    assert!(decoded.browser_meta.is_none());
+
+    // Unknown envelope tag 32 decoded by an older peer yields empty/unknown payload without panic
+    let env_bytes = encode_envelope(&SyncEnvelope {
+        payload: Some(EnvelopePayload::BrowserFrameAck(BrowserFrameAck {
+            node_id: "node-a".into(),
+            panel_id: "br-1".into(),
+            frame_rev: 9,
+        })),
+    })
+    .expect("encode");
+    assert!(decode_envelope(&env_bytes).is_ok());
+}

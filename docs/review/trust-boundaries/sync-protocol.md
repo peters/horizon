@@ -5,9 +5,11 @@ applyTo: "crates/horizon-sync-protocol/**"
 # Trust boundary of the sync protocol
 
 The `horizon-sync-protocol` crate defines the binary protobuf v2 wire schema,
-validation rules, terminal SGR sanitizer, and deterministic mirror reducers.
+validation rules, terminal SGR sanitizer, browser frame and action validators,
+and deterministic mirror reducers.
 The files live in `crates/horizon-sync-protocol/proto/horizon_sync_v2.proto`,
 `crates/horizon-sync-protocol/src/lib.rs`,
+`crates/horizon-sync-protocol/src/browser.rs`,
 `crates/horizon-sync-protocol/src/sanitize.rs`,
 `crates/horizon-sync-protocol/src/state.rs`, and
 `crates/horizon-sync-protocol/src/outbox.rs`. The module boundary notes are in
@@ -51,17 +53,41 @@ input.
 
 ## Untrusted: peer roles, client inputs, and mirror convergence
 
-- **Constrained roles cannot send raw terminal bytes or publish nodes.**
+- **Browser panel metadata, watch demands, frames, and actions stay bounded.**
+  `BrowserPanelMeta` caps display URLs at `MAX_BROWSER_URL_LEN` (`4_096`) bytes
+  without control characters, sanitizes `page_title` to `MAX_LABEL_CHARS`,
+  clamps viewport bounds to `MAX_BROWSER_VIEWPORT_WIDTH` (`1_920`) by
+  `MAX_BROWSER_VIEWPORT_HEIGHT` (`1_200`), and validates optional
+  `BrowserHostRef` hints (`ssh_target` non-empty, `<= 255` bytes, no leading
+  `-`, whitespace, or control characters; `profile` empty or `1..=40` lowercase
+  alphanumeric or `-`; `page_id` as a sync ID). `BrowserHostRef` is a
+  non-secret hint only: a subscriber must never open SSH to a host that is not
+  already configured in its own local `BrowserHostConfig`. `BrowserWatch` caps
+  targets at `MAX_BROWSER_WATCH_TARGETS` (`16`), rejects duplicate
+  `(node_id, panel_id)` entries, and clamps width to `[160, 1_920]`, height to
+  `[120, 1_200]`, frame rate to `[1, 10]`, and quality to `[30, 85]`.
+  `BrowserFrame` requires `frame_rev > 0`, viewport within `[1, 1_920]` by
+  `[1, 1_200]`, non-empty data up to `MAX_BROWSER_FRAME_BYTES` (`524_288`),
+  JPEG (`FF D8 FF`) or WebP (`RIFF....WEBP`) magic bytes matching `format`, and
+  optional `dirty_rect` strictly inside the viewport without integer overflow.
+  `BrowserAction::NavigateUrl` allows only `http://` and `https://` URLs with a
+  non-empty authority and no whitespace or control characters (refusing
+  `file://`, `javascript:`, `chrome://`, `about:`, and `data:`). Pointer and
+  wheel normalized coordinates must be finite and in `[0.0, 1.0]`.
+- **Constrained roles cannot send raw terminal bytes, browser actions, or publish nodes.**
   `validate_and_sanitize_hello` refuses `DeviceRole::ViewAndApprove` peers with
   a non-empty `node_id`. `authorize_input_for_role` and `evaluate_node_input`
-  refuse `ClientInputPayload::RawBytes` (`MAX_RAW_INPUT_BYTES = 16_384`) from
-  `DeviceRole::ViewAndApprove` with `InputOutcome::RoleDenied`. They restrict
+  refuse `ClientInputPayload::RawBytes` (`MAX_RAW_INPUT_BYTES = 16_384`) and
+  `ClientInputPayload::BrowserAction` from `DeviceRole::ViewAndApprove` with
+  `InputOutcome::RoleDenied`. They restrict
   `ClientInputPayload::PromptAction` (`MAX_PROMPT_REPLY_BYTES = 4_096`) to a
   live panel with a matched `active_prompt_id` (`InputOutcome::PromptStale` or
   `InputOutcome::TargetMissing`).
 - **Expired inputs never replay or run.** `effective_input_ttl_ms` sets
   `DEFAULT_INPUT_TTL_MS` (`30_000`) when `ttl_ms == 0` and caps TTL at
-  `MAX_INPUT_TTL_MS` (`120_000`). `is_input_expired`, `evaluate_node_input`, and
+  `MAX_INPUT_TTL_MS` (`120_000`). `effective_client_input_ttl_ms` caps
+  `ClientInputPayload::BrowserAction` at `BROWSER_ACTION_MAX_TTL_MS` (`5_000`).
+  `is_input_expired`, `is_client_input_expired`, `evaluate_node_input`, and
   `InputOutbox::prune_and_collect_replay` (`MAX_PENDING_INPUTS_PER_DEVICE = 64`)
   refuse or drop expired entries after a reconnect.
 - **Scrollback and screen reducers bound memory and refuse stale revisions.**
