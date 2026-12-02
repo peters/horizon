@@ -199,6 +199,13 @@ localci skill install
   unsupported cases explicitly. Do not silently defer CLI/MCP support or require
   the settings UI to be open for an agent-facing capability to work.
 
+### Device Sync Architecture and Verification
+
+- Device Sync design decisions, invariants, and required checks live in [the Device Sync ADR](docs/architecture/device-sync.md) and [the sync contract](docs/architecture/sync-contract.md) (`SYNC-01` through `SYNC-53`, all `Pass`).
+- Before changing `crates/horizon-sync-protocol/`, `crates/horizon-hub/`, `crates/horizon-core/src/sync*`, `crates/horizon-core/src/config/sync*`, `crates/horizon-core/src/terminal/{ansi_export,mirror}.rs`, `crates/horizon-ui/src/app/sync*`, `crates/horizon-ui/src/app/headless*`, or `crates/horizon-ui/src/home_cli*`, read both documents and identify the requirements and verification rows that the change touches.
+- Run `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync`, keep all `SYNC-01`–`SYNC-53` passing, and keep `docs/review/trust-boundaries/sync-*.md` and `docs/testing/procedures/` in step with the code.
+- Changes to Sync UI require isolated desktop smoke and a PR GIF (`docs/testing/procedures/device-sync-setup.md`, `sync-home-screens.md`, `sync-away-screens.md`, `sync-control-states.md`). Changes to discovery, transport, pairing, listener binding, terminal export/mirror rendering, or `horizon home` user services require real Linux + macOS cross-machine Tailscale verification (including SGR/16/256/24-bit RGB/Unicode/box-drawing rendering, live input, `systemd --user` / `LaunchAgent` lifecycle, `revoke`, and `stop`) without publishing private host names, tailnet names, IPs, or local paths.
+
 ### Configuration Changes
 
 - When changing default presets, CLI flags, or any config-related code in `horizon-core/src/config.rs`, always sync the user's local settings to match. The settings live in `~/.horizon/settings.sqlite`, which is the only settings file that Horizon reads. `~/.horizon/config.yaml` is not read: `horizon --export-config` writes it on request, and a change in it does nothing. Edit the store, change the setting in the Settings window, or start Horizon once with defaults that you changed. See [the settings store](docs/architecture/settings-store.md).

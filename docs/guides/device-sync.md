@@ -1,0 +1,338 @@
+# Device Sync
+
+Device Sync lets you run your work on one **home** and use it from one or more
+**away devices** on Linux and macOS. This guide describes Horizon on `main`.
+Release v0.2.7 does not have Device Sync; build a source build until the next
+release. See [First steps](../first-steps.md) and
+[the platform support](../platform-support.md).
+
+## The home and away model
+
+One computer is the **home**. It stays on and runs the terminals, the agents,
+the machines, and the hub in the Horizon process. You do not need a separate
+`horizon-hub` program, a URL, a manual token, or a device ID. A home can be a
+Linux desktop, a Mac, or a computer with no display.
+
+Each other computer is an **away device**. It connects to a home, shows the
+home board, and sends your actions to that home. An away device keeps a list of
+paired homes and shows one board at a time. Your local workspaces stay on the
+away device while you view a home board.
+
+Horizon does not merge two boards, and it does not move a home to another
+computer. To move work between computers, use Git. For the full list of sync
+requirements, read [the sync contract](../architecture/sync-contract.md).
+
+Both computers join the same tailnet with Tailscale. The home stores its hub
+state in `~/.horizon/sync-home.sqlite` (`0600`) and listens only on `127.0.0.1`
+and on the tailnet address of the computer. The tailnet encrypts the `ws://`
+link between your devices.
+
+Before you choose a role in **Device Sync**, Horizon starts no sync worker
+thread and writes no sync file. If your computers cannot join the same tailnet,
+use **Advanced setup** with [the self-hosted sync hub guide](sync-hub.md).
+
+## Prerequisites
+
+- A source build from `main` on the home and on each away device.
+- Tailscale active in the same tailnet on the home and on each away device.
+
+## Set up Device Sync in three steps
+
+### Step 1: Make one computer the home
+
+1. On the computer that runs your work, click **Sync** in the toolbar.
+
+   Result: The **Device Sync** popover opens with the pill `Not set up`.
+
+2. Click **Make this the home**.
+
+   Result: Horizon starts the hub in the Horizon process, shows `Home` in the
+   toolbar, and displays an eight-character pairing code.
+
+3. Under **Add a device**, select **Full access** or **View & approve**:
+   - **Full access** can type in terminals and can open, close, rename, and
+     move panels.
+   - **View & approve** can read the board and answer an active agent prompt.
+
+   Result: If you change the role, Horizon cancels the previous pairing code
+   and makes a new code for that role.
+
+4. If you want to send one link instead of the code, click **Copy link**.
+
+   Result: Your clipboard holds a single-use pairing link
+   (`horizon://pair?home=<host>&code=<code>`) that stops after 10 minutes.
+
+### Step 2: Connect the away device
+
+> **CAUTION:** SEND A PAIRING CODE OR PAIRING LINK ONLY TO YOUR OWN DEVICE. A
+> person with a **Full access** pairing code can type in the terminals of your
+> home.
+
+1. On the away device, click **Sync** in the toolbar.
+
+   Result: The **Device Sync** popover opens.
+
+2. Click **Connect to a home**.
+
+   Result: Horizon reads your tailnet peers and lists each ready home under
+   **Home** with `Found on Tailscale · home is ready`.
+
+3. In **Pairing code or pairing link**, type the eight-character pairing code
+   or paste the pairing link.
+
+   Result: If you paste a pairing link, Horizon fills both the pairing code and
+   the home address.
+
+4. If you typed a pairing code without a link, select your home (for example
+   `home-desktop`) under **Home**.
+5. If your home is not in the list, click **Type an address instead**.
+6. If you opened the address field, type the tailnet address (for example
+   `cloud-node.example.ts.net`).
+7. If you want a custom label, edit **Name of this device** (default: the host
+   name, for example `travel-laptop`).
+8. Click **Pair & Connect**.
+
+   Result: The away device pairs with the home, saves a private `0600` token
+   file, and shows the home board.
+
+### Step 3: Work on the home board
+
+The toolbar shows the board switch (`<home>` and **Local**, for example
+`cloud-node` and **Local**) and the connected home control (`<home>`). Each
+mirror panel shows `On <home>` in its header.
+
+A mirror panel scales the full source terminal screen to fit the panel without
+a size change on the source terminal. That rule keeps agent panels on the home
+from a full redraw when you view them on a smaller display.
+
+- **Search across all terminals** finds text inside mirror panels on the home
+  board.
+- The **Threads** view in the sidebar and the panel headers show the agent
+  sessions and attention states (`Needs you`, `Working`, `Done`) of the home.
+- The **Machines** section in the sidebar shows the machines of the home. With
+  **Full access**, you can open a panel on a home machine without SSH keys on
+  the away device.
+- A panel kind without a live mirror shows a read-only placeholder on the home
+  board.
+
+## Work on an away device
+
+### Switch between the home board and the local board
+
+Click **Local** in the toolbar (or open **Device Sync** and click **Show Local
+board**) to view the local workspaces of the away device. Click `<home>` in the
+toolbar (or open **Device Sync** and click **Show `<home>` board**) to return to
+the home board.
+
+### Fit one terminal to the away device
+
+1. Click **Fit** in the mirror panel header (or open the menu of the mirror
+   panel and select **Fit to this device**).
+
+   Result: The source terminal on the home takes the size of the mirror panel
+   while you work, and the header control shows **Fitted**.
+
+2. Click **Fitted** (or select **Release fit** in the panel menu) to release
+   the terminal.
+
+   Result: The source terminal on the home gets its original size back.
+
+### Close a mirror locally or close a panel on the home
+
+- To hide a mirror panel on this away device only, click the close button of
+  the mirror panel. To show a dismissed mirror panel again, open **Device Sync**
+  and click **Reopen** (or **Reopen all**) under **Dismissed Mirrors**.
+- To stop and close a panel on the home (**Full access** only), open the menu
+  of the mirror panel and select **Close on home**.
+
+> **CAUTION:** SELECT **CLOSE ON HOME** ONLY WHEN YOU WANT TO STOP THAT PANEL
+> ON THE HOME. **Close on home** closes the source terminal or agent session on
+> the home for every device.
+
+### Answer prompts with View & approve
+
+An away device with the **View & approve** role cannot send terminal keystrokes
+or change panels and workspaces. When an agent panel on the home waits on an
+active prompt, you can approve or reject that prompt from its mirror panel.
+
+### Switch homes, add a home, or unpair a home
+
+Open **Device Sync** on a connected away device to manage **Homes**:
+
+- The connected home shows `Connected · N workspaces · N panels`. Each other
+  home shows `Ready · last used <time>` or `Not reachable · last used <time>`.
+- Select another home card to disconnect from the current home and connect to
+  the selected home.
+- Click **+ Add a home** to pair an additional home.
+
+> **CAUTION:** UNPAIR A HOME ONLY WHEN THIS DEVICE NO LONGER NEEDS IT.
+> **Unpair** deletes the saved token for that home on this away device.
+
+1. Open **Device Sync** on the away device.
+2. Click **Unpair `<home>`** (for example **Unpair cloud-node**).
+
+   Result: Horizon deletes the local token file for that home and removes the
+   home from **Homes**.
+
+## Manage the home
+
+On the home, the toolbar control shows `Home` (or `Home · N` when `N` away
+devices are online), and the **Device Sync** pill shows `Home` or
+`Home · N online`.
+
+Each row under **Devices** shows the device name, the role (**Full access** or
+**View & approve**), the state (`Online` or `Last seen <time>`), and
+**Revoke**.
+
+- Click **Add a device** to show a new eight-character pairing code.
+- Click **New code** to cancel the active pairing code in view and make a new
+  one.
+- After 20 failed attempts with a pairing code, the home cancels all active
+  pairing codes at once. Click **New code** on the home to make a fresh code.
+
+> **CAUTION:** REVOKE OR STOP THE HOME ONLY WHEN AWAY DEVICES CAN DISCONNECT.
+> **Revoke** removes access for that device at once, and **Stop being home**
+> disconnects all online away devices.
+
+- To remove one away device, click **Revoke** on its row. Horizon disconnects
+  its session at once and removes its row.
+- To turn off home mode, click **Stop being home** and then **Stop home**.
+  Horizon disconnects online away devices, stops the hub in the process, and
+  returns **Device Sync** to `Not set up`. Paired device records remain in
+  `~/.horizon/sync-home.sqlite`.
+
+## Run a home on a computer with no display
+
+On a Linux or macOS node with no display (for example `cloud-node`), `horizon
+home` runs the Horizon state loop with no window and no GPU. It keeps panels,
+agents, attention states, machines, and sync active. For architecture details,
+read [Home workstation with no window](../architecture/headless-home.md).
+
+### Start and manage `horizon home`
+
+1. On the computer with no display, start the home:
+
+   ```bash
+   horizon home
+   ```
+
+   Result: Horizon starts the home on `127.0.0.1` and on the tailnet address
+   (for example `cloud-node.example.ts.net`), and prints a **Full access**
+   pairing code and pairing link.
+
+2. To make a new **Full access** pairing code while the home runs, run:
+
+   ```bash
+   horizon home code
+   ```
+
+   Result: The command prints a new eight-character pairing code and pairing
+   link.
+
+3. To make a **View & approve** pairing code instead, run:
+
+   ```bash
+   horizon home code --view-and-approve
+   ```
+
+   Result: The command prints a single-use **View & approve** pairing code and
+   pairing link.
+
+4. To list paired devices with their roles and online states, run:
+
+   ```bash
+   horizon home devices
+   ```
+
+   Result: The command prints each paired device, its role, and its state.
+
+> **CAUTION:** REVOKE ONLY THE DEVICE THAT YOU WANT TO DISCONNECT. The command
+> cancels that device's token and closes its live connection at once.
+
+5. To revoke a paired device, run:
+
+   ```bash
+   horizon home revoke travel-laptop
+   ```
+
+   Result: The home revokes `travel-laptop` and disconnects it at once.
+
+6. To stop the home process cleanly, run:
+
+   ```bash
+   horizon home stop
+   ```
+
+   Result: The home saves its runtime state, disconnects away devices, and
+   exits.
+
+### Keep `horizon home` active after logout and restart
+
+When a user service manager is available, `horizon home` installs and starts a
+user service automatically:
+
+- On Linux, `horizon home` writes
+  `~/.config/systemd/user/horizon-home.service` (or
+  `horizon-home-<hash>.service` when `HORIZON_HOME` or `--config` points
+  outside `~/.horizon`) running `horizon home run`, enables and starts it with
+  `systemctl --user`, and attempts `loginctl enable-linger`. If your account
+  requires manual linger approval, run:
+
+  ```bash
+  loginctl enable-linger "$USER"
+  ```
+
+  Result: Your `systemd` user manager stays active after logout and starts the
+  home service after a reboot.
+
+- On macOS, `horizon home` writes
+  `~/Library/LaunchAgents/io.horizon.home.plist` (or
+  `io.horizon.home.<hash>.plist` for a non-default home) running
+  `horizon home run` with `RunAtLoad` and `KeepAlive`, and loads it with
+  `launchctl`.
+
+- On computers without a user service manager (such as minimal containers), or
+  when you pass `horizon home --no-service`, Horizon starts a detached
+  background process instead.
+
+- `horizon home stop` stops the home cleanly and removes its installed user
+  service file.
+
+## Control states and error recovery
+
+A failed connection never shows as a neutral `Sync`. Every state of the toolbar
+control and **Device Sync** popover has one clear meaning:
+
+| Toolbar control | State | Popover pill | Popover text and action |
+|---|---|---|---|
+| `Sync` | **Not set up** | `Not set up` | No home and no pairing. Horizon starts no sync thread and writes no sync file. |
+| `Sync...` | **Connecting** | `Connecting...` | Pairing or a reconnect is in progress. |
+| `Home` or `Home · N` | **Home** | `Home` or `Home · N online` | On the home. `N` is the count of online away devices. |
+| `<home>` | **Connected to a home** | `Connected` | On an away device. The label is the name of the home (for example `cloud-node`). |
+| `<home> · Offline` | **Home is offline** | `Offline` | The board stays, with the last output of each panel. Start Horizon or `horizon home` on the home. |
+| `Sync · Error` | **Code is expired or wrong** | `Error` | "This code does not work. Make a new code on the home." Click **New code** (or run `horizon home code`) on the home and pair again. |
+| `Sync · Error` | **Home removed this device** | `Error` | "The home removed this device. Pair again to connect." Make a new pairing code on the home and pair again. |
+| `Sync · Error` | **Home is not reachable** | `Error` | "Cannot reach `<home>`. Make sure that Tailscale is on." Start Tailscale on both computers and click **Retry**. |
+
+The popover also shows these status banners below its header when attention is
+needed:
+
+- **Cannot reach `<home>`** ("Make sure that Tailscale is on.") — start
+  Tailscale on this away device and on the home, then click **Retry**.
+- **`<home>` is offline** ("You see its last output. The board connects again
+  when the home starts.") — start Horizon or `horizon home` on the home.
+- **Tailscale is not on** ("Other devices cannot reach this home. Start
+  Tailscale on this computer.") — start Tailscale on the home so away devices
+  can reach its tailnet address.
+
+Note that Horizon adds no URL handler for `horizon://pair` to the platform.
+Always paste a pairing link into **Pairing code or pairing link** in **Device
+Sync**.
+
+## Advanced setup with a separate hub
+
+If your computers cannot share a tailnet, open **Device Sync** and click
+**Advanced setup** at the bottom of the first view. **Advanced setup** opens
+the form for a separate `horizon-hub` program reached through an SSH tunnel or
+a TLS reverse proxy. A setup with a separate hub continues to work after an
+update with no extra step. Read [the self-hosted sync hub guide](sync-hub.md).

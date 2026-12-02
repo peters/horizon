@@ -17,7 +17,7 @@ workflow or document that causes a limit. The "Unknown" section lists the items
 that no test examines.
 
 The latest release, v0.2.7 from 2 August 2026, is older than this code. It
-does not have browser panels, Device panels, or casting. The
+does not have browser panels, Device panels, Device Sync, or casting. The
 tables describe a source build from `main`.
 
 Many functions work on Linux only. If you change the platform support of a
@@ -62,6 +62,34 @@ A shell panel starts the program in the `SHELL` variable. Without `SHELL` it
 starts `/bin/zsh` on macOS and `/bin/bash` on Linux
 (`crates/horizon-core/src/panel/spawn.rs`). Horizon starts each agent
 through `$SHELL -ic` (`crates/horizon-core/src/panel/spawn.rs`).
+
+## Device Sync
+
+| Function | Linux | macOS |
+|---|---|---|
+| Home in the Horizon process (**Make this the home**) | Yes | Yes |
+| Away device (**Connect to a home**, mirror panels, multiple homes) | Yes | Yes |
+| Tailnet home discovery (`tailscale status --json` and `/sync/probe`) | Yes (note 1) | Yes (note 1) |
+| Home with no display (`horizon home`) | Yes (note 2) | Yes (note 2) |
+| Separate `horizon-hub` program (**Advanced setup**) | Yes (note 3) | Yes (note 3) |
+
+1. Standard Device Sync requires Tailscale in the same tailnet on each computer
+   (`crates/horizon-core/src/sync/discover.rs`). Neither platform registers a
+   URL handler for `horizon://pair`; paste the pairing link into **Device Sync**
+   (`crates/horizon-core/src/sync/pairing_link.rs`).
+2. `horizon home` runs the state loop with no window on both platforms
+   (`crates/horizon-ui/src/app/headless.rs`,
+   [Home workstation with no window](architecture/headless-home.md)). It
+   installs and starts a `systemd` user service on Linux (run
+   `loginctl enable-linger` so it stays active after logout) or a `launchd`
+   user agent (`~/Library/LaunchAgents/io.horizon.home.plist`) on macOS, or
+   falls back to a background process when `--no-service` is passed or no user
+   service manager is running. See [Device Sync](guides/device-sync.md).
+3. `crates/horizon-hub` builds and runs on Linux and macOS. The service unit
+   and install script in `deploy/horizon-hub/` target `systemd` on Debian or
+   Ubuntu Linux. Computers without a tailnet can reach a separate hub through
+   an SSH tunnel in **Advanced setup**. See
+   [the self-hosted sync hub guide](guides/sync-hub.md).
 
 ## Install and update
 

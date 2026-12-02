@@ -37,6 +37,8 @@ documents that are not yet STE.
 | [device-panel-interact](procedures/device-panel-interact.md) | Device panel Interact toggle and keyboard/pointer isolation | none |
 | [device-panel-ssh-trust](procedures/device-panel-ssh-trust.md) | Device panel ssh route: untrusted host refusal, fingerprint comparison, trust and changed key | none |
 | [device-smoke-extra-panels](procedures/device-smoke-extra-panels.md) | Extra panel fixture configuration for isolated desktop smoke runs | none |
+| [device-sync-setup](procedures/device-sync-setup.md) | Device Sync guided setup, cross-machine Tailscale pairing, headless home, and upgrade continuity (`SYNC-43`–`SYNC-53`) | none |
+| [headless-home-loop](procedures/headless-home-loop.md) | Windowless `HeadlessHomeRunner` loop, PTY draining, agent attention, and persistence (`SYNC-51`) | none |
 | [horizon-mcp-skills](procedures/horizon-mcp-skills.md) | Horizon MCP skill coverage and installation | none |
 | [keep-running-when-closed](procedures/keep-running-when-closed.md) | Main-window close modal, hidden keep-running mode, and second-start wake | none |
 | [machine-mcp-and-sidebar](procedures/machine-mcp-and-sidebar.md) | Public machine MCP tool and live sidebar Machines section | none |
@@ -46,6 +48,19 @@ documents that are not yet STE.
 | [session-pickup](procedures/session-pickup.md) | The Recent agent sessions window of the toolbar Menu | none |
 | [settings-panel](procedures/settings-panel.md) | Settings panel layout | none |
 | [sidebar-workspace-rows](procedures/sidebar-workspace-rows.md) | The workspace and panel rows of the sidebar | none |
+| [sync-away-screens](procedures/sync-away-screens.md) | Device Sync away pairing, Connected Away home switcher, Dismissed Mirrors reopen, and away toolbar (`A1`, `A2`, `A3`) | none |
+| [sync-board-actions](procedures/sync-board-actions.md) | Sync v2 remote board actions, Fit to this device leases, and remote machines (`SYNC-08`, `SYNC-20`, `SYNC-25`–`SYNC-27`) | none |
+| [sync-contract](procedures/sync-contract.md) | Sync v2 board, terminal SGR/color/Unicode/scrollback, input, and lifecycle contract (`RIG-01`–`RIG-17`, `SYNC-01`–`SYNC-42`) | none |
+| [sync-control-states](procedures/sync-control-states.md) | Device Sync `A4` toolbar control states, failure classification, and popover banners (`SYNC-50`) | none |
+| [sync-home-discovery](procedures/sync-home-discovery.md) | Tailnet home discovery, prioritized progressive probing, and unauthenticated `/sync/probe` checks (`SYNC-48`) | none |
+| [sync-home-screens](procedures/sync-home-screens.md) | Device Sync guided home setup screens (`H1`, `H2`, `H3`), pairing codes, revoke, and stop home (`SYNC-43`–`SYNC-46`) | none |
+| [sync-homes-settings](procedures/sync-homes-settings.md) | Saved homes list, sync mode, per-home token files, and separate-hub upgrade compatibility (`SYNC-40`, `SYNC-49`, `SYNC-53`) | none |
+| [sync-hub-v2](procedures/sync-hub-v2.md) | Standalone and embedded `horizon-hub` v2 pairing, auth, SQLite storage, and revocation | none |
+| [sync-protocol-v2](procedures/sync-protocol-v2.md) | `horizon-sync-protocol` v2 wire schema, validation bounds, and SGR sanitizer | none |
+| [sync-publisher-v2](procedures/sync-publisher-v2.md) | Sync v2 publisher worker, grid/scrollback export, and input execution | none |
+| [sync-subscriber-v2](procedures/sync-subscriber-v2.md) | Sync v2 subscriber worker, SQLite cache, and PTY-less mirror convergence | none |
+| [sync-ui-v2](procedures/sync-ui-v2.md) | Sync v2 UI pairing, identity, Threads/attention sync, View & approve prompts, and idle guarantees | none |
+| [sync-v2-qualification](procedures/sync-v2-qualification.md) | Sync v2 network impairment qualification (latency, loss, reconnect) | none |
 | [toolbar-menu](procedures/toolbar-menu.md) | The toolbar Menu | none |
 | [vnc-recording](procedures/vnc-recording.md) | Device panel video | none |
 | [welcome-page](procedures/welcome-page.md) | Empty-board Welcome start page, four action tiles, keyboard focus, and Pick up where you left off rows | none |
