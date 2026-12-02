@@ -211,6 +211,21 @@ pointer near the target, move it with `mousemove_relative`, then click.
 
    Result: The order is the same as in step 1.
 
+3. On the home candidate, make an empty workspace `Empty` with no panels.
+
+   Result: The away sidebar and canvas show the empty workspace `Empty` in its
+   home order (`SYNC-01`).
+
+4. On the home candidate, add a `Device` panel in workspace `Empty`.
+
+   Result: The away candidate shows a read-only placeholder panel with the panel
+   name and the kind `Device` (`SYNC-07`).
+
+5. On the home candidate, close the `Device` panel and remove workspace `Empty`.
+
+   Result: Both the placeholder panel and workspace `Empty` go away on the away
+   candidate.
+
 ### 6.2 `RIG-02` — Layout
 
 1. Compare the canvas of the two candidates.
@@ -339,6 +354,24 @@ pointer near the target, move it with `mousemove_relative`, then click.
 3. Open the closed mirror again from the UI.
 
    Result: The mirror shows again with its output.
+
+### 6.13 `RIG-13` — Close a panel on the home board
+
+1. On the home candidate, close the panel `scroll` in workspace `Zeta`.
+
+   Result: The panel `scroll` goes away from `Zeta` on the away candidate in
+   less than five seconds. The panel `colors` stays in `Zeta` at its position
+   and size.
+
+2. On the home candidate, close the panel `ticker` in workspace `Mike`.
+
+   Result: The panel `ticker` goes away on the away candidate, and the empty
+   workspace `Mike` stays in the sidebar and on the canvas of the away
+   candidate.
+
+3. On the home candidate, remove the empty workspace `Mike`.
+
+   Result: The workspace `Mike` goes away from the away candidate.
 
 ## 7. Pass criteria
 

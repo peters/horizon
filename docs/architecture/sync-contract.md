@@ -48,7 +48,7 @@ work in progress.
 | Not built | Horizon has no function for this requirement. |
 | Not tested | The function exists, but no check ran. |
 
-The statuses below are from `main` at `8c7c55832`, 2026-12-02.
+The statuses below are from `main` at `c562f820c` and this change, 2026-12-02.
 
 ## Check values
 
@@ -65,13 +65,13 @@ The statuses below are from `main` at `8c7c55832`, 2026-12-02.
 
 | ID | Requirement | Check | Status |
 |---|---|---|---|
-| SYNC-01 | The away device shows each workspace of the home board, also a workspace with no terminal panel. | Real | Fail |
-| SYNC-02 | The workspaces have the order of the home board. The order is the same after each start. | `RIG-01` | Fail |
-| SYNC-03 | The panels of a workspace have the order of the home board. | `RIG-01` | Fail |
+| SYNC-01 | The away device shows each workspace of the home board, also a workspace with no terminal panel. | `RIG-01` | Pass |
+| SYNC-02 | The workspaces have the order of the home board. The order is the same after each start. | `RIG-01` | Pass |
+| SYNC-03 | The panels of a workspace have the order of the home board. | `RIG-01` | Pass |
 | SYNC-04 | A workspace has the name and the color of the home board, with no device suffix. | `RIG-01` | Fail |
-| SYNC-05 | Each workspace and each panel has the position and the size of the home board. | `RIG-02` | Fail |
-| SYNC-06 | A layout change on the home board shows on the away device. | `RIG-02` | Fail |
-| SYNC-07 | Each panel of the home board shows on the away device. A panel type with no mirror shows a placeholder. | Real | Fail |
+| SYNC-05 | Each workspace and each panel has the position and the size of the home board. | `RIG-02` | Pass |
+| SYNC-06 | A layout change on the home board shows on the away device. | `RIG-02` | Pass |
+| SYNC-07 | Each panel of the home board shows on the away device. A panel type with no mirror shows a placeholder. | `RIG-01` | Pass |
 | SYNC-08 | The away device shows the machines of the home workstation. | None | Not built |
 | SYNC-09 | With sync on, the away device shows the home board only. A toolbar switch shows the local board. | None | Not built |
 
@@ -109,7 +109,7 @@ The statuses below are from `main` at `8c7c55832`, 2026-12-02.
 | ID | Requirement | Check | Status |
 |---|---|---|---|
 | SYNC-29 | A new panel on the home board shows on the away device. | `RIG-10` | Pass |
-| SYNC-30 | A panel that closes on the home board goes away on the away device. | None | Not tested |
+| SYNC-30 | A panel that closes on the home board goes away on the away device. | `RIG-13` | Pass |
 | SYNC-31 | When the home workstation stops, each mirror shows `On <device> · Offline` and keeps its output. | `RIG-11` | Pass |
 | SYNC-32 | When the home workstation starts again, the away device shows the new board and the same view as before. | `RIG-11` | Fail |
 | SYNC-33 | Each close control of a mirror panel closes it. | `RIG-12` | Fail |

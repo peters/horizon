@@ -121,6 +121,7 @@ message WorkspaceSummary {
   string origin_label = 6;
   float position_x = 7;
   float position_y = 8;
+  uint32 sort_order = 9;
 }
 
 // Encoded pixel format carried inside a `BrowserFrame`.
@@ -171,6 +172,7 @@ message PanelSummary {
   float height = 18;
   uint64 attention_updated_at_ms = 19;
   BrowserPanelMeta browser_meta = 20;
+  uint32 sort_order = 21;
 }
 
 // Hub-wide compact catalog pushed to connected peers.

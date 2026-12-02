@@ -396,7 +396,7 @@ impl RuntimeState {
                         }
                     })
                     .collect();
-                if !workspace.panels.is_empty() && panels.is_empty() {
+                if (workspace.transient || !workspace.panels.is_empty()) && panels.is_empty() {
                     return None;
                 }
 

@@ -245,7 +245,7 @@ impl Panel {
     pub fn end_program(&mut self) {
         match &mut self.content {
             PanelContent::Terminal(terminal) => terminal.end_program(&self.title),
-            PanelContent::Device(_) => {}
+            PanelContent::Device(_) | PanelContent::SyncPlaceholder(_) => {}
             PanelContent::Browser(browser) => {
                 let _ = browser.shutdown_with_timeout(std::time::Duration::from_secs(2));
             }

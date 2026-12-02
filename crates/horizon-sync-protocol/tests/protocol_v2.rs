@@ -1,12 +1,12 @@
 use prost::Message;
 
 use horizon_sync_protocol::{
-    Attention, ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS, DeviceRole, EnvelopePayload, Hello, InputAck,
-    InputOutbox, InputOutcome, InputStatus, MAX_FRAME_BYTES, MAX_HELLO_BYTES, MAX_SYNC_LINE_BYTES, PROTOCOL_VERSION,
-    PROTOCOL_VERSION_V2, PanelKind, PanelMirrorState, PanelPublisherState, PanelSummary, PromptAction, RedactedToken,
-    RetentionPolicy, ScrollbackPageRequest, SyncEnvelope, Welcome, WireCodecError, WorkspaceSummary,
-    decode_and_sanitize_envelope, decode_envelope, decode_hello_frame, encode_envelope, evaluate_node_input,
-    sanitize_ansi_sgr_line, token_matches,
+    Attention, BoardSummary, ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS, DeviceRole, EnvelopePayload, Hello,
+    InputAck, InputOutbox, InputOutcome, InputStatus, MAX_FRAME_BYTES, MAX_HELLO_BYTES, MAX_SYNC_LINE_BYTES,
+    NodePublish, PROTOCOL_VERSION, PROTOCOL_VERSION_V2, PanelKind, PanelMirrorState, PanelPublisherState, PanelSummary,
+    PromptAction, RedactedToken, RetentionPolicy, ScrollbackPageRequest, SyncEnvelope, Welcome, WireCodecError,
+    WorkspaceSummary, decode_and_sanitize_envelope, decode_envelope, decode_hello_frame, encode_envelope,
+    evaluate_node_input, sanitize_ansi_sgr_line, token_matches,
 };
 
 struct Rng(u64);
@@ -279,4 +279,147 @@ fn paged_scrollback_and_u64_max_wire_boundaries_never_panic() {
     let mut max_batch = batches[0].clone();
     (max_batch.base_line_no, max_batch.start_line_no, max_batch.lines) = (0, u64::MAX, Vec::new());
     apply_payload(&mut paged, roundtrip_wire(EnvelopePayload::LineLogBatch(max_batch)));
+}
+
+#[test]
+fn sort_order_roundtrips_through_sanitization_and_unknown_fields() {
+    let ws_zeta = WorkspaceSummary {
+        node_id: "n1".into(),
+        workspace_id: "ws-zeta".into(),
+        name: "Zeta\n".into(),
+        position_x: 0.0,
+        position_y: 0.0,
+        sort_order: 2,
+        ..Default::default()
+    };
+    let ws_alpha = WorkspaceSummary {
+        node_id: "n1".into(),
+        workspace_id: "ws-alpha".into(),
+        name: "Alpha".into(),
+        position_x: 1_500.0,
+        position_y: 800.0,
+        sort_order: 0,
+        ..Default::default()
+    };
+    let panel_a = PanelSummary {
+        node_id: "n1".into(),
+        panel_id: "p-scroll".into(),
+        workspace_id: "ws-zeta".into(),
+        name: "scroll\x07".into(),
+        kind: PanelKind::Command as i32,
+        position_x: 940.0,
+        position_y: 60.0,
+        width: 420.0,
+        height: 600.0,
+        sort_order: 5,
+        ..Default::default()
+    };
+    let panel_dev = PanelSummary {
+        node_id: "n1".into(),
+        panel_id: "p-vnc".into(),
+        workspace_id: "ws-alpha".into(),
+        name: "lab-vnc".into(),
+        kind: PanelKind::Device as i32,
+        position_x: 20.0,
+        position_y: 860.0,
+        width: 700.0,
+        height: 360.0,
+        sort_order: 1,
+        ..Default::default()
+    };
+
+    let pub_msg = NodePublish {
+        node_id: "n1".into(),
+        catalog_rev: 4,
+        workspaces: vec![ws_zeta.clone(), ws_alpha.clone()],
+        panels: vec![panel_a.clone(), panel_dev.clone()],
+    };
+    let EnvelopePayload::NodePublish(clean_pub) = roundtrip_wire(EnvelopePayload::NodePublish(pub_msg)) else {
+        panic!("expected node publish");
+    };
+    assert_eq!(
+        clean_pub
+            .workspaces
+            .iter()
+            .map(|w| (w.workspace_id.as_str(), w.name.as_str(), w.sort_order))
+            .collect::<Vec<_>>(),
+        vec![("ws-zeta", "Zeta", 2), ("ws-alpha", "Alpha", 0)]
+    );
+    assert_eq!(
+        clean_pub
+            .panels
+            .iter()
+            .map(|p| (p.panel_id.as_str(), p.name.as_str(), p.sort_order, p.kind))
+            .collect::<Vec<_>>(),
+        vec![
+            ("p-scroll", "scroll", 5, PanelKind::Command as i32),
+            ("p-vnc", "lab-vnc", 1, PanelKind::Device as i32),
+        ]
+    );
+
+    let board = BoardSummary {
+        store_id: "store-sort".into(),
+        board_rev: 7,
+        nodes: Vec::new(),
+        workspaces: vec![ws_zeta, ws_alpha],
+        panels: vec![panel_a, panel_dev],
+    };
+    let EnvelopePayload::BoardSummary(clean_board) = roundtrip_wire(EnvelopePayload::BoardSummary(board)) else {
+        panic!("expected board summary");
+    };
+    assert_eq!(clean_board.workspaces[0].sort_order, 2);
+    assert_eq!(clean_board.workspaces[1].sort_order, 0);
+    assert_eq!(clean_board.panels[0].sort_order, 5);
+    assert_eq!(clean_board.panels[1].sort_order, 1);
+}
+
+#[test]
+fn sort_order_coexists_with_unknown_fields_and_legacy_zero_default() {
+    // Unknown future fields alongside sort_order decode cleanly and preserve sort_order;
+    // omitted sort_order from older peers defaults to 0.
+    let mut ws_bytes = WorkspaceSummary {
+        node_id: "n1".into(),
+        workspace_id: "ws-fut".into(),
+        name: "Future".into(),
+        sort_order: 9,
+        ..Default::default()
+    }
+    .encode_to_vec();
+    prost::encoding::uint64::encode(88, &42, &mut ws_bytes);
+
+    let mut panel_bytes = PanelSummary {
+        node_id: "n1".into(),
+        panel_id: "p-fut".into(),
+        workspace_id: "ws-fut".into(),
+        name: "FutPanel".into(),
+        sort_order: 11,
+        ..Default::default()
+    }
+    .encode_to_vec();
+    prost::encoding::bytes::encode(92, &b"future-ext".to_vec(), &mut panel_bytes);
+
+    let mut legacy_ws_bytes = Vec::new();
+    prost::encoding::string::encode(1, &"n1".to_string(), &mut legacy_ws_bytes);
+    prost::encoding::string::encode(2, &"ws-old".to_string(), &mut legacy_ws_bytes);
+    prost::encoding::string::encode(3, &"Legacy".to_string(), &mut legacy_ws_bytes);
+
+    let mut sum_bytes = Vec::new();
+    prost::encoding::string::encode(1, &"store-compat".to_string(), &mut sum_bytes);
+    prost::encoding::bytes::encode(4, &ws_bytes, &mut sum_bytes);
+    prost::encoding::bytes::encode(4, &legacy_ws_bytes, &mut sum_bytes);
+    prost::encoding::bytes::encode(5, &panel_bytes, &mut sum_bytes);
+
+    let mut env_bytes = Vec::new();
+    prost::encoding::bytes::encode(10, &sum_bytes, &mut env_bytes);
+
+    let EnvelopePayload::BoardSummary(decoded) = decode_and_sanitize_envelope(&env_bytes)
+        .expect("decode")
+        .payload
+        .expect("payload")
+    else {
+        panic!("expected board summary");
+    };
+    assert_eq!(decoded.workspaces[0].sort_order, 9);
+    assert_eq!(decoded.workspaces[1].sort_order, 0);
+    assert_eq!(decoded.panels[0].sort_order, 11);
 }

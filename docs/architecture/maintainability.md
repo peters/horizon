@@ -340,10 +340,13 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `session/loading.rs`
   - `persistence`: runtime/config save glue
   - `sync`: Sync v2 controller (zero worker threads or sync disk I/O while
-    `hub_url` is empty), `horizon-sync-ctrl` background worker, catalog
-    fingerprinting, transient mirror panel reconciliation, and
-    visibility/scrollback-paging updates, with the toolbar Sync pill, pairing
-    popover, `On <device>` titlebar chip, and input-failure banner in `sync/ui.rs`
+    `hub_url` is empty) and `horizon-sync-ctrl` background worker in `sync.rs`,
+    local catalog planning and fingerprinting in `sync/catalog.rs`, transient
+    mirror workspace and panel reconciliation (including read-only
+    `SyncPlaceholder` panels) in `sync/reconcile.rs`, the toolbar Sync pill,
+    pairing popover, `On <device>` titlebar chip, input-failure banner, and
+    visibility/scrollback-paging updates in `sync/ui.rs`, and focused unit tests
+    in `sync/tests.rs`
   - `undrawn`: `eframe::App::logic` background pass for hidden, minimized, or
     unpresented windows and bounded `TERMINAL_WAKE_PASS` proxy wakes
   - `view`: canvas pan/zoom state, coordinate transforms, and focus-to-bounds helpers

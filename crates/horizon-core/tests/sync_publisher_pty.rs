@@ -310,3 +310,173 @@ fn verify_restarts_and_inputs(hub: &HubHandle, proxy: &FaultProxy, tok_node: &st
     assert!(has_line(&vm.1, "S3-BOOT") && has_line(&vm.1, "s3-0") && !has_line(&vm.1, "RAW-OK"));
     stop_pair(pub3, term3);
 }
+
+fn mk_layout_ws(id: &str, name: &str, sort_order: u32, pos: [f32; 2], color_idx: u32) -> SyncWorkspaceSummary {
+    SyncWorkspaceSummary {
+        workspace_id: id.into(),
+        name: name.into(),
+        color_idx,
+        position_x: pos[0],
+        position_y: pos[1],
+        sort_order,
+        ..Default::default()
+    }
+}
+
+fn mk_layout_panel(
+    id: &str,
+    ws: &str,
+    name: &str,
+    kind: SyncPanelKind,
+    sort_order: u32,
+    rect: ([f32; 2], [f32; 2]),
+) -> SyncPanelRegistration {
+    let mut reg = SyncPanelRegistration::new(id, ws, name, kind, None);
+    reg.summary.sort_order = sort_order;
+    (reg.summary.position_x, reg.summary.position_y) = (rect.0[0], rect.0[1]);
+    (reg.summary.width, reg.summary.height) = (rect.1[0], rect.1[1]);
+    reg
+}
+
+fn recv_summary_matching(
+    ws: &mut Ws,
+    mut pred: impl FnMut(&horizon_sync_protocol::BoardSummary) -> bool,
+) -> horizon_sync_protocol::BoardSummary {
+    match recv_until(
+        ws,
+        ms(2_000),
+        |p| matches!(p, EnvelopePayload::BoardSummary(b) if pred(b)),
+    ) {
+        Some(EnvelopePayload::BoardSummary(b)) => b,
+        other => panic!("expected matching BoardSummary, got {other:?}"),
+    }
+}
+
+fn sample_layout_catalog(updated: bool) -> SyncNodeCatalog {
+    if !updated {
+        return SyncNodeCatalog {
+            workspaces: vec![
+                mk_layout_ws("ws-z", "Zeta", 0, [0.0, 0.0], 3),
+                mk_layout_ws("ws-a", "Alpha", 1, [0.0, 800.0], 0),
+                mk_layout_ws("ws-empty", "Empty", 2, [1_500.0, 0.0], 2),
+            ],
+            panels: vec![
+                mk_layout_panel(
+                    "p-2",
+                    "ws-z",
+                    "colors",
+                    SyncPanelKind::Command,
+                    0,
+                    ([20.0, 60.0], [900.0, 420.0]),
+                ),
+                mk_layout_panel(
+                    "p-1",
+                    "ws-z",
+                    "scroll",
+                    SyncPanelKind::Command,
+                    1,
+                    ([940.0, 60.0], [420.0, 600.0]),
+                ),
+                mk_layout_panel(
+                    "p-vnc",
+                    "ws-a",
+                    "lab-vnc",
+                    SyncPanelKind::Device,
+                    0,
+                    ([20.0, 860.0], [640.0, 480.0]),
+                ),
+            ],
+        };
+    }
+    SyncNodeCatalog {
+        workspaces: vec![
+            mk_layout_ws("ws-a", "Alpha", 0, [0.0, 800.0], 4),
+            mk_layout_ws("ws-z", "Zeta", 1, [50.0, 100.0], 3),
+            mk_layout_ws("ws-empty", "Empty", 2, [1_500.0, 0.0], 2),
+        ],
+        panels: vec![
+            mk_layout_panel(
+                "p-1",
+                "ws-z",
+                "scroll",
+                SyncPanelKind::Command,
+                0,
+                ([70.0, 160.0], [600.0, 500.0]),
+            ),
+            mk_layout_panel(
+                "p-2",
+                "ws-z",
+                "colors",
+                SyncPanelKind::Command,
+                1,
+                ([700.0, 160.0], [600.0, 500.0]),
+            ),
+        ],
+    }
+}
+
+#[test]
+fn publisher_republishes_sort_order_layout_and_empty_workspaces_live() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut hub_cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), tmp.path().join("hub.sqlite"));
+    (hub_cfg.ping_interval, hub_cfg.silence_timeout, hub_cfg.flush_interval) = (ms(250), ms(5_000), ms(20));
+    let hub = start_hub(&hub_cfg).expect("start hub");
+    let (tok_node, tok_view) = (
+        issue(&hub, "dev-node", DeviceRole::Full, "node-a"),
+        issue(&hub, "dev-view", DeviceRole::Full, ""),
+    );
+    let mut ws_view = connect_client(hub.local_addr(), &tok_view, "dev-view", DeviceRole::Full);
+    let mut pub_h = start_pub(hub.local_addr(), &tok_node);
+
+    pub_h.set_catalog(sample_layout_catalog(false));
+    let sum1 = recv_summary_matching(&mut ws_view, |b| b.workspaces.len() == 3 && b.panels.len() == 3);
+    assert_eq!(
+        sum1.workspaces.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(),
+        vec!["Zeta", "Alpha", "Empty"]
+    );
+    let z1: Vec<_> = sum1
+        .panels
+        .iter()
+        .filter(|p| p.workspace_id == "ws-z")
+        .map(|p| (p.name.as_str(), [p.position_x, p.position_y], [p.width, p.height]))
+        .collect();
+    assert_eq!(
+        z1,
+        vec![
+            ("colors", [20.0, 60.0], [900.0, 420.0]),
+            ("scroll", [940.0, 60.0], [420.0, 600.0]),
+        ]
+    );
+
+    pub_h.set_catalog(sample_layout_catalog(true));
+    let sum2 = recv_summary_matching(&mut ws_view, |b| {
+        b.workspaces
+            .first()
+            .is_some_and(|w| w.name == "Alpha" && w.color_idx == 4)
+            && b.panels.len() == 2
+    });
+    assert_eq!(
+        sum2.workspaces.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(),
+        vec!["Alpha", "Zeta", "Empty"]
+    );
+    let p2: Vec<_> = sum2
+        .panels
+        .iter()
+        .map(|p| {
+            (
+                p.name.as_str(),
+                p.sort_order,
+                [p.position_x, p.position_y],
+                [p.width, p.height],
+            )
+        })
+        .collect();
+    assert_eq!(
+        p2,
+        vec![
+            ("scroll", 0, [70.0, 160.0], [600.0, 500.0]),
+            ("colors", 1, [700.0, 160.0], [600.0, 500.0]),
+        ]
+    );
+    assert!(pub_h.shutdown(ms(2_000)));
+}

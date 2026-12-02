@@ -360,12 +360,35 @@ impl Config {
 
     #[must_use]
     pub fn from_sync_panel_kind(raw: i32) -> PanelKind {
-        match SyncPanelKind::try_from(raw).unwrap_or(SyncPanelKind::Shell) {
-            SyncPanelKind::Device => PanelKind::Command,
-            sk => {
-                let hit = KINDS.iter().find(|(_, c)| *c == sk);
-                hit.map_or(PanelKind::Shell, |(k, _)| *k)
-            }
+        let sk = SyncPanelKind::try_from(raw).unwrap_or(SyncPanelKind::Unspecified);
+        let hit = KINDS.iter().find(|(_, c)| *c == sk);
+        hit.map_or(PanelKind::Shell, |(k, _)| *k)
+    }
+
+    #[must_use]
+    pub fn sync_panel_supports_terminal_mirror(raw: i32) -> bool {
+        matches!(
+            SyncPanelKind::try_from(raw),
+            Ok(SyncPanelKind::Shell
+                | SyncPanelKind::Ssh
+                | SyncPanelKind::Codex
+                | SyncPanelKind::Claude
+                | SyncPanelKind::OpenCode
+                | SyncPanelKind::Agy
+                | SyncPanelKind::KiloCode
+                | SyncPanelKind::Pi
+                | SyncPanelKind::Grok
+                | SyncPanelKind::Command)
+        )
+    }
+
+    #[must_use]
+    pub fn sync_placeholder_kind_label(raw: i32) -> &'static str {
+        match SyncPanelKind::try_from(raw) {
+            Ok(SyncPanelKind::Device) => PanelKind::Device.display_name(),
+            Ok(SyncPanelKind::Browser) => PanelKind::Browser.display_name(),
+            Ok(SyncPanelKind::Unspecified) | Err(_) => "Unknown",
+            Ok(_) => Self::from_sync_panel_kind(raw).display_name(),
         }
     }
 
@@ -563,11 +586,13 @@ mod tests {
     #[test]
     fn runtime_state_excludes_transient_only_mirror_workspaces_and_keeps_user_workspaces() {
         let mut b = Board::new();
-        let (empty_ws, mirror_ws, mixed_ws) = (
+        let (empty_ws, empty_remote_ws, mirror_ws, mixed_ws) = (
             b.create_workspace("empty"),
+            b.create_workspace("empty-remote"),
             b.create_workspace("mirror"),
             b.create_workspace("work"),
         );
+        b.workspace_mut(empty_remote_ws).expect("empty remote").transient = true;
         let workspace_local_id = b.workspace(mirror_ws).expect("ws").local_id.clone();
         for (id, ws, transient) in [(101, mirror_ws, true), (102, mixed_ws, false), (103, mixed_ws, true)] {
             let (term, _) = Terminal::spawn_synced_mirror(24, 80, 1_000);
@@ -591,6 +616,30 @@ mod tests {
         assert!(empty_ws.0 > 0 && names == [("empty", 0), ("work", 1)]);
         let clean_refs = st.active_workspace_local_id.is_none() && st.focused_panel_local_id.is_none();
         assert!(clean_refs && st.detached_workspaces.is_empty());
+
+        assert_eq!(
+            Config::from_sync_panel_kind(SyncPanelKind::Device as i32),
+            PanelKind::Device
+        );
+        assert!(Config::sync_panel_supports_terminal_mirror(SyncPanelKind::Shell as i32));
+        assert!(Config::sync_panel_supports_terminal_mirror(
+            SyncPanelKind::Command as i32
+        ));
+        assert!(!Config::sync_panel_supports_terminal_mirror(
+            SyncPanelKind::Browser as i32
+        ));
+        assert!(!Config::sync_panel_supports_terminal_mirror(
+            SyncPanelKind::Device as i32
+        ));
+        assert!(!Config::sync_panel_supports_terminal_mirror(
+            SyncPanelKind::Unspecified as i32
+        ));
+        assert!(!Config::sync_panel_supports_terminal_mirror(999));
+        assert_eq!(
+            Config::sync_placeholder_kind_label(SyncPanelKind::Device as i32),
+            "Device"
+        );
+        assert_eq!(Config::sync_placeholder_kind_label(999), "Unknown");
     }
 
     #[cfg(unix)]
