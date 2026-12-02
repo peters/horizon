@@ -112,6 +112,7 @@ sha2 = { version = "0.11.0", default-features = false }
 regex = "1.13.1"
 arboard = "3.6.1"
 tokio = { version = "1.53.1", features = ["rt", "macros", "time"] }
+mio = { version = "1.2.2", features = ["net", "os-poll"] }
 
 [profile.release]
 # Thin LTO: fat LTO's whole-program codegen dominated release builds

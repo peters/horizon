@@ -17,6 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 horizon-sync-protocol.workspace = true
+mio.workspace = true
 prost.workspace = true
 rusqlite.workspace = true
 sha2.workspace = true

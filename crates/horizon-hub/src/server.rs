@@ -19,7 +19,8 @@ use crate::{HubConfig, HubDeviceStatus, HubStore, IssuedPairingCode, MAX_CONCURR
 
 const MAX_STAGED_BATCHES: usize = 64;
 const MAX_TRACKED_CURSORS: usize = MAX_SYNC_TOTAL_PANELS + MAX_SUBSCRIBED_PANELS;
-const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(15);
+const ACCEPT_RETRY_BACKOFF: Duration = Duration::from_millis(50);
+const WAKE_TOKEN: mio::Token = mio::Token(usize::MAX);
 
 pub(crate) struct HubState {
     pub(crate) store: HubStore,
@@ -88,6 +89,7 @@ pub struct HubHandle {
     local_addrs: Vec<SocketAddr>,
     store_id: String,
     stop: Arc<AtomicBool>,
+    accept_waker: Arc<mio::Waker>,
     tick_wake: Arc<(Mutex<()>, Condvar)>,
     active_sockets: Arc<ActiveSockets>,
     worker_joins: Mutex<Vec<JoinHandle<()>>>,
@@ -196,6 +198,7 @@ impl HubHandle {
             }
             let _ = flush_and_distribute(&mut st, unix_now_ms());
             drop(st);
+            let _ = self.accept_waker.wake();
             let _guard = self.tick_wake.0.lock().unwrap_or_else(PoisonError::into_inner);
             self.tick_wake.1.notify_all();
         }
@@ -226,6 +229,15 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
     let panel_heads = store.load_panel_heads()?;
     let store_id = store.store_id().to_string();
     let (listeners, local_addrs) = bind_hub_listeners(config)?;
+    let poll = mio::Poll::new()?;
+    let accept_waker = Arc::new(mio::Waker::new(poll.registry(), WAKE_TOKEN)?);
+    let mut mio_listeners = Vec::with_capacity(listeners.len());
+    for (idx, listener) in listeners.iter().enumerate() {
+        let mut mio_listener = mio::net::TcpListener::from_std(listener.try_clone()?);
+        poll.registry()
+            .register(&mut mio_listener, mio::Token(idx), mio::Interest::READABLE)?;
+        mio_listeners.push(mio_listener);
+    }
 
     let stop = Arc::new(AtomicBool::new(false));
     let tick_wake = Arc::new((Mutex::new(()), Condvar::new()));
@@ -243,7 +255,7 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
         browser_frames: BrowserFrameCache::default(),
         browser_demands: HashMap::new(),
     })));
-    let mut worker_joins = Vec::with_capacity(listeners.len() + 1);
+    let mut worker_joins = Vec::with_capacity(2);
     let (tick_hub, tick_stop, tick_cv, interval) = (
         Arc::clone(&shared),
         Arc::clone(&stop),
@@ -266,23 +278,29 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
                 }
             })?,
     );
-    for listener in listeners {
-        let (acc_hub, acc_stop, acc_wake, acc_cnt) = (
-            Arc::clone(&shared),
-            Arc::clone(&stop),
-            Arc::clone(&tick_wake),
-            Arc::clone(&active_sockets),
-        );
-        worker_joins.push(
-            std::thread::Builder::new()
-                .name("horizon-hub-accept".into())
-                .spawn(move || run_accept_loop(&listener, &acc_hub, &acc_stop, &acc_wake, &acc_cnt))?,
-        );
-    }
+    let (acc_hub, acc_stop, acc_cnt) = (Arc::clone(&shared), Arc::clone(&stop), Arc::clone(&active_sockets));
+    let accept_join = match std::thread::Builder::new()
+        .name("horizon-hub-accept".into())
+        .spawn(move || run_accept_loop(poll, &listeners, &mio_listeners, &acc_hub, &acc_stop, &acc_cnt))
+    {
+        Ok(join) => join,
+        Err(err) => {
+            stop.store(true, Ordering::Release);
+            let guard = tick_wake.0.lock().unwrap_or_else(PoisonError::into_inner);
+            tick_wake.1.notify_all();
+            drop(guard);
+            for join in worker_joins {
+                let _ = join.join();
+            }
+            return Err(err.into());
+        }
+    };
+    worker_joins.push(accept_join);
     Ok(HubHandle {
         local_addrs,
         store_id,
         stop,
+        accept_waker,
         tick_wake,
         active_sockets,
         worker_joins: Mutex::new(worker_joins),
@@ -291,17 +309,73 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
 }
 
 fn run_accept_loop(
+    mut poll: mio::Poll,
+    listeners: &[TcpListener],
+    _mio_listeners: &[mio::net::TcpListener],
+    shared: &Arc<SharedHub>,
+    stop: &Arc<AtomicBool>,
+    active_sockets: &Arc<ActiveSockets>,
+) {
+    let mut events = mio::Events::with_capacity(64);
+    let mut retry_after_error = drain_all_listeners(listeners, shared, stop, active_sockets);
+    while !stop.load(Ordering::Acquire) {
+        let retry_due = retry_after_error;
+        let timeout = retry_due.then_some(ACCEPT_RETRY_BACKOFF);
+        retry_after_error = false;
+        match poll.poll(&mut events, timeout) {
+            Ok(()) => {}
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => {
+                retry_after_error = true;
+                continue;
+            }
+        }
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+        if retry_due && events.is_empty() {
+            retry_after_error = drain_all_listeners(listeners, shared, stop, active_sockets);
+            continue;
+        }
+        for event in &events {
+            if event.token() == WAKE_TOKEN {
+                continue;
+            }
+            if let Some(listener) = listeners.get(event.token().0)
+                && !drain_listener(listener, shared, stop, active_sockets)
+            {
+                retry_after_error = true;
+            }
+        }
+    }
+}
+
+fn drain_all_listeners(
+    listeners: &[TcpListener],
+    shared: &Arc<SharedHub>,
+    stop: &Arc<AtomicBool>,
+    active_sockets: &Arc<ActiveSockets>,
+) -> bool {
+    let mut needs_retry = false;
+    for listener in listeners {
+        if !drain_listener(listener, shared, stop, active_sockets) {
+            needs_retry = true;
+        }
+    }
+    needs_retry
+}
+
+fn drain_listener(
     listener: &TcpListener,
     shared: &Arc<SharedHub>,
     stop: &Arc<AtomicBool>,
-    wake: &(Mutex<()>, Condvar),
     active_sockets: &Arc<ActiveSockets>,
-) {
+) -> bool {
     while !stop.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((stream, _)) => {
                 if stop.load(Ordering::Acquire) {
-                    break;
+                    return true;
                 }
                 if stream.set_nonblocking(false).is_err() || !active_sockets.try_acquire() {
                     continue;
@@ -318,18 +392,16 @@ fn run_accept_loop(
                     active_sockets.release();
                 }
             }
-            Err(err) if err.kind() == ErrorKind::Interrupted => {}
-            Err(_) => {
-                let guard = wake.0.lock().unwrap_or_else(PoisonError::into_inner);
-                if !stop.load(Ordering::Acquire) {
-                    let _ = wake
-                        .1
-                        .wait_timeout(guard, ACCEPT_POLL_INTERVAL)
-                        .unwrap_or_else(PoisonError::into_inner);
-                }
-            }
+            Err(err) if err.kind() == ErrorKind::WouldBlock => return true,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    ErrorKind::Interrupted | ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset
+                ) => {}
+            Err(_) => return false,
         }
     }
+    true
 }
 
 fn bind_hub_listeners(config: &HubConfig) -> Result<(Vec<TcpListener>, Vec<SocketAddr>)> {
