@@ -115,6 +115,19 @@ thing. Write a UI label exactly as the UI shows it, in bold, for example
 | cloud grant | Access that **Allow for this cloud** gives to every session of a cloud. The worker stores it with the token chain. | permanent grant |
 | task grant | Access that **Allow for this task** gives to the one agent session that asked, until that session ends. The worker keeps it with the access requests. | session grant, temporary grant |
 
+## Sync
+
+| Name | Meaning | Do not use |
+|---|---|---|
+| hub | The `horizon-hub` service. It keeps the catalog, the terminal screens and the input queue of the paired devices. | relay, sync server |
+| home workstation | The workstation where the work runs. It owns the board, the terminals, the agents and the machines. | host, primary, main PC |
+| away device | A device that works against the home workstation while sync is on. | client, remote device, secondary |
+| home board | The board of the home workstation. | remote board, source board |
+| mirror panel | A panel on an away device that shows a terminal of the home workstation. It has no local process. | remote panel, synced panel |
+| source terminal | The terminal on the home workstation that a mirror panel shows. | origin terminal |
+| sync contract | The list of sync requirements in `docs/architecture/sync-contract.md`. | sync spec |
+| rig | The hub, the home candidate and the away candidate of the sync contract procedure, each with a private home. | sync lab |
+
 ## Install and build
 
 | Name | Meaning | Do not use |
