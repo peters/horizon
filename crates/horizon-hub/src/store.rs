@@ -16,8 +16,8 @@ CREATE TABLE IF NOT EXISTS hub_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS devices (device_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, role INTEGER NOT NULL, token_sha256 BLOB NOT NULL, node_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, revoked_at_ms INTEGER);
 CREATE TABLE IF NOT EXISTS pairing_codes (code_id TEXT PRIMARY KEY, code_sha256 BLOB NOT NULL, role INTEGER NOT NULL, node_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, redeemed_at_ms INTEGER, redeemed_device_id TEXT);
 CREATE TABLE IF NOT EXISTS nodes (node_id TEXT PRIMARY KEY, owner_device_id TEXT NOT NULL, display_name TEXT NOT NULL, color_idx INTEGER NOT NULL, online INTEGER NOT NULL, last_seen_ms INTEGER NOT NULL, catalog_rev INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS workspaces (node_id TEXT NOT NULL, workspace_id TEXT NOT NULL, proto BLOB NOT NULL, PRIMARY KEY (node_id, workspace_id));
-CREATE TABLE IF NOT EXISTS panels (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, workspace_id TEXT NOT NULL, proto BLOB NOT NULL, PRIMARY KEY (node_id, panel_id));
+CREATE TABLE IF NOT EXISTS workspaces (node_id TEXT NOT NULL, workspace_id TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, proto BLOB NOT NULL, PRIMARY KEY (node_id, workspace_id));
+CREATE TABLE IF NOT EXISTS panels (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, workspace_id TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, proto BLOB NOT NULL, PRIMARY KEY (node_id, panel_id));
 CREATE TABLE IF NOT EXISTS panel_screens (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, epoch INTEGER NOT NULL, screen_rev INTEGER NOT NULL, proto BLOB NOT NULL, PRIMARY KEY (node_id, panel_id));
 CREATE TABLE IF NOT EXISTS panel_logs (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, epoch INTEGER NOT NULL, base_line_no INTEGER NOT NULL, tail_line_no INTEGER NOT NULL, total_bytes INTEGER NOT NULL, PRIMARY KEY (node_id, panel_id));
 CREATE TABLE IF NOT EXISTS scrollback_lines (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, epoch INTEGER NOT NULL, line_no INTEGER NOT NULL, text TEXT NOT NULL, byte_len INTEGER NOT NULL, PRIMARY KEY (node_id, panel_id, epoch, line_no));
@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS input_queue (device_id TEXT NOT NULL, input_seq INTEG
 CREATE INDEX IF NOT EXISTS idx_input_node_pending ON input_queue (target_node_id, outcome, expires_at_ms);
 ";
 const SQL_UPSERT_NODE: &str = "INSERT INTO nodes (node_id, owner_device_id, display_name, color_idx, online, last_seen_ms, catalog_rev) VALUES (?1, ?2, ?3, ?4, 1, ?5, 0) ON CONFLICT(node_id) DO UPDATE SET display_name = excluded.display_name, color_idx = excluded.color_idx, online = 1, last_seen_ms = excluded.last_seen_ms";
-const SQL_SUMMARY_PANELS: &str = "SELECT p.proto, COALESCE(l.epoch, 0), COALESCE(l.tail_line_no, 0), COALESCE(s.epoch, 0), COALESCE(s.screen_rev, 0) FROM panels p LEFT JOIN panel_logs l ON l.node_id = p.node_id AND l.panel_id = p.panel_id LEFT JOIN panel_screens s ON s.node_id = p.node_id AND s.panel_id = p.panel_id ORDER BY p.node_id ASC, p.panel_id ASC";
+const SQL_SUMMARY_PANELS: &str = "SELECT p.proto, COALESCE(l.epoch, 0), COALESCE(l.tail_line_no, 0), COALESCE(s.epoch, 0), COALESCE(s.screen_rev, 0) FROM panels p LEFT JOIN panel_logs l ON l.node_id = p.node_id AND l.panel_id = p.panel_id LEFT JOIN panel_screens s ON s.node_id = p.node_id AND s.panel_id = p.panel_id ORDER BY p.node_id ASC, p.workspace_id ASC, p.sort_order ASC, p.panel_id ASC";
 const SQL_PANEL_HEADS: &str = "SELECT p.node_id, p.panel_id, COALESCE(l.epoch, 0), COALESCE(l.tail_line_no, 0), COALESCE(s.epoch, 0), COALESCE(s.screen_rev, 0) FROM panels p LEFT JOIN panel_logs l ON l.node_id = p.node_id AND l.panel_id = p.panel_id LEFT JOIN panel_screens s ON s.node_id = p.node_id AND s.panel_id = p.panel_id";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,6 +53,7 @@ impl HubStore {
         let conn = Connection::open(path)?;
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
         conn.execute_batch(SCHEMA_SQL)?;
+        ensure_sort_order_columns(&conn)?;
         let fresh = format!("store-{}", Uuid::new_v4().simple());
         conn.execute(
             "INSERT OR IGNORE INTO hub_meta (key, value) VALUES ('store_id', ?1)",
@@ -218,15 +219,21 @@ impl HubStore {
         tx.execute("DELETE FROM workspaces WHERE node_id = ?1", params![m.node_id])?;
         for ws in &m.workspaces {
             tx.execute(
-                "INSERT INTO workspaces (node_id, workspace_id, proto) VALUES (?1, ?2, ?3)",
-                params![m.node_id, ws.workspace_id, ws.encode_to_vec()],
+                "INSERT INTO workspaces (node_id, workspace_id, sort_order, proto) VALUES (?1, ?2, ?3, ?4)",
+                params![m.node_id, ws.workspace_id, i64::from(ws.sort_order), ws.encode_to_vec()],
             )?;
         }
         tx.execute("DELETE FROM panels WHERE node_id = ?1", params![m.node_id])?;
         for p in &m.panels {
             tx.execute(
-                "INSERT INTO panels (node_id, panel_id, workspace_id, proto) VALUES (?1, ?2, ?3, ?4)",
-                params![m.node_id, p.panel_id, p.workspace_id, p.encode_to_vec()],
+                "INSERT INTO panels (node_id, panel_id, workspace_id, sort_order, proto) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    m.node_id,
+                    p.panel_id,
+                    p.workspace_id,
+                    i64::from(p.sort_order),
+                    p.encode_to_vec()
+                ],
             )?;
         }
         for tbl in ["panel_screens", "panel_logs", "scrollback_lines"] {
@@ -267,7 +274,7 @@ impl HubStore {
         )?;
         let workspaces = decode_blobs(
             &self.conn,
-            "SELECT proto FROM workspaces ORDER BY node_id ASC, workspace_id ASC",
+            "SELECT proto FROM workspaces ORDER BY node_id ASC, sort_order ASC, workspace_id ASC",
             [],
         )?;
         let rows = query_vec(&self.conn, SQL_SUMMARY_PANELS, [], |r| {
@@ -299,6 +306,26 @@ impl HubStore {
             panels,
         })
     }
+}
+
+fn ensure_sort_order_columns(conn: &Connection) -> Result {
+    for (table, alter_sql) in [
+        (
+            "workspaces",
+            "ALTER TABLE workspaces ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
+        ),
+        (
+            "panels",
+            "ALTER TABLE panels ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
+        ),
+    ] {
+        let pragma = format!("PRAGMA table_info({table})");
+        let cols = query_vec(conn, &pragma, [], |r| r.get::<_, String>(1))?;
+        if !cols.iter().any(|name| name == "sort_order") {
+            conn.execute(alter_sql, [])?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn query_vec<T>(

@@ -43,8 +43,11 @@ input.
   `MAX_TERMINAL_COLS` (`1_000`), and `MAX_COORDINATE_MAGNITUDE` (`1_000_000.0`).
 - **Unknown future protobuf fields and enum numbers do not drop updates.**
   `BoardSummary`, `Welcome`, and `InputStatus` keep known items when a peer
-  sends unknown protobuf field tags. Unknown `PanelKind`, `Attention`,
-  `DeviceRole`, and `InputOutcome` numbers map to `Unspecified`.
+  sends unknown protobuf field tags. `WorkspaceSummary.sort_order` (field `9`)
+  and `PanelSummary.sort_order` (field `21`) use `uint32` so older peers that
+  omit them default to `0`, and `validate_and_sanitize_envelope` keeps both
+  values unchanged. Unknown `PanelKind`, `Attention`, `DeviceRole`, and
+  `InputOutcome` numbers map to `Unspecified`.
 - **Terminal lines keep only printable text, tabs, and SGR attributes.**
   `sanitize_ansi_sgr_line` removes OSC 52 clipboard writes, OSC title changes,
   aborted CSI sequences, C0/C1 control strings, DSR queries, and cursor or mode

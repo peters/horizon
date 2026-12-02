@@ -21,10 +21,29 @@ use crate::ssh::{SshConnection, SshConnectionStatus};
 use crate::terminal::Terminal;
 use crate::workspace::WorkspaceId;
 
+pub const SYNC_PLACEHOLDER_MESSAGE: &str = "Synced placeholder (live mirror unavailable for this panel type)";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncPlaceholderState {
+    pub kind_label: String,
+    pub message: String,
+}
+
+impl SyncPlaceholderState {
+    #[must_use]
+    pub fn new(kind_label: impl Into<String>) -> Self {
+        Self {
+            kind_label: kind_label.into(),
+            message: SYNC_PLACEHOLDER_MESSAGE.into(),
+        }
+    }
+}
+
 pub enum PanelContent {
     Terminal(Terminal),
     Browser(Box<BrowserPanelState>),
     Device(crate::DevicePanelState),
+    SyncPlaceholder(SyncPlaceholderState),
 }
 
 impl PanelContent {
@@ -32,7 +51,7 @@ impl PanelContent {
     pub fn device(&self) -> Option<&crate::DevicePanelState> {
         match self {
             Self::Device(device) => Some(device),
-            Self::Terminal(_) | Self::Browser(_) => None,
+            Self::Terminal(_) | Self::Browser(_) | Self::SyncPlaceholder(_) => None,
         }
     }
 
@@ -40,14 +59,14 @@ impl PanelContent {
     pub fn terminal(&self) -> Option<&Terminal> {
         match self {
             Self::Terminal(t) => Some(t),
-            Self::Browser(_) | Self::Device(_) => None,
+            Self::Browser(_) | Self::Device(_) | Self::SyncPlaceholder(_) => None,
         }
     }
 
     pub fn terminal_mut(&mut self) -> Option<&mut Terminal> {
         match self {
             Self::Terminal(t) => Some(t),
-            Self::Browser(_) | Self::Device(_) => None,
+            Self::Browser(_) | Self::Device(_) | Self::SyncPlaceholder(_) => None,
         }
     }
 
@@ -55,14 +74,22 @@ impl PanelContent {
     pub fn browser(&self) -> Option<&BrowserPanelState> {
         match self {
             Self::Browser(b) => Some(b),
-            Self::Terminal(_) | Self::Device(_) => None,
+            Self::Terminal(_) | Self::Device(_) | Self::SyncPlaceholder(_) => None,
         }
     }
 
     pub fn browser_mut(&mut self) -> Option<&mut BrowserPanelState> {
         match self {
             Self::Browser(b) => Some(b),
-            Self::Terminal(_) | Self::Device(_) => None,
+            Self::Terminal(_) | Self::Device(_) | Self::SyncPlaceholder(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn sync_placeholder(&self) -> Option<&SyncPlaceholderState> {
+        match self {
+            Self::SyncPlaceholder(placeholder) => Some(placeholder),
+            Self::Terminal(_) | Self::Browser(_) | Self::Device(_) => None,
         }
     }
 }
@@ -450,6 +477,12 @@ impl Panel {
             .flatten()
     }
 
+    /// Read-only synced placeholder state when live mirroring is unavailable for this panel type.
+    #[must_use]
+    pub fn sync_placeholder(&self) -> Option<&SyncPlaceholderState> {
+        self.content.sync_placeholder()
+    }
+
     /// Supplied machine labels survive an inert cloud restore placeholder.
     #[must_use]
     pub fn device_identity(&self) -> Option<&crate::browser::manifest::device::DeviceIdentity> {
@@ -763,7 +796,7 @@ impl Panel {
     pub fn request_shutdown(&mut self) {
         match &mut self.content {
             PanelContent::Terminal(terminal) => terminal.request_shutdown(),
-            PanelContent::Device(_) => {}
+            PanelContent::Device(_) | PanelContent::SyncPlaceholder(_) => {}
             PanelContent::Browser(browser) => browser.request_shutdown(),
         }
     }
@@ -783,7 +816,7 @@ impl Panel {
     pub fn wait_for_shutdown(&mut self, timeout: Duration) -> bool {
         match &mut self.content {
             PanelContent::Terminal(terminal) => terminal.wait_for_shutdown(timeout),
-            PanelContent::Device(_) => true,
+            PanelContent::Device(_) | PanelContent::SyncPlaceholder(_) => true,
             PanelContent::Browser(browser) => browser.shutdown_with_timeout(timeout),
         }
     }
@@ -792,7 +825,7 @@ impl Panel {
     pub fn shutdown_with_timeout(&mut self, timeout: Duration) -> bool {
         match &mut self.content {
             PanelContent::Terminal(terminal) => terminal.shutdown_with_timeout(timeout),
-            PanelContent::Device(_) => true,
+            PanelContent::Device(_) | PanelContent::SyncPlaceholder(_) => true,
             PanelContent::Browser(browser) => browser.shutdown_with_timeout(timeout),
         }
     }

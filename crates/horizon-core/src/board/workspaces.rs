@@ -68,7 +68,7 @@ impl Board {
     /// Select an ordinary local workspace for preparation that must not inherit a remote environment.
     pub fn ensure_local_workspace(&mut self, fallback_name: &str) -> WorkspaceId {
         let eligible = |workspace: &&Workspace| {
-            if cloud_groups::contains_workspace(&self.cloud_groups, &workspace.local_id) {
+            if workspace.transient || cloud_groups::contains_workspace(&self.cloud_groups, &workspace.local_id) {
                 return false;
             }
             workspace.remote_workspace.is_none()

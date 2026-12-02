@@ -77,9 +77,13 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `register_node_online` binds `nodes.owner_device_id` on first registration,
   refuses conflicting devices, and caps total nodes at `MAX_SYNC_NODES` (`32`).
   `NodePublish`, `LineLogBatch`, `ScreenSnapshot`, `BrowserFrame`, and
-  `InputStatus` frames must match the session's owned `node_id`. Pruning panels
-  in `apply_node_publish` deletes rows and evicts cached browser frames only for
-  that `node_id`.
+  `InputStatus` frames must match the session's owned `node_id`. `HubStore::open`
+  adds `sort_order INTEGER NOT NULL DEFAULT 0` to `workspaces` and `panels` if a
+  legacy store does not have that column. `apply_node_publish` saves each
+  `sort_order` for that `node_id` and prunes rows and cached browser frames only
+  for that `node_id`. `board_summary` sorts workspaces by
+  `(node_id, sort_order, workspace_id)` and panels by
+  `(node_id, workspace_id, sort_order, panel_id)`.
 - **Browser frames stay RAM-only with bounded LRU storage, demand aggregation, and lower outbound priority.**
   `BrowserFrameCache` keeps at most one latest `BrowserFrame` per
   `(node_id, panel_id)` in memory under a global `MAX_BROWSER_HUB_FRAME_BYTES`

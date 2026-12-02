@@ -163,6 +163,30 @@ struct PanelBodyContext<'a> {
     terminal_scrollbar_bottom_clearance: f32,
 }
 
+fn show_sync_placeholder_body(ui: &mut egui::Ui, panel_name: &str, placeholder: &horizon_core::SyncPlaceholderState) {
+    let rect = ui.max_rect();
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(4), theme::PANEL_BG());
+    ui.centered_and_justified(|ui| {
+        ui.vertical_centered(|ui| {
+            ui.add_space((rect.height() * 0.28).max(8.0));
+            ui.label(egui::RichText::new(panel_name).size(14.0).strong().color(theme::FG()));
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(placeholder.kind_label.as_str())
+                    .size(11.5)
+                    .color(theme::FG_SOFT()),
+            );
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new(placeholder.message.as_str())
+                    .size(11.5)
+                    .color(theme::FG_DIM()),
+            );
+        });
+    });
+}
+
 fn show_panel_body_contents(
     ui: &mut egui::Ui,
     panel: &mut Panel,
@@ -170,6 +194,10 @@ fn show_panel_body_contents(
     interactive: bool,
     body_context: PanelBodyContext<'_>,
 ) -> bool {
+    if let Some(placeholder) = panel.sync_placeholder() {
+        show_sync_placeholder_body(ui, &panel.title, placeholder);
+        return false;
+    }
     match panel.kind {
         PanelKind::Device if panel.device().is_some() => {
             if let (Some(state), Some(device)) = (body_context.device_ui_state, panel.device()) {
@@ -361,7 +389,7 @@ impl HorizonApp {
                             } else {
                                 None
                             };
-                            let device_state = (panel.kind == PanelKind::Device)
+                            let device_state = (panel.kind == PanelKind::Device && panel.device().is_some())
                                 .then(|| self.panel_render_caches.device_ui_state.entry(panel_id).or_default());
                             show_panel_body_contents(
                                 ui,
@@ -696,8 +724,8 @@ impl HorizonApp {
                             } else {
                                 None
                             };
-                            let device_state =
-                                (panel.kind == PanelKind::Device).then(|| device_ui_state.entry(panel_id).or_default());
+                            let device_state = (panel.kind == PanelKind::Device && panel.device().is_some())
+                                .then(|| device_ui_state.entry(panel_id).or_default());
                             if show_panel_body_contents(
                                 ui,
                                 panel,

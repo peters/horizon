@@ -26,6 +26,9 @@ pub struct Workspace {
     pub place: WorkspacePlace,
     pub template: Option<WorkspaceTemplateRef>,
     pub layout: Option<WorkspaceLayout>,
+    /// Horizon neither saves nor publishes a transient workspace (such as a synced
+    /// remote workspace) back to disk or to the sync hub when it holds no local panels.
+    pub transient: bool,
 }
 
 /// Predefined accent colors for workspace clusters.
@@ -56,6 +59,7 @@ impl Workspace {
             place: WorkspacePlace::default(),
             template: None,
             layout: Some(WorkspaceLayout::default()),
+            transient: false,
         }
     }
 

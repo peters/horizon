@@ -70,7 +70,8 @@ pub use notify::{Change, ChangeKind, Notice, NotificationSetting};
 pub use open_files::{OpenFileLimit, raise_limit};
 pub use panel::{
     CloudWait, DEFAULT_PANEL_SIZE, NAMED_SECRETS_LATE_LINE, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId,
-    PanelKind, PanelLayout, PanelOptions, PanelResume, SshConnectionEnd, browser_actor, receives_named_secrets,
+    PanelKind, PanelLayout, PanelOptions, PanelResume, SYNC_PLACEHOLDER_MESSAGE, SshConnectionEnd,
+    SyncPlaceholderState, browser_actor, receives_named_secrets,
 };
 pub use place::{
     AfterConnectionLoss, ConnectionLoss, PlaceError, PlaceWorkspace, RECONNECT_RESET_AFTER, SESSION_KILL_TIMEOUT,

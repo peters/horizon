@@ -10,7 +10,9 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/cache.rs`, and
 `crates/horizon-core/src/sync/subscriber.rs`),
 `crates/horizon-core/src/terminal/mirror.rs`, and the Sync v2 UI
-controller (`crates/horizon-ui/src/app/sync.rs` and
+controller (`crates/horizon-ui/src/app/sync.rs`,
+`crates/horizon-ui/src/app/sync/catalog.rs`,
+`crates/horizon-ui/src/app/sync/reconcile.rs`, and
 `crates/horizon-ui/src/app/sync/ui.rs`) connect to a Horizon Sync v2 hub off the
 UI thread, persist redeemed bearer tokens in a `0600` file separate from
 `settings.sqlite`, cache per-panel scrollback, screens, and sequenced outbound
@@ -135,13 +137,17 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   UI frame. When sync is configured and failing or refused, the toolbar control
   and **Device Sync** popover surface `status_error`,
   `SyncSubscriber::last_error`, and `SyncPublisher::last_error` in an explicit
-  error state. Remote panels are created with `panel.transient = true` so
+  error state. Remote workspaces set `workspace.transient = true` and remote
+  panels set `panel.transient = true` (with read-only
+  `PanelContent::SyncPlaceholder` for panel kinds without a live mirror) so
   `RuntimeState::from_board_with_detached_workspaces` excludes transient panels,
-  workspaces whose panels are all transient, and transient
-  `active_workspace_local_id`, `focused_panel_local_id`, and
-  `detached_workspaces` references on autosave or unclean exit, while
-  `SyncController::reap_closed` records closed mirrors in `dismissed` and removes
-  empty sync workspaces regardless of which UI surface closed the panel. Transient
+  transient empty workspaces, workspaces whose panels are all transient, and
+  transient `active_workspace_local_id`, `focused_panel_local_id`, and
+  `detached_workspaces` references on autosave or unclean exit.
+  `SyncController::reap_closed` records closed mirrors in `dismissed` regardless
+  of which UI surface closed the panel, and `SyncController::reconcile` prunes a
+  remote workspace only when it leaves `BoardSummary.workspaces` and holds no
+  local panels. Transient workspaces and
   mirrors are also excluded from local `SyncNodeCatalog` publication and agent
   thread continuation, and local or hub input rejections (`Expired`, `PromptStale`,
   `RoleDenied`, `TargetMissing`, outbox full) surface as explicit dismissible

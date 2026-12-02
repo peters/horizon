@@ -484,7 +484,7 @@ fn build_panel_summaries(
         (item.epoch, item.tail_line_no, item.screen_rev) =
             tr.map_or((0, 0, 0), |t| (t.grid.epoch, t.grid.tail_line_no, t.grid.screen_rev));
         (item.position_x, item.position_y) = (clamp_coord(item.position_x), clamp_coord(item.position_y));
-        (item.width, item.height) = (clamp_coord(item.width), clamp_coord(item.height));
+        (item.width, item.height) = (clamp_size(item.width), clamp_size(item.height));
         (item.active_prompt_id, item.active_prompt_label) = match &p.active_prompt {
             Some(pr) if validate_sync_id(&pr.prompt_id, "id").is_ok() => {
                 (pr.prompt_id.clone(), sanitize_label(&pr.label, MAX_LABEL_CHARS))
@@ -506,5 +506,99 @@ fn clean_or(raw: &str, fallback: &str) -> String {
 
 fn clamp_coord(val: f32) -> f32 {
     let lim = MAX_COORDINATE_MAGNITUDE;
-    if val.is_finite() { val.clamp(-lim, lim) } else { 0.0 }
+    if !val.is_finite() {
+        return 0.0;
+    }
+    let clamped = val.clamp(-lim, lim);
+    if clamped == 0.0 { 0.0 } else { clamped }
+}
+
+fn clamp_size(val: f32) -> f32 {
+    let lim = MAX_COORDINATE_MAGNITUDE;
+    if !val.is_finite() || val <= 0.0 {
+        return 0.0;
+    }
+    val.min(lim)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_sync_protocol::PanelKind;
+
+    fn sample_catalog() -> SyncNodeCatalog {
+        let ws = WorkspaceSummary {
+            workspace_id: "ws-z".into(),
+            name: "Zeta".into(),
+            color_idx: 2,
+            position_x: 100.0,
+            position_y: 200.0,
+            sort_order: 1,
+            ..Default::default()
+        };
+        let mut reg = SyncPanelRegistration::new("p-1", "ws-z", "colors", PanelKind::Command, None);
+        reg.summary.sort_order = 3;
+        reg.summary.position_x = 120.0;
+        reg.summary.position_y = 260.0;
+        reg.summary.width = 900.0;
+        reg.summary.height = 420.0;
+        SyncNodeCatalog {
+            workspaces: vec![ws],
+            panels: vec![reg],
+        }
+    }
+
+    fn catalog_sig(cat: &SyncNodeCatalog) -> (Vec<WorkspaceSummary>, Vec<PanelSummary>) {
+        let workspaces = build_workspace_summaries("rig-home", &cat.workspaces);
+        let clamped = clamp_panels(cat);
+        let (_, sig_panels) = build_panel_summaries("rig-home", &clamped, &HashMap::new());
+        (workspaces, sig_panels)
+    }
+
+    #[test]
+    fn summaries_preserve_sort_order_and_layout_and_detect_mutations() {
+        let base = sample_catalog();
+        let ws_out = build_workspace_summaries("rig-home", &base.workspaces);
+        assert_eq!(ws_out[0].sort_order, 1);
+        assert_eq!((ws_out[0].position_x, ws_out[0].position_y), (100.0, 200.0));
+        assert_eq!(ws_out[0].color_idx, 2);
+
+        let clamped = clamp_panels(&base);
+        let (wire_panels, _) = build_panel_summaries("rig-home", &clamped, &HashMap::new());
+        assert_eq!(wire_panels[0].sort_order, 3);
+        assert_eq!((wire_panels[0].position_x, wire_panels[0].position_y), (120.0, 260.0));
+        assert_eq!((wire_panels[0].width, wire_panels[0].height), (900.0, 420.0));
+
+        let base_sig = catalog_sig(&base);
+
+        let mut ws_sort = base.clone();
+        ws_sort.workspaces[0].sort_order = 0;
+        assert_ne!(catalog_sig(&ws_sort), base_sig);
+
+        let mut ws_pos = base.clone();
+        ws_pos.workspaces[0].position_x = 450.0;
+        assert_ne!(catalog_sig(&ws_pos), base_sig);
+
+        let mut ws_color = base.clone();
+        ws_color.workspaces[0].color_idx = 5;
+        assert_ne!(catalog_sig(&ws_color), base_sig);
+
+        let mut pn_sort = base.clone();
+        pn_sort.panels[0].summary.sort_order = 0;
+        assert_ne!(catalog_sig(&pn_sort), base_sig);
+
+        let mut pn_pos = base.clone();
+        pn_pos.panels[0].summary.position_y = 600.0;
+        assert_ne!(catalog_sig(&pn_pos), base_sig);
+
+        let mut pn_size = base.clone();
+        pn_size.panels[0].summary.width = 640.0;
+        pn_size.panels[0].summary.height = 360.0;
+        assert_ne!(catalog_sig(&pn_size), base_sig);
+
+        // Non-structural fields (attention_updated_at_ms) do not trigger catalog republish.
+        let mut noisy = base;
+        noisy.panels[0].summary.attention_updated_at_ms = 99_999;
+        assert_eq!(catalog_sig(&noisy), base_sig);
+    }
 }

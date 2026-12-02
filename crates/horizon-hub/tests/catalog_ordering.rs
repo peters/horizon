@@ -1,0 +1,262 @@
+use std::io::ErrorKind;
+use std::net::{SocketAddr, TcpStream};
+use std::time::{Duration, Instant};
+
+use horizon_hub::{HubConfig, HubStore, build_bearer_ws_request, start_hub, unix_now_ms, ws_transport_config};
+use horizon_sync_protocol::{
+    BoardSummary, DeviceRole, EnvelopePayload, Hello, NodePublish, PROTOCOL_VERSION, PanelKind, PanelSummary, Pong,
+    RetentionPolicy, SyncEnvelope, WorkspaceSummary, decode_and_sanitize_envelope, encode_envelope,
+};
+use prost::Message as _;
+use rusqlite::{Connection, params};
+use tungstenite::client::client_with_config;
+use tungstenite::{Message, WebSocket};
+
+fn fast_hub_config(db_path: std::path::PathBuf) -> HubConfig {
+    let mut cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), db_path);
+    cfg.ping_interval = Duration::from_millis(250);
+    cfg.silence_timeout = Duration::from_secs(5);
+    cfg.hello_timeout = Duration::from_millis(1_000);
+    cfg.flush_interval = Duration::from_millis(25);
+    cfg.retention = RetentionPolicy::new(25, 16_384);
+    cfg
+}
+
+fn send_payload(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayload) {
+    let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) }).expect("encode");
+    ws.send(Message::Binary(bytes.into())).expect("ws send");
+}
+
+fn recv_until(
+    ws: &mut WebSocket<TcpStream>,
+    timeout: Duration,
+    mut pred: impl FnMut(&EnvelopePayload) -> bool,
+) -> Option<EnvelopePayload> {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        match ws.read() {
+            Ok(Message::Binary(bytes)) => {
+                let payload = decode_and_sanitize_envelope(&bytes).expect("valid envelope").payload?;
+                if let EnvelopePayload::Ping(p) = &payload {
+                    send_payload(
+                        ws,
+                        EnvelopePayload::Pong(Pong {
+                            seq: p.seq,
+                            sent_at_ms: p.sent_at_ms,
+                        }),
+                    );
+                }
+                if pred(&payload) {
+                    return Some(payload);
+                }
+            }
+            Ok(Message::Ping(_)) => {
+                let _ = ws.flush();
+            }
+            Ok(Message::Close(_)) => return None,
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+fn connect_peer(addr: SocketAddr, token: &str, id: &str, role: DeviceRole, node_id: &str) -> WebSocket<TcpStream> {
+    let stream = TcpStream::connect(addr).expect("connect tcp");
+    stream.set_nodelay(true).expect("nodelay");
+    stream
+        .set_read_timeout(Some(Duration::from_millis(40)))
+        .expect("read timeout");
+    let req = build_bearer_ws_request(&format!("ws://{addr}/sync"), token).expect("bearer req");
+    let (mut ws, _) = client_with_config(req, stream, Some(ws_transport_config())).expect("ws handshake");
+    let hello = Hello {
+        protocol_version: PROTOCOL_VERSION,
+        device_id: id.into(),
+        display_name: id.into(),
+        role: role as i32,
+        node_id: node_id.into(),
+        ..Default::default()
+    };
+    send_payload(&mut ws, EnvelopePayload::Hello(hello));
+    assert!(
+        recv_until(&mut ws, Duration::from_secs(2), |p| matches!(
+            p,
+            EnvelopePayload::Welcome(_)
+        ))
+        .is_some()
+    );
+    ws
+}
+
+fn recv_board_summary(ws: &mut WebSocket<TcpStream>, mut pred: impl FnMut(&BoardSummary) -> bool) -> BoardSummary {
+    match recv_until(
+        ws,
+        Duration::from_secs(2),
+        |p| matches!(p, EnvelopePayload::BoardSummary(b) if pred(b)),
+    ) {
+        Some(EnvelopePayload::BoardSummary(b)) => b,
+        other => panic!("expected matching BoardSummary, got {other:?}"),
+    }
+}
+
+fn mk_ws(id: &str, name: &str, sort_order: u32, pos: [f32; 2]) -> WorkspaceSummary {
+    WorkspaceSummary {
+        node_id: "rig-home".into(),
+        workspace_id: id.into(),
+        name: name.into(),
+        position_x: pos[0],
+        position_y: pos[1],
+        sort_order,
+        ..Default::default()
+    }
+}
+
+fn mk_panel(id: &str, ws_id: &str, name: &str, sort_order: u32, pos: [f32; 2], size: [f32; 2]) -> PanelSummary {
+    PanelSummary {
+        node_id: "rig-home".into(),
+        panel_id: id.into(),
+        workspace_id: ws_id.into(),
+        name: name.into(),
+        kind: PanelKind::Command as i32,
+        position_x: pos[0],
+        position_y: pos[1],
+        width: size[0],
+        height: size[1],
+        sort_order,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn hub_preserves_workspace_and_panel_sort_order_and_empty_workspaces() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_hub(&fast_hub_config(tmp.path().join("hub.sqlite"))).expect("start hub");
+    let (tok_node, tok_view) = hub
+        .with_store(|s| {
+            let now = unix_now_ms();
+            Ok::<_, horizon_hub::HubError>((
+                s.issue_device("dev-home", "Home", DeviceRole::Full, "rig-home", now)?
+                    .bearer_token,
+                s.issue_device("dev-away", "Away", DeviceRole::Full, "", now)?
+                    .bearer_token,
+            ))
+        })
+        .expect("issue");
+
+    let mut ws_node = connect_peer(hub.local_addr(), &tok_node, "dev-home", DeviceRole::Full, "rig-home");
+    let mut ws_view = connect_peer(hub.local_addr(), &tok_view, "dev-away", DeviceRole::Full, "");
+
+    // Non-alphabetical workspace order (Zeta, Alpha, Mike) + empty workspace + non-alphabetical panel IDs.
+    let publish1 = NodePublish {
+        node_id: "rig-home".into(),
+        catalog_rev: 1,
+        workspaces: vec![
+            mk_ws("ws-z", "Zeta", 0, [0.0, 0.0]),
+            mk_ws("ws-a", "Alpha", 1, [0.0, 800.0]),
+            mk_ws("ws-m", "Mike", 2, [1_500.0, 0.0]),
+            mk_ws("ws-empty", "Empty", 3, [2_500.0, 0.0]),
+        ],
+        panels: vec![
+            mk_panel("p-zeta-2", "ws-z", "colors", 0, [20.0, 60.0], [900.0, 420.0]),
+            mk_panel("p-zeta-1", "ws-z", "scroll", 1, [940.0, 60.0], [420.0, 600.0]),
+            mk_panel("p-alpha-b", "ws-a", "bash-input", 0, [20.0, 860.0], [700.0, 360.0]),
+            mk_panel("p-alpha-a", "ws-a", "pager", 1, [740.0, 860.0], [600.0, 360.0]),
+        ],
+    };
+    send_payload(&mut ws_node, EnvelopePayload::NodePublish(publish1));
+
+    let sum1 = recv_board_summary(&mut ws_view, |b| b.workspaces.len() == 4 && b.panels.len() == 4);
+    let ws_names: Vec<&str> = sum1.workspaces.iter().map(|w| w.name.as_str()).collect();
+    assert_eq!(ws_names, vec!["Zeta", "Alpha", "Mike", "Empty"]);
+    let zeta_panels: Vec<&str> = sum1
+        .panels
+        .iter()
+        .filter(|p| p.workspace_id == "ws-z")
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(zeta_panels, vec!["colors", "scroll"]);
+    let alpha_panels: Vec<&str> = sum1
+        .panels
+        .iter()
+        .filter(|p| p.workspace_id == "ws-a")
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(alpha_panels, vec!["bash-input", "pager"]);
+
+    // Reorder workspaces and panels, and close a panel while keeping its workspace.
+    let publish2 = NodePublish {
+        node_id: "rig-home".into(),
+        catalog_rev: 2,
+        workspaces: vec![
+            mk_ws("ws-m", "Mike", 0, [1_500.0, 0.0]),
+            mk_ws("ws-z", "Zeta", 1, [0.0, 0.0]),
+            mk_ws("ws-a", "Alpha", 2, [0.0, 800.0]),
+        ],
+        panels: vec![
+            mk_panel("p-zeta-1", "ws-z", "scroll", 0, [20.0, 60.0], [420.0, 600.0]),
+            mk_panel("p-zeta-2", "ws-z", "colors", 1, [460.0, 60.0], [900.0, 420.0]),
+        ],
+    };
+    send_payload(&mut ws_node, EnvelopePayload::NodePublish(publish2));
+
+    let sum2 = recv_board_summary(&mut ws_view, |b| b.workspaces.len() == 3 && b.panels.len() == 2);
+    let ws_names2: Vec<&str> = sum2.workspaces.iter().map(|w| w.name.as_str()).collect();
+    assert_eq!(ws_names2, vec!["Mike", "Zeta", "Alpha"]);
+    let zeta_panels2: Vec<&str> = sum2.panels.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(zeta_panels2, vec!["scroll", "colors"]);
+}
+
+#[test]
+fn hub_migrates_legacy_sqlite_schema_without_sort_order_idempotently() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db_path = tmp.path().join("legacy-hub.sqlite");
+
+    // Seed a pre-migration database whose workspaces and panels tables lack sort_order.
+    {
+        let conn = Connection::open(&db_path).expect("open raw sqlite");
+        conn.execute_batch(
+            "CREATE TABLE hub_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE devices (device_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, role INTEGER NOT NULL, token_sha256 BLOB NOT NULL, node_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, revoked_at_ms INTEGER);
+             CREATE TABLE pairing_codes (code_id TEXT PRIMARY KEY, code_sha256 BLOB NOT NULL, role INTEGER NOT NULL, node_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, redeemed_at_ms INTEGER, redeemed_device_id TEXT);
+             CREATE TABLE nodes (node_id TEXT PRIMARY KEY, owner_device_id TEXT NOT NULL, display_name TEXT NOT NULL, color_idx INTEGER NOT NULL, online INTEGER NOT NULL, last_seen_ms INTEGER NOT NULL, catalog_rev INTEGER NOT NULL);
+             CREATE TABLE workspaces (node_id TEXT NOT NULL, workspace_id TEXT NOT NULL, proto BLOB NOT NULL, PRIMARY KEY (node_id, workspace_id));
+             CREATE TABLE panels (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, workspace_id TEXT NOT NULL, proto BLOB NOT NULL, PRIMARY KEY (node_id, panel_id));
+             INSERT INTO hub_meta VALUES ('store_id', 'store-legacy'), ('board_rev', '5');
+             INSERT INTO nodes VALUES ('rig-home', 'dev-home', 'Home', 0, 1, 1000, 1);",
+        )
+        .expect("seed legacy schema");
+        let legacy_ws = mk_ws("ws-legacy", "Legacy", 0, [10.0, 20.0]);
+        let legacy_panel = mk_panel("p-legacy", "ws-legacy", "shell", 0, [15.0, 40.0], [500.0, 300.0]);
+        conn.execute(
+            "INSERT INTO workspaces (node_id, workspace_id, proto) VALUES (?1, ?2, ?3)",
+            params!["rig-home", "ws-legacy", legacy_ws.encode_to_vec()],
+        )
+        .expect("insert legacy ws");
+        conn.execute(
+            "INSERT INTO panels (node_id, panel_id, workspace_id, proto) VALUES (?1, ?2, ?3, ?4)",
+            params!["rig-home", "p-legacy", "ws-legacy", legacy_panel.encode_to_vec()],
+        )
+        .expect("insert legacy panel");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600)).expect("chmod 0600");
+    }
+
+    // Opening twice proves migration is idempotent and preserves legacy rows.
+    let store1 = HubStore::open(&db_path).expect("open migrated store first time");
+    let sum1 = store1.board_summary().expect("board summary after migration");
+    assert_eq!(sum1.store_id, "store-legacy");
+    assert_eq!(sum1.workspaces.len(), 1);
+    assert_eq!(sum1.workspaces[0].name, "Legacy");
+    assert_eq!(sum1.panels.len(), 1);
+    assert_eq!(sum1.panels[0].name, "shell");
+    drop(store1);
+
+    let store2 = HubStore::open(&db_path).expect("open migrated store second time");
+    let sum2 = store2.board_summary().expect("board summary second open");
+    assert_eq!(sum2.workspaces.len(), 1);
+    assert_eq!(sum2.panels.len(), 1);
+}
