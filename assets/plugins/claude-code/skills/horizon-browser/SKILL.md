@@ -440,14 +440,23 @@ is refused with `invalid_input`, and the message names the point and the size of
 the viewport. A point click is one trusted press and release for each click.
 
 On a page that a browser host on another machine serves, an unmodified left
-click of the person in the panel crosses as one click at its point, and a drag
-does not cross: the release of a drag clicks where the pointer let go, and a
-release outside the page clicks nothing. A double click of the person crosses as
-two single clicks, a modified left click is refused with
-`remote_host_modified_click_unsupported`, and a click of another mouse button is
-refused with `remote_host_button_unsupported`. A page that needs a drag, a
-modified click, a right click or a real double click needs the display of that
-machine in a device panel.
+click of the person in the panel crosses as one click at its point — except on
+a visible `<input type="file">`, which is intercepted to open Horizon's local
+file chooser modal instead of sending `browser_act` `click`. The panel toolbar
+also offers an **Upload** button that queries `input[type=file]` (including
+hidden/styled inputs) and opens the same local file chooser modal. Confirmed
+files (regular files only, up to 32 files and 512 MiB per file and total,
+respecting `multiple` and non-truncated `accept` policies) are streamed over
+SSH into a private `0700` staging directory under the remote runtime root,
+attached with `browser_act` `set_files`, and removed immediately after the call
+completes. Dropping files directly onto the page (`DropFiles`) remains refused
+with `remote_host_command_unsupported`. A drag does not cross: the release of a
+drag clicks where the pointer let go, and a release outside the page clicks
+nothing. A double click of the person crosses as two single clicks, a modified
+left click is refused with `remote_host_modified_click_unsupported`, and a
+click of another mouse button is refused with `remote_host_button_unsupported`.
+A page that needs a drag, a modified click, a right click or a real double
+click needs the display of that machine in a device panel.
 
 For keyboard checks, `press` sends trusted key presses to the element that has
 focus: `key` is a named key (`Tab`, `Enter`, `Escape`, `Space`, `Backspace`,
