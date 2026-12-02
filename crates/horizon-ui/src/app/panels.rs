@@ -539,6 +539,9 @@ impl HorizonApp {
                     .find(|(workspace_id, _)| *workspace_id == panel.workspace_id)
                     .map(|(_, color)| *color);
 
+                let (history_size, scrollback_limit) =
+                    terminal.map_or((0, 0), horizon_core::Terminal::history_meter_counts);
+
                 Some(PanelSnapshot {
                     screen_rect: geometry.screen_rect,
                     terminal_body_screen_rect: geometry.terminal_body_screen_rect,
@@ -547,8 +550,8 @@ impl HorizonApp {
                     current_workspace_id: panel.workspace_id,
                     kind: panel.kind,
                     agent_status: panel.agent_status(),
-                    history_size: terminal.map_or(0, horizon_core::Terminal::history_size),
-                    scrollback_limit: terminal.map_or(0, horizon_core::Terminal::scrollback_limit),
+                    history_size,
+                    scrollback_limit,
                     workspace_accent,
                     is_focused: self.board.focused == Some(panel_id),
                     is_renaming: self.renaming_panel == Some(panel_id),

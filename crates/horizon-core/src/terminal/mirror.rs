@@ -1,5 +1,5 @@
 use std::io::Write as _;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, mpsc};
 
 use alacritty_terminal::grid::{Dimensions as _, Scroll};
@@ -11,7 +11,7 @@ use horizon_sync_protocol::{MAX_SYNC_SCROLLBACK_LINES, MAX_TERMINAL_COLS, MAX_TE
 use super::{OutputWakeState, PendingClipboard, RuntimeTitle, Terminal, TerminalDimensions, TerminalEventProxy};
 
 const MODE_RESET: &[u8] =
-    b"\x1b[?1l\x1b>\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?1049l\x1b[0m\x1b[?7l";
+    b"\x1b[?1l\x1b>\x1b[?6l\x1b[r\x1b(B\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?1049l\x1b[0m\x1b[?7l";
 
 type TermArc = Arc<FairMutex<Term<TerminalEventProxy>>>;
 type WakeArc = Arc<OutputWakeState>;
@@ -19,8 +19,63 @@ type MirrorStamp = ([u64; 5], u16, u16);
 type MirrorMeta = (u16, u16, bool, bool);
 type SinkLock = Mutex<Option<SyncMirrorInputSink>>;
 pub type SyncMirrorInputSink = Arc<dyn Fn(&[u8]) + Send + Sync>;
-pub(crate) struct SyncMirrorShared(TermArc, WakeArc, Mutex<MirrorStamp>, Mutex<MirrorMeta>, SinkLock);
 pub(crate) type WeakMirrorHandle = Weak<SyncMirrorShared>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct MirrorHistoryMeta {
+    live_epoch: u64,
+    live_tail: u64,
+    summary_epoch: u64,
+    summary_history_lines: u64,
+    scrollback_limit: Option<usize>,
+}
+
+impl MirrorHistoryMeta {
+    fn effective_limit(self, fallback_limit: usize) -> usize {
+        self.scrollback_limit
+            .unwrap_or(fallback_limit)
+            .clamp(1, MAX_SYNC_SCROLLBACK_LINES)
+    }
+
+    fn effective_counts(self, local_history: usize, fallback_limit: usize) -> (usize, usize) {
+        let limit = self.effective_limit(fallback_limit);
+        let summary_hist = usize::try_from(self.summary_history_lines).unwrap_or(usize::MAX);
+        let remote_hist = if self.live_epoch > 0 {
+            let live_hist = usize::try_from(self.live_tail).unwrap_or(usize::MAX);
+            match self.summary_epoch.cmp(&self.live_epoch) {
+                std::cmp::Ordering::Greater => summary_hist,
+                std::cmp::Ordering::Equal => live_hist.max(summary_hist),
+                std::cmp::Ordering::Less => live_hist,
+            }
+        } else if self.summary_history_lines > 0 {
+            summary_hist
+        } else {
+            local_history
+        };
+        (remote_hist.max(local_history).min(limit), limit)
+    }
+}
+
+pub(crate) struct SyncMirrorShared {
+    term: TermArc,
+    output_wake: WakeArc,
+    applied: Mutex<MirrorStamp>,
+    meta: Mutex<MirrorMeta>,
+    history: Mutex<MirrorHistoryMeta>,
+    dims: AtomicU32,
+    revision: AtomicU64,
+    input_sink: SinkLock,
+}
+
+fn pack_dims(rows: u16, cols: u16) -> u32 {
+    (u32::from(rows) << 16) | u32::from(cols)
+}
+
+fn unpack_dims(packed: u32) -> (u16, u16) {
+    let rows = u16::try_from((packed >> 16) & 0xffff).unwrap_or(24);
+    let cols = u16::try_from(packed & 0xffff).unwrap_or(80);
+    (rows, cols)
+}
 
 fn lock_unpoison<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -40,8 +95,8 @@ impl SyncMirrorHandle {
 
     #[must_use]
     pub fn apply_mirror_state(&self, state: &PanelMirrorState) -> bool {
-        let mut applied = lock_unpoison(&self.0.2);
-        let m0 = *lock_unpoison(&self.0.3);
+        let mut applied = lock_unpoison(&self.0.applied);
+        let m0 = *lock_unpoison(&self.0.meta);
         let (r_in, c_in) = state
             .screen()
             .map_or((u32::from(m0.0), u32::from(m0.1)), |s| (s.rows, s.cols));
@@ -59,7 +114,7 @@ impl SyncMirrorHandle {
         let screen_only = prev.0[0] > 0 && (&prev.0[..4], prev.1, prev.2) == (&next.0[..4], rows, cols);
         let vt_bytes = build_mirror_vt_bytes(state, rows, cols, screen_only);
         {
-            let mut term = self.0.0.lock();
+            let mut term = self.0.term.lock();
             let prev_off = term.grid().display_offset();
             if term.grid().screen_lines() != usize::from(rows) || term.grid().columns() != usize::from(cols) {
                 term.resize(TerminalDimensions::new(rows, cols));
@@ -74,30 +129,62 @@ impl SyncMirrorHandle {
                     term.scroll_display(Scroll::Delta(delta));
                 }
             }
+            self.0.dims.store(pack_dims(rows, cols), Ordering::Release);
+            self.0.revision.fetch_add(1, Ordering::AcqRel);
+        }
+        {
+            let mut history = lock_unpoison(&self.0.history);
+            (history.live_epoch, history.live_tail) = (ep, tail);
         }
         *applied = next;
-        let mut m = lock_unpoison(&self.0.3);
+        let mut m = lock_unpoison(&self.0.meta);
         (m.0, m.1, m.3) = (rows, cols, true);
         drop(m);
-        self.0.1.wake_on_event();
+        self.0.output_wake.wake_on_event();
         true
     }
 
+    pub fn set_remote_history(&self, epoch: u64, history_lines: u64, scrollback_limit: u32) {
+        let mut history = lock_unpoison(&self.0.history);
+        let prev = *history;
+        if scrollback_limit > 0 {
+            let lim = usize::try_from(scrollback_limit)
+                .unwrap_or(MAX_SYNC_SCROLLBACK_LINES)
+                .clamp(1, MAX_SYNC_SCROLLBACK_LINES);
+            history.scrollback_limit = Some(lim);
+        }
+        if epoch > 0 && epoch >= history.summary_epoch {
+            history.summary_epoch = epoch;
+            history.summary_history_lines = history_lines;
+        } else if epoch == 0 && history.summary_epoch == 0 {
+            history.summary_history_lines = history_lines;
+        }
+        let changed = *history != prev;
+        drop(history);
+        if changed {
+            lock_unpoison(&self.0.meta).3 = true;
+            self.0.output_wake.wake_on_event();
+        }
+    }
+
     pub fn set_exited(&self, exited: bool) {
-        let mut m = lock_unpoison(&self.0.3);
+        let mut m = lock_unpoison(&self.0.meta);
         if std::mem::replace(&mut m.2, exited) != exited {
             m.3 = true;
             drop(m);
-            self.0.1.wake_on_event();
+            self.0.output_wake.wake_on_event();
         }
     }
 
     pub fn set_input_sink(&self, sink: Option<SyncMirrorInputSink>) {
-        *lock_unpoison(&self.0.4) = sink;
+        *lock_unpoison(&self.0.input_sink) = sink;
     }
 
     pub(super) fn forward_input(&self, bytes: &[u8]) {
-        if let Some(cb) = (!bytes.is_empty()).then(|| lock_unpoison(&self.0.4).clone()).flatten() {
+        if let Some(cb) = (!bytes.is_empty())
+            .then(|| lock_unpoison(&self.0.input_sink).clone())
+            .flatten()
+        {
             cb(bytes);
         }
     }
@@ -119,8 +206,19 @@ impl Terminal {
         let dims = TerminalDimensions::new(rows, cols);
         let proxy = TerminalEventProxy::exit_only(event_tx, Arc::clone(&output_wake));
         let term = Arc::new(FairMutex::new(Term::new(cfg, &dims, proxy)));
-        let (st, meta) = (Mutex::new(([0; 5], 0, 0)), Mutex::new((rows, cols, false, false)));
-        let sh = SyncMirrorShared(Arc::clone(&term), Arc::clone(&output_wake), st, meta, Mutex::new(None));
+        let sh = SyncMirrorShared {
+            term: Arc::clone(&term),
+            output_wake: Arc::clone(&output_wake),
+            applied: Mutex::new(([0; 5], 0, 0)),
+            meta: Mutex::new((rows, cols, false, false)),
+            history: Mutex::new(MirrorHistoryMeta {
+                scrollback_limit: Some(scrollback_limit),
+                ..MirrorHistoryMeta::default()
+            }),
+            dims: AtomicU32::new(pack_dims(rows, cols)),
+            revision: AtomicU64::new(0),
+            input_sink: Mutex::new(None),
+        };
         let handle = SyncMirrorHandle(Arc::new(sh));
         let terminal = Self {
             work_continuation: crate::agent_work::WorkContinuation::default(),
@@ -156,11 +254,45 @@ impl Terminal {
         self.sync_mirror.is_some()
     }
 
+    /// Live `(rows, cols)` of a mirror terminal's underlying grid, updated atomically with grid resizes.
+    #[must_use]
+    pub fn mirror_dimensions(&self) -> Option<(u16, u16)> {
+        self.sync_mirror
+            .as_ref()
+            .map(|mirror| unpack_dims(mirror.0.dims.load(Ordering::Acquire)))
+    }
+
+    /// Monotonic revision bumped inside the mirror grid lock whenever a new mirror state is applied.
+    #[must_use]
+    pub fn mirror_revision(&self) -> u64 {
+        self.sync_mirror
+            .as_ref()
+            .map_or(0, |mirror| mirror.0.revision.load(Ordering::Acquire))
+    }
+
+    /// `(history_lines, scrollback_limit)` for the panel titlebar history meter.
+    ///
+    /// Mirrors report the source terminal's scrollback count and limit even when
+    /// only a recent scrollback page is currently hydrated in the local grid.
+    #[must_use]
+    pub fn history_meter_counts(&self) -> (usize, usize) {
+        let local_history = self.history_size();
+        match &self.sync_mirror {
+            Some(mirror) => lock_unpoison(&mirror.0.history).effective_counts(local_history, self.scrollback_limit),
+            None => (local_history, self.scrollback_limit),
+        }
+    }
+
     pub(super) fn sync_mirror_events(&mut self) -> bool {
         let Some(mirror) = &self.sync_mirror else { return false };
-        let mut m = lock_unpoison(&mirror.0.3);
+        let mut m = lock_unpoison(&mirror.0.meta);
         (self.rows, self.cols, self.child_exited) = (m.0, m.1, m.2);
-        std::mem::take(&mut m.3)
+        let dirty = std::mem::take(&mut m.3);
+        drop(m);
+        if let Some(limit) = lock_unpoison(&mirror.0.history).scrollback_limit {
+            self.scrollback_limit = limit;
+        }
+        dirty
     }
 }
 
@@ -201,7 +333,11 @@ fn build_mirror_vt_bytes(state: &PanelMirrorState, rows: u16, cols: u16, screen_
 #[cfg(test)]
 mod tests {
     use super::*;
-    use horizon_sync_protocol::{LineLogBatch, ScreenSnapshot};
+    use crate::terminal::GridScrollTracker;
+    use alacritty_terminal::index::{Column, Line};
+    use horizon_sync_protocol::{
+        EnvelopePayload, LineLogBatch, ScreenSnapshot, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope,
+    };
 
     #[test]
     fn screen_only_updates_clear_viewport_without_growing_history() {
@@ -221,5 +357,119 @@ mod tests {
         }
         let txt = tm.full_text_lines(20).0.join("\n");
         assert!(txt.contains("s0") && txt.contains("live-3") && !txt.contains("old-1") && !txt.contains("wide-"));
+    }
+
+    #[test]
+    fn rapid_carriage_return_ticker_updates_leave_no_stray_characters_at_cursor() {
+        let (src, _src_h) = Terminal::spawn_synced_mirror(10, 48, 256);
+        let src_handle = src.sync_handle();
+        let (mut mirror, mirror_handle) = Terminal::spawn_synced_mirror(10, 48, 256);
+        let mut tracker = GridScrollTracker::default();
+        let mut sent = (0u64, 0u64, 0u64);
+        let mut state = PanelMirrorState::new("rig-home", "ticker");
+        let mut src_parser = ansi::Processor::<ansi::StdSyncHandler>::default();
+        let mut prev_rev = mirror.mirror_revision();
+
+        for tick in 1..=85u32 {
+            let expected = format!("tick {tick:05}");
+            let payload = format!("\r{expected}");
+            {
+                let mut term = src.term.lock();
+                src_parser.advance(&mut *term, payload.as_bytes());
+            }
+            let (batches, next_line, snap_opt) = src_handle.export_step("rig-home", "ticker", &mut tracker, sent);
+            for batch in batches {
+                let wire = encode_envelope(&SyncEnvelope {
+                    payload: Some(EnvelopePayload::LineLogBatch(batch)),
+                })
+                .expect("encode batch");
+                let EnvelopePayload::LineLogBatch(clean) = decode_and_sanitize_envelope(&wire)
+                    .expect("decode batch")
+                    .payload
+                    .expect("payload")
+                else {
+                    panic!("expected LineLogBatch");
+                };
+                let _ = state.apply_line_log_batch(&clean);
+            }
+            let snap = snap_opt.expect("ticker update must produce screen snapshot");
+            let snap_rev = snap.screen_rev;
+            let wire = encode_envelope(&SyncEnvelope {
+                payload: Some(EnvelopePayload::ScreenSnapshot(snap)),
+            })
+            .expect("encode snapshot");
+            let EnvelopePayload::ScreenSnapshot(clean) = decode_and_sanitize_envelope(&wire)
+                .expect("decode snapshot")
+                .payload
+                .expect("payload")
+            else {
+                panic!("expected ScreenSnapshot");
+            };
+            sent = (tracker.epoch, next_line, snap_rev);
+            let _ = state.apply_screen_snapshot(&clean);
+            assert!(mirror_handle.apply_mirror_state(&state));
+            let _ = mirror.process_events();
+
+            let rev = mirror.mirror_revision();
+            assert!(rev > prev_rev, "mirror revision must bump on tick {tick}");
+            prev_rev = rev;
+
+            assert_eq!(mirror.viewport_text(), vec![expected.clone()]);
+            assert_eq!(mirror.full_text_lines(20).0, vec![expected.clone()]);
+            let rows = mirror.screen_rows();
+            assert_eq!(rows[0].0, expected);
+            assert!(rows.iter().skip(1).all(|(line, _)| line.is_empty()));
+            let guard = mirror.term.lock();
+            assert_eq!(guard.grid().cursor.point.line, Line(0));
+            assert_eq!(guard.grid().cursor.point.column, Column(expected.len()));
+            assert_eq!(guard.grid()[Line(0)][Column(expected.len())].c, ' ');
+        }
+    }
+
+    #[test]
+    fn mirror_history_meter_tracks_source_lines_and_scrollback_limit() {
+        let (mut mirror, handle) = Terminal::spawn_synced_mirror(24, 80, 24_000);
+        assert_eq!(mirror.scrollback_limit(), 24_000);
+        assert_eq!(mirror.history_meter_counts(), (0, 24_000));
+
+        handle.set_remote_history(1, 2_968, 24_000);
+        let _ = mirror.process_events();
+        assert_eq!(mirror.history_meter_counts(), (2_968, 24_000));
+
+        // Partial catch-up loads only 256 local scrollback lines while live tail is 2_968.
+        let mut st = PanelMirrorState::new("n", "scroll");
+        let lines: Vec<String> = (2_712..2_968).map(|i| format!("scroll-line-{i:04}")).collect();
+        let mut lb = LineLogBatch::default();
+        (lb.node_id, lb.panel_id, lb.epoch) = ("n".into(), "scroll".into(), 1);
+        (lb.base_line_no, lb.start_line_no, lb.lines) = (2_712, 2_712, lines);
+        let _ = st.apply_line_log_batch(&lb);
+        let mut sc = ScreenSnapshot::default();
+        (sc.node_id, sc.panel_id, sc.epoch, sc.screen_rev) = ("n".into(), "scroll".into(), 1, 1);
+        (sc.base_line_no, sc.tail_line_no, sc.rows, sc.cols) = (2_712, 2_968, 24, 80);
+        sc.lines = vec!["SCROLL-DONE".into()];
+        let _ = st.apply_screen_snapshot(&sc);
+        assert!(handle.apply_mirror_state(&st));
+        let _ = mirror.process_events();
+
+        // Local grid holds the hydrated 256-line window for paging, while the meter matches the source.
+        assert_eq!(mirror.history_size(), 256);
+        assert_eq!(mirror.history_meter_counts(), (2_968, 24_000));
+
+        // Additional lines past the panel's scrollback limit clamp to the source limit.
+        handle.set_remote_history(1, 50_000, 1_500);
+        let _ = mirror.process_events();
+        assert_eq!(mirror.scrollback_limit(), 1_500);
+        assert_eq!(mirror.history_meter_counts(), (1_500, 1_500));
+
+        // Epoch rollover (e.g. `clear`) resets live meter history to the new epoch's count.
+        let mut st2 = PanelMirrorState::new("n", "scroll");
+        let mut sc2 = ScreenSnapshot::default();
+        (sc2.node_id, sc2.panel_id, sc2.epoch, sc2.screen_rev) = ("n".into(), "scroll".into(), 2, 1);
+        (sc2.base_line_no, sc2.tail_line_no, sc2.rows, sc2.cols) = (0, 0, 24, 80);
+        sc2.lines = vec!["after-clear".into()];
+        let _ = st2.apply_screen_snapshot(&sc2);
+        assert!(handle.apply_mirror_state(&st2));
+        let _ = mirror.process_events();
+        assert_eq!(mirror.history_meter_counts(), (0, 1_500));
     }
 }

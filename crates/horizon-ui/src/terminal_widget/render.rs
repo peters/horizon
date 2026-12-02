@@ -32,11 +32,13 @@ struct GridCacheKey {
     rect_height_bits: u32,
     char_width_bits: u32,
     line_height_bits: u32,
+    font_size_bits: u32,
     display_offset: usize,
+    mirror_revision: u64,
 }
 
 impl GridCacheKey {
-    fn new(rect: Rect, display_offset: usize, metrics: &GridMetrics) -> Self {
+    fn new(rect: Rect, display_offset: usize, metrics: &GridMetrics, mirror_revision: u64) -> Self {
         Self {
             rect_min_x_bits: rect.min.x.to_bits(),
             rect_min_y_bits: rect.min.y.to_bits(),
@@ -44,7 +46,9 @@ impl GridCacheKey {
             rect_height_bits: rect.height().to_bits(),
             char_width_bits: metrics.char_width.to_bits(),
             line_height_bits: metrics.line_height.to_bits(),
+            font_size_bits: metrics.font_id.size.to_bits(),
             display_offset,
+            mirror_revision,
         }
     }
 }
@@ -70,11 +74,12 @@ pub(super) fn render_grid(
     rect: Rect,
     content: RenderableContent<'_>,
     metrics: &GridMetrics,
+    mirror_revision: u64,
     grid_cache: Option<&mut TerminalGridCache>,
     allow_grid_cache: bool,
 ) {
     let painter = ui.painter_at(rect);
-    let key = GridCacheKey::new(rect, content.display_offset, metrics);
+    let key = GridCacheKey::new(rect, content.display_offset, metrics, mirror_revision);
     let has_selection = content.selection.is_some();
 
     if let Some(grid_cache) = grid_cache {
@@ -224,10 +229,11 @@ pub(super) fn render_cursor(
     let y = rect.min.y + usize_to_f32(point.line) * metrics.line_height;
     let cursor_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(metrics.char_width, metrics.line_height));
     let painter = ui.painter_at(rect);
-    let stroke = egui::Stroke::new(1.2_f32, theme::CURSOR().gamma_multiply(0.82));
+    let stroke_width = (metrics.char_width * 0.35).clamp(0.5, 1.2);
+    let stroke = egui::Stroke::new(stroke_width, theme::CURSOR().gamma_multiply(0.82));
 
     if !has_focus {
-        painter.rect_stroke(cursor_rect, CornerRadius::same(1), stroke, StrokeKind::Outside);
+        painter.rect_stroke(cursor_rect, CornerRadius::same(1), stroke, StrokeKind::Inside);
         return;
     }
 
@@ -247,7 +253,7 @@ pub(super) fn render_cursor(
             painter.rect_filled(beam, CornerRadius::same(1), theme::CURSOR().gamma_multiply(0.9));
         }
         CursorShape::HollowBlock => {
-            painter.rect_stroke(cursor_rect, CornerRadius::same(1), stroke, StrokeKind::Outside);
+            painter.rect_stroke(cursor_rect, CornerRadius::same(1), stroke, StrokeKind::Inside);
         }
         CursorShape::Hidden => {}
     }
@@ -525,10 +531,11 @@ mod tests {
         term
     }
 
-    fn render_grid_pass(
+    fn render_grid_pass_with_revision(
         ctx: &egui::Context,
         term: &mut Term<NoopProxy>,
         metrics: &GridMetrics,
+        mirror_revision: u64,
         cache: &mut TerminalGridCache,
         allow_grid_cache: bool,
     ) {
@@ -541,12 +548,23 @@ mod tests {
                         rect,
                         term.renderable_content(),
                         metrics,
+                        mirror_revision,
                         Some(cache),
                         allow_grid_cache,
                     );
                 });
             })
             .discard_textures();
+    }
+
+    fn render_grid_pass(
+        ctx: &egui::Context,
+        term: &mut Term<NoopProxy>,
+        metrics: &GridMetrics,
+        cache: &mut TerminalGridCache,
+        allow_grid_cache: bool,
+    ) {
+        render_grid_pass_with_revision(ctx, term, metrics, 0, cache, allow_grid_cache);
     }
 
     #[test]
@@ -636,5 +654,37 @@ mod tests {
         assert_eq!(bg, theme::PANEL_BG());
         assert_eq!(fg, expected);
         assert_eq!(fg.a(), u8::MAX);
+    }
+
+    #[test]
+    fn grid_cache_invalidates_when_mirror_revision_or_font_size_changes() {
+        let ctx = egui::Context::default();
+        let mut term = test_term_with_text("tick 00001");
+        let metrics = GridMetrics {
+            char_width: 8.0,
+            line_height: 16.0,
+            font_id: FontId::monospace(13.0),
+        };
+        let mut cache = TerminalGridCache::default();
+
+        render_grid_pass_with_revision(&ctx, &mut term, &metrics, 1, &mut cache, true);
+        assert_eq!(cache.rebuilds, 1);
+
+        // Same mirror revision reuses cached shapes.
+        render_grid_pass_with_revision(&ctx, &mut term, &metrics, 1, &mut cache, true);
+        assert_eq!(cache.rebuilds, 1);
+
+        // New mirror revision forces rebuild even when allow_grid_cache is true.
+        render_grid_pass_with_revision(&ctx, &mut term, &metrics, 2, &mut cache, true);
+        assert_eq!(cache.rebuilds, 2);
+
+        // Scaled font size forces rebuild.
+        let scaled = GridMetrics {
+            char_width: 8.0,
+            line_height: 16.0,
+            font_id: FontId::monospace(6.5),
+        };
+        render_grid_pass_with_revision(&ctx, &mut term, &scaled, 2, &mut cache, true);
+        assert_eq!(cache.rebuilds, 3);
     }
 }

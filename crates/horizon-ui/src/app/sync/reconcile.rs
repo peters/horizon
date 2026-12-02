@@ -439,7 +439,14 @@ fn build_mirror_content(
         sub.attach_browser_mirror(&ps.node_id, &ps.panel_id, &handle);
         PanelContent::Browser(Box::new(state))
     } else if Config::sync_panel_supports_terminal_mirror(ps.kind) {
-        let (term, handle) = horizon_core::Terminal::spawn_synced_mirror(24, 80, PANEL_SCROLLBACK_LIMIT);
+        let init_rows = u16::try_from(ps.rows).ok().filter(|&r| r > 0).unwrap_or(24);
+        let init_cols = u16::try_from(ps.cols).ok().filter(|&c| c >= 2).unwrap_or(80);
+        let sb_limit = usize::try_from(ps.scrollback_limit)
+            .ok()
+            .filter(|&lim| lim > 0)
+            .unwrap_or(PANEL_SCROLLBACK_LIMIT);
+        let (term, handle) = horizon_core::Terminal::spawn_synced_mirror(init_rows, init_cols, sb_limit);
+        handle.set_remote_history(ps.epoch, ps.history_lines, ps.scrollback_limit);
         term.attach_output_wake(w);
         sub.attach_mirror(&ps.node_id, &ps.panel_id, &handle);
         PanelContent::Terminal(term)

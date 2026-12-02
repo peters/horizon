@@ -877,3 +877,43 @@ fn sync_toolbar_and_popover_surface_refused_connection_errors() {
     assert!(app.sync.active_error().is_some());
     app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
 }
+
+#[test]
+fn synced_terminal_mirror_uses_summary_dimensions_and_scrollback_meter() {
+    let (tmp, mut app) = test_app();
+    attach_stub_subscriber(&mut app, &tmp, "d4");
+
+    let mut rp = mk_panel(
+        ("studio", "w1", "wide-term"),
+        "wide",
+        SyncPanelKind::Shell,
+        0,
+        ([20.0, 60.0], [520.0, 340.0]),
+    );
+    (rp.rows, rp.cols, rp.epoch) = (71, 273, 1);
+    (rp.scrollback_limit, rp.history_lines) = (24_000, 2_968);
+    let sum = SyncBoardSummary {
+        store_id: "s1".into(),
+        board_rev: 1,
+        nodes: vec![mk_node("studio", "Studio", true)],
+        workspaces: vec![mk_ws("studio", "w1", "Build", 0, [0.0, 0.0], 0)],
+        panels: vec![rp],
+    };
+    let wake = app.output_wake.clone();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+
+    let pid = app
+        .sync
+        .panels
+        .get(&("studio".into(), "wide-term".into()))
+        .expect("mirror panel")
+        .0;
+    let term = app.board.panel(pid).expect("panel").terminal().expect("terminal");
+    assert!(term.is_synced_mirror());
+    assert_eq!((term.rows(), term.cols()), (71, 273));
+    assert_eq!(term.history_meter_counts(), (2_968, 24_000));
+
+    app.board.panel_mut(pid).expect("panel").resize(17, 61, 8, 16);
+    let term = app.board.panel(pid).expect("panel").terminal().expect("terminal");
+    assert_eq!((term.rows(), term.cols()), (71, 273));
+}

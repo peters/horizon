@@ -194,11 +194,19 @@ impl SyncSubscriber {
         let mut st = self.0.lock();
         let key = (node_id.to_string(), panel_id.to_string());
         let exited = st.core.3.as_ref().is_some_and(|b| panel_state(b, node_id, panel_id).1);
+        let history = st
+            .core
+            .3
+            .as_ref()
+            .and_then(|b| panel_history_meta(b, node_id, panel_id));
         let slot = st.attached.entry(key.clone()).or_default();
         slot.retain(|w| w.strong_count() > 0);
         slot.push(handle.downgrade());
         let snap = st.mirrors.get(&key).cloned();
         drop(st);
+        if let Some((ep, hist, lim)) = history {
+            handle.set_remote_history(ep, hist, lim);
+        }
         let _ = snap.as_ref().map(|m| handle.apply_mirror_state(m));
         handle.set_exited(exited);
     }
@@ -537,6 +545,13 @@ fn panel_state(b: &BoardSummary, nid: &str, pid: &str) -> (bool, bool) {
     (!known, known)
 }
 
+fn panel_history_meta(b: &BoardSummary, nid: &str, pid: &str) -> Option<(u64, u64, u32)> {
+    b.panels
+        .iter()
+        .find(|p| p.node_id == nid && p.panel_id == pid)
+        .map(|p| (p.epoch, p.history_lines, p.scrollback_limit))
+}
+
 fn apply_browser_frame(ctx: &mut SubRun<'_>, frame: &BrowserFrame) -> bool {
     let key = (frame.node_id.clone(), frame.panel_id.clone());
     let handles = {
@@ -576,7 +591,7 @@ fn live_browser_handles(slot: &mut Vec<WeakBrowserMirrorHandle>) -> Vec<SyncBrow
 }
 
 fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary: &BoardSummary) -> bool {
-    let (mut gone, mut exit_updates, mut browser_meta_updates) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut gone, mut mirror_updates, mut browser_meta_updates) = (Vec::new(), Vec::new(), Vec::new());
     {
         let mut st = sh.lock();
         st.mirrors.retain(|k, _| {
@@ -586,7 +601,8 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
         });
         for ((nid, pid), hs) in &mut st.attached {
             let ex = panel_state(summary, nid, pid).1;
-            exit_updates.extend(live_handles(hs).into_iter().map(|h| (h, ex)));
+            let hist = panel_history_meta(summary, nid, pid);
+            mirror_updates.extend(live_handles(hs).into_iter().map(|h| (h, ex, hist)));
         }
         st.attached.retain(|_, hs| !hs.is_empty());
         for ((nid, pid), hs) in &mut st.browser_mirrors {
@@ -607,7 +623,10 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
     let _ = cache
         .save_board_summary(summary, &gone)
         .inspect_err(|e| tracing::warn!("{e}"));
-    for (h, ex) in exit_updates {
+    for (h, ex, hist) in mirror_updates {
+        if let Some((ep, lines, lim)) = hist {
+            h.set_remote_history(ep, lines, lim);
+        }
         h.set_exited(ex);
     }
     for (h, m) in browser_meta_updates {

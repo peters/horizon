@@ -83,7 +83,9 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `sort_order` for that `node_id` and prunes rows and cached browser frames only
   for that `node_id`. `board_summary` sorts workspaces by
   `(node_id, sort_order, workspace_id)` and panels by
-  `(node_id, workspace_id, sort_order, panel_id)`.
+  `(node_id, workspace_id, sort_order, panel_id)`, updating `history_lines` from
+  `panel_logs` (`tail_line_no - base_line_no`) within `scrollback_limit` or
+  `MAX_SYNC_SCROLLBACK_LINES` (`24_000`).
 - **Browser frames stay RAM-only with bounded LRU storage, demand aggregation, and lower outbound priority.**
   `BrowserFrameCache` keeps at most one latest `BrowserFrame` per
   `(node_id, panel_id)` in memory under a global `MAX_BROWSER_HUB_FRAME_BYTES`
