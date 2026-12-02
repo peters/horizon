@@ -367,12 +367,12 @@ impl HorizonApp {
             let full = self.fullscreen_panel == Some(*id);
             let drawn =
                 self.board.panel(*id).is_some_and(|p| p.visible) && (full || root_rect.is_some() || det_rect.is_some());
-            let is_browser_mirror = self
-                .board
-                .panel(*id)
+            let panel = self.board.panel(*id);
+            let is_browser = panel.is_some_and(|p| p.kind == horizon_core::PanelKind::Browser || p.browser().is_some());
+            let is_browser_mirror = panel
                 .and_then(horizon_core::Panel::browser)
                 .is_some_and(horizon_core::browser::BrowserPanelState::is_sync_mirror);
-            if !is_browser_mirror {
+            if !is_browser {
                 vis_in.push(((nid.clone(), pid.clone()), drawn, *fresh));
             }
             if drawn {

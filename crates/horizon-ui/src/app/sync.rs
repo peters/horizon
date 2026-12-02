@@ -648,5 +648,60 @@ mod tests {
         app.panel_screen_rects.remove(&mir_id);
         app.sync_visible_and_paged_mirrors();
         assert!(app.sync.browser_watches.is_empty());
+        assert!(app.sync.visible.is_empty());
+    }
+
+    #[test]
+    fn mode_a_browser_panel_attaches_locally_and_stays_out_of_terminal_subscriptions() {
+        let (tmp, mut app) = test_app();
+        app.template_config.browser_host.ssh_target = Some("peters@browser-vm.invalid".into());
+        app.template_config.browser_host.profile = Some("work".into());
+        let u = "ws://127.0.0.1:9/sync";
+        let a = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
+        let s_cfg = SyncSubscriberConfig::new(u, a, tmp.path().join("c3.db"), "d3", "L", SyncDeviceRole::Full);
+        app.sync.pub_sub.1 = Some(SyncSubscriber::start(s_cfg).expect("sub"));
+
+        let (mut n, mut rw): (SyncNodeSummary, SyncWorkspaceSummary) = Default::default();
+        (n.node_id, n.display_name, n.online) = ("studio".into(), "Studio".into(), true);
+        (rw.node_id, rw.workspace_id, rw.name) = ("studio".into(), "w1".into(), "Web".into());
+        let mut rp = SyncPanelSummary::default();
+        (rp.node_id, rp.workspace_id, rp.panel_id) = ("studio".into(), "w1".into(), "br-mode-a".into());
+        rp.kind = horizon_core::sync::SyncPanelKind::Browser as i32;
+        rp.browser_meta = Some(horizon_core::sync::SyncBrowserPanelMeta {
+            url: "https://example.com/app".into(),
+            page_title: "App".into(),
+            loading: false,
+            viewport_width: 1_280,
+            viewport_height: 720,
+            can_go_back: false,
+            can_go_forward: false,
+            browser_host_ref: Some(horizon_core::sync::SyncBrowserHostRef {
+                ssh_target: "peters@browser-vm.invalid".into(),
+                profile: "work".into(),
+                page_id: "page-1".into(),
+            }),
+        });
+        let mut sum = SyncBoardSummary::default();
+        (sum.store_id, sum.board_rev, sum.nodes, sum.workspaces, sum.panels) =
+            ("s1".into(), 1, vec![n], vec![rw], vec![rp]);
+        let wake = app.output_wake.clone();
+        assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+        let pid = app
+            .sync
+            .panels
+            .get(&("studio".into(), "br-mode-a".into()))
+            .expect("mode a panel")
+            .0;
+        let panel = app.board.panel(pid).expect("panel");
+        assert!(panel.browser().is_some_and(BrowserPanelState::is_remote_host));
+        assert!(!panel.browser().is_some_and(BrowserPanelState::is_sync_mirror));
+
+        app.panel_screen_rects.insert(
+            pid,
+            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 496.0)),
+        );
+        app.sync_visible_and_paged_mirrors();
+        assert!(app.sync.visible.is_empty());
+        assert!(app.sync.browser_watches.is_empty());
     }
 }

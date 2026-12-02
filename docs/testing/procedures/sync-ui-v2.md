@@ -71,9 +71,9 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
    Result: Transient mirror panels render the live ANSI color output and live mirrored browser frames from `studio-box` and display the green `On studio-box` chip in their titlebar without spawning a local shell or local Chromium process. Mirrored browser panels hide the local engine picker, forward pointer, scroll, keyboard, and URL navigation actions to `studio-box`, and send zero `BrowserWatch` targets when scrolled off-screen.
 
-2. If the viewer configures a local `BrowserHostConfig` matching the published `BrowserHostRef` (`host_id`, `scheme`, `port`), inspect the reconciled panel.
+2. In the viewer's `browser_host` settings, set `ssh_target` and `profile` to the same values as the publisher's remote browser host (`BrowserHostRef`), then inspect the reconciled panel.
 
-   Result: Horizon attaches directly to that locally configured remote browser host instead of streaming frames through the hub, and falls back cleanly to a synced frame mirror when no local match exists.
+   Result: Horizon opens a page on that locally configured browser host over SSH without streaming frames through `horizon-hub`, shows no Sync mirror status, and keeps the panel out of terminal `SetSubscription` slots. When `ssh_target` or `profile` does not match, Horizon falls back to a synced frame mirror with no SSH connection.
 
 ### 6.4 `SYNC-UI-04` — Offline node transition and cached output retention
 

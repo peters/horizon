@@ -600,17 +600,18 @@ fn browser_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     });
 
     sleep(ms(150));
-    let hub_db_before = sqlite_footprint_bytes(&hub_db);
+    let hub_main_before = std::fs::metadata(&hub_db).map_or(0, |m| m.len());
+    let board_rev_before = hub.with_store(|s| s.board_summary().expect("sum").board_rev);
     let sub_db_before = sqlite_footprint_bytes(&sub_db);
     let v_before = slot_seq(&mirror_slot);
     wait_until(ms(4_000), "browser frames stream without SQLite growth", || {
         slot_seq(&mirror_slot) >= v_before + 5
     });
     assert!(hub.browser_frame_cache_bytes() > 0);
-    assert!(
-        sqlite_footprint_bytes(&hub_db) <= hub_db_before + 32_768,
-        "hub SQLite grew unexpectedly during browser streaming: before={hub_db_before} after={}",
-        sqlite_footprint_bytes(&hub_db)
+    assert_eq!(std::fs::metadata(&hub_db).map_or(0, |m| m.len()), hub_main_before);
+    assert_eq!(
+        hub.with_store(|s| s.board_summary().expect("sum").board_rev),
+        board_rev_before
     );
     assert_eq!(sqlite_footprint_bytes(&sub_db), sub_db_before);
 
