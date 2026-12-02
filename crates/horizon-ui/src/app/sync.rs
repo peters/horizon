@@ -14,7 +14,7 @@ use horizon_core::sync::{
     SyncBoardSummary, SyncBrowserWatchTarget, SyncDeviceRole, SyncPanelRef, SyncPublisher, SyncPublisherConfig,
     SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
 };
-use horizon_core::{Board, Config, PanelId, SyncConfig, WorkspaceId};
+use horizon_core::{Board, CanvasViewState, Config, PanelId, SyncConfig, WorkspaceId};
 use zeroize::Zeroizing;
 
 use self::ui::SyncDraft;
@@ -49,6 +49,17 @@ enum CtrlEvent {
     FallbackPublisherStarted(u64, Option<SyncPublisher>, Option<String>),
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct RemoteRestartAnchor {
+    pub node_id: String,
+    pub workspace_id: String,
+    pub local_ws_id: WorkspaceId,
+    pub workspace_name: String,
+    pub camera: CanvasViewState,
+    pub pending_restore: bool,
+    pub fallback_active: Option<WorkspaceId>,
+}
+
 #[derive(Default)]
 pub(super) struct SyncController {
     cfg_gen: (PathBuf, Option<u64>, u64),
@@ -64,6 +75,9 @@ pub(super) struct SyncController {
     panels: HashMap<PanelKey, MirrorEntry>,
     origins: HashMap<PanelId, OriginBadge>,
     dismissed: HashSet<PanelKey>,
+    dismissed_hydrated: bool,
+    remote_restart_anchor: Option<RemoteRestartAnchor>,
+    remembered_ws_positions: HashMap<PanelKey, [f32; 2]>,
     visible: Vec<SyncPanelRef>,
     browser_watches: Vec<SyncBrowserWatchTarget>,
     inputs: (Option<String>, HashSet<u64>),
@@ -108,6 +122,7 @@ impl SyncController {
         self.fallback_pub_dispatched = false;
         self.pending_identity_persist = None;
         (self.dismissed, self.visible, self.browser_watches) = Default::default();
+        self.dismissed_hydrated = false;
         let old = (self.pub_sub.0.take(), self.pub_sub.1.take());
         let (g, root, b_cfg) = (self.cfg_gen.2, self.cfg_gen.0.clone(), Box::new(cfg.clone()));
         self.flags[0] = self.send_op(Some(ctx), CtrlOp::Configure(g, old, root, b_cfg, pairing));
@@ -116,6 +131,10 @@ impl SyncController {
     fn dispatch_unpair(&mut self, board: &mut Board, ctx: &Context) {
         self.cfg_gen.2 = self.cfg_gen.2.wrapping_add(1);
         self.clear_mirrors(board);
+        self.dismissed.clear();
+        self.dismissed_hydrated = false;
+        self.remote_restart_anchor = None;
+        self.remembered_ws_positions.clear();
         (self.cached_summary, self.flags[1], self.flags[2]) = (None, false, false);
         self.fallback_pub_dispatched = false;
         self.pending_identity_persist = None;
@@ -146,15 +165,24 @@ impl SyncController {
     }
 
     pub(super) fn reap_closed(&mut self, board: &mut Board) -> bool {
-        let (mut changed, origins, dis) = (false, &mut self.origins, &mut self.dismissed);
+        let mut changed = false;
+        let mut newly_dismissed = Vec::new();
+        let (origins, dis) = (&mut self.origins, &mut self.dismissed);
         self.panels.retain(|k, &mut (pid, _, _)| {
             board.panel(pid).is_some() || {
                 origins.remove(&pid);
-                dis.insert(k.clone());
+                if dis.insert(k.clone()) {
+                    newly_dismissed.push(k.clone());
+                }
                 changed = true;
                 false
             }
         });
+        if let Some(sub) = &self.pub_sub.1 {
+            for (nid, pid) in &newly_dismissed {
+                let _ = sub.dismiss_panel(nid, pid);
+            }
+        }
         let prev_ws_len = self.ws_map.len();
         self.ws_map.retain(|_, &mut id| board.workspace(id).is_some());
         changed || self.ws_map.len() != prev_ws_len
@@ -168,6 +196,14 @@ impl SyncController {
                     for r in pair.1.as_ref().map(SyncSubscriber::input_records).unwrap_or_default() {
                         let _ = r.outcome.map(|_| self.inputs.1.insert(r.input_seq));
                     }
+                    self.dismissed = pair
+                        .1
+                        .as_ref()
+                        .map(SyncSubscriber::dismissed_panels)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .collect();
+                    self.dismissed_hydrated = true;
                     (self.flags[0], self.flags[1], self.status_error) = (false, has_tok, err);
                     (self.pub_sub, self.cursors.1) = (pair, None);
                     if let Some(id_pair) = pinned {
@@ -380,12 +416,17 @@ impl HorizonApp {
         if self.sync.session_key.as_ref() != Some(&s_key) {
             self.sync.session_key = Some(s_key);
             (self.sync.ws_map, self.sync.panels, self.sync.origins) = Default::default();
-            (
-                self.sync.dismissed,
-                self.sync.visible,
-                self.sync.browser_watches,
-                self.sync.cursors.2,
-            ) = Default::default();
+            self.sync.dismissed = self
+                .sync
+                .pub_sub
+                .1
+                .as_ref()
+                .map(SyncSubscriber::dismissed_panels)
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            self.sync.dismissed_hydrated = self.sync.pub_sub.1.is_some();
+            (self.sync.visible, self.sync.browser_watches, self.sync.cursors.2) = Default::default();
         }
         let fp = cfg.sync.fingerprint();
         if self.sync.cfg_gen.1 != Some(fp) {
@@ -414,8 +455,9 @@ impl HorizonApp {
             self.settings_io.save_config(self.config_path.clone(), next);
         }
         let cfg = self.template_config.clone();
+        self.capture_remote_restart_anchor();
         let mut changed = self.sync.reap_closed(&mut self.board);
-        if self.sync.pub_sub.0.is_some() {
+        if self.sync.pub_sub.0.is_some() && self.startup_receiver.is_none() {
             match (self.next_sync_catalog(), &self.sync.pub_sub.0) {
                 (Some(cat), Some(p)) => p.set_catalog(cat),
                 (None, Some(p)) if had_panel_output => p.notify_output(),

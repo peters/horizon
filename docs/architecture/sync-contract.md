@@ -48,7 +48,7 @@ work in progress.
 | Not built | Horizon has no function for this requirement. |
 | Not tested | The function exists, but no check ran. |
 
-The statuses below are from `main` at `badfc9b1b` and this change, 2026-12-02.
+The statuses below are from `main` at `a1cf3ba84` and this change, 2026-12-02.
 
 ## Check values
 
@@ -111,9 +111,9 @@ The statuses below are from `main` at `badfc9b1b` and this change, 2026-12-02.
 | SYNC-29 | A new panel on the home board shows on the away device. | `RIG-10` | Pass |
 | SYNC-30 | A panel that closes on the home board goes away on the away device. | `RIG-13` | Pass |
 | SYNC-31 | When the home workstation stops, each mirror shows `On <device> · Offline` and keeps its output. | `RIG-11` | Pass |
-| SYNC-32 | When the home workstation starts again, the away device shows the new board and the same view as before. | `RIG-11` | Fail |
-| SYNC-33 | Each close control of a mirror panel closes it. | `RIG-12` | Fail |
-| SYNC-34 | A mirror that the person closed can be opened again, and stays closed after a restart. | `RIG-12` | Fail |
+| SYNC-32 | When the home workstation starts again, the away device shows the new board and the same view as before. | `RIG-11` | Pass |
+| SYNC-33 | Each close control of a mirror panel closes it. | `RIG-12` | Pass |
+| SYNC-34 | A mirror that the person closed can be opened again, and stays closed after a restart. | `RIG-12` | Pass |
 | SYNC-35 | A mirror panel is not published back to the hub. | `RIG-09` | Pass |
 
 ### Pairing, identity and status

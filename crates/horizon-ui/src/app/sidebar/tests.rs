@@ -731,3 +731,68 @@ fn scrolled_sidebar_culls_offscreen_row_painting_and_skips_folded_titles() {
         "off-viewport bottom workspace rows must not build or paint text galleys"
     );
 }
+
+#[test]
+fn clicking_sidebar_close_button_in_one_frame_closes_focused_panel_and_ignores_blind_tap() {
+    let (_temp, mut app) = crate::app::test_support::test_app();
+    let workspace = app.board.create_workspace("Mike");
+    let first = app
+        .board
+        .create_panel(editor_panel_options("keep"), workspace)
+        .expect("keep");
+    let second = app
+        .board
+        .create_panel(editor_panel_options("ticker"), workspace)
+        .expect("ticker");
+    app.board.focus(first);
+
+    let ctx = egui::Context::default();
+    let run = |app: &mut crate::app::HorizonApp, events: Vec<egui::Event>| {
+        let mut input = crate::app::test_support::raw_input([1200.0, 800.0], None);
+        input.events = events;
+        ctx.run_ui(input, |ui| app.render_sidebar(ui.ctx())).discard_textures()
+    };
+    let click_at = |pos: egui::Pos2| {
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    };
+    let text_center = |output: &egui::FullOutput, target: &str| {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                Shape::Text(text) if text.galley.job.text == target => Some(text.pos + text.galley.size() * 0.5),
+                _ => None,
+            })
+            .expect(target)
+    };
+
+    run(&mut app, Vec::new());
+    let output = run(&mut app, Vec::new());
+    let ticker_pos = text_center(&output, "ticker");
+    let ticker_close_pos = egui::pos2(crate::app::SIDEBAR_WIDTH - 21.0, ticker_pos.y);
+
+    run(&mut app, click_at(ticker_close_pos));
+    assert_eq!(app.board.panels.len(), 2, "blind tap on hidden close must not close");
+    assert_eq!(app.board.focused, Some(second));
+
+    let output = run(&mut app, Vec::new());
+    let ticker_pos = text_center(&output, "ticker");
+    let ticker_close_pos = egui::pos2(crate::app::SIDEBAR_WIDTH - 21.0, ticker_pos.y);
+    run(&mut app, click_at(ticker_close_pos));
+    assert_eq!(app.board.panels.len(), 1);
+    assert!(app.board.panel(second).is_none());
+}

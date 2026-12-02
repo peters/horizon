@@ -570,13 +570,25 @@ impl HorizonApp {
         let close_shows = hovered || panel.is_focused || row_focused || close.hovered() || close.has_focus();
         // A pointer press closes only a button that the person could see before the
         // press began: a tap on the hidden button of another row focuses that row
-        // instead. The decision is kept from pointer-down until the release.
+        // instead. The decision is kept from pointer-down until the release. When
+        // press and release arrive in the same frame, egui clears `press_origin()`
+        // on release, so fall back to the press event's position.
         let shown_id = ui.make_persistent_id(("sidebar_panel_close_shown", panel.id.0));
         let armed_id = ui.make_persistent_id(("sidebar_panel_close_armed", panel.id.0));
         let shown_before = ui.ctx().data(|data| data.get_temp::<bool>(shown_id)).unwrap_or(false);
-        let (pressed, press_origin) = ui.input(|input| (input.pointer.any_pressed(), input.pointer.press_origin()));
+        let visible_before_press = shown_before || panel.is_focused || row_focused;
+        let (pressed, press_origin) = ui.input(|input| {
+            let origin = input.pointer.press_origin().or_else(|| {
+                input.events.iter().find_map(|event| match event {
+                    egui::Event::PointerButton { pos, pressed: true, .. } => Some(*pos),
+                    _ => None,
+                })
+            });
+            (input.pointer.any_pressed(), origin)
+        });
         if pressed && press_origin.is_some_and(|origin| close_rect.contains(origin)) {
-            ui.ctx().data_mut(|data| data.insert_temp(armed_id, shown_before));
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(armed_id, visible_before_press));
         }
         ui.ctx().data_mut(|data| data.insert_temp(shown_id, close_shows));
         let armed = ui.ctx().data(|data| data.get_temp::<bool>(armed_id)).unwrap_or(false);
@@ -711,9 +723,14 @@ impl HorizonApp {
         }
 
         if let Some(panel_id) = actions.close_panel {
+            self.attention.cancel_restart(panel_id);
             self.close_panel(panel_id);
             self.panel_screen_rects.remove(&panel_id);
             self.terminal_body_screen_rects.remove(&panel_id);
+            if self.renaming_panel == Some(panel_id) {
+                self.clear_panel_rename();
+            }
+            let _ = self.sync.reap_closed(&mut self.board);
         }
         if let Some(workspace_id) = actions.close_all_in_workspace {
             self.request_close_workspace_panels(workspace_id);
