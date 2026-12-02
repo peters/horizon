@@ -599,3 +599,151 @@ fn away_view_only_role_rejects_remote_crud_without_local_spawn_or_rename() {
     assert!(app.try_remote_move_panel(mirror_pid, Some(local_ws), [0.0, 0.0], [0.0, 0.0]));
     assert_eq!(app.board.panel_workspace_id(mirror_pid), Some(mirror_ws));
 }
+
+#[test]
+fn home_move_workspace_translates_both_workspace_origin_and_its_panels() {
+    let ctx = Context::default();
+    let (_tmp, mut app) = test_app();
+    let ws = app.board.create_workspace_at("MoveMe", [100.0, 50.0]);
+    let ws_local = app.board.workspace(ws).expect("ws").local_id.clone();
+    let pid = app
+        .board
+        .create_panel(
+            PanelOptions {
+                kind: PanelKind::Device,
+                command: Some("127.0.0.1:5900".into()),
+                position: Some([120.0, 90.0]),
+                ..PanelOptions::default()
+            },
+            ws,
+        )
+        .expect("panel");
+
+    let (oc, _) = app.execute_inbound_board_action(
+        &ctx,
+        "away-1",
+        SyncBoardAction {
+            action: Some(SyncBoardActionKind::MoveWorkspace(SyncMoveWorkspaceAction {
+                workspace_id: ws_local,
+                position_x: 350.0,
+                position_y: 170.0,
+            })),
+        },
+    );
+    assert_eq!(oc, SyncInputOutcome::Delivered);
+    assert_eq!(app.board.workspace(ws).expect("ws").position, [350.0, 170.0]);
+    assert_eq!(app.board.panel(pid).expect("panel").layout.position, [370.0, 210.0]);
+}
+
+#[test]
+fn mirror_panel_workspace_create_skips_without_sending_orphan_create_workspace() {
+    let (_ctx, _tmp, mut app, mirror_pid) = setup_away_fit_mirror("away-no-orphan-ws.db");
+    let ws_count_before = app.board.workspaces.len();
+
+    app.workspace_creates.push(mirror_pid);
+    app.apply_pending_workspace_changes();
+
+    assert_eq!(app.board.workspaces.len(), ws_count_before);
+    assert!(app.sync.pub_sub.1.as_ref().expect("sub").input_records().is_empty());
+}
+
+#[test]
+fn create_panel_matches_home_preset_by_exact_name_and_kind_without_leaking_args_or_ssh() {
+    let ctx = Context::default();
+    let (_tmp, mut app) = test_app();
+    let ws = app.board.create_workspace("Work");
+    let ws_local = app.board.workspace(ws).expect("ws").local_id.clone();
+
+    let mk_ssh = |name: &str, host: &str| PresetConfig {
+        name: name.into(),
+        alias: None,
+        kind: PanelKind::Ssh,
+        command: None,
+        args: Vec::new(),
+        resume: horizon_core::PanelResume::Fresh,
+        ssh_connection: Some(SshConnection {
+            host: host.into(),
+            ..SshConnection::default()
+        }),
+    };
+    app.presets = vec![
+        mk_ssh("dev-box", "10.0.0.1"),
+        mk_ssh("prod-box", "10.0.0.2"),
+        PresetConfig {
+            name: "Claude Auto".into(),
+            alias: None,
+            kind: PanelKind::Claude,
+            command: Some("claude".into()),
+            args: vec!["--permission-mode".into(), "auto".into()],
+            resume: horizon_core::PanelResume::Fresh,
+            ssh_connection: None,
+        },
+    ];
+
+    // 1. Exact SSH preset match selects prod-box (not the first SSH preset dev-box).
+    let prod_opts = app
+        .resolve_create_panel_options(&SyncCreatePanelAction {
+            workspace_id: ws_local.clone(),
+            kind: SyncPanelKind::Ssh as i32,
+            name: "prod-box".into(),
+            cwd: String::new(),
+            command: String::new(),
+        })
+        .expect("prod-box preset");
+    assert_eq!(
+        prod_opts.ssh_connection.as_ref().map(|c| c.host.as_str()),
+        Some("10.0.0.2")
+    );
+
+    // 2. Unknown SSH preset name returns TargetMissing and spawns nothing.
+    let (oc, _) = app.execute_inbound_board_action(
+        &ctx,
+        "away-1",
+        SyncBoardAction {
+            action: Some(SyncBoardActionKind::CreatePanel(SyncCreatePanelAction {
+                workspace_id: ws_local.clone(),
+                kind: SyncPanelKind::Ssh as i32,
+                name: "staging-box".into(),
+                cwd: String::new(),
+                command: String::new(),
+            })),
+        },
+    );
+    assert_eq!(oc, SyncInputOutcome::TargetMissing);
+    assert!(app.board.panels.is_empty());
+
+    // 3. Preset args apply on exact match, but never leak to a different name or custom command.
+    let exact_claude = app
+        .resolve_create_panel_options(&SyncCreatePanelAction {
+            workspace_id: ws_local.clone(),
+            kind: SyncPanelKind::Claude as i32,
+            name: "Claude Auto".into(),
+            cwd: String::new(),
+            command: String::new(),
+        })
+        .expect("exact claude");
+    assert_eq!(exact_claude.args, vec!["--permission-mode", "auto"]);
+
+    let other_name = app
+        .resolve_create_panel_options(&SyncCreatePanelAction {
+            workspace_id: ws_local.clone(),
+            kind: SyncPanelKind::Claude as i32,
+            name: "Claude Safe".into(),
+            cwd: String::new(),
+            command: String::new(),
+        })
+        .expect("other claude");
+    assert!(other_name.args.is_empty());
+
+    let custom_cmd = app
+        .resolve_create_panel_options(&SyncCreatePanelAction {
+            workspace_id: ws_local,
+            kind: SyncPanelKind::Claude as i32,
+            name: "Claude Auto".into(),
+            cwd: String::new(),
+            command: "my-claude".into(),
+        })
+        .expect("custom cmd");
+    assert!(custom_cmd.args.is_empty());
+    assert_eq!(custom_cmd.command.as_deref(), Some("my-claude"));
+}

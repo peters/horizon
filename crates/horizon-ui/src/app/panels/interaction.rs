@@ -176,7 +176,7 @@ impl HorizonApp {
                 }
                 ui.separator();
             }
-            if ui.button("New Workspace").clicked() {
+            if !self.sync.is_mirror_panel(panel_id) && ui.button("New Workspace").clicked() {
                 outcome.command = Some(PanelCommand::CreateWorkspace);
                 ui.close();
             }

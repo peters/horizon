@@ -15,31 +15,60 @@ use crate::app::HorizonApp;
 use crate::app::util::clamp_panel_size;
 
 impl HorizonApp {
-    pub(super) fn exec_create_panel(&mut self, ctx: &Context, a: &SyncCreatePanelAction) -> (SyncInputOutcome, String) {
-        let Some(ws_id) = self.resolve_local_home_workspace(&a.workspace_id) else {
-            return (SyncInputOutcome::TargetMissing, "workspace not found".into());
-        };
+    pub(super) fn resolve_create_panel_options(&self, a: &SyncCreatePanelAction) -> Result<PanelOptions, String> {
         let kind = Config::from_sync_panel_kind(a.kind);
-        let mut options = self.presets.iter().find(|preset| preset.kind == kind).map_or_else(
-            || PanelOptions {
+        let req_name = a.name.trim();
+        let req_cmd = a.command.trim();
+        let matched = (!req_name.is_empty())
+            .then(|| {
+                self.presets
+                    .iter()
+                    .find(|preset| preset.kind == kind && preset.name.trim() == req_name)
+            })
+            .flatten();
+        let mut options = if let Some(preset) = matched {
+            let mut opts = preset.to_panel_options(&self.template_config.browser);
+            if !req_cmd.is_empty() && preset.command.as_deref().map(str::trim) != Some(req_cmd) {
+                opts.args.clear();
+                opts.command = Some(req_cmd.to_string());
+            }
+            opts
+        } else if kind == PanelKind::Ssh {
+            return Err("matching SSH preset not found on home".into());
+        } else {
+            let mut opts = PanelOptions {
                 kind,
+                args: Vec::new(),
+                ssh_connection: None,
+                browser_config: (kind == PanelKind::Browser).then(|| self.template_config.browser.clone()),
                 ..PanelOptions::default()
-            },
-            |preset| preset.to_panel_options(&self.template_config.browser),
-        );
-        if !a.name.trim().is_empty() {
-            options.name = Some(a.name.trim().to_string());
-            options.name_is_custom = Some(true);
-        }
-        if !a.command.trim().is_empty() {
-            options.command = Some(a.command.trim().to_string());
-        }
+            };
+            if !req_name.is_empty() {
+                opts.name = Some(req_name.to_string());
+                opts.name_is_custom = Some(true);
+            }
+            if !req_cmd.is_empty() {
+                opts.command = Some(req_cmd.to_string());
+            }
+            opts
+        };
         if !a.cwd.trim().is_empty() {
             let path = Path::new(a.cwd.trim());
             if path.is_dir() {
                 options.cwd = Some(path.to_path_buf());
             }
         }
+        Ok(options)
+    }
+
+    pub(super) fn exec_create_panel(&mut self, ctx: &Context, a: &SyncCreatePanelAction) -> (SyncInputOutcome, String) {
+        let Some(ws_id) = self.resolve_local_home_workspace(&a.workspace_id) else {
+            return (SyncInputOutcome::TargetMissing, "workspace not found".into());
+        };
+        let options = match self.resolve_create_panel_options(a) {
+            Ok(options) => options,
+            Err(detail) => return (SyncInputOutcome::TargetMissing, detail),
+        };
         match self.create_panel_with_options(options, ws_id) {
             Ok(panel_id) => {
                 self.reveal_new_panel(ctx, ws_id, panel_id);
@@ -145,7 +174,13 @@ impl HorizonApp {
         let Some(ws_id) = self.resolve_local_home_workspace(&a.workspace_id) else {
             return (SyncInputOutcome::TargetMissing, "workspace not found".into());
         };
-        self.board.move_workspace(ws_id, [a.position_x, a.position_y]);
+        let Some(cur) = self.board.workspace(ws_id).map(|ws| ws.position) else {
+            return (SyncInputOutcome::TargetMissing, "workspace not found".into());
+        };
+        let delta = [a.position_x - cur[0], a.position_y - cur[1]];
+        if delta[0].is_finite() && delta[1].is_finite() {
+            let _ = self.board.translate_workspace(ws_id, delta);
+        }
         (SyncInputOutcome::Delivered, String::new())
     }
 

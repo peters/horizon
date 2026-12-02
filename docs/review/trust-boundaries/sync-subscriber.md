@@ -218,7 +218,11 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `RenameWorkspace`, `MoveWorkspace`) forward from mirror workspaces and panels
   to the owning home node on `DeviceRole::Full` devices (without spawning local
   panels inside mirror workspaces, reassigning mirror panels into local
-  workspaces, or optimistically renaming when a send is rejected; standard
+  workspaces, or optimistically renaming when a send is rejected; home-side
+  `CreatePanel` matches a home preset only by exact `(name, kind)`, clears
+  preset `args` when a different custom `command` is supplied, and returns
+  `TargetMissing` for unmatched `Ssh` presets without borrowing another
+  preset's `args` or `ssh_connection`; standard
   mirror `×` close still dismisses locally while **Close on home** / **Close
   Workspace on Home** are shown only on `DeviceRole::Full` devices), and local
   or hub input rejections (`Expired`, `PromptStale`, `RoleDenied`,
