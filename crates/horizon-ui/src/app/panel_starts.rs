@@ -115,7 +115,9 @@ mod tests {
     use std::sync::mpsc::channel;
     use std::time::{Duration, Instant};
 
-    use horizon_core::{PanelKind, PanelOptions, RuntimeState};
+    #[cfg(target_os = "linux")]
+    use horizon_core::RuntimeState;
+    use horizon_core::{PanelKind, PanelOptions};
 
     use crate::app::test_support::{end_board_programs, run_app_frame, test_app};
 
