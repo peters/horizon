@@ -42,18 +42,24 @@ const READ_INTERVAL: Duration = Duration::from_millis(100);
 /// `name` is the panel whose program this is, and it reaches the log with the
 /// step that ended the program. `completion` counts that panel once its program
 /// has ended, or once every step below ran without an end.
-#[allow(dead_code)] // Used by panel_holder and board shutdown in follow-up PRs.
-pub(crate) fn watch(child: HangingChild, name: &str, completion: Option<PanelCompletion>) {
+pub(crate) fn watch(
+    child: HangingChild,
+    name: &str,
+    completion: Option<PanelCompletion>,
+) -> Option<std::thread::JoinHandle<()>> {
     let watched = name.to_owned();
     let spawned = std::thread::Builder::new()
         .name("panel-exit-watchdog".to_owned())
         .spawn(move || end_after_hangup(&child, &watched, completion.as_ref()));
-    if let Err(error) = spawned {
-        tracing::warn!(panel = %name, %error, "cannot watch a program that outlives its terminal");
+    match spawned {
+        Ok(handle) => Some(handle),
+        Err(error) => {
+            tracing::warn!(panel = %name, %error, "cannot watch a program that outlives its terminal");
+            None
+        }
     }
 }
 
-#[allow(dead_code)]
 fn end_after_hangup(child: &HangingChild, name: &str, completion: Option<&PanelCompletion>) {
     if !ended_within(child, AFTER_HANGUP) {
         end_now(child, name);
