@@ -1,6 +1,6 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -28,16 +28,32 @@ struct RawProbeResponse {
 /// Probe up to [`MAX_DISCOVERY_PEERS`] online tailnet peers concurrently and return verified [`DiscoveredHome`]s.
 #[must_use]
 pub fn probe_peers(peers: &[TailnetPeer], port: u16, timeout: Duration) -> Vec<DiscoveredHome> {
-    if peers.is_empty() || port == 0 || timeout.is_zero() {
+    probe_peers_cancellable(peers, port, timeout, &AtomicBool::new(false))
+}
+
+/// Probe up to [`MAX_DISCOVERY_PEERS`] peers concurrently with early cancellation.
+#[must_use]
+pub(super) fn probe_peers_cancellable(
+    peers: &[TailnetPeer],
+    port: u16,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Vec<DiscoveredHome> {
+    if peers.is_empty() || port == 0 || timeout.is_zero() || cancel.load(Ordering::Relaxed) {
         return Vec::new();
     }
     let capped = &peers[..peers.len().min(MAX_DISCOVERY_PEERS)];
     let worker_count = capped.len().min(MAX_DISCOVERY_CONCURRENCY);
     if worker_count <= 1 {
-        let mut homes: Vec<_> = capped
-            .iter()
-            .filter_map(|p| probe_tailnet_peer(p, port, timeout))
-            .collect();
+        let mut homes = Vec::new();
+        for peer in capped {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            if let Some(home) = probe_tailnet_peer(peer, port, timeout) {
+                homes.push(home);
+            }
+        }
         sort_discovered_homes(&mut homes);
         return homes;
     }
@@ -49,7 +65,10 @@ pub fn probe_peers(peers: &[TailnetPeer], port: u16, timeout: Duration) -> Vec<D
             let (next_ref, found_ref) = (&next_idx, &found);
             let run = move || {
                 let mut local = Vec::new();
-                while let Some(peer) = capped.get(next_ref.fetch_add(1, Ordering::Relaxed)) {
+                while !cancel.load(Ordering::Relaxed) {
+                    let Some(peer) = capped.get(next_ref.fetch_add(1, Ordering::Relaxed)) else {
+                        break;
+                    };
                     if let Some(home) = probe_tailnet_peer(peer, port, timeout) {
                         local.push(home);
                     }
@@ -256,7 +275,7 @@ pub(super) fn resolve_host_and_ws_url(addr: SocketAddr, host_label: &str) -> Opt
         .then(|| (clean_host, ws_url, format!("{authority_host}:{port}")))
 }
 
-fn sort_discovered_homes(homes: &mut [DiscoveredHome]) {
+pub(super) fn sort_discovered_homes(homes: &mut [DiscoveredHome]) {
     homes.sort_by(|a, b| {
         a.name
             .to_ascii_lowercase()

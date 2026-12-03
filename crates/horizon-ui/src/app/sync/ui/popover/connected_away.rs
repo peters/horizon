@@ -4,7 +4,7 @@ use egui::{
     Align, Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Frame, Label, Layout, Margin, Pos2, Rect,
     RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
-use horizon_core::sync::{SavedHome, SyncRole};
+use horizon_core::sync::{SavedHome, SyncConnectionFailure, SyncRole};
 
 use super::{
     DeviceGlyphKind, GUIDED_CONTENT_WIDTH, SyncPopoverView, format_paired_date, format_relative_last_used,
@@ -44,6 +44,11 @@ pub(super) fn show_connected_away_popover(app: &mut HorizonApp, ctx: &Context) {
     let online = app.sync.is_online();
     let busy = app.sync.flags[0];
     let raw_err = app.sync.active_error();
+    let failure = app.sync.active_failure();
+    let is_auth_failure = matches!(
+        failure,
+        Some(SyncConnectionFailure::RefusedPairingCode | SyncConnectionFailure::RemovedDevice)
+    );
     let active_snap = active_id
         .as_deref()
         .and_then(|id| homes.iter().find(|h| h.id == id))
@@ -58,20 +63,15 @@ pub(super) fn show_connected_away_popover(app: &mut HorizonApp, ctx: &Context) {
             panel_count,
         });
 
-    let (pill_text, pill_state) = if busy {
-        ("Connecting…", SyncVisualState::Connecting)
-    } else if online {
-        ("Connected", SyncVisualState::Online)
-    } else if raw_err.is_some() {
-        ("Not reachable", SyncVisualState::Error)
-    } else {
-        ("Offline", SyncVisualState::Offline)
-    };
+    let (pill_text, pill_state) = connected_away_pill(busy, online, failure.as_ref(), raw_err.is_some());
 
+    let dismissed_rows = app.sync.dismissed_mirror_rows();
     let mut add_home = false;
     let mut select_home_id: Option<String> = None;
     let mut toggle_board_local: Option<bool> = None;
     let mut unpair_id: Option<String> = None;
+    let mut reopen_one: Option<(String, String)> = None;
+    let mut reopen_all = false;
     let mut retry_connect = false;
     let now_ms = now_unix_ms();
 
@@ -81,12 +81,18 @@ pub(super) fn show_connected_away_popover(app: &mut HorizonApp, ctx: &Context) {
             && !online
             && !busy
         {
-            render_away_error_banner(ui, &friendly_away_error(err, &act.name, false), &mut retry_connect);
+            render_away_error_banner(
+                ui,
+                &friendly_away_error(err, &act.name, false),
+                !is_auth_failure,
+                &mut retry_connect,
+            );
         }
         render_homes_header(ui, homes.len(), &mut add_home);
         for home in &homes {
             let is_active = active_id.as_deref() == Some(home.id.as_str());
-            let (dot_col, sub_line) = home_card_status(app, home, is_active, active_snap.as_ref(), now_ms);
+            let (dot_col, sub_line) =
+                home_card_status(app, home, is_active, active_snap.as_ref(), failure.as_ref(), now_ms);
             if paint_saved_home_card(ui, home, is_active, dot_col, &sub_line) && !is_active {
                 select_home_id = Some(home.id.clone());
             }
@@ -94,6 +100,7 @@ pub(super) fn show_connected_away_popover(app: &mut HorizonApp, ctx: &Context) {
         if let Some(act) = &active_snap {
             paint_thin_divider(ui);
             render_board_section(app, ui, &act.name, &mut toggle_board_local);
+            render_a3_dismissed_mirrors(ui, &dismissed_rows, &mut reopen_one, &mut reopen_all);
             paint_thin_divider(ui);
             render_this_device_section(ui, &device_label, act, now_ms);
             render_unpair_footer(ui, act, &mut unpair_id);
@@ -113,8 +120,34 @@ pub(super) fn show_connected_away_popover(app: &mut HorizonApp, ctx: &Context) {
         } else if let Some((remote_id, _, _)) = app.sync.remote_board_targets(&local_nid).into_iter().next() {
             app.switch_board_view_mode(ctx, BoardViewMode::RemoteNode(remote_id));
         }
+    } else if reopen_all {
+        app.reopen_all_dismissed_mirrors(ctx);
+    } else if let Some((nid, pid)) = reopen_one {
+        app.reopen_dismissed_mirror(&nid, &pid, ctx);
     } else if let Some(id) = unpair_id {
         app.unpair_saved_sync_home(&id, ctx);
+    }
+}
+
+fn connected_away_pill(
+    busy: bool,
+    online: bool,
+    failure: Option<&SyncConnectionFailure>,
+    has_error: bool,
+) -> (&'static str, SyncVisualState) {
+    if busy {
+        ("Connecting…", SyncVisualState::Connecting)
+    } else if online {
+        ("Connected", SyncVisualState::Online)
+    } else if matches!(
+        failure,
+        Some(SyncConnectionFailure::RefusedPairingCode | SyncConnectionFailure::RemovedDevice)
+    ) {
+        ("Error", SyncVisualState::Error)
+    } else if has_error {
+        ("Not reachable", SyncVisualState::Error)
+    } else {
+        ("Offline", SyncVisualState::Offline)
     }
 }
 
@@ -132,6 +165,7 @@ fn home_card_status(
     home: &SavedHome,
     is_active: bool,
     active_snap: Option<&ActiveHomeSnapshot>,
+    failure: Option<&SyncConnectionFailure>,
     now_ms: u64,
 ) -> (Color32, String) {
     if is_active && let Some(act) = active_snap {
@@ -151,7 +185,11 @@ fn home_card_status(
             };
             return (theme::PALETTE_GREEN(), format!("Connected · {ws_w} · {pn_w}"));
         }
-        return (theme::FG_DIM(), String::from("Not reachable"));
+        return match failure {
+            Some(SyncConnectionFailure::RemovedDevice) => (theme::PALETTE_RED(), String::from("Device removed")),
+            Some(SyncConnectionFailure::RefusedPairingCode) => (theme::PALETTE_RED(), String::from("Pairing refused")),
+            _ => (theme::FG_DIM(), String::from("Not reachable")),
+        };
     }
     let rel = format_relative_last_used(home.last_used_ms, now_ms);
     match app.sync.away.saved_home_reachable(&home.id) {
@@ -161,7 +199,7 @@ fn home_card_status(
     }
 }
 
-fn render_away_error_banner(ui: &mut Ui, message: &str, retry: &mut bool) {
+fn render_away_error_banner(ui: &mut Ui, message: &str, show_retry: bool, retry: &mut bool) {
     Frame::new()
         .fill(theme::alpha(theme::PALETTE_RED(), 24))
         .corner_radius(CornerRadius::same(8))
@@ -171,11 +209,13 @@ fn render_away_error_banner(ui: &mut Ui, message: &str, retry: &mut bool) {
             ui.set_width(GUIDED_CONTENT_WIDTH - 20.0);
             ui.horizontal(|ui| {
                 ui.add(Label::new(RichText::new(message).size(11.5).color(theme::PALETTE_RED())).wrap());
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.small_button("Retry").clicked() {
-                        *retry = true;
-                    }
-                });
+                if show_retry {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button("Retry").clicked() {
+                            *retry = true;
+                        }
+                    });
+                }
             });
         });
 }
@@ -285,6 +325,24 @@ fn render_board_section(app: &HorizonApp, ui: &mut Ui, active_name: &str, toggle
             });
         },
     );
+}
+
+fn render_a3_dismissed_mirrors(
+    ui: &mut Ui,
+    rows: &[crate::app::sync::ui::DismissedMirrorRow],
+    reopen_one: &mut Option<(String, String)>,
+    reopen_all: &mut bool,
+) {
+    if rows.is_empty() {
+        return;
+    }
+    paint_thin_divider(ui);
+    egui::ScrollArea::vertical()
+        .id_salt("a3_dismissed_mirrors")
+        .max_height(140.0)
+        .show(ui, |ui| {
+            super::advanced::render_dismissed_mirrors_section(ui, rows, reopen_one, reopen_all);
+        });
 }
 
 fn render_this_device_section(ui: &mut Ui, device_name: &str, act: &ActiveHomeSnapshot, now_ms: u64) {

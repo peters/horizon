@@ -107,7 +107,14 @@ persistence.
    it. **Unpair** removes only the chosen home and its token file while keeping
    the remaining home paired.
 
-5. Press `Esc` (and repeat after reopening with **×**).
+5. Close one mirrored panel locally on the away board, open **Device Sync**
+   (`A3`), and click **Reopen** (or **Reopen all**) under **Dismissed Mirrors**.
+
+   Result: `A3` shows **Dismissed Mirrors** only while at least one mirror is
+   dismissed, clicking **Reopen** restores the mirror panel live on the home
+   board, and the section hides again once empty.
+
+6. Press `Esc` (and repeat after reopening with **×**).
 
    Result: Discovery and probe polling stop cleanly and the popover closes with
    no errors.
@@ -137,6 +144,10 @@ persistence.
      activating the remaining saved home;
    - Unpairing the last home returns `sync.mode` to `off`, clears mirrors, and
      routes the popover back to `H1`;
+   - Closing mirrored panels locally lists them under **Dismissed Mirrors** in
+     `A3`, **Reopen** and **Reopen all** restore them live, and revoking the
+     away device switches `A3` to the **Error** pill and **Device removed**
+     status without an inapplicable **Retry** button;
    - Dynamic toolbar sizing clamps cleanly across short, medium, and long home
      names, and relative time labels format deterministically.
 
