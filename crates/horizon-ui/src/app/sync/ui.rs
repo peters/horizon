@@ -459,7 +459,7 @@ impl HorizonApp {
                 }
             }
         }
-        next_br.sort_by(|a, b| (&a.node_id, &a.panel_id).cmp(&(&b.node_id, &a.panel_id)));
+        next_br.sort_by(|a, b| (&a.node_id, &a.panel_id).cmp(&(&b.node_id, &b.panel_id)));
         let next_vis = Config::compute_visible_sync_panels(&vis_in);
         if next_vis != self.sync.visible {
             self.sync.visible.clone_from(&next_vis);
