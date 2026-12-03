@@ -408,6 +408,8 @@ fn verify_second_home_switch_board_toggle_and_unpair(
     assert!(a3_local.contains("Show home-alpha board"));
 
     app.unpair_saved_sync_home(alpha_id, ctx);
+    assert!(!app.sync.had_live_remote_session);
+    assert_eq!(app.sync_control_state().0, SyncControlState::Connecting);
     pump_until(ctx, app, "unpair alpha falls back to home-beta", |a| {
         a.template_config.sync.active_home_id.as_deref() == Some(beta_id) && a.sync.panels.len() == 1
     });

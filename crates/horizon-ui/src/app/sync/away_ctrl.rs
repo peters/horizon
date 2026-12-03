@@ -431,6 +431,7 @@ impl HorizonApp {
         self.sync.clear_mirrors(&mut self.board);
         self.sync.dismissed.clear();
         self.sync.dismissed_hydrated = false;
+        self.sync.had_live_remote_session = false;
         self.sync.board_mode.reset_to_local();
     }
 
