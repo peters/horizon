@@ -299,7 +299,7 @@ impl SyncConfig {
     #[must_use]
     pub fn is_advanced_hub_configured(&self) -> bool {
         let has_hub_url = env_trimmed("HORIZON_SYNC_HUB_URL").is_some() || !self.hub_url.trim().is_empty();
-        self.mode == SyncMode::Off && has_hub_url && (self.publish_local || self.subscribe_remote)
+        self.mode == SyncMode::Off && has_hub_url
     }
 
     #[must_use]

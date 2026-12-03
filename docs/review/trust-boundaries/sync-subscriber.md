@@ -149,7 +149,12 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   edited. When an existing installation loads a separate-hub configuration with
   no `mode`, `homes`, or `active_home_id`, `SyncConfig` keeps
   `mode == SyncMode::Off` with `is_advanced_hub_configured() == true` and
-  `effective_hub_url()` equal to the configured `hub_url`. Legacy
+  `effective_hub_url()` equal to the configured `hub_url` (even if both
+  `publish_local` and `subscribe_remote` are disabled). `effective_hub_url()`
+  returns an empty string in `SyncMode::Home` and `SyncMode::Away` so the
+  separate-hub runtime never pairs legacy `sync-bearer-token` or
+  `sync-node-token` files with a saved home's address; away-mode callers read
+  `resolved_hub_url()` together with `Config::read_home_sync_token`. Legacy
   `sync-bearer-token` and `sync-node-token` files remain untouched. `SyncConfig`
   caps `homes` at `MAX_SAVED_HOMES` (`32`), checks each `id` with
   `validate_home_id` (`validate_sync_id` plus rejection of `.`, `..`, `/`, `\`,

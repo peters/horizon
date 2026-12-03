@@ -365,7 +365,8 @@ fn saved_homes_upsert_dedupe_cap_select_remove_and_fingerprint() {
     assert!(cfg.select_active_home(&id_alpha, 1_200));
     assert_eq!(cfg.mode, SyncMode::Away);
     assert!(cfg.is_configured());
-    assert_eq!(cfg.effective_hub_url(), "ws://studio-alpha:8787/sync");
+    assert_eq!(cfg.resolved_hub_url().as_deref(), Some("ws://studio-alpha:8787/sync"));
+    assert!(cfg.effective_hub_url().is_empty());
     let fp_away_alpha_full = cfg.fingerprint();
     assert_ne!(fp_away_alpha_full, fp_home);
 
@@ -411,26 +412,45 @@ fn saved_homes_upsert_dedupe_cap_select_remove_and_fingerprint() {
     assert!(cfg.select_active_home("cloud-gamma", 3_500));
     let fp_away_gamma = cfg.fingerprint();
     assert_ne!(fp_away_gamma, fp_away_alpha_view);
-    assert_eq!(cfg.effective_hub_url(), "ws://100.64.0.33:8787/sync");
+    assert_eq!(cfg.resolved_hub_url().as_deref(), Some("ws://100.64.0.33:8787/sync"));
+    assert!(cfg.effective_hub_url().is_empty());
 
-    // Removing active home selects the most-recently-used remaining home (`id_beta` at 2_500 > 1_200).
     let removed_gamma = cfg.remove_home("cloud-gamma").expect("remove gamma");
-    assert_eq!(removed_gamma.id, "cloud-gamma");
-    assert_eq!(cfg.mode, SyncMode::Away);
+    assert_eq!((removed_gamma.id.as_str(), cfg.mode), ("cloud-gamma", SyncMode::Away));
     assert_eq!(cfg.active_home_id.as_deref(), Some(id_beta.as_str()));
-    assert_eq!(cfg.effective_hub_url(), "ws://[fd7a:115c:a1e0::2]:9000/sync");
+    assert_eq!(
+        cfg.resolved_hub_url().as_deref(),
+        Some("ws://[fd7a:115c:a1e0::2]:9000/sync")
+    );
+    assert!(cfg.effective_hub_url().is_empty());
 
-    // Removing an inactive home keeps current active home.
     assert!(cfg.remove_home("studio-alpha-node").is_some());
     assert_eq!(cfg.active_home_id.as_deref(), Some(id_beta.as_str()));
-
-    // Removing the last remaining home clears active_home_id and resets mode to Off.
     assert!(cfg.remove_home(&id_beta).is_some());
-    assert!(cfg.homes.is_empty());
-    assert!(cfg.active_home_id.is_none());
+    assert!(cfg.homes.is_empty() && cfg.active_home_id.is_none());
     assert_eq!(cfg.mode, SyncMode::Off);
-    assert!(!cfg.is_configured());
+    assert!(!cfg.is_configured() && cfg.effective_hub_url().is_empty());
+}
+
+#[test]
+fn away_mode_keeps_effective_hub_url_empty_even_with_legacy_hub_url_set() {
+    let mut cfg = SyncConfig {
+        hub_url: "ws://100.64.0.50:8787/sync".into(),
+        ..SyncConfig::default()
+    };
+    cfg.upsert_home(SavedHome {
+        id: "studio-home".into(),
+        name: "Studio".into(),
+        address: "100.64.0.10:8787".into(),
+        role: SyncRole::ViewAndApprove,
+        paired_at_ms: 1_000,
+        last_used_ms: 1_000,
+    })
+    .expect("upsert");
+    assert!(cfg.select_active_home("studio-home", 2_000));
+    assert_eq!(cfg.resolved_hub_url().as_deref(), Some("ws://100.64.0.10:8787/sync"));
     assert!(cfg.effective_hub_url().is_empty());
+    assert_eq!(cfg.effective_device_role(), DeviceRole::ViewAndApprove);
 }
 
 #[test]
@@ -613,7 +633,11 @@ sync:
 ";
     let parsed_alias_home = Config::from_yaml(home_alias_yaml).expect("parse saved home aliases");
     assert!(parsed_alias_home.sync.guided_setup);
-    assert_eq!(parsed_alias_home.sync.effective_hub_url(), "ws://100.64.0.70:8787/sync");
+    assert_eq!(
+        parsed_alias_home.sync.resolved_hub_url().as_deref(),
+        Some("ws://100.64.0.70:8787/sync")
+    );
+    assert!(parsed_alias_home.sync.effective_hub_url().is_empty());
     assert_eq!(parsed_alias_home.sync.active_home().expect("active").name, "Studio One");
 
     let legacy_yaml = "\
@@ -661,6 +685,13 @@ sync:
     assert_eq!(from_alias.sync.effective_hub_url(), "ws://100.64.0.51:8787/sync");
     assert_eq!(from_alias.sync.display_name, "Tablet");
     assert!(!from_alias.sync.publish_local && from_alias.sync.subscribe_remote);
+
+    let mut both_disabled_legacy = from_alias.sync;
+    both_disabled_legacy.publish_local = false;
+    both_disabled_legacy.subscribe_remote = false;
+    assert!(both_disabled_legacy.is_advanced_hub_configured());
+    assert!(both_disabled_legacy.is_configured());
+    assert_eq!(both_disabled_legacy.effective_hub_url(), "ws://100.64.0.51:8787/sync");
 }
 
 #[test]
@@ -714,7 +745,11 @@ fn legacy_separate_hub_sqlite_store_upgrade_and_saved_homes_round_trip() {
     let loaded_away = store.load().expect("load away sqlite").expect("present").config;
     assert_eq!(loaded_away.sync, away_cfg.sync);
     assert_eq!(loaded_away.sync.mode, SyncMode::Away);
-    assert_eq!(loaded_away.sync.effective_hub_url(), "ws://100.64.0.10:8787/sync");
+    assert_eq!(
+        loaded_away.sync.resolved_hub_url().as_deref(),
+        Some("ws://100.64.0.10:8787/sync")
+    );
+    assert!(loaded_away.sync.effective_hub_url().is_empty());
 
     assert_eq!(
         Config::read_sync_token(&root, false)

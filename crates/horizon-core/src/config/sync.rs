@@ -124,7 +124,11 @@ impl SyncConfig {
 
     #[must_use]
     pub fn effective_hub_url(&self) -> String {
-        self.resolved_hub_url().unwrap_or_default()
+        if self.mode == SyncMode::Off {
+            self.resolved_hub_url().unwrap_or_default()
+        } else {
+            String::new()
+        }
     }
 
     /// # Errors
