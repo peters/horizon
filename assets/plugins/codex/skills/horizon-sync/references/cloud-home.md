@@ -157,20 +157,20 @@ and verify `horizon home --help`:
 ```sh
 ssh -i "$KEY_PATH" -o IdentitiesOnly=yes -o IdentityAgent=none \
     -o UserKnownHostsFile="$KNOWN_HOSTS" -o BatchMode=yes \
-    "$USER_AT_HOST" '
-  set -eu
-  TMP=$(mktemp -d)
-  trap "rm -rf \"$TMP\"" EXIT HUP INT TERM
-  BASE="https://github.com/peters/horizon/releases/latest/download"
-  curl -fsSL "$BASE/horizon-linux-x64.tar.gz" -o "$TMP/horizon-linux-x64.tar.gz"
-  curl -fsSL "$BASE/SHA256SUMS.txt" -o "$TMP/SHA256SUMS.txt"
-  (cd "$TMP" && awk '$2 == "horizon-linux-x64.tar.gz" { print }' SHA256SUMS.txt > check.sha256 && test -s check.sha256 && sha256sum -c check.sha256)
-  tar -xzf "$TMP/horizon-linux-x64.tar.gz" -C "$TMP" horizon
-  mkdir -p "$HOME/.local/bin"
-  install -m 0755 "$TMP/horizon" "$HOME/.local/bin/horizon.new"
-  mv "$HOME/.local/bin/horizon.new" "$HOME/.local/bin/horizon"
-  "$HOME/.local/bin/horizon" home --help >/dev/null
-'
+    "$USER_AT_HOST" sh -s <<'EOF'
+set -eu
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT HUP INT TERM
+BASE="https://github.com/peters/horizon/releases/latest/download"
+curl -fsSL "$BASE/horizon-linux-x64.tar.gz" -o "$TMP/horizon-linux-x64.tar.gz"
+curl -fsSL "$BASE/SHA256SUMS.txt" -o "$TMP/SHA256SUMS.txt"
+(cd "$TMP" && awk '$2 == "horizon-linux-x64.tar.gz" { print }' SHA256SUMS.txt > check.sha256 && test -s check.sha256 && sha256sum -c check.sha256)
+tar -xzf "$TMP/horizon-linux-x64.tar.gz" -C "$TMP" horizon
+mkdir -p "$HOME/.local/bin"
+install -m 0755 "$TMP/horizon" "$HOME/.local/bin/horizon.new"
+mv "$HOME/.local/bin/horizon.new" "$HOME/.local/bin/horizon"
+"$HOME/.local/bin/horizon" home --help >/dev/null
+EOF
 ```
 
 ### Option 2 — Pre-release / source fallback
