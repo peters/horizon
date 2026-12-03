@@ -162,6 +162,21 @@ pub(super) fn show_workspace_context_menu(
             }
 
             ui.separator();
+            if workspace.can_close_on_home
+                && ui
+                    .add(
+                        Button::new(
+                            egui::RichText::new("Close Workspace on Home")
+                                .size(12.0)
+                                .color(theme::PALETTE_RED()),
+                        )
+                        .frame(false),
+                    )
+                    .clicked()
+            {
+                interaction.action = Some(WorkspaceAction::CloseOnHome);
+                ui.close();
+            }
             let close_all = ui.add_enabled(
                 workspace.panel_count > 0,
                 Button::new(
@@ -307,6 +322,8 @@ mod tests {
                 can_detach: true,
                 can_remove_empty: false,
             },
+            is_remote_mirror: false,
+            can_close_on_home: false,
             #[cfg(target_os = "linux")]
             casting: false,
         }
@@ -406,6 +423,7 @@ mod tests {
                 WorkspaceAction::ArrangeLayout(_) => "ArrangeLayout(non-Grid)",
                 WorkspaceAction::SetPlace(_) => "SetPlace",
                 WorkspaceAction::CloseAllPanels => "CloseAllPanels",
+                WorkspaceAction::CloseOnHome => "CloseOnHome",
                 WorkspaceAction::Detach => "Detach",
                 #[cfg(target_os = "linux")]
                 WorkspaceAction::Cast => "Cast",

@@ -361,11 +361,17 @@ impl HorizonApp {
     #[profiling::function]
     pub(super) fn apply_pending_workspace_changes(&mut self) {
         for panel_id in std::mem::take(&mut self.workspace_creates) {
+            if self.sync.is_mirror_panel(panel_id) {
+                continue;
+            }
             let name = format!("Workspace {}", self.board.workspaces.len() + 1);
             let workspace_id = self.board.create_workspace(&name);
             self.assign_panel_workspace_and_mark_dirty(panel_id, workspace_id);
         }
         for (panel_id, workspace_id) in std::mem::take(&mut self.workspace_assignments) {
+            if self.try_remote_move_panel(panel_id, Some(workspace_id), [0.0, 0.0], [0.0, 0.0]) {
+                continue;
+            }
             self.assign_panel_workspace_and_mark_dirty(panel_id, workspace_id);
         }
     }

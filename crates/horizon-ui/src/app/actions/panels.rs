@@ -20,6 +20,9 @@ fn normalize_new_panel_resume(options: &mut PanelOptions) {
 impl HorizonApp {
     pub(in crate::app) fn create_panel(&mut self, ctx: &egui::Context) {
         let workspace_id = self.ensure_workspace_visible(ctx);
+        if self.try_remote_create_panel(workspace_id, horizon_core::PanelKind::Shell, "", None) {
+            return;
+        }
         match self.create_panel_with_options(PanelOptions::default(), workspace_id) {
             Ok(panel_id) => self.reveal_new_panel(ctx, workspace_id, panel_id),
             Err(error) => tracing::error!("failed to create panel: {error}"),
@@ -219,6 +222,9 @@ impl HorizonApp {
         preset: PresetConfig,
         canvas_pos: Option<[f32; 2]>,
     ) {
+        if self.try_remote_create_panel(workspace_id, preset.kind, &preset.name, preset.command.as_deref()) {
+            return;
+        }
         // A directory that was renamed or deleted is no directory for a new
         // panel: ask where to run instead of starting it in Horizon's own
         // checkout. Picking one also repairs the workspace directory. A
@@ -249,6 +255,9 @@ impl HorizonApp {
         preset: PresetConfig,
         canvas_pos: Option<[f32; 2]>,
     ) {
+        if self.try_remote_create_panel(workspace_id, preset.kind, &preset.name, preset.command.as_deref()) {
+            return;
+        }
         let workspace_cwd = workspace_cwd(&self.board, workspace_id);
         self.dir_picker = Some(DirPicker::with_seed(
             DirPickerPurpose::AddPanel {

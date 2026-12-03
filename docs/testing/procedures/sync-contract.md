@@ -427,11 +427,11 @@ pointer near the target, move it with `mousemove_relative`, then click.
    Result: The away candidate shows the home board again and keeps `Local Notes`
    saved on disk.
 
-4. While the home board shows, select `+` in the sidebar to make a new
-   workspace.
+4. With **Local** selected (or on a **View & approve** device while the home
+   board shows), select `+` in the sidebar to make a new local workspace.
 
-   Result: Horizon switches to **Local**, shows the new local workspace in the
-   sidebar and on the canvas, and keeps **Local** selected across sync updates.
+   Result: Horizon shows **Local** with the new local workspace in the sidebar
+   and on the canvas, and keeps **Local** selected across sync updates.
    Selecting the home name in the toolbar board switch shows the home board
    again.
 
@@ -475,6 +475,42 @@ pointer near the target, move it with `mousemove_relative`, then click.
 
    Result: The home candidate sets the source terminal back to its initial
    columns and rows.
+
+### 6.17 `RIG-17` — Remote panel and workspace actions (`SYNC-25`, `SYNC-26`)
+
+1. On a **Full** away candidate showing the home board, select `+` in the
+   sidebar to make a new workspace, then add a terminal panel in that mirror
+   workspace.
+
+   Result: The home candidate makes the new workspace and starts the terminal
+   panel locally, and the away candidate shows the new mirror workspace and
+   mirror panel without switching to **Local**.
+
+2. On the away candidate, rename the `ticker` mirror panel to `ticker-renamed`
+   and drag it to a new position on the canvas.
+
+   Result: The home candidate renames the `ticker` panel to `ticker-renamed`
+   and moves it to the new position.
+
+3. On the away candidate, rename the `Mike` mirror workspace to `Mike-2` and
+   drag the workspace label to a new position on the canvas.
+
+   Result: The home candidate renames `Mike` to `Mike-2` and updates its
+   position.
+
+4. On the away candidate, open the context menu of the `ticker-renamed` mirror
+   and select **Close on home**.
+
+   Result: The home candidate closes the panel, and the mirror leaves the away
+   board. Selecting the titlebar close button (`×`) on another mirror still
+   closes the mirror locally without closing the panel on home.
+
+5. On a **View & approve** away candidate, open the context menu of a mirror
+   panel and workspace.
+
+   Result: **Close on home** and **Close Workspace on Home** do not show, and
+   attempts to send remote board actions fail without starting a local panel in
+   a mirror workspace.
 
 ## 7. Pass criteria
 

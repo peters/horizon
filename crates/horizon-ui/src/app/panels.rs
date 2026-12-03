@@ -100,6 +100,7 @@ impl PanelUiOutcome {
 #[derive(Clone, Copy)]
 enum PanelCommand {
     Close,
+    CloseOnHome,
     ToggleSyncFit,
     CreateWorkspace,
     StartRename,

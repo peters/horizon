@@ -80,8 +80,10 @@ struct SidebarActions {
     detach_workspace: Option<WorkspaceId>,
     reattach_workspace: Option<WorkspaceId>,
     close_panel: Option<PanelId>,
+    close_panel_on_home: Option<PanelId>,
     toggle_sync_fit: Option<PanelId>,
     close_all_in_workspace: Option<WorkspaceId>,
+    close_workspace_on_home: Option<WorkspaceId>,
     remove_empty_workspace: Option<WorkspaceId>,
     clear_layout: Option<WorkspaceId>,
     arrange_layout: Option<(WorkspaceId, WorkspaceLayout)>,
@@ -723,15 +725,23 @@ impl HorizonApp {
             }
         }
 
+        self.apply_sidebar_board_mutations(ctx, actions);
+        self.apply_sidebar_machine_actions(ctx, actions);
+        self.finish_sidebar_fold_updates(ctx, actions.select_workspace.is_some());
+    }
+
+    fn apply_sidebar_board_mutations(&mut self, ctx: &Context, actions: &SidebarActions) {
         if let Some(workspace_id) = actions.detach_workspace {
             self.detach_workspace(workspace_id);
         }
         if let Some(workspace_id) = actions.reattach_workspace {
             self.reattach_workspace(ctx, workspace_id);
         }
-
         if let Some(panel_id) = actions.toggle_sync_fit {
             let _ = self.toggle_sync_panel_fit(ctx, panel_id);
+        }
+        if let Some(panel_id) = actions.close_panel_on_home {
+            let _ = self.try_remote_close_panel_on_home(panel_id);
         }
         if let Some(panel_id) = actions.close_panel {
             self.attention.cancel_restart(panel_id);
@@ -742,6 +752,9 @@ impl HorizonApp {
                 self.clear_panel_rename();
             }
             let _ = self.sync.reap_closed(&mut self.board);
+        }
+        if let Some(workspace_id) = actions.close_workspace_on_home {
+            let _ = self.try_remote_close_workspace_on_home(workspace_id);
         }
         if let Some(workspace_id) = actions.close_all_in_workspace {
             self.request_close_workspace_panels(workspace_id);
@@ -768,8 +781,6 @@ impl HorizonApp {
         {
             self.mark_runtime_dirty();
         }
-        self.apply_sidebar_machine_actions(ctx, actions);
-        self.finish_sidebar_fold_updates(ctx, actions.select_workspace.is_some());
     }
 
     fn apply_sidebar_machine_actions(&mut self, ctx: &Context, actions: &SidebarActions) {
