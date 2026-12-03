@@ -2019,6 +2019,7 @@ dependencies = [
  "git2",
  "horizon-browser-routines",
  "horizon-hub",
+ "horizon-pty-tap",
  "horizon-sync-protocol",
  "horizon-terminal",
  "image",
@@ -2063,6 +2064,16 @@ dependencies = [
  "tungstenite",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "horizon-pty-tap"
+version = "0.2.7"
+dependencies = [
+ "alacritty_terminal",
+ "polling",
+ "rustix 1.1.6",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -4,6 +4,7 @@ members = [
     "crates/horizon-browser-routines",
     "crates/horizon-core",
     "crates/horizon-hub",
+    "crates/horizon-pty-tap",
     "crates/horizon-sync-protocol",
     "crates/horizon-terminal",
     "crates/horizon-ui",
@@ -36,7 +37,9 @@ assert_is_empty = "allow"
 horizon-terminal = { path = "crates/horizon-terminal", version = "0.2.7" }
 horizon-browser-routines = { path = "crates/horizon-browser-routines", version = "0.2.7" }
 horizon-core = { path = "crates/horizon-core", version = "0.2.7" }
+horizon-pty-tap = { path = "crates/horizon-pty-tap", version = "0.2.7" }
 horizon-wayland = { path = "crates/horizon-wayland", version = "0.2.7" }
+polling = "3.11.0"
 horizon-sync-protocol = { path = "crates/horizon-sync-protocol" }
 horizon-hub = { path = "crates/horizon-hub" }
 prost = "0.14.6"
@@ -105,7 +108,7 @@ tempfile = "3.27.0"
 atomicwrites = "0.4.4"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 libc = "0.2.189"
-rustix = { version = "1.1.4", features = ["fs", "process", "system"] }
+rustix = { version = "1.1.4", features = ["fs", "net", "process", "system"] }
 uuid = { version = "1.24.1", features = ["serde", "v4"] }
 git2 = { version = "0.21", default-features = false }
 sha2 = { version = "0.11.0", default-features = false }

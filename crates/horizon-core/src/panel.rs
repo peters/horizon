@@ -1,6 +1,7 @@
 mod lifecycle;
 mod spawn;
 mod ssh_state;
+pub(crate) mod termination;
 mod work_resume;
 
 pub use ssh_state::SshConnectionEnd;

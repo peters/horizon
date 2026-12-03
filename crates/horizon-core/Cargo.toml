@@ -34,6 +34,7 @@ url.workspace = true
 time.workspace = true
 alacritty_terminal.workspace = true
 horizon-hub.workspace = true
+horizon-pty-tap.workspace = true
 horizon-sync-protocol.workspace = true
 horizon-terminal.workspace = true
 rusqlite.workspace = true

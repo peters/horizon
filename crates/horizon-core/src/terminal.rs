@@ -41,11 +41,14 @@ use self::resize::{queue_debounced_pty_resize, should_debounce_pty_resize};
 #[cfg(test)]
 use self::support::default_terminal_rgb;
 pub use self::support::open_url;
-use self::support::{ColorLookup, current_cwd_for_pid, replay_terminal_bytes};
+use self::support::{ColorLookup, current_cwd_for_pid, replay_live_bytes, replay_terminal_bytes};
 use self::wake::OutputWakeState;
 pub use self::wake::{OutputWake, Wake};
 
-type TerminalPty = tty::Pty;
+#[allow(unused_imports)] // Used by panel_holder in follow-up PR.
+pub(crate) use self::lifecycle::{holder_hello, open_pty};
+
+type TerminalPty = horizon_pty_tap::PanelPty;
 
 type TerminalEventLoop = EventLoop<TerminalPty, TerminalEventProxy>;
 type TerminalEventLoopState = State;
@@ -214,8 +217,8 @@ pub struct Terminal {
     event_rx: mpsc::Receiver<Event>,
     event_loop_handle: Option<JoinHandle<(TerminalEventLoop, TerminalEventLoopState)>>,
     child_pid: Option<u32>,
-    #[cfg(target_os = "linux")]
-    child_start_time: Option<u64>,
+    child_start_time: Arc<std::sync::OnceLock<Option<String>>>,
+    holder: Option<horizon_pty_tap::HolderClose>,
     rows: u16,
     cols: u16,
     cell_width: u16,

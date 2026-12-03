@@ -1,0 +1,43 @@
+---
+applyTo: "crates/horizon-pty-tap/src/frames.rs,crates/horizon-pty-tap/src/socket.rs,crates/horizon-pty-tap/src/panel.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/terminal/content.rs"
+---
+
+# Trust boundary of the PTY socket transport
+
+`crates/horizon-pty-tap` adapts an `alacritty_terminal` PTY or a private local Unix
+socket (`PanelPty`) so a terminal can talk either to a local child PTY or to a
+panel holder over a framed Unix socket.
+
+## Untrusted: bytes read from a socket peer
+
+- **The peer can send malformed, truncated, unknown, or oversized frames.**
+  `frames.rs` rejects any frame whose payload length exceeds `MAX_PAYLOAD` (1 MiB)
+  or whose frame kind is unknown.
+- **The bytes of program output reach `alacritty_terminal` unchanged.**
+  `socket.rs` copies output frame payloads into the terminal parser under the same
+  rules that apply to a local PTY. It parses no commands, paths, or escape
+  sequences.
+- **The peer can close the socket at any time.**
+  `LinkReader` surfaces `Frame::Exit(status)` or EOF cleanly to `EventedPty` so
+  the terminal event loop stops without panicking.
+
+## The guarantees
+
+- **Every frame and attach replay is bounded.** Payload length is checked
+  against `MAX_PAYLOAD` (1 MiB) before allocation. `holder_hello` rejects
+  `ring_len > MAX_REPLAY_BYTES` (2 MiB), empty `Replay` frames, and any
+  `Replay` chunk that exceeds the declared `ring_len`.
+- **Serialized close framing.** `HolderClose::close` shares a mutex with
+  `LinkWriter` so `Frame::Close` flushes any in-progress `Input`/`Resize` frame
+  first and never interleaves bytes inside another frame.
+- **No unsafe code outside `EventedReadWrite::register`.** `horizon-pty-tap` uses
+  `#![deny(unsafe_code)]` and restricts `#[allow(unsafe_code)]` to forwarding
+  `EventedReadWrite::register` on sources owned by `PanelPty`.
+- **No silent panics.** Library code passes `-D clippy::unwrap_used -D clippy::expect_used`.
+
+## What the guarantees do not cover
+
+- **Peer authentication or encryption.** Socket permissions and peer isolation
+  belong to the panel holder boundary (`panel_holder`, added in the follow-up PR).
+- **Terminal sandboxing.** Bytes written by the attached program have the same
+  terminal surface as a local PTY.
