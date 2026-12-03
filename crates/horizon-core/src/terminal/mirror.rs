@@ -231,8 +231,8 @@ impl Terminal {
             event_rx,
             event_loop_handle: None,
             child_pid: None,
-            #[cfg(target_os = "linux")]
-            child_start_time: None,
+            child_start_time: Arc::new(std::sync::OnceLock::new()),
+            holder: None,
             rows,
             cols,
             cell_width: 8,

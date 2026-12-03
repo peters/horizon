@@ -1,9 +1,85 @@
+use std::os::unix::net::UnixStream;
+
+use horizon_pty_tap::frames::{self, Frame, Hello};
+
 use super::{
     Arc, AtomicUsize, Cow, Duration, Error, EventLoop, FairMutex, Msg, Ordering, OutputWake, OutputWakeState,
     PendingClipboard, PtyOptions, ReplayRestoreState, Result, Shell, Term, Terminal, TerminalDimensions,
     TerminalEventProxy, TerminalSpawnOptions, TerminalSshTrust, WindowSize, drain_replay_events, mpsc,
-    replay_terminal_bytes, term, tty,
+    replay_live_bytes, replay_terminal_bytes, term, tty,
 };
+
+/// The time that an attach waits for the hello of its holder.
+#[allow(dead_code)] // Used by holder_hello in follow-up PR.
+const HELLO_BOUND: Duration = Duration::from_secs(2);
+
+/// The size of the terminal that `options` names.
+fn window_size_of(options: &TerminalSpawnOptions) -> WindowSize {
+    WindowSize {
+        num_lines: options.rows.max(1),
+        num_cols: options.cols.max(2),
+        cell_width: options.cell_width.max(1),
+        cell_height: options.cell_height.max(1),
+    }
+}
+
+/// Reads the hello of a holder and the replay that follows it, which reaches the
+/// grid before the live output of its program.
+///
+/// # Errors
+///
+/// Returns why the holder answers no hello, or no replay that its hello names.
+#[allow(dead_code)] // Used by panel_holder in follow-up PR.
+pub(crate) fn holder_hello(socket: &mut UnixStream) -> Result<(Hello, Vec<u8>)> {
+    socket
+        .set_read_timeout(Some(HELLO_BOUND))
+        .map_err(|error| Error::Pty(format!("the link of the holder takes no bound: {error}")))?;
+    let answered =
+        frames::read_one(socket).map_err(|error| Error::Pty(format!("the holder answered no hello: {error}")))?;
+    let hello = match answered {
+        Frame::Hello(hello) => hello,
+        Frame::Refusal => return Err(Error::Pty("the holder of this panel serves another client".to_owned())),
+        other => return Err(Error::Pty(format!("the holder answered the frame {}", other.kind()))),
+    };
+    // The ring arrives in replay frames of at most the bound of one frame.
+    let mut replay = Vec::new();
+    while replay.len() < hello.ring_len as usize {
+        match frames::read_one(socket).map_err(|error| Error::Pty(format!("the holder answered no replay: {error}")))? {
+            Frame::Replay(bytes) => replay.extend_from_slice(&bytes),
+            other => return Err(Error::Pty(format!("the holder answered the frame {}", other.kind()))),
+        }
+    }
+    Ok((hello, replay))
+}
+
+/// Opens the terminal of `program` with its arguments, its folder and its
+/// environment, and starts it in that terminal.
+///
+/// The holder of a panel owns the same terminal without a `Terminal`, so both
+/// users open and start it here instead of each writing the options of a PTY.
+///
+/// # Errors
+///
+/// Returns why the system cannot open the terminal or start the program.
+pub(crate) fn open_pty(
+    program: String,
+    args: Vec<String>,
+    cwd: Option<std::path::PathBuf>,
+    env: std::collections::HashMap<String, String>,
+    window_size: WindowSize,
+    window_id: u64,
+) -> Result<tty::Pty> {
+    // A terminal holds files, so the limit allows one before it starts.
+    let _ = crate::open_files::raise_limit();
+    tty::setup_env();
+    let pty_options = PtyOptions {
+        shell: Some(Shell::new(program, args)),
+        working_directory: cwd,
+        drain_on_exit: true,
+        env,
+    };
+    tty::new(&pty_options, window_size, window_id).map_err(|error| Error::Pty(error.to_string()))
+}
 
 impl Terminal {
     /// Spawn a terminal session backed by `alacritty_terminal`.
@@ -29,18 +105,70 @@ impl Terminal {
         Self::spawn_guarded(options, TerminalSshTrust::default(), PtyOutput::Discarded)
     }
 
+    /// Attaches a terminal to the holder of its panel, which `socket` reaches.
+    ///
+    /// The hello of the holder names the program and its start time, and the replay
+    /// that follows it reaches the grid before the live output of the program.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the link of the holder cannot start.
+    pub fn spawn_attached(
+        mut options: TerminalSpawnOptions,
+        socket: UnixStream,
+        hello: Hello,
+        replay: Vec<u8>,
+    ) -> Result<Self> {
+        options.replay_bytes = replay;
+        let holder = socket.try_clone().ok();
+        let pty = horizon_pty_tap::PanelPty::attached(socket, window_size_of(&options))
+            .map_err(|error| Error::Pty(format!("failed to attach the pty of the panel: {error}")))?;
+        let child_start_time = Arc::new(std::sync::OnceLock::new());
+        let _ = child_start_time.set(hello.start_time);
+        Self::on_pty(
+            options,
+            TerminalSshTrust::default(),
+            PtyOutput::Shown,
+            pty,
+            Some(hello.pid),
+            child_start_time,
+            holder,
+        )
+    }
+
     fn spawn_guarded(options: TerminalSpawnOptions, trust: TerminalSshTrust, output: PtyOutput) -> Result<Self> {
+        let window_size = window_size_of(&options);
+        let pty = open_pty(
+            options.program.clone(),
+            options.args.clone(),
+            options.cwd.clone(),
+            options.env.clone(),
+            window_size,
+            options.window_id,
+        )?;
+        let child_pid = Some(pty.child().id());
+        let child_start_time = child_pid.map(crate::process::start_identity).unwrap_or_default();
+        let pty = horizon_pty_tap::PanelPty::local(pty)
+            .map_err(|error| Error::Pty(format!("failed to read the pty of the panel: {error}")))?;
+        Self::on_pty(options, trust, output, pty, child_pid, child_start_time, None)
+    }
+
+    /// Starts the event loop of a terminal on `pty`, with the replay of `options`,
+    /// and answers that terminal.
+    fn on_pty(
+        options: TerminalSpawnOptions,
+        trust: TerminalSshTrust,
+        output: PtyOutput,
+        pty: horizon_pty_tap::PanelPty,
+        child_pid: Option<u32>,
+        child_start_time: Arc<std::sync::OnceLock<Option<String>>>,
+        holder: Option<UnixStream>,
+    ) -> Result<Self> {
         let rows = options.rows.max(1);
         let cols = options.cols.max(2);
         let scrollback_limit = options.scrollback_limit.max(1);
         let cell_width = options.cell_width.max(1);
         let cell_height = options.cell_height.max(1);
-        let window_size = WindowSize {
-            num_lines: rows,
-            num_cols: cols,
-            cell_width,
-            cell_height,
-        };
         let dimensions = TerminalDimensions::new(rows, cols);
         let terminal_config = term::Config {
             scrolling_history: scrollback_limit,
@@ -53,29 +181,18 @@ impl Terminal {
         let event_loop_proxy = TerminalEventProxy::new(event_tx, Arc::clone(&output_wake), trust);
         let term_proxy = event_loop_proxy.clone();
 
-        // A terminal holds files, so the limit allows one before it starts.
-        let _ = crate::open_files::raise_limit();
-        tty::setup_env();
-
-        let pty_options = PtyOptions {
-            shell: Some(Shell::new(options.program, options.args)),
-            working_directory: options.cwd,
-            drain_on_exit: true,
-            env: options.env,
-        };
-
         let term = Arc::new(FairMutex::new(Term::new(terminal_config, &dimensions, term_proxy)));
         let replay_restore = if replay_bytes.is_empty() {
             ReplayRestoreState::default()
         } else {
-            replay_terminal_bytes(&term, &replay_bytes);
+            let replay = if holder.is_some() {
+                replay_live_bytes
+            } else {
+                replay_terminal_bytes
+            };
+            replay(&term, &replay_bytes);
             drain_replay_events(&event_rx)
         };
-        let pty =
-            tty::new(&pty_options, window_size, options.window_id).map_err(|error| Error::Pty(error.to_string()))?;
-        let child_pid = Some(pty.child().id());
-        #[cfg(target_os = "linux")]
-        let child_start_time = child_pid.and_then(process_start_time);
         let pty_term = match output {
             PtyOutput::Shown => term.clone(),
             PtyOutput::Discarded => Arc::new(FairMutex::new(Term::new(
@@ -102,9 +219,9 @@ impl Terminal {
             sync_mirror: None,
             event_rx,
             event_loop_handle,
-            #[cfg(target_os = "linux")]
             child_start_time,
             child_pid,
+            holder,
             rows,
             cols,
             cell_width,
@@ -222,11 +339,34 @@ impl Terminal {
             return None;
         }
         let pid = self.child_pid?;
+        #[cfg(target_os = "linux")]
+        let start_time = self
+            .child_start_time
+            .get()
+            .and_then(|value| value.as_deref())
+            .and_then(|value| value.strip_prefix("linux:"))
+            .and_then(|ticks| ticks.parse::<u64>().ok());
         Some(crate::runtime_state::LivePanelProcess {
             pid,
             #[cfg(target_os = "linux")]
-            start_time: self.child_start_time,
+            start_time,
         })
+    }
+
+    /// The process that this terminal started, while it still runs, with the
+    /// value that tells it from a later process that took the same id.
+    ///
+    /// An attached terminal started no process: the program of its panel is a
+    /// child of its holder, and the holder owns its end.
+    #[must_use]
+    pub(crate) fn hanging_child(&self) -> Option<crate::process::HangingChild> {
+        if self.holder.is_some() || self.child_exited || self.shutdown_complete.load(Ordering::Acquire) {
+            return None;
+        }
+        Some(crate::process::HangingChild::new(
+            self.child_pid?,
+            Arc::clone(&self.child_start_time),
+        ))
     }
 
     pub(crate) fn take_for_deferred_shutdown(&mut self) -> Option<DeferredTerminalShutdown> {
@@ -252,11 +392,9 @@ impl Terminal {
             return None;
         }
         let pid = self.child_pid?;
-        #[cfg(target_os = "linux")]
-        if self.child_start_time.is_none() || process_start_time(pid) != self.child_start_time {
-            return None;
-        }
-        Some(pid)
+        let start_time = self.child_start_time.get()?.clone()?;
+        let process = crate::process::OwnedProcess { pid, start_time };
+        process.still_names_this_process().then_some(pid)
     }
 
     #[must_use]
@@ -273,51 +411,19 @@ impl Terminal {
     /// (such as test fixtures) use this off the UI thread so neither process
     /// outlives the panel.
     pub(crate) fn end_program(&mut self, name: &str) {
-        let already_done = self.child_exited || self.shutdown_complete.load(Ordering::Acquire);
-        let child_pid = self.child_pid;
-        #[cfg(target_os = "linux")]
-        let child_start_time = self.child_start_time;
-
+        let child = self.hanging_child();
         self.request_shutdown();
         self.release_when_exited();
 
-        if already_done {
-            return;
-        }
-        let Some(pid) = child_pid else {
-            return;
-        };
-
-        #[cfg(unix)]
-        {
-            let still_running = || {
-                !self.shutdown_complete.load(Ordering::Acquire)
-                    && child_process_running(
-                        pid,
-                        #[cfg(target_os = "linux")]
-                        child_start_time,
-                    )
-            };
-            if !still_running() {
-                return;
-            }
-            if !signal_process_group(pid, rustix::process::Signal::TERM, "SIGTERM", name) {
-                return;
-            }
-            if wait_until_ended(still_running, END_AFTER_TERM) {
-                return;
-            }
-            if still_running() {
-                let _ = signal_process_group(pid, rustix::process::Signal::KILL, "SIGKILL", name);
-                let _ = wait_until_ended(still_running, END_AFTER_KILL);
-            }
+        if let Some(child) = child {
+            let _ = crate::panel::termination::end_now(&child, name);
         }
     }
 
     /// Preparation, cancellation and final evidence stay inside the existing
     /// asynchronous shutdown budget; the UI never waits for repository I/O.
     pub(crate) fn begin_work_shutdown(&mut self, completed: &Arc<AtomicUsize>) -> bool {
-        if self.event_loop_handle.is_none() {
+        if self.holder.is_some() || self.event_loop_handle.is_none() {
             return false;
         }
         let Some(owner) = self.work_owner.clone().filter(|owner| owner.continues_work()) else {
@@ -455,83 +561,6 @@ impl Drop for Terminal {
         // synchronously wait for the child, so join and destruction stay on a worker.
         self.release_when_exited();
     }
-}
-
-#[cfg(unix)]
-const END_AFTER_TERM: Duration = Duration::from_millis(1500);
-#[cfg(unix)]
-const END_AFTER_KILL: Duration = Duration::from_millis(500);
-#[cfg(unix)]
-const END_POLL_INTERVAL: Duration = Duration::from_millis(20);
-
-#[cfg(unix)]
-fn wait_until_ended(mut still_running: impl FnMut() -> bool, within: Duration) -> bool {
-    let deadline = std::time::Instant::now() + within;
-    loop {
-        if !still_running() {
-            return true;
-        }
-        let now = std::time::Instant::now();
-        if now >= deadline {
-            return false;
-        }
-        std::thread::sleep(END_POLL_INTERVAL.min(deadline.saturating_duration_since(now)));
-    }
-}
-
-#[cfg(unix)]
-fn child_process_running(pid: u32, #[cfg(target_os = "linux")] expected_start_time: Option<u64>) -> bool {
-    if pid == 0 {
-        return false;
-    }
-    #[cfg(target_os = "linux")]
-    if expected_start_time.is_none() || process_start_time(pid) != expected_start_time || process_is_zombie(pid) {
-        return false;
-    }
-    let Some(raw_pid) = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw) else {
-        return false;
-    };
-    matches!(
-        rustix::process::test_kill_process(raw_pid),
-        Ok(()) | Err(rustix::io::Errno::PERM)
-    )
-}
-
-#[cfg(unix)]
-fn signal_process_group(pid: u32, signal: rustix::process::Signal, step: &'static str, name: &str) -> bool {
-    let Some(raw_pid) = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw) else {
-        return false;
-    };
-    match rustix::process::kill_process_group(raw_pid, signal) {
-        Ok(()) => {
-            tracing::debug!(panel = %name, step, pid, "signaled terminal process group");
-            true
-        }
-        Err(error) => {
-            tracing::debug!(panel = %name, step, pid, %error, "terminal process group already gone");
-            false
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn process_is_zombie(pid: u32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()
-        .and_then(|stat| stat.rsplit_once(')')?.1.split_whitespace().next().map(str::to_owned))
-        .is_some_and(|state| state == "Z")
-}
-
-#[cfg(target_os = "linux")]
-fn process_start_time(pid: u32) -> Option<u64> {
-    std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()?
-        .rsplit_once(')')?
-        .1
-        .split_whitespace()
-        .nth(19)?
-        .parse()
-        .ok()
 }
 
 // The regression uses a Unix shell and PTY child that ignores SIGHUP.
