@@ -1,6 +1,6 @@
 ---
 procedure: sync-away-screens
-feature: Device Sync away pairing controller and Connect to a home screen (A1)
+feature: Device Sync away pairing, Connected Away home switcher, and away toolbar (A1, A2, A3)
 platforms: [linux, macos]
 cost: none
 destructive: no
@@ -12,19 +12,22 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure checks the away controller (`away_ctrl.rs`) and the guided
-**Connect to a home** (`A1`) screen (`SYNC-47`, `SYNC-48`). It covers the
-default flag-off baseline, the isolated-desktop visual check, pairing-link
-auto-fill, real home pairing with granted-role adoption, per-home `0600` token
-isolation, and relaunch persistence.
+This procedure checks the away controller (`away_ctrl.rs`), the guided
+**Connect to a home** (`A1`) screen, the dynamic `<home>` away toolbar (`A2`),
+and the **Connected away device** (`A3`) popover (`SYNC-47`, `SYNC-48`,
+`SYNC-49`). It covers the default flag-off baseline, the isolated-desktop
+visual check, pairing-link auto-fill, real multi-home pairing and switching,
+**Show Local board**, per-home `0600` token isolation, **Unpair**, and relaunch
+persistence.
 
 ## 2. Applicability
 
-- Candidate: builds that include `crates/horizon-ui/src/app/sync/away_ctrl.rs`
-  and `crates/horizon-ui/src/app/sync/ui/popover/connect_home.rs`.
+- Candidate: builds that change `crates/horizon-ui/src/app/sync/away_ctrl.rs`,
+  `crates/horizon-ui/src/app/sync/ui/popover/connect_home.rs`, or
+  `crates/horizon-ui/src/app/sync/ui/popover/connected_away.rs`.
 - Platforms: Linux and macOS.
-- This procedure does not test: the `A3` multi-home switcher popover or dynamic
-  `<home>` toolbar width (covered in follow-up `W11b`).
+- This procedure does not test: `horizon home` user-service persistence across
+  operating system reboots (`docs/testing/procedures/sync-contract.md`).
 
 ## 3. Safety
 
@@ -66,10 +69,10 @@ isolation, and relaunch persistence.
    on the isolated desktop without `HORIZON_SYNC_GUIDED_SETUP` and click
    **Sync**.
 
-   Result: The existing separate-hub popover opens unchanged, with no `A1`
-   screen and no `sync-*` files written.
+   Result: The existing separate-hub popover opens unchanged, with no `A1` or
+   `A3` screen and no `sync-*` files written.
 
-### 6.2 AWAY-A1-VISUAL — Isolated desktop visual check and link auto-fill
+### 6.2 AWAY-A1-A3-VISUAL — Isolated desktop visual check (`A1`, `A2`, `A3`)
 
 1. Launch `target/debug/horizon --ephemeral --config "$GUIDED_HOME/config.yaml"`
    on the isolated desktop with `HORIZON_SYNC_GUIDED_SETUP=1`.
@@ -85,21 +88,32 @@ isolation, and relaunch persistence.
    Connect** button, with no **Hub URL**, **Node ID**, **Device ID**, role
    switch, or publish/mirror checkboxes.
 
-3. Focus **Pairing code or pairing link** and enter
-   `horizon://pair?home=cloud-node&code=2345-6789`.
+3. Focus **Pairing code or pairing link** and enter a `horizon://pair` link
+   pointing to a synthetic local home (`cloud-node`), then click
+   **Pair & Connect**.
 
-   Result: The input updates to `2345-6789`, the manual home address field opens
-   with `cloud-node`, and **Pair & Connect** becomes enabled.
+   Result: The code and address auto-fill cleanly. After pairing completes, the
+   toolbar button switches dynamically to `cloud-node` (`A2`), and reopening the
+   popover shows screen `A3` (**Homes**, active home card with workspace/panel
+   count, **+ Add**, **Board** radio options, **This device**, and **Unpair**).
 
-4. Press `Esc` (and repeat after reopening with the **×** close button and `<`
-   back button).
+4. Pair a second synthetic home (`office-desktop`) through **+ Add**, switch
+   between both homes in `A3`, toggle **Local** and the active home board,
+   and click **Unpair** on one home.
 
-   Result: Discovery polling stops cleanly and the popover closes or returns to
-   the role choice with no errors.
+   Result: Switching homes replaces mirrored panels and updates the toolbar
+   label dynamically. **Local** shows only the local workspace without deleting
+   it. **Unpair** removes only the chosen home and its token file while keeping
+   the remaining home paired.
 
-### 6.3 AWAY-A1-PAIR — Automated real home pairing, role adoption, cache, and reload
+5. Press `Esc` (and repeat after reopening with **×**).
 
-1. Run the focused automated away-screen and pairing suite:
+   Result: Discovery and probe polling stop cleanly and the popover closes with
+   no errors.
+
+### 6.3 AWAY-AUTO — Automated multi-home pairing, switching, unpair, and reload suite
+
+1. Run the focused automated away-screen suite:
 
    ```bash
    cargo test --locked -p horizon-ui app::sync::tests::away_screens:: -- --nocapture
@@ -115,30 +129,39 @@ isolation, and relaunch persistence.
    - Rebuilding a fresh `HorizonApp` from the saved configuration and the same
      `HORIZON_HOME` reconnects automatically through
      `start_away_configured_pair` with the saved `ViewAndApprove` role and all
-     three mirrored panels without re-pairing.
+     mirrored panels without re-pairing;
+   - Multi-home `A3` pairing adds a second home via a `horizon://pair` link,
+     switches cleanly between both homes without mixing panels, toggles **Local**
+     board mode, and **Unpair** deletes only the selected home's token while
+     activating the remaining saved home;
+   - Unpairing the last home returns `sync.mode` to `off`, clears mirrors, and
+     routes the popover back to `H1`;
+   - Dynamic toolbar sizing clamps cleanly across short, medium, and long home
+     names, and relative time labels format deterministically.
 
-### 6.4 AWAY-A1-PERSIST — Manual relaunch persistence check
+### 6.4 AWAY-PERSIST — Manual relaunch persistence check
 
-1. After pairing on the isolated desktop (using a persistent private
-   `HORIZON_HOME` without `--ephemeral` and with `HORIZON_SYNC_GUIDED_SETUP=1`),
-   close the Horizon window normally.
+1. After pairing one or more homes on the isolated desktop (using a persistent
+   private `HORIZON_HOME` without `--ephemeral` and with
+   `HORIZON_SYNC_GUIDED_SETUP=1`), close the Horizon window normally.
 
    Result: `<HORIZON_HOME>/sync-home-token-<home_id>` (`0600`) and
-   `<HORIZON_HOME>/sync-cache-<device_id>-<home_id>.sqlite` remain on disk, and
-   no `sync-bearer-token` file exists.
+   `<HORIZON_HOME>/sync-cache-<device_id>-<home_id>.sqlite` remain on disk for
+   each saved home, and no `sync-bearer-token` file exists.
 
 2. Launch `target/debug/horizon` again against the same private `HORIZON_HOME`
    with `HORIZON_SYNC_GUIDED_SETUP=1`.
 
-   Result: Horizon loads `sync.mode = away` and the saved home from
+   Result: Horizon loads `sync.mode = away` and the active saved home from
    `settings.sqlite`, reconnects automatically with the saved per-home token
-   and granted role, and restores the remote board mirrors without prompting
-   for a new pairing code.
+   and granted role, shows the active home name in the toolbar (`A2`), and
+   opens `A3` when clicked without prompting for a new pairing code.
 
 ## 7. Pass criteria
 
 - Tasks `6.1` through `6.4` pass with zero errors, zero visual regressions, and
-  zero legacy `sync-bearer-token` writes during away pairing or relaunch.
+  zero legacy `sync-bearer-token` writes during away pairing, switching,
+  unpairing, or relaunch.
 - Blocking and strict Clippy tiers pass on the candidate commit.
 
 ## 8. Cleanup

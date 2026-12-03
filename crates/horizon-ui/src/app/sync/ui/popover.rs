@@ -3,6 +3,7 @@
 mod advanced;
 mod choose_role;
 mod connect_home;
+mod connected_away;
 mod home;
 mod widgets;
 
@@ -128,17 +129,15 @@ pub(super) fn show_sync_popover(app: &mut HorizonApp, ctx: &Context) {
         return;
     }
     let route = resolve_popover_route(app.sync_popover_route_input());
-    if route != SyncPopoverRoute::ConnectHome {
+    if !matches!(route, SyncPopoverRoute::ConnectHome | SyncPopoverRoute::ConnectedAway) {
         app.sync.away.stop_popover_polls();
     }
     match route {
         SyncPopoverRoute::ChooseRole => choose_role::show_choose_role_popover(app, ctx),
         SyncPopoverRoute::Home => home::show_home_popover(app, ctx),
         SyncPopoverRoute::ConnectHome => connect_home::show_connect_home_popover(app, ctx),
-        // ConnectedAway (W11b) plugs in here; fall back cleanly until merged.
-        SyncPopoverRoute::ConnectedAway | SyncPopoverRoute::Advanced => {
-            advanced::show_advanced_sync_popover(app, ctx);
-        }
+        SyncPopoverRoute::ConnectedAway => connected_away::show_connected_away_popover(app, ctx),
+        SyncPopoverRoute::Advanced => advanced::show_advanced_sync_popover(app, ctx),
     }
 }
 
@@ -357,4 +356,60 @@ pub(in crate::app::sync) fn friendly_away_error(raw: &str, home_name: &str, is_p
         return format!("Cannot reach {home_name}. Make sure that Tailscale is on.");
     }
     raw.to_string()
+}
+
+#[must_use]
+pub(in crate::app::sync) fn format_relative_last_used(last_used_ms: u64, now_ms: u64) -> String {
+    if last_used_ms == 0 {
+        return String::from("never");
+    }
+    let mins = now_ms.saturating_sub(last_used_ms) / 60_000;
+    if mins == 0 {
+        return String::from("just now");
+    }
+    if mins < 60 {
+        return if mins == 1 {
+            String::from("1 minute ago")
+        } else {
+            format!("{mins} minutes ago")
+        };
+    }
+    let hours = mins / 60;
+    if hours < 24 {
+        return if hours == 1 {
+            String::from("1 hour ago")
+        } else {
+            format!("{hours} hours ago")
+        };
+    }
+    let days = hours / 24;
+    if days == 1 {
+        String::from("1 day ago")
+    } else {
+        format!("{days} days ago")
+    }
+}
+
+#[must_use]
+pub(in crate::app::sync) fn format_paired_date(paired_at_ms: u64, now_ms: u64) -> String {
+    if paired_at_ms == 0 {
+        return String::from("recently");
+    }
+    let (paired_days, now_days) = (paired_at_ms / 86_400_000, now_ms / 86_400_000);
+    if now_days == paired_days {
+        return String::from("today");
+    }
+    if now_days == paired_days.saturating_add(1) {
+        return String::from("yesterday");
+    }
+    let z = i64::try_from(paired_days).unwrap_or(0) + 719_468;
+    let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}")
 }

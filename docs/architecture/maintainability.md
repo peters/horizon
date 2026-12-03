@@ -394,8 +394,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     (`mod.rs`, `board.rs` for remote workspace and panel create/rename/move/close
     actions, `machines.rs` for non-secret home machine publishing and remote
     open, `fit_lease.rs` for 300-second Fit-to-This-Device resize leases, and
-    `tests.rs`), off-UI-thread away discovery, pairing redemption, and
-    active-home subscriber bootstrap in `sync/away_ctrl.rs`, and focused unit
+    `tests.rs`), off-UI-thread away discovery, pairing redemption, multi-home
+    switching, and per-home unpairing in `sync/away_ctrl.rs`, and focused unit
     tests in `sync/tests.rs` and `sync/tests/`.
     `sync/ui.rs` owns shared Device Sync UI models, `On <device>` and
     `Fit`/`Fitted` titlebar chips, input-failure notices, and mirror visibility
@@ -403,18 +403,19 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `SyncControlState` variants, `SyncBannerKind` classification, and dynamic
     toolbar button width. `sync/ui/banners.rs` owns the reusable popover header
     status pill and the three status banners with the **Retry** action.
-    `sync/ui/toolbar.rs` owns toolbar slot reservation, the **Sync** button
-    (including the `Home` and `Home · N` badges), and the `<Home> | Local`
-    board switcher. `sync/home_ctrl.rs` and `sync/home_ctrl/state.rs` run
-    `SyncHomeService` startup, pairing-code creation, snapshot refresh,
-    revocation, and stop actions on `horizon-sync-ctrl` off the UI thread.
-    `sync/ui/popover.rs` reads `SyncConfig::effective_guided_setup`, `mode`,
-    `homes`, and `is_advanced_hub_configured` to select the popover route, owns
-    the guided popover frame chrome, dispatches `H1` to
-    `sync/ui/popover/choose_role.rs`, `H2`/`H3` to `sync/ui/popover/home.rs`
-    and `sync/ui/popover/home/devices.rs`, shared guided frames and vector icons
-    to `sync/ui/popover/widgets.rs`, **Connect to a home** (`A1`) to
-    `sync/ui/popover/connect_home.rs`, and dispatches the
+    `sync/ui/toolbar.rs` owns dynamic `<home>` and `Home` / `Home · N` toolbar
+    slot sizing, the **Sync** button, and the `<Home> | Local` board switcher.
+    `sync/home_ctrl.rs` and `sync/home_ctrl/state.rs` run `SyncHomeService`
+    startup, pairing-code creation, snapshot refresh, revocation, and stop
+    actions on `horizon-sync-ctrl` off the UI thread. `sync/ui/popover.rs`
+    reads `SyncConfig::effective_guided_setup`, `mode`, `homes`, and
+    `is_advanced_hub_configured` to select the popover route, owns the guided
+    popover frame chrome, dispatches `H1` to `sync/ui/popover/choose_role.rs`,
+    `H2`/`H3` to `sync/ui/popover/home.rs` and `sync/ui/popover/home/devices.rs`,
+    shared guided frames and vector icons to `sync/ui/popover/widgets.rs`,
+    **Connect to a home** (`A1`) to `sync/ui/popover/connect_home.rs`,
+    **Connected away device** (`A3`) to `sync/ui/popover/connected_away.rs`,
+    and dispatches the
     separate-hub form to `sync/ui/popover/advanced.rs`
   - `undrawn`: `eframe::App::logic` background pass for hidden, minimized, or
     unpresented windows and bounded `TERMINAL_WAKE_PASS` proxy wakes

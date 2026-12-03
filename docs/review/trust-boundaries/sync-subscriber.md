@@ -36,6 +36,7 @@ controller (`crates/horizon-ui/src/app/sync.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover/choose_role.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover/connect_home.rs`,
+`crates/horizon-ui/src/app/sync/ui/popover/connected_away.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover/home.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover/home/devices.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover/widgets.rs`, and
@@ -354,7 +355,10 @@ probe reply is untrusted input.
   instances, and uses `resolved_hub_url()` / saved home addresses rather than
   legacy `effective_hub_url()`. When a discovered peer's MagicDNS name does
   not resolve in OS DNS, `run_pair_away_home` falls back on `horizon-sync-ctrl`
-  to the peer socket address that answered `/sync/probe`.
+  to the peer socket address that answered `/sync/probe`. In `away_ctrl.rs`, a
+  switch between saved homes clears the previous home's transient mirrors first,
+  and **Unpair** deletes only the selected home's token and cache files on
+  `horizon-sync-ctrl`.
 
 ## What the guarantees do not cover
 
