@@ -261,3 +261,18 @@ The rule has two parts, and one file gives the two of them:
   no answer after a restart.
 - No test of this repository starts the real Claude or Codex program. The live
   procedure proves the hooks and the tool calls.
+
+## Checks
+
+The unit tests in `crates/horizon-core/src/panel_holder/tests.rs` prove the
+child-exit and idle-loop guarantees on Linux and macOS:
+
+- `a_program_whose_grandchild_keeps_the_terminal_open_still_sends_its_exit_frame`:
+  an attached client receives `Exit` within `EXIT_DRAIN_BOUND` even when a
+  background grandchild keeps the terminal slave open.
+- `a_detached_program_whose_grandchild_keeps_the_terminal_open_keeps_its_exit_status`:
+  a detached holder records the direct child exit and starts the 1-hour status
+  timer even when terminal output never ends, and delivers the status when a
+  client attaches.
+- `an_idle_holder_makes_no_turn_on_an_unrelated_child_exit`: an unrelated
+  `SIGCHLD` causes zero loop turns and starts no subprocess on Linux or macOS.

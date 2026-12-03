@@ -434,6 +434,7 @@ fn a_program_whose_grandchild_keeps_the_terminal_open_still_sends_its_exit_frame
         1024,
     );
     let (mut client, _hello) = attach_when_free(&serving.socket);
+    let sent = Instant::now();
     client.send(&Frame::Input(b"go\n".to_vec()));
 
     let mut seen = String::new();
@@ -450,11 +451,84 @@ fn a_program_whose_grandchild_keeps_the_terminal_open_still_sends_its_exit_frame
         }
     };
     assert_eq!(status, Some(0), "direct child exit status reaches the client");
+    assert!(
+        sent.elapsed() < Duration::from_secs(2),
+        "exit frame arrived promptly instead of waiting for grandchild: {:?}",
+        sent.elapsed()
+    );
     let grandchild_pid: i32 = seen
         .lines()
         .find_map(|line| line.trim().strip_prefix("grandchild="))
         .and_then(|pid| pid.parse().ok())
         .unwrap_or_else(|| panic!("expected grandchild pid in output: {seen:?}"));
+
+    drop(client);
+    serving.ended();
+
+    if let Some(pid) = rustix::process::Pid::from_raw(grandchild_pid) {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+    }
+}
+
+#[test]
+fn a_detached_program_whose_grandchild_keeps_the_terminal_open_keeps_its_exit_status() {
+    let (_folder, home) = temp_home();
+    let asked = launch(
+        "grandchild-detached",
+        "sleep 30 & printf 'grandchild=%s\\n' \"$!\"; exit 0",
+    );
+    let socket = Paths::of(&home, &asked.local_id)
+        .expect("the socket of the holder")
+        .socket()
+        .to_path_buf();
+    let (send, result) = mpsc::channel();
+    let (ready_send, ready) = mpsc::channel();
+    let owned = home.clone();
+    let thread = thread::spawn(move || {
+        let _ = send.send(super::serve::serve_watched(
+            &owned,
+            &asked,
+            1024,
+            None,
+            Some(ready_send),
+        ));
+    });
+    ready
+        .recv_timeout(TEST_BOUND)
+        .expect("the detached holder started its accept loop");
+    let serving = Serving { socket, result, thread };
+
+    // Wait past EXIT_DRAIN_BOUND (250 ms) with no client attached so the holder
+    // records the direct child's exit and starts its 1-hour status timer while
+    // the grandchild still holds the PTY slave open.
+    thread::sleep(Duration::from_millis(400));
+
+    let (mut client, _hello) = attach_when_free(&serving.socket);
+    let attached = Instant::now();
+    let mut seen = String::new();
+    let deadline = Instant::now() + TEST_BOUND;
+    let status = loop {
+        assert!(
+            Instant::now() < deadline,
+            "waited for kept exit status after attach; read {seen:?}"
+        );
+        match client.next() {
+            Frame::Output(bytes) | Frame::Replay(bytes) => seen.push_str(&String::from_utf8_lossy(&bytes)),
+            Frame::Exit(code) => break code,
+            other => panic!("the holder sent {other:?} before the exit frame"),
+        }
+    };
+    assert_eq!(status, Some(0), "detached holder kept direct child exit status");
+    assert!(
+        attached.elapsed() < Duration::from_secs(2),
+        "kept exit status arrived promptly on attach: {:?}",
+        attached.elapsed()
+    );
+    let grandchild_pid: i32 = seen
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("grandchild="))
+        .and_then(|pid| pid.parse().ok())
+        .unwrap_or_else(|| panic!("expected grandchild pid in replay: {seen:?}"));
 
     drop(client);
     serving.ended();
@@ -685,6 +759,34 @@ fn an_attached_holder_with_nothing_to_do_makes_no_turn() {
         turns.load(Ordering::Relaxed),
         before,
         "an attached holder with nothing to do makes no turn of its loop"
+    );
+
+    close(&mut client, serving);
+}
+
+#[test]
+fn an_idle_holder_makes_no_turn_on_an_unrelated_child_exit() {
+    let (_folder, home) = temp_home();
+    let turns = Arc::new(AtomicUsize::new(0));
+    let serving = Serving::start_counted(
+        &home,
+        &launch("idle-sigchld", "exec sleep 60"),
+        1024,
+        Some(Arc::clone(&turns)),
+    );
+    let (mut client, _hello) = attach_when_free(&serving.socket);
+
+    let before = turns.load(Ordering::Relaxed);
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", "exit 0"])
+        .status()
+        .expect("unrelated child runs");
+    assert!(status.success(), "unrelated child exited cleanly");
+    thread::sleep(Duration::from_millis(150));
+    assert_eq!(
+        turns.load(Ordering::Relaxed),
+        before,
+        "an unrelated SIGCHLD causes zero turns of an idle holder"
     );
 
     close(&mut client, serving);
