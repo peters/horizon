@@ -141,19 +141,23 @@ impl HangingChild {
     }
 
     /// Whether the id still names the process that this value recorded, and not
-    /// one that the system gave the same id after it. `false` while the start
-    /// time is not known yet, so no signal reaches an id that this value cannot
-    /// name.
+    /// one that the system gave the same id after it.
+    ///
+    /// Called off the UI thread. If the background start-time probe has not
+    /// finished yet, resolves it synchronously here so an immediate close never
+    /// skips signaling a SIGHUP-ignoring child. If start-time lookup fails
+    /// altogether, falls back to checking whether the process is still alive.
     #[must_use]
     pub(crate) fn still_names_its_process(&self) -> bool {
-        let Some(start_time) = self.start_time.get().cloned().flatten() else {
-            return false;
-        };
-        OwnedProcess {
-            pid: self.pid,
-            start_time,
+        let recorded = self.start_time.get_or_init(|| start_time(self.pid));
+        match recorded {
+            Some(recorded_start) => OwnedProcess {
+                pid: self.pid,
+                start_time: recorded_start.clone(),
+            }
+            .still_names_this_process(),
+            None => !self.has_ended(),
         }
-        .still_names_this_process()
     }
 
     /// Whether the program this value names has ended: no process with that id
@@ -265,24 +269,26 @@ mod tests {
     };
 
     fn reaped_child_pid() -> u32 {
-        let mut child = Command::new("/bin/true")
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .expect("spawn /bin/true");
+            .expect("spawn /bin/sh");
         let pid = child.id();
         child.wait().expect("reap child");
         pid
     }
 
     fn ended_child_not_yet_reaped() -> std::process::Child {
-        Command::new("/bin/true")
+        Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .expect("spawn /bin/true")
+            .expect("spawn /bin/sh")
     }
 
     #[test]

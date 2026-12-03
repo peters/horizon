@@ -184,6 +184,26 @@ mod tests {
     }
 
     #[test]
+    fn end_now_terminates_child_when_start_identity_is_still_pending() {
+        let (pty, _) = spawn_pty_child("trap '' HUP; sleep 30");
+        let child = HangingChild::new(pty.child().id(), Arc::new(std::sync::OnceLock::new()));
+        assert!(!child.has_ended());
+        assert!(end_now(&child, "test-pending-identity"));
+        assert!(child.has_ended());
+    }
+
+    #[test]
+    fn end_now_terminates_child_when_start_identity_failed() {
+        let (pty, _) = spawn_pty_child("trap '' HUP; sleep 30");
+        let identity = Arc::new(std::sync::OnceLock::new());
+        let _ = identity.set(None);
+        let child = HangingChild::new(pty.child().id(), identity);
+        assert!(!child.has_ended());
+        assert!(end_now(&child, "test-failed-identity"));
+        assert!(child.has_ended());
+    }
+
+    #[test]
     fn watch_terminates_hung_child_and_marks_completion() {
         let (_pty, child) = spawn_pty_child("trap '' HUP; sleep 30");
         let completed = Arc::new(AtomicUsize::new(0));

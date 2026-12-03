@@ -354,13 +354,21 @@ fn an_input_that_the_link_takes_in_parts_answers_every_byte_once() {
 fn close_called_concurrently_with_large_input_writes_never_interleaves_frames() {
     let (mut link, mut peer) = writer();
     let holder_close = link.holder_close();
-    // Large payload forces partial writes across socket buffer boundaries.
+    // Large payload forces a partial write across socket buffer boundaries on
+    // both Linux (~212 KiB) and macOS (~8 KiB) before the peer starts draining.
     let chunk = vec![b'x'; 256 * 1024];
 
+    // Start writing a large Input frame while nobody reads peer yet, so
+    // LinkWriter is guaranteed to hold a partial frame in progress.
+    let first = link.write(&chunk).expect("first write of large input");
+    assert!(first < chunk.len(), "expected partial write to leave frame in progress");
+
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
     let reader = thread::spawn(move || {
         let mut whole = Frames::default();
         let mut decoded = Vec::new();
         let mut buffer = vec![0u8; 64 * 1024];
+        let _ = ready_tx.send(());
         loop {
             let got = peer.read(&mut buffer).expect("holder reads framed bytes");
             if got == 0 {
@@ -373,10 +381,7 @@ fn close_called_concurrently_with_large_input_writes_never_interleaves_frames() 
         }
         decoded
     });
-
-    // Start writing a large Input frame so LinkWriter holds a partial frame in progress.
-    let first = link.write(&chunk).expect("first write of large input");
-    assert!(first < chunk.len(), "expected partial write to leave frame in progress");
+    ready_rx.recv().expect("reader thread started");
 
     let closer = thread::spawn(move || {
         holder_close

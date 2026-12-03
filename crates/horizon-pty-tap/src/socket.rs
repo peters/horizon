@@ -27,9 +27,9 @@ const READ: usize = 16 * 1024;
 /// The bytes of one size: rows, columns, cell width and cell height.
 const SIZE: usize = 8;
 /// Bounded wait when flushing an in-progress frame and `Frame::Close`.
-const CLOSE_FLUSH_BOUND: Duration = Duration::from_millis(200);
+const CLOSE_FLUSH_BOUND: Duration = Duration::from_secs(1);
 /// Sleep step while waiting for a non-blocking socket to drain during close.
-const CLOSE_POLL: Duration = Duration::from_millis(2);
+const CLOSE_POLL: Duration = Duration::from_millis(1);
 
 /// How the link of a holder ended.
 #[derive(Clone, Copy)]
