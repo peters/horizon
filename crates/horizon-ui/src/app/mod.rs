@@ -49,6 +49,7 @@ mod minimap;
 mod navigation_input;
 mod notify;
 mod panel_chrome;
+mod panel_restarts;
 mod panel_starts;
 mod panels;
 mod persistence;
@@ -319,6 +320,7 @@ pub struct HorizonApp {
     machine_watch: machine_watch::MachineWatchController,
     sync: sync::SyncController,
     reconnects: reconnect::ReconnectWaits,
+    panel_restarts: panel_restarts::PanelRestarts,
     panel_starts: panel_starts::PanelStarts,
     pub(in crate::app) session_kills: Vec<horizon_core::SessionKill>,
     last_panel_output_at: Option<Instant>,

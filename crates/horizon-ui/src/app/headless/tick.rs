@@ -124,6 +124,7 @@ impl HorizonApp {
             || pickup_activity
             || self.settings_io.is_busy()
             || self.panel_starts.has_waiting()
+            || self.panel_restarts.has_in_flight()
             || self.browser_create_host.io.busy()
             || !self.browser_create_host.pending.is_empty()
             || !self.browser_create_host.pending_closes.is_empty()

@@ -559,6 +559,46 @@ impl Board {
         Ok(())
     }
 
+    /// Begins an asynchronous restart for `id` on the calling thread without
+    /// waiting for the previous process or reading disk, returning the
+    /// [`crate::panel::RestartRequest`] to execute on a worker thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `id` belongs to a managed cloud group, is not
+    /// found, is a retired remote task, or has an invalid work-resume request.
+    pub fn begin_panel_restart_presynced(&mut self, id: PanelId) -> Result<Option<crate::panel::RestartRequest>> {
+        if self.panel(id).is_some_and(|panel| {
+            crate::runtime_state::cloud_groups::managed_member(&self.cloud_groups, &panel.local_id)
+        }) {
+            return Err(Error::Config(
+                "Reconnect the cloud to attach to its existing remote session".into(),
+            ));
+        }
+        self.pending_starts.retain(|pending| pending.id != id);
+        let panel = self
+            .panels
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or_else(|| Error::Pty(format!("panel {} not found", id.0)))?;
+        panel.begin_restart_presynced()
+    }
+
+    /// Swaps a completed background [`crate::panel::PanelRestart`] into its
+    /// waiting panel and attaches the board's output wake callback.
+    pub fn apply_panel_restart(&mut self, id: PanelId, restart: crate::panel::PanelRestart) -> bool {
+        let Some(panel) = self.panels.iter_mut().find(|panel| panel.id == id) else {
+            return false;
+        };
+        if !panel.apply_restart(restart) {
+            return false;
+        }
+        if let Some(wake) = &self.output_wake {
+            panel.attach_output_wake(wake);
+        }
+        true
+    }
+
     pub fn shutdown_terminal_panels(&mut self) {
         let horizon_home = crate::horizon_home::HorizonHome::resolve();
         let user_home = crate::local_store::user_home_dir();

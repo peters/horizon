@@ -542,11 +542,15 @@ mod tests {
         // Restart the panel before `apply_panel_start` runs.
         app.finish_panel_restart(panel_id);
         assert_eq!(app.panel_starts.waiting_count(), 0);
-        assert!(!app.board.panel(panel_id).expect("panel").is_starting());
+        assert_eq!(app.panel_restarts.in_flight_count(), 1);
+        assert!(app.board.panel(panel_id).expect("panel").is_starting());
 
-        // Settling the queued `PanelStart` must drop the stale worker terminal
-        // (terminating `first_pid`) without overwriting the restarted panel.
+        // Settling the queued `PanelStart` and `PanelRestart` must drop the
+        // stale worker start (terminating `first_pid`) and attach the
+        // restarted panel.
         app.settle_panel_starts();
+        assert_eq!(app.panel_restarts.in_flight_count(), 0);
+        assert!(!app.board.panel(panel_id).expect("panel").is_starting());
         wait_for_process_exit(first_pid, Duration::from_secs(5));
 
         let restarted_pid: u32 = {

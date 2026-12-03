@@ -31,6 +31,7 @@ impl HorizonApp {
         self.machine_forwards.begin_stop();
         self.machine_watch.begin_stop();
         self.panel_starts.clear();
+        self.panel_restarts.clear();
         #[cfg(target_os = "linux")]
         self.casting.stop_all();
         if self.shutdown_progress.is_some() {

@@ -101,12 +101,15 @@ use self::spawn::{
     scrollback_limit_for_kind,
 };
 pub use self::spawn::{
-    NAMED_SECRETS_LATE_LINE, PanelStart, StartRequest, browser_actor, current_unix_millis, prepare_panel_start,
-    receives_named_secrets,
+    NAMED_SECRETS_LATE_LINE, PanelRestart, PanelStart, RestartRequest, StartRequest, browser_actor,
+    current_unix_millis, prepare_panel_restart, prepare_panel_start, receives_named_secrets,
 };
 #[cfg(test)]
 pub(crate) use self::spawn::{agent_env_for_panel, launch_command_for_test};
-use self::spawn::{apply_panel_start, fail_panel_start, spawn_panel, spawn_waiting_panel};
+use self::spawn::{
+    apply_panel_restart, apply_panel_start, begin_panel_restart_presynced, fail_panel_start, spawn_panel,
+    spawn_waiting_panel,
+};
 
 const DEFAULT_CELL_WIDTH: u16 = 8;
 const DEFAULT_CELL_HEIGHT: u16 = 17;
@@ -538,6 +541,23 @@ impl Panel {
     /// Returns `false` if the panel is no longer waiting.
     pub fn apply_start(&mut self, start: PanelStart) -> bool {
         apply_panel_start(self, start)
+    }
+
+    /// Begin an asynchronous restart without reading disk or waiting for the
+    /// previous process on the calling thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if this panel is a retired remote task or a requested
+    /// work-resume continuation is no longer valid.
+    pub fn begin_restart_presynced(&mut self) -> Result<Option<RestartRequest>> {
+        begin_panel_restart_presynced(self)
+    }
+
+    /// Swap a completed background [`PanelRestart`] into this waiting panel.
+    /// Returns `false` if the panel is no longer waiting.
+    pub fn apply_restart(&mut self, restart: PanelRestart) -> bool {
+        apply_panel_restart(self, restart)
     }
 
     /// Show a startup error placeholder in this panel when the background start

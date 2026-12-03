@@ -109,24 +109,27 @@ impl PanelStart {
     }
 }
 
+pub(super) fn spawn_abandoned_terminal_cleanup(mut terminal: Terminal, label: &'static str) {
+    if terminal.live_process().is_none() {
+        return;
+    }
+    // End the orphaned child process group off the UI thread so even
+    // SIGHUP-ignoring wrappers (such as `script`) cannot outlive a panel
+    // closed while startup or restart was in flight.
+    let spawn = std::thread::Builder::new()
+        .name("panel-start-cleanup".into())
+        .spawn(move || {
+            terminal.end_program(label);
+        });
+    if let Err(error) = spawn {
+        tracing::warn!(%error, "could not spawn abandoned panel cleanup thread");
+    }
+}
+
 impl Drop for PanelStart {
     fn drop(&mut self) {
-        let Some(mut terminal) = self.terminal.take() else {
-            return;
-        };
-        if terminal.live_process().is_none() {
-            return;
-        }
-        // End the orphaned child process group off the UI thread so even
-        // SIGHUP-ignoring wrappers (such as `script`) cannot outlive a panel
-        // closed while startup was in flight.
-        let spawn = std::thread::Builder::new()
-            .name("panel-start-cleanup".into())
-            .spawn(move || {
-                terminal.end_program("abandoned-panel-start");
-            });
-        if let Err(error) = spawn {
-            tracing::warn!(%error, "could not spawn abandoned panel cleanup thread");
+        if let Some(terminal) = self.terminal.take() {
+            spawn_abandoned_terminal_cleanup(terminal, "abandoned-panel-start");
         }
     }
 }
