@@ -48,13 +48,14 @@ work in progress.
 | Not built | Horizon has no function for this requirement. |
 | Not tested | The function exists, but no check ran. |
 
-The statuses below are from `main` at `a1cf3ba84` and this change, 2026-12-02.
+The statuses below are from `main` at `fcc5921ad` and this change, 2026-12-03.
 
 ## Check values
 
 | Check | Meaning |
 |---|---|
 | `RIG-nn` | A task of [the sync contract procedure](../testing/procedures/sync-contract.md). |
+| `CTRL-nn` | A task of [the Device Sync control states procedure](../testing/procedures/sync-control-states.md). |
 | Real | A comparison of a real home board with the catalog that the hub serves. |
 | Setup | Seen one time while the test setup was made. No repeatable check exists. |
 | None | No check exists. The change that builds the function adds one. |
@@ -144,7 +145,7 @@ The statuses below are from `main` at `a1cf3ba84` and this change, 2026-12-02.
 | SYNC-47 | An away device pairs with a home and a pairing code, or with one pairing link. It needs no URL, node ID or device ID. | None | Not built |
 | SYNC-48 | An away device shows each home that it finds on the tailnet. | None | Not built |
 | SYNC-49 | An away device keeps more than one home and shows the board of one home at a time. | None | Not built |
-| SYNC-50 | The toolbar control and the popover show a different state for a refused code, a removed device, a home that is not reachable and a home that is offline. | None | Not built |
+| SYNC-50 | The toolbar control and the popover show a different state for a refused code, a removed device, a home that is not reachable and a home that is offline. | [`CTRL-01`..`CTRL-07`](../testing/procedures/sync-control-states.md) | Pass |
 | SYNC-51 | `horizon home` runs a home on a computer with no display. Its subcommands make a code, list the devices, revoke a device and stop the home. | None | Not built |
 | SYNC-52 | The home listens only on the loopback address and on the tailnet address of the computer. | None | Not built |
 | SYNC-53 | A setup with a separate hub continues to work after the update. | None | Not built |
