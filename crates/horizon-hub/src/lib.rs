@@ -55,6 +55,7 @@ pub const PAIRING_CODE_HEADER: &str = "X-Horizon-Pairing-Code";
 pub const DEVICE_ID_HEADER: &str = "X-Horizon-Device-Id";
 pub const DEVICE_NAME_HEADER: &str = "X-Horizon-Device-Name";
 pub const DEVICE_TOKEN_HEADER: &str = "X-Horizon-Device-Token";
+pub const DEVICE_ROLE_HEADER: &str = "X-Horizon-Device-Role";
 pub const NODE_ID_HEADER: &str = "X-Horizon-Node-Id";
 
 #[derive(Debug, Error)]

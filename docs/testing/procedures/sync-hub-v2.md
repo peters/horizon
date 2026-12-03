@@ -19,7 +19,9 @@ code verification, 20-attempt pairing code cancellation, unauthenticated
 `/sync/probe` discovery with zero rate-limit or pairing-attempt penalty,
 `horizon://pair` link checks, half-open silence timeouts, offline SQLite reads,
 `PanelSyncCursor` catch-up, 1-slot screen coalescing, and durable `ClientInput`
-deduplication and TTL expiry across a fault-injecting loopback TCP proxy.
+deduplication and TTL expiry across a fault-injecting loopback TCP proxy. It
+also checks `X-Horizon-Device-Role` HTTP `101` headers and subscriber
+granted-role adoption.
 
 ## 2. Applicability
 
@@ -80,10 +82,27 @@ deduplication and TTL expiry across a fault-injecting loopback TCP proxy.
    migration, 20-attempt active-code cancellation, and `horizon://pair` link
    checks with bracketed IPv6 and hostile URL refusal pass.
 
+### 5.3 SYNC-ROLE-HEADER — Granted role header on HTTP 101 and subscriber adoption
+
+1. Run the hub role-header tests and the subscriber role-adoption tests.
+
+   ```bash
+   cargo test --locked -p horizon-hub --test short_pairing_codes http_101_upgrade_sets_device_role_header_for_pairing_and_bearer_auth
+   cargo test --locked -p horizon-core --test sync_subscriber_e2e adopt_granted_role_adopts_hub_role_before_hello_and_explicit_mode_keeps_strict_role
+   ```
+
+   Result: Each accepted HTTP `101` upgrade sets `X-Horizon-Device-Role` to
+   `full` or `view_and_approve` for pairing codes and bearer tokens. When
+   `adopt_granted_role` is `true`, `SyncSubscriber` adopts the granted role
+   before `Hello` and reports it from `role()` and `granted_role()`. Under
+   `ViewAndApprove`, `SyncSubscriber` refuses raw terminal bytes and delivers
+   prompt actions. When `adopt_granted_role` is `false`, `SyncSubscriber` keeps
+   the configured explicit role.
+
 ## 6. Pass criteria
 
-- SYNC-HUB-PROXY and SYNC-SHORT-PAIRING pass on each platform in the candidate
-  run.
+- SYNC-HUB-PROXY, SYNC-SHORT-PAIRING, and SYNC-ROLE-HEADER pass on each
+  platform in the candidate run.
 
 ## 7. Cleanup
 

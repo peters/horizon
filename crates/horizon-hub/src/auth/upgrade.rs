@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 
+use horizon_sync_protocol::DeviceRole;
 use tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
 use tungstenite::http::{HeaderMap, HeaderValue, StatusCode};
 use zeroize::Zeroizing;
@@ -8,11 +9,19 @@ use zeroize::Zeroizing;
 use crate::server::{HubState, SharedHub};
 use crate::store::HubStore;
 use crate::{
-    AUTH_RATE_WINDOW_MS, DEVICE_ID_HEADER, DEVICE_NAME_HEADER, DEVICE_TOKEN_HEADER, DeviceInfo, HubError,
-    MAX_AUTH_FAILURES_PER_WINDOW, NODE_ID_HEADER, PAIRING_CODE_HEADER, Result, unix_now_ms,
+    AUTH_RATE_WINDOW_MS, DEVICE_ID_HEADER, DEVICE_NAME_HEADER, DEVICE_ROLE_HEADER, DEVICE_TOKEN_HEADER, DeviceInfo,
+    HubError, MAX_AUTH_FAILURES_PER_WINDOW, NODE_ID_HEADER, PAIRING_CODE_HEADER, Result, unix_now_ms,
 };
 
 const MAX_TRACKED_AUTH_IPS: usize = 256;
+
+fn role_header_value(role: DeviceRole) -> Option<&'static str> {
+    match role {
+        DeviceRole::Full => Some("full"),
+        DeviceRole::ViewAndApprove => Some("view_and_approve"),
+        DeviceRole::Unspecified => None,
+    }
+}
 
 fn extract_bearer_token(header_value: &str) -> Option<&str> {
     let (scheme, rest) = header_value.trim().split_once(' ')?;
@@ -138,6 +147,12 @@ impl Callback for UpgradeCallback<'_> {
         };
         match verified {
             Ok((info, maybe_token)) => {
+                let Some(role_hdr) = role_header_value(info.role) else {
+                    return Err(http_error(StatusCode::UNAUTHORIZED, "unauthorized"));
+                };
+                response
+                    .headers_mut()
+                    .insert(DEVICE_ROLE_HEADER, HeaderValue::from_static(role_hdr));
                 if let Some(token) = maybe_token {
                     let Ok(mut tok_hdr) = HeaderValue::from_str(token.as_str()) else {
                         return Err(http_error(StatusCode::INTERNAL_SERVER_ERROR, "token header error"));
@@ -161,4 +176,16 @@ fn http_error(status: StatusCode, msg: &str) -> ErrorResponse {
     let mut resp = ErrorResponse::new(Some(msg.to_string()));
     *resp.status_mut() = status;
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn role_header_value_maps_valid_roles_and_rejects_unspecified() {
+        assert_eq!(role_header_value(DeviceRole::Full), Some("full"));
+        assert_eq!(role_header_value(DeviceRole::ViewAndApprove), Some("view_and_approve"));
+        assert_eq!(role_header_value(DeviceRole::Unspecified), None);
+    }
 }
