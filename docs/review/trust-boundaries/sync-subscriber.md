@@ -21,6 +21,7 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/subscriber.rs`),
 `crates/horizon-core/src/terminal/mirror.rs`, and the Sync v2 UI
 controller (`crates/horizon-ui/src/app/sync.rs`,
+`crates/horizon-ui/src/app/sync/away_ctrl.rs`,
 `crates/horizon-ui/src/app/sync/board_mode.rs`,
 `crates/horizon-ui/src/app/sync/catalog.rs`,
 `crates/horizon-ui/src/app/sync/home_ctrl.rs`,
@@ -32,6 +33,7 @@ controller (`crates/horizon-ui/src/app/sync.rs`,
 `crates/horizon-ui/src/app/sync/ui/toolbar.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover/choose_role.rs`,
+`crates/horizon-ui/src/app/sync/ui/popover/connect_home.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover/widgets.rs`, and
 `crates/horizon-ui/src/app/sync/ui/popover/advanced.rs`) connect to a Horizon Sync v2 hub off the
 UI thread, persist redeemed bearer tokens in a `0600` file separate from
@@ -328,7 +330,13 @@ probe reply is untrusted input.
   `home_name` with `sanitize_label`, and sends no credential or board data.
   Each saved home on an away device keeps its redeemed bearer token in its own
   `0600` file `<horizon_root>/sync-home-token-<home_id>` validated by
-  `Config::sync_home_token_filename`.
+  `Config::sync_home_token_filename` and its own `0600` SQLite cache
+  `sync-cache-<device_id>-<home_id>.sqlite`. It leaves `sync-bearer-token`
+  untouched, sets `adopt_granted_role = true` on away `SyncSubscriberConfig`
+  instances, and uses `resolved_hub_url()` / saved home addresses rather than
+  legacy `effective_hub_url()`. When a discovered peer's MagicDNS name does
+  not resolve in OS DNS, `run_pair_away_home` falls back on `horizon-sync-ctrl`
+  to the peer socket address that answered `/sync/probe`.
 
 ## What the guarantees do not cover
 

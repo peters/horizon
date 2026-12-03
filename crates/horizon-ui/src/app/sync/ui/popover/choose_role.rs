@@ -60,12 +60,11 @@ pub(super) fn show_choose_role_popover(app: &mut HorizonApp, ctx: &Context) {
     });
 
     if close_popover {
-        app.sync.flags[3] = false;
-        app.sync.draft.popover_view = SyncPopoverView::Auto;
+        super::close_guided_popover(app);
     } else if choose_home {
         app.start_guided_home_mode(ctx);
     } else if choose_away {
-        app.sync.draft.popover_view = SyncPopoverView::ConnectHome;
+        app.open_connect_home_view(SyncPopoverView::ChooseRole);
     } else if open_advanced {
         app.sync.draft.popover_view = SyncPopoverView::Advanced;
     }

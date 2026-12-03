@@ -1,3 +1,4 @@
+mod away_screens;
 mod board_mode;
 mod home_screens;
 mod lifecycle;

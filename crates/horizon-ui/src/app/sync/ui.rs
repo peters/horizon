@@ -9,7 +9,7 @@ use egui::{
     Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Frame, Id, Margin, Order, Pos2, Rect, RichText, Sense,
     Stroke, StrokeKind, Ui, Vec2,
 };
-use horizon_core::sync::SyncDeviceRole;
+use horizon_core::sync::{SyncDeviceRole, SyncMode};
 use horizon_core::{Config, PanelId, SyncConfig};
 use zeroize::Zeroizing;
 
@@ -235,7 +235,7 @@ impl HorizonApp {
         font: FontId,
     ) -> Option<Rect> {
         let is_terminal = self.board.panel(id).is_some_and(|panel| panel.terminal().is_some());
-        if !online || !is_terminal || self.template_config.sync.device_role() != SyncDeviceRole::Full {
+        if !online || !is_terminal || self.template_config.sync.effective_device_role() != SyncDeviceRole::Full {
             return None;
         }
         let fitted = self.sync.is_away_panel_fitted(id);
@@ -326,14 +326,16 @@ impl HorizonApp {
     }
 
     pub(super) fn poll_sync_sub(&mut self, cfg: &Config, ctx: &Context) -> bool {
-        let allow_publish = cfg.sync.publish_local && cfg.sync.device_role() == SyncDeviceRole::Full;
+        let is_away = cfg.sync.mode == SyncMode::Away || self.sync.away.pending_pair.is_some();
+        let allow_publish =
+            !is_away && cfg.sync.publish_local && cfg.sync.effective_device_role() == SyncDeviceRole::Full;
         let has_grant = self
             .sync
             .pub_sub
             .1
             .as_ref()
             .and_then(horizon_core::sync::SyncSubscriber::has_node_publish_grant);
-        let redeemed = (!self.sync.flags[2]).then(|| self.sync.pub_sub.1.as_ref()?.redeemed_bearer_token());
+        let redeemed = (!is_away && !self.sync.flags[2]).then(|| self.sync.pub_sub.1.as_ref()?.redeemed_bearer_token());
         if let Some(tok) = redeemed.flatten() {
             self.sync.flags[2] = true;
             let (node_env, dev_env) = SyncConfig::identity_env_overrides();
@@ -402,6 +404,7 @@ impl HorizonApp {
             }
             let (local_nid, _, _) = cfg.sync.effective_identity();
             self.sync.cached_summary = Some(sum.clone());
+            self.sync_active_home_name_from_summary(&local_nid, &sum);
             self.sync_board_mode_after_reconcile(ctx, &local_nid, &sum);
         }
         self.sync_visible_and_paged_mirrors();

@@ -1,6 +1,7 @@
 //! Sync v2 UI orchestrator, background control worker, and mirror reconciliation.
 
 pub(super) mod actions;
+pub(super) mod away_ctrl;
 mod board_mode;
 mod catalog;
 pub(super) mod home_ctrl;
@@ -16,12 +17,13 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::sync::{
-    SyncBoardSummary, SyncBrowserWatchTarget, SyncDeviceRole, SyncHomeService, SyncMachineSummary, SyncPanelRef,
-    SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
+    SyncBoardSummary, SyncBrowserWatchTarget, SyncDeviceRole, SyncHomeService, SyncMachineSummary, SyncMode,
+    SyncPanelRef, SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
 };
 use horizon_core::{Board, Config, PanelId, SyncConfig, WorkspaceId};
 use zeroize::Zeroizing;
 
+use self::away_ctrl::{AwayPairRequest, AwayUiController};
 use self::board_mode::BoardModeState;
 use self::home_ctrl::{HomeUiState, HomeWorkerEvent, HomeWorkerOp, execute_home_worker_op, stop_home_arc};
 use self::prompt::RemoteMirrorState;
@@ -31,9 +33,9 @@ use super::HorizonApp;
 pub(super) const SYNC_PANEL_ID_BASE: u64 = 1 << 62;
 pub(super) const NOTICE_TTL: Duration = Duration::from_secs(10);
 pub(super) const SUMMARY_POLL: Duration = Duration::from_millis(120);
-const POLL_STEP: Duration = Duration::from_millis(35);
-const RECONN_MIN: Duration = Duration::from_millis(400);
-const RECONN_MAX: Duration = Duration::from_secs(10);
+pub(super) const POLL_STEP: Duration = Duration::from_millis(35);
+pub(super) const RECONN_MIN: Duration = Duration::from_millis(400);
+pub(super) const RECONN_MAX: Duration = Duration::from_secs(10);
 
 pub(super) type PanelKey = (String, String);
 type OldPair = (Option<SyncPublisher>, Option<SyncSubscriber>);
@@ -43,17 +45,23 @@ type CtrlMsg = (Option<Context>, CtrlOp);
 
 pub(in crate::app::sync) enum CtrlOp {
     Configure(u64, OldPair, PathBuf, Box<Config>, Option<Zeroizing<String>>),
+    PairAwayHome(u64, OldPair, PathBuf, Box<Config>, Box<AwayPairRequest>),
     SaveToken(u64, PathBuf, Zeroizing<String>, Option<Box<Config>>),
+    SaveHomeToken(u64, PathBuf, String, Zeroizing<String>),
     StartFallbackPublisher(u64, PathBuf, Box<Config>),
     Unpair(u64, OldPair, PathBuf),
     Home(HomeWorkerOp),
+    StopOnly(OldPair),
     Shutdown(OldPair, Option<Arc<Mutex<SyncHomeService>>>, SyncSender<()>),
     #[cfg(test)]
     HoldUntil(Receiver<()>),
 }
 
+type AwayPairOutcome = (String, String, String);
+
 enum CtrlEvent {
     Configured(u64, OldPair, bool, Option<String>, Option<(String, String)>),
+    AwayPairStarted(u64, Option<SyncSubscriber>, AwayPairOutcome, Option<String>),
     TokenSaved(u64, Option<SyncPublisher>, Option<String>),
     FallbackPublisherStarted(u64, Option<SyncPublisher>, Option<String>),
     Home(HomeWorkerEvent),
@@ -88,6 +96,7 @@ pub(super) struct SyncController {
     notice: Option<(String, Instant)>,
     status_error: Option<String>,
     draft: SyncDraft,
+    away: AwayUiController,
     home_fit_leases: HashMap<PanelId, actions::HomeFitLease>,
     away_fitted_panels: HashMap<PanelId, actions::AwayFitLease>,
     remote_panel_sizes: HashMap<PanelId, [f32; 2]>,
@@ -336,6 +345,27 @@ impl SyncController {
                     }
                 }
                 CtrlEvent::Configured(_, pair, _, _, _) => stop_old_pair(pair),
+                CtrlEvent::AwayPairStarted(g, sub_opt, (hid, ws_url, resolved_name), err) if g == self.cfg_gen.2 => {
+                    self.flags[0] = false;
+                    self.inputs.1.clear();
+                    if let Some(pending) = &mut self.away.pending_pair {
+                        (pending.home_id, pending.ws_url, pending.resolved_name) = (hid, ws_url, resolved_name);
+                    }
+                    if let Some(msg) = err {
+                        self.away.pending_pair = None;
+                        self.away.draft.form_error = Some(msg);
+                    } else {
+                        self.dismissed = sub_opt
+                            .as_ref()
+                            .map(SyncSubscriber::dismissed_panels)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .collect();
+                        self.dismissed_hydrated = true;
+                        (self.pub_sub, self.cursors.1) = ((None, sub_opt), None);
+                    }
+                }
+                CtrlEvent::AwayPairStarted(_, sub_opt, _, _) => stop_old_pair((None, sub_opt)),
                 CtrlEvent::TokenSaved(g, maybe_pub, err) => {
                     if g == self.cfg_gen.2 {
                         if let Some(msg) = err {
@@ -395,6 +425,11 @@ fn run_ctrl_worker(cmd_rx: &Receiver<(Option<Context>, CtrlOp)>, evt_tx: &Sender
                 let (pair, has_tok, err, pinned) = start_pair(&root, &cfg, pairing);
                 let _ = evt_tx.send(CtrlEvent::Configured(g, pair, has_tok, err, pinned));
             }
+            CtrlOp::PairAwayHome(g, old, root, cfg, req) => {
+                stop_old_pair(old);
+                let (sub_opt, outcome, err) = away_ctrl::run_pair_away_home(&root, &cfg, &req);
+                let _ = evt_tx.send(CtrlEvent::AwayPairStarted(g, sub_opt, outcome, err));
+            }
             CtrlOp::SaveToken(g, root, token, maybe_pub_cfg) => {
                 let mut err = Config::write_sync_token(&root, false, &token)
                     .err()
@@ -407,6 +442,12 @@ fn run_ctrl_worker(cmd_rx: &Receiver<(Option<Context>, CtrlOp)>, evt_tx: &Sender
                     }
                 });
                 let _ = evt_tx.send(CtrlEvent::TokenSaved(g, started_pub, err));
+            }
+            CtrlOp::SaveHomeToken(g, root, home_id, token) => {
+                let err = Config::write_home_sync_token(&root, &home_id, &token)
+                    .err()
+                    .map(|e| e.to_string());
+                let _ = evt_tx.send(CtrlEvent::TokenSaved(g, None, err));
             }
             CtrlOp::StartFallbackPublisher(g, root, cfg) => {
                 let (started_pub, err) = match Config::read_sync_token(&root, false) {
@@ -429,6 +470,7 @@ fn run_ctrl_worker(cmd_rx: &Receiver<(Option<Context>, CtrlOp)>, evt_tx: &Sender
                     let _ = evt_tx.send(CtrlEvent::Home(evt));
                 }
             }
+            CtrlOp::StopOnly(old) => stop_old_pair(old),
             CtrlOp::Shutdown(old, old_home, ack) => {
                 stop_old_pair(old);
                 stop_home_arc(old_home);
@@ -460,7 +502,7 @@ fn start_publisher_for_config(
     SyncPublisher::start(p_cfg).map_err(|e| e.to_string())
 }
 
-type StartPairResult = (OldPair, bool, Option<String>, Option<(String, String)>);
+pub(super) type StartPairResult = (OldPair, bool, Option<String>, Option<(String, String)>);
 
 fn preserve_legacy_paired_identity(cfg: &Config) -> (Config, Option<(String, String)>) {
     let (node_env, dev_env) = SyncConfig::identity_env_overrides();
@@ -483,6 +525,11 @@ fn preserve_legacy_paired_identity(cfg: &Config) -> (Config, Option<(String, Str
 
 fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> StartPairResult {
     SyncConfig::warm_machine_id_cache();
+    match cfg.sync.mode {
+        SyncMode::Away => return away_ctrl::start_away_configured_pair(root, cfg),
+        SyncMode::Home => return ((None, None), false, None, None),
+        SyncMode::Off => {}
+    }
     let sc = &cfg.sync;
     let url = sc.effective_hub_url();
     if !sc.effective_enabled() || url.is_empty() {
@@ -533,11 +580,14 @@ fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> Sta
 
 impl HorizonApp {
     pub(super) fn poll_sync(&mut self, ctx: &Context, had_panel_output: bool) -> bool {
+        if !self.sync.flags[3] {
+            self.sync.away.stop_popover_polls();
+        }
         if let Some(changed) = self.poll_home_mode(ctx, had_panel_output) {
             return changed;
         }
         let sc = &self.template_config.sync;
-        let active_cfg = sc.effective_enabled() && !sc.effective_hub_url().is_empty();
+        let active_cfg = sc.effective_enabled() && sc.mode != SyncMode::Home && sc.is_configured();
         if !active_cfg && !self.sync.has_active_runtime() && !self.sync.flags[3] {
             return false;
         }
@@ -554,8 +604,8 @@ impl HorizonApp {
             self.reset_sync_session_state(s_key);
         }
         let fp = cfg.sync.fingerprint();
-        if self.sync.cfg_gen.1 != Some(fp) {
-            if !active_cfg || !cfg.sync.subscribe_remote {
+        if self.sync.away.pending_pair.is_none() && self.sync.cfg_gen.1 != Some(fp) {
+            if !active_cfg || (cfg.sync.mode == SyncMode::Off && !cfg.sync.subscribe_remote) {
                 self.sync.clear_mirrors(&mut self.board);
                 self.sync.cached_summary = None;
                 self.sync.board_mode.reset_to_local();
@@ -567,6 +617,7 @@ impl HorizonApp {
             }
         }
         self.sync.drain_events();
+        self.poll_away_pair_progress(ctx);
         if let Some((nid, did)) = self.sync.pending_identity_persist.take() {
             let mut next = self.template_config.clone();
             if next.sync.node_id.trim().is_empty() {
