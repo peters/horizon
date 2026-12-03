@@ -206,6 +206,9 @@ impl Dimensions for TerminalDimensions {
     }
 }
 
+/// Maximum input bytes buffered while a panel waits for its background PTY spawn.
+const MAX_PENDING_START_INPUT_BYTES: usize = 64 * 1024;
+
 pub struct Terminal {
     pub(crate) work_continuation: crate::agent_work::WorkContinuation,
     shutdown_complete: Arc<std::sync::atomic::AtomicBool>,
@@ -214,6 +217,9 @@ pub struct Terminal {
     term: Arc<FairMutex<Term<TerminalEventProxy>>>,
     event_sender: Option<EventLoopSender>,
     sync_mirror: Option<SyncMirrorHandle>,
+    /// Bounded keystroke/paste buffer active only while this terminal is a
+    /// waiting starting placeholder; flushed once the live PTY attaches.
+    pending_start_input: Option<std::sync::Mutex<Vec<u8>>>,
     event_rx: mpsc::Receiver<Event>,
     event_loop_handle: Option<JoinHandle<(TerminalEventLoop, TerminalEventLoopState)>>,
     child_pid: Option<u32>,

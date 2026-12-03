@@ -8,7 +8,8 @@
 //! the worker finishes.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::runtime_state::AgentSessionBinding;
 use crate::ssh::{SshConnection, SshConnectionStatus};
@@ -46,6 +47,9 @@ pub struct StartRequest {
     pub is_restore: bool,
     pub launch_wrapper: Vec<String>,
     pub machine: Option<String>,
+    /// Shared unattended work-resume budget for panels restored together,
+    /// carried across worker threads because `RestoreBudget` is thread-local.
+    pub(crate) restore_budget: Option<Arc<AtomicUsize>>,
 }
 
 impl StartRequest {
@@ -70,6 +74,7 @@ impl StartRequest {
             is_restore: opts.is_restore,
             launch_wrapper: opts.launch_wrapper.clone(),
             machine: opts.machine.clone(),
+            restore_budget: None,
         }
     }
 }
@@ -180,21 +185,23 @@ pub fn prepare_panel_start(request: StartRequest, cancelled: &AtomicBool) -> Pan
         &mut replay_bytes,
     );
 
-    let work_plan = crate::agent_work::WorkLaunch {
-        panel: &request.local_id,
-        kind: request.kind,
-        policy: &request.work_resume,
-        cwd: request.cwd.as_deref(),
-        session_id: session_binding.as_ref().map(|binding| binding.session_id.as_str()),
-        default_command: request.command.is_none(),
-    }
-    .start(
-        &program,
-        request.is_restore,
-        request.args.is_empty(),
-        &mut launch_args,
-        &mut env,
-    );
+    let work_plan = crate::agent_work::RestoreBudget::with_shared(request.restore_budget.as_ref(), || {
+        crate::agent_work::WorkLaunch {
+            panel: &request.local_id,
+            kind: request.kind,
+            policy: &request.work_resume,
+            cwd: request.cwd.as_deref(),
+            session_id: session_binding.as_ref().map(|binding| binding.session_id.as_str()),
+            default_command: request.command.is_none(),
+        }
+        .start(
+            &program,
+            request.is_restore,
+            request.args.is_empty(),
+            &mut launch_args,
+            &mut env,
+        )
+    });
 
     if cancelled.load(Ordering::Acquire) {
         return PanelStart::cancelled();
@@ -438,5 +445,77 @@ mod tests {
         assert!(start.error().is_none());
         assert!(start.terminal.is_none());
         assert!(!marker.exists());
+    }
+
+    #[test]
+    fn waiting_restore_shares_resume_budget_across_pending_starts() {
+        use std::sync::Arc;
+        use std::sync::atomic::Ordering;
+
+        use crate::{PanelState, RuntimeState, WorkspaceState};
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let make_panel = |local_id: &str| PanelState {
+            local_id: local_id.into(),
+            name: local_id.into(),
+            kind: PanelKind::Command,
+            command: Some("/bin/sh".into()),
+            args: vec!["-c".into(), "exit".into()],
+            cwd: Some(temp.path().display().to_string()),
+            ..PanelState::default()
+        };
+        let state = RuntimeState {
+            workspaces: vec![WorkspaceState {
+                local_id: "ws-1".into(),
+                name: "ws".into(),
+                panels: vec![make_panel("p-1"), make_panel("p-2")],
+                ..WorkspaceState::default()
+            }],
+            ..RuntimeState::default()
+        };
+
+        let mut board =
+            Board::from_runtime_state_waiting_with_resume_limit(&state, None, 2).expect("waiting restore board");
+        let pending = board.take_pending_starts();
+        assert_eq!(pending.len(), 2);
+
+        let first = pending[0].restore_budget.as_ref().expect("first shared budget");
+        let second = pending[1].restore_budget.as_ref().expect("second shared budget");
+        assert!(
+            Arc::ptr_eq(first, second),
+            "all panels in one waiting restore must share one resume budget"
+        );
+        assert_eq!(first.load(Ordering::Acquire), 2);
+    }
+
+    #[test]
+    fn starting_input_buffer_is_bounded_and_discarded_on_failure() {
+        let mut board = Board::new();
+        let workspace = board.create_workspace("buffer");
+        let panel_id = board
+            .create_panel_waiting(
+                PanelOptions {
+                    kind: PanelKind::Command,
+                    command: Some("/nonexistent/horizon-buffer-test-bin".into()),
+                    ..PanelOptions::default()
+                },
+                workspace,
+            )
+            .expect("waiting panel");
+
+        // Write more than the 64 KiB cap while starting.
+        let big = vec![b'x'; 70 * 1024];
+        board.panel_mut(panel_id).expect("panel").write_input(&big);
+        let drained = board
+            .panel_mut(panel_id)
+            .expect("panel")
+            .terminal_mut()
+            .expect("waiting terminal")
+            .take_pending_start_input();
+        assert_eq!(drained.len(), 64 * 1024);
+
+        // Failing start discards any buffered bytes without panicking.
+        assert!(board.fail_panel_start(panel_id, "boom"));
+        assert!(!board.panel(panel_id).expect("panel").is_starting());
     }
 }

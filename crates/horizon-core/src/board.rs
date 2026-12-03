@@ -196,12 +196,25 @@ impl Board {
     ///
     /// Returns an error if the runtime state cannot be restored.
     pub fn from_runtime_state_waiting(state: &RuntimeState, transcript_root: Option<&Path>) -> Result<Self> {
-        Self::restore_runtime_state(
+        Self::from_runtime_state_waiting_with_resume_limit(
             state,
             transcript_root,
             crate::agent_work::configured_resume_limit(),
-            true,
         )
+    }
+
+    /// Build a waiting board from a persisted runtime state snapshot with an
+    /// explicit unattended work-resume budget shared across its background starts.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the runtime state cannot be restored.
+    pub fn from_runtime_state_waiting_with_resume_limit(
+        state: &RuntimeState,
+        transcript_root: Option<&Path>,
+        maximum: usize,
+    ) -> Result<Self> {
+        Self::restore_runtime_state(state, transcript_root, maximum, true)
     }
 
     /// Restore with a maximum number of unattended work continuations.
@@ -225,6 +238,7 @@ impl Board {
     ) -> Result<Self> {
         state.validate_remote_references()?;
         let _budget = crate::agent_work::RestoreBudget::new(maximum);
+        let shared_budget = waiting.then(|| Arc::new(AtomicUsize::new(maximum)));
         let mut board = Self::new();
 
         for workspace_state in &state.workspaces {
@@ -255,6 +269,11 @@ impl Board {
             }
             if let Some(workspace) = board.workspace_mut(ws_id) {
                 workspace.layout = workspace_state.layout;
+            }
+        }
+        if let Some(shared_budget) = shared_budget {
+            for pending in &mut board.pending_starts {
+                pending.restore_budget = Some(Arc::clone(&shared_budget));
             }
         }
 

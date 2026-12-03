@@ -452,4 +452,52 @@ mod tests {
 
         end_board_programs(&mut app);
     }
+
+    #[test]
+    fn input_written_while_starting_is_delivered_once_panel_attaches() {
+        let (temp, mut app) = test_app();
+        let workspace = app.board.ensure_workspace();
+        let marker = temp.path().join("buffered-input.txt");
+
+        let (release, released) = channel::<()>();
+        app.browser_create_host.io.write(move || {
+            let _ = released.recv();
+        });
+
+        let panel_id = app
+            .create_panel_with_options(
+                PanelOptions {
+                    kind: PanelKind::Command,
+                    command: Some("/bin/sh".into()),
+                    args: vec![
+                        "-c".into(),
+                        format!("IFS= read -r line && printf '%s\\n' \"$line\" > '{}'", marker.display()),
+                    ],
+                    cwd: Some(temp.path().to_path_buf()),
+                    ..PanelOptions::default()
+                },
+                workspace,
+            )
+            .expect("waiting panel");
+
+        assert!(app.board.panel(panel_id).expect("panel").is_starting());
+
+        // Write via both `Panel::write_input` and direct `Terminal::write_input`
+        // while the panel is still waiting for the coordination worker.
+        app.board.panel_mut(panel_id).expect("panel").write_input(b"hello-");
+        app.board
+            .panel(panel_id)
+            .expect("panel")
+            .terminal()
+            .expect("waiting terminal")
+            .write_input(b"while-starting\n");
+
+        release.send(()).expect("release worker");
+        app.settle_panel_starts();
+
+        let content = wait_for_file_text(&marker, Duration::from_secs(5));
+        assert_eq!(content.trim(), "hello-while-starting");
+
+        end_board_programs(&mut app);
+    }
 }

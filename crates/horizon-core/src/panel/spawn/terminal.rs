@@ -227,13 +227,12 @@ pub(super) fn waiting_terminal_panel(
     let has_custom_name = name_is_custom.unwrap_or_else(|| name.is_some());
     let title = name.unwrap_or_else(|| default_terminal_title(id, ssh_connection.as_ref()));
     let ssh_status = (kind == PanelKind::Ssh).then_some(SshConnectionStatus::Connecting);
-    let terminal = Terminal::new_static(
+    let terminal = Terminal::new_starting(
         rows,
         cols,
         scrollback_limit_for_kind(kind),
         kitty_keyboard_for_kind(kind),
         STARTING_PANEL_TEXT,
-        false,
     );
     let mut panel = build_terminal_panel(
         TerminalPanelBuildArgs {
@@ -270,9 +269,15 @@ pub(in crate::panel) fn apply_panel_start(panel: &mut Panel, mut start: super::P
     let Some(mut new_terminal) = start.terminal.take() else {
         return;
     };
-    if let Some(existing) = panel.terminal() {
+    let buffered_input = if let Some(existing) = panel.terminal_mut() {
         let (rows, cols, cell_width, cell_height) = existing.dimensions_and_cell_size();
         new_terminal.resize_immediately(rows, cols, cell_width, cell_height);
+        existing.take_pending_start_input()
+    } else {
+        Vec::new()
+    };
+    if start.error.is_none() && !buffered_input.is_empty() {
+        new_terminal.write_input(&buffered_input);
     }
     panel.content = PanelContent::Terminal(new_terminal);
     if start.session_binding.is_some() {

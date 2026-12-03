@@ -204,6 +204,7 @@ impl Terminal {
             term,
             event_sender: None,
             sync_mirror: None,
+            pending_start_input: None,
             event_rx,
             event_loop_handle: None,
             child_start_time: Arc::new(std::sync::OnceLock::new()),
@@ -222,6 +223,29 @@ impl Terminal {
             answered_query: false,
             child_exit_status: None,
         }
+    }
+
+    /// Create an in-memory waiting terminal that buffers keystrokes and pastes
+    /// (up to [`super::MAX_PENDING_START_INPUT_BYTES`]) until the live PTY attaches.
+    #[must_use]
+    pub(crate) fn new_starting(
+        rows: u16,
+        cols: u16,
+        scrollback_limit: usize,
+        kitty_keyboard: bool,
+        replay_bytes: &[u8],
+    ) -> Self {
+        let mut terminal = Self::new_static(rows, cols, scrollback_limit, kitty_keyboard, replay_bytes, false);
+        terminal.pending_start_input = Some(std::sync::Mutex::new(Vec::new()));
+        terminal
+    }
+
+    /// Drains any input buffered while this terminal was waiting for its PTY.
+    pub(crate) fn take_pending_start_input(&mut self) -> Vec<u8> {
+        let Some(buffer) = self.pending_start_input.take() else {
+            return Vec::new();
+        };
+        buffer.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     #[must_use]
@@ -310,6 +334,7 @@ impl Terminal {
             term,
             event_sender,
             sync_mirror: None,
+            pending_start_input: None,
             event_rx,
             event_loop_handle,
             child_start_time,
@@ -351,6 +376,16 @@ impl Terminal {
     }
 
     pub fn write_input(&self, bytes: &[u8]) {
+        if let Some(buffer) = &self.pending_start_input {
+            if !bytes.is_empty() {
+                let mut pending = buffer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let remaining = super::MAX_PENDING_START_INPUT_BYTES.saturating_sub(pending.len());
+                if remaining > 0 {
+                    pending.extend_from_slice(&bytes[..bytes.len().min(remaining)]);
+                }
+            }
+            return;
+        }
         if let Some(mirror) = &self.sync_mirror {
             mirror.forward_input(bytes);
             return;
