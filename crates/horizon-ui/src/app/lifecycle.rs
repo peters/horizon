@@ -239,7 +239,10 @@ impl HorizonApp {
 
     pub(super) fn queue_panel_restart(&mut self, panel_id: PanelId) {
         self.reconnects.cancel(panel_id);
-        if !self.panels_to_restart.contains(&panel_id) && !self.attention.has_pending_restart(panel_id) {
+        if !self.panels_to_restart.contains(&panel_id)
+            && !self.attention.has_pending_restart(panel_id)
+            && !self.panel_restarts.is_in_flight(panel_id)
+        {
             self.panels_to_restart.push(panel_id);
         }
     }
@@ -312,19 +315,6 @@ impl HorizonApp {
         }
         for panel_id in fallback {
             self.finish_panel_restart(panel_id);
-        }
-    }
-
-    pub(in crate::app) fn finish_panel_restart(&mut self, panel_id: PanelId) {
-        self.panel_starts.cancel(panel_id);
-        let _timing = crate::desktop_profile::operation("restart_panel");
-        if let Err(error) = self.board.restart_panel_presynced(panel_id) {
-            tracing::error!(panel_id = panel_id.0, %error, "failed to restart panel");
-        } else {
-            self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
-            self.panel_render_caches.browser_ui_state.remove(&panel_id);
-            self.panel_render_caches.device_ui_state.remove(&panel_id);
-            self.sync.invalidate_catalog();
         }
     }
 
@@ -659,6 +649,7 @@ mod tests {
             app.apply_panel_transitions(&ctx);
         }
         assert!(repaint_requests.load(Ordering::Relaxed) > 0);
+        app.settle_panel_restarts();
         assert_eq!(app.board.panel(panel_id).expect("panel").session_id(), Some(s_new));
 
         let _ = wait_for_pid_file(&pid_file);
@@ -677,6 +668,7 @@ mod tests {
             ),
         ));
         app.apply_panel_transitions(&ctx);
+        app.settle_panel_restarts();
         assert!(!app.attention.has_pending_restart(panel_id));
         assert_eq!(app.board.panel(panel_id).expect("panel").session_id(), Some(s_switched));
 

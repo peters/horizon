@@ -142,6 +142,8 @@ impl HorizonApp {
     ) -> Option<horizon_core::browser::BrowserShutdownSignal> {
         self.refresh_remote_recovery_scope();
         self.panel_starts.cancel(panel_id);
+        self.panel_restarts.cancel(panel_id);
+        self.panels_to_restart.retain(|id| *id != panel_id);
         self.queue_closed_panel_session_kills(std::iter::once(panel_id));
         let transcript = self.board.panel(panel_id).and_then(|panel| {
             let transcript = PanelTranscript::for_panel(panel.kind, self.transcript_root.clone(), &panel.local_id)?;
@@ -189,6 +191,8 @@ impl HorizonApp {
         let closed_panel_ids = self.board.close_panels_in_workspace(workspace_id);
         for panel_id in &closed_panel_ids {
             self.panel_starts.cancel(*panel_id);
+            self.panel_restarts.cancel(*panel_id);
+            self.panels_to_restart.retain(|id| id != panel_id);
             self.panel_screen_rects.remove(panel_id);
             self.terminal_body_screen_rects.remove(panel_id);
             self.panel_render_caches.terminal_grid_cache.remove(panel_id);

@@ -8,6 +8,149 @@ pub(super) struct RestartWork {
     pub(super) state: WorkContinuation,
 }
 
+pub(super) struct RestartWorkContext<'a> {
+    pub(super) local_id: &'a str,
+    pub(super) kind: PanelKind,
+    pub(super) work_resume: &'a crate::agent_work::ResumePolicy,
+    pub(super) launch_cwd: Option<&'a std::path::Path>,
+    pub(super) session_binding: Option<&'a crate::runtime_state::AgentSessionBinding>,
+    pub(super) default_command: bool,
+    pub(super) launch_args_empty: bool,
+}
+
+impl RestartWorkContext<'_> {
+    pub(super) fn preflight(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &std::collections::HashMap<String, String>,
+        brief: Option<&str>,
+        owned_pid: Option<u32>,
+    ) -> Result<Option<String>> {
+        if brief.is_some() {
+            self.check_saved_work_session()?;
+            self.check_work_session_exit(owned_pid)?;
+        }
+        let owned = self
+            .launch_args_empty
+            .then(|| self.work_launch().owned_command(program, args, env))
+            .flatten();
+        if brief.is_some() && owned.is_none() {
+            return Err(Error::State(
+                "The launch no longer resolves to an owned executable. Continue from its terminal.".into(),
+            ));
+        }
+        if let Some(brief) = brief {
+            self.append_work_brief(&mut args.to_vec(), brief)?;
+        }
+        Ok(owned)
+    }
+
+    pub(super) fn prepare(
+        &self,
+        owned: Option<&str>,
+        args: &mut [String],
+        env: &mut std::collections::HashMap<String, String>,
+        brief: Option<&str>,
+    ) -> Result<RestartWork> {
+        if brief.is_some() {
+            self.check_work_session_exit(None)?;
+        }
+        let work_owner = self.work_launch().attach(owned, args, env);
+        let work_state = self.prepare_work_process(args, owned);
+        if let Some(brief) = brief {
+            self.append_work_brief(args, brief)?;
+        }
+        Ok(RestartWork {
+            owner: work_owner,
+            state: work_state,
+        })
+    }
+
+    fn check_saved_work_session(&self) -> Result<()> {
+        use crate::runtime_state::{AgentSessionCatalog, PanelState, RuntimeState, WorkspaceState};
+
+        let binding = self
+            .session_binding
+            .ok_or_else(|| Error::State("Missing conversation identity".into()))?;
+        let exists = if self.kind == PanelKind::Claude {
+            saved_claude_history(&binding.session_id).is_some()
+        } else if self.kind == PanelKind::Pi {
+            saved_pi_history(&binding.session_id).is_some()
+        } else if self.kind == PanelKind::Grok {
+            saved_grok_history(&binding.session_id).is_some()
+        } else if self.kind == PanelKind::Agy {
+            saved_agy_history(&binding.session_id).is_some()
+        } else {
+            // Scope discovery to this provider and preserve the confirmed exact
+            // ID; bootstrap aliases must never silently retarget a continuation.
+            let state = RuntimeState {
+                workspaces: vec![WorkspaceState {
+                    panels: vec![PanelState {
+                        kind: self.kind,
+                        session_binding: Some(binding.clone()),
+                        ..PanelState::default()
+                    }],
+                    ..WorkspaceState::default()
+                }],
+                ..RuntimeState::default()
+            };
+            AgentSessionCatalog::load_for_runtime_state(&state)?
+                .into_catalog()
+                .recent_for(self.kind, None)
+                .iter()
+                .any(|session| session.session_id == binding.session_id && saved_session_backing_exists(session))
+        };
+        if !exists {
+            return Err(Error::State(
+                "The saved conversation could not be verified. Review it and continue from its terminal.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn work_launch(&self) -> crate::agent_work::WorkLaunch<'_> {
+        crate::agent_work::WorkLaunch {
+            panel: self.local_id,
+            kind: self.kind,
+            policy: self.work_resume,
+            cwd: self.launch_cwd,
+            session_id: self.session_binding.map(|binding| binding.session_id.as_str()),
+            default_command: self.default_command,
+        }
+    }
+
+    fn prepare_work_process(&self, args: &mut [String], owned: Option<&str>) -> WorkContinuation {
+        let mut state = WorkContinuation::default();
+        if self.work_resume.enabled && self.default_command && self.launch_args_empty && self.kind.is_agent() {
+            state.own_process(args, owned);
+        }
+        state
+    }
+
+    fn check_work_session_exit(&self, owned_pid: Option<u32>) -> Result<()> {
+        if self.kind == PanelKind::Claude
+            && self
+                .session_binding
+                .is_some_and(|binding| competing_session(&binding.session_id, owned_pid) != Some(false))
+        {
+            return Err(Error::State(
+                "This conversation may still be open in another process.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn append_work_brief(&self, args: &mut [String], brief: &str) -> Result<()> {
+        if !crate::agent_work::append_seed(self.kind, args, brief) {
+            return Err(Error::State(
+                "This launch cannot accept a continuation prompt. Continue from its terminal.".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Panel {
     /// Enable continuation on future launches. Disabling also removes pending
     /// offers and prevents cancellation for a continuation handoff at shutdown.
@@ -82,6 +225,28 @@ impl Panel {
         terminal.work_continuation.requested_session.get_or_insert(session_id);
         Ok(())
     }
+    fn restart_work_context(&self) -> RestartWorkContext<'_> {
+        RestartWorkContext {
+            local_id: &self.local_id,
+            kind: self.kind,
+            work_resume: &self.work_resume,
+            launch_cwd: self.launch_cwd.as_deref(),
+            session_binding: self.session_binding.as_ref(),
+            default_command: self.launch_command.is_none(),
+            launch_args_empty: self.launch_args.is_empty(),
+        }
+    }
+
+    #[cfg(test)]
+    fn check_saved_work_session(&self) -> Result<()> {
+        self.restart_work_context().check_saved_work_session()
+    }
+
+    #[cfg(test)]
+    fn check_work_session_exit(&self, owned_pid: Option<u32>) -> Result<()> {
+        self.restart_work_context().check_work_session_exit(owned_pid)
+    }
+
     pub(super) fn preflight_restart_work(
         &self,
         program: &str,
@@ -89,68 +254,9 @@ impl Panel {
         env: &std::collections::HashMap<String, String>,
         brief: Option<&str>,
     ) -> Result<Option<String>> {
-        if brief.is_some() {
-            self.check_saved_work_session()?;
-            let owned_pid = self.terminal().and_then(crate::terminal::Terminal::owned_process_id);
-            self.check_work_session_exit(owned_pid)?;
-        }
-        let owned = self
-            .launch_args
-            .is_empty()
-            .then(|| self.work_launch().owned_command(program, args, env))
-            .flatten();
-        if brief.is_some() && owned.is_none() {
-            return Err(Error::State(
-                "The launch no longer resolves to an owned executable. Continue from its terminal.".into(),
-            ));
-        }
-        if let Some(brief) = brief {
-            self.append_work_brief(&mut args.to_vec(), brief)?;
-        }
-        Ok(owned)
-    }
-
-    fn check_saved_work_session(&self) -> Result<()> {
-        use crate::runtime_state::{AgentSessionCatalog, PanelState, RuntimeState, WorkspaceState};
-
-        let binding = self
-            .session_binding
-            .as_ref()
-            .ok_or_else(|| Error::State("Missing conversation identity".into()))?;
-        let exists = if self.kind == PanelKind::Claude {
-            saved_claude_history(&binding.session_id).is_some()
-        } else if self.kind == PanelKind::Pi {
-            saved_pi_history(&binding.session_id).is_some()
-        } else if self.kind == PanelKind::Grok {
-            saved_grok_history(&binding.session_id).is_some()
-        } else if self.kind == PanelKind::Agy {
-            saved_agy_history(&binding.session_id).is_some()
-        } else {
-            // Scope discovery to this provider and preserve the confirmed exact
-            // ID; bootstrap aliases must never silently retarget a continuation.
-            let state = RuntimeState {
-                workspaces: vec![WorkspaceState {
-                    panels: vec![PanelState {
-                        kind: self.kind,
-                        session_binding: Some(binding.clone()),
-                        ..PanelState::default()
-                    }],
-                    ..WorkspaceState::default()
-                }],
-                ..RuntimeState::default()
-            };
-            AgentSessionCatalog::load_for_runtime_state(&state)?
-                .into_catalog()
-                .recent_for(self.kind, None)
-                .iter()
-                .any(|session| session.session_id == binding.session_id && saved_session_backing_exists(session))
-        };
-        if !exists {
-            return Err(Error::State(
-                "The saved conversation could not be verified. Review it and continue from its terminal.".into(),
-            ));
-        }
-        Ok(())
+        let owned_pid = self.terminal().and_then(crate::terminal::Terminal::owned_process_id);
+        self.restart_work_context()
+            .preflight(program, args, env, brief, owned_pid)
     }
 
     pub(super) fn prepare_restart_work(
@@ -160,41 +266,7 @@ impl Panel {
         env: &mut std::collections::HashMap<String, String>,
         brief: Option<&str>,
     ) -> Result<RestartWork> {
-        if brief.is_some() {
-            self.check_work_session_exit(None)?;
-        }
-        let work_owner = self.work_launch().attach(owned, args, env);
-        let work_state = self.prepare_work_process(args, owned);
-        if let Some(brief) = brief {
-            self.append_work_brief(args, brief)?;
-        }
-        Ok(RestartWork {
-            owner: work_owner,
-            state: work_state,
-        })
-    }
-
-    fn work_launch(&self) -> crate::agent_work::WorkLaunch<'_> {
-        crate::agent_work::WorkLaunch {
-            panel: &self.local_id,
-            kind: self.kind,
-            policy: &self.work_resume,
-            cwd: self.launch_cwd.as_deref(),
-            session_id: self.session_binding.as_ref().map(|binding| binding.session_id.as_str()),
-            default_command: self.launch_command.is_none(),
-        }
-    }
-
-    pub(super) fn prepare_work_process(&self, args: &mut [String], owned: Option<&str>) -> WorkContinuation {
-        let mut state = WorkContinuation::default();
-        if self.work_resume.enabled
-            && self.launch_command.is_none()
-            && self.launch_args.is_empty()
-            && self.kind.is_agent()
-        {
-            state.own_process(args, owned);
-        }
-        state
+        self.restart_work_context().prepare(owned, args, env, brief)
     }
 
     pub(super) fn requested_work_brief(&mut self) -> Result<Option<String>> {
@@ -215,29 +287,6 @@ impl Panel {
         }
         self.check_work_resume()?;
         Ok(Some("The user selected Resume work in Horizon for this conversation. Re-read the latest user request and current conversation, then continue only the work already authorized. Re-verify the working tree, tool side effects, and background processes; interrupted tools may have partially completed. This does not answer pending questions or grant tool permissions. Ask the user if approval or a decision is still needed.".into()))
-    }
-
-    fn check_work_session_exit(&self, owned_pid: Option<u32>) -> Result<()> {
-        if self.kind == PanelKind::Claude
-            && self
-                .session_binding
-                .as_ref()
-                .is_some_and(|binding| competing_session(&binding.session_id, owned_pid) != Some(false))
-        {
-            return Err(Error::State(
-                "This conversation may still be open in another process.".into(),
-            ));
-        }
-        Ok(())
-    }
-
-    fn append_work_brief(&self, args: &mut [String], brief: &str) -> Result<()> {
-        if !crate::agent_work::append_seed(self.kind, args, brief) {
-            return Err(Error::State(
-                "This launch cannot accept a continuation prompt. Continue from its terminal.".into(),
-            ));
-        }
-        Ok(())
     }
 }
 

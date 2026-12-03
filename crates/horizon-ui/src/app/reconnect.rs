@@ -164,7 +164,10 @@ impl HorizonApp {
     }
 
     fn start_scheduled_reconnect_attempt(&mut self, panel_id: PanelId) {
-        if !self.panels_to_restart.contains(&panel_id) {
+        if !self.panels_to_restart.contains(&panel_id)
+            && !self.attention.has_pending_restart(panel_id)
+            && !self.panel_restarts.is_in_flight(panel_id)
+        {
             self.panels_to_restart.push(panel_id);
         }
     }

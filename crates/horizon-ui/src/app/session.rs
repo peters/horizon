@@ -238,6 +238,7 @@ impl HorizonApp {
             needs_bootstrap.then(|| Self::spawn_startup_bootstrap(runtime_state.clone(), horizon_root));
         if self.startup_receiver.is_some() {
             self.panel_starts.clear();
+            self.panel_restarts.clear();
             self.attention.reset_board();
             self.board = Board::new();
             self.board.attach_output_wake(&self.output_wake);
@@ -491,6 +492,7 @@ impl HorizonApp {
         let mut checkpoint = Instant::now();
         self.reset_native_file_input();
         self.panel_starts.clear();
+        self.panel_restarts.clear();
         self.browser_create_host.io.replace_board();
         self.attention.reset_board();
         // Restore browser panels with the *current* browser config: a
@@ -821,6 +823,7 @@ impl HorizonApp {
         };
         panel.set_session_binding(Some(binding));
         self.attention.mark_rebound_restart(panel_id);
+        self.panel_restarts.cancel(panel_id);
         self.queue_panel_restart(panel_id);
         true
     }
