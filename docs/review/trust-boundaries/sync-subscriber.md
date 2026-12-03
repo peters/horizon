@@ -23,12 +23,16 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 controller (`crates/horizon-ui/src/app/sync.rs`,
 `crates/horizon-ui/src/app/sync/board_mode.rs`,
 `crates/horizon-ui/src/app/sync/catalog.rs`,
+`crates/horizon-ui/src/app/sync/home_ctrl.rs`,
+`crates/horizon-ui/src/app/sync/home_ctrl/state.rs`,
 `crates/horizon-ui/src/app/sync/prompt.rs`,
 `crates/horizon-ui/src/app/sync/reconcile.rs`,
 `crates/horizon-ui/src/app/sync/actions/`,
 `crates/horizon-ui/src/app/sync/ui.rs`,
 `crates/horizon-ui/src/app/sync/ui/toolbar.rs`,
-`crates/horizon-ui/src/app/sync/ui/popover.rs`, and
+`crates/horizon-ui/src/app/sync/ui/popover.rs`,
+`crates/horizon-ui/src/app/sync/ui/popover/choose_role.rs`,
+`crates/horizon-ui/src/app/sync/ui/popover/widgets.rs`, and
 `crates/horizon-ui/src/app/sync/ui/popover/advanced.rs`) connect to a Horizon Sync v2 hub off the
 UI thread, persist redeemed bearer tokens in a `0600` file separate from
 `settings.sqlite`, cache per-panel scrollback, screens, and sequenced outbound
@@ -282,16 +286,17 @@ Each pairing code, pairing link, `tailscale status --json` report, and peer
 probe reply is untrusted input.
 
 - **The home service runs off the UI thread with a private store and private listeners.**
-  Before the person selects a role in **Device Sync**, Horizon starts no sync
-  worker thread and writes no sync file. On a home, a worker thread calls
-  `SyncHomeService::start` in `crates/horizon-core/src/sync/home.rs`, which
+  Before the person selects a role in **Device Sync** (`choose_role.rs`), Horizon
+  starts no sync worker thread and writes no sync file. On a home,
+  `home_ctrl.rs` dispatches `SyncHomeService::start` (`crates/horizon-core/src/sync/home.rs`)
+  on `horizon-sync-ctrl`, which
   starts `horizon-hub` in the Horizon process on `sync-home.sqlite` (`0600`) and
   stores the `HOME_LOCAL_DEVICE_ID` bearer token in `sync-home-local-token`
   (`0600`) through `Config::write_named_sync_token`. `resolve_home_listen_addrs`
   binds `127.0.0.1` first and adds only non-wildcard tailnet addresses of the
   computer, never `0.0.0.0` or `::`. `SyncHomeService::devices` omits
   `HOME_LOCAL_DEVICE_ID`, while `SyncHomeService::revoke` (**Revoke**) and
-  `SyncHomeService::stop` (**Stop being home**) run on a worker thread and
+  `SyncHomeService::stop` (**Stop being home**) run on `horizon-sync-ctrl` and
   disconnect the affected device sessions at once.
 - **Pairing codes and pairing links stay in memory with strict field checks.**
   `PairingLink::parse` (`parse_pairing_link`) and `parse_pairing_input` parse a

@@ -75,6 +75,13 @@ impl HorizonApp {
         });
         let st_col = sync_state_color(state);
         ui.horizontal(|ui| {
+            if self.template_config.sync.effective_guided_setup()
+                && !self.template_config.sync.is_advanced_hub_configured()
+                && !self.sync.is_home_mode_active(&self.template_config)
+                && ui.small_button("← Back").clicked()
+            {
+                self.sync.draft.popover_view = SyncPopoverView::ChooseRole;
+            }
             ui.label(RichText::new("Device Sync").size(13.5).strong().color(theme::FG()));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.small_button("Close").clicked() {
@@ -122,6 +129,7 @@ impl HorizonApp {
         ][usize::from(saved)];
         let c_ed = TextEdit::singleline(&mut *self.sync.draft.pairing_code).hint_text(hint);
         ui.add(c_ed.desired_width(f32::INFINITY));
+        let home_active = self.sync.is_home_mode_active(&self.template_config);
         ui.horizontal(|ui| {
             let has_c = !self.sync.draft.pairing_code.trim().is_empty();
             let lbl = ["Save & Reconnect", "Pair & Connect"][usize::from(has_c)];
@@ -129,16 +137,19 @@ impl HorizonApp {
             let primary = egui::Button::new(b_txt)
                 .fill(theme::ACCENT())
                 .corner_radius(CornerRadius::same(8));
-            if ui.add_enabled(!self.sync.flags[0], primary).clicked() {
+            if ui.add_enabled(!self.sync.flags[0] && !home_active, primary).clicked() {
                 *do_connect = true;
             }
-            if (saved || self.sync.is_online()) && ui.button("Unpair").clicked() {
+            if !home_active && (saved || self.sync.is_online()) && ui.button("Unpair").clicked() {
                 *do_unpair = true;
             }
         });
     }
 
     pub(in crate::app::sync) fn apply_sync_draft_and_connect(&mut self, ctx: &Context) {
+        if self.sync.is_home_mode_active(&self.template_config) {
+            return;
+        }
         let mut cfg = self.template_config.clone();
         cfg.sync.enabled = true;
         cfg.sync.set_device_role(self.sync.draft.role);

@@ -19,7 +19,10 @@ use horizon_sync_protocol::{
 };
 use zeroize::Zeroizing;
 
-use super::{SyncError, SyncNodeCatalog, SyncPublisher, SyncPublisherConfig, SyncRetentionPolicy};
+use super::{
+    SyncError, SyncInboundBoardAction, SyncInputOutcome, SyncNodeCatalog, SyncPublisher, SyncPublisherConfig,
+    SyncRetentionPolicy,
+};
 use crate::{Config, Error as CoreError};
 
 pub const HOME_DB_FILENAME: &str = "sync-home.sqlite";
@@ -209,6 +212,22 @@ impl SyncHomeService {
     pub fn notify_output(&self) {
         if !self.stopped {
             self.publisher.notify_output();
+        }
+    }
+
+    #[must_use]
+    pub fn take_board_actions(&self) -> Vec<SyncInboundBoardAction> {
+        if self.stopped {
+            Vec::new()
+        } else {
+            self.publisher.take_board_actions()
+        }
+    }
+
+    pub fn complete_board_action(&self, device_id: &str, input_seq: u64, outcome: SyncInputOutcome, detail: &str) {
+        if !self.stopped {
+            self.publisher
+                .complete_board_action(device_id, input_seq, outcome, detail);
         }
     }
 

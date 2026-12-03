@@ -23,19 +23,39 @@ impl HorizonApp {
         let now = Instant::now();
         let mut changed = self.expire_home_fit_leases(now);
         changed |= self.renew_away_fit_leases(now);
-        let actions: Vec<SyncInboundBoardAction> = self
-            .sync
-            .pub_sub
-            .0
-            .as_ref()
-            .map(horizon_core::sync::SyncPublisher::take_board_actions)
-            .unwrap_or_default();
+        let actions: Vec<SyncInboundBoardAction> = if let Some(home) = &self.sync.home_service {
+            match home.try_lock() {
+                Ok(svc) => svc.take_board_actions(),
+                Err(_) => Vec::new(),
+            }
+        } else {
+            self.sync
+                .pub_sub
+                .0
+                .as_ref()
+                .map(horizon_core::sync::SyncPublisher::take_board_actions)
+                .unwrap_or_default()
+        };
         if actions.is_empty() {
             return changed;
         }
         for item in actions {
             let (outcome, detail) = self.execute_inbound_board_action(ctx, &item.device_id, item.action);
-            if let Some(publisher) = &self.sync.pub_sub.0 {
+            if let Some(home) = self.sync.home_service.clone() {
+                let completed = home
+                    .try_lock()
+                    .map(|svc| svc.complete_board_action(&item.device_id, item.input_seq, outcome, &detail))
+                    .is_ok();
+                if !completed {
+                    self.sync.dispatch_complete_home_board_action(
+                        home,
+                        item.device_id,
+                        item.input_seq,
+                        outcome,
+                        detail,
+                    );
+                }
+            } else if let Some(publisher) = &self.sync.pub_sub.0 {
                 publisher.complete_board_action(&item.device_id, item.input_seq, outcome, &detail);
             }
             if outcome == SyncInputOutcome::Delivered {
