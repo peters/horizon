@@ -16,7 +16,7 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
 ## 2. Applicability
 
-- Candidate: builds that include `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/config_migration.rs`, and `crates/horizon-ui/src/app/sync.rs`.
+- Candidate: builds that include `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/config/sync/**`, `crates/horizon-core/src/config_migration.rs`, and `crates/horizon-ui/src/app/sync.rs`.
 - Platforms: Linux (isolated `Xvfb` desktop) and macOS.
 - Related procedure: `docs/testing/procedures/sync-v2-qualification.md` covers `300 ms` RTT, `2%` loss, and `5 s` blackout qualification plus Hub deployment scripts.
 - Related procedure: [the sync contract procedure](sync-contract.md) compares a home board with its mirror for [the sync contract](../../architecture/sync-contract.md).
@@ -216,7 +216,7 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
 ## 7. Pass criteria
 
-- Automated tests in `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/config_store/sections.rs`, `crates/horizon-core/tests/sync_subscriber_e2e.rs`, `crates/horizon-core/tests/sync_netem_qualification.rs`, `crates/horizon-hub/tests/auth_and_inputs.rs`, `crates/horizon-ui/src/app/sync.rs`, and `crates/horizon-ui/src/app/sync/prompt_tests.rs` pass.
+- Automated tests in `crates/horizon-core/src/config/sync/tests.rs`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/config_store/sections.rs`, `crates/horizon-core/tests/sync_subscriber_e2e.rs`, `crates/horizon-core/tests/sync_netem_qualification.rs`, `crates/horizon-hub/tests/auth_and_inputs.rs`, `crates/horizon-ui/src/app/sync.rs`, and `crates/horizon-ui/src/app/sync/prompt_tests.rs` pass.
 - Default `SyncConfig` (`enabled = true`, `hub_url = ""`) and upgraded untouched `v13` stores enable the toolbar **Sync** control at `version = 14` while spawning zero `horizon-sync-*` threads and creating zero `sync-*` files until a Hub URL is configured, whereas configured `v13` paused stores and `v14` opt-outs keep `sync.enabled = false`.
 - Redeemed bearer tokens are stored only in `0600` `<horizon_root>/sync-bearer-token` and never in `settings.sqlite` or `runtime_state.yaml`.
 - Tasks `SYNC-UI-01` through `SYNC-UI-11` match all expected results on the frozen candidate binary.

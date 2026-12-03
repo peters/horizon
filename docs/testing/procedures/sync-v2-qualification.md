@@ -20,7 +20,7 @@ This procedure qualifies Horizon Sync v2 end to end for default-enabled rollout:
 
 ## 2. Applicability
 
-- Candidate: builds touching `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/sync*`, `crates/horizon-hub/**`, `crates/horizon-ui/src/app/sync*`, `deploy/horizon-hub/**`, or `scripts/qualify-sync-netem.sh`.
+- Candidate: builds touching `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/config/sync/**`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/sync*`, `crates/horizon-hub/**`, `crates/horizon-ui/src/app/sync*`, `deploy/horizon-hub/**`, or `scripts/qualify-sync-netem.sh`.
 - Platforms:
   - Deterministic CI impairment suite + UI smoke: Linux and macOS.
   - Kernel `ip netns` + `tc netem` harness: Linux hosts with `root` / `CAP_NET_ADMIN` and `sch_netem`.
