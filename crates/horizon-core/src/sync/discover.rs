@@ -5,17 +5,21 @@ use std::io::{ErrorKind, Read};
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{MAX_LABEL_CHARS, sanitize_label};
 use serde::Deserialize;
 
 pub use self::probe::{probe_home_endpoint, probe_peers};
+use self::probe::{probe_peers_cancellable, sort_discovered_homes};
 use super::SyncError;
 
 pub const DEFAULT_SYNC_DISCOVERY_PORT: u16 = 8787;
 pub const DEFAULT_PROBE_TIMEOUT: Duration = Duration::from_millis(450);
+pub const DEFAULT_FLEET_SCAN_BUDGET: Duration = Duration::from_secs(3);
 pub const DEFAULT_TAILSCALE_CMD_TIMEOUT: Duration = Duration::from_secs(5);
 pub const MAX_DISCOVERY_PEERS: usize = 1_024;
 pub const MAX_DISCOVERY_CONCURRENCY: usize = 32;
@@ -49,6 +53,8 @@ pub struct TailnetSnapshot {
     pub self_dns_name: Option<String>,
     pub self_ips: Vec<IpAddr>,
     pub online_peers: Vec<TailnetPeer>,
+    /// Number of leading entries in `online_peers` ranked as personal, desktop, or workstation peers.
+    pub prioritized_count: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,13 +79,26 @@ pub struct DiscoveryReport {
     pub homes: Vec<DiscoveredHome>,
 }
 
+#[derive(Debug)]
+struct InFlightDiscovery {
+    generation: u64,
+    cancel: Arc<AtomicBool>,
+    rx: Receiver<Result<DiscoveryReport, SyncError>>,
+}
+
 /// Non-blocking handle for polling tailnet home discovery off the UI thread.
 #[derive(Debug, Default)]
 pub struct SyncHomeDiscovery {
     generation: u64,
-    in_flight: Option<(u64, Receiver<Result<DiscoveryReport, SyncError>>)>,
+    in_flight: Option<InFlightDiscovery>,
     latest: Option<DiscoveryReport>,
     last_error: Option<String>,
+}
+
+impl Drop for SyncHomeDiscovery {
+    fn drop(&mut self) {
+        self.cancel();
+    }
 }
 
 impl SyncHomeDiscovery {
@@ -92,8 +111,19 @@ impl SyncHomeDiscovery {
         self.start_refresh_with_wake(port, timeout, || {});
     }
 
-    pub fn start_refresh_with_wake(&mut self, port: u16, timeout: Duration, wake: impl FnOnce() + Send + 'static) {
-        self.spawn_worker(move || discover_tailnet_homes(port, timeout), wake);
+    pub fn start_refresh_with_wake(&mut self, port: u16, timeout: Duration, wake: impl Fn() + Send + 'static) {
+        self.spawn_worker(move |tx, cancel| {
+            let res = discover_tailnet_homes_progressive(port, timeout, &cancel, |report| {
+                let _ = tx.send(Ok(report));
+                wake();
+            });
+            if let Err(err) = res
+                && !cancel.load(Ordering::Relaxed)
+            {
+                let _ = tx.send(Err(err));
+                wake();
+            }
+        });
     }
 
     pub fn start_probe_peers(&mut self, peers: Vec<TailnetPeer>, port: u16, timeout: Duration) {
@@ -107,32 +137,38 @@ impl SyncHomeDiscovery {
         timeout: Duration,
         wake: impl FnOnce() + Send + 'static,
     ) {
-        self.spawn_worker(
-            move || {
-                let probed_peers = peers.len().min(MAX_DISCOVERY_PEERS);
-                Ok(DiscoveryReport {
+        self.spawn_worker(move |tx, cancel| {
+            let probed_peers = peers.len().min(MAX_DISCOVERY_PEERS);
+            let homes = probe_peers_cancellable(&peers, port, timeout, &cancel, None);
+            if !cancel.load(Ordering::Relaxed) {
+                let _ = tx.send(Ok(DiscoveryReport {
                     tailscale_available: true,
                     backend_state: String::from("Running"),
                     tailscale_online: true,
                     probed_peers,
-                    homes: probe_peers(&peers, port, timeout),
+                    homes,
                     ..DiscoveryReport::default()
-                })
-            },
-            wake,
-        );
+                }));
+                wake();
+            }
+        });
     }
 
     fn spawn_worker(
         &mut self,
-        task: impl FnOnce() -> Result<DiscoveryReport, SyncError> + Send + 'static,
-        wake: impl FnOnce() + Send + 'static,
+        task: impl FnOnce(SyncSender<Result<DiscoveryReport, SyncError>>, Arc<AtomicBool>) + Send + 'static,
     ) {
-        self.generation = self.generation.wrapping_add(1);
-        let (generation, (tx, rx)) = (self.generation, sync_channel(1));
+        self.cancel();
+        let generation = self.generation;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let (tx, rx) = sync_channel(4);
         let builder = std::thread::Builder::new().name("horizon-sync-discover".into());
-        match builder.spawn(move || _ = (tx.send(task()), wake())) {
-            Ok(_) => (self.in_flight, self.last_error) = (Some((generation, rx)), None),
+        match builder.spawn(move || task(tx, worker_cancel)) {
+            Ok(_) => {
+                self.in_flight = Some(InFlightDiscovery { generation, cancel, rx });
+                self.last_error = None;
+            }
             Err(err) => {
                 (self.in_flight, self.last_error) = (None, Some(format!("failed to spawn discovery worker: {err}")));
             }
@@ -140,32 +176,45 @@ impl SyncHomeDiscovery {
     }
 
     pub fn poll(&mut self) -> bool {
-        let Some((generation, rx)) = self.in_flight.take() else {
+        let Some(flight) = self.in_flight.take() else {
             return false;
         };
-        match rx.try_recv() {
-            Ok(result) if generation == self.generation => {
-                match result {
-                    Ok(report) => (self.latest, self.last_error) = (Some(report), None),
-                    Err(err) => self.last_error = Some(err.to_string()),
+        let mut changed = false;
+        loop {
+            match flight.rx.try_recv() {
+                Ok(result) if flight.generation == self.generation => {
+                    match result {
+                        Ok(report) => (self.latest, self.last_error) = (Some(report), None),
+                        Err(err) => self.last_error = Some(err.to_string()),
+                    }
+                    changed = true;
                 }
-                true
+                Ok(_) => {}
+                Err(TryRecvError::Empty) => {
+                    self.in_flight = Some(flight);
+                    break;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    if !changed
+                        && self.latest.is_none()
+                        && self.last_error.is_none()
+                        && flight.generation == self.generation
+                    {
+                        self.last_error = Some(String::from("home discovery worker disconnected"));
+                        changed = true;
+                    }
+                    break;
+                }
             }
-            Err(TryRecvError::Empty) => {
-                self.in_flight = Some((generation, rx));
-                false
-            }
-            Err(TryRecvError::Disconnected) if generation == self.generation => {
-                self.last_error = Some(String::from("home discovery worker disconnected"));
-                true
-            }
-            Ok(_) | Err(TryRecvError::Disconnected) => false,
         }
+        changed
     }
 
     pub fn cancel(&mut self) {
         self.generation = self.generation.wrapping_add(1);
-        self.in_flight = None;
+        if let Some(flight) = self.in_flight.take() {
+            flight.cancel.store(true, Ordering::Relaxed);
+        }
     }
 
     #[must_use]
@@ -309,6 +358,7 @@ pub fn parse_tailscale_peers_json(raw: &str) -> Result<TailnetSnapshot, SyncErro
             .then_with(|| a.ips.cmp(&b.ips))
     });
     ranked_peers.truncate(MAX_DISCOVERY_PEERS);
+    let prioritized_count = ranked_peers.iter().take_while(|(rank, _)| *rank <= 1).count();
     let online_peers = ranked_peers.into_iter().map(|(_, peer)| peer).collect();
 
     Ok(TailnetSnapshot {
@@ -318,6 +368,7 @@ pub fn parse_tailscale_peers_json(raw: &str) -> Result<TailnetSnapshot, SyncErro
         self_dns_name,
         self_ips,
         online_peers,
+        prioritized_count,
     })
 }
 
@@ -326,29 +377,84 @@ pub fn parse_tailscale_peers_json(raw: &str) -> Result<TailnetSnapshot, SyncErro
 /// # Errors
 /// Returns [`SyncError::Discovery`] if invoking `tailscale status --json` fails, times out, or produces invalid JSON.
 pub fn discover_tailnet_homes(port: u16, timeout: Duration) -> Result<DiscoveryReport, SyncError> {
+    let mut latest = None;
+    discover_tailnet_homes_progressive(port, timeout, &AtomicBool::new(false), |report| {
+        latest = Some(report);
+    })?;
+    Ok(latest.unwrap_or_default())
+}
+
+fn discover_tailnet_homes_progressive(
+    port: u16,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    mut on_report: impl FnMut(DiscoveryReport),
+) -> Result<(), SyncError> {
     let Some(raw_json) = run_tailscale_status_json(DEFAULT_TAILSCALE_CMD_TIMEOUT)? else {
-        return Ok(DiscoveryReport {
-            tailscale_available: false,
-            backend_state: String::from("NotInstalled"),
-            ..DiscoveryReport::default()
-        });
+        if !cancel.load(Ordering::Relaxed) {
+            on_report(DiscoveryReport {
+                tailscale_available: false,
+                backend_state: String::from("NotInstalled"),
+                ..DiscoveryReport::default()
+            });
+        }
+        return Ok(());
     };
     let snap = parse_tailscale_peers_json(&raw_json)?;
-    let (probed_peers, homes) = if snap.tailscale_online {
-        (snap.online_peers.len(), probe_peers(&snap.online_peers, port, timeout))
-    } else {
-        (0, Vec::new())
-    };
-    Ok(DiscoveryReport {
+    if !snap.tailscale_online {
+        if !cancel.load(Ordering::Relaxed) {
+            on_report(build_discovery_report(&snap, 0, Vec::new()));
+        }
+        return Ok(());
+    }
+
+    let split = snap.prioritized_count.min(snap.online_peers.len());
+    if split > 0 && split < snap.online_peers.len() {
+        let mut homes = probe_peers_cancellable(&snap.online_peers[..split], port, timeout, cancel, None);
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        on_report(build_discovery_report(&snap, split, homes.clone()));
+
+        let extra = probe_peers_cancellable(
+            &snap.online_peers[split..],
+            port,
+            timeout,
+            cancel,
+            Some(DEFAULT_FLEET_SCAN_BUDGET),
+        );
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        for home in extra {
+            if !homes.iter().any(|existing| existing.ws_url == home.ws_url) {
+                homes.push(home);
+            }
+        }
+        sort_discovered_homes(&mut homes);
+        on_report(build_discovery_report(&snap, snap.online_peers.len(), homes));
+        return Ok(());
+    }
+
+    let budget = (snap.online_peers.len() > MAX_DISCOVERY_CONCURRENCY).then_some(DEFAULT_FLEET_SCAN_BUDGET);
+    let homes = probe_peers_cancellable(&snap.online_peers, port, timeout, cancel, budget);
+    if !cancel.load(Ordering::Relaxed) {
+        on_report(build_discovery_report(&snap, snap.online_peers.len(), homes));
+    }
+    Ok(())
+}
+
+fn build_discovery_report(snap: &TailnetSnapshot, probed_peers: usize, homes: Vec<DiscoveredHome>) -> DiscoveryReport {
+    DiscoveryReport {
         tailscale_available: true,
-        backend_state: snap.backend_state,
+        backend_state: snap.backend_state.clone(),
         tailscale_online: snap.tailscale_online,
-        self_host_name: snap.self_host_name,
-        self_dns_name: snap.self_dns_name,
-        self_ips: snap.self_ips,
+        self_host_name: snap.self_host_name.clone(),
+        self_dns_name: snap.self_dns_name.clone(),
+        self_ips: snap.self_ips.clone(),
         probed_peers,
         homes,
-    })
+    }
 }
 
 fn clean_dns_name(raw: Option<&str>) -> Option<String> {
@@ -463,9 +569,11 @@ fn read_pipe_bounded(pipe: Option<impl Read>, limit: usize) -> Vec<u8> {
 mod tests {
     use std::fmt::Write as _;
     use std::net::IpAddr;
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
 
-    use super::probe::resolve_host_and_ws_url;
-    use super::{MAX_DISCOVERY_PEERS, clean_dns_name, parse_tailscale_peers_json};
+    use super::probe::{probe_peers_cancellable, resolve_host_and_ws_url};
+    use super::{MAX_DISCOVERY_PEERS, TailnetPeer, clean_dns_name, parse_tailscale_peers_json};
 
     #[test]
     fn parse_tailscale_status_filters_online_peers_trims_magicdns_and_skips_self_ips() {
@@ -523,6 +631,21 @@ mod tests {
         assert_eq!(snap.online_peers[0].host_name, "z-personal-linux");
         assert_eq!(snap.online_peers[1].host_name, "m-studio-mac");
         assert_eq!(snap.online_peers[2].host_name, "a-fleet-000");
+        assert_eq!(snap.prioritized_count, 2);
+    }
+
+    #[test]
+    fn probe_peers_cancellable_stops_immediately_when_cancelled() {
+        let peers = vec![TailnetPeer {
+            host_name: "unreachable-peer".into(),
+            dns_name: None,
+            ips: vec!["192.0.2.1".parse().expect("ip")],
+        }];
+        let cancel = AtomicBool::new(true);
+        let started = Instant::now();
+        let found = probe_peers_cancellable(&peers, 8787, Duration::from_secs(2), &cancel, None);
+        assert!(found.is_empty());
+        assert!(started.elapsed() < Duration::from_millis(100));
     }
 
     #[test]

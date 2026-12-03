@@ -1,6 +1,6 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -28,16 +28,34 @@ struct RawProbeResponse {
 /// Probe up to [`MAX_DISCOVERY_PEERS`] online tailnet peers concurrently and return verified [`DiscoveredHome`]s.
 #[must_use]
 pub fn probe_peers(peers: &[TailnetPeer], port: u16, timeout: Duration) -> Vec<DiscoveredHome> {
-    if peers.is_empty() || port == 0 || timeout.is_zero() {
+    probe_peers_cancellable(peers, port, timeout, &AtomicBool::new(false), None)
+}
+
+/// Probe up to [`MAX_DISCOVERY_PEERS`] peers concurrently with early cancellation and optional total time budget.
+#[must_use]
+pub(super) fn probe_peers_cancellable(
+    peers: &[TailnetPeer],
+    port: u16,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    budget: Option<Duration>,
+) -> Vec<DiscoveredHome> {
+    if peers.is_empty() || port == 0 || timeout.is_zero() || cancel.load(Ordering::Relaxed) {
         return Vec::new();
     }
+    let budget_deadline = budget.and_then(|limit| Instant::now().checked_add(limit));
     let capped = &peers[..peers.len().min(MAX_DISCOVERY_PEERS)];
     let worker_count = capped.len().min(MAX_DISCOVERY_CONCURRENCY);
     if worker_count <= 1 {
-        let mut homes: Vec<_> = capped
-            .iter()
-            .filter_map(|p| probe_tailnet_peer(p, port, timeout))
-            .collect();
+        let mut homes = Vec::new();
+        for peer in capped {
+            let Some(effective) = remaining_probe_timeout(timeout, cancel, budget_deadline) else {
+                break;
+            };
+            if let Some(home) = probe_tailnet_peer(peer, port, effective) {
+                homes.push(home);
+            }
+        }
         sort_discovered_homes(&mut homes);
         return homes;
     }
@@ -49,8 +67,11 @@ pub fn probe_peers(peers: &[TailnetPeer], port: u16, timeout: Duration) -> Vec<D
             let (next_ref, found_ref) = (&next_idx, &found);
             let run = move || {
                 let mut local = Vec::new();
-                while let Some(peer) = capped.get(next_ref.fetch_add(1, Ordering::Relaxed)) {
-                    if let Some(home) = probe_tailnet_peer(peer, port, timeout) {
+                while let Some(effective) = remaining_probe_timeout(timeout, cancel, budget_deadline) {
+                    let Some(peer) = capped.get(next_ref.fetch_add(1, Ordering::Relaxed)) else {
+                        break;
+                    };
+                    if let Some(home) = probe_tailnet_peer(peer, port, effective) {
                         local.push(home);
                     }
                 }
@@ -70,6 +91,23 @@ pub fn probe_peers(peers: &[TailnetPeer], port: u16, timeout: Duration) -> Vec<D
     let mut homes = found.into_inner().unwrap_or_else(PoisonError::into_inner);
     sort_discovered_homes(&mut homes);
     homes
+}
+
+fn remaining_probe_timeout(
+    per_peer_timeout: Duration,
+    cancel: &AtomicBool,
+    budget_deadline: Option<Instant>,
+) -> Option<Duration> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    match budget_deadline {
+        Some(deadline) => {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            (!rem.is_zero()).then(|| per_peer_timeout.min(rem))
+        }
+        None => Some(per_peer_timeout),
+    }
 }
 
 /// Send an unauthenticated HTTP `GET /sync/probe` check to `addr` within `timeout`.
@@ -256,7 +294,7 @@ pub(super) fn resolve_host_and_ws_url(addr: SocketAddr, host_label: &str) -> Opt
         .then(|| (clean_host, ws_url, format!("{authority_host}:{port}")))
 }
 
-fn sort_discovered_homes(homes: &mut [DiscoveredHome]) {
+pub(super) fn sort_discovered_homes(homes: &mut [DiscoveredHome]) {
     homes.sort_by(|a, b| {
         a.name
             .to_ascii_lowercase()

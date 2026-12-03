@@ -261,7 +261,7 @@ fn render_node_list(ui: &mut Ui, rows: &[(String, bool, usize, bool)]) {
     }
 }
 
-fn render_dismissed_mirrors_section(
+pub(super) fn render_dismissed_mirrors_section(
     ui: &mut Ui,
     rows: &[DismissedMirrorRow],
     reopen_one: &mut Option<(String, String)>,

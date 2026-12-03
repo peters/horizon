@@ -480,3 +480,147 @@ fn dynamic_away_toolbar_width_and_status_helpers_adapt_to_home_names() {
     assert_eq!(format_paired_date(86_400_000 * 2, 86_400_000 * 2), "today");
     assert_eq!(format_paired_date(86_400_000, 86_400_000 * 2), "yesterday");
 }
+
+fn visit_text_shape(shape: &Shape, needle: &str, found: &mut Option<Pos2>) {
+    if found.is_some() {
+        return;
+    }
+    match shape {
+        Shape::Text(text) if text.galley.text() == needle => {
+            *found = Some(text.pos + text.galley.size() * 0.5);
+        }
+        Shape::Vec(shapes) => {
+            for child in shapes {
+                visit_text_shape(child, needle, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn click_button_by_text(ctx: &Context, app: &mut HorizonApp, label: &str) {
+    let raw = crate::app::test_support::raw_input([1_280.0, 820.0], None);
+    let mut pos = None;
+    for _ in 0..3 {
+        let mut out = ctx.run_ui(raw.clone(), |ui| {
+            app.render_toolbar(ui.ctx());
+        });
+        for clipped in &out.shapes {
+            visit_text_shape(&clipped.shape, label, &mut pos);
+        }
+        out.textures_delta.clear();
+        if pos.is_some() {
+            break;
+        }
+    }
+    let pos = pos.unwrap_or_else(|| panic!("button label '{label}' not found in rendered popover"));
+
+    let mut click = raw;
+    click.events = vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ];
+    let mut step = ctx.run_ui(click, |ui| {
+        app.render_toolbar(ui.ctx());
+    });
+    step.textures_delta.clear();
+}
+
+#[test]
+fn a3_connected_away_lists_and_reopens_dismissed_mirrors() {
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    let away_root = tmp.path().join("away-reopen");
+    std::fs::create_dir_all(&away_root).expect("away root");
+    (app.sync.cfg_gen.0, app.sync.flags[4]) = (away_root, true);
+    app.template_config.sync.guided_setup = true;
+
+    let mut home = start_fast_home(&tmp.path().join("home-reopen"), "home-reopen", "home-reopen");
+    let (_terms, cat) = build_home_catalog(
+        &["ops"],
+        &[("p-1", "ws-0", "alpha-shell"), ("p-2", "ws-0", "beta-shell")],
+    );
+    home.set_catalog(cat);
+    let port = home.tailnet_state().listen_addrs[0].port();
+    let code = home.create_code(SyncDeviceRole::Full).expect("code");
+    let link = PairingLink::new("127.0.0.1", Some(port), code.code()).expect("link");
+
+    app.open_connect_home_view(SyncPopoverView::ChooseRole);
+    app.sync.away.draft.pairing_input = Zeroizing::new(format_pairing_link(&link));
+    app.sync.away.on_pairing_input_changed();
+    app.submit_away_pair(&ctx);
+
+    pump_until(&ctx, &mut app, "paired and mirrored two panels", |a| {
+        a.template_config.sync.mode == SyncMode::Away && a.sync.panels.len() == 2
+    });
+
+    app.sync.flags[3] = true;
+    app.sync.draft.popover_view = SyncPopoverView::Auto;
+    let initial_a3 = render_sync_frame(&ctx, &mut app).join("\n");
+    assert!(
+        !initial_a3.contains("Dismissed Mirrors"),
+        "A3 hides dismissed mirrors when empty:\n{initial_a3}"
+    );
+
+    let pid_1 = app.sync.panels[&("home-reopen".into(), "p-1".into())].0;
+    let pid_2 = app.sync.panels[&("home-reopen".into(), "p-2".into())].0;
+    app.board.close_panel(pid_1);
+    app.board.close_panel(pid_2);
+    let _ = app.reap_closed_sync_mirrors();
+    assert_eq!(app.sync.dismissed_mirror_rows().len(), 2);
+
+    let dismissed_a3 = render_sync_frame(&ctx, &mut app).join("\n");
+    assert!(
+        dismissed_a3.contains("Dismissed Mirrors (2)")
+            && dismissed_a3.contains("alpha-shell")
+            && dismissed_a3.contains("beta-shell")
+            && dismissed_a3.contains("Reopen all"),
+        "A3 shows dismissed mirrors:\n{dismissed_a3}"
+    );
+
+    click_button_by_text(&ctx, &mut app, "Reopen");
+    pump_until(&ctx, &mut app, "single mirror reopened from A3", |a| {
+        a.sync.panels.len() == 1 && a.sync.dismissed_mirror_rows().len() == 1
+    });
+
+    click_button_by_text(&ctx, &mut app, "Reopen all");
+    pump_until(&ctx, &mut app, "all mirrors reopened from A3", |a| {
+        a.sync.panels.len() == 2 && a.sync.dismissed_mirror_rows().is_empty()
+    });
+
+    let clean_a3 = render_sync_frame(&ctx, &mut app).join("\n");
+    assert!(
+        !clean_a3.contains("Dismissed Mirrors"),
+        "A3 hides dismissed mirrors after reopening all:\n{clean_a3}"
+    );
+
+    let devices = home.devices().expect("list home devices");
+    assert_eq!(devices.len(), 1);
+    let _ = home.revoke(&devices[0].device_id).expect("revoke away device");
+    pump_until(&ctx, &mut app, "revoked device surfaces Error state", |a| {
+        a.sync.active_failure() == Some(horizon_core::sync::SyncConnectionFailure::RemovedDevice)
+    });
+    let revoked_a3 = render_sync_frame(&ctx, &mut app).join("\n");
+    assert!(
+        revoked_a3.contains("Error")
+            && revoked_a3.contains("Device removed")
+            && revoked_a3.contains("The home removed this device. Pair again to connect.")
+            && !revoked_a3.contains("Not reachable")
+            && !revoked_a3.contains("Retry"),
+        "A3 revoked state:\n{revoked_a3}"
+    );
+
+    app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+    home.stop(Duration::from_millis(1_500));
+}
