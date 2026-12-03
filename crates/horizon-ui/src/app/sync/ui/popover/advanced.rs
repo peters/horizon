@@ -75,6 +75,12 @@ impl HorizonApp {
         });
         let st_col = sync_state_color(state);
         ui.horizontal(|ui| {
+            if self.template_config.sync.effective_guided_setup()
+                && !self.template_config.sync.is_advanced_hub_configured()
+                && ui.small_button("← Back").clicked()
+            {
+                self.sync.draft.popover_view = SyncPopoverView::ChooseRole;
+            }
             ui.label(RichText::new("Device Sync").size(13.5).strong().color(theme::FG()));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.small_button("Close").clicked() {

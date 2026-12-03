@@ -1,4 +1,5 @@
 mod board_mode;
+mod home_screens;
 mod lifecycle;
 mod popover_route;
 

@@ -399,9 +399,12 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `Fit`/`Fitted` titlebar chips, input-failure notices, and mirror visibility
     and scrollback-page checks. `sync/ui/toolbar.rs` owns toolbar slot
     reservation, the **Sync** button, and the `<Home> | Local` board switcher.
-    `sync/ui/popover.rs` reads `SyncConfig::effective_guided_setup`, `mode`,
-    `homes`, and `is_advanced_hub_configured` to select the popover route and
-    dispatches the
+    `sync/home_ctrl.rs` and `sync/home_ctrl/state.rs` run `SyncHomeService`
+    startup, snapshot refresh, and stop actions on `horizon-sync-ctrl` off the
+    UI thread. `sync/ui/popover.rs` reads `SyncConfig::effective_guided_setup`,
+    `mode`, `homes`, and `is_advanced_hub_configured` to select the popover
+    route and dispatches `H1` to `sync/ui/popover/choose_role.rs`, shared
+    guided frames and vector icons to `sync/ui/popover/widgets.rs`, and the
     separate-hub form to `sync/ui/popover/advanced.rs`
   - `undrawn`: `eframe::App::logic` background pass for hidden, minimized, or
     unpresented windows and bounded `TERMINAL_WAKE_PASS` proxy wakes
