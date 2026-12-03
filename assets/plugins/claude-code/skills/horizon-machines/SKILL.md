@@ -263,7 +263,11 @@ Once SSH answers:
    commands survive disconnects (`tmux new -A -s "$NAME"`).
 3. If the person asks to attach the machine to a Tailscale network, follow
    [tailscale](references/tailscale.md). Never run `tailscale up`, `down`,
-   `login`, `logout`, `switch`, or `set` on the person's local computer.
+   `login`, `logout`, `switch`, or `set` on the person's local computer. If the
+   person wants this VM to run as an always-on **Horizon Home** over Tailscale
+   (`horizon home`), follow the `horizon-sync` skill after joining Tailscale
+   (prefer a full-kernel VM on Hetzner, AWS, GCP, or Azure over a RunPod
+   container, which lacks `systemd` and `/dev/net/tun`).
 4. Register or update the machine using the `machine` MCP tool so it appears
    immediately in Horizon's sidebar **Machines** section, workspace **Place**
    menu, and **Remote Hosts** overlay:

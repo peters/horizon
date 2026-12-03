@@ -511,7 +511,7 @@ horizon home revoke travel-laptop
 horizon home stop
 ```
 
-An away device can keep multiple paired homes and switch between them one board at a time (Horizon never merges boards; use Git to move work between computers). See the full [Device Sync guide](docs/guides/device-sync.md), or use **Advanced setup** with the [self-hosted sync hub guide](docs/guides/sync-hub.md) when connecting through a standalone `horizon-hub` server or SSH tunnel without a tailnet.
+An away device can keep multiple paired homes and switch between them one board at a time (Horizon never merges boards; use Git to move work between computers). Horizon also bundles the `horizon-sync` and `horizon-machines` skills for Claude Code, Codex, Agy, and Grok, so you can ask an agent to rent a Linux VM (Hetzner, AWS, GCP, or Azure), join it to Tailscale, start `horizon home`, verify reachability, and hand you the eight-character pairing code. See the full [Device Sync guide](docs/guides/device-sync.md), or use **Advanced setup** with the [self-hosted sync hub guide](docs/guides/sync-hub.md) when connecting through a standalone `horizon-hub` server or SSH tunnel without a tailnet.
 
 ---
 

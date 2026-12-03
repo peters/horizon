@@ -63,6 +63,23 @@ pub(super) const MACHINES_SKILL_FILES: &[EmbeddedFile] = &[
     },
 ];
 
+pub(super) const SYNC_SKILL_FILES: &[EmbeddedFile] = &[
+    EmbeddedFile {
+        relative_path: "SKILL.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-sync/SKILL.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "references/cloud-home.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-sync/references/cloud-home.md"
+        )),
+    },
+];
+
 const OWNERSHIP_RECORD: &str = ".horizon-owned.json";
 const MAX_OWNERSHIP_RECORD_BYTES: u64 = 256 * 1024;
 const RETIRED_CLOUD_SKILL_DIGESTS: &[(&str, &str)] = &[

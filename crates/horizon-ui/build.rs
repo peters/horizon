@@ -34,6 +34,8 @@ const ASSETS: &[&str] = &[
     "plugins/claude-code/skills/horizon-mobile/references/ios.md",
     "plugins/claude-code/skills/horizon-mobile/references/provider.md",
     "plugins/claude-code/skills/horizon-mobile/scripts/mobile_session.py",
+    "plugins/claude-code/skills/horizon-sync/SKILL.md",
+    "plugins/claude-code/skills/horizon-sync/references/cloud-home.md",
     "plugins/codex/skills/horizon-browser/SKILL.md",
     "plugins/codex/skills/horizon-cast/SKILL.md",
     "plugins/codex/skills/horizon-cast/references/casting.md",
@@ -50,6 +52,8 @@ const ASSETS: &[&str] = &[
     "plugins/codex/skills/horizon-mobile/references/ios.md",
     "plugins/codex/skills/horizon-mobile/references/provider.md",
     "plugins/codex/skills/horizon-mobile/scripts/mobile_session.py",
+    "plugins/codex/skills/horizon-sync/SKILL.md",
+    "plugins/codex/skills/horizon-sync/references/cloud-home.md",
 ];
 
 fn main() -> io::Result<()> {

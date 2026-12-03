@@ -27,7 +27,21 @@ credentials → OAuth**):
   Never ask the person to widen scopes unnecessarily.
 
 The tailnet ACL policy must grant the person's devices `tcp:22` to `<TAG>`
-(tagged devices are not part of `autogroup:member`).
+(tagged devices are not part of `autogroup:member`). If the rented machine will
+also run as a **Horizon Home** (`horizon home` via the `horizon-sync` skill),
+include `tcp:8787` (the default Device Sync port) in that grant as well:
+
+```json
+{"src": ["autogroup:member"], "dst": ["tag:horizon"], "ip": ["tcp:22", "tcp:8787"]}
+```
+
+When no OAuth client is configured and the person wants a long-lived Horizon
+Home on a personal tailnet with zero ACL edits, the `horizon-sync` skill also
+supports interactive browser login (`tailscale up --hostname="<name>" --qr=false`),
+which joins the VM under the person's own user account (`autogroup:member`).
+For a persistent Horizon Home joined via OAuth that should keep its Tailscale
+identity across long stops, use `"ephemeral": false` only when the OAuth client
+has `devices:core` (or the person approves manual removal on teardown).
 
 ### Tailscale SSH from a tagged machine to other devices
 
