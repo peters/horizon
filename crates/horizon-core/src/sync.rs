@@ -50,7 +50,7 @@ pub use horizon_sync_protocol::{
     CloseWorkspaceAction as SyncCloseWorkspaceAction, CreatePanelAction as SyncCreatePanelAction,
     CreateWorkspaceAction as SyncCreateWorkspaceAction, DeviceRole as SyncDeviceRole,
     FitPanelAction as SyncFitPanelAction, InputOutcome as SyncInputOutcome, LineLogBatch as SyncLineLogBatch,
-    MAX_PAIRING_CODE_FAILED_ATTEMPTS, MachineSessionSummary as SyncMachineSessionSummary,
+    MAX_LABEL_CHARS, MAX_PAIRING_CODE_FAILED_ATTEMPTS, MachineSessionSummary as SyncMachineSessionSummary,
     MachineSummary as SyncMachineSummary, MovePanelAction as SyncMovePanelAction,
     MoveWorkspaceAction as SyncMoveWorkspaceAction, NodeSummary as SyncNodeSummary,
     OpenMachinePanelAction as SyncOpenMachinePanelAction, PAIRING_CODE_ALPHABET, PanelKind as SyncPanelKind,
@@ -59,13 +59,12 @@ pub use horizon_sync_protocol::{
     RenameWorkspaceAction as SyncRenameWorkspaceAction, RetentionPolicy as SyncRetentionPolicy,
     SHORT_PAIRING_CODE_CHARS, ScrollbackPageResponse as SyncScrollbackPage, WorkspaceSummary as SyncWorkspaceSummary,
     decode_short_pairing_code, encode_short_pairing_code, format_short_pairing_code, normalize_pairing_code,
-    validate_pairing_code_format,
+    sanitize_label, validate_pairing_code_format,
 };
 use horizon_sync_protocol::{
-    DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, InputStatus, MAX_FRAME_BYTES, MAX_LABEL_CHARS,
-    PING_INTERVAL_MS, PROTOCOL_VERSION, ProtocolValidationError, SILENCE_TIMEOUT_MS, SyncEnvelope, Welcome,
-    WireCodecError, decode_and_sanitize_envelope, encode_envelope, sanitize_label, validate_sync_id,
-    validate_token_format,
+    DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, InputStatus, MAX_FRAME_BYTES, PING_INTERVAL_MS,
+    PROTOCOL_VERSION, ProtocolValidationError, SILENCE_TIMEOUT_MS, SyncEnvelope, Welcome, WireCodecError,
+    decode_and_sanitize_envelope, encode_envelope, validate_sync_id, validate_token_format,
 };
 use socket2::{SockRef, TcpKeepalive};
 use thiserror::Error;
@@ -210,6 +209,7 @@ pub struct SyncSubscriberConfig {
     pub node_id: String,
     pub display_name: String,
     pub role: DeviceRole,
+    pub adopt_granted_role: bool,
     pub retention: SyncRetentionPolicy,
     pub initial_catchup_lines: u32,
     pub ping_interval: Duration,
@@ -238,6 +238,7 @@ impl SyncSubscriberConfig {
             node_id: String::new(),
             display_name: name.into(),
             role,
+            adopt_granted_role: false,
             retention: SyncRetentionPolicy::default(),
             initial_catchup_lines: 256,
             ping_interval: Duration::from_millis(PING_INTERVAL_MS),
@@ -611,6 +612,15 @@ pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, out: &
         let z = Zeroizing::new(raw_tok.to_string());
         (cfg.auth, *out) = (SyncSubscriberAuth::BearerToken(z.clone()), Some(z));
     }
+    if cfg.adopt_granted_role
+        && let Some(adopted) = resp
+            .headers()
+            .get(horizon_hub::DEVICE_ROLE_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_device_role_header)
+    {
+        cfg.role = adopted;
+    }
     let mut h = Hello::default();
     (h.protocol_version, h.role) = (PROTOCOL_VERSION, cfg.role as i32);
     (h.device_id, h.display_name, h.known_store_id) = (cfg.device_id.clone(), eff_name, known.into());
@@ -671,11 +681,49 @@ pub(crate) fn next_backoff_delay(cur: &mut Duration, min: Duration, max: Duratio
     Duration::from_millis(base_ms.saturating_mul(850 + ((j ^ (j >> 31)) % 301)) / 1_000).clamp(min, max)
 }
 
+fn parse_device_role_header(raw: &str) -> Option<DeviceRole> {
+    match raw.trim() {
+        "view_and_approve" => Some(DeviceRole::ViewAndApprove),
+        "full" => Some(DeviceRole::Full),
+        _ => None,
+    }
+}
+
 fn expired_board_action_status(device_id: String, input_seq: u64) -> InputStatus {
     InputStatus {
         device_id,
         input_seq,
         outcome: SyncInputOutcome::Expired as i32,
         detail: String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_device_role_header_accepts_known_roles_and_ignores_unknown_values() {
+        assert_eq!(parse_device_role_header("full"), Some(DeviceRole::Full));
+        assert_eq!(
+            parse_device_role_header(" view_and_approve "),
+            Some(DeviceRole::ViewAndApprove)
+        );
+        assert_eq!(parse_device_role_header(""), None);
+        assert_eq!(parse_device_role_header("admin"), None);
+        assert_eq!(parse_device_role_header("FULL"), None);
+    }
+
+    #[test]
+    fn subscriber_config_defaults_adopt_granted_role_to_false() {
+        let cfg = SyncSubscriberConfig::new(
+            "ws://127.0.0.1:8787/sync",
+            SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef"),
+            PathBuf::from("/tmp/sub.sqlite"),
+            "dev-away",
+            "Away",
+            DeviceRole::Full,
+        );
+        assert!(!cfg.adopt_granted_role);
     }
 }

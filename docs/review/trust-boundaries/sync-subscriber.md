@@ -61,6 +61,14 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   authentication immediately after the HTTP 101 upgrade so a mid-handshake drop
   never strands the redeemed credential. Plaintext bearer tokens stay in memory
   (`redeemed_bearer_token`) and are never written to the SQLite cache file.
+  When `SyncSubscriberConfig::adopt_granted_role` is `true`, `connect_sub_ws`
+  reads `X-Horizon-Device-Role` on HTTP `101`, adopts only `full` or
+  `view_and_approve` before `Hello`, and ignores unknown header values. When
+  `adopt_granted_role` is `false` (default), `connect_sub_ws` ignores
+  `X-Horizon-Device-Role` and sends the configured `role` in `Hello`. After
+  `Welcome`, `SyncSubscriber` records `Welcome.role` in `granted_role`, reports
+  it from `role()` and `granted_role()`, and enforces it on outbound inputs in
+  `enqueue_mem`.
   `SyncSubscriber::last_error` and `SyncPublisher::last_error` record transport,
   HTTP upgrade, handshake, and `ProtocolError` failures in memory and clear them
   on a successful `Welcome`. `connect_sub_ws` caps frames at

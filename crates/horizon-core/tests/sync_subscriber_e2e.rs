@@ -737,3 +737,168 @@ fn short_pairing_code_and_pairing_link_redeem_via_subscriber() {
     });
     assert!(link_sub.shutdown(ms(2_000)));
 }
+
+fn start_sub_with_adopt(
+    addr: SocketAddr,
+    auth: SyncSubscriberAuth,
+    db: &Path,
+    device_id: &str,
+    role: DeviceRole,
+    adopt_granted_role: bool,
+) -> SyncSubscriber {
+    let mut cfg = SyncSubscriberConfig::new(&format!("ws://{addr}/sync"), auth, db.into(), device_id, "Away", role);
+    cfg.adopt_granted_role = adopt_granted_role;
+    (cfg.ping_interval, cfg.silence_timeout, cfg.poll_interval) = (ms(250), ms(5_000), ms(15));
+    (cfg.reconnect_min, cfg.reconnect_max, cfg.initial_catchup_lines) = (ms(40), ms(150), 10);
+    SyncSubscriber::start(cfg).expect("start sub")
+}
+
+fn assert_adopted_full_and_explicit_modes(hub: &HubHandle, dir: &Path, redeemed_va: &str) {
+    let addr = hub.local_addr();
+
+    // Bearer reconnect with adopt_granted_role: true still adopts ViewAndApprove.
+    let mut sub_reconn = start_sub_with_adopt(
+        addr,
+        SyncSubscriberAuth::bearer(redeemed_va),
+        &dir.join("sub-adopt-va-reconn.sqlite"),
+        "dev-adopt-va",
+        DeviceRole::Full,
+        true,
+    );
+    wait_until("adopted bearer reconnect", || {
+        sub_reconn.is_online() && sub_reconn.granted_role() == Some(DeviceRole::ViewAndApprove)
+    });
+    assert_eq!(sub_reconn.role(), DeviceRole::ViewAndApprove);
+    assert!(sub_reconn.shutdown(ms(2_000)));
+
+    // adopt_granted_role: true upgrades from configured ViewAndApprove to granted Full.
+    let pair_full = hub
+        .with_store(|s| s.create_pairing_code(DeviceRole::Full, "", 60_000, unix_now_ms()))
+        .expect("pair full");
+    let mut sub_full = start_sub_with_adopt(
+        addr,
+        SyncSubscriberAuth::pairing_code(&pair_full.pairing_code),
+        &dir.join("sub-adopt-full.sqlite"),
+        "dev-adopt-full",
+        DeviceRole::ViewAndApprove,
+        true,
+    );
+    wait_until("adopted full online", || {
+        sub_full.is_online() && sub_full.granted_role() == Some(DeviceRole::Full)
+    });
+    assert_eq!(sub_full.role(), DeviceRole::Full);
+    let mut mir_full = attach_new(&sub_full, "node-a", "pa-1");
+    sub_full.set_visible_panels(vec![pref("node-a", "pa-1")]);
+    mir_full.write_input(b"printf 'ADOPT-FULL-OK\\n'\n");
+    wait_until("adopted full raw input executed", || {
+        term_has(&mut mir_full, "ADOPT-FULL-OK")
+    });
+    assert!(sub_full.shutdown(ms(2_000)));
+
+    // adopt_granted_role: false preserves explicit role checks (mismatch fails Hello; match connects).
+    let mut sub_mismatch = start_sub_with_adopt(
+        addr,
+        SyncSubscriberAuth::bearer(redeemed_va),
+        &dir.join("sub-explicit-mismatch.sqlite"),
+        "dev-adopt-va",
+        DeviceRole::Full,
+        false,
+    );
+    wait_until("explicit role mismatch error", || sub_mismatch.last_error().is_some());
+    let mismatch_err = sub_mismatch.last_error().expect("mismatch err");
+    assert!(
+        mismatch_err.contains("identity_mismatch"),
+        "expected identity_mismatch, got: {mismatch_err}"
+    );
+    assert!(!sub_mismatch.is_online());
+    assert_eq!(sub_mismatch.granted_role(), None);
+    assert_eq!(sub_mismatch.role(), DeviceRole::Full);
+    assert!(sub_mismatch.shutdown(ms(2_000)));
+
+    let mut sub_match = start_sub_with_adopt(
+        addr,
+        SyncSubscriberAuth::bearer(redeemed_va),
+        &dir.join("sub-explicit-match.sqlite"),
+        "dev-adopt-va",
+        DeviceRole::ViewAndApprove,
+        false,
+    );
+    wait_until("explicit matching role online", || {
+        sub_match.is_online() && sub_match.granted_role() == Some(DeviceRole::ViewAndApprove)
+    });
+    assert_eq!(sub_match.role(), DeviceRole::ViewAndApprove);
+    assert!(sub_match.shutdown(ms(2_000)));
+}
+
+#[test]
+fn adopt_granted_role_adopts_hub_role_before_hello_and_explicit_mode_keeps_strict_role() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = new_hub(&tmp.path().join("hub-adopt.sqlite"));
+    let prompt = SyncActivePrompt {
+        prompt_id: "prompt-adopt-1".into(),
+        label: "Approve command?".into(),
+        approve_bytes: b"printf 'ADOPT-APPROVED\\n'\n".to_vec(),
+        reject_bytes: b"printf 'ADOPT-REJECTED\\n'\n".to_vec(),
+    };
+    let (mut pub_a, mut pty_a) = start_node(&hub, ("node-a", "pa-1", "ADOPT-BOOT"), Some(prompt));
+    wait_until("adopt prompt published", || {
+        hub.with_store(|s| {
+            s.board_summary()
+                .expect("summary")
+                .panels
+                .iter()
+                .any(|p| p.panel_id == "pa-1" && p.active_prompt_id == "prompt-adopt-1")
+        })
+    });
+
+    // adopt_granted_role: true adopts ViewAndApprove from HTTP 101 before Hello despite initial Full config.
+    let pair_va = hub
+        .with_store(|s| s.create_pairing_code(DeviceRole::ViewAndApprove, "", 60_000, unix_now_ms()))
+        .expect("pair va");
+    let mut sub_va = start_sub_with_adopt(
+        hub.local_addr(),
+        SyncSubscriberAuth::pairing_code(&pair_va.pairing_code),
+        &tmp.path().join("sub-adopt-va.sqlite"),
+        "dev-adopt-va",
+        DeviceRole::Full,
+        true,
+    );
+    wait_until("adopted view_and_approve online", || {
+        sub_va.is_online()
+            && sub_va.redeemed_bearer_token().is_some()
+            && sub_va.granted_role() == Some(DeviceRole::ViewAndApprove)
+    });
+    assert_eq!(sub_va.role(), DeviceRole::ViewAndApprove);
+    let redeemed_va = sub_va.redeemed_bearer_token().expect("redeemed va").to_string();
+
+    let mut mir_va = attach_new(&sub_va, "node-a", "pa-1");
+    sub_va.set_visible_panels(vec![pref("node-a", "pa-1")]);
+    wait_until("adopted va boot visible", || term_has(&mut mir_va, "ADOPT-BOOT"));
+
+    let raw_err = sub_va.enqueue_input(
+        "node-a",
+        "pa-1",
+        ClientInputPayload::RawBytes(b"printf 'ADOPT-RAW-DENIED\\n'\n".to_vec()),
+        10_000,
+    );
+    assert!(matches!(
+        raw_err,
+        Err(SyncError::Validation(ProtocolValidationError::RoleDenied))
+    ));
+    mir_va.write_input(b"printf 'ADOPT-MIRROR-DENIED\\n'\n");
+    assert!(sub_va.last_input_error().is_some());
+
+    send_prompt_and_wait(
+        &sub_va,
+        &mut mir_va,
+        PromptAction::approve("prompt-adopt-1"),
+        "ADOPT-APPROVED",
+    );
+    assert!(!term_has(&mut mir_va, "ADOPT-RAW-DENIED") && !term_has(&mut mir_va, "ADOPT-MIRROR-DENIED"));
+    assert!(sub_va.shutdown(ms(2_000)));
+
+    assert_adopted_full_and_explicit_modes(&hub, tmp.path(), &redeemed_va);
+
+    pty_a.write_input(b"exit\n");
+    assert!(pub_a.shutdown(ms(2_000)) && pty_a.shutdown_with_timeout(ms(2_000)));
+}

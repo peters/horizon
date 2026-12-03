@@ -42,6 +42,7 @@ fn now_ms() -> u64 {
 #[derive(Default)]
 struct SubscriberMem {
     core: (bool, Option<String>, Option<Zeroizing<String>>, Option<BoardSummary>),
+    granted_role: Option<DeviceRole>,
     last_error: Option<String>,
     node_publish_grant: Option<bool>,
     mirrors: HashMap<PanelKey, PanelMirrorState>,
@@ -95,7 +96,12 @@ impl SyncSubscriber {
 
     #[must_use]
     pub fn role(&self) -> DeviceRole {
-        self.0.0.1
+        self.0.lock().granted_role.unwrap_or(self.0.0.1)
+    }
+
+    #[must_use]
+    pub fn granted_role(&self) -> Option<DeviceRole> {
+        self.0.lock().granted_role
     }
 
     #[must_use]
@@ -354,7 +360,8 @@ fn enqueue_mem(sh: &SharedSub, dst: (&str, &str), payload: ClientInputPayload, t
         return Err(SyncError::OutboxFull);
     }
     let seq = m.outbox.0.max(1);
-    let res = prepare_input((&sh.0.0, sh.0.1, seq, ttl_ms, now), dst, payload);
+    let eff_role = m.granted_role.unwrap_or(sh.0.1);
+    let res = prepare_input((&sh.0.0, eff_role, seq, ttl_ms, now), dst, payload);
     let clean = res.inspect_err(|e| m.outbox.3 = Some(e.to_string()))?;
     (m.outbox.0, m.outbox.3, m.dirty.1) = (seq + 1, None, true);
     m.outbox.2.push(record_from_input(&clean));
@@ -427,8 +434,12 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                             .capabilities
                             .iter()
                             .any(|c| c == CAPABILITY_NODE_PUBLISH_GRANT_V1);
+                        let granted_role = DeviceRole::try_from(welcome.role)
+                            .ok()
+                            .filter(|&r| r != DeviceRole::Unspecified);
                         let hs = {
                             let mut m = shared.lock();
+                            m.granted_role = granted_role;
                             (m.core.0, m.core.1, m.dirty, m.last_error, m.node_publish_grant) = (
                                 true,
                                 Some(welcome.store_id),
@@ -882,5 +893,61 @@ mod tests {
 
         let db_dismissed = cache.load_dismissed_panels().expect("load db");
         assert_eq!(db_dismissed, mem_dismissed);
+    }
+
+    #[test]
+    fn granted_role_overrides_configured_role_for_local_input_authorization() {
+        use horizon_sync_protocol::{BoardAction, BoardActionKind, ClosePanelAction, PromptAction};
+
+        let pol = ("dev-away".to_string(), DeviceRole::Full, RetentionPolicy::default());
+        let sh = SharedSub(
+            pol,
+            Mutex::new(SubscriberMem::default()),
+            AtomicBool::new(false),
+            Condvar::new(),
+        );
+        let raw_ok = enqueue_mem(
+            &sh,
+            ("node-a", "panel-1"),
+            ClientInputPayload::RawBytes(b"ls\n".to_vec()),
+            DEFAULT_INPUT_TTL_MS,
+        );
+        assert!(raw_ok.is_ok());
+
+        sh.lock().granted_role = Some(DeviceRole::ViewAndApprove);
+
+        let raw_denied = enqueue_mem(
+            &sh,
+            ("node-a", "panel-1"),
+            ClientInputPayload::RawBytes(b"ls\n".to_vec()),
+            DEFAULT_INPUT_TTL_MS,
+        );
+        assert!(matches!(
+            raw_denied,
+            Err(SyncError::Validation(ProtocolValidationError::RoleDenied))
+        ));
+
+        let board_denied = enqueue_mem(
+            &sh,
+            ("node-a", ""),
+            ClientInputPayload::BoardAction(BoardAction {
+                action: Some(BoardActionKind::ClosePanel(ClosePanelAction {
+                    panel_id: "panel-1".into(),
+                })),
+            }),
+            DEFAULT_INPUT_TTL_MS,
+        );
+        assert!(matches!(
+            board_denied,
+            Err(SyncError::Validation(ProtocolValidationError::RoleDenied))
+        ));
+
+        let prompt_ok = enqueue_mem(
+            &sh,
+            ("node-a", "panel-1"),
+            ClientInputPayload::PromptAction(PromptAction::approve("prompt-1")),
+            DEFAULT_INPUT_TTL_MS,
+        );
+        assert!(prompt_ok.is_ok());
     }
 }

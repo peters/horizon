@@ -2,8 +2,9 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
 use horizon_hub::{
-    DEFAULT_PAIRING_TTL_MS, DEVICE_ID_HEADER, DEVICE_NAME_HEADER, DEVICE_TOKEN_HEADER, HubConfig, HubError, HubStore,
-    PAIRING_CODE_HEADER, build_pairing_ws_request, start_hub, unix_now_ms, ws_transport_config,
+    DEFAULT_PAIRING_TTL_MS, DEVICE_ID_HEADER, DEVICE_NAME_HEADER, DEVICE_ROLE_HEADER, DEVICE_TOKEN_HEADER, HubConfig,
+    HubError, HubStore, PAIRING_CODE_HEADER, build_bearer_ws_request, build_pairing_ws_request, start_hub, unix_now_ms,
+    ws_transport_config,
 };
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, Hello, MAX_PAIRING_CODE_FAILED_ATTEMPTS, PAIRING_CODE_ALPHABET, PROTOCOL_VERSION,
@@ -247,4 +248,61 @@ fn legacy_pairing_codes_table_without_failed_attempts_migrates_idempotently() {
         )
         .expect("redeem after migration");
     assert_eq!(dev.info.device_id, "dev-migrated");
+}
+
+#[test]
+fn http_101_upgrade_sets_device_role_header_for_pairing_and_bearer_auth() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_hub(&fast_hub_config(tmp.path().join("hub-roles.sqlite"))).expect("start hub");
+    let addr = hub.local_addr();
+    let url = format!("ws://{addr}/sync");
+
+    for (role, dev_id, expected_hdr) in [
+        (DeviceRole::ViewAndApprove, "dev-role-va", "view_and_approve"),
+        (DeviceRole::Full, "dev-role-full", "full"),
+    ] {
+        let pair = hub
+            .with_store(|s| s.create_pairing_code(role, "", 60_000, unix_now_ms()))
+            .expect("create pairing code");
+        let pair_req = build_pairing_ws_request(&url, &pair.pairing_code, dev_id, "Role Probe").expect("pair req");
+        let (mut ws_pair, pair_resp) = client_with_config(
+            pair_req,
+            TcpStream::connect(addr).expect("tcp pair"),
+            Some(ws_transport_config()),
+        )
+        .expect("pair upgrade");
+        assert_eq!(pair_resp.status().as_u16(), 101);
+        assert_eq!(
+            pair_resp
+                .headers()
+                .get(DEVICE_ROLE_HEADER)
+                .and_then(|v| v.to_str().ok()),
+            Some(expected_hdr)
+        );
+        let token = pair_resp
+            .headers()
+            .get(DEVICE_TOKEN_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .expect("redeemed bearer token")
+            .to_string();
+        let _ = ws_pair.close(None);
+
+        let bearer_req = build_bearer_ws_request(&url, &token).expect("bearer req");
+        let (mut ws_bearer, bearer_resp) = client_with_config(
+            bearer_req,
+            TcpStream::connect(addr).expect("tcp bearer"),
+            Some(ws_transport_config()),
+        )
+        .expect("bearer upgrade");
+        assert_eq!(bearer_resp.status().as_u16(), 101);
+        assert_eq!(
+            bearer_resp
+                .headers()
+                .get(DEVICE_ROLE_HEADER)
+                .and_then(|v| v.to_str().ok()),
+            Some(expected_hdr)
+        );
+        assert!(!bearer_resp.headers().contains_key(DEVICE_TOKEN_HEADER));
+        let _ = ws_bearer.close(None);
+    }
 }

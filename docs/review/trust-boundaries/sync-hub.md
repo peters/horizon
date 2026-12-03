@@ -37,7 +37,11 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   codes.
 - **Pre-upgrade checks gate every WebSocket session.** `UpgradeCallback` runs
   before the HTTP `101` upgrade completes. It refuses missing or ambiguous
-  authentication headers with HTTP `401`. Valid bearer tokens and active pairing
+  authentication headers with HTTP `401`. On each accepted HTTP `101` upgrade,
+  it sets `X-Horizon-Device-Role` (`DEVICE_ROLE_HEADER`) to `full` or
+  `view_and_approve` from the device record. If the device record holds
+  `DeviceRole::Unspecified`, `UpgradeCallback` refuses the upgrade with HTTP
+  `401`. Valid bearer tokens and active pairing
   codes always verify first; `AuthRateLimiter` tracks failed upgrade attempts per
   peer IP (`MAX_TRACKED_AUTH_IPS` = `256`) and answers failures above
   `MAX_AUTH_FAILURES_PER_WINDOW` (`20`) in each `AUTH_RATE_WINDOW_MS`
