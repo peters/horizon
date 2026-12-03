@@ -310,7 +310,6 @@ pub(in crate::app::sync) fn paint_radio_indicator(painter: &Painter, center: Pos
 impl HorizonApp {
     pub(in crate::app::sync) fn sync_popover_route_input(&self) -> SyncPopoverRouteInput {
         let sc = &self.template_config.sync;
-<<<<<<< HEAD
         let requested =
             if self.sync.draft.popover_view == SyncPopoverView::Auto && self.sync.away.pending_pair.is_some() {
                 SyncPopoverView::ConnectHome
@@ -323,13 +322,6 @@ impl HorizonApp {
             guided_setup: sc.effective_guided_setup(),
             requested,
             home_mode_active: self.sync.is_home_mode_active(&self.template_config),
-=======
-        let (home_active, _, _) = self.sync.home_status_snapshot();
-        SyncPopoverRouteInput {
-            guided_setup: sc.effective_guided_setup(),
-            requested: self.sync.draft.popover_view,
-            home_mode_active: home_active || sc.mode == SyncMode::Home,
->>>>>>> 7cc6d408a (feat(sync): add A4 control states, failure classification, and status banners)
             has_saved_homes: !sc.homes.is_empty(),
             away_connected: sc.mode == SyncMode::Away && (sc.active_home().is_some() || self.sync.is_online()),
             legacy_hub_configured: sc.is_advanced_hub_configured() || legacy_runtime,

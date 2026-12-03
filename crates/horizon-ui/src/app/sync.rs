@@ -193,11 +193,21 @@ impl SyncController {
         let Some(home) = &self.home_service else {
             return (false, 0, true);
         };
-        let guard = home.lock().unwrap_or_else(PoisonError::into_inner);
-        (
-            true,
-            guard.online_away_device_count(),
-            guard.tailnet_state().tailscale_online,
+        home.try_lock().map_or_else(
+            |_| {
+                (
+                    true,
+                    self.home.online_device_count(),
+                    self.home.snapshot.as_ref().is_none_or(|s| s.tailscale_online),
+                )
+            },
+            |guard| {
+                (
+                    true,
+                    guard.online_away_device_count(),
+                    guard.tailnet_state().tailscale_online,
+                )
+            },
         )
     }
 
