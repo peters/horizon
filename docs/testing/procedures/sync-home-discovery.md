@@ -47,10 +47,11 @@ secret exposure and no authentication rate-limit penalty.
    ```
 
    Result: The tests pass. Online peers keep MagicDNS names without a trailing
-   dot, personal and workstation peers rank ahead of tagged fleet nodes, offline
-   peers and `self_ips` are skipped, `BackendState` values other than `Running`
-   mark the tailnet offline, peer counts stop at `1024`, and invalid JSON fails
-   cleanly.
+   dot, personal and workstation peers rank ahead of tagged fleet nodes and
+   report `prioritized_count`, offline peers and `self_ips` are skipped,
+   `BackendState` values other than `Running` mark the tailnet offline, peer
+   counts stop at `1024`, invalid JSON fails cleanly, and cancelled probe calls
+   stop immediately.
 
 ### 5.2 `SYNC-DISC-02` — Multi-hub `/sync/probe` checks and zero auth penalty
 
@@ -63,9 +64,13 @@ secret exposure and no authentication rate-limit penalty.
 
    Result: Only the two valid `horizon-hub` listeners appear as
    `DiscoveredHome` entries sorted by `(name, host)`. Dead ports, non-Horizon
-   TCP listeners, and mismatched protocol versions are ignored. Fifty
-   consecutive `/sync/probe` checks leak no `store_id`, `device_id`, catalog
-   names, or tokens, and cause zero HTTP `429` blocks during pairing.
+   TCP listeners, and mismatched protocol versions are ignored. When a tailnet
+   contains both prioritized peers (`prioritized_count`) and tagged fleet
+   peers, `SyncHomeDiscovery` streams prioritized results first and then scans
+   the remaining peers off the UI thread with immediate cancellation when
+   `cancel()` runs or the handle drops. Fifty consecutive `/sync/probe` checks
+   leak no `store_id`, `device_id`, catalog names, or tokens, and cause zero
+   HTTP `429` blocks during pairing.
 
 ## 6. Pass criteria
 

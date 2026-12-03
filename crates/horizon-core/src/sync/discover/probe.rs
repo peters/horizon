@@ -28,31 +28,29 @@ struct RawProbeResponse {
 /// Probe up to [`MAX_DISCOVERY_PEERS`] online tailnet peers concurrently and return verified [`DiscoveredHome`]s.
 #[must_use]
 pub fn probe_peers(peers: &[TailnetPeer], port: u16, timeout: Duration) -> Vec<DiscoveredHome> {
-    probe_peers_cancellable(peers, port, timeout, &AtomicBool::new(false), None)
+    probe_peers_cancellable(peers, port, timeout, &AtomicBool::new(false))
 }
 
-/// Probe up to [`MAX_DISCOVERY_PEERS`] peers concurrently with early cancellation and optional total time budget.
+/// Probe up to [`MAX_DISCOVERY_PEERS`] peers concurrently with early cancellation.
 #[must_use]
 pub(super) fn probe_peers_cancellable(
     peers: &[TailnetPeer],
     port: u16,
     timeout: Duration,
     cancel: &AtomicBool,
-    budget: Option<Duration>,
 ) -> Vec<DiscoveredHome> {
     if peers.is_empty() || port == 0 || timeout.is_zero() || cancel.load(Ordering::Relaxed) {
         return Vec::new();
     }
-    let budget_deadline = budget.and_then(|limit| Instant::now().checked_add(limit));
     let capped = &peers[..peers.len().min(MAX_DISCOVERY_PEERS)];
     let worker_count = capped.len().min(MAX_DISCOVERY_CONCURRENCY);
     if worker_count <= 1 {
         let mut homes = Vec::new();
         for peer in capped {
-            let Some(effective) = remaining_probe_timeout(timeout, cancel, budget_deadline) else {
+            if cancel.load(Ordering::Relaxed) {
                 break;
-            };
-            if let Some(home) = probe_tailnet_peer(peer, port, effective) {
+            }
+            if let Some(home) = probe_tailnet_peer(peer, port, timeout) {
                 homes.push(home);
             }
         }
@@ -67,11 +65,11 @@ pub(super) fn probe_peers_cancellable(
             let (next_ref, found_ref) = (&next_idx, &found);
             let run = move || {
                 let mut local = Vec::new();
-                while let Some(effective) = remaining_probe_timeout(timeout, cancel, budget_deadline) {
+                while !cancel.load(Ordering::Relaxed) {
                     let Some(peer) = capped.get(next_ref.fetch_add(1, Ordering::Relaxed)) else {
                         break;
                     };
-                    if let Some(home) = probe_tailnet_peer(peer, port, effective) {
+                    if let Some(home) = probe_tailnet_peer(peer, port, timeout) {
                         local.push(home);
                     }
                 }
@@ -91,23 +89,6 @@ pub(super) fn probe_peers_cancellable(
     let mut homes = found.into_inner().unwrap_or_else(PoisonError::into_inner);
     sort_discovered_homes(&mut homes);
     homes
-}
-
-fn remaining_probe_timeout(
-    per_peer_timeout: Duration,
-    cancel: &AtomicBool,
-    budget_deadline: Option<Instant>,
-) -> Option<Duration> {
-    if cancel.load(Ordering::Relaxed) {
-        return None;
-    }
-    match budget_deadline {
-        Some(deadline) => {
-            let rem = deadline.saturating_duration_since(Instant::now());
-            (!rem.is_zero()).then(|| per_peer_timeout.min(rem))
-        }
-        None => Some(per_peer_timeout),
-    }
 }
 
 /// Send an unauthenticated HTTP `GET /sync/probe` check to `addr` within `timeout`.

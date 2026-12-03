@@ -19,7 +19,6 @@ use super::SyncError;
 
 pub const DEFAULT_SYNC_DISCOVERY_PORT: u16 = 8787;
 pub const DEFAULT_PROBE_TIMEOUT: Duration = Duration::from_millis(450);
-pub const DEFAULT_FLEET_SCAN_BUDGET: Duration = Duration::from_secs(3);
 pub const DEFAULT_TAILSCALE_CMD_TIMEOUT: Duration = Duration::from_secs(5);
 pub const MAX_DISCOVERY_PEERS: usize = 1_024;
 pub const MAX_DISCOVERY_CONCURRENCY: usize = 32;
@@ -139,7 +138,7 @@ impl SyncHomeDiscovery {
     ) {
         self.spawn_worker(move |tx, cancel| {
             let probed_peers = peers.len().min(MAX_DISCOVERY_PEERS);
-            let homes = probe_peers_cancellable(&peers, port, timeout, &cancel, None);
+            let homes = probe_peers_cancellable(&peers, port, timeout, &cancel);
             if !cancel.load(Ordering::Relaxed) {
                 let _ = tx.send(Ok(DiscoveryReport {
                     tailscale_available: true,
@@ -410,19 +409,13 @@ fn discover_tailnet_homes_progressive(
 
     let split = snap.prioritized_count.min(snap.online_peers.len());
     if split > 0 && split < snap.online_peers.len() {
-        let mut homes = probe_peers_cancellable(&snap.online_peers[..split], port, timeout, cancel, None);
+        let mut homes = probe_peers_cancellable(&snap.online_peers[..split], port, timeout, cancel);
         if cancel.load(Ordering::Relaxed) {
             return Ok(());
         }
         on_report(build_discovery_report(&snap, split, homes.clone()));
 
-        let extra = probe_peers_cancellable(
-            &snap.online_peers[split..],
-            port,
-            timeout,
-            cancel,
-            Some(DEFAULT_FLEET_SCAN_BUDGET),
-        );
+        let extra = probe_peers_cancellable(&snap.online_peers[split..], port, timeout, cancel);
         if cancel.load(Ordering::Relaxed) {
             return Ok(());
         }
@@ -436,8 +429,7 @@ fn discover_tailnet_homes_progressive(
         return Ok(());
     }
 
-    let budget = (snap.online_peers.len() > MAX_DISCOVERY_CONCURRENCY).then_some(DEFAULT_FLEET_SCAN_BUDGET);
-    let homes = probe_peers_cancellable(&snap.online_peers, port, timeout, cancel, budget);
+    let homes = probe_peers_cancellable(&snap.online_peers, port, timeout, cancel);
     if !cancel.load(Ordering::Relaxed) {
         on_report(build_discovery_report(&snap, snap.online_peers.len(), homes));
     }
@@ -643,7 +635,7 @@ mod tests {
         }];
         let cancel = AtomicBool::new(true);
         let started = Instant::now();
-        let found = probe_peers_cancellable(&peers, 8787, Duration::from_secs(2), &cancel, None);
+        let found = probe_peers_cancellable(&peers, 8787, Duration::from_secs(2), &cancel);
         assert!(found.is_empty());
         assert!(started.elapsed() < Duration::from_millis(100));
     }
