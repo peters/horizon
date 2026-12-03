@@ -139,17 +139,19 @@ store, and the saved session at `/var/tmp/hz-kept-1`.
    still run, and the `.sock` file stays in
    `/var/tmp/hz-kept-1/home/.horizon/panel-holders`.
 
-2. Start the fixture again in the same state path to resume the saved session:
+2. Start the candidate again in the same private home **without** `--new-session`
+   or `--ephemeral` so Horizon resumes the saved session from step 5 (do not use
+   `serve.py --saved-session` for this step, because `serve.py --saved-session`
+   passes `--new-session` and creates a fresh board with new panel IDs):
 
    ```bash
-   python3 scripts/device-smoke/serve.py \
-     --horizon target/debug/horizon \
-     --state /var/tmp/hz-kept-1 \
-     --saved-session --reuse-state \
-     --native-view
+   HOME=/var/tmp/hz-kept-1/home \
+   HORIZON_HOME=/var/tmp/hz-kept-1/home/.horizon \
+   xvfb-run -a target/debug/horizon
    ```
 
-   Result: Horizon opens the saved session, and the `Kept Agent` panel shows the
+   Result: Horizon restores the saved session from `/var/tmp/hz-kept-1/home/.horizon`,
+   and the `Kept Agent` panel reattaches to the existing holder and shows the
    `HELD_PID=<held pid>` text from before the quit.
 
 3. Check that `<held pid>` is still alive and is the program attached to the
