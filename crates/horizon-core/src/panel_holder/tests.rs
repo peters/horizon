@@ -423,6 +423,48 @@ fn the_status_of_a_program_that_ended_reaches_the_client() {
 }
 
 #[test]
+fn a_program_whose_grandchild_keeps_the_terminal_open_still_sends_its_exit_frame() {
+    let (_folder, home) = temp_home();
+    let serving = Serving::start(
+        &home,
+        &launch(
+            "grandchild",
+            "read line; sleep 30 & printf 'grandchild=%s\\n' \"$!\"; exit 0",
+        ),
+        1024,
+    );
+    let (mut client, _hello) = attach_when_free(&serving.socket);
+    client.send(&Frame::Input(b"go\n".to_vec()));
+
+    let mut seen = String::new();
+    let deadline = Instant::now() + TEST_BOUND;
+    let status = loop {
+        assert!(
+            Instant::now() < deadline,
+            "waited for exit frame while grandchild held PTY open; read {seen:?}"
+        );
+        match client.next() {
+            Frame::Output(bytes) | Frame::Replay(bytes) => seen.push_str(&String::from_utf8_lossy(&bytes)),
+            Frame::Exit(code) => break code,
+            other => panic!("the holder sent {other:?} before the exit frame"),
+        }
+    };
+    assert_eq!(status, Some(0), "direct child exit status reaches the client");
+    let grandchild_pid: i32 = seen
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("grandchild="))
+        .and_then(|pid| pid.parse().ok())
+        .unwrap_or_else(|| panic!("expected grandchild pid in output: {seen:?}"));
+
+    drop(client);
+    serving.ended();
+
+    if let Some(pid) = rustix::process::Pid::from_raw(grandchild_pid) {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+    }
+}
+
+#[test]
 fn the_ring_holds_only_its_newest_bytes() {
     let (_folder, home) = temp_home();
     let serving = Serving::start(

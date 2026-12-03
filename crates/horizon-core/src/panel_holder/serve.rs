@@ -41,6 +41,10 @@ const INPUT_QUEUE: usize = 64;
 const BUFFER: usize = 64 * 1024;
 /// How long the loop waits for the event of a program whose output ended.
 const PROGRAM_END_BOUND: Duration = Duration::from_secs(2);
+/// How long the loop drains in-flight PTY output after the direct child exits
+/// before sending `Frame::Exit` when a background grandchild still holds the
+/// PTY slave open (so EOF never arrives).
+const EXIT_DRAIN_BOUND: Duration = Duration::from_millis(250);
 /// How long a holder waits for the start time of its program before it serves it.
 const IDENTITY_BOUND: Duration = crate::process::START_TIME_BOUND;
 /// The pause between two reads of the event of a program whose output ended.
@@ -52,6 +56,8 @@ enum Happening {
     Output(Vec<u8>),
     /// The output of the program ended, so the event of its child is near.
     OutputEnded,
+    /// The direct child program exited (even if a grandchild still holds the PTY slave open).
+    ChildEnded,
     /// A client connected.
     NewClient(UnixStream),
     /// Frames of a client, named by the generation of its link.
@@ -104,6 +110,7 @@ pub(crate) fn serve_watched(
     let (send, events) = mpsc::sync_channel(QUEUE);
     let stop = Arc::new(AtomicBool::new(false));
     let accept_thread = start_accepting(listener, send.clone(), Arc::clone(&stop))?;
+    let child_watcher = start_child_watcher(pid, Arc::clone(&start_time), send.clone(), Arc::clone(&stop))?;
     start_pump(pty.reader().try_clone()?, send.clone())?;
     let input = start_input(pty.writer().try_clone()?)?;
     if let Some(ready) = ready {
@@ -119,7 +126,7 @@ pub(crate) fn serve_watched(
     tracing::info!(pid, local_id = %launch.local_id, socket = %paths.socket().display(), "a holder serves a panel");
 
     loop {
-        let waited = match turn_deadline(exit_sent_at, ended_at) {
+        let waited = match turn_deadline(exit_sent_at, ended_at, output_ended) {
             Some(at) => events.recv_timeout(at.saturating_duration_since(Instant::now())),
             None => events.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected),
         };
@@ -137,7 +144,8 @@ pub(crate) fn serve_watched(
                 if ring.len() > ring_limit {
                     ring.drain(..ring.len() - ring_limit);
                 }
-                if let Some(held) = client.as_mut()
+                if exit_sent_at.is_none()
+                    && let Some(held) = client.as_mut()
                     && frames::write(&mut held.socket, &Frame::Output(chunk)).is_err()
                 {
                     client = None;
@@ -145,9 +153,10 @@ pub(crate) fn serve_watched(
             }
             Ok(Happening::OutputEnded) => {
                 output_ended = true;
-                if let Some(status) = child_event(&mut pty, true) {
-                    (ended, ended_at) = (Some(status), Some(ended_state(pid, status.0)));
-                }
+                record_child_end(&mut pty, pid, true, &mut ended, &mut ended_at);
+            }
+            Ok(Happening::ChildEnded) => {
+                record_child_end(&mut pty, pid, true, &mut ended, &mut ended_at);
             }
             Ok(Happening::FromClient(who, whole)) => {
                 // A `Close` is the one frame that must not be lost: it ends the
@@ -163,12 +172,9 @@ pub(crate) fn serve_watched(
             Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
-        if ended.is_none()
-            && let Some(status) = child_event(&mut pty, false)
-        {
-            (ended, ended_at) = (Some(status), Some(ended_state(pid, status.0)));
-        }
-        if output_ended
+        record_child_end(&mut pty, pid, false, &mut ended, &mut ended_at);
+        let ready_for_exit = output_ended || ended_at.is_some_and(|end| end.elapsed() >= EXIT_DRAIN_BOUND);
+        if ready_for_exit
             && let Some(status) = ended
             && exit_sent_at.is_none()
             && let Some(held) = client.as_mut()
@@ -183,10 +189,12 @@ pub(crate) fn serve_watched(
         }
     }
 
+    drop(events);
     if close {
         end_the_program(pty, pid, start_time);
     }
     stop.store(true, Ordering::Release);
+    drop(child_watcher);
     let _ = UnixStream::connect(paths.socket());
     let _ = accept_thread.join();
     std::mem::forget(cleanup);
@@ -242,6 +250,17 @@ fn end_the_program(pty: Pty, pid: u32, start_time: Arc<OnceLock<Option<String>>>
     }
 }
 
+/// Records the exit status and exit timestamp of `pty`'s direct child if it has
+/// not been recorded yet.
+fn record_child_end(pty: &mut Pty, pid: u32, wait: bool, ended: &mut Option<ChildEnd>, ended_at: &mut Option<Instant>) {
+    if ended.is_none()
+        && let Some(status) = child_event(pty, wait)
+    {
+        *ended = Some(status);
+        *ended_at = Some(ended_state(pid, status.0));
+    }
+}
+
 /// Reads the event of the child of `pty`, and waits for it for
 /// [`PROGRAM_END_BOUND`] when `wait` says that its output ended as well.
 fn child_event(pty: &mut Pty, wait: bool) -> Option<ChildEnd> {
@@ -270,10 +289,18 @@ struct ChildEnd(Option<i32>);
 
 /// The deadline of the next turn of the loop, or none when the loop waits for the
 /// next happening.
-fn turn_deadline(exit_sent_at: Option<Instant>, ended_at: Option<Instant>) -> Option<Instant> {
-    exit_sent_at
-        .map(|at| at + CLOSE_WAIT)
-        .or_else(|| ended_at.map(|at| at + KEEP_STATUS))
+fn turn_deadline(exit_sent_at: Option<Instant>, ended_at: Option<Instant>, output_ended: bool) -> Option<Instant> {
+    if let Some(at) = exit_sent_at {
+        return Some(at + CLOSE_WAIT);
+    }
+    let end = ended_at?;
+    if !output_ended {
+        let drain = end + EXIT_DRAIN_BOUND;
+        if Instant::now() < drain {
+            return Some(drain);
+        }
+    }
+    Some(end + KEEP_STATUS)
 }
 
 /// Ends the link of a client that arrives while the holder serves another one.
@@ -436,6 +463,76 @@ fn start_accepting(
             }
         })?;
     Ok(handle)
+}
+
+/// Watches for `SIGCHLD` on a blocking pipe and notifies the holder loop once
+/// the direct child program exits, without waking the loop while the child runs.
+struct ChildWatcher {
+    sig_id: signal_hook::SigId,
+    wake: UnixStream,
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for ChildWatcher {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        signal_hook::low_level::unregister(self.sig_id);
+        let _ = self.wake.write_all(&[0]);
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn start_child_watcher(
+    pid: u32,
+    start_time: Arc<OnceLock<Option<String>>>,
+    send: SyncSender<Happening>,
+    stop: Arc<AtomicBool>,
+) -> Result<ChildWatcher, HolderError> {
+    let (mut read, wake) = UnixStream::pair()?;
+    let sig_id = signal_hook::low_level::pipe::register(libc::SIGCHLD, wake.try_clone()?)?;
+    let child = crate::process::HangingChild::new(pid, start_time);
+    let watcher_stop = Arc::clone(&stop);
+    let spawned = thread::Builder::new()
+        .name("panel-holder-child".to_owned())
+        .spawn(move || {
+            let mut buf = [0u8; 64];
+            loop {
+                if watcher_stop.load(Ordering::Acquire) {
+                    return;
+                }
+                if child.has_ended() {
+                    while !watcher_stop.load(Ordering::Acquire) {
+                        match send.try_send(Happening::ChildEnded) {
+                            Ok(()) | Err(mpsc::TrySendError::Disconnected(_)) => return,
+                            Err(mpsc::TrySendError::Full(_)) => thread::sleep(END_PAUSE),
+                        }
+                    }
+                    return;
+                }
+                match read.read(&mut buf) {
+                    Ok(0) => return,
+                    Ok(_) => {}
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                    Err(_) => return,
+                }
+            }
+        });
+    let thread = match spawned {
+        Ok(handle) => handle,
+        Err(error) => {
+            signal_hook::low_level::unregister(sig_id);
+            return Err(error.into());
+        }
+    };
+    Ok(ChildWatcher {
+        sig_id,
+        wake,
+        stop,
+        thread: Some(thread),
+    })
 }
 
 /// Reads the output of the program on its own thread, so the holder serves a

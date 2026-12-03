@@ -40,6 +40,7 @@ horizon-core = { path = "crates/horizon-core", version = "0.2.7" }
 horizon-pty-tap = { path = "crates/horizon-pty-tap", version = "0.2.7" }
 horizon-wayland = { path = "crates/horizon-wayland", version = "0.2.7" }
 polling = "3.11.0"
+signal-hook = "0.4.4"
 horizon-sync-protocol = { path = "crates/horizon-sync-protocol" }
 horizon-hub = { path = "crates/horizon-hub" }
 prost = "0.14.6"
