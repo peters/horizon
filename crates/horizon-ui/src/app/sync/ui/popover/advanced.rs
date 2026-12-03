@@ -77,6 +77,7 @@ impl HorizonApp {
         ui.horizontal(|ui| {
             if self.template_config.sync.effective_guided_setup()
                 && !self.template_config.sync.is_advanced_hub_configured()
+                && !self.sync.is_home_mode_active(&self.template_config)
                 && ui.small_button("← Back").clicked()
             {
                 self.sync.draft.popover_view = SyncPopoverView::ChooseRole;

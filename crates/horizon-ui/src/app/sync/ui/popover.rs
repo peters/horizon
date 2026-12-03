@@ -50,6 +50,7 @@ pub(in crate::app::sync) const fn resolve_popover_route(input: SyncPopoverRouteI
         return SyncPopoverRoute::Advanced;
     }
     match input.requested {
+        SyncPopoverView::ChooseRole if input.home_mode_active => SyncPopoverRoute::Home,
         SyncPopoverView::ChooseRole => SyncPopoverRoute::ChooseRole,
         SyncPopoverView::Home => SyncPopoverRoute::Home,
         SyncPopoverView::ConnectHome => SyncPopoverRoute::ConnectHome,

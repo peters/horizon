@@ -76,13 +76,22 @@ fn resolve_popover_route_selects_guided_views_and_preserves_explicit_or_legacy_a
         let route = resolve_popover_route(SyncPopoverRouteInput {
             guided_setup: true,
             requested,
-            home_mode_active: true,
+            home_mode_active: false,
             has_saved_homes: true,
             away_connected: true,
             legacy_hub_configured: true,
         });
         assert_eq!(route, expected);
     }
+    assert_eq!(
+        resolve_popover_route(SyncPopoverRouteInput {
+            guided_setup: true,
+            requested: SyncPopoverView::ChooseRole,
+            home_mode_active: true,
+            ..SyncPopoverRouteInput::default()
+        }),
+        SyncPopoverRoute::Home
+    );
 }
 
 #[test]

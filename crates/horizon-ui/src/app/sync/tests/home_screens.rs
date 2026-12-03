@@ -324,6 +324,20 @@ fn stale_home_start_and_refresh_events_clear_inflight_flags_and_stop_stale_servi
         "advanced Save & Reconnect must not bump generation while Home mode is active"
     );
 
+    // Home mode must ignore ChooseRole Back requests and hide the Back button.
+    app.sync.flags[3] = true;
+    app.sync.draft.popover_view = SyncPopoverView::ChooseRole;
+    assert_eq!(
+        resolve_popover_route(app.sync_popover_route_input()),
+        SyncPopoverRoute::Home
+    );
+    let out = run_one_frame(&ctx, &mut app, Vec::new());
+    let texts = collect_texts(&out);
+    assert!(
+        !texts.iter().any(|t| t.contains("Back")),
+        "Back button must be hidden while Home mode is active: {texts:?}"
+    );
+
     app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
 }
 
