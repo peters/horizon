@@ -379,20 +379,20 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `sync/board_mode.rs`, local catalog planning and fingerprinting in
     `sync/catalog.rs`, transient mirror workspace and panel reconciliation
     (including read-only `SyncPlaceholder` panels) in `sync/reconcile.rs`,
-    mirrored agent attention state, sidebar Threads entries, and
-    titlebar/border attention overlays in `sync/prompt.rs` (tested in
-    `sync/prompt_tests.rs`), home-side inbound board action execution and
-    away-side dispatch in `sync/actions/` (`mod.rs`, `board.rs` for remote
-    workspace and panel create/rename/move/close actions, `machines.rs` for
-    non-secret home machine publishing and remote open, `fit_lease.rs` for
-    300-second Fit-to-This-Device resize leases, and `tests.rs`), and focused
-    unit tests in `sync/tests.rs` and `sync/tests/`. `sync/ui.rs` owns shared
-    Device Sync UI models, `On <device>` and `Fit`/`Fitted` titlebar chips,
-    input-failure notices, and mirror visibility and scrollback-page checks.
-    `sync/ui/toolbar.rs` owns toolbar slot reservation, the **Sync** button, and
-    the `<Home> | Local` board switcher. `sync/ui/popover.rs` selects the
-    popover route and dispatches the separate-hub form to
-    `sync/ui/popover/advanced.rs`
+    mirrored agent attention state, sidebar Threads entries, titlebar/border
+    attention overlays, and the View & approve prompt bar and input-block
+    notice in `sync/prompt.rs` (tested in `sync/prompt_tests.rs`), home-side
+    inbound board action execution and away-side dispatch in `sync/actions/`
+    (`mod.rs`, `board.rs` for remote workspace and panel create/rename/move/close
+    actions, `machines.rs` for non-secret home machine publishing and remote
+    open, `fit_lease.rs` for 300-second Fit-to-This-Device resize leases, and
+    `tests.rs`), and focused unit tests in `sync/tests.rs` and `sync/tests/`.
+    `sync/ui.rs` owns shared Device Sync UI models, `On <device>` and
+    `Fit`/`Fitted` titlebar chips, input-failure notices, and mirror visibility
+    and scrollback-page checks. `sync/ui/toolbar.rs` owns toolbar slot
+    reservation, the **Sync** button, and the `<Home> | Local` board switcher.
+    `sync/ui/popover.rs` selects the popover route and dispatches the
+    separate-hub form to `sync/ui/popover/advanced.rs`
   - `undrawn`: `eframe::App::logic` background pass for hidden, minimized, or
     unpresented windows and bounded `TERMINAL_WAKE_PASS` proxy wakes
   - `view`: canvas pan/zoom state, coordinate transforms, and focus-to-bounds helpers

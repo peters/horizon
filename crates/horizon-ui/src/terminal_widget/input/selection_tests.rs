@@ -110,6 +110,8 @@ impl PointerHarness {
                         visible_cols: VISIBLE_COLS,
                         primary_selection: &self.primary_selection,
                         selection_drag: &mut self.selection_drag,
+                        input_blocked: false,
+                        input_blocked_triggered: &mut false,
                     },
                 );
             });

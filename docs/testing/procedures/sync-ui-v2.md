@@ -214,12 +214,69 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
    Result: The mirror closes, stays dismissed, drops its hub subscription, and removes its stale detached screen rectangle.
 
+### 6.12 `SYNC-UI-12` — View & approve role and prompt approval bar (`SYNC-28`)
+
+1. Issue a pairing code with `--role view-and-approve` and pair `desk-viewer`.
+
+   Result: `desk-viewer` connects and renders the mirrored board from `studio-box`.
+
+2. Focus a mirror panel on `desk-viewer`, type characters, paste text, and press `Shift+PageUp`.
+
+   Result: No raw terminal input reaches `studio-box`. The dismissible notice `View & approve mode: terminal input is disabled; use the prompt controls to answer.` shows, and scrollback plus local text selection still work.
+
+3. Open an agent panel on `studio-box` that enters `Needs you` with a permission prompt, then a question prompt.
+
+   Result: On `desk-viewer`, the permission prompt shows **Approve**, **Reject**, a **Reply** field, and **Send**; the question prompt omits **Approve** and **Reject** and keeps **Reply** and **Send**.
+
+4. Test **Approve**, **Reject**, and **Reply** + **Send** (and run `view_and_approve_role_denies_raw_bytes_and_delivers_all_prompt_decisions` in `horizon-core`).
+
+   Result: The hub rejects raw terminal bytes with `RoleDenied` and delivers `Approve`, `Reject`, and `ReplyText` prompt decisions to `studio-box`.
+
+### 6.13 `SYNC-UI-13` — Non-ASCII UTF-8 input across mirrors (`SYNC-24`)
+
+1. On `desk-viewer` paired with `full` role, focus a mirror terminal and type `æøå ÆØÅ → 日本語 한글`.
+
+   Result: The home terminal on `studio-box` receives the exact UTF-8 byte sequence without loss or duplication.
+
+### 6.14 `SYNC-UI-14` — Dual-publishing workstations (`SYNC-35`, `SYNC-37`)
+
+1. Pair `studio-box` and `desk-viewer` to the same hub with distinct identities and `publish_local = true` on both.
+
+   Result: Each instance shows the other node's panels under `On <peer>`, and neither re-publishes received mirror panels back to the hub.
+
+### 6.15 `SYNC-UI-15` — Slow and broken networks
+
+1. Run [the Sync v2 qualification procedure](sync-v2-qualification.md) with `scripts/qualify-sync-netem.sh` or `sync_netem_qualification`.
+
+   Result: Reconnect, screen recovery, input deduplication, and scrollback paging pass at `300 ms` RTT, `2%` loss, and `5 s` blackout.
+
+### 6.16 Epic #2147 acceptance coverage map
+
+| Epic item | Contract / area | Procedure task | Automated coverage |
+|---|---|---|---|
+| 1. Setup & pairing | `SYNC-36`..`SYNC-40` | `SYNC-UI-01`, `SYNC-UI-06`..`09`, `RIG-11` | `horizon-hub/tests/auth_and_inputs.rs`, `horizon-core/src/config/sync/tests.rs` |
+| 2. Board & workspace layout | `SYNC-01`..`SYNC-07` | `SYNC-UI-02`, `RIG-01`, `RIG-02` | `horizon-ui/src/app/sync/tests.rs` |
+| 3. Live terminal mirroring | `SYNC-10`..`SYNC-16` | `SYNC-UI-02`, `RIG-03`..`RIG-05` | `horizon-core/tests/sync_subscriber_e2e.rs` |
+| 4. Scrollback & history paging | `SYNC-17`, `SYNC-18` | `SYNC-UI-03`, `RIG-06` | `horizon-core/tests/sync_subscriber_e2e.rs` |
+| 5. Global search in mirrors | `SYNC-19` | `RIG-07` | `horizon-ui/src/app/search.rs` |
+| 6. Non-ASCII & interactive input | `SYNC-21`..`SYNC-24` | `SYNC-UI-13`, `RIG-08` | `horizon-ui/src/terminal_widget/input/keyboard.rs`, `sync_subscriber_e2e.rs` |
+| 7. Agent Threads view | `SYNC-41` | `SYNC-UI-10` | `horizon-ui/src/app/sync/prompt_tests.rs` |
+| 8. Agent attention badges | `SYNC-42` | `SYNC-UI-10` | `horizon-ui/src/app/sync/prompt_tests.rs` |
+| 9. View & approve role | `SYNC-28` | `SYNC-UI-12` | `horizon-core/tests/sync_subscriber_e2e.rs`, `prompt_tests.rs`, `keyboard.rs` |
+| 10. Detached mirrors & casting | Detached + Cast | `SYNC-UI-11` | `horizon-ui/src/app/sync/prompt_tests.rs` |
+| 11. Panel & workspace lifecycle | `SYNC-29`..`SYNC-34` | `SYNC-UI-04`, `RIG-10`..`RIG-13` | `horizon-ui/src/app/sync/tests.rs` |
+| 12. Dual-publishing echo loop guard | `SYNC-35`, `SYNC-37` | `SYNC-UI-14`, `RIG-09` | `horizon-ui/src/app/sync/tests.rs` |
+| 13. Browser mirroring | Browser panels | `SYNC-UI-05` | `horizon-hub/src/browser.rs` |
+| 14. Offline & reconnect recovery | `SYNC-31`, `SYNC-32` | `SYNC-UI-04`, `RIG-11` | `horizon-core/tests/sync_subscriber_e2e.rs` |
+| 15. Slow & broken networks | Netem `300 ms` / `2%` / `5 s` | `SYNC-UI-15`, `sync-v2-qualification.md` | `horizon-core/tests/sync_netem_qualification.rs` |
+| 16. Revoke & unpair cleanup | `SYNC-36`, `SYNC-40` | `SYNC-UI-04`, `SYNC-UI-06` | `horizon-hub/tests/auth_and_inputs.rs`, `horizon-ui/src/app/sync/tests.rs` |
+
 ## 7. Pass criteria
 
-- Automated tests in `crates/horizon-core/src/config/sync/tests.rs`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/config_store/sections.rs`, `crates/horizon-core/tests/sync_subscriber_e2e.rs`, `crates/horizon-core/tests/sync_netem_qualification.rs`, `crates/horizon-hub/tests/auth_and_inputs.rs`, `crates/horizon-ui/src/app/sync.rs`, and `crates/horizon-ui/src/app/sync/prompt_tests.rs` pass.
+- Automated tests in `crates/horizon-core/src/config/sync/tests.rs`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/config_store/sections.rs`, `crates/horizon-core/tests/sync_subscriber_e2e.rs`, `crates/horizon-core/tests/sync_netem_qualification.rs`, `crates/horizon-hub/tests/auth_and_inputs.rs`, `crates/horizon-ui/src/app/sync.rs`, `crates/horizon-ui/src/app/sync/prompt_tests.rs`, and `crates/horizon-ui/src/terminal_widget/input/keyboard.rs` pass.
 - Default `SyncConfig` (`enabled = true`, `hub_url = ""`) and upgraded untouched `v13` stores enable the toolbar **Sync** control at `version = 14` while spawning zero `horizon-sync-*` threads and creating zero `sync-*` files until a Hub URL is configured, whereas configured `v13` paused stores and `v14` opt-outs keep `sync.enabled = false`.
 - Redeemed bearer tokens are stored only in `0600` `<horizon_root>/sync-bearer-token` and never in `settings.sqlite` or `runtime_state.yaml`.
-- Tasks `SYNC-UI-01` through `SYNC-UI-11` match all expected results on the frozen candidate binary.
+- Tasks `SYNC-UI-01` through `SYNC-UI-15` match all expected results on the frozen candidate binary.
 
 ## 8. Cleanup
 

@@ -190,6 +190,8 @@ impl TerminalHarness {
                             clipboard_images: &self.clipboard_images,
                             local_ssh_reconnect_enabled: false,
                             reconnect_requested: &mut false,
+                            input_blocked: false,
+                            input_blocked_triggered: &mut false,
                         },
                     );
                 });
@@ -222,6 +224,8 @@ impl TerminalHarness {
                             clipboard_images: &self.clipboard_images,
                             local_ssh_reconnect_enabled: false,
                             reconnect_requested: &mut false,
+                            input_blocked: false,
+                            input_blocked_triggered: &mut false,
                         },
                     );
                 });
@@ -321,6 +325,8 @@ fn tab_does_not_steal_focus_from_another_text_field() {
                         clipboard_images: &harness.clipboard_images,
                         local_ssh_reconnect_enabled: false,
                         reconnect_requested: &mut false,
+                        input_blocked: false,
+                        input_blocked_triggered: &mut false,
                     },
                 );
                 egui::Window::new("Synthetic pairing")

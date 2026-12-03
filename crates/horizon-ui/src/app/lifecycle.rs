@@ -187,6 +187,10 @@ impl HorizonApp {
 
     /// Writes a middle-click paste to its terminal.
     pub(super) fn deliver_primary_paste(&mut self, paste: &PrimarySelectionPaste) {
+        if self.sync.is_mirror_input_blocked(paste.panel_id) {
+            self.sync.show_view_and_approve_notice();
+            return;
+        }
         let Some(panel) = self.board.panel_mut(paste.panel_id) else {
             return;
         };

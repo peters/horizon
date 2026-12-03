@@ -166,6 +166,24 @@ impl PromptAction {
             reply_text: String::new(),
         }
     }
+
+    #[must_use]
+    pub fn reject(prompt_id: impl Into<String>) -> Self {
+        Self {
+            prompt_id: prompt_id.into(),
+            decision: PromptDecision::Reject as i32,
+            reply_text: String::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn reply_text(prompt_id: impl Into<String>, reply_text: impl Into<String>) -> Self {
+        Self {
+            prompt_id: prompt_id.into(),
+            decision: PromptDecision::ReplyText as i32,
+            reply_text: reply_text.into(),
+        }
+    }
 }
 
 use WireCodecError as WErr;

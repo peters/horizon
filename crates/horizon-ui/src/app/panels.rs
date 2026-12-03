@@ -168,6 +168,8 @@ struct PanelBodyContext<'a> {
     /// leaves to a corner resize grip; zero when the panel has no grip.
     terminal_scrollbar_bottom_clearance: f32,
     terminal_resize_locked: bool,
+    input_blocked: bool,
+    input_blocked_triggered: &'a mut bool,
 }
 
 fn show_sync_placeholder_body(ui: &mut egui::Ui, panel_name: &str, placeholder: &horizon_core::SyncPlaceholderState) {
@@ -244,6 +246,8 @@ fn show_panel_body_contents(
                 clipboard_images: body_context.clipboard_images,
                 local_ssh_reconnect_enabled: body_context.local_ssh_reconnect_enabled,
                 reconnect_requested: body_context.reconnect_requested,
+                input_blocked: body_context.input_blocked,
+                input_blocked_triggered: body_context.input_blocked_triggered,
             },
         ),
     }
@@ -397,6 +401,12 @@ impl HorizonApp {
                         let mut reconnect_requested = false;
                         let interactive = !self.host_dialog_open() && session_picker_panel(ui.ctx()).is_none();
                         let terminal_resize_locked = self.sync.has_active_home_fit_lease(panel_id);
+                        let prompt_bar = self.render_sync_prompt_bar(ui, panel_id, interactive);
+                        if prompt_bar.consumed_keyboard {
+                            self.terminal_keyboard_events.clear();
+                        }
+                        let input_blocked = self.sync.is_mirror_input_blocked(panel_id);
+                        let mut input_blocked_triggered = false;
                         if let Some(panel) = self.board.panel_mut(panel_id) {
                             let browser_state = if panel.kind == PanelKind::Browser {
                                 Some(self.panel_render_caches.browser_ui_state.entry(panel_id).or_default())
@@ -427,8 +437,13 @@ impl HorizonApp {
                                     browser_fullscreen_active: true,
                                     terminal_scrollbar_bottom_clearance: 0.0,
                                     terminal_resize_locked,
+                                    input_blocked,
+                                    input_blocked_triggered: &mut input_blocked_triggered,
                                 },
                             );
+                        }
+                        if input_blocked_triggered {
+                            self.sync.show_view_and_approve_notice();
                         }
                         if reconnect_requested {
                             self.queue_panel_restart(panel_id);
@@ -747,6 +762,15 @@ impl HorizonApp {
                         .layout(Layout::top_down(Align::Min)),
                     |ui| {
                         let mut reconnect_requested = false;
+                        let prompt_bar = self.render_sync_prompt_bar(ui, panel_id, interactive);
+                        if prompt_bar.interacted {
+                            outcome.request_focus();
+                        }
+                        if prompt_bar.consumed_keyboard {
+                            self.terminal_keyboard_events.clear();
+                        }
+                        let input_blocked = self.sync.is_mirror_input_blocked(panel_id);
+                        let mut input_blocked_triggered = false;
                         let board = &mut self.board;
                         let terminal_grid_cache = &mut self.panel_render_caches.terminal_grid_cache;
                         let browser_ui_state = &mut self.panel_render_caches.browser_ui_state;
@@ -787,10 +811,15 @@ impl HorizonApp {
                                     browser_fullscreen_active: false,
                                     terminal_scrollbar_bottom_clearance,
                                     terminal_resize_locked,
+                                    input_blocked,
+                                    input_blocked_triggered: &mut input_blocked_triggered,
                                 },
                             ) {
                                 outcome.request_focus();
                             }
+                        }
+                        if input_blocked_triggered {
+                            self.sync.show_view_and_approve_notice();
                         }
                         if reconnect_requested {
                             self.queue_panel_restart(panel_id);

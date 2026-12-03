@@ -200,7 +200,14 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   overlays (`SYNC-42`), filtered by `BoardViewMode` so mirrors on hidden boards
   do not leak across views; detached mirror windows also reap closed mirror
   `panel_screen_rects` and prune removed workspaces without mutating local
-  state. `BoardViewMode`
+  state. For `DeviceRole::ViewAndApprove` mirrors, `sync/prompt.rs`, `panels.rs`,
+  `file_drop.rs`, `lifecycle.rs`, and `terminal_widget` block raw keyboard
+  events, clipboard text and image paste, middle-click primary paste, file-drop
+  paste, and PTY mouse reports with a dismissible notice while keeping local
+  scrollback, selection, copy, and hyperlinks enabled. Active prompts render an
+  inline prompt bar wired to `SyncSubscriber::send_prompt_action` that shows
+  **Approve** and **Reject** only for `BlockedCause::Permission` prompts and
+  keeps **Reply** and **Send** for all active prompts (`SYNC-28`). `BoardViewMode`
   (`sync/board_mode.rs`) filters UI rendering, sidebar, minimap, search, and
   command palette to one board at a time (`RemoteNode` or `Local`) without
   mutating or deleting hidden local workspaces; `RuntimeState` persistence

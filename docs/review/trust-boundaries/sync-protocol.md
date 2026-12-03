@@ -116,8 +116,10 @@ input.
   refuse `ClientInputPayload::RawBytes` (`MAX_RAW_INPUT_BYTES = 16_384`),
   `ClientInputPayload::BrowserAction`, and `ClientInputPayload::BoardAction`
   from `DeviceRole::ViewAndApprove` with `InputOutcome::RoleDenied`. They restrict
-  `ClientInputPayload::PromptAction` (`MAX_PROMPT_REPLY_BYTES = 4_096`) to a
-  live panel with a matched `active_prompt_id` (`InputOutcome::PromptStale` or
+  `ClientInputPayload::PromptAction` (`PromptAction::approve`,
+  `PromptAction::reject`, and `PromptAction::reply_text`, with
+  `MAX_PROMPT_REPLY_BYTES = 4_096`) to a live panel with a matched
+  `active_prompt_id` (`InputOutcome::PromptStale` or
   `InputOutcome::TargetMissing`).
 - **Expired inputs never replay or run.** `effective_input_ttl_ms` sets
   `DEFAULT_INPUT_TTL_MS` (`30_000`) when `ttl_ms == 0` and caps TTL at

@@ -1,13 +1,16 @@
 use egui::{Pos2, Rect, Vec2};
 use horizon_core::agent_work::{BlockedCause, TurnLedger, TurnState};
 use horizon_core::sync::{
-    SyncAttention, SyncBoardSummary, SyncDeviceRole, SyncNodeSummary, SyncPanelKind, SyncPanelSummary, SyncSubscriber,
-    SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
+    SyncAttention, SyncBoardSummary, SyncDeviceRole, SyncNodeSummary, SyncPanelKind, SyncPanelSummary,
+    SyncPromptAction, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
 };
 use horizon_core::{Attention, Panel, PanelContent, PanelId, PanelKind, Terminal, ThreadGroupKind, ThreadTarget};
 
+use super::VIEW_AND_APPROVE_NOTICE;
 use crate::app::HorizonApp;
 use crate::app::test_support::test_app;
+use crate::primary_selection::PrimarySelectionPaste;
+use crate::test_egui::DiscardTextures;
 
 fn start_test_subscriber(tmp: &tempfile::TempDir, name: &str, role: SyncDeviceRole) -> SyncSubscriber {
     let auth = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
@@ -416,4 +419,291 @@ fn detached_mirror_workspace_tracks_visibility_reaps_close_and_checks_casting() 
     app.prune_stale_detached_sync_workspaces();
     assert!(app.board.workspace(ws_id).is_none());
     assert!(!app.detached_workspaces.contains_key(&ws_local));
+}
+
+#[test]
+fn view_and_approve_mirror_blocks_terminal_input_with_notice_while_allowing_prompt_actions() {
+    let ctx = egui::Context::default();
+    let (tmp, mut app) = test_app();
+    app.sync.pub_sub.1 = Some(start_test_subscriber(
+        &tmp,
+        "sub-view-approve",
+        SyncDeviceRole::ViewAndApprove,
+    ));
+    let mut p = remote_panel(
+        "studio",
+        "ws-1",
+        "p-agent",
+        "Claude",
+        SyncPanelKind::Claude,
+        SyncAttention::NeedsYou,
+        1_700_000_000,
+    );
+    p.active_prompt_id = "prompt-approve-99".into();
+    p.active_prompt_label = "Approve agent action?".into();
+    let sum = summary_with_panels(vec![p], 1);
+    let wake = app.output_wake.clone();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+
+    let mir_id = app
+        .sync
+        .panels
+        .get(&("studio".into(), "p-agent".into()))
+        .expect("mir")
+        .0;
+    assert!(app.sync.is_mirror_input_blocked(mir_id));
+
+    assert!(!app.paste_native_text_into_terminal(mir_id, "echo nope", false));
+    assert_eq!(
+        app.sync.notice.as_ref().map(|(msg, _)| msg.as_str()),
+        Some(VIEW_AND_APPROVE_NOTICE)
+    );
+    app.sync.notice = None;
+    app.deliver_primary_paste(&PrimarySelectionPaste {
+        panel_id: mir_id,
+        text: "middle paste".into(),
+    });
+    assert_eq!(
+        app.sync.notice.as_ref().map(|(msg, _)| msg.as_str()),
+        Some(VIEW_AND_APPROVE_NOTICE)
+    );
+
+    let _ = ctx
+        .run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = app.render_sync_prompt_bar(ui, mir_id, true);
+            });
+        })
+        .discard_textures();
+    app.dispatch_sync_prompt_action(
+        "studio",
+        "p-agent",
+        SyncPromptAction::approve("prompt-approve-99"),
+        &ctx,
+    );
+    let recs = app.sync.pub_sub.1.as_ref().expect("sub").input_records();
+    assert_eq!(recs.len(), 1);
+    assert_eq!(
+        (recs[0].target_node_id.as_str(), recs[0].target_panel_id.as_str()),
+        ("studio", "p-agent")
+    );
+}
+
+fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::epaint::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+        egui::epaint::Shape::Vec(children) => {
+            for child in children {
+                collect_shape_texts(child, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn render_prompt_bar_texts(app: &mut HorizonApp, panel_id: PanelId) -> Vec<String> {
+    let ctx = egui::Context::default();
+    let output = ctx
+        .run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = app.render_sync_prompt_bar(ui, panel_id, true);
+            });
+        })
+        .discard_textures();
+    let mut texts = Vec::new();
+    for clipped in &output.shapes {
+        collect_shape_texts(&clipped.shape, &mut texts);
+    }
+    texts
+}
+
+#[test]
+fn prompt_bar_shows_approve_reject_only_for_permission_prompts_and_keeps_reply_for_all() {
+    use horizon_core::{SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION};
+
+    let (tmp, mut app) = test_app();
+    app.sync.pub_sub.1 = Some(start_test_subscriber(
+        &tmp,
+        "sub-prompt-bar",
+        SyncDeviceRole::ViewAndApprove,
+    ));
+    let wake = app.output_wake.clone();
+
+    let mut p = remote_panel(
+        "studio",
+        "ws-1",
+        "p-agent",
+        "Claude",
+        SyncPanelKind::Claude,
+        SyncAttention::NeedsYou,
+        1_700_000_001,
+    );
+    p.active_prompt_id = "prompt:p-agent:1".into();
+    p.active_prompt_label = SYNC_PROMPT_LABEL_PERMISSION.into();
+    let sum_perm = summary_with_panels(vec![p.clone()], 1);
+    assert!(
+        app.sync
+            .reconcile(&app.template_config, &sum_perm, &mut app.board, &wake)
+    );
+    let mir_id = app
+        .sync
+        .panels
+        .get(&("studio".into(), "p-agent".into()))
+        .expect("mir")
+        .0;
+
+    let perm_texts = render_prompt_bar_texts(&mut app, mir_id);
+    assert!(perm_texts.iter().any(|t| t == "Approve"));
+    assert!(perm_texts.iter().any(|t| t == "Reject"));
+    assert!(perm_texts.iter().any(|t| t == "Send"));
+
+    // Question prompt omits Approve/Reject and keeps Reply + Send.
+    p.active_prompt_id = "prompt:p-agent:2".into();
+    p.active_prompt_label = SYNC_PROMPT_LABEL_QUESTION.into();
+    let sum_question = summary_with_panels(vec![p.clone()], 2);
+    assert!(
+        app.sync
+            .reconcile(&app.template_config, &sum_question, &mut app.board, &wake)
+    );
+    let question_texts = render_prompt_bar_texts(&mut app, mir_id);
+    assert!(!question_texts.iter().any(|t| t == "Approve"));
+    assert!(!question_texts.iter().any(|t| t == "Reject"));
+    assert!(question_texts.iter().any(|t| t == "Send"));
+
+    // Generic input prompt (cause == None) also omits Approve/Reject and keeps Reply + Send.
+    p.active_prompt_id = "prompt:p-agent:3".into();
+    p.active_prompt_label = SYNC_PROMPT_LABEL_INPUT.into();
+    let sum_generic = summary_with_panels(vec![p], 3);
+    assert!(
+        app.sync
+            .reconcile(&app.template_config, &sum_generic, &mut app.board, &wake)
+    );
+    let generic_texts = render_prompt_bar_texts(&mut app, mir_id);
+    assert!(!generic_texts.iter().any(|t| t == "Approve"));
+    assert!(!generic_texts.iter().any(|t| t == "Reject"));
+    assert!(generic_texts.iter().any(|t| t == "Send"));
+}
+
+fn run_panel_frame(ctx: &egui::Context, app: &mut HorizonApp, events: Vec<egui::Event>) {
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0))),
+        events,
+        ..egui::RawInput::default()
+    };
+    let _ = ctx
+        .run_ui(raw, |ui| {
+            let frame_events = ui.ctx().input(|input| input.events.clone());
+            app.terminal_keyboard_events = app.terminal_events_for_viewport(ui.ctx(), &frame_events);
+            app.render_panels(ui.ctx());
+        })
+        .discard_textures();
+}
+
+fn enter_key_event() -> egui::Event {
+    egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: Some(egui::Key::Enter),
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+fn assert_prompt_reply_enter_does_not_leak_to_terminal(role: SyncDeviceRole) {
+    use horizon_core::SYNC_PROMPT_LABEL_QUESTION;
+
+    let ctx = egui::Context::default();
+    let (tmp, mut app) = test_app();
+    let sub_name = match role {
+        SyncDeviceRole::Full => "sub-enter-full",
+        _ => "sub-enter-view-approve",
+    };
+    app.sync.pub_sub.1 = Some(start_test_subscriber(&tmp, sub_name, role));
+
+    let mut panel = remote_panel(
+        "studio",
+        "ws-1",
+        "p-agent",
+        "Claude",
+        SyncPanelKind::Claude,
+        SyncAttention::NeedsYou,
+        1_700_000_001,
+    );
+    (panel.position_x, panel.position_y, panel.width, panel.height) = (40.0, 40.0, 520.0, 360.0);
+    panel.active_prompt_id = "prompt:p-agent:enter".into();
+    panel.active_prompt_label = SYNC_PROMPT_LABEL_QUESTION.into();
+    let sum = summary_with_panels(vec![panel], 1);
+    let wake = app.output_wake.clone();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    app.sync_board_mode_after_reconcile(&ctx, "away", &sum);
+    app.canvas_view = horizon_core::CanvasViewState::default();
+
+    let mir_id = app
+        .sync
+        .panels
+        .get(&("studio".into(), "p-agent".into()))
+        .expect("mir")
+        .0;
+    app.board.focus(mir_id);
+    app.sync.prompt_replies.insert(mir_id, "horizon-core".into());
+
+    // Frame 1 lays out the panel and Reply TextEdit; frame 2 activates focus in Reply.
+    run_panel_frame(&ctx, &mut app, Vec::new());
+    assert!(
+        app.panel_screen_rects.contains_key(&mir_id),
+        "mirror panel must render in canvas_rect"
+    );
+    let reply_id = egui::Id::unique(("sync_prompt_reply", mir_id.0));
+    ctx.memory_mut(|memory| memory.request_focus(reply_id));
+    run_panel_frame(&ctx, &mut app, Vec::new());
+    assert!(ctx.memory(|memory| memory.has_focus(reply_id)));
+
+    // Frame 3 submits Reply via Enter: TextEdit surrenders focus, sends ReplyText,
+    // and must NOT leak Enter into the mirror terminal on the same frame.
+    run_panel_frame(&ctx, &mut app, vec![enter_key_event()]);
+    assert_eq!(app.sync.prompt_replies.get(&mir_id).map(String::as_str), Some(""));
+    assert!(app.terminal_keyboard_events.is_empty());
+    assert!(
+        app.sync.notice.is_none(),
+        "Enter submit in prompt bar must not trigger a notice: {:?}",
+        app.sync.notice
+    );
+    let recs = app.sync.pub_sub.1.as_ref().expect("sub").input_records();
+    assert_eq!(recs.len(), 1, "expected only the ReplyText prompt action, no raw Enter");
+    assert_eq!(
+        (recs[0].target_node_id.as_str(), recs[0].target_panel_id.as_str()),
+        ("studio", "p-agent")
+    );
+
+    // Frame 4 confirms a subsequent unfocused Enter DOES reach the terminal body.
+    run_panel_frame(&ctx, &mut app, vec![enter_key_event()]);
+    let recs_after = app.sync.pub_sub.1.as_ref().expect("sub").input_records();
+    if role == SyncDeviceRole::Full {
+        assert_eq!(
+            recs_after.len(),
+            2,
+            "unfocused Enter in Full mode should write raw CR (board.focused={:?}, mem_focused={:?}, events_left={:?}, notice={:?})",
+            app.board.focused,
+            ctx.memory(egui::Memory::focused),
+            app.terminal_keyboard_events.len(),
+            app.sync.notice
+        );
+        assert!(app.sync.notice.is_none());
+    } else {
+        assert_eq!(
+            recs_after.len(),
+            1,
+            "unfocused Enter in View & approve mode must stay blocked"
+        );
+        assert_eq!(
+            app.sync.notice.as_ref().map(|(msg, _)| msg.as_str()),
+            Some(VIEW_AND_APPROVE_NOTICE)
+        );
+    }
+}
+
+#[test]
+fn prompt_bar_enter_submit_does_not_leak_raw_enter_or_blocked_notice() {
+    assert_prompt_reply_enter_does_not_leak_to_terminal(SyncDeviceRole::Full);
+    assert_prompt_reply_enter_does_not_leak_to_terminal(SyncDeviceRole::ViewAndApprove);
 }

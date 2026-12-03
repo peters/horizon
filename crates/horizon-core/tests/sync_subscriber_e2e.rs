@@ -9,7 +9,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use horizon_core::sync::{
-    ParsedPairingInput, SyncActivePrompt, SyncAttention, SyncInputRecord, SyncNodeCatalog, SyncPanelKind,
+    ParsedPairingInput, SyncActivePrompt, SyncAttention, SyncError, SyncInputRecord, SyncNodeCatalog, SyncPanelKind,
     SyncPanelRegistration, SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth,
     SyncSubscriberConfig, SyncWorkspaceSummary, parse_pairing_input,
 };
@@ -17,6 +17,7 @@ use horizon_core::{Terminal, TerminalSpawnOptions};
 use horizon_hub::{DEFAULT_HUB_PORT, HubConfig, HubHandle, HubStore, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
     BoardSummary, ClientInputPayload, DeviceRole, InputOutcome, PanelMirrorState, PanelRef, PromptAction,
+    ProtocolValidationError,
 };
 
 const fn ms(val: u64) -> Duration {
@@ -250,6 +251,178 @@ fn verify_cache_paging_and_rollover(dir: &Path, proxy: &FaultProxy, cache_db: &P
     assert!(sub3.last_input_error().is_some());
     wait_until("rollover term", || !term_has(&mut term_roll, "a-row-00"));
     assert!(sub3.shutdown(ms(2_000)));
+}
+
+fn publish_prompt_catalog(pub_h: &SyncPublisher, term: &Terminal, prompt: SyncActivePrompt) {
+    let mut ws = SyncWorkspaceSummary::default();
+    (ws.workspace_id, ws.name, ws.cwd) = ("ws-node-a".into(), "node-a".into(), "/tmp".into());
+    let mut pn = SyncPanelRegistration::new(
+        "pa-1",
+        "ws-node-a",
+        "pa-1",
+        SyncPanelKind::Claude,
+        Some(term.sync_handle()),
+    );
+    pn.summary.attention = SyncAttention::NeedsYou as i32;
+    pn.summary.attention_updated_at_ms = 1_700_000_002;
+    pn.active_prompt = Some(prompt);
+    pub_h.set_catalog(SyncNodeCatalog {
+        workspaces: vec![ws],
+        panels: vec![pn],
+        machines: Vec::new(),
+    });
+}
+
+fn publish_prompt_and_wait(pub_h: &SyncPublisher, term: &Terminal, sub: &SyncSubscriber, prompt: SyncActivePrompt) {
+    let prompt_id = prompt.prompt_id.clone();
+    publish_prompt_catalog(pub_h, term, prompt);
+    wait_until("prompt visible", || {
+        sub.board_summary().is_some_and(|b| {
+            b.panels
+                .iter()
+                .any(|p| p.panel_id == "pa-1" && p.active_prompt_id == prompt_id)
+        })
+    });
+}
+
+fn send_prompt_and_wait(sub: &SyncSubscriber, mir: &mut Terminal, action: PromptAction, expected_output: &str) {
+    let seq = sub
+        .send_prompt_action("node-a", "pa-1", action)
+        .expect("enqueue prompt action");
+    wait_until("prompt delivered", || {
+        status_of(&sub.input_records(), seq) == Some(InputOutcome::Delivered)
+    });
+    wait_until("prompt executed", || term_has(mir, expected_output));
+}
+
+fn verify_full_subscriber_utf8_input(hub: &HubHandle, dir: &Path) {
+    let full_issued = hub
+        .with_store(|s| s.issue_device("dev-full", "Laptop", DeviceRole::Full, "", unix_now_ms()))
+        .expect("issue full");
+    let mut full_cfg = SyncSubscriberConfig::new(
+        &format!("ws://{}/sync", hub.local_addr()),
+        SyncSubscriberAuth::bearer(&full_issued.bearer_token),
+        dir.join("full-utf8-cache.sqlite"),
+        "dev-full",
+        "Laptop",
+        DeviceRole::Full,
+    );
+    (full_cfg.ping_interval, full_cfg.silence_timeout, full_cfg.poll_interval) = (ms(250), ms(5_000), ms(15));
+    (full_cfg.reconnect_min, full_cfg.reconnect_max) = (ms(40), ms(150));
+    let mut sub_full = SyncSubscriber::start(full_cfg).expect("full sub");
+    let mut full_mir = attach_new(&sub_full, "node-a", "pa-1");
+    sub_full.set_visible_panels(vec![pref("node-a", "pa-1")]);
+    wait_until("full online", || sub_full.is_online());
+    full_mir.write_input("printf 'UTF8-ECHO:æøå-日本語-✓\\n'\n".as_bytes());
+    wait_until("utf8 echoed", || term_has(&mut full_mir, "UTF8-ECHO:æøå-日本語-✓"));
+    assert!(sub_full.shutdown(ms(2_000)));
+}
+
+#[test]
+fn view_and_approve_role_denies_raw_bytes_and_delivers_all_prompt_decisions() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = new_hub(&tmp.path().join("hub-approve.sqlite"));
+    let prompt_1 = SyncActivePrompt {
+        prompt_id: "prompt-approve-1".into(),
+        label: "Approve agent action?".into(),
+        approve_bytes: b"printf 'ACTION-APPROVED\\n'\n".to_vec(),
+        reject_bytes: b"printf 'ACTION-REJECTED\\n'\n".to_vec(),
+    };
+    let (mut pub_a, mut pty_a) = start_node(&hub, ("node-a", "pa-1", "APPROVE-BOOT"), Some(prompt_1));
+    wait_until("prompt-1 published", || {
+        hub.with_store(|s| {
+            s.board_summary()
+                .expect("summary")
+                .panels
+                .iter()
+                .any(|p| p.panel_id == "pa-1" && p.active_prompt_id == "prompt-approve-1")
+        })
+    });
+
+    let issued = hub
+        .with_store(|s| s.issue_device("dev-sub", "Tablet", DeviceRole::ViewAndApprove, "", unix_now_ms()))
+        .expect("issue");
+    let cache_db = tmp.path().join("view-approve-cache.sqlite");
+    let mut sub = start_sub(
+        hub.local_addr(),
+        (&issued.bearer_token, false),
+        &cache_db,
+        DeviceRole::ViewAndApprove,
+    );
+    assert_eq!(sub.role(), DeviceRole::ViewAndApprove);
+    let mut mir = attach_new(&sub, "node-a", "pa-1");
+    sub.set_visible_panels(vec![pref("node-a", "pa-1")]);
+    wait_until("mirror boot", || term_has(&mut mir, "APPROVE-BOOT"));
+
+    let raw_err = sub.enqueue_input(
+        "node-a",
+        "pa-1",
+        ClientInputPayload::RawBytes(b"printf 'RAW-DENIED\\n'\n".to_vec()),
+        10_000,
+    );
+    assert!(matches!(
+        raw_err,
+        Err(SyncError::Validation(ProtocolValidationError::RoleDenied))
+    ));
+    mir.write_input(b"printf 'RAW-MIRROR-DENIED\\n'\n");
+    assert!(sub.last_input_error().is_some());
+
+    let stale_seq = sub
+        .send_prompt_action("node-a", "pa-1", PromptAction::approve("prompt-stale"))
+        .expect("enqueue stale");
+    wait_until("stale status", || {
+        status_of(&sub.input_records(), stale_seq) == Some(InputOutcome::PromptStale)
+    });
+
+    send_prompt_and_wait(
+        &sub,
+        &mut mir,
+        PromptAction::approve("prompt-approve-1"),
+        "ACTION-APPROVED",
+    );
+
+    publish_prompt_and_wait(
+        &pub_a,
+        &pty_a,
+        &sub,
+        SyncActivePrompt {
+            prompt_id: "prompt-reject-2".into(),
+            label: "Approve agent action?".into(),
+            approve_bytes: b"printf 'UNUSED-APPROVE\\n'\n".to_vec(),
+            reject_bytes: b"printf 'ACTION-REJECTED\\n'\n".to_vec(),
+        },
+    );
+    send_prompt_and_wait(
+        &sub,
+        &mut mir,
+        PromptAction::reject("prompt-reject-2"),
+        "ACTION-REJECTED",
+    );
+
+    publish_prompt_and_wait(
+        &pub_a,
+        &pty_a,
+        &sub,
+        SyncActivePrompt {
+            prompt_id: "prompt-reply-3".into(),
+            label: "Agent is waiting for your reply".into(),
+            approve_bytes: b"y\r".to_vec(),
+            reject_bytes: b"n\r".to_vec(),
+        },
+    );
+    send_prompt_and_wait(
+        &sub,
+        &mut mir,
+        PromptAction::reply_text("prompt-reply-3", "printf 'REPLY-DELIVERED-UTF8-æøå\\n'"),
+        "REPLY-DELIVERED-UTF8-æøå",
+    );
+    assert!(!term_has(&mut mir, "RAW-DENIED") && !term_has(&mut mir, "RAW-MIRROR-DENIED"));
+
+    verify_full_subscriber_utf8_input(&hub, tmp.path());
+
+    assert!(sub.shutdown(ms(2_000)));
+    pty_a.write_input(b"exit\n");
+    assert!(pub_a.shutdown(ms(2_000)) && pty_a.shutdown_with_timeout(ms(2_000)));
 }
 
 #[test]

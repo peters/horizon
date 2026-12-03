@@ -4,9 +4,9 @@ use alacritty_terminal::term::TermMode;
 use egui::Key;
 use horizon_core::{Panel, PanelKind, ShortcutBinding, ShortcutKey, ShortcutModifiers, SshConnectionStatus};
 
+use super::super::TerminalKeyboardContext;
 use super::super::ime::{prepare_terminal_keyboard_events, store_terminal_ime_enabled, terminal_ime_enabled};
 use crate::app::shortcuts::shortcut_event_matches;
-use crate::clipboard_image::ClipboardImages;
 use crate::input::{self, TerminalInputEvent};
 use crate::primary_selection::PrimarySelection;
 
@@ -17,12 +17,11 @@ pub(crate) fn handle_terminal_keyboard_input(
     ui: &egui::Ui,
     terminal_id: egui::Id,
     panel: &mut Panel,
-    events: &[TerminalInputEvent],
-    primary_selection: &PrimarySelection,
-    clipboard_images: &ClipboardImages,
-    local_ssh_reconnect_enabled: bool,
+    keyboard: &mut TerminalKeyboardContext<'_>,
 ) -> bool {
-    if local_ssh_reconnect_enabled && disconnected_ssh_reconnect_requested(panel.kind, panel.ssh_status(), events) {
+    if keyboard.local_ssh_reconnect_enabled
+        && disconnected_ssh_reconnect_requested(panel.kind, panel.ssh_status(), keyboard.keyboard_events)
+    {
         return true;
     }
 
@@ -31,53 +30,99 @@ pub(crate) fn handle_terminal_keyboard_input(
         return false;
     };
     let mode = terminal.mode();
-    let mut forwarder = KeyboardInputForwarder::default();
-    let mut ime_enabled = terminal_ime_enabled(ui, terminal_id);
-    let events = prepare_terminal_keyboard_events(events, ime_enabled);
+    let ime_enabled = terminal_ime_enabled(ui, terminal_id);
+    let events = prepare_terminal_keyboard_events(keyboard.keyboard_events, ime_enabled);
+    let mut dispatch = KeyboardDispatch {
+        ui,
+        panel_id,
+        terminal,
+        mode,
+        forwarder: KeyboardInputForwarder::default(),
+        ime_enabled,
+        keyboard,
+    };
 
     for event in &events {
+        dispatch.handle_event(event);
+    }
+
+    let emission = dispatch.forwarder.finish();
+    write_or_block(
+        dispatch.terminal,
+        &emission.bytes,
+        dispatch.keyboard.input_blocked,
+        dispatch.keyboard.input_blocked_triggered,
+    );
+
+    store_terminal_ime_enabled(ui, terminal_id, dispatch.ime_enabled);
+
+    false
+}
+
+struct KeyboardDispatch<'a, 'b> {
+    ui: &'a egui::Ui,
+    panel_id: horizon_core::PanelId,
+    terminal: &'a mut horizon_core::Terminal,
+    mode: TermMode,
+    forwarder: KeyboardInputForwarder,
+    ime_enabled: bool,
+    keyboard: &'a mut TerminalKeyboardContext<'b>,
+}
+
+impl KeyboardDispatch<'_, '_> {
+    fn handle_event(&mut self, event: &TerminalInputEvent) {
         match &event.event {
             // A non-empty preedit marks an active composition; an empty
             // preedit means the IME was dismissed.
             egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) => {
-                ime_enabled = !text.is_empty();
+                self.ime_enabled = !text.is_empty();
             }
             egui::Event::Text(text) | egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
                 if matches!(&event.event, egui::Event::Ime(egui::ImeEvent::Commit(_))) {
-                    ime_enabled = false;
+                    self.ime_enabled = false;
                 }
-                let emission = forwarder.on_text(text, mode);
-                if emission.clears_selection {
-                    terminal.clear_selection();
+                let emission = self.forwarder.on_text(text, self.mode);
+                if emission.clears_selection && !self.keyboard.input_blocked {
+                    self.terminal.clear_selection();
                 }
-                if !emission.bytes.is_empty() {
-                    terminal.write_input(&emission.bytes);
-                }
+                self.write_or_block(&emission.bytes);
             }
             egui::Event::Paste(text) => {
-                terminal.clear_selection();
-                let bytes = input::paste_bytes(text, mode, true);
-                terminal.write_input(&bytes);
+                if self.keyboard.input_blocked {
+                    if !text.is_empty() {
+                        *self.keyboard.input_blocked_triggered = true;
+                    }
+                } else {
+                    self.terminal.clear_selection();
+                    let bytes = input::paste_bytes(text, self.mode, true);
+                    self.terminal.write_input(&bytes);
+                }
             }
             // A terminal takes text, so a clipboard image becomes a private PNG
             // file and its path is pasted when the worker has written it.
             egui::Event::PasteImage(image) => {
-                clipboard_images.persist(ui.ctx(), panel_id, image.clone());
+                if self.keyboard.input_blocked {
+                    *self.keyboard.input_blocked_triggered = true;
+                } else {
+                    self.keyboard
+                        .clipboard_images
+                        .persist(self.ui.ctx(), self.panel_id, image.clone());
+                }
             }
             egui::Event::Copy => {
                 if event.is_plain_ctrl_c_copy_command() {
-                    terminal.write_input(&[3]);
-                } else if let Some(text) = take_selection_for_copy(terminal) {
-                    primary_selection.copy(&text);
-                    ui.ctx().copy_text(text);
+                    self.write_or_block(&[3]);
+                } else if let Some(text) = take_selection_for_copy(self.terminal) {
+                    self.keyboard.primary_selection.copy(&text);
+                    self.ui.ctx().copy_text(text);
                 }
             }
             egui::Event::Cut => {
-                if let Some(text) = take_selection_for_copy(terminal) {
-                    primary_selection.copy(&text);
-                    ui.ctx().copy_text(text);
+                if let Some(text) = take_selection_for_copy(self.terminal) {
+                    self.keyboard.primary_selection.copy(&text);
+                    self.ui.ctx().copy_text(text);
                 }
-                terminal.write_input(&[24]);
+                self.write_or_block(&[24]);
             }
             // A clipboard or scrollback chord belongs to the terminal window,
             // not to the program in the PTY. Every press, repeat and release of
@@ -93,43 +138,62 @@ pub(crate) fn handle_terminal_keyboard_input(
             } => {
                 if let Some(command) = input::terminal_local_command(*key, *physical_key, *modifiers) {
                     if *pressed && !*repeat {
-                        run_terminal_local_command(ui, terminal, primary_selection, command);
+                        run_terminal_local_command(
+                            self.ui,
+                            self.terminal,
+                            self.keyboard.primary_selection,
+                            command,
+                            self.keyboard.input_blocked,
+                            self.keyboard.input_blocked_triggered,
+                        );
                     }
                 } else {
-                    let emission = forwarder.on_key(event, mode);
-                    if !emission.bytes.is_empty() {
-                        terminal.write_input(&emission.bytes);
-                    }
+                    let emission = self.forwarder.on_key(event, self.mode);
+                    self.write_or_block(&emission.bytes);
                 }
             }
             _ => {
                 if let Some((functional_key, pressed, repeat, modifiers, extra_modifiers)) =
                     event.standalone_functional_key()
                 {
-                    let emission = forwarder.on_standalone_functional_key(
+                    let emission = self.forwarder.on_standalone_functional_key(
                         functional_key,
                         pressed,
                         repeat,
                         modifiers,
                         extra_modifiers,
-                        mode,
+                        self.mode,
                     );
-                    if !emission.bytes.is_empty() {
-                        terminal.write_input(&emission.bytes);
-                    }
+                    self.write_or_block(&emission.bytes);
                 }
             }
         }
     }
 
-    let emission = forwarder.finish();
-    if !emission.bytes.is_empty() {
-        terminal.write_input(&emission.bytes);
+    fn write_or_block(&mut self, bytes: &[u8]) {
+        write_or_block(
+            self.terminal,
+            bytes,
+            self.keyboard.input_blocked,
+            self.keyboard.input_blocked_triggered,
+        );
     }
+}
 
-    store_terminal_ime_enabled(ui, terminal_id, ime_enabled);
-
-    false
+fn write_or_block(
+    terminal: &mut horizon_core::Terminal,
+    bytes: &[u8],
+    input_blocked: bool,
+    input_blocked_triggered: &mut bool,
+) {
+    if bytes.is_empty() {
+        return;
+    }
+    if input_blocked {
+        *input_blocked_triggered = true;
+    } else {
+        terminal.write_input(bytes);
+    }
 }
 
 /// Run a chord that the terminal window owns. Nothing here reaches the PTY.
@@ -138,6 +202,8 @@ fn run_terminal_local_command(
     terminal: &mut horizon_core::Terminal,
     primary_selection: &PrimarySelection,
     command: input::TerminalLocalCommand,
+    input_blocked: bool,
+    input_blocked_triggered: &mut bool,
 ) {
     match command {
         input::TerminalLocalCommand::Copy => {
@@ -150,7 +216,11 @@ fn run_terminal_local_command(
         // and the image arrive on the same events as the toolkit's own paste
         // chord. Applied clipboard images reach the terminal as a file path.
         input::TerminalLocalCommand::Paste => {
-            super::super::clipboard_paste::request(ui.ctx());
+            if input_blocked {
+                *input_blocked_triggered = true;
+            } else {
+                super::super::clipboard_paste::request(ui.ctx());
+            }
         }
         input::TerminalLocalCommand::ScrollLines(lines) => terminal.scroll_scrollback_by(lines),
         input::TerminalLocalCommand::ScrollPage(pages) => {
@@ -924,5 +994,83 @@ mod tests {
         ];
 
         assert_eq!(forward_bytes(&events, mirror_mode), "æøå ÆØÅ → 日本語 한글".as_bytes());
+    }
+
+    #[test]
+    fn blocked_terminal_input_stops_text_and_paste_while_keeping_scrollback_commands() {
+        use std::sync::{Arc, Mutex};
+
+        use super::{Panel, PanelKind, PrimarySelection, TerminalKeyboardContext, handle_terminal_keyboard_input};
+        use crate::clipboard_image::ClipboardImages;
+        use crate::test_egui::DiscardTextures;
+        use horizon_core::sync::{SyncLineLogBatch, SyncPanelMirrorState};
+        use horizon_core::{PanelContent, PanelId, Terminal, WorkspaceId};
+
+        let sent = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let sent_sink = Arc::clone(&sent);
+        let (term, handle) = Terminal::spawn_synced_mirror(5, 40, 1_000);
+        handle.set_input_sink(Some(Arc::new(move |bytes: &[u8]| {
+            sent_sink.lock().expect("sent lock").push(bytes.to_vec());
+        })));
+        let mut state = SyncPanelMirrorState::new("home", "p1");
+        let lines: Vec<String> = (1..=30).map(|idx| format!("line-{idx:02}")).collect();
+        let _ = state.apply_line_log_batch(&SyncLineLogBatch {
+            node_id: "home".to_owned(),
+            panel_id: "p1".to_owned(),
+            epoch: 1,
+            base_line_no: 0,
+            start_line_no: 0,
+            lines,
+        });
+        assert!(handle.apply_mirror_state(&state));
+        let mut panel = Panel::from_content(
+            PanelId(9),
+            WorkspaceId(1),
+            PanelKind::Shell,
+            PanelContent::Terminal(term),
+        );
+
+        let ctx = egui::Context::default();
+        let primary_selection = PrimarySelection::default();
+        let clipboard_images = ClipboardImages::new();
+        let events = [
+            text_event("ls"),
+            TerminalInputEvent {
+                event: Event::Paste("echo hi".to_owned()),
+                key_without_modifiers_text: None,
+                observed_key: None,
+            },
+            key_event(Key::PageUp, Some(Key::PageUp), None, true, false, Modifiers::SHIFT),
+        ];
+
+        let mut blocked_triggered = false;
+        let _ = ctx
+            .run_ui(egui::RawInput::default(), |ui| {
+                let mut reconnect_requested = false;
+                let mut keyboard = TerminalKeyboardContext {
+                    keyboard_events: &events,
+                    primary_selection: &primary_selection,
+                    clipboard_images: &clipboard_images,
+                    local_ssh_reconnect_enabled: false,
+                    reconnect_requested: &mut reconnect_requested,
+                    input_blocked: true,
+                    input_blocked_triggered: &mut blocked_triggered,
+                };
+                handle_terminal_keyboard_input(ui, egui::Id::unique("blocked-mirror"), &mut panel, &mut keyboard);
+            })
+            .discard_textures();
+
+        assert!(
+            blocked_triggered,
+            "typing or pasting into a blocked mirror must flag the notice"
+        );
+        assert!(
+            sent.lock().expect("sent lock").is_empty(),
+            "blocked mirror must not forward raw terminal bytes"
+        );
+        assert!(
+            panel.terminal().expect("mirror terminal").scrollback() > 0,
+            "Shift+PageUp scrollback must still work when terminal input is blocked"
+        );
     }
 }

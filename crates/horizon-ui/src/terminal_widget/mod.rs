@@ -41,6 +41,10 @@ pub struct TerminalKeyboardContext<'a> {
     pub clipboard_images: &'a super::clipboard_image::ClipboardImages,
     pub local_ssh_reconnect_enabled: bool,
     pub reconnect_requested: &'a mut bool,
+    /// Blocks terminal input writes while still allowing scrollback and local selection.
+    pub input_blocked: bool,
+    /// Set to `true` when blocked keyboard or paste input was attempted this frame.
+    pub input_blocked_triggered: &'a mut bool,
 }
 
 impl<'a> TerminalView<'a> {
@@ -70,7 +74,7 @@ impl<'a> TerminalView<'a> {
         is_active_panel: bool,
         interactive: bool,
         selection_drag: &mut TerminalSelectionDragState,
-        keyboard: TerminalKeyboardContext<'_>,
+        mut keyboard: TerminalKeyboardContext<'_>,
     ) -> bool {
         clipboard_paste::keep_frames(ui.ctx());
         let available = ui.available_size();
@@ -95,6 +99,8 @@ impl<'a> TerminalView<'a> {
                     visible_cols,
                     primary_selection: keyboard.primary_selection,
                     selection_drag,
+                    input_blocked: keyboard.input_blocked,
+                    input_blocked_triggered: keyboard.input_blocked_triggered,
                 },
             );
         }
@@ -175,15 +181,9 @@ impl<'a> TerminalView<'a> {
         }
 
         if interactive && has_terminal_focus {
-            *keyboard.reconnect_requested |= handle_terminal_keyboard_input(
-                ui,
-                interaction.body.id,
-                self.panel,
-                keyboard.keyboard_events,
-                keyboard.primary_selection,
-                keyboard.clipboard_images,
-                keyboard.local_ssh_reconnect_enabled,
-            );
+            let reconnect_requested =
+                handle_terminal_keyboard_input(ui, interaction.body.id, self.panel, &mut keyboard);
+            *keyboard.reconnect_requested |= reconnect_requested;
         }
 
         interaction.body.clicked()
