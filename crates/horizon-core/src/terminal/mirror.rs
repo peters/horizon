@@ -228,6 +228,7 @@ impl Terminal {
             term,
             event_sender: None,
             sync_mirror: Some(handle.clone()),
+            pending_start_input: None,
             event_rx,
             event_loop_handle: None,
             child_pid: None,

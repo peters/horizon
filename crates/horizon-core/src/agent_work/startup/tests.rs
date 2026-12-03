@@ -539,3 +539,50 @@ fn missing_identity_keeps_an_opted_in_panel_visible_for_review() {
     assert_eq!(plan.state.pending(), Some(AskReason::MissingEvidence));
     assert!(plan.seed.is_none());
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn shared_restore_budget_consumes_across_background_threads_until_exhausted() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let shared = Arc::new(AtomicUsize::new(1));
+    let mut first = Fixture::new();
+    first.seal();
+    let mut second = Fixture::new();
+    second.seal();
+
+    let first_budget = Arc::clone(&shared);
+    let first_decision = std::thread::spawn(move || {
+        RestoreBudget::with_shared(Some(&first_budget), || {
+            let (decision, seed) = first.inspect();
+            assert_eq!(decision, RestartDecision::Resume);
+            let mut plan = StartupPlan {
+                owner: None,
+                state: WorkContinuation::default(),
+                seed,
+            };
+            let mut args = vec!["-ic".into(), "claude --resume session".into()];
+            plan.seed_if_attached(true, &mut args);
+            decision
+        })
+    })
+    .join()
+    .expect("first worker");
+
+    assert_eq!(first_decision, RestartDecision::Resume);
+    assert_eq!(shared.load(Ordering::Acquire), 0, "first resume should consume budget");
+
+    let second_budget = Arc::clone(&shared);
+    let second_decision =
+        std::thread::spawn(move || RestoreBudget::with_shared(Some(&second_budget), || second.inspect().0))
+            .join()
+            .expect("second worker");
+
+    assert_eq!(
+        second_decision,
+        RestartDecision::Ask(AskReason::BatchLimit),
+        "second restored panel must not resume once shared budget is exhausted"
+    );
+    assert_eq!(shared.load(Ordering::Acquire), 0);
+}

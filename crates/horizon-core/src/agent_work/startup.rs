@@ -1,7 +1,8 @@
 use std::cell::Cell;
 use std::fmt::Write as _;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::PanelKind;
 use crate::horizon_home::HorizonHome;
@@ -34,6 +35,25 @@ pub(crate) struct RestoreBudget(usize);
 impl RestoreBudget {
     pub(crate) fn new(limit: usize) -> Self {
         Self(REMAINING.replace(limit))
+    }
+
+    /// Runs `work` with this thread's restore budget seeded from `shared`, then
+    /// subtracts any consumed resumes from `shared` before restoring the
+    /// thread-local budget. Used when restored panels start on a worker thread.
+    pub(crate) fn with_shared<T>(shared: Option<&Arc<AtomicUsize>>, work: impl FnOnce() -> T) -> T {
+        let Some(shared) = shared else {
+            return work();
+        };
+        let available = shared.load(Ordering::Acquire);
+        let _guard = Self::new(available);
+        let result = work();
+        let consumed = available.saturating_sub(REMAINING.get());
+        if consumed > 0 {
+            let _ = shared.try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                Some(current.saturating_sub(consumed))
+            });
+        }
+        result
     }
 }
 

@@ -416,6 +416,7 @@ impl HorizonApp {
         let _ = self.auto_save_runtime_state();
         self.finish_session_switch();
         self.reset_native_file_input();
+        self.panel_starts.clear();
         self.browser_create_host.io.replace_board();
         self.attention.reset_board();
         self.board = Board::new();
@@ -439,6 +440,7 @@ impl HorizonApp {
     }
 
     fn finish_session_switch(&mut self) {
+        self.panel_starts.clear();
         self.release_active_session_lease();
         self.active_session = None;
         self.transcript_root = None;

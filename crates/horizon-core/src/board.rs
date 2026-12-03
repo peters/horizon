@@ -115,6 +115,9 @@ pub struct Board {
     hidden_for_disposal: HashSet<PanelId>,
     pub focused: Option<PanelId>,
     pub active_workspace: Option<WorkspaceId>,
+    /// Panels created via [`Self::create_panel_waiting`] whose preparation and
+    /// PTY spawn have not yet been handed off to the coordination worker.
+    pending_starts: Vec<crate::panel::StartRequest>,
     /// Window wake callback shared with every terminal panel on the board.
     output_wake: Option<OutputWake>,
     next_panel_id: u64,
@@ -152,6 +155,7 @@ impl Board {
             hidden_for_disposal: HashSet::new(),
             focused: None,
             active_workspace: None,
+            pending_starts: Vec::new(),
             output_wake: None,
             next_panel_id: 1,
             next_workspace_id: 1,
@@ -185,6 +189,34 @@ impl Board {
         Self::from_runtime_state_with_resume_limit(state, transcript_root, crate::agent_work::configured_resume_limit())
     }
 
+    /// Build a board from a persisted runtime state snapshot and optional transcript
+    /// root, deferring terminal/agent preparation and PTY spawning to a worker.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the runtime state cannot be restored.
+    pub fn from_runtime_state_waiting(state: &RuntimeState, transcript_root: Option<&Path>) -> Result<Self> {
+        Self::from_runtime_state_waiting_with_resume_limit(
+            state,
+            transcript_root,
+            crate::agent_work::configured_resume_limit(),
+        )
+    }
+
+    /// Build a waiting board from a persisted runtime state snapshot with an
+    /// explicit unattended work-resume budget shared across its background starts.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the runtime state cannot be restored.
+    pub fn from_runtime_state_waiting_with_resume_limit(
+        state: &RuntimeState,
+        transcript_root: Option<&Path>,
+        maximum: usize,
+    ) -> Result<Self> {
+        Self::restore_runtime_state(state, transcript_root, maximum, true)
+    }
+
     /// Restore with a maximum number of unattended work continuations.
     /// A zero limit asks for confirmation for every otherwise eligible panel.
     ///
@@ -195,8 +227,18 @@ impl Board {
         transcript_root: Option<&Path>,
         maximum: usize,
     ) -> Result<Self> {
+        Self::restore_runtime_state(state, transcript_root, maximum, false)
+    }
+
+    fn restore_runtime_state(
+        state: &RuntimeState,
+        transcript_root: Option<&Path>,
+        maximum: usize,
+        waiting: bool,
+    ) -> Result<Self> {
         state.validate_remote_references()?;
         let _budget = crate::agent_work::RestoreBudget::new(maximum);
+        let shared_budget = waiting.then(|| Arc::new(AtomicUsize::new(maximum)));
         let mut board = Self::new();
 
         for workspace_state in &state.workspaces {
@@ -209,7 +251,12 @@ impl Board {
                     })?;
                     continue;
                 }
-                if let Err(error) = board.create_panel(options, ws_id) {
+                let created = if waiting {
+                    board.create_panel_waiting(options, ws_id)
+                } else {
+                    board.create_panel(options, ws_id)
+                };
+                if let Err(error) = created {
                     board.handle_panel_restore_failure(
                         &workspace_state.name,
                         panel_state,
@@ -222,6 +269,11 @@ impl Board {
             }
             if let Some(workspace) = board.workspace_mut(ws_id) {
                 workspace.layout = workspace_state.layout;
+            }
+        }
+        if let Some(shared_budget) = shared_budget {
+            for pending in &mut board.pending_starts {
+                pending.restore_budget = Some(Arc::clone(&shared_budget));
             }
         }
 
@@ -494,6 +546,7 @@ impl Board {
                 "Reconnect the cloud to attach to its existing remote session".into(),
             ));
         }
+        self.pending_starts.retain(|pending| pending.id != id);
         let panel = self
             .panels
             .iter_mut()

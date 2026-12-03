@@ -114,6 +114,7 @@ impl HorizonApp {
                     f32_hash_bits(p.layout.size[1]),
                 )
                     .hash(&mut h);
+                (p.is_starting(), p.launched_at_millis).hash(&mut h);
                 let (att, since_ms) = self.panel_attention_and_since(p);
                 let cause = self.attention.board().needs_you_cause(&p.local_id);
                 (std::mem::discriminant(&att), since_ms, cause).hash(&mut h);
@@ -226,5 +227,13 @@ impl HorizonApp {
             panels,
             machines,
         })
+    }
+}
+
+impl super::SyncController {
+    /// Forces the next sync tick to republish the node catalog (for example
+    /// after an async panel start or restart swaps in a new `Terminal` handle).
+    pub(in crate::app) fn invalidate_catalog(&mut self) {
+        self.cursors.1 = None;
     }
 }

@@ -144,9 +144,9 @@ impl Panel {
         let Some(terminal) = self.content.terminal_mut() else {
             return Ok(());
         };
-
         let rows = terminal.rows();
         let cols = terminal.cols();
+        self.starting = false;
 
         if let Some(failure) = self.working_directory_failure() {
             self.show_working_directory_failure(&failure)?;

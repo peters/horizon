@@ -100,6 +100,7 @@ impl HorizonApp {
 
         let sync_activity = self.poll_sync(ctx, had_panel_output);
         self.apply_panel_transitions(ctx);
+        self.queue_panel_starts();
         self.normalize_workspace_state(ctx);
         self.apply_pending_workspace_changes();
         self.poll_machine_watch(ctx);
@@ -122,6 +123,7 @@ impl HorizonApp {
             || host_activity
             || pickup_activity
             || self.settings_io.is_busy()
+            || self.panel_starts.has_waiting()
             || self.browser_create_host.io.busy()
             || !self.browser_create_host.pending.is_empty()
             || !self.browser_create_host.pending_closes.is_empty()

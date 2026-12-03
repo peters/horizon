@@ -1,10 +1,12 @@
 mod device;
+mod start;
 mod terminal;
 
-use terminal::spawn_terminal;
-pub(super) use terminal::{Placeholder, placeholder_panel, placeholder_terminal};
+pub use start::{PanelStart, StartRequest, prepare_panel_start};
+pub(super) use terminal::{Placeholder, apply_panel_start, fail_panel_start, placeholder_panel, placeholder_terminal};
 #[cfg(test)]
 use terminal::{disconnected_snapshot_launch_command, prepare_transcript_restore};
+use terminal::{spawn_terminal, waiting_terminal_panel};
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -132,6 +134,7 @@ impl StaticPanelSeed {
             ssh_connected_at_millis: None,
             ssh_exit_recorded: false,
             ssh_end: None,
+            starting: false,
         }
     }
 }
@@ -181,7 +184,20 @@ fn unusable_working_directory(path: &Path, reason: &str) -> UnusableWorkingDirec
     }
 }
 
-pub(super) fn spawn_panel(id: PanelId, workspace_id: WorkspaceId, mut opts: PanelOptions) -> Result<Panel> {
+pub(super) fn spawn_panel(id: PanelId, workspace_id: WorkspaceId, opts: PanelOptions) -> Result<Panel> {
+    spawn_panel_inner(id, workspace_id, opts, false)
+}
+
+pub(super) fn spawn_waiting_panel(id: PanelId, workspace_id: WorkspaceId, opts: PanelOptions) -> Result<Panel> {
+    spawn_panel_inner(id, workspace_id, opts, true)
+}
+
+fn spawn_panel_inner(
+    id: PanelId,
+    workspace_id: WorkspaceId,
+    mut opts: PanelOptions,
+    wait_for_start: bool,
+) -> Result<Panel> {
     if opts.remote_workspace.is_some() {
         return placeholder_panel(
             id,
@@ -233,6 +249,7 @@ pub(super) fn spawn_panel(id: PanelId, workspace_id: WorkspaceId, mut opts: Pane
             let seed = StaticPanelSeed::from_options(id, workspace_id, local_id, &mut opts);
             spawn_browser(seed, command, browser_config, remote)
         }
+        _ if wait_for_start => Ok(waiting_terminal_panel(id, workspace_id, local_id, opts)),
         _ => spawn_terminal(id, workspace_id, local_id, opts),
     }
 }
