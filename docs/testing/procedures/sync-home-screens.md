@@ -65,11 +65,11 @@ relaunch persistence.
 
 ## 6. Tasks
 
-### 6.1 SYNC-HOME-BASE — Default flag-off baseline (`guided_setup = false`)
+### 6.1 SYNC-HOME-BASE — Opt-out baseline (`HORIZON_SYNC_GUIDED_SETUP=0`)
 
 1. Start `target/debug/horizon --ephemeral --config "$BASE_HOME/config.yaml"`
-   on the isolated desktop with `HORIZON_HOME="$BASE_HOME"` and no
-   `HORIZON_SYNC_GUIDED_SETUP`.
+   on the isolated desktop with `HORIZON_HOME="$BASE_HOME"` and
+   `HORIZON_SYNC_GUIDED_SETUP=0`.
 
    Result: Horizon opens with **Sync** in the toolbar and writes no `sync-*`
    file in `$BASE_HOME`.
@@ -88,8 +88,8 @@ relaunch persistence.
 ### 6.2 SYNC-HOME-H1 — Guided H1 visual check, Advanced/Back, Connect, and Esc
 
 1. Start `target/debug/horizon --ephemeral --config "$GUIDED_HOME/config.yaml"`
-   on the isolated desktop with `HORIZON_HOME="$GUIDED_HOME"` and
-   `HORIZON_SYNC_GUIDED_SETUP=1`.
+   on the isolated desktop with `HORIZON_HOME="$GUIDED_HOME"` and default
+   settings (no `HORIZON_SYNC_GUIDED_SETUP` override).
 
    Result: Horizon opens with **Sync** in the toolbar and writes no `sync-*`
    file in `$GUIDED_HOME`.

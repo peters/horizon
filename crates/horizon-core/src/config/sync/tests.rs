@@ -605,19 +605,19 @@ fn per_home_token_files_enforce_0600_isolate_homes_and_reject_traversal_or_symli
 #[test]
 fn legacy_separate_hub_yaml_upgrade_and_guided_flag_round_trip() {
     let fresh = Config::default();
-    assert!(!fresh.sync.guided_setup && !fresh.sync.effective_guided_setup());
+    assert!(fresh.sync.guided_setup && fresh.sync.effective_guided_setup());
     assert_eq!(fresh.sync.mode, SyncMode::Off);
     assert!(!fresh.sync.is_advanced_hub_configured());
     assert!(!fresh.sync.is_configured());
     assert!(fresh.sync.effective_hub_url().is_empty());
 
-    let mut guided_cfg = Config::default();
-    guided_cfg.sync.guided_setup = true;
-    assert_ne!(guided_cfg.sync.fingerprint(), fresh.sync.fingerprint());
-    let guided_yaml = guided_cfg.to_yaml().expect("guided yaml");
-    assert!(guided_yaml.contains("guided_setup: true"));
-    let guided_rt = Config::from_yaml(&guided_yaml).expect("parse guided yaml");
-    assert!(guided_rt.sync.guided_setup && guided_rt.sync.effective_guided_setup());
+    let mut opt_out_cfg = Config::default();
+    opt_out_cfg.sync.guided_setup = false;
+    assert_ne!(opt_out_cfg.sync.fingerprint(), fresh.sync.fingerprint());
+    let opt_out_yaml = opt_out_cfg.to_yaml().expect("opt-out yaml");
+    assert!(opt_out_yaml.contains("guided_setup: false"));
+    let opt_out_rt = Config::from_yaml(&opt_out_yaml).expect("parse opt-out yaml");
+    assert!(!opt_out_rt.sync.guided_setup && !opt_out_rt.sync.effective_guided_setup());
 
     let home_alias_yaml = "\
 version: 14
@@ -662,7 +662,7 @@ sync:
     );
     assert_eq!(from_yaml.sync.effective_role(), SyncRole::ViewAndApprove);
     assert_eq!(from_yaml.sync.display_name, "Road Laptop");
-    assert!(!from_yaml.sync.guided_setup);
+    assert!(from_yaml.sync.guided_setup);
     let exported_yaml = from_yaml.to_yaml().expect("export yaml");
     assert!(!exported_yaml.contains("guided_setup:"));
     assert!(!exported_yaml.contains("mode:"));
@@ -720,13 +720,13 @@ fn legacy_separate_hub_sqlite_store_upgrade_and_saved_homes_round_trip() {
     assert_eq!(loaded.sync.effective_hub_url(), "ws://100.64.0.60:8787/sync");
     assert_eq!(loaded.sync.effective_role(), SyncRole::ViewAndApprove);
     assert_eq!(loaded.sync.display_name, "Office Mac");
-    assert!(!loaded.sync.guided_setup);
+    assert!(loaded.sync.guided_setup);
 
-    let mut guided_cfg = Config::default();
-    guided_cfg.sync.guided_setup = true;
-    store.save(&guided_cfg, None).expect("save guided store");
-    let loaded_guided = store.load().expect("load guided sqlite").expect("present").config;
-    assert!(loaded_guided.sync.guided_setup);
+    let mut opt_out_cfg = Config::default();
+    opt_out_cfg.sync.guided_setup = false;
+    store.save(&opt_out_cfg, None).expect("save opt-out store");
+    let loaded_opt_out = store.load().expect("load opt-out sqlite").expect("present").config;
+    assert!(!loaded_opt_out.sync.guided_setup);
 
     let mut away_cfg = Config::default();
     away_cfg

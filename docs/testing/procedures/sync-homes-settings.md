@@ -107,14 +107,15 @@ hub stays valid after the update. This procedure covers requirements `SYNC-40`,
    cargo test -p horizon-ui app_popover_route_input_reflects_guided_setup_mode_homes_and_legacy_hub -- --nocapture
    ```
 
-   Result: `guided_setup: false` keeps `SyncPopoverRoute::Advanced` by default.
-   When `guided_setup` is `true`, `SyncMode::Home`, saved homes, and separate-hub
-   setups select their expected routes.
+   Result: Default `guided_setup: true` routes fresh installs to `ChooseRole`,
+   routes existing separate-hub configs (`hub_url` set) to `Advanced`, and
+   routes `SyncMode::Home` and saved homes to `Home` and `ConnectedAway`.
+   Explicit `guided_setup: false` forces `SyncPopoverRoute::Advanced`.
 
 ## 7. Pass criteria
 
 - Tasks `HOMES-01` through `HOMES-04` pass with exit code `0`.
-- Default `SyncConfig` reports `guided_setup == false`, `is_configured() == false`,
+- Default `SyncConfig` reports `guided_setup == true`, `is_configured() == false`,
   and an empty `effective_hub_url()`.
 - Per-home file operations reject invalid `home_id` values and keep legacy
   credential files unchanged.

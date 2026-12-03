@@ -170,7 +170,7 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
 - **Sync UI keeps idle sessions zero-overhead, keeps token files private, keeps I/O off the UI thread, and isolates transient mirrors.**
   `SyncConfig` defaults to `enabled: true` (`HORIZON_SYNC_V2` and
   `HORIZON_SYNC_ENABLED` override in isolated or disabled runs),
-  `guided_setup: false` (`HORIZON_SYNC_GUIDED_SETUP` override), and
+  `guided_setup: true` (`HORIZON_SYNC_GUIDED_SETUP` override), and
   `mode: SyncMode::Off` with an empty `hub_url`, an empty `homes` list, and
   `active_home_id: None` (`is_configured() == false`); while `effective_hub_url()`
   is empty and no sync runtime is active, `HorizonApp::poll_sync` spawns zero

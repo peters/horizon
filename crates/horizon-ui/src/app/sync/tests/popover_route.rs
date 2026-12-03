@@ -102,7 +102,7 @@ fn idle_popover_renders_without_spawning_sync_threads_or_writing_sync_files() {
 
     assert_eq!(
         resolve_popover_route(app.sync_popover_route_input()),
-        SyncPopoverRoute::Advanced
+        SyncPopoverRoute::ChooseRole
     );
 
     app.sync.flags[3] = true;
@@ -156,7 +156,13 @@ fn idle_popover_renders_without_spawning_sync_threads_or_writing_sync_files() {
 #[test]
 fn app_popover_route_input_reflects_guided_setup_mode_homes_and_legacy_hub() {
     let (_tmp, mut app) = test_app();
-    assert!(!app.template_config.sync.guided_setup);
+    assert!(app.template_config.sync.guided_setup);
+    assert_eq!(
+        resolve_popover_route(app.sync_popover_route_input()),
+        SyncPopoverRoute::ChooseRole
+    );
+
+    app.template_config.sync.guided_setup = false;
     assert_eq!(
         resolve_popover_route(app.sync_popover_route_input()),
         SyncPopoverRoute::Advanced

@@ -1,0 +1,202 @@
+---
+procedure: device-sync-setup
+feature: Device Sync guided setup, cross-machine Tailscale pairing, headless home, and upgrade continuity
+platforms: [linux, macos]
+cost: none
+destructive: no
+secrets: none
+owner: peters
+---
+
+# Device Sync guided setup test procedure
+
+## 1. Purpose
+
+This procedure checks the complete **Device Sync** guided setup flow with
+`SyncConfig::guided_setup` enabled by default (`SYNC-43` through `SYNC-53`).
+It covers zero-idle startup, three-step Linux-to-Linux and macOS-to-Linux
+Tailscale pairing with zero terminal commands, headless `horizon home` CLI and
+user-service operation, all `A4` status states, immediate **Revoke** and
+**Stop being home**, and separate-hub upgrade continuity (`SYNC-53`).
+
+## 2. Applicability
+
+- Candidate: builds that enable `SyncConfig::guided_setup = true` by default
+  or modify guided Device Sync setup, `SyncHomeService`, `horizon home`,
+  `away_ctrl`, `home_ctrl`, or `SyncConfig` upgrade routing.
+- Platforms: Linux (x86_64) and macOS (ARM64).
+- Out of scope: non-tailnet internet relays and OS URL-scheme registration.
+
+## 3. Safety
+
+> **CAUTION:** USE ISOLATED `HORIZON_HOME` DIRECTORIES AND SYNTHETIC WORKSPACES
+> FOR EVERY TEST RUN. Never modify `~/.horizon` or real operator sessions, and
+> stop every temporary user service before cleanup.
+
+## 4. Equipment and preconditions
+
+- Candidate `horizon` binary built from the same candidate commit on each test
+  machine (Linux x86_64 and macOS ARM64), with SHA-256 hashes recorded.
+- Two Linux computers and one macOS computer connected to the same tailnet with
+  `tailscale status --json` reporting `BackendState == "Running"`.
+- Isolated desktop fixture (`Xvfb` + `openbox`) for synthetic PR GIF capture.
+- Separate temporary `HORIZON_HOME` directories (`chmod 700`) on each machine.
+
+## 5. Setup
+
+1. Build `target/debug/horizon` on each test machine and record its SHA-256
+   hash.
+
+   ```bash
+   cargo build --bin horizon
+   sha256sum target/debug/horizon
+   ```
+
+   Result: Each candidate binary builds cleanly and its hash is recorded.
+
+2. Create a private `HORIZON_HOME` directory (`chmod 700`) with a synthetic
+   `config.yaml` on each test machine.
+
+   Result: No `sync-*` database or token file exists in any private home.
+
+## 6. Tasks
+
+### 6.1 SETUP-01 — Default guided setup, zero-idle startup, and opt-out
+
+1. Launch `target/debug/horizon --ephemeral` with a fresh private
+   `HORIZON_HOME` and no `HORIZON_SYNC_GUIDED_SETUP` environment variable.
+
+   Result: The toolbar shows **Sync** with a muted dot. Horizon spawns zero
+   `horizon-sync-*` threads and writes zero `sync-*` files.
+
+2. Click **Sync** in the toolbar.
+
+   Result: Screen `H1` (**Device Sync**, **Not set up**, **Make this the
+   home**, **Connect to a home**, **Advanced setup**) opens directly by default.
+   Clicking **Advanced setup** opens the separate-hub form with **← Back**, and
+   setting `HORIZON_SYNC_GUIDED_SETUP=0` opens the separate-hub form directly.
+
+### 6.2 SETUP-02 — Two Linux computers in one tailnet (three guided steps)
+
+1. On the home Linux machine, click **Sync** -> **Make this the home**.
+
+   Result: The toolbar switches to **Home**, `H2` shows the computer's tailnet
+   name, address, **Tailscale** pill, **Full access** / **View & approve**
+   switch, and an eight-character single-use pairing code with 10-minute
+   countdown.
+
+2. Verify listener scope on the home machine (`ss -ltnp` or `lsof -iTCP -sTCP:LISTEN`).
+
+   Result: The in-process hub listens only on `127.0.0.1` and the computer's
+   tailnet address, never on `0.0.0.0` or `::` (`SYNC-52`).
+
+3. On the away Linux machine, click **Sync** -> **Connect to a home**, confirm
+   the home appears under **Home** via tailnet discovery, enter the
+   eight-character code (or paste the `horizon://pair` link), and click
+   **Pair & Connect**.
+
+   Result: The away window mirrors the home board live over Tailscale, shows
+   the home name in the toolbar (`A2`), and lets a **Full access** device run
+   terminal input and remote board actions with zero terminal setup commands.
+
+### 6.3 SETUP-03 — Cross-platform macOS and Linux pairing (both directions)
+
+1. Repeat Task `6.2` with macOS ARM64 as the home and Linux x86_64 as the away
+   device (including a **View & approve** pairing code).
+
+   Result: Linux discovers and pairs with the macOS home, mirrors its board,
+   adopts **View & approve** automatically, and persists `<home>` token and
+   cache files separately.
+
+2. Repeat Task `6.2` with Linux x86_64 as the home and macOS ARM64 as the away
+   device.
+
+   Result: macOS discovers and pairs with the Linux home, mirrors its board,
+   and reconnects cleanly after relaunch with the same private `HORIZON_HOME`.
+
+### 6.4 SETUP-04 — Headless `horizon home` CLI and user-service operation
+
+1. On a Linux node with no GUI display, run `horizon home` in an isolated
+   `HORIZON_HOME`.
+
+   ```bash
+   HORIZON_HOME="$HOME_DIR" target/debug/horizon home --port 19110
+   ```
+
+   Result: `horizon home` prints the tailnet address, an eight-character code,
+   and a `horizon://pair` link (`SYNC-51`). On systemd Linux, it installs and
+   starts a per-instance user service; if no user bus is present, `--no-service`
+   runs cleanly in the background.
+
+2. Run `horizon home code --view-and-approve`, pair an away device over
+   Tailscale, run `horizon home devices`, revoke the device with
+   `horizon home revoke <device>`, and stop the home with `horizon home stop`.
+
+   Result: Each subcommand succeeds, **revoke** disconnects the away device at
+   once, and **stop** stops the daemon and removes the test user service cleanly.
+
+### 6.5 SETUP-05 — All A4 control states, Revoke, and Stop being home
+
+1. Exercise wrong code (`Sync · Error` + refused-code copy), revoked device
+   (`Sync · Error` + removed-device copy), unreachable home (`Cannot reach
+   <home>` + **Retry**), offline home (`<home> · Offline` with cached board
+   retained), and Tailscale-off home banner (`SYNC-50`).
+
+   Result: Every state renders the expected toolbar dot, label, popover pill,
+   and banner.
+
+2. From `H3` on the home, click **Revoke** on a live away device, then click
+   **Stop being home** -> **Stop home**.
+
+   Result: **Revoke** disconnects the chosen away device immediately.
+   **Stop home** disconnects all online devices, returns `H3` to `H1`, and keeps
+   paired records in `sync-home.sqlite` (`SYNC-46`).
+
+### 6.6 SETUP-06 — Separate-hub upgrade continuity (`SYNC-53`)
+
+1. Populate a private `HORIZON_HOME` with a legacy separate-hub `settings.sqlite`
+   row (`hub_url` set, no `mode`, `homes`, or `guided_setup` keys) and a `0600`
+   `sync-bearer-token` file against a running standalone `horizon-hub`.
+
+2. Start `target/debug/horizon` with default settings (no
+   `HORIZON_SYNC_GUIDED_SETUP` override).
+
+   Result: Horizon loads `guided_setup == true`, keeps `mode == SyncMode::Off`
+   with `is_advanced_hub_configured() == true`, connects to the separate hub
+   automatically using `sync-bearer-token`, and opens **Advanced setup** when
+   **Sync** is clicked, with zero user action.
+
+### 6.7 SETUP-07 — Automated workspace verification
+
+1. Run the sync unit, integration, and UI suites across all sync crates:
+
+   ```bash
+   cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync
+   ```
+
+   Result: Every sync test passes, including default `guided_setup == true`
+   routing, separate-hub SQLite/YAML upgrade continuity, `H1`/`H2`/`H3`,
+   `A1`/`A2`/`A3`/`A4`, `horizon home` CLI/service tests, and `SYNC-01..42`.
+
+## 7. Pass criteria
+
+- Tasks `6.1` through `6.7` pass with zero errors and zero regressions across
+  `SYNC-01` through `SYNC-53`.
+- Blocking and strict Clippy tiers and `./scripts/check-maintainability.sh`
+  pass on the candidate commit.
+
+## 8. Cleanup
+
+1. Stop all temporary `horizon home` daemons, user services, Horizon windows,
+   and `Xvfb`/`openbox` processes, and remove every temporary `HORIZON_HOME`
+   directory on every test machine.
+
+   Result: No test process, temporary service unit, or temporary sync database
+   remains on any host.
+
+## 9. Record of results
+
+Put the candidate binary SHA-256 hash, automated test summary, cross-machine
+verification summary (without private host names, tailnet names, IP addresses,
+or local paths), and isolated synthetic desktop PR GIF at the top of the pull
+request body.
