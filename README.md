@@ -30,6 +30,7 @@
   <a href="#install">Install</a> ·
   <a href="#keyboard-and-mouse">Shortcuts</a> ·
   <a href="#configuration">Config</a> ·
+  <a href="#device-sync">Device Sync</a> ·
   <a href="#browse-any-website">Browse</a> ·
   <a href="#watch-an-app-over-vnc">VNC</a> ·
   <a href="#browser-panels">Browser reference</a>
@@ -105,6 +106,7 @@ Once that loop is familiar, the rest is optional: **New** in the sidebar for an 
 
 New here? [First steps](docs/first-steps.md) walks you from install to your first board, agent, and browser.
 
+- **Device Sync** — make one computer your home, pair your away devices with an eight-character pairing code, and work against the same live board over Tailscale. See [Device Sync](docs/guides/device-sync.md).
 - **Casting** — mirror a panel, a workspace, or the main window to a modern Apple TV. Linux only. See [Linux casting](docs/casting.md).
 
 ## Highlights
@@ -210,7 +212,7 @@ Grab the latest release from [**Releases**](https://github.com/peters/horizon/re
 
 To update a downloaded copy, download the new release and replace the executable after you close Horizon. For package-manager installs, use the package manager's upgrade command. Horizon has no in-app updater.
 
-The latest release (v0.2.7, August 2026) predates browser panels, Device panels, and casting. Until the next release, [build from source](#build-from-source) to get them.
+The latest release (v0.2.7, August 2026) predates browser panels, Device panels, Device Sync, and casting. Until the next release, [build from source](#build-from-source) to get them.
 
 ### What works where
 
@@ -220,6 +222,7 @@ Horizon runs on Linux and macOS, and some features are Linux-only today:
 |:--|:--|:--|
 | Board, shell, browser and Device (VNC) panels | ✓ | ✓ |
 | Coding-agent panels | ✓ | ✓ |
+| Device Sync (`home`, `away device`, and `horizon home`) | ✓ | ✓ |
 | Safari browser panels | — | ✓ |
 | Apple TV casting | ✓ | — |
 
@@ -485,6 +488,30 @@ HORIZON_HOME=/path/to/private-horizon horizon
 - `HOME` stays the same, so terminals in this Horizon keep your normal home directory. They inherit `HORIZON_HOME`, which is how agents in them find this Horizon's browser panels.
 - Horizon still adds its agent skills to the usual folders of Claude Code, Codex and the other agents in your home directory. To stop that, also set `HORIZON_AGENT_INTEGRATIONS=off`: Horizon then installs no agent skills, plugins or MCP registrations there, and on Linux no desktop entry. It does not remove what an earlier Horizon installed there, so agents can still find those skills. It also skips the Horizon plugin and the work-resume hooks in the state folder, so Claude Code panels in this Horizon have no Horizon browser tools and no work resume. Unset or empty means `on`. With any other value than `on` or `off`, the app does not start and exits with code 2.
 - An empty value is the same as an unset one.
+
+---
+
+## Device Sync
+
+Keep your terminals, coding agents, and machines running on one **home** — a desktop, a Mac, or a cloud node with no display — and connect from any **away device** on the same Tailscale tailnet. The sync hub runs inside the home's Horizon process (`~/.horizon/sync-home.sqlite`), listening only on `127.0.0.1` and the computer's tailnet address. No separate server, URL, manual token, or device ID is required.
+
+Set up Device Sync in three steps on two computers with a display:
+
+1. On the computer that runs the work, click **Sync** in the toolbar to open **Device Sync** and select **Make this the home**. Pick **Full access** or **View & approve** to get an eight-character single-use **pairing code** (or click **Copy link** for a `horizon://pair?...` **pairing link**).
+2. On your away device, click **Sync** → **Connect to a home**, pick the home discovered on Tailscale, enter the pairing code (or paste the pairing link, which fills both fields), and click **Pair & Connect**.
+3. Work on the home board. Mirror panels scale the full source terminal cleanly without resizing running agents unless you choose **Fit to this device**, and the toolbar **<home>** / **Local** switcher jumps between your home board and your local workspaces.
+
+On a machine without a display, start and manage the same home from a terminal:
+
+```bash
+horizon home
+horizon home code [--view-and-approve]
+horizon home devices
+horizon home revoke travel-laptop
+horizon home stop
+```
+
+An away device can keep multiple paired homes and switch between them one board at a time (Horizon never merges boards; use Git to move work between computers). See the full [Device Sync guide](docs/guides/device-sync.md), or use **Advanced setup** with the [self-hosted sync hub guide](docs/guides/sync-hub.md) when connecting through a standalone `horizon-hub` server or SSH tunnel without a tailnet.
 
 ---
 

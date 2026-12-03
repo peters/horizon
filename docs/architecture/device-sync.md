@@ -1,0 +1,116 @@
+# ADR: Device Sync architecture and verification contract
+
+- **Status:** Accepted (2026-12-03, `main`, Epics #2147 and #2158)
+- **Scope:** `crates/horizon-sync-protocol/`, `crates/horizon-hub/`,
+  `crates/horizon-core/src/sync*`, `crates/horizon-core/src/config/sync*`,
+  `crates/horizon-core/src/terminal/{ansi_export,mirror}.rs`,
+  `crates/horizon-ui/src/app/sync*`, `crates/horizon-ui/src/app/headless*`,
+  `crates/horizon-ui/src/home_cli*`
+
+## Context
+
+Horizon manages terminals, coding agents, browsers, and remote machines on one
+board. People need to work against that same live board from a second computer
+on Linux or macOS without a separate server setup, manual URLs, manual bearer
+tokens, or terminal commands on an away device. They also need a headless home
+on a computer with no display, and continued operation for existing separate-hub
+setups.
+
+## Architecture decisions
+
+### 1. One home and one or more away devices, one board at a time
+
+One computer is the **home**. It owns the live board, PTYs, coding agents, and
+machines. Each other computer is an **away device** that mirrors one home board
+at a time and forwards actions to that home. Horizon does not merge boards and
+does not move a home to another computer. An away device keeps a list of paired
+homes (`sync.homes`) and switches between them or toggles its **Local** board
+without deleting local workspaces (`SYNC-01`–`SYNC-09`, `SYNC-49`).
+
+### 2. In-process hub on loopback and tailnet addresses only
+
+On a home, `SyncHomeService` (`crates/horizon-core/src/sync/home.rs`) runs
+`horizon-hub` inside the Horizon process against `~/.horizon/sync-home.sqlite`
+(`0600`). `resolve_home_listen_addrs` (`crates/horizon-core/src/sync/home/tailnet.rs`)
+binds `127.0.0.1` first and adds only the non-wildcard tailnet addresses of the
+computer, never `0.0.0.0` or `::` (`SYNC-52`). Tailscale encrypts the `ws://`
+transport between devices. A standalone `horizon-hub` server remains supported
+through **Advanced setup** and continues to connect unchanged after updates
+(`SYNC-53`).
+
+### 3. Single-use eight-character codes, server-enforced roles, zero idle cost
+
+Pairing uses single-use eight-character codes with a 10-minute TTL and a
+20-failure lockout that cancels all active codes (`SYNC-44`). The home sets the
+role (**Full access** or **View & approve**) when it makes the code, and the
+server enforces that role on the wire (`SYNC-28`, `SYNC-45`). Away devices
+adopt the server-granted role (`adopt_granted_role = true`) and store each
+home's bearer token in a separate `0600` file (`sync-home-token-<home_id>`) and
+cache (`sync-cache-<device_id>-<home_id>.sqlite`). Before a person chooses a
+role or configures a hub URL, Horizon spawns zero sync threads and writes zero
+sync files (`SYNC-40`).
+
+### 4. Sanitized SGR grid export instead of raw PTY passthrough
+
+The home exports the parsed `alacritty_terminal` grid as sanitized SGR ANSI
+screen snapshots (`ScreenSnapshot`) and scrollback batches (`LineLogBatch`) in
+`crates/horizon-core/src/terminal/ansi_export.rs`, and the away device renders
+them in a PTY-less `alacritty_terminal` (`crates/horizon-core/src/terminal/mirror.rs`).
+
+This choice avoids raw PTY desynchronization after reconnects and blocks unsafe
+escape passthrough (such as clipboard writes or terminal queries), while
+preserving SGR attributes (bold, dim, italic, underline, inverse, strikeout),
+16-color, 256-color, 24-bit truecolor RGB, Unicode, box drawing, and
+full-screen programs (`SYNC-10`–`SYNC-18`). Mirrors scale the full source
+screen to fit the panel without resizing the home terminal unless the person
+activates an explicit **Fit to this device** lease (`SYNC-20`).
+
+### 5. Progressive, cancellable Tailscale discovery
+
+`SyncHomeDiscovery` (`crates/horizon-core/src/sync/discover.rs`) invokes
+`tailscale status --json` off the UI thread (with macOS path fallbacks when
+`tailscale` is absent from `PATH`), ranks personal, desktop, and
+workstation-tagged peers ahead of tagged fleet nodes (`prioritized_count`), and
+probes up to `1024` online peers on `/sync/probe` with at most `32` concurrent
+workers (`SYNC-48`). When a tailnet mixes prioritized peers and tagged fleet
+nodes, discovery streams the prioritized results first (typically under one
+second even on tailnets with hundreds of fleet nodes) and then scans the
+remaining peers with immediate cancellation when the popover closes or a new
+scan starts.
+
+### 6. Identical windowless run loop and user services for `horizon home`
+
+`horizon home` runs the same `HorizonApp` state loop without a window or GPU
+(`docs/architecture/headless-home.md`), keeps subcommands `code`, `devices`,
+`revoke`, and `stop` over private local IPC, and installs per-instance
+`systemd --user` units on Linux or `launchd` user agents
+(`~/Library/LaunchAgents/io.horizon.home[.<hash>].plist`) on macOS (`SYNC-51`).
+`horizon home stop` stops the service and removes its unit file cleanly.
+
+## Consequences
+
+- Every change to Device Sync must keep all 53 contract requirements
+  (`SYNC-01` through `SYNC-53`) at `Pass` in
+  [the sync contract](sync-contract.md).
+- Trust boundaries stay documented and routed in `docs/review/trust-boundaries/`
+  (`sync-protocol.md`, `sync-hub.md`, `sync-publisher.md`,
+  `sync-subscriber.md`).
+- Automated tests alone are not sufficient when transport, discovery, terminal
+  rendering, UI screens, or OS user services change; isolated desktop and
+  cross-machine checks below are mandatory.
+
+## Mandatory verification for changes
+
+Select the required verification rows from the files that a pull request
+changes. Every row that matches must pass on the candidate head before merge.
+
+| Changed area | Required automated checks | Required live or visual checks |
+|---|---|---|
+| Any Device Sync code or config | `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync`, blocking + strict Clippy, `./scripts/check-maintainability.sh` | Confirm [the sync contract](sync-contract.md) (`SYNC-01`–`SYNC-53`) stays `Pass` and update the status commit when requirements change. |
+| Sync UI (`crates/horizon-ui/src/app/sync/ui/**`, `away_ctrl.rs`, `home_ctrl.rs`) | `cargo nextest run -p horizon-ui -- sync` (including `home_screens`, `away_screens`, `control_states`, `popover_route`) | Isolated desktop smoke and PR GIF from [device-sync-setup](../testing/procedures/device-sync-setup.md), [sync-home-screens](../testing/procedures/sync-home-screens.md), [sync-away-screens](../testing/procedures/sync-away-screens.md), or [sync-control-states](../testing/procedures/sync-control-states.md), covering default `guided_setup = true`, `H1`/`H2`/`H3`, `A1`/`A2`/`A3`, `A4` states, and **Dismissed Mirrors** reopen. |
+| Terminal export or mirror (`ansi_export.rs`, `mirror.rs`, `reconcile.rs`) | `cargo nextest run -p horizon-sync-protocol -p horizon-core -p horizon-ui -- sync` (`RIG-01`–`RIG-17`) | Visual check of SGR attributes, 16/256/24-bit RGB colors, Unicode, box drawing, full-screen programs, scrollback, and **Fit to this device** per [sync-contract](../testing/procedures/sync-contract.md). |
+| Tailnet discovery, pairing, listener binding, or transport (`discover*`, `home*`, `subscriber.rs`, `publisher.rs`, `crates/horizon-hub/**`) | `cargo test --locked -p horizon-core --test sync_discovery --test sync_home_service --test sync_subscriber_e2e` and `cargo test --locked -p horizon-hub` | Cross-machine Tailscale smoke on Linux and macOS per [device-sync-setup](../testing/procedures/device-sync-setup.md) and [sync-home-discovery](../testing/procedures/sync-home-discovery.md): verify loopback + tailnet-only listeners (`SYNC-52`), real `tailscale status --json` discovery, code pairing, live mirrored terminal color/input, immediate **Revoke**, and separate-hub continuity (`SYNC-53`). |
+| Headless loop or `horizon home` CLI/services (`headless*`, `home_cli/**`) | `cargo nextest run -p horizon-ui -- headless` and `cargo test --locked -p horizon-ui --test home_cli --test home_isolation` | Live Linux `systemd --user` and macOS `LaunchAgent` start, SSH-disconnect survival, restart token persistence, `code`, `devices`, `revoke`, and clean `stop` unit removal per [headless-home-loop](../testing/procedures/headless-home-loop.md) and [device-sync-setup](../testing/procedures/device-sync-setup.md). |
+
+Keep private host names, tailnet names, IP addresses, credentials, and local
+paths out of public issues, pull requests, screenshots, and GIFs.

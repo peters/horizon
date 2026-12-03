@@ -5,8 +5,8 @@ describes Horizon as it is on `main`. Some functions work on Linux only. Read
 [the platform support](platform-support.md) before you start.
 
 The latest release is v0.2.7 from 2 August 2026. The `main` branch is more
-than 800 commits newer. The release does not have browser panels or Device
-panels. Some steps in this guide can also be
+than 800 commits newer. The release does not have browser panels, Device
+panels, or Device Sync. Some steps in this guide can also be
 different in the release. To do all procedures in this guide, build from source.
 
 ## What Horizon does
@@ -24,6 +24,7 @@ These functions are available:
 | Agent panels | Claude Code, Codex, Grok and other coding agents in a panel. | Linux and macOS | Yes |
 | Browser panels | Chromium, Firefox or Safari on the board. You and an agent use the same page. | Linux and macOS. Safari on macOS only | No |
 | Device panels | A VNC view of a desktop on this computer or on an SSH host. | Linux and macOS | No |
+| Device Sync | One home runs your work, and away devices show its board over Tailscale. | Linux and macOS | No |
 | Remote Hosts | SSH and VNC panels for your hosts and Tailscale devices. | Linux and macOS | Yes |
 
 ## Select an install route
@@ -244,7 +245,32 @@ Chromium browser. A usual macOS installation has only Safari.
 Horizon gives the `horizon-browser` MCP tools automatically to Claude Code,
 Codex and Grok panels.
 
+## Connect a second computer with Device Sync
+
+Device Sync needs a source build from `main` and Tailscale on both computers.
+One computer is the **home**, and each other computer is an **away device**.
+
+1. On the computer that runs your work, click **Sync** in the toolbar.
+2. Select **Make this the home**.
+
+   Result: Horizon starts the hub in the process and shows an eight-character
+   pairing code.
+
+3. On the away device, click **Sync**.
+4. Select **Connect to a home**.
+5. Select the home under **Home**.
+6. Type the pairing code in **Pairing code or pairing link**.
+7. Click **Pair & Connect**.
+
+   Result: The away device shows the home board.
+
+For roles, multiple homes, `horizon home` on a computer with no display, and
+error recovery, read [the Device Sync guide](guides/device-sync.md). For a
+separate hub without a tailnet, read
+[the self-hosted sync hub guide](guides/sync-hub.md).
+
 ## Get help
 
+- [Device Sync](guides/device-sync.md)
 - [Platform support](platform-support.md)
 - [README](../README.md)

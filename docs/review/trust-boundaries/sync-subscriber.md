@@ -44,7 +44,8 @@ controller (`crates/horizon-ui/src/app/sync.rs`,
 UI thread, persist redeemed bearer tokens in a `0600` file separate from
 `settings.sqlite`, cache per-panel scrollback, screens, and sequenced outbound
 inputs in SQLite, and render remote panels into transient PTY-less mirror
-terminals. The module boundary notes are in
+terminals. The architecture decisions and verification matrix are in
+`docs/architecture/device-sync.md`, and the module boundary notes are in
 `docs/architecture/maintainability.md`.
 
 ## Untrusted: hub WebSocket frames, HTTP upgrade headers, and SQLite cache rows
@@ -341,8 +342,11 @@ probe reply is untrusted input.
   `DEFAULT_TAILSCALE_CMD_TIMEOUT` (`5` s) and `16 MiB` of output.
   `parse_tailscale_peers_json` checks `BackendState == "Running"`, cleans DNS
   names, skips `self_ips`, ranks personal and workstation peers ahead of tagged
-  fleet nodes, and caps peers at `MAX_DISCOVERY_PEERS` (`1_024`). `probe_peers`
-  uses at most `MAX_DISCOVERY_CONCURRENCY` (`32`) worker threads and caps each
+  fleet nodes (`prioritized_count`), and caps peers at `MAX_DISCOVERY_PEERS`
+  (`1_024`). `SyncHomeDiscovery` streams prioritized peer probe results first
+  and then scans the remaining peers off the UI thread with immediate
+  cancellation when `cancel()` runs or the handle drops. `probe_peers` uses at
+  most `MAX_DISCOVERY_CONCURRENCY` (`32`) worker threads and caps each
   `/sync/probe` check at `timeout` (`DEFAULT_PROBE_TIMEOUT` = `450` ms) and
   `MAX_PROBE_RESPONSE_BYTES` (`4_096` bytes). It checks `horizon_sync_probe == 1`,
   `protocol_version == 2`, and `validate_sync_id` on `node_id`, cleans
