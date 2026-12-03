@@ -1,0 +1,293 @@
+//! Separate-hub **Advanced setup** Device Sync popover form, node list, and dismissed mirrors.
+
+use egui::{
+    Align, Context, CornerRadius, Frame, Id, Label, Layout, Margin, Order, Pos2, RichText, Sense, Stroke, TextEdit, Ui,
+    Vec2,
+};
+use horizon_core::sync::SyncDeviceRole;
+use horizon_core::{Config, SyncConfig};
+use zeroize::Zeroizing;
+
+use super::{POPOVER_WIDTH, SyncPopoverView, popover_sync_status};
+use crate::app::sync::ui::{DismissedMirrorRow, SyncDraft, SyncStatusInput, paint_inline_pill, sync_state_color};
+use crate::app::{HorizonApp, TOOLBAR_HEIGHT, util};
+use crate::theme;
+
+pub(super) fn show_advanced_sync_popover(app: &mut HorizonApp, ctx: &Context) {
+    let vp = util::viewport_local_rect(ctx);
+    let anchor_x = (vp.max.x - POPOVER_WIDTH - 14.0).max(vp.min.x + 12.0);
+    let anchor = Pos2::new(anchor_x, vp.min.y + TOOLBAR_HEIGHT + 6.0);
+    let (local_nid, _, _) = app.template_config.sync.effective_identity();
+    let rows = Config::sync_node_rows(app.sync.cached_summary.as_ref(), &local_nid);
+    let dismissed_rows = app.sync.dismissed_mirror_rows();
+    let configured = !app.template_config.sync.effective_hub_url().is_empty() || app.sync.has_active_runtime();
+    let active_err = app.sync.active_error();
+    let (mut do_connect, mut do_unpair) = (false, false);
+    let mut reopen_one: Option<(String, String)> = None;
+    let mut reopen_all = false;
+
+    egui::Area::new(Id::unique("sync_popover_area"))
+        .order(Order::Tooltip)
+        .fixed_pos(anchor)
+        .show(ctx, |ui| {
+            let b_str = Stroke::new(1.0, theme::BORDER_STRONG());
+            let card = Frame::new()
+                .fill(theme::PANEL_BG())
+                .corner_radius(CornerRadius::same(12));
+            card.stroke(b_str).inner_margin(Margin::same(14)).show(ui, |ui| {
+                ui.set_width(POPOVER_WIDTH - 28.0);
+                ui.spacing_mut().item_spacing.y = 8.0;
+                app.render_advanced_popover_header(ui, configured, active_err.as_deref());
+                if let Some(err) = active_err.as_deref() {
+                    render_error_banner(ui, err);
+                }
+                render_node_list(ui, &rows);
+                if !dismissed_rows.is_empty() {
+                    ui.separator();
+                    render_dismissed_mirrors_section(ui, &dismissed_rows, &mut reopen_one, &mut reopen_all);
+                }
+                ui.separator();
+                app.render_pairing_form(ui, &mut do_connect, &mut do_unpair);
+            });
+        });
+
+    if reopen_all {
+        app.reopen_all_dismissed_mirrors(ctx);
+    } else if let Some((nid, pid)) = reopen_one {
+        app.reopen_dismissed_mirror(&nid, &pid, ctx);
+    }
+    if do_connect {
+        app.apply_sync_draft_and_connect(ctx);
+    } else if do_unpair {
+        app.sync.dispatch_unpair(&mut app.board, ctx);
+    }
+}
+
+impl HorizonApp {
+    fn render_advanced_popover_header(&mut self, ui: &mut Ui, configured: bool, active_err: Option<&str>) {
+        let (state, st_txt) = popover_sync_status(SyncStatusInput {
+            busy: self.sync.flags[0],
+            configured,
+            online: self.sync.is_online(),
+            live_nodes: 0,
+            has_rows: false,
+            error: active_err,
+        });
+        let st_col = sync_state_color(state);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Device Sync").size(13.5).strong().color(theme::FG()));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("Close").clicked() {
+                    self.sync.flags[3] = false;
+                    self.sync.draft.popover_view = SyncPopoverView::Auto;
+                }
+                paint_inline_pill(ui, st_txt, st_col);
+            });
+        });
+    }
+
+    fn render_pairing_form(&mut self, ui: &mut Ui, do_connect: &mut bool, do_unpair: &mut bool) {
+        let sec = RichText::new("Hub & Pairing").size(11.0).strong();
+        ui.label(sec.color(theme::FG_DIM()));
+        ui.label(RichText::new("Hub URL").size(11.0).color(theme::FG_SOFT()));
+        let u_ed = TextEdit::singleline(&mut self.sync.draft.hub_url).hint_text("ws://127.0.0.1:8787/sync");
+        ui.add(u_ed.desired_width(f32::INFINITY));
+        ui.label(RichText::new("Device name").size(11.0).color(theme::FG_SOFT()));
+        let n_ed = TextEdit::singleline(&mut self.sync.draft.display_name).hint_text("Workstation");
+        ui.add(n_ed.desired_width(f32::INFINITY));
+        let (default_node, default_device, _) = self.template_config.sync.effective_identity();
+        render_identity_fields(ui, &mut self.sync.draft, &default_node, &default_device);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Role:").size(11.0).color(theme::FG_SOFT()));
+            let roles = [
+                (SyncDeviceRole::Full, "Full access"),
+                (SyncDeviceRole::ViewAndApprove, "View & approve"),
+            ];
+            for (role, lbl) in roles {
+                if ui.selectable_label(self.sync.draft.role == role, lbl).clicked() {
+                    self.sync.draft.role = role;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.sync.draft.publish_local, "Publish local");
+            ui.checkbox(&mut self.sync.draft.subscribe_remote, "Mirror remote");
+        });
+        let c_lbl = RichText::new("Single-use pairing code").size(11.0);
+        ui.label(c_lbl.color(theme::FG_SOFT()));
+        let saved = self.sync.flags[1];
+        let hint = [
+            "Paste single-use pairing code",
+            "Paired token saved (new code re-pairs)",
+        ][usize::from(saved)];
+        let c_ed = TextEdit::singleline(&mut *self.sync.draft.pairing_code).hint_text(hint);
+        ui.add(c_ed.desired_width(f32::INFINITY));
+        ui.horizontal(|ui| {
+            let has_c = !self.sync.draft.pairing_code.trim().is_empty();
+            let lbl = ["Save & Reconnect", "Pair & Connect"][usize::from(has_c)];
+            let b_txt = RichText::new(lbl).color(theme::BG()).strong();
+            let primary = egui::Button::new(b_txt)
+                .fill(theme::ACCENT())
+                .corner_radius(CornerRadius::same(8));
+            if ui.add_enabled(!self.sync.flags[0], primary).clicked() {
+                *do_connect = true;
+            }
+            if (saved || self.sync.is_online()) && ui.button("Unpair").clicked() {
+                *do_unpair = true;
+            }
+        });
+    }
+
+    pub(in crate::app::sync) fn apply_sync_draft_and_connect(&mut self, ctx: &Context) {
+        let mut cfg = self.template_config.clone();
+        cfg.sync.enabled = true;
+        cfg.sync.set_device_role(self.sync.draft.role);
+        cfg.sync.hub_url = self.sync.draft.hub_url.trim().into();
+        cfg.sync.node_id = self.sync.draft.node_id.trim().into();
+        cfg.sync.device_id = self.sync.draft.device_id.trim().into();
+        cfg.sync.display_name = self.sync.draft.display_name.trim().into();
+        cfg.sync.publish_local = self.sync.draft.publish_local;
+        cfg.sync.subscribe_remote = self.sync.draft.subscribe_remote;
+        if let Err(err) = cfg.sync.validate() {
+            self.sync.status_error = Some(err.to_string());
+            return;
+        }
+        let code = self.sync.draft.pairing_code.trim().to_string();
+        let pairing = (!code.is_empty()).then(|| Zeroizing::new(code));
+        self.sync.draft.pairing_code = Zeroizing::new(String::new());
+        self.sync.status_error = None;
+        self.template_config = cfg.clone();
+        self.settings_io.save_config(self.config_path.clone(), cfg.clone());
+        if cfg.sync.effective_hub_url().is_empty() && !self.sync.has_active_runtime() {
+            let view = self.sync.draft.popover_view;
+            self.sync.cfg_gen.1 = Some(cfg.sync.fingerprint());
+            self.sync.draft = SyncDraft::from_config(&cfg);
+            self.sync.draft.popover_view = view;
+            return;
+        }
+        self.sync.dispatch_configure(&cfg, pairing, ctx);
+    }
+}
+
+fn render_identity_fields(ui: &mut Ui, draft: &mut SyncDraft, default_node: &str, default_device: &str) {
+    let (node_env, dev_env) = SyncConfig::identity_env_overrides();
+    ui.label(RichText::new("Node ID").size(11.0).color(theme::FG_SOFT()));
+    let nid_ed = TextEdit::singleline(&mut draft.node_id).hint_text(default_node);
+    ui.add(nid_ed.desired_width(f32::INFINITY));
+    if node_env {
+        ui.label(
+            RichText::new("Overridden by HORIZON_SYNC_NODE_ID")
+                .size(10.0)
+                .color(theme::PALETTE_YELLOW()),
+        );
+    }
+    ui.label(RichText::new("Device ID").size(11.0).color(theme::FG_SOFT()));
+    let did_ed = TextEdit::singleline(&mut draft.device_id).hint_text(default_device);
+    ui.add(did_ed.desired_width(f32::INFINITY));
+    if dev_env {
+        ui.label(
+            RichText::new("Overridden by HORIZON_SYNC_DEVICE_ID")
+                .size(10.0)
+                .color(theme::PALETTE_YELLOW()),
+        );
+    }
+}
+
+fn render_error_banner(ui: &mut Ui, err: &str) {
+    let stroke = Stroke::new(1.0, theme::alpha(theme::PALETTE_RED(), 120));
+    Frame::new()
+        .fill(theme::alpha(theme::PALETTE_RED(), 22))
+        .corner_radius(CornerRadius::same(8))
+        .stroke(stroke)
+        .inner_margin(Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.add(Label::new(RichText::new(err).size(11.0).color(theme::PALETTE_RED())).wrap());
+        });
+}
+
+fn render_node_list(ui: &mut Ui, rows: &[(String, bool, usize, bool)]) {
+    let hdr = RichText::new("Synced Devices").size(11.0).strong();
+    ui.label(hdr.color(theme::FG_DIM()));
+    if rows.is_empty() {
+        ui.label(
+            RichText::new("No synced devices reported yet.")
+                .size(11.5)
+                .color(theme::FG_DIM()),
+        );
+        return;
+    }
+    for (display_name, online, panel_count, is_local) in rows {
+        let tint = [theme::FG_DIM(), theme::PALETTE_GREEN()][usize::from(*online)];
+        let st = ["Offline", "Online"][usize::from(*online)];
+        let pw = match *panel_count {
+            1 => "1 panel".into(),
+            c => format!("{c} panels"),
+        };
+        let stroke = Stroke::new(1.0, theme::BORDER_SUBTLE());
+        let card = Frame::new()
+            .fill(theme::BG_ELEVATED())
+            .corner_radius(CornerRadius::same(8));
+        card.stroke(stroke)
+            .inner_margin(Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (dot_r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                    ui.painter().circle_filled(dot_r.center(), 3.5, tint);
+                    let local_t = is_local.then(|| format!("{display_name} (this device)"));
+                    let title = local_t.unwrap_or_else(|| display_name.clone());
+                    let fg = [theme::FG_SOFT(), theme::FG()][usize::from(*online)];
+                    ui.label(RichText::new(title).size(12.0).strong().color(fg));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(format!("{st} · {pw}")).size(11.0).color(tint));
+                    });
+                });
+            });
+    }
+}
+
+fn render_dismissed_mirrors_section(
+    ui: &mut Ui,
+    rows: &[DismissedMirrorRow],
+    reopen_one: &mut Option<(String, String)>,
+    reopen_all: &mut bool,
+) {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!("Dismissed Mirrors ({})", rows.len()))
+                .size(11.0)
+                .strong()
+                .color(theme::FG_DIM()),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.small_button("Reopen all").clicked() {
+                *reopen_all = true;
+            }
+        });
+    });
+    for row in rows {
+        let stroke = Stroke::new(1.0, theme::BORDER_SUBTLE());
+        let card = Frame::new()
+            .fill(theme::BG_ELEVATED())
+            .corner_radius(CornerRadius::same(8));
+        card.stroke(stroke)
+            .inner_margin(Margin::symmetric(10, 5))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let sub = if row.workspace_name.is_empty() {
+                        row.node_name.clone()
+                    } else {
+                        format!("{} · {}", row.workspace_name, row.node_name)
+                    };
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(&row.panel_name).size(12.0).strong().color(theme::FG()));
+                        ui.label(RichText::new(sub).size(10.5).color(theme::FG_DIM()));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button("Reopen").clicked() {
+                            *reopen_one = Some((row.node_id.clone(), row.panel_id.clone()));
+                        }
+                    });
+                });
+            });
+    }
+}

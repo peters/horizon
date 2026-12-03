@@ -1,5 +1,6 @@
 mod board_mode;
 mod lifecycle;
+mod popover_route;
 
 use super::*;
 use crate::app::test_support::test_app;
@@ -820,7 +821,9 @@ fn sync_draft_edits_identity_live_preserves_zero_idle_and_starts_dual_runtime_fr
 
 #[test]
 fn sync_toolbar_and_popover_surface_refused_connection_errors() {
-    use super::ui::{SyncStatusInput, SyncVisualState, popover_sync_status, toolbar_sync_presentation};
+    use super::ui::popover::popover_sync_status;
+    use super::ui::toolbar::toolbar_sync_presentation;
+    use super::ui::{SyncStatusInput, SyncVisualState};
 
     let status = |busy, configured, online, live_nodes, has_rows, error| SyncStatusInput {
         busy,

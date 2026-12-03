@@ -24,8 +24,11 @@ controller (`crates/horizon-ui/src/app/sync.rs`,
 `crates/horizon-ui/src/app/sync/catalog.rs`,
 `crates/horizon-ui/src/app/sync/prompt.rs`,
 `crates/horizon-ui/src/app/sync/reconcile.rs`,
-`crates/horizon-ui/src/app/sync/actions/`, and
-`crates/horizon-ui/src/app/sync/ui.rs`) connect to a Horizon Sync v2 hub off the
+`crates/horizon-ui/src/app/sync/actions/`,
+`crates/horizon-ui/src/app/sync/ui.rs`,
+`crates/horizon-ui/src/app/sync/ui/toolbar.rs`,
+`crates/horizon-ui/src/app/sync/ui/popover.rs`, and
+`crates/horizon-ui/src/app/sync/ui/popover/advanced.rs`) connect to a Horizon Sync v2 hub off the
 UI thread, persist redeemed bearer tokens in a `0600` file separate from
 `settings.sqlite`, cache per-panel scrollback, screens, and sequenced outbound
 inputs in SQLite, and render remote panels into transient PTY-less mirror
