@@ -143,6 +143,7 @@ impl HorizonApp {
         self.undrawn.asks.store(true, Ordering::Release);
         // A terminal that a request started or restarted has no wake yet.
         self.board.attach_output_wake(&self.output_wake);
+        self.queue_panel_starts();
         self.apply_browser_host_io();
         self.poll_window_wake(ctx, false);
         if self.keep_running.hidden {

@@ -46,6 +46,8 @@ struct TerminalPanelBuildArgs {
 pub(in crate::panel) enum Placeholder<'a> {
     /// The process could not start; the text is the error.
     RestoreFailure(&'a str),
+    /// A newly started panel's process failed to spawn; the text is the error.
+    StartFailure(&'a str),
     /// The panel cannot start its process in its working directory.
     WorkingDirectory { path: &'a str, reason: &'a str },
     /// The cloud of the panel does not run it now.
@@ -168,11 +170,15 @@ pub(in crate::panel) fn placeholder_panel(
 ///
 /// A panel whose directory was renamed or deleted must not keep Horizon's own
 /// directory: its agent would work in another repository without a warning.
-fn working_directory_failure(id: PanelId, opts: &PanelOptions) -> Option<super::UnusableWorkingDirectory> {
-    if !opts.runs_a_local_process() {
+pub(super) fn working_directory_failure_for(
+    id: PanelId,
+    kind: PanelKind,
+    cwd: Option<&std::path::Path>,
+) -> Option<super::UnusableWorkingDirectory> {
+    if !super::super::panel_runs_a_local_process(kind) {
         return None;
     }
-    let failure = super::usable_working_directory(opts.cwd.as_deref()).err()?;
+    let failure = super::usable_working_directory(cwd).err()?;
     tracing::warn!(
         panel_id = id.0,
         directory = %failure.path,
@@ -180,6 +186,122 @@ fn working_directory_failure(id: PanelId, opts: &PanelOptions) -> Option<super::
         "panel cannot start in its working directory"
     );
     Some(failure)
+}
+
+fn working_directory_failure(id: PanelId, opts: &PanelOptions) -> Option<super::UnusableWorkingDirectory> {
+    working_directory_failure_for(id, opts.kind, opts.cwd.as_deref())
+}
+
+/// Text shown inside a panel while its background preparation and PTY spawn run.
+const STARTING_PANEL_TEXT: &[u8] = b"Starting panel...\r\n";
+
+/// Creates a terminal panel immediately on the UI thread without touching disk
+/// or opening a PTY. Its process is prepared and spawned on the coordination
+/// worker and swapped in via [`apply_panel_start`].
+pub(super) fn waiting_terminal_panel(
+    id: PanelId,
+    workspace_id: WorkspaceId,
+    local_id: String,
+    opts: PanelOptions,
+) -> Panel {
+    let PanelOptions {
+        name,
+        name_is_custom,
+        command,
+        args,
+        cwd,
+        ssh_connection,
+        rows,
+        cols,
+        kind,
+        resume,
+        work_resume,
+        position,
+        size,
+        session_binding,
+        template,
+        machine,
+        machine_session,
+        ..
+    } = opts;
+    let has_custom_name = name_is_custom.unwrap_or_else(|| name.is_some());
+    let title = name.unwrap_or_else(|| default_terminal_title(id, ssh_connection.as_ref()));
+    let ssh_status = (kind == PanelKind::Ssh).then_some(SshConnectionStatus::Connecting);
+    let terminal = Terminal::new_static(
+        rows,
+        cols,
+        scrollback_limit_for_kind(kind),
+        kitty_keyboard_for_kind(kind),
+        STARTING_PANEL_TEXT,
+        false,
+    );
+    let mut panel = build_terminal_panel(
+        TerminalPanelBuildArgs {
+            id,
+            local_id,
+            remote_workspace: None,
+            title,
+            kind,
+            resume,
+            work_resume,
+            position,
+            size,
+            workspace_id,
+            session_binding,
+            template,
+            has_custom_name,
+            launch_command: command,
+            launch_args: args,
+            launch_cwd: cwd,
+            ssh_connection,
+            machine,
+            machine_session,
+        },
+        terminal,
+        ssh_status,
+    );
+    panel.starting = true;
+    panel
+}
+
+/// Swaps a completed background [`super::PanelStart`] into a waiting panel.
+pub(in crate::panel) fn apply_panel_start(panel: &mut Panel, mut start: super::PanelStart) {
+    panel.starting = false;
+    let Some(mut new_terminal) = start.terminal.take() else {
+        return;
+    };
+    if let Some(existing) = panel.terminal() {
+        let (rows, cols, cell_width, cell_height) = existing.dimensions_and_cell_size();
+        new_terminal.resize_immediately(rows, cols, cell_width, cell_height);
+    }
+    panel.content = PanelContent::Terminal(new_terminal);
+    if start.session_binding.is_some() {
+        panel.session_binding = start.session_binding.take();
+    }
+    panel.ssh_status = start.ssh_status;
+    panel.launched_at_millis = current_unix_millis();
+}
+
+/// Replaces a waiting panel's screen with a startup error placeholder when the
+/// worker could not return a [`super::PanelStart`] (for example on panic).
+pub(in crate::panel) fn fail_panel_start(panel: &mut Panel, error_message: &str) {
+    panel.starting = false;
+    let (rows, cols) = panel.terminal().map_or((24, 80), |terminal| {
+        let (rows, cols, _, _) = terminal.dimensions_and_cell_size();
+        (rows, cols)
+    });
+    let terminal = Terminal::new_static(
+        rows,
+        cols,
+        scrollback_limit_for_kind(panel.kind),
+        kitty_keyboard_for_kind(panel.kind),
+        &placeholder_replay_bytes(&panel.title, Placeholder::StartFailure(error_message)),
+        true,
+    );
+    panel.content = PanelContent::Terminal(terminal);
+    if panel.kind == PanelKind::Ssh {
+        panel.ssh_status = Some(SshConnectionStatus::Disconnected);
+    }
 }
 
 pub(super) fn spawn_terminal(
@@ -292,7 +414,11 @@ pub(super) fn spawn_terminal(
     Ok(build_terminal_panel(panel_args, terminal, initial_ssh_status))
 }
 
-fn apply_launch_wrapper(launch_wrapper: &[String], program: String, launch_args: Vec<String>) -> (String, Vec<String>) {
+pub(super) fn apply_launch_wrapper(
+    launch_wrapper: &[String],
+    program: String,
+    launch_args: Vec<String>,
+) -> (String, Vec<String>) {
     match launch_wrapper.split_first() {
         Some((wrapper, wrapper_args)) => {
             let mut args = wrapper_args.to_vec();
@@ -385,11 +511,21 @@ pub(in crate::panel) fn placeholder_terminal(
     )
 }
 
-fn placeholder_replay_bytes(title: &str, placeholder: Placeholder<'_>) -> Vec<u8> {
+pub(super) fn placeholder_replay_bytes(title: &str, placeholder: Placeholder<'_>) -> Vec<u8> {
     match placeholder {
         Placeholder::RestoreFailure(error_message) => format!(
             concat!(
                 "Horizon could not restore this panel.\r\n\r\n",
+                "Panel: {title}\r\n",
+                "Error: {error_message}\r\n\r\n",
+                "Fix the command or binary, then restart the panel.\r\n"
+            ),
+            title = title,
+            error_message = error_message
+        ),
+        Placeholder::StartFailure(error_message) => format!(
+            concat!(
+                "Horizon could not start this panel.\r\n\r\n",
                 "Panel: {title}\r\n",
                 "Error: {error_message}\r\n\r\n",
                 "Fix the command or binary, then restart the panel.\r\n"
@@ -528,10 +664,11 @@ fn build_terminal_panel(
         ssh_connected_at_millis: None,
         ssh_exit_recorded: false,
         ssh_end: None,
+        starting: false,
     }
 }
 
-fn default_terminal_title(id: PanelId, ssh_connection: Option<&SshConnection>) -> String {
+pub(super) fn default_terminal_title(id: PanelId, ssh_connection: Option<&SshConnection>) -> String {
     ssh_connection.map_or_else(
         || format!("Terminal {}", id.0),
         |connection| format!("SSH: {}", connection.display_label()),

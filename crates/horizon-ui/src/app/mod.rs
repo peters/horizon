@@ -49,6 +49,7 @@ mod minimap;
 mod navigation_input;
 mod notify;
 mod panel_chrome;
+mod panel_starts;
 mod panels;
 mod persistence;
 mod press_frame;
@@ -318,6 +319,7 @@ pub struct HorizonApp {
     machine_watch: machine_watch::MachineWatchController,
     sync: sync::SyncController,
     reconnects: reconnect::ReconnectWaits,
+    panel_starts: panel_starts::PanelStarts,
     pub(in crate::app) session_kills: Vec<horizon_core::SessionKill>,
     last_panel_output_at: Option<Instant>,
     browser_create_host: BrowserCreateHostState,
@@ -446,6 +448,7 @@ impl HorizonApp {
         let sync_activity = self.poll_sync(ctx, had_panel_output);
         let inputs_done = Instant::now();
         self.apply_panel_transitions(ctx);
+        self.queue_panel_starts();
         self.normalize_workspace_state(ctx);
         self.apply_pending_workspace_changes();
         // The restored board must be normalized and include queued changes

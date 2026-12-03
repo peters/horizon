@@ -237,6 +237,7 @@ impl HorizonApp {
         self.startup_receiver =
             needs_bootstrap.then(|| Self::spawn_startup_bootstrap(runtime_state.clone(), horizon_root));
         if self.startup_receiver.is_some() {
+            self.panel_starts.clear();
             self.attention.reset_board();
             self.board = Board::new();
             self.board.attach_output_wake(&self.output_wake);
@@ -489,6 +490,7 @@ impl HorizonApp {
     fn restore_startup_runtime_state(&mut self, runtime_state: &horizon_core::RuntimeState) {
         let mut checkpoint = Instant::now();
         self.reset_native_file_input();
+        self.panel_starts.clear();
         self.browser_create_host.io.replace_board();
         self.attention.reset_board();
         // Restore browser panels with the *current* browser config: a
@@ -496,12 +498,14 @@ impl HorizonApp {
         // `--config <path>` users' settings must always win.
         let mut runtime_state = (*runtime_state).clone();
         runtime_state.browser = self.template_config.browser.clone();
-        self.board = Board::from_runtime_state_with_transcripts(&runtime_state, self.transcript_root.as_deref())
-            .unwrap_or_else(|error| {
+        self.board = Board::from_runtime_state_waiting(&runtime_state, self.transcript_root.as_deref()).unwrap_or_else(
+            |error| {
                 tracing::error!("failed to restore runtime state: {error}");
                 Board::new()
-            });
+            },
+        );
         self.board.attach_output_wake(&self.output_wake);
+        self.queue_panel_starts();
         // The restored board carries the panels it saved again: a transcript
         // delete queued before the restore removes nothing.
         self.keep_restored_transcripts();

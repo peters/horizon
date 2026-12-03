@@ -92,6 +92,66 @@ impl Board {
         self.create_panel_with(opts, workspace, Panel::spawn)
     }
 
+    /// Create a panel immediately on the UI thread, deferring terminal/agent
+    /// preparation and PTY spawning to a background worker.
+    ///
+    /// Call [`Self::take_pending_starts`] to obtain the queued [`crate::panel::StartRequest`]s
+    /// and [`Self::apply_panel_start`] once the worker finishes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a non-deferred panel cannot be created or the panel's
+    /// saved session is currently being deleted.
+    pub fn create_panel_waiting(&mut self, mut opts: PanelOptions, workspace: WorkspaceId) -> Result<PanelId> {
+        if opts.local_id.is_none() {
+            opts.local_id = Some(crate::runtime_state::new_local_id());
+        }
+        let mut pending_request = None;
+        let id = self.create_panel_with_layout(opts, workspace, true, |id, workspace, opts| {
+            let local_id = opts.local_id.clone().unwrap_or_else(crate::runtime_state::new_local_id);
+            let request = opts
+                .waits_for_its_start()
+                .then(|| crate::panel::StartRequest::from_options(id, local_id, &opts));
+            let panel = Panel::spawn_waiting(id, workspace, opts)?;
+            pending_request = request;
+            Ok(panel)
+        })?;
+        if let Some(request) = pending_request {
+            self.pending_starts.push(request);
+        }
+        Ok(id)
+    }
+
+    /// Drains pending background panel starts so the UI can dispatch them to
+    /// the coordination worker.
+    pub fn take_pending_starts(&mut self) -> Vec<crate::panel::StartRequest> {
+        std::mem::take(&mut self.pending_starts)
+    }
+
+    /// Attaches a completed background [`crate::panel::PanelStart`] to its waiting
+    /// panel. Returns `true` if the panel was still on the board; otherwise
+    /// `start` is dropped and any spawned child process is terminated cleanly.
+    pub fn apply_panel_start(&mut self, id: PanelId, start: crate::panel::PanelStart) -> bool {
+        let Some(panel) = self.panels.iter_mut().find(|panel| panel.id == id) else {
+            return false;
+        };
+        panel.apply_start(start);
+        if let Some(wake) = &self.output_wake {
+            panel.attach_output_wake(wake);
+        }
+        true
+    }
+
+    /// Replaces a waiting panel's screen with a startup error when the worker
+    /// could not produce a [`crate::panel::PanelStart`].
+    pub fn fail_panel_start(&mut self, id: PanelId, error_message: &str) -> bool {
+        let Some(panel) = self.panels.iter_mut().find(|panel| panel.id == id) else {
+            return false;
+        };
+        panel.fail_start(error_message);
+        true
+    }
+
     pub(super) fn create_failed_restore_panel(
         &mut self,
         opts: PanelOptions,
@@ -254,6 +314,7 @@ impl Board {
     #[must_use]
     pub fn close_panel_returning_teardown(&mut self, id: PanelId) -> Option<crate::browser::BrowserShutdownSignal> {
         self.hidden_for_disposal.remove(&id);
+        self.pending_starts.retain(|pending| pending.id != id);
         let removed_panel = self
             .panels
             .iter()

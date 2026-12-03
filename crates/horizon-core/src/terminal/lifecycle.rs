@@ -158,6 +158,77 @@ impl Terminal {
         )
     }
 
+    /// Create an in-memory terminal with replayed text and no PTY or child process.
+    ///
+    /// Used for panels waiting on background startup or displaying a startup error
+    /// without opening a PTY or spawning a process on the UI thread.
+    #[must_use]
+    pub(crate) fn new_static(
+        rows: u16,
+        cols: u16,
+        scrollback_limit: usize,
+        kitty_keyboard: bool,
+        replay_bytes: &[u8],
+        child_exited: bool,
+    ) -> Self {
+        let rows = rows.max(1);
+        let cols = cols.max(2);
+        let scrollback_limit = scrollback_limit.max(1);
+        let cell_width = 8;
+        let cell_height = 17;
+        let dimensions = TerminalDimensions::new(rows, cols);
+        let terminal_config = term::Config {
+            scrolling_history: scrollback_limit,
+            kitty_keyboard,
+            ..term::Config::default()
+        };
+        let (event_tx, event_rx) = mpsc::channel();
+        let output_wake = Arc::new(OutputWakeState::default());
+        let event_loop_proxy = TerminalEventProxy::new(event_tx, Arc::clone(&output_wake), TerminalSshTrust::default());
+        let term = Arc::new(FairMutex::new(Term::new(
+            terminal_config,
+            &dimensions,
+            event_loop_proxy,
+        )));
+        let replay_restore = if replay_bytes.is_empty() {
+            ReplayRestoreState::default()
+        } else {
+            replay_terminal_bytes(&term, replay_bytes);
+            drain_replay_events(&event_rx)
+        };
+        Self {
+            work_owner: None,
+            shutdown_complete: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            work_continuation: crate::agent_work::WorkContinuation::default(),
+            output_wake,
+            term,
+            event_sender: None,
+            sync_mirror: None,
+            event_rx,
+            event_loop_handle: None,
+            child_start_time: Arc::new(std::sync::OnceLock::new()),
+            child_pid: None,
+            holder: None,
+            rows,
+            cols,
+            cell_width,
+            cell_height,
+            scrollback_limit,
+            title: replay_restore.title,
+            pending_clipboard: PendingClipboard::default(),
+            pending_pty_resize: None,
+            pty_resized: false,
+            child_exited,
+            answered_query: false,
+            child_exit_status: None,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn dimensions_and_cell_size(&self) -> (u16, u16, u16, u16) {
+        (self.rows, self.cols, self.cell_width, self.cell_height)
+    }
+
     fn spawn_guarded(options: TerminalSpawnOptions, trust: TerminalSshTrust, output: PtyOutput) -> Result<Self> {
         let window_size = window_size_of(&options);
         let pty = open_pty(

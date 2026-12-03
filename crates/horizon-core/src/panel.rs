@@ -95,15 +95,18 @@ impl PanelContent {
     }
 }
 
-use self::spawn::spawn_panel;
 #[cfg(test)]
 use self::spawn::{
     AgentLaunchContext, kitty_keyboard_for_kind, platform_default_shell, resolve_launch_command,
     scrollback_limit_for_kind,
 };
-pub use self::spawn::{NAMED_SECRETS_LATE_LINE, browser_actor, current_unix_millis, receives_named_secrets};
+pub use self::spawn::{
+    NAMED_SECRETS_LATE_LINE, PanelStart, StartRequest, browser_actor, current_unix_millis, prepare_panel_start,
+    receives_named_secrets,
+};
 #[cfg(test)]
 pub(crate) use self::spawn::{agent_env_for_panel, launch_command_for_test};
+use self::spawn::{apply_panel_start, fail_panel_start, spawn_panel, spawn_waiting_panel};
 
 const DEFAULT_CELL_WIDTH: u16 = 8;
 const DEFAULT_CELL_HEIGHT: u16 = 17;
@@ -301,9 +304,17 @@ fn panel_runs_a_local_process(kind: PanelKind) -> bool {
 }
 
 impl PanelOptions {
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn runs_a_local_process(&self) -> bool {
         panel_runs_a_local_process(self.kind)
+    }
+
+    /// Whether creating this panel defers preparation and PTY spawning to a
+    /// background worker instead of running synchronously on the UI thread.
+    #[must_use]
+    pub(crate) fn waits_for_its_start(&self) -> bool {
+        !matches!(self.kind, PanelKind::Browser | PanelKind::Device) && self.remote_workspace.is_none()
     }
 }
 
@@ -365,6 +376,8 @@ pub struct Panel {
     ssh_connected_at_millis: Option<i64>,
     ssh_exit_recorded: bool,
     ssh_end: Option<SshConnectionEnd>,
+    /// True while a background worker is preparing and spawning this panel's terminal.
+    starting: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -494,6 +507,12 @@ impl Panel {
 }
 
 impl Panel {
+    /// Whether a background worker is still preparing and spawning this panel's process.
+    #[must_use]
+    pub const fn is_starting(&self) -> bool {
+        self.starting
+    }
+
     /// Spawn a new panel — terminal, browser, or VNC device viewer.
     ///
     /// # Errors
@@ -501,6 +520,29 @@ impl Panel {
     /// Returns an error if the terminal runtime cannot be created.
     pub fn spawn(id: PanelId, workspace_id: WorkspaceId, opts: PanelOptions) -> Result<Self> {
         spawn_panel(id, workspace_id, opts)
+    }
+
+    /// Create a panel immediately without touching disk or opening a PTY for
+    /// terminal/agent panels; its process is started asynchronously via
+    /// [`prepare_panel_start`] and attached with [`Self::apply_start`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a non-deferred panel cannot be created or the panel's
+    /// saved session is currently being deleted.
+    pub fn spawn_waiting(id: PanelId, workspace_id: WorkspaceId, opts: PanelOptions) -> Result<Self> {
+        spawn_waiting_panel(id, workspace_id, opts)
+    }
+
+    /// Swap a completed background [`PanelStart`] into this waiting panel.
+    pub fn apply_start(&mut self, start: PanelStart) {
+        apply_panel_start(self, start);
+    }
+
+    /// Show a startup error placeholder in this panel when the background start
+    /// could not produce a [`PanelStart`].
+    pub fn fail_start(&mut self, error_message: &str) {
+        fail_panel_start(self, error_message);
     }
 
     /// Wrap existing content without opening a PTY or browser driver.
@@ -542,6 +584,7 @@ impl Panel {
             ssh_connected_at_millis: None,
             ssh_exit_recorded: false,
             ssh_end: None,
+            starting: false,
         }
     }
 
@@ -970,6 +1013,7 @@ mod tests {
             ssh_connected_at_millis: None,
             ssh_exit_recorded: false,
             ssh_end: None,
+            starting: false,
         }
     }
 
