@@ -234,6 +234,7 @@ fn register_session(
         slot.push_control(EnvelopePayload::PanelSyncRequest(PanelSyncRequest { cursors }));
     }
     st.sessions.insert(conn_id, slot);
+    shared.refresh_online_devices(&st);
     broadcast_board_summary(&mut st);
     if let Some(nid) = &node_opt {
         if replaced_node {
@@ -514,6 +515,7 @@ fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64) {
     let mut st = shared.lock();
     let _ = flush_and_distribute(&mut st, now_ms);
     if let Some(slot) = st.sessions.remove(&conn_id) {
+        shared.refresh_online_devices(&st);
         let _ = st.store.touch_device_seen(&slot.device_id, now_ms);
         let watched = slot.browser.watched_keys();
         if !watched.is_empty() {

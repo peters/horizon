@@ -37,7 +37,9 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   codes.
 - **Pre-upgrade checks gate every WebSocket session.** `UpgradeCallback` runs
   before the HTTP `101` upgrade completes. It refuses missing or ambiguous
-  authentication headers with HTTP `401`. On each accepted HTTP `101` upgrade,
+  authentication headers with HTTP `401`, and answers non-auth store or I/O
+  errors during upgrade verification with HTTP `503` so paired clients retry
+  with backoff instead of treating transient store errors as revocation. On each accepted HTTP `101` upgrade,
   it sets `X-Horizon-Device-Role` (`DEVICE_ROLE_HEADER`) to `full` or
   `view_and_approve` from the device record. If the device record holds
   `DeviceRole::Unspecified`, `UpgradeCallback` refuses the upgrade with HTTP
