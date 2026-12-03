@@ -7,14 +7,21 @@ use std::time::{Duration, Instant};
 use egui::epaint::Shape;
 use egui::{Context, FullOutput, Pos2, RawInput, Rect, Vec2};
 use horizon_core::sync::{
-    DiscoveredHome, SavedHome, SyncDeviceRole, SyncHomeConfig, SyncHomeService, SyncMode, SyncNodeCatalog,
-    SyncPanelKind, SyncPanelRegistration, SyncRole, SyncWorkspaceSummary,
+    DiscoveredHome, PairingLink, SavedHome, SyncDeviceRole, SyncHomeConfig, SyncHomeService, SyncMode, SyncNodeCatalog,
+    SyncPanelKind, SyncPanelRegistration, SyncRole, SyncWorkspaceSummary, format_pairing_link,
 };
 use horizon_core::{Config, Terminal};
 use zeroize::Zeroizing;
 
 use super::super::board_mode::BoardViewMode;
-use super::super::ui::popover::{SyncPopoverView, friendly_away_error};
+use super::super::ui::SyncVisualState;
+use super::super::ui::popover::{
+    SyncPopoverRoute, SyncPopoverView, format_paired_date, format_relative_last_used, friendly_away_error,
+    resolve_popover_route,
+};
+use super::super::ui::state::{
+    MAX_TOOLBAR_SYNC_WIDTH, MIN_TOOLBAR_SYNC_WIDTH, SyncControlState, toolbar_sync_width_for_text,
+};
 use crate::app::HorizonApp;
 use crate::app::test_support::test_app;
 
@@ -273,4 +280,203 @@ fn a1_pairs_real_home_via_short_code_adopts_role_and_writes_per_home_token() {
         .sync
         .shutdown_bounded(&mut restarted.board, Duration::from_secs(2));
     home_alpha.stop(Duration::from_millis(1_500));
+}
+
+#[test]
+fn two_real_homes_pair_switch_toggle_board_and_unpair_cleanly() {
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    let away_root = tmp.path().join("away-horizon");
+    (app.sync.cfg_gen.0, app.sync.flags[4]) = (away_root.clone(), true);
+    app.template_config.sync.guided_setup = true;
+
+    let mut home_alpha = start_fast_home(&tmp.path().join("alpha-root"), "home-alpha", "home-alpha");
+    let (_alpha_terms, alpha_cat) = build_home_catalog(
+        &["horizon", "docs"],
+        &[
+            ("pa-1", "ws-0", "claude"),
+            ("pa-2", "ws-0", "shell"),
+            ("pa-3", "ws-1", "notes"),
+        ],
+    );
+    home_alpha.set_catalog(alpha_cat);
+    let alpha_addr = home_alpha.tailnet_state().listen_addrs[0];
+    let alpha_id = SavedHome::id_for_address(&home_alpha.loopback_ws_url()).expect("alpha id");
+
+    let mut home_beta = start_fast_home(&tmp.path().join("beta-root"), "home-beta", "home-beta");
+    let (_beta_terms, beta_cat) = build_home_catalog(&["ops"], &[("pb-1", "ws-0", "deploy")]);
+    home_beta.set_catalog(beta_cat);
+    let beta_port = home_beta.tailnet_state().listen_addrs[0].port();
+    let beta_id = SavedHome::id_for_address(&home_beta.loopback_ws_url()).expect("beta id");
+
+    app.sync.away.set_discovered_homes_for_test(Some(vec![mk_discovered(
+        "home-alpha",
+        "home-alpha.example.ts.net",
+        alpha_addr.port(),
+        &alpha_addr.to_string(),
+    )]));
+    app.open_connect_home_view(SyncPopoverView::ChooseRole);
+    app.sync.away.draft.device_name = "work-laptop".into();
+    let code_alpha = home_alpha.create_code(SyncDeviceRole::Full).expect("alpha code");
+    app.sync.away.draft.pairing_input = Zeroizing::new(code_alpha.code().to_string());
+    app.submit_away_pair(&ctx);
+
+    pump_until(&ctx, &mut app, "paired with home-alpha", |a| {
+        a.template_config.sync.mode == SyncMode::Away
+            && a.sync.panels.len() == 3
+            && Config::read_home_sync_token(&away_root, &alpha_id)
+                .ok()
+                .flatten()
+                .is_some()
+    });
+    assert!(app.template_config.sync.effective_hub_url().is_empty());
+
+    verify_second_home_switch_board_toggle_and_unpair(
+        &ctx,
+        &mut app,
+        &away_root,
+        (&alpha_id, &beta_id, beta_port),
+        &home_beta,
+    );
+
+    app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+    home_alpha.stop(Duration::from_millis(1_500));
+    home_beta.stop(Duration::from_millis(1_500));
+}
+
+fn verify_second_home_switch_board_toggle_and_unpair(
+    ctx: &Context,
+    app: &mut HorizonApp,
+    away_root: &Path,
+    (alpha_id, beta_id, beta_port): (&str, &str, u16),
+    home_beta: &SyncHomeService,
+) {
+    app.open_connect_home_view(SyncPopoverView::ConnectedAway);
+    let code_beta = home_beta
+        .create_code(SyncDeviceRole::ViewAndApprove)
+        .expect("beta view code");
+    let link_beta = PairingLink::new("127.0.0.1", Some(beta_port), code_beta.code()).expect("beta link");
+    app.sync.away.draft.pairing_input = Zeroizing::new(format_pairing_link(&link_beta));
+    app.sync.away.on_pairing_input_changed();
+    app.submit_away_pair(ctx);
+
+    pump_until(ctx, app, "paired with home-beta and swapped mirrors", |a| {
+        a.template_config.sync.active_home_id.as_deref() == Some(beta_id)
+            && a.sync.panels.len() == 1
+            && a.sync.panels.contains_key(&("home-beta".into(), "pb-1".into()))
+            && Config::read_home_sync_token(away_root, beta_id)
+                .ok()
+                .flatten()
+                .is_some()
+    });
+    assert!(!away_root.join("sync-bearer-token").exists());
+    assert_eq!(app.template_config.sync.homes.len(), 2);
+    assert_eq!(
+        app.template_config
+            .sync
+            .active_home()
+            .map(|h| (h.name.as_str(), h.role)),
+        Some(("home-beta", SyncRole::ViewAndApprove))
+    );
+
+    app.sync.flags[3] = true;
+    app.sync.draft.popover_view = SyncPopoverView::Auto;
+    let a3_beta = render_sync_frame(ctx, app).join("\n");
+    assert!(
+        a3_beta.contains("Connected · 1 workspace · 1 panel"),
+        "A3 text:\n{a3_beta}"
+    );
+    assert!(a3_beta.contains("View & approve"), "A3 text:\n{a3_beta}");
+    assert!(a3_beta.contains("home-alpha") && a3_beta.contains("home-beta"));
+
+    app.select_saved_sync_home(alpha_id, ctx);
+    pump_until(ctx, app, "switched back to home-alpha", |a| {
+        a.template_config.sync.active_home_id.as_deref() == Some(alpha_id)
+            && a.sync.panels.len() == 3
+            && !a.sync.panels.contains_key(&("home-beta".into(), "pb-1".into()))
+    });
+    let a3_alpha = render_sync_frame(ctx, app).join("\n");
+    assert!(
+        a3_alpha.contains("Connected · 2 workspaces · 3 panels"),
+        "A3 text:\n{a3_alpha}"
+    );
+    assert!(a3_alpha.contains("Full access") && a3_alpha.contains("Show Local board"));
+
+    app.switch_board_view_mode(ctx, BoardViewMode::Local);
+    let a3_local = render_sync_frame(ctx, app).join("\n");
+    assert!(a3_local.contains("This window shows the Local board."));
+    assert!(a3_local.contains("Show home-alpha board"));
+
+    app.unpair_saved_sync_home(alpha_id, ctx);
+    assert!(!app.sync.had_live_remote_session);
+    assert_eq!(app.sync_control_state().0, SyncControlState::Connecting);
+    pump_until(ctx, app, "unpair alpha falls back to home-beta", |a| {
+        a.template_config.sync.active_home_id.as_deref() == Some(beta_id) && a.sync.panels.len() == 1
+    });
+    assert!(
+        Config::read_home_sync_token(away_root, alpha_id)
+            .expect("read")
+            .is_none()
+    );
+    assert!(
+        Config::read_home_sync_token(away_root, beta_id)
+            .expect("read")
+            .is_some()
+    );
+
+    app.unpair_saved_sync_home(beta_id, ctx);
+    pump_until(ctx, app, "unpair last home returns to Off", |a| {
+        !a.sync.flags[0] && a.sync.pub_sub.1.is_none()
+    });
+    assert!(
+        Config::read_home_sync_token(away_root, beta_id)
+            .expect("read")
+            .is_none()
+    );
+    assert!(app.template_config.sync.homes.is_empty());
+    assert_eq!(app.template_config.sync.mode, SyncMode::Off);
+    assert_eq!(
+        resolve_popover_route(app.sync_popover_route_input()),
+        SyncPopoverRoute::ChooseRole
+    );
+}
+
+#[test]
+fn dynamic_away_toolbar_width_and_status_helpers_adapt_to_home_names() {
+    let ctx = Context::default();
+    let (_tmp, mut app) = test_app();
+    let _ = render_sync_frame(&ctx, &mut app);
+
+    let default_w = app.sync_toolbar_width(&ctx);
+    assert!((default_w - MIN_TOOLBAR_SYNC_WIDTH).abs() < f32::EPSILON);
+
+    let short_w = toolbar_sync_width_for_text(20.0);
+    let med_w = toolbar_sync_width_for_text(72.0);
+    let long_w = toolbar_sync_width_for_text(260.0);
+
+    assert!((short_w - MIN_TOOLBAR_SYNC_WIDTH).abs() < f32::EPSILON);
+    assert!(med_w > short_w && med_w < long_w);
+    assert!((long_w - MAX_TOOLBAR_SYNC_WIDTH).abs() < f32::EPSILON);
+
+    assert_eq!(
+        SyncControlState::ConnectedHome {
+            home_name: "cloud-node".into()
+        }
+        .toolbar_label(),
+        "cloud-node"
+    );
+    assert_eq!(SyncControlState::Connecting.visual_state(), SyncVisualState::Connecting);
+    assert_eq!(
+        SyncControlState::HomeOffline {
+            home_name: "cloud-node".into()
+        }
+        .toolbar_label(),
+        "cloud-node · Offline"
+    );
+    assert_eq!(format_relative_last_used(0, 100_000), "never");
+    assert_eq!(format_relative_last_used(100_000, 100_000), "just now");
+    assert_eq!(format_relative_last_used(0, 0), "never");
+    assert_eq!(format_paired_date(0, 86_400_000), "recently");
+    assert_eq!(format_paired_date(86_400_000 * 2, 86_400_000 * 2), "today");
+    assert_eq!(format_paired_date(86_400_000, 86_400_000 * 2), "yesterday");
 }

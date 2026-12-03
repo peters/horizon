@@ -52,6 +52,7 @@ pub(in crate::app::sync) enum CtrlOp {
     StartFallbackPublisher(u64, PathBuf, Box<Config>),
     Unpair(u64, OldPair, PathBuf),
     Home(HomeWorkerOp),
+    UnpairAwayHome(u64, OldPair, PathBuf, String, Box<Config>),
     StopOnly(OldPair),
     Shutdown(OldPair, Option<Arc<Mutex<SyncHomeService>>>, SyncSender<()>),
     #[cfg(test)]
@@ -502,6 +503,11 @@ fn run_ctrl_worker(cmd_rx: &Receiver<(Option<Context>, CtrlOp)>, evt_tx: &Sender
                 if let Some(evt) = execute_home_worker_op(home_op) {
                     let _ = evt_tx.send(CtrlEvent::Home(evt));
                 }
+            }
+            CtrlOp::UnpairAwayHome(g, old, root, home_id, next_cfg) => {
+                stop_old_pair(old);
+                let (pair, has_tok, err, pinned) = away_ctrl::run_unpair_away_home(&root, &home_id, &next_cfg);
+                let _ = evt_tx.send(CtrlEvent::Configured(g, pair, has_tok, err, pinned));
             }
             CtrlOp::StopOnly(old) => stop_old_pair(old),
             CtrlOp::Shutdown(old, old_home, ack) => {

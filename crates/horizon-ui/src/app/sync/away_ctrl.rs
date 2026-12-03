@@ -1,7 +1,9 @@
-//! Off-UI-thread away discovery, pairing redemption, and active-home subscriber bootstrap.
+//! Off-UI-thread away discovery, pairing redemption, saved-home switching, and unpairing.
 
+use std::collections::HashMap;
 use std::net::{SocketAddr, ToSocketAddrs as _};
 use std::path::Path;
+use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use std::time::{Duration, Instant};
 
 use egui::Context;
@@ -55,6 +57,10 @@ pub(in crate::app::sync) struct AwayUiController {
     pub draft: AwayConnectDraft,
     discovery: SyncHomeDiscovery,
     last_discovery_at: Option<Instant>,
+    saved_probe_gen: u64,
+    saved_probe_rx: Option<(u64, Receiver<HashMap<String, bool>>)>,
+    saved_reachability: HashMap<String, bool>,
+    last_saved_probe_at: Option<Instant>,
     pub pending_pair: Option<PendingAwayPair>,
     #[cfg(test)]
     injected_homes: Option<Vec<DiscoveredHome>>,
@@ -163,9 +169,56 @@ impl AwayUiController {
         }
     }
 
+    pub fn poll_saved_home_probes(&mut self, ctx: &Context, homes: &[SavedHome], active_id: Option<&str>, force: bool) {
+        if let Some((generation, rx)) = self.saved_probe_rx.take() {
+            match rx.try_recv() {
+                Ok(map) if generation == self.saved_probe_gen => self.saved_reachability = map,
+                Err(TryRecvError::Empty) => self.saved_probe_rx = Some((generation, rx)),
+                Ok(_) | Err(TryRecvError::Disconnected) => {}
+            }
+        }
+        let targets: Vec<(String, String)> = homes
+            .iter()
+            .filter(|h| Some(h.id.as_str()) != active_id)
+            .map(|h| (h.id.clone(), h.address.clone()))
+            .collect();
+        let due = force
+            || self
+                .last_saved_probe_at
+                .is_none_or(|t| t.elapsed() >= DISCOVERY_REFRESH_INTERVAL);
+        if !targets.is_empty() && due && self.saved_probe_rx.is_none() {
+            (self.last_saved_probe_at, self.saved_probe_gen) =
+                (Some(Instant::now()), self.saved_probe_gen.wrapping_add(1));
+            let (generation, (tx, rx), wake) = (self.saved_probe_gen, sync_channel(1), ctx.clone());
+            let probe = move || {
+                let is_ok = |a: &str| {
+                    normalize_home_ws_url(a)
+                        .ok()
+                        .and_then(|u| probe_ws_home_name(&u))
+                        .is_some()
+                };
+                let out = targets.into_iter().map(|(id, a)| (id, is_ok(&a))).collect();
+                let _ = tx.send(out);
+                wake.request_repaint();
+            };
+            let th = std::thread::Builder::new().name("horizon-sync-saved-probe".into());
+            if th.spawn(probe).is_ok() {
+                self.saved_probe_rx = Some((generation, rx));
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn saved_home_reachable(&self, home_id: &str) -> Option<bool> {
+        self.saved_reachability.get(home_id).copied()
+    }
+
     pub fn stop_popover_polls(&mut self) {
         if self.last_discovery_at.take().is_some() || self.discovery.is_in_flight() {
             self.discovery.cancel();
+        }
+        if self.last_saved_probe_at.take().is_some() || self.saved_probe_rx.take().is_some() {
+            self.saved_probe_gen = self.saved_probe_gen.wrapping_add(1);
         }
     }
 }
@@ -213,14 +266,12 @@ impl HorizonApp {
                 (code, disc.ws_url, Some(disc.addr), disc.name, true)
             }
         };
-        let (ws_url, home_id) =
-            match normalize_home_ws_url(&raw_addr).and_then(|u| SavedHome::id_for_address(&u).map(|id| (u, id))) {
-                Ok(pair) => pair,
-                Err(err) => {
-                    self.sync.away.draft.form_error = Some(err.to_string());
-                    return;
-                }
-            };
+        let Ok((ws_url, home_id)) = normalize_home_ws_url(&raw_addr)
+            .and_then(|u| SavedHome::id_for_address(&u).map(|id| (u, id)))
+            .map_err(|err| self.sync.away.draft.form_error = Some(err.to_string()))
+        else {
+            return;
+        };
         let raw_dev = self.sync.away.draft.device_name.trim();
         if raw_dev.chars().count() > MAX_LABEL_CHARS {
             self.sync.away.draft.form_error = Some(format!("Device name exceeds {MAX_LABEL_CHARS} characters"));
@@ -232,19 +283,10 @@ impl HorizonApp {
         } else {
             cleaned_dev
         };
-        if self.sync.cfg_gen.0.as_os_str().is_empty() {
-            self.sync.cfg_gen.0 = self.session_store.home().root().to_path_buf();
-        }
+        self.ensure_sync_root();
         self.sync.away.draft.pairing_input = Zeroizing::new(String::new());
-        (
-            self.sync.away.draft.form_error,
-            self.sync.status_error,
-            self.sync.cached_summary,
-        ) = (None, None, None);
-        self.sync.clear_mirrors(&mut self.board);
-        self.sync.dismissed.clear();
-        self.sync.dismissed_hydrated = false;
-        self.sync.board_mode.reset_to_local();
+        self.sync.away.draft.form_error = None;
+        self.reset_away_session_state();
         self.sync.away.pending_pair = Some(PendingAwayPair {
             home_id: home_id.clone(),
             ws_url: ws_url.clone(),
@@ -262,14 +304,12 @@ impl HorizonApp {
         };
         self.sync.cfg_gen.2 = self.sync.cfg_gen.2.wrapping_add(1);
         (self.sync.flags[2], self.sync.cursors.1) = (false, None);
-        let old = (self.sync.pub_sub.0.take(), self.sync.pub_sub.1.take());
-        let op = CtrlOp::PairAwayHome(
-            self.sync.cfg_gen.2,
-            old,
+        let (old, root, cfg_b) = (
+            (self.sync.pub_sub.0.take(), self.sync.pub_sub.1.take()),
             self.sync.cfg_gen.0.clone(),
             Box::new(self.template_config.clone()),
-            Box::new(req),
         );
+        let op = CtrlOp::PairAwayHome(self.sync.cfg_gen.2, old, root, cfg_b, Box::new(req));
         self.sync.flags[0] = self.sync.send_op(Some(ctx), op);
     }
 
@@ -336,6 +376,65 @@ impl HorizonApp {
         self.sync.flags[0] = false;
     }
 
+    pub(in crate::app::sync) fn select_saved_sync_home(&mut self, home_id: &str, ctx: &Context) {
+        let sc = &self.template_config.sync;
+        let already = sc.active_home_id.as_deref() == Some(home_id)
+            && sc.mode == SyncMode::Away
+            && self.sync.has_active_runtime();
+        let mut next = self.template_config.clone();
+        if already || !next.sync.select_active_home(home_id, now_unix_ms()) {
+            return;
+        }
+        if let Some(active) = next.sync.active_home() {
+            next.sync.set_device_role(active.role.to_device_role());
+        }
+        self.reset_away_session_state();
+        (self.sync.away.last_saved_probe_at, self.template_config) = (None, next.clone());
+        self.settings_io.save_config(self.config_path.clone(), next.clone());
+        self.sync.dispatch_configure(&next, None, ctx);
+    }
+
+    pub(in crate::app::sync) fn unpair_saved_sync_home(&mut self, home_id: &str, ctx: &Context) {
+        let mut next = self.template_config.clone();
+        if next.sync.remove_home(home_id).is_none() {
+            return;
+        }
+        if let Some(active) = next.sync.active_home() {
+            next.sync.set_device_role(active.role.to_device_role());
+        }
+        self.ensure_sync_root();
+        self.reset_away_session_state();
+        self.sync.cfg_gen.2 = self.sync.cfg_gen.2.wrapping_add(1);
+        (self.sync.flags[1], self.sync.flags[2], self.sync.cfg_gen.1) = (false, false, Some(next.sync.fingerprint()));
+        (self.template_config, self.sync.draft) = (next.clone(), SyncDraft::from_config(&next));
+        self.settings_io.save_config(self.config_path.clone(), next.clone());
+        let (old, root) = (
+            (self.sync.pub_sub.0.take(), self.sync.pub_sub.1.take()),
+            self.sync.cfg_gen.0.clone(),
+        );
+        let op = CtrlOp::UnpairAwayHome(self.sync.cfg_gen.2, old, root, home_id.to_string(), Box::new(next));
+        self.sync.flags[0] = self.sync.send_op(Some(ctx), op);
+    }
+
+    fn ensure_sync_root(&mut self) {
+        if self.sync.cfg_gen.0.as_os_str().is_empty() {
+            self.sync.cfg_gen.0 = self.session_store.home().root().to_path_buf();
+        }
+    }
+
+    fn reset_away_session_state(&mut self) {
+        (
+            self.sync.away.pending_pair,
+            self.sync.cached_summary,
+            self.sync.status_error,
+        ) = (None, None, None);
+        self.sync.clear_mirrors(&mut self.board);
+        self.sync.dismissed.clear();
+        self.sync.dismissed_hydrated = false;
+        self.sync.had_live_remote_session = false;
+        self.sync.board_mode.reset_to_local();
+    }
+
     pub(in crate::app::sync) fn sync_active_home_name_from_summary(&mut self, local_nid: &str, sum: &SyncBoardSummary) {
         if self.template_config.sync.mode != SyncMode::Away {
             return;
@@ -345,21 +444,18 @@ impl HorizonApp {
             return;
         };
         let remote_label = sanitize_label(&node.display_name, MAX_LABEL_CHARS);
-        let update = !remote_label.is_empty()
-            && self
-                .template_config
-                .sync
-                .active_home()
-                .is_some_and(|h| h.name != remote_label && h.name == host_display_label(&h.address));
-        if update {
-            let mut next = self.template_config.clone();
-            if let Some(home) = next.sync.active_home_mut() {
-                home.name = remote_label;
-            }
-            self.sync.cfg_gen.1 = Some(next.sync.fingerprint());
-            self.template_config = next.clone();
-            self.settings_io.save_config(self.config_path.clone(), next);
+        let Some(home) = self.template_config.sync.active_home() else {
+            return;
+        };
+        if remote_label.is_empty() || home.name == remote_label || home.name != host_display_label(&home.address) {
+            return;
         }
+        let mut next = self.template_config.clone();
+        if let Some(active) = next.sync.active_home_mut() {
+            active.name = remote_label;
+        }
+        (self.sync.cfg_gen.1, self.template_config) = (Some(next.sync.fingerprint()), next.clone());
+        self.settings_io.save_config(self.config_path.clone(), next);
     }
 }
 
@@ -375,20 +471,22 @@ pub(super) fn start_away_configured_pair(root: &Path, cfg: &Config) -> StartPair
     let tok = match Config::read_home_sync_token(root, &active.id) {
         Ok(Some(t)) => t,
         Ok(None) => {
-            let msg = String::from("The home removed this device. Pair again to connect.");
-            return ((None, None), false, Some(msg), None);
+            return (
+                (None, None),
+                false,
+                Some("The home removed this device. Pair again to connect.".into()),
+                None,
+            );
         }
         Err(e) => return ((None, None), false, Some(e.to_string()), None),
     };
     let (_, did, name) = sc.effective_identity();
-    let s_cfg = build_away_sub_cfg(
-        root,
-        &url,
+    let (auth, id, role) = (
         SyncSubscriberAuth::bearer(&tok),
-        (&did, &active.id, &name),
+        (did.as_str(), active.id.as_str(), name.as_str()),
         active.role.to_device_role(),
     );
-    match SyncSubscriber::start(s_cfg) {
+    match SyncSubscriber::start(build_away_sub_cfg((root, &url), auth, id, role)) {
         Ok(sub) => ((None, Some(sub)), true, None, None),
         Err(err) => ((None, None), true, Some(err.to_string()), None),
     }
@@ -406,22 +504,16 @@ pub(super) fn run_pair_away_home(
         probe_ws_home_name(&ws_url).unwrap_or_else(|| req.initial_name.clone())
     };
     let (_, did, _) = cfg.sync.effective_identity();
-    let s_cfg = build_away_sub_cfg(
-        root,
-        &ws_url,
-        SyncSubscriberAuth::pairing_code(req.code.trim_ascii()),
-        (&did, &home_id, &req.device_name),
-        SyncDeviceRole::Full,
-    );
-    match SyncSubscriber::start(s_cfg) {
+    let auth = SyncSubscriberAuth::pairing_code(req.code.trim_ascii());
+    let id = (did.as_str(), home_id.as_str(), req.device_name.as_str());
+    match SyncSubscriber::start(build_away_sub_cfg((root, &ws_url), auth, id, SyncDeviceRole::Full)) {
         Ok(sub) => (Some(sub), (home_id, ws_url, resolved_name), None),
         Err(err) => (None, (home_id, ws_url, resolved_name), Some(err.to_string())),
     }
 }
 
 fn build_away_sub_cfg(
-    root: &Path,
-    ws_url: &str,
+    (root, ws_url): (&Path, &str),
     auth: SyncSubscriberAuth,
     (did, home_id, dev_name): (&str, &str, &str),
     role: SyncDeviceRole,
@@ -451,31 +543,45 @@ fn resolve_pair_endpoint(ws_url: &str, home_id: &str, fallback_addr: Option<Sock
     (ws_url.to_string(), home_id.to_string())
 }
 
+pub(super) fn run_unpair_away_home(root: &Path, home_id: &str, next_cfg: &Config) -> StartPairResult {
+    let del_err = Config::delete_home_sync_token(root, home_id)
+        .err()
+        .map(|e| e.to_string());
+    if Config::sync_home_token_filename(home_id).is_ok() {
+        let (_, did, _) = next_cfg.sync.effective_identity();
+        for suffix in ["", "-wal", "-shm"] {
+            let path = root.join(format!("sync-cache-{did}-{home_id}.sqlite{suffix}"));
+            if std::fs::symlink_metadata(&path).is_ok_and(|m| !m.file_type().is_symlink() && m.file_type().is_file()) {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    if next_cfg.sync.mode == SyncMode::Away && next_cfg.sync.active_home().is_some() {
+        let (pair, has_tok, start_err, pinned) = start_away_configured_pair(root, next_cfg);
+        return (pair, has_tok, del_err.or(start_err), pinned);
+    }
+    ((None, None), false, del_err, None)
+}
+
+fn authority_host(authority: &str) -> &str {
+    authority.strip_prefix('[').map_or_else(
+        || authority.split(':').next().unwrap_or(authority),
+        |s| s.split(']').next().unwrap_or(authority),
+    )
+}
+
 fn probe_ws_home_name(ws_url: &str) -> Option<String> {
     let authority = ws_url.split_once("://")?.1.split('/').next()?;
-    let host = authority.strip_prefix('[').map_or_else(
-        || authority.split(':').next().unwrap_or(""),
-        |s| s.split(']').next().unwrap_or(""),
-    );
-    let addrs: Vec<SocketAddr> = authority.to_socket_addrs().ok()?.collect();
-    addrs
-        .into_iter()
-        .find_map(|addr| probe_home_endpoint(addr, host, FAST_PAIR_PROBE_TIMEOUT).map(|f| f.name))
+    let host = authority_host(authority);
+    let mut addrs = authority.to_socket_addrs().ok()?;
+    addrs.find_map(|addr| probe_home_endpoint(addr, host, FAST_PAIR_PROBE_TIMEOUT).map(|f| f.name))
 }
 
 #[must_use]
 pub(in crate::app::sync) fn host_display_label(raw: &str) -> String {
     let trimmed = raw.trim();
-    let authority = trimmed
-        .split_once("://")
-        .map_or(trimmed, |(_, r)| r)
-        .split('/')
-        .next()
-        .unwrap_or(trimmed);
-    let host = authority.strip_prefix('[').map_or_else(
-        || authority.split(':').next().unwrap_or(authority),
-        |s| s.split(']').next().unwrap_or(authority),
-    );
+    let after = trimmed.split_once("://").map_or(trimmed, |(_, r)| r);
+    let host = authority_host(after.split('/').next().unwrap_or(trimmed));
     let is_ip = host.bytes().all(|b| b.is_ascii_digit() || b == b'.' || b == b':');
     let short = host.split('.').next().filter(|_| !is_ip).unwrap_or(host);
     let clean = sanitize_label(short, MAX_LABEL_CHARS);

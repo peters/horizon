@@ -166,6 +166,9 @@ impl HorizonApp {
             } else {
                 self.sync.draft.popover_view = SyncPopoverView::Auto;
             }
+            if active {
+                self.sync.away.stop_popover_polls();
+            }
         }
     }
 
