@@ -195,6 +195,7 @@ impl SyncController {
 
     fn dispatch_configure(&mut self, cfg: &Config, pairing: Option<Zeroizing<String>>, ctx: &Context) {
         self.cfg_gen.2 = self.cfg_gen.2.wrapping_add(1);
+        self.home.clear_inflight_flags();
         (self.cfg_gen.1, self.flags[2], self.cursors.1) = (Some(cfg.sync.fingerprint()), false, None);
         self.fallback_pub_dispatched = false;
         self.pending_identity_persist = None;
@@ -208,6 +209,7 @@ impl SyncController {
 
     fn dispatch_unpair(&mut self, board: &mut Board, ctx: &Context) {
         self.cfg_gen.2 = self.cfg_gen.2.wrapping_add(1);
+        self.home.clear_inflight_flags();
         self.clear_mirrors(board);
         self.dismissed.clear();
         self.dismissed_hydrated = false;

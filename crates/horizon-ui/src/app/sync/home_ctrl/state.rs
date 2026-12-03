@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use horizon_core::Config;
-use horizon_core::sync::{DEFAULT_HUB_PORT, SyncHomeService, SyncNodeCatalog};
+use horizon_core::sync::{DEFAULT_HUB_PORT, SyncHomeService, SyncInputOutcome, SyncNodeCatalog};
 
 use crate::app::sync::OldPair;
 use crate::home_cli::format::HomeStatusView;
@@ -43,6 +43,8 @@ pub(in crate::app::sync) struct HomeUiState {
     pub(super) last_refresh: Option<Instant>,
     pub(super) last_service_error: Option<String>,
     pub(super) pending_catalog: Option<SyncNodeCatalog>,
+    pub(super) start_gen: Option<u64>,
+    pub(super) refresh_gen: Option<u64>,
     pub start_overrides: HomeStartOverrides,
 }
 
@@ -79,6 +81,12 @@ impl HomeUiState {
         self.snapshot = Some(status);
         self.last_refresh = Some(Instant::now());
     }
+
+    pub(in crate::app::sync) fn clear_inflight_flags(&mut self) {
+        self.start_gen = None;
+        self.refresh_gen = None;
+        self.set(FLAG_STARTING | FLAG_REFRESHING, false);
+    }
 }
 
 pub(in crate::app::sync) enum HomeWorkerOp {
@@ -96,6 +104,13 @@ pub(in crate::app::sync) enum HomeWorkerOp {
     },
     Stop {
         service: Arc<Mutex<SyncHomeService>>,
+    },
+    CompleteBoardAction {
+        service: Arc<Mutex<SyncHomeService>>,
+        device_id: String,
+        input_seq: u64,
+        outcome: SyncInputOutcome,
+        detail: String,
     },
 }
 

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use egui::Context;
-use horizon_core::sync::{SyncHomeConfig, SyncHomeService};
+use horizon_core::sync::{SyncHomeConfig, SyncHomeService, SyncInputOutcome};
 use horizon_core::{Config, SyncConfig, SyncMode};
 
 use self::state::{FLAG_AUTO_STARTED, FLAG_PENDING_OUTPUT, FLAG_REFRESHING, FLAG_SERVICE_ONLINE, FLAG_STARTING};
@@ -57,6 +57,19 @@ pub(super) fn execute_home_worker_op(op: HomeWorkerOp) -> Option<HomeWorkerEvent
             stop_home_arc(Some(service));
             None
         }
+        HomeWorkerOp::CompleteBoardAction {
+            service,
+            device_id,
+            input_seq,
+            outcome,
+            detail,
+        } => {
+            service
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .complete_board_action(&device_id, input_seq, outcome, &detail);
+            None
+        }
     }
 }
 
@@ -91,6 +104,10 @@ impl SyncController {
     pub(super) fn handle_home_event(&mut self, event: HomeWorkerEvent) {
         match event {
             HomeWorkerEvent::Started { generation, result } => {
+                if self.home.start_gen.is_none_or(|g| g == generation) {
+                    self.home.start_gen = None;
+                    self.home.set(FLAG_STARTING, false);
+                }
                 if generation != self.cfg_gen.2 {
                     if let Ok((svc, _)) = result {
                         let _ = self.send_op(None, CtrlOp::Home(HomeWorkerOp::Stop { service: svc }));
@@ -114,13 +131,18 @@ impl SyncController {
                     }
                 }
             }
-            HomeWorkerEvent::Refreshed { generation, result } if generation == self.cfg_gen.2 => {
-                self.home.set(FLAG_REFRESHING, false);
-                if let Ok(status) = result {
-                    self.home.apply_snapshot(status);
+            HomeWorkerEvent::Refreshed { generation, result } => {
+                if self.home.refresh_gen.is_none_or(|g| g == generation) {
+                    self.home.refresh_gen = None;
+                    self.home.set(FLAG_REFRESHING, false);
+                }
+                if generation == self.cfg_gen.2 {
+                    self.home.set(FLAG_REFRESHING, false);
+                    if let Ok(status) = result {
+                        self.home.apply_snapshot(status);
+                    }
                 }
             }
-            HomeWorkerEvent::Refreshed { .. } => {}
         }
     }
 
@@ -129,6 +151,8 @@ impl SyncController {
         self.cfg_gen.0 = root.to_path_buf();
         self.cfg_gen.1 = Some(cfg.sync.fingerprint());
         self.status_error = None;
+        self.home.clear_inflight_flags();
+        self.home.start_gen = Some(self.cfg_gen.2);
         self.home.set(FLAG_STARTING, true);
         self.home.set(FLAG_AUTO_STARTED, true);
         let old_pair = (self.pub_sub.0.take(), self.pub_sub.1.take());
@@ -142,8 +166,27 @@ impl SyncController {
             overrides: self.home.start_overrides.clone(),
         };
         if !self.send_op(Some(ctx), CtrlOp::Home(op)) {
+            self.home.start_gen = None;
             self.home.set(FLAG_STARTING, false);
         }
+    }
+
+    pub(in crate::app::sync) fn dispatch_complete_home_board_action(
+        &mut self,
+        service: Arc<Mutex<SyncHomeService>>,
+        device_id: String,
+        input_seq: u64,
+        outcome: SyncInputOutcome,
+        detail: String,
+    ) {
+        let op = HomeWorkerOp::CompleteBoardAction {
+            service,
+            device_id,
+            input_seq,
+            outcome,
+            detail,
+        };
+        let _ = self.send_op(None, CtrlOp::Home(op));
     }
 }
 
@@ -239,6 +282,7 @@ impl HorizonApp {
                     .last_refresh
                     .is_none_or(|last| last.elapsed() >= interval);
             if due && !self.sync.home.has(FLAG_REFRESHING) {
+                self.sync.home.refresh_gen = Some(self.sync.cfg_gen.2);
                 self.sync.home.set(FLAG_REFRESHING, true);
                 let op = HomeWorkerOp::Refresh {
                     generation: self.sync.cfg_gen.2,
@@ -246,6 +290,7 @@ impl HorizonApp {
                 };
                 let notify = self.sync.flags[3].then_some(ctx);
                 if !self.sync.send_op(notify, CtrlOp::Home(op)) {
+                    self.sync.home.refresh_gen = None;
                     self.sync.home.set(FLAG_REFRESHING, false);
                 }
             }

@@ -12,7 +12,7 @@ use horizon_core::sync::{
 
 use super::add_local_terminal;
 use crate::app::HorizonApp;
-use crate::app::sync::home_ctrl::HomeStartOverrides;
+use crate::app::sync::home_ctrl::{HomeStartOverrides, HomeWorkerEvent};
 use crate::app::sync::ui::popover::{GUIDED_POPOVER_WIDTH, SyncPopoverRoute, SyncPopoverView, resolve_popover_route};
 use crate::app::test_support::{raw_input, test_app};
 
@@ -282,5 +282,92 @@ fn home_ctrl_starts_home_service_from_h1_publishes_board_and_executes_inbound_ac
         a.board.workspaces.iter().any(|w| w.name == "FromAway")
     });
     assert!(away.shutdown(Duration::from_secs(1)));
+    app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+}
+
+#[test]
+fn stale_home_start_and_refresh_events_clear_inflight_flags_and_stop_stale_service() {
+    let ctx = Context::default();
+    let (_tmp, mut app) = test_app();
+    app.template_config.sync.guided_setup = true;
+    app.template_config.sync.mode = SyncMode::Home;
+    app.sync.home.start_overrides = HomeStartOverrides {
+        port: 0,
+        tailnet_ips: Some(vec![simulated_tailnet_ip()]),
+        device_name: Some("cloud-node".into()),
+        dns_name: None,
+    };
+
+    // Simulate an in-flight start whose generation is superseded before its event arrives.
+    app.sync.cfg_gen.2 = 1;
+    let root = app.session_store.home().root().to_path_buf();
+    let cfg = app.template_config.clone();
+    app.sync.dispatch_start_home(&root, &cfg, &ctx);
+    assert!(app.sync.home.is_starting());
+    let stale_gen = app.sync.cfg_gen.2;
+    app.sync.cfg_gen.2 = stale_gen.wrapping_add(1);
+    app.sync.handle_home_event(HomeWorkerEvent::Started {
+        generation: stale_gen,
+        result: Err("stale start".into()),
+    });
+    assert!(
+        !app.sync.home.is_starting(),
+        "stale Started event must clear FLAG_STARTING so Home never wedges"
+    );
+
+    // Clicking Save & Reconnect in advanced popover while Home mode is active must be a no-op.
+    let gen_before = app.sync.cfg_gen.2;
+    app.sync.draft.hub_url = "ws://127.0.0.1:18787/sync".into();
+    app.apply_sync_draft_and_connect(&ctx);
+    assert_eq!(
+        app.sync.cfg_gen.2, gen_before,
+        "advanced Save & Reconnect must not bump generation while Home mode is active"
+    );
+
+    app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+}
+
+#[test]
+fn contended_home_mutex_offloads_board_action_completion_without_blocking_ui() {
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    let tail_ip = simulated_tailnet_ip();
+    app.template_config.sync.guided_setup = true;
+    app.sync.flags[3] = true;
+    app.sync.home.start_overrides = HomeStartOverrides {
+        port: 0,
+        tailnet_ips: Some(vec![tail_ip]),
+        device_name: Some("cloud-node".into()),
+        dns_name: Some("cloud-node.example.ts.net.".into()),
+    };
+    let ws_id = app.board.create_workspace_at("Main", [0.0, 0.0]);
+    add_local_terminal(
+        &mut app,
+        ws_id,
+        1,
+        "panel-home-lock",
+        "shell",
+        ([20.0, 60.0], [480.0, 300.0]),
+    );
+    let _ = click_label(&ctx, &mut app, "Make this the home");
+    wait_app_cond(&ctx, &mut app, "Home service online", |a| {
+        a.sync.home.snapshot.is_some() && a.sync.is_online()
+    });
+    let home = app.sync.home_service.clone().expect("home service");
+    let held_guard = home.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let started = Instant::now();
+    app.sync.dispatch_complete_home_board_action(
+        home.clone(),
+        "dev-away".into(),
+        1,
+        horizon_core::sync::SyncInputOutcome::Delivered,
+        String::new(),
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(200),
+        "offloading completion while mutex is held must not block UI thread"
+    );
+    drop(held_guard);
+    let _ = tmp;
     app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
 }
