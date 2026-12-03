@@ -230,7 +230,9 @@ fn render_pairing_code_card(
     now: Instant,
     actions: &mut HomePopoverActions,
 ) {
-    let active = home.active_code.as_ref();
+    let active = (!home.is_creating_code())
+        .then_some(home.active_code.as_ref())
+        .flatten();
     let remaining = active.map_or(Duration::ZERO, |c| c.remaining(now));
     let has_live_code = active.is_some() && !remaining.is_zero();
     if has_live_code {

@@ -333,6 +333,28 @@ fn verify_h2_initial_and_role_switch(ctx: &Context, app: &mut HorizonApp, dir: &
 
     let _ = click_label(ctx, app, "Full access");
     wait_code_role(ctx, app, SyncDeviceRole::Full, None);
+    let prev_full = active_code_str(app);
+    let (hold_tx, hold_rx) = std::sync::mpsc::channel();
+    assert!(app.sync.send_op(None, super::super::CtrlOp::HoldUntil(hold_rx)));
+    let _ = click_label(ctx, app, "View & approve");
+    assert!(app.sync.home.is_creating_code());
+    assert_texts(
+        &collect_texts(&render_settled_frame(ctx, app)),
+        &["Generating pairing code…"],
+    );
+    assert!(click_label(ctx, app, "Copy link").platform_output.commands.is_empty());
+    app.sync.cfg_gen.2 = app.sync.cfg_gen.2.wrapping_add(1);
+    app.sync.handle_home_event(HomeWorkerEvent::CodeCreated {
+        generation: app.sync.cfg_gen.2,
+        result: Err("sqlite busy".into()),
+    });
+    assert_eq!(app.sync.home.effective_role(), SyncDeviceRole::Full);
+    let err_t = collect_texts(&render_settled_frame(ctx, app));
+    let full_hint = "Full access can type, and can open, close and move panels.";
+    assert_texts(&err_t, &["Home service error", full_hint]);
+    let _ = hold_tx.send(());
+    let _ = click_label(ctx, app, "New code");
+    wait_code_role(ctx, app, SyncDeviceRole::Full, Some(&prev_full));
     let copy_out = click_label(ctx, app, "Copy link");
     assert!(copy_out.platform_output.commands.iter().any(|cmd| matches!(
         cmd,

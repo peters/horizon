@@ -201,7 +201,10 @@ impl SyncController {
                             self.home.snapshot = Some(status);
                             self.home.last_refresh = Some(Instant::now());
                         }
-                        Err(err) => self.status_error = Some(err),
+                        Err(err) => {
+                            self.status_error = Some(err);
+                            self.home.sync_selected_role_to_active_code();
+                        }
                     }
                 }
             }
@@ -311,6 +314,7 @@ impl SyncController {
         if !self.send_op(Some(ctx), CtrlOp::Home(op)) {
             self.home.code_gen = None;
             self.home.set(FLAG_CREATING_CODE, false);
+            self.home.sync_selected_role_to_active_code();
         }
     }
 

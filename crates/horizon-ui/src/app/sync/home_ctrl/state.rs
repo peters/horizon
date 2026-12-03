@@ -203,9 +203,18 @@ impl HomeUiState {
             .map_or(0, |s| s.devices.iter().filter(|d| d.online).count())
     }
 
+    pub(super) fn sync_selected_role_to_active_code(&mut self) {
+        self.selected_role = self.active_code.as_ref().map_or(SyncDeviceRole::Full, |c| c.role);
+    }
+
     #[must_use]
-    pub(in crate::app::sync) const fn effective_role(&self) -> SyncDeviceRole {
-        match self.selected_role {
+    pub(in crate::app::sync) fn effective_role(&self) -> SyncDeviceRole {
+        let role = if self.is_creating_code() {
+            self.selected_role
+        } else {
+            self.active_code.as_ref().map_or(self.selected_role, |c| c.role)
+        };
+        match role {
             SyncDeviceRole::ViewAndApprove => SyncDeviceRole::ViewAndApprove,
             SyncDeviceRole::Full | SyncDeviceRole::Unspecified => SyncDeviceRole::Full,
         }
