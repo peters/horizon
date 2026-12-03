@@ -1061,4 +1061,162 @@ mod tests {
         assert_eq!(persisted.workspaces[0].local_id, "ws-loop");
         assert_eq!(persisted.workspaces[0].panels[0].local_id, "cmd-loop");
     }
+
+    fn bootstrap_held_headless_home(
+        config: &Config,
+        config_path: PathBuf,
+        store: SessionStore,
+        manifest_root: PathBuf,
+        agent_stores: PathBuf,
+        panel_local_id: &str,
+    ) -> HeadlessHomeRunner {
+        let mut runner = HeadlessHomeRunner::bootstrap(
+            config,
+            config_path,
+            store,
+            HeadlessHomeOptions {
+                manifest_root: Some(manifest_root),
+                ..HeadlessHomeOptions::default()
+            },
+        )
+        .expect("bootstrap headless home");
+        runner.app_mut().session_pickup = SessionPickup::reading(agent_stores);
+        wait_until(
+            Duration::from_secs(10),
+            "headless home did not attach held agent panel",
+            || {
+                let outcome = runner.step_tick();
+                outcome.is_startup_complete()
+                    && runner
+                        .app()
+                        .board
+                        .panels
+                        .iter()
+                        .find(|p| p.local_id == panel_local_id)
+                        .is_some_and(|p| !p.is_starting())
+            },
+        );
+        runner
+    }
+
+    fn start_test_held_agent(home: &horizon_core::HorizonHome, panel_local_id: &str) -> u32 {
+        horizon_core::panel_holder::serve_on_a_thread(
+            home,
+            &horizon_core::panel_holder::Launch {
+                local_id: panel_local_id.to_owned(),
+                program: "/bin/sh".to_owned(),
+                args: vec!["-c".to_owned(), "printf 'headless-kept\\n'; exec cat".to_owned()],
+                cwd: Some(PathBuf::from("/tmp")),
+                env: std::collections::HashMap::new(),
+                rows: 24,
+                cols: 80,
+                cell_width: 8,
+                cell_height: 17,
+            },
+        )
+        .expect("start test holder")
+        .pid
+    }
+
+    #[test]
+    fn headless_home_restart_keeps_held_agent_pid_and_reattaches() {
+        let temp = tempfile::Builder::new()
+            .prefix("hz-hdl-kept")
+            .tempdir_in("/tmp")
+            .expect("short tempdir for holder socket");
+        let (home, store, config_path) = private_home(&temp);
+        let manifest_root = temp.path().join("manifest");
+        let agent_stores = temp.path().join("agent-stores");
+        let panel_local_id = "held-headless-agent";
+
+        let mut config = Config::default();
+        config.features.keep_agents_through_restart = true;
+
+        let initial = RuntimeState {
+            workspaces: vec![WorkspaceState {
+                local_id: "ws-held".to_owned(),
+                name: "Held Workspace".to_owned(),
+                panels: vec![PanelState {
+                    local_id: panel_local_id.to_owned(),
+                    name: "Held Agent".to_owned(),
+                    kind: PanelKind::Codex,
+                    command: Some("/bin/sh".to_owned()),
+                    args: vec!["-c".to_owned(), "printf 'headless-kept\\n'; exec cat".to_owned()],
+                    cwd: Some("/tmp".to_owned()),
+                    resume: PanelResume::Fresh,
+                    ..PanelState::default()
+                }],
+                ..WorkspaceState::default()
+            }],
+            ..RuntimeState::default()
+        };
+        let _session = store.create_session_from_runtime(initial).expect("create session");
+        let held_pid = start_test_held_agent(&home, panel_local_id);
+
+        let mut runner1 = bootstrap_held_headless_home(
+            &config,
+            config_path.clone(),
+            store.clone(),
+            manifest_root.clone(),
+            agent_stores.clone(),
+            panel_local_id,
+        );
+        let first_pid = runner1
+            .app()
+            .board
+            .panels
+            .iter()
+            .find(|p| p.local_id == panel_local_id)
+            .and_then(horizon_core::Panel::terminal)
+            .and_then(horizon_core::Terminal::child_pid);
+        assert_eq!(first_pid, Some(held_pid), "first runner must attach to held pid");
+
+        // Shut down the first headless runner; the held program must survive.
+        runner1.shutdown();
+        wait_until(
+            Duration::from_secs(5),
+            "holder did not return to idle after first headless shutdown",
+            || matches!(horizon_core::panel_holder::probe(&home, panel_local_id), Ok(Some(h)) if h.pid == held_pid),
+        );
+
+        let mut runner2 =
+            bootstrap_held_headless_home(&config, config_path, store, manifest_root, agent_stores, panel_local_id);
+        let panel_id = runner2
+            .app()
+            .board
+            .panels
+            .iter()
+            .find(|p| p.local_id == panel_local_id)
+            .map(|p| p.id)
+            .expect("restored panel");
+        let second_pid = runner2
+            .app()
+            .board
+            .panel(panel_id)
+            .and_then(horizon_core::Panel::terminal)
+            .and_then(horizon_core::Terminal::child_pid);
+        assert_eq!(
+            second_pid,
+            Some(held_pid),
+            "second headless runner must reattach to the exact same held pid"
+        );
+        let text = runner2
+            .app()
+            .board
+            .panel(panel_id)
+            .and_then(horizon_core::Panel::terminal)
+            .map(|t| t.last_lines_text(20))
+            .unwrap_or_default();
+        assert!(
+            text.contains("headless-kept"),
+            "reattached panel must show replayed output, got: {text:?}"
+        );
+
+        // Explicitly closing the panel ends the holder cleanly.
+        runner2.app_mut().close_panel(panel_id);
+        wait_until(Duration::from_secs(5), "closing panel did not end holder", || {
+            matches!(horizon_core::panel_holder::probe(&home, panel_local_id), Ok(None))
+        });
+        runner2.shutdown();
+    }
 }

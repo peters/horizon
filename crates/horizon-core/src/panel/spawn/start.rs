@@ -11,11 +11,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use crate::HorizonHome;
+use crate::panel_holder;
 use crate::runtime_state::AgentSessionBinding;
 use crate::ssh::{SshConnection, SshConnectionStatus};
 use crate::terminal::{Terminal, TerminalSpawnOptions};
 
 use super::super::{DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, PanelId, PanelKind, PanelOptions, PanelResume};
+use super::holder;
 use super::terminal::{
     Placeholder, apply_launch_wrapper, default_terminal_title, placeholder_replay_bytes, prepare_transcript_restore,
     working_directory_failure_for,
@@ -47,6 +50,8 @@ pub struct StartRequest {
     pub is_restore: bool,
     pub launch_wrapper: Vec<String>,
     pub machine: Option<String>,
+    pub home: HorizonHome,
+    pub keep_agents_through_restart: bool,
     /// Shared unattended work-resume budget for panels restored together,
     /// carried across worker threads because `RestoreBudget` is thread-local.
     pub(crate) restore_budget: Option<Arc<AtomicUsize>>,
@@ -74,6 +79,8 @@ impl StartRequest {
             is_restore: opts.is_restore,
             launch_wrapper: opts.launch_wrapper.clone(),
             machine: opts.machine.clone(),
+            home: HorizonHome::resolve(),
+            keep_agents_through_restart: false,
             restore_budget: None,
         }
     }
@@ -113,12 +120,13 @@ pub(super) fn spawn_abandoned_terminal_cleanup(mut terminal: Terminal, label: &'
     if terminal.live_process().is_none() {
         return;
     }
-    // End the orphaned child process group off the UI thread so even
-    // SIGHUP-ignoring wrappers (such as `script`) cannot outlive a panel
+    // End the orphaned child process group (or held program) off the UI thread
+    // so neither SIGHUP-ignoring wrappers nor panel holders can outlive a panel
     // closed while startup or restart was in flight.
     let spawn = std::thread::Builder::new()
         .name("panel-start-cleanup".into())
         .spawn(move || {
+            terminal.close_holder();
             terminal.end_program(label);
         });
     if let Err(error) = spawn {
@@ -188,23 +196,25 @@ pub fn prepare_panel_start(request: StartRequest, cancelled: &AtomicBool) -> Pan
         &mut replay_bytes,
     );
 
-    let work_plan = crate::agent_work::RestoreBudget::with_shared(request.restore_budget.as_ref(), || {
-        crate::agent_work::WorkLaunch {
-            panel: &request.local_id,
-            kind: request.kind,
-            policy: &request.work_resume,
-            cwd: request.cwd.as_deref(),
-            session_id: session_binding.as_ref().map(|binding| binding.session_id.as_str()),
-            default_command: request.command.is_none(),
-        }
-        .start(
-            &program,
-            request.is_restore,
-            request.args.is_empty(),
-            &mut launch_args,
-            &mut env,
-        )
-    });
+    let use_holder = request.keep_agents_through_restart
+        && holder::may_hold(
+            request.kind,
+            request.ssh_connection.is_some(),
+            request.machine.is_some(),
+        );
+    // A restored panel whose program still runs in a holder attaches to it:
+    // the program needs no launch, so no work plan speaks of a process that
+    // this Horizon starts.
+    let (attached, refused) = if use_holder && request.is_restore {
+        holder::attached(&request.home, &request.local_id)
+    } else {
+        (None, None)
+    };
+    if let Some(link) = attached {
+        return attach_restored_holder(request, &title, program, env, session_binding, link, cancelled);
+    }
+
+    let work_state = start_work_plan(&request, &program, session_binding.as_ref(), &mut launch_args, &mut env);
 
     if cancelled.load(Ordering::Acquire) {
         return PanelStart::cancelled();
@@ -215,9 +225,101 @@ pub fn prepare_panel_start(request: StartRequest, cancelled: &AtomicBool) -> Pan
     }
 
     let (program, launch_args) = apply_launch_wrapper(&request.launch_wrapper, program, launch_args);
-    let spawn_options = TerminalSpawnOptions {
+    let attached = start_holder_if_eligible(
+        &request,
+        use_holder,
+        refused,
+        &program,
+        &launch_args,
+        &env,
+        &mut replay_bytes,
+    );
+    let id = request.id;
+    let kind = request.kind;
+    let rows = request.rows;
+    let cols = request.cols;
+    let spawn_options = build_spawn_options(request, program, launch_args, replay_bytes, env);
+    spawn_prepared_terminal(
+        id,
+        kind,
+        rows,
+        cols,
+        &title,
+        spawn_options,
+        attached,
+        session_binding,
+        work_state,
+        cancelled,
+    )
+}
+
+fn start_work_plan(
+    request: &StartRequest,
+    program: &str,
+    session_binding: Option<&AgentSessionBinding>,
+    launch_args: &mut [String],
+    env: &mut std::collections::HashMap<String, String>,
+) -> (
+    Option<Arc<crate::agent_work::WorkOwner>>,
+    crate::agent_work::WorkContinuation,
+) {
+    let plan = crate::agent_work::RestoreBudget::with_shared(request.restore_budget.as_ref(), || {
+        crate::agent_work::WorkLaunch {
+            panel: &request.local_id,
+            kind: request.kind,
+            policy: &request.work_resume,
+            cwd: request.cwd.as_deref(),
+            session_id: session_binding.map(|binding| binding.session_id.as_str()),
+            default_command: request.command.is_none(),
+        }
+        .start(program, request.is_restore, request.args.is_empty(), launch_args, env)
+    });
+    (plan.owner, plan.state)
+}
+
+fn start_holder_if_eligible(
+    request: &StartRequest,
+    use_holder: bool,
+    refused: Option<String>,
+    program: &str,
+    launch_args: &[String],
+    env: &std::collections::HashMap<String, String>,
+    replay_bytes: &mut Vec<u8>,
+) -> Option<panel_holder::Linked> {
+    let (attached, notice) = match refused {
+        Some(notice) => (None, Some(notice)),
+        None if use_holder => holder::started_here(
+            &request.home,
+            &panel_holder::Launch {
+                local_id: request.local_id.clone(),
+                program: program.to_owned(),
+                args: launch_args.to_vec(),
+                cwd: request.cwd.clone(),
+                env: env.clone(),
+                rows: request.rows,
+                cols: request.cols,
+                cell_width: DEFAULT_CELL_WIDTH,
+                cell_height: DEFAULT_CELL_HEIGHT,
+            },
+        ),
+        None => (None, None),
+    };
+    if let Some(notice) = notice {
+        replay_bytes.extend_from_slice(notice.as_bytes());
+    }
+    attached
+}
+
+fn build_spawn_options(
+    request: StartRequest,
+    program: String,
+    args: Vec<String>,
+    replay_bytes: Vec<u8>,
+    env: std::collections::HashMap<String, String>,
+) -> TerminalSpawnOptions {
+    TerminalSpawnOptions {
         program,
-        args: launch_args,
+        args,
         cwd: request.cwd,
         rows: request.rows,
         cols: request.cols,
@@ -228,16 +330,36 @@ pub fn prepare_panel_start(request: StartRequest, cancelled: &AtomicBool) -> Pan
         replay_bytes,
         env,
         kitty_keyboard: kitty_keyboard_for_kind(request.kind),
-    };
+    }
+}
+
+fn attach_restored_holder(
+    request: StartRequest,
+    title: &str,
+    program: String,
+    env: std::collections::HashMap<String, String>,
+    session_binding: Option<AgentSessionBinding>,
+    link: panel_holder::Linked,
+    cancelled: &AtomicBool,
+) -> PanelStart {
+    if cancelled.load(Ordering::Acquire) {
+        return PanelStart::cancelled();
+    }
+    let id = request.id;
+    let kind = request.kind;
+    let rows = request.rows;
+    let cols = request.cols;
+    let spawn_options = build_spawn_options(request, program, Vec::new(), Vec::new(), env);
     spawn_prepared_terminal(
-        request.id,
-        request.kind,
-        request.rows,
-        request.cols,
-        &title,
+        id,
+        kind,
+        rows,
+        cols,
+        title,
         spawn_options,
+        Some(link),
         session_binding,
-        (work_plan.owner, work_plan.state),
+        (None, crate::agent_work::WorkContinuation::default()),
         cancelled,
     )
 }
@@ -283,7 +405,7 @@ fn unusable_cwd_start(request: &StartRequest, title: &str, failure: &super::Unus
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "spawning a prepared terminal carries panel identity, spawn options, work state, and cancellation"
+    reason = "spawning a prepared terminal carries panel identity, spawn options, optional holder link, work state, and cancellation"
 )]
 fn spawn_prepared_terminal(
     id: PanelId,
@@ -292,6 +414,7 @@ fn spawn_prepared_terminal(
     cols: u16,
     title: &str,
     spawn_options: TerminalSpawnOptions,
+    attached: Option<panel_holder::Linked>,
     session_binding: Option<AgentSessionBinding>,
     work_state: (
         Option<std::sync::Arc<crate::agent_work::WorkOwner>>,
@@ -300,11 +423,16 @@ fn spawn_prepared_terminal(
     cancelled: &AtomicBool,
 ) -> PanelStart {
     let (work_owner, work_continuation) = work_state;
-    match Terminal::spawn(spawn_options) {
+    let spawned = match attached {
+        Some(link) => Terminal::spawn_attached(spawn_options, link.socket, link.hello, link.replay),
+        None => Terminal::spawn(spawn_options),
+    };
+    match spawned {
         Ok(mut terminal) => {
             terminal.work_owner = work_owner;
             terminal.work_continuation = work_continuation;
             if cancelled.load(Ordering::Acquire) {
+                terminal.close_holder();
                 terminal.end_program(title);
                 return PanelStart::cancelled();
             }

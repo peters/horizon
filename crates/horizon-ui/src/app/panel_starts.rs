@@ -58,11 +58,15 @@ impl HorizonApp {
     /// Hands any newly created waiting panels from [`Self::board`] off to the
     /// coordination worker so preparation and PTY spawning run off the UI thread.
     pub(in crate::app) fn queue_panel_starts(&mut self) {
-        for request in self.board.take_pending_starts() {
+        let home = self.session_store.home().clone();
+        let keep_agents_through_restart = self.template_config.features.keep_agents_through_restart;
+        for mut request in self.board.take_pending_starts() {
             let id = request.id;
             if self.panel_starts.waiting.contains_key(&id) || self.board.panel(id).is_none() {
                 continue;
             }
+            request.home = home.clone();
+            request.keep_agents_through_restart = keep_agents_through_restart;
             let cancel = Arc::new(AtomicBool::new(false));
             self.panel_starts.waiting.insert(id, Arc::clone(&cancel));
             self.browser_create_host.io.then(

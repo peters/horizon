@@ -112,6 +112,14 @@ panel shows `Saving` while a write runs and `Saved` when it ends.
 | A copy that the first start imports does not parse | Horizon reports an error and keeps the copy. |
 | The store does not exist and no copy exists | Horizon uses the default settings. It writes no file until a setting changes. |
 
+## Features
+
+`features.keep_agents_through_restart` (default `false`) controls whether local
+agent panels run inside a `horizon --panel-holder` process so they stay alive
+when Horizon exits or restarts and reattach on the next start. Close a panel to
+end its held program. Shell, command, SSH, machine, browser, device, and editor
+panels always run without a holder.
+
 ## What is not in the store
 
 | Item | Owner |
