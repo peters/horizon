@@ -3,6 +3,7 @@
 mod advanced;
 
 use egui::{Context, Key};
+use horizon_core::SyncMode;
 
 use super::{SyncStatusInput, SyncVisualState};
 use crate::app::HorizonApp;
@@ -101,14 +102,15 @@ pub(super) fn show_sync_popover(app: &mut HorizonApp, ctx: &Context) {
 
 impl HorizonApp {
     pub(in crate::app::sync) fn sync_popover_route_input(&self) -> SyncPopoverRouteInput {
+        let sc = &self.template_config.sync;
         SyncPopoverRouteInput {
-            guided_setup: false,
+            guided_setup: sc.effective_guided_setup(),
             requested: self.sync.draft.popover_view,
-            home_mode_active: false,
-            has_saved_homes: false,
-            away_connected: false,
-            legacy_hub_configured: !self.template_config.sync.effective_hub_url().is_empty()
-                || self.sync.has_active_runtime(),
+            home_mode_active: sc.mode == SyncMode::Home,
+            has_saved_homes: !sc.homes.is_empty(),
+            away_connected: sc.mode == SyncMode::Away && (sc.active_home().is_some() || self.sync.has_active_runtime()),
+            legacy_hub_configured: sc.is_advanced_hub_configured()
+                || (sc.mode == SyncMode::Off && self.sync.has_active_runtime()),
         }
     }
 }

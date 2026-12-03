@@ -1,3 +1,4 @@
+mod homes;
 mod identity;
 mod tokens;
 mod view;
@@ -5,6 +6,7 @@ mod view;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+pub use self::homes::{MAX_SAVED_HOMES, SavedHome, SyncMode, normalize_home_ws_url};
 pub use self::view::{SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION};
 use horizon_sync_protocol::{DeviceRole, MAX_LABEL_CHARS, validate_sync_id};
 use serde::{Deserialize, Serialize};
@@ -20,17 +22,39 @@ pub enum SyncRole {
     ViewAndApprove,
 }
 
+impl SyncRole {
+    #[must_use]
+    pub const fn to_device_role(self) -> DeviceRole {
+        [DeviceRole::Full, DeviceRole::ViewAndApprove][matches!(self, Self::ViewAndApprove) as usize]
+    }
+
+    #[must_use]
+    pub const fn from_device_role(role: DeviceRole) -> Self {
+        [Self::Full, Self::ViewAndApprove][matches!(role, DeviceRole::ViewAndApprove) as usize]
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(default)]
 pub struct SyncConfig {
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guided_setup: bool,
+    #[serde(default, skip_serializing_if = "SyncMode::is_off")]
+    pub mode: SyncMode,
     pub hub_url: String,
     pub node_id: String,
     pub device_id: String,
+    #[serde(alias = "device_name")]
     pub display_name: String,
     pub role: SyncRole,
     pub publish_local: bool,
+    #[serde(alias = "mirror_remote")]
     pub subscribe_remote: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub homes: Vec<SavedHome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_home_id: Option<String>,
 }
 
 impl Default for SyncConfig {
@@ -39,6 +63,8 @@ impl Default for SyncConfig {
         let (enabled, role, publish_local, subscribe_remote) = (true, SyncRole::Full, true, true);
         Self {
             enabled,
+            guided_setup: false,
+            mode: SyncMode::Off,
             hub_url,
             node_id,
             device_id,
@@ -46,6 +72,8 @@ impl Default for SyncConfig {
             role,
             publish_local,
             subscribe_remote,
+            homes: Vec::new(),
+            active_home_id: None,
         }
     }
 }
@@ -58,17 +86,27 @@ impl SyncConfig {
 
     #[must_use]
     pub const fn device_role(&self) -> DeviceRole {
-        [DeviceRole::Full, DeviceRole::ViewAndApprove][matches!(self.role, SyncRole::ViewAndApprove) as usize]
+        self.role.to_device_role()
     }
 
     pub const fn set_device_role(&mut self, role: DeviceRole) {
-        self.role = [SyncRole::Full, SyncRole::ViewAndApprove][matches!(role, DeviceRole::ViewAndApprove) as usize];
+        self.role = SyncRole::from_device_role(role);
     }
 
     #[must_use]
     pub fn fingerprint(&self) -> u64 {
         let mut h = DefaultHasher::new();
-        (self, self.effective_enabled(), self.effective_hub_url()).hash(&mut h);
+        let active = self.active_home().map(|home| (&home.id, &home.address, home.role));
+        (
+            self,
+            self.effective_enabled(),
+            self.effective_guided_setup(),
+            self.is_configured(),
+            self.resolved_hub_url(),
+            self.effective_role(),
+            active,
+        )
+            .hash(&mut h);
         h.finish()
     }
 
@@ -80,12 +118,21 @@ impl SyncConfig {
     }
 
     #[must_use]
+    pub fn effective_guided_setup(&self) -> bool {
+        env_bool("HORIZON_SYNC_GUIDED_SETUP").unwrap_or(self.guided_setup)
+    }
+
+    #[must_use]
     pub fn effective_hub_url(&self) -> String {
-        env_trimmed("HORIZON_SYNC_HUB_URL").unwrap_or_else(|| self.hub_url.trim().into())
+        if self.mode == SyncMode::Off {
+            self.resolved_hub_url().unwrap_or_default()
+        } else {
+            String::new()
+        }
     }
 
     /// # Errors
-    /// Returns [`Error::Config`] when configured sync URLs, identifiers, or labels are invalid.
+    /// Returns [`Error::Config`] when configured sync URLs, identifiers, labels, or saved homes are invalid.
     pub fn validate(&self) -> Result<()> {
         let url = self.hub_url.trim();
         if !url.is_empty() {
@@ -103,7 +150,7 @@ impl SyncConfig {
         if self.display_name.chars().count() > MAX_LABEL_CHARS {
             return Err(Error::Config(format!("sync.display_name exceeds {MAX_LABEL_CHARS}")));
         }
-        Ok(())
+        self.validate_homes()
     }
 }
 

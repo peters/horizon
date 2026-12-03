@@ -192,17 +192,25 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   as the outbox. `terminal/mirror.rs` owns `Terminal::spawn_synced_mirror` and
   `SyncMirrorHandle` for PTY-less remote mirror terminals that converge from
   `PanelMirrorState` and forward `RawBytes` input through a registered sink.
-- `config/sync.rs` owns `SyncConfig` (default `enabled: true` with empty
-  `hub_url`, overridable through `HORIZON_SYNC_V2` or `HORIZON_SYNC_ENABLED`),
-  `SyncRole`, and URL and identifier checks. `config/sync/identity.rs` owns
-  cached hostname and off-UI-thread machine-ID resolution
-  (`warm_machine_id_cache`, `effective_identity`, `legacy_default_identity`).
-  `config/sync/tokens.rs` owns private `0600` bearer-token file helpers on
-  `Config` (`read_sync_token`, `read_named_sync_token`, `write_sync_token`,
-  `write_named_sync_token`, `delete_sync_token`), separate from
-  `settings.sqlite`. `config/sync/view.rs` owns sync node, mirror kind,
-  attention, active-prompt, and input-notice projections on `Config`, with unit
-  tests in `config/sync/tests.rs`.
+- `config/sync.rs` owns `SyncConfig` (default `enabled: true`,
+  `guided_setup: false`, and `mode: SyncMode::Off` with empty `hub_url`,
+  overridable through `HORIZON_SYNC_V2`, `HORIZON_SYNC_ENABLED`, or
+  `HORIZON_SYNC_GUIDED_SETUP`), `SyncRole`, fingerprint hashing, and URL and
+  identifier checks. `config/sync/homes.rs` owns
+  `SyncMode` (`Off`, `Home`, `Away`), `SavedHome`, `MAX_SAVED_HOMES` (`32`),
+  `normalize_home_ws_url`, active-home selection and fallback removal, and
+  separate-hub upgrade coexistence (`is_advanced_hub_configured`,
+  `is_configured`, `resolved_hub_url`, `effective_role`).
+  `config/sync/identity.rs` owns cached hostname and off-UI-thread machine-ID
+  resolution (`warm_machine_id_cache`, `effective_identity`,
+  `legacy_default_identity`). `config/sync/tokens.rs` owns private `0600`
+  bearer-token file helpers on `Config` (`read_sync_token`,
+  `read_named_sync_token`, `write_sync_token`, `write_named_sync_token`,
+  `delete_sync_token`, and per-home `sync_home_token_filename`,
+  `read_home_sync_token`, `write_home_sync_token`, `delete_home_sync_token`),
+  separate from `settings.sqlite`. `config/sync/view.rs` owns sync node, mirror
+  kind, attention, active-prompt, and input-notice projections on `Config`,
+  with unit tests in `config/sync/tests.rs`.
 - `sync.rs` owns `SyncPublisherConfig`, `SyncSubscriberConfig`,
   `SyncSubscriberAuth`, `SyncNodeCatalog`, the non-blocking `SyncPublisher`
   handle, `socket2` keepalive WebSocket handshakes, and jittered exponential
@@ -391,7 +399,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `Fit`/`Fitted` titlebar chips, input-failure notices, and mirror visibility
     and scrollback-page checks. `sync/ui/toolbar.rs` owns toolbar slot
     reservation, the **Sync** button, and the `<Home> | Local` board switcher.
-    `sync/ui/popover.rs` selects the popover route and dispatches the
+    `sync/ui/popover.rs` reads `SyncConfig::effective_guided_setup`, `mode`,
+    `homes`, and `is_advanced_hub_configured` to select the popover route and
+    dispatches the
     separate-hub form to `sync/ui/popover/advanced.rs`
   - `undrawn`: `eframe::App::logic` background pass for hidden, minimized, or
     unpresented windows and bounded `TERMINAL_WAKE_PASS` proxy wakes

@@ -4,8 +4,11 @@ use std::path::{Path, PathBuf};
 use horizon_sync_protocol::validate_token_format;
 use zeroize::Zeroizing;
 
+use super::homes::validate_home_id;
 use crate::config::Config;
 use crate::error::{Error, Result};
+
+const HOME_TOKEN_FILE_PREFIX: &str = "sync-home-token-";
 
 impl Config {
     /// # Errors
@@ -96,11 +99,54 @@ impl Config {
     /// # Errors
     /// Returns [`Error::State`] or [`Error::Io`] if `root` is unsafe or removal fails.
     pub fn delete_sync_token(root: &Path, is_pub: bool) -> Result<()> {
-        match std::fs::remove_file(checked_token_path(root, token_spec(is_pub).1)?) {
+        Self::delete_named_sync_token(root, token_spec(is_pub).1)
+    }
+
+    pub(crate) fn delete_named_sync_token(root: &Path, fname: &str) -> Result<()> {
+        match std::fs::remove_file(checked_token_path(root, fname)?) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(Error::Io(e)),
         }
+    }
+
+    /// Build the private per-home token filename (`sync-home-token-<home_id>`) after
+    /// validating `home_id` as a strict sync identifier with zero path-traversal characters.
+    ///
+    /// # Errors
+    /// Returns [`Error::State`] if `home_id` is empty, oversized, or contains unsafe characters.
+    pub fn sync_home_token_filename(home_id: &str) -> Result<String> {
+        validate_home_id(home_id).map_err(|e| Error::State(format!("invalid sync home_id: {e}")))?;
+        Ok(format!("{HOME_TOKEN_FILE_PREFIX}{home_id}"))
+    }
+
+    /// Read the private `0600` bearer token for a saved home (`sync-home-token-<home_id>`).
+    ///
+    /// # Errors
+    /// Returns [`Error::State`] or [`Error::Io`] if `home_id` is invalid, the file is a symlink
+    /// or has widened permissions, or the stored token fails format validation.
+    pub fn read_home_sync_token(root: &Path, home_id: &str) -> Result<Option<Zeroizing<String>>> {
+        let fname = Self::sync_home_token_filename(home_id)?;
+        Self::read_named_sync_token(root, &fname, None)
+    }
+
+    /// Atomically write the private `0600` bearer token for a saved home (`sync-home-token-<home_id>`).
+    ///
+    /// # Errors
+    /// Returns [`Error::State`] or [`Error::Io`] if `home_id` or `token` is invalid, `root` or the
+    /// target path is a symlink, or atomic file replacement fails.
+    pub fn write_home_sync_token(root: &Path, home_id: &str, token: &str) -> Result<()> {
+        let fname = Self::sync_home_token_filename(home_id)?;
+        Self::write_named_sync_token(root, &fname, token)
+    }
+
+    /// Delete the private `0600` bearer token file for a saved home (`sync-home-token-<home_id>`).
+    ///
+    /// # Errors
+    /// Returns [`Error::State`] or [`Error::Io`] if `home_id` or `root` is unsafe or removal fails.
+    pub fn delete_home_sync_token(root: &Path, home_id: &str) -> Result<()> {
+        let fname = Self::sync_home_token_filename(home_id)?;
+        Self::delete_named_sync_token(root, &fname)
     }
 }
 
@@ -113,7 +159,13 @@ const fn token_spec(is_pub: bool) -> (&'static str, &'static str) {
 
 fn checked_token_path(root: &Path, fname: &str) -> Result<PathBuf> {
     let sym = std::fs::symlink_metadata(root).is_ok_and(|m| m.file_type().is_symlink());
-    if root.as_os_str().is_empty() || sym || fname.is_empty() || fname.contains(['/', '\\']) {
+    if root.as_os_str().is_empty()
+        || sym
+        || fname.is_empty()
+        || fname == "."
+        || fname.contains("..")
+        || fname.contains(['/', '\\', '\0'])
+    {
         return Err(Error::State("invalid or symlinked sync horizon_root".into()));
     }
     Ok(root.join(fname))

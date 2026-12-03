@@ -306,7 +306,7 @@ fn hex_nibble(byte: u8) -> Result<u8, PairingLinkError> {
     }
 }
 
-fn parse_home_endpoint(home: &str) -> Result<(String, Option<u16>), PairingLinkError> {
+pub(crate) fn parse_home_endpoint(home: &str) -> Result<(String, Option<u16>), PairingLinkError> {
     if home.is_empty() {
         return Err(PairingLinkError::InvalidHost);
     }
@@ -401,17 +401,17 @@ fn normalize_link_short_code(raw: &str) -> Result<String, PairingLinkError> {
     format_short_pairing_code(&canonical).map_err(PairingLinkError::InvalidCode)
 }
 
-fn has_non_whitespace_controls(s: &str) -> bool {
+pub(crate) fn has_non_whitespace_controls(s: &str) -> bool {
     s.chars()
         .any(|c| (c.is_control() && !c.is_ascii_whitespace()) || is_bidi_control(c))
 }
 
-fn has_forbidden_controls_or_spaces(s: &str) -> bool {
+pub(crate) fn has_forbidden_controls_or_spaces(s: &str) -> bool {
     s.chars()
         .any(|c| c.is_whitespace() || c.is_control() || is_bidi_control(c))
 }
 
-fn is_bidi_control(c: char) -> bool {
+pub(crate) fn is_bidi_control(c: char) -> bool {
     matches!(
         c,
         '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'

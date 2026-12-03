@@ -8,11 +8,15 @@ use horizon_sync_protocol::{
 
 #[cfg(unix)]
 use super::identity::resolve_system_hostname;
-use super::{SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION, SyncConfig};
+use super::{
+    MAX_SAVED_HOMES, SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION, SavedHome,
+    SyncConfig, SyncMode, SyncRole, normalize_home_ws_url,
+};
 use crate::agent_work::BlockedCause;
 use crate::attention::Attention;
 use crate::board::Board;
 use crate::config::{Config, WindowConfig};
+use crate::config_store::ConfigStore;
 use crate::panel::{Panel, PanelContent, PanelId, PanelKind};
 use crate::runtime_state::{DetachedWorkspaceState, RuntimeState};
 use crate::sync::SyncInputRecord;
@@ -261,4 +265,497 @@ fn effective_identity_avoids_disk_reads_until_machine_id_cache_is_warmed() {
     let (live_n, live_d, _) = cfg.effective_identity();
     assert!(validate_sync_id(&live_n, "node_id").is_ok());
     assert!(validate_sync_id(&live_d, "device_id").is_ok());
+}
+
+#[test]
+fn normalize_home_ws_url_accepts_hosts_ipv6_and_ws_schemes_and_rejects_hostile_inputs() {
+    let valid_cases = [
+        ("studio-box", "ws://studio-box:8787/sync"),
+        (
+            "  Studio-Box.Tailnet.TS.Net  ",
+            "ws://studio-box.tailnet.ts.net:8787/sync",
+        ),
+        ("100.64.0.12", "ws://100.64.0.12:8787/sync"),
+        ("100.64.0.12:9001", "ws://100.64.0.12:9001/sync"),
+        ("[fd7a:115c:a1e0::1]", "ws://[fd7a:115c:a1e0::1]:8787/sync"),
+        ("[fd7a:115c:a1e0::1]:9001", "ws://[fd7a:115c:a1e0::1]:9001/sync"),
+        ("ws://studio-box", "ws://studio-box:8787/sync"),
+        ("ws://studio-box:9001/", "ws://studio-box:9001/sync"),
+        ("ws://[fd7a:115c:a1e0::1]/sync/", "ws://[fd7a:115c:a1e0::1]:8787/sync"),
+        ("wss://hub.example.com", "wss://hub.example.com:8787/sync"),
+        ("WSS://Hub.Example.COM:443/sync", "wss://hub.example.com:443/sync"),
+        (
+            "wss://hub.example.com:8443/edge/sync",
+            "wss://hub.example.com:8443/edge/sync",
+        ),
+    ];
+    for (raw, expected) in valid_cases {
+        assert_eq!(normalize_home_ws_url(raw).expect(raw), expected);
+    }
+
+    let rejected = [
+        "",
+        "   ",
+        "http://studio-box:8787/sync",
+        "https://studio-box:8787/sync",
+        "horizon://pair?home=studio-box&code=2345-6789",
+        "fd7a:115c:a1e0::1",
+        "fd7a:115c:a1e0::1:8787",
+        "studio-box:0",
+        "ws://studio-box:0/sync",
+        "user@studio-box:8787",
+        "ws://user:secret@studio-box:8787/sync",
+        "ws://studio-box:8787/sync?code=2345-6789",
+        "ws://studio-box:8787/sync#frag",
+        "ws://studio-box:8787/../etc",
+        "ws://studio-box:8787//sync",
+        "ws://studio-box:8787\\sync",
+        "studio box",
+        "studio-box\n",
+        "studio-box\t:8787",
+        "studio\u{202e}box",
+        "-bad-host.example",
+    ];
+    for bad in rejected {
+        assert!(normalize_home_ws_url(bad).is_err(), "expected rejection for {bad:?}");
+    }
+}
+
+#[test]
+fn saved_homes_upsert_dedupe_cap_select_remove_and_fingerprint() {
+    let mut cfg = SyncConfig::default();
+    assert!(!cfg.is_configured());
+    assert!(!cfg.is_advanced_hub_configured());
+    assert!(cfg.resolved_hub_url().is_none());
+    assert!(cfg.effective_hub_url().is_empty());
+    let fp_idle = cfg.fingerprint();
+
+    cfg.mode = SyncMode::Home;
+    assert!(cfg.is_configured());
+    assert!(cfg.resolved_hub_url().is_none());
+    assert!(cfg.effective_hub_url().is_empty());
+    assert_eq!(cfg.effective_role(), SyncRole::Full);
+    let fp_home = cfg.fingerprint();
+    assert_ne!(fp_home, fp_idle);
+
+    let id_alpha = SavedHome::id_for_address("studio-alpha").expect("id alpha");
+    let id_beta = SavedHome::id_for_address("[fd7a:115c:a1e0::2]:9000").expect("id beta");
+    assert_eq!(
+        id_alpha,
+        SavedHome::id_for_address("ws://STUDIO-ALPHA:8787/sync").expect("same id")
+    );
+    assert!(Config::sync_home_token_filename(&id_alpha).is_ok());
+    assert!(Config::sync_home_token_filename(&id_beta).is_ok());
+
+    cfg.upsert_home(SavedHome {
+        id: id_alpha.clone(),
+        name: "  Studio\nAlpha  ".into(),
+        address: "studio-alpha".into(),
+        role: SyncRole::Full,
+        paired_at_ms: 1_000,
+        last_used_ms: 1_100,
+    })
+    .expect("upsert alpha");
+    assert_eq!(cfg.homes.len(), 1);
+    assert_eq!(cfg.homes[0].name, "Studio Alpha");
+    assert_eq!(cfg.homes[0].address, "ws://studio-alpha:8787/sync");
+    assert!(cfg.find_home_by_address("STUDIO-ALPHA:8787").is_some());
+
+    // Deduplicate by normalized URL and update active_home_id if ID changes on re-pair.
+    assert!(cfg.select_active_home(&id_alpha, 1_200));
+    assert_eq!(cfg.mode, SyncMode::Away);
+    assert!(cfg.is_configured());
+    assert_eq!(cfg.resolved_hub_url().as_deref(), Some("ws://studio-alpha:8787/sync"));
+    assert!(cfg.effective_hub_url().is_empty());
+    let fp_away_alpha_full = cfg.fingerprint();
+    assert_ne!(fp_away_alpha_full, fp_home);
+
+    cfg.upsert_home(SavedHome {
+        id: "studio-alpha-node".into(),
+        name: "Studio Alpha Renamed".into(),
+        address: "ws://studio-alpha:8787/sync/".into(),
+        role: SyncRole::ViewAndApprove,
+        paired_at_ms: 0,
+        last_used_ms: 0,
+    })
+    .expect("dedupe by url");
+    assert_eq!(cfg.homes.len(), 1);
+    assert_eq!(cfg.active_home_id.as_deref(), Some("studio-alpha-node"));
+    assert_eq!(cfg.active_home().expect("active").paired_at_ms, 1_000);
+    assert_eq!(cfg.active_home().expect("active").last_used_ms, 1_200);
+    assert_eq!(cfg.effective_role(), SyncRole::ViewAndApprove);
+    assert_eq!(cfg.effective_device_role(), DeviceRole::ViewAndApprove);
+    let fp_away_alpha_view = cfg.fingerprint();
+    assert_ne!(fp_away_alpha_view, fp_away_alpha_full);
+
+    cfg.upsert_home(SavedHome {
+        id: id_beta.clone(),
+        name: "Lab Beta".into(),
+        address: "[fd7a:115c:a1e0::2]:9000".into(),
+        role: SyncRole::Full,
+        paired_at_ms: 2_000,
+        last_used_ms: 2_500,
+    })
+    .expect("upsert beta");
+    cfg.upsert_home(SavedHome {
+        id: "cloud-gamma".into(),
+        name: "Cloud Gamma".into(),
+        address: "100.64.0.33".into(),
+        role: SyncRole::Full,
+        paired_at_ms: 3_000,
+        last_used_ms: 1_800,
+    })
+    .expect("upsert gamma");
+    assert_eq!(cfg.homes.len(), 3);
+
+    assert!(!cfg.select_active_home("missing-home", 9_999));
+    assert!(cfg.select_active_home("cloud-gamma", 3_500));
+    let fp_away_gamma = cfg.fingerprint();
+    assert_ne!(fp_away_gamma, fp_away_alpha_view);
+    assert_eq!(cfg.resolved_hub_url().as_deref(), Some("ws://100.64.0.33:8787/sync"));
+    assert!(cfg.effective_hub_url().is_empty());
+
+    let removed_gamma = cfg.remove_home("cloud-gamma").expect("remove gamma");
+    assert_eq!((removed_gamma.id.as_str(), cfg.mode), ("cloud-gamma", SyncMode::Away));
+    assert_eq!(cfg.active_home_id.as_deref(), Some(id_beta.as_str()));
+    assert_eq!(
+        cfg.resolved_hub_url().as_deref(),
+        Some("ws://[fd7a:115c:a1e0::2]:9000/sync")
+    );
+    assert!(cfg.effective_hub_url().is_empty());
+
+    assert!(cfg.remove_home("studio-alpha-node").is_some());
+    assert_eq!(cfg.active_home_id.as_deref(), Some(id_beta.as_str()));
+    assert!(cfg.remove_home(&id_beta).is_some());
+    assert!(cfg.homes.is_empty() && cfg.active_home_id.is_none());
+    assert_eq!(cfg.mode, SyncMode::Off);
+    assert!(!cfg.is_configured() && cfg.effective_hub_url().is_empty());
+}
+
+#[test]
+fn away_mode_keeps_effective_hub_url_empty_even_with_legacy_hub_url_set() {
+    let mut cfg = SyncConfig {
+        hub_url: "ws://100.64.0.50:8787/sync".into(),
+        ..SyncConfig::default()
+    };
+    cfg.upsert_home(SavedHome {
+        id: "studio-home".into(),
+        name: "Studio".into(),
+        address: "100.64.0.10:8787".into(),
+        role: SyncRole::ViewAndApprove,
+        paired_at_ms: 1_000,
+        last_used_ms: 1_000,
+    })
+    .expect("upsert");
+    assert!(cfg.select_active_home("studio-home", 2_000));
+    assert_eq!(cfg.resolved_hub_url().as_deref(), Some("ws://100.64.0.10:8787/sync"));
+    assert!(cfg.effective_hub_url().is_empty());
+    assert_eq!(cfg.effective_device_role(), DeviceRole::ViewAndApprove);
+}
+
+#[test]
+fn saved_homes_enforce_max_cap_and_validation_bounds() {
+    let mut cfg = SyncConfig::default();
+    for idx in 0..MAX_SAVED_HOMES {
+        cfg.upsert_home(SavedHome {
+            id: format!("home-{idx}"),
+            name: format!("Home {idx}"),
+            address: format!("100.64.1.{idx}"),
+            role: SyncRole::Full,
+            paired_at_ms: 100,
+            last_used_ms: 100,
+        })
+        .expect("within MAX_SAVED_HOMES");
+    }
+    assert!(
+        cfg.upsert_home(SavedHome {
+            id: "home-overflow".into(),
+            name: "Overflow".into(),
+            address: "100.64.2.1".into(),
+            role: SyncRole::Full,
+            paired_at_ms: 100,
+            last_used_ms: 100,
+        })
+        .is_err()
+    );
+    cfg.upsert_home(SavedHome {
+        id: "home-0".into(),
+        name: "Home Zero Updated".into(),
+        address: "100.64.1.0".into(),
+        role: SyncRole::ViewAndApprove,
+        paired_at_ms: 100,
+        last_used_ms: 200,
+    })
+    .expect("in-place update at cap");
+    cfg.validate().expect("valid at cap");
+
+    cfg.active_home_id = Some("nonexistent-home".into());
+    assert!(cfg.validate().is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn per_home_token_files_enforce_0600_isolate_homes_and_reject_traversal_or_symlinks() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join(".horizon");
+    let tok_legacy = "tok_legacy_0123456789abcdef0123456789ab";
+    let tok_node = "tok_node_0123456789abcdef0123456789abcd";
+    let tok_local = "tok_local_0123456789abcdef0123456789abc";
+    let tok_alpha = "tok_alpha_0123456789abcdef0123456789abc";
+    let tok_beta = "tok_beta_0123456789abcdef0123456789abcd";
+
+    Config::write_sync_token(&root, false, tok_legacy).expect("write legacy sub");
+    Config::write_sync_token(&root, true, tok_node).expect("write legacy pub");
+    Config::write_named_sync_token(&root, "sync-home-local-token", tok_local).expect("write home local");
+    Config::write_home_sync_token(&root, "studio.alpha", tok_alpha).expect("write home alpha");
+    Config::write_home_sync_token(&root, "lab-beta_2", tok_beta).expect("write home beta");
+
+    let alpha_path = root.join("sync-home-token-studio.alpha");
+    let beta_path = root.join("sync-home-token-lab-beta_2");
+    assert_eq!(std::fs::metadata(&alpha_path).expect("meta a").mode() & 0o777, 0o600);
+    assert_eq!(std::fs::metadata(&beta_path).expect("meta b").mode() & 0o777, 0o600);
+
+    assert_eq!(
+        Config::read_home_sync_token(&root, "studio.alpha")
+            .expect("read a")
+            .as_deref()
+            .map(String::as_str),
+        Some(tok_alpha)
+    );
+    assert_eq!(
+        Config::read_home_sync_token(&root, "lab-beta_2")
+            .expect("read b")
+            .as_deref()
+            .map(String::as_str),
+        Some(tok_beta)
+    );
+
+    // Deleting one home token leaves other homes and all legacy/local tokens untouched.
+    Config::delete_home_sync_token(&root, "studio.alpha").expect("delete alpha");
+    assert!(
+        Config::read_home_sync_token(&root, "studio.alpha")
+            .expect("gone")
+            .is_none()
+    );
+    assert_eq!(
+        Config::read_home_sync_token(&root, "lab-beta_2")
+            .expect("beta intact")
+            .as_deref()
+            .map(String::as_str),
+        Some(tok_beta)
+    );
+    assert_eq!(
+        Config::read_sync_token(&root, false)
+            .expect("legacy sub intact")
+            .as_deref()
+            .map(String::as_str),
+        Some(tok_legacy)
+    );
+    assert_eq!(
+        Config::read_sync_token(&root, true)
+            .expect("legacy pub intact")
+            .as_deref()
+            .map(String::as_str),
+        Some(tok_node)
+    );
+    assert_eq!(
+        Config::read_named_sync_token(&root, "sync-home-local-token", None)
+            .expect("home local intact")
+            .as_deref()
+            .map(String::as_str),
+        Some(tok_local)
+    );
+
+    // Widened permissions and symlinks are refused on per-home token files.
+    std::fs::set_permissions(&beta_path, std::fs::Permissions::from_mode(0o644)).expect("widen");
+    assert!(Config::read_home_sync_token(&root, "lab-beta_2").is_err());
+    let decoy = tmp.path().join("decoy-token");
+    std::fs::write(&decoy, tok_alpha).expect("decoy");
+    symlink(&decoy, &alpha_path).expect("symlink");
+    assert!(Config::read_home_sync_token(&root, "studio.alpha").is_err());
+    assert!(Config::write_home_sync_token(&root, "studio.alpha", tok_alpha).is_err());
+
+    let bad_ids = [
+        "",
+        ".",
+        "..",
+        "../secret",
+        "..\\secret",
+        "foo..bar",
+        "sub/home",
+        "sub\\home",
+        "-leading-dash",
+        "colon:id",
+        "space id",
+        "nul\0id",
+    ];
+    for bad in bad_ids {
+        assert!(
+            Config::sync_home_token_filename(bad).is_err(),
+            "expected error for {bad:?}"
+        );
+        assert!(Config::read_home_sync_token(&root, bad).is_err());
+        assert!(Config::write_home_sync_token(&root, bad, tok_alpha).is_err());
+        assert!(Config::delete_home_sync_token(&root, bad).is_err());
+    }
+}
+
+#[test]
+fn legacy_separate_hub_yaml_upgrade_and_guided_flag_round_trip() {
+    let fresh = Config::default();
+    assert!(!fresh.sync.guided_setup && !fresh.sync.effective_guided_setup());
+    assert_eq!(fresh.sync.mode, SyncMode::Off);
+    assert!(!fresh.sync.is_advanced_hub_configured());
+    assert!(!fresh.sync.is_configured());
+    assert!(fresh.sync.effective_hub_url().is_empty());
+
+    let mut guided_cfg = Config::default();
+    guided_cfg.sync.guided_setup = true;
+    assert_ne!(guided_cfg.sync.fingerprint(), fresh.sync.fingerprint());
+    let guided_yaml = guided_cfg.to_yaml().expect("guided yaml");
+    assert!(guided_yaml.contains("guided_setup: true"));
+    let guided_rt = Config::from_yaml(&guided_yaml).expect("parse guided yaml");
+    assert!(guided_rt.sync.guided_setup && guided_rt.sync.effective_guided_setup());
+
+    let home_alias_yaml = "\
+version: 14
+sync:
+  guided_setup: true
+  mode: away
+  active_home_id: studio-1
+  homes:
+    - home_id: studio-1
+      display_name: Studio One
+      ws_url: ws://100.64.0.70:8787/sync
+      role: full
+";
+    let parsed_alias_home = Config::from_yaml(home_alias_yaml).expect("parse saved home aliases");
+    assert!(parsed_alias_home.sync.guided_setup);
+    assert_eq!(
+        parsed_alias_home.sync.resolved_hub_url().as_deref(),
+        Some("ws://100.64.0.70:8787/sync")
+    );
+    assert!(parsed_alias_home.sync.effective_hub_url().is_empty());
+    assert_eq!(parsed_alias_home.sync.active_home().expect("active").name, "Studio One");
+
+    let legacy_yaml = "\
+version: 14
+sync:
+  hub_url: ws://100.64.0.50:8787/sync
+  publish_local: true
+  subscribe_remote: true
+  role: view_and_approve
+  display_name: Road Laptop
+";
+    let from_yaml = Config::from_yaml(legacy_yaml).expect("parse legacy yaml");
+    assert_eq!(from_yaml.sync.mode, SyncMode::Off);
+    assert!(from_yaml.sync.homes.is_empty());
+    assert!(from_yaml.sync.active_home_id.is_none());
+    assert!(from_yaml.sync.is_advanced_hub_configured());
+    assert!(from_yaml.sync.is_configured());
+    assert_eq!(from_yaml.sync.effective_hub_url(), "ws://100.64.0.50:8787/sync");
+    assert_eq!(
+        from_yaml.sync.resolved_hub_url().as_deref(),
+        Some("ws://100.64.0.50:8787/sync")
+    );
+    assert_eq!(from_yaml.sync.effective_role(), SyncRole::ViewAndApprove);
+    assert_eq!(from_yaml.sync.display_name, "Road Laptop");
+    assert!(!from_yaml.sync.guided_setup);
+    let exported_yaml = from_yaml.to_yaml().expect("export yaml");
+    assert!(!exported_yaml.contains("guided_setup:"));
+    assert!(!exported_yaml.contains("mode:"));
+    assert!(!exported_yaml.contains("homes:"));
+    assert!(!exported_yaml.contains("active_home_id:"));
+
+    let alias_yaml = "\
+version: 14
+sync:
+  hub_url: ws://100.64.0.51:8787/sync
+  publish_local: false
+  mirror_remote: true
+  role: full
+  device_name: Tablet
+";
+    let from_alias = Config::from_yaml(alias_yaml).expect("parse alias yaml");
+    assert_eq!(from_alias.sync.mode, SyncMode::Off);
+    assert!(from_alias.sync.is_advanced_hub_configured());
+    assert!(from_alias.sync.is_configured());
+    assert_eq!(from_alias.sync.effective_hub_url(), "ws://100.64.0.51:8787/sync");
+    assert_eq!(from_alias.sync.display_name, "Tablet");
+    assert!(!from_alias.sync.publish_local && from_alias.sync.subscribe_remote);
+
+    let mut both_disabled_legacy = from_alias.sync;
+    both_disabled_legacy.publish_local = false;
+    both_disabled_legacy.subscribe_remote = false;
+    assert!(both_disabled_legacy.is_advanced_hub_configured());
+    assert!(both_disabled_legacy.is_configured());
+    assert_eq!(both_disabled_legacy.effective_hub_url(), "ws://100.64.0.51:8787/sync");
+}
+
+#[test]
+fn legacy_separate_hub_sqlite_store_upgrade_and_saved_homes_round_trip() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join(".horizon");
+    let legacy_token = "tok_legacy_separate_hub_0123456789abcdef";
+    Config::write_sync_token(&root, false, legacy_token).expect("write legacy token");
+
+    let store = ConfigStore::at(root.join("settings.sqlite"));
+    store.save(&Config::default(), None).expect("seed store");
+    {
+        let conn = rusqlite::Connection::open(store.path()).expect("open sqlite");
+        conn.execute(
+            "UPDATE settings SET data = ?1 WHERE section = 'sync'",
+            [r#"{"hub_url":"ws://100.64.0.60:8787/sync","publish_local":true,"mirror_remote":true,"role":"view_and_approve","device_name":"Office Mac"}"#],
+        )
+        .expect("write legacy sync row");
+    }
+    let loaded = store.load().expect("load legacy sqlite").expect("present").config;
+    assert_eq!(loaded.sync.mode, SyncMode::Off);
+    assert!(loaded.sync.homes.is_empty());
+    assert!(loaded.sync.active_home_id.is_none());
+    assert!(loaded.sync.is_advanced_hub_configured());
+    assert!(loaded.sync.is_configured());
+    assert_eq!(loaded.sync.effective_hub_url(), "ws://100.64.0.60:8787/sync");
+    assert_eq!(loaded.sync.effective_role(), SyncRole::ViewAndApprove);
+    assert_eq!(loaded.sync.display_name, "Office Mac");
+    assert!(!loaded.sync.guided_setup);
+
+    let mut guided_cfg = Config::default();
+    guided_cfg.sync.guided_setup = true;
+    store.save(&guided_cfg, None).expect("save guided store");
+    let loaded_guided = store.load().expect("load guided sqlite").expect("present").config;
+    assert!(loaded_guided.sync.guided_setup);
+
+    let mut away_cfg = Config::default();
+    away_cfg
+        .sync
+        .upsert_home(SavedHome {
+            id: "studio-home".into(),
+            name: "Studio Box".into(),
+            address: "100.64.0.10:8787".into(),
+            role: SyncRole::ViewAndApprove,
+            paired_at_ms: 1_700_000_000_000,
+            last_used_ms: 1_700_000_005_000,
+        })
+        .expect("upsert away home");
+    assert!(away_cfg.sync.select_active_home("studio-home", 1_700_000_010_000));
+    store.save(&away_cfg, None).expect("save away store");
+    let loaded_away = store.load().expect("load away sqlite").expect("present").config;
+    assert_eq!(loaded_away.sync, away_cfg.sync);
+    assert_eq!(loaded_away.sync.mode, SyncMode::Away);
+    assert_eq!(
+        loaded_away.sync.resolved_hub_url().as_deref(),
+        Some("ws://100.64.0.10:8787/sync")
+    );
+    assert!(loaded_away.sync.effective_hub_url().is_empty());
+
+    assert_eq!(
+        Config::read_sync_token(&root, false)
+            .expect("read legacy token")
+            .as_deref()
+            .map(String::as_str),
+        Some(legacy_token)
+    );
 }
