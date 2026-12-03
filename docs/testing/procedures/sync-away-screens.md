@@ -97,7 +97,7 @@ isolation, and relaunch persistence.
    Result: Discovery polling stops cleanly and the popover closes or returns to
    the role choice with no errors.
 
-### 6.3 AWAY-A1-PAIR — Real home pairing, role adoption, per-home token, and reload
+### 6.3 AWAY-A1-PAIR — Automated real home pairing, role adoption, cache, and reload
 
 1. Run the focused automated away-screen and pairing suite:
 
@@ -108,16 +108,37 @@ isolation, and relaunch persistence.
    Result: All tests pass, proving:
    - `A1` auto-fills a `horizon://pair` link and omits all legacy hub fields;
    - Pairing against a real `SyncHomeService` redeems an eight-character short
-     code on `horizon-sync-ctrl`, adopts the granted role (`ViewAndApprove`),
+     code on `horizon-sync-ctrl`, adopts the granted `ViewAndApprove` role,
      saves `<HORIZON_HOME>/sync-home-token-<home_id>` (`0600`) without creating
-     or modifying `sync-bearer-token`, creates an isolated per-home cache
-     `sync-cache-<device_id>-<home_id>.sqlite`, and keeps the saved home across
-     reload.
+     or modifying `sync-bearer-token`, and creates the per-home cache
+     `<HORIZON_HOME>/sync-cache-<device_id>-<home_id>.sqlite`;
+   - Rebuilding a fresh `HorizonApp` from the saved configuration and the same
+     `HORIZON_HOME` reconnects automatically through
+     `start_away_configured_pair` with the saved `ViewAndApprove` role and all
+     three mirrored panels without re-pairing.
+
+### 6.4 AWAY-A1-PERSIST — Manual relaunch persistence check
+
+1. After pairing on the isolated desktop (using a persistent private
+   `HORIZON_HOME` without `--ephemeral` and with `HORIZON_SYNC_GUIDED_SETUP=1`),
+   close the Horizon window normally.
+
+   Result: `<HORIZON_HOME>/sync-home-token-<home_id>` (`0600`) and
+   `<HORIZON_HOME>/sync-cache-<device_id>-<home_id>.sqlite` remain on disk, and
+   no `sync-bearer-token` file exists.
+
+2. Launch `target/debug/horizon` again against the same private `HORIZON_HOME`
+   with `HORIZON_SYNC_GUIDED_SETUP=1`.
+
+   Result: Horizon loads `sync.mode = away` and the saved home from
+   `settings.sqlite`, reconnects automatically with the saved per-home token
+   and granted role, and restores the remote board mirrors without prompting
+   for a new pairing code.
 
 ## 7. Pass criteria
 
-- Tasks `6.1` through `6.3` pass with zero errors, zero visual regressions, and
-  zero legacy `sync-bearer-token` writes during away pairing.
+- Tasks `6.1` through `6.4` pass with zero errors, zero visual regressions, and
+  zero legacy `sync-bearer-token` writes during away pairing or relaunch.
 - Blocking and strict Clippy tiers pass on the candidate commit.
 
 ## 8. Cleanup

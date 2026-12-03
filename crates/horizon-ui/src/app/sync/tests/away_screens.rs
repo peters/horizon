@@ -247,6 +247,30 @@ fn a1_pairs_real_home_via_short_code_adopts_role_and_writes_per_home_token() {
     );
     assert!(matches!(app.board_view_mode(), BoardViewMode::RemoteNode(nid) if nid == "home-alpha"));
 
+    let (_, dev_id, _) = app.template_config.sync.effective_identity();
+    let cache_file = away_root.join(format!("sync-cache-{dev_id}-{alpha_id}.sqlite"));
+    assert!(
+        cache_file.exists(),
+        "expected per-home cache file at {}",
+        cache_file.display()
+    );
+
+    let saved_cfg = app.template_config.clone();
     app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+
+    // Relaunch with saved config and same HORIZON_HOME: reconnects automatically without re-pairing.
+    let (_tmp2, mut restarted) = test_app();
+    restarted.template_config = saved_cfg;
+    (restarted.sync.cfg_gen.0, restarted.sync.flags[4]) = (away_root.clone(), true);
+    pump_until(&ctx, &mut restarted, "restarted away reconnects to saved home", |a| {
+        a.sync.is_online()
+            && a.sync.panels.len() == 3
+            && a.sync.pub_sub.1.as_ref().map(horizon_core::sync::SyncSubscriber::role)
+                == Some(SyncDeviceRole::ViewAndApprove)
+    });
+    assert!(!away_root.join("sync-bearer-token").exists());
+    restarted
+        .sync
+        .shutdown_bounded(&mut restarted.board, Duration::from_secs(2));
     home_alpha.stop(Duration::from_millis(1_500));
 }
