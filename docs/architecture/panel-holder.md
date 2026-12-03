@@ -120,17 +120,24 @@ replay before the live output (`Terminal::spawn_attached`). Two rules apply:
 ## The loop of a holder waits
 
 The loop of a holder blocks in one channel and makes a turn only for a happening:
-a part of the output of the program, the end of that output, a new client, the
-frames of the client, or the end of that link. The reader of the program, the
+a part of the output of the program, the end of that output, a `SIGCHLD` signal
+from the child watcher (`ChildSignal`), a new client, the frames of the client,
+or the end of that link. The reader of the program, the child watcher, the
 listener of the socket and the reader of the client each have their own thread,
-and they send a happening when one occurs. An idle holder with an attached client
-therefore makes no turn, and it polls neither its socket nor its program.
+and they send a happening when one occurs. On `ChildSignal`, the loop calls
+`pty.next_child_event()` (`waitpid` with `WNOHANG`), which starts no subprocess
+on Linux or macOS. An idle holder with an attached client therefore makes no turn,
+and it polls neither its socket nor its program.
 
-The loop waits on that channel with a deadline in two cases: for the client to
-close after the exit frame, and for the hour that keeps the status of a program
-that ended with no client. After the output of the program ends, the holder waits
-at most two seconds for the event of its child, because the system reports an exit
-a moment after the hangup of the terminal.
+The loop waits on that channel with a deadline in three cases: for the client to
+close after the exit frame, for the hour that keeps the status of a program that
+ended with no client, and for the exit drain bound (`EXIT_DRAIN_BOUND`, 250 ms)
+when the direct child exited while a background process still holds the terminal
+open. After the output of the program ends, the holder waits at most two seconds
+for the event of its child, because the system reports an exit a moment after the
+hangup of the terminal. When the direct child exits before the output ends, the
+holder drains output until the output ends or the exit drain bound passes, then
+sends the exit frame and starts the one-hour status timer.
 
 One part of the loop blocks on a write: the holder writes the output of the program
 to its client. The write has a bound of 5 seconds, so a client that does not read
@@ -145,6 +152,7 @@ happenings.
 | Ring bound | 2 MiB | The newest output of a program that a person reads after a restart. |
 | Frame bound | 1 MiB | One frame holds one read of the terminal, and no frame lets a client hold the memory of the holder. |
 | Status kept | 1 hour | A restart of Horizon in the same working day still reads the end of its program. |
+| Exit drain bound (`EXIT_DRAIN_BOUND`) | 250 ms | When the direct child exits while a background process still holds the terminal open, the holder drains buffered output for this time before it sends `Exit`. |
 | Close wait | 5 seconds | A client that reads the status closes its link, and a client that does not must not hold the holder for ever. |
 | Socket path bound | 100 bytes | The bound of a Unix socket path is 104 bytes on macOS, and the holder refuses a longer path. |
 | Start bound | 5 seconds | A start waits for the hello of a new holder and reports one error after this time. |
