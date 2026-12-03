@@ -546,6 +546,7 @@ impl Board {
                 "Reconnect the cloud to attach to its existing remote session".into(),
             ));
         }
+        self.pending_starts.retain(|pending| pending.id != id);
         let panel = self
             .panels
             .iter_mut()

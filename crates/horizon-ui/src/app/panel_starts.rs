@@ -96,6 +96,7 @@ impl HorizonApp {
         if let Some(start) = start {
             if self.board.apply_panel_start(id, start) {
                 self.panel_render_caches.terminal_grid_cache.remove(&id);
+                self.sync.invalidate_catalog();
             }
         } else {
             tracing::error!(
@@ -104,6 +105,7 @@ impl HorizonApp {
             );
             if self.board.fail_panel_start(id, "Panel startup worker panicked") {
                 self.panel_render_caches.terminal_grid_cache.remove(&id);
+                self.sync.invalidate_catalog();
             }
         }
     }
@@ -501,5 +503,71 @@ mod tests {
         assert_eq!(content.trim(), "hello-while-starting");
 
         end_board_programs(&mut app);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn restarting_panel_while_starting_cancels_pending_start_and_leaves_no_orphan() {
+        let (temp, mut app) = test_app();
+        let workspace = app.board.ensure_workspace();
+        let pid_file = temp.path().join("restart-while-starting.pid");
+
+        let panel_id = app
+            .create_panel_with_options(
+                PanelOptions {
+                    kind: PanelKind::Command,
+                    command: Some("/bin/sh".into()),
+                    args: vec![
+                        "-c".into(),
+                        format!("echo $$ >> '{}'; exec sleep 60", pid_file.display()),
+                    ],
+                    cwd: Some(temp.path().to_path_buf()),
+                    ..PanelOptions::default()
+                },
+                workspace,
+            )
+            .expect("waiting panel");
+
+        // Wait until the worker spawned the first child process while its
+        // completed `PanelStart` is still waiting to be applied.
+        let first_pid: u32 = wait_for_file_text(&pid_file, Duration::from_secs(5))
+            .lines()
+            .next()
+            .expect("first pid line")
+            .trim()
+            .parse()
+            .expect("numeric first pid");
+        assert!(process_is_alive(first_pid));
+
+        // Restart the panel before `apply_panel_start` runs.
+        app.finish_panel_restart(panel_id);
+        assert_eq!(app.panel_starts.waiting_count(), 0);
+        assert!(!app.board.panel(panel_id).expect("panel").is_starting());
+
+        // Settling the queued `PanelStart` must drop the stale worker terminal
+        // (terminating `first_pid`) without overwriting the restarted panel.
+        app.settle_panel_starts();
+        wait_for_process_exit(first_pid, Duration::from_secs(5));
+
+        let restarted_pid: u32 = {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let text = std::fs::read_to_string(&pid_file).unwrap_or_default();
+                let mut lines = text.lines();
+                let _ = lines.next();
+                if let Some(second) = lines.next()
+                    && let Ok(pid) = second.trim().parse::<u32>()
+                {
+                    break pid;
+                }
+                assert!(Instant::now() < deadline, "restarted process did not record pid");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        assert_ne!(first_pid, restarted_pid);
+        assert!(process_is_alive(restarted_pid), "restarted process should remain live");
+
+        end_board_programs(&mut app);
+        wait_for_process_exit(restarted_pid, Duration::from_secs(5));
     }
 }

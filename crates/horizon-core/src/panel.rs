@@ -535,14 +535,16 @@ impl Panel {
     }
 
     /// Swap a completed background [`PanelStart`] into this waiting panel.
-    pub fn apply_start(&mut self, start: PanelStart) {
-        apply_panel_start(self, start);
+    /// Returns `false` if the panel is no longer waiting.
+    pub fn apply_start(&mut self, start: PanelStart) -> bool {
+        apply_panel_start(self, start)
     }
 
     /// Show a startup error placeholder in this panel when the background start
-    /// could not produce a [`PanelStart`].
-    pub fn fail_start(&mut self, error_message: &str) {
-        fail_panel_start(self, error_message);
+    /// could not produce a [`PanelStart`]. Returns `false` if the panel is no
+    /// longer waiting.
+    pub fn fail_start(&mut self, error_message: &str) -> bool {
+        fail_panel_start(self, error_message)
     }
 
     /// Wrap existing content without opening a PTY or browser driver.

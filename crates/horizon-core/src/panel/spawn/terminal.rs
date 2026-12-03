@@ -264,10 +264,16 @@ pub(super) fn waiting_terminal_panel(
 }
 
 /// Swaps a completed background [`super::PanelStart`] into a waiting panel.
-pub(in crate::panel) fn apply_panel_start(panel: &mut Panel, mut start: super::PanelStart) {
+/// Returns `false` if the panel is no longer waiting (for example, because it
+/// was already restarted), leaving `start` to drop and terminate any orphaned
+/// child process off the UI thread.
+pub(in crate::panel) fn apply_panel_start(panel: &mut Panel, mut start: super::PanelStart) -> bool {
+    if !panel.starting {
+        return false;
+    }
     panel.starting = false;
     let Some(mut new_terminal) = start.terminal.take() else {
-        return;
+        return false;
     };
     let buffered_input = if let Some(existing) = panel.terminal_mut() {
         let (rows, cols, cell_width, cell_height) = existing.dimensions_and_cell_size();
@@ -285,11 +291,16 @@ pub(in crate::panel) fn apply_panel_start(panel: &mut Panel, mut start: super::P
     }
     panel.ssh_status = start.ssh_status;
     panel.launched_at_millis = current_unix_millis();
+    true
 }
 
 /// Replaces a waiting panel's screen with a startup error placeholder when the
 /// worker could not return a [`super::PanelStart`] (for example on panic).
-pub(in crate::panel) fn fail_panel_start(panel: &mut Panel, error_message: &str) {
+/// Returns `false` if the panel is no longer waiting.
+pub(in crate::panel) fn fail_panel_start(panel: &mut Panel, error_message: &str) -> bool {
+    if !panel.starting {
+        return false;
+    }
     panel.starting = false;
     let (rows, cols) = panel.terminal().map_or((24, 80), |terminal| {
         let (rows, cols, _, _) = terminal.dimensions_and_cell_size();
@@ -307,6 +318,7 @@ pub(in crate::panel) fn fail_panel_start(panel: &mut Panel, error_message: &str)
     if panel.kind == PanelKind::Ssh {
         panel.ssh_status = Some(SshConnectionStatus::Disconnected);
     }
+    true
 }
 
 pub(super) fn spawn_terminal(

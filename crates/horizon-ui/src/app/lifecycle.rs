@@ -315,7 +315,8 @@ impl HorizonApp {
         }
     }
 
-    fn finish_panel_restart(&mut self, panel_id: PanelId) {
+    pub(in crate::app) fn finish_panel_restart(&mut self, panel_id: PanelId) {
+        self.panel_starts.cancel(panel_id);
         let _timing = crate::desktop_profile::operation("restart_panel");
         if let Err(error) = self.board.restart_panel_presynced(panel_id) {
             tracing::error!(panel_id = panel_id.0, %error, "failed to restart panel");
@@ -323,6 +324,7 @@ impl HorizonApp {
             self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
             self.panel_render_caches.browser_ui_state.remove(&panel_id);
             self.panel_render_caches.device_ui_state.remove(&panel_id);
+            self.sync.invalidate_catalog();
         }
     }
 

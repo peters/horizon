@@ -135,7 +135,9 @@ impl Board {
         let Some(panel) = self.panels.iter_mut().find(|panel| panel.id == id) else {
             return false;
         };
-        panel.apply_start(start);
+        if !panel.apply_start(start) {
+            return false;
+        }
         if let Some(wake) = &self.output_wake {
             panel.attach_output_wake(wake);
         }
@@ -148,8 +150,7 @@ impl Board {
         let Some(panel) = self.panels.iter_mut().find(|panel| panel.id == id) else {
             return false;
         };
-        panel.fail_start(error_message);
-        true
+        panel.fail_start(error_message)
     }
 
     pub(super) fn create_failed_restore_panel(
