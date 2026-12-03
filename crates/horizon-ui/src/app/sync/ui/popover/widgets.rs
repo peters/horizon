@@ -15,7 +15,23 @@ pub(super) const GUIDED_INNER_WIDTH: f32 = GUIDED_POPOVER_WIDTH - 36.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GuidedPillTone {
     Neutral,
+    Success,
+    Warning,
     Danger,
+}
+
+pub(super) fn paint_box(p: &Painter, rect: Rect, radius: u8, fill: Color32, border: Color32) {
+    let r = CornerRadius::same(radius);
+    p.rect_filled(rect, r, fill);
+    p.rect_stroke(rect, r, Stroke::new(1.0, border), StrokeKind::Inside);
+}
+
+pub(super) fn elevated_card_frame(margin: Margin) -> Frame {
+    Frame::new()
+        .fill(theme::BG_ELEVATED())
+        .corner_radius(CornerRadius::same(10))
+        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
+        .inner_margin(margin)
 }
 
 pub(super) fn show_guided_popover_frame(ctx: &Context, id_salt: &'static str, add_contents: impl FnOnce(&mut Ui)) {
@@ -98,6 +114,14 @@ pub(super) fn paint_header_pill(ui: &mut Ui, text: &str, tone: GuidedPillTone) {
             theme::FG_DIM(),
             theme::FG_SOFT(),
         ),
+        GuidedPillTone::Success => {
+            let c = theme::PALETTE_GREEN();
+            (theme::alpha(c, 34), Some(theme::alpha(c, 90)), c, c)
+        }
+        GuidedPillTone::Warning => {
+            let c = theme::PALETTE_YELLOW();
+            (theme::alpha(c, 34), Some(theme::alpha(c, 90)), c, c)
+        }
         GuidedPillTone::Danger => {
             let c = theme::PALETTE_RED();
             (theme::alpha(c, 34), Some(theme::alpha(c, 90)), c, c)
@@ -125,6 +149,16 @@ pub(super) fn paint_header_pill(ui: &mut Ui, text: &str, tone: GuidedPillTone) {
     );
 }
 
+pub(super) fn paint_tag_pill(ui: &mut Ui, text: &str, color: Color32) {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), FontId::proportional(11.0), color);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(galley.size().x + 18.0, 22.0), Sense::hover());
+    let p = ui.painter();
+    paint_box(p, rect, 11, theme::alpha(color, 34), theme::alpha(color, 84));
+    p.galley(rect.center() - galley.size() * 0.5, galley, color);
+}
+
 pub(super) fn render_status_banner(ui: &mut Ui, color: Color32, title: &str, body: &str) {
     Frame::new()
         .fill(theme::alpha(color, 24))
@@ -148,6 +182,20 @@ pub(super) fn render_status_banner(ui: &mut Ui, color: Color32, title: &str, bod
                 });
             });
         });
+}
+
+pub(super) fn paint_dashed_rect(painter: &Painter, rect: Rect, radius: f32, stroke: Stroke) {
+    let b = rect.shrink(0.5);
+    let r = radius.min(b.width() * 0.25).min(b.height() * 0.25);
+    let edges = [
+        (Pos2::new(b.min.x + r, b.min.y), Pos2::new(b.max.x - r, b.min.y)),
+        (Pos2::new(b.min.x + r, b.max.y), Pos2::new(b.max.x - r, b.max.y)),
+        (Pos2::new(b.min.x, b.min.y + r), Pos2::new(b.min.x, b.max.y - r)),
+        (Pos2::new(b.max.x, b.min.y + r), Pos2::new(b.max.x, b.max.y - r)),
+    ];
+    for (from, to) in edges {
+        paint_dashed_line(painter, from, to, stroke);
+    }
 }
 
 pub(super) fn paint_dashed_line(painter: &Painter, from: Pos2, to: Pos2, stroke: Stroke) {
@@ -223,6 +271,22 @@ pub(super) fn paint_desktop_icon(painter: &Painter, center: Pos2, scale: f32, co
     );
 }
 
+pub(super) fn paint_server_node_icon(painter: &Painter, center: Pos2, color: Color32) {
+    let st = Stroke::new(1.4, color);
+    for dy in [-3.8_f32, 3.8_f32] {
+        let blade = Rect::from_center_size(Pos2::new(center.x, center.y + dy), Vec2::new(15.0, 5.6));
+        painter.rect_stroke(blade, CornerRadius::same(2), st, StrokeKind::Inside);
+        painter.circle_filled(Pos2::new(blade.min.x + 3.2, blade.center().y), 1.1, color);
+        painter.line_segment(
+            [
+                Pos2::new(blade.min.x + 6.4, blade.center().y),
+                Pos2::new(blade.max.x - 2.8, blade.center().y),
+            ],
+            Stroke::new(1.1, color),
+        );
+    }
+}
+
 pub(super) fn paint_link_icon(painter: &Painter, center: Pos2, color: Color32) {
     let st = Stroke::new(1.5, color);
     let a = Rect::from_center_size(Pos2::new(center.x - 2.2, center.y + 2.2), Vec2::new(8.2, 5.2));
@@ -244,6 +308,33 @@ pub(super) fn paint_shield_icon(painter: &Painter, center: Pos2, color: Color32)
     for idx in 0..pts.len() {
         painter.line_segment([pts[idx], pts[(idx + 1) % pts.len()]], st);
     }
+}
+
+pub(super) fn paint_copy_icon(painter: &Painter, center: Pos2, color: Color32) {
+    let back = Rect::from_center_size(Pos2::new(center.x - 1.6, center.y - 1.6), Vec2::splat(7.6));
+    let front = Rect::from_center_size(Pos2::new(center.x + 1.8, center.y + 1.8), Vec2::splat(7.6));
+    painter.rect_stroke(back, CornerRadius::same(2), Stroke::new(1.3, color), StrokeKind::Inside);
+    paint_box(painter, front, 2, theme::PANEL_BG_ALT(), color);
+}
+
+pub(super) fn paint_refresh_icon(painter: &Painter, center: Pos2, color: Color32) {
+    let st = Stroke::new(1.4, color);
+    let (r, steps) = (5.0_f32, 10_u8);
+    let (start, sweep) = (-std::f32::consts::FRAC_PI_2, std::f32::consts::TAU * 0.78);
+    for i in 0..steps {
+        let a0 = start + sweep * (f32::from(i) / f32::from(steps));
+        let a1 = start + sweep * (f32::from(i + 1) / f32::from(steps));
+        painter.line_segment(
+            [
+                Pos2::new(center.x + r * a0.cos(), center.y + r * a0.sin()),
+                Pos2::new(center.x + r * a1.cos(), center.y + r * a1.sin()),
+            ],
+            st,
+        );
+    }
+    let tip = Pos2::new(center.x, center.y - r);
+    painter.line_segment([tip, Pos2::new(tip.x + 3.0, tip.y - 2.2)], st);
+    painter.line_segment([tip, Pos2::new(tip.x + 2.6, tip.y + 2.5)], st);
 }
 
 pub(super) fn paint_chevron_right(painter: &Painter, center: Pos2, color: Color32) {

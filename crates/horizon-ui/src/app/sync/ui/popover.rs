@@ -3,6 +3,7 @@
 mod advanced;
 mod choose_role;
 mod connect_home;
+mod home;
 mod widgets;
 
 use egui::{
@@ -129,9 +130,10 @@ pub(super) fn show_sync_popover(app: &mut HorizonApp, ctx: &Context) {
     }
     match route {
         SyncPopoverRoute::ChooseRole => choose_role::show_choose_role_popover(app, ctx),
+        SyncPopoverRoute::Home => home::show_home_popover(app, ctx),
         SyncPopoverRoute::ConnectHome => connect_home::show_connect_home_popover(app, ctx),
-        // Home screens H2/H3 (W10b) and ConnectedAway (W11b) plug in here; fall back cleanly until merged.
-        SyncPopoverRoute::Home | SyncPopoverRoute::ConnectedAway | SyncPopoverRoute::Advanced => {
+        // ConnectedAway (W11b) plugs in here; fall back cleanly until merged.
+        SyncPopoverRoute::ConnectedAway | SyncPopoverRoute::Advanced => {
             advanced::show_advanced_sync_popover(app, ctx);
         }
     }
@@ -140,6 +142,7 @@ pub(super) fn show_sync_popover(app: &mut HorizonApp, ctx: &Context) {
 pub(in crate::app::sync) fn close_guided_popover(app: &mut HorizonApp) {
     app.sync.flags[3] = false;
     app.sync.draft.popover_view = SyncPopoverView::Auto;
+    app.sync.home.set_confirm_stop(false);
     app.sync.away.stop_popover_polls();
 }
 

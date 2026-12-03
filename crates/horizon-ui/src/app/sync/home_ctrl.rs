@@ -1,4 +1,4 @@
-//! Off-UI-thread Home service worker execution and `SyncController` / `HorizonApp` dispatch (`W10a`).
+//! Off-UI-thread Home service worker execution and `SyncController` / `HorizonApp` dispatch (`W10`).
 
 mod state;
 
@@ -7,12 +7,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use egui::Context;
-use horizon_core::sync::{SyncHomeConfig, SyncHomeService, SyncInputOutcome};
+use horizon_core::sync::{SyncDeviceRole, SyncHomeConfig, SyncHomeService, SyncInputOutcome};
 use horizon_core::{Config, SyncConfig, SyncMode};
 
-use self::state::{FLAG_AUTO_STARTED, FLAG_PENDING_OUTPUT, FLAG_REFRESHING, FLAG_SERVICE_ONLINE, FLAG_STARTING};
 pub(in crate::app::sync) use self::state::{
-    HomeStartOverrides, HomeStartedPayload, HomeUiState, HomeWorkerEvent, HomeWorkerOp,
+    ActiveHomeCode, HomeStartOverrides, HomeStartedPayload, HomeUiState, HomeWorkerEvent, HomeWorkerOp,
+    display_home_address, format_home_device_last_seen,
+};
+use self::state::{
+    FLAG_AUTO_STARTED, FLAG_CONFIRM_STOP, FLAG_CREATING_CODE, FLAG_PENDING_OUTPUT, FLAG_REFRESHING,
+    FLAG_SERVICE_ONLINE, FLAG_SHOW_ADD, FLAG_STARTING,
 };
 use super::ui::{SyncDraft, SyncPopoverView};
 use super::{CtrlOp, POLL_STEP, RECONN_MAX, RECONN_MIN, SyncController, stop_old_pair};
@@ -39,12 +43,21 @@ pub(super) fn execute_home_worker_op(op: HomeWorkerOp) -> Option<HomeWorkerEvent
             old_home,
             root,
             cfg,
+            explicit_setup,
             overrides,
         } => {
             stop_old_pair(old_pair);
             stop_home_arc(old_home);
-            let result = start_home_on_worker(&root, &cfg, &overrides);
+            let result = start_home_on_worker(&root, &cfg, explicit_setup, &overrides);
             Some(HomeWorkerEvent::Started { generation, result })
+        }
+        HomeWorkerOp::CreateCode {
+            generation,
+            service,
+            role,
+        } => {
+            let result = create_code_on_worker(&service, role);
+            Some(HomeWorkerEvent::CodeCreated { generation, result })
         }
         HomeWorkerOp::Refresh { generation, service } => {
             let result = {
@@ -52,6 +65,24 @@ pub(super) fn execute_home_worker_op(op: HomeWorkerOp) -> Option<HomeWorkerEvent
                 HomeStatusView::from_service(&guard)
             };
             Some(HomeWorkerEvent::Refreshed { generation, result })
+        }
+        HomeWorkerOp::Revoke {
+            generation,
+            service,
+            device_id,
+        } => {
+            let result = {
+                let guard = service.lock().unwrap_or_else(PoisonError::into_inner);
+                guard
+                    .revoke(&device_id)
+                    .map_err(|e| e.to_string())
+                    .and_then(|_| HomeStatusView::from_service(&guard))
+            };
+            Some(HomeWorkerEvent::Revoked {
+                generation,
+                device_id,
+                result,
+            })
         }
         HomeWorkerOp::Stop { service } => {
             stop_home_arc(Some(service));
@@ -76,6 +107,7 @@ pub(super) fn execute_home_worker_op(op: HomeWorkerOp) -> Option<HomeWorkerEvent
 fn start_home_on_worker(
     root: &Path,
     cfg: &Config,
+    explicit_setup: bool,
     overrides: &HomeStartOverrides,
 ) -> Result<HomeStartedPayload, String> {
     SyncConfig::warm_machine_id_cache();
@@ -92,7 +124,25 @@ fn start_home_on_worker(
     }
     let service = SyncHomeService::start(home_cfg).map_err(|e| e.to_string())?;
     let status = HomeStatusView::from_service(&service)?;
-    Ok((Arc::new(Mutex::new(service)), status))
+    let initial_code = if explicit_setup || status.devices.is_empty() {
+        let issued = service.create_code(SyncDeviceRole::Full).map_err(|e| e.to_string())?;
+        Some(ActiveHomeCode::from_issued(&status, issued, &status.devices))
+    } else {
+        None
+    };
+    Ok((Arc::new(Mutex::new(service)), status, initial_code))
+}
+
+fn create_code_on_worker(
+    service: &Arc<Mutex<SyncHomeService>>,
+    role: SyncDeviceRole,
+) -> Result<(HomeStatusView, ActiveHomeCode), String> {
+    let guard = service.lock().unwrap_or_else(PoisonError::into_inner);
+    let baseline = guard.devices().map_err(|e| e.to_string())?;
+    let issued = guard.create_code(role).map_err(|e| e.to_string())?;
+    let status = HomeStatusView::from_service(&guard)?;
+    let code = ActiveHomeCode::from_issued(&status, issued, &baseline);
+    Ok((status, code))
 }
 
 impl SyncController {
@@ -109,17 +159,20 @@ impl SyncController {
                     self.home.set(FLAG_STARTING, false);
                 }
                 if generation != self.cfg_gen.2 {
-                    if let Ok((svc, _)) = result {
+                    if let Ok((svc, _, _)) = result {
                         let _ = self.send_op(None, CtrlOp::Home(HomeWorkerOp::Stop { service: svc }));
                     }
                     return;
                 }
                 self.home.set(FLAG_STARTING, false);
+                self.home.set(FLAG_CREATING_CODE, false);
                 match result {
-                    Ok((service, status)) => {
+                    Ok((service, status, code)) => {
                         self.status_error = None;
                         self.home.set(FLAG_SERVICE_ONLINE, true);
                         self.home.last_service_error = None;
+                        self.home.set(FLAG_SHOW_ADD, code.is_some());
+                        self.home.active_code = code;
                         self.home.snapshot = Some(status);
                         self.home.last_refresh = Some(Instant::now());
                         self.cursors.1 = None;
@@ -128,6 +181,27 @@ impl SyncController {
                     Err(err) => {
                         self.home.set(FLAG_SERVICE_ONLINE, false);
                         self.status_error = Some(err);
+                    }
+                }
+            }
+            HomeWorkerEvent::CodeCreated { generation, result } => {
+                if self.home.code_gen.is_none_or(|g| g == generation) {
+                    self.home.code_gen = None;
+                    self.home.set(FLAG_CREATING_CODE, false);
+                }
+                if generation == self.cfg_gen.2 {
+                    self.home.set(FLAG_CREATING_CODE, false);
+                    match result {
+                        Ok((status, code)) => {
+                            self.status_error = None;
+                            self.home.selected_role = code.role;
+                            self.home.active_code = Some(code);
+                            self.home.copied_until = None;
+                            self.home.set(FLAG_SHOW_ADD, true);
+                            self.home.snapshot = Some(status);
+                            self.home.last_refresh = Some(Instant::now());
+                        }
+                        Err(err) => self.status_error = Some(err),
                     }
                 }
             }
@@ -143,10 +217,35 @@ impl SyncController {
                     }
                 }
             }
+            HomeWorkerEvent::Revoked {
+                generation,
+                device_id,
+                result,
+            } => {
+                self.home.revoking_ids.remove(&device_id);
+                if generation == self.cfg_gen.2 {
+                    match result {
+                        Ok(status) => {
+                            self.status_error = None;
+                            self.home.apply_snapshot(status);
+                        }
+                        Err(err) => {
+                            self.status_error = Some(err);
+                            self.home.last_refresh = None;
+                        }
+                    }
+                }
+            }
         }
     }
 
-    pub(in crate::app::sync) fn dispatch_start_home(&mut self, root: &Path, cfg: &Config, ctx: &Context) {
+    pub(in crate::app::sync) fn dispatch_start_home(
+        &mut self,
+        root: &Path,
+        cfg: &Config,
+        explicit_setup: bool,
+        ctx: &Context,
+    ) {
         self.cfg_gen.2 = self.cfg_gen.2.wrapping_add(1);
         self.cfg_gen.0 = root.to_path_buf();
         self.cfg_gen.1 = Some(cfg.sync.fingerprint());
@@ -154,7 +253,12 @@ impl SyncController {
         self.home.clear_inflight_flags();
         self.home.start_gen = Some(self.cfg_gen.2);
         self.home.set(FLAG_STARTING, true);
+        self.home.set(FLAG_CONFIRM_STOP, false);
         self.home.set(FLAG_AUTO_STARTED, true);
+        if explicit_setup {
+            self.home.selected_role = SyncDeviceRole::Full;
+            self.home.set(FLAG_SHOW_ADD, true);
+        }
         let old_pair = (self.pub_sub.0.take(), self.pub_sub.1.take());
         let old_home = self.home_service.take();
         let op = HomeWorkerOp::Start {
@@ -163,6 +267,7 @@ impl SyncController {
             old_home,
             root: root.to_path_buf(),
             cfg: Box::new(cfg.clone()),
+            explicit_setup,
             overrides: self.home.start_overrides.clone(),
         };
         if !self.send_op(Some(ctx), CtrlOp::Home(op)) {
@@ -187,6 +292,43 @@ impl SyncController {
             detail,
         };
         let _ = self.send_op(None, CtrlOp::Home(op));
+    }
+
+    pub(in crate::app::sync) fn dispatch_create_home_code(&mut self, role: SyncDeviceRole, ctx: &Context) {
+        let Some(service) = self.home_service.as_ref().map(Arc::clone) else {
+            return;
+        };
+        self.home.selected_role = role;
+        self.home.copied_until = None;
+        self.home.code_gen = Some(self.cfg_gen.2);
+        self.home.set(FLAG_CREATING_CODE, true);
+        self.home.set(FLAG_SHOW_ADD, true);
+        let op = HomeWorkerOp::CreateCode {
+            generation: self.cfg_gen.2,
+            service,
+            role,
+        };
+        if !self.send_op(Some(ctx), CtrlOp::Home(op)) {
+            self.home.code_gen = None;
+            self.home.set(FLAG_CREATING_CODE, false);
+        }
+    }
+
+    pub(in crate::app::sync) fn dispatch_revoke_home_device(&mut self, device_id: String, ctx: &Context) {
+        let Some(service) = self.home_service.as_ref().map(Arc::clone) else {
+            return;
+        };
+        let op = HomeWorkerOp::Revoke {
+            generation: self.cfg_gen.2,
+            service,
+            device_id: device_id.clone(),
+        };
+        if self.send_op(Some(ctx), CtrlOp::Home(op)) {
+            if let Some(snap) = &mut self.home.snapshot {
+                snap.devices.retain(|d| d.device_id != device_id);
+            }
+            self.home.revoking_ids.insert(device_id);
+        }
     }
 }
 
@@ -219,7 +361,25 @@ impl HorizonApp {
         self.sync.flags[4] = true;
         self.settings_io.save_config(self.config_path.clone(), next.clone());
         let root = self.session_store.home().root().to_path_buf();
-        self.sync.dispatch_start_home(&root, &next, ctx);
+        self.sync.dispatch_start_home(&root, &next, true, ctx);
+    }
+
+    pub(in crate::app::sync) fn stop_guided_home_mode(&mut self, ctx: &Context) {
+        self.sync.cfg_gen.2 = self.sync.cfg_gen.2.wrapping_add(1);
+        let mut next = self.template_config.clone();
+        next.sync.mode = SyncMode::Off;
+        self.template_config = next.clone();
+        self.sync.cfg_gen.1 = Some(next.sync.fingerprint());
+        self.sync.draft = SyncDraft::from_config(&next);
+        self.sync.draft.popover_view = SyncPopoverView::ChooseRole;
+        self.sync.status_error = None;
+        self.sync.home.reset_after_stop();
+        self.settings_io.save_config(self.config_path.clone(), next);
+        if let Some(service) = self.sync.home_service.take() {
+            let _ = self
+                .sync
+                .send_op(Some(ctx), CtrlOp::Home(HomeWorkerOp::Stop { service }));
+        }
     }
 
     pub(super) fn poll_home_mode(&mut self, ctx: &Context, had_panel_output: bool) -> Option<bool> {
@@ -243,7 +403,7 @@ impl HorizonApp {
         {
             let root = self.session_store.home().root().to_path_buf();
             let cfg = self.template_config.clone();
-            self.sync.dispatch_start_home(&root, &cfg, ctx);
+            self.sync.dispatch_start_home(&root, &cfg, false, ctx);
         }
         let s_key = (
             self.active_session.as_ref().map(|s| s.session_id.clone()),
