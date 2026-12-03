@@ -56,8 +56,8 @@ enum Happening {
     Output(Vec<u8>),
     /// The output of the program ended, so the event of its child is near.
     OutputEnded,
-    /// The direct child program exited (even if a grandchild still holds the PTY slave open).
-    ChildEnded,
+    /// A `SIGCHLD` arrived; the loop checks `pty.next_child_event()` without spawning a subprocess.
+    ChildSignal,
     /// A client connected.
     NewClient(UnixStream),
     /// Frames of a client, named by the generation of its link.
@@ -110,7 +110,7 @@ pub(crate) fn serve_watched(
     let (send, events) = mpsc::sync_channel(QUEUE);
     let stop = Arc::new(AtomicBool::new(false));
     let accept_thread = start_accepting(listener, send.clone(), Arc::clone(&stop))?;
-    let child_watcher = start_child_watcher(pid, Arc::clone(&start_time), send.clone(), Arc::clone(&stop))?;
+    let child_watcher = start_child_watcher(send.clone(), Arc::clone(&stop))?;
     start_pump(pty.reader().try_clone()?, send.clone())?;
     let input = start_input(pty.writer().try_clone()?)?;
     if let Some(ready) = ready {
@@ -130,6 +130,12 @@ pub(crate) fn serve_watched(
             Some(at) => events.recv_timeout(at.saturating_duration_since(Instant::now())),
             None => events.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected),
         };
+        if matches!(waited, Ok(Happening::ChildSignal)) {
+            record_child_end(&mut pty, pid, false, &mut ended, &mut ended_at);
+            if ended.is_none() {
+                continue;
+            }
+        }
         if let Some(turns) = turns {
             turns.fetch_add(1, Ordering::Relaxed);
         }
@@ -140,22 +146,10 @@ pub(crate) fn serve_watched(
                 client = attach_client(stream, generation, (pid, &start_time), (&ring, &send));
             }
             Ok(Happening::Output(chunk)) => {
-                ring.extend(chunk.iter().copied());
-                if ring.len() > ring_limit {
-                    ring.drain(..ring.len() - ring_limit);
-                }
-                if exit_sent_at.is_none()
-                    && let Some(held) = client.as_mut()
-                    && frames::write(&mut held.socket, &Frame::Output(chunk)).is_err()
-                {
-                    client = None;
-                }
+                forward_output(&mut ring, ring_limit, chunk, &mut client, exit_sent_at.is_none());
             }
             Ok(Happening::OutputEnded) => {
                 output_ended = true;
-                record_child_end(&mut pty, pid, true, &mut ended, &mut ended_at);
-            }
-            Ok(Happening::ChildEnded) => {
                 record_child_end(&mut pty, pid, true, &mut ended, &mut ended_at);
             }
             Ok(Happening::FromClient(who, whole)) => {
@@ -247,6 +241,27 @@ fn end_the_program(pty: Pty, pid: u32, start_time: Arc<OnceLock<Option<String>>>
     drop(pty);
     if let Some(handle) = watchdog {
         let _ = handle.join();
+    }
+}
+
+/// Appends `chunk` to the bounded replay ring and forwards it to `client` while
+/// no exit frame has been sent yet.
+fn forward_output(
+    ring: &mut VecDeque<u8>,
+    ring_limit: usize,
+    chunk: Vec<u8>,
+    client: &mut Option<Client>,
+    forward: bool,
+) {
+    ring.extend(chunk.iter().copied());
+    if ring.len() > ring_limit {
+        ring.drain(..ring.len() - ring_limit);
+    }
+    if forward
+        && let Some(held) = client.as_mut()
+        && frames::write(&mut held.socket, &Frame::Output(chunk)).is_err()
+    {
+        *client = None;
     }
 }
 
@@ -485,36 +500,33 @@ impl Drop for ChildWatcher {
     }
 }
 
-fn start_child_watcher(
-    pid: u32,
-    start_time: Arc<OnceLock<Option<String>>>,
-    send: SyncSender<Happening>,
-    stop: Arc<AtomicBool>,
-) -> Result<ChildWatcher, HolderError> {
+fn start_child_watcher(send: SyncSender<Happening>, stop: Arc<AtomicBool>) -> Result<ChildWatcher, HolderError> {
     let (mut read, wake) = UnixStream::pair()?;
     let sig_id = signal_hook::low_level::pipe::register(libc::SIGCHLD, wake.try_clone()?)?;
-    let child = crate::process::HangingChild::new(pid, start_time);
     let watcher_stop = Arc::clone(&stop);
     let spawned = thread::Builder::new()
         .name("panel-holder-child".to_owned())
         .spawn(move || {
+            // Check once at startup in case the child exited before `pipe::register`.
+            if matches!(
+                send.try_send(Happening::ChildSignal),
+                Err(mpsc::TrySendError::Disconnected(_))
+            ) {
+                return;
+            }
             let mut buf = [0u8; 64];
-            loop {
-                if watcher_stop.load(Ordering::Acquire) {
-                    return;
-                }
-                if child.has_ended() {
-                    while !watcher_stop.load(Ordering::Acquire) {
-                        match send.try_send(Happening::ChildEnded) {
-                            Ok(()) | Err(mpsc::TrySendError::Disconnected(_)) => return,
-                            Err(mpsc::TrySendError::Full(_)) => thread::sleep(END_PAUSE),
-                        }
-                    }
-                    return;
-                }
+            while !watcher_stop.load(Ordering::Acquire) {
                 match read.read(&mut buf) {
                     Ok(0) => return,
-                    Ok(_) => {}
+                    Ok(_) if watcher_stop.load(Ordering::Acquire) => return,
+                    Ok(_) => {
+                        if matches!(
+                            send.try_send(Happening::ChildSignal),
+                            Err(mpsc::TrySendError::Disconnected(_))
+                        ) {
+                            return;
+                        }
+                    }
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                     Err(_) => return,
                 }
