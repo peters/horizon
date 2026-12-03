@@ -2,7 +2,7 @@
 
 Horizon Sync v2 synchronizes workspaces, terminal scrollback, live screen state, and authorized input across paired Horizon workstations through a private `horizon-hub` instance that you control.
 
-By default, Horizon ships with the toolbar **Sync** control enabled and `sync.hub_url` empty. Until a Hub URL is configured, Horizon spawns zero sync background threads, opens zero network sockets, and creates zero sync token or cache files on disk.
+By default, Horizon ships with the toolbar **Sync** control enabled, guided setup on (`sync.guided_setup: true`, **Make this the home** / **Connect to a home**), and `sync.hub_url` empty. Until you make this computer the home, pair with a home, or configure a Hub URL, Horizon spawns zero sync background threads, opens zero network sockets, and creates zero sync token or cache files on disk.
 
 ## 1. Architecture Overview
 
@@ -75,7 +75,7 @@ sudo systemctl status horizon-hub.service
    Use `--role view-and-approve` for secondary workstations that should view mirrored terminals and approve/reject active prompts without sending arbitrary `RawBytes` terminal input.
 
 2. In Horizon on your workstation:
-   - Click **Sync** in the top toolbar to open **Device Sync**.
+   - Click **Sync** in the top toolbar to open **Device Sync**, then click **Advanced setup** at the bottom of the popover to open the separate-hub form (existing separate-hub setups with `sync.hub_url` set, or installs with `sync.guided_setup: false` or `HORIZON_SYNC_GUIDED_SETUP=0`, open the separate-hub form directly).
    - Enter the `ws://` **Hub URL** (for example `ws://127.0.0.1:8787/sync` over your encrypted tunnel), choose **Full access** or **View & approve**, paste the `pairing_code=...` value into **Single-use pairing code**, and click **Pair & Connect**.
    - Horizon redeems the single-use code during the WebSocket upgrade, stores the resulting bearer token in `~/.horizon/sync-bearer-token` (`0600`, never in `settings.sqlite`), and begins syncing workspaces and panels.
 
