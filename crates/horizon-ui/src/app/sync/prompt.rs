@@ -120,6 +120,14 @@ impl SyncController {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) struct SyncPromptBarOutcome {
+    /// True when the user interacted with a prompt bar control.
+    pub(in crate::app) interacted: bool,
+    /// True when the prompt bar owned or consumed keyboard events this frame.
+    pub(in crate::app) consumed_keyboard: bool,
+}
+
 impl HorizonApp {
     /// Appends open thread entries for synced mirror agent panels so the sidebar Threads view
     /// groups them under their remote attention state (`SYNC-41`).
@@ -219,13 +227,18 @@ impl HorizonApp {
     }
 
     /// Renders the compact prompt approval bar inside a mirror panel when the home panel
-    /// publishes an active prompt. Returns `true` if the user interacted with a control.
-    pub(in crate::app) fn render_sync_prompt_bar(&mut self, ui: &mut Ui, id: PanelId, interactive: bool) -> bool {
+    /// publishes an active prompt.
+    pub(in crate::app) fn render_sync_prompt_bar(
+        &mut self,
+        ui: &mut Ui,
+        id: PanelId,
+        interactive: bool,
+    ) -> SyncPromptBarOutcome {
         let Some(remote) = self.sync.remote_state(id) else {
-            return false;
+            return SyncPromptBarOutcome::default();
         };
         if remote.exited || remote.active_prompt_id.is_empty() {
-            return false;
+            return SyncPromptBarOutcome::default();
         }
         let node_id = remote.node_id.clone();
         let remote_panel_id = remote.remote_panel_id.clone();
@@ -238,7 +251,7 @@ impl HorizonApp {
         let allow_approve_reject = remote.blocked_cause() == Some(BlockedCause::Permission);
         let view_only = self.sync.is_mirror_input_blocked(id);
         let mut pending_action: Option<SyncPromptAction> = None;
-        let mut interacted = false;
+        let mut outcome = SyncPromptBarOutcome::default();
 
         let stroke = Stroke::new(1.0, theme::alpha(theme::PALETTE_YELLOW(), 180));
         let fill = theme::blend(theme::BG_ELEVATED(), theme::PALETTE_YELLOW(), 0.08);
@@ -252,17 +265,17 @@ impl HorizonApp {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
                 render_prompt_bar_header(ui, &prompt_label, view_only);
                 let reply_draft = self.sync.prompt_replies.entry(id).or_default();
-                let (action, hit) =
+                let (action, bar_outcome) =
                     render_prompt_bar_controls(ui, id, &prompt_id, allow_approve_reject, interactive, reply_draft);
                 pending_action = action;
-                interacted = hit;
+                outcome = bar_outcome;
             });
         ui.add_space(PROMPT_BAR_BOTTOM_GAP);
 
         if let Some(action) = pending_action {
             self.dispatch_sync_prompt_action(&node_id, &remote_panel_id, action, ui.ctx());
         }
-        interacted
+        outcome
     }
 
     pub(super) fn dispatch_sync_prompt_action(
@@ -310,9 +323,9 @@ fn render_prompt_bar_controls(
     allow_approve_reject: bool,
     interactive: bool,
     reply_draft: &mut String,
-) -> (Option<SyncPromptAction>, bool) {
+) -> (Option<SyncPromptAction>, SyncPromptBarOutcome) {
     let mut pending_action = None;
-    let mut interacted = false;
+    let mut outcome = SyncPromptBarOutcome::default();
     ui.horizontal(|ui| {
         if allow_approve_reject {
             let approve_btn = egui::Button::new(RichText::new("Approve").size(11.0).strong().color(theme::BG()))
@@ -320,7 +333,7 @@ fn render_prompt_bar_controls(
                 .corner_radius(CornerRadius::same(6));
             if ui.add_enabled(interactive, approve_btn).clicked() {
                 pending_action = Some(SyncPromptAction::approve(prompt_id));
-                interacted = true;
+                outcome.interacted = true;
             }
 
             let reject_btn = egui::Button::new(RichText::new("Reject").size(11.0).color(theme::PALETTE_RED()))
@@ -329,21 +342,24 @@ fn render_prompt_bar_controls(
                 .corner_radius(CornerRadius::same(6));
             if ui.add_enabled(interactive, reject_btn).clicked() {
                 pending_action = Some(SyncPromptAction::reject(prompt_id));
-                interacted = true;
+                outcome.interacted = true;
             }
         }
 
         let edit_width = (ui.available_width() - PROMPT_SEND_BUTTON_WIDTH - 8.0).max(72.0);
+        let reply_id = Id::unique(("sync_prompt_reply", id.0));
+        let had_reply_focus = ui.memory(|memory| memory.has_focus(reply_id));
         let edit = TextEdit::singleline(reply_draft)
-            .id(Id::unique(("sync_prompt_reply", id.0)))
+            .id(reply_id)
             .hint_text("Reply…")
             .desired_width(edit_width)
             .interactive(interactive);
         let edit_resp = ui.add(edit);
         if edit_resp.gained_focus() || edit_resp.clicked() {
-            interacted = true;
+            outcome.interacted = true;
         }
-        let submit_enter = interactive && edit_resp.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+        let submit_enter =
+            interactive && had_reply_focus && edit_resp.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
         let can_send = interactive && !reply_draft.trim().is_empty();
         let send_btn =
             egui::Button::new(RichText::new("Send").size(11.0).color(theme::FG())).corner_radius(CornerRadius::same(6));
@@ -352,10 +368,13 @@ fn render_prompt_bar_controls(
             let text = reply_draft.trim().to_owned();
             reply_draft.clear();
             pending_action = Some(SyncPromptAction::reply_text(prompt_id, text));
-            interacted = true;
+            outcome.interacted = true;
+        }
+        if had_reply_focus || edit_resp.has_focus() || outcome.interacted {
+            outcome.consumed_keyboard = true;
         }
     });
-    (pending_action, interacted)
+    (pending_action, outcome)
 }
 
 fn attention_border_color(attention: Attention) -> Option<Color32> {

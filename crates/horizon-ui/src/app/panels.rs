@@ -401,7 +401,10 @@ impl HorizonApp {
                         let mut reconnect_requested = false;
                         let interactive = !self.host_dialog_open() && session_picker_panel(ui.ctx()).is_none();
                         let terminal_resize_locked = self.sync.has_active_home_fit_lease(panel_id);
-                        let _ = self.render_sync_prompt_bar(ui, panel_id, interactive);
+                        let prompt_bar = self.render_sync_prompt_bar(ui, panel_id, interactive);
+                        if prompt_bar.consumed_keyboard {
+                            self.terminal_keyboard_events.clear();
+                        }
                         let input_blocked = self.sync.is_mirror_input_blocked(panel_id);
                         let mut input_blocked_triggered = false;
                         if let Some(panel) = self.board.panel_mut(panel_id) {
@@ -759,8 +762,12 @@ impl HorizonApp {
                         .layout(Layout::top_down(Align::Min)),
                     |ui| {
                         let mut reconnect_requested = false;
-                        if self.render_sync_prompt_bar(ui, panel_id, interactive) {
+                        let prompt_bar = self.render_sync_prompt_bar(ui, panel_id, interactive);
+                        if prompt_bar.interacted {
                             outcome.request_focus();
+                        }
+                        if prompt_bar.consumed_keyboard {
+                            self.terminal_keyboard_events.clear();
                         }
                         let input_blocked = self.sync.is_mirror_input_blocked(panel_id);
                         let mut input_blocked_triggered = false;

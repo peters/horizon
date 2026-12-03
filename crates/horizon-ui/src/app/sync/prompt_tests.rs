@@ -583,3 +583,127 @@ fn prompt_bar_shows_approve_reject_only_for_permission_prompts_and_keeps_reply_f
     assert!(!generic_texts.iter().any(|t| t == "Reject"));
     assert!(generic_texts.iter().any(|t| t == "Send"));
 }
+
+fn run_panel_frame(ctx: &egui::Context, app: &mut HorizonApp, events: Vec<egui::Event>) {
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0))),
+        events,
+        ..egui::RawInput::default()
+    };
+    let _ = ctx
+        .run_ui(raw, |ui| {
+            let frame_events = ui.ctx().input(|input| input.events.clone());
+            app.terminal_keyboard_events = app.terminal_events_for_viewport(ui.ctx(), &frame_events);
+            app.render_panels(ui.ctx());
+        })
+        .discard_textures();
+}
+
+fn enter_key_event() -> egui::Event {
+    egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: Some(egui::Key::Enter),
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+fn assert_prompt_reply_enter_does_not_leak_to_terminal(role: SyncDeviceRole) {
+    use horizon_core::SYNC_PROMPT_LABEL_QUESTION;
+
+    let ctx = egui::Context::default();
+    let (tmp, mut app) = test_app();
+    let sub_name = match role {
+        SyncDeviceRole::Full => "sub-enter-full",
+        _ => "sub-enter-view-approve",
+    };
+    app.sync.pub_sub.1 = Some(start_test_subscriber(&tmp, sub_name, role));
+
+    let mut panel = remote_panel(
+        "studio",
+        "ws-1",
+        "p-agent",
+        "Claude",
+        SyncPanelKind::Claude,
+        SyncAttention::NeedsYou,
+        1_700_000_001,
+    );
+    (panel.position_x, panel.position_y, panel.width, panel.height) = (40.0, 40.0, 520.0, 360.0);
+    panel.active_prompt_id = "prompt:p-agent:enter".into();
+    panel.active_prompt_label = SYNC_PROMPT_LABEL_QUESTION.into();
+    let sum = summary_with_panels(vec![panel], 1);
+    let wake = app.output_wake.clone();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    app.sync_board_mode_after_reconcile(&ctx, "away", &sum);
+    app.canvas_view = horizon_core::CanvasViewState::default();
+
+    let mir_id = app
+        .sync
+        .panels
+        .get(&("studio".into(), "p-agent".into()))
+        .expect("mir")
+        .0;
+    app.board.focus(mir_id);
+    app.sync.prompt_replies.insert(mir_id, "horizon-core".into());
+
+    // Frame 1 lays out the panel and Reply TextEdit; frame 2 activates focus in Reply.
+    run_panel_frame(&ctx, &mut app, Vec::new());
+    assert!(
+        app.panel_screen_rects.contains_key(&mir_id),
+        "mirror panel must render in canvas_rect"
+    );
+    let reply_id = egui::Id::unique(("sync_prompt_reply", mir_id.0));
+    ctx.memory_mut(|memory| memory.request_focus(reply_id));
+    run_panel_frame(&ctx, &mut app, Vec::new());
+    assert!(ctx.memory(|memory| memory.has_focus(reply_id)));
+
+    // Frame 3 submits Reply via Enter: TextEdit surrenders focus, sends ReplyText,
+    // and must NOT leak Enter into the mirror terminal on the same frame.
+    run_panel_frame(&ctx, &mut app, vec![enter_key_event()]);
+    assert_eq!(app.sync.prompt_replies.get(&mir_id).map(String::as_str), Some(""));
+    assert!(app.terminal_keyboard_events.is_empty());
+    assert!(
+        app.sync.notice.is_none(),
+        "Enter submit in prompt bar must not trigger a notice: {:?}",
+        app.sync.notice
+    );
+    let recs = app.sync.pub_sub.1.as_ref().expect("sub").input_records();
+    assert_eq!(recs.len(), 1, "expected only the ReplyText prompt action, no raw Enter");
+    assert_eq!(
+        (recs[0].target_node_id.as_str(), recs[0].target_panel_id.as_str()),
+        ("studio", "p-agent")
+    );
+
+    // Frame 4 confirms a subsequent unfocused Enter DOES reach the terminal body.
+    run_panel_frame(&ctx, &mut app, vec![enter_key_event()]);
+    let recs_after = app.sync.pub_sub.1.as_ref().expect("sub").input_records();
+    if role == SyncDeviceRole::Full {
+        assert_eq!(
+            recs_after.len(),
+            2,
+            "unfocused Enter in Full mode should write raw CR (board.focused={:?}, mem_focused={:?}, events_left={:?}, notice={:?})",
+            app.board.focused,
+            ctx.memory(egui::Memory::focused),
+            app.terminal_keyboard_events.len(),
+            app.sync.notice
+        );
+        assert!(app.sync.notice.is_none());
+    } else {
+        assert_eq!(
+            recs_after.len(),
+            1,
+            "unfocused Enter in View & approve mode must stay blocked"
+        );
+        assert_eq!(
+            app.sync.notice.as_ref().map(|(msg, _)| msg.as_str()),
+            Some(VIEW_AND_APPROVE_NOTICE)
+        );
+    }
+}
+
+#[test]
+fn prompt_bar_enter_submit_does_not_leak_raw_enter_or_blocked_notice() {
+    assert_prompt_reply_enter_does_not_leak_to_terminal(SyncDeviceRole::Full);
+    assert_prompt_reply_enter_does_not_leak_to_terminal(SyncDeviceRole::ViewAndApprove);
+}
