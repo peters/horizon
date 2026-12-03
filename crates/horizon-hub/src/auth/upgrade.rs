@@ -166,8 +166,20 @@ impl Callback for UpgradeCallback<'_> {
                 *self.authenticated = Some(info);
                 Ok(response)
             }
-            Err(HubError::RateLimited) => Err(http_error(StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded")),
-            Err(_) => Err(http_error(StatusCode::UNAUTHORIZED, "unauthorized")),
+            Err(err) => {
+                let (status, msg) = status_for_upgrade_error(&err);
+                Err(http_error(status, msg))
+            }
+        }
+    }
+}
+
+fn status_for_upgrade_error(err: &HubError) -> (StatusCode, &'static str) {
+    match err {
+        HubError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded"),
+        HubError::Auth(_) | HubError::Validation(_) => (StatusCode::UNAUTHORIZED, "unauthorized"),
+        HubError::Io(_) | HubError::Sqlite(_) | HubError::WebSocket(_) | HubError::Codec(_) | HubError::Config(_) => {
+            (StatusCode::SERVICE_UNAVAILABLE, "hub temporarily unavailable")
         }
     }
 }
@@ -187,5 +199,25 @@ mod tests {
         assert_eq!(role_header_value(DeviceRole::Full), Some("full"));
         assert_eq!(role_header_value(DeviceRole::ViewAndApprove), Some("view_and_approve"));
         assert_eq!(role_header_value(DeviceRole::Unspecified), None);
+    }
+
+    #[test]
+    fn status_for_upgrade_error_distinguishes_auth_rate_limit_and_transient_store_errors() {
+        assert_eq!(
+            status_for_upgrade_error(&HubError::RateLimited).0,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        assert_eq!(
+            status_for_upgrade_error(&HubError::Auth("bad token")).0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            status_for_upgrade_error(&HubError::Io(std::io::Error::other("disk busy"))).0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            status_for_upgrade_error(&HubError::Sqlite(rusqlite::Error::InvalidQuery)).0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
     }
 }

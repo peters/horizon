@@ -902,3 +902,63 @@ fn adopt_granted_role_adopts_hub_role_before_hello_and_explicit_mode_keeps_stric
     pty_a.write_input(b"exit\n");
     assert!(pub_a.shutdown(ms(2_000)) && pty_a.shutdown_with_timeout(ms(2_000)));
 }
+
+#[test]
+fn transient_503_upgrade_error_retries_and_reconnects_valid_bearer_token() {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = new_hub(&tmp.path().join("hub-503.sqlite"));
+    let issued = hub
+        .with_store(|s| s.issue_device("dev-503", "Laptop 503", DeviceRole::Full, "", unix_now_ms()))
+        .expect("issue device");
+
+    let proxy = TcpListener::bind("127.0.0.1:0").expect("bind proxy");
+    let proxy_addr = proxy.local_addr().expect("proxy addr");
+    let hub_addr = hub.local_addr();
+    let proxy_thread = std::thread::spawn(move || {
+        // Attempt 1: answer HTTP 503 simulating a transient hub store/IO failure.
+        if let Ok((mut s1, _)) = proxy.accept() {
+            let mut req = [0u8; 2048];
+            let _ = s1.read(&mut req);
+            let _ = s1.write_all(
+                b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 27\r\nConnection: close\r\n\r\nhub temporarily unavailable",
+            );
+            let _ = s1.flush();
+        }
+        // Attempt 2: transparently tunnel the WebSocket connection to the real hub.
+        if let Ok((client, _)) = proxy.accept()
+            && let Ok(server) = TcpStream::connect(hub_addr)
+            && let (Ok(mut c_rd), Ok(mut s_wr)) = (client.try_clone(), server.try_clone())
+        {
+            let mut s_rd = server;
+            let mut c_wr = client;
+            let t1 = std::thread::spawn(move || {
+                let _ = std::io::copy(&mut c_rd, &mut s_wr);
+            });
+            let _ = std::io::copy(&mut s_rd, &mut c_wr);
+            let _ = t1.join();
+        }
+    });
+
+    let url = format!("ws://{proxy_addr}/sync");
+    let mut cfg = SyncSubscriberConfig::new(
+        &url,
+        SyncSubscriberAuth::bearer(issued.bearer_token.as_str()),
+        tmp.path().join("sub-503.sqlite"),
+        "dev-503",
+        "Laptop 503",
+        DeviceRole::Full,
+    );
+    (cfg.ping_interval, cfg.silence_timeout, cfg.poll_interval) = (ms(250), ms(5_000), ms(15));
+    (cfg.reconnect_min, cfg.reconnect_max) = (ms(40), ms(120));
+    let mut sub = SyncSubscriber::start(cfg).expect("start sub");
+    wait_until("subscriber recovers from transient 503", || sub.is_online());
+    assert_ne!(
+        sub.last_failure(),
+        Some(horizon_core::sync::SyncConnectionFailure::RemovedDevice)
+    );
+    assert!(sub.shutdown(ms(2_000)));
+    let _ = proxy_thread.join();
+}

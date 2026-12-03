@@ -1,6 +1,8 @@
 //! Shared Device Sync UI models, toolbar/popover entry points, panel chips, and mirror polling.
 
+pub(super) mod banners;
 pub(super) mod popover;
+pub(super) mod state;
 pub(super) mod toolbar;
 
 use std::time::Instant;
@@ -14,7 +16,7 @@ use horizon_core::{Config, PanelId, SyncConfig};
 use zeroize::Zeroizing;
 
 pub(super) use self::popover::SyncPopoverView;
-pub(in crate::app) use self::toolbar::{ToolbarSyncSlots, reserve_toolbar_sync_slots};
+pub(in crate::app) use self::toolbar::{ToolbarSyncSlots, reserve_toolbar_sync_slots_with_width};
 use super::{CtrlOp, NOTICE_TTL, SUMMARY_POLL, SyncController};
 use crate::app::{HorizonApp, TOOLBAR_HEIGHT, util};
 use crate::theme;
@@ -149,6 +151,7 @@ impl SyncDraft {
     }
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SyncStatusInput<'a> {
     pub busy: bool,
@@ -166,16 +169,6 @@ pub(super) fn sync_state_color(state: SyncVisualState) -> Color32 {
         SyncVisualState::Online => theme::PALETTE_GREEN(),
         SyncVisualState::Offline => theme::FG_DIM(),
     }
-}
-
-pub(super) fn paint_inline_pill(ui: &mut Ui, text: &str, color: Color32) {
-    let font = FontId::proportional(10.5);
-    let text_w = ui.painter().layout_no_wrap(text.into(), font.clone(), color).size().x;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(text_w + 18.0, 20.0), Sense::hover());
-    let (p, stroke) = (ui.painter(), Stroke::new(1.0, theme::alpha(color, 110)));
-    p.rect_filled(rect, CornerRadius::same(6), theme::alpha(color, 28));
-    p.rect_stroke(rect, CornerRadius::same(6), stroke, StrokeKind::Inside);
-    p.text(rect.center(), Align2::CENTER_CENTER, text, font, color);
 }
 
 impl HorizonApp {
@@ -403,6 +396,9 @@ impl HorizonApp {
                 self.attention.bump_version();
             }
             let (local_nid, _, _) = cfg.sync.effective_identity();
+            if self.sync.is_online() && sum.nodes.iter().any(|n| n.node_id != local_nid && n.online) {
+                self.sync.had_live_remote_session = true;
+            }
             self.sync.cached_summary = Some(sum.clone());
             self.sync_active_home_name_from_summary(&local_nid, &sum);
             self.sync_board_mode_after_reconcile(ctx, &local_nid, &sum);

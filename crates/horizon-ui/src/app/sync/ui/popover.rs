@@ -12,7 +12,9 @@ use egui::{
 };
 use horizon_core::SyncMode;
 
-use super::{SyncStatusInput, SyncVisualState, sync_state_color};
+#[cfg(test)]
+use super::SyncStatusInput;
+use super::{SyncVisualState, sync_state_color};
 use crate::app::{HorizonApp, TOOLBAR_HEIGHT, util};
 use crate::theme;
 
@@ -104,6 +106,7 @@ pub(in crate::app::sync) const fn resolve_popover_route(input: SyncPopoverRouteI
     }
 }
 
+#[cfg(test)]
 pub(in crate::app::sync) fn popover_sync_status(input: SyncStatusInput<'_>) -> (SyncVisualState, &'static str) {
     if input.busy {
         (SyncVisualState::Connecting, "Connecting…")

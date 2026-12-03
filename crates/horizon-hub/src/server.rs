@@ -36,11 +36,33 @@ pub(crate) struct HubState {
     pub(crate) browser_demands: HashMap<(String, String), BrowserWatchDemand>,
 }
 
-pub(crate) struct SharedHub(Mutex<HubState>);
+pub(crate) struct SharedHub {
+    state: Mutex<HubState>,
+    online_devices: Mutex<Vec<String>>,
+}
 
 impl SharedHub {
+    fn new(state: HubState) -> Self {
+        Self {
+            state: Mutex::new(state),
+            online_devices: Mutex::new(Vec::new()),
+        }
+    }
+
     pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, HubState> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn refresh_online_devices(&self, st: &HubState) {
+        let mut ids: Vec<String> = st
+            .sessions
+            .values()
+            .filter(|s| !s.disconnect.load(Ordering::Acquire))
+            .map(|s| s.device_id.clone())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        *self.online_devices.lock().unwrap_or_else(PoisonError::into_inner) = ids;
     }
 }
 
@@ -126,6 +148,31 @@ impl HubHandle {
         self.shared.lock().browser_frames.total_bytes()
     }
 
+    /// Count distinct online connected devices from the I/O-free in-memory snapshot, excluding `excluded_device_id`.
+    #[must_use]
+    pub fn online_device_count_excluding(&self, excluded_device_id: &str) -> usize {
+        self.try_online_device_count_excluding(excluded_device_id)
+            .unwrap_or_else(|| {
+                self.shared
+                    .online_devices
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .iter()
+                    .filter(|id| id.as_str() != excluded_device_id)
+                    .count()
+            })
+    }
+
+    /// Non-blocking snapshot count for UI callers (`None` only if the in-memory list is mid-update).
+    #[must_use]
+    pub fn try_online_device_count_excluding(&self, excluded_device_id: &str) -> Option<usize> {
+        self.shared
+            .online_devices
+            .try_lock()
+            .ok()
+            .map(|ids| ids.iter().filter(|id| id.as_str() != excluded_device_id).count())
+    }
+
     /// # Errors
     /// Returns [`HubError`] on SQLite failure.
     pub fn devices(&self) -> Result<Vec<HubDeviceStatus>> {
@@ -175,6 +222,7 @@ impl HubHandle {
         let revoked = st.store.revoke_device(device_id, unix_now_ms())?;
         if revoked {
             disconnect_revoked_slots(&mut st, |id| id == device_id);
+            self.shared.refresh_online_devices(&st);
             broadcast_board_summary(&mut st);
         }
         Ok(revoked)
@@ -196,6 +244,7 @@ impl HubHandle {
             for slot in st.sessions.values() {
                 slot.disconnect.store(true, Ordering::Release);
             }
+            self.shared.refresh_online_devices(&st);
             let _ = flush_and_distribute(&mut st, unix_now_ms());
             drop(st);
             let _ = self.accept_waker.wake();
@@ -242,7 +291,7 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
     let stop = Arc::new(AtomicBool::new(false));
     let tick_wake = Arc::new((Mutex::new(()), Condvar::new()));
     let active_sockets = Arc::new(ActiveSockets::default());
-    let shared = Arc::new(SharedHub(Mutex::new(HubState {
+    let shared = Arc::new(SharedHub::new(HubState {
         store,
         limiter: AuthRateLimiter::default(),
         config: config.clone(),
@@ -254,7 +303,7 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
         staged_screens: HashMap::new(),
         browser_frames: BrowserFrameCache::default(),
         browser_demands: HashMap::new(),
-    })));
+    }));
     let mut worker_joins = Vec::with_capacity(2);
     let (tick_hub, tick_stop, tick_cv, interval) = (
         Arc::clone(&shared),
@@ -274,7 +323,9 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
                             .wait_timeout(g, interval)
                             .unwrap_or_else(PoisonError::into_inner);
                     }
-                    let _ = flush_and_distribute(&mut tick_hub.lock(), unix_now_ms());
+                    let mut st = tick_hub.lock();
+                    let _ = flush_and_distribute(&mut st, unix_now_ms());
+                    tick_hub.refresh_online_devices(&st);
                 }
             })?,
     );

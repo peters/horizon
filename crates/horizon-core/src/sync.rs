@@ -106,8 +106,57 @@ pub enum SyncPublisherError {
     Codec(#[from] WireCodecError),
     #[error("hub handshake failed: {0}")]
     Handshake(String),
+    #[error("hub HTTP {status}: {message}")]
+    HttpRejected { status: u16, message: String },
     #[error("home discovery failed: {0}")]
     Discovery(String),
+}
+
+/// Typed subscriber connection failure cause derived without any new hub protocol messages (`SYNC-50`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SyncConnectionFailure {
+    /// Pairing code was rejected by the home or hub (HTTP 401/403 while redeeming a pairing code).
+    RefusedPairingCode,
+    /// Saved bearer token was rejected by the home or hub (HTTP 401/403 or revocation error).
+    RemovedDevice,
+    /// Home or hub could not be reached over the network (connect error, DNS, timeout, or early close).
+    Unreachable,
+    /// Any other configuration, cache, or protocol error.
+    Other(String),
+}
+
+pub(crate) fn classify_subscriber_failure(err: &SyncError, using_pairing_code: bool) -> SyncConnectionFailure {
+    match err {
+        SyncPublisherError::HttpRejected { status, .. } if matches!(*status, 401 | 403) => {
+            if using_pairing_code {
+                SyncConnectionFailure::RefusedPairingCode
+            } else {
+                SyncConnectionFailure::RemovedDevice
+            }
+        }
+        SyncPublisherError::Io(_) => SyncConnectionFailure::Unreachable,
+        SyncPublisherError::WebSocket(ws)
+            if matches!(
+                ws.as_ref(),
+                WsErr::Io(_) | WsErr::ConnectionClosed | WsErr::AlreadyClosed
+            ) =>
+        {
+            SyncConnectionFailure::Unreachable
+        }
+        SyncPublisherError::Handshake(msg) if msg.contains("timed out") || msg.contains("closed before Welcome") => {
+            SyncConnectionFailure::Unreachable
+        }
+        other => SyncConnectionFailure::Other(other.to_string()),
+    }
+}
+
+pub(crate) fn classify_protocol_error(code: &str, message: &str) -> SyncConnectionFailure {
+    let lower = code.trim().to_ascii_lowercase();
+    if matches!(lower.as_str(), "unauthorized" | "revoked" | "device_revoked") {
+        SyncConnectionFailure::RemovedDevice
+    } else {
+        SyncConnectionFailure::Other(format!("{code}: {message}"))
+    }
 }
 
 #[derive(Clone)]
@@ -605,7 +654,7 @@ pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, out: &
     let mut ws_cfg = WebSocketConfig::default();
     (ws_cfg.max_message_size, ws_cfg.max_frame_size) = (Some(cap), Some(cap));
     let res = client_with_config(req, stream, Some(ws_cfg));
-    let (mut ws, resp) = res.map_err(|e| SyncPublisherError::Handshake(e.to_string()))?;
+    let (mut ws, resp) = res.map_err(map_ws_handshake_error)?;
     let th = resp.headers().get("X-Horizon-Device-Token");
     if let Some(raw_tok) = th.and_then(|v| v.to_str().ok()) {
         validate_token_format(raw_tok)?;
@@ -644,6 +693,22 @@ fn set_ws_hdr(req: &mut tungstenite::http::Request<()>, k: &'static str, v: &str
     hdr.set_sensitive(sec);
     req.headers_mut().insert(k, hdr);
     Ok(())
+}
+
+fn map_ws_handshake_error(
+    err: tungstenite::HandshakeError<tungstenite::ClientHandshake<TcpStream>>,
+) -> SyncPublisherError {
+    match err {
+        tungstenite::HandshakeError::Failure(WsErr::Http(resp)) => SyncPublisherError::HttpRejected {
+            status: resp.status().as_u16(),
+            message: resp.status().canonical_reason().unwrap_or("rejected").to_string(),
+        },
+        tungstenite::HandshakeError::Failure(WsErr::Io(io)) => SyncPublisherError::Io(io),
+        tungstenite::HandshakeError::Failure(other) => SyncPublisherError::WebSocket(Box::new(other)),
+        tungstenite::HandshakeError::Interrupted(_) => {
+            SyncPublisherError::Handshake("websocket handshake interrupted".into())
+        }
+    }
 }
 
 fn await_welcome(ws: &mut WebSocket<TcpStream>, timeout: Duration, role: DeviceRole) -> PubResult<Welcome> {

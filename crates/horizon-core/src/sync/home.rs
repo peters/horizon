@@ -4,6 +4,7 @@ use std::fmt;
 use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 pub use self::tailnet::{
@@ -162,6 +163,7 @@ pub struct SyncHomeService {
     tailnet: HomeTailnetState,
     db_path: PathBuf,
     node_id: String,
+    cached_online_away: AtomicUsize,
     stopped: bool,
 }
 
@@ -199,6 +201,7 @@ impl SyncHomeService {
             tailnet,
             db_path,
             node_id: cfg.node_id,
+            cached_online_away: AtomicUsize::new(0),
             stopped: false,
         })
     }
@@ -234,6 +237,20 @@ impl SyncHomeService {
     #[must_use]
     pub fn is_online(&self) -> bool {
         !self.stopped && self.publisher.is_online()
+    }
+
+    /// Count distinct online away devices from the I/O-free hub snapshot without blocking the UI thread.
+    #[must_use]
+    pub fn online_away_device_count(&self) -> usize {
+        if self.stopped {
+            return 0;
+        }
+        if let Some(count) = self.hub.try_online_device_count_excluding(HOME_LOCAL_DEVICE_ID) {
+            self.cached_online_away.store(count, Ordering::Relaxed);
+            count
+        } else {
+            self.cached_online_away.load(Ordering::Relaxed)
+        }
     }
 
     #[must_use]

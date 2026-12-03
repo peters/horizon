@@ -30,6 +30,8 @@ controller (`crates/horizon-ui/src/app/sync.rs`,
 `crates/horizon-ui/src/app/sync/reconcile.rs`,
 `crates/horizon-ui/src/app/sync/actions/`,
 `crates/horizon-ui/src/app/sync/ui.rs`,
+`crates/horizon-ui/src/app/sync/ui/state.rs`,
+`crates/horizon-ui/src/app/sync/ui/banners.rs`,
 `crates/horizon-ui/src/app/sync/ui/toolbar.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover/choose_role.rs`,
@@ -77,9 +79,20 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `Welcome`, `SyncSubscriber` records `Welcome.role` in `granted_role`, reports
   it from `role()` and `granted_role()`, and enforces it on outbound inputs in
   `enqueue_mem`.
-  `SyncSubscriber::last_error` and `SyncPublisher::last_error` record transport,
-  HTTP upgrade, handshake, and `ProtocolError` failures in memory and clear them
-  on a successful `Welcome`. `connect_sub_ws` caps frames at
+  `SyncSubscriber::last_error`, `SyncSubscriber::last_failure`, and
+  `SyncPublisher::last_error` record transport, HTTP upgrade, handshake, and
+  `ProtocolError` failures in memory and clear them on a successful `Welcome`.
+  `SyncSubscriber` derives typed `SyncConnectionFailure` causes
+  (`RefusedPairingCode`, `RemovedDevice`, `Unreachable`, `Other`) locally from
+  existing HTTP 401/403 status codes, credential mode, and transport errors with
+  no new hub protocol messages. Terminal auth failures (`RefusedPairingCode` and
+  `RemovedDevice`) park the worker on its condvar until shutdown or an explicit
+  retry so rejected credentials do not trip hub rate limits or exhaust active
+  pairing-code attempt budgets, and `SyncSubscriber::retry_now` wakes reconnect
+  backoff with a condvar with no UI-thread I/O.
+  `SyncHomeService::online_away_device_count` reads only the hub's in-memory
+  session map with zero SQLite I/O on the UI thread.
+  `connect_sub_ws` caps frames at
   `MAX_FRAME_BYTES + 4_096` and sets bounded timeouts and `socket2` TCP
   keepalive (`15` s idle, `5` s interval).
 - **Private per-row SQLite cache enforces `0600` permissions, `store_id` resets, and TTLs.**
