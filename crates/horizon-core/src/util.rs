@@ -1,6 +1,82 @@
 //! Small shared helpers with no more specific module.
 
 use std::borrow::Cow;
+#[cfg(test)]
+use std::path::{Path, PathBuf};
+
+/// A program that ends at once with success, for a test that must start no
+/// shell, no ssh and no kill command.
+///
+/// The path exists on Linux and on macOS: macOS keeps `true` in `/usr/bin`, and
+/// a smaller Linux keeps it in `/bin`.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn stand_in_program() -> &'static str {
+    ["/usr/bin/true", "/bin/true"]
+        .into_iter()
+        .find(|candidate| Path::new(candidate).exists())
+        .unwrap_or("/usr/bin/true")
+}
+
+/// Writes `body` as the executable script `name` of `folder`, for a test that
+/// answers with a stand-in program instead of a program of the system.
+///
+/// A `/bin/sh` child writes the file so no write descriptor is open in this
+/// process, avoiding `ETXTBSY` races with parallel test threads that fork.
+///
+/// # Errors
+///
+/// Returns the error of the write or of the permissions of the file.
+#[cfg(test)]
+pub(crate) fn stand_in_program_in(folder: &Path, name: &str, body: &str) -> std::io::Result<PathBuf> {
+    use std::io::Write as _;
+
+    let path = folder.join(name);
+    let first_line = if body.starts_with("#!") { "" } else { "#!/bin/sh\n" };
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(&path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    let written = match child.stdin.take() {
+        Some(mut stdin) => stdin.write_all(format!("{first_line}{body}\n").as_bytes()),
+        None => Ok(()),
+    };
+    let status = child.wait()?;
+    written?;
+    if !status.success() {
+        return Err(std::io::Error::other(format!(
+            "the shell that wrote `{}` ended with {status}",
+            path.display()
+        )));
+    }
+    Ok(path)
+}
+
+/// Starts one program and retries while the kernel answers `ExecutableFileBusy`.
+///
+/// In parallel tests, another thread's `fork` can briefly inherit a write
+/// descriptor to a freshly written script until its `exec`, causing `ETXTBSY`.
+///
+/// # Errors
+///
+/// Returns the error of the last try.
+#[doc(hidden)]
+pub fn spawn_stand_in<T>(mut start: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    const STAND_IN_ATTEMPTS: usize = 200;
+    const STAND_IN_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
+
+    let mut attempt = 1;
+    loop {
+        match start() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < STAND_IN_ATTEMPTS => {
+                attempt += 1;
+                std::thread::sleep(STAND_IN_RETRY);
+            }
+            answer => return answer,
+        }
+    }
+}
 
 /// Caps `value` at `max_chars` characters, ending a truncated result with an
 /// ellipsis that counts toward the budget. Borrows when nothing is cut.

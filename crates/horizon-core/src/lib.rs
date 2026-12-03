@@ -23,6 +23,7 @@ pub mod notify;
 mod open_files;
 mod opencode_paths;
 mod panel;
+pub mod panel_holder;
 mod panel_shutdown;
 pub mod place;
 mod process;

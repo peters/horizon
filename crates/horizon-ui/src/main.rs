@@ -53,6 +53,7 @@ fn main() -> eframe::Result {
     if agent_work_hook::run_if_requested() {
         return Ok(());
     }
+    run_panel_holder_if_requested();
     let mut checkpoint = std::time::Instant::now();
     init_tracing();
     // Every mode below opens files: a terminal its PTY, a browser host link the
@@ -229,6 +230,56 @@ fn try_wake_running_window(horizon_home: &HorizonHome, session_store: &SessionSt
 enum BrowserMcpMode {
     Local,
     Remote { target: String, profile: Option<String> },
+}
+
+/// Runs `--panel-holder` mode and exits the process if requested on the command
+/// line. Its launch document arrives on standard input, so it opens no window,
+/// reads no settings, and starts no desktop session.
+fn run_panel_holder_if_requested() {
+    match parse_panel_holder_args(std::env::args_os().skip(1)) {
+        Ok(false) => {}
+        Ok(true) => {
+            init_tracing();
+            let _ = horizon_core::raise_limit();
+            std::process::exit(run_panel_holder());
+        }
+        Err(problem) => {
+            eprintln!("error: {problem}");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// Returns `Ok(true)` when the arguments request the `--panel-holder` mode
+/// alone, `Ok(false)` for any other start, and `Err` when `--panel-holder` is
+/// given extra arguments (its launch document arrives only on standard input).
+fn parse_panel_holder_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<bool, String> {
+    if args
+        .next()
+        .is_none_or(|argument| argument != horizon_core::panel_holder::PANEL_HOLDER_ARG)
+    {
+        return Ok(false);
+    }
+    if let Some(extra) = args.next() {
+        return Err(format!(
+            "{} takes no extra arguments (got {})",
+            horizon_core::panel_holder::PANEL_HOLDER_ARG,
+            extra.to_string_lossy()
+        ));
+    }
+    Ok(true)
+}
+
+/// Runs the mode of a holder and answers its exit code: zero when it ended
+/// cleanly, and one for any failure, whose reason is one line on standard error.
+fn run_panel_holder() -> i32 {
+    match horizon_core::panel_holder::serve() {
+        Ok(()) => 0,
+        Err(problem) => {
+            eprintln!("error: {problem}");
+            1
+        }
+    }
 }
 
 fn browser_mcp_mode() -> Option<BrowserMcpMode> {
@@ -841,6 +892,17 @@ mod cli_args_tests {
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn panel_holder_mode_runs_alone_and_rejects_extra_arguments() {
+        let parse_holder = |args: &[&str]| super::parse_panel_holder_args(args.iter().map(std::ffi::OsString::from));
+        assert_eq!(parse_holder(&["--panel-holder"]), Ok(true));
+        assert_eq!(parse_holder(&[]), Ok(false));
+        assert_eq!(parse_holder(&["--blank"]), Ok(false));
+        assert_eq!(parse_holder(&["--config", "c.yaml"]), Ok(false));
+        assert!(parse_holder(&["--panel-holder", "--blank"]).is_err());
+        assert!(parse_holder(&["--panel-holder", "extra"]).is_err());
     }
 }
 
