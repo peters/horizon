@@ -98,16 +98,32 @@ impl HorizonApp {
         let (local_nid, _, _) = self.template_config.sync.effective_identity();
         let rows = Config::sync_node_rows(self.sync.cached_summary.as_ref(), &local_nid);
         let live_n = rows.iter().filter(|r| r.1).count();
-        let configured = !self.template_config.sync.effective_hub_url().is_empty() || self.sync.has_active_runtime();
+        let configured = self.template_config.sync.is_configured() || self.sync.has_active_runtime();
         let active_err = self.sync.active_error();
-        let (state, label) = toolbar_sync_presentation(SyncStatusInput {
-            busy: self.sync.flags[0],
-            configured,
-            online: self.sync.is_online(),
-            live_nodes: live_n,
-            has_rows: !rows.is_empty(),
-            error: active_err.as_deref(),
-        });
+        let (state, label) = if self.sync.is_home_mode_active(&self.template_config) {
+            if self.sync.home.is_starting() && self.sync.home.snapshot.is_none() {
+                (SyncVisualState::Connecting, "Sync…".into())
+            } else if !self.sync.is_online() && active_err.is_some() {
+                (SyncVisualState::Error, "Sync · Error".into())
+            } else {
+                let online_away = self.sync.home.online_device_count();
+                let txt = if online_away > 0 {
+                    format!("Home · {online_away}")
+                } else {
+                    "Home".into()
+                };
+                (SyncVisualState::Online, txt)
+            }
+        } else {
+            toolbar_sync_presentation(SyncStatusInput {
+                busy: self.sync.flags[0],
+                configured,
+                online: self.sync.is_online(),
+                live_nodes: live_n,
+                has_rows: !rows.is_empty(),
+                error: active_err.as_deref(),
+            })
+        };
         let dot_color = sync_state_color(state);
 
         let resp = ui.interact(rect, Id::unique("toolbar_sync_btn"), Sense::click());

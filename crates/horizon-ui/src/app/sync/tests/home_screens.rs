@@ -6,8 +6,8 @@ use egui::epaint::Shape;
 use egui::{Context, Event, FullOutput, Modifiers, PointerButton, Pos2};
 use horizon_core::SyncMode;
 use horizon_core::sync::{
-    SyncBoardAction, SyncBoardActionKind, SyncCreateWorkspaceAction, SyncDeviceRole, SyncSubscriber,
-    SyncSubscriberAuth, SyncSubscriberConfig,
+    HOME_DB_FILENAME, SHORT_PAIRING_CODE_CHARS, SyncBoardAction, SyncBoardActionKind, SyncCreateWorkspaceAction,
+    SyncDeviceRole, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
 };
 
 use super::add_local_terminal;
@@ -205,7 +205,7 @@ fn h1_choose_role_renders_exact_copy_zero_io_and_routes_to_advanced_or_away() {
 }
 
 #[test]
-fn home_ctrl_starts_home_service_from_h1_publishes_board_and_executes_inbound_action() {
+fn h2_h3_make_home_role_switch_pairing_redemption_revoke_and_stop_home_e2e() {
     let ctx = Context::default();
     let (tmp, mut app) = test_app();
     let tail_ip = simulated_tailnet_ip();
@@ -231,57 +231,294 @@ fn home_ctrl_starts_home_service_from_h1_publishes_board_and_executes_inbound_ac
     assert_eq!(app.template_config.sync.mode, SyncMode::Home);
     assert!(!app.template_config.sync.node_id.is_empty());
     assert!(app.template_config.sync.effective_hub_url().is_empty());
-    assert_eq!(
-        resolve_popover_route(app.sync_popover_route_input()),
-        SyncPopoverRoute::Home
-    );
 
     wait_app_cond(&ctx, &mut app, "Home service started & online", |a| {
-        a.sync.home.snapshot.is_some() && a.sync.is_online()
+        a.sync.home.active_code.is_some() && a.sync.is_online()
     });
     let port = app.sync.home.snapshot.as_ref().expect("snapshot").listen_port;
     let tail_ws_url = format!("ws://{}/sync", SocketAddr::new(tail_ip, port));
-    let code = app
-        .sync
-        .home_service
-        .as_ref()
-        .expect("home service")
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .create_code(SyncDeviceRole::Full)
-        .expect("create code")
-        .code()
-        .to_owned();
 
-    let mut away = start_away_sub(
-        &tail_ws_url,
-        &code,
-        &tmp.path().join("away-w10a.sqlite"),
+    let first_code = verify_h2_initial_and_role_switch(&ctx, &mut app, tmp.path(), &tail_ws_url);
+    assert_eq!(first_code.len(), SHORT_PAIRING_CODE_CHARS);
+    let mut away1 = pair_first_away_and_verify_h3(&ctx, &mut app, tmp.path(), &tail_ws_url);
+    verify_second_device_revoke_and_stop_home(&ctx, &mut app, tmp.path(), &tail_ws_url, &mut away1);
+}
+
+fn active_code_str(app: &HorizonApp) -> String {
+    app.sync
+        .home
+        .active_code
+        .as_ref()
+        .expect("active code")
+        .canonical_code
+        .as_str()
+        .to_owned()
+}
+
+fn assert_texts(texts: &[String], expected: &[&str]) {
+    for needle in expected {
+        assert!(texts.iter().any(|t| t == needle), "missing '{needle}': {texts:?}");
+    }
+}
+
+fn find_all_text_centers(out: &FullOutput, needle: &str) -> Vec<Pos2> {
+    let mut positions = Vec::new();
+    for clipped in &out.shapes {
+        visit_shape(&clipped.shape, &mut |s| {
+            if let Shape::Text(t) = s
+                && t.galley.job.text == needle
+            {
+                positions.push(t.pos + t.galley.size() * 0.5);
+            }
+        });
+    }
+    positions.sort_by(|a, b| a.y.total_cmp(&b.y));
+    positions
+}
+
+fn wait_code_role(ctx: &Context, app: &mut HorizonApp, role: SyncDeviceRole, not_code: Option<&str>) {
+    wait_app_cond(ctx, app, "pairing code role update", |a| {
+        a.sync
+            .home
+            .active_code
+            .as_ref()
+            .is_some_and(|c| c.role == role && not_code.is_none_or(|prev| c.canonical_code.as_str() != prev))
+    });
+}
+
+fn verify_h2_initial_and_role_switch(ctx: &Context, app: &mut HorizonApp, dir: &Path, tail_ws_url: &str) -> String {
+    let texts = collect_texts(&render_settled_frame(ctx, app));
+    assert_texts(
+        &texts,
+        &[
+            "Home",
+            "cloud-node",
+            "Tailscale",
+            "ADD A DEVICE",
+            "Full access can type, and can open, close and move panels.",
+            "No devices yet",
+            "A device shows here when it pairs.",
+            "Type this code on the other device, or send the pairing link.",
+            "Stop being home",
+        ],
+    );
+    assert!(texts.iter().any(|t| t.starts_with("Single use · expires in ")));
+
+    let first_code = active_code_str(app);
+    let _ = click_label(ctx, app, "New code");
+    wait_code_role(ctx, app, SyncDeviceRole::Full, Some(&first_code));
+    let regen_code = active_code_str(app);
+
+    let _ = click_label(ctx, app, "View & approve");
+    wait_code_role(ctx, app, SyncDeviceRole::ViewAndApprove, Some(&regen_code));
+    assert_texts(
+        &collect_texts(&render_settled_frame(ctx, app)),
+        &["View & approve can read the board and answer an agent prompt."],
+    );
+
+    let mut cancelled_sub = start_away_sub(
+        tail_ws_url,
+        &first_code,
+        &dir.join("cancelled.sqlite"),
+        "dev-cancelled",
+        "old-tablet",
+        SyncDeviceRole::Full,
+    );
+    let cancel_deadline = Instant::now() + Duration::from_secs(3);
+    while cancelled_sub.last_error().is_none() {
+        assert!(Instant::now() < cancel_deadline, "superseded code must be rejected");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(cancelled_sub.shutdown(Duration::from_secs(1)));
+
+    let _ = click_label(ctx, app, "Full access");
+    wait_code_role(ctx, app, SyncDeviceRole::Full, None);
+    let prev_full = active_code_str(app);
+    let (hold_tx, hold_rx) = std::sync::mpsc::channel();
+    assert!(app.sync.send_op(None, super::super::CtrlOp::HoldUntil(hold_rx)));
+    let _ = click_label(ctx, app, "View & approve");
+    assert!(app.sync.home.is_creating_code());
+    assert_texts(
+        &collect_texts(&render_settled_frame(ctx, app)),
+        &["Generating pairing code…"],
+    );
+    assert!(click_label(ctx, app, "Copy link").platform_output.commands.is_empty());
+    app.sync.cfg_gen.2 = app.sync.cfg_gen.2.wrapping_add(1);
+    app.sync.handle_home_event(HomeWorkerEvent::CodeCreated {
+        generation: app.sync.cfg_gen.2,
+        result: Err("sqlite busy".into()),
+    });
+    assert_eq!(app.sync.home.effective_role(), SyncDeviceRole::Full);
+    let err_t = collect_texts(&render_settled_frame(ctx, app));
+    let full_hint = "Full access can type, and can open, close and move panels.";
+    assert_texts(&err_t, &["Home service error", full_hint]);
+    let _ = hold_tx.send(());
+    let _ = click_label(ctx, app, "New code");
+    wait_code_role(ctx, app, SyncDeviceRole::Full, Some(&prev_full));
+    let copy_out = click_label(ctx, app, "Copy link");
+    assert!(copy_out.platform_output.commands.iter().any(|cmd| matches!(
+        cmd,
+        egui::OutputCommand::CopyText(txt) if txt.starts_with("horizon://pair?home=cloud-node.example.ts.net:")
+    )));
+    assert_texts(&collect_texts(&render_settled_frame(ctx, app)), &["Copied"]);
+    first_code
+}
+
+fn pair_first_away_and_verify_h3(ctx: &Context, app: &mut HorizonApp, dir: &Path, tail_ws_url: &str) -> SyncSubscriber {
+    let active_full = active_code_str(app);
+    let away1 = start_away_sub(
+        tail_ws_url,
+        &active_full,
+        &dir.join("away1.sqlite"),
         "dev-laptop",
         "work-laptop",
         SyncDeviceRole::Full,
     );
-    let home_nid = app.template_config.sync.node_id.clone();
-    wait_app_cond(&ctx, &mut app, "away receives home board summary", |_| {
-        away.is_online()
-            && away
-                .board_summary()
-                .is_some_and(|b| b.panels.iter().any(|p| p.name == "agent-shell"))
+    wait_app_cond(ctx, app, "away1 paired & H2 code collapsed into H3", |a| {
+        away1.is_online()
+            && !a.sync.home.show_add_device()
+            && a.sync.home.active_code.is_none()
+            && a.sync.home.online_device_count() == 1
     });
-    away.send_board_action(
-        &home_nid,
-        SyncBoardAction {
-            action: Some(SyncBoardActionKind::CreateWorkspace(SyncCreateWorkspaceAction {
-                name: "FromAway".into(),
-                ..Default::default()
-            })),
-        },
-    )
-    .expect("send board action");
-    wait_app_cond(&ctx, &mut app, "home executes inbound CreateWorkspace", |a| {
+
+    let h3_texts = collect_texts(&render_settled_frame(ctx, app));
+    assert_texts(
+        &h3_texts,
+        &[
+            "Home · 1",
+            "Home · 1 online",
+            "DEVICES  1",
+            "Add a device",
+            "work-laptop",
+            "Full access · Online",
+            "Revoke",
+        ],
+    );
+    assert!(!h3_texts.iter().any(|t| t == "ADD A DEVICE"));
+
+    let home_nid = app.template_config.sync.node_id.clone();
+    wait_app_cond(ctx, app, "away1 receives home board summary", |_| {
+        away1
+            .board_summary()
+            .is_some_and(|b| b.panels.iter().any(|p| p.name == "agent-shell"))
+    });
+    away1
+        .send_board_action(
+            &home_nid,
+            SyncBoardAction {
+                action: Some(SyncBoardActionKind::CreateWorkspace(SyncCreateWorkspaceAction {
+                    name: "FromAway".into(),
+                    ..Default::default()
+                })),
+            },
+        )
+        .expect("send board action");
+    wait_app_cond(ctx, app, "home executes inbound CreateWorkspace", |a| {
         a.board.workspaces.iter().any(|w| w.name == "FromAway")
     });
-    assert!(away.shutdown(Duration::from_secs(1)));
+    away1
+}
+
+fn verify_second_device_revoke_and_stop_home(
+    ctx: &Context,
+    app: &mut HorizonApp,
+    dir: &Path,
+    tail_ws_url: &str,
+    away1: &mut SyncSubscriber,
+) {
+    let _ = click_label(ctx, app, "Add a device");
+    wait_app_cond(ctx, app, "reopened Add a device code", |a| {
+        a.sync.home.show_add_device() && a.sync.home.active_code.is_some()
+    });
+    let _ = click_label(ctx, app, "View & approve");
+    wait_code_role(ctx, app, SyncDeviceRole::ViewAndApprove, None);
+    let view_code = active_code_str(app);
+    let mut away2 = start_away_sub(
+        tail_ws_url,
+        &view_code,
+        &dir.join("away2.sqlite"),
+        "dev-desktop",
+        "office-desktop",
+        SyncDeviceRole::ViewAndApprove,
+    );
+    wait_app_cond(ctx, app, "away2 online on H3", |a| {
+        away2.is_online() && a.sync.home.online_device_count() == 2
+    });
+
+    let frame_two = render_settled_frame(ctx, app);
+    assert_texts(&collect_texts(&frame_two), &["Home · 2"]);
+    let revoke_positions = find_all_text_centers(&frame_two, "Revoke");
+    assert_eq!(revoke_positions.len(), 2);
+    let _ = run_one_frame(ctx, app, click_events(revoke_positions[1]));
+
+    wait_app_cond(ctx, app, "away2 disconnected & removed", |a| {
+        !away2.is_online()
+            && a.sync
+                .home
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.devices.len() == 1 && s.devices[0].display_name == "work-laptop")
+    });
+    assert!(away2.shutdown(Duration::from_secs(1)));
+
+    let _ = click_label(ctx, app, "Stop being home");
+    assert_texts(
+        &collect_texts(&render_settled_frame(ctx, app)),
+        &["Stop being home? 1 device is online and will disconnect. Paired devices stay saved."],
+    );
+    assert!(app.sync.home_service.is_some());
+
+    let db_path = app.session_store.home().root().join(HOME_DB_FILENAME);
+    let _ = click_label(ctx, app, "Stop home");
+    assert_eq!(app.template_config.sync.mode, SyncMode::Off);
+    assert_eq!(
+        resolve_popover_route(app.sync_popover_route_input()),
+        SyncPopoverRoute::ChooseRole
+    );
+    assert_texts(&collect_texts(&render_settled_frame(ctx, app)), &["Make this the home"]);
+
+    wait_app_cond(ctx, app, "away1 disconnected on Stop home", |_| !away1.is_online());
+    assert!(away1.shutdown(Duration::from_secs(1)));
+    assert!(db_path.exists());
+
+    let _ = click_label(ctx, app, "Make this the home");
+    wait_app_cond(ctx, app, "restarted home loads preserved paired device", |a| {
+        a.sync
+            .home
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.devices.iter().any(|d| d.device_id == "dev-laptop"))
+    });
+    app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+}
+
+#[test]
+fn tailscale_off_home_renders_amber_banner() {
+    let ctx = Context::default();
+    let (_tmp, mut app) = test_app();
+    app.template_config.sync.guided_setup = true;
+    app.sync.flags[3] = true;
+    app.sync.home.start_overrides = HomeStartOverrides {
+        port: 0,
+        tailnet_ips: Some(Vec::new()),
+        device_name: Some("cloud-node".into()),
+        dns_name: None,
+    };
+
+    let _ = click_label(&ctx, &mut app, "Make this the home");
+    wait_app_cond(&ctx, &mut app, "loopback-only home started", |a| {
+        a.sync.home.snapshot.is_some()
+    });
+
+    let texts = collect_texts(&render_settled_frame(&ctx, &mut app));
+    assert_texts(
+        &texts,
+        &[
+            "Tailscale is not on",
+            "Other devices cannot reach this home. Start Tailscale on this computer.",
+        ],
+    );
+    assert!(!texts.iter().any(|t| t == "Tailscale"));
     app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
 }
 
@@ -302,7 +539,7 @@ fn stale_home_start_and_refresh_events_clear_inflight_flags_and_stop_stale_servi
     app.sync.cfg_gen.2 = 1;
     let root = app.session_store.home().root().to_path_buf();
     let cfg = app.template_config.clone();
-    app.sync.dispatch_start_home(&root, &cfg, &ctx);
+    app.sync.dispatch_start_home(&root, &cfg, false, &ctx);
     assert!(app.sync.home.is_starting());
     let stale_gen = app.sync.cfg_gen.2;
     app.sync.cfg_gen.2 = stale_gen.wrapping_add(1);

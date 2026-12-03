@@ -34,6 +34,8 @@ controller (`crates/horizon-ui/src/app/sync.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover/choose_role.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover/connect_home.rs`,
+`crates/horizon-ui/src/app/sync/ui/popover/home.rs`,
+`crates/horizon-ui/src/app/sync/ui/popover/home/devices.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover/widgets.rs`, and
 `crates/horizon-ui/src/app/sync/ui/popover/advanced.rs`) connect to a Horizon Sync v2 hub off the
 UI thread, persist redeemed bearer tokens in a `0600` file separate from
@@ -294,12 +296,15 @@ probe reply is untrusted input.
   on `horizon-sync-ctrl`, which
   starts `horizon-hub` in the Horizon process on `sync-home.sqlite` (`0600`) and
   stores the `HOME_LOCAL_DEVICE_ID` bearer token in `sync-home-local-token`
-  (`0600`) through `Config::write_named_sync_token`. `resolve_home_listen_addrs`
+  (`0600`) through `Config::write_named_sync_token`. `ActiveHomeCode` keeps the
+  active pairing code and `horizon://pair` link in `Zeroizing` memory buffers
+  with redacted `Debug` output for `popover/home.rs`. `resolve_home_listen_addrs`
   binds `127.0.0.1` first and adds only non-wildcard tailnet addresses of the
   computer, never `0.0.0.0` or `::`. `SyncHomeService::devices` omits
-  `HOME_LOCAL_DEVICE_ID`, while `SyncHomeService::revoke` (**Revoke**) and
-  `SyncHomeService::stop` (**Stop being home**) run on `horizon-sync-ctrl` and
-  disconnect the affected device sessions at once.
+  `HOME_LOCAL_DEVICE_ID`. `SyncHomeService::revoke` (**Revoke**) and
+  `SyncHomeService::stop` (**Stop being home**) run on `horizon-sync-ctrl`,
+  disconnect affected sessions at once, and keep paired device records in
+  `sync-home.sqlite`.
 - **Pairing codes and pairing links stay in memory with strict field checks.**
   `PairingLink::parse` (`parse_pairing_link`) and `parse_pairing_input` parse a
   pairing link of the form `horizon://pair?home=<host>[:<port>]&code=<code>` in
