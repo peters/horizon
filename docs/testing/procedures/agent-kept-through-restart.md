@@ -91,7 +91,7 @@ Prove these results:
 5. Check the holder socket folder inside the private home of the fixture:
 
    ```bash
-   ls /var/tmp/hz-kept-1/home/.horizon/panel-holders
+   ls /var/tmp/hz-kept-1/data/home/.horizon/panel-holders
    ```
 
    The private home of the fixture holds the folder `panel-holders`, and its
@@ -137,22 +137,31 @@ store, and the saved session at `/var/tmp/hz-kept-1`.
 
    Result: The candidate and the fixture end. The holder process and `<held pid>`
    still run, and the `.sock` file stays in
-   `/var/tmp/hz-kept-1/home/.horizon/panel-holders`.
+   `/var/tmp/hz-kept-1/data/home/.horizon/panel-holders`.
 
-2. Start the candidate again in the same private home **without** `--new-session`
-   or `--ephemeral` so Horizon resumes the saved session from step 5 (do not use
+2. Start the candidate again on a task-owned isolated X11 display with VNC
+   against the reused private home **without** `--new-session` or `--ephemeral`
+   so Horizon resumes the saved session from step 5 (do not use
    `serve.py --saved-session` for this step, because `serve.py --saved-session`
    passes `--new-session` and creates a fresh board with new panel IDs):
 
    ```bash
-   HOME=/var/tmp/hz-kept-1/home \
-   HORIZON_HOME=/var/tmp/hz-kept-1/home/.horizon \
-   xvfb-run -a target/debug/horizon
+   Xvfb :99 -screen 0 1280x800x24 &
+   XVFB_PID=$!
+   x11vnc -display :99 -localhost -nopw -rfbport 5999 -forever &
+   VNC_PID=$!
+   DISPLAY=:99 \
+   HOME=/var/tmp/hz-kept-1/data/home \
+   HORIZON_HOME=/var/tmp/hz-kept-1/data/home/.horizon \
+   target/debug/horizon &
    ```
 
-   Result: Horizon restores the saved session from `/var/tmp/hz-kept-1/home/.horizon`,
-   and the `Kept Agent` panel reattaches to the existing holder and shows the
-   `HELD_PID=<held pid>` text from before the quit.
+   Connect the VNC viewer to `127.0.0.1:5999`.
+
+   Result: Horizon restores the saved session from
+   `/var/tmp/hz-kept-1/data/home/.horizon`, and the `Kept Agent` panel
+   reattaches to the existing holder and shows the `HELD_PID=<held pid>` text
+   from before the quit.
 
 3. Check that `<held pid>` is still alive and is the program attached to the
    panel:
@@ -171,7 +180,7 @@ store, and the saved session at `/var/tmp/hz-kept-1`.
 ### 6.3 K3 — A closed panel ends its program
 
 1. Close the `Kept Agent` panel with its menu item **Close**.
-2. Check the folder `/var/tmp/hz-kept-1/home/.horizon/panel-holders`.
+2. Check the folder `/var/tmp/hz-kept-1/data/home/.horizon/panel-holders`.
 
    Result: The `.sock` file of the panel is gone.
 
@@ -244,10 +253,10 @@ integrations, and a private Horizon home of this task.
    click **Save**, quit Horizon, and start the fixture once more in the same
    state path so startup closes any unshown holders.
 
-   Result: `/var/tmp/hz-kept-1/home/.horizon/panel-holders` holds no `.sock`
+   Result: `/var/tmp/hz-kept-1/data/home/.horizon/panel-holders` holds no `.sock`
    file.
 
-2. Stop the fixture.
+2. Stop the fixture and the K2 isolated display processes (`kill "$VNC_PID" "$XVFB_PID"`).
 3. Delete `/var/tmp/hz-kept-1` and `/var/tmp/hz-kept-panels.json`.
 
    Result: The private home, panels file, and evidence of the task are gone.
