@@ -18,7 +18,7 @@ use alacritty_terminal::event::{OnResize, WindowSize};
 use alacritty_terminal::tty::{self, ChildEvent, EventedPty, EventedReadWrite};
 use polling::{Event, PollMode, Poller};
 
-use crate::socket::{self, AttachedLink, LinkReader, LinkWriter};
+use crate::socket::{self, AttachedLink, HolderClose, LinkReader, LinkWriter};
 
 /// The PTY of a panel, whose program runs in this process or in a holder.
 pub struct PanelPty {
@@ -73,6 +73,16 @@ impl PanelPty {
             reader: PanelReader::Attached(reader),
             writer: PanelWriter::Attached(writer),
         })
+    }
+
+    /// A handle that serializes `Frame::Close` with the attached socket writer,
+    /// or `None` for a local PTY.
+    #[must_use]
+    pub fn holder_close(&self) -> Option<HolderClose> {
+        match &self.writer {
+            PanelWriter::Local(_) => None,
+            PanelWriter::Attached(writer) => Some(writer.holder_close()),
+        }
     }
 }
 

@@ -27,6 +27,9 @@ pub(crate) const VERSION: u8 = 1;
 /// The largest payload of one frame, in either direction.
 pub const MAX_PAYLOAD: u32 = 1024 * 1024;
 
+/// The largest total replay payload accepted from a holder on attach (2 MiB).
+pub const MAX_REPLAY_BYTES: usize = 2 * 1024 * 1024;
+
 /// The bytes of a kind and a length, before every payload.
 pub(crate) const HEADER: usize = 5;
 

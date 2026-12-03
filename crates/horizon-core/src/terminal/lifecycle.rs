@@ -41,11 +41,33 @@ pub(crate) fn holder_hello(socket: &mut UnixStream) -> Result<(Hello, Vec<u8>)> 
         Frame::Refusal => return Err(Error::Pty("the holder of this panel serves another client".to_owned())),
         other => return Err(Error::Pty(format!("the holder answered the frame {}", other.kind()))),
     };
+    let target = usize::try_from(hello.ring_len).map_err(|_| {
+        Error::Pty(format!(
+            "the holder replay of {} bytes is above the bound",
+            hello.ring_len
+        ))
+    })?;
+    if target > frames::MAX_REPLAY_BYTES {
+        return Err(Error::Pty(format!(
+            "the holder replay of {target} bytes is above the bound of {} bytes",
+            frames::MAX_REPLAY_BYTES
+        )));
+    }
     // The ring arrives in replay frames of at most the bound of one frame.
-    let mut replay = Vec::new();
-    while replay.len() < hello.ring_len as usize {
+    let mut replay = Vec::with_capacity(target);
+    while replay.len() < target {
         match frames::read_one(socket).map_err(|error| Error::Pty(format!("the holder answered no replay: {error}")))? {
-            Frame::Replay(bytes) => replay.extend_from_slice(&bytes),
+            Frame::Replay(bytes) => {
+                if bytes.is_empty() {
+                    return Err(Error::Pty("the holder sent an empty replay frame".to_owned()));
+                }
+                if replay.len().saturating_add(bytes.len()) > target {
+                    return Err(Error::Pty(format!(
+                        "the holder replay exceeded the declared {target} bytes"
+                    )));
+                }
+                replay.extend_from_slice(&bytes);
+            }
             other => return Err(Error::Pty(format!("the holder answered the frame {}", other.kind()))),
         }
     }
@@ -120,9 +142,9 @@ impl Terminal {
         replay: Vec<u8>,
     ) -> Result<Self> {
         options.replay_bytes = replay;
-        let holder = socket.try_clone().ok();
         let pty = horizon_pty_tap::PanelPty::attached(socket, window_size_of(&options))
             .map_err(|error| Error::Pty(format!("failed to attach the pty of the panel: {error}")))?;
+        let holder = pty.holder_close();
         let child_start_time = Arc::new(std::sync::OnceLock::new());
         let _ = child_start_time.set(hello.start_time);
         Self::on_pty(
@@ -162,7 +184,7 @@ impl Terminal {
         pty: horizon_pty_tap::PanelPty,
         child_pid: Option<u32>,
         child_start_time: Arc<std::sync::OnceLock<Option<String>>>,
-        holder: Option<UnixStream>,
+        holder: Option<horizon_pty_tap::HolderClose>,
     ) -> Result<Self> {
         let rows = options.rows.max(1);
         let cols = options.cols.max(2);

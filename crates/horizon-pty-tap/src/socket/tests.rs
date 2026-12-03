@@ -349,3 +349,68 @@ fn an_input_that_the_link_takes_in_parts_answers_every_byte_once() {
         "every input byte reaches the holder once, in the order of the terminal"
     );
 }
+
+#[test]
+fn close_called_concurrently_with_large_input_writes_never_interleaves_frames() {
+    let (mut link, mut peer) = writer();
+    let holder_close = link.holder_close();
+    // Large payload forces partial writes across socket buffer boundaries.
+    let chunk = vec![b'x'; 256 * 1024];
+
+    let reader = thread::spawn(move || {
+        let mut whole = Frames::default();
+        let mut decoded = Vec::new();
+        let mut buffer = vec![0u8; 64 * 1024];
+        loop {
+            let got = peer.read(&mut buffer).expect("holder reads framed bytes");
+            if got == 0 {
+                break;
+            }
+            decoded.extend(whole.push(&buffer[..got]).expect("frames remain valid and uncorrupted"));
+            if decoded.iter().any(|frame| matches!(frame, Frame::Close)) {
+                break;
+            }
+        }
+        decoded
+    });
+
+    // Start writing a large Input frame so LinkWriter holds a partial frame in progress.
+    let first = link.write(&chunk).expect("first write of large input");
+    assert!(first < chunk.len(), "expected partial write to leave frame in progress");
+
+    let closer = thread::spawn(move || {
+        holder_close
+            .close()
+            .expect("close finishes in-progress frame then sends Close");
+    });
+
+    // Concurrently pump more writes from LinkWriter while close runs.
+    let deadline = Instant::now() + HANG_GUARD;
+    while !closer.is_finished() {
+        let _ = link.write(&chunk[first..]);
+        assert!(Instant::now() < deadline, "closer timed out");
+        thread::sleep(Duration::from_millis(1));
+    }
+    closer.join().expect("closer thread succeeded");
+
+    // Any write after Close must emit no further frames.
+    assert_eq!(link.write(b"after-close").expect("post-close write is a no-op"), 0);
+    drop(link);
+
+    let frames = reader.join().expect("holder reader finished");
+    assert!(
+        matches!(frames.last(), Some(Frame::Close)),
+        "expected Frame::Close as final frame, got {frames:?}"
+    );
+    assert_eq!(
+        frames.iter().filter(|frame| matches!(frame, Frame::Close)).count(),
+        1,
+        "Frame::Close should be emitted once"
+    );
+    for frame in &frames[..frames.len() - 1] {
+        assert!(
+            matches!(frame, Frame::Input(bytes) if bytes.len() == chunk.len() && bytes.iter().all(|&b| b == b'x')),
+            "expected intact Input frame before Close"
+        );
+    }
+}

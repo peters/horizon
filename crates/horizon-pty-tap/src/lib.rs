@@ -12,3 +12,4 @@ mod panel;
 mod socket;
 
 pub use panel::PanelPty;
+pub use socket::HolderClose;

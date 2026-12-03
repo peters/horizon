@@ -92,3 +92,101 @@ fn dropping_a_finished_event_loop_does_not_wait_for_its_live_child() {
         "background PTY cleanup did not complete",
     );
 }
+
+#[test]
+fn holder_hello_rejects_ring_len_above_max_replay_bytes() {
+    use std::os::unix::net::UnixStream;
+
+    use horizon_pty_tap::frames::{self, Frame, Hello};
+
+    let (mut client, mut peer) = UnixStream::pair().expect("socket pair");
+    frames::write(
+        &mut peer,
+        &Frame::Hello(Hello {
+            pid: 42,
+            start_time: None,
+            ring_len: u32::MAX,
+        }),
+    )
+    .expect("write oversized hello");
+
+    let error = super::holder_hello(&mut client).expect_err("oversized ring_len must be rejected");
+    assert!(
+        error.to_string().contains("above the bound"),
+        "expected bound error, got: {error}"
+    );
+}
+
+#[test]
+fn holder_hello_rejects_empty_replay_frame() {
+    use std::os::unix::net::UnixStream;
+
+    use horizon_pty_tap::frames::{self, Frame, Hello};
+
+    let (mut client, mut peer) = UnixStream::pair().expect("socket pair");
+    frames::write(
+        &mut peer,
+        &Frame::Hello(Hello {
+            pid: 42,
+            start_time: None,
+            ring_len: 10,
+        }),
+    )
+    .expect("write hello");
+    frames::write(&mut peer, &Frame::Replay(Vec::new())).expect("write empty replay");
+
+    let error = super::holder_hello(&mut client).expect_err("empty replay frame must be rejected");
+    assert!(
+        error.to_string().contains("empty replay"),
+        "expected empty replay error, got: {error}"
+    );
+}
+
+#[test]
+fn holder_hello_rejects_overshooting_replay_frame() {
+    use std::os::unix::net::UnixStream;
+
+    use horizon_pty_tap::frames::{self, Frame, Hello};
+
+    let (mut client, mut peer) = UnixStream::pair().expect("socket pair");
+    frames::write(
+        &mut peer,
+        &Frame::Hello(Hello {
+            pid: 42,
+            start_time: None,
+            ring_len: 4,
+        }),
+    )
+    .expect("write hello");
+    frames::write(&mut peer, &Frame::Replay(b"12345".to_vec())).expect("write overshooting replay");
+
+    let error = super::holder_hello(&mut client).expect_err("overshooting replay must be rejected");
+    assert!(
+        error.to_string().contains("exceeded the declared"),
+        "expected overshoot error, got: {error}"
+    );
+}
+
+#[test]
+fn holder_hello_accepts_bounded_multi_chunk_replay() {
+    use std::os::unix::net::UnixStream;
+
+    use horizon_pty_tap::frames::{self, Frame, Hello};
+
+    let (mut client, mut peer) = UnixStream::pair().expect("socket pair");
+    frames::write(
+        &mut peer,
+        &Frame::Hello(Hello {
+            pid: 42,
+            start_time: Some("linux:99".to_owned()),
+            ring_len: 10,
+        }),
+    )
+    .expect("write hello");
+    frames::write(&mut peer, &Frame::Replay(b"hello".to_vec())).expect("write first replay");
+    frames::write(&mut peer, &Frame::Replay(b"world".to_vec())).expect("write second replay");
+
+    let (hello, replay) = super::holder_hello(&mut client).expect("valid replay accepted");
+    assert_eq!(hello.pid, 42);
+    assert_eq!(replay, b"helloworld");
+}

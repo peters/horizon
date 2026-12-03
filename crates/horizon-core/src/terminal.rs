@@ -218,7 +218,7 @@ pub struct Terminal {
     event_loop_handle: Option<JoinHandle<(TerminalEventLoop, TerminalEventLoopState)>>,
     child_pid: Option<u32>,
     child_start_time: Arc<std::sync::OnceLock<Option<String>>>,
-    holder: Option<std::os::unix::net::UnixStream>,
+    holder: Option<horizon_pty_tap::HolderClose>,
     rows: u16,
     cols: u16,
     cell_width: u16,

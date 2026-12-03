@@ -13,6 +13,8 @@ use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::WindowSize;
 use alacritty_terminal::tty::ChildEvent;
@@ -24,6 +26,10 @@ use crate::frames::{self, Frame, Frames};
 const READ: usize = 16 * 1024;
 /// The bytes of one size: rows, columns, cell width and cell height.
 const SIZE: usize = 8;
+/// Bounded wait when flushing an in-progress frame and `Frame::Close`.
+const CLOSE_FLUSH_BOUND: Duration = Duration::from_millis(200);
+/// Sleep step while waiting for a non-blocking socket to drain during close.
+const CLOSE_POLL: Duration = Duration::from_millis(2);
 
 /// How the link of a holder ended.
 #[derive(Clone, Copy)]
@@ -171,8 +177,20 @@ impl Read for LinkReader {
 ///
 /// The link is non-blocking, so one frame can take several writes: the writer
 /// holds the frame in progress and answers the input bytes that the link took,
-/// which the event loop gives back to it.
+/// which the event loop gives back to it. Shared state with [`HolderClose`]
+/// guarantees `Frame::Close` is never interleaved inside an in-progress frame.
 pub struct LinkWriter {
+    state: Arc<Mutex<WriterState>>,
+}
+
+/// Handle for sending `Frame::Close` to a holder without interleaving bytes
+/// with an in-progress `Input` or `Resize` frame from [`LinkWriter`].
+#[derive(Clone)]
+pub struct HolderClose {
+    state: Arc<Mutex<WriterState>>,
+}
+
+struct WriterState {
     stream: UnixStream,
     /// The frame in progress, header and payload, and how much of it the link took.
     frame: Vec<u8>,
@@ -181,23 +199,29 @@ pub struct LinkWriter {
     length: usize,
     /// The newest size of the terminal, until the link writes it.
     size: Option<[u8; SIZE]>,
+    /// Set once [`HolderClose::close`] has been requested; blocks new input/resize frames.
+    close_queued: bool,
+    /// Set once `Frame::Close` has been placed in `frame`.
+    close_started: bool,
 }
 
-impl LinkWriter {
-    /// The writer of `stream`, whose frames start empty.
-    pub(crate) fn of(stream: UnixStream) -> Self {
+impl WriterState {
+    fn new(stream: UnixStream) -> Self {
         Self {
             stream,
             frame: Vec::new(),
             sent: 0,
             length: 0,
             size: None,
+            close_queued: false,
+            close_started: false,
         }
     }
 
-    /// Keeps the newest size of the terminal, because a holder needs no older one,
-    /// and writes it now when the link holds no frame.
-    pub(crate) fn resize(&mut self, size: WindowSize) {
+    fn resize(&mut self, size: WindowSize) {
+        if self.close_queued {
+            return;
+        }
         self.size = Some(frames::size(
             size.num_lines,
             size.num_cols,
@@ -217,7 +241,13 @@ impl LinkWriter {
             self.frame.clear();
             self.sent = 0;
             self.length = 0;
-            if let Some(size) = self.size.take() {
+            if self.close_started {
+                return Ok(0);
+            }
+            if self.close_queued {
+                self.close_started = true;
+                self.frame = frames::frame_bytes(frames::CLOSE, &[]);
+            } else if let Some(size) = self.size.take() {
                 self.frame = frames::frame_bytes(frames::SIZE_KIND, &size);
             } else if !bytes.is_empty() {
                 self.length = bytes.len().min(frames::MAX_PAYLOAD as usize);
@@ -239,15 +269,86 @@ impl LinkWriter {
         Ok(self.taken() - before)
     }
 
+    /// Flushes any in-progress frame and then writes `Frame::Close` atomically
+    /// with respect to [`LinkWriter`].
+    fn flush_close(&mut self) -> io::Result<()> {
+        self.close_queued = true;
+        self.size = None;
+        let deadline = Instant::now() + CLOSE_FLUSH_BOUND;
+        loop {
+            if self.sent == self.frame.len() {
+                if self.close_started {
+                    return Ok(());
+                }
+                self.close_started = true;
+                self.frame = frames::frame_bytes(frames::CLOSE, &[]);
+                self.sent = 0;
+                self.length = 0;
+            }
+            match self.stream.write(&self.frame[self.sent..]) {
+                Ok(0) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WriteZero,
+                        "holder socket closed while writing close frame",
+                    ));
+                }
+                Ok(written) => self.sent += written,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        return Err(error);
+                    }
+                    std::thread::sleep(CLOSE_POLL.min(deadline.saturating_duration_since(now)));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
     /// The input bytes of the frame in progress that the link took.
     fn taken(&self) -> usize {
         self.sent.saturating_sub(frames::HEADER).min(self.length)
     }
 }
 
+impl LinkWriter {
+    /// The writer of `stream`, whose frames start empty.
+    pub(crate) fn of(stream: UnixStream) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(WriterState::new(stream))),
+        }
+    }
+
+    /// Returns a synchronized handle for sending `Frame::Close`.
+    pub(crate) fn holder_close(&self) -> HolderClose {
+        HolderClose {
+            state: Arc::clone(&self.state),
+        }
+    }
+
+    /// Keeps the newest size of the terminal, because a holder needs no older one,
+    /// and writes it now when the link holds no frame.
+    pub(crate) fn resize(&mut self, size: WindowSize) {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).resize(size);
+    }
+}
+
+impl HolderClose {
+    /// Sends `Frame::Close` to the holder after finishing any in-progress frame.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error if the socket cannot accept the close frame within
+    /// the bounded flush window.
+    pub fn close(&self) -> io::Result<()> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).flush_close()
+    }
+}
+
 impl Write for LinkWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.send(bytes)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).send(bytes)
     }
 
     fn flush(&mut self) -> io::Result<()> {

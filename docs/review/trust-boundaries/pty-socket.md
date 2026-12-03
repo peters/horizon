@@ -23,8 +23,13 @@ panel holder over a framed Unix socket.
 
 ## The guarantees
 
-- **Every frame is bounded.** Payload length is checked against `MAX_PAYLOAD`
-  before allocation.
+- **Every frame and attach replay is bounded.** Payload length is checked
+  against `MAX_PAYLOAD` (1 MiB) before allocation. `holder_hello` rejects
+  `ring_len > MAX_REPLAY_BYTES` (2 MiB), empty `Replay` frames, and any
+  `Replay` chunk that exceeds the declared `ring_len`.
+- **Serialized close framing.** `HolderClose::close` shares a mutex with
+  `LinkWriter` so `Frame::Close` flushes any in-progress `Input`/`Resize` frame
+  first and never interleaves bytes inside another frame.
 - **No unsafe code outside `EventedReadWrite::register`.** `horizon-pty-tap` uses
   `#![deny(unsafe_code)]` and restricts `#[allow(unsafe_code)]` to forwarding
   `EventedReadWrite::register` on sources owned by `PanelPty`.
