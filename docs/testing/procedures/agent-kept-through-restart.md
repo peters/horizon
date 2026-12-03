@@ -140,8 +140,10 @@ store, and the saved session at `/var/tmp/hz-kept-1`.
    `/var/tmp/hz-kept-1/data/home/.horizon/panel-holders`.
 
 2. Start the candidate again on a task-owned isolated X11 display with VNC
-   against the reused private home **without** `--new-session` or `--ephemeral`
-   so Horizon resumes the saved session from step 5 (do not use
+   against the reused private home and the **same** `--config` path as step 5.2
+   (`/var/tmp/hz-kept-1/data/horizon.yaml`), **without** `--new-session` or
+   `--ephemeral`, so Horizon reads `/var/tmp/hz-kept-1/data/settings.sqlite` and
+   resumes the saved session for that profile (do not use
    `serve.py --saved-session` for this step, because `serve.py --saved-session`
    passes `--new-session` and creates a fresh board with new panel IDs):
 
@@ -153,15 +155,15 @@ store, and the saved session at `/var/tmp/hz-kept-1`.
    DISPLAY=:99 \
    HOME=/var/tmp/hz-kept-1/data/home \
    HORIZON_HOME=/var/tmp/hz-kept-1/data/home/.horizon \
-   target/debug/horizon &
+   target/debug/horizon --config /var/tmp/hz-kept-1/data/horizon.yaml &
    ```
 
    Connect the VNC viewer to `127.0.0.1:5999`.
 
-   Result: Horizon restores the saved session from
-   `/var/tmp/hz-kept-1/data/home/.horizon`, and the `Kept Agent` panel
-   reattaches to the existing holder and shows the `HELD_PID=<held pid>` text
-   from before the quit.
+   Result: Horizon reads the same settings store and session profile as step
+   5.2, restores the saved session from `/var/tmp/hz-kept-1/data/home/.horizon`,
+   and the `Kept Agent` panel reattaches to the existing holder and shows the
+   `HELD_PID=<held pid>` text from before the quit.
 
 3. Check that `<held pid>` is still alive and is the program attached to the
    panel:
