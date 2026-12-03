@@ -298,6 +298,31 @@ user service automatically:
 - `horizon home stop` stops the home cleanly and removes its installed user
   service file.
 
+## Let an agent rent and set up a home
+
+Horizon bundles the `horizon-sync` and `horizon-machines` skills for Claude
+Code, Codex, Agy, and Grok. An agent inside Horizon can prepare a home for you
+from your already-authenticated cloud CLI (`hcloud`, `aws`, `gcloud`, or `az`)
+or on an existing Linux or macOS machine over SSH:
+
+1. Ask your agent in Horizon to rent a Linux VM and set it up as a Horizon Home
+   over Tailscale (or to set up an existing SSH host as a home).
+2. Confirm the provider, region, machine size, reported price, and host name
+   before the agent creates a paid cloud VM.
+3. If your shell does not export Tailscale OAuth credentials, click the
+   one-time Tailscale login link that the agent returns so the VM joins your
+   tailnet under your account.
+4. When the agent finishes, it verifies `http://<tailscale-ip>:8787/sync/probe`
+   and gives you the eight-character pairing code and `horizon://pair?...`
+   link.
+5. Open **Device Sync** → **Connect to a home**, select the discovered home,
+   enter the code, and click **Pair & Connect**.
+
+The agent never copies your local SSH private keys, cloud credentials, or
+`.env` files onto the rented home, never opens port `8787` on a public cloud
+firewall, and verifies `SHA256SUMS.txt` before installing a downloaded release
+binary.
+
 ## Control states and error recovery
 
 A failed connection never shows as a neutral `Sync`. Every state of the toolbar

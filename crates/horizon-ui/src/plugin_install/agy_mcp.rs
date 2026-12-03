@@ -21,14 +21,14 @@ use serde_json::{Map, Value};
 use super::{
     AgentPluginHostLease, BROWSER_SKILL_FILES, CAST_SKILL_FILES, DEVICE_SKILL_FILES, EmbeddedFile,
     HORIZON_BROWSER_SKILL, HORIZON_CAST_SKILL, HORIZON_DEVICE_SKILL, HORIZON_MACHINES_SKILL, HORIZON_MOBILE_SKILL,
-    MACHINES_SKILL_FILES, MOBILE_SKILL_FILES, SkillRootLease, bind_guarded_cleanup_skill_root,
-    bind_prepared_skill_root, install_skill_dir, sync_plugin_files, validate_cast_skill, validate_device_skill,
-    validate_machines_skill, validate_mobile_skill,
+    HORIZON_SYNC_SKILL, MACHINES_SKILL_FILES, MOBILE_SKILL_FILES, SYNC_SKILL_FILES, SkillRootLease,
+    bind_guarded_cleanup_skill_root, bind_prepared_skill_root, install_skill_dir, sync_plugin_files,
+    validate_cast_skill, validate_device_skill, validate_machines_skill, validate_mobile_skill, validate_sync_skill,
 };
 
 type SkillValidator = fn(&Path) -> io::Result<()>;
 
-const AGY_SKILLS: [(&str, &str, &[EmbeddedFile], SkillValidator); 5] = [
+const AGY_SKILLS: [(&str, &str, &[EmbeddedFile], SkillValidator); 6] = [
     (
         HORIZON_BROWSER_SKILL,
         ".horizon-browser-",
@@ -58,6 +58,12 @@ const AGY_SKILLS: [(&str, &str, &[EmbeddedFile], SkillValidator); 5] = [
         ".horizon-mobile-",
         MOBILE_SKILL_FILES,
         validate_mobile_skill,
+    ),
+    (
+        HORIZON_SYNC_SKILL,
+        ".horizon-sync-",
+        SYNC_SKILL_FILES,
+        validate_sync_skill,
     ),
 ];
 

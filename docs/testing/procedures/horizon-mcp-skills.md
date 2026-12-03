@@ -30,11 +30,12 @@ No UI layout or input behavior changes in this feature.
    Result: Each shipped tool has a skill route. Operation lists name the exact API.
    Both bundles have the same files. Each reference has a valid link and embedded asset.
 
-2. Examine the five skill entry points under `assets/plugins/codex/skills/`.
+2. Examine the six skill entry points under `assets/plugins/codex/skills/`.
 
-   Result: Browser, casting, device viewer, remote machine management, and
-   mobile app testing tasks have clear routes. Standalone servers, CLI auth,
-   and external tunnel prerequisites have explicit setup requirements.
+   Result: Browser, casting, device viewer, remote machine management, mobile
+   app testing, and Device Sync home setup tasks have clear routes. Standalone
+   servers, CLI auth, Tailscale requirements, and external tunnel prerequisites
+   have explicit setup requirements.
 
 ### 3.2 INSTALL — Examine isolated installation
 

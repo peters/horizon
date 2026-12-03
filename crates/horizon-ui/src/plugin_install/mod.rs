@@ -14,12 +14,12 @@ mod grok_mcp;
 mod mcp_skills;
 mod user_skills;
 mod work_hooks;
-use mcp_skills::MACHINES_SKILL_FILES;
+use mcp_skills::{MACHINES_SKILL_FILES, SYNC_SKILL_FILES};
 use user_skills::{
     HORIZON_BROWSER_SKILL, HORIZON_CAST_SKILL, HORIZON_DEVICE_SKILL, HORIZON_MACHINES_SKILL, HORIZON_MOBILE_SKILL,
-    RETIRED_APP_TESTING_SKILL, RETIRED_CLOUD_SKILL, RETIRED_NOTIFY_SKILL, RETIRED_OFFLOAD_SKILL, RETIRED_SPEECH_SKILL,
-    SkillRootLease, bind_guarded_cleanup_skill_root, bind_prepared_skill_root, bind_skill_roots, release_skill_roots,
-    remove_horizon_skill_dir,
+    HORIZON_SYNC_SKILL, RETIRED_APP_TESTING_SKILL, RETIRED_CLOUD_SKILL, RETIRED_NOTIFY_SKILL, RETIRED_OFFLOAD_SKILL,
+    RETIRED_SPEECH_SKILL, SkillRootLease, bind_guarded_cleanup_skill_root, bind_prepared_skill_root, bind_skill_roots,
+    release_skill_roots, remove_horizon_skill_dir,
 };
 
 struct EmbeddedFile {
@@ -147,6 +147,20 @@ const CLAUDE_PLUGIN_FILES: &[EmbeddedFile] = &[
             "/assets/plugins/claude-code/skills/horizon-mobile/scripts/mobile_session.py"
         )),
     },
+    EmbeddedFile {
+        relative_path: "skills/horizon-sync/SKILL.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/claude-code/skills/horizon-sync/SKILL.md"
+        )),
+    },
+    EmbeddedFile {
+        relative_path: "skills/horizon-sync/references/cloud-home.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/claude-code/skills/horizon-sync/references/cloud-home.md"
+        )),
+    },
 ];
 
 const BROWSER_SKILL_FILES: &[EmbeddedFile] = &[EmbeddedFile {
@@ -220,11 +234,12 @@ const MOBILE_SKILL_FILES: &[EmbeddedFile] = &[
     },
 ];
 
-const EXTRA_SKILLS: [(&str, &[EmbeddedFile]); 4] = [
+const EXTRA_SKILLS: [(&str, &[EmbeddedFile]); 5] = [
     (HORIZON_CAST_SKILL, CAST_SKILL_FILES),
     (HORIZON_DEVICE_SKILL, DEVICE_SKILL_FILES),
     (HORIZON_MACHINES_SKILL, MACHINES_SKILL_FILES),
     (HORIZON_MOBILE_SKILL, MOBILE_SKILL_FILES),
+    (HORIZON_SYNC_SKILL, SYNC_SKILL_FILES),
 ];
 
 fn validate_cast_skill(dir: &Path) -> io::Result<()> {
@@ -241,6 +256,10 @@ fn validate_machines_skill(dir: &Path) -> io::Result<()> {
 
 fn validate_mobile_skill(dir: &Path) -> io::Result<()> {
     mcp_skills::validate_skill_files(dir, MOBILE_SKILL_FILES)
+}
+
+fn validate_sync_skill(dir: &Path) -> io::Result<()> {
+    mcp_skills::validate_skill_files(dir, SYNC_SKILL_FILES)
 }
 
 fn install_skill_dir(dir: &Path, staging_prefix: &str, files: &[EmbeddedFile]) -> io::Result<()> {
@@ -408,6 +427,14 @@ impl AgentPluginHostLease {
             ".horizon-mobile-",
             MOBILE_SKILL_FILES,
             validate_mobile_skill,
+            browser_bound,
+        );
+        self.bind_grok_mcp_skill(
+            grok_root,
+            HORIZON_SYNC_SKILL,
+            ".horizon-sync-",
+            SYNC_SKILL_FILES,
+            validate_sync_skill,
             browser_bound,
         );
     }
@@ -890,11 +917,11 @@ mod tests {
     use super::{
         AgentHomes, AgentMcpEntry, AgentPluginHostLease, BROWSER_SKILL_FILES, CAST_SKILL_FILES, DEVICE_SKILL_FILES,
         EmbeddedFile, HORIZON_BROWSER_SKILL, HORIZON_CAST_SKILL, HORIZON_DEVICE_SKILL, HORIZON_MACHINES_SKILL,
-        HORIZON_MOBILE_SKILL, MACHINES_SKILL_FILES, MOBILE_SKILL_FILES, RETIRED_NOTIFY_SKILL,
-        RETIRED_NOTIFY_SKILL_ROOTS, RETIRED_SPEECH_SKILL, abandoned_user_skill_dirs, agent_plugin_host_lock_path,
-        claude_mcp_config, install_agent_plugins_impl, open_lock_file, prune_stale_agent_plugin_hosts,
-        sync_file_if_changed, sync_leased_user_skills, sync_plugin_files, user_skill_cleanup_dirs, user_skill_dir,
-        user_skill_lease_dirs,
+        HORIZON_MOBILE_SKILL, HORIZON_SYNC_SKILL, MACHINES_SKILL_FILES, MOBILE_SKILL_FILES, RETIRED_NOTIFY_SKILL,
+        RETIRED_NOTIFY_SKILL_ROOTS, RETIRED_SPEECH_SKILL, SYNC_SKILL_FILES, abandoned_user_skill_dirs,
+        agent_plugin_host_lock_path, claude_mcp_config, install_agent_plugins_impl, open_lock_file,
+        prune_stale_agent_plugin_hosts, sync_file_if_changed, sync_leased_user_skills, sync_plugin_files,
+        user_skill_cleanup_dirs, user_skill_dir, user_skill_lease_dirs,
     };
 
     fn write_skill_dir(path: &Path, body: &str) {
@@ -920,10 +947,12 @@ mod tests {
         assert!(dirs.contains(&home.join(".codex/skills/horizon-device")));
         assert!(dirs.contains(&home.join(".codex/skills/horizon-machines")));
         assert!(dirs.contains(&home.join(".codex/skills/horizon-mobile")));
+        assert!(dirs.contains(&home.join(".codex/skills/horizon-sync")));
         assert!(!dirs.contains(&home.join(".grok/skills/horizon-cast")));
         assert!(!dirs.contains(&home.join(".grok/skills/horizon-device")));
         assert!(!dirs.contains(&home.join(".grok/skills/horizon-machines")));
         assert!(!dirs.contains(&home.join(".grok/skills/horizon-mobile")));
+        assert!(!dirs.contains(&home.join(".grok/skills/horizon-sync")));
         assert!(!dirs.contains(&home.join(".codex/skills/horizon-speech")));
         assert!(!dirs.contains(&home.join(".claude/skills/horizon-speech")));
         assert!(!dirs.contains(&home.join(".agents/skills/horizon-browser")));
@@ -1227,6 +1256,47 @@ mod tests {
         assert_skill_absent(
             &user_home.join(".agents/skills/horizon-machines"),
             "horizon-machines must not broadcast through ~/.agents/skills",
+        );
+        assert_sync_skill_installed(horizon_home, claude_plugin_dir, user_home);
+    }
+
+    fn assert_sync_skill_installed(horizon_home: &HorizonHome, claude_plugin_dir: &Path, user_home: &Path) {
+        assert_installed_skill(
+            &user_home.join(".codex/skills/horizon-sync/SKILL.md"),
+            SYNC_SKILL_FILES[0].content,
+        );
+        assert_installed_skill(
+            &user_home.join(".codex/skills/horizon-sync/references/cloud-home.md"),
+            SYNC_SKILL_FILES[1].content,
+        );
+        assert_installed_skill(
+            &user_home.join(".grok/skills/horizon-sync/SKILL.md"),
+            SYNC_SKILL_FILES[0].content,
+        );
+        assert_installed_skill(
+            &user_home.join(".gemini/config/skills/horizon-sync/SKILL.md"),
+            SYNC_SKILL_FILES[0].content,
+        );
+        assert_installed_skill(
+            &user_home.join(".gemini/config/skills/horizon-sync/references/cloud-home.md"),
+            SYNC_SKILL_FILES[1].content,
+        );
+        assert!(
+            horizon_home
+                .codex_integrations_dir()
+                .join(HORIZON_SYNC_SKILL)
+                .join("references/cloud-home.md")
+                .exists()
+        );
+        assert!(claude_plugin_dir.join("skills/horizon-sync/SKILL.md").exists());
+        assert!(
+            claude_plugin_dir
+                .join("skills/horizon-sync/references/cloud-home.md")
+                .exists()
+        );
+        assert_skill_absent(
+            &user_home.join(".agents/skills/horizon-sync"),
+            "horizon-sync must not broadcast through ~/.agents/skills",
         );
     }
 

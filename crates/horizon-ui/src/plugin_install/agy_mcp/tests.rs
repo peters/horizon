@@ -194,6 +194,11 @@ fn assert_extra_skills_installed(skills_dir: &Path) {
         fs::read_to_string(skills_dir.join("horizon-mobile/SKILL.md")).expect("mobile skill"),
         MOBILE_SKILL_FILES[0].content
     );
+    assert_eq!(
+        fs::read_to_string(skills_dir.join("horizon-sync/SKILL.md")).expect("sync skill"),
+        SYNC_SKILL_FILES[0].content
+    );
+    assert!(skills_dir.join("horizon-sync/references/cloud-home.md").is_file());
 }
 
 #[cfg(unix)]
@@ -268,6 +273,7 @@ fn user_symlink_for_horizon_browser_skill_is_preserved_while_mcp_and_extra_skill
     assert!(!skills_dir.join("horizon-device").exists());
     assert!(!skills_dir.join("horizon-cast").exists());
     assert!(!skills_dir.join("horizon-mobile").exists());
+    assert!(!skills_dir.join("horizon-sync").exists());
 
     install_agent_plugins_impl(&horizon_home, &claude_plugin_dir, homes, entry, None).expect("unleased sync");
     assert_symlink_target_intact(&browser_link, &external_md, expected_md);
@@ -285,8 +291,8 @@ fn agy_skills_survive_until_last_host_exits_and_preserve_later_user_edits() {
     let mut second = Vec::new();
     bind_skills(&mut first, config.path(), OsStr::new("first"), true);
     bind_skills(&mut second, config.path(), OsStr::new("second"), true);
-    assert_eq!(first.len(), 5);
-    assert_eq!(second.len(), 5);
+    assert_eq!(first.len(), 6);
+    assert_eq!(second.len(), 6);
 
     // User edits horizon-device while Horizon is running.
     let edited = config.path().join("skills/horizon-device/SKILL.md");
@@ -301,6 +307,7 @@ fn agy_skills_survive_until_last_host_exits_and_preserve_later_user_edits() {
     assert!(!config.path().join("skills/horizon-browser").exists());
     assert!(!config.path().join("skills/horizon-cast").exists());
     assert!(!config.path().join("skills/horizon-mobile").exists());
+    assert!(!config.path().join("skills/horizon-sync").exists());
     assert_eq!(
         fs::read_to_string(&edited).expect("edited skill preserved"),
         "custom device instructions"
@@ -321,7 +328,7 @@ fn broken_skill_symlink_and_symlinked_skills_root_are_preserved() {
     assert!(register(&config, Path::new("/opt/horizon"), None).expect("register"));
     let mut leases = Vec::new();
     bind_skills(&mut leases, &config, OsStr::new("host"), true);
-    assert_eq!(leases.len(), 4, "the four non-symlinked skills still lease");
+    assert_eq!(leases.len(), 5, "the five non-symlinked skills still lease");
     assert!(
         fs::symlink_metadata(&broken_link)
             .expect("meta")
