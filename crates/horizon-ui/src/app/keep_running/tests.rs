@@ -454,7 +454,7 @@ fn settings_disables_keep_running_without_session_lease_and_preserves_stored_val
 
     let ctx = Context::default();
     let output = ctx
-        .run_ui(raw_input([1200.0, 800.0], None), |ui| app.render_settings(ui))
+        .run_ui(raw_input([1200.0, 1000.0], None), |ui| app.render_settings(ui))
         .discard_textures();
     let texts = rendered_texts(&output);
     assert!(

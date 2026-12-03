@@ -137,7 +137,6 @@ fn render_features_section(ui: &mut Ui, config: &mut Config, view: GeneralView<'
         );
 
         ui.add_space(10.0);
-        ui.add_space(10.0);
         changed |= ui
             .checkbox(
                 &mut config.features.keep_agents_through_restart,

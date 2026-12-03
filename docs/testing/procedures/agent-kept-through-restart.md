@@ -11,28 +11,29 @@ owner: peters
 # Agent program kept through a restart test procedure
 
 This procedure proves that the setting `Keep agent programs running when Horizon
-restarts` runs the program of an agent panel in a holder, that the program keeps
-running when Horizon ends, and that a new Horizon attaches to the same program and
-shows its last output.
+restarts` runs the program of a local agent panel in a holder, that the program
+keeps running when Horizon ends, and that a new Horizon attaches to the same
+program and shows its last output.
 
 ## 1. Purpose
 
 Prove these results:
 
-1. A new agent panel runs its program in a holder, and the panel shows the output
-   of that program.
-2. The program keeps its pid when Horizon ends and starts again in the same
+1. A local agent panel runs its program in a holder, and the panel shows the
+   output of that program.
+2. The program keeps its PID when Horizon ends and starts again in the same
    session.
 3. A closed panel ends its program.
+4. A panel restart replaces the held program with a new PID.
 
 ## 2. Applicability
 
 - Candidate: a build that holds the setting `features.keep_agents_through_restart`.
-- Platforms: Linux. The holder is not proven on macOS.
-- This procedure does not test a panel of a machine and an ssh panel. No panel
-  of these kinds uses a holder.
+- Platforms: Linux.
+- This procedure does not test a machine panel or an SSH panel. No panel of
+  those kinds uses a holder.
 - Task K5 needs a real agent program and a Horizon that installs its agent
-  integrations. The stand-in program has no hooks and no tools.
+  integrations. The synthetic stand-in panel has no hooks and no tools.
 
 ## 3. Safety
 
@@ -43,69 +44,87 @@ Prove these results:
 
 ## 4. Equipment and preconditions
 
-- The device fixture of this repository, `scripts/device-smoke/serve.py`.
-- A state path of this task.
-- The stand-in program `scripts/device-smoke/agent_attention_standin.py`, which
-  the fixture copies into its state folder.
-- A native VNC Device panel in the workspace of the agent, which shows the
-  isolated desktop of the fixture.
+- A debug or release `horizon` binary built from the candidate.
+- The isolated desktop fixture `scripts/device-smoke/serve.py`.
+- A private state path for this task, such as `/var/tmp/hz-kept-1`.
+- A native VNC Device panel in your workspace that shows the isolated desktop of
+  the fixture.
 
 ## 5. Setup
 
-1. Start the fixture with the setting on and one agent panel of the stand-in
-   program, for example:
+1. Write a panels file for one synthetic local agent panel:
 
    ```bash
-   python3 scripts/device-smoke/serve.py --state /var/tmp/hz-kept-1 \
-     --saved-session --reuse-state --keep-agents \
-     --attention-agent --native-view
+   cat > /var/tmp/hz-kept-panels.json <<'EOF'
+   [
+     {
+       "name": "Kept Agent",
+       "kind": "claude",
+       "command": "/bin/sh",
+       "args": ["-c", "printf 'HELD_PID=%s\\n' \"$$\"; exec cat"]
+     }
+   ]
+   EOF
    ```
 
-   `--attention-agent` takes an optional number of seconds, and the default is
-   `6`. A value that is not a number stops the fixture.
-
-   Result: The fixture starts its own desktop, and Horizon opens with an agent
-   panel.
-
-2. Read the pid of the program of the panel:
+2. Start the fixture with a saved session, state reuse, and the synthetic agent
+   panel:
 
    ```bash
-   ls "$HOME/.horizon/panel-holders" 2>/dev/null
+   python3 scripts/device-smoke/serve.py \
+     --horizon target/debug/horizon \
+     --state /var/tmp/hz-kept-1 \
+     --saved-session --reuse-state \
+     --panels /var/tmp/hz-kept-panels.json \
+     --native-view
+   ```
+
+   Result: The fixture starts its own desktop, and Horizon opens with the
+   `Kept Agent` panel.
+
+3. Open **Settings > General > Features**, turn on **Keep agent programs
+   running when Horizon restarts**, click **Save**, and close Settings.
+
+4. Open the menu of the `Kept Agent` panel and click **Restart** so the panel
+   restarts inside a holder process.
+
+5. Check the holder socket folder inside the private home of the fixture:
+
+   ```bash
+   ls /var/tmp/hz-kept-1/home/.horizon/panel-holders
    ```
 
    The private home of the fixture holds the folder `panel-holders`, and its
-   socket is named by 32 hexadecimal characters of the SHA-256 of the local id of
-   the panel.
+   socket is named by 32 hexadecimal characters of the SHA-256 of the local id
+   of the panel.
 
-   Result: The folder exists and holds one socket.
+   Result: The folder exists and holds one `.sock` file.
 
 ## 6. Tasks
 
-### 6.1 K1 — The program of a new agent panel runs in a holder
+### 6.1 K1 — The program of a local agent panel runs in a holder
 
-1. Read the process tree of the candidate:
+1. Read the `HELD_PID=<pid>` line in the `Kept Agent` panel and verify its
+   parent process is `horizon --panel-holder`:
 
    ```bash
-   ps -o pid,ppid,pgid,cmd -g "$(ps -o sid= -p <candidate pid>)"
+   ps -o pid,ppid,pgid,cmd -p <held pid>
+   ps -o pid,ppid,pgid,cmd -p <parent pid>
    ```
 
-   Result: One process of the candidate is the holder of the panel, and the
-   program of the panel is a child of that process.
+   Result: The parent process is `horizon --panel-holder`, and the program of
+   the panel is a child of that holder.
 
-2. Read the pid of the program of the panel, and keep it.
-
-   Result: The pid is the value of this task.
+2. Keep `<held pid>` as the value of this task.
 
 ### 6.2 K2 — Horizon ends and the program keeps running
 
-The first run of the fixture ends when its candidate ends. The fixture keeps the
-private home and the board of the state path. Step 6.2.2 starts the fixture again
-with `--reuse-state --resume-session` in that state path, so the second run shows
-the board of the first run.
+The first run of the fixture ends when the candidate ends. Because `--reuse-state`
+and `--saved-session` were set, the fixture keeps the private home, the settings
+store, and the saved session at `/var/tmp/hz-kept-1`.
 
-1. Quit Horizon with the close request of its window, as the close button of the
-   window manager sends it. Give the window the focus and send the close key of
-   the window manager of the fixture:
+1. Quit Horizon with the close request of its window. Focus the window and send
+   `alt+F4`:
 
    ```bash
    DISPLAY=<display> xdotool search --onlyvisible --name Horizon
@@ -113,55 +132,61 @@ the board of the first run.
    DISPLAY=<display> xdotool key --window <window id> alt+F4
    ```
 
-   The first command prints the window id. The `xdotool` of Ubuntu has no
-   `windowquit` command.
+   Do not use `xdotool windowclose`: it destroys the window instead of sending
+   a normal close request.
 
-   Do not use `xdotool windowclose`: it destroys the window, and the candidate
-   ends with an error of its window library instead of the path of this test.
+   Result: The candidate and the fixture end. The holder process and `<held pid>`
+   still run, and the `.sock` file stays in
+   `/var/tmp/hz-kept-1/home/.horizon/panel-holders`.
 
-   Result: The candidate and the fixture end. The holder process and the program
-   of the panel still run, and the socket of the holder is still in the folder
-   `panel-holders` of the private home. The log of the candidate has a `SIGTERM`
-   line only for the panels that are not agent panels.
-
-2. Start the fixture again in the same state path, without `--keep-agents`:
+2. Start the fixture again in the same state path to resume the saved session:
 
    ```bash
-   python3 scripts/device-smoke/serve.py --state /var/tmp/hz-kept-1 \
-     --reuse-state --resume-session --native-view
+   python3 scripts/device-smoke/serve.py \
+     --horizon target/debug/horizon \
+     --state /var/tmp/hz-kept-1 \
+     --saved-session --reuse-state \
+     --native-view
    ```
 
-   Result: Horizon opens the saved board, and the agent panel shows the text of
-   the program from before the quit.
+   Result: Horizon opens the saved session, and the `Kept Agent` panel shows the
+   `HELD_PID=<held pid>` text from before the quit.
 
-3. Compare the pid of the program of the panel with the pid of step 6.1.
+3. Check that `<held pid>` is still alive and is the program attached to the
+   panel:
 
-   Result: The pid is the same. The panel attached to the program of the earlier
-   run and did not start a new one.
+   ```bash
+   ps -o pid,ppid,cmd -p <held pid>
+   ```
 
-4. Type a command in the panel and read its answer.
+   Result: The PID is the same as in step 6.1. Horizon attached to the existing
+   holder and did not start a new program.
 
-   Result: The program answers, and the panel shows the answer.
+4. Type a line into the `Kept Agent` panel and press Enter.
+
+   Result: `cat` echoes the line back inside the panel.
 
 ### 6.3 K3 — A closed panel ends its program
 
-1. Close the agent panel with its menu item **Close**.
-2. Read the folder `panel-holders` of the private home of the fixture.
+1. Close the `Kept Agent` panel with its menu item **Close**.
+2. Check the folder `/var/tmp/hz-kept-1/home/.horizon/panel-holders`.
 
-   Result: The socket of the panel is gone.
+   Result: The `.sock` file of the panel is gone.
 
-3. Read the process tree of the candidate, as in step 6.1.
+3. Check `ps -p <held pid>`.
 
-   Result: The holder of the panel and the program of the panel are gone.
+   Result: Both the holder process and `<held pid>` are gone.
 
 ### 6.4 K4 — A restart of the panel starts a new program
 
-1. Open a new agent panel of the stand-in program.
-2. Read the pid of its program.
-3. Use **Restart** in the menu of the panel.
-4. Read the pid of its program again.
+1. Open a new local agent panel or start the fixture again with
+   `--panels /var/tmp/hz-kept-panels.json`.
+2. Read the `HELD_PID=<before>` line in the panel.
+3. Click **Restart** in the menu of the panel.
+4. Read the `HELD_PID=<after>` line in the panel.
 
-   Result: The pid changed, and the panel shows the output of the new program.
+   Result: `<after>` differs from `<before>`, `<before>` is gone, and the panel
+   shows the output of the new program.
 
 > **CAUTION:** A HOLDER OF A PANEL THAT THIS STEP LEAVES OPEN KEEPS RUNNING AFTER
 > HORIZON ENDS. DO STEP 8 BEFORE YOU END THE TASK.
@@ -171,16 +196,17 @@ the board of the first run.
 Do this task with a real agent program, a Horizon that installs its agent
 integrations, and a private Horizon home of this task.
 
-1. Open a Claude panel and send it one message. Read the folder
+1. Turn on **Keep agent programs running when Horizon restarts** in Settings,
+   open a Claude panel, and send it one message. Read the folder
    `runtime/agent-plugins` of the Horizon home.
 
-   Result: The folder holds one host folder, its `.lock` file and its `.held`
+   Result: The folder holds one host folder, its `.lock` file, and its `.held`
    file.
 
 2. Quit Horizon as in step 6.2.1, and read the folder again.
 
-   Result: The host folder and its files are there, because the holder of the
-   panel runs.
+   Result: The host folder and its files remain because the holder of the panel
+   still runs.
 
 3. Start Horizon again in the same session. Read the folder and the log.
 
@@ -198,29 +224,31 @@ integrations, and a private Horizon home of this task.
 
 6. Close the panel and quit Horizon. Read the folder again.
 
-   Result: The folder holds no host folder, because no holder runs.
+   Result: The folder holds no host folder because no holder runs.
 
 ## 7. Pass criteria
 
-- K1 proves that the program of a new agent panel is a child of a holder.
-- K2 proves the same pid and the same text after the quit.
+- K1 proves that the program of a local agent panel is a child of a holder.
+- K2 proves the same PID and the same text after the quit and restart.
 - K3 proves that a closed panel leaves no holder and no program.
-- K4 proves that a restart starts a new program.
+- K4 proves that a panel restart starts a new program and ends the old one.
 - K5 proves that the hooks and the tools of a real agent work after a restart.
-- No holder of the task is left after the cleanup.
+- No holder of the task is left after cleanup.
 
 ## 8. Cleanup
 
-1. Close every agent panel of the fixture, or quit the fixture and start it again
-   in the same state path without `--keep-agents`. The start ends the programs of
-   the holders that no panel shows.
+1. Close every agent panel of the fixture, or open **Settings > General >
+   Features**, turn off **Keep agent programs running when Horizon restarts**,
+   click **Save**, quit Horizon, and start the fixture once more in the same
+   state path so startup closes any unshown holders.
 
-   Result: The folder `panel-holders` holds no socket.
+   Result: `/var/tmp/hz-kept-1/home/.horizon/panel-holders` holds no `.sock`
+   file.
 
 2. Stop the fixture.
-3. Delete the state path.
+3. Delete `/var/tmp/hz-kept-1` and `/var/tmp/hz-kept-panels.json`.
 
-   Result: The private home and the evidence of the task are gone.
+   Result: The private home, panels file, and evidence of the task are gone.
 
 ## 9. Record of results
 
