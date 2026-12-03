@@ -1,11 +1,14 @@
 ---
-applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**"
 ---
 
 # Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
 
 The `horizon-core` sync configuration, runtime-state persistence, and subscriber
 modules (`crates/horizon-core/src/config/sync.rs`,
+`crates/horizon-core/src/config/sync/identity.rs`,
+`crates/horizon-core/src/config/sync/tokens.rs`,
+`crates/horizon-core/src/config/sync/view.rs`,
 `crates/horizon-core/src/runtime_state.rs`, `crates/horizon-core/src/sync.rs`,
 `crates/horizon-core/src/sync/browser.rs`,
 `crates/horizon-core/src/sync/cache.rs`,
