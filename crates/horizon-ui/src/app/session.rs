@@ -823,6 +823,7 @@ impl HorizonApp {
         };
         panel.set_session_binding(Some(binding));
         self.attention.mark_rebound_restart(panel_id);
+        self.panel_restarts.cancel(panel_id);
         self.queue_panel_restart(panel_id);
         true
     }

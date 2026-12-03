@@ -18,11 +18,17 @@ use horizon_core::{PanelId, PanelRestart, prepare_panel_restart};
 
 use super::HorizonApp;
 
+struct InFlightRestart {
+    generation: u64,
+    cancel: Arc<AtomicBool>,
+}
+
 /// Tracks panels currently waiting on the coordination worker to finish
 /// shutting down their previous process and spawning the replacement.
 #[derive(Default)]
 pub(in crate::app) struct PanelRestarts {
-    in_flight: HashMap<PanelId, Arc<AtomicBool>>,
+    next_generation: u64,
+    in_flight: HashMap<PanelId, InFlightRestart>,
 }
 
 impl PanelRestarts {
@@ -38,19 +44,49 @@ impl PanelRestarts {
         !self.in_flight.is_empty()
     }
 
-    /// Cancels an in-flight restart for a panel that was closed before its
-    /// worker job completed.
+    fn begin(&mut self, id: PanelId) -> (u64, Arc<AtomicBool>) {
+        self.next_generation = self.next_generation.wrapping_add(1);
+        let generation = self.next_generation;
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Some(previous) = self.in_flight.insert(
+            id,
+            InFlightRestart {
+                generation,
+                cancel: Arc::clone(&cancel),
+            },
+        ) {
+            previous.cancel.store(true, Ordering::Release);
+        }
+        (generation, cancel)
+    }
+
+    fn take_matching(&mut self, id: PanelId, generation: u64) -> bool {
+        if self
+            .in_flight
+            .get(&id)
+            .is_some_and(|entry| entry.generation == generation)
+        {
+            self.in_flight.remove(&id);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Cancels an in-flight restart for a panel that was closed or superseded
+    /// (for example by an explicit conversation rebind) before its worker job
+    /// completed.
     pub(in crate::app) fn cancel(&mut self, id: PanelId) {
-        if let Some(cancelled) = self.in_flight.remove(&id) {
-            cancelled.store(true, Ordering::Release);
+        if let Some(entry) = self.in_flight.remove(&id) {
+            entry.cancel.store(true, Ordering::Release);
         }
     }
 
     /// Cancels all in-flight restarts because the board was replaced or is
     /// shutting down.
     pub(in crate::app) fn clear(&mut self) {
-        for (_, cancelled) in self.in_flight.drain() {
-            cancelled.store(true, Ordering::Release);
+        for (_, entry) in self.in_flight.drain() {
+            entry.cancel.store(true, Ordering::Release);
         }
     }
 
@@ -75,14 +111,13 @@ impl HorizonApp {
         let _timing = crate::desktop_profile::operation("restart_panel");
         match self.board.begin_panel_restart_presynced(panel_id) {
             Ok(Some(request)) => {
-                let cancel = Arc::new(AtomicBool::new(false));
-                self.panel_restarts.in_flight.insert(panel_id, Arc::clone(&cancel));
+                let (generation, cancel) = self.panel_restarts.begin(panel_id);
                 self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
                 self.sync.invalidate_catalog();
                 self.browser_create_host.io.then(
                     move || prepare_panel_restart(request, &cancel),
                     move |app, restart| {
-                        app.apply_panel_restart(panel_id, restart);
+                        app.apply_panel_restart(panel_id, generation, restart);
                     },
                 );
             }
@@ -106,14 +141,14 @@ impl HorizonApp {
     }
 
     /// Swaps a completed background restart into its waiting panel. If the
-    /// panel was closed or the board was replaced while restart was in flight,
-    /// the returned [`PanelRestart`] is dropped and terminates any live process
-    /// off the UI thread.
-    fn apply_panel_restart(&mut self, id: PanelId, restart: Option<PanelRestart>) {
+    /// panel was closed, superseded by a rebound restart, or the board was
+    /// replaced while restart was in flight, the returned [`PanelRestart`] is
+    /// dropped and terminates any live process off the UI thread.
+    fn apply_panel_restart(&mut self, id: PanelId, generation: u64, restart: Option<PanelRestart>) {
         if self.browser_create_host.io.applying_stale() {
             return;
         }
-        if self.panel_restarts.in_flight.remove(&id).is_none() {
+        if !self.panel_restarts.take_matching(id, generation) {
             return;
         }
         let _timing = crate::desktop_profile::operation("restart_panel_apply");
@@ -546,6 +581,119 @@ mod tests {
         let lines = wait_for_line_count(&launches, 2, Duration::from_secs(5));
         assert_ne!(lines[0], lines[1]);
 
+        end_board_programs(&mut app);
+    }
+
+    #[test]
+    fn rebind_while_restart_in_flight_supersedes_old_restart_and_resumes_new_session() {
+        let (temp, mut app) = test_app();
+        let workspace = app.board.ensure_workspace();
+        let launches = temp.path().join("rebind-in-flight.log");
+        let s_old = "00000000-0000-0000-0000-000000000601";
+        let s_new = "00000000-0000-0000-0000-000000000602";
+
+        let panel_id = app
+            .create_panel_with_options(
+                PanelOptions {
+                    name: Some("Rebind Agent".into()),
+                    kind: PanelKind::Codex,
+                    command: Some("/bin/sh".into()),
+                    args: vec![
+                        "-c".into(),
+                        format!(
+                            "printf '%s|%s\\n' \"$$\" \"$*\" >> '{}'; exec sleep 60",
+                            launches.display()
+                        ),
+                        "sh".into(),
+                    ],
+                    cwd: Some(temp.path().to_path_buf()),
+                    resume: PanelResume::Session {
+                        session_id: s_old.into(),
+                    },
+                    session_binding: Some(AgentSessionBinding::new(
+                        PanelKind::Codex,
+                        s_old.into(),
+                        Some(temp.path().display().to_string()),
+                        None,
+                        Some(1),
+                    )),
+                    ..PanelOptions::default()
+                },
+                workspace,
+            )
+            .expect("panel");
+        app.settle_panel_starts();
+        let initial_lines = wait_for_line_count(&launches, 1, Duration::from_secs(5));
+        assert!(
+            initial_lines[0].contains(s_old),
+            "initial launch should use s_old: {:?}",
+            initial_lines[0]
+        );
+        #[cfg(target_os = "linux")]
+        let initial_pid: u32 = initial_lines[0]
+            .split('|')
+            .next()
+            .expect("initial pid")
+            .parse()
+            .expect("numeric pid");
+
+        // Hold the coordination worker so the first restart remains in flight.
+        let (release, released) = channel::<()>();
+        app.browser_create_host.io.write(move || {
+            let _ = released.recv();
+        });
+
+        app.finish_panel_restart(panel_id);
+        assert_eq!(app.panel_restarts.in_flight_count(), 1);
+
+        // Rebind to s_new while the old restart is still in flight.
+        assert!(app.rebind_and_restart_panel_session(
+            panel_id,
+            AgentSessionBinding::new(
+                PanelKind::Codex,
+                s_new.into(),
+                Some(temp.path().display().to_string()),
+                None,
+                Some(2),
+            ),
+        ));
+        assert_eq!(app.panels_to_restart, vec![panel_id]);
+
+        let ctx = egui::Context::default();
+        app.apply_panel_transitions(&ctx);
+        assert!(
+            !app.attention.take_rebound_restart(panel_id),
+            "rebound flag must be consumed"
+        );
+        assert_eq!(app.panel_restarts.in_flight_count(), 1);
+
+        release.send(()).expect("release worker");
+        app.settle_panel_restarts();
+        assert_eq!(app.panel_restarts.in_flight_count(), 0);
+
+        let lines = wait_for_line_count(&launches, 2, Duration::from_secs(5));
+        assert_eq!(lines.len(), 2, "cancelled old restart must not spawn s_old again");
+        assert!(
+            lines[1].contains(s_new),
+            "superseding restart should launch s_new, got {:?}",
+            lines[1]
+        );
+        assert_eq!(app.board.panel(panel_id).expect("panel").session_id(), Some(s_new));
+        assert!(!app.board.panel(panel_id).expect("panel").is_starting());
+
+        #[cfg(target_os = "linux")]
+        {
+            wait_for_process_exit(initial_pid, Duration::from_secs(5));
+            let new_pid: u32 = lines[1]
+                .split('|')
+                .next()
+                .expect("new pid")
+                .parse()
+                .expect("numeric pid");
+            end_board_programs(&mut app);
+            wait_for_process_exit(new_pid, Duration::from_secs(5));
+        }
+        #[cfg(not(target_os = "linux"))]
         end_board_programs(&mut app);
     }
 }
