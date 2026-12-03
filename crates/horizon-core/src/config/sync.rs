@@ -38,7 +38,7 @@ impl SyncRole {
 #[serde(default)]
 pub struct SyncConfig {
     pub enabled: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "Clone::clone")]
     pub guided_setup: bool,
     #[serde(default, skip_serializing_if = "SyncMode::is_off")]
     pub mode: SyncMode,
@@ -63,7 +63,7 @@ impl Default for SyncConfig {
         let (enabled, role, publish_local, subscribe_remote) = (true, SyncRole::Full, true, true);
         Self {
             enabled,
-            guided_setup: false,
+            guided_setup: true,
             mode: SyncMode::Off,
             hub_url,
             node_id,

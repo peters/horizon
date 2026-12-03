@@ -63,10 +63,10 @@ persistence.
 
 ## 6. Tasks
 
-### 6.1 AWAY-BASE — Default flag-off baseline (`guided_setup = false`)
+### 6.1 AWAY-BASE — Opt-out baseline (`HORIZON_SYNC_GUIDED_SETUP=0`)
 
 1. Launch `target/debug/horizon --ephemeral --config "$BASE_HOME/config.yaml"`
-   on the isolated desktop without `HORIZON_SYNC_GUIDED_SETUP` and click
+   on the isolated desktop with `HORIZON_SYNC_GUIDED_SETUP=0` and click
    **Sync**.
 
    Result: The existing separate-hub popover opens unchanged, with no `A1` or
@@ -75,7 +75,8 @@ persistence.
 ### 6.2 AWAY-A1-A3-VISUAL — Isolated desktop visual check (`A1`, `A2`, `A3`)
 
 1. Launch `target/debug/horizon --ephemeral --config "$GUIDED_HOME/config.yaml"`
-   on the isolated desktop with `HORIZON_SYNC_GUIDED_SETUP=1`.
+   on the isolated desktop with default settings (no `HORIZON_SYNC_GUIDED_SETUP`
+   override).
 
    Result: Horizon opens with **Sync** in the toolbar and creates no `sync-*`
    files.
@@ -142,15 +143,14 @@ persistence.
 ### 6.4 AWAY-PERSIST — Manual relaunch persistence check
 
 1. After pairing one or more homes on the isolated desktop (using a persistent
-   private `HORIZON_HOME` without `--ephemeral` and with
-   `HORIZON_SYNC_GUIDED_SETUP=1`), close the Horizon window normally.
+   private `HORIZON_HOME` without `--ephemeral`), close the Horizon window
+   normally.
 
    Result: `<HORIZON_HOME>/sync-home-token-<home_id>` (`0600`) and
    `<HORIZON_HOME>/sync-cache-<device_id>-<home_id>.sqlite` remain on disk for
    each saved home, and no `sync-bearer-token` file exists.
 
-2. Launch `target/debug/horizon` again against the same private `HORIZON_HOME`
-   with `HORIZON_SYNC_GUIDED_SETUP=1`.
+2. Launch `target/debug/horizon` again against the same private `HORIZON_HOME`.
 
    Result: Horizon loads `sync.mode = away` and the active saved home from
    `settings.sqlite`, reconnects automatically with the saved per-home token

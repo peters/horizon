@@ -48,7 +48,7 @@ work in progress.
 | Not built | Horizon has no function for this requirement. |
 | Not tested | The function exists, but no check ran. |
 
-The statuses below are from `main` at `1d8ef765a` and this change, 2026-12-03.
+The statuses below are from `main` at `4f3ad8dee` and this change, 2026-12-03.
 
 ## Check values
 
@@ -57,6 +57,7 @@ The statuses below are from `main` at `1d8ef765a` and this change, 2026-12-03.
 | `RIG-nn` | A task of [the sync contract procedure](../testing/procedures/sync-contract.md). |
 | `CTRL-nn` | A task of [the Device Sync control states procedure](../testing/procedures/sync-control-states.md). |
 | `AWAY-*` | A task of [the Device Sync away screens procedure](../testing/procedures/sync-away-screens.md). |
+| `SETUP-nn` | A task of [the Device Sync guided setup procedure](../testing/procedures/device-sync-setup.md). |
 | Real | A comparison of a real home board with the catalog that the hub serves. |
 | Setup | Seen one time while the test setup was made. No repeatable check exists. |
 | None | No check exists. The change that builds the function adds one. |
@@ -139,17 +140,17 @@ The statuses below are from `main` at `1d8ef765a` and this change, 2026-12-03.
 
 | ID | Requirement | Check | Status |
 |---|---|---|---|
-| SYNC-43 | A person makes a computer the home in **Device Sync** with one action. No separate hub program is necessary. | None | Not built |
-| SYNC-44 | The home shows a pairing code of eight characters. The code pairs one device and stops after 10 minutes. | None | Not built |
-| SYNC-45 | The role of a device is set on the home when the code is made. | None | Not built |
-| SYNC-46 | The home shows each paired device with its name, role and online state. **Revoke** disconnects a device at once. | None | Not built |
+| SYNC-43 | A person makes a computer the home in **Device Sync** with one action. No separate hub program is necessary. | [`SETUP-01`, `SETUP-02`](../testing/procedures/device-sync-setup.md) | Pass |
+| SYNC-44 | The home shows a pairing code of eight characters. The code pairs one device and stops after 10 minutes. | [`SETUP-02`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
+| SYNC-45 | The role of a device is set on the home when the code is made. | [`SETUP-03`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
+| SYNC-46 | The home shows each paired device with its name, role and online state. **Revoke** disconnects a device at once. | [`SETUP-05`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
 | SYNC-47 | An away device pairs with a home and a pairing code, or with one pairing link. It needs no URL, node ID or device ID. | [`AWAY-A1-A3-VISUAL`, `AWAY-AUTO`](../testing/procedures/sync-away-screens.md) | Pass |
 | SYNC-48 | An away device shows each home that it finds on the tailnet. | [`AWAY-A1-A3-VISUAL`, `AWAY-AUTO`](../testing/procedures/sync-away-screens.md) | Pass |
 | SYNC-49 | An away device keeps more than one home and shows the board of one home at a time. | [`AWAY-A1-A3-VISUAL`, `AWAY-AUTO`, `AWAY-PERSIST`](../testing/procedures/sync-away-screens.md) | Pass |
 | SYNC-50 | The toolbar control and the popover show a different state for a refused code, a removed device, a home that is not reachable and a home that is offline. | [`CTRL-01`..`CTRL-07`](../testing/procedures/sync-control-states.md) | Pass |
-| SYNC-51 | `horizon home` runs a home on a computer with no display. Its subcommands make a code, list the devices, revoke a device and stop the home. | None | Not built |
-| SYNC-52 | The home listens only on the loopback address and on the tailnet address of the computer. | None | Not built |
-| SYNC-53 | A setup with a separate hub continues to work after the update. | None | Not built |
+| SYNC-51 | `horizon home` runs a home on a computer with no display. Its subcommands make a code, list the devices, revoke a device and stop the home. | [`SETUP-04`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
+| SYNC-52 | The home listens only on the loopback address and on the tailnet address of the computer. | [`SETUP-02`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
+| SYNC-53 | A setup with a separate hub continues to work after the update. | [`SETUP-06`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
 
 ## Out of scope
 

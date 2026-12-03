@@ -193,7 +193,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `SyncMirrorHandle` for PTY-less remote mirror terminals that converge from
   `PanelMirrorState` and forward `RawBytes` input through a registered sink.
 - `config/sync.rs` owns `SyncConfig` (default `enabled: true`,
-  `guided_setup: false`, and `mode: SyncMode::Off` with empty `hub_url`,
+  `guided_setup: true`, and `mode: SyncMode::Off` with empty `hub_url`,
   overridable through `HORIZON_SYNC_V2`, `HORIZON_SYNC_ENABLED`, or
   `HORIZON_SYNC_GUIDED_SETUP`), `SyncRole`, fingerprint hashing, and URL and
   identifier checks. `config/sync/homes.rs` owns
