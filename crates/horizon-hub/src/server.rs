@@ -13,6 +13,10 @@ use horizon_sync_protocol::{
 
 use crate::auth::AuthRateLimiter;
 use crate::browser::{BrowserFrameCache, prune_browser_state};
+use crate::panel_file::{
+    PanelFileRelayState, on_device_revoked, on_node_disconnect as on_panel_file_node_disconnect,
+    sweep_expired_panel_files,
+};
 use crate::session::{SessionSlot, ensure_cursor, run_socket};
 use crate::store::{PanelHead, sql_i64};
 use crate::{HubConfig, HubDeviceStatus, HubStore, IssuedPairingCode, MAX_CONCURRENT_SESSIONS, Result, unix_now_ms};
@@ -34,6 +38,7 @@ pub(crate) struct HubState {
     pub(crate) staged_screens: HashMap<(String, String), ScreenSnapshot>,
     pub(crate) browser_frames: BrowserFrameCache,
     pub(crate) browser_demands: HashMap<(String, String), BrowserWatchDemand>,
+    pub(crate) panel_files: PanelFileRelayState,
 }
 
 pub(crate) struct SharedHub {
@@ -303,6 +308,7 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
         staged_screens: HashMap::new(),
         browser_frames: BrowserFrameCache::default(),
         browser_demands: HashMap::new(),
+        panel_files: PanelFileRelayState::default(),
     }));
     let mut worker_joins = Vec::with_capacity(2);
     let (tick_hub, tick_stop, tick_cv, interval) = (
@@ -509,15 +515,26 @@ fn bind_hub_listeners(config: &HubConfig) -> Result<(Vec<TcpListener>, Vec<Socke
 }
 
 fn disconnect_revoked_slots(st: &mut HubState, mut is_revoked: impl FnMut(&str) -> bool) {
+    let mut revoked_ids = Vec::new();
+    let mut revoked_nodes = Vec::new();
     for (&cid, slot) in &st.sessions {
         if is_revoked(&slot.device_id) {
             slot.disconnect.store(true, Ordering::Release);
+            revoked_ids.push(slot.device_id.clone());
             if let Some(nid) = &slot.node_id
                 && st.active_node_conn.get(nid) == Some(&cid)
             {
                 st.active_node_conn.remove(nid);
+                revoked_nodes.push(nid.clone());
             }
         }
+    }
+    for dev_id in revoked_ids {
+        on_device_revoked(st, &dev_id);
+    }
+    // The session cleanup later skips these nodes, because they are no longer active.
+    for nid in revoked_nodes {
+        on_panel_file_node_disconnect(st, &nid);
     }
 }
 
@@ -561,6 +578,7 @@ pub(crate) fn flush_and_distribute(st: &mut HubState, now_ms: u64) -> Result {
     for expired in st.store.sweep_expired_inputs(now_ms)? {
         deliver_status_to_device(st, &expired);
     }
+    sweep_expired_panel_files(st, Instant::now());
     Ok(())
 }
 

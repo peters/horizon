@@ -5,6 +5,7 @@ mod home;
 pub(crate) mod pairing_link;
 mod pairing_qr;
 mod panel_file;
+mod panel_file_client;
 mod publisher;
 mod subscriber;
 
@@ -41,6 +42,7 @@ pub use self::pairing_link::{
 };
 pub use self::pairing_qr::{PAIRING_QR_QUIET_ZONE_MODULES, PairingQrError, PairingQrMatrix};
 pub use self::panel_file::PanelFilePolicy;
+pub use self::panel_file_client::{FetchedPanelFile, PanelFileFetchError, PanelFileFetchHandle};
 pub use self::subscriber::SyncSubscriber;
 pub use crate::config::{MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normalize_home_ws_url};
 pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
@@ -708,6 +710,7 @@ pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, out: &
         CAPABILITY_BOARD_ACTIONS_V1.into(),
         CAPABILITY_BROWSER_FRAMES_V1.into(),
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
+        CAPABILITY_PANEL_FILE_FETCH_V1.into(),
     ];
     send_payload(&mut ws, EnvelopePayload::Hello(h))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, cfg.role)?;

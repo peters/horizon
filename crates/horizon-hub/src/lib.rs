@@ -13,6 +13,7 @@
 
 mod auth;
 mod browser;
+mod panel_file;
 mod probe;
 mod queue;
 mod server;
@@ -50,6 +51,9 @@ pub const MAX_CONCURRENT_SESSIONS: usize = 64;
 pub const MAX_HUB_INPUT_TTL_MS: u32 = DEFAULT_INPUT_TTL_MS;
 pub const AUTH_RATE_WINDOW_MS: u64 = 10_000;
 pub const MAX_AUTH_FAILURES_PER_WINDOW: usize = 20;
+pub const DEFAULT_PANEL_FILE_TIMEOUT_MS: u64 = 30_000;
+pub const DEFAULT_PANEL_FILE_RATE_WINDOW_MS: u64 = 60_000;
+pub const DEFAULT_PANEL_FILE_MAX_REQUESTS_PER_WINDOW: usize = 20;
 
 pub const PAIRING_CODE_HEADER: &str = "X-Horizon-Pairing-Code";
 pub const DEVICE_ID_HEADER: &str = "X-Horizon-Device-Id";
@@ -91,6 +95,9 @@ pub struct HubConfig {
     pub hello_timeout: Duration,
     pub flush_interval: Duration,
     pub retention: RetentionPolicy,
+    pub panel_file_timeout: Duration,
+    pub panel_file_rate_window: Duration,
+    pub panel_file_max_requests_per_window: usize,
 }
 
 impl HubConfig {
@@ -106,6 +113,9 @@ impl HubConfig {
             hello_timeout: Duration::from_millis(HELLO_TIMEOUT_MS),
             flush_interval: Duration::from_millis(DEFAULT_FLUSH_INTERVAL_MS),
             retention: RetentionPolicy::default(),
+            panel_file_timeout: Duration::from_millis(DEFAULT_PANEL_FILE_TIMEOUT_MS),
+            panel_file_rate_window: Duration::from_millis(DEFAULT_PANEL_FILE_RATE_WINDOW_MS),
+            panel_file_max_requests_per_window: DEFAULT_PANEL_FILE_MAX_REQUESTS_PER_WINDOW,
         }
     }
 
@@ -135,7 +145,13 @@ impl HubConfig {
     /// # Errors
     /// Returns [`HubError::Config`] if timing intervals are zero or `silence_timeout <= ping_interval`.
     pub fn validate(&self) -> Result {
-        if self.ping_interval.is_zero() || self.hello_timeout.is_zero() || self.flush_interval.is_zero() {
+        if self.ping_interval.is_zero()
+            || self.hello_timeout.is_zero()
+            || self.flush_interval.is_zero()
+            || self.panel_file_timeout.is_zero()
+            || self.panel_file_rate_window.is_zero()
+            || self.panel_file_max_requests_per_window == 0
+        {
             return Err(HubError::Config("hub intervals must be non-zero".into()));
         }
         (self.silence_timeout > self.ping_interval)

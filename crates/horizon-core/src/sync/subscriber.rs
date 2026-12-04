@@ -8,19 +8,22 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     Attention, BROWSER_ACTION_MAX_TTL_MS, BoardSummary, BrowserFrame, BrowserFrameAck, BrowserWatch,
-    BrowserWatchTarget, CAPABILITY_NODE_PUBLISH_GRANT_V1, ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS,
-    DeviceRole, EnvelopePayload, InputOutcome, MAX_BROWSER_FPS, MAX_BROWSER_QUALITY, MAX_BROWSER_VIEWPORT_HEIGHT,
-    MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MAX_PENDING_INPUTS_PER_DEVICE, MAX_SCROLLBACK_PAGE_LIMIT,
-    MAX_SUBSCRIBED_PANELS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT,
-    MIN_BROWSER_VIEWPORT_WIDTH, PanelMirrorState, PanelRef, PanelSyncRequest, Ping, Pong, ProtocolValidationError,
-    RetentionPolicy, ScrollbackPageRequest, SetSubscription, decode_and_sanitize_envelope, is_input_expired,
-    validate_sync_id,
+    BrowserWatchTarget, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1, ClientInput,
+    ClientInputPayload, DEFAULT_INPUT_TTL_MS, DeviceRole, EnvelopePayload, InputOutcome, MAX_BROWSER_FPS,
+    MAX_BROWSER_QUALITY, MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS,
+    MAX_PENDING_INPUTS_PER_DEVICE, MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS, MIN_BROWSER_FPS,
+    MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, PanelFileChunk, PanelMirrorState,
+    PanelRef, PanelSyncRequest, Ping, Pong, ProtocolValidationError, RetentionPolicy, ScrollbackPageRequest,
+    SetSubscription, decode_and_sanitize_envelope, is_input_expired, validate_panel_file_path, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 use zeroize::Zeroizing;
 
 use super::browser::{SyncBrowserMirrorHandle, WeakBrowserMirrorHandle, decode_browser_frame_rgb};
 use super::cache::{DismissedOp, MAX_DISMISSED_PANELS, prepare_input};
+use super::panel_file_client::{
+    DEFAULT_CLIENT_PANEL_FILE_TIMEOUT, PanelFileFetchError, PanelFileFetchHandle, SubscriberFileFetchState,
+};
 use super::{
     PubResult, SyncConnectionFailure, SyncError, SyncInputRecord, SyncMirrorHandle, SyncPromptAction,
     SyncSubscriberAuth, SyncSubscriberCache, SyncSubscriberConfig, classify_protocol_error,
@@ -48,6 +51,8 @@ struct SubscriberMem {
     last_failure: Option<SyncConnectionFailure>,
     retry_requested: bool,
     node_publish_grant: Option<bool>,
+    panel_file_fetch_capable: bool,
+    panel_file: SubscriberFileFetchState,
     mirrors: HashMap<PanelKey, PanelMirrorState>,
     attached: HashMap<PanelKey, Vec<WeakMirrorHandle>>,
     browser_mirrors: HashMap<PanelKey, Vec<WeakBrowserMirrorHandle>>,
@@ -132,6 +137,45 @@ impl SyncSubscriber {
     #[must_use]
     pub fn has_node_publish_grant(&self) -> Option<bool> {
         self.0.lock().node_publish_grant
+    }
+    #[must_use]
+    pub fn supports_panel_file_fetch(&self) -> bool {
+        let st = self.0.lock();
+        st.core.0 && st.panel_file_fetch_capable
+    }
+
+    /// Request an allowed image or PDF file named in a home panel's output.
+    ///
+    /// Never blocks the UI thread and never sends a request to a home that did not declare
+    /// [`CAPABILITY_PANEL_FILE_FETCH_V1`] in `Welcome`.
+    ///
+    /// # Errors
+    /// Returns [`PanelFileFetchError`] if offline, unsupported, role-denied, invalid, or busy.
+    pub fn request_panel_file(
+        &self,
+        node_id: &str,
+        panel_id: &str,
+        path: &str,
+    ) -> Result<PanelFileFetchHandle, PanelFileFetchError> {
+        validate_sync_id(node_id, "node_id").map_err(|e| PanelFileFetchError::InvalidRequest(e.to_string()))?;
+        validate_sync_id(panel_id, "panel_id").map_err(|e| PanelFileFetchError::InvalidRequest(e.to_string()))?;
+        validate_panel_file_path(path).map_err(|e| PanelFileFetchError::InvalidRequest(e.to_string()))?;
+        let mut st = self.0.lock();
+        if !st.core.0 {
+            return Err(PanelFileFetchError::Offline);
+        }
+        if !st.panel_file_fetch_capable {
+            return Err(PanelFileFetchError::Unsupported);
+        }
+        let eff_role = st.granted_role.unwrap_or(self.0.0.1);
+        if eff_role != DeviceRole::Full {
+            return Err(PanelFileFetchError::RoleDenied);
+        }
+        let handle = st
+            .panel_file
+            .start_request(node_id, panel_id, path, DEFAULT_CLIENT_PANEL_FILE_TIMEOUT)?;
+        self.0.wake(st);
+        Ok(handle)
     }
     #[must_use]
     pub fn redeemed_bearer_token(&self) -> Option<Zeroizing<String>> {
@@ -452,12 +496,16 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                             .capabilities
                             .iter()
                             .any(|c| c == CAPABILITY_NODE_PUBLISH_GRANT_V1);
+                        let has_panel_file_fetch =
+                            welcome.capabilities.iter().any(|c| c == CAPABILITY_PANEL_FILE_FETCH_V1);
                         let granted_role = DeviceRole::try_from(welcome.role)
                             .ok()
                             .filter(|&r| r != DeviceRole::Unspecified);
                         let hs = {
                             let mut m = shared.lock();
                             m.granted_role = granted_role;
+                            m.panel_file_fetch_capable = has_panel_file_fetch;
+                            m.panel_file.fail_all(PanelFileFetchError::Disconnected);
                             (
                                 m.core.0,
                                 m.core.1,
@@ -508,7 +556,12 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                         m.last_error = Some(err.to_string());
                     }
                 }
-                shared.lock().core.0 = false;
+                {
+                    let mut m = shared.lock();
+                    m.core.0 = false;
+                    m.panel_file_fetch_capable = false;
+                    m.panel_file.fail_all(PanelFileFetchError::Disconnected);
+                }
                 let _ = ws.close(None);
                 if !shared.2.load(Ordering::Acquire) && connected_at.elapsed() >= cfg.reconnect_min {
                     delay = cfg.reconnect_min;
@@ -571,14 +624,16 @@ fn wait_reconnect(
 }
 
 fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> bool {
-    let (sub_opt, br_watch_opt, due, pages) = {
+    let (sub_opt, br_watch_opt, due, pages, file_req) = {
         let mut m = ctx.2.lock();
+        m.panel_file.sweep_timeout(Instant::now());
         let sub = std::mem::take(&mut m.dirty.0).then(|| build_subscription(&m, ctx.3.0));
         let br_watch = std::mem::take(&mut m.dirty.2).then(|| BrowserWatch {
             targets: m.browser_watches.clone(),
         });
         let due = std::mem::take(&mut m.dirty.1) || sw.elapsed() >= Duration::from_millis(80);
-        (sub, br_watch, due, m.pages.1.drain(..).collect::<Vec<_>>())
+        let file_req = m.panel_file.take_outbound_request();
+        (sub, br_watch, due, m.pages.1.drain(..).collect::<Vec<_>>(), file_req)
     };
     let r_st = flush_staged(ctx.1, ctx.2, false);
     let Ok(persisted) = r_st else { return false };
@@ -586,6 +641,9 @@ fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> bool {
         return false;
     }
     if br_watch_opt.is_some_and(|w| send_payload(ctx.0, EnvelopePayload::BrowserWatch(w)).is_err()) {
+        return false;
+    }
+    if file_req.is_some_and(|req| send_payload(ctx.0, EnvelopePayload::PanelFileRequest(req)).is_err()) {
         return false;
     }
     if due || persisted {
@@ -620,6 +678,7 @@ fn read_inbound(ctx: &mut SubRun<'_>, rx: &mut Instant) -> bool {
                     Some(EnvelopePayload::InputAck(a)) => ctx.1.apply_input_ack(&a).is_ok() && sync_view(ctx.1, ctx.2),
                     Some(EnvelopePayload::InputStatus(s)) => ctx.1.apply_status(&s).is_ok() && sync_view(ctx.1, ctx.2),
                     Some(EnvelopePayload::BrowserFrame(frame)) => apply_browser_frame(ctx, &frame),
+                    Some(EnvelopePayload::PanelFileChunk(chunk)) => apply_panel_file_chunk(ctx, &chunk),
                     Some(EnvelopePayload::Error(err)) => {
                         let mut m = ctx.2.lock();
                         m.last_failure = Some(classify_protocol_error(&err.code, &err.message));
@@ -750,6 +809,11 @@ fn apply_browser_frame(ctx: &mut SubRun<'_>, frame: &BrowserFrame) -> bool {
         }),
     )
     .is_ok()
+}
+
+fn apply_panel_file_chunk(ctx: &mut SubRun<'_>, chunk: &PanelFileChunk) -> bool {
+    let ack = ctx.2.lock().panel_file.on_chunk(chunk);
+    ack.is_none_or(|a| send_payload(ctx.0, EnvelopePayload::PanelFileChunkAck(a)).is_ok())
 }
 
 fn live_browser_handles(slot: &mut Vec<WeakBrowserMirrorHandle>) -> Vec<SyncBrowserMirrorHandle> {
