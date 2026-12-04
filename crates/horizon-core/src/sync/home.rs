@@ -84,6 +84,7 @@ pub struct SyncHomeConfig {
     pub poll_interval: Duration,
     pub reconnect_min: Duration,
     pub reconnect_max: Duration,
+    pub allow_panel_file_fetch: bool,
 }
 
 impl SyncHomeConfig {
@@ -106,7 +107,14 @@ impl SyncHomeConfig {
             poll_interval: Duration::from_millis(40),
             reconnect_min: Duration::from_millis(200),
             reconnect_max: Duration::from_secs(5),
+            allow_panel_file_fetch: false,
         }
+    }
+
+    #[must_use]
+    pub const fn with_allow_panel_file_fetch(mut self, enabled: bool) -> Self {
+        self.allow_panel_file_fetch = enabled;
+        self
     }
 
     #[must_use]
@@ -194,6 +202,7 @@ impl SyncHomeService {
         pub_cfg.reconnect_min = cfg.reconnect_min;
         pub_cfg.reconnect_max = cfg.reconnect_max;
         pub_cfg.stop_on_identity_mismatch = true;
+        pub_cfg.allow_panel_file_fetch = cfg.allow_panel_file_fetch;
         let publisher = SyncPublisher::start(pub_cfg)?;
         Ok(Self {
             hub,
@@ -292,6 +301,17 @@ impl SyncHomeService {
     #[must_use]
     pub fn node_id(&self) -> &str {
         &self.node_id
+    }
+
+    #[must_use]
+    pub fn allow_panel_file_fetch(&self) -> bool {
+        !self.stopped && self.publisher.allow_panel_file_fetch()
+    }
+
+    pub fn set_allow_panel_file_fetch(&self, enabled: bool) {
+        if !self.stopped {
+            self.publisher.set_allow_panel_file_fetch(enabled);
+        }
     }
 
     /// Create a fresh 10-minute single-use pairing code for `role`, cancelling any unredeemed code (`SYNC-45`).

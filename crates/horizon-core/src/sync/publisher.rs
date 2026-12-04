@@ -7,13 +7,15 @@ use horizon_sync_protocol::{
     Attention, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputOutcome, InputStatus,
     MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES,
     MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary,
-    NodePublish, PanelKind, PanelSummary, PanelSyncCursor, Ping, Pong, PromptDecision, Welcome, WorkspaceSummary,
-    decode_and_sanitize_envelope, effective_client_input_ttl_ms, evaluate_node_input, sanitize_label,
-    sanitize_path_display, validate_machine_name, validate_machine_session, validate_sync_id,
+    NodePublish, PanelFileChunkAck, PanelFileRequest, PanelKind, PanelSummary, PanelSyncCursor, Ping, Pong,
+    PromptDecision, Welcome, WorkspaceSummary, decode_and_sanitize_envelope, effective_client_input_ttl_ms,
+    evaluate_node_input, sanitize_label, sanitize_path_display, validate_machine_name, validate_machine_session,
+    validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
 use super::browser::BrowserFrameExporter;
+use super::panel_file::PanelFileNodeService;
 use super::{
     MAX_INBOUND_BOARD_ACTIONS, PublisherSlot, SyncActivePrompt, SyncInboundBoardAction, SyncNodeCatalog,
     SyncPanelRegistration, SyncPublisherConfig, connect_node_ws, next_backoff_delay, send_payload,
@@ -49,6 +51,7 @@ struct PublisherRuntime {
     last_sig: Option<(Vec<WorkspaceSummary>, Vec<PanelSummary>, Vec<MachineSummary>)>,
     panels: HashMap<String, PanelTrack>,
     browser_exporter: BrowserFrameExporter,
+    panel_files: PanelFileNodeService,
     hub_epochs: HashMap<String, u64>,
     recent_inputs: VecDeque<(String, u64, InputStatus)>,
     in_flight_board_actions: HashSet<(String, u64)>,
@@ -59,6 +62,7 @@ impl PublisherRuntime {
         let store_changed = self.store_id.as_deref().is_some_and(|prev| prev != welcome.store_id);
         (self.store_id, self.last_sig, self.initial_synced) = (Some(welcome.store_id.clone()), None, false);
         self.browser_exporter.reset();
+        self.panel_files.clear();
         if store_changed {
             (self.catalog_rev, self.hub_epochs, self.recent_inputs) = (None, HashMap::new(), VecDeque::new());
             self.in_flight_board_actions.clear();
@@ -166,6 +170,9 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &PublisherSl
     let fold = cfg.node_id.bytes().fold(0u64, |a, b| a.rotate_left(5) ^ u64::from(b));
     let (mut delay, mut rng) = (cfg.reconnect_min, (now_ms() ^ fold) | 1);
     let mut rt = PublisherRuntime::default();
+    if let Some(policy) = &cfg.panel_file_policy {
+        rt.panel_files = PanelFileNodeService::new(policy.clone());
+    }
 
     while !slot.is_stopped() {
         let known = rt.store_id.clone().unwrap_or_default();
@@ -235,6 +242,7 @@ fn run_session(ws: &mut Ws, cfg: &SyncPublisherConfig, slot: &PublisherSlot, rt:
         if !ctx.read_inbound_step(&mut last_rx) {
             return;
         }
+        ctx.rt.panel_files.sweep_expired(Instant::now());
         if !ctx.flush_board_action_results() {
             return;
         }
@@ -350,6 +358,8 @@ impl SessionCtx<'_> {
                             true
                         }
                         Some(EnvelopePayload::ClientInput(inp)) => self.handle_client_input(inp),
+                        Some(EnvelopePayload::PanelFileRequest(req)) => self.handle_panel_file_request(&req),
+                        Some(EnvelopePayload::PanelFileChunkAck(ack)) => self.handle_panel_file_chunk_ack(&ack),
                         Some(EnvelopePayload::Error(err)) => {
                             let is_mismatch = err.code == "identity_mismatch";
                             self.slot.set_error(Some(format!("{}: {}", err.code, err.message)));
@@ -485,6 +495,36 @@ impl SessionCtx<'_> {
         (status.device_id, status.input_seq, status.outcome) = (inp.device_id.clone(), inp.input_seq, outcome as i32);
         self.record_recent_input(inp.device_id, inp.input_seq, status.clone());
         send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_ok()
+    }
+
+    fn handle_panel_file_request(&mut self, req: &PanelFileRequest) -> bool {
+        if req.node_id != self.cfg.node_id {
+            return true;
+        }
+        let allow_enabled = self.slot.allow_panel_file_fetch();
+        let panel_has_path = if allow_enabled {
+            let term = self
+                .slot
+                .catalog_lock()
+                .as_ref()
+                .and_then(|cat| cat.panels.iter().find(|p| p.summary.panel_id == req.panel_id))
+                .and_then(|p| p.terminal.clone());
+            term.is_some_and(|t| t.contains_output_text(&req.path))
+        } else {
+            false
+        };
+        let chunk = self.rt.panel_files.handle_request(req, allow_enabled, panel_has_path);
+        send_payload(self.ws, EnvelopePayload::PanelFileChunk(chunk)).is_ok()
+    }
+
+    fn handle_panel_file_chunk_ack(&mut self, ack: &PanelFileChunkAck) -> bool {
+        if ack.node_id != self.cfg.node_id {
+            return true;
+        }
+        if let Some(chunk) = self.rt.panel_files.handle_ack(ack) {
+            return send_payload(self.ws, EnvelopePayload::PanelFileChunk(chunk)).is_ok();
+        }
+        true
     }
 }
 

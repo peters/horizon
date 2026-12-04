@@ -87,11 +87,33 @@ scan starts.
 (`~/Library/LaunchAgents/io.horizon.home[.<hash>].plist`) on macOS (`SYNC-51`).
 `horizon home stop` stops the service and removes its unit file cleanly.
 
+### 7. Opt-in panel file fetch with home-side checks
+
+An away device with the **Full access** role can fetch a PNG, JPEG, GIF, WebP,
+or PDF file of at most `20 MiB` that an agent named in a panel's output
+(`SYNC-54`–`SYNC-57`). The capability `panel-file-fetch-v1` is declared in
+`Hello` and `Welcome`, so older peers keep working and an away device sends no
+request to a home that does not declare it. The setting
+`sync.allow_panel_file_fetch` defaults to `false` for new and existing homes and
+is stored in `settings.sqlite`. The home node sends the file in chunks of at
+most `256 KiB`, with one chunk in flight until a `PanelFileChunkAck` arrives.
+The home node returns `PanelFileOutcome::Disabled` with an empty `detail` field
+when the setting is off without inspecting files, and otherwise enforces panel
+output presence, canonical root and dot-component rules, pre-open regular-file
+checks (never opening devices, sockets, or FIFOs), single-open `openat` +
+`O_NOFOLLOW`, `fstat` regular-file and process-uid ownership checks in both
+roots, magic-byte content checks, and uniform `PanelFileOutcome::Refused`
+refusals off the UI thread.
+
+This change adds the messages and the home node checks (`SYNC-56`). The hub
+relay, the away device client and the command that sets the setting come in
+later changes. Until then, `SYNC-54`, `SYNC-55` and `SYNC-57` have the status
+`Not built`.
+
 ## Consequences
 
-- Every change to Device Sync must keep all 53 contract requirements
-  (`SYNC-01` through `SYNC-53`) at `Pass` in
-  [the sync contract](sync-contract.md).
+- Every change to Device Sync must keep each contract requirement that has the
+  status `Pass` in [the sync contract](sync-contract.md).
 - Trust boundaries stay documented and routed in `docs/review/trust-boundaries/`
   (`sync-protocol.md`, `sync-hub.md`, `sync-publisher.md`,
   `sync-subscriber.md`).
@@ -106,7 +128,7 @@ changes. Every row that matches must pass on the candidate head before merge.
 
 | Changed area | Required automated checks | Required live or visual checks |
 |---|---|---|
-| Any Device Sync code or config | `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync`, blocking + strict Clippy, `./scripts/check-maintainability.sh` | Confirm [the sync contract](sync-contract.md) (`SYNC-01`–`SYNC-53`) stays `Pass` and update the status commit when requirements change. |
+| Any Device Sync code or config | `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync`, blocking + strict Clippy, `./scripts/check-maintainability.sh` | Confirm that each requirement with the status `Pass` in [the sync contract](sync-contract.md) stays `Pass` and update the status commit when requirements change. |
 | Sync UI (`crates/horizon-ui/src/app/sync/ui/**`, `away_ctrl.rs`, `home_ctrl.rs`) | `cargo nextest run -p horizon-ui -- sync` (including `home_screens`, `away_screens`, `control_states`, `popover_route`) | Isolated desktop smoke and PR GIF from [device-sync-setup](../testing/procedures/device-sync-setup.md), [sync-home-screens](../testing/procedures/sync-home-screens.md), [sync-away-screens](../testing/procedures/sync-away-screens.md), or [sync-control-states](../testing/procedures/sync-control-states.md), covering default `guided_setup = true`, `H1`/`H2`/`H3`, `A1`/`A2`/`A3`, `A4` states, and **Dismissed Mirrors** reopen. |
 | Terminal export or mirror (`ansi_export.rs`, `mirror.rs`, `reconcile.rs`) | `cargo nextest run -p horizon-sync-protocol -p horizon-core -p horizon-ui -- sync` (`RIG-01`–`RIG-17`) | Visual check of SGR attributes, 16/256/24-bit RGB colors, Unicode, box drawing, full-screen programs, scrollback, and **Fit to this device** per [sync-contract](../testing/procedures/sync-contract.md). |
 | Tailnet discovery, pairing, listener binding, or transport (`discover*`, `home*`, `subscriber.rs`, `publisher.rs`, `crates/horizon-hub/**`) | `cargo test --locked -p horizon-core --test sync_discovery --test sync_home_service --test sync_subscriber_e2e` and `cargo test --locked -p horizon-hub` | Cross-machine Tailscale smoke on Linux and macOS per [device-sync-setup](../testing/procedures/device-sync-setup.md) and [sync-home-discovery](../testing/procedures/sync-home-discovery.md): verify loopback + tailnet-only listeners (`SYNC-52`), real `tailscale status --json` discovery, code pairing, live mirrored terminal color/input, immediate **Revoke**, and separate-hub continuity (`SYNC-53`). |

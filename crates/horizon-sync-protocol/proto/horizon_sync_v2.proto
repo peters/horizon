@@ -55,6 +55,17 @@ enum InputOutcome {
   INPUT_OUTCOME_TARGET_MISSING = 5;
 }
 
+// Delivery outcome carried on `PanelFileChunk`.
+enum PanelFileOutcome {
+  PANEL_FILE_OUTCOME_UNSPECIFIED = 0;
+  PANEL_FILE_OUTCOME_OK = 1;
+  PANEL_FILE_OUTCOME_REFUSED = 2;
+  PANEL_FILE_OUTCOME_UNAVAILABLE = 3;
+  PANEL_FILE_OUTCOME_RATE_LIMITED = 4;
+  PANEL_FILE_OUTCOME_TIMED_OUT = 5;
+  PANEL_FILE_OUTCOME_DISABLED = 6;
+}
+
 // Initial peer handshake frame sent after an authenticated WebSocket upgrade.
 message Hello {
   uint32 protocol_version = 1;
@@ -513,6 +524,36 @@ message InputStatus {
   string detail = 4;
 }
 
+// Away-device request to fetch an allowed image or PDF file named in a panel's output.
+message PanelFileRequest {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 request_id = 3;
+  string path = 4;
+}
+
+// Streamed chunk or terminal refusal for a `PanelFileRequest`.
+message PanelFileChunk {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 request_id = 3;
+  uint32 seq = 4;
+  bytes data = 5;
+  bool last = 6;
+  uint64 total_size = 7;
+  string media_type = 8;
+  PanelFileOutcome outcome = 9;
+  string detail = 10;
+}
+
+// Subscriber-to-hub-to-node 1-in-flight pacing acknowledgement for `PanelFileChunk`.
+message PanelFileChunkAck {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 request_id = 3;
+  uint32 seq = 4;
+}
+
 // Top-level binary WebSocket frame envelope for Horizon Sync v2.
 message SyncEnvelope {
   oneof payload {
@@ -539,5 +580,9 @@ message SyncEnvelope {
     BrowserWatchDemand browser_watch_demand = 31;
     BrowserFrame browser_frame = 32;
     BrowserFrameAck browser_frame_ack = 33;
+
+    PanelFileRequest panel_file_request = 40;
+    PanelFileChunk panel_file_chunk = 41;
+    PanelFileChunkAck panel_file_chunk_ack = 42;
   }
 }

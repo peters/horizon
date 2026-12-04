@@ -4,6 +4,7 @@ mod discover;
 mod home;
 pub(crate) mod pairing_link;
 mod pairing_qr;
+mod panel_file;
 mod publisher;
 mod subscriber;
 
@@ -39,6 +40,7 @@ pub use self::pairing_link::{
     parse_pairing_link,
 };
 pub use self::pairing_qr::{PAIRING_QR_QUIET_ZONE_MODULES, PairingQrError, PairingQrMatrix};
+pub use self::panel_file::PanelFilePolicy;
 pub use self::subscriber::SyncSubscriber;
 pub use crate::config::{MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normalize_home_ws_url};
 pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
@@ -49,20 +51,23 @@ pub use horizon_sync_protocol::{
     BrowserFrameFormat as SyncBrowserFrameFormat, BrowserHostRef as SyncBrowserHostRef,
     BrowserPanelMeta as SyncBrowserPanelMeta, BrowserWatchTarget as SyncBrowserWatchTarget,
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
-    CAPABILITY_NODE_PUBLISH_GRANT_V1, ClosePanelAction as SyncClosePanelAction,
+    CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1, ClosePanelAction as SyncClosePanelAction,
     CloseWorkspaceAction as SyncCloseWorkspaceAction, CreatePanelAction as SyncCreatePanelAction,
     CreateWorkspaceAction as SyncCreateWorkspaceAction, DeviceRole as SyncDeviceRole,
     FitPanelAction as SyncFitPanelAction, InputOutcome as SyncInputOutcome, LineLogBatch as SyncLineLogBatch,
-    MAX_LABEL_CHARS, MAX_PAIRING_CODE_FAILED_ATTEMPTS, MachineSessionSummary as SyncMachineSessionSummary,
-    MachineSummary as SyncMachineSummary, MovePanelAction as SyncMovePanelAction,
-    MoveWorkspaceAction as SyncMoveWorkspaceAction, NodeSummary as SyncNodeSummary,
-    OpenMachinePanelAction as SyncOpenMachinePanelAction, PAIRING_CODE_ALPHABET, PanelKind as SyncPanelKind,
+    MAX_LABEL_CHARS, MAX_PAIRING_CODE_FAILED_ATTEMPTS, MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES,
+    MachineSessionSummary as SyncMachineSessionSummary, MachineSummary as SyncMachineSummary,
+    MovePanelAction as SyncMovePanelAction, MoveWorkspaceAction as SyncMoveWorkspaceAction,
+    NodeSummary as SyncNodeSummary, OpenMachinePanelAction as SyncOpenMachinePanelAction, PAIRING_CODE_ALPHABET,
+    PanelFileChunk as SyncPanelFileChunk, PanelFileChunkAck as SyncPanelFileChunkAck,
+    PanelFileOutcome as SyncPanelFileOutcome, PanelFileRequest as SyncPanelFileRequest, PanelKind as SyncPanelKind,
     PanelMirrorState as SyncPanelMirrorState, PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary,
     PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision, RenamePanelAction as SyncRenamePanelAction,
     RenameWorkspaceAction as SyncRenameWorkspaceAction, RetentionPolicy as SyncRetentionPolicy,
     SHORT_PAIRING_CODE_CHARS, ScrollbackPageResponse as SyncScrollbackPage, WorkspaceSummary as SyncWorkspaceSummary,
-    decode_short_pairing_code, encode_short_pairing_code, format_short_pairing_code, normalize_pairing_code,
-    sanitize_label, validate_pairing_code_format,
+    decode_short_pairing_code, detect_allowed_panel_file_media_type, encode_short_pairing_code,
+    format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk, sanitize_label,
+    validate_pairing_code_format,
 };
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, InputStatus, MAX_FRAME_BYTES, PING_INTERVAL_MS,
@@ -177,6 +182,8 @@ pub struct SyncPublisherConfig {
     pub reconnect_min: Duration,
     pub reconnect_max: Duration,
     pub stop_on_identity_mismatch: bool,
+    pub allow_panel_file_fetch: bool,
+    pub panel_file_policy: Option<PanelFilePolicy>,
 }
 
 impl fmt::Debug for SyncPublisherConfig {
@@ -206,6 +213,8 @@ impl SyncPublisherConfig {
             reconnect_min: Duration::from_millis(500),
             reconnect_max: Duration::from_secs(30),
             stop_on_identity_mismatch: false,
+            allow_panel_file_fetch: false,
+            panel_file_policy: None,
         }
     }
 
@@ -419,6 +428,7 @@ pub(crate) struct PublisherSlot {
     pub(crate) status: Mutex<(bool, Option<String>)>,
     pub(crate) board_actions: Mutex<VecDeque<(SyncInboundBoardAction, u64)>>,
     pub(crate) board_action_results: Mutex<VecDeque<InputStatus>>,
+    pub(crate) allow_panel_file_fetch: AtomicBool,
     pub(crate) stop: AtomicBool,
     pub(crate) condvar: Condvar,
 }
@@ -480,6 +490,10 @@ impl PublisherSlot {
     pub(crate) fn is_stopped(&self) -> bool {
         self.stop.load(Ordering::Acquire)
     }
+
+    pub(crate) fn allow_panel_file_fetch(&self) -> bool {
+        self.allow_panel_file_fetch.load(Ordering::Acquire)
+    }
 }
 
 /// Off-UI-thread node publisher streaming catalog metadata, grid-backed scrollback,
@@ -492,10 +506,21 @@ impl SyncPublisher {
     pub fn start(config: SyncPublisherConfig) -> PubResult<Self> {
         config.validate()?;
         let slot = Arc::new(PublisherSlot::default());
+        slot.allow_panel_file_fetch
+            .store(config.allow_panel_file_fetch, Ordering::Release);
         let bg = Arc::clone(&slot);
         let b = std::thread::Builder::new().name("horizon-sync-pub".into());
         let worker = b.spawn(move || publisher::run_publisher_worker(&config, &bg))?;
         Ok(Self(slot, Some(worker)))
+    }
+
+    #[must_use]
+    pub fn allow_panel_file_fetch(&self) -> bool {
+        self.0.allow_panel_file_fetch()
+    }
+
+    pub fn set_allow_panel_file_fetch(&self, enabled: bool) {
+        self.0.allow_panel_file_fetch.store(enabled, Ordering::Release);
     }
 
     #[must_use]
@@ -614,6 +639,7 @@ pub(crate) fn connect_node_ws(cfg: &SyncPublisherConfig, known: &str) -> PubResu
         CAPABILITY_BOARD_ACTIONS_V1.into(),
         CAPABILITY_BROWSER_FRAMES_V1.into(),
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
+        CAPABILITY_PANEL_FILE_FETCH_V1.into(),
     ];
     send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;

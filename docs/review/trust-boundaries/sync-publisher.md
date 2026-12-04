@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -8,6 +8,7 @@ The `horizon-core::sync` module and `crates/horizon-core/src/terminal/ansi_expor
 export terminal grids off the UI thread, stream node metadata and scrollback to a
 Horizon Sync v2 hub, and deliver verified `ClientInput` frames to local PTYs.
 The files live in `crates/horizon-core/src/sync.rs`,
+`crates/horizon-core/src/sync/panel_file.rs`,
 `crates/horizon-core/src/sync/publisher.rs`, and
 `crates/horizon-core/src/terminal/ansi_export.rs`. The module boundary notes are
 in `docs/architecture/maintainability.md`.
@@ -15,8 +16,10 @@ in `docs/architecture/maintainability.md`.
 ## Untrusted: hub WebSocket frames, watermarks, inputs, and PTY output
 
 Every WebSocket frame received from a hub (`Welcome`, `BoardSummary`, `Ping`,
-`Pong`, `PanelSyncRequest`, `ClientInput`, `ProtocolError`) and every byte read
-from a local child process PTY is untrusted input.
+`Pong`, `PanelSyncRequest`, `ClientInput`, `PanelFileRequest`,
+`PanelFileChunkAck`, `ProtocolError`), every byte read from a local child
+process PTY, and every local file read for a panel file request is untrusted
+input.
 
 - **Configuration and transport bounds run before network traffic.**
   `SyncPublisherConfig::validate` checks the `ws://` hub URL, validates
@@ -73,6 +76,46 @@ from a local child process PTY is untrusted input.
   = `32`, `MAX_SYNC_MACHINE_SESSIONS` = `32`) and never publishes SSH hosts,
   ports, users, or key paths. The publisher worker itself never spawns panels or
   runs shell commands outside existing registered PTYs.
+- **Panel file requests run off the UI thread with strict path, owner, content, size, and descriptor checks.**
+  `SyncConfig.allow_panel_file_fetch` defaults to `false` for new and existing
+  homes. When `allow_panel_file_fetch` is `false`, `PanelFileNodeService`
+  returns `PanelFileOutcome::Disabled` with an empty `detail` field before
+  inspecting any path or file, so an away device can tell the user to turn the
+  setting on without learning anything about files. When the setting is `true`,
+  `PanelFileNodeService` on `horizon-sync-pub` serves a `PanelFileRequest` only
+  when all six checks pass:
+  1. The exact requested path text occurs as a whole path token in the
+     retained scrollback or screen of that panel
+     (`SyncTerminalHandle::contains_output_text`, which joins soft-wrapped
+     terminal rows and skips hidden cells). Before the match there must be the
+     line start, whitespace, a quote, a bracket, `=`, `,` or `:`. After the
+     match there must be the line end, whitespace, a quote, a bracket, `,`, `:`,
+     `;`, or one `.`, `!` or `?` that the line end or whitespace follows. So a
+     request cannot name the end part of a longer printed path or the start of a
+     longer printed file name.
+  2. After `canonicalize`, the path is under the user temporary folder or under
+     the user home folder, and under the home folder no path component starts
+     with a dot (for example `.ssh`, `.config`, or `.horizon`). The temporary
+     folder rule stands by itself.
+  3. Before opening the path, `std::fs::symlink_metadata` on the canonical path
+     confirms that the target is a regular file, so the node never opens a
+     device, a socket, or a FIFO.
+  4. `open_regular_file_confined` opens the file one time from the canonical
+     root with `openat` and `O_NOFOLLOW` on every path component plus
+     `O_NONBLOCK` on the leaf. It then checks `fstat` on that open descriptor
+     for a regular file owned by the uid of the Horizon process (in both roots,
+     so files put in a shared `/tmp` by another user are never served) of
+     `1..=20 MiB` (`MAX_PANEL_FILE_BYTES`).
+  5. The leading bytes read from that open descriptor match PNG, JPEG, GIF,
+     WebP, or PDF (`detect_allowed_panel_file_media_type`). The file name is
+     never trusted.
+  6. Later chunks of at most `256 KiB` (`MAX_PANEL_FILE_CHUNK_BYTES`) read from
+     that same open `File` handle only after each `PanelFileChunkAck`, with at
+     most `16` active transfers and a `30 s` idle sweep.
+  Every refusal other than the off setting returns the same
+  `PanelFileOutcome::Refused` chunk with an empty `detail` field so the away
+  device gets no hint about file existence. The node records each refusal reason
+  and each served file with `tracing::info!` and never logs file bytes.
 
 ## What the guarantees do not cover
 
@@ -87,3 +130,11 @@ from a local child process PTY is untrusted input.
   or queue validated `BoardAction` commands for the home workstation UI.
 - **Wall-clock skew affects TTL checks.** `evaluate_node_input` compares
   `created_at_ms + ttl_ms` against local `current_unix_millis`.
+- **An agent that writes text to a panel can expose allowed files under the home or temporary folder.**
+  When `allow_panel_file_fetch` is on, any program that prints an image or PDF
+  path to a panel makes that file (up to `20 MiB`, outside dot components of the
+  home folder) fetchable by a paired `DeviceRole::Full` away device.
+- **In-place writes to the same open file can alter unread bytes.** Opening the
+  file one time stops a path swap or symlink swap from serving another file, but
+  a same-user process that modifies the same open file in place can still change
+  bytes before the node reads later chunks.

@@ -55,6 +55,8 @@ pub struct SyncConfig {
     pub homes: Vec<SavedHome>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_home_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_panel_file_fetch: bool,
 }
 
 impl Default for SyncConfig {
@@ -74,6 +76,7 @@ impl Default for SyncConfig {
             subscribe_remote,
             homes: Vec::new(),
             active_home_id: None,
+            allow_panel_file_fetch: false,
         }
     }
 }
