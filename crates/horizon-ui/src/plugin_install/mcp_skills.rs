@@ -78,6 +78,13 @@ pub(super) const SYNC_SKILL_FILES: &[EmbeddedFile] = &[
             "/assets/plugins/codex/skills/horizon-sync/references/cloud-home.md"
         )),
     },
+    EmbeddedFile {
+        relative_path: "references/move-home.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-sync/references/move-home.md"
+        )),
+    },
 ];
 
 const OWNERSHIP_RECORD: &str = ".horizon-owned.json";

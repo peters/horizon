@@ -3,7 +3,8 @@ name: horizon-sync
 description: >-
   Set up, rent, manage, and troubleshoot Horizon Device Sync homes and away devices over
   Tailscale. Use when the person asks to rent a cloud Horizon home, turn a Linux or macOS
-  machine into a home (horizon home), connect devices over Tailscale, generate or revoke
+  machine into a home (horizon home), move a desktop home with its agent memory to a
+  private encrypted cloud home, connect devices over Tailscale, generate or revoke
   pairing codes, or fix Device Sync discovery and Tailscale ACL issues. Works with
   horizon-machines for cloud VM creation and Tailscale joining, verifies release checksums
   before installing Horizon, never prints secrets, and always confirms paid cloud resources
@@ -39,6 +40,7 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
 | What the person wants | Where to go |
 |---|---|
 | Rent a new cloud VM, join it to Tailscale, and run it as a Horizon Home | Follow [cloud-home](references/cloud-home.md) together with the `horizon-machines` skill |
+| Move the desktop that is the home today (files, agent memory, history, Horizon state) to a private, encrypted cloud home and switch the other devices to it | Follow [move-home](references/move-home.md) together with [cloud-home](references/cloud-home.md) and the `horizon-machines` skill |
 | Turn an existing Linux or macOS machine into a Horizon Home over SSH | Follow [Set up an existing machine as a home](#set-up-an-existing-machine-as-a-home) below |
 | Pair a new away device, list devices, revoke access, or stop a home | Follow [Manage a running home](#manage-a-running-home) below |
 | Fix discovery, `Cannot reach <home>`, Tailscale ACLs, or service persistence | Follow [Troubleshoot Device Sync](#troubleshoot-device-sync) below |
@@ -157,7 +159,10 @@ Notes:
 - **Keep secrets strictly isolated.** Never print Tailscale OAuth secrets,
   one-time Tailscale auth keys, or Horizon bearer tokens. Never copy local
   `~/.ssh` private keys, `~/.aws`, `~/.config/gcloud`, `~/.azure`, `.env` files,
-  cookies, or keyrings onto a rented home.
+  cookies, or keyrings onto a rented home. The only exception is
+  [move-home](references/move-home.md), where the cloud home replaces the
+  desktop: copy credentials there only after the person chooses it, and agree
+  which ones to rotate.
 - **Never touch local Tailscale state.** Only read local tailnet status with
   `tailscale status --json`; never run `tailscale up`, `down`, `login`,
   `logout`, `switch`, or `set` on the person's computer.
@@ -168,4 +173,5 @@ Notes:
 
 | Reference | Contents |
 |---|---|
+| [move-home](references/move-home.md) | Move a desktop home to a private cloud home: sole-owner account, Confidential VM with no inbound ports, guest agents removed, host firewall for shared tailnets, LUKS `/home` with Clevis/Tang auto-unlock, rerunnable copy of agent memory and code, switch-over and region moves |
 | [cloud-home](references/cloud-home.md) | End-to-end workflow to rent a cloud VM, join Tailscale (interactive URL or OAuth stdin), install verified Horizon, start `horizon home`, prove `/sync/probe`, and tear down cleanly |
