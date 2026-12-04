@@ -22,8 +22,8 @@ pub struct DeviceFrame {
 }
 
 impl DeviceFrame {
-    /// Upper bound on pixels per frame (`8192 × 4096`, `128 MiB` as `RGBA8`).
-    pub const MAX_PIXELS: u64 = 33_554_432;
+    /// Upper bound on pixels per frame (`3840 × 2160` = `8_294_400` pixels, matching `appctl-vnc`).
+    pub const MAX_PIXELS: u64 = 8_294_400;
 
     /// Build a validated tightly packed `RGBA8` frame.
     ///
@@ -274,7 +274,8 @@ mod tests {
         assert!(DeviceFrame::new(2, 2, vec![0; 15], 1).is_none());
         assert!(DeviceFrame::new(2, 2, vec![0; 17], 1).is_none());
         assert!(DeviceFrame::new(u32::MAX, u32::MAX, Vec::new(), 1).is_none());
-        assert!(DeviceFrame::new(8192, 4097, Vec::new(), 1).is_none());
+        assert!(DeviceFrame::new(3840, 2161, Vec::new(), 1).is_none());
+        assert!(DeviceFrame::new(3841, 2160, Vec::new(), 1).is_none());
 
         let frame = DeviceFrame::new(2, 1, vec![1, 2, 3, 255, 4, 5, 6, 128], 7).expect("valid frame");
         assert_eq!(frame.width, 2);
@@ -300,8 +301,10 @@ mod tests {
         // Invalid stores leave state, sequence, and waker untouched.
         assert!(!slot.store_rgba(0, 1, Vec::new()));
         assert!(!slot.store_rgba(2, 2, vec![0; 12]));
+        assert!(!slot.store_rgba(3840, 2161, Vec::new()));
         assert!(!slot.store_rgb(1, 0, &[]));
         assert!(!slot.store_rgb(2, 2, &[0; 10]));
+        assert!(!slot.store_rgb(3840, 2161, &[]));
         assert!(slot.latest().is_none());
         assert_eq!(slot.latest_seq(), 0);
         assert_eq!(wakes.load(Ordering::Acquire), 0);

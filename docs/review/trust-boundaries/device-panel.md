@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/browser/manifest/device.rs,crates/horizon-core/src/browser/manifest/device/**,crates/horizon-core/src/browser/manifest/live_host.rs,crates/horizon-core/src/device.rs,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/device_widget/**,crates/horizon-ui/src/app/device_requests.rs,crates/horizon-ui/src/app/device_requests/**,crates/horizon-ui/src/app/device_request_pump.rs,crates/horizon-ui/src/app/device_presentation.rs,crates/horizon-ui/src/app/device_reveal_wait.rs,crates/horizon-ui/src/app/headless.rs,crates/horizon-ui/src/app/headless/**"
+applyTo: "crates/horizon-core/src/browser/manifest/device.rs,crates/horizon-core/src/browser/manifest/device/**,crates/horizon-core/src/browser/manifest/live_host.rs,crates/horizon-core/src/device.rs,crates/horizon-core/src/device/**,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/device_widget/**,crates/horizon-ui/src/app/device_requests.rs,crates/horizon-ui/src/app/device_requests/**,crates/horizon-ui/src/app/device_request_pump.rs,crates/horizon-ui/src/app/device_presentation.rs,crates/horizon-ui/src/app/device_reveal_wait.rs,crates/horizon-ui/src/app/headless.rs,crates/horizon-ui/src/app/headless/**"
 ---
 
 # Native VNC Device panel
@@ -73,6 +73,16 @@ All three inputs are untrusted.
   private directories per panel, and perform directory creation, encoding and
   removal off the UI thread. Private recordings and screenshots are removed on
   panel close and before normal host exit.
+- **Bounded frame bridge off the UI thread.** `DeviceFrame` and `DeviceFrameSlot`
+  in `crates/horizon-core/src/device/frame_slot.rs` reject zero dimensions,
+  pixel counts above `8_294_400` (`DeviceFrame::MAX_PIXELS`), and mismatched
+  `RGBA8` or `RGB8` byte lengths. `DeviceSessionBridge` exposes only validated
+  frames and a liveness check off the UI thread, with no RFB sockets,
+  credentials or input channels. `Session::bridge_hooks` in
+  `crates/horizon-ui/src/device_widget/session.rs` copies pixels only when a
+  caller invokes the reader. `DeviceUiState` in
+  `crates/horizon-ui/src/device_widget/mod.rs` detaches the live source on
+  disconnect, reconnect or drop.
 - **Bounded request queue and wire payloads.** The request queue enforces
   `MAX_PENDING_REQUESTS`, `DeviceIdentity` fields are normalized to at most 256
   characters (`MAX_LABEL_CHARS`) without control characters, and wire payloads
