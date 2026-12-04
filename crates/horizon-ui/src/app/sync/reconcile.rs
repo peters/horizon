@@ -314,6 +314,7 @@ impl SyncController {
         for pid in removed_ids {
             changed |= self.remove_remote_state(pid);
         }
+        self.rebuild_owner_links_if_dirty();
         changed |= prune_stale_remote_workspaces(&mut self.ws_map, &mut self.ws_owners, &live_ws, b);
         changed |= reorder_remote_workspaces(b, &desired_ws_ids);
 

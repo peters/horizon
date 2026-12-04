@@ -312,6 +312,15 @@ fn sanitize_panel_summary(
     *count += 1;
     check_count(*count, MAX_SYNC_PANELS_PER_WORKSPACE, "workspace.panels")?;
     validate_opt_id(&p.active_prompt_id, "panel.active_prompt_id")?;
+    if p.owner_panel_id.is_empty() {
+        p.owner_updated_at_ms = 0;
+    } else {
+        validate_sync_id(&p.owner_panel_id, "panel_summary.owner_panel_id")?;
+        ensure(
+            p.owner_panel_id != p.panel_id,
+            VErr::IdentityConflict("panel_summary.owner_panel_id"),
+        )?;
+    }
     p.kind = PanelKind::try_from(p.kind).map_or(0, |v| v as i32);
     p.attention = Attention::try_from(p.attention).map_or(0, |v| v as i32);
     p.name = fallback_label(&p.name, "Panel");

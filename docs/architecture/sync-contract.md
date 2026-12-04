@@ -136,6 +136,7 @@ The statuses below are from `main` at `fb549f6a9` and this change, 2026-12-04.
 |---|---|---|---|
 | SYNC-41 | The Threads view of the away device shows the agent sessions of the home board. | [`SYNC-UI-10`](../testing/procedures/sync-ui-v2.md) | Pass |
 | SYNC-42 | The attention state of a home panel shows on the away device. | [`SYNC-UI-10`](../testing/procedures/sync-ui-v2.md) | Pass |
+| SYNC-58 | The home workstation publishes same-board browser and device ownership links (`owner_panel_id`, `owner_updated_at_ms`) from in-memory state, and the away device resolves links strictly within one `node_id` with a clickable titlebar jump pill. | [`SYNC-UI-16`](../testing/procedures/sync-ui-v2.md) | Pass |
 
 ### Setup and home
 

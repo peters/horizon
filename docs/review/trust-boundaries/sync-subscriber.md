@@ -253,12 +253,23 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   panels; **Dismissed Mirrors** in the **Device Sync** popover lets the user
   reopen dismissed mirrors in the current session or after a restart.
   `RemoteMirrorState` (`sync/prompt.rs`) caches each mirror panel's
-  `BoardSummary` attention state, `attention_updated_at_ms`, and active prompt
+  `BoardSummary` attention state, `attention_updated_at_ms`, active prompt
   metadata (`active_prompt_id`, `active_prompt_label`, already sanitized and
-  bounded by the wire decoder) in memory only, for read-only display in the
-  **Threads** sidebar (`SYNC-41`), sidebar badges, and panel titlebar/border
-  overlays (`SYNC-42`), filtered by `BoardViewMode` so mirrors on hidden boards
-  do not leak across views; detached mirror windows also reap closed mirror
+  bounded by the wire decoder), and ownership link hint (`owner_panel_id`,
+  `owner_updated_at_ms`) in memory only. The home catalog planner
+  (`sync/catalog.rs`) resolves `owner_panel_id` from in-memory browser and
+  device panel owner state with zero disk I/O on the UI thread, excludes
+  external actors, self-ownership, closed panels, invisible panels, and
+  transient mirrors, and records `owner_updated_at_ms` when ownership changes.
+  On the away device, `SyncController::linked_owner_panel` and
+  `SyncController::linked_owned_panels` resolve ownership links only between
+  live mirror panels on the same `node_id` and never link across nodes or to
+  local panels. The titlebar link pill focuses and reveals only live linked
+  mirrors and performs no work when no ownership link exists. The cached
+  attention state displays in the **Threads** sidebar (`SYNC-41`), sidebar
+  badges, and panel titlebar/border overlays (`SYNC-42`), filtered by
+  `BoardViewMode` so mirrors on hidden boards do not leak across views; detached
+  mirror windows also reap closed mirror
   `panel_screen_rects` and prune removed workspaces without mutating local
   state. For `DeviceRole::ViewAndApprove` mirrors, `sync/prompt.rs`, `panels.rs`,
   `file_drop.rs`, `lifecycle.rs`, and `terminal_widget` block raw keyboard
@@ -389,7 +400,9 @@ probe reply is untrusted input.
   `0600` cache permissions protect against other OS users on the host, not
   another local process running under the same OS user.
 - **An authenticated hub controls remote board and terminal content.**
-  Within wire and SGR sanitization bounds, the subscriber renders the catalog and
-  terminal lines published through the configured hub, and `DeviceRole::Full`
+  Within wire and SGR sanitization bounds, the subscriber renders the catalog,
+  ownership link hints, and terminal lines published through the configured
+  hub. `owner_panel_id` controls only same-node mirror link display and local
+  focus navigation and never grants input or control authority. `DeviceRole::Full`
   mirror input forwarding sends user keystrokes to the target `(node_id, panel_id)`
   named by that board.

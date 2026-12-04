@@ -27,7 +27,7 @@ use zeroize::Zeroizing;
 use self::away_ctrl::{AwayPairRequest, AwayUiController};
 use self::board_mode::BoardModeState;
 use self::home_ctrl::{HomeUiState, HomeWorkerEvent, HomeWorkerOp, execute_home_worker_op, stop_home_arc};
-use self::prompt::RemoteMirrorState;
+use self::prompt::{CachedSyncLink, RemoteMirrorState};
 use self::ui::SyncDraft;
 use super::HorizonApp;
 
@@ -87,6 +87,10 @@ pub(super) struct SyncController {
     panels: HashMap<PanelKey, MirrorEntry>,
     origins: HashMap<PanelId, OriginBadge>,
     remote_state: HashMap<PanelId, RemoteMirrorState>,
+    remote_owner_link_count: usize,
+    owner_links: HashMap<PanelId, CachedSyncLink>,
+    owner_links_dirty: bool,
+    published_owners: HashMap<PanelId, (String, u64)>,
     remote_attention_version: u64,
     prompt_replies: HashMap<PanelId, String>,
     dismissed: HashSet<PanelKey>,
@@ -295,6 +299,9 @@ impl SyncController {
             self.visible,
             self.browser_watches,
         ) = Default::default();
+        self.remote_owner_link_count = 0;
+        self.owner_links.clear();
+        self.owner_links_dirty = false;
         self.remote_panel_sizes.clear();
         if had_remote {
             self.remote_attention_version = self.remote_attention_version.wrapping_add(1);
@@ -345,6 +352,7 @@ impl SyncController {
         for pid in closed_ids {
             changed |= self.remove_remote_state(pid);
         }
+        self.rebuild_owner_links_if_dirty();
         let prev_ws_len = self.ws_map.len();
         self.ws_map.retain(|_, &mut id| {
             board.workspace(id).is_some() || {
@@ -703,6 +711,10 @@ impl HorizonApp {
             self.sync.remote_state,
             self.sync.prompt_replies,
         ) = Default::default();
+        self.sync.remote_owner_link_count = 0;
+        self.sync.owner_links.clear();
+        self.sync.owner_links_dirty = false;
+        self.sync.published_owners.clear();
         if had_remote {
             self.sync.remote_attention_version = self.sync.remote_attention_version.wrapping_add(1);
             self.attention.bump_version();

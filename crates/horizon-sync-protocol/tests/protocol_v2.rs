@@ -470,3 +470,141 @@ fn panel_summary_scrollback_limit_and_history_lines_roundtrip_and_clamp() {
         (0, 1_234)
     );
 }
+
+fn panel_with_owner(pid: &str, owner: &str, updated_at_ms: u64) -> PanelSummary {
+    PanelSummary {
+        node_id: "n1".into(),
+        panel_id: pid.into(),
+        workspace_id: "w1".into(),
+        name: pid.into(),
+        kind: PanelKind::Browser as i32,
+        owner_panel_id: owner.into(),
+        owner_updated_at_ms: updated_at_ms,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn panel_summary_owner_fields_roundtrip_and_normalize_empty_timestamp() {
+    let owned = panel_with_owner("p-browser", "p-agent", 1_700_000_555);
+    let unowned_stale_ts = panel_with_owner("p-device", "", 9_999_999);
+    let pub_msg = NodePublish {
+        node_id: "n1".into(),
+        catalog_rev: 2,
+        workspaces: Vec::new(),
+        panels: vec![owned.clone(), unowned_stale_ts.clone()],
+        machines: Vec::new(),
+    };
+    let EnvelopePayload::NodePublish(clean_pub) = roundtrip_wire(EnvelopePayload::NodePublish(pub_msg)) else {
+        panic!("expected NodePublish");
+    };
+    assert_eq!(
+        (
+            clean_pub.panels[0].owner_panel_id.as_str(),
+            clean_pub.panels[0].owner_updated_at_ms
+        ),
+        ("p-agent", 1_700_000_555)
+    );
+    assert_eq!(
+        (
+            clean_pub.panels[1].owner_panel_id.as_str(),
+            clean_pub.panels[1].owner_updated_at_ms
+        ),
+        ("", 0)
+    );
+
+    let board = BoardSummary {
+        store_id: "store-own".into(),
+        board_rev: 3,
+        panels: vec![owned, unowned_stale_ts],
+        ..Default::default()
+    };
+    let EnvelopePayload::BoardSummary(clean_board) = roundtrip_wire(EnvelopePayload::BoardSummary(board)) else {
+        panic!("expected BoardSummary");
+    };
+    assert_eq!(
+        (
+            clean_board.panels[0].owner_panel_id.as_str(),
+            clean_board.panels[0].owner_updated_at_ms
+        ),
+        ("p-agent", 1_700_000_555)
+    );
+    assert_eq!(
+        (
+            clean_board.panels[1].owner_panel_id.as_str(),
+            clean_board.panels[1].owner_updated_at_ms
+        ),
+        ("", 0)
+    );
+}
+
+#[test]
+fn panel_summary_owner_fields_reject_invalid_self_and_decode_legacy() {
+    use horizon_sync_protocol::{MAX_ID_BYTES, ProtocolValidationError};
+
+    let too_long = "a".repeat(MAX_ID_BYTES + 1);
+    for bad_owner in ["bad space", "-leading-dash", "ctrl\x07char", too_long.as_str()] {
+        let bad_board = BoardSummary {
+            store_id: "store-own".into(),
+            board_rev: 4,
+            panels: vec![panel_with_owner("p-browser", bad_owner, 1_700_000_000)],
+            ..Default::default()
+        };
+        let bytes = encode_envelope(&SyncEnvelope {
+            payload: Some(EnvelopePayload::BoardSummary(bad_board)),
+        })
+        .expect("encode");
+        assert_eq!(
+            decode_and_sanitize_envelope(&bytes),
+            Err(WireCodecError::Validation(ProtocolValidationError::InvalidId(
+                "panel_summary.owner_panel_id"
+            ))),
+            "bad owner_panel_id {bad_owner:?} must be rejected"
+        );
+    }
+
+    let self_owned = BoardSummary {
+        store_id: "store-own".into(),
+        board_rev: 5,
+        panels: vec![panel_with_owner("p-self", "p-self", 1_700_000_000)],
+        ..Default::default()
+    };
+    let self_bytes = encode_envelope(&SyncEnvelope {
+        payload: Some(EnvelopePayload::BoardSummary(self_owned)),
+    })
+    .expect("encode");
+    assert_eq!(
+        decode_and_sanitize_envelope(&self_bytes),
+        Err(WireCodecError::Validation(ProtocolValidationError::IdentityConflict(
+            "panel_summary.owner_panel_id"
+        )))
+    );
+
+    let mut legacy_panel_bytes = Vec::new();
+    prost::encoding::string::encode(1, &"n1".to_string(), &mut legacy_panel_bytes);
+    prost::encoding::string::encode(2, &"p-legacy".to_string(), &mut legacy_panel_bytes);
+    prost::encoding::string::encode(3, &"w1".to_string(), &mut legacy_panel_bytes);
+    prost::encoding::string::encode(4, &"Legacy".to_string(), &mut legacy_panel_bytes);
+    let mut legacy_board_bytes = Vec::new();
+    prost::encoding::string::encode(1, &"store-legacy".to_string(), &mut legacy_board_bytes);
+    prost::encoding::bytes::encode(5, &legacy_panel_bytes, &mut legacy_board_bytes);
+    let mut legacy_env_bytes = Vec::new();
+    prost::encoding::bytes::encode(10, &legacy_board_bytes, &mut legacy_env_bytes);
+
+    let EnvelopePayload::BoardSummary(decoded_legacy) = decode_and_sanitize_envelope(&legacy_env_bytes)
+        .expect("decode legacy")
+        .payload
+        .expect("payload")
+    else {
+        panic!("expected BoardSummary");
+    };
+    assert_eq!(decoded_legacy.panels.len(), 1);
+    assert_eq!(
+        (
+            decoded_legacy.panels[0].panel_id.as_str(),
+            decoded_legacy.panels[0].owner_panel_id.as_str(),
+            decoded_legacy.panels[0].owner_updated_at_ms
+        ),
+        ("p-legacy", "", 0)
+    );
+}

@@ -609,13 +609,21 @@ fn build_panel_summaries(
             }
             _ => (String::new(), String::new()),
         };
+        if item.owner_panel_id.is_empty()
+            || item.owner_panel_id == item.panel_id
+            || validate_sync_id(&item.owner_panel_id, "panel_summary.owner_panel_id").is_err()
+        {
+            item.owner_panel_id.clear();
+            item.owner_updated_at_ms = 0;
+        }
         let mut norm = item.clone();
         (
             norm.tail_line_no,
             norm.screen_rev,
             norm.attention_updated_at_ms,
             norm.history_lines,
-        ) = (0, 0, 0, 0);
+            norm.owner_updated_at_ms,
+        ) = (0, 0, 0, 0, 0);
         wire.push(item);
         sig.push(norm);
     }
@@ -757,10 +765,50 @@ mod tests {
         pn_size.panels[0].summary.height = 360.0;
         assert_ne!(catalog_sig(&pn_size), base_sig);
 
-        // Non-structural fields (attention_updated_at_ms) do not trigger catalog republish.
-        let mut noisy = base;
+        // Non-structural fields (attention_updated_at_ms, owner_updated_at_ms) do not trigger catalog republish.
+        let mut noisy = base.clone();
         noisy.panels[0].summary.attention_updated_at_ms = 99_999;
         assert_eq!(catalog_sig(&noisy), base_sig);
+
+        // Ownership changes trigger republish; invalid or self-owning IDs are cleared cleanly.
+        let mut owned_a = base.clone();
+        owned_a.panels[0].summary.owner_panel_id = "agent-a".into();
+        owned_a.panels[0].summary.owner_updated_at_ms = 1_700_000_100;
+        let sig_a = catalog_sig(&owned_a);
+        assert_ne!(sig_a, base_sig);
+
+        let mut owned_a_ts = owned_a.clone();
+        owned_a_ts.panels[0].summary.owner_updated_at_ms = 1_700_000_200;
+        assert_eq!(catalog_sig(&owned_a_ts), sig_a);
+
+        let mut owned_b = owned_a.clone();
+        owned_b.panels[0].summary.owner_panel_id = "agent-b".into();
+        assert_ne!(catalog_sig(&owned_b), sig_a);
+
+        let mut self_owned = base.clone();
+        self_owned.panels[0].summary.owner_panel_id = "p-1".into();
+        self_owned.panels[0].summary.owner_updated_at_ms = 1_700_000_300;
+        let clamped_self = clamp_panels(&self_owned);
+        let (wire_self, _) = build_panel_summaries("rig-home", &clamped_self, &HashMap::new());
+        assert_eq!(
+            (wire_self[0].owner_panel_id.as_str(), wire_self[0].owner_updated_at_ms),
+            ("", 0)
+        );
+        assert_eq!(catalog_sig(&self_owned), base_sig);
+
+        let mut invalid_owner = base;
+        invalid_owner.panels[0].summary.owner_panel_id = "bad space".into();
+        invalid_owner.panels[0].summary.owner_updated_at_ms = 1_700_000_400;
+        let clamped_invalid = clamp_panels(&invalid_owner);
+        let (wire_invalid, _) = build_panel_summaries("rig-home", &clamped_invalid, &HashMap::new());
+        assert_eq!(
+            (
+                wire_invalid[0].owner_panel_id.as_str(),
+                wire_invalid[0].owner_updated_at_ms
+            ),
+            ("", 0)
+        );
+        assert_eq!(catalog_sig(&invalid_owner), base_sig);
     }
 
     #[test]

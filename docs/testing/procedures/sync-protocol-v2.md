@@ -55,8 +55,10 @@ duplication, reorder, scrollback overflow, and epoch resets.
    `browser_frame_bounds_magic_and_dirty_rect_are_enforced`,
    `browser_action_url_coordinates_ttl_and_role_enforcement`,
    `browser_action_rejects_invalid_and_accepts_valid_variants`,
-   `browser_panel_meta_and_backward_compat_with_older_peers`, and the crate
-   documentation test pass with zero warnings.
+   `browser_panel_meta_and_backward_compat_with_older_peers`,
+   `panel_summary_owner_fields_roundtrip_and_normalize_empty_timestamp`,
+   `panel_summary_owner_fields_reject_invalid_self_and_decode_legacy`,
+   and the crate documentation test pass with zero warnings.
 
 ## 6. Pass criteria
 

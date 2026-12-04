@@ -3,6 +3,7 @@ mod board_mode;
 mod control_states;
 mod home_screens;
 mod lifecycle;
+mod ownership;
 mod popover_route;
 
 use super::*;

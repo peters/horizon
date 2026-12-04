@@ -74,8 +74,11 @@ input.
   report terminal outcomes back through `SyncPublisher::complete_board_action`. `build_machine_summaries`
   publishes only validated non-secret `MachineSummary` metadata (`MAX_SYNC_MACHINES`
   = `32`, `MAX_SYNC_MACHINE_SESSIONS` = `32`) and never publishes SSH hosts,
-  ports, users, or key paths. The publisher worker itself never spawns panels or
-  runs shell commands outside existing registered PTYs.
+  ports, users, or key paths. `build_panel_summaries` clears any invalid or
+  self-owned `owner_panel_id` and resets `owner_updated_at_ms` to `0`, and
+  republishes the catalog whenever `owner_panel_id` changes. The publisher
+  worker itself never spawns panels or runs shell commands outside existing
+  registered PTYs.
 - **Panel file requests run off the UI thread with strict path, owner, content, size, and descriptor checks.**
   `SyncConfig.allow_panel_file_fetch` defaults to `false` for new and existing
   homes. When `allow_panel_file_fetch` is `false`, `PanelFileNodeService`
