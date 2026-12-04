@@ -269,12 +269,20 @@ Traps:
 For long travel, move the home nearer to the person once, not often:
 
 1. Check that the target region has the same Confidential machine type (step 3).
-2. Snapshot both disks, create disks from the snapshots in the new zone, and
-   create the VM there with the same settings. The LUKS header, Tang binding
-   and Tailscale identity move with the disks.
-3. Reserve a static IP in the new region and update outbound allow lists before
+2. Reserve a static IP in the new region and update outbound allow lists before
    the switch.
-4. Delete the old VM, disks, snapshots and IP only after the person confirms
+3. Stop the agents and Horizon on the home, then **stop the old VM**. Never run
+   the old and the new VM at the same time: the boot disk holds the Tailscale
+   node key (`/var/lib/tailscale`), so a running clone shares the node identity,
+   and both VMs could unlock `/home` through Tang. A stopped VM also gives
+   consistent snapshots.
+4. Snapshot both disks of the stopped VM, create disks from the snapshots in the
+   new zone, and create the VM there with the same settings. The LUKS header,
+   Tang binding and Tailscale identity move with the disks. Add the new VM's
+   tailnet address to the Tang servers' firewall if it changes.
+5. Keep the stopped old VM for rollback. To roll back, stop or delete the new VM
+   first, then start the old one.
+6. Delete the old VM, disks, snapshots and IP only after the person confirms
    that the new home works.
 
 ## Safety summary
