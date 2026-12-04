@@ -63,6 +63,7 @@ enum PanelFileOutcome {
   PANEL_FILE_OUTCOME_UNAVAILABLE = 3;
   PANEL_FILE_OUTCOME_RATE_LIMITED = 4;
   PANEL_FILE_OUTCOME_TIMED_OUT = 5;
+  PANEL_FILE_OUTCOME_DISABLED = 6;
 }
 
 // Initial peer handshake frame sent after an authenticated WebSocket upgrade.

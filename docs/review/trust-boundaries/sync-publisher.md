@@ -76,10 +76,14 @@ input.
   = `32`, `MAX_SYNC_MACHINE_SESSIONS` = `32`) and never publishes SSH hosts,
   ports, users, or key paths. The publisher worker itself never spawns panels or
   runs shell commands outside existing registered PTYs.
-- **Panel file requests run off the UI thread with strict path, content, size, and descriptor checks.**
+- **Panel file requests run off the UI thread with strict path, owner, content, size, and descriptor checks.**
   `SyncConfig.allow_panel_file_fetch` defaults to `false` for new and existing
-  homes. On `horizon-sync-pub`, `PanelFileNodeService` serves a
-  `PanelFileRequest` only when all five checks pass:
+  homes. When `allow_panel_file_fetch` is `false`, `PanelFileNodeService`
+  returns `PanelFileOutcome::Disabled` with an empty `detail` field before
+  inspecting any path or file, so an away device can tell the user to turn the
+  setting on without learning anything about files. When the setting is `true`,
+  `PanelFileNodeService` on `horizon-sync-pub` serves a `PanelFileRequest` only
+  when all six checks pass:
   1. The exact requested path text occurs in the retained scrollback or screen
      of that panel (`SyncTerminalHandle::contains_output_text`, which joins
      soft-wrapped terminal rows and skips hidden cells).
@@ -87,20 +91,25 @@ input.
      the user home folder, and under the home folder no path component starts
      with a dot (for example `.ssh`, `.config`, or `.horizon`). The temporary
      folder rule stands by itself.
-  3. `open_regular_file_confined` opens the file one time from the canonical
+  3. Before opening the path, `std::fs::symlink_metadata` on the canonical path
+     confirms that the target is a regular file, so the node never opens a
+     device, a socket, or a FIFO.
+  4. `open_regular_file_confined` opens the file one time from the canonical
      root with `openat` and `O_NOFOLLOW` on every path component plus
      `O_NONBLOCK` on the leaf. It then checks `fstat` on that open descriptor
-     for a regular file of `1..=20 MiB` (`MAX_PANEL_FILE_BYTES`).
-  4. The leading bytes read from that open descriptor match PNG, JPEG, GIF,
+     for a regular file owned by the uid of the Horizon process (in both roots,
+     so files put in a shared `/tmp` by another user are never served) of
+     `1..=20 MiB` (`MAX_PANEL_FILE_BYTES`).
+  5. The leading bytes read from that open descriptor match PNG, JPEG, GIF,
      WebP, or PDF (`detect_allowed_panel_file_media_type`). The file name is
      never trusted.
-  5. Later chunks of at most `256 KiB` (`MAX_PANEL_FILE_CHUNK_BYTES`) read from
+  6. Later chunks of at most `256 KiB` (`MAX_PANEL_FILE_CHUNK_BYTES`) read from
      that same open `File` handle only after each `PanelFileChunkAck`, with at
      most `16` active transfers and a `30 s` idle sweep.
-  Every refusal returns the same `PanelFileOutcome::Refused` chunk with an empty
-  `detail` field so the away device gets no hint about file existence. The node
-  records each refusal reason and each served file with `tracing::info!` and
-  never logs file bytes.
+  Every refusal other than the off setting returns the same
+  `PanelFileOutcome::Refused` chunk with an empty `detail` field so the away
+  device gets no hint about file existence. The node records each refusal reason
+  and each served file with `tracing::info!` and never logs file bytes.
 
 ## What the guarantees do not cover
 

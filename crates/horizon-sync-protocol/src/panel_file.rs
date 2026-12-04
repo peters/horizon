@@ -307,6 +307,12 @@ mod tests {
             roundtrip(EnvelopePayload::PanelFileChunk(refused.clone())).expect("refused"),
             EnvelopePayload::PanelFileChunk(refused)
         );
+
+        let disabled = panel_file_terminal_chunk("home-1", "panel-1", 8, PanelFileOutcome::Disabled, "");
+        assert_eq!(
+            roundtrip(EnvelopePayload::PanelFileChunk(disabled.clone())).expect("disabled"),
+            EnvelopePayload::PanelFileChunk(disabled)
+        );
     }
 
     #[test]

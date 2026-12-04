@@ -98,9 +98,13 @@ request to a home that does not declare it. The setting
 is configurable in `settings.sqlite` and with `horizon home files [on|off]`. The
 hub relays `256 KiB` chunks with 1-in-flight `PanelFileChunkAck` back-pressure
 and zero disk or cache storage while enforcing role, single-transfer, rate, and
-timeout limits. The home node enforces panel output presence, canonical root and
-dot-component rules, single-open `openat` + `O_NOFOLLOW`, magic-byte content
-checks, and uniform refusals off the UI thread.
+timeout limits. The home node returns `PanelFileOutcome::Disabled` with an empty `detail` field
+when the setting is off without inspecting files, and otherwise enforces panel
+output presence, canonical root and dot-component rules, pre-open regular-file
+checks (never opening devices, sockets, or FIFOs), single-open `openat` +
+`O_NOFOLLOW`, `fstat` regular-file and process-uid ownership checks in both
+roots, magic-byte content checks, and uniform `PanelFileOutcome::Refused`
+refusals off the UI thread.
 
 ## Consequences
 

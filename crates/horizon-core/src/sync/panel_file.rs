@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{ErrorKind, Read as _};
 use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -11,6 +12,7 @@ use horizon_sync_protocol::{
     validate_panel_file_path,
 };
 use rustix::fs::{CWD, Mode, OFlags, openat};
+use rustix::process::getuid;
 
 const MAX_NODE_ACTIVE_FILE_TRANSFERS: usize = 16;
 const DEFAULT_NODE_FILE_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -22,6 +24,7 @@ pub struct PanelFilePolicy {
     pub temp_dir: Option<PathBuf>,
     pub max_bytes: u64,
     pub chunk_bytes: usize,
+    pub expected_uid: u32,
 }
 
 impl Default for PanelFilePolicy {
@@ -38,6 +41,7 @@ impl PanelFilePolicy {
             temp_dir: Some(std::env::temp_dir()),
             max_bytes: MAX_PANEL_FILE_BYTES,
             chunk_bytes: MAX_PANEL_FILE_CHUNK_BYTES,
+            expected_uid: getuid().as_raw(),
         }
     }
 
@@ -48,6 +52,7 @@ impl PanelFilePolicy {
             temp_dir,
             max_bytes: MAX_PANEL_FILE_BYTES,
             chunk_bytes: MAX_PANEL_FILE_CHUNK_BYTES,
+            expected_uid: getuid().as_raw(),
         }
     }
 
@@ -55,6 +60,12 @@ impl PanelFilePolicy {
     pub fn with_limits(mut self, max_bytes: u64, chunk_bytes: usize) -> Self {
         self.max_bytes = max_bytes.clamp(1, MAX_PANEL_FILE_BYTES);
         self.chunk_bytes = chunk_bytes.clamp(1, MAX_PANEL_FILE_CHUNK_BYTES);
+        self
+    }
+
+    #[must_use]
+    pub fn with_expected_uid(mut self, uid: u32) -> Self {
+        self.expected_uid = uid;
         self
     }
 }
@@ -154,13 +165,16 @@ impl PanelFileNodeService {
         panel_has_path: bool,
     ) -> PanelFileChunk {
         self.sweep_expired(Instant::now());
+        if !allow_enabled {
+            return log_and_disabled(req);
+        }
         if self.active.len() >= MAX_NODE_ACTIVE_FILE_TRANSFERS {
             return log_and_refuse(req, "too_many_transfers");
         }
         if self.active.contains_key(&req.request_id) {
             return log_and_refuse(req, "duplicate_request_id");
         }
-        match open_validated_panel_file(&self.policy, req, allow_enabled, panel_has_path) {
+        match open_validated_panel_file(&self.policy, req, panel_has_path) {
             Ok((first_chunk, maybe_open)) => {
                 if let Some(open) = maybe_open {
                     self.active.insert(req.request_id, open);
@@ -189,12 +203,8 @@ impl PanelFileNodeService {
 fn open_validated_panel_file(
     policy: &PanelFilePolicy,
     req: &PanelFileRequest,
-    allow_enabled: bool,
     panel_has_path: bool,
 ) -> Result<(PanelFileChunk, Option<OpenPanelFile>), &'static str> {
-    if !allow_enabled {
-        return Err("disabled");
-    }
     if !panel_has_path {
         return Err("path_not_in_panel_output");
     }
@@ -204,11 +214,18 @@ fn open_validated_panel_file(
     let expanded = expand_request_path(&req.path, policy.home_dir.as_deref())?;
     let canon = std::fs::canonicalize(&expanded).map_err(|_| "canonicalize_failed")?;
     let (root_dir, rel_path) = classify_allowed_root(&canon, policy)?;
+    let pre_meta = std::fs::symlink_metadata(&canon).map_err(|_| "stat_failed")?;
+    if !pre_meta.file_type().is_file() {
+        return Err("not_regular_file");
+    }
 
     let mut file = open_regular_file_confined(&root_dir, &rel_path)?;
     let meta = file.metadata().map_err(|_| "stat_failed")?;
     if !meta.file_type().is_file() {
         return Err("not_regular_file");
+    }
+    if meta.uid() != policy.expected_uid {
+        return Err("not_owned_by_user");
     }
     let total_size = meta.len();
     if total_size == 0 {
@@ -384,6 +401,10 @@ fn uniform_refusal(node_id: &str, panel_id: &str, request_id: u64) -> PanelFileC
     panel_file_terminal_chunk(node_id, panel_id, request_id, PanelFileOutcome::Refused, "")
 }
 
+fn disabled_response(node_id: &str, panel_id: &str, request_id: u64) -> PanelFileChunk {
+    panel_file_terminal_chunk(node_id, panel_id, request_id, PanelFileOutcome::Disabled, "")
+}
+
 fn log_and_refuse(req: &PanelFileRequest, reason: &'static str) -> PanelFileChunk {
     tracing::info!(
         node_id = %req.node_id,
@@ -394,6 +415,18 @@ fn log_and_refuse(req: &PanelFileRequest, reason: &'static str) -> PanelFileChun
         "refused panel file fetch"
     );
     uniform_refusal(&req.node_id, &req.panel_id, req.request_id)
+}
+
+fn log_and_disabled(req: &PanelFileRequest) -> PanelFileChunk {
+    tracing::info!(
+        node_id = %req.node_id,
+        panel_id = %req.panel_id,
+        request_id = req.request_id,
+        reason = "disabled",
+        path = %sanitize_path_display(&req.path),
+        "refused panel file fetch"
+    );
+    disabled_response(&req.node_id, &req.panel_id, req.request_id)
 }
 
 #[cfg(test)]
@@ -552,8 +585,6 @@ mod tests {
             (mk_req(1, wrong_magic.to_string_lossy()), true, true),
             // Valid file whose path is NOT in panel output
             (mk_req(1, valid_png.to_string_lossy()), true, false),
-            // Valid file when setting is OFF
-            (mk_req(1, valid_png.to_string_lossy()), false, true),
             // Non-existent file (must be indistinguishable from existing disallowed files)
             (mk_req(1, missing_png.to_string_lossy()), true, true),
             // Relative path
@@ -567,6 +598,66 @@ mod tests {
             assert_eq!(chunk, expected, "refusal must be uniform for path {}", req.path);
             assert!(chunk.detail.is_empty());
         }
+    }
+
+    #[test]
+    fn returns_distinct_disabled_outcome_when_setting_is_off() {
+        let (_base, home, temp, outside) = setup_roots();
+        let mut svc = PanelFileNodeService::new(PanelFilePolicy::new(Some(home.clone()), Some(temp)));
+
+        let valid_png = home.join("valid.png");
+        fs::write(&valid_png, PNG_BYTES).expect("valid_png");
+        let missing_png = home.join("missing.png");
+        let outside_png = outside.join("secret.png");
+
+        let expected = disabled_response("home-1", "panel-1", 42);
+        for (path, in_output) in [
+            (valid_png.to_string_lossy().into_owned(), true),
+            (missing_png.to_string_lossy().into_owned(), true),
+            (outside_png.to_string_lossy().into_owned(), false),
+        ] {
+            let chunk = svc.handle_request(&mk_req(42, path), false, in_output);
+            assert_eq!(chunk, expected);
+            assert_eq!(chunk.outcome, PanelFileOutcome::Disabled as i32);
+            assert!(chunk.detail.is_empty());
+            assert!(chunk.last);
+        }
+    }
+
+    #[test]
+    fn refuses_files_not_owned_by_horizon_user_in_both_roots() {
+        let (_base, home, temp, _outside) = setup_roots();
+        let home_png = home.join("other-home.png");
+        let temp_png = temp.join("other-temp.png");
+        fs::write(&home_png, PNG_BYTES).expect("home_png");
+        fs::write(&temp_png, PNG_BYTES).expect("temp_png");
+
+        let foreign_uid = getuid().as_raw().wrapping_add(1);
+        let policy = PanelFilePolicy::new(Some(home), Some(temp)).with_expected_uid(foreign_uid);
+        let mut svc = PanelFileNodeService::new(policy);
+
+        for path in [home_png, temp_png] {
+            let chunk = svc.handle_request(&mk_req(7, path.to_string_lossy()), true, true);
+            assert_eq!(chunk, uniform_refusal("home-1", "panel-1", 7));
+            assert!(chunk.detail.is_empty());
+        }
+    }
+
+    #[test]
+    fn refuses_fifo_without_opening_it() {
+        let (_base, home, temp, _outside) = setup_roots();
+        let fifo_path = home.join("named-pipe.png");
+        let status = match std::process::Command::new("mkfifo").arg(&fifo_path).status() {
+            Ok(status) => status,
+            Err(err) if err.kind() == ErrorKind::NotFound => return,
+            Err(err) => panic!("failed to run mkfifo: {err}"),
+        };
+        assert!(status.success(), "mkfifo failed with status {status}");
+
+        let mut svc = PanelFileNodeService::new(PanelFilePolicy::new(Some(home), Some(temp)));
+        let chunk = svc.handle_request(&mk_req(11, fifo_path.to_string_lossy()), true, true);
+        assert_eq!(chunk, uniform_refusal("home-1", "panel-1", 11));
+        assert!(chunk.detail.is_empty());
     }
 
     #[test]

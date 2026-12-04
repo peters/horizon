@@ -36,7 +36,7 @@ hub refuse all disallowed requests.
 
 ## 5. Tasks
 
-### 5.1 `PFILE-01` — Protocol round trip and validation
+### 5.1 `PFILE-01`: Protocol round trip and validation
 
 1. Run the protocol unit tests:
 
@@ -44,11 +44,11 @@ hub refuse all disallowed requests.
    cargo nextest run -p horizon-sync-protocol -- panel_file
    ```
 
-   Result: All `panel_file` tests pass. `PanelFileRequest`, `PanelFileChunk`,
-   `PanelFileChunkAck`, and `panel-file-fetch-v1` round-trip and reject invalid
-   bounds and magic bytes.
+   Result: All `panel_file` tests pass. `PanelFileRequest`, `PanelFileChunk`
+   (including `PanelFileOutcome::Disabled`), `PanelFileChunkAck`, and
+   `panel-file-fetch-v1` round-trip and reject invalid bounds and magic bytes.
 
-### 5.2 `PFILE-02` — Home node path, content, size, and swap rules
+### 5.2 `PFILE-02`: Home node path, owner, special file, content, size, and swap rules
 
 1. Run the home node file-service unit tests:
 
@@ -57,13 +57,16 @@ hub refuse all disallowed requests.
    ```
 
    Result: All `panel_file` unit tests pass. PNG, JPEG, GIF, WebP, and PDF files
-   under the home folder or user temporary folder succeed when their exact path
-   occurs in panel output. Disallowed paths, dot folders, escaping symbolic
-   links, wrong content bytes, files over 20 MiB, absent paths, and disabled
-   homes return the same refusal outcome with an empty detail string. A file
-   replaced on disk after chunk 0 still delivers the original open file.
+   under the home folder or the user temporary folder succeed when their exact
+   path occurs in panel output. When the home setting is off, the node returns
+   `PanelFileOutcome::Disabled` with an empty detail string and inspects no
+   file. Disallowed paths, dot folders, escaping symbolic links, FIFOs and other
+   special files (refused before open), files not owned by the Horizon user in
+   either root, wrong content bytes, files over 20 MiB, and absent paths return
+   the same `PanelFileOutcome::Refused` outcome with an empty detail string. A
+   file replaced on disk after chunk 0 still delivers the original open file.
 
-### 5.3 `PFILE-03` — Default-off setting and `horizon home files`
+### 5.3 `PFILE-03`: Default-off setting and `horizon home files`
 
 1. Run the home CLI unit tests:
 
@@ -75,7 +78,7 @@ hub refuse all disallowed requests.
    existing stores. `horizon home files on` and `horizon home files off` save
    the setting to `settings.sqlite` and update a live home through local IPC.
 
-### 5.4 `PFILE-04` — Hub relay role, revocation, capability, limit, and timeout checks
+### 5.4 `PFILE-04`: Hub relay role, revocation, capability, limit, and timeout checks
 
 1. Run the hub relay integration tests:
 
@@ -83,12 +86,13 @@ hub refuse all disallowed requests.
    cargo nextest run -p horizon-hub --test panel_file_relay
    ```
 
-   Result: The hub relays chunks for a **Full access** device with zero SQLite
-   growth, refuses **View & approve** and revoked devices, refuses requests to
-   an older node without `panel-file-fetch-v1`, enforces one active transfer and
-   a rate limit per device, and times out stalled transfers.
+   Result: The hub relays chunks (including `PanelFileOutcome::Disabled`) for a
+   **Full access** device with zero SQLite growth, refuses **View & approve**
+   and revoked devices, refuses requests to an older node without
+   `panel-file-fetch-v1`, enforces one active transfer and a rate limit per
+   device, and times out stalled transfers.
 
-### 5.5 `PFILE-05` — Subscriber client and end-to-end transfer
+### 5.5 `PFILE-05`: Subscriber client and end-to-end transfer
 
 1. Run the end-to-end subscriber integration tests:
 
@@ -97,8 +101,9 @@ hub refuse all disallowed requests.
    ```
 
    Result: The away device fetches a multi-chunk image and a PDF from a live
-   home through the hub, receives a refusal when the home setting is off, and
-   sends no request to a home whose `Welcome` omits `panel-file-fetch-v1`.
+   home through the hub, receives a distinct disabled error when the home
+   setting is off, and sends no request to a home whose `Welcome` omits
+   `panel-file-fetch-v1`.
 
 ## 6. Pass criteria
 

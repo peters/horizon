@@ -147,8 +147,9 @@ input.
   `PanelFileOutcome::Ok`, it checks an allowed MIME type (`image/png`,
   `image/jpeg`, `image/gif`, `image/webp`, or `application/pdf`) and checks on
   `seq == 0` that `detect_allowed_panel_file_media_type` matches `media_type`
-  from the leading bytes. Non-`Ok` chunks must set `last = true` with empty
-  `data`, `total_size = 0`, and empty `media_type`.
+  from the leading bytes. Non-`Ok` chunks (`Refused`, `Unavailable`,
+  `RateLimited`, `TimedOut`, `Disabled`, and `Unspecified`) must set
+  `last = true` with empty `data`, `total_size = 0`, and empty `media_type`.
   `sanitize_panel_file_chunk_ack` checks `node_id`, `panel_id`, non-zero
   `request_id`, and `seq < MAX_PANEL_FILE_CHUNKS`.
 
