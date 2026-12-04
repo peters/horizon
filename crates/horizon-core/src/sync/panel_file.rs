@@ -596,7 +596,7 @@ mod tests {
         for (req, allow_enabled, in_output) in cases {
             let chunk = svc.handle_request(&req, allow_enabled, in_output);
             assert_eq!(chunk, expected, "refusal must be uniform for path {}", req.path);
-            assert!(chunk.detail.is_empty());
+            assert_eq!(chunk.detail, "");
         }
     }
 
@@ -619,7 +619,7 @@ mod tests {
             let chunk = svc.handle_request(&mk_req(42, path), false, in_output);
             assert_eq!(chunk, expected);
             assert_eq!(chunk.outcome, PanelFileOutcome::Disabled as i32);
-            assert!(chunk.detail.is_empty());
+            assert_eq!(chunk.detail, "");
             assert!(chunk.last);
         }
     }
@@ -639,7 +639,7 @@ mod tests {
         for path in [home_png, temp_png] {
             let chunk = svc.handle_request(&mk_req(7, path.to_string_lossy()), true, true);
             assert_eq!(chunk, uniform_refusal("home-1", "panel-1", 7));
-            assert!(chunk.detail.is_empty());
+            assert_eq!(chunk.detail, "");
         }
     }
 
@@ -657,7 +657,7 @@ mod tests {
         let mut svc = PanelFileNodeService::new(PanelFilePolicy::new(Some(home), Some(temp)));
         let chunk = svc.handle_request(&mk_req(11, fifo_path.to_string_lossy()), true, true);
         assert_eq!(chunk, uniform_refusal("home-1", "panel-1", 11));
-        assert!(chunk.detail.is_empty());
+        assert_eq!(chunk.detail, "");
     }
 
     #[test]
