@@ -314,6 +314,8 @@ fn device_actions_enforce_read_only_default_roles_and_home_view_only() {
         down: true
     }));
     assert!(got.contains(&Cmd::Text("hello".into())));
+    // Pointer and scroll coordinate mapping must use cached catalog/exporter dims with zero live frame reads.
+    assert_eq!(fx.reader_calls.load(Ordering::Acquire), 0);
 
     fx.sub_full.unregister_device_mirror("node-a", "dev-1", &rw_handle);
     assert!(!rw_handle.send_key(0x0062, true));

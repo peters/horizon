@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
@@ -25,12 +26,17 @@ use crate::{DeviceFrame as LocalDeviceFrame, DeviceInputCommand, DeviceSessionBr
 pub struct SyncDeviceHandle {
     bridge: Arc<DeviceSessionBridge>,
     view_only: bool,
+    cached_dims: Arc<AtomicU64>,
 }
 
 impl SyncDeviceHandle {
     #[must_use]
     pub fn new(bridge: Arc<DeviceSessionBridge>, view_only: bool) -> Self {
-        Self { bridge, view_only }
+        Self {
+            bridge,
+            view_only,
+            cached_dims: Arc::new(AtomicU64::new(0)),
+        }
     }
     #[must_use]
     pub fn bridge(&self) -> &Arc<DeviceSessionBridge> {
@@ -43,6 +49,21 @@ impl SyncDeviceHandle {
     #[must_use]
     pub fn is_live(&self) -> bool {
         self.bridge.is_live()
+    }
+    /// Record the latest observed framebuffer `(width, height)` for zero-copy input coordinate mapping.
+    pub fn set_cached_dims(&self, width: u32, height: u32) {
+        if width > 0 && height > 0 {
+            let packed = (u64::from(width) << 32) | u64::from(height);
+            self.cached_dims.store(packed, Ordering::Release);
+        }
+    }
+    /// Return cached framebuffer `(width, height)` without reading or copying any frame buffer.
+    #[must_use]
+    pub fn cached_dims(&self) -> Option<(u32, u32)> {
+        let packed = self.cached_dims.load(Ordering::Acquire);
+        let width = u32::try_from(packed >> 32).unwrap_or(0);
+        let height = u32::try_from(packed & u64::from(u32::MAX)).unwrap_or(0);
+        (width > 0 && height > 0).then_some((width, height))
     }
     #[must_use]
     pub fn latest_frame(&self) -> Option<LocalDeviceFrame> {
@@ -159,6 +180,7 @@ impl DeviceFrameExporter {
         if !dims_within_protocol_cap(fb_w, fb_h) {
             return None;
         }
+        device.set_cached_dims(fb_w, fb_h);
         let expected_rgba = usize::try_from(u64::from(fb_w) * u64::from(fb_h))
             .ok()?
             .checked_mul(4)?;
@@ -318,9 +340,15 @@ fn device_action_to_command(handle: &SyncDeviceHandle, action: &DeviceAction) ->
 
 fn current_framebuffer_dims(handle: &SyncDeviceHandle) -> (u32, u32) {
     handle
-        .latest_frame()
-        .filter(|f| f.width > 0 && f.height > 0)
-        .map_or((1_920, 1_080), |f| (f.width, f.height))
+        .cached_dims()
+        .or_else(|| {
+            handle
+                .bridge()
+                .frame_slot()
+                .latest_dims()
+                .filter(|&(w, h)| w > 0 && h > 0)
+        })
+        .unwrap_or((1_920, 1_080))
 }
 
 fn norm_pair_valid(x: f32, y: f32) -> bool {

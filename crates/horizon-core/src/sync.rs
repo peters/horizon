@@ -419,6 +419,7 @@ impl SyncPanelRegistration {
 
     #[must_use]
     pub fn new_device(id: &str, ws: &str, name: &str, meta: SyncDevicePanelMeta, device: SyncDeviceHandle) -> Self {
+        device.set_cached_dims(meta.framebuffer_width, meta.framebuffer_height);
         let mut reg = Self::new(id, ws, name, SyncPanelKind::Device, None);
         reg.summary.device_meta = Some(meta);
         reg.device = Some(device);

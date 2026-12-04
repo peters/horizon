@@ -154,6 +154,16 @@ impl DeviceFrameSlot {
         self.frame.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// Return the latest stored frame's `(width, height)` without cloning its pixel buffer.
+    #[must_use]
+    pub fn latest_dims(&self) -> Option<(u32, u32)> {
+        self.frame
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|frame| (frame.width, frame.height))
+    }
+
     /// Return the monotonic sequence counter of the last stored frame (`0` before the first store).
     #[must_use]
     pub fn latest_seq(&self) -> u64 {
