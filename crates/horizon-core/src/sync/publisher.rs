@@ -7,8 +7,8 @@ use horizon_sync_protocol::{
     Attention, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputOutcome, InputStatus,
     MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES,
     MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary,
-    NodePublish, PanelFileChunkAck, PanelFileRequest, PanelKind, PanelSummary, PanelSyncCursor, Ping, Pong,
-    PromptDecision, Welcome, WorkspaceSummary, decode_and_sanitize_envelope, effective_client_input_ttl_ms,
+    NodePublish, PanelFileChunk, PanelFileChunkAck, PanelFileRequest, PanelKind, PanelSummary, PanelSyncCursor, Ping,
+    Pong, PromptDecision, Welcome, WorkspaceSummary, decode_and_sanitize_envelope, effective_client_input_ttl_ms,
     evaluate_node_input, sanitize_label, sanitize_path_display, validate_machine_name, validate_machine_session,
     validate_sync_id,
 };
@@ -378,7 +378,9 @@ impl SessionCtx<'_> {
                             true
                         }
                         Some(EnvelopePayload::ClientInput(inp)) => self.handle_client_input(inp),
-                        Some(EnvelopePayload::PanelFileRequest(req)) => self.handle_panel_file_request(&req),
+                        Some(EnvelopePayload::PanelFileRequest(req)) => self.handle_panel_file_request(&req, false),
+                        Some(EnvelopePayload::PanelFilePreview(req)) => self.handle_panel_file_request(&req, true),
+                        Some(EnvelopePayload::PanelFileUpload(chunk)) => self.handle_panel_upload(&chunk),
                         Some(EnvelopePayload::PanelFileChunkAck(ack)) => self.handle_panel_file_chunk_ack(&ack),
                         Some(EnvelopePayload::Error(err)) => {
                             let is_mismatch = err.code == "identity_mismatch";
@@ -492,24 +494,46 @@ impl SessionCtx<'_> {
         send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_ok()
     }
 
-    fn handle_panel_file_request(&mut self, req: &PanelFileRequest) -> bool {
+    fn handle_panel_file_request(&mut self, req: &PanelFileRequest, scoped: bool) -> bool {
         if req.node_id != self.cfg.node_id {
             return true;
         }
         let allow_enabled = self.slot.allow_panel_file_fetch();
-        let panel_has_path = if allow_enabled {
-            let term = self
-                .slot
-                .catalog_lock()
-                .as_ref()
-                .and_then(|cat| cat.panels.iter().find(|p| p.summary.panel_id == req.panel_id))
-                .and_then(|p| p.terminal.clone());
-            term.is_some_and(|t| t.contains_output_text(&req.path))
+        let registration = allow_enabled.then(|| self.file_panel(&req.panel_id)).flatten();
+        let panel_has_path = registration.as_ref().is_some_and(|p| {
+            (!scoped || p.file_working_dir.is_some())
+                && p.terminal.as_ref().is_some_and(|t| t.contains_output_text(&req.path))
+        });
+        let cwd = registration.as_ref().and_then(|p| p.file_working_dir.as_deref());
+        let chunk = if scoped {
+            self.rt.panel_files.request(req, allow_enabled, panel_has_path, cwd)
         } else {
-            false
+            self.rt.panel_files.handle_request(req, allow_enabled, panel_has_path)
         };
-        let chunk = self.rt.panel_files.handle_request(req, allow_enabled, panel_has_path);
         send_payload(self.ws, EnvelopePayload::PanelFileChunk(chunk)).is_ok()
+    }
+
+    fn file_panel(&self, id: &str) -> Option<super::SyncPanelRegistration> {
+        self.slot
+            .catalog_lock()
+            .as_ref()?
+            .panels
+            .iter()
+            .find(|p| p.summary.panel_id == id)
+            .cloned()
+    }
+
+    fn handle_panel_upload(&mut self, chunk: &PanelFileChunk) -> bool {
+        if chunk.node_id != self.cfg.node_id {
+            return true;
+        }
+        let allowed = self.slot.allow_panel_file_fetch();
+        let local = allowed
+            && self
+                .file_panel(&chunk.panel_id)
+                .is_some_and(|p| p.terminal.is_some() && p.file_working_dir.is_some());
+        let reply = self.rt.panel_files.upload(chunk, allowed, local);
+        send_payload(self.ws, EnvelopePayload::PanelFileUploadReply(reply)).is_ok()
     }
 
     fn handle_panel_file_chunk_ack(&mut self, ack: &PanelFileChunkAck) -> bool {

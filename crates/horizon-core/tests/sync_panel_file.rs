@@ -39,7 +39,16 @@ fn issue_tok(hub: &horizon_hub::HubHandle, id: &str, name: &str, role: DeviceRol
 }
 
 fn terminal_with_lines(lines: Vec<String>) -> Terminal {
-    let (term, mirror_h) = Terminal::spawn_synced_mirror(8, 120, 128);
+    let cols = u16::try_from(
+        lines
+            .iter()
+            .map(|l| l.chars().count())
+            .max()
+            .unwrap_or(0)
+            .clamp(120, 500),
+    )
+    .expect("columns");
+    let (term, mirror_h) = Terminal::spawn_synced_mirror(8, cols, 128);
     let mut mirror_state = horizon_sync_protocol::PanelMirrorState::new("node-home", "panel-1");
     let _ = mirror_state.apply_screen_snapshot(&horizon_sync_protocol::ScreenSnapshot {
         node_id: "node-home".into(),
@@ -49,7 +58,7 @@ fn terminal_with_lines(lines: Vec<String>) -> Terminal {
         base_line_no: 0,
         tail_line_no: 0,
         rows: 8,
-        cols: 120,
+        cols: u32::from(cols),
         cursor_row: 2,
         cursor_col: 0,
         cursor_visible: true,
@@ -78,25 +87,34 @@ fn start_home_pub(
         Duration::from_millis(50),
         Duration::from_millis(100),
     );
+    let working = home_dir.join("project");
     cfg.panel_file_policy = Some(PanelFilePolicy::new(Some(home_dir), Some(temp_dir)));
     let publisher = SyncPublisher::start(cfg).expect("start pub");
+    set_file_catalog(&publisher, working, term);
+    assert!(wait_until(Duration::from_secs(3), || publisher.is_online()));
+    publisher
+}
+
+fn set_file_catalog(publisher: &SyncPublisher, working: std::path::PathBuf, term: &Terminal) {
     publisher.set_catalog(SyncNodeCatalog {
         workspaces: vec![SyncWorkspaceSummary {
             workspace_id: "ws-1".into(),
             name: "Main".into(),
             ..Default::default()
         }],
-        panels: vec![SyncPanelRegistration::new(
-            "panel-1",
-            "ws-1",
-            "Agent",
-            SyncPanelKind::Claude,
-            Some(term.sync_handle()),
-        )],
+        panels: vec![{
+            let mut panel = SyncPanelRegistration::new(
+                "panel-1",
+                "ws-1",
+                "Agent",
+                SyncPanelKind::Claude,
+                Some(term.sync_handle()),
+            );
+            panel.file_working_dir = Some(working);
+            panel
+        }],
         machines: Vec::new(),
     });
-    assert!(wait_until(Duration::from_secs(3), || publisher.is_online()));
-    publisher
 }
 
 #[test]
@@ -347,4 +365,148 @@ fn subscriber_receives_timeout_when_node_stalls() {
 
     assert!(sub.shutdown(Duration::from_secs(2)));
     let _ = ws_node.close(None);
+}
+
+type TransferSocket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
+
+fn exchange(socket: &mut TransferSocket, payload: EnvelopePayload) -> EnvelopePayload {
+    let frame = encode_envelope(&SyncEnvelope { payload: Some(payload) }).expect("encode");
+    socket.send(Message::Binary(frame.into())).expect("send");
+    loop {
+        let Message::Binary(bytes) = socket.read().expect("response") else {
+            continue;
+        };
+        let payload = decode_and_sanitize_envelope(&bytes)
+            .expect("decode")
+            .payload
+            .expect("payload");
+        if matches!(
+            payload,
+            EnvelopePayload::Welcome(_) | EnvelopePayload::PanelFileChunk(_) | EnvelopePayload::PanelFileUploadReply(_)
+        ) {
+            return payload;
+        }
+    }
+}
+
+fn transfer_client(hub: &horizon_hub::HubHandle, url: &str, id: &str, role: DeviceRole) -> TransferSocket {
+    use horizon_sync_protocol::{CAPABILITY_PANEL_FILE_TRANSFER_V1, Hello};
+    let key = issue_tok(hub, id, "Away", role, "");
+    let request = horizon_hub::build_bearer_ws_request(url, &key).expect("request");
+    let (mut socket, _) = tungstenite::connect(request).expect("connect");
+    if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_ref() {
+        stream.set_read_timeout(Some(Duration::from_secs(3))).expect("timeout");
+    }
+    let hello = Hello {
+        protocol_version: PROTOCOL_VERSION,
+        device_id: id.into(),
+        display_name: "Away".into(),
+        role: role as i32,
+        capabilities: vec![CAPABILITY_PANEL_FILE_TRANSFER_V1.into()],
+        ..Default::default()
+    };
+    assert!(
+        matches!(exchange(&mut socket, EnvelopePayload::Hello(hello)), EnvelopePayload::Welcome(w)
+            if w.capabilities.iter().any(|c| c == CAPABILITY_PANEL_FILE_TRANSFER_V1))
+    );
+    socket
+}
+
+#[test]
+fn sync_transfer_uploads_in_order_and_previews_only_panel_files() {
+    use horizon_sync_protocol::{PanelFileChunk, PanelFileOutcome, PanelFileRequest};
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let tmp = TempDir::new().expect("fixture");
+    let home = tmp.path().canonicalize().expect("home");
+    let cwd = home.join("project");
+    fs::create_dir(&cwd).expect("project");
+    let project_file = cwd.join("result.pdf");
+    let outside = home.join("other.pdf");
+    let bytes = b"%PDF-1.7\nexample";
+    fs::write(&project_file, bytes).expect("write");
+    fs::write(&outside, bytes).expect("write");
+    let term = terminal_with_lines(vec![project_file.display().to_string(), outside.display().to_string()]);
+    let address = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0));
+    let mut cfg = HubConfig::new(address, home.join("hub.sqlite"));
+    cfg.panel_file_max_requests_per_window = 32;
+    let hub = start_hub(&cfg).expect("hub");
+    let url = format!("ws://{}/sync", hub.local_addr());
+    let node_key = issue_tok(&hub, "dev-home", "Home", DeviceRole::Full, "node-home");
+    let mut full = transfer_client(&hub, &url, "dev-full", DeviceRole::Full);
+    let publisher = start_home_pub(&url, &node_key, home.clone(), home.clone(), &term);
+    let mut view = transfer_client(&hub, &url, "dev-view", DeviceRole::ViewAndApprove);
+    let send = |socket: &mut TransferSocket, id, seq, data: &[u8], last| {
+        let upload = PanelFileChunk {
+            node_id: "node-home".into(),
+            panel_id: "panel-1".into(),
+            request_id: id,
+            seq,
+            data: data.into(),
+            total_size: bytes.len() as u64,
+            last,
+            media_type: "application/pdf".into(),
+            outcome: PanelFileOutcome::Ok as i32,
+            detail: String::new(),
+        };
+        let EnvelopePayload::PanelFileUploadReply(reply) = exchange(socket, EnvelopePayload::PanelFileUpload(upload))
+        else {
+            panic!("upload reply")
+        };
+        assert_eq!((reply.request_id, reply.seq), (id, seq));
+        reply
+    };
+    assert_eq!(
+        send(&mut full, 1, 0, bytes, true).outcome,
+        PanelFileOutcome::Disabled as i32
+    );
+    publisher.set_allow_panel_file_fetch(true);
+    assert_eq!(
+        send(&mut view, 2, 0, bytes, true).outcome,
+        PanelFileOutcome::Refused as i32
+    );
+    assert_eq!(
+        send(&mut full, 3, 0, b"invalid", false).outcome,
+        PanelFileOutcome::Refused as i32
+    );
+    let ack = send(&mut full, 4, 0, &bytes[..8], false);
+    assert_eq!(ack.outcome, PanelFileOutcome::Ok as i32);
+    assert_eq!(ack.saved_path, "");
+    let reply = send(&mut full, 4, 1, &bytes[8..], true);
+    assert_eq!(reply.outcome, PanelFileOutcome::Ok as i32);
+    let saved = std::path::Path::new(&reply.saved_path);
+    assert_eq!(fs::read(saved).expect("saved"), bytes);
+    assert_eq!(fs::metadata(saved).expect("mode").permissions().mode() & 0o777, 0o600);
+    assert_eq!(
+        fs::metadata(saved.parent().expect("folder"))
+            .expect("mode")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    let updated = terminal_with_lines(vec![
+        project_file.display().to_string(),
+        outside.display().to_string(),
+        reply.saved_path.clone(),
+    ]);
+    set_file_catalog(&publisher, cwd, &updated);
+    let preview = |socket: &mut TransferSocket, path: &std::path::Path| {
+        let request = PanelFileRequest {
+            node_id: "node-home".into(),
+            panel_id: "panel-1".into(),
+            request_id: 5,
+            path: path.display().to_string(),
+        };
+        let EnvelopePayload::PanelFileChunk(chunk) = exchange(socket, EnvelopePayload::PanelFilePreview(request))
+        else {
+            panic!("preview")
+        };
+        chunk
+    };
+    assert_eq!(preview(&mut full, saved).data, bytes);
+    assert_eq!(preview(&mut full, &project_file).data, bytes);
+    let denied = preview(&mut full, &outside);
+    assert_eq!(denied.outcome, PanelFileOutcome::Refused as i32);
+    assert_eq!(denied.data.as_slice(), b"");
 }

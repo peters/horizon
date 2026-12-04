@@ -6,12 +6,13 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use super::panel_upload::{PanelUploads, open_directory, preview_location};
+use horizon_sync_protocol::PanelFileUploadReply;
 use horizon_sync_protocol::{
     MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, PanelFileChunk, PanelFileChunkAck, PanelFileOutcome,
-    PanelFileRequest, detect_allowed_panel_file_media_type, panel_file_terminal_chunk, sanitize_path_display,
-    validate_panel_file_path,
+    PanelFileRequest, detect_allowed_panel_file_media_type, panel_file_terminal_chunk, validate_panel_file_path,
 };
-use rustix::fs::{CWD, Mode, OFlags, openat};
+use rustix::fs::{Mode, OFlags, openat};
 use rustix::process::getuid;
 
 const MAX_NODE_ACTIVE_FILE_TRANSFERS: usize = 16;
@@ -130,6 +131,7 @@ impl OpenPanelFile {
 pub(crate) struct PanelFileNodeService {
     policy: PanelFilePolicy,
     active: HashMap<u64, OpenPanelFile>,
+    uploads: PanelUploads,
     idle_timeout: Duration,
 }
 
@@ -144,16 +146,19 @@ impl PanelFileNodeService {
         Self {
             policy,
             active: HashMap::new(),
+            uploads: PanelUploads::default(),
             idle_timeout: DEFAULT_NODE_FILE_IDLE_TIMEOUT,
         }
     }
 
     pub(crate) fn clear(&mut self) {
         self.active.clear();
+        self.uploads.clear();
     }
 
     pub(crate) fn sweep_expired(&mut self, now: Instant) {
         let timeout = self.idle_timeout;
+        self.uploads.sweep(now, timeout);
         self.active
             .retain(|_, transfer| now.saturating_duration_since(transfer.last_activity) < timeout);
     }
@@ -163,6 +168,21 @@ impl PanelFileNodeService {
         req: &PanelFileRequest,
         allow_enabled: bool,
         panel_has_path: bool,
+    ) -> PanelFileChunk {
+        self.request(req, allow_enabled, panel_has_path, None)
+    }
+
+    pub(super) fn upload(&mut self, chunk: &PanelFileChunk, allowed: bool, local_panel: bool) -> PanelFileUploadReply {
+        self.uploads
+            .handle(self.policy.home_dir.as_deref(), allowed, local_panel, chunk)
+    }
+
+    pub(super) fn request(
+        &mut self,
+        req: &PanelFileRequest,
+        allow_enabled: bool,
+        panel_has_path: bool,
+        cwd: Option<&Path>,
     ) -> PanelFileChunk {
         self.sweep_expired(Instant::now());
         if !allow_enabled {
@@ -174,7 +194,7 @@ impl PanelFileNodeService {
         if self.active.contains_key(&req.request_id) {
             return log_and_refuse(req, "duplicate_request_id");
         }
-        match open_validated_panel_file(&self.policy, req, panel_has_path) {
+        match open_validated_panel_file(&self.policy, req, panel_has_path, cwd) {
             Ok((first_chunk, maybe_open)) => {
                 if let Some(open) = maybe_open {
                     self.active.insert(req.request_id, open);
@@ -204,6 +224,7 @@ fn open_validated_panel_file(
     policy: &PanelFilePolicy,
     req: &PanelFileRequest,
     panel_has_path: bool,
+    cwd: Option<&Path>,
 ) -> Result<(PanelFileChunk, Option<OpenPanelFile>), &'static str> {
     if !panel_has_path {
         return Err("path_not_in_panel_output");
@@ -211,10 +232,20 @@ fn open_validated_panel_file(
     if validate_panel_file_path(&req.path).is_err() {
         return Err("invalid_path");
     }
-    let expanded = expand_request_path(&req.path, policy.home_dir.as_deref())?;
-    let canon = std::fs::canonicalize(&expanded).map_err(|_| "canonicalize_failed")?;
-    let (root_dir, rel_path) = classify_allowed_root(&canon, policy)?;
-    let pre_meta = std::fs::symlink_metadata(&canon).map_err(|_| "stat_failed")?;
+    let (root_dir, rel_path) = if let Some(cwd) = cwd {
+        preview_location(
+            policy.home_dir.as_deref(),
+            cwd,
+            &req.node_id,
+            &req.panel_id,
+            Path::new(&req.path),
+        )?
+    } else {
+        let expanded = expand_request_path(&req.path, policy.home_dir.as_deref())?;
+        let canon = std::fs::canonicalize(expanded).map_err(|_| "canonicalize_failed")?;
+        classify_allowed_root(&canon, policy)?
+    };
+    let pre_meta = std::fs::symlink_metadata(root_dir.join(&rel_path)).map_err(|_| "stat_failed")?;
     if !pre_meta.file_type().is_file() {
         return Err("not_regular_file");
     }
@@ -246,17 +277,6 @@ fn open_validated_panel_file(
     if last && file.metadata().map_or(true, |m| m.len() != total_size) {
         return Err("size_changed");
     }
-
-    let canon_display = canon.to_string_lossy();
-    tracing::info!(
-        node_id = %req.node_id,
-        panel_id = %req.panel_id,
-        request_id = req.request_id,
-        path = %sanitize_path_display(&canon_display),
-        media_type = media_type,
-        total_size = total_size,
-        "serving panel file fetch"
-    );
 
     let first_chunk = PanelFileChunk {
         node_id: req.node_id.clone(),
@@ -301,6 +321,14 @@ fn expand_request_path(raw: &str, home_dir: Option<&Path>) -> Result<PathBuf, &'
 }
 
 fn classify_allowed_root(canon: &Path, policy: &PanelFilePolicy) -> Result<(PathBuf, PathBuf), &'static str> {
+    if policy
+        .home_dir
+        .as_ref()
+        .and_then(|p| p.canonicalize().ok())
+        .is_some_and(|p| canon.starts_with(p.join(super::panel_upload::UPLOADS)))
+    {
+        return Err("private_upload_folder");
+    }
     if let Some(temp_dir) = &policy.temp_dir
         && let Ok(canon_temp) = std::fs::canonicalize(temp_dir)
         && let Ok(rel) = canon.strip_prefix(&canon_temp)
@@ -350,13 +378,7 @@ fn open_regular_file_confined(root_dir: &Path, rel_path: &Path) -> Result<File, 
     let Some((leaf, parents)) = comps.split_last() else {
         return Err("invalid_path");
     };
-    let mut dir_fd = openat(
-        CWD,
-        root_dir,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|_| "open_root_failed")?;
+    let mut dir_fd = open_directory(root_dir).map_err(|_| "open_root_failed")?;
 
     for &parent in parents {
         dir_fd = openat(
@@ -411,7 +433,6 @@ fn log_and_refuse(req: &PanelFileRequest, reason: &'static str) -> PanelFileChun
         panel_id = %req.panel_id,
         request_id = req.request_id,
         reason = reason,
-        path = %sanitize_path_display(&req.path),
         "refused panel file fetch"
     );
     uniform_refusal(&req.node_id, &req.panel_id, req.request_id)
@@ -423,7 +444,6 @@ fn log_and_disabled(req: &PanelFileRequest) -> PanelFileChunk {
         panel_id = %req.panel_id,
         request_id = req.request_id,
         reason = "disabled",
-        path = %sanitize_path_display(&req.path),
         "refused panel file fetch"
     );
     disabled_response(&req.node_id, &req.panel_id, req.request_id)

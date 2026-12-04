@@ -19,6 +19,7 @@ mod device;
 mod outbox;
 mod pairing_code;
 mod panel_file;
+mod panel_upload;
 mod sanitize;
 mod state;
 
@@ -39,6 +40,7 @@ pub use self::device::*;
 pub use self::outbox::*;
 pub use self::pairing_code::*;
 pub use self::panel_file::*;
+pub use self::panel_upload::*;
 pub use self::pb::{
     board_action::Action as BoardActionKind, browser_action::Action as BrowserActionKind,
     client_input::Payload as ClientInputPayload, device_action::Action as DeviceActionKind,
@@ -54,6 +56,7 @@ pub const CAPABILITY_BROWSER_FRAMES_V1: &str = "browser-frames-v1";
 pub const CAPABILITY_BROWSER_HOST_REF_V1: &str = "browser-host-ref-v1";
 pub const CAPABILITY_DEVICE_FRAMES_V1: &str = "device-frames-v1";
 pub const CAPABILITY_NODE_PUBLISH_GRANT_V1: &str = "node_publish_grant_v1";
+pub const CAPABILITY_PANEL_FILE_TRANSFER_V1: &str = "panel-file-transfer-v1";
 pub const CAPABILITY_PANEL_FILE_FETCH_V1: &str = "panel-file-fetch-v1";
 pub const PING_INTERVAL_MS: u64 = 10_000;
 pub const SILENCE_TIMEOUT_MS: u64 = 25_000;

@@ -165,6 +165,7 @@ impl HorizonApp {
                     f32_hash_bits(p.layout.size[1]),
                 )
                     .hash(&mut h);
+                p.launch_cwd.hash(&mut h);
                 (p.is_starting(), p.launched_at_millis).hash(&mut h);
                 let (att, since_ms) = self.panel_attention_and_since(p);
                 let cause = self.attention.board().needs_you_cause(&p.local_id);
@@ -298,6 +299,9 @@ fn build_sync_panel_registration(
         let th = p.terminal().map(horizon_core::Terminal::sync_handle);
         let mut reg = SyncPanelRegistration::new(&p.local_id, ws_id, &title, kind, th);
         if let Some(term) = p.terminal() {
+            if p.kind != PanelKind::Ssh && p.remote_workspace().is_none() && p.machine().is_none() && !exited {
+                reg.file_working_dir = Some(p.launch_cwd.clone().unwrap_or_else(|| std::path::PathBuf::from(".")));
+            }
             reg.summary.rows = u32::from(term.rows());
             reg.summary.cols = u32::from(term.cols());
             reg.summary.scrollback_limit = u32::try_from(term.scrollback_limit()).unwrap_or(u32::MAX);

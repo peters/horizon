@@ -95,10 +95,23 @@ hub refuse all disallowed requests.
    setting is off, and sends no request to a home whose `Welcome` omits
    `panel-file-fetch-v1`.
 
+### 5.6 PFILE-06 Panel upload and preview
+
+1. Run `cargo test -p horizon-core --test sync_panel_file sync_transfer_uploads_in_order_and_previews_only_panel_files`.
+2. Run `cargo test -p horizon-core sync_scope_rejects_a_sibling_upload_and_relative_parent`.
+3. Check that the home returns an empty path before the last chunk and the correct file after it. Check the file and folder permissions. A device with View & approve gets a refusal. A disabled home returns Disabled.
+4. Check that the working-folder file and the uploaded file open. A file outside the working folder and the private upload of another panel must give a refusal.
+
+For a cross-machine run, use the candidate home and an away device that declares the transfer capability. Use a test panel and a sample image or PDF.
+
+CAUTION: Enabling panel files gives an away device with Full access permission to save files and request eligible files from a panel.
+
+Enable `sync.allow_panel_file_fetch` in the home settings and restart the test home. Repeat the upload and preview with a file larger than 256 KiB. Record the outcome and the byte count. Keep paths and file contents private.
+
 ## 6. Pass criteria
 
 - Every command in Section 5 exits with status `0`.
-- Requirements `SYNC-54`, `SYNC-56` and `SYNC-57` pass.
+- Requirements `SYNC-54`, `SYNC-56`, `SYNC-57`, `SYNC-59` and `SYNC-60` pass.
 
 ## 7. Cleanup
 

@@ -3,15 +3,25 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use horizon_sync_protocol::{
-    CAPABILITY_PANEL_FILE_FETCH_V1, DeviceRole, EnvelopePayload, MAX_PANEL_FILE_BYTES, PanelFileChunk,
-    PanelFileChunkAck, PanelFileOutcome, PanelFileRequest, detect_allowed_panel_file_media_type,
-    is_allowed_panel_file_media_type, panel_file_terminal_chunk,
+    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole, EnvelopePayload,
+    MAX_PANEL_FILE_BYTES, PanelFileChunk, PanelFileChunkAck, PanelFileOutcome, PanelFileRequest, PanelFileUploadReply,
+    PanelUploadProgress, detect_allowed_panel_file_media_type, is_allowed_panel_file_media_type,
+    panel_file_terminal_chunk, upload_reply,
 };
 
 use crate::MAX_REGISTERED_DEVICES;
 use crate::server::HubState;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileOperation {
+    Fetch,
+    Preview,
+    Upload,
+}
+
 struct ActivePanelFileRelay {
+    operation: FileOperation,
+    upload: PanelUploadProgress,
     relay_request_id: u64,
     client_conn_id: u64,
     client_device_id: String,
@@ -50,6 +60,19 @@ impl Default for PanelFileRelayState {
 }
 
 impl PanelFileRelayState {
+    pub(crate) fn permits_queued(&self, payload: Option<&EnvelopePayload>) -> bool {
+        match payload {
+            Some(EnvelopePayload::PanelFileUpload(c)) => self.by_relay_id.get(&c.request_id).is_some_and(|r| {
+                r.operation == FileOperation::Upload
+                    && r.awaiting_ack
+                    && r.node_id == c.node_id
+                    && r.panel_id == c.panel_id
+            }),
+            Some(EnvelopePayload::PanelFilePreview(r)) => self.by_relay_id.contains_key(&r.request_id),
+            _ => true,
+        }
+    }
+
     fn alloc_relay_id(&mut self) -> u64 {
         loop {
             let id = self.next_relay_id.max(1);
@@ -96,83 +119,51 @@ impl PanelFileRelayState {
     }
 }
 
-pub(crate) fn handle_panel_file_request(
+fn begin_transfer(
     st: &mut HubState,
     cid: u64,
-    dev_id: &str,
-    role: DeviceRole,
-    owned: Option<&str>,
-    req: PanelFileRequest,
+    req: &PanelFileRequest,
+    operation: FileOperation,
     now: Instant,
-) -> bool {
-    if owned.is_some() {
-        return false;
+) -> Result<(u64, u64), PanelFileOutcome> {
+    let peer = st.sessions.get(&cid).ok_or(PanelFileOutcome::Unavailable)?;
+    if peer.role != DeviceRole::Full || peer.node_id.is_some() {
+        return Err(PanelFileOutcome::Refused);
     }
-    if role != DeviceRole::Full {
-        push_terminal_to_client(
-            st,
-            cid,
-            &req.node_id,
-            &req.panel_id,
-            req.request_id,
-            PanelFileOutcome::Refused,
-        );
-        return true;
-    }
-    if st.panel_files.by_device.contains_key(dev_id) {
-        push_terminal_to_client(
-            st,
-            cid,
-            &req.node_id,
-            &req.panel_id,
-            req.request_id,
-            PanelFileOutcome::RateLimited,
-        );
-        return true;
-    }
-    let (window, max_reqs) = (
-        st.config.panel_file_rate_window,
-        st.config.panel_file_max_requests_per_window,
-    );
-    if !st.panel_files.check_and_record_rate(dev_id, now, window, max_reqs) {
-        push_terminal_to_client(
-            st,
-            cid,
-            &req.node_id,
-            &req.panel_id,
-            req.request_id,
-            PanelFileOutcome::RateLimited,
-        );
-        return true;
-    }
-    let Some(&owner_cid) = st.active_node_conn.get(&req.node_id) else {
-        push_terminal_to_client(
-            st,
-            cid,
-            &req.node_id,
-            &req.panel_id,
-            req.request_id,
-            PanelFileOutcome::Unavailable,
-        );
-        return true;
+    let capability = if operation == FileOperation::Fetch {
+        CAPABILITY_PANEL_FILE_FETCH_V1
+    } else {
+        if !peer.capabilities.contains(CAPABILITY_PANEL_FILE_TRANSFER_V1) {
+            return Err(PanelFileOutcome::Unavailable);
+        }
+        CAPABILITY_PANEL_FILE_TRANSFER_V1
     };
-    let node_ready = st.sessions.get(&owner_cid).is_some_and(|slot| {
-        !slot.disconnect.load(Ordering::Acquire) && slot.capabilities.contains(CAPABILITY_PANEL_FILE_FETCH_V1)
-    });
-    if !node_ready {
-        push_terminal_to_client(
-            st,
-            cid,
-            &req.node_id,
-            &req.panel_id,
-            req.request_id,
-            PanelFileOutcome::Unavailable,
-        );
-        return true;
+    let dev_id = peer.device_id.as_str();
+    if st.panel_files.by_device.contains_key(dev_id)
+        || !st.panel_files.check_and_record_rate(
+            dev_id,
+            now,
+            st.config.panel_file_rate_window,
+            st.config.panel_file_max_requests_per_window,
+        )
+    {
+        return Err(PanelFileOutcome::RateLimited);
     }
-
+    let owner_cid = *st
+        .active_node_conn
+        .get(&req.node_id)
+        .ok_or(PanelFileOutcome::Unavailable)?;
+    if !st
+        .sessions
+        .get(&owner_cid)
+        .is_some_and(|s| !s.disconnect.load(Ordering::Acquire) && s.capabilities.contains(capability))
+    {
+        return Err(PanelFileOutcome::Unavailable);
+    }
     let relay_id = st.panel_files.alloc_relay_id();
     let relay = ActivePanelFileRelay {
+        operation,
+        upload: PanelUploadProgress::default(),
         relay_request_id: relay_id,
         client_conn_id: cid,
         client_device_id: dev_id.to_string(),
@@ -189,13 +180,127 @@ pub(crate) fn handle_panel_file_request(
     };
     st.panel_files.by_device.insert(dev_id.to_string(), relay_id);
     st.panel_files.by_relay_id.insert(relay_id, relay);
-    if let Some(owner_slot) = st.sessions.get_mut(&owner_cid) {
-        owner_slot.push_control(EnvelopePayload::PanelFileRequest(PanelFileRequest {
-            node_id: req.node_id,
-            panel_id: req.panel_id,
-            request_id: relay_id,
-            path: req.path,
-        }));
+    Ok((relay_id, owner_cid))
+}
+
+pub(crate) fn handle_panel_file_request(
+    st: &mut HubState,
+    cid: u64,
+    mut req: PanelFileRequest,
+    operation: FileOperation,
+    now: Instant,
+) -> bool {
+    match begin_transfer(st, cid, &req, operation, now) {
+        Ok((relay_id, owner)) => {
+            req.request_id = relay_id;
+            if let Some(slot) = st.sessions.get_mut(&owner) {
+                slot.push_control(if operation == FileOperation::Preview {
+                    EnvelopePayload::PanelFilePreview(req)
+                } else {
+                    EnvelopePayload::PanelFileRequest(req)
+                });
+            }
+        }
+        Err(outcome) => push_terminal_to_client(st, cid, &req.node_id, &req.panel_id, req.request_id, outcome),
+    }
+    true
+}
+
+pub(crate) fn handle_upload(
+    st: &mut HubState,
+    cid: u64,
+    dev_id: &str,
+    mut chunk: PanelFileChunk,
+    now: Instant,
+) -> bool {
+    let route = if chunk.seq == 0 {
+        let request = PanelFileRequest {
+            node_id: chunk.node_id.clone(),
+            panel_id: chunk.panel_id.clone(),
+            request_id: chunk.request_id,
+            path: String::new(),
+        };
+        begin_transfer(st, cid, &request, FileOperation::Upload, now)
+    } else {
+        st.panel_files
+            .by_device
+            .get(dev_id)
+            .copied()
+            .zip(st.active_node_conn.get(&chunk.node_id).copied())
+            .ok_or(PanelFileOutcome::Unavailable)
+    };
+    let result = route.and_then(|(id, owner)| {
+        let relay = st
+            .panel_files
+            .by_relay_id
+            .get_mut(&id)
+            .ok_or(PanelFileOutcome::Unavailable)?;
+        if relay.operation != FileOperation::Upload
+            || relay.client_conn_id != cid
+            || relay.client_request_id != chunk.request_id
+            || relay.node_id != chunk.node_id
+            || relay.panel_id != chunk.panel_id
+        {
+            return Err(PanelFileOutcome::Refused);
+        }
+        if relay.awaiting_ack || relay.upload.accept(&chunk).is_err() {
+            st.panel_files.remove_relay(id);
+            return Err(PanelFileOutcome::Refused);
+        }
+        relay.awaiting_ack = true;
+        relay.last_activity = now;
+        Ok((id, owner))
+    });
+    match result {
+        Ok((id, owner)) => {
+            if let Some(slot) = st.sessions.get_mut(&owner) {
+                chunk.request_id = id;
+                slot.push_control(EnvelopePayload::PanelFileUpload(chunk));
+            }
+        }
+        Err(outcome) => {
+            if let Some(slot) = st.sessions.get_mut(&cid) {
+                slot.push_control(EnvelopePayload::PanelFileUploadReply(upload_reply(
+                    &chunk,
+                    outcome,
+                    String::new(),
+                )));
+            }
+        }
+    }
+    true
+}
+
+pub(crate) fn handle_upload_reply(st: &mut HubState, cid: u64, mut reply: PanelFileUploadReply, now: Instant) -> bool {
+    if st.active_node_conn.get(&reply.node_id) != Some(&cid) {
+        return false;
+    }
+    let id = reply.request_id;
+    let Some(relay) = st.panel_files.by_relay_id.get_mut(&id) else {
+        return true;
+    };
+    if relay.operation != FileOperation::Upload
+        || relay.node_id != reply.node_id
+        || relay.panel_id != reply.panel_id
+        || !relay.awaiting_ack
+        || reply.seq.checked_add(1) != Some(relay.upload.next_seq)
+    {
+        return true;
+    }
+    let complete = relay.upload.total == relay.upload.received;
+    if reply.outcome == PanelFileOutcome::Ok as i32 && complete == reply.saved_path.is_empty() {
+        reply.outcome = PanelFileOutcome::Unavailable as i32;
+        reply.saved_path.clear();
+    }
+    let client = relay.client_conn_id;
+    reply.request_id = relay.client_request_id;
+    relay.awaiting_ack = false;
+    relay.last_activity = now;
+    if complete || reply.outcome != PanelFileOutcome::Ok as i32 {
+        st.panel_files.remove_relay(id);
+    }
+    if let Some(slot) = st.sessions.get_mut(&client) {
+        slot.push_control(EnvelopePayload::PanelFileUploadReply(reply));
     }
     true
 }
@@ -213,7 +318,7 @@ pub(crate) fn handle_panel_file_chunk(
     let Some(relay) = st.panel_files.by_relay_id.get_mut(&relay_id) else {
         return true;
     };
-    if relay.node_id != chunk.node_id || relay.panel_id != chunk.panel_id {
+    if relay.operation == FileOperation::Upload || relay.node_id != chunk.node_id || relay.panel_id != chunk.panel_id {
         return true;
     }
     let client_cid = relay.client_conn_id;
@@ -289,7 +394,8 @@ pub(crate) fn handle_panel_file_chunk_ack(
         let Some(relay) = st.panel_files.by_relay_id.get_mut(&relay_id) else {
             return true;
         };
-        let matches = relay.client_conn_id == cid
+        let matches = relay.operation != FileOperation::Upload
+            && relay.client_conn_id == cid
             && relay.client_request_id == ack.request_id
             && relay.node_id == ack.node_id
             && relay.panel_id == ack.panel_id
@@ -330,14 +436,7 @@ pub(crate) fn sweep_expired_panel_files(st: &mut HubState, now: Instant) {
         .collect();
     for relay_id in expired {
         if let Some(relay) = st.panel_files.remove_relay(relay_id) {
-            push_terminal_to_client(
-                st,
-                relay.client_conn_id,
-                &relay.node_id,
-                &relay.panel_id,
-                relay.client_request_id,
-                PanelFileOutcome::TimedOut,
-            );
+            finish_interrupted(st, relay, PanelFileOutcome::TimedOut);
         }
     }
 }
@@ -372,15 +471,32 @@ pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
         .collect();
     for relay_id in affected {
         if let Some(relay) = st.panel_files.remove_relay(relay_id) {
-            push_terminal_to_client(
-                st,
-                relay.client_conn_id,
-                &relay.node_id,
-                &relay.panel_id,
-                relay.client_request_id,
-                PanelFileOutcome::Unavailable,
-            );
+            finish_interrupted(st, relay, PanelFileOutcome::Unavailable);
         }
+    }
+}
+
+fn finish_interrupted(st: &mut HubState, relay: ActivePanelFileRelay, outcome: PanelFileOutcome) {
+    if relay.operation == FileOperation::Upload {
+        if let Some(slot) = st.sessions.get_mut(&relay.client_conn_id) {
+            slot.push_control(EnvelopePayload::PanelFileUploadReply(PanelFileUploadReply {
+                node_id: relay.node_id,
+                panel_id: relay.panel_id,
+                request_id: relay.client_request_id,
+                seq: relay.upload.next_seq.saturating_sub(1),
+                outcome: outcome as i32,
+                saved_path: String::new(),
+            }));
+        }
+    } else {
+        push_terminal_to_client(
+            st,
+            relay.client_conn_id,
+            &relay.node_id,
+            &relay.panel_id,
+            relay.client_request_id,
+            outcome,
+        );
     }
 }
 
@@ -393,9 +509,55 @@ fn push_terminal_to_client(
     outcome: PanelFileOutcome,
 ) {
     if let Some(slot) = st.sessions.get_mut(&client_cid) {
-        slot.pending_file_chunk = None;
+        if slot
+            .pending_file_chunk
+            .as_ref()
+            .is_some_and(|c| c.request_id == request_id && c.node_id == node_id && c.panel_id == panel_id)
+        {
+            slot.pending_file_chunk = None;
+        }
         slot.push_control(EnvelopePayload::PanelFileChunk(panel_file_terminal_chunk(
             node_id, panel_id, request_id, outcome, "",
         )));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_upload_queued_chunk_expires_with_its_route() {
+        let chunk = PanelFileChunk {
+            node_id: "node".into(),
+            panel_id: "panel".into(),
+            request_id: 7,
+            ..Default::default()
+        };
+        let payload = EnvelopePayload::PanelFileUpload(chunk);
+        let now = Instant::now();
+        let mut state = PanelFileRelayState::default();
+        let route = ActivePanelFileRelay {
+            operation: FileOperation::Upload,
+            upload: PanelUploadProgress::default(),
+            relay_request_id: 7,
+            client_conn_id: 1,
+            client_device_id: "away".into(),
+            client_request_id: 2,
+            node_id: "node".into(),
+            panel_id: "panel".into(),
+            expected_seq: 0,
+            awaiting_ack: true,
+            bytes_relayed: 0,
+            declared_total_size: None,
+            declared_media_type: None,
+            started_at: now,
+            last_activity: now,
+        };
+        assert!(!state.permits_queued(Some(&payload)));
+        state.by_relay_id.insert(7, route);
+        assert!(state.permits_queued(Some(&payload)));
+        state.remove_relay(7);
+        assert!(!state.permits_queued(Some(&payload)));
     }
 }
