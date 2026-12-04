@@ -161,6 +161,22 @@ message BrowserPanelMeta {
   BrowserHostRef browser_host_ref = 8;
 }
 
+// Encoded pixel format carried inside a `DeviceFrame`.
+enum DeviceFrameFormat {
+  DEVICE_FRAME_FORMAT_UNSPECIFIED = 0;
+  DEVICE_FRAME_FORMAT_JPEG = 1;
+}
+
+// Compact, non-secret VNC device panel state published inside `PanelSummary`.
+// Never carries VNC host, port, password, or SSH target.
+message DevicePanelMeta {
+  uint32 framebuffer_width = 1;
+  uint32 framebuffer_height = 2;
+  bool connected = 3;
+  string desktop_name = 4;
+  bool view_only = 5;
+}
+
 // Compact panel metadata owned by `node_id`.
 message PanelSummary {
   string node_id = 1;
@@ -188,6 +204,7 @@ message PanelSummary {
   uint64 history_lines = 23;
   string owner_panel_id = 24;
   uint64 owner_updated_at_ms = 25;
+  DevicePanelMeta device_meta = 26;
 }
 
 // Compact summary of a live tmux session watched on a registered machine.
@@ -408,6 +425,91 @@ message BrowserAction {
   }
 }
 
+// Subscriber demand for one remote VNC device panel.
+message DeviceWatchTarget {
+  string node_id = 1;
+  string panel_id = 2;
+  uint32 max_width = 3;
+  uint32 max_height = 4;
+  uint32 max_fps = 5;
+  uint32 quality = 6;
+  DeviceFrameFormat preferred_format = 7;
+}
+
+// Subscriber-to-hub replacement of the active remote device watch set.
+message DeviceWatch {
+  repeated DeviceWatchTarget targets = 1;
+}
+
+// Hub-to-node aggregated watcher demand for one VNC device panel.
+message DeviceWatchDemand {
+  string node_id = 1;
+  string panel_id = 2;
+  uint32 active_watchers = 3;
+  uint32 max_width = 4;
+  uint32 max_height = 5;
+  uint32 max_fps = 6;
+  uint32 quality = 7;
+  DeviceFrameFormat format = 8;
+}
+
+// Latest-slot encoded VNC device frame (in-memory only, never persisted to SQLite).
+message DeviceFrame {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 frame_rev = 3;
+  uint32 framebuffer_width = 4;
+  uint32 framebuffer_height = 5;
+  uint32 encoded_width = 6;
+  uint32 encoded_height = 7;
+  DeviceFrameFormat format = 8;
+  bytes data = 9;
+  uint64 captured_at_ms = 10;
+}
+
+// Subscriber-to-hub 1-in-flight pacing acknowledgement for `DeviceFrame`.
+message DeviceFrameAck {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 frame_rev = 3;
+}
+
+// Normalized pointer event relative to the remote VNC framebuffer.
+message DevicePointerAction {
+  float x = 1;
+  float y = 2;
+  uint32 button_mask = 3;
+}
+
+// Normalized scroll event relative to the remote VNC framebuffer.
+message DeviceScrollAction {
+  float x = 1;
+  float y = 2;
+  int32 delta_x = 3;
+  int32 delta_y = 4;
+}
+
+// X11 keysym press or release forwarded to a remote VNC device panel.
+message DeviceKeyAction {
+  uint32 keysym = 1;
+  bool down = 2;
+}
+
+// Text entry forwarded to a remote VNC device panel.
+message DeviceTextAction {
+  string text = 1;
+}
+
+// Interactive action forwarded to a remote VNC device panel (requires `DEVICE_ROLE_FULL`).
+message DeviceAction {
+  oneof action {
+    DevicePointerAction pointer = 1;
+    DeviceScrollAction scroll = 2;
+    DeviceKeyAction key = 3;
+    DeviceTextAction text = 4;
+  }
+}
+
 // Remote panel creation inside an existing workspace on the target home node.
 message CreatePanelAction {
   string workspace_id = 1;
@@ -509,6 +611,7 @@ message ClientInput {
     PromptAction prompt_action = 8;
     BrowserAction browser_action = 9;
     BoardAction board_action = 10;
+    DeviceAction device_action = 11;
   }
 }
 
@@ -586,5 +689,10 @@ message SyncEnvelope {
     PanelFileRequest panel_file_request = 40;
     PanelFileChunk panel_file_chunk = 41;
     PanelFileChunkAck panel_file_chunk_ack = 42;
+
+    DeviceWatch device_watch = 50;
+    DeviceWatchDemand device_watch_demand = 51;
+    DeviceFrame device_frame = 52;
+    DeviceFrameAck device_frame_ack = 53;
   }
 }
