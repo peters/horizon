@@ -135,6 +135,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   transcript restoration and disconnected/failure snapshots. Remote client views
   retain an execution reference independently of visual workspace membership;
   creation restores an inert transcript and restart refuses local task fallback.
+- `device.rs` owns `DeviceViewTarget`, `DeviceInput`, and `DevicePanelState`.
+  `device/frame_slot.rs` owns `DeviceFrame`, `DeviceFrameSlot`, and
+  `DeviceSessionBridge` for VNC frame reads and liveness checks off the UI thread.
 - `terminal.rs` should keep the terminal types and shared imports; lifecycle,
   event handling, resize policy, selection logic, and content helpers belong in
   `terminal/` leaf modules. `terminal/content.rs` maps a viewport cell to a grid

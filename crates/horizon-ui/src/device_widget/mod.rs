@@ -10,12 +10,14 @@ mod picture;
 mod recording;
 mod session;
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use appctl_vnc::{Frame, InputState, ViewOptions};
 use egui::{ColorImage, Context, TextureHandle, TextureOptions, Ui};
-use horizon_core::{DeviceInput, DevicePanelState, browser::manifest::device::DeviceServerDetails};
+use horizon_core::{
+    DeviceInput, DevicePanelState, DeviceSessionBridge, browser::manifest::device::DeviceServerDetails,
+};
 
 use crate::panel_zoom::{self, PanelZoom};
 use picture::present_image;
@@ -45,6 +47,9 @@ pub(crate) struct DeviceUiState {
     rendered: bool,
     previous_rendered: bool,
     connection_generation: u64,
+    /// RAII guard for the panel's off-UI-thread bridge, declared before
+    /// `session` so drop detaches the live source before joining the worker.
+    bridge: Option<BridgeGuard>,
     session: Option<Session>,
     /// Last full desktop from the worker. View controls crop/scale this locally.
     source: Option<ColorImage>,
@@ -74,6 +79,17 @@ pub(crate) struct DeviceUiState {
     /// Where the pointer last was, in global coordinates, carried across
     /// frames so each wheel event is routed by the position it happened at.
     pointer_global: Option<egui::Pos2>,
+}
+
+/// RAII guard that detaches a live VNC source from [`DeviceSessionBridge`] on drop.
+struct BridgeGuard(Weak<DeviceSessionBridge>);
+
+impl Drop for BridgeGuard {
+    fn drop(&mut self) {
+        if let Some(bridge) = self.0.upgrade() {
+            bridge.detach_live_source();
+        }
+    }
 }
 
 /// The pixel a gesture holds in place, in the panel's layer coordinates.
@@ -234,6 +250,9 @@ impl DeviceUiState {
         }
         if let Some(image) = updates.image {
             self.apply_worker_image(ctx, image, updates.produced_with);
+        }
+        if disconnected {
+            self.detach_bridge();
         }
         if let Some(full) = full {
             self.desktop = Some(full.size);
@@ -537,10 +556,7 @@ impl DeviceUiState {
         self.empty_desktop = picture::looks_empty(&image);
         let limit = ctx.input(|input| input.max_texture_side);
         if image.size.iter().any(|side| *side == 0 || *side > limit) {
-            if let Some(full) = self.session.as_ref().and_then(Session::latest_full) {
-                self.source = Some(full);
-            }
-            self.session = None;
+            self.disconnect();
             self.texture = None;
             self.status = Status::disconnected("Desktop exceeds the renderer's texture limit");
             false
@@ -571,8 +587,31 @@ impl DeviceUiState {
         self.set_source(ctx, image);
     }
 
-    pub(crate) fn reconnect(&mut self, ctx: &egui::Context, device: &DevicePanelState) {
+    fn attach_session(&mut self, device: &DevicePanelState, session: Session) {
+        self.detach_bridge();
+        let (reader, live_check) = session.bridge_hooks();
+        let bridge = device.bridge();
+        bridge.attach_live_source(reader, live_check);
+        self.bridge = Some(BridgeGuard(Arc::downgrade(bridge)));
+        self.session = Some(session);
+    }
+
+    fn detach_bridge(&mut self) {
+        self.bridge = None;
+    }
+
+    pub(crate) fn disconnect(&mut self) {
         self.recording.stop();
+        if let Some(full) = self.session.as_ref().and_then(Session::latest_full) {
+            self.source = Some(full);
+        }
+        self.detach_bridge();
+        self.session = None;
+        self.status = Status::Stopped;
+    }
+
+    pub(crate) fn reconnect(&mut self, ctx: &egui::Context, device: &DevicePanelState) {
+        self.disconnect();
         self.initialized = true;
         self.connection_generation = self.connection_generation.saturating_add(1);
         self.image = ImageDisplay::default();
@@ -581,13 +620,9 @@ impl DeviceUiState {
         self.native_labels = details::NativeLabels::default();
         self.input = InputState::default();
         self.captured = false;
-        if let Some(full) = self.session.as_ref().and_then(Session::latest_full) {
-            self.source = Some(full);
-        }
-        self.session = None;
         match Session::start(device, ctx.clone(), ctx.viewport_id(), self.controls.options) {
             Ok(session) => {
-                self.session = Some(session);
+                self.attach_session(device, session);
                 self.status = Status::Connecting;
             }
             Err(error) => self.status = Status::disconnected(error.to_string()),

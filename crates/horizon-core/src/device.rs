@@ -1,8 +1,15 @@
+mod frame_slot;
+
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use crate::browser::manifest::device::DeviceIdentity;
 use crate::ssh::SshConnection;
 use crate::{Error, Result};
+
+pub use frame_slot::{
+    DeviceEventWaker, DeviceFrame, DeviceFrameReader, DeviceFrameSlot, DeviceLiveFn, DeviceSessionBridge,
+};
 
 /// An explicit local VNC endpoint; connecting and rendering belong to the UI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,10 +62,31 @@ pub struct DevicePanelState {
     pub connect_on_start: bool,
     /// Reach `target` through `ssh -W` on this host instead of connecting directly.
     pub ssh_tunnel: Option<SshConnection>,
+    /// Off-UI-thread bridge exposing latest frames and liveness for Sync v2.
+    bridge: Arc<DeviceSessionBridge>,
 }
 
 impl DevicePanelState {
     const MAX_LABEL_CHARS: usize = 256;
+
+    /// Create a disconnected device panel state with a fresh [`DeviceSessionBridge`].
+    #[must_use]
+    pub fn new(target: DeviceViewTarget) -> Self {
+        Self {
+            target,
+            input: DeviceInput::default(),
+            identity: None,
+            connect_on_start: false,
+            ssh_tunnel: None,
+            bridge: Arc::new(DeviceSessionBridge::new()),
+        }
+    }
+
+    /// Off-UI-thread bridge exposing latest frames and liveness for this panel.
+    #[must_use]
+    pub fn bridge(&self) -> &Arc<DeviceSessionBridge> {
+        &self.bridge
+    }
 
     /// Where the desktop lives, for titles and connection details.
     #[must_use]
@@ -331,13 +359,8 @@ mod tests {
             )
             .is_err()
         );
-        let local = DevicePanelState {
-            target: DeviceViewTarget::parse("127.0.0.1:5900").unwrap(),
-            input: DeviceInput::Accepted,
-            identity: None,
-            connect_on_start: true,
-            ssh_tunnel: None,
-        };
+        let mut local = DevicePanelState::new(DeviceViewTarget::parse("127.0.0.1:5900").unwrap());
+        local.connect_on_start = true;
         assert_eq!(local.endpoint_label(), "127.0.0.1:5900");
     }
 
@@ -351,13 +374,8 @@ mod tests {
             ip_addresses: vec!["192.0.2.10".parse().unwrap(), "2001:db8::10".parse().unwrap()],
         };
         super::DevicePanelState::normalize_identity(&mut identity)?;
-        let mut device = super::DevicePanelState {
-            target: DeviceViewTarget::parse("127.0.0.1:5900")?,
-            input: DeviceInput::Accepted,
-            identity: Some(identity),
-            connect_on_start: false,
-            ssh_tunnel: None,
-        };
+        let mut device = DevicePanelState::new(DeviceViewTarget::parse("127.0.0.1:5900")?);
+        device.identity = Some(identity);
         assert_eq!(device.display_name(Some("Desktop")), Some("Lab workstation"));
         device.identity.as_mut().unwrap().machine_name = None;
         assert_eq!(device.display_name(Some("Desktop")), Some("lab-host"));
@@ -500,5 +518,14 @@ mod tests {
         DevicePanelState::normalize_identity(&mut identity).unwrap();
         assert_eq!(identity.machine_name.as_deref(), Some("مختبر"));
         assert_eq!(DevicePanelState::server_label("مختبر").as_deref(), Some("مختبر"));
+    }
+
+    #[test]
+    fn cloning_device_panel_state_preserves_shared_session_bridge() -> crate::Result<()> {
+        use std::sync::Arc;
+        let first = DevicePanelState::new(DeviceViewTarget::parse("127.0.0.1:5900")?);
+        let cloned = first.clone();
+        assert!(Arc::ptr_eq(first.bridge(), cloned.bridge()));
+        Ok(())
     }
 }

@@ -5,7 +5,7 @@ use crate::agent_work::{BlockedCause, HookEvent, TITLE_SETTLE_MILLIS, TitleState
 use crate::attention::{Attention, AttentionBoard};
 use crate::board::Board;
 use crate::config::PresetConfig;
-use crate::device::{DeviceInput, DevicePanelState, DeviceViewTarget};
+use crate::device::{DevicePanelState, DeviceViewTarget};
 use crate::panel::{Panel, PanelContent, PanelId, PanelKind, PanelResume};
 use crate::runtime_state::AgentSessionKey;
 use crate::session_pickup::{MAX_TITLE_CHARS, PickupFolder, PickupList, PickupRow, PickupState};
@@ -86,13 +86,7 @@ fn session_uuid(seed: u64) -> String {
 
 fn headless_panel(id: u64, workspace_id: WorkspaceId, kind: PanelKind, title: &str, session: Option<u64>) -> Panel {
     let target = DeviceViewTarget::parse("127.0.0.1:5900").expect("loopback target");
-    let state = DevicePanelState {
-        target,
-        input: DeviceInput::default(),
-        identity: None,
-        connect_on_start: false,
-        ssh_tunnel: None,
-    };
+    let state = DevicePanelState::new(target);
     let mut panel = Panel::from_content(PanelId(id), workspace_id, kind, PanelContent::Device(state));
     panel.title = title.to_owned();
     panel.launched_at_millis = NOW - 2 * HOUR;

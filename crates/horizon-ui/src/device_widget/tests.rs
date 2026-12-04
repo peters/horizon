@@ -7,13 +7,7 @@ mod presentation;
 mod zoom;
 
 fn fixture_device() -> DevicePanelState {
-    DevicePanelState {
-        target: horizon_core::DeviceViewTarget::parse("127.0.0.1:5900").unwrap(),
-        input: horizon_core::DeviceInput::Accepted,
-        identity: None,
-        connect_on_start: false,
-        ssh_tunnel: None,
-    }
+    DevicePanelState::new(horizon_core::DeviceViewTarget::parse("127.0.0.1:5900").unwrap())
 }
 
 fn text_center(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
@@ -513,13 +507,7 @@ fn worker_frame_with_a_different_fps_is_not_treated_as_stale() {
 #[test]
 fn connected_texture_is_not_display_proof_when_image_is_clipped() {
     let ctx = egui::Context::default();
-    let device = DevicePanelState {
-        target: horizon_core::DeviceViewTarget::parse("127.0.0.1:5900").unwrap(),
-        input: horizon_core::DeviceInput::Accepted,
-        identity: None,
-        connect_on_start: false,
-        ssh_tunnel: None,
-    };
+    let device = fixture_device();
     for zoom in [None, Some(PanelZoom::ONE)] {
         for (clip_height, expected) in [(20.0, false), (600.0, true)] {
             let mut state = DeviceUiState {
@@ -908,4 +896,53 @@ fn ordinary_or_invalid_clipboard_text_cannot_replace_native_metadata() {
             .native_session,
         Some(native)
     );
+}
+
+#[test]
+fn attached_fixture_exposes_frames_off_thread_and_detaches_on_disconnect_and_drop() {
+    let device = fixture_device();
+    assert!(!device.bridge().is_live());
+    assert!(device.bridge().latest_frame().is_none());
+
+    let image = ColorImage::filled([3, 2], egui::Color32::from_rgba_unmultiplied(12, 34, 56, 255));
+    let mut state = DeviceUiState {
+        initialized: true,
+        status: Status::Connected,
+        ..Default::default()
+    };
+    state.attach_session(
+        &device,
+        Session::pending_frame(image.clone(), image.clone(), ViewOptions::default()),
+    );
+
+    // Read the frame from a separate worker thread through DeviceSessionBridge.
+    let bridge = Arc::clone(device.bridge());
+    let (live, first, second) =
+        std::thread::spawn(move || (bridge.is_live(), bridge.latest_frame(), bridge.latest_frame()))
+            .join()
+            .expect("worker thread");
+    assert!(live);
+    let first = first.expect("first frame");
+    let second = second.expect("second frame");
+    assert_eq!((first.width, first.height), (3, 2));
+    assert_eq!(first.rgba.len(), 3 * 2 * 4);
+    assert_eq!(&first.rgba[..4], &[12, 34, 56, 255]);
+    assert_eq!(first.seq, 1);
+    assert_eq!(second.seq, 1, "unchanged Arc<Frame> keeps the same sequence");
+
+    // Disconnecting detaches the live source immediately.
+    state.disconnect();
+    assert!(!device.bridge().is_live());
+    assert!(device.bridge().latest_frame().is_none());
+
+    // Re-attaching a fresh session exposes frames again and Drop detaches cleanly.
+    state.attach_session(
+        &device,
+        Session::pending_frame(image.clone(), image, ViewOptions::default()),
+    );
+    assert!(device.bridge().is_live());
+    assert!(device.bridge().latest_frame().is_some());
+    drop(state);
+    assert!(!device.bridge().is_live());
+    assert!(device.bridge().latest_frame().is_none());
 }

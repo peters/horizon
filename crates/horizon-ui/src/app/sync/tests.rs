@@ -10,8 +10,8 @@ use crate::app::test_support::test_app;
 use horizon_core::browser::BrowserPanelState;
 use horizon_core::sync::{SyncNodeSummary, SyncPanelKind, SyncPanelSummary, SyncWorkspaceSummary};
 use horizon_core::{
-    DeviceInput, DevicePanelState, DeviceViewTarget, Panel, PanelContent, PanelId, PanelKind, SYNC_PLACEHOLDER_MESSAGE,
-    Terminal, WorkspaceLayout,
+    DevicePanelState, DeviceViewTarget, Panel, PanelContent, PanelId, PanelKind, SYNC_PLACEHOLDER_MESSAGE, Terminal,
+    WorkspaceLayout,
 };
 
 type BoardLayoutSnap = Vec<(String, [f32; 2], Vec<(String, [f32; 2], [f32; 2])>)>;
@@ -109,13 +109,7 @@ fn add_local_device(
         pid,
         ws_id,
         PanelKind::Device,
-        PanelContent::Device(DevicePanelState {
-            target,
-            input: DeviceInput::default(),
-            identity: None,
-            connect_on_start: false,
-            ssh_tunnel: None,
-        }),
+        PanelContent::Device(DevicePanelState::new(target)),
     );
     panel.local_id = local_id.into();
     let _ = panel.rename(name);

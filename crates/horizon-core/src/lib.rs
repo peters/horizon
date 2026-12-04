@@ -64,7 +64,10 @@ pub use config::{
     SavedHome, SecretsConfig, ShortcutsConfig, SidebarView, SyncConfig, SyncMode, SyncRole, TerminalConfig,
     WindowConfig, WorkspaceConfig, browser_host, browser_mcp_args, configure_browser_host, normalize_home_ws_url,
 };
-pub use device::{DeviceInput, DevicePanelState, DeviceViewTarget};
+pub use device::{
+    DeviceEventWaker, DeviceFrame, DeviceFrameReader, DeviceFrameSlot, DeviceInput, DeviceLiveFn, DevicePanelState,
+    DeviceSessionBridge, DeviceViewTarget,
+};
 pub use error::{Error, Result};
 pub use folder_id::{folder_identity, lexical_folder_identity, same_folder};
 #[cfg(unix)]

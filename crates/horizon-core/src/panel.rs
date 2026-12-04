@@ -1005,13 +1005,9 @@ mod tests {
             layout: PanelLayout::default(),
             visible: true,
             workspace_id: WorkspaceId(1),
-            content: PanelContent::Device(crate::DevicePanelState {
-                target: crate::DeviceViewTarget::parse("127.0.0.1:5900").expect("loopback target"),
-                input: crate::DeviceInput::default(),
-                identity: None,
-                connect_on_start: false,
-                ssh_tunnel: None,
-            }),
+            content: PanelContent::Device(crate::DevicePanelState::new(
+                crate::DeviceViewTarget::parse("127.0.0.1:5900").expect("loopback target"),
+            )),
             transient: false,
             disconnected_browser_profile: None,
             disconnected_device_identity: None,
