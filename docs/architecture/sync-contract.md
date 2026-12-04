@@ -157,10 +157,10 @@ The statuses below are from `main` at `fb549f6a9` and this change, 2026-12-04.
 
 | ID | Requirement | Check | Status |
 |---|---|---|---|
-| SYNC-54 | An away device with the **Full access** role can fetch a PNG, JPEG, GIF, WebP or PDF file of 20 MiB or less when its exact path occurs in the retained output of a home panel and the setting is on. | [`PFILE-01`, `PFILE-05`](../testing/procedures/sync-panel-file-fetch.md) | Pass |
-| SYNC-55 | Panel file fetch stays off by default for a new or an existing home, returns `Disabled` with empty detail when off without disclosing file state, and `horizon home files` sets and saves the setting in `settings.sqlite`. | [`PFILE-02`, `PFILE-03`, `PFILE-05`](../testing/procedures/sync-panel-file-fetch.md) | Pass |
+| SYNC-54 | An away device with the **Full access** role can fetch a PNG, JPEG, GIF, WebP or PDF file of 20 MiB or less when its exact path occurs in the retained output of a home panel and the setting is on. | [`PFILE-01`, `PFILE-05`](../testing/procedures/sync-panel-file-fetch.md) | Not built |
+| SYNC-55 | Panel file fetch stays off by default for a new or an existing home, returns `Disabled` with empty detail when off without disclosing file state, and `horizon home files` sets and saves the setting in `settings.sqlite`. | [`PFILE-02`, `PFILE-03`, `PFILE-05`](../testing/procedures/sync-panel-file-fetch.md) | Not built |
 | SYNC-56 | The home refuses files outside the home folder and the user temporary folder, dot components under the home folder, symbolic links that leave those folders, special files (devices, sockets, FIFOs) without opening them, files not owned by the Horizon process user in either root, unsupported content bytes, files over 20 MiB and paths absent from panel output with one uniform refusal outcome. | [`PFILE-02`](../testing/procedures/sync-panel-file-fetch.md) | Pass |
-| SYNC-57 | The hub relays panel file chunks without storing file bytes, refuses **View & approve** and revoked devices, enforces one active transfer per device, a rate limit and a timeout, and an away device sends no request to a home without the capability. | [`PFILE-04`, `PFILE-05`](../testing/procedures/sync-panel-file-fetch.md) | Pass |
+| SYNC-57 | The hub relays panel file chunks without storing file bytes, refuses **View & approve** and revoked devices, enforces one active transfer per device, a rate limit and a timeout, and an away device sends no request to a home without the capability. | [`PFILE-04`, `PFILE-05`](../testing/procedures/sync-panel-file-fetch.md) | Not built |
 
 ## Out of scope
 
