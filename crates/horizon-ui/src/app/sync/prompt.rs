@@ -4,8 +4,8 @@
 use std::time::Instant;
 
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Frame, Id, Key, Margin, Pos2, Rect, RichText, Stroke, StrokeKind, TextEdit,
-    Ui, Vec2,
+    Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Key, Margin, Pos2, Rect, RichText, Sense, Stroke,
+    StrokeKind, TextEdit, Ui, Vec2,
 };
 use horizon_core::agent_work::BlockedCause;
 use horizon_core::sync::{SyncDeviceRole, SyncPanelSummary, SyncPromptAction};
@@ -20,6 +20,7 @@ use crate::theme;
 
 const ATTENTION_PILL_GAP: f32 = 6.0;
 const ATTENTION_PILL_HEIGHT: f32 = 18.0;
+const LINKED_PILL_MAX_LABEL_CHARS: usize = 18;
 const PROMPT_SEND_BUTTON_WIDTH: f32 = 52.0;
 const PROMPT_BAR_BOTTOM_GAP: f32 = 6.0;
 
@@ -30,24 +31,39 @@ pub(in crate::app) const VIEW_AND_APPROVE_NOTICE: &str =
 pub(in crate::app) struct RemoteMirrorState {
     pub(in crate::app) node_id: String,
     pub(in crate::app) remote_panel_id: String,
+    pub(in crate::app) panel_name: String,
+    pub(in crate::app) sort_order: u32,
     pub(in crate::app) attention: Attention,
     pub(in crate::app) exited: bool,
     pub(in crate::app) attention_updated_at_ms: i64,
     pub(in crate::app) active_prompt_id: String,
     pub(in crate::app) active_prompt_label: String,
+    pub(in crate::app) owner_panel_id: Option<String>,
+    pub(in crate::app) owner_updated_at_ms: u64,
 }
 
 impl RemoteMirrorState {
     pub(super) fn from_summary(ps: &SyncPanelSummary) -> Self {
         let (attention, exited) = Config::from_sync_attention(ps.attention);
+        let owner_panel_id =
+            (!ps.owner_panel_id.is_empty() && ps.owner_panel_id != ps.panel_id).then(|| ps.owner_panel_id.clone());
+        let owner_updated_at_ms = if owner_panel_id.is_some() {
+            ps.owner_updated_at_ms
+        } else {
+            0
+        };
         Self {
             node_id: ps.node_id.clone(),
             remote_panel_id: ps.panel_id.clone(),
+            panel_name: ps.name.trim().to_owned(),
+            sort_order: ps.sort_order,
             attention,
             exited,
             attention_updated_at_ms: i64::try_from(ps.attention_updated_at_ms).unwrap_or(0),
             active_prompt_id: ps.active_prompt_id.clone(),
             active_prompt_label: ps.active_prompt_label.clone(),
+            owner_panel_id,
+            owner_updated_at_ms,
         }
     }
 
@@ -100,6 +116,13 @@ impl SyncController {
         if prev == Some(&next) {
             return false;
         }
+        let had_owner = prev.is_some_and(|old| old.owner_panel_id.is_some());
+        let now_owned = next.owner_panel_id.is_some();
+        match (had_owner, now_owned) {
+            (false, true) => self.remote_owner_link_count = self.remote_owner_link_count.saturating_add(1),
+            (true, false) => self.remote_owner_link_count = self.remote_owner_link_count.saturating_sub(1),
+            _ => {}
+        }
         let prompt_changed = prev.is_some_and(|old| old.active_prompt_id != next.active_prompt_id);
         if prompt_changed || next.active_prompt_id.is_empty() {
             self.prompt_replies.remove(&id);
@@ -111,12 +134,69 @@ impl SyncController {
 
     pub(super) fn remove_remote_state(&mut self, id: PanelId) -> bool {
         self.prompt_replies.remove(&id);
-        if self.remote_state.remove(&id).is_some() {
+        if let Some(removed) = self.remote_state.remove(&id) {
+            if removed.owner_panel_id.is_some() {
+                self.remote_owner_link_count = self.remote_owner_link_count.saturating_sub(1);
+            }
             self.remote_attention_version = self.remote_attention_version.wrapping_add(1);
             true
         } else {
             false
         }
+    }
+
+    /// Resolves a mirror panel's remote `owner_panel_id` to the local mirror
+    /// [`PanelId`] on the same `node_id`.
+    pub(in crate::app) fn linked_owner_panel(&self, mirror_pid: PanelId) -> Option<PanelId> {
+        if self.remote_owner_link_count == 0 {
+            return None;
+        }
+        let remote = self.remote_state.get(&mirror_pid)?;
+        let owner_remote_id = remote.owner_panel_id.as_deref()?;
+        if owner_remote_id == remote.remote_panel_id {
+            return None;
+        }
+        self.panels
+            .iter()
+            .find_map(|((node_id, panel_id), &(owner_pid, _, _))| {
+                (node_id == &remote.node_id && panel_id == owner_remote_id && owner_pid != mirror_pid)
+                    .then_some(owner_pid)
+            })
+    }
+
+    /// Lists all live mirror panels on the same `node_id` whose `owner_panel_id`
+    /// points at `agent_pid`'s remote `panel_id`, sorted deterministically by
+    /// board order and title.
+    pub(in crate::app) fn linked_owned_panels(&self, agent_pid: PanelId) -> Vec<PanelId> {
+        if self.remote_owner_link_count == 0 {
+            return Vec::new();
+        }
+        let Some(agent) = self.remote_state.get(&agent_pid) else {
+            return Vec::new();
+        };
+        let mut matches: Vec<(u32, &str, &str, PanelId)> = self
+            .remote_state
+            .iter()
+            .filter_map(|(&child_pid, child)| {
+                let same_owner = child_pid != agent_pid
+                    && child.node_id == agent.node_id
+                    && child.owner_panel_id.as_deref() == Some(agent.remote_panel_id.as_str());
+                if !same_owner {
+                    return None;
+                }
+                let is_live = self.panels.iter().any(|((nid, pid), &(local_pid, _, _))| {
+                    local_pid == child_pid && nid == &child.node_id && pid == &child.remote_panel_id
+                });
+                is_live.then_some((
+                    child.sort_order,
+                    child.panel_name.as_str(),
+                    child.remote_panel_id.as_str(),
+                    child_pid,
+                ))
+            })
+            .collect();
+        matches.sort_by(|a, b| (a.0, a.1, a.2, a.3.0).cmp(&(b.0, b.1, b.2, b.3.0)));
+        matches.into_iter().map(|(_, _, _, pid)| pid).collect()
     }
 }
 
@@ -188,7 +268,7 @@ impl HorizonApp {
     }
 
     /// Paints the mirror `On <device>` origin chip, mirrored attention border accent,
-    /// and titlebar attention pill for synced mirror panels (`SYNC-42`).
+    /// titlebar attention pill, and clickable linked-panel pill for synced mirror panels (`SYNC-42`, `SYNC-58`).
     pub(in crate::app) fn paint_sync_panel_overlays(
         &mut self,
         ui: &mut Ui,
@@ -202,27 +282,159 @@ impl HorizonApp {
         let Some(remote) = self.sync.remote_state(id) else {
             return;
         };
-        if remote.exited {
+        let mut right_edge = chip_rect.map_or_else(
+            || {
+                let controls_left = [close.min.x, close.min.x - 26.0][usize::from(cfg!(target_os = "linux"))];
+                controls_left - 8.0
+            },
+            |chip| chip.min.x - ATTENTION_PILL_GAP,
+        );
+        if !remote.exited {
+            if let Some(border_color) = attention_border_color(remote.attention) {
+                let painter = ui.painter_at(panel_rect.expand(2.0));
+                painter.rect_stroke(
+                    panel_rect,
+                    CornerRadius::same(16),
+                    Stroke::new(2.0, theme::alpha(border_color, 210)),
+                    StrokeKind::Outside,
+                );
+            }
+            if let Some(word) = remote.attention.word()
+                && let Some(pill_rect) = paint_attention_titlebar_pill(ui, bar, right_edge, word, remote.attention)
+            {
+                right_edge = pill_rect.min.x - ATTENTION_PILL_GAP;
+            }
+        }
+        self.paint_sync_linked_pill(ui, id, bar, right_edge);
+    }
+
+    fn resolve_sync_link_targets(&self, id: PanelId) -> Option<(SyncLinkTargets, String, String)> {
+        if self.sync.remote_owner_link_count == 0 {
+            return None;
+        }
+        let targets = if let Some(owner_id) = self
+            .sync
+            .linked_owner_panel(id)
+            .filter(|pid| self.board.panel(*pid).is_some())
+        {
+            SyncLinkTargets::Owner(owner_id)
+        } else {
+            let owned: Vec<PanelId> = self
+                .sync
+                .linked_owned_panels(id)
+                .into_iter()
+                .filter(|pid| self.board.panel(*pid).is_some())
+                .collect();
+            if owned.is_empty() {
+                return None;
+            }
+            SyncLinkTargets::Owned(owned)
+        };
+        let (label, tooltip) = match &targets {
+            SyncLinkTargets::Owner(owner_id) => {
+                let title = self.panel_link_label(*owner_id);
+                (
+                    format!("← {}", truncate_pill_label(&title, LINKED_PILL_MAX_LABEL_CHARS)),
+                    format!("Driven by {title} — click to jump"),
+                )
+            }
+            SyncLinkTargets::Owned(owned) => {
+                if let [only_id] = owned.as_slice() {
+                    let title = self.panel_link_label(*only_id);
+                    (
+                        format!("→ {}", truncate_pill_label(&title, LINKED_PILL_MAX_LABEL_CHARS)),
+                        format!("Driving {title} — click to jump"),
+                    )
+                } else {
+                    let names: Vec<String> = owned.iter().map(|&pid| self.panel_link_label(pid)).collect();
+                    (
+                        format!("→ {} linked", owned.len()),
+                        format!("Driving {} — click to choose", names.join(", ")),
+                    )
+                }
+            }
+        };
+        Some((targets, label, tooltip))
+    }
+
+    fn paint_sync_linked_pill(&mut self, ui: &mut Ui, id: PanelId, bar: Rect, right_edge: f32) {
+        let Some((targets, label, tooltip)) = self.resolve_sync_link_targets(id) else {
+            return;
+        };
+        let tint = theme::PALETTE_CYAN();
+        let font = FontId::proportional(10.0);
+        let galley = ui.painter_at(bar).layout_no_wrap(label.clone(), font.clone(), tint);
+        let width = galley.size().x + 14.0;
+        let left = right_edge - width;
+        if left < bar.min.x + 64.0 || right_edge <= left + 14.0 {
             return;
         }
-        if let Some(border_color) = attention_border_color(remote.attention) {
-            let painter = ui.painter_at(panel_rect.expand(2.0));
-            painter.rect_stroke(
-                panel_rect,
-                CornerRadius::same(16),
-                Stroke::new(2.0, theme::alpha(border_color, 210)),
-                StrokeKind::Outside,
-            );
+        let pill = Rect::from_min_size(
+            Pos2::new(left, bar.center().y - ATTENTION_PILL_HEIGHT * 0.5),
+            Vec2::new(width, ATTENTION_PILL_HEIGHT),
+        );
+        let sense = if self.canvas_pan_input_claimed {
+            Sense::hover()
+        } else {
+            Sense::click()
+        };
+        let resp = ui
+            .interact(pill, ui.make_persistent_id(("sync_link_btn", id.0)), sense)
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(tooltip);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+        let hovered = resp.hovered();
+        let fill = theme::blend(theme::PANEL_BG_ALT(), tint, if hovered { 0.24 } else { 0.14 });
+        let stroke = Stroke::new(1.0, theme::alpha(tint, if hovered { 230 } else { 170 }));
+        let fg = if hovered { theme::FG() } else { tint };
+        let painter = ui.painter_at(bar);
+        painter.rect_filled(pill, CornerRadius::same(5), fill);
+        painter.rect_stroke(pill, CornerRadius::same(5), stroke, StrokeKind::Inside);
+        painter.text(pill.center(), Align2::CENTER_CENTER, &label, font, fg);
+
+        if let Some(target) = self.handle_sync_link_click(&resp, targets) {
+            self.reveal_selected_panel(ui.ctx(), target);
+            ui.ctx().request_repaint();
         }
-        if let Some(word) = remote.attention.word() {
-            let right_edge = chip_rect.map_or_else(
-                || {
-                    let controls_left = [close.min.x, close.min.x - 26.0][usize::from(cfg!(target_os = "linux"))];
-                    controls_left - 8.0
-                },
-                |chip| chip.min.x - ATTENTION_PILL_GAP,
-            );
-            paint_attention_titlebar_pill(ui, bar, right_edge, word, remote.attention);
+    }
+
+    fn handle_sync_link_click(&self, resp: &egui::Response, targets: SyncLinkTargets) -> Option<PanelId> {
+        match targets {
+            SyncLinkTargets::Owner(target) => resp.clicked().then_some(target),
+            SyncLinkTargets::Owned(owned) => {
+                if let [only_id] = owned.as_slice() {
+                    return resp.clicked().then_some(*only_id);
+                }
+                let entries: Vec<(PanelId, String)> =
+                    owned.into_iter().map(|pid| (pid, self.panel_link_label(pid))).collect();
+                let mut chosen = None;
+                let _ = egui::Popup::menu(resp)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| {
+                        ui.set_min_width(140.0);
+                        for (pid, title) in &entries {
+                            if ui.button(title).clicked() {
+                                chosen = Some(*pid);
+                                ui.close();
+                            }
+                        }
+                    });
+                chosen
+            }
+        }
+    }
+
+    fn panel_link_label(&self, panel_id: PanelId) -> String {
+        let title = self
+            .board
+            .panel(panel_id)
+            .map(|panel| panel.display_title().into_owned())
+            .unwrap_or_default();
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            "Panel".to_owned()
+        } else {
+            trimmed.to_owned()
         }
     }
 
@@ -394,7 +606,13 @@ fn attention_pill_color(attention: Attention) -> Color32 {
     }
 }
 
-fn paint_attention_titlebar_pill(ui: &Ui, bar: Rect, right_edge: f32, word: &str, attention: Attention) {
+fn paint_attention_titlebar_pill(
+    ui: &Ui,
+    bar: Rect,
+    right_edge: f32,
+    word: &str,
+    attention: Attention,
+) -> Option<Rect> {
     let tint = attention_pill_color(attention);
     let font = FontId::proportional(10.0);
     let painter = ui.painter_at(bar);
@@ -402,7 +620,7 @@ fn paint_attention_titlebar_pill(ui: &Ui, bar: Rect, right_edge: f32, word: &str
     let width = galley.size().x + 18.0;
     let left = right_edge - width;
     if left < bar.min.x + 64.0 || right_edge <= left + 18.0 {
-        return;
+        return None;
     }
     let pill = Rect::from_min_size(
         Pos2::new(left, bar.center().y - ATTENTION_PILL_HEIGHT * 0.5),
@@ -420,6 +638,25 @@ fn paint_attention_titlebar_pill(ui: &Ui, bar: Rect, right_edge: f32, word: &str
         font,
         tint,
     );
+    Some(pill)
+}
+
+enum SyncLinkTargets {
+    Owner(PanelId),
+    Owned(Vec<PanelId>),
+}
+
+fn truncate_pill_label(raw: &str, max_chars: usize) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "Panel".to_owned();
+    }
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_owned();
+    }
+    let mut out: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
 }
 
 #[cfg(test)]

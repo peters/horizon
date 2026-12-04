@@ -4,8 +4,11 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-use horizon_core::sync::{SyncMachineSummary, SyncNodeCatalog, SyncPanelRegistration, SyncWorkspaceSummary};
-use horizon_core::{Board, Config, Panel, PanelId, WORKSPACE_COLORS, Workspace, WorkspaceId};
+use horizon_core::browser::manifest::live_host;
+use horizon_core::sync::{
+    SyncMachineSummary, SyncNodeCatalog, SyncPanelRegistration, SyncWorkspaceSummary, validate_sync_id,
+};
+use horizon_core::{Board, Config, Panel, PanelId, PanelKind, WORKSPACE_COLORS, Workspace, WorkspaceId, browser_actor};
 
 use crate::app::HorizonApp;
 
@@ -20,7 +23,15 @@ fn f32_hash_bits(val: f32) -> u32 {
 struct PlannedWorkspace {
     id: WorkspaceId,
     sort_order: u32,
-    panels: Vec<(PanelId, u32)>,
+    panels: Vec<(PanelId, u32, Option<PanelId>)>,
+}
+
+fn agent_matches_actor(local_id: &str, actor: &str) -> bool {
+    if !local_id.is_empty() && local_id.len() <= 120 && !local_id.chars().any(char::is_control) {
+        actor.strip_prefix("horizon:") == Some(local_id)
+    } else {
+        browser_actor(local_id) == actor
+    }
 }
 
 fn ordered_publishable_panels<'a>(
@@ -49,6 +60,45 @@ fn ordered_publishable_panels<'a>(
 }
 
 impl HorizonApp {
+    fn raw_sync_panel_owner_actor<'a>(&'a self, panel: &'a Panel) -> Option<&'a str> {
+        match panel.kind {
+            PanelKind::Browser => panel.browser().and_then(|br| br.owner.as_deref()),
+            PanelKind::Device => self
+                .panel_render_caches
+                .device_ui_state
+                .get(&panel.id)
+                .and_then(|state| state.owner.as_deref()),
+            _ => None,
+        }
+    }
+
+    fn resolve_sync_owner_panel<'a>(
+        &'a self,
+        panel: &Panel,
+        publishable_by_id: &HashMap<PanelId, &'a Panel>,
+        live_ws_ids: &HashSet<WorkspaceId>,
+    ) -> Option<(PanelId, &'a str)> {
+        let actor = self.raw_sync_panel_owner_actor(panel)?;
+        if actor.is_empty() || live_host::is_external_actor(actor) {
+            return None;
+        }
+        let session_key = live_host::parse_session_panel_actor(actor);
+        let owner = publishable_by_id.values().copied().find(|candidate| {
+            candidate.id != panel.id
+                && candidate.local_id != panel.local_id
+                && live_ws_ids.contains(&candidate.workspace_id)
+                && validate_sync_id(&candidate.local_id, "panel_summary.owner_panel_id").is_ok()
+                && if let Some(panel_key) = session_key {
+                    matches!(candidate.kind, PanelKind::Shell | PanelKind::Command)
+                        && (candidate.local_id == panel_key
+                            || live_host::panel_actor_key(&candidate.local_id) == panel_key)
+                } else {
+                    candidate.kind.is_agent() && agent_matches_actor(&candidate.local_id, actor)
+                }
+        })?;
+        Some((owner.id, owner.local_id.as_str()))
+    }
+
     fn plan_sync_catalog(&self, machines: &[SyncMachineSummary]) -> (u64, Vec<PlannedWorkspace>) {
         let b = &self.board;
         let panel_by_id: HashMap<PanelId, &Panel> = b
@@ -57,6 +107,7 @@ impl HorizonApp {
             .filter(|p| !p.transient && p.visible)
             .map(|p| (p.id, p))
             .collect();
+        let live_ws_ids: HashSet<WorkspaceId> = b.workspaces.iter().map(|ws| ws.id).collect();
 
         let mut planned = Vec::with_capacity(b.workspaces.len());
         let mut h = DefaultHasher::new();
@@ -128,7 +179,9 @@ impl HorizonApp {
                     )
                         .hash(&mut h);
                 }
-                panel_slots.push((p.id, p_sort));
+                let owner = self.resolve_sync_owner_panel(p, &panel_by_id, &live_ws_ids);
+                owner.map(|(_, local_id)| local_id).hash(&mut h);
+                panel_slots.push((p.id, p_sort, owner.map(|(oid, _)| oid)));
             }
             planned.push(PlannedWorkspace {
                 id: ws.id,
@@ -161,7 +214,7 @@ impl HorizonApp {
                 ws_local_ids.insert(ws.id, ws.local_id.clone());
                 workspaces.push(s);
             }
-            for &(pid, _) in &plan.panels {
+            for &(pid, _, _) in &plan.panels {
                 if let Some(panel) = self.board.panel(pid) {
                     let (att, since_ms) = self.panel_attention_and_since(panel);
                     let cause = self.attention.board().needs_you_cause(&panel.local_id);
@@ -177,50 +230,41 @@ impl HorizonApp {
             .enumerate()
             .map(|(idx, panel)| (panel.id, idx))
             .collect();
+        let owner_local_ids: HashMap<PanelId, String> = planned
+            .iter()
+            .flat_map(|w| w.panels.iter())
+            .filter_map(|&(_, _, owner_pid)| {
+                let oid = owner_pid?;
+                let local_id = self.board.panel(oid)?.local_id.clone();
+                Some((oid, local_id))
+            })
+            .collect();
+        let now_ms = u64::try_from(horizon_core::current_unix_millis()).unwrap_or(0);
+        let mut next_published_owners: HashMap<PanelId, (String, u64)> = HashMap::new();
         let total_panels: usize = planned.iter().map(|w| w.panels.len()).sum();
         let mut panels = Vec::with_capacity(total_panels);
 
         for plan in planned {
             let ws_id = ws_local_ids.get(&plan.id).map_or("default", String::as_str);
-            for (pid, sort_order) in plan.panels {
+            for (pid, sort_order, owner_pid) in plan.panels {
                 let Some(&idx) = panel_idx_map.get(&pid) else { continue };
+                let att_info = att_by_id
+                    .get(&pid)
+                    .copied()
+                    .unwrap_or((horizon_core::Attention::Idle, 0, None));
+                let owner = owner_pid.and_then(|oid| owner_local_ids.get(&oid)).map(|owner_id| {
+                    let updated_at_ms = match self.sync.published_owners.get(&pid) {
+                        Some((prev_owner, prev_ts)) if prev_owner == owner_id => *prev_ts,
+                        _ => now_ms,
+                    };
+                    next_published_owners.insert(pid, (owner_id.clone(), updated_at_ms));
+                    (owner_id.as_str(), updated_at_ms)
+                });
                 let p = &mut self.board.panels[idx];
-                let title = p.display_title().into_owned();
-                let (att, since_ms, cause) =
-                    att_by_id
-                        .get(&pid)
-                        .copied()
-                        .unwrap_or((horizon_core::Attention::Idle, 0, None));
-                let exited = p.child_exited();
-                let att_ms = u64::try_from(since_ms.max(0)).unwrap_or(0);
-                let layout = p.layout;
-                let mut reg = if let Some(br) = p.browser_mut() {
-                    let meta = br.sync_browser_meta();
-                    let handle = br.sync_handle();
-                    SyncPanelRegistration::new_browser(&p.local_id, ws_id, &title, meta, handle)
-                } else {
-                    let kind = Config::to_sync_panel_kind(p.kind);
-                    let th = p.terminal().map(horizon_core::Terminal::sync_handle);
-                    let mut reg = SyncPanelRegistration::new(&p.local_id, ws_id, &title, kind, th);
-                    if let Some(term) = p.terminal() {
-                        reg.summary.rows = u32::from(term.rows());
-                        reg.summary.cols = u32::from(term.cols());
-                        reg.summary.scrollback_limit = u32::try_from(term.scrollback_limit()).unwrap_or(u32::MAX);
-                        reg.summary.history_lines = term.history_size() as u64;
-                    }
-                    reg
-                };
-                reg.summary.attention = Config::to_sync_attention(exited, att) as i32;
-                reg.summary.attention_updated_at_ms = att_ms;
-                if !exited && att == horizon_core::Attention::NeedsYou && p.terminal().is_some() {
-                    reg.active_prompt = Some(Config::sync_active_prompt_for_attention(&p.local_id, att_ms, cause));
-                }
-                reg.summary.sort_order = sort_order;
-                (reg.summary.position_x, reg.summary.position_y) = (layout.position[0], layout.position[1]);
-                (reg.summary.width, reg.summary.height) = (layout.size[0], layout.size[1]);
-                panels.push(reg);
+                panels.push(build_sync_panel_registration(p, ws_id, sort_order, att_info, owner));
             }
         }
+        self.sync.published_owners = next_published_owners;
 
         Some(SyncNodeCatalog {
             workspaces,
@@ -228,6 +272,52 @@ impl HorizonApp {
             machines,
         })
     }
+}
+
+fn build_sync_panel_registration(
+    p: &mut Panel,
+    ws_id: &str,
+    sort_order: u32,
+    (att, since_ms, cause): (
+        horizon_core::Attention,
+        i64,
+        Option<horizon_core::agent_work::BlockedCause>,
+    ),
+    owner: Option<(&str, u64)>,
+) -> SyncPanelRegistration {
+    let title = p.display_title().into_owned();
+    let exited = p.child_exited();
+    let att_ms = u64::try_from(since_ms.max(0)).unwrap_or(0);
+    let layout = p.layout;
+    let mut reg = if let Some(br) = p.browser_mut() {
+        let meta = br.sync_browser_meta();
+        let handle = br.sync_handle();
+        SyncPanelRegistration::new_browser(&p.local_id, ws_id, &title, meta, handle)
+    } else {
+        let kind = Config::to_sync_panel_kind(p.kind);
+        let th = p.terminal().map(horizon_core::Terminal::sync_handle);
+        let mut reg = SyncPanelRegistration::new(&p.local_id, ws_id, &title, kind, th);
+        if let Some(term) = p.terminal() {
+            reg.summary.rows = u32::from(term.rows());
+            reg.summary.cols = u32::from(term.cols());
+            reg.summary.scrollback_limit = u32::try_from(term.scrollback_limit()).unwrap_or(u32::MAX);
+            reg.summary.history_lines = term.history_size() as u64;
+        }
+        reg
+    };
+    if let Some((owner_id, updated_at_ms)) = owner {
+        owner_id.clone_into(&mut reg.summary.owner_panel_id);
+        reg.summary.owner_updated_at_ms = updated_at_ms;
+    }
+    reg.summary.attention = Config::to_sync_attention(exited, att) as i32;
+    reg.summary.attention_updated_at_ms = att_ms;
+    if !exited && att == horizon_core::Attention::NeedsYou && p.terminal().is_some() {
+        reg.active_prompt = Some(Config::sync_active_prompt_for_attention(&p.local_id, att_ms, cause));
+    }
+    reg.summary.sort_order = sort_order;
+    (reg.summary.position_x, reg.summary.position_y) = (layout.position[0], layout.position[1]);
+    (reg.summary.width, reg.summary.height) = (layout.size[0], layout.size[1]);
+    reg
 }
 
 impl super::SyncController {

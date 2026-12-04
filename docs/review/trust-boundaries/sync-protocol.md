@@ -56,6 +56,13 @@ input.
   `MAX_COORDINATE_MAGNITUDE` (`1_000_000.0`). `PanelSummary.scrollback_limit` is
   clamped to `MAX_SYNC_SCROLLBACK_LINES`, and `PanelSummary.history_lines` is
   clamped to `scrollback_limit` (when non-zero) or `MAX_SYNC_SCROLLBACK_LINES`.
+  When `PanelSummary.owner_panel_id` (field `24`) is non-empty,
+  `sanitize_panel_summary` validates it with `validate_sync_id` and rejects
+  self-ownership (`owner_panel_id == panel_id`) with
+  `ProtocolValidationError::IdentityConflict`. When `owner_panel_id` is empty,
+  `sanitize_panel_summary` sets `PanelSummary.owner_updated_at_ms` (field `25`)
+  to `0`. Older peers that omit fields `24` and `25` decode cleanly to `""` and
+  `0`.
 - **Unknown future protobuf fields and enum numbers do not drop updates.**
   `BoardSummary`, `Welcome`, and `InputStatus` keep known items when a peer
   sends unknown protobuf field tags. `WorkspaceSummary.sort_order` (field `9`)
@@ -159,7 +166,9 @@ input.
   This crate runs only in memory. TLS, tunnel setup, and HTTP upgrade
   authentication belong to the network transport layer.
 - **An authenticated node can publish arbitrary bounded content for its panels.**
-  A peer with valid credentials can send synthetic terminal text, titles, or
-  attention states within the wire bounds.
+  A peer with valid credentials can send synthetic terminal text, titles,
+  `owner_panel_id` values, `owner_updated_at_ms` timestamps, or attention
+  states within the wire bounds. `owner_panel_id` is a display and navigation
+  hint only and grants no remote authority.
 - **Same-user local processes share OS privileges.** This library cannot isolate
   memory from another process of the same operating-system user.

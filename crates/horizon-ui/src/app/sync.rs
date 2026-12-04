@@ -87,6 +87,8 @@ pub(super) struct SyncController {
     panels: HashMap<PanelKey, MirrorEntry>,
     origins: HashMap<PanelId, OriginBadge>,
     remote_state: HashMap<PanelId, RemoteMirrorState>,
+    remote_owner_link_count: usize,
+    published_owners: HashMap<PanelId, (String, u64)>,
     remote_attention_version: u64,
     prompt_replies: HashMap<PanelId, String>,
     dismissed: HashSet<PanelKey>,
@@ -295,6 +297,7 @@ impl SyncController {
             self.visible,
             self.browser_watches,
         ) = Default::default();
+        self.remote_owner_link_count = 0;
         self.remote_panel_sizes.clear();
         if had_remote {
             self.remote_attention_version = self.remote_attention_version.wrapping_add(1);
@@ -703,6 +706,8 @@ impl HorizonApp {
             self.sync.remote_state,
             self.sync.prompt_replies,
         ) = Default::default();
+        self.sync.remote_owner_link_count = 0;
+        self.sync.published_owners.clear();
         if had_remote {
             self.sync.remote_attention_version = self.sync.remote_attention_version.wrapping_add(1);
             self.attention.bump_version();

@@ -186,6 +186,8 @@ message PanelSummary {
   uint32 sort_order = 21;
   uint32 scrollback_limit = 22;
   uint64 history_lines = 23;
+  string owner_panel_id = 24;
+  uint64 owner_updated_at_ms = 25;
 }
 
 // Compact summary of a live tmux session watched on a registered machine.

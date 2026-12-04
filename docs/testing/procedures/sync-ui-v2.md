@@ -250,7 +250,23 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
    Result: Reconnect, screen recovery, input deduplication, and scrollback paging pass at `300 ms` RTT, `2%` loss, and `5 s` blackout.
 
-### 6.16 Epic #2147 acceptance coverage map
+### 6.16 `SYNC-UI-16` — Agent-to-browser and device ownership links (`SYNC-58`)
+
+1. Run the ownership link tests in `horizon-sync-protocol`, `horizon-core`, and `horizon-ui`.
+
+   ```bash
+   cargo test --locked -p horizon-sync-protocol panel_summary_owner_fields_
+   cargo test --locked -p horizon-core summaries_preserve_sort_order_and_layout_and_detect_mutations
+   cargo test --locked -p horizon-ui ownership
+   ```
+
+   Result: The home catalog publishes `owner_panel_id` and `owner_updated_at_ms` for live owned browser and device panels, clears external or closed owners, isolates nodes on the away device, and paints clickable linked titlebar pills.
+
+2. On `studio-box`, let an agent panel claim a browser or device panel, then click the linked titlebar pill on `desk-viewer`.
+
+   Result: The away device shows the linked pill on both mirrors, focuses and reveals the counterpart mirror on click, and clears the pill when ownership ends.
+
+### 6.17 Epic #2147 acceptance coverage map
 
 | Epic item | Contract / area | Procedure task | Automated coverage |
 |---|---|---|---|
@@ -270,13 +286,14 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 | 14. Offline & reconnect recovery | `SYNC-31`, `SYNC-32` | `SYNC-UI-04`, `RIG-11` | `horizon-core/tests/sync_subscriber_e2e.rs` |
 | 15. Slow & broken networks | Netem `300 ms` / `2%` / `5 s` | `SYNC-UI-15`, `sync-v2-qualification.md` | `horizon-core/tests/sync_netem_qualification.rs` |
 | 16. Revoke & unpair cleanup | `SYNC-36`, `SYNC-40` | `SYNC-UI-04`, `SYNC-UI-06` | `horizon-hub/tests/auth_and_inputs.rs`, `horizon-ui/src/app/sync/tests.rs` |
+| 17. Panel ownership links | `SYNC-58` | `SYNC-UI-16` | `horizon-sync-protocol/tests/protocol_v2.rs`, `horizon-core/src/sync/publisher.rs`, `horizon-ui/src/app/sync/tests/ownership.rs` |
 
 ## 7. Pass criteria
 
 - Automated tests in `crates/horizon-core/src/config/sync/tests.rs`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/config_store/sections.rs`, `crates/horizon-core/tests/sync_subscriber_e2e.rs`, `crates/horizon-core/tests/sync_netem_qualification.rs`, `crates/horizon-hub/tests/auth_and_inputs.rs`, `crates/horizon-ui/src/app/sync.rs`, `crates/horizon-ui/src/app/sync/prompt_tests.rs`, and `crates/horizon-ui/src/terminal_widget/input/keyboard.rs` pass.
 - Default `SyncConfig` (`enabled = true`, `hub_url = ""`) and upgraded untouched `v13` stores enable the toolbar **Sync** control at `version = 14` while spawning zero `horizon-sync-*` threads and creating zero `sync-*` files until a Hub URL is configured, whereas configured `v13` paused stores and `v14` opt-outs keep `sync.enabled = false`.
 - Redeemed bearer tokens are stored only in `0600` `<horizon_root>/sync-bearer-token` and never in `settings.sqlite` or `runtime_state.yaml`.
-- Tasks `SYNC-UI-01` through `SYNC-UI-15` match all expected results on the frozen candidate binary.
+- Tasks `SYNC-UI-01` through `SYNC-UI-16` match all expected results on the frozen candidate binary.
 
 ## 8. Cleanup
 

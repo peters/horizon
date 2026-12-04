@@ -67,12 +67,12 @@ pub use horizon_sync_protocol::{
     SHORT_PAIRING_CODE_CHARS, ScrollbackPageResponse as SyncScrollbackPage, WorkspaceSummary as SyncWorkspaceSummary,
     decode_short_pairing_code, detect_allowed_panel_file_media_type, encode_short_pairing_code,
     format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk, sanitize_label,
-    validate_pairing_code_format,
+    validate_pairing_code_format, validate_sync_id,
 };
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, InputStatus, MAX_FRAME_BYTES, PING_INTERVAL_MS,
     PROTOCOL_VERSION, ProtocolValidationError, SILENCE_TIMEOUT_MS, SyncEnvelope, Welcome, WireCodecError,
-    decode_and_sanitize_envelope, encode_envelope, validate_sync_id, validate_token_format,
+    decode_and_sanitize_envelope, encode_envelope, validate_token_format,
 };
 use socket2::{SockRef, TcpKeepalive};
 use thiserror::Error;
