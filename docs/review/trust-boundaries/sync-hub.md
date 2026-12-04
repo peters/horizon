@@ -265,9 +265,11 @@ code candidate on the home listeners is untrusted input.
   read the board or send actions.
 - **An authenticated `Full` node controls the content of its own `node_id`.**
   A node with a valid `DeviceRole::Full` token can publish arbitrary bounded
-  panel metadata and SGR text under its granted `node_id`. The hub checks wire
-  bounds and magic bytes on relayed `PanelFileChunk` frames, while the home node
-  owns path, panel-output, and file-content policy.
+  panel metadata and SGR text under its granted `node_id`. On relayed
+  `PanelFileChunk` frames the hub checks the wire bounds, the sequence, the
+  total size, that the media type is on the allowlist and stays the same in all
+  chunks, and that the first bytes of chunk 0 agree with that media type. The
+  home node owns path, panel-output, and file-content policy.
 - **Same-user local processes share OS privileges.** Another process of the same
   operating-system user can read the `0600` SQLite file or connect to a loopback
   listener if it holds a valid token.

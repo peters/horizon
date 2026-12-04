@@ -384,3 +384,117 @@ fn hub_refuses_old_node_without_capability_and_enforces_rate_limit_and_timeout()
     assert_eq!(limited.request_id, 3);
     assert_eq!(limited.outcome, PanelFileOutcome::RateLimited as i32);
 }
+
+fn png_chunk(relayed_req_id: u64, seq: u32, data: Vec<u8>, last: bool, total_size: u64) -> PanelFileChunk {
+    PanelFileChunk {
+        node_id: "home-a".into(),
+        panel_id: "p-1".into(),
+        request_id: relayed_req_id,
+        seq,
+        data,
+        last,
+        total_size,
+        media_type: PANEL_FILE_MEDIA_PNG.into(),
+        outcome: PanelFileOutcome::Ok as i32,
+        detail: String::new(),
+    }
+}
+
+fn next_relayed_request(ws_node: &mut ClientWs) -> PanelFileRequest {
+    let Some(EnvelopePayload::PanelFileRequest(req)) = recv_until(ws_node, Duration::from_secs(2), |p| {
+        matches!(p, EnvelopePayload::PanelFileRequest(_))
+    }) else {
+        panic!("expected PanelFileRequest at node");
+    };
+    req
+}
+
+#[test]
+fn hub_ends_relay_on_wrong_content_and_cancels_relays_of_a_revoked_node_at_once() {
+    let tmp = TempDir::new().expect("tmp");
+    let mut cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), tmp.path().join("hub.sqlite"));
+    cfg.flush_interval = Duration::from_millis(30);
+    let hub = start_hub(&cfg).expect("hub");
+    let tok_node = issue_tok(&hub, "dev-home", "Home", DeviceRole::Full, "home-a");
+    let tok_full = issue_tok(&hub, "dev-full", "Full Away", DeviceRole::Full, "");
+    let (mut ws_node, _) = connect_client(
+        hub.local_addr(),
+        &tok_node,
+        mk_hello("dev-home", "home-a", DeviceRole::Full, true),
+    );
+    let (mut ws_full, _) = connect_client(
+        hub.local_addr(),
+        &tok_full,
+        mk_hello("dev-full", "", DeviceRole::Full, true),
+    );
+    std::thread::sleep(Duration::from_millis(80));
+
+    // Chunk 0 says PNG but its bytes are not a PNG: the hub refuses the frame, closes the node
+    // connection, and the away device gets `Unavailable`.
+    send_file_req(&mut ws_full, "home-a", "p-1", 7, "/home/user/fake.png");
+    let req = next_relayed_request(&mut ws_node);
+    send_payload(
+        &mut ws_node,
+        EnvelopePayload::PanelFileChunk(png_chunk(req.request_id, 0, b"<html>not a png".to_vec(), true, 15)),
+    );
+    let got = recv_chunk(&mut ws_full, Duration::from_secs(2));
+    assert_eq!(
+        (got.request_id, got.outcome, got.last),
+        (7, PanelFileOutcome::Unavailable as i32, true)
+    );
+    assert_eq!(got.data, Vec::<u8>::new());
+    let (mut ws_node, _) = connect_client(
+        hub.local_addr(),
+        &tok_node,
+        mk_hello("dev-home", "home-a", DeviceRole::Full, true),
+    );
+    std::thread::sleep(Duration::from_millis(80));
+
+    // A later chunk that changes the media type ends the relay; the node stays connected.
+    send_file_req(&mut ws_full, "home-a", "p-1", 8, "/home/user/chart.png");
+    let req = next_relayed_request(&mut ws_node);
+    let mut first = b"\x89PNG\r\n\x1a\n".to_vec();
+    first.resize(64, b'X');
+    send_payload(
+        &mut ws_node,
+        EnvelopePayload::PanelFileChunk(png_chunk(req.request_id, 0, first.clone(), false, 128)),
+    );
+    let got = recv_chunk(&mut ws_full, Duration::from_secs(2));
+    assert_eq!((got.request_id, got.seq), (8, 0));
+    send_payload(
+        &mut ws_full,
+        EnvelopePayload::PanelFileChunkAck(PanelFileChunkAck {
+            node_id: "home-a".into(),
+            panel_id: "p-1".into(),
+            request_id: 8,
+            seq: 0,
+        }),
+    );
+    let mut second = png_chunk(req.request_id, 1, vec![b'Y'; 64], true, 128);
+    second.media_type = "image/jpeg".into();
+    send_payload(&mut ws_node, EnvelopePayload::PanelFileChunk(second));
+    let got = recv_chunk(&mut ws_full, Duration::from_secs(2));
+    assert_eq!(
+        (got.request_id, got.outcome, got.last),
+        (8, PanelFileOutcome::Unavailable as i32, true)
+    );
+    assert_eq!(got.data, Vec::<u8>::new());
+
+    // Revoking the home node in the middle of a transfer cancels the relay at once.
+    send_file_req(&mut ws_full, "home-a", "p-1", 9, "/home/user/chart.png");
+    let req = next_relayed_request(&mut ws_node);
+    send_payload(
+        &mut ws_node,
+        EnvelopePayload::PanelFileChunk(png_chunk(req.request_id, 0, first, false, 128)),
+    );
+    let got = recv_chunk(&mut ws_full, Duration::from_secs(2));
+    assert_eq!((got.request_id, got.seq, got.last), (9, 0, false));
+    let revoked_at = Instant::now();
+    assert!(hub.revoke_device("dev-home").expect("revoke"));
+    let got = recv_chunk(&mut ws_full, Duration::from_secs(2));
+    assert_eq!(
+        (got.request_id, got.outcome, got.last),
+        (9, PanelFileOutcome::Unavailable as i32, true)
+    );
+    assert!(revoked_at.elapsed() < Duration::from_secs(2));
+}

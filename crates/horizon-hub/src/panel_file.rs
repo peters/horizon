@@ -4,7 +4,8 @@ use std::time::Instant;
 
 use horizon_sync_protocol::{
     CAPABILITY_PANEL_FILE_FETCH_V1, DeviceRole, EnvelopePayload, MAX_PANEL_FILE_BYTES, PanelFileChunk,
-    PanelFileChunkAck, PanelFileOutcome, PanelFileRequest, panel_file_terminal_chunk,
+    PanelFileChunkAck, PanelFileOutcome, PanelFileRequest, detect_allowed_panel_file_media_type,
+    is_allowed_panel_file_media_type, panel_file_terminal_chunk,
 };
 
 use crate::MAX_REGISTERED_DEVICES;
@@ -21,6 +22,7 @@ struct ActivePanelFileRelay {
     awaiting_ack: bool,
     bytes_relayed: u64,
     declared_total_size: Option<u64>,
+    declared_media_type: Option<String>,
     started_at: Instant,
     last_activity: Instant,
 }
@@ -181,6 +183,7 @@ pub(crate) fn handle_panel_file_request(
         awaiting_ack: false,
         bytes_relayed: 0,
         declared_total_size: None,
+        declared_media_type: None,
         started_at: now,
         last_activity: now,
     };
@@ -226,7 +229,13 @@ pub(crate) fn handle_panel_file_chunk(
             && declared <= MAX_PANEL_FILE_BYTES
             && next_bytes <= declared
             && (!chunk.last || next_bytes == declared);
-        if !valid_seq || !size_ok {
+        let declared_media = relay
+            .declared_media_type
+            .get_or_insert_with(|| chunk.media_type.clone());
+        let media_ok = is_allowed_panel_file_media_type(&chunk.media_type)
+            && *declared_media == chunk.media_type
+            && (chunk.seq != 0 || detect_allowed_panel_file_media_type(&chunk.data) == Some(chunk.media_type.as_str()));
+        if !valid_seq || !size_ok || !media_ok {
             let _ = st.panel_files.remove_relay(relay_id);
             push_terminal_to_client(
                 st,
