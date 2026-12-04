@@ -32,9 +32,9 @@ impl DeviceUiState {
 
         let meta = mirror.meta().unwrap_or_default();
         let role_allows = mirror.role() == SyncDeviceRole::Full;
-        let can_enable = interactive && role_allows && !meta.view_only;
+        let policy_allows = role_allows && !meta.view_only;
 
-        self.mirror_header(ui, &meta, mirror, role_allows, can_enable);
+        self.mirror_header(ui, &meta, mirror, interactive);
         ui.separator();
 
         let body = ui.available_rect_before_wrap();
@@ -56,7 +56,7 @@ impl DeviceUiState {
         } else {
             0.0
         };
-        let allow_input = can_enable && mirror.can_interact();
+        let allow_input = interactive && policy_allows && mirror.can_interact();
         let (image_visible, response) = visible_image(ui, texture, size * scale, allow_input);
         let visible_rect = response.rect.intersect(ui.clip_rect());
 
@@ -108,8 +108,7 @@ impl DeviceUiState {
         ui: &mut Ui,
         meta: &horizon_core::sync::SyncDevicePanelMeta,
         mirror: &SyncDeviceMirrorHandle,
-        role_allows: bool,
-        can_enable: bool,
+        interactive: bool,
     ) {
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
@@ -141,7 +140,7 @@ impl DeviceUiState {
                     );
                 }
             });
-            self.mirror_interact_row(ui, meta, mirror, role_allows, can_enable);
+            self.mirror_interact_row(ui, meta, mirror, interactive);
             ui.add_space(4.0);
         });
     }
@@ -151,21 +150,20 @@ impl DeviceUiState {
         ui: &mut Ui,
         meta: &horizon_core::sync::SyncDevicePanelMeta,
         mirror: &SyncDeviceMirrorHandle,
-        role_allows: bool,
-        can_enable: bool,
+        interactive: bool,
     ) {
+        let role_allows = mirror.role() == SyncDeviceRole::Full;
+        let policy_allows = role_allows && !meta.view_only;
         ui.horizontal_wrapped(|ui| {
-            if !can_enable {
+            if !policy_allows {
                 if mirror.interactive_enabled() {
                     self.release_mirror_input(mirror);
                     let _ = mirror.set_interactive(false);
                 }
-                let reason = if !role_allows {
-                    ROLE_VIEW_ONLY_REASON
-                } else if meta.view_only {
+                let reason = if role_allows {
                     REMOTE_VIEW_ONLY_REASON
                 } else {
-                    "View only"
+                    ROLE_VIEW_ONLY_REASON
                 };
                 ui.add_enabled_ui(false, |ui| ui.toggle_value(&mut false, "Interact"))
                     .inner
@@ -175,16 +173,23 @@ impl DeviceUiState {
             }
             let was = mirror.interactive_enabled();
             let mut active = was;
-            ui.toggle_value(&mut active, "Interact").on_hover_text(
-                "Send your mouse and keyboard to the remote desktop while the image has focus. \
-                 View only by default; turn off or click outside the image to stop.",
-            );
-            if active != was {
-                if !active {
-                    // Release held keys/buttons while the handle still accepts actions.
-                    self.release_mirror_input(mirror);
+            if interactive {
+                ui.toggle_value(&mut active, "Interact").on_hover_text(
+                    "Send your mouse and keyboard to the remote desktop while the image has focus. \
+                     View only by default; turn off or click outside the image to stop.",
+                );
+                if active != was {
+                    if !active {
+                        // Release held keys/buttons while the handle still accepts actions.
+                        self.release_mirror_input(mirror);
+                    }
+                    let _ = mirror.set_interactive(active);
                 }
-                let _ = mirror.set_interactive(active);
+            } else {
+                // Transiently non-interactive frame (e.g., canvas pan or modal overlay):
+                // release held input without clearing the user's Interact toggle.
+                self.release_mirror_input(mirror);
+                ui.add_enabled_ui(false, |ui| ui.toggle_value(&mut active, "Interact"));
             }
             let status = if mirror.can_interact() {
                 if self.captured {
@@ -472,22 +477,32 @@ mod tests {
     use super::*;
     use crate::test_egui::DiscardTextures;
 
+    fn run_mirror_pass_with_interactive(
+        ctx: &Context,
+        state: &mut DeviceUiState,
+        device: &DevicePanelState,
+        raw: egui::RawInput,
+        interactive: bool,
+    ) -> egui::Rect {
+        let mut rect = egui::Rect::NOTHING;
+        let _ = ctx
+            .run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    state.show(ui, device, interactive);
+                    rect = ui.min_rect();
+                });
+            })
+            .discard_textures();
+        rect
+    }
+
     fn run_mirror_pass(
         ctx: &Context,
         state: &mut DeviceUiState,
         device: &DevicePanelState,
         raw: egui::RawInput,
     ) -> egui::Rect {
-        let mut rect = egui::Rect::NOTHING;
-        let _ = ctx
-            .run_ui(raw, |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    state.show(ui, device, true);
-                    rect = ui.min_rect();
-                });
-            })
-            .discard_textures();
-        rect
+        run_mirror_pass_with_interactive(ctx, state, device, raw, true)
     }
 
     fn meta(view_only: bool) -> SyncDevicePanelMeta {
@@ -536,7 +551,7 @@ mod tests {
         // Enabling Interact allows pointer and text forwarding.
         assert!(mirror.set_interactive(true));
         assert!(mirror.can_interact());
-        let _ = run_mirror_pass(&ctx, &mut state, &device, click_raw);
+        let _ = run_mirror_pass(&ctx, &mut state, &device, click_raw.clone());
         let sent = actions.lock().unwrap().clone();
         assert!(
             sent.iter()
@@ -544,6 +559,37 @@ mod tests {
         );
         assert!(
             sent.iter()
+                .any(|a| matches!(a.action, Some(SyncDeviceActionKind::Text(_))))
+        );
+
+        // Transiently non-interactive frames (e.g., canvas pan or open dialog) release
+        // held input and suppress forwarding, but preserve the user's Interact toggle.
+        actions.lock().unwrap().clear();
+        let _ = run_mirror_pass_with_interactive(&ctx, &mut state, &device, click_raw.clone(), false);
+        assert!(mirror.interactive_enabled() && mirror.can_interact());
+        assert!(
+            !actions
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|a| matches!(a.action, Some(SyncDeviceActionKind::Text(_))))
+        );
+        actions.lock().unwrap().clear();
+        let _ = run_mirror_pass_with_interactive(&ctx, &mut state, &device, click_raw.clone(), false);
+        assert!(mirror.interactive_enabled() && mirror.can_interact());
+        assert!(actions.lock().unwrap().is_empty());
+
+        // Returning to interactive=true immediately resumes forwarding without re-enabling Interact.
+        let _ = run_mirror_pass(&ctx, &mut state, &device, click_raw);
+        let resumed = actions.lock().unwrap().clone();
+        assert!(
+            resumed
+                .iter()
+                .any(|a| matches!(a.action, Some(SyncDeviceActionKind::Pointer(_))))
+        );
+        assert!(
+            resumed
+                .iter()
                 .any(|a| matches!(a.action, Some(SyncDeviceActionKind::Text(_))))
         );
 
