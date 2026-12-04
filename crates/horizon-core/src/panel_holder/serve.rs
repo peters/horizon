@@ -183,7 +183,7 @@ pub(crate) fn serve_watched(
         }
     }
 
-    drop(events);
+    discard_the_rest(events);
     if close {
         end_the_program(pty, pid, start_time);
     }
@@ -231,6 +231,19 @@ fn plugin_folder_lease(home: &HorizonHome, launch: &Launch) -> Option<fs::File> 
     let held = fs::File::open(home.agent_plugin_host_held_path(host)).ok()?;
     held.try_lock_shared().ok()?;
     Some(held)
+}
+
+/// Takes the events that come after the loop and discards them, until every
+/// sender is gone. The reader of the terminal keeps reading this way: on a Mac a
+/// program that ends waits until its terminal took the last output, and
+/// [`end_the_program`] waits for the program before the terminal closes.
+fn discard_the_rest(events: mpsc::Receiver<Happening>) {
+    let discarded = thread::Builder::new()
+        .name("panel-holder-discard".to_owned())
+        .spawn(move || for _ in events {});
+    if let Err(error) = discarded {
+        tracing::warn!(%error, "a holder cannot read the last output of its program");
+    }
 }
 
 /// Ends the program of a holder as Horizon ends a panel: the master of its terminal
