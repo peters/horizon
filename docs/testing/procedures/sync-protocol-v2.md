@@ -56,7 +56,6 @@ duplication, reorder, scrollback overflow, and epoch resets.
    `browser_action_url_coordinates_ttl_and_role_enforcement`,
    `browser_action_rejects_invalid_and_accepts_valid_variants`,
    `browser_panel_meta_and_backward_compat_with_older_peers`,
-<<<<<<< HEAD
    `panel_summary_owner_fields_roundtrip_and_normalize_empty_timestamp`,
    `panel_summary_owner_fields_reject_invalid_self_and_decode_legacy`,
    `device_watch_clamping_and_target_limits`,
