@@ -1,0 +1,666 @@
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{ErrorKind, Read as _};
+use std::os::unix::ffi::OsStrExt as _;
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use horizon_sync_protocol::{
+    MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, PanelFileChunk, PanelFileChunkAck, PanelFileOutcome,
+    PanelFileRequest, detect_allowed_panel_file_media_type, panel_file_terminal_chunk, sanitize_path_display,
+    validate_panel_file_path,
+};
+use rustix::fs::{CWD, Mode, OFlags, openat};
+
+const MAX_NODE_ACTIVE_FILE_TRANSFERS: usize = 16;
+const DEFAULT_NODE_FILE_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Path and size policy enforced by the home node before serving a panel file.
+#[derive(Clone, Debug)]
+pub struct PanelFilePolicy {
+    pub home_dir: Option<PathBuf>,
+    pub temp_dir: Option<PathBuf>,
+    pub max_bytes: u64,
+    pub chunk_bytes: usize,
+}
+
+impl Default for PanelFilePolicy {
+    fn default() -> Self {
+        Self::from_env()
+    }
+}
+
+impl PanelFilePolicy {
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self {
+            home_dir: crate::user_home_dir(),
+            temp_dir: Some(std::env::temp_dir()),
+            max_bytes: MAX_PANEL_FILE_BYTES,
+            chunk_bytes: MAX_PANEL_FILE_CHUNK_BYTES,
+        }
+    }
+
+    #[must_use]
+    pub fn new(home_dir: Option<PathBuf>, temp_dir: Option<PathBuf>) -> Self {
+        Self {
+            home_dir,
+            temp_dir,
+            max_bytes: MAX_PANEL_FILE_BYTES,
+            chunk_bytes: MAX_PANEL_FILE_CHUNK_BYTES,
+        }
+    }
+
+    #[must_use]
+    pub fn with_limits(mut self, max_bytes: u64, chunk_bytes: usize) -> Self {
+        self.max_bytes = max_bytes.clamp(1, MAX_PANEL_FILE_BYTES);
+        self.chunk_bytes = chunk_bytes.clamp(1, MAX_PANEL_FILE_CHUNK_BYTES);
+        self
+    }
+}
+
+/// Open, validated file handle streaming chunks on demand for one active transfer.
+pub(crate) struct OpenPanelFile {
+    file: File,
+    node_id: String,
+    panel_id: String,
+    request_id: u64,
+    media_type: &'static str,
+    total_size: u64,
+    bytes_sent: u64,
+    next_seq: u32,
+    chunk_bytes: usize,
+    last_activity: Instant,
+}
+
+impl OpenPanelFile {
+    pub(crate) fn read_next_chunk(&mut self, ack_seq: u32) -> Option<PanelFileChunk> {
+        if ack_seq.saturating_add(1) != self.next_seq {
+            return None;
+        }
+        let remaining = self.total_size.saturating_sub(self.bytes_sent);
+        if remaining == 0 {
+            return None;
+        }
+        let target = usize::try_from(remaining)
+            .unwrap_or(self.chunk_bytes)
+            .min(self.chunk_bytes);
+        let Ok(data) = read_exact_bounded(&mut self.file, target) else {
+            tracing::info!(
+                node_id = %self.node_id,
+                panel_id = %self.panel_id,
+                request_id = self.request_id,
+                reason = "read_failed",
+                "refused panel file fetch"
+            );
+            return Some(uniform_refusal(&self.node_id, &self.panel_id, self.request_id));
+        };
+        self.bytes_sent = self.bytes_sent.saturating_add(data.len() as u64);
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.saturating_add(1);
+        self.last_activity = Instant::now();
+        let last = self.bytes_sent >= self.total_size;
+        Some(PanelFileChunk {
+            node_id: self.node_id.clone(),
+            panel_id: self.panel_id.clone(),
+            request_id: self.request_id,
+            seq,
+            data,
+            last,
+            total_size: self.total_size,
+            media_type: self.media_type.to_string(),
+            outcome: PanelFileOutcome::Ok as i32,
+            detail: String::new(),
+        })
+    }
+}
+
+/// Home-node manager for bounded, back-pressured panel file transfers.
+pub(crate) struct PanelFileNodeService {
+    policy: PanelFilePolicy,
+    active: HashMap<u64, OpenPanelFile>,
+    idle_timeout: Duration,
+}
+
+impl Default for PanelFileNodeService {
+    fn default() -> Self {
+        Self::new(PanelFilePolicy::from_env())
+    }
+}
+
+impl PanelFileNodeService {
+    pub(crate) fn new(policy: PanelFilePolicy) -> Self {
+        Self {
+            policy,
+            active: HashMap::new(),
+            idle_timeout: DEFAULT_NODE_FILE_IDLE_TIMEOUT,
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.active.clear();
+    }
+
+    pub(crate) fn sweep_expired(&mut self, now: Instant) {
+        let timeout = self.idle_timeout;
+        self.active
+            .retain(|_, transfer| now.saturating_duration_since(transfer.last_activity) < timeout);
+    }
+
+    pub(crate) fn handle_request(
+        &mut self,
+        req: &PanelFileRequest,
+        allow_enabled: bool,
+        panel_has_path: bool,
+    ) -> PanelFileChunk {
+        self.sweep_expired(Instant::now());
+        if self.active.len() >= MAX_NODE_ACTIVE_FILE_TRANSFERS {
+            return log_and_refuse(req, "too_many_transfers");
+        }
+        if self.active.contains_key(&req.request_id) {
+            return log_and_refuse(req, "duplicate_request_id");
+        }
+        match open_validated_panel_file(&self.policy, req, allow_enabled, panel_has_path) {
+            Ok((first_chunk, maybe_open)) => {
+                if let Some(open) = maybe_open {
+                    self.active.insert(req.request_id, open);
+                }
+                first_chunk
+            }
+            Err(reason) => log_and_refuse(req, reason),
+        }
+    }
+
+    pub(crate) fn handle_ack(&mut self, ack: &PanelFileChunkAck) -> Option<PanelFileChunk> {
+        let chunk = {
+            let transfer = self.active.get_mut(&ack.request_id)?;
+            if transfer.node_id != ack.node_id || transfer.panel_id != ack.panel_id {
+                return None;
+            }
+            transfer.read_next_chunk(ack.seq)?
+        };
+        if chunk.last {
+            self.active.remove(&ack.request_id);
+        }
+        Some(chunk)
+    }
+}
+
+fn open_validated_panel_file(
+    policy: &PanelFilePolicy,
+    req: &PanelFileRequest,
+    allow_enabled: bool,
+    panel_has_path: bool,
+) -> Result<(PanelFileChunk, Option<OpenPanelFile>), &'static str> {
+    if !allow_enabled {
+        return Err("disabled");
+    }
+    if !panel_has_path {
+        return Err("path_not_in_panel_output");
+    }
+    if validate_panel_file_path(&req.path).is_err() {
+        return Err("invalid_path");
+    }
+    let expanded = expand_request_path(&req.path, policy.home_dir.as_deref())?;
+    let canon = std::fs::canonicalize(&expanded).map_err(|_| "canonicalize_failed")?;
+    let (root_dir, rel_path) = classify_allowed_root(&canon, policy)?;
+
+    let mut file = open_regular_file_confined(&root_dir, &rel_path)?;
+    let meta = file.metadata().map_err(|_| "stat_failed")?;
+    if !meta.file_type().is_file() {
+        return Err("not_regular_file");
+    }
+    let total_size = meta.len();
+    if total_size == 0 {
+        return Err("empty_file");
+    }
+    if total_size > policy.max_bytes {
+        return Err("file_too_large");
+    }
+
+    let first_target = usize::try_from(total_size)
+        .unwrap_or(policy.chunk_bytes)
+        .min(policy.chunk_bytes);
+    let first_data = read_exact_bounded(&mut file, first_target).map_err(|_| "read_failed")?;
+    let Some(media_type) = detect_allowed_panel_file_media_type(&first_data) else {
+        return Err("unsupported_media_type");
+    };
+    let last = (first_data.len() as u64) >= total_size;
+    if last && file.metadata().map_or(true, |m| m.len() != total_size) {
+        return Err("size_changed");
+    }
+
+    let canon_display = canon.to_string_lossy();
+    tracing::info!(
+        node_id = %req.node_id,
+        panel_id = %req.panel_id,
+        request_id = req.request_id,
+        path = %sanitize_path_display(&canon_display),
+        media_type = media_type,
+        total_size = total_size,
+        "serving panel file fetch"
+    );
+
+    let first_chunk = PanelFileChunk {
+        node_id: req.node_id.clone(),
+        panel_id: req.panel_id.clone(),
+        request_id: req.request_id,
+        seq: 0,
+        data: first_data,
+        last,
+        total_size,
+        media_type: media_type.to_string(),
+        outcome: PanelFileOutcome::Ok as i32,
+        detail: String::new(),
+    };
+    let remainder = (!last).then(|| OpenPanelFile {
+        file,
+        node_id: req.node_id.clone(),
+        panel_id: req.panel_id.clone(),
+        request_id: req.request_id,
+        media_type,
+        total_size,
+        bytes_sent: first_chunk.data.len() as u64,
+        next_seq: 1,
+        chunk_bytes: policy.chunk_bytes,
+        last_activity: Instant::now(),
+    });
+    Ok((first_chunk, remainder))
+}
+
+fn expand_request_path(raw: &str, home_dir: Option<&Path>) -> Result<PathBuf, &'static str> {
+    if let Some(rest) = raw.strip_prefix("~/") {
+        let home = home_dir.ok_or("no_home_dir")?;
+        if rest.is_empty() {
+            return Err("invalid_path");
+        }
+        return Ok(home.join(rest));
+    }
+    let path = Path::new(raw);
+    if !path.is_absolute() {
+        return Err("relative_path");
+    }
+    Ok(path.to_path_buf())
+}
+
+fn classify_allowed_root(canon: &Path, policy: &PanelFilePolicy) -> Result<(PathBuf, PathBuf), &'static str> {
+    if let Some(temp_dir) = &policy.temp_dir
+        && let Ok(canon_temp) = std::fs::canonicalize(temp_dir)
+        && let Ok(rel) = canon.strip_prefix(&canon_temp)
+        && has_normal_components(rel)
+    {
+        return Ok((canon_temp, rel.to_path_buf()));
+    }
+    if let Some(home_dir) = &policy.home_dir
+        && let Ok(canon_home) = std::fs::canonicalize(home_dir)
+        && let Ok(rel) = canon.strip_prefix(&canon_home)
+        && has_normal_components(rel)
+    {
+        if has_dot_component(rel) {
+            return Err("dot_component");
+        }
+        return Ok((canon_home, rel.to_path_buf()));
+    }
+    Err("outside_allowed_roots")
+}
+
+fn has_normal_components(rel: &Path) -> bool {
+    let mut saw_any = false;
+    for comp in rel.components() {
+        if !matches!(comp, Component::Normal(_)) {
+            return false;
+        }
+        saw_any = true;
+    }
+    saw_any
+}
+
+fn has_dot_component(rel: &Path) -> bool {
+    rel.components().any(|comp| match comp {
+        Component::Normal(seg) => seg.as_bytes().starts_with(b"."),
+        _ => true,
+    })
+}
+
+fn open_regular_file_confined(root_dir: &Path, rel_path: &Path) -> Result<File, &'static str> {
+    let comps: Vec<&std::ffi::OsStr> = rel_path
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    let Some((leaf, parents)) = comps.split_last() else {
+        return Err("invalid_path");
+    };
+    let mut dir_fd = openat(
+        CWD,
+        root_dir,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|_| "open_root_failed")?;
+
+    for &parent in parents {
+        dir_fd = openat(
+            &dir_fd,
+            parent,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|_| "open_dir_failed")?;
+    }
+
+    let file_fd = openat(
+        &dir_fd,
+        *leaf,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|_| "open_file_failed")?;
+    Ok(File::from(file_fd))
+}
+
+fn read_exact_bounded(file: &mut File, target: usize) -> std::io::Result<Vec<u8>> {
+    let mut buf = vec![0u8; target];
+    let mut filled = 0usize;
+    while filled < target {
+        match file.read(&mut buf[filled..]) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    ErrorKind::UnexpectedEof,
+                    "file truncated while reading",
+                ));
+            }
+            Ok(n) => filled += n,
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(buf)
+}
+
+fn uniform_refusal(node_id: &str, panel_id: &str, request_id: u64) -> PanelFileChunk {
+    panel_file_terminal_chunk(node_id, panel_id, request_id, PanelFileOutcome::Refused, "")
+}
+
+fn log_and_refuse(req: &PanelFileRequest, reason: &'static str) -> PanelFileChunk {
+    tracing::info!(
+        node_id = %req.node_id,
+        panel_id = %req.panel_id,
+        request_id = req.request_id,
+        reason = reason,
+        path = %sanitize_path_display(&req.path),
+        "refused panel file fetch"
+    );
+    uniform_refusal(&req.node_id, &req.panel_id, req.request_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    use horizon_sync_protocol::{
+        PANEL_FILE_MEDIA_GIF, PANEL_FILE_MEDIA_JPEG, PANEL_FILE_MEDIA_PDF, PANEL_FILE_MEDIA_PNG, PANEL_FILE_MEDIA_WEBP,
+    };
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::Config;
+    use crate::terminal::Terminal;
+
+    const PNG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRtest-png";
+    const JPEG_BYTES: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F'];
+    const GIF_BYTES: &[u8] = b"GIF89a\x01\x00\x01\x00test-gif";
+    const WEBP_BYTES: &[u8] = b"RIFF\x18\x00\x00\x00WEBPVP8 test-webp";
+    const PDF_BYTES: &[u8] = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n";
+
+    fn mk_req(req_id: u64, path: impl Into<String>) -> PanelFileRequest {
+        PanelFileRequest {
+            node_id: "home-1".into(),
+            panel_id: "panel-1".into(),
+            request_id: req_id,
+            path: path.into(),
+        }
+    }
+
+    fn setup_roots() -> (TempDir, PathBuf, PathBuf, PathBuf) {
+        let base = TempDir::new().expect("tempdir");
+        let home = base.path().join("home");
+        let temp = base.path().join("tmp");
+        let outside = base.path().join("outside");
+        fs::create_dir_all(&home).expect("home");
+        fs::create_dir_all(&temp).expect("temp");
+        fs::create_dir_all(&outside).expect("outside");
+        (base, home, temp, outside)
+    }
+
+    fn drain_file(svc: &mut PanelFileNodeService, first: PanelFileChunk) -> (PanelFileOutcome, String, Vec<u8>) {
+        let outcome = PanelFileOutcome::try_from(first.outcome).expect("outcome");
+        let media = first.media_type.clone();
+        let mut all = first.data.clone();
+        let mut cur = first;
+        while !cur.last {
+            let ack = PanelFileChunkAck {
+                node_id: cur.node_id.clone(),
+                panel_id: cur.panel_id.clone(),
+                request_id: cur.request_id,
+                seq: cur.seq,
+            };
+            cur = svc.handle_ack(&ack).expect("next chunk");
+            all.extend_from_slice(&cur.data);
+        }
+        (outcome, media, all)
+    }
+
+    #[test]
+    fn serves_allowed_image_and_pdf_formats_in_home_and_temp_folders() {
+        let (_base, home, temp, _outside) = setup_roots();
+        let policy = PanelFilePolicy::new(Some(home.clone()), Some(temp.clone()));
+        let mut svc = PanelFileNodeService::new(policy);
+
+        let samples: [(&str, &[u8], &str); 5] = [
+            ("chart.png", PNG_BYTES, PANEL_FILE_MEDIA_PNG),
+            ("photo.jpg", JPEG_BYTES, PANEL_FILE_MEDIA_JPEG),
+            ("anim.gif", GIF_BYTES, PANEL_FILE_MEDIA_GIF),
+            ("shot.webp", WEBP_BYTES, PANEL_FILE_MEDIA_WEBP),
+            ("report.pdf", PDF_BYTES, PANEL_FILE_MEDIA_PDF),
+        ];
+
+        for (idx, (name, content, expected_mime)) in samples.into_iter().enumerate() {
+            let path = home.join(name);
+            fs::write(&path, content).expect("write");
+            let first = svc.handle_request(&mk_req((idx + 1) as u64, path.to_string_lossy()), true, true);
+            let (outcome, mime, bytes) = drain_file(&mut svc, first);
+            assert_eq!(outcome, PanelFileOutcome::Ok);
+            assert_eq!(mime, expected_mime);
+            assert_eq!(bytes, content);
+        }
+
+        // Tilde path inside home expands to home_dir.
+        let tilde_first = svc.handle_request(&mk_req(20, "~/chart.png"), true, true);
+        let (outcome, mime, bytes) = drain_file(&mut svc, tilde_first);
+        assert_eq!(outcome, PanelFileOutcome::Ok);
+        assert_eq!(mime, PANEL_FILE_MEDIA_PNG);
+        assert_eq!(bytes, PNG_BYTES);
+
+        // Temporary folder rule stands by itself, even when temp_dir lives under a dot directory.
+        let dot_temp = home.join(".cache/my-tmp");
+        fs::create_dir_all(&dot_temp).expect("dot_temp");
+        let tmp_img = dot_temp.join("agent-shot.png");
+        fs::write(&tmp_img, PNG_BYTES).expect("write tmp_img");
+        let mut tmp_svc = PanelFileNodeService::new(PanelFilePolicy::new(Some(home), Some(dot_temp)));
+        let first = tmp_svc.handle_request(&mk_req(21, tmp_img.to_string_lossy()), true, true);
+        let (outcome, mime, bytes) = drain_file(&mut tmp_svc, first);
+        assert_eq!(outcome, PanelFileOutcome::Ok);
+        assert_eq!(mime, PANEL_FILE_MEDIA_PNG);
+        assert_eq!(bytes, PNG_BYTES);
+    }
+
+    #[test]
+    fn refuses_all_disallowed_paths_with_identical_outcome_and_empty_detail() {
+        let (_base, home, temp, outside) = setup_roots();
+        let mut svc = PanelFileNodeService::new(PanelFilePolicy::new(Some(home.clone()), Some(temp)));
+
+        let outside_png = outside.join("secret.png");
+        fs::write(&outside_png, PNG_BYTES).expect("outside_png");
+
+        let ssh_dir = home.join(".ssh");
+        fs::create_dir_all(&ssh_dir).expect("ssh");
+        let ssh_png = ssh_dir.join("key.png");
+        fs::write(&ssh_png, PNG_BYTES).expect("ssh_png");
+
+        let config_dir = home.join(".config/app");
+        fs::create_dir_all(&config_dir).expect("config");
+        let config_png = config_dir.join("shot.png");
+        fs::write(&config_png, PNG_BYTES).expect("config_png");
+
+        let nested_dot = home.join("work/.hidden.png");
+        fs::create_dir_all(home.join("work")).expect("work");
+        fs::write(&nested_dot, PNG_BYTES).expect("nested_dot");
+
+        let escape_link = home.join("escape.png");
+        symlink(&outside_png, &escape_link).expect("escape_link");
+
+        let dot_link = home.join("to-ssh.png");
+        symlink(&ssh_png, &dot_link).expect("dot_link");
+
+        let wrong_magic = home.join("fake.png");
+        fs::write(&wrong_magic, b"PRIVATE KEY CONTENT NOT A PNG").expect("wrong_magic");
+
+        let valid_png = home.join("valid.png");
+        fs::write(&valid_png, PNG_BYTES).expect("valid_png");
+
+        let missing_png = home.join("does-not-exist.png");
+
+        let expected = uniform_refusal("home-1", "panel-1", 1);
+        let cases: Vec<(PanelFileRequest, bool, bool)> = vec![
+            // Outside home and temp
+            (mk_req(1, outside_png.to_string_lossy()), true, true),
+            // Dot folder (~/.ssh)
+            (mk_req(1, ssh_png.to_string_lossy()), true, true),
+            // Dot folder (~/.config)
+            (mk_req(1, config_png.to_string_lossy()), true, true),
+            // Dot file inside home
+            (mk_req(1, nested_dot.to_string_lossy()), true, true),
+            // Symlink leaving home folder
+            (mk_req(1, escape_link.to_string_lossy()), true, true),
+            // Symlink into dot folder
+            (mk_req(1, dot_link.to_string_lossy()), true, true),
+            // Wrong magic bytes with .png extension
+            (mk_req(1, wrong_magic.to_string_lossy()), true, true),
+            // Valid file whose path is NOT in panel output
+            (mk_req(1, valid_png.to_string_lossy()), true, false),
+            // Valid file when setting is OFF
+            (mk_req(1, valid_png.to_string_lossy()), false, true),
+            // Non-existent file (must be indistinguishable from existing disallowed files)
+            (mk_req(1, missing_png.to_string_lossy()), true, true),
+            // Relative path
+            (mk_req(1, "valid.png"), true, true),
+            // Directory instead of regular file
+            (mk_req(1, home.join("work").to_string_lossy()), true, true),
+        ];
+
+        for (req, allow_enabled, in_output) in cases {
+            let chunk = svc.handle_request(&req, allow_enabled, in_output);
+            assert_eq!(chunk, expected, "refusal must be uniform for path {}", req.path);
+            assert!(chunk.detail.is_empty());
+        }
+    }
+
+    #[test]
+    fn refuses_file_over_20_mib_limit() {
+        let (_base, home, temp, _outside) = setup_roots();
+        let big = home.join("huge.png");
+        let f = File::create(&big).expect("create");
+        // Sparse file slightly over 20 MiB: instant to create and exercises exact limit.
+        f.set_len(MAX_PANEL_FILE_BYTES + 1).expect("set_len");
+        drop(f);
+        let mut f = fs::OpenOptions::new().write(true).open(&big).expect("open");
+        std::io::Write::write_all(&mut f, PNG_BYTES).expect("header");
+        drop(f);
+
+        let mut svc = PanelFileNodeService::new(PanelFilePolicy::new(Some(home), Some(temp)));
+        let chunk = svc.handle_request(&mk_req(1, big.to_string_lossy()), true, true);
+        assert_eq!(chunk, uniform_refusal("home-1", "panel-1", 1));
+    }
+
+    #[test]
+    fn file_swapped_after_check_still_serves_original_open_handle() {
+        let (_base, home, temp, _outside) = setup_roots();
+        let target = home.join("multi.png");
+        let mut original = PNG_BYTES.to_vec();
+        original.resize(MAX_PANEL_FILE_CHUNK_BYTES + 12_345, b'A');
+        fs::write(&target, &original).expect("write original");
+
+        let mut svc = PanelFileNodeService::new(PanelFilePolicy::new(Some(home), Some(temp)));
+        let first = svc.handle_request(&mk_req(9, target.to_string_lossy()), true, true);
+        assert_eq!(first.outcome, PanelFileOutcome::Ok as i32);
+        assert!(!first.last);
+        assert_eq!(first.data.len(), MAX_PANEL_FILE_CHUNK_BYTES);
+
+        // Swap the path on disk with completely different bytes after check + chunk 0.
+        fs::remove_file(&target).expect("remove");
+        let mut swapped = PNG_BYTES.to_vec();
+        swapped.resize(original.len(), b'Z');
+        fs::write(&target, &swapped).expect("write swapped");
+
+        let (outcome, _mime, received) = drain_file(&mut svc, first);
+        assert_eq!(outcome, PanelFileOutcome::Ok);
+        assert_eq!(received, original);
+        assert_ne!(received, swapped);
+    }
+
+    #[test]
+    fn confined_open_rejects_post_canonicalize_symlink_swap_on_leaf_and_parent() {
+        let (_base, home, _temp, outside) = setup_roots();
+        let secret = outside.join("secret.png");
+        fs::write(&secret, PNG_BYTES).expect("secret");
+
+        // Symlink leaf inside home: open_regular_file_confined must fail with O_NOFOLLOW.
+        let leaf_link = home.join("raced-leaf.png");
+        symlink(&secret, &leaf_link).expect("leaf_link");
+        let canon_home = fs::canonicalize(&home).expect("canon_home");
+        assert!(open_regular_file_confined(&canon_home, Path::new("raced-leaf.png")).is_err());
+
+        // Symlink intermediate directory inside home: open_regular_file_confined must fail with O_NOFOLLOW.
+        let dir_link = home.join("raced-dir");
+        symlink(&outside, &dir_link).expect("dir_link");
+        assert!(open_regular_file_confined(&canon_home, Path::new("raced-dir/secret.png")).is_err());
+    }
+
+    #[test]
+    fn terminal_output_matcher_finds_screen_scrollback_and_soft_wrapped_paths() {
+        let (term, _mirror) = Terminal::spawn_synced_mirror(4, 30, 64);
+        let long_path = "/home/user/reports/2026/quarter-four/diagram-final.png";
+        let screen_path = "/home/user/screen.pdf";
+        let handle = term.sync_handle();
+        // Write long_path so it wraps across rows and scrolls into scrollback.
+        handle.feed_test_bytes(
+            format!("[image] {long_path}\r\nline1\r\nline2\r\nline3\r\nline4\r\n{screen_path}").as_bytes(),
+        );
+        assert!(handle.contains_output_text(long_path));
+        assert!(handle.contains_output_text(screen_path));
+        assert!(!handle.contains_output_text("/home/user/never-shown.png"));
+    }
+
+    #[test]
+    fn sync_config_panel_file_fetch_defaults_off_and_persists_in_settings_store() {
+        let def = Config::default();
+        assert!(!def.sync.allow_panel_file_fetch);
+
+        // Existing settings store JSON without the field must deserialize as false.
+        let legacy: crate::SyncConfig =
+            serde_json::from_str(r#"{"enabled":true,"mode":"home"}"#).expect("legacy sync json");
+        assert!(!legacy.allow_panel_file_fetch);
+
+        let dir = TempDir::new().expect("tempdir");
+        let cfg_path = dir.path().join("config.yaml");
+        let mut cfg = Config::default();
+        cfg.sync.allow_panel_file_fetch = true;
+        Config::save(&cfg_path, &cfg).expect("save");
+        let loaded = Config::load(Some(&cfg_path)).expect("load");
+        assert!(loaded.sync.allow_panel_file_fetch);
+    }
+}

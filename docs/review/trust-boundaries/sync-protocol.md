@@ -12,6 +12,7 @@ The files live in `crates/horizon-sync-protocol/proto/horizon_sync_v2.proto`,
 `crates/horizon-sync-protocol/src/board_action.rs`,
 `crates/horizon-sync-protocol/src/browser.rs`,
 `crates/horizon-sync-protocol/src/pairing_code.rs`,
+`crates/horizon-sync-protocol/src/panel_file.rs`,
 `crates/horizon-sync-protocol/src/sanitize.rs`,
 `crates/horizon-sync-protocol/src/state.rs`, and
 `crates/horizon-sync-protocol/src/outbox.rs`. The module boundary notes are in
@@ -60,8 +61,8 @@ input.
   sends unknown protobuf field tags. `WorkspaceSummary.sort_order` (field `9`)
   and `PanelSummary.sort_order` (field `21`) use `uint32` so older peers that
   omit them default to `0`, and `validate_and_sanitize_envelope` keeps both
-  values unchanged. Unknown `PanelKind`, `Attention`, `DeviceRole`, and
-  `InputOutcome` numbers map to `Unspecified`.
+  values unchanged. Unknown `PanelKind`, `Attention`, `DeviceRole`,
+  `InputOutcome`, and `PanelFileOutcome` numbers map to `Unspecified`.
 - **Terminal lines keep only printable text, tabs, and SGR attributes.**
   `sanitize_ansi_sgr_line` removes OSC 52 clipboard writes, OSC title changes,
   aborted CSI sequences, C0/C1 control strings, DSR queries, and cursor or mode
@@ -134,6 +135,22 @@ input.
   `MAX_SYNC_PANEL_ANSI_BYTES = 262_144`) and drop older epochs on rollover.
   They cap buffered out-of-order batches and apply `ScreenSnapshot` updates only
   when `(epoch, screen_rev)` advances.
+- **Panel file messages stay bounded and check file magic bytes.**
+  `CAPABILITY_PANEL_FILE_FETCH_V1` (`"panel-file-fetch-v1"`) declares support
+  for `PanelFileRequest` (field `40`), `PanelFileChunk` (field `41`), and
+  `PanelFileChunkAck` (field `42`). `sanitize_panel_file_request` checks
+  `node_id`, `panel_id`, non-zero `request_id`, and `path` (non-empty, at most
+  `MAX_PANEL_FILE_PATH_BYTES` = `1_024` bytes, no control characters).
+  `sanitize_panel_file_chunk` caps `seq` below `MAX_PANEL_FILE_CHUNKS`
+  (`1_024`), `data` at `MAX_PANEL_FILE_CHUNK_BYTES` (`262_144` bytes), and
+  `total_size` at `MAX_PANEL_FILE_BYTES` (`20_971_520` bytes). For
+  `PanelFileOutcome::Ok`, it checks an allowed MIME type (`image/png`,
+  `image/jpeg`, `image/gif`, `image/webp`, or `application/pdf`) and checks on
+  `seq == 0` that `detect_allowed_panel_file_media_type` matches `media_type`
+  from the leading bytes. Non-`Ok` chunks must set `last = true` with empty
+  `data`, `total_size = 0`, and empty `media_type`.
+  `sanitize_panel_file_chunk_ack` checks `node_id`, `panel_id`, non-zero
+  `request_id`, and `seq < MAX_PANEL_FILE_CHUNKS`.
 
 ## What the guarantees do not cover
 

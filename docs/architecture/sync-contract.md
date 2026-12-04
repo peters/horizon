@@ -48,7 +48,7 @@ work in progress.
 | Not built | Horizon has no function for this requirement. |
 | Not tested | The function exists, but no check ran. |
 
-The statuses below are from `main` at `4f3ad8dee` and this change, 2026-12-03.
+The statuses below are from `main` at `fb549f6a9` and this change, 2026-12-04.
 
 ## Check values
 
@@ -58,6 +58,7 @@ The statuses below are from `main` at `4f3ad8dee` and this change, 2026-12-03.
 | `CTRL-nn` | A task of [the Device Sync control states procedure](../testing/procedures/sync-control-states.md). |
 | `AWAY-*` | A task of [the Device Sync away screens procedure](../testing/procedures/sync-away-screens.md). |
 | `SETUP-nn` | A task of [the Device Sync guided setup procedure](../testing/procedures/device-sync-setup.md). |
+| `PFILE-nn` | A task of [the panel file fetch procedure](../testing/procedures/sync-panel-file-fetch.md). |
 | Real | A comparison of a real home board with the catalog that the hub serves. |
 | Setup | Seen one time while the test setup was made. No repeatable check exists. |
 | None | No check exists. The change that builds the function adds one. |
@@ -151,6 +152,15 @@ The statuses below are from `main` at `4f3ad8dee` and this change, 2026-12-03.
 | SYNC-51 | `horizon home` runs a home on a computer with no display. Its subcommands make a code, list the devices, revoke a device and stop the home. | [`SETUP-04`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
 | SYNC-52 | The home listens only on the loopback address and on the tailnet address of the computer. | [`SETUP-02`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
 | SYNC-53 | A setup with a separate hub continues to work after the update. | [`SETUP-06`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
+
+### Panel file fetch
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| SYNC-54 | An away device with the **Full access** role can fetch a PNG, JPEG, GIF, WebP or PDF file of 20 MiB or less when its exact path occurs in the retained output of a home panel and the setting is on. | [`PFILE-01`, `PFILE-05`](../testing/procedures/sync-panel-file-fetch.md) | Pass |
+| SYNC-55 | Panel file fetch stays off by default for a new or an existing home, and `horizon home files` sets and saves the setting in `settings.sqlite`. | [`PFILE-03`](../testing/procedures/sync-panel-file-fetch.md) | Pass |
+| SYNC-56 | The home refuses files outside the home folder and the user temporary folder, dot components under the home folder, symbolic links that leave those folders, unsupported content bytes, files over 20 MiB and paths absent from panel output with one uniform refusal outcome. | [`PFILE-02`](../testing/procedures/sync-panel-file-fetch.md) | Pass |
+| SYNC-57 | The hub relays panel file chunks without storing file bytes, refuses **View & approve** and revoked devices, enforces one active transfer per device, a rate limit and a timeout, and an away device sends no request to a home without the capability. | [`PFILE-04`, `PFILE-05`](../testing/procedures/sync-panel-file-fetch.md) | Pass |
 
 ## Out of scope
 

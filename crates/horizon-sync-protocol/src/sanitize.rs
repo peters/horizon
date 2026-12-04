@@ -7,6 +7,7 @@ use crate::browser::{
     sanitize_browser_action, sanitize_browser_frame, sanitize_browser_frame_ack, sanitize_browser_panel_meta,
     sanitize_browser_watch, sanitize_browser_watch_demand,
 };
+use crate::panel_file::{sanitize_panel_file_chunk, sanitize_panel_file_chunk_ack, sanitize_panel_file_request};
 use crate::{
     Attention, BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello, InputOutcome,
     MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES, MAX_CAPABILITIES, MAX_COORDINATE_MAGNITUDE, MAX_ID_BYTES, MAX_LABEL_CHARS,
@@ -242,6 +243,9 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
         }
         EnvelopePayload::BrowserFrame(m) => EnvelopePayload::BrowserFrame(sanitize_browser_frame(m)?),
         EnvelopePayload::BrowserFrameAck(m) => EnvelopePayload::BrowserFrameAck(sanitize_browser_frame_ack(m)?),
+        EnvelopePayload::PanelFileRequest(m) => EnvelopePayload::PanelFileRequest(sanitize_panel_file_request(m)?),
+        EnvelopePayload::PanelFileChunk(m) => EnvelopePayload::PanelFileChunk(sanitize_panel_file_chunk(m)?),
+        EnvelopePayload::PanelFileChunkAck(m) => EnvelopePayload::PanelFileChunkAck(sanitize_panel_file_chunk_ack(m)?),
     };
     Ok(SyncEnvelope { payload: Some(clean) })
 }

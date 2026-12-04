@@ -149,6 +149,27 @@ impl SyncTerminalHandle {
         let _ = sync_grid_locked(&self.term.lock(), tracker);
     }
 
+    /// Return whether `needle` occurs verbatim in this terminal's retained scrollback or live screen.
+    ///
+    /// Soft-wrapped terminal rows (`WRAPLINE`) are joined into logical lines so long paths in narrow
+    /// terminals still match. Concealed cells are skipped.
+    #[must_use]
+    pub fn contains_output_text(&self, needle: &str) -> bool {
+        if needle.is_empty() || needle.len() > horizon_sync_protocol::MAX_PANEL_FILE_PATH_BYTES {
+            return false;
+        }
+        let term = self.term.lock();
+        grid_contains_plain_text(term.grid(), needle)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn feed_test_bytes(&self, bytes: &[u8]) {
+        let mut parser =
+            alacritty_terminal::vte::ansi::Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::default();
+        let mut term = self.term.lock();
+        parser.advance(&mut *term, bytes);
+    }
+
     pub(crate) fn export_step(
         &self,
         node_id: &str,
@@ -228,6 +249,80 @@ fn make_batch(nid: &str, pid: &str, ep: u64, base: u64, start: u64, lines: Vec<S
 
 fn clamped_cols(grid: &Grid<Cell>) -> usize {
     grid.columns().min(MAX_TERMINAL_COLS as usize)
+}
+
+const MAX_PLAIN_LOGICAL_LINE_BYTES: usize = 64 * 1024;
+
+fn grid_contains_plain_text(grid: &Grid<Cell>, needle: &str) -> bool {
+    let cols = clamped_cols(grid);
+    if cols == 0 {
+        return false;
+    }
+    let hist = grid.history_size().min(MAX_SYNC_SCROLLBACK_LINES);
+    let screen = grid.screen_lines().min(MAX_TERMINAL_ROWS as usize);
+    let mut logical = String::new();
+
+    for offset in 0..hist.saturating_add(screen) {
+        let line_idx = if offset < hist {
+            let dist = hist - offset;
+            Line(-(i32::try_from(dist).unwrap_or(i32::MAX)))
+        } else {
+            Line(i32::try_from(offset - hist).unwrap_or(i32::MAX))
+        };
+        let row = &grid[line_idx];
+        let wrapped = row[Column(cols - 1)].flags.contains(F::WRAPLINE);
+        append_plain_row(row, cols, wrapped, &mut logical);
+        if !wrapped {
+            if logical.contains(needle) {
+                return true;
+            }
+            logical.clear();
+        } else if logical.len() >= MAX_PLAIN_LOGICAL_LINE_BYTES {
+            if logical.contains(needle) {
+                return true;
+            }
+            let keep = needle.len().saturating_sub(1);
+            let drain_to = floor_char_boundary(&logical, logical.len().saturating_sub(keep));
+            logical.drain(..drain_to);
+        }
+    }
+    !logical.is_empty() && logical.contains(needle)
+}
+
+fn append_plain_row(row: &Row<Cell>, cols: usize, wrapped: bool, out: &mut String) {
+    let mut end = cols;
+    if !wrapped {
+        while end > 0 {
+            let cell = &row[Column(end - 1)];
+            if cell.c != ' ' || cell.zerowidth().is_some() {
+                break;
+            }
+            end -= 1;
+        }
+    }
+    for col in 0..end {
+        let cell = &row[Column(col)];
+        if cell.flags.intersects(F::WIDE_CHAR_SPACER | F::LEADING_WIDE_CHAR_SPACER) {
+            continue;
+        }
+        let hidden = cell.flags.contains(F::HIDDEN) || cell.c < ' ' || cell.c.is_control();
+        out.push(if hidden { ' ' } else { cell.c });
+        if let Some(extra) = cell.zerowidth() {
+            for &ch in extra.iter().take(MAX_COMBINING_CHARS_PER_CELL) {
+                if !ch.is_control() {
+                    out.push(ch);
+                }
+            }
+        }
+    }
+}
+
+fn floor_char_boundary(text: &str, mut index: usize) -> usize {
+    index = index.min(text.len());
+    while index > 0 && !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
 }
 
 fn row_ptr_token(row: &Row<Cell>, cols: usize) -> usize {

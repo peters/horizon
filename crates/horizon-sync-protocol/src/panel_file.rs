@@ -1,0 +1,413 @@
+use crate::sanitize::ensure;
+use crate::{
+    MAX_LABEL_CHARS, MAX_PATH_BYTES, PanelFileChunk, PanelFileChunkAck, PanelFileOutcome, PanelFileRequest,
+    ProtocolValidationError, sanitize_label, validate_sync_id,
+};
+
+pub const MAX_PANEL_FILE_BYTES: u64 = 20 * 1024 * 1024;
+pub const MAX_PANEL_FILE_CHUNK_BYTES: usize = 256 * 1024;
+pub const MAX_PANEL_FILE_PATH_BYTES: usize = MAX_PATH_BYTES;
+pub const MAX_PANEL_FILE_CHUNKS: u32 = 1_024;
+
+pub const PANEL_FILE_MEDIA_PNG: &str = "image/png";
+pub const PANEL_FILE_MEDIA_JPEG: &str = "image/jpeg";
+pub const PANEL_FILE_MEDIA_GIF: &str = "image/gif";
+pub const PANEL_FILE_MEDIA_WEBP: &str = "image/webp";
+pub const PANEL_FILE_MEDIA_PDF: &str = "application/pdf";
+
+type VResult<T = ()> = Result<T, ProtocolValidationError>;
+use ProtocolValidationError as VErr;
+
+/// Inspect leading file bytes and return the canonical MIME type for allowed image or PDF formats.
+/// File names and extensions are never consulted.
+#[must_use]
+pub fn detect_allowed_panel_file_media_type(header: &[u8]) -> Option<&'static str> {
+    if header.len() >= 8 && &header[0..8] == b"\x89PNG\r\n\x1a\n" {
+        return Some(PANEL_FILE_MEDIA_PNG);
+    }
+    if header.len() >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF {
+        return Some(PANEL_FILE_MEDIA_JPEG);
+    }
+    if header.len() >= 6 && (&header[0..6] == b"GIF87a" || &header[0..6] == b"GIF89a") {
+        return Some(PANEL_FILE_MEDIA_GIF);
+    }
+    if header.len() >= 12 && &header[0..4] == b"RIFF" && &header[8..12] == b"WEBP" {
+        return Some(PANEL_FILE_MEDIA_WEBP);
+    }
+    if header.len() >= 5 && &header[0..5] == b"%PDF-" {
+        return Some(PANEL_FILE_MEDIA_PDF);
+    }
+    None
+}
+
+#[must_use]
+pub fn is_allowed_panel_file_media_type(media_type: &str) -> bool {
+    matches!(
+        media_type,
+        PANEL_FILE_MEDIA_PNG
+            | PANEL_FILE_MEDIA_JPEG
+            | PANEL_FILE_MEDIA_GIF
+            | PANEL_FILE_MEDIA_WEBP
+            | PANEL_FILE_MEDIA_PDF
+    )
+}
+
+/// # Errors
+/// Returns [`ProtocolValidationError`] if `raw` is empty, oversized, or contains control characters.
+pub fn validate_panel_file_path(raw: &str) -> Result<(), ProtocolValidationError> {
+    ensure(!raw.is_empty(), VErr::InvalidPayload("panel_file_request.path"))?;
+    ensure(
+        raw.len() <= MAX_PANEL_FILE_PATH_BYTES,
+        VErr::FieldTooLong("panel_file_request.path", MAX_PANEL_FILE_PATH_BYTES),
+    )?;
+    ensure(
+        !raw.chars().any(char::is_control),
+        VErr::InvalidPayload("panel_file_request.path"),
+    )?;
+    Ok(())
+}
+
+/// Build a terminal error or refusal [`PanelFileChunk`] carrying zero file bytes.
+#[must_use]
+pub fn panel_file_terminal_chunk(
+    node_id: impl Into<String>,
+    panel_id: impl Into<String>,
+    request_id: u64,
+    outcome: PanelFileOutcome,
+    detail: impl Into<String>,
+) -> PanelFileChunk {
+    let raw_detail = detail.into();
+    PanelFileChunk {
+        node_id: node_id.into(),
+        panel_id: panel_id.into(),
+        request_id,
+        seq: 0,
+        data: Vec::new(),
+        last: true,
+        total_size: 0,
+        media_type: String::new(),
+        outcome: outcome as i32,
+        detail: sanitize_label(&raw_detail, MAX_LABEL_CHARS),
+    }
+}
+
+pub(crate) fn sanitize_panel_file_request(req: PanelFileRequest) -> VResult<PanelFileRequest> {
+    validate_sync_id(&req.node_id, "panel_file_request.node_id")?;
+    validate_sync_id(&req.panel_id, "panel_file_request.panel_id")?;
+    ensure(
+        req.request_id > 0,
+        VErr::InvalidPayload("panel_file_request.request_id"),
+    )?;
+    validate_panel_file_path(&req.path)?;
+    Ok(req)
+}
+
+pub(crate) fn sanitize_panel_file_chunk(mut chunk: PanelFileChunk) -> VResult<PanelFileChunk> {
+    validate_sync_id(&chunk.node_id, "panel_file_chunk.node_id")?;
+    validate_sync_id(&chunk.panel_id, "panel_file_chunk.panel_id")?;
+    ensure(
+        chunk.request_id > 0,
+        VErr::InvalidPayload("panel_file_chunk.request_id"),
+    )?;
+    ensure(
+        chunk.seq < MAX_PANEL_FILE_CHUNKS,
+        VErr::InvalidPayload("panel_file_chunk.seq"),
+    )?;
+    ensure(
+        chunk.data.len() <= MAX_PANEL_FILE_CHUNK_BYTES,
+        VErr::FieldTooLong("panel_file_chunk.data", MAX_PANEL_FILE_CHUNK_BYTES),
+    )?;
+    ensure(
+        chunk.total_size <= MAX_PANEL_FILE_BYTES,
+        VErr::InvalidPayload("panel_file_chunk.total_size"),
+    )?;
+    let outcome = PanelFileOutcome::try_from(chunk.outcome).unwrap_or(PanelFileOutcome::Unspecified);
+    chunk.outcome = outcome as i32;
+    chunk.detail = sanitize_label(&chunk.detail, MAX_LABEL_CHARS);
+
+    if outcome == PanelFileOutcome::Ok {
+        ensure(
+            chunk.total_size > 0,
+            VErr::InvalidPayload("panel_file_chunk.total_size"),
+        )?;
+        ensure(!chunk.data.is_empty(), VErr::InvalidPayload("panel_file_chunk.data"))?;
+        ensure(
+            is_allowed_panel_file_media_type(&chunk.media_type),
+            VErr::InvalidPayload("panel_file_chunk.media_type"),
+        )?;
+        if chunk.seq == 0 {
+            ensure(
+                detect_allowed_panel_file_media_type(&chunk.data) == Some(chunk.media_type.as_str()),
+                VErr::InvalidPayload("panel_file_chunk.magic"),
+            )?;
+        }
+    } else {
+        ensure(chunk.last, VErr::InvalidPayload("panel_file_chunk.last"))?;
+        ensure(chunk.data.is_empty(), VErr::InvalidPayload("panel_file_chunk.data"))?;
+        ensure(
+            chunk.total_size == 0,
+            VErr::InvalidPayload("panel_file_chunk.total_size"),
+        )?;
+        ensure(
+            chunk.media_type.is_empty(),
+            VErr::InvalidPayload("panel_file_chunk.media_type"),
+        )?;
+    }
+    Ok(chunk)
+}
+
+pub(crate) fn sanitize_panel_file_chunk_ack(ack: PanelFileChunkAck) -> VResult<PanelFileChunkAck> {
+    validate_sync_id(&ack.node_id, "panel_file_chunk_ack.node_id")?;
+    validate_sync_id(&ack.panel_id, "panel_file_chunk_ack.panel_id")?;
+    ensure(
+        ack.request_id > 0,
+        VErr::InvalidPayload("panel_file_chunk_ack.request_id"),
+    )?;
+    ensure(
+        ack.seq < MAX_PANEL_FILE_CHUNKS,
+        VErr::InvalidPayload("panel_file_chunk_ack.seq"),
+    )?;
+    Ok(ack)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        CAPABILITY_PANEL_FILE_FETCH_V1, DeviceRole, EnvelopePayload, Hello, PROTOCOL_VERSION, SyncEnvelope, Welcome,
+        decode_and_sanitize_envelope, encode_envelope,
+    };
+
+    fn roundtrip(payload: EnvelopePayload) -> Result<EnvelopePayload, crate::WireCodecError> {
+        let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) })?;
+        let env = decode_and_sanitize_envelope(&bytes)?;
+        Ok(env.payload.expect("payload"))
+    }
+
+    #[test]
+    fn detect_media_type_matches_only_allowed_magic_bytes() {
+        assert_eq!(
+            detect_allowed_panel_file_media_type(b"\x89PNG\r\n\x1a\n\x00\x00"),
+            Some(PANEL_FILE_MEDIA_PNG)
+        );
+        assert_eq!(
+            detect_allowed_panel_file_media_type(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some(PANEL_FILE_MEDIA_JPEG)
+        );
+        assert_eq!(
+            detect_allowed_panel_file_media_type(b"GIF87a\x01\x00"),
+            Some(PANEL_FILE_MEDIA_GIF)
+        );
+        assert_eq!(
+            detect_allowed_panel_file_media_type(b"GIF89a\x01\x00"),
+            Some(PANEL_FILE_MEDIA_GIF)
+        );
+        assert_eq!(
+            detect_allowed_panel_file_media_type(b"RIFF\x24\x00\x00\x00WEBPVP8 "),
+            Some(PANEL_FILE_MEDIA_WEBP)
+        );
+        assert_eq!(
+            detect_allowed_panel_file_media_type(b"%PDF-1.7\n"),
+            Some(PANEL_FILE_MEDIA_PDF)
+        );
+        assert_eq!(detect_allowed_panel_file_media_type(b"RIFF\x24\x00\x00\x00WAVE"), None);
+        assert_eq!(detect_allowed_panel_file_media_type(b"<svg></svg>"), None);
+        assert_eq!(detect_allowed_panel_file_media_type(b"#!/bin/sh\n"), None);
+        assert_eq!(detect_allowed_panel_file_media_type(b""), None);
+    }
+
+    #[test]
+    fn panel_file_messages_and_capability_round_trip() {
+        let hello = Hello {
+            protocol_version: PROTOCOL_VERSION,
+            device_id: "dev-away".into(),
+            node_id: String::new(),
+            display_name: "Away".into(),
+            color_idx: 0,
+            role: DeviceRole::Full as i32,
+            capabilities: vec![CAPABILITY_PANEL_FILE_FETCH_V1.into()],
+            known_store_id: String::new(),
+        };
+        assert_eq!(
+            roundtrip(EnvelopePayload::Hello(hello.clone())).expect("hello"),
+            EnvelopePayload::Hello(hello)
+        );
+
+        let welcome = Welcome {
+            protocol_version: PROTOCOL_VERSION,
+            store_id: "store-1".into(),
+            role: DeviceRole::Full as i32,
+            capabilities: vec![CAPABILITY_PANEL_FILE_FETCH_V1.into()],
+            server_time_ms: 100,
+            acked_input_seq: 0,
+        };
+        assert_eq!(
+            roundtrip(EnvelopePayload::Welcome(welcome.clone())).expect("welcome"),
+            EnvelopePayload::Welcome(welcome)
+        );
+
+        let req = PanelFileRequest {
+            node_id: "home-1".into(),
+            panel_id: "panel-1".into(),
+            request_id: 7,
+            path: "/home/user/plot.png".into(),
+        };
+        assert_eq!(
+            roundtrip(EnvelopePayload::PanelFileRequest(req.clone())).expect("req"),
+            EnvelopePayload::PanelFileRequest(req)
+        );
+
+        let chunk0 = PanelFileChunk {
+            node_id: "home-1".into(),
+            panel_id: "panel-1".into(),
+            request_id: 7,
+            seq: 0,
+            data: b"\x89PNG\r\n\x1a\nhello".to_vec(),
+            last: false,
+            total_size: 20,
+            media_type: PANEL_FILE_MEDIA_PNG.into(),
+            outcome: PanelFileOutcome::Ok as i32,
+            detail: String::new(),
+        };
+        assert_eq!(
+            roundtrip(EnvelopePayload::PanelFileChunk(chunk0.clone())).expect("chunk0"),
+            EnvelopePayload::PanelFileChunk(chunk0)
+        );
+
+        let chunk1 = PanelFileChunk {
+            node_id: "home-1".into(),
+            panel_id: "panel-1".into(),
+            request_id: 7,
+            seq: 1,
+            data: b"tail123".to_vec(),
+            last: true,
+            total_size: 20,
+            media_type: PANEL_FILE_MEDIA_PNG.into(),
+            outcome: PanelFileOutcome::Ok as i32,
+            detail: String::new(),
+        };
+        assert_eq!(
+            roundtrip(EnvelopePayload::PanelFileChunk(chunk1.clone())).expect("chunk1"),
+            EnvelopePayload::PanelFileChunk(chunk1)
+        );
+
+        let ack = PanelFileChunkAck {
+            node_id: "home-1".into(),
+            panel_id: "panel-1".into(),
+            request_id: 7,
+            seq: 0,
+        };
+        assert_eq!(
+            roundtrip(EnvelopePayload::PanelFileChunkAck(ack.clone())).expect("ack"),
+            EnvelopePayload::PanelFileChunkAck(ack)
+        );
+
+        let refused = panel_file_terminal_chunk("home-1", "panel-1", 7, PanelFileOutcome::Refused, "");
+        assert_eq!(
+            roundtrip(EnvelopePayload::PanelFileChunk(refused.clone())).expect("refused"),
+            EnvelopePayload::PanelFileChunk(refused)
+        );
+    }
+
+    #[test]
+    fn panel_file_validation_rejects_malformed_requests_and_chunks() {
+        let bad_req_id = PanelFileRequest {
+            node_id: "home-1".into(),
+            panel_id: "panel-1".into(),
+            request_id: 0,
+            path: "/home/user/a.png".into(),
+        };
+        assert!(roundtrip(EnvelopePayload::PanelFileRequest(bad_req_id)).is_err());
+
+        let bad_req_ctrl = PanelFileRequest {
+            node_id: "home-1".into(),
+            panel_id: "panel-1".into(),
+            request_id: 1,
+            path: "/home/user/a.png\0evil".into(),
+        };
+        assert!(roundtrip(EnvelopePayload::PanelFileRequest(bad_req_ctrl)).is_err());
+
+        let bad_req_long = PanelFileRequest {
+            node_id: "home-1".into(),
+            panel_id: "panel-1".into(),
+            request_id: 1,
+            path: format!("/{}", "a".repeat(MAX_PANEL_FILE_PATH_BYTES)),
+        };
+        assert!(roundtrip(EnvelopePayload::PanelFileRequest(bad_req_long)).is_err());
+
+        let wrong_magic = PanelFileChunk {
+            node_id: "home-1".into(),
+            panel_id: "panel-1".into(),
+            request_id: 1,
+            seq: 0,
+            data: b"not a png at all".to_vec(),
+            last: true,
+            total_size: 16,
+            media_type: PANEL_FILE_MEDIA_PNG.into(),
+            outcome: PanelFileOutcome::Ok as i32,
+            detail: String::new(),
+        };
+        assert!(roundtrip(EnvelopePayload::PanelFileChunk(wrong_magic)).is_err());
+
+        let oversized_chunk = PanelFileChunk {
+            node_id: "home-1".into(),
+            panel_id: "panel-1".into(),
+            request_id: 1,
+            seq: 1,
+            data: vec![0x42; MAX_PANEL_FILE_CHUNK_BYTES + 1],
+            last: false,
+            total_size: MAX_PANEL_FILE_BYTES,
+            media_type: PANEL_FILE_MEDIA_PNG.into(),
+            outcome: PanelFileOutcome::Ok as i32,
+            detail: String::new(),
+        };
+        assert!(roundtrip(EnvelopePayload::PanelFileChunk(oversized_chunk)).is_err());
+
+        let oversized_total = PanelFileChunk {
+            node_id: "home-1".into(),
+            panel_id: "panel-1".into(),
+            request_id: 1,
+            seq: 0,
+            data: b"%PDF-1.7\n".to_vec(),
+            last: false,
+            total_size: MAX_PANEL_FILE_BYTES + 1,
+            media_type: PANEL_FILE_MEDIA_PDF.into(),
+            outcome: PanelFileOutcome::Ok as i32,
+            detail: String::new(),
+        };
+        assert!(roundtrip(EnvelopePayload::PanelFileChunk(oversized_total)).is_err());
+
+        let non_terminal_refusal = PanelFileChunk {
+            node_id: "home-1".into(),
+            panel_id: "panel-1".into(),
+            request_id: 1,
+            seq: 0,
+            data: Vec::new(),
+            last: false,
+            total_size: 0,
+            media_type: String::new(),
+            outcome: PanelFileOutcome::Refused as i32,
+            detail: String::new(),
+        };
+        assert!(roundtrip(EnvelopePayload::PanelFileChunk(non_terminal_refusal)).is_err());
+
+        // Unknown future outcome maps to Unspecified when terminal and empty.
+        let future_outcome = PanelFileChunk {
+            node_id: "home-1".into(),
+            panel_id: "panel-1".into(),
+            request_id: 1,
+            seq: 0,
+            data: Vec::new(),
+            last: true,
+            total_size: 0,
+            media_type: String::new(),
+            outcome: 99,
+            detail: String::new(),
+        };
+        let decoded = roundtrip(EnvelopePayload::PanelFileChunk(future_outcome)).expect("future outcome");
+        let EnvelopePayload::PanelFileChunk(c) = decoded else {
+            panic!("expected PanelFileChunk");
+        };
+        assert_eq!(c.outcome, PanelFileOutcome::Unspecified as i32);
+    }
+}
