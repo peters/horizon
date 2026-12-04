@@ -90,6 +90,10 @@ fn horizon_home_cli_binary_starts_detached_daemon_issues_codes_lists_devices_and
         "{va_stdout}"
     );
     assert!(va_stdout.contains("horizon://pair?home="), "{va_stdout}");
+    assert!(
+        va_stdout.contains('█') || va_stdout.contains('▀') || va_stdout.contains('▄'),
+        "expected terminal QR blocks after pairing link: {va_stdout}"
+    );
 
     let dev_out = run_horizon_cli(&user_home, &horizon_home, &service_dir, &["home", "devices"]);
     assert!(dev_out.status.success());

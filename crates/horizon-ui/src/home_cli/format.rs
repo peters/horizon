@@ -5,7 +5,8 @@ use std::net::{IpAddr, SocketAddr};
 
 use horizon_core::current_unix_millis;
 use horizon_core::sync::{
-    DEFAULT_HUB_PORT, HomePairedDevice, HomePairingCode, PairingLink, SyncDeviceRole, SyncHomeService,
+    DEFAULT_HUB_PORT, HomePairedDevice, HomePairingCode, PairingLink, PairingQrMatrix, SyncDeviceRole, SyncHomeService,
+    format_pairing_link,
 };
 
 /// Snapshot of a running home service used to render `H4` CLI summaries and pairing links.
@@ -171,8 +172,21 @@ fn write_summary_devices(out: &mut String, devices: &[HomePairedDevice], now_ms:
 }
 
 /// Formats the output of `horizon home code [--view-and-approve]`.
+#[cfg(test)]
 pub(crate) fn format_code_output(status: &HomeStatusView, code: &HomePairingCode) -> Result<String, String> {
+    format_code_output_with_style(status, code, false)
+}
+
+/// Formats the output of `horizon home code [--view-and-approve]`, optionally
+/// wrapping the terminal QR blocks in fixed 256-color black-on-white ANSI SGR.
+pub(crate) fn format_code_output_with_style(
+    status: &HomeStatusView,
+    code: &HomePairingCode,
+    ansi_color: bool,
+) -> Result<String, String> {
     let (_address, link) = endpoint_and_link(status, code.code())?;
+    let link_text = format_pairing_link(&link);
+    let qr = PairingQrMatrix::encode(&link_text).map_err(|err| err.to_string())?;
     let mut out = String::new();
     if !status.tailscale_online {
         let _ = writeln!(
@@ -186,7 +200,14 @@ pub(crate) fn format_code_output(status: &HomeStatusView, code: &HomePairingCode
         link.canonical_code(),
         role_label(code.role)
     );
-    let _ = writeln!(out, "  Link     {link}");
+    let _ = writeln!(out, "  Link     {link_text}");
+    out.push('\n');
+    let qr_blocks = if ansi_color {
+        qr.to_ansi_terminal_blocks("  ")
+    } else {
+        qr.to_terminal_blocks("  ")
+    };
+    out.push_str(&qr_blocks);
     Ok(out)
 }
 

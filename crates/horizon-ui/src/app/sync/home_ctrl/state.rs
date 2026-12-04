@@ -9,12 +9,14 @@ use std::time::{Duration, Instant};
 
 use horizon_core::Config;
 use horizon_core::sync::{
-    DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HomePairedDevice, HomePairingCode, SHORT_PAIRING_CODE_CHARS,
-    SyncDeviceRole, SyncHomeService, SyncInputOutcome, SyncNodeCatalog, format_pairing_link, normalize_pairing_code,
+    DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HomePairedDevice, HomePairingCode, PairingQrMatrix,
+    SHORT_PAIRING_CODE_CHARS, SyncDeviceRole, SyncHomeService, SyncInputOutcome, SyncNodeCatalog, format_pairing_link,
+    normalize_pairing_code,
 };
 use zeroize::Zeroizing;
 
 use crate::app::sync::OldPair;
+use crate::app::sync::ui::PairingQrCache;
 use crate::home_cli::format::{HomeStatusView, endpoint_and_link};
 
 pub(super) const FLAG_STARTING: u8 = 1 << 0;
@@ -50,6 +52,7 @@ pub(in crate::app::sync) struct ActiveHomeCode {
     pub code_id: String,
     pub canonical_code: Zeroizing<String>,
     pub pairing_link: Zeroizing<String>,
+    pub qr_matrix: Option<PairingQrMatrix>,
     pub role: SyncDeviceRole,
     pub issued_at: Instant,
     pub ttl: Duration,
@@ -81,6 +84,9 @@ impl ActiveHomeCode {
         let link_str = Zeroizing::new(
             endpoint_and_link(status, issued.code()).map_or_else(|_| String::new(), |(_, l)| format_pairing_link(&l)),
         );
+        let qr_matrix = (!link_str.is_empty())
+            .then(|| PairingQrMatrix::encode(link_str.as_str()).ok())
+            .flatten();
         let ttl_ms = issued
             .expires_at_ms
             .saturating_sub(status.now_ms)
@@ -93,6 +99,7 @@ impl ActiveHomeCode {
             code_id: issued.code_id,
             canonical_code: normalized,
             pairing_link: link_str,
+            qr_matrix,
             role: issued.role,
             issued_at: Instant::now(),
             ttl: Duration::from_millis(ttl_ms),
@@ -133,6 +140,7 @@ pub(in crate::app::sync) struct HomeUiState {
     pub selected_role: SyncDeviceRole,
     pub snapshot: Option<HomeStatusView>,
     pub active_code: Option<ActiveHomeCode>,
+    pub pairing_qr: PairingQrCache,
     pub copied_until: Option<Instant>,
     pub revoking_ids: HashSet<String>,
     pub(super) last_refresh: Option<Instant>,
@@ -220,6 +228,27 @@ impl HomeUiState {
         }
     }
 
+    pub(in crate::app::sync) fn set_active_code(&mut self, code: Option<ActiveHomeCode>) {
+        self.active_code = code;
+        self.pairing_qr.clear();
+    }
+
+    pub(in crate::app::sync) fn clear_active_code(&mut self) {
+        self.active_code = None;
+        self.copied_until = None;
+        self.pairing_qr.clear();
+    }
+
+    pub(in crate::app::sync) fn prune_expired_qr(&mut self, now: Instant) {
+        let expired = self.active_code.as_ref().is_none_or(|c| c.remaining(now).is_zero());
+        if expired {
+            if let Some(code) = &mut self.active_code {
+                code.qr_matrix = None;
+            }
+            self.pairing_qr.clear();
+        }
+    }
+
     pub(super) fn reset_after_stop(&mut self) {
         let start_overrides = self.start_overrides.clone();
         *self = Self {
@@ -235,9 +264,8 @@ impl HomeUiState {
             .as_ref()
             .is_some_and(|code| code.was_redeemed_in(&status.devices))
         {
-            self.active_code = None;
+            self.clear_active_code();
             self.set(FLAG_SHOW_ADD, false);
-            self.copied_until = None;
         } else if status.devices.is_empty() && self.active_code.is_some() {
             self.set(FLAG_SHOW_ADD, true);
         }

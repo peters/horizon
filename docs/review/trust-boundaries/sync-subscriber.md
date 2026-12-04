@@ -17,7 +17,8 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/discover/probe.rs`,
 `crates/horizon-core/src/sync/home.rs`,
 `crates/horizon-core/src/sync/home/tailnet.rs`,
-`crates/horizon-core/src/sync/pairing_link.rs`, and
+`crates/horizon-core/src/sync/pairing_link.rs`,
+`crates/horizon-core/src/sync/pairing_qr.rs`, and
 `crates/horizon-core/src/sync/subscriber.rs`),
 `crates/horizon-core/src/terminal/mirror.rs`, and the Sync v2 UI
 controller (`crates/horizon-ui/src/app/sync.rs`,
@@ -39,6 +40,7 @@ controller (`crates/horizon-ui/src/app/sync.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover/connected_away.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover/home.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover/home/devices.rs`,
+`crates/horizon-ui/src/app/sync/ui/popover/home/qr.rs`,
 `crates/horizon-ui/src/app/sync/ui/popover/widgets.rs`, and
 `crates/horizon-ui/src/app/sync/ui/popover/advanced.rs`) connect to a Horizon Sync v2 hub off the
 UI thread, persist redeemed bearer tokens in a `0600` file separate from
@@ -313,7 +315,13 @@ probe reply is untrusted input.
   stores the `HOME_LOCAL_DEVICE_ID` bearer token in `sync-home-local-token`
   (`0600`) through `Config::write_named_sync_token`. `ActiveHomeCode` keeps the
   active pairing code and `horizon://pair` link in `Zeroizing` memory buffers
-  with redacted `Debug` output for `popover/home.rs`. `resolve_home_listen_addrs`
+  with redacted `Debug` output for `popover/home.rs`, and keeps the encoded
+  `PairingQrMatrix` in a `Zeroizing` module buffer with redacted `Debug` output.
+  The QR code carries the same single-use pairing secret as the pairing code.
+  `popover/home/qr.rs` caches its GPU texture by the link string in
+  `PairingQrCache`, paints it dark on light only while the code is active and
+  unexpired, and drops both the matrix and cached texture when the code expires,
+  is redeemed, is replaced, or the home stops. `resolve_home_listen_addrs`
   binds `127.0.0.1` first and adds only non-wildcard tailnet addresses of the
   computer, never `0.0.0.0` or `::`. `SyncHomeService::devices` omits
   `HOME_LOCAL_DEVICE_ID`. `SyncHomeService::revoke` (**Revoke**) and
@@ -331,7 +339,10 @@ probe reply is untrusted input.
   `format_pairing_link`. It checks an optional `<port>` as a non-zero TCP port
   and checks `<code>` as an eight-character pairing code. Horizon keeps the
   pairing code in a `Zeroizing` buffer, redacts it in `Debug`, and never writes
-  a pairing code or pairing link to disk.
+  a pairing code, pairing link, or pairing QR matrix to disk.
+  `PairingQrMatrix::encode` (`crates/horizon-core/src/sync/pairing_qr.rs`)
+  enforces the same `MAX_PAIRING_LINK_LEN` (`512` bytes) cap before encoding at
+  error correction level M.
 - **Tailnet discovery and peer probes run on a worker thread without secrets.**
   `discover_home_tailnet` runs `tailscale status --json` directly with no shell
   and closed standard input (with macOS path fallbacks when `tailscale` is

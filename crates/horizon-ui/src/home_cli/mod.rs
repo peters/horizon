@@ -6,6 +6,7 @@ pub(crate) mod ipc;
 pub(crate) mod service;
 
 use std::fs::OpenOptions;
+use std::io::IsTerminal as _;
 use std::net::IpAddr;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::process::CommandExt as _;
@@ -17,7 +18,7 @@ use horizon_core::sync::{DEFAULT_HUB_PORT, SyncDeviceRole};
 use horizon_core::{HorizonHome, SessionStore, StartupChooser, StartupDecision, StartupPromptReason};
 
 use self::daemon::{HomeDaemonOptions, run_home_daemon};
-use self::format::{format_code_output, format_devices_output, format_home_summary};
+use self::format::{format_code_output_with_style, format_devices_output, format_home_summary};
 use self::ipc::{
     ControlIpcError, ControlRequest, ControlResponse, send_control_request, socket_exists_live_or_present,
 };
@@ -278,7 +279,8 @@ fn execute_code(horizon_home: &HorizonHome, view_and_approve: bool) -> Result<()
     };
     match send_control_request(horizon_home, &ControlRequest::CreateCode { role }) {
         Ok(ControlResponse::CodeCreated { status, code }) => {
-            let rendered = format_code_output(&status, &code)?;
+            let ansi_color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+            let rendered = format_code_output_with_style(&status, &code, ansi_color)?;
             print!("{rendered}");
             Ok(())
         }

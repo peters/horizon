@@ -82,8 +82,8 @@ user-service operation, all `A4` status states, immediate **Revoke** and
 
    Result: The toolbar switches to **Home**, `H2` shows the computer's tailnet
    name, address, **Tailscale** pill, **Full access** / **View & approve**
-   switch, and an eight-character single-use pairing code with 10-minute
-   countdown.
+   switch, an eight-character single-use pairing code with a 10-minute
+   countdown, and a dark-on-light pairing QR code of the pairing link.
 
 2. Verify listener scope on the home machine (`ss -ltnp` or `lsof -iTCP -sTCP:LISTEN`).
 
@@ -132,8 +132,10 @@ user-service operation, all `A4` status states, immediate **Revoke** and
    Tailscale, run `horizon home devices`, revoke the device with
    `horizon home revoke <device>`, and stop the home with `horizon home stop`.
 
-   Result: Each subcommand succeeds, **revoke** disconnects the away device at
-   once, and **stop** stops the daemon and removes the test user service cleanly.
+   Result: `horizon home code` prints the pairing code, the `horizon://pair`
+   link, and a QR code as text blocks. Each subcommand succeeds, **revoke**
+   disconnects the away device at once, and **stop** stops the daemon and
+   removes the test user service cleanly.
 
 ### 6.5 SETUP-05 — All A4 control states, Revoke, and Stop being home
 

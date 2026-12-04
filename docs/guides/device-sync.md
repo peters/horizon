@@ -47,7 +47,9 @@ use **Advanced setup** with [the self-hosted sync hub guide](sync-hub.md).
 2. Click **Make this the home**.
 
    Result: Horizon starts the hub in the Horizon process, shows `Home` in the
-   toolbar, and displays an eight-character pairing code.
+   toolbar, and displays an eight-character pairing code with a QR code of the
+   pairing link so another device with a camera can read it. When the pairing
+   code expires or pairs a device, the QR code goes away with it.
 
 3. Under **Add a device**, select **Full access** or **View & approve**:
    - **Full access** can type in terminals and can open, close, rename, and
@@ -226,8 +228,9 @@ read [Home workstation with no window](../architecture/headless-home.md).
    horizon home code
    ```
 
-   Result: The command prints a new eight-character pairing code and pairing
-   link.
+   Result: The command prints a new eight-character pairing code, the pairing
+   link, and a QR code as text blocks so another device with a camera can read
+   it.
 
 3. To make a **View & approve** pairing code instead, run:
 
@@ -235,8 +238,8 @@ read [Home workstation with no window](../architecture/headless-home.md).
    horizon home code --view-and-approve
    ```
 
-   Result: The command prints a single-use **View & approve** pairing code and
-   pairing link.
+   Result: The command prints a single-use **View & approve** pairing code, the
+   pairing link, and a QR code as text blocks.
 
 4. To list paired devices with their roles and online states, run:
 

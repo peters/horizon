@@ -45,6 +45,7 @@ uuid.workspace = true
 git2.workspace = true
 sha2.workspace = true
 keyring-core.workspace = true
+qrcodegen.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]
@@ -61,3 +62,4 @@ secret-service.workspace = true
 
 [dev-dependencies]
 browserctl-core = { workspace = true, features = ["test-support"] }
+rqrr.workspace = true

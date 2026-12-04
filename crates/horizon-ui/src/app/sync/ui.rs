@@ -15,7 +15,7 @@ use horizon_core::sync::{SyncDeviceRole, SyncMode};
 use horizon_core::{Config, PanelId, SyncConfig};
 use zeroize::Zeroizing;
 
-pub(super) use self::popover::SyncPopoverView;
+pub(super) use self::popover::{PairingQrCache, SyncPopoverView};
 pub(in crate::app) use self::toolbar::{ToolbarSyncSlots, reserve_toolbar_sync_slots_with_width};
 use super::{CtrlOp, NOTICE_TTL, SUMMARY_POLL, SyncController};
 use crate::app::{HorizonApp, TOOLBAR_HEIGHT, util};

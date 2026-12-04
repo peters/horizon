@@ -112,8 +112,8 @@ Run these commands on the home machine (or over SSH to a headless home):
 | Goal | Command |
 |---|---|
 | Start home service and print a **Full access** code | `horizon home` (optional `--port <port>`, `--no-service`) |
-| Create a new **Full access** pairing code | `horizon home code` |
-| Create a **View & approve** pairing code | `horizon home code --view-and-approve` |
+| Create a new **Full access** pairing code (with link and terminal QR blocks) | `horizon home code` |
+| Create a **View & approve** pairing code (with link and terminal QR blocks) | `horizon home code --view-and-approve` |
 | List paired devices, roles, and online state | `horizon home devices` |
 | Disconnect and remove one paired device at once | `horizon home revoke <device>` (confirm first) |
 | Stop the home and remove its installed user service | `horizon home stop` (confirm first) |
@@ -124,6 +124,9 @@ Notes:
   away devices because Tailscale discovery probes default port `8787`.
 - On a desktop home, all of these actions live directly in the **Device Sync**
   popover (**Add a device**, **New code**, **Revoke**, **Stop being home**).
+  While a pairing code is active, the popover also shows the `horizon://pair`
+  link as a QR code so another device with a camera can read it, and removes
+  the QR code when the code expires or is used.
 - On a connected away device, **Device Sync** lets the person switch between
   multiple saved homes, toggle **Local** vs `<home>` board, reopen closed
   mirrors under **Dismissed Mirrors**, or click **Unpair `<home>`**.
