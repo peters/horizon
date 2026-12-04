@@ -27,16 +27,15 @@ pub(super) fn spawn_device(
             |connection| format!("Device {}", connection.display_label()),
         )
     });
+    let mut device_state = DevicePanelState::new(target);
+    device_state.input = input;
+    device_state.identity = identity;
+    device_state.connect_on_start = !is_restore;
+    device_state.ssh_tunnel.clone_from(&ssh_tunnel);
     let mut panel = seed.into_panel(
         title,
         PanelKind::Device,
-        PanelContent::Device(DevicePanelState {
-            target,
-            input,
-            identity,
-            connect_on_start: !is_restore,
-            ssh_tunnel: ssh_tunnel.clone(),
-        }),
+        PanelContent::Device(device_state),
         Some(address),
         None,
         has_custom_name,

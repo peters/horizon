@@ -1,12 +1,12 @@
 //! The egui side of a `appctl_vnc` session: its wakes repaint the viewport
 //! that shows the viewer, its frames become texture images, and its untrusted
 //! server texts become Horizon's bounded labels and native session metadata.
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use appctl_vnc::{Config, Frame, InputEvent, Route, ViewOptions, Wake};
 use egui::{ColorImage, Context, ViewportId};
 use horizon_core::{
-    DevicePanelState,
+    DeviceFrame, DeviceFrameReader, DeviceLiveFn, DevicePanelState,
     browser::manifest::device::{DeviceServerDetails, NativeSessionMetadata},
 };
 
@@ -114,6 +114,40 @@ impl Session {
         self.inner.frame_source()
     }
 
+    /// Build off-UI-thread frame-reader and liveness callbacks for [`horizon_core::DeviceSessionBridge`].
+    ///
+    /// Pixel conversion runs only when the reader closure is called; normal local viewing
+    /// pays zero copy overhead.
+    pub(super) fn bridge_hooks(&self) -> (DeviceFrameReader, DeviceLiveFn) {
+        let tracker = Mutex::new(LiveFrameTracker {
+            source: self.inner.frame_source(),
+            last_frame: Weak::new(),
+            seq: 0,
+        });
+        let reader: DeviceFrameReader = Arc::new(move || {
+            let (frame, seq) = {
+                let mut state = tracker.lock().unwrap_or_else(PoisonError::into_inner);
+                let frame = (state.source)()?;
+                let unchanged = state
+                    .last_frame
+                    .upgrade()
+                    .is_some_and(|prev| Arc::ptr_eq(&prev, &frame));
+                if !unchanged {
+                    state.seq = state.seq.saturating_add(1);
+                    state.last_frame = Arc::downgrade(&frame);
+                }
+                (frame, state.seq)
+            };
+            frame_to_device_frame(&frame, seq)
+        });
+        let live_source = Mutex::new(self.inner.frame_source());
+        let live_check: DeviceLiveFn = Arc::new(move || {
+            let source = live_source.lock().unwrap_or_else(PoisonError::into_inner);
+            source().is_some()
+        });
+        (reader, live_check)
+    }
+
     /// Marks the viewer undrawn and routes its wakes to `viewport`, the pass
     /// that uploads for it. Returns whether an image or status change is waiting.
     pub(super) fn pending_in_background(&self, viewport: ViewportId) -> bool {
@@ -186,6 +220,19 @@ impl Session {
     }
 }
 
+struct LiveFrameTracker<F> {
+    source: F,
+    last_frame: Weak<Frame>,
+    seq: u64,
+}
+
+fn frame_to_device_frame(frame: &Frame, seq: u64) -> Option<DeviceFrame> {
+    let [width, height] = frame.size();
+    let width = u32::try_from(width).ok()?;
+    let height = u32::try_from(height).ok()?;
+    DeviceFrame::new(width, height, frame.rgba().to_vec(), seq)
+}
+
 /// Bound the untrusted handshake name and flatten its controls for display.
 fn server_label(raw: Option<&str>) -> Option<String> {
     raw.and_then(DevicePanelState::server_label)
@@ -250,13 +297,7 @@ mod tests {
 
     #[test]
     fn a_tunnelled_viewer_reaches_its_target_through_ssh() {
-        let mut device = DevicePanelState {
-            target: horizon_core::DeviceViewTarget::parse("127.0.0.1:5901").unwrap(),
-            input: horizon_core::DeviceInput::Accepted,
-            identity: None,
-            connect_on_start: false,
-            ssh_tunnel: None,
-        };
+        let mut device = DevicePanelState::new(horizon_core::DeviceViewTarget::parse("127.0.0.1:5901").unwrap());
         assert!(matches!(route(&device), Route::Direct(address) if address.port() == 5901));
         let connection = horizon_core::SshConnection {
             host: "lab.example".into(),
