@@ -149,7 +149,8 @@ impl SyncTerminalHandle {
         let _ = sync_grid_locked(&self.term.lock(), tracker);
     }
 
-    /// Return whether `needle` occurs verbatim in this terminal's retained scrollback or live screen.
+    /// Return whether `needle` occurs as a whole path token in this terminal's retained scrollback or
+    /// live screen.
     ///
     /// Soft-wrapped terminal rows (`WRAPLINE`) are joined into logical lines so long paths in narrow
     /// terminals still match. Concealed cells are skipped.
@@ -273,20 +274,63 @@ fn grid_contains_plain_text(grid: &Grid<Cell>, needle: &str) -> bool {
         let wrapped = row[Column(cols - 1)].flags.contains(F::WRAPLINE);
         append_plain_row(row, cols, wrapped, &mut logical);
         if !wrapped {
-            if logical.contains(needle) {
+            if contains_path_token(&logical, needle, true) {
                 return true;
             }
             logical.clear();
         } else if logical.len() >= MAX_PLAIN_LOGICAL_LINE_BYTES {
-            if logical.contains(needle) {
+            if contains_path_token(&logical, needle, false) {
                 return true;
             }
-            let keep = needle.len().saturating_sub(1);
+            // Keep enough bytes that a match touching the cut keeps its boundary bytes.
+            let keep = needle.len().saturating_add(PATH_TOKEN_CONTEXT_BYTES);
             let drain_to = floor_char_boundary(&logical, logical.len().saturating_sub(keep));
             logical.drain(..drain_to);
         }
     }
-    !logical.is_empty() && logical.contains(needle)
+    contains_path_token(&logical, needle, true)
+}
+
+const PATH_TOKEN_CONTEXT_BYTES: usize = 8;
+
+/// Return whether `needle` occurs in `line` as a whole path token.
+///
+/// A match must start at the line start, after whitespace, or after a quote, bracket, `=`, `,` or
+/// `:`. It must end at the line end, before whitespace, a quote, a bracket, `,`, `:` or `;`, or before
+/// one sentence mark (`.`, `!`, `?`) that the line end or whitespace follows. So a request cannot
+/// name the suffix of a longer printed path or the prefix of a longer printed file name. When
+/// `line_complete` is false, more text can follow, and the line end is not a boundary.
+fn contains_path_token(line: &str, needle: &str, line_complete: bool) -> bool {
+    // Search from every char start, so an overlapping occurrence is examined too.
+    let mut from = 0;
+    while let Some(found) = line.get(from..).and_then(|rest| rest.find(needle)) {
+        let start = from + found;
+        let before = line[..start].chars().next_back();
+        let after = &line[start + needle.len()..];
+        if before.is_none_or(is_path_start_boundary) && is_path_end_boundary(after, line_complete) {
+            return true;
+        }
+        from = start + line[start..].chars().next().map_or(1, char::len_utf8);
+    }
+    false
+}
+
+fn is_path_start_boundary(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '\'' | '"' | '`' | '(' | '[' | '{' | '<' | '=' | ',' | ':')
+}
+
+fn is_path_end_boundary(after: &str, line_complete: bool) -> bool {
+    let mut chars = after.chars();
+    match chars.next() {
+        None => line_complete,
+        Some(ch) if ch.is_whitespace() => true,
+        Some('\'' | '"' | '`' | ')' | ']' | '}' | '>' | ',' | ':' | ';') => true,
+        Some('.' | '!' | '?') => match chars.next() {
+            None => line_complete,
+            Some(next) => next.is_whitespace(),
+        },
+        Some(_) => false,
+    }
 }
 
 fn append_plain_row(row: &Row<Cell>, cols: usize, wrapped: bool, out: &mut String) {

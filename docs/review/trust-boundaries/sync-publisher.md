@@ -84,9 +84,15 @@ input.
   setting on without learning anything about files. When the setting is `true`,
   `PanelFileNodeService` on `horizon-sync-pub` serves a `PanelFileRequest` only
   when all six checks pass:
-  1. The exact requested path text occurs in the retained scrollback or screen
-     of that panel (`SyncTerminalHandle::contains_output_text`, which joins
-     soft-wrapped terminal rows and skips hidden cells).
+  1. The exact requested path text occurs as a whole path token in the
+     retained scrollback or screen of that panel
+     (`SyncTerminalHandle::contains_output_text`, which joins soft-wrapped
+     terminal rows and skips hidden cells). Before the match there must be the
+     line start, whitespace, a quote, a bracket, `=`, `,` or `:`. After the
+     match there must be the line end, whitespace, a quote, a bracket, `,`, `:`,
+     `;`, or one `.`, `!` or `?` that the line end or whitespace follows. So a
+     request cannot name the end part of a longer printed path or the start of a
+     longer printed file name.
   2. After `canonicalize`, the path is under the user temporary folder or under
      the user home folder, and under the home folder no path component starts
      with a dot (for example `.ssh`, `.config`, or `.horizon`). The temporary

@@ -57,7 +57,9 @@ home refuses all disallowed requests for a file named in a home panel.
 
    Result: All `panel_file` unit tests pass. PNG, JPEG, GIF, WebP, and PDF files
    under the home folder or the user temporary folder succeed when their exact
-   path occurs in panel output. When the home setting is off, the node returns
+   path occurs as a whole path token in panel output. A path that occurs only
+   as the end part of a longer path or as the start of a longer file name is
+   refused. When the home setting is off, the node returns
    `PanelFileOutcome::Disabled` with an empty detail string and inspects no
    file. Disallowed paths, dot folders, escaping symbolic links, FIFOs and other
    special files (refused before open), files not owned by the Horizon user in

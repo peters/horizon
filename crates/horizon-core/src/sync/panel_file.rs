@@ -737,6 +737,34 @@ mod tests {
     }
 
     #[test]
+    fn terminal_output_matcher_accepts_only_whole_path_tokens() {
+        let (term, _mirror) = Terminal::spawn_synced_mirror(12, 80, 64);
+        let handle = term.sync_handle();
+        handle.feed_test_bytes(
+            concat!(
+                "cp -r /backup/home/u/Pictures/id-card.png /tmp/x\r\n",
+                "Wrote /home/u/out/report.pdf.bak\r\n",
+                "convert --out=/home/u/a.png done\r\n",
+                "Saved \"/home/u/b.png\" and (/home/u/c.png).\r\n",
+                "Created /home/u/d.png.\r\n",
+                "/home/u/e.png:12: match\r\n",
+            )
+            .as_bytes(),
+        );
+        assert!(!handle.contains_output_text("/home/u/Pictures/id-card.png"));
+        assert!(!handle.contains_output_text("/home/u/out/report.pdf"));
+        for shown in [
+            "/home/u/a.png",
+            "/home/u/b.png",
+            "/home/u/c.png",
+            "/home/u/d.png",
+            "/home/u/e.png",
+        ] {
+            assert!(handle.contains_output_text(shown), "{shown}");
+        }
+    }
+
+    #[test]
     fn sync_config_panel_file_fetch_defaults_off_and_persists_in_settings_store() {
         let def = Config::default();
         assert!(!def.sync.allow_panel_file_fetch);
