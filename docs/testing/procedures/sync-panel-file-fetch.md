@@ -12,13 +12,14 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure proves that the panel file fetch messages are valid, and that the
-home refuses all disallowed requests for a file named in a home panel.
+This procedure proves that an away device with the **Full access** role can
+fetch an allowed image or PDF file named in a home panel, and that the home and
+hub refuse all disallowed requests.
 
 ## 2. Applicability
 
-- Candidate: a source build of the `horizon-sync-protocol` and `horizon-core`
-  crates.
+- Candidate: a source build of the `horizon-sync-protocol`, `horizon-hub` and
+  `horizon-core` crates.
 - Platforms: Linux and macOS.
 - This procedure does not test: UI preview display or UI settings controls.
 
@@ -67,10 +68,37 @@ home refuses all disallowed requests for a file named in a home panel.
    the same `PanelFileOutcome::Refused` outcome with an empty detail string. A
    file replaced on disk after chunk 0 still delivers the original open file.
 
+### 5.4 `PFILE-04`: Hub relay role, revocation, capability, limit, and timeout checks
+
+1. Run the hub relay integration tests:
+
+   ```bash
+   cargo nextest run -p horizon-hub --test panel_file_relay
+   ```
+
+   Result: The hub relays chunks (including `PanelFileOutcome::Disabled`) for a
+   **Full access** device with zero SQLite growth, refuses **View & approve**
+   and revoked devices, refuses requests to an older node without
+   `panel-file-fetch-v1`, enforces one active transfer and a rate limit per
+   device, and times out stalled transfers.
+
+### 5.5 `PFILE-05`: Subscriber client and end-to-end transfer
+
+1. Run the end-to-end subscriber integration tests:
+
+   ```bash
+   cargo nextest run -p horizon-core --test sync_panel_file
+   ```
+
+   Result: The away device fetches a multi-chunk image and a PDF from a live
+   home through the hub, receives a distinct disabled error when the home
+   setting is off, and sends no request to a home whose `Welcome` omits
+   `panel-file-fetch-v1`.
+
 ## 6. Pass criteria
 
 - Every command in Section 5 exits with status `0`.
-- Requirement `SYNC-56` passes.
+- Requirements `SYNC-54`, `SYNC-56` and `SYNC-57` pass.
 
 ## 7. Cleanup
 

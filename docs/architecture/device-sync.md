@@ -97,6 +97,8 @@ request to a home that does not declare it. The setting
 `sync.allow_panel_file_fetch` defaults to `false` for new and existing homes and
 is stored in `settings.sqlite`. The home node sends the file in chunks of at
 most `256 KiB`, with one chunk in flight until a `PanelFileChunkAck` arrives.
+The hub relays the chunks with no disk or cache storage and enforces the role,
+one active transfer per device, a rate limit and a timeout.
 The home node returns `PanelFileOutcome::Disabled` with an empty `detail` field
 when the setting is off without inspecting files, and otherwise enforces panel
 output presence, canonical root and dot-component rules, pre-open regular-file
@@ -105,9 +107,9 @@ checks (never opening devices, sockets, or FIFOs), single-open `openat` +
 roots, magic-byte content checks, and uniform `PanelFileOutcome::Refused`
 refusals off the UI thread.
 
-This change adds the messages and the home node checks (`SYNC-56`). The hub
-relay, the away device client and the command that sets the setting come in
-later changes. Until then, `SYNC-54`, `SYNC-55` and `SYNC-57` have the status
+The messages and the home node checks (`SYNC-56`), the hub relay and the away
+device client (`SYNC-54`, `SYNC-57`) are built. The command that sets the
+setting comes in a later change. Until then, `SYNC-55` has the status
 `Not built`.
 
 ## Consequences
