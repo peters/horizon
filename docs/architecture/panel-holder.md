@@ -86,7 +86,9 @@ a kind that this protocol does not know, loses its link and the program continue
    again.
 8. A `Close` frame ends the program: the master of the terminal closes, and
    `panel/termination.rs` sends `SIGTERM`, then `SIGKILL`, to the process group of
-   a program that outlives the hangup. The holder removes its socket and exits.
+   a program that outlives the hangup. The holder reads and discards the output of
+   the program until the program ends, because on macOS a program that exits waits
+   until its terminal takes its last output. The holder removes its socket and exits.
    The holder then ends the link, so the end of the link tells the client that
    the program is gone.
    The `Close` frame is the one frame that the holder does not lose. The holder
