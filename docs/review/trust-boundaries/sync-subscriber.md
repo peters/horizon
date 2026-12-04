@@ -168,6 +168,18 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   variant, replies with `PanelFileChunkAck` for 1-in-flight pacing, drops
   buffers when the handle drops or the socket disconnects, and writes zero file
   bytes to `SyncSubscriberCache`.
+- **Mirrored device frames decode off the UI thread with zero disk persistence and a read-only default.**
+  `SyncSubscriber` sends `DeviceWatch` only when `Welcome.capabilities`
+  includes `CAPABILITY_DEVICE_FRAMES_V1`, clamping and capping targets to
+  `MAX_DEVICE_WATCH_TARGETS` (`16`). Inbound `DeviceFrame` payloads never write
+  to `SyncSubscriberCache` SQLite; `decode_device_frame_rgb` validates JPEG
+  header dimensions against `3_840` by `2_160`, `MAX_DEVICE_PIXELS`
+  (`8_294_400`), and wire geometry before allocating pixels on
+  `horizon-sync-sub`, writes decoded RGB8 into `DeviceFrameSlot`, and replies
+  with `DeviceFrameAck`. `SyncDeviceMirrorHandle` starts with
+  `interactive_enabled = false`, enforces `DeviceRole::Full` and
+  `!remote_view_only()`, and routes validated `DeviceAction` commands through
+  the bounded outbox. See `docs/review/trust-boundaries/sync-device.md`.
 - **Subscriptions are visibility-scoped and mirror terminals run without a PTY.**
   `set_visible_panels` deduplicates valid `(node_id, panel_id)` pairs and caps
   active screen subscriptions at `MAX_SUBSCRIBED_PANELS` (`64`), while

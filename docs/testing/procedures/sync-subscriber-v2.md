@@ -12,7 +12,7 @@ and an in-process `horizon-hub`.
 ```bash
 cargo fmt --all -- --check
 ./scripts/check-maintainability.sh
-RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-core --test sync_subscriber_e2e --test sync_publisher_pty --test sync_browser
+RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-core --test sync_subscriber_e2e --test sync_publisher_pty --test sync_browser --test sync_device
 HORIZON_CI_SHARD=libs bash scripts/ci-cargo-test-shard.sh
 cargo clippy --locked --all-targets --features trace-profiling -- -D warnings
 cargo clippy --locked --workspace --lib --bins --examples -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
@@ -50,3 +50,9 @@ cargo clippy --locked -p horizon-core --all-targets -- -W clippy::pedantic
    `sync input outbox is full`) and `DeviceRole::ViewAndApprove` mirror rejection,
    and connects against a second hub with a new `store_id` to verify stale cached
    mirrors, outbox records, and attached `SyncMirrorHandle`s clear atomically.
+4. **Synced VNC device mirrors, header-checked decode, and read-only default (`sync_device`):**
+   Verifies `CAPABILITY_DEVICE_FRAMES_V1` negotiation, RAM-only `DeviceFrame`
+   decoding into `DeviceFrameSlot` with zero SQLite growth on hub and
+   subscriber caches, pre-allocation rejection of corrupt, oversized, and
+   geometry-mismatched JPEGs, safe read-only default on `SyncDeviceMirrorHandle`,
+   and `DeviceRole::Full` vs `ViewAndApprove` and home `view_only` action gating.

@@ -10,7 +10,7 @@ overruns, epoch resets on terminal resize, and `ClientInput` (`RawBytes` and
 ```bash
 cargo fmt --all -- --check
 ./scripts/check-maintainability.sh
-RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-core --test sync_publisher_pty --test sync_browser
+RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-core --test sync_publisher_pty --test sync_browser --test sync_device
 HORIZON_CI_SHARD=libs bash scripts/ci-cargo-test-shard.sh
 cargo clippy --locked --all-targets --features trace-profiling -- -D warnings
 cargo clippy --locked --workspace --lib --bins --examples -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
@@ -43,3 +43,9 @@ cargo clippy --locked -p horizon-core --all-targets -- -W clippy::pedantic
    `PromptAction` returns `InputOutcome::PromptStale` without writing to the
    PTY, while matching `PromptAction` and `RawBytes` inputs execute once on the
    PTY and report `InputOutcome::Delivered`.
+5. **On-demand VNC device frame export and input dispatch (`sync_device`):**
+   Verifies zero live frame reads and zero hub cache bytes while
+   `active_watchers == 0`, proportional JPEG downscale and 64-bit FNV-1a
+   unchanged-frame deduplication under `512 KiB`, quality step-down on high-entropy
+   frames, and `DeviceAction` coordinate mapping and `RoleDenied` enforcement
+   for `view_only` device panels.
