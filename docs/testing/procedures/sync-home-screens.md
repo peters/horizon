@@ -20,13 +20,16 @@ relaunch persistence.
 
 ## 2. Applicability
 
-- Candidate: a Horizon build that changes `crates/horizon-ui/src/app/sync/home_ctrl.rs`,
+- Candidate: a Horizon build that changes `crates/horizon-core/src/sync/pairing_qr.rs`,
+  `crates/horizon-ui/src/app/sync/home_ctrl.rs`,
   `crates/horizon-ui/src/app/sync/home_ctrl/state.rs`,
   `crates/horizon-ui/src/app/sync/ui/popover/choose_role.rs`,
   `crates/horizon-ui/src/app/sync/ui/popover/home.rs`,
   `crates/horizon-ui/src/app/sync/ui/popover/home/devices.rs`,
-  `crates/horizon-ui/src/app/sync/ui/popover/widgets.rs`, or
-  `crates/horizon-ui/src/app/sync/ui/toolbar.rs`.
+  `crates/horizon-ui/src/app/sync/ui/popover/home/qr.rs`,
+  `crates/horizon-ui/src/app/sync/ui/popover/widgets.rs`,
+  `crates/horizon-ui/src/app/sync/ui/toolbar.rs`, or
+  `crates/horizon-ui/src/home_cli/format.rs`.
 - Platforms: Linux and macOS.
 - Out of scope: away device discovery and home switch screens (`A1`, `A3`).
 
@@ -122,14 +125,17 @@ relaunch persistence.
    Result: Horizon writes `sync.mode = home` and starts `SyncHomeService` on
    `horizon-sync-ctrl`. The toolbar shows **Home** and the `H2` popover shows
    the home identity card, **Full access** / **View & approve**, an
-   eight-character pairing code in eight cells, **Copy link**, **New code**,
-   **No devices yet**, and **Stop being home**.
+   eight-character pairing code in eight cells, a dark-on-light pairing QR code
+   (at least 180 px with a 4-module quiet zone) and caption `Scan with another
+   device with a camera`, **Copy link**, **New code**, **No devices yet**, and
+   **Stop being home**.
 
 2. Click **New code**, then click **View & approve**, then click **Copy link**.
 
    Result: **New code** and **View & approve** replace the eight-character
-   pairing code and update the role hint. **Copy link** changes to **Copied**
-   and puts a `horizon://pair` pairing link on the clipboard.
+   pairing code and its pairing QR code and update the role hint. **Copy link**
+   changes to **Copied** and puts a `horizon://pair` pairing link on the
+   clipboard.
 
 3. Click **Stop being home** and examine the prompt, then click **Cancel**.
 
@@ -138,8 +144,9 @@ relaunch persistence.
 
 4. Click **Stop being home**, then click **Stop home**.
 
-   Result: Horizon writes `sync.mode = off`, stops `SyncHomeService`, returns
-   the popover to `H1`, and keeps `sync-home.sqlite` on disk.
+   Result: Horizon writes `sync.mode = off`, stops `SyncHomeService`, clears
+   the pairing code and pairing QR code, returns the popover to `H1`, and keeps
+   `sync-home.sqlite` on disk.
 
 ### 6.4 SYNC-HOME-PERSIST — Relaunch persistence with `sync.mode = home`
 
@@ -153,18 +160,30 @@ relaunch persistence.
 
 ### 6.5 SYNC-HOME-AUTO — Automated home screen, revocation, and edge-case tests
 
-1. Run the focused `horizon-ui` home-screen and controller suite:
+1. Run the focused `horizon-core` QR matrix tests and `horizon-ui` home-screen
+   and CLI suites:
 
    ```bash
+   cargo test --locked -p horizon-core --lib sync::pairing_qr:: -- --nocapture
    cargo test --locked -p horizon-ui app::sync::tests::home_screens:: -- --nocapture
+   cargo test --locked -p horizon-ui home_cli::tests:: -- --nocapture
    ```
 
    Result: All tests pass with these outcomes:
+   - `PairingQrMatrix` decodes back to the exact `horizon://pair` link at error
+     correction level M with a 4-module quiet zone, fits links up to 512 bytes,
+     and renders readable terminal text blocks.
    - `H1` renders exact copy with zero worker threads and zero `sync-*` files.
-   - **Make this the home** starts `SyncHomeService` on `horizon-sync-ctrl` and
-     shows an eight-character pairing code in eight cells.
-   - **New code** and **View & approve** issue fresh codes and cancel older
-     codes on the hub, while **Copy link** copies a `horizon://pair` link.
+   - **Make this the home** starts `SyncHomeService` on `horizon-sync-ctrl`,
+     shows an eight-character pairing code in eight cells, and paints a cached
+     dark-on-light pairing QR code of at least 180 px.
+   - **New code** and **View & approve** issue fresh codes, replace the cached
+     pairing QR texture, and cancel older codes on the hub, while **Copy link**
+     copies a `horizon://pair` link.
+   - When the pairing code expires, is redeemed, or is cleared, the UI drops the
+     pairing QR matrix and cached texture and stops painting the QR code.
+   - `horizon home code` prints the QR code as text blocks after the pairing
+     code and pairing link.
    - After an away device pairs, `H2` collapses into `H3` with **Home · 1**,
      **Home · 1 online**, **DEVICES  1**, **Add a device**, and **Revoke**,
      and home executes inbound `CreateWorkspace` actions.

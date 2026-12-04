@@ -8,7 +8,7 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 const PAIRING_SCHEME_PREFIX: &str = "horizon://";
-const MAX_PAIRING_LINK_LEN: usize = 512;
+pub const MAX_PAIRING_LINK_LEN: usize = 512;
 const MAX_DNS_HOST_LEN: usize = 253;
 const MAX_DNS_LABEL_LEN: usize = 63;
 

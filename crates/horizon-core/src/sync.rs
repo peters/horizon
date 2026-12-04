@@ -3,6 +3,7 @@ mod cache;
 mod discover;
 mod home;
 pub(crate) mod pairing_link;
+mod pairing_qr;
 mod publisher;
 mod subscriber;
 
@@ -34,8 +35,10 @@ pub use self::home::{
     resolve_home_listen_addrs,
 };
 pub use self::pairing_link::{
-    PairingLink, PairingLinkError, ParsedPairingInput, format_pairing_link, parse_pairing_input, parse_pairing_link,
+    MAX_PAIRING_LINK_LEN, PairingLink, PairingLinkError, ParsedPairingInput, format_pairing_link, parse_pairing_input,
+    parse_pairing_link,
 };
+pub use self::pairing_qr::{PAIRING_QR_QUIET_ZONE_MODULES, PairingQrError, PairingQrMatrix};
 pub use self::subscriber::SyncSubscriber;
 pub use crate::config::{MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normalize_home_ws_url};
 pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};

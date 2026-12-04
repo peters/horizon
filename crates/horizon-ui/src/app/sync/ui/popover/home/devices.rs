@@ -81,7 +81,8 @@ pub(super) fn render_devices_section(
             }
         });
         if devices.is_empty() {
-            let (r, _) = ui.allocate_exact_size(Vec2::new(GUIDED_INNER_WIDTH, 74.0), Sense::hover());
+            let empty_h = if show_add { 54.0 } else { 74.0 };
+            let (r, _) = ui.allocate_exact_size(Vec2::new(GUIDED_INNER_WIDTH, empty_h), Sense::hover());
             let p = ui.painter();
             p.rect_filled(r, CornerRadius::same(10), theme::alpha(theme::BG_ELEVATED(), 140));
             paint_dashed_rect(p, r, 10.0, Stroke::new(1.0, theme::BORDER_STRONG()));
@@ -104,7 +105,7 @@ pub(super) fn render_devices_section(
             ui.set_width(GUIDED_INNER_WIDTH);
             ScrollArea::vertical()
                 .id_salt("sync_home_devices_scroll")
-                .max_height(228.0)
+                .max_height(if show_add { 132.0 } else { 228.0 })
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for (idx, dev) in devices.iter().enumerate() {

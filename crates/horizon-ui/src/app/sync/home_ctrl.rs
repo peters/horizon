@@ -172,7 +172,7 @@ impl SyncController {
                         self.home.set(FLAG_SERVICE_ONLINE, true);
                         self.home.last_service_error = None;
                         self.home.set(FLAG_SHOW_ADD, code.is_some());
-                        self.home.active_code = code;
+                        self.home.set_active_code(code);
                         self.home.snapshot = Some(status);
                         self.home.last_refresh = Some(Instant::now());
                         self.cursors.1 = None;
@@ -195,7 +195,7 @@ impl SyncController {
                         Ok((status, code)) => {
                             self.status_error = None;
                             self.home.selected_role = code.role;
-                            self.home.active_code = Some(code);
+                            self.home.set_active_code(Some(code));
                             self.home.copied_until = None;
                             self.home.set(FLAG_SHOW_ADD, true);
                             self.home.snapshot = Some(status);
@@ -303,6 +303,7 @@ impl SyncController {
         };
         self.home.selected_role = role;
         self.home.copied_until = None;
+        self.home.pairing_qr.clear();
         self.home.code_gen = Some(self.cfg_gen.2);
         self.home.set(FLAG_CREATING_CODE, true);
         self.home.set(FLAG_SHOW_ADD, true);
@@ -400,6 +401,7 @@ impl HorizonApp {
             self.sync.draft.popover_view = view;
         }
         self.sync.drain_events();
+        self.sync.home.prune_expired_qr(Instant::now());
         if configured_home
             && self.sync.home_service.is_none()
             && !self.sync.home.is_starting()

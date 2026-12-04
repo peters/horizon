@@ -13,7 +13,9 @@ use horizon_core::sync::{
 use super::add_local_terminal;
 use crate::app::HorizonApp;
 use crate::app::sync::home_ctrl::{HomeStartOverrides, HomeWorkerEvent};
-use crate::app::sync::ui::popover::{GUIDED_POPOVER_WIDTH, SyncPopoverRoute, SyncPopoverView, resolve_popover_route};
+use crate::app::sync::ui::popover::{
+    GUIDED_POPOVER_WIDTH, MIN_PAIRING_QR_PX, SyncPopoverRoute, SyncPopoverView, qr_display_px, resolve_popover_route,
+};
 use crate::app::test_support::{raw_input, test_app};
 
 fn simulated_tailnet_ip() -> IpAddr {
@@ -620,5 +622,125 @@ fn contended_home_mutex_offloads_board_action_completion_without_blocking_ui() {
     );
     drop(held_guard);
     let _ = tmp;
+    app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+}
+
+fn find_texture_mesh_rects(out: &FullOutput, tex_id: egui::TextureId) -> Vec<egui::Rect> {
+    let mut rects = Vec::new();
+    for clipped in &out.shapes {
+        visit_shape(&clipped.shape, &mut |s| {
+            if let Shape::Mesh(mesh) = s
+                && mesh.texture_id == tex_id
+            {
+                rects.push(mesh.calc_bounds());
+            }
+        });
+    }
+    rects
+}
+
+#[test]
+fn pairing_qr_caches_texture_renders_at_least_180px_and_drops_when_code_clears() {
+    for total_modules in [29usize, 33, 37, 41, 45, 53, 89] {
+        let px = qr_display_px(total_modules, 336.0);
+        assert!(px >= MIN_PAIRING_QR_PX, "total_modules={total_modules} px={px}");
+        assert!(px <= 336.0, "total_modules={total_modules} px={px}");
+    }
+
+    let ctx = Context::default();
+    let (_tmp, mut app) = test_app();
+    let tail_ip = simulated_tailnet_ip();
+    app.template_config.sync.guided_setup = true;
+    app.sync.flags[3] = true;
+    app.sync.home.start_overrides = HomeStartOverrides {
+        port: 0,
+        tailnet_ips: Some(vec![tail_ip]),
+        device_name: Some("home.example".into()),
+        dns_name: Some("home.example.".into()),
+    };
+
+    let _ = click_label(&ctx, &mut app, "Make this the home");
+    wait_app_cond(&ctx, &mut app, "Home service online with active code", |a| {
+        a.sync.home.active_code.is_some() && a.sync.is_online()
+    });
+
+    let frame1 = render_settled_frame(&ctx, &mut app);
+    let tex1 = app
+        .sync
+        .home
+        .pairing_qr
+        .texture_id()
+        .expect("cached pairing QR texture");
+    let qr_rects = find_texture_mesh_rects(&frame1, tex1);
+    assert_eq!(qr_rects.len(), 1, "expected one painted QR mesh");
+    assert!(
+        qr_rects[0].width() >= MIN_PAIRING_QR_PX && qr_rects[0].height() >= MIN_PAIRING_QR_PX,
+        "QR must be at least 180px on screen: {:?}",
+        qr_rects[0]
+    );
+    assert_texts(&collect_texts(&frame1), &["Scan with another device with a camera"]);
+
+    // Painting another frame with the same pairing link reuses the cached texture handle.
+    let _frame2 = run_one_frame(&ctx, &mut app, Vec::new());
+    assert_eq!(app.sync.home.pairing_qr.texture_id(), Some(tex1));
+
+    // Requesting a new code replaces the cached texture for the new pairing link.
+    let first_code = active_code_str(&app);
+    let _ = click_label(&ctx, &mut app, "New code");
+    assert!(
+        app.sync.home.pairing_qr.is_empty(),
+        "QR cache must clear while creating a new code"
+    );
+    wait_code_role(&ctx, &mut app, SyncDeviceRole::Full, Some(&first_code));
+    let _frame_new = render_settled_frame(&ctx, &mut app);
+    let tex2 = app.sync.home.pairing_qr.texture_id().expect("new cached QR texture");
+    assert_ne!(tex1, tex2, "new pairing code must produce a fresh QR texture");
+
+    // Expiring the code drops both the cached texture and the QR matrix, and stops painting it.
+    let active = app.sync.home.active_code.as_mut().expect("active code");
+    active.issued_at = Instant::now()
+        .checked_sub(active.ttl + Duration::from_secs(5))
+        .unwrap_or(active.issued_at);
+    let expired_frame = render_settled_frame(&ctx, &mut app);
+    assert!(
+        app.sync.home.pairing_qr.is_empty(),
+        "expired code must drop cached QR texture"
+    );
+    assert!(
+        app.sync
+            .home
+            .active_code
+            .as_ref()
+            .is_some_and(|c| c.qr_matrix.is_none()),
+        "expired code must drop QR matrix"
+    );
+    let expired_texts = collect_texts(&expired_frame);
+    assert!(expired_texts.iter().any(|t| t == "Single use · code expired"));
+    assert!(
+        !expired_texts
+            .iter()
+            .any(|t| t == "Scan with another device with a camera"),
+        "expired code must not show QR caption"
+    );
+    assert!(
+        find_texture_mesh_rects(&expired_frame, tex2).is_empty(),
+        "expired code must not paint QR texture"
+    );
+
+    // Clearing the active code drops the QR state cleanly.
+    let _ = click_label(&ctx, &mut app, "New code");
+    wait_app_cond(&ctx, &mut app, "fresh code after expiry", |a| {
+        a.sync
+            .home
+            .active_code
+            .as_ref()
+            .is_some_and(|c| c.qr_matrix.is_some() && !c.remaining(Instant::now()).is_zero())
+    });
+    let _ = render_settled_frame(&ctx, &mut app);
+    assert!(!app.sync.home.pairing_qr.is_empty());
+    app.sync.home.clear_active_code();
+    assert!(app.sync.home.active_code.is_none());
+    assert!(app.sync.home.pairing_qr.is_empty());
+
     app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
 }

@@ -203,7 +203,10 @@ code candidate on the home listeners is untrusted input.
   case, for one use within 10 minutes. SQLite stores only the SHA-256 digest of
   the standard form and never stores the plaintext code. After 20 failed
   attempts with a pairing code (`MAX_PAIRING_CODE_FAILED_ATTEMPTS`), the hub
-  cancels each active pairing code at once.
+  cancels each active pairing code at once. In
+  `crates/horizon-ui/src/home_cli/format.rs`, `horizon home code` prints the
+  same single-use `horizon://pair` link as terminal QR text blocks after the
+  pairing code and pairing link, with no write to disk.
 - **Discovery probes stay separate from authentication.** The hub answers a
   discovery probe without credentials and sends only bounded fields for the home
   name and readiness. A probe reply never contains tokens, pairing codes,

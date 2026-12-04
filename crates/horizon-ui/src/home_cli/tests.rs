@@ -10,13 +10,14 @@ use std::time::Duration;
 
 use horizon_core::HorizonHome;
 use horizon_core::sync::{
-    DEFAULT_HUB_PORT, HomePairedDevice, HomePairingCode, SyncDeviceRole, SyncHomeConfig, SyncHomeService,
+    DEFAULT_HUB_PORT, HomePairedDevice, HomePairingCode, PairingQrMatrix, SyncDeviceRole, SyncHomeConfig,
+    SyncHomeService,
 };
 use zeroize::Zeroizing;
 
 use super::format::{
-    HomeStatusView, RevokeResolveError, format_code_output, format_devices_output, format_home_summary,
-    resolve_revoke_target,
+    HomeStatusView, RevokeResolveError, format_code_output, format_code_output_with_style, format_devices_output,
+    format_home_summary, resolve_revoke_target,
 };
 use super::ipc::{
     CONTROL_SOCKET_NAME, CONTROL_SUBDIR, ControlIpcError, ControlRequest, ControlResponse, ControlServer,
@@ -220,6 +221,41 @@ Horizon home is running on cloud-node.
         resolve_revoke_target(&devices, "missing"),
         Err(RevokeResolveError::NotFound(_))
     ));
+}
+
+#[test]
+fn h4_code_output_appends_plain_and_ansi_qr_blocks_after_link() {
+    let status = HomeStatusView {
+        home_name: "home.example".into(),
+        node_id: "home-example".into(),
+        listen_port: 9443,
+        tailscale_online: false,
+        dns_name: Some("home.example".into()),
+        tailnet_ips: Vec::new(),
+        devices: Vec::new(),
+        now_ms: 1_000_000,
+    };
+    let va_code = HomePairingCode {
+        code_id: "pair-qr".into(),
+        pairing_code: Zeroizing::new("ABCD-2345".into()),
+        role: SyncDeviceRole::ViewAndApprove,
+        expires_at_ms: 1_600_000,
+    };
+    let expected_link = "horizon://pair?home=127.0.0.1:9443&code=ABCD-2345";
+    let code_text = format_code_output(&status, &va_code).expect("code output");
+    let expected_qr = PairingQrMatrix::encode(expected_link)
+        .expect("encode expected qr")
+        .to_terminal_blocks("  ");
+    assert!(code_text.ends_with(&expected_qr));
+    let link_pos = code_text.find(expected_link).expect("link pos");
+    let qr_pos = code_text.find(&expected_qr).expect("qr pos");
+    assert!(qr_pos > link_pos, "QR blocks must follow the pairing link");
+
+    let ansi_code_text = format_code_output_with_style(&status, &va_code, true).expect("ansi code output");
+    let expected_ansi_qr = PairingQrMatrix::encode(expected_link)
+        .expect("encode expected ansi qr")
+        .to_ansi_terminal_blocks("  ");
+    assert!(ansi_code_text.ends_with(&expected_ansi_qr));
 }
 
 #[test]
