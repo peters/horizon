@@ -262,6 +262,8 @@ fn grid_contains_plain_text(grid: &Grid<Cell>, needle: &str) -> bool {
     let hist = grid.history_size().min(MAX_SYNC_SCROLLBACK_LINES);
     let screen = grid.screen_lines().min(MAX_TERMINAL_ROWS as usize);
     let mut logical = String::new();
+    // The char just before `logical` when a cut removed the start of a long wrapped line.
+    let mut before_logical: Option<char> = None;
 
     for offset in 0..hist.saturating_add(screen) {
         let line_idx = if offset < hist {
@@ -274,21 +276,26 @@ fn grid_contains_plain_text(grid: &Grid<Cell>, needle: &str) -> bool {
         let wrapped = row[Column(cols - 1)].flags.contains(F::WRAPLINE);
         append_plain_row(row, cols, wrapped, &mut logical);
         if !wrapped {
-            if contains_path_token(&logical, needle, true) {
+            if contains_path_token(&logical, needle, before_logical, true) {
                 return true;
             }
             logical.clear();
+            before_logical = None;
         } else if logical.len() >= MAX_PLAIN_LOGICAL_LINE_BYTES {
-            if contains_path_token(&logical, needle, false) {
+            if contains_path_token(&logical, needle, before_logical, false) {
                 return true;
             }
-            // Keep enough bytes that a match touching the cut keeps its boundary bytes.
+            // Keep the bytes after the cut that a match touching the line end needs, and carry the
+            // last removed char so a match at the new start still sees its real neighbour.
             let keep = needle.len().saturating_add(PATH_TOKEN_CONTEXT_BYTES);
             let drain_to = floor_char_boundary(&logical, logical.len().saturating_sub(keep));
-            logical.drain(..drain_to);
+            if drain_to > 0 {
+                before_logical = logical[..drain_to].chars().next_back();
+                logical.drain(..drain_to);
+            }
         }
     }
-    contains_path_token(&logical, needle, true)
+    contains_path_token(&logical, needle, before_logical, true)
 }
 
 const PATH_TOKEN_CONTEXT_BYTES: usize = 8;
@@ -298,14 +305,16 @@ const PATH_TOKEN_CONTEXT_BYTES: usize = 8;
 /// A match must start at the line start, after whitespace, or after a quote, bracket, `=`, `,` or
 /// `:`. It must end at the line end, before whitespace, a quote, a bracket, `,`, `:` or `;`, or before
 /// one sentence mark (`.`, `!`, `?`) that the line end or whitespace follows. So a request cannot
-/// name the suffix of a longer printed path or the prefix of a longer printed file name. When
-/// `line_complete` is false, more text can follow, and the line end is not a boundary.
-fn contains_path_token(line: &str, needle: &str, line_complete: bool) -> bool {
+/// name the suffix of a longer printed path or the prefix of a longer printed file name.
+/// `before_line` is the char before `line` when `line` is the rest of a longer line, and `None`
+/// at a real line start. When `line_complete` is false, more text can follow, and the line end is
+/// not a boundary.
+fn contains_path_token(line: &str, needle: &str, before_line: Option<char>, line_complete: bool) -> bool {
     // Search from every char start, so an overlapping occurrence is examined too.
     let mut from = 0;
     while let Some(found) = line.get(from..).and_then(|rest| rest.find(needle)) {
         let start = from + found;
-        let before = line[..start].chars().next_back();
+        let before = line[..start].chars().next_back().or(before_line);
         let after = &line[start + needle.len()..];
         if before.is_none_or(is_path_start_boundary) && is_path_end_boundary(after, line_complete) {
             return true;

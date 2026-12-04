@@ -737,6 +737,30 @@ mod tests {
     }
 
     #[test]
+    fn terminal_output_matcher_keeps_the_boundary_across_the_long_line_cut() {
+        // 80-column rows join into one wrapped logical line. The first cut happens after 820
+        // rows (65,600 bytes) and keeps `needle.len() + 8` bytes, so the needle starts exactly at
+        // the cut and the char before it (`p` of `/backup`) is removed by the cut.
+        let needle = "/home/u/Pictures/id-card.png";
+        let cut = 820 * 80 - (needle.len() + 8);
+        let mut text = "x".repeat(cut - "/backup".len());
+        text.push_str("/backup");
+        text.push_str(needle);
+        text.push(' ');
+        text.push_str(&"y".repeat(200));
+        text.push_str("\r\n");
+        let (term, _mirror) = Terminal::spawn_synced_mirror(4, 80, 2_000);
+        let handle = term.sync_handle();
+        handle.feed_test_bytes(text.as_bytes());
+        assert!(!handle.contains_output_text(needle));
+
+        let (term, _mirror) = Terminal::spawn_synced_mirror(4, 80, 2_000);
+        let handle = term.sync_handle();
+        handle.feed_test_bytes(text.replace("/backup", "backup ").as_bytes());
+        assert!(handle.contains_output_text(needle));
+    }
+
+    #[test]
     fn terminal_output_matcher_accepts_only_whole_path_tokens() {
         let (term, _mirror) = Terminal::spawn_synced_mirror(12, 80, 64);
         let handle = term.sync_handle();
