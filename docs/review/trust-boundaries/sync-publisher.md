@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -54,6 +54,15 @@ input.
   evaluated with `BROWSER_ACTION_MAX_TTL_MS` (`5_000` ms), deduplicated in
   `recent_inputs`, re-validated on URL navigation (`http://` / `https://` only),
   and dispatched only to live registered browser panels.
+- **Device frame export and input dispatch run off the UI thread and on demand.**
+  `DeviceFrameExporter` reads `DeviceSessionBridge::latest_frame` only on
+  `horizon-sync-pub` while `DeviceWatchDemand.active_watchers > 0`, performing
+  zero captures or JPEG encodes when no peer watches the device panel. Inbound
+  `ClientInputPayload::DeviceAction` frames require `DEFAULT_DEVICE_ACTION_TTL_MS`
+  (`5_000` ms), reject home `view_only` panels with `InputOutcome::RoleDenied`,
+  and map normalized coordinates to current framebuffer bounds before
+  forwarding to `DeviceSessionBridge::dispatch_input`. See
+  `docs/review/trust-boundaries/sync-device.md`.
 - **Inbound `ClientInput` frames require target, TTL, live-PTY, prompt, and queue bounds.**
   Every inbound binary frame passes `decode_and_sanitize_envelope`.
   `handle_client_input` ignores inputs for other `node_id`s, deduplicates

@@ -8,19 +8,23 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     Attention, BROWSER_ACTION_MAX_TTL_MS, BoardSummary, BrowserFrame, BrowserFrameAck, BrowserWatch,
-    BrowserWatchTarget, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1, ClientInput,
-    ClientInputPayload, DEFAULT_INPUT_TTL_MS, DeviceRole, EnvelopePayload, InputOutcome, MAX_BROWSER_FPS,
-    MAX_BROWSER_QUALITY, MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS,
-    MAX_PENDING_INPUTS_PER_DEVICE, MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS, MIN_BROWSER_FPS,
-    MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, PanelFileChunk, PanelMirrorState,
-    PanelRef, PanelSyncRequest, Ping, Pong, ProtocolValidationError, RetentionPolicy, ScrollbackPageRequest,
-    SetSubscription, decode_and_sanitize_envelope, is_input_expired, validate_panel_file_path, validate_sync_id,
+    BrowserWatchTarget, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
+    ClientInput, ClientInputPayload, DEFAULT_DEVICE_ACTION_TTL_MS, DEFAULT_INPUT_TTL_MS, DeviceAction, DeviceFrame,
+    DeviceRole, DeviceWatch, DeviceWatchTarget, EnvelopePayload, InputOutcome, MAX_BROWSER_FPS, MAX_BROWSER_QUALITY,
+    MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MAX_PENDING_INPUTS_PER_DEVICE,
+    MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY,
+    MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, PanelFileChunk, PanelMirrorState, PanelRef,
+    PanelSyncRequest, Ping, Pong, ProtocolValidationError, RetentionPolicy, ScrollbackPageRequest, SetSubscription,
+    decode_and_sanitize_envelope, is_input_expired, validate_panel_file_path, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 use zeroize::Zeroizing;
 
 use super::browser::{SyncBrowserMirrorHandle, WeakBrowserMirrorHandle, decode_browser_frame_rgb};
 use super::cache::{DismissedOp, MAX_DISMISSED_PANELS, prepare_input};
+use super::device::{
+    clamp_device_watch_targets, collect_device_meta_updates, deliver_decoded_device_frame, live_device_handles,
+};
 use super::panel_file_client::{
     DEFAULT_CLIENT_PANEL_FILE_TIMEOUT, PanelFileFetchError, PanelFileFetchHandle, SubscriberFileFetchState,
 };
@@ -30,6 +34,7 @@ use super::{
     classify_subscriber_failure, connect_sub_ws, next_backoff_delay, send_payload,
 };
 use crate::current_unix_millis;
+use crate::device::{SyncDeviceMirrorHandle, WeakDeviceMirrorHandle};
 use crate::terminal::WeakMirrorHandle;
 
 type Ws = WebSocket<TcpStream>;
@@ -53,11 +58,15 @@ struct SubscriberMem {
     node_publish_grant: Option<bool>,
     panel_file_fetch_capable: bool,
     panel_file: SubscriberFileFetchState,
+    hub_device_frames: bool,
     mirrors: HashMap<PanelKey, PanelMirrorState>,
     attached: HashMap<PanelKey, Vec<WeakMirrorHandle>>,
     browser_mirrors: HashMap<PanelKey, Vec<WeakBrowserMirrorHandle>>,
+    device_mirrors: HashMap<PanelKey, Vec<WeakDeviceMirrorHandle>>,
     visible_panels: Vec<PanelRef>,
     browser_watches: Vec<BrowserWatchTarget>,
+    device_watches: Vec<DeviceWatchTarget>,
+    device_watches_dirty: bool,
     dirty: (bool, bool, bool),
     pages: (u64, VecDeque<ScrollbackPageRequest>),
     outbox: (u64, VecDeque<ClientInput>, Vec<SyncInputRecord>, Option<String>),
@@ -178,6 +187,10 @@ impl SyncSubscriber {
         Ok(handle)
     }
     #[must_use]
+    pub fn hub_supports_device_frames(&self) -> bool {
+        self.0.lock().hub_device_frames
+    }
+    #[must_use]
     pub fn redeemed_bearer_token(&self) -> Option<Zeroizing<String>> {
         self.0.lock().core.2.clone()
     }
@@ -234,6 +247,51 @@ impl SyncSubscriber {
         if st.browser_watches != clean {
             (st.browser_watches, st.dirty.2) = (clean, true);
             self.0.wake(st);
+        }
+    }
+
+    pub fn set_device_watches(&self, targets: Vec<DeviceWatchTarget>) {
+        let clean = clamp_device_watch_targets(targets);
+        let mut st = self.0.lock();
+        if st.device_watches != clean {
+            st.device_watches = clean;
+            st.device_watches_dirty = true;
+            self.0.wake(st);
+        }
+    }
+
+    pub fn register_device_mirror(&self, node_id: &str, panel_id: &str, handle: &SyncDeviceMirrorHandle) {
+        let (sh, nid, pid) = (Arc::clone(&self.0), node_id.to_string(), panel_id.to_string());
+        handle.set_action_sink(Some(Arc::new(move |action| {
+            let payload = ClientInputPayload::DeviceAction(action);
+            enqueue_mem(&sh, (&nid, &pid), payload, DEFAULT_DEVICE_ACTION_TTL_MS).is_ok()
+        })));
+        let mut st = self.0.lock();
+        let key = (node_id.to_string(), panel_id.to_string());
+        let meta = st.core.3.as_ref().and_then(|b| {
+            b.panels
+                .iter()
+                .find(|p| p.node_id == node_id && p.panel_id == panel_id)
+                .and_then(|p| p.device_meta.clone())
+        });
+        let slot = st.device_mirrors.entry(key).or_default();
+        slot.retain(|w| w.strong_count() > 0 && !w.matches(handle));
+        slot.push(handle.downgrade());
+        drop(st);
+        if let Some(m) = meta {
+            handle.apply_synced_meta(m);
+        }
+    }
+
+    pub fn unregister_device_mirror(&self, node_id: &str, panel_id: &str, handle: &SyncDeviceMirrorHandle) {
+        handle.set_action_sink(None);
+        let mut st = self.0.lock();
+        let key = (node_id.to_string(), panel_id.to_string());
+        if let Some(slot) = st.device_mirrors.get_mut(&key) {
+            slot.retain(|w| w.strong_count() > 0 && !w.matches(handle));
+            if slot.is_empty() {
+                st.device_mirrors.remove(&key);
+            }
         }
     }
 
@@ -302,6 +360,19 @@ impl SyncSubscriber {
             (target_node_id, ""),
             ClientInputPayload::BoardAction(action),
             DEFAULT_INPUT_TTL_MS,
+        )
+    }
+
+    /// Enqueue a device input action targeting `(node_id, panel_id)` (requires [`DeviceRole::Full`]).
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] when validation, role authorization, or outbox capacity fails.
+    pub fn send_device_action(&self, node_id: &str, panel_id: &str, action: DeviceAction) -> PubResult<u64> {
+        enqueue_mem(
+            &self.0,
+            (node_id, panel_id),
+            ClientInputPayload::DeviceAction(action),
+            DEFAULT_DEVICE_ACTION_TTL_MS,
         )
     }
 
@@ -492,20 +563,19 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                 let _ = flush_staged(&mut cache, shared, false);
                 match cache.apply_welcome(&welcome) {
                     Ok(changed) => {
-                        let has_publish_grant = welcome
-                            .capabilities
-                            .iter()
-                            .any(|c| c == CAPABILITY_NODE_PUBLISH_GRANT_V1);
-                        let has_panel_file_fetch =
-                            welcome.capabilities.iter().any(|c| c == CAPABILITY_PANEL_FILE_FETCH_V1);
+                        let caps = &welcome.capabilities;
+                        let has_pub = caps.iter().any(|c| c == CAPABILITY_NODE_PUBLISH_GRANT_V1);
+                        let has_panel_file_fetch = caps.iter().any(|c| c == CAPABILITY_PANEL_FILE_FETCH_V1);
+                        let has_dev = caps.iter().any(|c| c == CAPABILITY_DEVICE_FRAMES_V1);
                         let granted_role = DeviceRole::try_from(welcome.role)
                             .ok()
                             .filter(|&r| r != DeviceRole::Unspecified);
                         let hs = {
                             let mut m = shared.lock();
-                            m.granted_role = granted_role;
+                            (m.granted_role, m.hub_device_frames, m.retry_requested) = (granted_role, has_dev, false);
                             m.panel_file_fetch_capable = has_panel_file_fetch;
                             m.panel_file.fail_all(PanelFileFetchError::Disconnected);
+                            m.device_watches_dirty = has_dev && !m.device_watches.is_empty();
                             (
                                 m.core.0,
                                 m.core.1,
@@ -519,9 +589,8 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                                 (true, true, true),
                                 None,
                                 None,
-                                Some(has_publish_grant),
+                                Some(has_pub),
                             );
-                            m.retry_requested = false;
                             changed.then(|| {
                                 (m.core.3, m.pages.1, m.outbox.0) = (None, VecDeque::new(), 1);
                                 (m.mirrors, m.outbox.1, m.dismissed, m.dismissed_ops) = Default::default();
@@ -558,8 +627,7 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                 }
                 {
                     let mut m = shared.lock();
-                    m.core.0 = false;
-                    m.panel_file_fetch_capable = false;
+                    (m.core.0, m.hub_device_frames, m.panel_file_fetch_capable) = (false, false, false);
                     m.panel_file.fail_all(PanelFileFetchError::Disconnected);
                 }
                 let _ = ws.close(None);
@@ -624,16 +692,26 @@ fn wait_reconnect(
 }
 
 fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> bool {
-    let (sub_opt, br_watch_opt, due, pages, file_req) = {
+    let (sub_opt, br_watch_opt, dev_watch_opt, due, pages, file_req) = {
         let mut m = ctx.2.lock();
         m.panel_file.sweep_timeout(Instant::now());
         let sub = std::mem::take(&mut m.dirty.0).then(|| build_subscription(&m, ctx.3.0));
         let br_watch = std::mem::take(&mut m.dirty.2).then(|| BrowserWatch {
             targets: m.browser_watches.clone(),
         });
+        let dev_watch = (m.hub_device_frames && std::mem::take(&mut m.device_watches_dirty)).then(|| DeviceWatch {
+            targets: m.device_watches.clone(),
+        });
         let due = std::mem::take(&mut m.dirty.1) || sw.elapsed() >= Duration::from_millis(80);
         let file_req = m.panel_file.take_outbound_request();
-        (sub, br_watch, due, m.pages.1.drain(..).collect::<Vec<_>>(), file_req)
+        (
+            sub,
+            br_watch,
+            dev_watch,
+            due,
+            m.pages.1.drain(..).collect::<Vec<_>>(),
+            file_req,
+        )
     };
     let r_st = flush_staged(ctx.1, ctx.2, false);
     let Ok(persisted) = r_st else { return false };
@@ -641,6 +719,9 @@ fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> bool {
         return false;
     }
     if br_watch_opt.is_some_and(|w| send_payload(ctx.0, EnvelopePayload::BrowserWatch(w)).is_err()) {
+        return false;
+    }
+    if dev_watch_opt.is_some_and(|w| send_payload(ctx.0, EnvelopePayload::DeviceWatch(w)).is_err()) {
         return false;
     }
     if file_req.is_some_and(|req| send_payload(ctx.0, EnvelopePayload::PanelFileRequest(req)).is_err()) {
@@ -678,6 +759,7 @@ fn read_inbound(ctx: &mut SubRun<'_>, rx: &mut Instant) -> bool {
                     Some(EnvelopePayload::InputAck(a)) => ctx.1.apply_input_ack(&a).is_ok() && sync_view(ctx.1, ctx.2),
                     Some(EnvelopePayload::InputStatus(s)) => ctx.1.apply_status(&s).is_ok() && sync_view(ctx.1, ctx.2),
                     Some(EnvelopePayload::BrowserFrame(frame)) => apply_browser_frame(ctx, &frame),
+                    Some(EnvelopePayload::DeviceFrame(frame)) => apply_device_frame(ctx, &frame),
                     Some(EnvelopePayload::PanelFileChunk(chunk)) => apply_panel_file_chunk(ctx, &chunk),
                     Some(EnvelopePayload::Error(err)) => {
                         let mut m = ctx.2.lock();
@@ -822,6 +904,18 @@ fn live_browser_handles(slot: &mut Vec<WeakBrowserMirrorHandle>) -> Vec<SyncBrow
     out
 }
 
+fn apply_device_frame(ctx: &mut SubRun<'_>, frame: &DeviceFrame) -> bool {
+    let key = (frame.node_id.clone(), frame.panel_id.clone());
+    let handles = ctx
+        .2
+        .lock()
+        .device_mirrors
+        .get_mut(&key)
+        .map_or_else(Vec::new, live_device_handles);
+    let ack = deliver_decoded_device_frame(&handles, frame);
+    send_payload(ctx.0, EnvelopePayload::DeviceFrameAck(ack)).is_ok()
+}
+
 fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary: &BoardSummary) -> bool {
     let (mut gone, mut mirror_updates, mut browser_meta_updates) = (Vec::new(), Vec::new(), Vec::new());
     let nodes_with_panels: HashSet<&str> = summary.panels.iter().map(|p| p.node_id.as_str()).collect();
@@ -836,7 +930,7 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
         .iter()
         .map(|p| (p.node_id.as_str(), p.panel_id.as_str()))
         .collect();
-    {
+    let device_meta_updates = {
         let mut st = sh.lock();
         if !prunable_nodes.is_empty() {
             st.dismissed.retain(|(nid, pid)| {
@@ -873,8 +967,10 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
             }
         }
         st.browser_mirrors.retain(|_, hs| !hs.is_empty());
+        let dev_updates = collect_device_meta_updates(&mut st.device_mirrors, summary);
         st.core.3 = Some(summary.clone());
-    }
+        dev_updates
+    };
     let _ = cache
         .save_board_summary(summary, &gone)
         .inspect_err(|e| tracing::warn!("{e}"));
@@ -886,6 +982,9 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
     }
     for (h, m) in browser_meta_updates {
         h.apply_meta(m);
+    }
+    for (h, m) in device_meta_updates {
+        h.apply_synced_meta(m);
     }
     true
 }

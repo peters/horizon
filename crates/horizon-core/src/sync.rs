@@ -1,5 +1,6 @@
 mod browser;
 mod cache;
+mod device;
 mod discover;
 mod home;
 pub(crate) mod pairing_link;
@@ -24,6 +25,7 @@ pub use self::browser::{
     browser_command_to_action, decode_browser_frame_rgb, match_local_browser_host_ref,
 };
 pub use self::cache::{SyncInputRecord, SyncSubscriberCache};
+pub use self::device::{DeviceFrameDecodeError, SyncDeviceHandle, decode_device_frame_rgb, dispatch_device_action};
 pub use self::discover::{
     DEFAULT_PROBE_TIMEOUT, DEFAULT_SYNC_DISCOVERY_PORT, DEFAULT_TAILSCALE_CMD_TIMEOUT, DiscoveredHome, DiscoveryReport,
     MAX_DISCOVERY_CONCURRENCY, MAX_DISCOVERY_PEERS, MAX_PROBE_RESPONSE_BYTES, SYNC_PROBE_PATH, SYNC_PROBE_VERSION,
@@ -45,6 +47,7 @@ pub use self::panel_file::PanelFilePolicy;
 pub use self::panel_file_client::{FetchedPanelFile, PanelFileFetchError, PanelFileFetchHandle};
 pub use self::subscriber::SyncSubscriber;
 pub use crate::config::{MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normalize_home_ws_url};
+pub use crate::device::{SyncDeviceActionSink, SyncDeviceMirrorHandle};
 pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
 pub use horizon_sync_protocol::{
     Attention as SyncAttention, BROWSER_ACTION_MAX_TTL_MS, BoardAction as SyncBoardAction,
@@ -53,18 +56,25 @@ pub use horizon_sync_protocol::{
     BrowserFrameFormat as SyncBrowserFrameFormat, BrowserHostRef as SyncBrowserHostRef,
     BrowserPanelMeta as SyncBrowserPanelMeta, BrowserWatchTarget as SyncBrowserWatchTarget,
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
-    CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1, ClosePanelAction as SyncClosePanelAction,
-    CloseWorkspaceAction as SyncCloseWorkspaceAction, CreatePanelAction as SyncCreatePanelAction,
-    CreateWorkspaceAction as SyncCreateWorkspaceAction, DeviceRole as SyncDeviceRole,
+    CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
+    ClosePanelAction as SyncClosePanelAction, CloseWorkspaceAction as SyncCloseWorkspaceAction,
+    CreatePanelAction as SyncCreatePanelAction, CreateWorkspaceAction as SyncCreateWorkspaceAction,
+    DEFAULT_DEVICE_ACTION_TTL_MS, DeviceAction as SyncDeviceAction, DeviceActionKind as SyncDeviceActionKind,
+    DeviceFrame as SyncDeviceFrame, DeviceFrameAck as SyncDeviceFrameAck, DeviceFrameFormat as SyncDeviceFrameFormat,
+    DeviceKeyAction as SyncDeviceKeyAction, DevicePanelMeta as SyncDevicePanelMeta,
+    DevicePointerAction as SyncDevicePointerAction, DeviceRole as SyncDeviceRole,
+    DeviceScrollAction as SyncDeviceScrollAction, DeviceTextAction as SyncDeviceTextAction,
+    DeviceWatchDemand as SyncDeviceWatchDemand, DeviceWatchTarget as SyncDeviceWatchTarget,
     FitPanelAction as SyncFitPanelAction, InputOutcome as SyncInputOutcome, LineLogBatch as SyncLineLogBatch,
-    MAX_LABEL_CHARS, MAX_PAIRING_CODE_FAILED_ATTEMPTS, MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES,
-    MachineSessionSummary as SyncMachineSessionSummary, MachineSummary as SyncMachineSummary,
-    MovePanelAction as SyncMovePanelAction, MoveWorkspaceAction as SyncMoveWorkspaceAction,
-    NodeSummary as SyncNodeSummary, OpenMachinePanelAction as SyncOpenMachinePanelAction, PAIRING_CODE_ALPHABET,
-    PanelFileChunk as SyncPanelFileChunk, PanelFileChunkAck as SyncPanelFileChunkAck,
-    PanelFileOutcome as SyncPanelFileOutcome, PanelFileRequest as SyncPanelFileRequest, PanelKind as SyncPanelKind,
-    PanelMirrorState as SyncPanelMirrorState, PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary,
-    PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision, RenamePanelAction as SyncRenamePanelAction,
+    MAX_DEVICE_ACTION_TTL_MS, MAX_LABEL_CHARS, MAX_PAIRING_CODE_FAILED_ATTEMPTS, MAX_PANEL_FILE_BYTES,
+    MAX_PANEL_FILE_CHUNK_BYTES, MachineSessionSummary as SyncMachineSessionSummary,
+    MachineSummary as SyncMachineSummary, MovePanelAction as SyncMovePanelAction,
+    MoveWorkspaceAction as SyncMoveWorkspaceAction, NodeSummary as SyncNodeSummary,
+    OpenMachinePanelAction as SyncOpenMachinePanelAction, PAIRING_CODE_ALPHABET, PanelFileChunk as SyncPanelFileChunk,
+    PanelFileChunkAck as SyncPanelFileChunkAck, PanelFileOutcome as SyncPanelFileOutcome,
+    PanelFileRequest as SyncPanelFileRequest, PanelKind as SyncPanelKind, PanelMirrorState as SyncPanelMirrorState,
+    PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary, PromptAction as SyncPromptAction,
+    PromptDecision as SyncPromptDecision, RenamePanelAction as SyncRenamePanelAction,
     RenameWorkspaceAction as SyncRenameWorkspaceAction, RetentionPolicy as SyncRetentionPolicy,
     SHORT_PAIRING_CODE_CHARS, ScrollbackPageResponse as SyncScrollbackPage, WorkspaceSummary as SyncWorkspaceSummary,
     decode_short_pairing_code, detect_allowed_panel_file_media_type, encode_short_pairing_code,
@@ -381,6 +391,7 @@ pub struct SyncPanelRegistration {
     pub active_prompt: Option<SyncActivePrompt>,
     pub terminal: Option<SyncTerminalHandle>,
     pub browser: Option<SyncBrowserHandle>,
+    pub device: Option<SyncDeviceHandle>,
 }
 
 impl SyncPanelRegistration {
@@ -394,6 +405,7 @@ impl SyncPanelRegistration {
             active_prompt: None,
             terminal,
             browser: None,
+            device: None,
         }
     }
 
@@ -402,6 +414,14 @@ impl SyncPanelRegistration {
         let mut reg = Self::new(id, ws, name, SyncPanelKind::Browser, None);
         reg.summary.browser_meta = Some(meta);
         reg.browser = Some(browser);
+        reg
+    }
+
+    #[must_use]
+    pub fn new_device(id: &str, ws: &str, name: &str, meta: SyncDevicePanelMeta, device: SyncDeviceHandle) -> Self {
+        let mut reg = Self::new(id, ws, name, SyncPanelKind::Device, None);
+        reg.summary.device_meta = Some(meta);
+        reg.device = Some(device);
         reg
     }
 }
@@ -641,6 +661,7 @@ pub(crate) fn connect_node_ws(cfg: &SyncPublisherConfig, known: &str) -> PubResu
         CAPABILITY_BOARD_ACTIONS_V1.into(),
         CAPABILITY_BROWSER_FRAMES_V1.into(),
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
+        CAPABILITY_DEVICE_FRAMES_V1.into(),
         CAPABILITY_PANEL_FILE_FETCH_V1.into(),
     ];
     send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
@@ -710,6 +731,7 @@ pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, out: &
         CAPABILITY_BOARD_ACTIONS_V1.into(),
         CAPABILITY_BROWSER_FRAMES_V1.into(),
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
+        CAPABILITY_DEVICE_FRAMES_V1.into(),
         CAPABILITY_PANEL_FILE_FETCH_V1.into(),
     ];
     send_payload(&mut ws, EnvelopePayload::Hello(h))?;

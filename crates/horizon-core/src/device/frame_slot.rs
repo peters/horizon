@@ -11,6 +11,22 @@ pub type DeviceFrameReader = Arc<dyn Fn() -> Option<DeviceFrame> + Send + Sync>;
 /// Off-UI-thread liveness probe for an attached device session.
 pub type DeviceLiveFn = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// Off-UI-thread VNC input command forwarded to an active local device session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeviceInputCommand {
+    /// Absolute framebuffer pointer position `(x, y)` and RFB button bitmask.
+    Pointer { x: u16, y: u16, button_mask: u8 },
+    /// Scroll wheel step deltas at framebuffer position `(x, y)`.
+    Scroll { x: u16, y: u16, delta_x: i32, delta_y: i32 },
+    /// X11 keysym press or release.
+    Key { keysym: u32, down: bool },
+    /// UTF-8 text injection.
+    Text(String),
+}
+
+/// Off-UI-thread input sink registered by an active local device session.
+pub type DeviceInputDispatcher = Arc<dyn Fn(DeviceInputCommand) -> bool + Send + Sync>;
+
 /// A single validated tightly packed `RGBA8` device desktop frame (top-down).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceFrame {
@@ -168,6 +184,10 @@ impl DeviceFrameSlot {
         }
     }
 
+    pub(crate) fn notify_waker(&self) {
+        self.wake();
+    }
+
     fn wake(&self) {
         let waker = self.waker.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if let Some(callback) = waker {
@@ -186,6 +206,7 @@ struct LiveDeviceSource {
 pub struct DeviceSessionBridge {
     frame_slot: Arc<DeviceFrameSlot>,
     live: Mutex<Option<LiveDeviceSource>>,
+    input_dispatcher: Mutex<Option<DeviceInputDispatcher>>,
 }
 
 impl Default for DeviceSessionBridge {
@@ -197,9 +218,15 @@ impl Default for DeviceSessionBridge {
 impl fmt::Debug for DeviceSessionBridge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let has_live_source = self.live.lock().unwrap_or_else(PoisonError::into_inner).is_some();
+        let has_input_dispatcher = self
+            .input_dispatcher
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some();
         f.debug_struct("DeviceSessionBridge")
             .field("frame_slot", &self.frame_slot)
             .field("has_live_source", &has_live_source)
+            .field("has_input_dispatcher", &has_input_dispatcher)
             .finish()
     }
 }
@@ -210,6 +237,7 @@ impl DeviceSessionBridge {
         Self {
             frame_slot: Arc::new(DeviceFrameSlot::new()),
             live: Mutex::new(None),
+            input_dispatcher: Mutex::new(None),
         }
     }
 
@@ -218,9 +246,26 @@ impl DeviceSessionBridge {
         *self.live.lock().unwrap_or_else(PoisonError::into_inner) = Some(LiveDeviceSource { reader, live_check });
     }
 
-    /// Detach any attached live session source.
+    /// Detach any attached live session source and input dispatcher.
     pub fn detach_live_source(&self) {
         *self.live.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        *self.input_dispatcher.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Register or clear an off-UI-thread VNC input dispatcher for an active local session.
+    pub fn set_input_dispatcher(&self, dispatcher: Option<DeviceInputDispatcher>) {
+        *self.input_dispatcher.lock().unwrap_or_else(PoisonError::into_inner) = dispatcher;
+    }
+
+    /// Forward an input command to the attached local session dispatcher, if any.
+    #[must_use]
+    pub fn dispatch_input(&self, command: DeviceInputCommand) -> bool {
+        let dispatcher = self
+            .input_dispatcher
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        dispatcher.is_some_and(|send| send(command))
     }
 
     /// Read the latest frame from the attached live source, or fall back to [`DeviceFrameSlot`].
@@ -265,7 +310,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-    use super::{DeviceFrame, DeviceFrameSlot, DeviceSessionBridge};
+    use super::{DeviceFrame, DeviceFrameSlot, DeviceInputCommand, DeviceSessionBridge};
 
     #[test]
     fn device_frame_validates_dimensions_and_rgba_length() {
@@ -397,5 +442,27 @@ mod tests {
         bridge.frame_slot().clear();
         assert!(!bridge.is_live());
         assert!(bridge.latest_frame().is_none());
+    }
+
+    #[test]
+    fn session_bridge_dispatches_input_and_clears_dispatcher_on_detach() {
+        let bridge = DeviceSessionBridge::new();
+        let cmd = DeviceInputCommand::Key {
+            keysym: 0x0061,
+            down: true,
+        };
+        assert!(!bridge.dispatch_input(cmd.clone()));
+
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_cb = Arc::clone(&seen);
+        bridge.set_input_dispatcher(Some(Arc::new(move |ev| {
+            seen_cb.lock().expect("lock").push(ev);
+            true
+        })));
+        assert!(bridge.dispatch_input(cmd.clone()));
+        assert_eq!(seen.lock().expect("lock").as_slice(), std::slice::from_ref(&cmd));
+
+        bridge.detach_live_source();
+        assert!(!bridge.dispatch_input(cmd));
     }
 }

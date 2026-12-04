@@ -137,8 +137,11 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   retain an execution reference independently of visual workspace membership;
   creation restores an inert transcript and restart refuses local task fallback.
 - `device.rs` owns `DeviceViewTarget`, `DeviceInput`, and `DevicePanelState`.
-  `device/frame_slot.rs` owns `DeviceFrame`, `DeviceFrameSlot`, and
-  `DeviceSessionBridge` for VNC frame reads and liveness checks off the UI thread.
+  `device/frame_slot.rs` owns `DeviceFrame`, `DeviceFrameSlot`,
+  `DeviceInputCommand`, and `DeviceSessionBridge` for VNC frame reads,
+  liveness checks, and input dispatch off the UI thread.
+  `device/sync_mirror.rs` owns `SyncDeviceMirrorHandle` and the read-only-by-default
+  Sync v2 mirror bridge on `DevicePanelState`.
 - `terminal.rs` should keep the terminal types and shared imports; lifecycle,
   event handling, resize policy, selection logic, and content helpers belong in
   `terminal/` leaf modules. `terminal/content.rs` maps a viewport cell to a grid
@@ -223,6 +226,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `FrameSlot`, `BrowserAction`/`BrowserCommand` conversion, and strict
   `match_local_browser_host_ref` matching, while `browser/sync_mirror.rs`
   bridges `BrowserPanelState` to Sync v2 mirrors and publisher action channels.
+  `sync/device.rs` owns `SyncDeviceHandle`, `DeviceFrameExporter`,
+  header-checked `decode_device_frame_rgb`, `dispatch_device_action`, and
+  `DeviceWatchTarget` clamping for on-demand VNC device frame sync.
   `sync/pairing_link.rs` owns `PairingLink` and `parse_pairing_input` for
   `horizon://pair` links and short pairing codes.
   `sync/publisher.rs` owns hub-watermark scrollback export, `store_id`

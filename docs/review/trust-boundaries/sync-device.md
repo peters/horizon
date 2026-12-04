@@ -1,14 +1,15 @@
 ---
-applyTo: "crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs"
+applyTo: "crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/device/sync_mirror.rs"
 ---
 
 # Trust boundary of synced VNC device panels
 
 The Sync v2 device frame path streams native VNC panel frames and interactive
 actions between a home node, a sync hub, and paired away devices. The wire
-validators live in `crates/horizon-sync-protocol/src/device.rs`, and the
-hub relay lives in `crates/horizon-hub/src/device.rs`. Follow-up publisher
-and mirror modules will extend `applyTo` as each file lands.
+validators live in `crates/horizon-sync-protocol/src/device.rs`, the hub relay
+lives in `crates/horizon-hub/src/device.rs`, the off-UI-thread exporter and
+decoder live in `crates/horizon-core/src/sync/device.rs`, and the mirrored
+panel handle lives in `crates/horizon-core/src/device/sync_mirror.rs`.
 The module boundary notes live in `docs/architecture/maintainability.md`.
 
 ## Untrusted: device frames, watch demands, desktop names, and device actions
@@ -45,7 +46,19 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
   `encoded_width <= framebuffer_width`, `encoded_height <= framebuffer_height`,
   non-empty `data` up to `MAX_DEVICE_FRAME_BYTES` (`524_288` bytes),
   `DeviceFrameFormat::Jpeg`, and JPEG magic bytes (`FF D8 FF`).
-- **Interactive actions require `DeviceRole::Full` and short TTLs.**
+- **Off-UI-thread export and header-checked decode enforce caps and zero disk writes.**
+  In `crates/horizon-core/src/sync/device.rs`, `DeviceFrameExporter` reads
+  `DeviceSessionBridge::latest_frame` only on `horizon-sync-pub` while
+  `active_watchers > 0`. It skips unchanged frames by sequence, dimensions, and
+  64-bit FNV-1a hash, downscales proportionally without upscaling, and steps
+  down JPEG quality (and resolution if needed) to stay within
+  `MAX_DEVICE_FRAME_BYTES` (`524_288` bytes). On `horizon-sync-sub`,
+  `decode_device_frame_rgb` parses the JPEG header before allocating pixel
+  memory, checks header dimensions against `3_840` by `2_160`,
+  `MAX_DEVICE_PIXELS` (`8_294_400`), and wire `encoded_width` and
+  `encoded_height`, and writes decoded pixels only into RAM-only
+  `DeviceFrameSlot` with zero SQLite writes.
+- **Interactive actions require `DeviceRole::Full`, short TTLs, and explicit opt-in.**
   `authorize_input_for_role` and `evaluate_node_input` refuse
   `ClientInputPayload::DeviceAction` from `DeviceRole::ViewAndApprove` and
   `DeviceRole::Unspecified` with `InputOutcome::RoleDenied`.
@@ -54,7 +67,14 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
   `sanitize_device_action` requires finite `[0.0, 1.0]` normalized pointer and
   scroll coordinates, `button_mask <= 0xFF`, non-zero scroll deltas within
   `[-32, 32]`, non-zero X11 `keysym`, and non-empty `text` up to `4_096` bytes
-  with no NUL byte. Mirrored device panels stay view-only by default.
+  with no NUL byte. In `crates/horizon-core/src/device/sync_mirror.rs`,
+  `SyncDeviceMirrorHandle` starts with `interactive_enabled = false`, blocks
+  input until a `Full`-role viewer enables it on a non-`view_only` panel, and
+  resets `interactive_enabled` to `false` if remote `DevicePanelMeta` sets
+  `view_only = true`. On the home node, `dispatch_device_action` rejects
+  actions with `InputOutcome::RoleDenied` whenever `SyncDeviceHandle::is_view_only`
+  is `true`, and `DeviceSessionBridge::detach_live_source` clears any
+  registered input dispatcher.
 
 ## What the guarantees do not cover
 

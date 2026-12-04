@@ -1,6 +1,7 @@
 mod frame_slot;
+mod sync_mirror;
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use crate::browser::manifest::device::DeviceIdentity;
@@ -8,8 +9,11 @@ use crate::ssh::SshConnection;
 use crate::{Error, Result};
 
 pub use frame_slot::{
-    DeviceEventWaker, DeviceFrame, DeviceFrameReader, DeviceFrameSlot, DeviceLiveFn, DeviceSessionBridge,
+    DeviceEventWaker, DeviceFrame, DeviceFrameReader, DeviceFrameSlot, DeviceInputCommand, DeviceInputDispatcher,
+    DeviceLiveFn, DeviceSessionBridge,
 };
+pub(crate) use sync_mirror::WeakDeviceMirrorHandle;
+pub use sync_mirror::{SyncDeviceActionSink, SyncDeviceMirrorHandle};
 
 /// An explicit local VNC endpoint; connecting and rendering belong to the UI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +42,12 @@ impl DeviceViewTarget {
     pub const fn address(self) -> SocketAddr {
         self.address
     }
+
+    pub(crate) const fn mirror_placeholder() -> Self {
+        Self {
+            address: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 1),
+        }
+    }
 }
 
 /// What the VNC server of a desktop does with a viewer's pointer and keyboard events.
@@ -64,6 +74,8 @@ pub struct DevicePanelState {
     pub ssh_tunnel: Option<SshConnection>,
     /// Off-UI-thread bridge exposing latest frames and liveness for Sync v2.
     bridge: Arc<DeviceSessionBridge>,
+    /// Present only for remote Sync v2 device mirrors backed by `DeviceFrame`s.
+    sync_mirror: Option<SyncDeviceMirrorHandle>,
 }
 
 impl DevicePanelState {
@@ -79,6 +91,7 @@ impl DevicePanelState {
             connect_on_start: false,
             ssh_tunnel: None,
             bridge: Arc::new(DeviceSessionBridge::new()),
+            sync_mirror: None,
         }
     }
 
