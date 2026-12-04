@@ -199,6 +199,7 @@ fn assert_extra_skills_installed(skills_dir: &Path) {
         SYNC_SKILL_FILES[0].content
     );
     assert!(skills_dir.join("horizon-sync/references/cloud-home.md").is_file());
+    assert!(skills_dir.join("horizon-sync/references/move-home.md").is_file());
 }
 
 #[cfg(unix)]

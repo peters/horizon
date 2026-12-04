@@ -161,6 +161,13 @@ const CLAUDE_PLUGIN_FILES: &[EmbeddedFile] = &[
             "/assets/plugins/claude-code/skills/horizon-sync/references/cloud-home.md"
         )),
     },
+    EmbeddedFile {
+        relative_path: "skills/horizon-sync/references/move-home.md",
+        content: include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/claude-code/skills/horizon-sync/references/move-home.md"
+        )),
+    },
 ];
 
 const BROWSER_SKILL_FILES: &[EmbeddedFile] = &[EmbeddedFile {
@@ -1270,6 +1277,10 @@ mod tests {
             SYNC_SKILL_FILES[1].content,
         );
         assert_installed_skill(
+            &user_home.join(".codex/skills/horizon-sync/references/move-home.md"),
+            SYNC_SKILL_FILES[2].content,
+        );
+        assert_installed_skill(
             &user_home.join(".grok/skills/horizon-sync/SKILL.md"),
             SYNC_SKILL_FILES[0].content,
         );
@@ -1280,6 +1291,10 @@ mod tests {
         assert_installed_skill(
             &user_home.join(".gemini/config/skills/horizon-sync/references/cloud-home.md"),
             SYNC_SKILL_FILES[1].content,
+        );
+        assert_installed_skill(
+            &user_home.join(".gemini/config/skills/horizon-sync/references/move-home.md"),
+            SYNC_SKILL_FILES[2].content,
         );
         assert!(
             horizon_home
