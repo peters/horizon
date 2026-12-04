@@ -5,6 +5,7 @@ mod controls;
 mod details;
 mod host;
 mod keys;
+mod mirror;
 mod observation;
 mod picture;
 mod recording;
@@ -79,6 +80,14 @@ pub(crate) struct DeviceUiState {
     /// Where the pointer last was, in global coordinates, carried across
     /// frames so each wheel event is routed by the position it happened at.
     pointer_global: Option<egui::Pos2>,
+    /// Sequence number of the last uploaded mirrored frame from `DeviceFrameSlot`.
+    mirror_frame_seq: u64,
+    /// Pointer button mask currently held on a synced mirror panel.
+    mirror_buttons: u8,
+    /// Last normalized pointer position sent to a synced mirror panel.
+    mirror_last_norm: Option<[f32; 2]>,
+    /// Accumulated wheel points awaiting whole scroll notches on a synced mirror.
+    mirror_scroll_rem: [f32; 2],
 }
 
 /// RAII guard that detaches a live VNC source from [`DeviceSessionBridge`] on drop.
@@ -169,6 +178,19 @@ impl DeviceUiState {
 
     pub(crate) fn was_rendered(&self) -> bool {
         self.rendered
+    }
+
+    pub(crate) fn sync_framebuffer_size(&self) -> Option<(u32, u32)> {
+        let [width, height] = self.desktop.or(self.server.desktop_size)?;
+        Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?))
+    }
+
+    pub(crate) fn sync_connected(&self) -> bool {
+        matches!(self.status, Status::Connected)
+    }
+
+    pub(crate) fn sync_desktop_name(&self) -> Option<&str> {
+        self.server.name.as_deref()
     }
 
     /// The last completed, non-discarded pass of this viewer's own viewport
@@ -271,6 +293,10 @@ impl DeviceUiState {
 
     pub(crate) fn show(&mut self, ui: &mut Ui, device: &DevicePanelState, interactive: bool) {
         self.rendered = true;
+        if let Some(mirror) = device.sync_mirror() {
+            self.show_sync_mirror(ui, device, mirror, interactive);
+            return;
+        }
         let zoom_layer = (ui.ctx().viewport_id(), ui.layer_id().id);
         if self.zoom_layer.is_some_and(|layer| layer != zoom_layer) {
             self.pending_scroll = None;
@@ -590,8 +616,10 @@ impl DeviceUiState {
     fn attach_session(&mut self, device: &DevicePanelState, session: Session) {
         self.detach_bridge();
         let (reader, live_check) = session.bridge_hooks();
+        let dispatcher = (device.input != DeviceInput::ViewOnly).then(|| session.input_dispatcher());
         let bridge = device.bridge();
         bridge.attach_live_source(reader, live_check);
+        bridge.set_input_dispatcher(dispatcher);
         self.bridge = Some(BridgeGuard(Arc::downgrade(bridge)));
         self.session = Some(session);
     }

@@ -180,6 +180,7 @@ impl HorizonApp {
                     )
                         .hash(&mut h);
                 }
+                self.hash_device_panel_meta(p, &mut h);
                 let owner = self.resolve_sync_owner_panel(p, &panel_by_id, &live_ws_ids);
                 owner.map(|(_, local_id)| local_id).hash(&mut h);
                 panel_slots.push((p.id, p_sort, owner.map(|(oid, _)| oid)));
@@ -191,6 +192,25 @@ impl HorizonApp {
             });
         }
         (h.finish(), planned)
+    }
+
+    fn hash_device_panel_meta(&self, panel: &Panel, h: &mut DefaultHasher) {
+        let Some(dev) = panel.device() else {
+            return;
+        };
+        let ui_state = self.panel_render_caches.device_ui_state.get(&panel.id);
+        let fb = ui_state.and_then(crate::device_widget::DeviceUiState::sync_framebuffer_size);
+        let connected = ui_state.is_some_and(crate::device_widget::DeviceUiState::sync_connected);
+        let desktop_name = ui_state.and_then(crate::device_widget::DeviceUiState::sync_desktop_name);
+        let meta = dev.sync_device_meta(fb, connected, desktop_name);
+        (
+            meta.framebuffer_width,
+            meta.framebuffer_height,
+            meta.connected,
+            meta.desktop_name.as_str(),
+            meta.view_only,
+        )
+            .hash(h);
     }
 
     pub(in crate::app) fn next_sync_catalog(&mut self) -> Option<SyncNodeCatalog> {
@@ -261,8 +281,11 @@ impl HorizonApp {
                     next_published_owners.insert(pid, (owner_id.clone(), updated_at_ms));
                     (owner_id.as_str(), updated_at_ms)
                 });
+                let device_ui = self.panel_render_caches.device_ui_state.get(&pid);
                 let p = &mut self.board.panels[idx];
-                panels.push(build_sync_panel_registration(p, ws_id, sort_order, att_info, owner));
+                panels.push(build_sync_panel_registration(
+                    p, ws_id, sort_order, att_info, owner, device_ui,
+                ));
             }
         }
         self.sync.published_owners = next_published_owners;
@@ -285,6 +308,7 @@ fn build_sync_panel_registration(
         Option<horizon_core::agent_work::BlockedCause>,
     ),
     owner: Option<(&str, u64)>,
+    device_ui: Option<&crate::device_widget::DeviceUiState>,
 ) -> SyncPanelRegistration {
     let title = p.display_title().into_owned();
     let exited = p.child_exited();
@@ -294,6 +318,13 @@ fn build_sync_panel_registration(
         let meta = br.sync_browser_meta();
         let handle = br.sync_handle();
         SyncPanelRegistration::new_browser(&p.local_id, ws_id, &title, meta, handle)
+    } else if let Some(dev) = p.device() {
+        let fb = device_ui.and_then(crate::device_widget::DeviceUiState::sync_framebuffer_size);
+        let connected = device_ui.is_some_and(crate::device_widget::DeviceUiState::sync_connected);
+        let desktop_name = device_ui.and_then(crate::device_widget::DeviceUiState::sync_desktop_name);
+        let meta = dev.sync_device_meta(fb, connected, desktop_name);
+        let handle = dev.sync_handle();
+        SyncPanelRegistration::new_device(&p.local_id, ws_id, &title, meta, handle)
     } else {
         let kind = Config::to_sync_panel_kind(p.kind);
         let th = p.terminal().map(horizon_core::Terminal::sync_handle);

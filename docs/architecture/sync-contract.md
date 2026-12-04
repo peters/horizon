@@ -59,6 +59,8 @@ The statuses below are from `main` at `db47380bf` and this change, 2026-12-04.
 | `AWAY-*` | A task of [the Device Sync away screens procedure](../testing/procedures/sync-away-screens.md). |
 | `SETUP-nn` | A task of [the Device Sync guided setup procedure](../testing/procedures/device-sync-setup.md). |
 | `PFILE-nn` | A task of [the panel file fetch procedure](../testing/procedures/sync-panel-file-fetch.md). |
+| `SYNC-UI-nn` | A task of [the Sync v2 UI procedure](../testing/procedures/sync-ui-v2.md). |
+| `QUAL-nn` | A task of [the Sync v2 qualification procedure](../testing/procedures/sync-v2-qualification.md). |
 | Real | A comparison of a real home board with the catalog that the hub serves. |
 | Setup | Seen one time while the test setup was made. No repeatable check exists. |
 | None | No check exists. The change that builds the function adds one. |
@@ -171,6 +173,14 @@ The new rows use the candidate based on `6c5f140fe`. The test procedure uses a h
 |---|---|---|---|
 | SYNC-59 | An away device with Full access uploads one image or PDF of up to 20 MiB to a local panel. The home acknowledges each chunk through the hub. The home returns a generated path only after it saves the complete file in the private panel folder. | [PFILE-06](../testing/procedures/sync-panel-file-fetch.md) | Pass |
 | SYNC-60 | A negotiated preview reads a supported file named in the panel output under its working folder or private upload folder. The home refuses other folders and another panel's uploads. The file setting applies to both operations. | [PFILE-06](../testing/procedures/sync-panel-file-fetch.md) | Pass |
+
+### Device panels
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| SYNC-61 | A home VNC device panel mirrors its live desktop frames on demand to a paired away device without exposing VNC credentials, host addresses or SSH targets, and falls back to a placeholder when the hub does not advertise `device-frames-v1`. | [`SYNC-UI-17`](../testing/procedures/sync-ui-v2.md), [`QUAL-02`](../testing/procedures/sync-v2-qualification.md) | Pass |
+| SYNC-62 | A mirrored VNC device panel sends zero watch targets when off-screen, writes zero frame bytes to hub or subscriber SQLite stores, and stays out of terminal `SetSubscription` slots. | [`SYNC-UI-17`](../testing/procedures/sync-ui-v2.md), [`QUAL-02`](../testing/procedures/sync-v2-qualification.md) | Pass |
+| SYNC-63 | A mirrored VNC device panel opens in **View only** mode by default, enables **Interact** only for a **Full access** viewer when the home panel is not read-only, and forwards pointer, scroll, key and text input only while **Interact** is on. | [`SYNC-UI-17`](../testing/procedures/sync-ui-v2.md) | Pass |
 
 ## Out of scope
 

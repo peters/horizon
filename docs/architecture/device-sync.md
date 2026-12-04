@@ -118,13 +118,30 @@ An away device and a home can declare `panel-file-transfer-v1` in protocol versi
 
 The home reads `sync.allow_panel_file_fetch` at startup. It checks the setting and the local panel for every upload chunk and preview request. The publisher accepts at most 16 unfinished uploads and 64 MiB of declared upload data. A panel folder holds up to 32 files. The home generates the file names. A preview uses the panel's working folder or its own private upload folder. See [the transfer checks](../testing/procedures/sync-panel-file-fetch.md).
 
+### 9. On-demand RAM-only VNC device mirroring with View only default
+
+A home VNC device panel publishes non-secret `DevicePanelMeta`
+(`framebuffer_width`, `framebuffer_height`, `connected`, `desktop_name`,
+`view_only`) and an off-UI-thread `SyncDeviceHandle` (`SYNC-61`–`SYNC-63`). The
+capability `device-frames-v1` is declared in `Hello` and `Welcome`, so an away
+device falls back to a placeholder on an older hub and upgrades to a live mirror
+when the hub declares `device-frames-v1`. Away devices send quantized
+`DeviceWatch` targets only while the panel is visible (10 FPS / q75 focused,
+4 FPS / q55 unfocused, zero off-screen) and never consume terminal
+`SetSubscription` slots. The hub relays frames on the lower-priority media lane
+with a bounded 32 MiB RAM-only cache and zero SQLite writes. Mirrored device
+panels open in **View only** mode by default; **Interact** is enabled only for a
+**Full access** viewer when the home panel is not read-only, and forwards
+pointer, scroll, key and text actions with a 5 s TTL only while **Interact** is
+on.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
   status `Pass` in [the sync contract](sync-contract.md).
 - Trust boundaries stay documented and routed in `docs/review/trust-boundaries/`
   (`sync-protocol.md`, `sync-hub.md`, `sync-publisher.md`,
-  `sync-subscriber.md`).
+  `sync-subscriber.md`, `sync-device.md`).
 - Automated tests alone are not sufficient when transport, discovery, terminal
   rendering, UI screens, or OS user services change; isolated desktop and
   cross-machine checks below are mandatory.

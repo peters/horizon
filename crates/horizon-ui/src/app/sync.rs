@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::sync::{
-    SyncBoardSummary, SyncBrowserWatchTarget, SyncConnectionFailure, SyncDeviceRole, SyncHomeService,
-    SyncMachineSummary, SyncMode, SyncPanelRef, SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth,
-    SyncSubscriberConfig,
+    SyncBoardSummary, SyncBrowserWatchTarget, SyncConnectionFailure, SyncDeviceRole, SyncDeviceWatchTarget,
+    SyncHomeService, SyncMachineSummary, SyncMode, SyncPanelRef, SyncPublisher, SyncPublisherConfig, SyncSubscriber,
+    SyncSubscriberAuth, SyncSubscriberConfig,
 };
 use horizon_core::{Board, Config, PanelId, SyncConfig, WorkspaceId};
 use zeroize::Zeroizing;
@@ -98,6 +98,7 @@ pub(super) struct SyncController {
     board_mode: BoardModeState,
     visible: Vec<SyncPanelRef>,
     browser_watches: Vec<SyncBrowserWatchTarget>,
+    device_watches: Vec<SyncDeviceWatchTarget>,
     inputs: (Option<String>, HashSet<u64>),
     notice: Option<(String, Instant)>,
     status_error: Option<String>,
@@ -244,7 +245,7 @@ impl SyncController {
         (self.cfg_gen.1, self.flags[2], self.cursors.1) = (Some(cfg.sync.fingerprint()), false, None);
         self.fallback_pub_dispatched = false;
         self.pending_identity_persist = None;
-        (self.dismissed, self.visible, self.browser_watches) = Default::default();
+        (self.dismissed, self.visible, self.browser_watches, self.device_watches) = Default::default();
         self.dismissed_hydrated = false;
         actions::release_away_fit_leases_with_sub(self.pub_sub.1.as_ref(), &mut self.away_fitted_panels);
         self.had_live_remote_session = false;
@@ -286,8 +287,16 @@ impl SyncController {
 
     pub(super) fn clear_mirrors(&mut self, board: &mut Board) {
         actions::release_away_fit_leases_with_sub(self.pub_sub.1.as_ref(), &mut self.away_fitted_panels);
-        for &(pid, _, _) in self.panels.values() {
-            board.close_panel(pid);
+        for ((nid, pid), &(panel_id, _, _)) in &self.panels {
+            if let Some(sub) = &self.pub_sub.1
+                && let Some(mirror) = board
+                    .panel(panel_id)
+                    .and_then(horizon_core::Panel::device)
+                    .and_then(horizon_core::DevicePanelState::sync_mirror)
+            {
+                sub.unregister_device_mirror(nid, pid, mirror);
+            }
+            board.close_panel(panel_id);
         }
         let _ = reconcile::prune_all_remote_workspaces(&mut self.ws_map, &mut self.ws_owners, board);
         let had_remote = !self.remote_state.is_empty();
@@ -298,6 +307,7 @@ impl SyncController {
             self.prompt_replies,
             self.visible,
             self.browser_watches,
+            self.device_watches,
         ) = Default::default();
         self.remote_owner_link_count = 0;
         self.owner_links.clear();
@@ -731,7 +741,12 @@ impl HorizonApp {
             .into_iter()
             .collect();
         self.sync.dismissed_hydrated = self.sync.pub_sub.1.is_some();
-        (self.sync.visible, self.sync.browser_watches, self.sync.cursors.2) = Default::default();
+        (
+            self.sync.visible,
+            self.sync.browser_watches,
+            self.sync.device_watches,
+            self.sync.cursors.2,
+        ) = Default::default();
     }
 
     pub(super) fn retry_sync_connection(&mut self, ctx: &Context) {
