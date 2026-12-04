@@ -13,10 +13,11 @@ use std::time::{Duration, Instant};
 use horizon_core::browser::{BrowserPanelState, FrameSlot};
 use horizon_core::sync::{
     SyncAttention, SyncBrowserFrameFormat, SyncBrowserHandle, SyncBrowserPanelMeta, SyncBrowserWatchTarget,
-    SyncInputRecord, SyncNodeCatalog, SyncPanelKind, SyncPanelRegistration, SyncPublisher, SyncPublisherConfig,
-    SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
+    SyncDeviceFrameFormat, SyncDeviceHandle, SyncDevicePanelMeta, SyncDeviceWatchTarget, SyncInputRecord,
+    SyncNodeCatalog, SyncPanelKind, SyncPanelRegistration, SyncPublisher, SyncPublisherConfig, SyncSubscriber,
+    SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
 };
-use horizon_core::{Terminal, TerminalSpawnOptions};
+use horizon_core::{DeviceFrameSlot, DevicePanelState, DeviceSessionBridge, Terminal, TerminalSpawnOptions};
 use horizon_hub::{HubConfig, HubHandle, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
     ClientInputPayload, DeviceRole, InputOutcome, PanelMirrorState, PanelRef, RetentionPolicy,
@@ -655,6 +656,184 @@ fn browser_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     stop_feeder.store(true, Ordering::Release);
     let _ = feeder.join();
     sub.set_browser_watches(Vec::new());
+    pty_a.write_input(b"exit\n");
+    assert!(sub.shutdown(ms(2_000)) && pub_a.shutdown(ms(2_000)));
+    assert!(pty_a.shutdown_with_timeout(ms(2_000)));
+}
+
+fn solid_rgba(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
+    let pixels = (width as usize) * (height as usize);
+    let mut rgba = Vec::with_capacity(pixels * 4);
+    for _ in 0..pixels {
+        rgba.extend_from_slice(&color);
+    }
+    rgba
+}
+
+fn device_slot_seq(slot: &DeviceFrameSlot) -> u64 {
+    slot.latest().map_or(0, |f| f.seq)
+}
+
+fn spawn_pty_and_device_node(
+    addr: SocketAddr,
+    tok: &str,
+    nid: &str,
+) -> (SyncPublisher, Terminal, Arc<DeviceSessionBridge>) {
+    let sh = format!("stty -echo; printf 'BOOT-{nid}\\n'; while IFS= read -r c; do eval \"$c\"; done");
+    let term = Terminal::spawn(TerminalSpawnOptions {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), sh],
+        cwd: None,
+        rows: 12,
+        cols: 72,
+        cell_width: 8,
+        cell_height: 16,
+        scrollback_limit: 400,
+        window_id: 11,
+        replay_bytes: Vec::new(),
+        env: HashMap::new(),
+        kitty_keyboard: false,
+    })
+    .expect("spawn pty");
+    let (dev, wid) = (format!("dev-{nid}"), format!("ws-{nid}"));
+    let mut cfg = SyncPublisherConfig::new(&format!("ws://{addr}/sync"), tok, &dev, nid, nid);
+    (cfg.ping_interval, cfg.silence_timeout, cfg.poll_interval) = (ms(400), ms(8_000), ms(15));
+    (cfg.reconnect_min, cfg.reconnect_max) = (ms(35), ms(110));
+    let pub_h = SyncPublisher::start(cfg).expect("start publisher");
+    let mut ws = SyncWorkspaceSummary::default();
+    (ws.workspace_id, ws.name, ws.cwd) = (wid.clone(), nid.into(), "/tmp".into());
+    let mut pty_reg = SyncPanelRegistration::new("pa-1", &wid, "pa-1", SyncPanelKind::Shell, Some(term.sync_handle()));
+    pty_reg.summary.attention = SyncAttention::Working as i32;
+    let bridge = Arc::new(DeviceSessionBridge::new());
+    let dev_handle = SyncDeviceHandle::new(Arc::clone(&bridge), false);
+    let dev_reg = SyncPanelRegistration::new_device(
+        "dev-1",
+        &wid,
+        "Lab VNC",
+        SyncDevicePanelMeta {
+            framebuffer_width: 320,
+            framebuffer_height: 180,
+            connected: true,
+            desktop_name: "Lab VNC".into(),
+            view_only: false,
+        },
+        dev_handle,
+    );
+    pub_h.set_catalog(SyncNodeCatalog {
+        workspaces: vec![ws],
+        panels: vec![pty_reg, dev_reg],
+        machines: Vec::new(),
+    });
+    (pub_h, term, bridge)
+}
+
+fn start_synthetic_device_feeder(bridge: Arc<DeviceSessionBridge>) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
+    let stop_feeder = Arc::new(AtomicBool::new(false));
+    let feeder_stop = Arc::clone(&stop_feeder);
+    let handle = std::thread::spawn(move || {
+        let mut seq = 1u64;
+        while !feeder_stop.load(Ordering::Acquire) {
+            let step = (seq & 0xFF) as u8;
+            let color = [
+                step.wrapping_mul(29),
+                110,
+                220u8.wrapping_sub(step.wrapping_mul(17)),
+                255,
+            ];
+            let _ = bridge.frame_slot().store_rgba(320, 180, solid_rgba(320, 180, color));
+            seq = seq.saturating_add(1);
+            sleep(ms(90));
+        }
+    });
+    (stop_feeder, handle)
+}
+
+#[test]
+fn device_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (hub_db, sub_db) = (tmp.path().join("hub.sqlite"), tmp.path().join("sub-cache.sqlite"));
+    let mut hub_cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), hub_db.clone());
+    (hub_cfg.ping_interval, hub_cfg.silence_timeout, hub_cfg.flush_interval) = (ms(400), ms(8_000), ms(15));
+    hub_cfg.retention = RetentionPolicy::new(500, 131_072);
+    let hub = start_hub(&hub_cfg).expect("start hub");
+
+    let pub_proxy = ImpairedLinkProxy::start(hub.local_addr(), 150, 20, 50, 180);
+    let sub_proxy = ImpairedLinkProxy::start(hub.local_addr(), 150, 20, 50, 180);
+    let (tok_a, _, code) = issue_qualification_creds(&hub);
+
+    let (mut pub_a, mut pty_a, src_bridge) = spawn_pty_and_device_node(pub_proxy.addr, &tok_a, "node-a");
+    let mut sub = start_subscriber(sub_proxy.addr, &code, &sub_db);
+    let mut mir_a = attach_mirror(&sub, "node-a", "pa-1");
+    let (dev_mirror, dev_handle) = DevicePanelState::synced_mirror(None, DeviceRole::Full);
+    let mirror_slot = Arc::clone(dev_mirror.bridge().frame_slot());
+    sub.register_device_mirror("node-a", "dev-1", &dev_handle);
+    sub.set_visible_panels(vec![pref("node-a", "pa-1")]);
+    sub.set_device_watches(vec![SyncDeviceWatchTarget {
+        node_id: "node-a".into(),
+        panel_id: "dev-1".into(),
+        max_width: 320,
+        max_height: 180,
+        max_fps: 10,
+        quality: 70,
+        preferred_format: SyncDeviceFrameFormat::Jpeg as i32,
+    }]);
+    let (stop_feeder, feeder) = start_synthetic_device_feeder(src_bridge);
+
+    wait_until(ms(6_000), "initial device and pty mirror online over 300ms RTT", || {
+        sub.is_online() && sub.hub_supports_device_frames() && device_slot_seq(&mirror_slot) >= 1
+    });
+    pty_a.write_input(b"i=0;while [ $i -lt 10 ];do printf 'pty-dev-%02d\\n' $i;i=$((i+1));done\n");
+    wait_until(ms(8_000), "steady-state pty + device convergence", || {
+        mirror_ready(&sub, "node-a", "pa-1", &["pty-dev-00", "pty-dev-09"]) && device_slot_seq(&mirror_slot) >= 3
+    });
+
+    sleep(ms(150));
+    let hub_main_before = std::fs::metadata(&hub_db).map_or(0, |m| m.len());
+    let board_rev_before = hub.with_store(|s| s.board_summary().expect("sum").board_rev);
+    let sub_db_before = sqlite_footprint_bytes(&sub_db);
+    let v_before = device_slot_seq(&mirror_slot);
+    wait_until(ms(4_000), "device frames stream without SQLite growth", || {
+        device_slot_seq(&mirror_slot) >= v_before + 5
+    });
+    assert!(hub.device_frame_cache_bytes() > 0);
+    assert_eq!(std::fs::metadata(&hub_db).map_or(0, |m| m.len()), hub_main_before);
+    assert_eq!(
+        hub.with_store(|s| s.board_summary().expect("sum").board_rev),
+        board_rev_before
+    );
+    assert_eq!(sqlite_footprint_bytes(&sub_db), sub_db_before);
+
+    let blackout_t0 = Instant::now();
+    sub_proxy.set_blackout(true);
+    wait_until(ms(3_000), "subscriber offline during blackout", || !sub.is_online());
+    pty_a.write_input(b"i=0;while [ $i -lt 20 ];do printf 'pty-dgap-%02d\\n' $i;i=$((i+1));done\n");
+    for k in 0..4 {
+        mir_a.write_input(format!("printf 'KEY-DEV-%02d\\n' {k}\n").as_bytes());
+    }
+    let rem = ms(5_000).saturating_sub(blackout_t0.elapsed());
+    if !rem.is_zero() {
+        sleep(rem);
+    }
+
+    let v_pre_reconnect = device_slot_seq(&mirror_slot);
+    sub_proxy.ctrl.stall_mod.store(0, Ordering::Relaxed);
+    sub_proxy.set_blackout(false);
+    wait_until(ms(4_000), "subscriber reconnect over 300ms RTT", || sub.is_online());
+    let online_at = Instant::now();
+    wait_until(ms(2_500), "terminal catch-up unaffected by device frames", || {
+        mirror_ready(&sub, "node-a", "pa-1", &["pty-dgap-00", "pty-dgap-19"])
+            && term_count(&mut mir_a, "pty-dgap-19") == 1
+    });
+    assert!(online_at.elapsed() < Duration::from_secs(1));
+    wait_until(ms(6_000), "fresh device frame and offline keystrokes delivered", || {
+        device_slot_seq(&mirror_slot) > v_pre_reconnect
+            && mirror_ready(&sub, "node-a", "pa-1", &["KEY-DEV-00", "KEY-DEV-03"])
+            && term_count(&mut mir_a, "KEY-DEV-03") == 1
+    });
+
+    stop_feeder.store(true, Ordering::Release);
+    let _ = feeder.join();
+    sub.set_device_watches(Vec::new());
     pty_a.write_input(b"exit\n");
     assert!(sub.shutdown(ms(2_000)) && pub_a.shutdown(ms(2_000)));
     assert!(pty_a.shutdown_with_timeout(ms(2_000)));

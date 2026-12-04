@@ -299,6 +299,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   locally while forwarding them on fixed pages that own the gesture.
   `device_widget/` draws the zoom selector, anchors the zoomed image under the
   pointer, and clips VNC input to the visible area (`device_widget/tests/zoom.rs`).
+  `device_widget/mirror.rs` owns away-device rendering from `DeviceFrameSlot`,
+  the default **View only** / **Interact** gate, and normalized input forwarding
+  for Sync v2 device mirrors without starting a local VNC session.
 - `app/bootstrap.rs` constructs the initial application state and configures
   startup-only fonts and install discovery. It does not own per-frame polling,
   provider actions, or remote execution lifetime.

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use appctl_vnc::{Config, Frame, InputEvent, Route, ViewOptions, Wake};
 use egui::{ColorImage, Context, ViewportId};
 use horizon_core::{
-    DeviceFrame, DeviceFrameReader, DeviceLiveFn, DevicePanelState,
+    DeviceFrame, DeviceFrameReader, DeviceInputCommand, DeviceInputDispatcher, DeviceLiveFn, DevicePanelState,
     browser::manifest::device::{DeviceServerDetails, NativeSessionMetadata},
 };
 
@@ -25,7 +25,7 @@ pub(super) struct Updates {
 }
 
 pub(super) struct Session {
-    inner: appctl_vnc::Session,
+    inner: Arc<appctl_vnc::Session>,
     /// The viewport whose pass uploads for this viewer, so a closed detached
     /// window cannot keep its wakes.
     viewport: Arc<Mutex<ViewportId>>,
@@ -79,7 +79,10 @@ impl Session {
             let viewport = *target.lock().unwrap_or_else(PoisonError::into_inner);
             wake_ui(&ctx, wake, viewport);
         })?;
-        Ok(Self { inner, viewport })
+        Ok(Self {
+            inner: Arc::new(inner),
+            viewport,
+        })
     }
 
     fn route_wakes_to(&self, viewport: ViewportId) {
@@ -148,6 +151,22 @@ impl Session {
         (reader, live_check)
     }
 
+    /// Build an off-UI-thread input dispatcher for [`horizon_core::DeviceSessionBridge`].
+    ///
+    /// Holds only a [`Weak`] handle to the worker session so dropping or disconnecting
+    /// the viewer immediately stops remote input without extending session lifetime.
+    pub(super) fn input_dispatcher(&self) -> DeviceInputDispatcher {
+        let weak = Arc::downgrade(&self.inner);
+        Arc::new(move |command| {
+            let Some(session) = weak.upgrade() else {
+                return false;
+            };
+            let events = translate_device_input_command(&command);
+            session.send_input(events);
+            true
+        })
+    }
+
     /// Marks the viewer undrawn and routes its wakes to `viewport`, the pass
     /// that uploads for it. Returns whether an image or status change is waiting.
     pub(super) fn pending_in_background(&self, viewport: ViewportId) -> bool {
@@ -208,7 +227,7 @@ impl Session {
             is_native_metadata,
         );
         let session = Self {
-            inner,
+            inner: Arc::new(inner),
             viewport: Arc::new(Mutex::new(ViewportId::ROOT)),
         };
         (session, input)
@@ -231,6 +250,53 @@ fn frame_to_device_frame(frame: &Frame, seq: u64) -> Option<DeviceFrame> {
     let width = u32::try_from(width).ok()?;
     let height = u32::try_from(height).ok()?;
     DeviceFrame::new(width, height, frame.rgba().to_vec(), seq)
+}
+
+fn translate_device_input_command(command: &DeviceInputCommand) -> Vec<InputEvent> {
+    const BUTTON_SCROLL_UP: u8 = 8;
+    const BUTTON_SCROLL_DOWN: u8 = 16;
+    const BUTTON_SCROLL_LEFT: u8 = 32;
+    const BUTTON_SCROLL_RIGHT: u8 = 64;
+    const MAX_SCROLL_NOTCHES: u32 = 32;
+
+    match command {
+        DeviceInputCommand::Pointer { x, y, button_mask } => vec![InputEvent::Pointer {
+            x: *x,
+            y: *y,
+            buttons: *button_mask,
+        }],
+        DeviceInputCommand::Scroll { x, y, delta_x, delta_y } => {
+            let mut events = Vec::new();
+            for (delta, positive_button, negative_button) in [
+                (*delta_y, BUTTON_SCROLL_UP, BUTTON_SCROLL_DOWN),
+                (*delta_x, BUTTON_SCROLL_LEFT, BUTTON_SCROLL_RIGHT),
+            ] {
+                if delta == 0 {
+                    continue;
+                }
+                let button = if delta > 0 { positive_button } else { negative_button };
+                let notches = delta.unsigned_abs().min(MAX_SCROLL_NOTCHES);
+                for _ in 0..notches {
+                    events.push(InputEvent::Pointer {
+                        x: *x,
+                        y: *y,
+                        buttons: button,
+                    });
+                    events.push(InputEvent::Pointer {
+                        x: *x,
+                        y: *y,
+                        buttons: 0,
+                    });
+                }
+            }
+            events
+        }
+        DeviceInputCommand::Key { keysym, down } => vec![InputEvent::Key {
+            keysym: *keysym,
+            down: *down,
+        }],
+        DeviceInputCommand::Text(text) => appctl_vnc::InputState::text(text),
+    }
 }
 
 /// Bound the untrusted handshake name and flatten its controls for display.
@@ -317,5 +383,55 @@ mod tests {
         assert_eq!(args, connection.stdio_forward_args("127.0.0.1:5901"));
         assert_eq!(host, "lab.example", "the refusal names the host ssh was given");
         assert_eq!(port, None, "an unset port stays with the SSH configuration");
+    }
+
+    #[test]
+    fn input_dispatcher_translates_commands_and_stops_after_session_drop() {
+        let img = ColorImage::filled([4, 4], egui::Color32::BLUE);
+        let (session, mut sent) = Session::pending_frame_with_input(img.clone(), img, ViewOptions::default());
+        let dispatcher = session.input_dispatcher();
+
+        assert!(dispatcher(DeviceInputCommand::Pointer {
+            x: 120,
+            y: 80,
+            button_mask: appctl_vnc::BUTTON_LEFT,
+        }));
+        assert!(dispatcher(DeviceInputCommand::Scroll {
+            x: 120,
+            y: 80,
+            delta_x: -1,
+            delta_y: 2,
+        }));
+        assert!(dispatcher(DeviceInputCommand::Key {
+            keysym: appctl_vnc::input::XK_RETURN,
+            down: true,
+        }));
+        assert!(dispatcher(DeviceInputCommand::Text("a".into())));
+
+        let events = sent.drain();
+        let ptr = |buttons| InputEvent::Pointer { x: 120, y: 80, buttons };
+        let key = |keysym, down| InputEvent::Key { keysym, down };
+        assert_eq!(
+            events,
+            vec![
+                ptr(appctl_vnc::BUTTON_LEFT),
+                // 2 scroll-up notches + 1 scroll-right notch
+                ptr(8),
+                ptr(0),
+                ptr(8),
+                ptr(0),
+                ptr(64),
+                ptr(0),
+                key(appctl_vnc::input::XK_RETURN, true),
+                key(u32::from('a'), true),
+                key(u32::from('a'), false),
+            ]
+        );
+
+        drop(session);
+        assert!(!dispatcher(DeviceInputCommand::Key {
+            keysym: appctl_vnc::input::XK_RETURN,
+            down: false,
+        }));
     }
 }

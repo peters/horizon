@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use horizon_core::browser::BrowserPanelState;
 use horizon_core::sync::{SyncBoardSummary, SyncPanelSummary, SyncWorkspaceSummary};
 use horizon_core::{
-    Board, Config, DEFAULT_PANEL_SIZE, OutputWake, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId, PanelKind,
-    SyncPlaceholderState, WORKSPACE_COLORS, WorkspaceId, WorkspaceLayout,
+    Board, Config, DEFAULT_PANEL_SIZE, DevicePanelState, OutputWake, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent,
+    PanelId, PanelKind, SyncPlaceholderState, WORKSPACE_COLORS, WorkspaceId, WorkspaceLayout,
 };
 
 use super::{PanelKey, SYNC_PANEL_ID_BASE, SyncController};
@@ -300,8 +300,17 @@ impl SyncController {
         let origins = &mut self.origins;
         let away_fit = &mut self.away_fitted_panels;
         let remote_sizes = &mut self.remote_panel_sizes;
+        let sub_opt = self.pub_sub.1.as_ref();
         self.panels.retain(|k, &mut (pid, _, _)| {
             live_panels.contains(k) || {
+                if let Some(sub) = sub_opt
+                    && let Some(mirror) = b
+                        .panel(pid)
+                        .and_then(Panel::device)
+                        .and_then(DevicePanelState::sync_mirror)
+                {
+                    sub.unregister_device_mirror(&k.0, &k.1, mirror);
+                }
                 origins.remove(&pid);
                 away_fit.remove(&pid);
                 remote_sizes.remove(&pid);
@@ -475,7 +484,8 @@ impl SyncController {
                 .flatten();
             let remote_changed = self.upsert_remote_state(pid, ps);
             let panel_changed = update_existing_panel(b, pid, ws_id, target_name, ps, prev_remote_size);
-            return badge_changed || remote_changed || panel_changed;
+            let device_changed = sync_existing_device_mirror(self.pub_sub.1.as_ref(), b, pid, kind, ps);
+            return badge_changed || remote_changed || panel_changed || device_changed;
         }
 
         let Some(sub) = &self.pub_sub.1 else { return false };
@@ -534,6 +544,10 @@ fn build_mirror_content(
             BrowserPanelState::synced_mirror(&ps.panel_id, ps.browser_meta.as_ref(), cfg.sync.device_role());
         sub.attach_browser_mirror(&ps.node_id, &ps.panel_id, &handle);
         PanelContent::Browser(Box::new(state))
+    } else if kind == PanelKind::Device && sub.hub_supports_device_frames() {
+        let (state, handle) = DevicePanelState::synced_mirror(ps.device_meta.as_ref(), sub.role());
+        sub.register_device_mirror(&ps.node_id, &ps.panel_id, &handle);
+        PanelContent::Device(state)
     } else if Config::sync_panel_supports_terminal_mirror(ps.kind) {
         let init_rows = u16::try_from(ps.rows).ok().filter(|&r| r > 0).unwrap_or(24);
         let init_cols = u16::try_from(ps.cols).ok().filter(|&c| c >= 2).unwrap_or(80);
@@ -550,4 +564,36 @@ fn build_mirror_content(
         let label = Config::sync_placeholder_kind_label(ps.kind);
         PanelContent::SyncPlaceholder(SyncPlaceholderState::new(label))
     }
+}
+
+fn sync_existing_device_mirror(
+    sub: Option<&horizon_core::sync::SyncSubscriber>,
+    board: &mut Board,
+    pid: PanelId,
+    kind: PanelKind,
+    ps: &SyncPanelSummary,
+) -> bool {
+    if kind != PanelKind::Device {
+        return false;
+    }
+    let Some(panel) = board.panel_mut(pid) else {
+        return false;
+    };
+    if panel.sync_placeholder().is_some()
+        && let Some(sub) = sub
+        && sub.hub_supports_device_frames()
+    {
+        let (state, handle) = DevicePanelState::synced_mirror(ps.device_meta.as_ref(), sub.role());
+        sub.register_device_mirror(&ps.node_id, &ps.panel_id, &handle);
+        panel.content = PanelContent::Device(state);
+        return true;
+    }
+    if let Some(meta) = &ps.device_meta
+        && let Some(mirror) = panel.device().and_then(DevicePanelState::sync_mirror)
+        && mirror.meta().as_ref() != Some(meta)
+    {
+        mirror.apply_synced_meta(meta.clone());
+        return true;
+    }
+    false
 }

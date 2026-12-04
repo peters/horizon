@@ -287,13 +287,32 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 | 15. Slow & broken networks | Netem `300 ms` / `2%` / `5 s` | `SYNC-UI-15`, `sync-v2-qualification.md` | `horizon-core/tests/sync_netem_qualification.rs` |
 | 16. Revoke & unpair cleanup | `SYNC-36`, `SYNC-40` | `SYNC-UI-04`, `SYNC-UI-06` | `horizon-hub/tests/auth_and_inputs.rs`, `horizon-ui/src/app/sync/tests.rs` |
 | 17. Panel ownership links | `SYNC-58` | `SYNC-UI-16` | `horizon-sync-protocol/tests/protocol_v2.rs`, `horizon-core/src/sync/publisher.rs`, `horizon-ui/src/app/sync/tests/ownership.rs` |
+| 18. VNC device mirroring | `SYNC-61`..`SYNC-63` | `SYNC-UI-17`, `QUAL-02` | `horizon-ui/src/device_widget/mirror.rs`, `horizon-ui/src/app/sync/tests/lifecycle.rs`, `horizon-core/tests/sync_netem_qualification.rs` |
+
+### 6.18 `SYNC-UI-17` — Mirrored VNC device panels, safe View only default, and visibility watches (`SYNC-61`, `SYNC-62`, `SYNC-63`)
+
+1. On `studio-box`, open one local VNC device panel and verify that `studio-box` publishes `DevicePanelMeta` (`framebuffer_width`, `framebuffer_height`, `connected`, `desktop_name`, `view_only`) without any VNC host address, port, password, or SSH target.
+
+   Result: On `desk-viewer` paired with a hub advertising `device-frames-v1`, the remote panel reconciles as a live mirrored VNC device panel with `On studio-box` in its titlebar, opens in **View only** mode by default, hides local VNC endpoint and SSH details, and sends zero `DeviceAction` messages on clicks or typing while **View only** is active.
+
+2. Scroll the mirrored device panel off-screen, then back into view, and compare focused and unfocused watch rates.
+
+   Result: Horizon sends zero `DeviceWatch` targets while off-screen, sends 16 px quantized targets at `4` FPS / quality `55` while unfocused and `10` FPS / quality `75` while focused, writes zero frame bytes to hub or subscriber SQLite stores, and keeps the panel out of terminal `SetSubscription` slots.
+
+3. On a **Full access** away device with a non-`view_only` home device panel, turn **Interact** on, move and click the pointer, scroll, press control keys, and type text; then turn **Interact** off and repeat on a **View & approve** away device or a `view_only` home device panel.
+
+   Result: Pointer, scroll, key, and text actions reach the home VNC session only while **Interact** is on; turning **Interact** off releases held keys and buttons and blocks further actions; **View & approve** viewers and read-only home device panels keep **Interact** disabled.
+
+4. Connect `desk-viewer` to a hub that does not advertise `device-frames-v1`.
+
+   Result: Remote device panels render the safe placeholder fallback without error.
 
 ## 7. Pass criteria
 
 - Automated tests in `crates/horizon-core/src/config/sync/tests.rs`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/config_store/sections.rs`, `crates/horizon-core/tests/sync_subscriber_e2e.rs`, `crates/horizon-core/tests/sync_netem_qualification.rs`, `crates/horizon-hub/tests/auth_and_inputs.rs`, `crates/horizon-ui/src/app/sync.rs`, `crates/horizon-ui/src/app/sync/prompt_tests.rs`, and `crates/horizon-ui/src/terminal_widget/input/keyboard.rs` pass.
 - Default `SyncConfig` (`enabled = true`, `hub_url = ""`) and upgraded untouched `v13` stores enable the toolbar **Sync** control at `version = 14` while spawning zero `horizon-sync-*` threads and creating zero `sync-*` files until a Hub URL is configured, whereas configured `v13` paused stores and `v14` opt-outs keep `sync.enabled = false`.
 - Redeemed bearer tokens are stored only in `0600` `<horizon_root>/sync-bearer-token` and never in `settings.sqlite` or `runtime_state.yaml`.
-- Tasks `SYNC-UI-01` through `SYNC-UI-16` match all expected results on the frozen candidate binary.
+- Tasks `SYNC-UI-01` through `SYNC-UI-17` match all expected results on the frozen candidate binary.
 
 ## 8. Cleanup
 

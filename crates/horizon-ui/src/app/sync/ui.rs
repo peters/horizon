@@ -409,7 +409,12 @@ impl HorizonApp {
 
     pub(super) fn sync_visible_and_paged_mirrors(&mut self) {
         let Some(sub) = &self.sync.pub_sub.1 else { return };
-        let (mut vis_in, mut pages, mut next_br) = (Vec::with_capacity(self.sync.panels.len()), Vec::new(), Vec::new());
+        let (mut vis_in, mut pages, mut next_br, mut next_dev) = (
+            Vec::with_capacity(self.sync.panels.len()),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
         let d_map = &self.detached_workspaces;
         for ((nid, pid), (id, fresh, paged)) in &mut self.sync.panels {
             let det_rect = d_map.values().find_map(|d| d.panel_screen_rects.get(id).copied());
@@ -422,6 +427,9 @@ impl HorizonApp {
             let is_browser_mirror = panel
                 .and_then(horizon_core::Panel::browser)
                 .is_some_and(horizon_core::browser::BrowserPanelState::is_sync_mirror);
+            let is_device_mirror = panel
+                .and_then(horizon_core::Panel::device)
+                .is_some_and(horizon_core::DevicePanelState::is_sync_mirror);
             if is_terminal {
                 vis_in.push(((nid.clone(), pid.clone()), drawn, *fresh));
             }
@@ -437,14 +445,8 @@ impl HorizonApp {
                             pages.push((nid.clone(), pid.clone(), e.0, e.1));
                         }
                     } else if is_browser_mirror {
-                        let rect = root_rect.or(det_rect);
                         let focused = self.board.focused == Some(*id) || full;
-                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                        let (w, h) = rect.map_or((1_280, 720), |r| {
-                            let rw = ((r.width().round() as u32).saturating_add(8) / 16) * 16;
-                            let rh = ((r.height().round() as u32).saturating_add(8) / 16) * 16;
-                            (rw.clamp(160, 1_920), rh.clamp(120, 1_200))
-                        });
+                        let (w, h) = quantized_watch_size(root_rect.or(det_rect), 1_920, 1_200);
                         next_br.push(horizon_core::sync::SyncBrowserWatchTarget {
                             node_id: nid.clone(),
                             panel_id: pid.clone(),
@@ -454,11 +456,24 @@ impl HorizonApp {
                             quality: if focused { 75 } else { 55 },
                             preferred_format: horizon_core::sync::SyncBrowserFrameFormat::Jpeg as i32,
                         });
+                    } else if is_device_mirror {
+                        let focused = self.board.focused == Some(*id) || full;
+                        let (w, h) = quantized_watch_size(root_rect.or(det_rect), 3_840, 2_160);
+                        next_dev.push(horizon_core::sync::SyncDeviceWatchTarget {
+                            node_id: nid.clone(),
+                            panel_id: pid.clone(),
+                            max_width: w,
+                            max_height: h,
+                            max_fps: if focused { 10 } else { 4 },
+                            quality: if focused { 75 } else { 55 },
+                            preferred_format: horizon_core::sync::SyncDeviceFrameFormat::Jpeg as i32,
+                        });
                     }
                 }
             }
         }
         next_br.sort_by(|a, b| (&a.node_id, &a.panel_id).cmp(&(&b.node_id, &b.panel_id)));
+        next_dev.sort_by(|a, b| (&a.node_id, &a.panel_id).cmp(&(&b.node_id, &b.panel_id)));
         let next_vis = Config::compute_visible_sync_panels(&vis_in);
         if next_vis != self.sync.visible {
             self.sync.visible.clone_from(&next_vis);
@@ -468,8 +483,21 @@ impl HorizonApp {
             self.sync.browser_watches.clone_from(&next_br);
             sub.set_browser_watches(next_br);
         }
+        if next_dev != self.sync.device_watches {
+            self.sync.device_watches.clone_from(&next_dev);
+            sub.set_device_watches(next_dev);
+        }
         for (nid, pid, ep, base) in pages {
             let _ = sub.request_scrollback_page(&nid, &pid, ep, base, 200);
         }
     }
+}
+
+fn quantized_watch_size(rect: Option<Rect>, max_w: u32, max_h: u32) -> (u32, u32) {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    rect.map_or((1_280, 720), |r| {
+        let rw = ((r.width().round() as u32).saturating_add(8) / 16) * 16;
+        let rh = ((r.height().round() as u32).saturating_add(8) / 16) * 16;
+        (rw.clamp(160, max_w), rh.clamp(120, max_h))
+    })
 }

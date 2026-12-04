@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/device/sync_mirror.rs"
+applyTo: "crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
 ---
 
 # Trust boundary of synced VNC device panels
@@ -75,6 +75,19 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
   actions with `InputOutcome::RoleDenied` whenever `SyncDeviceHandle::is_view_only`
   is `true`, and `DeviceSessionBridge::detach_live_source` clears any
   registered input dispatcher.
+- **UI mirror defaults to View only, gates watches by visibility, and never exposes endpoints.**
+  In `crates/horizon-ui/src/app/sync/catalog.rs`, local VNC panels publish only
+  non-secret `DevicePanelMeta` and `SyncDeviceHandle`. In
+  `crates/horizon-ui/src/app/sync/reconcile.rs`, remote device panels fall back
+  to `SyncPlaceholder` unless the hub advertises `device-frames-v1`. In
+  `crates/horizon-ui/src/app/sync/ui.rs`, off-screen device mirrors emit zero
+  `DeviceWatch` targets and stay out of terminal `SetSubscription` slots. In
+  `crates/horizon-ui/src/device_widget/mirror.rs`, mirrored panels never start a
+  local VNC session, default to **View only**, enable **Interact** only for
+  `DeviceRole::Full` on non-`view_only` panels, and release held keys and
+  buttons before disabling input. In
+  `crates/horizon-ui/src/device_widget/session.rs`, the home input dispatcher
+  holds only a weak session reference and detaches on disconnect or drop.
 
 ## What the guarantees do not cover
 

@@ -1,6 +1,7 @@
 use super::super::*;
-use super::{attach_stub_subscriber, mk_node, mk_panel, mk_ws};
+use super::{add_local_device, attach_stub_subscriber, mk_node, mk_panel, mk_ws};
 use crate::app::test_support::test_app;
+use horizon_core::PanelContent;
 use horizon_core::sync::SyncPanelKind;
 
 #[test]
@@ -457,4 +458,164 @@ fn reconcile_prunes_stale_dismissed_panels_for_online_nodes_only() {
         app.sync.dismissed.contains(&("rig-offline".into(), "p-off".into())),
         "dismissed key on offline node must be retained"
     );
+}
+
+#[test]
+fn synced_device_catalog_publishes_non_secret_meta_and_republishes_on_ui_state_change() {
+    let (_tmp, mut app) = test_app();
+    let ws = app.board.create_workspace("Lab");
+    let pid = add_local_device(
+        &mut app,
+        ws,
+        600,
+        "local-vnc-1",
+        "Lab VNC",
+        ([20.0, 60.0], [640.0, 480.0]),
+    );
+    if let Some(PanelContent::Device(dev)) = app.board.panel_mut(pid).map(|p| &mut p.content) {
+        dev.ssh_tunnel = Some(horizon_core::SshConnection {
+            host: "secret-jump.internal".into(),
+            user: Some("secret-user".into()),
+            ..Default::default()
+        });
+    }
+
+    let cat1 = app.next_sync_catalog().expect("initial device catalog");
+    let pub_dev = cat1
+        .panels
+        .iter()
+        .find(|p| p.summary.panel_id == "local-vnc-1")
+        .expect("pub dev");
+    assert!(pub_dev.device.is_some());
+    let meta1 = pub_dev.summary.device_meta.as_ref().expect("device meta");
+    assert!(!meta1.connected && !meta1.view_only);
+    assert!(!meta1.desktop_name.contains("127.0.0.1") && !meta1.desktop_name.contains("secret-jump"));
+
+    // Updating local DeviceUiState connection status must trigger catalog republish.
+    app.panel_render_caches
+        .device_ui_state
+        .insert(pid, crate::device_widget::DeviceUiState::connected_fixture("owner"));
+    let cat2 = app.next_sync_catalog().expect("republish after connect");
+    let meta2 = cat2
+        .panels
+        .iter()
+        .find(|p| p.summary.panel_id == "local-vnc-1")
+        .and_then(|p| p.summary.device_meta.as_ref())
+        .expect("connected meta");
+    assert!(meta2.connected);
+    assert!(app.next_sync_catalog().is_none());
+}
+
+fn start_live_home_and_attach_subscriber(app: &mut HorizonApp, tmp: &tempfile::TempDir) -> SyncHomeService {
+    let mut home_cfg =
+        horizon_core::sync::SyncHomeConfig::new(tmp.path().join("home-dev"), "home-dev", "Home").with_port(0);
+    (home_cfg.poll_interval, home_cfg.reconnect_min) = (Duration::from_millis(15), Duration::from_millis(40));
+    let home = SyncHomeService::start(home_cfg).expect("start home");
+    let code = home.create_code(SyncDeviceRole::Full).expect("code");
+    let url = home.loopback_ws_url();
+    let mut s_cfg = SyncSubscriberConfig::new(
+        &url,
+        SyncSubscriberAuth::pairing_code(code.code()),
+        tmp.path().join("away-dev.db"),
+        "dev-away",
+        "Away",
+        SyncDeviceRole::Full,
+    );
+    (s_cfg.poll_interval, s_cfg.reconnect_min) = (Duration::from_millis(15), Duration::from_millis(40));
+    let sub = SyncSubscriber::start(s_cfg).expect("sub");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !sub.hub_supports_device_frames() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for hub_supports_device_frames"
+        );
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    app.sync.pub_sub.1 = Some(sub);
+    home
+}
+
+#[test]
+fn synced_device_panel_reconciles_upgrades_placeholder_and_watches_by_visibility() {
+    let (tmp, mut app) = test_app();
+    attach_stub_subscriber(&mut app, &tmp, "dev-ph");
+
+    let mut rp = mk_panel(
+        ("studio", "w1", "vnc-remote"),
+        "Lab Desktop",
+        SyncPanelKind::Device,
+        0,
+        ([20.0, 60.0], [800.0, 500.0]),
+    );
+    rp.device_meta = Some(horizon_core::sync::SyncDevicePanelMeta {
+        framebuffer_width: 1_280,
+        framebuffer_height: 720,
+        connected: true,
+        desktop_name: "Lab Desktop".into(),
+        view_only: false,
+    });
+    let mut sum = SyncBoardSummary {
+        store_id: "store-dev".into(),
+        board_rev: 1,
+        nodes: vec![mk_node("studio", "Studio", true)],
+        workspaces: vec![mk_ws("studio", "w1", "Lab", 0, [0.0, 0.0], 0)],
+        panels: vec![rp],
+        machines: Vec::new(),
+    };
+    let wake = app.output_wake.clone();
+
+    // Without hub `device-frames-v1` capability, reconcile keeps safe placeholder fallback.
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    let mir_id = app
+        .sync
+        .panels
+        .get(&("studio".into(), "vnc-remote".into()))
+        .expect("mir")
+        .0;
+    assert!(app.board.panel(mir_id).expect("p").sync_placeholder().is_some());
+
+    // Connect subscriber to a live SyncHomeService that advertises `device-frames-v1`.
+    let mut home = start_live_home_and_attach_subscriber(&mut app, &tmp);
+
+    // Next reconcile upgrades placeholder in place to DevicePanelState::synced_mirror.
+    sum.board_rev = 2;
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    let dev = app
+        .board
+        .panel(mir_id)
+        .expect("panel")
+        .device()
+        .expect("upgraded device");
+    let mirror = dev.sync_mirror().expect("sync mirror");
+    assert!(dev.is_sync_mirror() && !mirror.interactive_enabled() && mirror.meta().is_some_and(|m| m.connected));
+
+    // Off-screen sends 0 DeviceWatch targets and stays out of terminal SetSubscription.
+    app.sync_visible_and_paged_mirrors();
+    assert!(app.sync.device_watches.is_empty() && app.sync.visible.is_empty());
+
+    // Visible unfocused sends 1 quantized DeviceWatch target at 4 FPS / q55.
+    app.board.focused = None;
+    app.panel_screen_rects.insert(
+        mir_id,
+        egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 496.0)),
+    );
+    app.sync_visible_and_paged_mirrors();
+    assert_eq!(app.sync.device_watches.len(), 1);
+    assert!(app.sync.visible.is_empty());
+    let w = &app.sync.device_watches[0];
+    assert_eq!((w.max_width, w.max_height, w.max_fps, w.quality), (800, 496, 4, 55));
+
+    // Focused bumps to 10 FPS / q75; off-screen clears watches.
+    app.board.focus(mir_id);
+    app.sync_visible_and_paged_mirrors();
+    assert_eq!(
+        (app.sync.device_watches[0].max_fps, app.sync.device_watches[0].quality),
+        (10, 75)
+    );
+    app.panel_screen_rects.remove(&mir_id);
+    app.sync_visible_and_paged_mirrors();
+    assert!(app.sync.device_watches.is_empty());
+
+    app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+    home.stop(Duration::from_secs(2));
 }
