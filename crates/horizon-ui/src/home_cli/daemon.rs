@@ -79,12 +79,14 @@ fn start_and_drive_home_daemon(
         }
     }
 
+    let allow_files = config.sync.allow_panel_file_fetch;
     let session_store = SessionStore::new(horizon_home.clone(), config_path.clone());
     let mut runner = HeadlessHomeRunner::bootstrap(config, config_path, session_store, HeadlessHomeOptions::default())
         .map_err(|error| error.to_string())?;
 
-    let mut home_cfg =
-        SyncHomeConfig::new(horizon_home.root().to_path_buf(), node_id, display_name).with_port(options.port);
+    let mut home_cfg = SyncHomeConfig::new(horizon_home.root().to_path_buf(), node_id, display_name)
+        .with_port(options.port)
+        .with_allow_panel_file_fetch(allow_files);
     if let Some(ips) = options.tailnet_ips {
         home_cfg = home_cfg.with_tailnet_ips(ips);
     }

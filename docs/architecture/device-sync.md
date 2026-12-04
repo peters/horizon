@@ -112,6 +112,12 @@ device client (`SYNC-54`, `SYNC-57`) are built. The command that sets the
 setting comes in a later change. Until then, `SYNC-55` has the status
 `Not built`.
 
+### 8. Panel file transfer
+
+An away device and a home can declare `panel-file-transfer-v1` in protocol version 2. An upload uses field 43 with the same chunk layout as a download. The home replies on field 44. A successful final reply contains the path. A preview uses field 45 and receives the existing download chunks on field 41. Fields 40 to 42 keep their existing meaning.
+
+The home reads `sync.allow_panel_file_fetch` at startup. It checks the setting and the local panel for every upload chunk and preview request. The publisher accepts at most 16 unfinished uploads and 64 MiB of declared upload data. A panel folder holds up to 32 files. The home generates the file names. A preview uses the panel's working folder or its own private upload folder. See [the transfer checks](../testing/procedures/sync-panel-file-fetch.md).
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the

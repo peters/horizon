@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
-    CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1, DeviceRole,
-    EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION, PanelFileChunk, PanelSyncCursor,
-    PanelSyncRequest, Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope,
-    decode_hello_frame, encode_envelope,
+    CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
+    CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION,
+    PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope,
+    Welcome, decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
 };
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Message, WebSocket};
@@ -25,8 +25,9 @@ use crate::device::{
     recompute_device_demands, sync_node_device_demands,
 };
 use crate::panel_file::{
-    handle_panel_file_chunk, handle_panel_file_chunk_ack, handle_panel_file_request,
-    on_client_disconnect as on_panel_file_client_disconnect, on_node_disconnect as on_panel_file_node_disconnect,
+    FileOperation, handle_panel_file_chunk, handle_panel_file_chunk_ack, handle_panel_file_request, handle_upload,
+    handle_upload_reply, on_client_disconnect as on_panel_file_client_disconnect,
+    on_node_disconnect as on_panel_file_node_disconnect,
 };
 use crate::server::{
     HubState, SharedHub, apply_panel_sync_request, apply_subscription, broadcast_board_summary,
@@ -231,6 +232,9 @@ fn register_session(
         caps.push(CAPABILITY_NODE_PUBLISH_GRANT_V1.into());
     }
     let peer_caps: HashSet<String> = hello.capabilities.iter().cloned().collect();
+    if peer_caps.contains(CAPABILITY_PANEL_FILE_TRANSFER_V1) {
+        caps.push(CAPABILITY_PANEL_FILE_TRANSFER_V1.into());
+    }
     let mut slot = SessionSlot::new(dev, node_opt.clone(), peer_caps, disconnect);
     slot.push_control(EnvelopePayload::Welcome(Welcome {
         protocol_version: PROTOCOL_VERSION,
@@ -345,6 +349,7 @@ pub(crate) fn ensure_cursor<'a>(
 fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Vec<SyncEnvelope> {
     let mut st = shared.lock();
     let mut out = Vec::new();
+    let st = &mut *st;
     let Some(slot) = st.sessions.get_mut(&conn_id) else {
         return out;
     };
@@ -352,7 +357,9 @@ fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Vec<SyncEnvel
         let Some(env) = slot.control_queue.pop_front() else {
             break;
         };
-        out.push(env);
+        if st.panel_files.permits_queued(env.payload.as_ref()) {
+            out.push(env);
+        }
     }
     let visible: Vec<(String, String)> = slot.visible_panels.iter().cloned().collect();
     for key in &visible {
@@ -459,7 +466,10 @@ fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>,
         if let Some(nid) = &node_id
             && !matches!(
                 payload,
-                EnvelopePayload::BrowserFrame(_) | EnvelopePayload::DeviceFrame(_) | EnvelopePayload::PanelFileChunk(_)
+                EnvelopePayload::BrowserFrame(_)
+                    | EnvelopePayload::DeviceFrame(_)
+                    | EnvelopePayload::PanelFileChunk(_)
+                    | EnvelopePayload::PanelFileUploadReply(_)
             )
         {
             let _ = st.store.touch_node_seen(nid, now_ms);
@@ -544,8 +554,17 @@ fn dispatch_payload(
         EnvelopePayload::DeviceWatch(watch) => apply_device_watch(st, cid, watch),
         EnvelopePayload::DeviceFrame(frame) => return ingest_device_frame(st, owned, frame),
         EnvelopePayload::DeviceFrameAck(ack) => apply_device_frame_ack(st, cid, &ack),
-        EnvelopePayload::PanelFileRequest(req) => {
-            return handle_panel_file_request(st, cid, dev_id, role, owned, req, Instant::now());
+        EnvelopePayload::PanelFileRequest(req) if owned.is_none() => {
+            return handle_panel_file_request(st, cid, req, FileOperation::Fetch, Instant::now());
+        }
+        EnvelopePayload::PanelFilePreview(req) if owned.is_none() => {
+            return handle_panel_file_request(st, cid, req, FileOperation::Preview, Instant::now());
+        }
+        EnvelopePayload::PanelFileUpload(chunk) if owned.is_none() => {
+            return handle_upload(st, cid, dev_id, chunk, Instant::now());
+        }
+        EnvelopePayload::PanelFileUploadReply(reply) if owned.is_some() => {
+            return handle_upload_reply(st, cid, reply, Instant::now());
         }
         EnvelopePayload::PanelFileChunk(chunk) => return handle_panel_file_chunk(st, owned, chunk, Instant::now()),
         EnvelopePayload::PanelFileChunkAck(ack) => {

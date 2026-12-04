@@ -659,6 +659,16 @@ message PanelFileChunkAck {
   uint32 seq = 4;
 }
 
+// The home acknowledges each upload chunk. Only the final success carries a path.
+message PanelFileUploadReply {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 request_id = 3;
+  uint32 seq = 4;
+  PanelFileOutcome outcome = 5;
+  string saved_path = 6;
+}
+
 // Top-level binary WebSocket frame envelope for Horizon Sync v2.
 message SyncEnvelope {
   oneof payload {
@@ -689,6 +699,9 @@ message SyncEnvelope {
     PanelFileRequest panel_file_request = 40;
     PanelFileChunk panel_file_chunk = 41;
     PanelFileChunkAck panel_file_chunk_ack = 42;
+    PanelFileChunk panel_file_upload = 43;
+    PanelFileUploadReply panel_file_upload_reply = 44;
+    PanelFileRequest panel_file_preview = 45;
 
     DeviceWatch device_watch = 50;
     DeviceWatchDemand device_watch_demand = 51;

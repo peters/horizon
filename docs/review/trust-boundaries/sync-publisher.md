@@ -1,5 +1,9 @@
 ---
+<<<<<<< HEAD
 applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs"
+=======
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs"
+>>>>>>> 88186fd51 (Transfer images and PDFs for a panel)
 ---
 
 # Trust boundary of the sync node publisher
@@ -128,6 +132,10 @@ input.
   `PanelFileOutcome::Refused` chunk with an empty `detail` field so the away
   device gets no hint about file existence. The node records each refusal reason
   and each served file with `tracing::info!` and never logs file bytes.
+
+## Panel file transfer
+
+File bytes, type declarations, lengths, sequences and paths from a peer are untrusted. The home checks the file setting and the local panel registration before file access. The worker selects the panel's folder and generates the name of each uploaded file. It publishes a complete file after checking its length and signature. The upload folder and files permit access only to the home user. A preview must name a file in that panel's working folder or private upload folder. The home checks the path against retained panel output and opens an owned regular file under the permitted root. A refusal carries no path or file data. Local programs that run as the home user can read or change these files.
 
 ## What the guarantees do not cover
 

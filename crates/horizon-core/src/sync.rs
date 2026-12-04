@@ -7,6 +7,7 @@ pub(crate) mod pairing_link;
 mod pairing_qr;
 mod panel_file;
 mod panel_file_client;
+mod panel_upload;
 mod publisher;
 mod subscriber;
 
@@ -57,17 +58,17 @@ pub use horizon_sync_protocol::{
     BrowserPanelMeta as SyncBrowserPanelMeta, BrowserWatchTarget as SyncBrowserWatchTarget,
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
     CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
-    ClosePanelAction as SyncClosePanelAction, CloseWorkspaceAction as SyncCloseWorkspaceAction,
-    CreatePanelAction as SyncCreatePanelAction, CreateWorkspaceAction as SyncCreateWorkspaceAction,
-    DEFAULT_DEVICE_ACTION_TTL_MS, DeviceAction as SyncDeviceAction, DeviceActionKind as SyncDeviceActionKind,
-    DeviceFrame as SyncDeviceFrame, DeviceFrameAck as SyncDeviceFrameAck, DeviceFrameFormat as SyncDeviceFrameFormat,
-    DeviceKeyAction as SyncDeviceKeyAction, DevicePanelMeta as SyncDevicePanelMeta,
-    DevicePointerAction as SyncDevicePointerAction, DeviceRole as SyncDeviceRole,
-    DeviceScrollAction as SyncDeviceScrollAction, DeviceTextAction as SyncDeviceTextAction,
-    DeviceWatchDemand as SyncDeviceWatchDemand, DeviceWatchTarget as SyncDeviceWatchTarget,
-    FitPanelAction as SyncFitPanelAction, InputOutcome as SyncInputOutcome, LineLogBatch as SyncLineLogBatch,
-    MAX_DEVICE_ACTION_TTL_MS, MAX_LABEL_CHARS, MAX_PAIRING_CODE_FAILED_ATTEMPTS, MAX_PANEL_FILE_BYTES,
-    MAX_PANEL_FILE_CHUNK_BYTES, MachineSessionSummary as SyncMachineSessionSummary,
+    CAPABILITY_PANEL_FILE_TRANSFER_V1, ClosePanelAction as SyncClosePanelAction,
+    CloseWorkspaceAction as SyncCloseWorkspaceAction, CreatePanelAction as SyncCreatePanelAction,
+    CreateWorkspaceAction as SyncCreateWorkspaceAction, DEFAULT_DEVICE_ACTION_TTL_MS, DeviceAction as SyncDeviceAction,
+    DeviceActionKind as SyncDeviceActionKind, DeviceFrame as SyncDeviceFrame, DeviceFrameAck as SyncDeviceFrameAck,
+    DeviceFrameFormat as SyncDeviceFrameFormat, DeviceKeyAction as SyncDeviceKeyAction,
+    DevicePanelMeta as SyncDevicePanelMeta, DevicePointerAction as SyncDevicePointerAction,
+    DeviceRole as SyncDeviceRole, DeviceScrollAction as SyncDeviceScrollAction,
+    DeviceTextAction as SyncDeviceTextAction, DeviceWatchDemand as SyncDeviceWatchDemand,
+    DeviceWatchTarget as SyncDeviceWatchTarget, FitPanelAction as SyncFitPanelAction, InputOutcome as SyncInputOutcome,
+    LineLogBatch as SyncLineLogBatch, MAX_DEVICE_ACTION_TTL_MS, MAX_LABEL_CHARS, MAX_PAIRING_CODE_FAILED_ATTEMPTS,
+    MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, MachineSessionSummary as SyncMachineSessionSummary,
     MachineSummary as SyncMachineSummary, MovePanelAction as SyncMovePanelAction,
     MoveWorkspaceAction as SyncMoveWorkspaceAction, NodeSummary as SyncNodeSummary,
     OpenMachinePanelAction as SyncOpenMachinePanelAction, PAIRING_CODE_ALPHABET, PanelFileChunk as SyncPanelFileChunk,
@@ -390,6 +391,8 @@ pub struct SyncPanelRegistration {
     pub summary: SyncPanelSummary,
     pub active_prompt: Option<SyncActivePrompt>,
     pub terminal: Option<SyncTerminalHandle>,
+    /// Trusted local folder for file transfers. Absent for remote and non-terminal panels.
+    pub file_working_dir: Option<PathBuf>,
     pub browser: Option<SyncBrowserHandle>,
     pub device: Option<SyncDeviceHandle>,
 }
@@ -404,6 +407,7 @@ impl SyncPanelRegistration {
             summary,
             active_prompt: None,
             terminal,
+            file_working_dir: None,
             browser: None,
             device: None,
         }
@@ -664,6 +668,7 @@ pub(crate) fn connect_node_ws(cfg: &SyncPublisherConfig, known: &str) -> PubResu
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
         CAPABILITY_DEVICE_FRAMES_V1.into(),
         CAPABILITY_PANEL_FILE_FETCH_V1.into(),
+        CAPABILITY_PANEL_FILE_TRANSFER_V1.into(),
     ];
     send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;

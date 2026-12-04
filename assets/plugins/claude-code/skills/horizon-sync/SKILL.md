@@ -175,3 +175,7 @@ Notes:
 |---|---|
 | [move-home](references/move-home.md) | Move a desktop home to a private cloud home: sole-owner account, Confidential VM with no inbound ports, guest agents removed, host firewall for shared tailnets, LUKS `/home` with Clevis/Tang auto-unlock, rerunnable copy of agent memory and code, switch-over and region moves |
 | [cloud-home](references/cloud-home.md) | End-to-end workflow to rent a cloud VM, join Tailscale (interactive URL or OAuth stdin), install verified Horizon, start `horizon home`, prove `/sync/probe`, and tear down cleanly |
+
+## Panel files
+
+An away device with Full access and the `panel-file-transfer-v1` capability can upload an image or PDF of up to 20 MiB to a local panel. Enable `sync.allow_panel_file_fetch` in the home settings and restart the test home. A preview can read a file named in the panel output under its working folder or its private upload folder. A successful upload returns the saved path.

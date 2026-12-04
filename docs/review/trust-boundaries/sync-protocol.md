@@ -183,6 +183,10 @@ input.
   `sanitize_panel_file_chunk_ack` checks `node_id`, `panel_id`, non-zero
   `request_id`, and `seq < MAX_PANEL_FILE_CHUNKS`.
 
+## Panel file transfer
+
+The capability `panel-file-transfer-v1` adds an upload chunk, its reply and a panel folder preview request. Each message identifies one node, panel and request. The decoder bounds each chunk at 256 KiB. The home verifies the total length, the sequence and the media signature. A successful final upload reply carries the saved path. Error replies carry an outcome and an empty path.
+
 ## What the guarantees do not cover
 
 - **Transport encryption and socket upgrade checks live in the transport crate.**

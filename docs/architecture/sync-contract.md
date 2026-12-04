@@ -163,6 +163,15 @@ The statuses below are from `main` at `db47380bf` and this change, 2026-12-04.
 | SYNC-56 | The home refuses files outside the home folder and the user temporary folder, dot components under the home folder, symbolic links that leave those folders, special files (devices, sockets, FIFOs) without opening them, files not owned by the Horizon process user in either root, unsupported content bytes, files over 20 MiB and paths absent from panel output with one uniform refusal outcome. | [`PFILE-02`](../testing/procedures/sync-panel-file-fetch.md) | Pass |
 | SYNC-57 | The hub relays panel file chunks without storing file bytes, refuses **View & approve** and revoked devices, enforces one active transfer per device, a rate limit and a timeout, and an away device sends no request to a home without the capability. | [`PFILE-04`, `PFILE-05`](../testing/procedures/sync-panel-file-fetch.md) | Pass |
 
+### Panel file transfer
+
+The new rows use the candidate based on `6c5f140fe`. The test procedure uses a home and an away device with synthetic files.
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| SYNC-59 | An away device with Full access uploads one image or PDF of up to 20 MiB to a local panel. The home acknowledges each chunk through the hub. The home returns a generated path only after it saves the complete file in the private panel folder. | [PFILE-06](../testing/procedures/sync-panel-file-fetch.md) | Pass |
+| SYNC-60 | A negotiated preview reads a supported file named in the panel output under its working folder or private upload folder. The home refuses other folders and another panel's uploads. The file setting applies to both operations. | [PFILE-06](../testing/procedures/sync-panel-file-fetch.md) | Pass |
+
 ## Out of scope
 
 - Browser panel content. See

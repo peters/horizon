@@ -45,7 +45,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   validates browser panel metadata, watch targets, frames, actions, and demand
   aggregation, `src/device.rs` validates VNC device panel metadata, watch
   targets, frames, actions, and demand aggregation, and `src/sanitize.rs` cleans
-  terminal SGR lines and wire metadata. `src/state.rs` holds `PanelPublisherState` and `PanelMirrorState`,
+  terminal SGR lines and wire metadata. `src/panel_upload.rs` checks upload progress and file replies.
+  `src/state.rs` holds `PanelPublisherState` and `PanelMirrorState`,
   and `src/outbox.rs` holds `InputOutbox` and `evaluate_node_input`. The crate
   has no UI, PTY, or network dependencies.
 
@@ -62,7 +63,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `src/probe.rs` owns the bounded unauthenticated `GET /sync/probe` HTTP
   responder. `src/browser.rs` and `src/device.rs` own the RAM-only latest-slot
   `BrowserFrameCache` and `DeviceFrameCache`, watch demand aggregation, and
-  per-subscriber 1-in-flight ACK pacing.
+  per-subscriber 1-in-flight ACK pacing. `src/panel_file.rs` connects a file transfer to its
+  authorized device, panel and node and releases its route on timeout or disconnect.
   `src/store.rs` owns `0600` SQLite initialization and per-node catalog
   storage, and `src/queue.rs` owns one-row-per-line `scrollback_lines`,
   `panel_screens`, `PanelSyncCursor` catch-up, and the deduplicated
@@ -231,6 +233,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `DeviceWatchTarget` clamping for on-demand VNC device frame sync.
   `sync/pairing_link.rs` owns `PairingLink` and `parse_pairing_input` for
   `horizon://pair` links and short pairing codes.
+  `sync/panel_file.rs` reads allowed files for previews. `sync/panel_upload.rs` owns
+  incomplete uploads, private storage for each panel and the working folder checks for previews.
   `sync/publisher.rs` owns hub-watermark scrollback export, `store_id`
   rollover resets, and deduplicated `ClientInput` / `PromptAction` routing on the
   `horizon-sync-pub` thread. `sync/discover.rs` and `sync/discover/probe.rs` own

@@ -247,6 +247,13 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
         }
         EnvelopePayload::BrowserFrame(m) => EnvelopePayload::BrowserFrame(sanitize_browser_frame(m)?),
         EnvelopePayload::BrowserFrameAck(m) => EnvelopePayload::BrowserFrameAck(sanitize_browser_frame_ack(m)?),
+        EnvelopePayload::PanelFileUpload(m) => {
+            EnvelopePayload::PanelFileUpload(crate::panel_upload::sanitize_upload(m)?)
+        }
+        EnvelopePayload::PanelFileUploadReply(m) => {
+            EnvelopePayload::PanelFileUploadReply(crate::panel_upload::sanitize_reply(m)?)
+        }
+        EnvelopePayload::PanelFilePreview(m) => EnvelopePayload::PanelFilePreview(sanitize_panel_file_request(m)?),
         EnvelopePayload::PanelFileRequest(m) => EnvelopePayload::PanelFileRequest(sanitize_panel_file_request(m)?),
         EnvelopePayload::PanelFileChunk(m) => EnvelopePayload::PanelFileChunk(sanitize_panel_file_chunk(m)?),
         EnvelopePayload::PanelFileChunkAck(m) => EnvelopePayload::PanelFileChunkAck(sanitize_panel_file_chunk_ack(m)?),

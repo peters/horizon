@@ -253,6 +253,10 @@ code candidate on the home listeners is untrusted input.
   `systemd` and XML characters, and write `0600` non-symlink files with zero
   secrets.
 
+## Panel file transfer
+
+The hub confirms its transfer capability when an away device connects. For each new transfer it checks that the device has Full access and the connected target node declares the capability. The hub binds the transfer to both connections and to the panel. It replaces the request identifier on the node side. It accepts one upload chunk per acknowledgement, shares the per-device rate and concurrency limits with previews, and expires idle transfers. It keeps file bytes out of the store. A disconnect or revocation removes the route.
+
 ## What the guarantees do not cover
 
 - **TLS termination belongs to Caddy or an external tunnel on non-loopback links.**
