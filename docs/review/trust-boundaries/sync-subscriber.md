@@ -18,7 +18,9 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/home.rs`,
 `crates/horizon-core/src/sync/home/tailnet.rs`,
 `crates/horizon-core/src/sync/pairing_link.rs`,
-`crates/horizon-core/src/sync/pairing_qr.rs`, and
+`crates/horizon-core/src/sync/pairing_qr.rs`,
+`crates/horizon-core/src/sync/panel_file.rs`,
+`crates/horizon-core/src/sync/panel_file_client.rs`, and
 `crates/horizon-core/src/sync/subscriber.rs`),
 `crates/horizon-core/src/terminal/mirror.rs`, and the Sync v2 UI
 controller (`crates/horizon-ui/src/app/sync.rs`,
@@ -54,7 +56,8 @@ terminals. The architecture decisions and verification matrix are in
 
 Every HTTP upgrade header and binary WebSocket frame from a hub (`Welcome`,
 `BoardSummary`, `Ping`, `Pong`, `LineLogBatch`, `ScreenSnapshot`,
-`ScrollbackPageResponse`, `InputAck`, `InputStatus`, `ProtocolError`) and every
+`ScrollbackPageResponse`, `InputAck`, `InputStatus`, `PanelFileChunk`,
+`ProtocolError`) and every
 blob or row read back from `SyncSubscriberCache` is untrusted input.
 
 - **Configuration, credential handling, and transport bounds run before traffic.**
@@ -150,6 +153,21 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   accepts a remote `BrowserHostRef` only when both `ssh_target` and `profile`
   match this computer's own locally configured `BrowserHostConfig` exactly,
   never opening SSH to untrusted targets.
+- **Panel file fetches run off the UI thread, require server capability and `Full` role, and never write to SQLite.**
+  `SyncConfig.allow_panel_file_fetch` defaults to `false` for new and existing
+  homes. `SyncSubscriber` records `CAPABILITY_PANEL_FILE_FETCH_V1` from
+  `Welcome.capabilities` (`supports_panel_file_fetch`). `request_panel_file`
+  validates identifiers and path syntax in memory, returns
+  `PanelFileFetchError::Unsupported` without sending any frame when the home did
+  not declare the capability, returns `PanelFileFetchError::RoleDenied` for
+  non-`Full` roles, and allows at most one active fetch at a time.
+  `SubscriberFileFetchState` (`crates/horizon-core/src/sync/panel_file_client.rs`)
+  checks sequential `seq`, `total_size <= MAX_PANEL_FILE_BYTES` (`20 MiB`),
+  allowed MIME type, and leading magic bytes on `seq == 0`, maps
+  `PanelFileOutcome::Disabled` to the distinct `PanelFileFetchError::Disabled`
+  variant, replies with `PanelFileChunkAck` for 1-in-flight pacing, drops
+  buffers when the handle drops or the socket disconnects, and writes zero file
+  bytes to `SyncSubscriberCache`.
 - **Subscriptions are visibility-scoped and mirror terminals run without a PTY.**
   `set_visible_panels` deduplicates valid `(node_id, panel_id)` pairs and caps
   active screen subscriptions at `MAX_SUBSCRIBED_PANELS` (`64`), while

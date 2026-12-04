@@ -9,7 +9,8 @@ private SQLite store for Horizon Sync v2, and `deploy/horizon-hub` ships its
 production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/lib.rs`, `crates/horizon-hub/src/main.rs`,
 `crates/horizon-hub/src/auth.rs`, `crates/horizon-hub/src/auth/upgrade.rs`,
-`crates/horizon-hub/src/browser.rs`, `crates/horizon-hub/src/probe.rs`,
+`crates/horizon-hub/src/browser.rs`, `crates/horizon-hub/src/panel_file.rs`,
+`crates/horizon-hub/src/probe.rs`,
 `crates/horizon-hub/src/store.rs`, `crates/horizon-hub/src/queue.rs`,
 `crates/horizon-hub/src/server.rs`, `crates/horizon-hub/src/session.rs`,
 `deploy/horizon-hub/horizon-hub.service`,
@@ -137,6 +138,26 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   live screen, and terminal scrollback traffic. `enqueue_client_input` clamps
   `BrowserAction` inputs to `BROWSER_ACTION_MAX_TTL_MS` (`5_000` ms) and rejects
   them from `DeviceRole::ViewAndApprove` with `InputOutcome::RoleDenied`.
+- **Panel file transfers stay RAM-only, 1-in-flight, role-gated, rate-limited, and timed out.**
+  `PanelFileRelayState` (`crates/horizon-hub/src/panel_file.rs`) never reads or
+  caches files and writes zero bytes to SQLite (skipping `touch_node_seen` on
+  `PanelFileChunk`). `register_session` records each peer's `Hello.capabilities`
+  and advertises `CAPABILITY_PANEL_FILE_FETCH_V1` (`"panel-file-fetch-v1"`) in
+  `Welcome.capabilities`. `handle_panel_file_request` refuses
+  `DeviceRole::ViewAndApprove` devices with `PanelFileOutcome::Refused`,
+  enforces at most one active transfer per device and a bounded per-device rate
+  window (`DEFAULT_PANEL_FILE_MAX_REQUESTS_PER_WINDOW = 20` per `60 s`, returning
+  `PanelFileOutcome::RateLimited`), and returns `PanelFileOutcome::Unavailable`
+  without forwarding when the target node is offline or lacks
+  `CAPABILITY_PANEL_FILE_FETCH_V1`. `handle_panel_file_chunk` enforces node
+  ownership, sequential 1-in-flight `PanelFileChunkAck` pacing, and cumulative
+  bytes up to `MAX_PANEL_FILE_BYTES` (`20 MiB`), queuing at most one chunk per
+  slot on the lower-priority outbound lane and passing non-`Ok` terminal
+  outcomes (including `PanelFileOutcome::Disabled`) through unchanged while
+  releasing the active relay slot. `sweep_expired_panel_files` cancels
+  stalled transfers after `panel_file_timeout` (`30 s` idle) with
+  `PanelFileOutcome::TimedOut`, and revocation or disconnect cancels active
+  relays immediately.
 - **Scrollback lines, screens, cursors, and inputs stay bounded and sanitized.**
   `flush_staged_terminal_state` stores one SQLite row per scrollback line in
   `scrollback_lines`, cleans each line with `sanitize_ansi_sgr_line`, drops old
@@ -244,7 +265,9 @@ code candidate on the home listeners is untrusted input.
   read the board or send actions.
 - **An authenticated `Full` node controls the content of its own `node_id`.**
   A node with a valid `DeviceRole::Full` token can publish arbitrary bounded
-  panel metadata and SGR text under its granted `node_id`.
+  panel metadata and SGR text under its granted `node_id`. The hub checks wire
+  bounds and magic bytes on relayed `PanelFileChunk` frames, while the home node
+  owns path, panel-output, and file-content policy.
 - **Same-user local processes share OS privileges.** Another process of the same
   operating-system user can read the `0600` SQLite file or connect to a loopback
   listener if it holds a valid token.
