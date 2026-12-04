@@ -62,8 +62,8 @@ the guarantee and the limit of each boundary.
    `agent-session-pickup`, `agent-work-ledger`, `browser-remote-bridge`, `browser-remote-panel`,
    `casting`, `checkout-search`, `claude-live-sessions`, `desktop-notifications`, `device-panel`,
    `machine-port-forwarding`, `machine-watch`, `mobile-session`, `named-secrets`,
-   `panel-holder`, `pty-socket`, `remote-browser-sessions`, `remote-machine-panels`, `sync-hub`,
-   `sync-protocol`, `sync-publisher`, `sync-subscriber`, `window-wake`.
+   `panel-holder`, `pty-socket`, `remote-browser-sessions`, `remote-machine-panels`, `sync-device`,
+   `sync-hub`, `sync-protocol`, `sync-publisher`, `sync-subscriber`, `window-wake`.
 
 The standalone browser engine, MCP and CLI boundaries (`browser-profile-host`,
 `standalone-remote-host`, `browser-webauthn`, `browser-semantic-actions` and

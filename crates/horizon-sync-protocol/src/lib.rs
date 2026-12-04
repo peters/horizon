@@ -15,6 +15,7 @@
 #[path = "board_action.rs"]
 mod board_action_rules;
 mod browser;
+mod device;
 mod outbox;
 mod pairing_code;
 mod panel_file;
@@ -34,12 +35,14 @@ pub mod pb {
 
 pub use self::board_action_rules::*;
 pub use self::browser::*;
+pub use self::device::*;
 pub use self::outbox::*;
 pub use self::pairing_code::*;
 pub use self::panel_file::*;
 pub use self::pb::{
     board_action::Action as BoardActionKind, browser_action::Action as BrowserActionKind,
-    client_input::Payload as ClientInputPayload, sync_envelope::Payload as EnvelopePayload, *,
+    client_input::Payload as ClientInputPayload, device_action::Action as DeviceActionKind,
+    sync_envelope::Payload as EnvelopePayload, *,
 };
 pub use self::sanitize::*;
 pub use self::state::*;
@@ -49,6 +52,7 @@ pub const PROTOCOL_VERSION_V2: u32 = PROTOCOL_VERSION;
 pub const CAPABILITY_BOARD_ACTIONS_V1: &str = "board-actions-v1";
 pub const CAPABILITY_BROWSER_FRAMES_V1: &str = "browser-frames-v1";
 pub const CAPABILITY_BROWSER_HOST_REF_V1: &str = "browser-host-ref-v1";
+pub const CAPABILITY_DEVICE_FRAMES_V1: &str = "device-frames-v1";
 pub const CAPABILITY_NODE_PUBLISH_GRANT_V1: &str = "node_publish_grant_v1";
 pub const CAPABILITY_PANEL_FILE_FETCH_V1: &str = "panel-file-fetch-v1";
 pub const PING_INTERVAL_MS: u64 = 10_000;
@@ -57,6 +61,8 @@ pub const HELLO_TIMEOUT_MS: u64 = 5_000;
 pub const DEFAULT_INPUT_TTL_MS: u32 = 30_000;
 pub const MAX_INPUT_TTL_MS: u32 = 120_000;
 pub const BROWSER_ACTION_MAX_TTL_MS: u32 = 5_000;
+pub const DEFAULT_DEVICE_ACTION_TTL_MS: u32 = 5_000;
+pub const MAX_DEVICE_ACTION_TTL_MS: u32 = 5_000;
 pub const MIN_SYNC_TOKEN_BYTES: usize = 16;
 pub const MAX_SYNC_TOKEN_BYTES: usize = 512;
 pub const MAX_FRAME_BYTES: usize = 1_048_576;
@@ -106,6 +112,21 @@ pub const MAX_BROWSER_KEY_LEN: usize = 64;
 pub const MAX_BROWSER_INSERT_TEXT_BYTES: usize = 4_096;
 pub const MAX_BROWSER_SSH_TARGET_LEN: usize = 255;
 pub const MAX_BROWSER_PROFILE_LEN: usize = 40;
+pub const MAX_DEVICE_FRAME_BYTES: usize = 524_288;
+pub const MAX_DEVICE_WATCH_TARGETS: usize = 16;
+pub const MAX_DEVICE_HUB_FRAME_BYTES: usize = 33_554_432;
+pub const MAX_DEVICE_PIXELS: u64 = 8_294_400;
+pub const MIN_DEVICE_FRAMEBUFFER_WIDTH: u32 = 160;
+pub const MAX_DEVICE_FRAMEBUFFER_WIDTH: u32 = 3_840;
+pub const MIN_DEVICE_FRAMEBUFFER_HEIGHT: u32 = 120;
+pub const MAX_DEVICE_FRAMEBUFFER_HEIGHT: u32 = 2_160;
+pub const MIN_DEVICE_FPS: u32 = 1;
+pub const MAX_DEVICE_FPS: u32 = 15;
+pub const MIN_DEVICE_QUALITY: u32 = 30;
+pub const MAX_DEVICE_QUALITY: u32 = 90;
+pub const DEFAULT_DEVICE_QUALITY: u32 = 70;
+pub const MAX_DEVICE_SCROLL_DELTA: i32 = 32;
+pub const MAX_DEVICE_TEXT_BYTES: usize = 4_096;
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum WireCodecError {

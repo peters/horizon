@@ -58,7 +58,13 @@ duplication, reorder, scrollback overflow, and epoch resets.
    `browser_panel_meta_and_backward_compat_with_older_peers`,
    `panel_summary_owner_fields_roundtrip_and_normalize_empty_timestamp`,
    `panel_summary_owner_fields_reject_invalid_self_and_decode_legacy`,
-   and the crate documentation test pass with zero warnings.
+   `device_watch_clamping_and_target_limits`,
+   `device_watch_demand_aggregation_roundtrip`,
+   `device_frame_and_ack_roundtrip_and_bounds`,
+   `device_action_ttl_and_role_enforcement`,
+   `device_action_rejects_invalid_and_accepts_valid_variants`,
+   `device_panel_meta_and_backward_compat_with_older_peers`, and the crate
+   documentation test pass with zero warnings.
 
 ## 6. Pass criteria
 

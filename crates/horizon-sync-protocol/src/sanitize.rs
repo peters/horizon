@@ -7,6 +7,10 @@ use crate::browser::{
     sanitize_browser_action, sanitize_browser_frame, sanitize_browser_frame_ack, sanitize_browser_panel_meta,
     sanitize_browser_watch, sanitize_browser_watch_demand,
 };
+use crate::device::{
+    sanitize_device_action, sanitize_device_frame, sanitize_device_frame_ack, sanitize_device_panel_meta,
+    sanitize_device_watch, sanitize_device_watch_demand,
+};
 use crate::panel_file::{sanitize_panel_file_chunk, sanitize_panel_file_chunk_ack, sanitize_panel_file_request};
 use crate::{
     Attention, BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello, InputOutcome,
@@ -246,6 +250,10 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
         EnvelopePayload::PanelFileRequest(m) => EnvelopePayload::PanelFileRequest(sanitize_panel_file_request(m)?),
         EnvelopePayload::PanelFileChunk(m) => EnvelopePayload::PanelFileChunk(sanitize_panel_file_chunk(m)?),
         EnvelopePayload::PanelFileChunkAck(m) => EnvelopePayload::PanelFileChunkAck(sanitize_panel_file_chunk_ack(m)?),
+        EnvelopePayload::DeviceWatch(m) => EnvelopePayload::DeviceWatch(sanitize_device_watch(m)?),
+        EnvelopePayload::DeviceWatchDemand(m) => EnvelopePayload::DeviceWatchDemand(sanitize_device_watch_demand(m)?),
+        EnvelopePayload::DeviceFrame(m) => EnvelopePayload::DeviceFrame(sanitize_device_frame(m)?),
+        EnvelopePayload::DeviceFrameAck(m) => EnvelopePayload::DeviceFrameAck(sanitize_device_frame_ack(m)?),
     };
     Ok(SyncEnvelope { payload: Some(clean) })
 }
@@ -338,6 +346,9 @@ fn sanitize_panel_summary(
     if let Some(meta) = p.browser_meta.take() {
         p.browser_meta = Some(sanitize_browser_panel_meta(meta)?);
     }
+    if let Some(meta) = p.device_meta.take() {
+        p.device_meta = Some(sanitize_device_panel_meta(meta));
+    }
     clamp_coords(&mut [&mut p.position_x, &mut p.position_y, &mut p.width, &mut p.height])
 }
 
@@ -374,6 +385,7 @@ fn sanitize_client_input(mut input: ClientInput) -> VResult<ClientInput> {
         Some(ClientInputPayload::PromptAction(a)) => ClientInputPayload::PromptAction(sanitize_prompt_action(a)?),
         Some(ClientInputPayload::BrowserAction(a)) => ClientInputPayload::BrowserAction(sanitize_browser_action(a)?),
         Some(ClientInputPayload::BoardAction(a)) => ClientInputPayload::BoardAction(sanitize_board_action(a)?),
+        Some(ClientInputPayload::DeviceAction(a)) => ClientInputPayload::DeviceAction(sanitize_device_action(a)?),
         None => return Err(VErr::InvalidPayload("client_input.payload")),
     });
     Ok(input)

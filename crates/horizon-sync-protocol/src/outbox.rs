@@ -2,9 +2,9 @@ use std::collections::VecDeque;
 
 use crate::sanitize::ensure;
 use crate::{
-    BROWSER_ACTION_MAX_TTL_MS, ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS, DeviceRole, InputAck,
-    InputOutcome, InputStatus, MAX_INPUT_TTL_MS, MAX_PENDING_INPUTS_PER_DEVICE, PromptDecision,
-    ProtocolValidationError, Welcome,
+    BROWSER_ACTION_MAX_TTL_MS, ClientInput, ClientInputPayload, DEFAULT_DEVICE_ACTION_TTL_MS, DEFAULT_INPUT_TTL_MS,
+    DeviceRole, InputAck, InputOutcome, InputStatus, MAX_DEVICE_ACTION_TTL_MS, MAX_INPUT_TTL_MS,
+    MAX_PENDING_INPUTS_PER_DEVICE, PromptDecision, ProtocolValidationError, Welcome,
 };
 
 #[must_use]
@@ -22,6 +22,13 @@ pub fn effective_client_input_ttl_ms(input: &ClientInput) -> u32 {
             BROWSER_ACTION_MAX_TTL_MS
         } else {
             input.ttl_ms.min(BROWSER_ACTION_MAX_TTL_MS)
+        };
+    }
+    if matches!(input.payload, Some(ClientInputPayload::DeviceAction(_))) {
+        return if input.ttl_ms == 0 {
+            DEFAULT_DEVICE_ACTION_TTL_MS
+        } else {
+            input.ttl_ms.min(MAX_DEVICE_ACTION_TTL_MS)
         };
     }
     effective_input_ttl_ms(input.ttl_ms)
@@ -155,6 +162,7 @@ pub fn evaluate_node_input(
         }
         Some(ClientInputPayload::BrowserAction(a)) if a.action.is_some() => InputOutcome::Delivered,
         Some(ClientInputPayload::BoardAction(a)) if a.action.is_some() => InputOutcome::Delivered,
+        Some(ClientInputPayload::DeviceAction(a)) if a.action.is_some() => InputOutcome::Delivered,
         _ => InputOutcome::Unspecified,
     }
 }

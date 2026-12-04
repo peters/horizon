@@ -5,12 +5,14 @@ applyTo: "crates/horizon-sync-protocol/**"
 # Trust boundary of the sync protocol
 
 The `horizon-sync-protocol` crate defines the binary protobuf v2 wire schema,
-validation rules, terminal SGR sanitizer, browser frame and action validators,
-board action and machine summary validators, and deterministic mirror reducers.
-The files live in `crates/horizon-sync-protocol/proto/horizon_sync_v2.proto`,
+validation rules, terminal SGR sanitizer, browser and device frame and action
+validators, board action and machine summary validators, and deterministic
+mirror reducers. The files live in
+`crates/horizon-sync-protocol/proto/horizon_sync_v2.proto`,
 `crates/horizon-sync-protocol/src/lib.rs`,
 `crates/horizon-sync-protocol/src/board_action.rs`,
 `crates/horizon-sync-protocol/src/browser.rs`,
+`crates/horizon-sync-protocol/src/device.rs`,
 `crates/horizon-sync-protocol/src/pairing_code.rs`,
 `crates/horizon-sync-protocol/src/panel_file.rs`,
 `crates/horizon-sync-protocol/src/sanitize.rs`,
@@ -99,6 +101,24 @@ input.
   non-empty authority and no whitespace or control characters (refusing
   `file://`, `javascript:`, `chrome://`, `about:`, and `data:`). Pointer and
   wheel normalized coordinates must be finite and in `[0.0, 1.0]`.
+- **Device panel metadata, watch demands, frames, and actions stay bounded.**
+  `CAPABILITY_DEVICE_FRAMES_V1` (`"device-frames-v1"`) declares support for
+  `DeviceWatch` (field `50`), `DeviceWatchDemand` (field `51`), `DeviceFrame`
+  (field `52`), and `DeviceFrameAck` (field `53`). `DevicePanelMeta`
+  (`PanelSummary` field `26`) contains only non-secret framebuffer dimensions,
+  connection status, `view_only`, and sanitized `desktop_name`, never VNC host,
+  port, password, or SSH target. `DeviceWatch` caps targets at
+  `MAX_DEVICE_WATCH_TARGETS` (`16`), rejects duplicate `(node_id, panel_id)`
+  pairs, and clamps width to `[160, 3_840]`, height to `[120, 2_160]`, frame
+  rate to `[1, 15]`, and quality to `[30, 90]`. `DeviceFrame` requires
+  `frame_rev > 0`, framebuffer and encoded dimensions within `3_840` by `2_160`
+  and `MAX_DEVICE_PIXELS` (`8_294_400`) with encoded dimensions at most
+  framebuffer dimensions, `DeviceFrameFormat::Jpeg`, non-empty data up to
+  `MAX_DEVICE_FRAME_BYTES` (`524_288`), and JPEG magic bytes (`FF D8 FF`).
+  `DeviceAction` (`ClientInput` field `11`) requires finite `[0.0, 1.0]`
+  coordinates, `button_mask <= 0xFF`, non-zero scroll deltas in `[-32, 32]`,
+  non-zero `keysym`, and non-empty `text` up to `4_096` bytes with no NUL byte.
+  See `docs/review/trust-boundaries/sync-device.md`.
 - **Machine summaries carry non-secret display metadata only, and board actions stay bounded.**
   `MachineSummary` includes only non-secret display fields (`node_id`, `name`,
   `provider`, `size`, `place`, `price_per_hour`, `folder`, `status`, and
@@ -118,12 +138,13 @@ input.
   and `FitPanel` requires `rows` in `1..=MAX_TERMINAL_ROWS` and `cols` in
   `2..=MAX_TERMINAL_COLS` when `release` is `false`. `sanitize_client_input`
   allows an empty `target_panel_id` only for `ClientInputPayload::BoardAction`.
-- **Constrained roles cannot send raw terminal bytes, browser actions, board actions, or publish nodes.**
+- **Constrained roles cannot send raw terminal bytes, browser actions, device actions, board actions, or publish nodes.**
   `validate_and_sanitize_hello` refuses `DeviceRole::ViewAndApprove` peers with
   a non-empty `node_id`. `authorize_input_for_role` and `evaluate_node_input`
   refuse `ClientInputPayload::RawBytes` (`MAX_RAW_INPUT_BYTES = 16_384`),
-  `ClientInputPayload::BrowserAction`, and `ClientInputPayload::BoardAction`
-  from `DeviceRole::ViewAndApprove` with `InputOutcome::RoleDenied`. They restrict
+  `ClientInputPayload::BrowserAction`, `ClientInputPayload::DeviceAction`, and
+  `ClientInputPayload::BoardAction` from `DeviceRole::ViewAndApprove` with
+  `InputOutcome::RoleDenied`. They restrict
   `ClientInputPayload::PromptAction` (`PromptAction::approve`,
   `PromptAction::reject`, and `PromptAction::reply_text`, with
   `MAX_PROMPT_REPLY_BYTES = 4_096`) to a live panel with a matched
@@ -132,7 +153,9 @@ input.
 - **Expired inputs never replay or run.** `effective_input_ttl_ms` sets
   `DEFAULT_INPUT_TTL_MS` (`30_000`) when `ttl_ms == 0` and caps TTL at
   `MAX_INPUT_TTL_MS` (`120_000`). `effective_client_input_ttl_ms` caps
-  `ClientInputPayload::BrowserAction` at `BROWSER_ACTION_MAX_TTL_MS` (`5_000`).
+  `ClientInputPayload::BrowserAction` at `BROWSER_ACTION_MAX_TTL_MS` (`5_000`)
+  and `ClientInputPayload::DeviceAction` at `MAX_DEVICE_ACTION_TTL_MS`
+  (`5_000`, default `DEFAULT_DEVICE_ACTION_TTL_MS = 5_000`).
   `is_input_expired`, `is_client_input_expired`, `evaluate_node_input`, and
   `InputOutbox::prune_and_collect_replay` (`MAX_PENDING_INPUTS_PER_DEVICE = 64`)
   refuse or drop expired entries after a reconnect.

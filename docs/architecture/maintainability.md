@@ -43,8 +43,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   holds frame and token helpers, `src/pairing_code.rs` holds the 40-bit
   `XXXX-XXXX` short pairing code codec and normalizer, `src/browser.rs`
   validates browser panel metadata, watch targets, frames, actions, and demand
-  aggregation, and `src/sanitize.rs` cleans terminal SGR lines and wire
-  metadata. `src/state.rs` holds `PanelPublisherState` and `PanelMirrorState`,
+  aggregation, `src/device.rs` validates VNC device panel metadata, watch
+  targets, frames, actions, and demand aggregation, and `src/sanitize.rs` cleans
+  terminal SGR lines and wire metadata. `src/state.rs` holds `PanelPublisherState` and `PanelMirrorState`,
   and `src/outbox.rs` holds `InputOutbox` and `evaluate_node_input`. The crate
   has no UI, PTY, or network dependencies.
 
