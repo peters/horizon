@@ -13,6 +13,7 @@
 
 mod auth;
 mod browser;
+mod device;
 mod panel_file;
 mod probe;
 mod queue;

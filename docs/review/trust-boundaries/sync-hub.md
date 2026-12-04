@@ -9,7 +9,7 @@ private SQLite store for Horizon Sync v2, and `deploy/horizon-hub` ships its
 production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/lib.rs`, `crates/horizon-hub/src/main.rs`,
 `crates/horizon-hub/src/auth.rs`, `crates/horizon-hub/src/auth/upgrade.rs`,
-`crates/horizon-hub/src/browser.rs`, `crates/horizon-hub/src/panel_file.rs`,
+`crates/horizon-hub/src/browser.rs`, `crates/horizon-hub/src/device.rs`, `crates/horizon-hub/src/panel_file.rs`,
 `crates/horizon-hub/src/probe.rs`,
 `crates/horizon-hub/src/store.rs`, `crates/horizon-hub/src/queue.rs`,
 `crates/horizon-hub/src/server.rs`, `crates/horizon-hub/src/session.rs`,
@@ -114,8 +114,8 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `HubStore::open` from CLI commands keeps live node presence unchanged.
   `register_node_online` binds `nodes.owner_device_id` on first registration,
   refuses conflicting devices, and caps total nodes at `MAX_SYNC_NODES` (`32`).
-  `NodePublish`, `LineLogBatch`, `ScreenSnapshot`, `BrowserFrame`, and
-  `InputStatus` frames must match the session's owned `node_id`. `HubStore::open`
+  `NodePublish`, `LineLogBatch`, `ScreenSnapshot`, `BrowserFrame`, `DeviceFrame`,
+  and `InputStatus` frames must match the session's owned `node_id`. `HubStore::open`
   adds `sort_order INTEGER NOT NULL DEFAULT 0` to `workspaces` and `panels` if a
   legacy store does not have that column. `apply_node_publish` saves each
   `sort_order`, replaces `workspaces`, `panels`, and `machines` rows only for
@@ -126,18 +126,21 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `panel_logs` (`tail_line_no - base_line_no`) within `scrollback_limit` or
   `MAX_SYNC_SCROLLBACK_LINES` (`24_000`), and returns only stored non-secret
   `MachineSummary` records.
-- **Browser frames stay RAM-only with bounded LRU storage, demand aggregation, and lower outbound priority.**
-  `BrowserFrameCache` keeps at most one latest `BrowserFrame` per
-  `(node_id, panel_id)` in memory under a global `MAX_BROWSER_HUB_FRAME_BYTES`
-  (`32 MiB`) LRU cap and writes zero browser frame bytes to SQLite.
-  `BrowserSlotState` aggregates active `BrowserWatch` targets into
-  `BrowserWatchDemand` updates (sending `active_watchers = 0` when the last
-  watcher stops or disconnects), enforces per-subscriber 1-in-flight
-  `BrowserFrameAck` coalescing with a `3` s stale-in-flight recovery timeout,
-  and emits `BrowserFrame` payloads only on a lower-priority lane after control,
-  live screen, and terminal scrollback traffic. `enqueue_client_input` clamps
-  `BrowserAction` inputs to `BROWSER_ACTION_MAX_TTL_MS` (`5_000` ms) and rejects
-  them from `DeviceRole::ViewAndApprove` with `InputOutcome::RoleDenied`.
+- **Browser and device frames stay RAM-only with bounded LRU storage, demand aggregation, and lower outbound priority.**
+  `BrowserFrameCache` and `DeviceFrameCache` keep at most one latest frame per
+  `(node_id, panel_id)` in memory under global `32 MiB` LRU caps
+  (`MAX_BROWSER_HUB_FRAME_BYTES` and `MAX_DEVICE_HUB_FRAME_BYTES`) and write
+  zero frame bytes to SQLite. `BrowserSlotState` and `DeviceSlotState` aggregate
+  active `BrowserWatch` and `DeviceWatch` targets into `BrowserWatchDemand` and
+  `DeviceWatchDemand` updates (sending `active_watchers = 0` when the last
+  watcher stops or disconnects), enforce per-subscriber 1-in-flight ACK
+  coalescing with a `3` s stale-in-flight recovery timeout, reset per-node
+  state on disconnect or takeover reconnect, and emit `BrowserFrame` and
+  `DeviceFrame` payloads only on a lower-priority lane after control, live
+  screen, and terminal scrollback traffic. `enqueue_client_input` clamps
+  `BrowserAction` and `DeviceAction` inputs to `5_000` ms
+  (`BROWSER_ACTION_MAX_TTL_MS` / `MAX_DEVICE_ACTION_TTL_MS`) and rejects them
+  from `DeviceRole::ViewAndApprove` with `InputOutcome::RoleDenied`.
 - **Panel file transfers stay RAM-only, 1-in-flight, role-gated, rate-limited, and timed out.**
   `PanelFileRelayState` (`crates/horizon-hub/src/panel_file.rs`) never reads or
   caches files and writes zero bytes to SQLite (skipping `touch_node_seen` on
@@ -174,7 +177,7 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `(device_id, input_seq)`, allows empty `target_panel_id` only for validated
   `ClientInputPayload::BoardAction`, enforces `authorize_input_for_role`
   (`InputOutcome::RoleDenied` for `DeviceRole::ViewAndApprove` on `RawBytes`,
-  `BrowserAction`, and `BoardAction`), caps pending inputs at
+  `BrowserAction`, `DeviceAction`, and `BoardAction`), caps pending inputs at
   `MAX_PENDING_INPUTS_PER_DEVICE` (`64`), and clamps TTL to
   `MAX_HUB_INPUT_TTL_MS` (`30_000` ms). `sweep_expired_inputs` marks undelivered
   expired inputs `InputOutcome::Expired` so late node reconnects never run them.

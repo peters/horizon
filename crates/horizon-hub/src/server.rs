@@ -7,12 +7,13 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    BrowserWatchDemand, DeviceRole, EnvelopePayload, InputStatus, LineLogBatch, MAX_SUBSCRIBED_PANELS,
-    MAX_SYNC_TOTAL_PANELS, PanelSyncCursor, PanelSyncRequest, ScreenSnapshot, SetSubscription,
+    BrowserWatchDemand, DeviceRole, DeviceWatchDemand, EnvelopePayload, InputStatus, LineLogBatch,
+    MAX_SUBSCRIBED_PANELS, MAX_SYNC_TOTAL_PANELS, PanelSyncCursor, PanelSyncRequest, ScreenSnapshot, SetSubscription,
 };
 
 use crate::auth::AuthRateLimiter;
 use crate::browser::{BrowserFrameCache, prune_browser_state};
+use crate::device::{DeviceFrameCache, prune_device_state};
 use crate::panel_file::{
     PanelFileRelayState, on_device_revoked, on_node_disconnect as on_panel_file_node_disconnect,
     sweep_expired_panel_files,
@@ -38,6 +39,8 @@ pub(crate) struct HubState {
     pub(crate) staged_screens: HashMap<(String, String), ScreenSnapshot>,
     pub(crate) browser_frames: BrowserFrameCache,
     pub(crate) browser_demands: HashMap<(String, String), BrowserWatchDemand>,
+    pub(crate) device_frames: DeviceFrameCache,
+    pub(crate) device_demands: HashMap<(String, String), DeviceWatchDemand>,
     pub(crate) panel_files: PanelFileRelayState,
 }
 
@@ -151,6 +154,11 @@ impl HubHandle {
     #[must_use]
     pub fn browser_frame_cache_bytes(&self) -> usize {
         self.shared.lock().browser_frames.total_bytes()
+    }
+
+    #[must_use]
+    pub fn device_frame_cache_bytes(&self) -> usize {
+        self.shared.lock().device_frames.total_bytes()
     }
 
     /// Count distinct online connected devices from the I/O-free in-memory snapshot, excluding `excluded_device_id`.
@@ -308,6 +316,8 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
         staged_screens: HashMap::new(),
         browser_frames: BrowserFrameCache::default(),
         browser_demands: HashMap::new(),
+        device_frames: DeviceFrameCache::default(),
+        device_demands: HashMap::new(),
         panel_files: PanelFileRelayState::default(),
     }));
     let mut worker_joins = Vec::with_capacity(2);
@@ -547,6 +557,7 @@ pub(crate) fn refresh_panel_heads(st: &mut HubState) {
             .retain(|k, _| slot.visible_panels.contains(k) || st.panel_heads.contains_key(k));
     }
     prune_browser_state(st);
+    prune_device_state(st);
 }
 
 pub(crate) fn flush_and_distribute(st: &mut HubState, now_ms: u64) -> Result {

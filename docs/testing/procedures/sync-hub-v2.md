@@ -62,6 +62,13 @@ granted-role adoption.
    `browser_demand_aggregation_zero_sqlite_growth_and_owner_isolation`,
    `fault_proxy_1_in_flight_coalescing_blackout_recovery_and_role_enforcement`,
    `browser_frame_cache_enforces_lru_cap_and_monotonic_revisions`,
+   `device_demand_aggregation_zero_sqlite_growth_and_owner_isolation`,
+   `fault_proxy_1_in_flight_coalescing_and_blackout_recovery`,
+   `device_action_role_enforcement_ttl_and_expiry`,
+   `takeover_reconnect_resets_device_frame_revisions`,
+   `terminal_traffic_has_priority_over_device_frame_bursts`,
+   `device_frame_cache_enforces_lru_cap_and_monotonic_revisions`,
+   `device_slot_in_flight_recovers_after_timeout`,
    `probe_home_endpoint_distinguishes_valid_hubs_dead_ports_and_never_triggers_rate_limiter`,
    `probe_peers_and_worker_handle_discover_and_sort_tailnet_homes_off_ui_thread`,
    and the crate documentation test pass with zero warnings.
