@@ -344,3 +344,74 @@ fn away_linked_titlebar_pills_render_for_owned_and_owning_mirrors() {
         "expected single-link pill on agent-2 mirror, got {agent2_texts:?}"
     );
 }
+
+#[test]
+fn away_owner_links_cache_updates_on_create_rename_and_removal_and_reuses_galley() {
+    let (tmp, mut app) = test_app();
+    attach_stub_subscriber(&mut app, &tmp, "away-own-cache");
+    let wake = app.output_wake.clone();
+    let mut sum = multi_node_owner_summary();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+
+    let a_agent1 = mirror_id(&app, "home-a", "p-agent-1");
+    let a_br2 = mirror_id(&app, "home-a", "p-br-2");
+    let a_dev1 = mirror_id(&app, "home-a", "p-dev-1");
+    assert!(!app.sync.owner_links_dirty);
+    assert_eq!(
+        app.sync.owner_links.get(&a_br2).map(|e| e.label.as_str()),
+        Some("← Claude")
+    );
+    assert_eq!(
+        app.sync.owner_links.get(&a_agent1).map(|e| e.label.as_str()),
+        Some("→ 2 linked")
+    );
+
+    // Steady-state frames lay out the pill galley once and reuse the exact Arc<Galley>.
+    let _ = render_overlay_texts(&mut app, a_br2);
+    let galley_first = app
+        .sync
+        .owner_links
+        .get(&a_br2)
+        .and_then(|e| e.cached_galley.as_ref())
+        .map(|(_, _, g)| std::sync::Arc::clone(g))
+        .expect("cached galley after first render");
+    let _ = render_overlay_texts(&mut app, a_br2);
+    let galley_second = app
+        .sync
+        .owner_links
+        .get(&a_br2)
+        .and_then(|e| e.cached_galley.as_ref())
+        .map(|(_, _, g)| std::sync::Arc::clone(g))
+        .expect("cached galley after second render");
+    assert!(std::sync::Arc::ptr_eq(&galley_first, &galley_second));
+
+    // Renaming the owning agent invalidates and updates the child's cached label/tooltip.
+    sum.board_rev = 2;
+    sum.panels[0].name = "Architect".into();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    assert_eq!(
+        app.sync.owner_links.get(&a_br2).map(|e| e.label.as_str()),
+        Some("← Architect")
+    );
+    assert_eq!(
+        app.sync.owner_links.get(&a_br2).map(|e| e.tooltip.as_str()),
+        Some("Driven by Architect — click to jump")
+    );
+
+    // Removing one child updates the owner entry from multi-link to single-link.
+    sum.board_rev = 3;
+    sum.panels
+        .retain(|p| !(p.node_id == "home-a" && p.panel_id == "p-dev-1"));
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    assert!(!app.sync.owner_links.contains_key(&a_dev1));
+    assert_eq!(
+        app.sync.owner_links.get(&a_agent1).map(|e| e.label.as_str()),
+        Some("→ Docs")
+    );
+
+    // Closing the owning agent clears both owner and child entries from the cache.
+    app.board.close_panel(a_agent1);
+    assert!(app.reap_closed_sync_mirrors());
+    assert!(app.sync.owner_links.is_empty());
+    assert!(!app.sync.owner_links_dirty);
+}
