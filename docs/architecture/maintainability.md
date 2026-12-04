@@ -60,9 +60,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   normalized short pairing digests, 20-attempt pairing cancellation,
   constant-time comparison, `AuthRateLimiter`, and `UpgradeCallback`.
   `src/probe.rs` owns the bounded unauthenticated `GET /sync/probe` HTTP
-  responder. `src/browser.rs` owns
-  the RAM-only latest-slot `BrowserFrameCache`, `BrowserWatchDemand`
-  aggregation, and per-subscriber 1-in-flight `BrowserFrameAck` pacing.
+  responder. `src/browser.rs` and `src/device.rs` own the RAM-only latest-slot
+  `BrowserFrameCache` and `DeviceFrameCache`, watch demand aggregation, and
+  per-subscriber 1-in-flight ACK pacing.
   `src/store.rs` owns `0600` SQLite initialization and per-node catalog
   storage, and `src/queue.rs` owns one-row-per-line `scrollback_lines`,
   `panel_screens`, `PanelSyncCursor` catch-up, and the deduplicated

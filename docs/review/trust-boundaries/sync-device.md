@@ -1,13 +1,14 @@
 ---
-applyTo: "crates/horizon-sync-protocol/src/device.rs"
+applyTo: "crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs"
 ---
 
 # Trust boundary of synced VNC device panels
 
 The Sync v2 device frame path streams native VNC panel frames and interactive
 actions between a home node, a sync hub, and paired away devices. The wire
-validators live in `crates/horizon-sync-protocol/src/device.rs`. Follow-up
-hub, publisher, and mirror modules will extend `applyTo` as each file lands.
+validators live in `crates/horizon-sync-protocol/src/device.rs`, and the
+hub relay lives in `crates/horizon-hub/src/device.rs`. Follow-up publisher
+and mirror modules will extend `applyTo` as each file lands.
 The module boundary notes live in `docs/architecture/maintainability.md`.
 
 ## Untrusted: device frames, watch demands, desktop names, and device actions
@@ -28,8 +29,16 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
   pairs, and clamps width to `[160, 3_840]`, height to `[120, 2_160]`, frame
   rate to `[1, 15]`, and quality to `[30, 90]`. `aggregate_device_watch_demand`
   returns `active_watchers = 0` when no subscriber watches a panel, so unwatched
-  panels send zero bytes and use zero encoder CPU. Synced device frames stay in
-  RAM-only latest-frame slots and never write to SQLite.
+  panels send zero bytes and use zero encoder CPU. In
+  `crates/horizon-hub/src/device.rs`, `DeviceFrameCache` keeps only the newest
+  `DeviceFrame` per `(node_id, panel_id)` in memory under a global `32 MiB`
+  (`MAX_DEVICE_HUB_FRAME_BYTES`) LRU cap and writes zero bytes to SQLite.
+  `DeviceSlotState` enforces per-subscriber 1-in-flight `DeviceFrameAck`
+  pacing with a `3` s timeout, resets per-node state on node disconnect or
+  takeover reconnect, and clears watches to `active_watchers = 0` on
+  subscriber disconnect. In `crates/horizon-hub/src/session.rs`, `DeviceFrame`
+  sends only on the lower-priority media lane after control, screen, and
+  terminal scrollback traffic.
 - **Encoded frames enforce strict size, pixel, and magic-byte bounds.**
   `sanitize_device_frame` requires `frame_rev > 0`, framebuffer and encoded
   dimensions within `3_840` by `2_160` and `MAX_DEVICE_PIXELS` (`8_294_400`),
