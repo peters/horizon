@@ -164,6 +164,9 @@ fn sync_recovers_64_lost_results_and_accepts_write_65() {
     listener.set_nonblocking(true).expect("bounded reconnect wait");
     wait_until("same subscriber reconnects", || {
         let Ok((away, _)) = listener.accept() else { return false };
+        // On macOS an accepted socket inherits the non-blocking mode of the
+        // listener; the relay threads need blocking reads.
+        away.set_nonblocking(false).expect("blocking relay stream");
         let upstream = TcpStream::connect(hub.local_addr()).expect("reconnect to same hub");
         pipe(
             away.try_clone().expect("away stream"),
