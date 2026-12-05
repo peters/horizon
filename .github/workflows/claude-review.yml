@@ -1,6 +1,6 @@
 name: Claude Review
 
-# Claude reviews a pull request at most 5 times, in the policy of
+# Claude reviews a pull request at most 10 times, in the policy of
 # fintermobilityas/company (docs/pull-requests.md). Round 1 starts when a pull
 # request opens or leaves draft. Every later round, and every review of a fork's
 # pull request, starts only when a maintainer adds the `claude-review` label.
@@ -28,7 +28,7 @@ jobs:
     concurrency:
       group: claude-review-${{ github.event.pull_request.number }}
       cancel-in-progress: false
-    uses: fintermobilityas/review/.github/workflows/claude-review.yml@f4dc32e3550a23b2e866f1b9aade2f83d80d5c28
+    uses: fintermobilityas/review/.github/workflows/claude-review.yml@2a6dfed6d82fe096db079e53cc8e23d0f8bbb185
     permissions:
       contents: read
       pull-requests: write
