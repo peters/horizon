@@ -1,9 +1,12 @@
 name: Release artifacts
 
 # Builds and packages the release asset of each selected platform, as a check
-# that a release build still compiles and packages. The tarball stays on the
-# runner: release.yml builds the published assets with its own caches, so no
-# job consumes a packaged asset from here.
+# that a release build still compiles and packages. release.yml builds the
+# published assets with its own caches, so no job consumes a packaged asset
+# from here. A push to main keeps the Linux x64 tarball for 7 days: a
+# self-hosted home can install the exact build of a main commit without a
+# second build (see docs/release-flow.md). Other platforms and other refs
+# keep their tarball on the runner.
 #
 # Two callers:
 # - ci.yml, on a push to main with release inputs and on a manual dispatch.
@@ -102,3 +105,11 @@ jobs:
             --binary "${{ matrix.binary_path }}" \
             --kind "${{ matrix.asset_kind }}" \
             --output "${{ matrix.release_asset }}"
+      - name: Keep the Linux x64 build of a main commit
+        if: ${{ matrix.id == 'linux-x64' && github.ref == 'refs/heads/main' && !env.LOCALCI }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.release_asset }}
+          path: ${{ matrix.release_asset }}
+          if-no-files-found: error
+          retention-days: 7

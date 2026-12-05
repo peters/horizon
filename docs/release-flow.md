@@ -205,6 +205,19 @@ Horizon supports Linux and macOS only. A release publishes the Linux and macOS a
 
 If a stable release is missing one of those assets or the release App credentials, the release workflow fails instead of publishing a partial Homebrew update.
 
+## Main builds for a self-hosted home
+
+Each push to `main` with release inputs builds the Linux x64 release asset in the **Artifacts / Linux x64** job of CI. The job keeps `horizon-linux-x64.tar.gz` as a workflow artifact for 7 days. The build command is the same as in a release, but the version is the version in `Cargo.toml`, not a tag.
+
+A self-hosted Linux home can install the build of one `main` commit without a second build:
+
+1. Find the CI run of the commit: `gh run list --repo peters/horizon --branch main --workflow CI --commit <sha>`.
+2. Make sure that the run concluded with `success`.
+3. Download the artifact: `gh run download <run-id> --repo peters/horizon --name horizon-linux-x64.tar.gz --dir <empty-folder>`.
+4. Extract the tarball, and replace the executable of the home.
+
+A push that changes only documentation does not run the job, so that commit has no artifact. Use the newest earlier commit that has one. A workflow artifact is not a release: it has no checksum file and no tag. Use a release for users.
+
 ## Release validation
 
 Use the [release assets test procedure](testing/procedures/release-without-surge.md) before a release.
