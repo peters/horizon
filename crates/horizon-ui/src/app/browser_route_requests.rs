@@ -191,7 +191,9 @@ impl HorizonApp {
                 "the person steers this panel; wait until they hand it back".into(),
             ));
         }
-        if browser.route_name() == route.as_ref().map(|route| route.name.as_str()) {
+        // The whole route, not only its name: a route whose address changed in
+        // the settings restarts the panel behind the new address.
+        if browser.route() == route {
             return Ok(RouteOutcome::set(panel_local_id, browser.route_name(), false));
         }
         browser.switch_route(route.as_ref()).map_err(|error| refusal(&error))?;

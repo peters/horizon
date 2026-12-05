@@ -77,4 +77,5 @@ handler in `crates/horizon-ui/src/app/browser_route_requests.rs`.
    other programs use the direct network.
 4. **A changed route address.** A live panel keeps the proxy that it started
    with, and a saved panel restores with the proxy that it saved. Set the route
-   again after a change of its address in the settings.
+   again after a change of its address in the settings: `set` compares the
+   whole route, so the panel restarts behind the new address.

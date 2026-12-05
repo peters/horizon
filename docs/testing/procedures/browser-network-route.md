@@ -154,7 +154,18 @@ apply instead of opening the panel direct.
 
    Result: `ok: true`, `restarted: false`. The panel does not restart.
 
-4. Call `browser_route` with `operation: set`, the same `panel_id` and
+4. Start a second fixture with
+   `python3 docs/testing/fixtures/socks5-route-fixture.py --socks-port 18081 --http-port 18090`.
+   In the Settings window, change the proxy of the route `fixture` to
+   `socks5://127.0.0.1:18081` and save. Call `browser_route` with
+   `operation: set`, the same `panel_id` and `route: fixture` again.
+
+   Result: `ok: true`, `restarted: true`. The panel restarts behind the new
+   address. A navigation to `http://routed.horizon.test:18089/` shows a
+   `CONNECT` line in the second fixture. Change the proxy back to
+   `socks5://127.0.0.1:18080`, set the route again and stop the second fixture.
+
+5. Call `browser_route` with `operation: set`, the same `panel_id` and
    `route: direct`. Then navigate the panel to
    `http://routed.horizon.test:18089/` again.
 
