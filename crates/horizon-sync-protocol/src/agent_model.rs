@@ -3,7 +3,8 @@ use std::collections::HashSet;
 use crate::sanitize::{check_owner, ensure};
 use crate::{
     AgentModelCatalog, AgentModelOption, MAX_AGENT_EFFORT_BYTES, MAX_AGENT_MODEL_CATALOGS, MAX_AGENT_MODEL_EFFORTS,
-    MAX_AGENT_MODEL_ID_BYTES, MAX_AGENT_MODELS, MAX_LABEL_CHARS, PanelKind, ProtocolValidationError, sanitize_label,
+    MAX_AGENT_MODEL_ID_BYTES, MAX_AGENT_MODELS, MAX_LABEL_CHARS, PanelKind, ProtocolValidationError,
+    SetAgentModelAction, sanitize_label, validate_sync_id,
 };
 
 type VResult<T = ()> = Result<T, ProtocolValidationError>;
@@ -104,4 +105,17 @@ fn sanitize_agent_models(models: &mut [AgentModelOption]) -> VResult {
         }
     }
     Ok(())
+}
+
+pub(crate) fn validate_set_agent_model(a: SetAgentModelAction) -> VResult<SetAgentModelAction> {
+    validate_sync_id(&a.panel_id, "board_action.set_agent_model.panel_id")?;
+    ensure(
+        is_valid_agent_model_id(&a.model_id),
+        VErr::InvalidId("board_action.set_agent_model.model_id"),
+    )?;
+    ensure(
+        a.effort.is_empty() || is_valid_agent_effort(&a.effort),
+        VErr::InvalidId("board_action.set_agent_model.effort"),
+    )?;
+    Ok(a)
 }

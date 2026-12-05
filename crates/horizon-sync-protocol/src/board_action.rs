@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use crate::agent_model::validate_set_agent_model;
 use crate::sanitize::{check_owner, clamp_coords, ensure, validate_opt_id};
 use crate::{
     ArrangeWorkspaceAction, Attention, BoardAction, BoardActionKind, ClosePanelAction, CloseWorkspaceAction,
@@ -124,6 +125,7 @@ pub(crate) fn sanitize_board_action(mut action: BoardAction) -> VResult<BoardAct
         }
         Some(BoardActionKind::FitPanel(a)) => BoardActionKind::FitPanel(validate_fit_panel(a)?),
         Some(BoardActionKind::ArrangeWorkspace(a)) => BoardActionKind::ArrangeWorkspace(validate_arrange_workspace(a)?),
+        Some(BoardActionKind::SetAgentModel(a)) => BoardActionKind::SetAgentModel(validate_set_agent_model(a)?),
         None => return Err(VErr::InvalidPayload("board_action")),
     });
     Ok(action)

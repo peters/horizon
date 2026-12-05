@@ -195,6 +195,18 @@ description, the effort levels and the default level. Protocol validation
 accepts a model ID only when the agent can read it as a value and never as an
 option (`SYNC-69`). An older peer ignores the new fields.
 
+An away device with the **Full access** role changes the model of a home agent
+with `BoardAction::SetAgentModel` (field `12`). The action names the panel, a
+model ID and an effort level from the catalog. The home refuses a value that
+is not in its catalog, an agent that is working and an agent kind that it does
+not support. Otherwise it types the agent's own command: Claude Code
+`/model <id>` and `/effort <level>`, Codex `/model <id> --reasoning=<level>`,
+and Agy `/model <id>-<level>`. The home completes the action with `Delivered`
+only when the agent prints its confirmation line, and with the new outcome
+`Refused` and a detail when it does not. Claude Code and Agy save each change
+as the default for new sessions, so the home puts their settings back after
+the change. The change applies to the running session only (`SYNC-70`).
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the

@@ -4,6 +4,7 @@
 mod board;
 pub(in crate::app::sync) mod fit_lease;
 mod machines;
+mod model_switch;
 #[cfg(test)]
 mod tests;
 
@@ -14,6 +15,7 @@ use horizon_core::sync::{SyncBoardAction, SyncBoardActionKind, SyncInboundBoardA
 use horizon_core::{PanelId, WorkspaceId};
 
 pub(super) use self::fit_lease::{AwayFitLease, HomeFitLease, release_away_fit_leases_with_sub};
+pub(super) use self::model_switch::ModelSwitchJob;
 use super::NOTICE_TTL;
 use crate::app::HorizonApp;
 
@@ -23,6 +25,7 @@ impl HorizonApp {
         let now = Instant::now();
         let mut changed = self.expire_home_fit_leases(now);
         changed |= self.renew_away_fit_leases(now);
+        changed |= self.advance_model_switches(ctx);
         let actions: Vec<SyncInboundBoardAction> = if let Some(home) = &self.sync.home_service {
             match home.try_lock() {
                 Ok(svc) => svc.take_board_actions(),
@@ -40,34 +43,49 @@ impl HorizonApp {
             return changed;
         }
         for item in actions {
-            let (outcome, detail) = self.execute_inbound_board_action(ctx, &item.device_id, item.action);
-            if let Some(home) = self.sync.home_service.clone() {
-                let completed = home
-                    .try_lock()
-                    .map(|svc| svc.complete_board_action(&item.device_id, item.input_seq, outcome, &detail))
-                    .is_ok();
-                if !completed {
-                    self.sync.dispatch_complete_home_board_action(
-                        home,
-                        item.device_id,
-                        item.input_seq,
-                        outcome,
-                        detail,
-                    );
-                }
-            } else if let Some(publisher) = &self.sync.pub_sub.0 {
-                publisher.complete_board_action(&item.device_id, item.input_seq, outcome, &detail);
-            }
-            if outcome == SyncInputOutcome::Delivered {
-                changed = true;
-                self.sync.cursors.1 = None;
-                self.mark_runtime_dirty();
-            }
+            let (outcome, detail) = if let Some(SyncBoardActionKind::SetAgentModel(a)) = &item.action.action {
+                let Some(refusal) = self.start_model_switch(&item.device_id, item.input_seq, a) else {
+                    changed |= self.advance_model_switches(ctx);
+                    continue;
+                };
+                refusal
+            } else {
+                self.execute_inbound_board_action(ctx, &item.device_id, item.action)
+            };
+            changed |= self.complete_inbound_board_action(item.device_id, item.input_seq, outcome, detail);
         }
         if changed {
             ctx.request_repaint();
         }
         changed
+    }
+
+    /// Report the outcome of an inbound board action to the device that sent it. Returns whether it was delivered.
+    fn complete_inbound_board_action(
+        &mut self,
+        device_id: String,
+        input_seq: u64,
+        outcome: SyncInputOutcome,
+        detail: String,
+    ) -> bool {
+        if let Some(home) = self.sync.home_service.clone() {
+            let completed = home
+                .try_lock()
+                .map(|svc| svc.complete_board_action(&device_id, input_seq, outcome, &detail))
+                .is_ok();
+            if !completed {
+                self.sync
+                    .dispatch_complete_home_board_action(home, device_id, input_seq, outcome, detail);
+            }
+        } else if let Some(publisher) = &self.sync.pub_sub.0 {
+            publisher.complete_board_action(&device_id, input_seq, outcome, &detail);
+        }
+        if outcome == SyncInputOutcome::Delivered {
+            self.sync.cursors.1 = None;
+            self.mark_runtime_dirty();
+            return true;
+        }
+        false
     }
 
     /// Execute one validated inbound [`SyncBoardAction`] on the home workstation's [`horizon_core::Board`].
@@ -92,6 +110,10 @@ impl HorizonApp {
             SyncBoardActionKind::OpenMachinePanel(a) => self.exec_open_machine_panel(ctx, &a),
             SyncBoardActionKind::FitPanel(a) => self.exec_fit_panel(device_id, &a, Instant::now()),
             SyncBoardActionKind::ArrangeWorkspace(a) => self.exec_arrange_workspace(&a),
+            SyncBoardActionKind::SetAgentModel(_) => (
+                SyncInputOutcome::Refused,
+                "a model change runs from the home action queue".into(),
+            ),
         }
     }
 

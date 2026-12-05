@@ -1,0 +1,195 @@
+use horizon_sync_protocol::{AgentModelCatalog, AgentModelOption, PanelKind as SyncPanelKind};
+
+use super::*;
+
+fn catalog(kind: SyncPanelKind, models: &[(&str, &str, &[&str])]) -> AgentModelCatalog {
+    AgentModelCatalog {
+        node_id: "home".into(),
+        kind: kind as i32,
+        models: models
+            .iter()
+            .map(|(id, label, efforts)| AgentModelOption {
+                id: (*id).into(),
+                label: (*label).into(),
+                efforts: efforts.iter().map(|e| (*e).to_string()).collect(),
+                ..AgentModelOption::default()
+            })
+            .collect(),
+        fetched_at_ms: 1,
+    }
+}
+
+fn sent_text(plan: &ModelSwitchPlan) -> Vec<String> {
+    plan.steps
+        .iter()
+        .filter_map(|s| match s {
+            SwitchStep::Send(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn confirmations(plan: &ModelSwitchPlan) -> Vec<(&'static str, String)> {
+    plan.steps
+        .iter()
+        .filter_map(|s| match s {
+            SwitchStep::Confirm(c) => Some((c.marker, c.value.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn claude_changes_model_then_effort_and_puts_its_settings_back() {
+    let cat = catalog(SyncPanelKind::Claude, &[("sonnet", "Sonnet", &["low", "high"])]);
+    let plan = plan_model_switch(SyncPanelKind::Claude, Some(&cat), "sonnet", "low").expect("plan");
+    assert_eq!(
+        sent_text(&plan),
+        [
+            "\u{15}",
+            "/model sonnet",
+            "\u{1b}",
+            "\r",
+            "\u{15}",
+            "/effort low",
+            "\u{1b}",
+            "\r"
+        ]
+    );
+    assert_eq!(
+        confirmations(&plan),
+        [("Set model to", "sonnet".into()), ("Set effort level to", "low".into())]
+    );
+    assert!(plan.settings.is_some());
+}
+
+#[test]
+fn codex_sends_one_session_command_and_waits_before_enter() {
+    let cat = catalog(
+        SyncPanelKind::Codex,
+        &[("gpt-6.2-sol", "GPT-6.2-Sol", &["low", "xhigh"])],
+    );
+    let plan = plan_model_switch(SyncPanelKind::Codex, Some(&cat), "gpt-6.2-sol", "xhigh").expect("plan");
+    assert_eq!(
+        sent_text(&plan),
+        ["\u{15}", "/model gpt-6.2-sol --reasoning=xhigh", "\r"]
+    );
+    assert!(plan.steps.contains(&SwitchStep::Pause(CODEX_ENTER_DELAY)));
+    assert_eq!(confirmations(&plan), [("Model changed to", "gpt-6.2-sol".into())]);
+    assert!(plan.settings.is_none());
+}
+
+#[test]
+fn agy_names_the_model_and_level_in_one_id_and_confirms_by_label() {
+    let cat = catalog(
+        SyncPanelKind::Agy,
+        &[
+            ("gemini-4-neon", "Gemini 4 Neon", &["low", "high"]),
+            ("orchestrator", "Orchestrator", &[]),
+        ],
+    );
+    let plan = plan_model_switch(SyncPanelKind::Agy, Some(&cat), "gemini-4-neon", "high").expect("plan");
+    assert_eq!(
+        sent_text(&plan),
+        ["\u{15}", "/model gemini-4-neon-high", "\u{1b}", "\r"]
+    );
+    assert_eq!(confirmations(&plan), [("Model set to", "Gemini 4 Neon".into())]);
+    let without_level = plan_model_switch(SyncPanelKind::Agy, Some(&cat), "orchestrator", "").expect("plan");
+    assert_eq!(sent_text(&without_level)[1], "/model orchestrator");
+}
+
+#[test]
+fn a_model_or_level_outside_the_catalog_and_other_agents_are_refused() {
+    let cat = catalog(SyncPanelKind::Codex, &[("gpt-6.2-sol", "GPT", &["low"])]);
+    assert_eq!(
+        plan_model_switch(SyncPanelKind::Codex, Some(&cat), "gpt-other", "low"),
+        Err(SwitchRefusal::UnknownModel)
+    );
+    assert_eq!(
+        plan_model_switch(SyncPanelKind::Codex, Some(&cat), "gpt-6.2-sol", "max"),
+        Err(SwitchRefusal::UnknownEffort)
+    );
+    assert_eq!(
+        plan_model_switch(SyncPanelKind::Claude, Some(&cat), "gpt-6.2-sol", "low"),
+        Err(SwitchRefusal::UnknownModel)
+    );
+    assert_eq!(
+        plan_model_switch(SyncPanelKind::Codex, None, "gpt-6.2-sol", "low"),
+        Err(SwitchRefusal::UnknownModel)
+    );
+    assert_eq!(
+        plan_model_switch(SyncPanelKind::OpenCode, Some(&cat), "gpt-6.2-sol", ""),
+        Err(SwitchRefusal::UnsupportedAgent)
+    );
+}
+
+#[test]
+fn only_a_new_confirmation_line_counts() {
+    let confirmation = Confirmation {
+        marker: "Set model to",
+        value: "sonnet".into(),
+        timeout: CONFIRM_TIMEOUT,
+    };
+    let before = "  ⎿  Set model to Sonnet 5.5 and saved\n❯ /model sonnet\n";
+    let after = format!("{before}  ⎿  Set model to Sonnet 5.5 and saved\n");
+    assert_eq!(confirmation.count(before), 1);
+    assert_eq!(confirmation.count(&after), 2);
+    assert_eq!(confirmation.count("❯ Set model to haiku please"), 0);
+}
+
+#[test]
+fn settings_go_back_byte_for_byte_when_only_model_keys_changed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+    let original = "{\n  \"zeta\": 1,\n  \"model\": \"opus\",\n  \"alpha\": true\n}\n";
+    fs::write(&path, original).expect("write");
+    let saved = AgentSettingsFile::new(path.clone(), CLAUDE_SETTINGS_KEYS)
+        .capture()
+        .expect("capture");
+    fs::write(
+        &path,
+        "{\"zeta\":1,\"model\":\"sonnet\",\"alpha\":true,\"modelSettings\":{}}",
+    )
+    .expect("agent write");
+    saved.restore().expect("restore");
+    assert_eq!(fs::read_to_string(&path).expect("read"), original);
+}
+
+#[test]
+fn settings_keep_a_concurrent_change_and_restore_only_the_model_keys() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+    fs::write(&path, "{\"model\":\"opus\",\"theme\":\"dark\"}").expect("write");
+    let saved = AgentSettingsFile::new(path.clone(), CLAUDE_SETTINGS_KEYS)
+        .capture()
+        .expect("capture");
+    fs::write(
+        &path,
+        "{\"model\":\"sonnet\",\"effortLevel\":\"low\",\"theme\":\"light\"}",
+    )
+    .expect("change");
+    saved.restore().expect("restore");
+    let value: Value = serde_json::from_slice(&fs::read(&path).expect("read")).expect("json");
+    assert_eq!(value["model"], "opus");
+    assert_eq!(value["theme"], "light");
+    assert!(value.get("effortLevel").is_none());
+}
+
+#[test]
+fn an_unreadable_settings_file_refuses_the_capture_and_a_missing_one_is_removed_again() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("settings.json");
+    fs::write(&path, "not json").expect("write");
+    assert!(
+        AgentSettingsFile::new(path.clone(), AGY_SETTINGS_KEYS)
+            .capture()
+            .is_err()
+    );
+    fs::remove_file(&path).expect("remove");
+    let saved = AgentSettingsFile::new(path.clone(), AGY_SETTINGS_KEYS)
+        .capture()
+        .expect("capture");
+    fs::write(&path, "{\"model\":\"Gemini 4 Neon (High)\"}").expect("agent write");
+    saved.restore().expect("restore");
+    assert!(!path.exists());
+}

@@ -21,8 +21,8 @@ use horizon_sync_protocol::{
 use zeroize::Zeroizing;
 
 use super::{
-    SyncError, SyncInboundBoardAction, SyncInputOutcome, SyncNodeCatalog, SyncPublisher, SyncPublisherConfig,
-    SyncRetentionPolicy,
+    SyncAgentModelCatalog, SyncError, SyncInboundBoardAction, SyncInputOutcome, SyncNodeCatalog, SyncPanelKind,
+    SyncPublisher, SyncPublisherConfig, SyncRetentionPolicy,
 };
 use crate::{Config, Error as CoreError};
 
@@ -234,6 +234,15 @@ impl SyncHomeService {
     pub fn notify_output(&self) {
         if !self.stopped {
             self.publisher.notify_output();
+        }
+    }
+
+    #[must_use]
+    pub fn agent_model_catalog(&self, kind: SyncPanelKind) -> Option<SyncAgentModelCatalog> {
+        if self.stopped {
+            None
+        } else {
+            self.publisher.agent_model_catalog(kind)
         }
     }
 

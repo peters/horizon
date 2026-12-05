@@ -1,0 +1,276 @@
+//! Home-side runner of `SetAgentModelAction`: it types the agent's own model command into the panel, waits for the
+//! agent's confirmation line, then puts the agent's saved default back. Every wait is a deadline that the frame loop
+//! checks, and every file read or write runs on a worker thread, so the UI thread never blocks.
+
+use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::{Duration, Instant};
+
+use egui::Context;
+use horizon_core::sync::{
+    Confirmation, SavedSettings, SwitchStep, SyncInputOutcome, SyncSetAgentModelAction, plan_model_switch,
+};
+use horizon_core::{AgentStatus, Config, PanelId};
+
+use crate::app::HorizonApp;
+
+const SCREEN_LINES: usize = 40;
+const SETTINGS_TIMEOUT: Duration = Duration::from_secs(5);
+const TICK: Duration = Duration::from_millis(50);
+
+pub(in crate::app::sync) struct ModelSwitchJob {
+    device_id: String,
+    input_seq: u64,
+    panel_id: PanelId,
+    steps: std::vec::IntoIter<SwitchStep>,
+    /// The confirmation counts on the screen before the first key, one for each `Confirm` step in order.
+    baselines: Option<VecDeque<usize>>,
+    state: JobState,
+}
+
+enum JobState {
+    Capturing(Receiver<std::io::Result<SavedSettings>>, Instant),
+    Ready(Option<SavedSettings>),
+    Pausing(Instant, Option<SavedSettings>),
+    Confirming(PendingConfirm),
+    Restoring(Receiver<std::io::Result<()>>, Instant),
+}
+
+struct PendingConfirm {
+    before: usize,
+    step: Confirmation,
+    deadline: Instant,
+    saved: Option<SavedSettings>,
+}
+
+/// What one state of a job gives: the next state now, the same or a later state on a later frame, or the end.
+enum Flow {
+    Next(JobState),
+    Wait(JobState),
+    Done(SyncInputOutcome, String),
+}
+
+/// The last screen lines of a panel.
+enum Screen {
+    Gone,
+    Busy,
+    Text(String),
+}
+
+enum Progress {
+    Waiting,
+    Done(SyncInputOutcome, String),
+}
+
+impl HorizonApp {
+    /// Start a model change, or return the refusal outcome at once.
+    pub(super) fn start_model_switch(
+        &mut self,
+        device_id: &str,
+        input_seq: u64,
+        action: &SyncSetAgentModelAction,
+    ) -> Option<(SyncInputOutcome, String)> {
+        let refuse = |detail: &str| Some((SyncInputOutcome::Refused, detail.to_string()));
+        let Some(panel_id) = self.resolve_local_home_panel(&action.panel_id) else {
+            return Some((SyncInputOutcome::TargetMissing, "panel not found on home".into()));
+        };
+        if self.sync.model_switches.iter().any(|job| job.panel_id == panel_id) {
+            return refuse("a model change for this agent is still running");
+        }
+        let Some(panel) = self.board.panel(panel_id) else {
+            return Some((SyncInputOutcome::TargetMissing, "panel not found on home".into()));
+        };
+        if panel.detect_agent_status() == AgentStatus::Working {
+            return refuse("the agent is working; change the model when it is idle");
+        }
+        let kind = Config::to_sync_panel_kind(panel.kind);
+        let catalog = self.sync.agent_model_catalog(kind);
+        let plan = match plan_model_switch(kind, catalog.as_ref(), &action.model_id, &action.effort) {
+            Ok(plan) => plan,
+            Err(refusal) => return refuse(refusal.detail()),
+        };
+        let state = match plan.settings {
+            Some(file) => {
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                let spawned = std::thread::Builder::new()
+                    .name("agent-settings-capture".into())
+                    .spawn(move || {
+                        let _ = tx.send(file.capture());
+                    });
+                if spawned.is_err() {
+                    return refuse("the home could not read the agent settings");
+                }
+                JobState::Capturing(rx, Instant::now() + SETTINGS_TIMEOUT)
+            }
+            None => JobState::Ready(None),
+        };
+        self.sync.model_switches.push(ModelSwitchJob {
+            device_id: device_id.to_string(),
+            input_seq,
+            panel_id,
+            steps: plan.steps.into_iter(),
+            baselines: None,
+            state,
+        });
+        None
+    }
+
+    /// Advance each running model change by the steps whose time has come. Returns whether a job finished.
+    pub(super) fn advance_model_switches(&mut self, ctx: &Context) -> bool {
+        if self.sync.model_switches.is_empty() {
+            return false;
+        }
+        let finished = self.step_model_switches(Instant::now());
+        if !self.sync.model_switches.is_empty() {
+            ctx.request_repaint_after(TICK);
+        }
+        let any = !finished.is_empty();
+        for (device_id, input_seq, outcome, detail) in finished {
+            self.complete_inbound_board_action(device_id, input_seq, outcome, detail);
+        }
+        any
+    }
+
+    /// Advance each job to `now` and return the jobs that finished, with their outcome.
+    pub(super) fn step_model_switches(&mut self, now: Instant) -> Vec<(String, u64, SyncInputOutcome, String)> {
+        let mut finished = Vec::new();
+        let mut jobs = std::mem::take(&mut self.sync.model_switches);
+        jobs.retain_mut(|job| match self.advance_job(job, now) {
+            Progress::Waiting => true,
+            Progress::Done(outcome, detail) => {
+                finished.push((job.device_id.clone(), job.input_seq, outcome, detail));
+                false
+            }
+        });
+        self.sync.model_switches = jobs;
+        finished
+    }
+
+    fn advance_job(&mut self, job: &mut ModelSwitchJob, now: Instant) -> Progress {
+        loop {
+            let state = std::mem::replace(&mut job.state, JobState::Ready(None));
+            let flow = match state {
+                JobState::Capturing(rx, deadline) => poll_capture(rx, deadline, now),
+                JobState::Pausing(until, saved) if now < until => Flow::Wait(JobState::Pausing(until, saved)),
+                JobState::Pausing(_, saved) => Flow::Next(JobState::Ready(saved)),
+                JobState::Confirming(pending) => self.poll_confirm(job.panel_id, pending, now),
+                JobState::Restoring(rx, deadline) => poll_restore(rx, deadline, now),
+                JobState::Ready(saved) if job.baselines.is_none() => self.take_baselines(job, saved),
+                JobState::Ready(saved) => self.run_next_step(job, saved, now),
+            };
+            match flow {
+                Flow::Next(state) => job.state = state,
+                Flow::Wait(state) => {
+                    job.state = state;
+                    return Progress::Waiting;
+                }
+                Flow::Done(outcome, detail) => return Progress::Done(outcome, detail),
+            }
+        }
+    }
+
+    /// Count the confirmation lines of each `Confirm` step before the first key, so that an older confirmation on
+    /// the screen does not count.
+    fn take_baselines(&self, job: &mut ModelSwitchJob, saved: Option<SavedSettings>) -> Flow {
+        let text = match self.panel_screen(job.panel_id) {
+            Screen::Gone => return panel_closed(),
+            Screen::Busy => return Flow::Wait(JobState::Ready(saved)),
+            Screen::Text(text) => text,
+        };
+        let counts = job.steps.as_slice().iter().filter_map(|step| match step {
+            SwitchStep::Confirm(confirmation) => Some(confirmation.count(&text)),
+            _ => None,
+        });
+        job.baselines = Some(counts.collect());
+        Flow::Next(JobState::Ready(saved))
+    }
+
+    fn run_next_step(&mut self, job: &mut ModelSwitchJob, saved: Option<SavedSettings>, now: Instant) -> Flow {
+        match job.steps.next() {
+            Some(SwitchStep::Send(bytes)) => {
+                let Some(panel) = self.board.panel_mut(job.panel_id) else {
+                    return panel_closed();
+                };
+                panel.write_input(&bytes);
+                Flow::Next(JobState::Ready(saved))
+            }
+            Some(SwitchStep::Pause(wait)) => Flow::Next(JobState::Pausing(now + wait, saved)),
+            Some(SwitchStep::Confirm(step)) => {
+                let before = job.baselines.as_mut().and_then(VecDeque::pop_front).unwrap_or(0);
+                let deadline = now + step.timeout;
+                Flow::Next(JobState::Confirming(PendingConfirm {
+                    before,
+                    step,
+                    deadline,
+                    saved,
+                }))
+            }
+            None => match saved {
+                Some(saved) => start_restore(saved, now),
+                None => Flow::Done(SyncInputOutcome::Delivered, String::new()),
+            },
+        }
+    }
+
+    fn poll_confirm(&self, panel_id: PanelId, pending: PendingConfirm, now: Instant) -> Flow {
+        match self.panel_screen(panel_id) {
+            Screen::Gone => panel_closed(),
+            Screen::Text(text) if pending.step.count(&text) > pending.before => {
+                Flow::Next(JobState::Ready(pending.saved))
+            }
+            _ if now >= pending.deadline => refused("the agent did not confirm the change"),
+            _ => Flow::Wait(JobState::Confirming(pending)),
+        }
+    }
+
+    fn panel_screen(&self, panel_id: PanelId) -> Screen {
+        let Some(panel) = self.board.panel(panel_id) else {
+            return Screen::Gone;
+        };
+        match panel.terminal().and_then(|t| t.try_last_lines_text(SCREEN_LINES)) {
+            Some(text) => Screen::Text(text),
+            None => Screen::Busy,
+        }
+    }
+}
+
+fn poll_capture(rx: Receiver<std::io::Result<SavedSettings>>, deadline: Instant, now: Instant) -> Flow {
+    match rx.try_recv() {
+        Ok(Ok(saved)) => Flow::Next(JobState::Ready(Some(saved))),
+        Ok(Err(_)) | Err(TryRecvError::Disconnected) => refused("the home could not read the agent settings"),
+        Err(TryRecvError::Empty) if now < deadline => Flow::Wait(JobState::Capturing(rx, deadline)),
+        Err(TryRecvError::Empty) => refused("the agent settings did not answer in time"),
+    }
+}
+
+fn start_restore(saved: SavedSettings, now: Instant) -> Flow {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let spawned = std::thread::Builder::new()
+        .name("agent-settings-restore".into())
+        .spawn(move || {
+            let _ = tx.send(saved.restore());
+        });
+    match spawned {
+        Ok(_) => Flow::Next(JobState::Restoring(rx, now + SETTINGS_TIMEOUT)),
+        Err(_) => refused("the model changed, but the agent default could not be put back"),
+    }
+}
+
+fn poll_restore(rx: Receiver<std::io::Result<()>>, deadline: Instant, now: Instant) -> Flow {
+    match rx.try_recv() {
+        Ok(Ok(())) => Flow::Done(SyncInputOutcome::Delivered, String::new()),
+        Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
+            refused("the model changed, but the agent default could not be put back")
+        }
+        Err(TryRecvError::Empty) if now < deadline => Flow::Wait(JobState::Restoring(rx, deadline)),
+        Err(TryRecvError::Empty) => refused("the model changed, but putting the agent default back did not finish"),
+    }
+}
+
+fn panel_closed() -> Flow {
+    Flow::Done(SyncInputOutcome::TargetMissing, "panel closed on home".into())
+}
+
+fn refused(detail: &str) -> Flow {
+    Flow::Done(SyncInputOutcome::Refused, detail.to_string())
+}

@@ -171,3 +171,44 @@ fn agent_model_catalog_rejects_unsafe_ids_duplicates_foreign_owner_and_non_agent
         ProtocolValidationError::CountExceeded("agent_models.models", _, MAX_AGENT_MODELS)
     ));
 }
+
+fn set_model_input(panel_id: &str, model_id: &str, effort: &str) -> horizon_sync_protocol::ClientInput {
+    use horizon_sync_protocol::{BoardAction, BoardActionKind, ClientInput, ClientInputPayload, SetAgentModelAction};
+    ClientInput {
+        device_id: "away-1".into(),
+        input_seq: 1,
+        target_node_id: "home-node".into(),
+        target_panel_id: String::new(),
+        created_at_ms: 10_000,
+        ttl_ms: 30_000,
+        payload: Some(ClientInputPayload::BoardAction(BoardAction {
+            action: Some(BoardActionKind::SetAgentModel(SetAgentModelAction {
+                panel_id: panel_id.into(),
+                model_id: model_id.into(),
+                effort: effort.into(),
+            })),
+        })),
+    }
+}
+
+#[test]
+fn set_agent_model_action_accepts_catalog_values_and_refuses_option_like_or_spaced_text() {
+    for (model, effort) in [("opus", "max"), ("gpt-6.2-sol", ""), ("gemini-4-neon", "xhigh")] {
+        roundtrip(EnvelopePayload::ClientInput(set_model_input("p-1", model, effort))).expect("valid action");
+    }
+    for (panel, model, effort, field) in [
+        ("p-1", "-m", "high", "board_action.set_agent_model.model_id"),
+        ("p-1", "opus hello", "", "board_action.set_agent_model.model_id"),
+        ("p-1", "", "", "board_action.set_agent_model.model_id"),
+        ("p-1", "opus", "--reasoning=max", "board_action.set_agent_model.effort"),
+        ("p-1", "opus", "high now", "board_action.set_agent_model.effort"),
+        ("", "opus", "high", "board_action.set_agent_model.panel_id"),
+    ] {
+        let err = roundtrip(EnvelopePayload::ClientInput(set_model_input(panel, model, effort))).expect_err("refused");
+        assert_eq!(
+            validation(err),
+            ProtocolValidationError::InvalidId(field),
+            "{model:?} {effort:?}"
+        );
+    }
+}
