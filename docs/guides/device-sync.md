@@ -203,6 +203,53 @@ Each row under **Devices** shows the device name, the role (**Full access** or
   returns **Device Sync** to `Not set up`. Paired device records remain in
   `~/.horizon/sync-home.sqlite`.
 
+## Keep the name of the home and its devices
+
+### Keep the tailnet name of the home
+
+A pairing link holds the tailnet name of the home (for example
+`cloud-node.example.ts.net`), and each away device saves that address. Set the
+final name before the first device pairs.
+
+> **CAUTION:** DO NOT CHANGE THE TAILNET NAME OF A HOME THAT HAS PAIRED DEVICES.
+> Each away device then shows the home as `Not reachable`.
+
+1. In the Tailscale admin console, open the **Machines** page.
+2. Open the menu of the home and select **Edit machine name**.
+3. Clear **Auto-generate from OS hostname**, type the name, and save.
+
+   Result: The name stays the same when the host name of the computer changes.
+
+If the name changed by accident, give the home its old name again. The saved
+pairings then work again.
+
+### Pair each device one time
+
+The home keeps the device ID of each away device that it paired. It refuses
+that device ID in a later pairing, also after **Revoke**. The away device then
+shows "This code does not work. Make a new code on the home." with a new
+pairing code. Revoke a device only when it must not come back.
+
+### Remove a lost away device
+
+> **CAUTION:** REMOVE ONLY THE DEVICE THAT IS LOST. These steps remove its
+> access to the home at once.
+
+1. In the Tailscale admin console, remove the device on the **Machines** page.
+
+   Result: The device has no network path to the home.
+
+2. On the home, click **Revoke** on the row of the device, or run
+   `horizon home revoke <device>`.
+
+   Result: The home cancels the token of the device.
+
+3. If the device has an SSH key for the home, remove its public key from the
+   home.
+
+Use an away device only if its disk is encrypted. A device with **Full
+access** can type in the terminals of your home.
+
 ## Run a home on a computer with no display
 
 On a Linux or macOS node with no display (for example `cloud-node`), `horizon
@@ -268,6 +315,45 @@ read [Home workstation with no window](../architecture/headless-home.md).
 
    Result: The home saves its runtime state, disconnects away devices, and
    exits.
+
+### Pair an away device from a shell
+
+Use `horizon home join` on an away device when no person can click **Pair &
+Connect**, for example in an SSH session.
+
+1. Close Horizon on the away device.
+2. Run the command with the pairing link from the home. Put the link in single
+   quotes.
+
+   ```bash
+   horizon home join 'horizon://pair?home=<host>:<port>&code=<code>' --name travel-laptop
+   ```
+
+   Result: The command prints `Paired travel-laptop with <home> (Full access).`
+   in less than 30 seconds. It does not print the pairing code or the token.
+
+3. Start Horizon on the away device.
+
+   Result: Horizon shows the home board with no pairing step.
+
+You can use `--home <host>[:<port>] --code <code>` as an alternative to the
+link. The command stops before it uses the pairing code in these conditions:
+
+- A Horizon window or a `horizon home` uses the same settings.
+- The computer is a home.
+- The computer is already paired with that home address. `--replace` skips
+  this check only. Use it only after you set up the home again.
+- Other users can open the Horizon folder. Run `chmod 700 ~/.horizon`.
+
+### Restart a home
+
+A restart of the home service ends the agent programs, unless the setting
+`features.keep_agents_through_restart` is on. Read
+[the holder of a panel](../architecture/panel-holder.md) for the rules of that
+setting. A restart of the computer always ends each program on the home. After
+the start, each agent panel resumes its saved conversation and waits for
+input. Tell each agent session that the restart occurred and that it must
+continue.
 
 ### Keep `horizon home` active after logout and restart
 
@@ -339,7 +425,7 @@ control and **Device Sync** popover has one clear meaning:
 | `<home>` | **Connected to a home** | `Connected` | On an away device. The label is the name of the home (for example `cloud-node`). |
 | `<home> · Offline` | **Home is offline** | `Offline` | The board stays, with the last output of each panel. Start Horizon or `horizon home` on the home. |
 | `Sync · Error` | **Code is expired or wrong** | `Error` | "This code does not work. Make a new code on the home." Click **New code** (or run `horizon home code`) on the home and pair again. |
-| `Sync · Error` | **Home removed this device** | `Error` | "The home removed this device. Pair again to connect." Make a new pairing code on the home and pair again. |
+| `Sync · Error` | **Home removed this device** | `Error` | "The home removed this device. Pair again to connect." The home refuses the device ID of a revoked device in a new pairing. Read [Pair each device one time](#pair-each-device-one-time). |
 | `Sync · Error` | **Home is not reachable** | `Error` | "Cannot reach `<home>`. Make sure that Tailscale is on." Start Tailscale on both computers and click **Retry**. |
 
 The popover also shows these status banners below its header when attention is
@@ -354,8 +440,8 @@ needed:
   can reach its tailnet address.
 
 Note that Horizon adds no URL handler for `horizon://pair` to the platform.
-Always paste a pairing link into **Pairing code or pairing link** in **Device
-Sync**.
+Paste a pairing link into **Pairing code or pairing link** in **Device Sync**,
+or give it to `horizon home join` in a shell.
 
 ## Advanced setup with a separate hub
 

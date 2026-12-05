@@ -13,6 +13,28 @@ machine that someone else hosts, so isolation and encryption come first.
 Work in this order and finish each step before the next. Confirm every paid
 resource, every deletion and every credential copy with the person first.
 
+## Pre-flight checklist
+
+Get an answer to each item before you rent a machine:
+
+- [ ] **Name.** The person chose the final tailnet name of the home (step 3).
+  Each paired device keeps this name.
+- [ ] **Account.** Only the person is an owner of the cloud account (step 2).
+- [ ] **Region and quota.** The home region and one restore region have the
+  machine type and the disk quota for two full copies (step 10).
+- [ ] **Unlock.** The person named one or more always-on computers for Tang.
+  The desktop that the person turns off after the move is not one of them
+  (step 5).
+- [ ] **Passphrase.** A password manager of the person keeps the disk
+  passphrase.
+- [ ] **Backups.** The person accepted the snapshot interval, the snapshot
+  region and their cost (step 9).
+- [ ] **Exclusions.** The person agreed to the list of items that stay on the
+  desktop (step 6).
+- [ ] **Away devices.** Each away device has an encrypted disk (step 12).
+- [ ] **Other sessions.** Each other agent session on the desktop knows the
+  time of the switch and saved its state (step 7).
+
 ## 1. Measure what moves (read-only)
 
 Measure on the desktop before you suggest a machine:
@@ -102,6 +124,35 @@ console (`/dev/ttyS0`). Read the URL with `gcloud compute instances
 get-serial-port-output` and give it to the person to click. Remove the
 `startup-script` metadata when the VM is in the tailnet.
 
+### Set and lock the tailnet name of the home
+
+A pairing link holds the MagicDNS name of the home, and each away device saves
+that address. If the name changes later, each saved home shows `Not reachable`.
+Set the final name before the first device pairs:
+
+1. Ask the person for the final name (`<home-name>`).
+2. Join the VM with that name: use `tailscale up --hostname=<home-name>` in the
+   startup script.
+3. Ask the person to lock the name in the Tailscale admin console. On the
+   **Machines** page, open the menu of the machine and select **Edit machine
+   name**. Clear **Auto-generate from OS hostname**, type `<home-name>`, and
+   save.
+4. On the home, run `tailscale status --json | jq -r '.Self.DNSName'`.
+
+   Result: The command prints `<home-name>.<tailnet>.ts.net.`
+
+While **Auto-generate from OS hostname** is set, the name follows the host name
+that the VM reports. A `tailscale set --hostname`, a startup script or another
+agent can then change the name again. The OS host name can stay different from
+the tailnet name.
+
+On each away device, use the MagicDNS name of the home, not its tailnet IP
+address. A VM that replaces the home with a new Tailscale login gets a new IP
+address, but the person can give it the same name.
+
+> **CAUTION:** DO NOT CHANGE THE TAILNET NAME OF A HOME THAT HAS PAIRED DEVICES.
+> Each paired device loses the home. See [Troubleshooting](#troubleshooting).
+
 ## 4. Harden the VM
 
 Do these steps over SSH on the tailnet address, and prove that SSH still works
@@ -184,9 +235,10 @@ after each step:
    `sudo sshd -t` before each reload; if it fails, do not reload or reboot.
    Use the same revert timer as for the firewall, and prove a **new** session
    from each device before you stop it.
-7. **Use tailnet addresses.** With `--accept-dns=false`, MagicDNS names do not
-   resolve on the home. Use the tailnet IP addresses in SSH configurations,
-   tunnels and scripts that run there.
+7. **Use tailnet IP addresses on the home only.** With `--accept-dns=false`,
+   MagicDNS names do not resolve on the home. Use the tailnet IP addresses in
+   SSH configurations, tunnels and scripts that run there. Each away device
+   uses the MagicDNS name of the home (step 3).
 8. **Reboot once** and check that Tailscale, the firewall and SSH come back.
 
 ## 5. Encrypt `/home` and unlock it automatically
@@ -230,24 +282,161 @@ after each step:
    WantedBy=multi-user.target
    ```
 
-5. **Automatic unlock with Clevis and Tang.** Run `tang` on two or more of the
-   person's own always-on machines, bound only to their Tailscale address
+5. **Automatic unlock with Clevis.** Give the disk three ways to unlock, so
+   that no one of them is the only way:
+
+   | Way | Use | Limit |
+   |---|---|---|
+   | TPM pin (`tpm2`, PCR 7) | A restart of the same VM, with no partner | It needs Secure Boot and the vTPM of step 3. It does not unlock a new VM. It does not keep out the provider or an owner of the cloud account, who can start the VM from another boot disk. |
+   | Tang partner | A new VM after a restore or a region move | The home must reach the partner. Use an always-on computer of the person. |
+   | Passphrase | Break-glass (item 8 below) | A person must type it. The password manager keeps it. |
+
+   Do not let a computer that the person turns off, such as the old desktop,
+   be the only Tang partner. Run `tang` on one or more of the person's own
+   always-on computers, bound only to their Tailscale address
    (`ListenStream=<ts-ip>:7500` with `FreeBind=yes` in a `tangd.socket`
    drop-in), with an nftables rule that admits only the home's tailnet address
-   to that port (allow `lo` too). Then bind:
-   `clevis luks bind -y -d <disk> -k - sss '{"t":1,"pins":{"tang":[{"url":"http://<a>:7500"},{"url":"http://<b>:7500"}]}}'`
-   with the passphrase on stdin, and enable `clevis-luks-askpass.path`
-   (package `clevis-systemd`).
+   to that port (allow `lo` too). Then bind with the passphrase on stdin:
+   `clevis luks bind -y -d <disk> -k - sss '{"t":1,"pins":{"tpm2":[{"pcr_bank":"sha256","pcr_ids":"7"}],"tang":[{"url":"http://<a>:7500"},{"url":"http://<b>:7500"}]}}'`
+   and enable `clevis-luks-askpass.path` (package `clevis-systemd`; the TPM
+   pin needs the package `clevis-tpm2`). With `"t":1`, one pin that answers is
+   enough.
+
+   Put all partners in this one binding. Clevis asks the pins of one binding
+   at the same time. With one binding for each partner, Clevis tries the slots
+   in sequence. A Tang partner that does not answer then holds each later
+   slot until its connection times out.
+
+   A cloud key service as a partner is always reachable. But the provider and
+   each person with rights on the key can then unlock the disk. A Tang partner
+   on a computer of the person keeps the provider out. But the home unlocks
+   only while it can reach the partner.
 6. **Make Clevis wait for Tailscale.** Without this, the first Tang request
    leaves through the cloud default route before Tailscale has its routes, and
    hangs for about two minutes. Add a drop-in to `clevis-luks-askpass.service`
    with `After=tailscaled.service` and an `ExecStartPre=` loop that waits, at
    most 90 seconds, until one Tang URL answers `curl -fsS -m 2 <url>/adv`.
-7. **Prove it with a reboot.** SSH must answer while `/home` is locked, and
-   `/home` must mount without help within about half a minute.
-8. **Break-glass.** If no Tang server is on, SSH in and answer the pending
+7. **Prove it with a real restart.** Run `sudo systemctl reboot`. SSH must
+   answer while `/home` is locked, and `/home` must mount without help within
+   about half a minute. A test in the system that runs does not prove the
+   order of the services at start. Examine the user services too, not only
+   the mount (see
+   [Start the user services after the unlock](#start-the-user-services-after-the-unlock)).
+8. **Break-glass.** If no pin answers, SSH in and answer the pending
    password prompt with `sudo systemd-tty-ask-password-agent`, using the
    passphrase from the password manager.
+9. **Back up the LUKS header.** After the last change of the bindings, run
+   `sudo cryptsetup luksHeaderBackup <disk> --header-backup-file <file>` and
+   move the file off the home to a private place of the person. The file holds
+   the key slots of its time: keep it as a secret.
+
+### Start the user services after the unlock
+
+The disk unlocks after the start of the system, because the unlock needs the
+network. The user manager of the person (`user@<uid>.service`, kept by linger)
+starts before `/home` is there. It finds no user units, so `horizon home` and
+each other user service stay off after the disk unlocks.
+
+Symptom: `/home` is mounted, `systemctl --user is-active horizon-home.service`
+prints `inactive`, and each away device shows the home as offline.
+
+Add a system unit that starts the user services when the mount is there:
+
+```ini
+[Unit]
+Requires=<home-mount>.service
+After=<home-mount>.service user@<uid>.service
+[Service]
+Type=oneshot
+User=<user>
+Environment=XDG_RUNTIME_DIR=/run/user/<uid>
+ExecStart=/usr/bin/systemctl --user daemon-reload
+ExecStart=/usr/bin/systemctl --user start default.target timers.target sockets.target paths.target
+[Install]
+WantedBy=multi-user.target
+```
+
+`<home-mount>.service` is the mount unit of item 4.
+
+> **CAUTION:** DO NOT MAKE `user@<uid>.service` WAIT FOR THE MOUNT. A locked
+> disk then also stops the login of the person, and that login is the way in
+> to type the passphrase.
+
+Restart the home for real, and then run
+`systemctl --user is-active horizon-home.service` in a new SSH session.
+
+Result: The command prints `active`, and the away devices connect again.
+
+### Change an unlock partner
+
+> **CAUTION:** ADD THE NEW PARTNER AND TEST IT BEFORE YOU REMOVE AN OLD ONE. If
+> the last pin that works goes away, only the passphrase opens the disk.
+
+1. List the bindings: `sudo clevis luks list -d <disk>`.
+2. If the new partner is a Tang server, prove from the home that it answers:
+
+   ```sh
+   echo ok | clevis encrypt tang '{"url":"http://<new>:7500"}' -y | clevis decrypt
+   ```
+
+   Result: The command prints `ok`.
+3. Add the new partner to the binding and keep the old one:
+   `sudo clevis luks edit -d <disk> -s <slot> -c '<config>'`. This command
+   needs no passphrase while one binding of the disk answers.
+4. Stop the Tang service on the old partner.
+5. Restart the home for real (`sudo systemctl reboot`).
+
+   Result: `/home` mounts without help while the old partner is off.
+6. Remove the old partner from the binding with a second `clevis luks edit`.
+7. Test each pin of the binding on its own. For each Tang partner, use the
+   command of item 2. For the TPM pin:
+
+   ```sh
+   echo ok | sudo clevis encrypt tpm2 '{"pcr_bank":"sha256","pcr_ids":"7"}' | sudo clevis decrypt
+   ```
+
+   Result: Each command prints `ok`.
+8. After the last change, back up the LUKS header again (item 9 above), and
+   destroy the older header backups. An old backup still holds the key slot
+   of the old binding.
+
+A restart of the same VM can unlock with the TPM pin only. The restore drill
+(step 10) proves the Tang partner on a new VM.
+
+If an older setup has one binding for each partner, move the partners into one
+`sss` binding and remove the other slots. In a shell with no terminal, such as
+an agent shell, `clevis luks unbind -f` waits: `cryptsetup luksKillSlot -q`
+reads a passphrase from standard input. Give it the key of a slot that stays:
+
+```sh
+sudo clevis luks pass -d <disk> -s <kept-slot> \
+  | sudo clevis luks unbind -d <disk> -s <old-slot> -f
+```
+
+Two facts about the TPM pin:
+
+- A firmware update or a change of the Secure Boot keys can change PCR 7. The
+  TPM pin then fails, and a Tang partner or the passphrase unlocks the disk.
+- A restore makes a new VM with a new vTPM, so its TPM pin fails too.
+
+In the two cases, seal the TPM pin again while a Tang partner answers:
+`sudo clevis luks regen -d <disk> -s <slot>`.
+
+### Example: a Tang partner on macOS
+
+This is an example from one move, not a supported installation. Homebrew has
+no Tang formula, so build `tangd` from the Tang source:
+
+1. Install `jose`, `llhttp`, `meson`, `ninja`, `pkg-config` and `socat` with
+   Homebrew.
+2. Give the compiler the include folder and the library folder of Homebrew,
+   then build only the server:
+   `meson setup build && ninja -C build src/tangd`. The tests of Tang do not
+   compile on macOS.
+3. Run `tangd` behind `socat` from a LaunchDaemon. Bind `socat` to the tailnet
+   address of the Mac, and admit only the home with `range=`:
+   `socat TCP-LISTEN:7500,bind=<mac-tailnet-ip>,range=<home-tailnet-ip>/32,reuseaddr,fork EXEC:"<path>/tangd <key-folder>"`.
+4. Make sure that the Mac has FileVault on (step 12) and does not sleep.
 
 To grow the data disk later: resize the cloud disk, then run
 `cryptsetup resize <name>` (if it asks for a key, pipe
@@ -263,11 +452,22 @@ only changes. Use the same user, the same absolute paths and
 1. agent memory and history (`.claude`, `.claude.json`, `.codex`, `.gemini`,
    `.agents`, `.pi`, `.grok`),
 2. Horizon state (`.horizon`, `Horizon`),
-3. settings (`.gitconfig`, shell files, `.config`, `.local/bin`), and, only
-   when the person chooses it, credentials (`.ssh`, `.gnupg`, cloud CLI
-   folders). Moving the desktop means its credentials move with it; agree on
-   which tokens to rotate afterwards,
+3. settings (`.gitconfig`, shell files, `.config`, `.local/bin`), without
+   the items in the table below,
 4. `~/github` (or the person's code folder).
+
+Do not copy these items. Each one belongs to one computer:
+
+| Item | What a copy does | Do this on the home |
+|---|---|---|
+| Credential stores and tool profiles: cloud CLI folders (for example `.aws`, `.azure`, `.config/gcloud`), `.ssh` private keys, `.gnupg`, key stores of the desktop session | A copied profile replaces the profile that works on the home. A scheduled job then fails with `unauthorized`. | Sign in again, or make a new credential for the home. |
+| User units and timers in `.config/systemd/user` | The jobs of the desktop start a second time on the home, or fail there. | Install only the units that must move (step 7). |
+| Container contexts and sockets: `.docker/contexts`, `currentContext` in `.docker/config.json`, a `DOCKER_HOST` line in a shell file | Docker on the home looks for the rootless socket of the desktop. | Examine `docker context ls` and `echo "$DOCKER_HOST"`. |
+| Commit signing keys | The key names the desktop. | Make a new signing key and register it with the Git host. |
+
+If the person chooses to move a credential, copy that one item by name, one
+time. Do not put it in the script that runs again. Agree on which tokens to
+rotate afterwards.
 
 Exclude build output and caches: `target/`, `node_modules/`, `.gradle/`,
 `__pycache__/`, `bin/Debug/`, `bin/Release/`, `obj/Debug/`, `obj/Release/`,
@@ -295,9 +495,14 @@ Traps:
 - `--delete` and `--delete-excluded` remove files that exist only on the home.
   Exclude each path that the home owns (for example its own user units and
   CLI settings) from the copy, or keep a copy of them in a repository.
-- `.config/systemd/user` holds the desktop's own user services. Disable the
-  copied units on the home that must not run there, for example a relay that
-  holds the Horizon port.
+- `.config/systemd/user` holds the desktop's own user services. If an earlier
+  run copied them, list them with `systemctl --user list-unit-files` and
+  `systemctl --user list-timers`. Disable each copied unit that must not run
+  on the home, for example a relay that holds the Horizon port.
+
+> **CAUTION:** DO NOT REMOVE A UNIT OR A TIMER THAT YOU DID NOT MAKE. Ask the
+> person or the agent session that owns it first. Its job stops without a
+> message.
 
 ## 7. Switch over
 
@@ -354,7 +559,13 @@ Prepare the switch so that the downtime is short and every agent line moves:
 7. After the switch, block the copy script on the desktop. The home is now the
    source, and a new desktop-to-home copy with `--delete` overwrites newer
    files.
-8. Pair the desktop, laptop, Mac and phone as away devices. Add each device's
+8. Pair the desktop, laptop, Mac and phone as away devices. First make sure
+   that the tailnet name of the home is locked (step 3). Give each device the
+   MagicDNS name of the home and a new pairing code. Each device pairs with
+   `horizon home` on the home, port `8787` by default. Do not give a device
+   the address of a separate `horizon-hub` service. From a shell, pair with
+   `horizon home join` ([the skill](../SKILL.md#pair-an-away-device-from-a-shell)).
+   Add each device's
    tailnet address to the home's host firewall first. Tagged devices (for
    example `tag:dev`) are outside `autogroup:member` and need a Tailscale ACL
    grant or an SSH tunnel; never edit ACLs unasked. The home can often reach a
@@ -374,7 +585,8 @@ Prepare the switch so that the downtime is short and every agent line moves:
 
 For long travel, move the home nearer to the person once, not often:
 
-1. Check that the target region has the same Confidential machine type (step 3).
+1. Check that the target region has the same Confidential machine type
+   (step 3) and the disk quota for a full copy (step 10).
 2. Reserve a static IP in the new region and update outbound allow lists before
    the switch.
 3. Stop the agents and Horizon on the home, then **stop the old VM**. Never run
@@ -384,12 +596,221 @@ For long travel, move the home nearer to the person once, not often:
    consistent snapshots.
 4. Snapshot both disks of the stopped VM, create disks from the snapshots in the
    new zone, and create the VM there with the same settings. The LUKS header,
-   Tang binding and Tailscale identity move with the disks. Add the new VM's
+   Tang binding and Tailscale identity move with the disks, so the tailnet
+   name stays the same. The new VM has a new vTPM: a Tang partner unlocks the
+   disk, and you seal the TPM pin again (step 5). Add the new VM's
    tailnet address to the Tang servers' firewall if it changes.
 5. Keep the stopped old VM for rollback. To roll back, stop or delete the new VM
    first, then start the old one.
 6. Delete the old VM, disks, snapshots and IP only after the person confirms
    that the new home works.
+
+## 9. Back up the home with snapshots
+
+> **CAUTION:** SNAPSHOTS COST MONEY FOR EACH STORED GIGABYTE. Tell the person
+> the interval, the retention and the storage region, and wait for their
+> answer.
+
+Do this work with the owner's account from a computer of the person, not from
+the home. The home holds no cloud credential (step 3), so no program on the
+home can delete a snapshot.
+
+1. Make a snapshot schedule that stores the snapshots in another region than
+   the home. One hour is the shortest interval on Google Cloud:
+
+   ```sh
+   gcloud compute resource-policies create snapshot-schedule <policy> \
+     --project=<project> --region=<region> \
+     --hourly-schedule=1 --start-time=00:00 \
+     --max-retention-days=<days> \
+     --on-source-disk-delete=keep-auto-snapshots \
+     --storage-location=<other-region>
+   ```
+
+2. Attach the schedule to the boot disk and to the data disk:
+
+   ```sh
+   gcloud compute disks add-resource-policies <disk> \
+     --project=<project> --zone=<zone> --resource-policies=<policy>
+   ```
+
+   The boot disk holds the Tailscale identity, the SSH host keys and the
+   unlock configuration. The data disk holds `/home`.
+3. Put a lien on the project, so that no one deletes the project by accident:
+
+   ```sh
+   gcloud alpha resource-manager liens create --project=<project> \
+     --restrictions=resourcemanager.projects.delete --reason="<reason>"
+   ```
+
+4. Make sure that the VM has deletion protection:
+   `gcloud compute instances update <vm> --project=<project> --zone=<zone> --deletion-protection`.
+5. After the first interval, run `gcloud compute snapshots list --project=<project>`.
+
+   Result: The list shows one snapshot of each disk with status `READY`.
+
+Facts about these snapshots:
+
+- The first snapshot of an encrypted disk is as large as all blocks that the
+  home ever wrote to the disk. Encrypted data does not compress.
+- A snapshot is crash-consistent: it holds the state of the disk at one
+  moment, as after a power loss. A database on the home needs its own dump
+  for a clean copy.
+- A snapshot holds the encrypted disk. A restore needs a Tang partner or the
+  passphrase.
+- A snapshot in the same project does not survive the loss of the project or
+  of the cloud account.
+
+Tell the person these limits. Replace each estimate with the time from the
+restore drill (step 10):
+
+| Event | Work that can be lost | Time until the home works again |
+|---|---|---|
+| The home service stops or restarts | None on the disk | Minutes |
+| The VM restarts | None on the disk. Each program ends (step 11). | Minutes, then one message to each agent session |
+| The disk or the zone is lost | The work since the last snapshot: one hour at most with an hourly schedule | Tens of minutes, if the quota and the machine type are ready (step 10) |
+| The project or the account is lost | All work that is not in a Git remote | Snapshots do not cover this event |
+
+## 10. Prepare and test a restore
+
+A restore fails at the worst time if the target region is not ready. Examine
+these items before an outage, not during one:
+
+1. **Disk quota.** A restore makes a second full copy of each disk. In the
+   region of the home, the old disks count until you delete them. Run
+   `gcloud compute regions describe <region> --project=<project>` and compare
+   the limit and the usage of `SSD_TOTAL_GB` with the size of the two copies.
+   If the quota is too small, request more now (step 3).
+2. **Machine type.** Make sure that the target zone has the machine type
+   (step 3). A Confidential machine type is not in each region.
+3. **Unlock.** Make sure that a Tang partner that is on, or the passphrase, is
+   available. The TPM pin does not unlock a restored VM.
+
+> **CAUTION:** NEVER RUN A RESTORED COPY NEXT TO THE HOME WITH A NETWORK PATH.
+> The copy has the Tailscale identity and the Horizon state of the home. Two
+> homes then run with one identity, and each can unlock `/home`.
+
+Run a restore drill and record its time. Use one of these two forms:
+
+- **Full drill.** In a time that the person agreed to, stop the agents and
+  Horizon, then stop the VM of the home. Make disks from the newest snapshots
+  and start a VM from them. Make sure that `/home` unlocks, that `horizon home`
+  starts and that one away device connects. Then stop the copy and start the
+  VM of the home again. The timers and the jobs of the home also run on the
+  copy, so keep this drill short.
+- **Start drill.** Make disks from the newest snapshots and start a VM from
+  them. Give the VM no external IP address, in a subnet with no route to the
+  internet. This drill proves the quota, the machine type and the time of the
+  disk copy. It does not prove the unlock or the start of Horizon.
+
+Make each disk of a drill with a drill name:
+
+```sh
+gcloud compute disks create <drill-disk> --project=<project> --zone=<zone> \
+  --source-snapshot=<snapshot> --type=<disk-type>
+```
+
+> **CAUTION:** DELETE ONLY THE VM AND THE DISKS WITH THE DRILL NAMES. The disks
+> of the home hold the only current copy of the work.
+
+After the drill, delete the drill VM and the drill disks. Then write the
+measured time in the table of step 9.
+
+## 11. Restart the home
+
+A restart of the `horizon home` user service and a restart of the VM are
+different events:
+
+- **Service restart.** With `features.keep_agents_through_restart` on, each
+  agent program continues in a scope of its own, and its panel attaches again.
+  [The holder of a panel](https://github.com/peters/horizon/blob/main/docs/architecture/panel-holder.md)
+  gives the rules and the limits.
+- **VM restart.** Each program on the home ends, the agent programs too. After
+  the start, Horizon opens the board again and each agent panel resumes its
+  saved conversation. The agent then waits for input.
+
+Before a planned restart of the VM:
+
+1. Tell the person and each other agent session the time of the restart.
+2. Let each session save its state: commit its work or write its notes.
+3. Restart the VM, and make sure that `/home` unlocks (step 5).
+4. Make sure that the user services run (step 5).
+5. Tell each other agent session on the home that the restart occurred and
+   that it must continue. The person or the agent that restarted the VM does
+   this step. A resumed session does no work until it gets a message, for
+   example `continue`.
+
+## 12. Protect and remove away devices
+
+An away device with **Full access** can type in each terminal of the home. Its
+pairing, its SSH key and a Tang key on it are keys to the home.
+
+Before a laptop gets one of these keys, make sure that its disk is encrypted:
+
+- Linux: `lsblk -o NAME,TYPE,MOUNTPOINT` shows the root file system on a
+  device of type `crypt`.
+- macOS: `fdesetup status` prints `FileVault is On.`
+
+If a device is lost or stolen, do these steps at once:
+
+> **CAUTION:** THESE STEPS REMOVE THE ACCESS OF ONE DEVICE. Make sure that you
+> name the lost device and not a device that the person uses.
+
+1. Ask the person to remove the device on the **Machines** page of the
+   Tailscale admin console. The device then has no network path to the home.
+2. On the home, run `horizon home devices`, then `horizon home revoke <device>`.
+3. Remove the public SSH key of the device from `/etc/ssh/authorized_keys/<user>`
+   on the home. Remove it also from each other computer that trusts it.
+4. Remove the tailnet address of the device from the host firewall of the home
+   (step 4).
+5. If the device was a Tang partner, remove it from the binding (step 5).
+6. Rotate each credential that the device held.
+
+A revoke is final for that device ID: the home does not pair it again.
+
+## Troubleshooting
+
+| Symptom | Cause | Check and fix |
+|---|---|---|
+| Each away device shows `Not reachable` for the home after a name change | The tailnet name of the home changed. Each device saved the old MagicDNS name. | Ask the person to give the home its old name in the Tailscale admin console and to lock it (step 3). The saved pairings then work again. |
+| A new pairing code gives `This code does not work. Make a new code on the home.` | The code is older than 10 minutes, or a newer code replaced it. Or the device sent the code to another service, for example a separate `horizon-hub`. Or the home already holds the device ID of this device from an earlier pairing or a revoke. | Make one new code and use it at once. Use the MagicDNS name of the home and the port of `horizon home` (`8787` by default). If the device paired with this home before, restore the old name of the home so that the saved pairing works. |
+| `HORIZON_HOME <path> is open to other users; make it private with chmod 700` | The copy kept the mode of the desktop folder. Older installations made it with mode `775`. | Run `chmod 700 ~/.horizon` on that computer. |
+| A scheduled job on the home fails with `unauthorized` after a copy | A copied tool profile replaced the profile of the home. | Sign in again on the home, and exclude the profile from the copy (step 6). |
+| Docker on the home cannot connect to its socket after a copy | A copied `DOCKER_HOST` or Docker context names the rootless socket of the desktop. | Remove the `DOCKER_HOST` line from the copied shell files and select the context of the home (step 6). |
+| A job of the desktop runs on the home | An earlier run copied `.config/systemd/user`. | Disable the copied unit after you asked its owner (step 6). |
+| `/home` stays locked after a restart | No pin answers: the Tang partner is off, PCR 7 changed, or the VM is new. | Use the break-glass step. Then repair the binding (step 5). |
+| `/home` is mounted after a restart, but `systemctl --user is-active horizon-home.service` prints `inactive` and each device is offline | The user manager started before the mount and found no user units. | Run `systemctl --user daemon-reload` and `systemctl --user start default.target timers.target sockets.target paths.target`. Then add the system unit of step 5. |
+| The unlock at start is slow | One binding for each partner, and a Tang partner in an earlier slot does not answer. | Put all partners in one `sss` binding (step 5). |
+| `clevis luks unbind -f` does not return in an agent shell | `cryptsetup luksKillSlot -q` waits for a passphrase on standard input. | Pipe the key of a slot that stays into the command (step 5). |
+| The home goes online and offline in the tailnet after a restore | The old VM and the restored VM run with one Tailscale identity. | Stop one of the two at once (step 10). |
+| The disk copy of a restore fails with a quota error | The region has no quota for a second copy. | Delete an unused disk, or request quota (step 10). |
+
+## Post-move checklist
+
+The move is complete only when each item has a proof:
+
+- [ ] **Name.** The tailnet name of the home is final and
+  **Auto-generate from OS hostname** is clear (step 3).
+- [ ] **Devices.** `horizon home devices` shows each away device, and each one
+  was online after the move.
+- [ ] **Unlock.** A real restart unlocked `/home` without help, and the old
+  desktop is not a partner (step 5).
+- [ ] **User services.** After that restart, `horizon-home.service` and the
+  timers of the person were active with no manual step (step 5).
+- [ ] **Passphrase and header.** The password manager holds the passphrase,
+  and a private place holds the current LUKS header backup.
+- [ ] **Snapshots.** The newest snapshot of each disk is younger than one
+  interval, in another region (step 9).
+- [ ] **Restore.** A restore drill ran, and its time is recorded (step 10).
+- [ ] **Quota.** The restore region has the machine type and the disk quota.
+- [ ] **Protection.** The project has a lien, and the VM has deletion
+  protection.
+- [ ] **Credentials.** Each tool on the home uses a credential of the home,
+  and the signing key of the home is registered (step 6).
+- [ ] **Jobs.** Each scheduled job runs in one place only (step 7).
+- [ ] **Sessions.** Each agent session got the message that the restart
+  occurred and that it must continue (step 11).
+- [ ] **Desktop.** The copy script is blocked on the desktop (step 7).
 
 ## Safety summary
 
@@ -400,3 +821,7 @@ For long travel, move the home nearer to the person once, not often:
   only, host firewall for shared tailnets.
 - Keep private identifiers (hostnames, tailnet names, IP addresses, account
   names) out of public issues, PRs and logs.
+- Never run two homes with one Tailscale identity: stop the old VM before a
+  restored or moved VM gets a network path.
+- Add a new unlock partner and test it with a real restart before you remove
+  an old one.
