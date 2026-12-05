@@ -95,7 +95,10 @@ SSH and wants it to act as a headless Horizon Home (`horizon home`).
      that machine).
    - On Linux, `horizon home` installs and enables
      `~/.config/systemd/user/horizon-home.service` and attempts
-     `loginctl enable-linger`. Check
+     `loginctl enable-linger`. With a private `HORIZON_HOME` or `--config`,
+     the unit is `horizon-home-<hash>.service`, not `horizon-home.service`.
+     Find it with `systemctl --user list-units 'horizon-home*'`, and use that
+     name in each `systemctl --user` command of this skill. Check
      `loginctl show-user "$USER" -p Linger --value`; if it is not `yes`, run
      `loginctl enable-linger "$USER"` (or `sudo -n loginctl enable-linger "$USER"`
      when permitted) so the home stays on after SSH logout and reboot.
@@ -284,6 +287,11 @@ Do the tests at these times:
 
 `REC-20` passes with no lost agent session only with
 `features.keep_agents_through_restart` on. The setting is off by default.
+
+For `REC-31`, a second home is not a standby. An away device connects to one
+saved home at a time, and it does not change to another home when that home
+stops. Only **Device Sync** in the Horizon window lists, selects or removes a
+saved home, and **Unpair** is available only for the active home.
 
 Obey these rules in each test:
 

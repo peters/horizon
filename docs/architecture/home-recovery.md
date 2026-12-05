@@ -145,6 +145,11 @@ interval is too long for the operator.
   restart).
 - A new VM unlocks only through a Tang partner or with the disk passphrase.
   One Tang partner or more must be on at all times.
+- A second home is a second place for work, and it is not a standby. An away
+  device connects to one saved home at a time. When that home stops, the
+  device does not change to another home: a person selects the other home in
+  **Device Sync**. No command on the away device lists, selects or removes a
+  saved home.
 - The home depends on CI for updates. A main build stays for 7 days, and a
   commit that changes only documentation has no main build.
 - A change to the unlock, to the backups or to the zone of the home makes the
@@ -156,12 +161,12 @@ Each operator replaces them with the times of a run of the procedure.
 
 | Event | RPO | RTO | Test |
 |---|---|---|---|
-| The home service restarts, or an update installs | None | Seconds. With `features.keep_agents_through_restart` on, one update took 12 seconds, and no agent session ended. With the setting off, each agent session then needs one message. | `REC-20`, `REC-21` |
+| The home service restarts, or an update installs | None | Seconds. With `features.keep_agents_through_restart` on, one update took 12 seconds, and no agent session ended. With the setting off, each agent session then needs one message. In one run, an away device connected again about 1 second after the restart. | `REC-20`, `REC-21` |
 | The VM restarts | None on the disk. Each program ends. | About one minute. In one run, the TPM pin unlocked the disk in 2 seconds, and the user services were active after 25 seconds. Then each agent session needs one message. | `REC-01`, `REC-06` |
 | An unlock partner is off | None | None while one other unlock partner answers. If no partner answers, the time until a person types the disk passphrase. | `REC-02` to `REC-05` |
 | The VM, a disk or the zone is lost | The work after the newest complete snapshot: about one snapshot interval | The time until the operator starts the restore, then the restore time. In one start drill, the login prompt showed about 10 minutes after the command. The boot disk copy took 51 seconds, and the data disk copy took 8 minutes. The unlock and the start of the user services follow. | `REC-10`, `REC-11`, `REC-14` |
 | The region is lost | The same | The same, if a second region has the machine type and the quota. In one start drill in another region, the VM ran 4 minutes 43 seconds after the command. | `REC-12`, `REC-13`, `REC-14` |
-| An away device is lost | None | Minutes, until the home revokes the device | `REC-32` |
+| An away device is lost | None | Minutes, until the home revokes the device. In one run, a revoke reached the away device in about 6 seconds. | `REC-32` |
 | The cloud project or the cloud account is lost | All work that is not in a Git remote | This design does not cover the event | None |
 
 ## What this decision does not guarantee

@@ -143,7 +143,7 @@ thing. Write a UI label exactly as the UI shows it, in bold, for example
 | restore script | The script of the operator that makes the disks and the VM of a restore from snapshots. The operator keeps it outside the home. |- |
 | run wrapper | The command of a password manager that gives a secret to one program and does not print it, for example `nodkey run`. |- |
 | browser shell | The shell in the web console of a provider. It needs only a browser and the cloud account. | cloud console (for the shell) |
-| recovery matrix | The tests `REC-01` to `REC-12` of the home recovery procedure. | DR plan |
+| recovery matrix | The tests `REC-01` to `REC-32` of the home recovery procedure. | DR plan |
 | RPO | The recovery point objective: the maximum work that an event can lose. |- |
 | RTO | The recovery time objective: the maximum time until the home works again after an event. |- |
 

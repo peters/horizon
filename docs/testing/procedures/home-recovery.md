@@ -1117,24 +1117,42 @@ generic device name.
 > NAME AND ITS OWN HORIZON STATE. Do not use a restored copy of the first
 > home: two homes then run with one identity.
 
-Home A is the home of the operator. Home B is the second home. An away
-device connects to one home at a time. Only **Device Sync** in the Horizon
-window can select or remove a saved home.
+Home A is the home of the operator. Home B is the second home. `<unit-b>` is
+the user unit of home B: `horizon-home.service`, or
+`horizon-home-<hash>.service` when home B has a private `HORIZON_HOME`. Find
+it with `systemctl --user list-units 'horizon-home*'`.
 
-1. On the away device, pair with each of the two homes.
+These rules apply to an away device with two saved homes:
 
-   Result: **Homes** in **Device Sync** lists the two homes.
+- It connects to one saved home at a time: the active home.
+- It examines the other saved homes only while **Device Sync** is open.
+- It does not change to another home when the active home stops. A person
+  selects the other home.
+- Only **Device Sync** in the Horizon window lists, selects or removes a
+  saved home. No command on the away device does this work.
+- **Unpair** is available only for the active home.
+- `horizon home join` stops while a Horizon window uses the same
+  `HORIZON_HOME`.
 
-2. In **Homes**, select home A.
+1. On the away device, pair with home A.
 
-   Result: The away device shows the board of home A. Home B shows
-   `Ready · last used <time>`.
+   Result: The away device shows the board of home A.
 
-3. Type a command in a terminal of the board of home A.
+2. On the away device, pair with home B through **+ Add a home**.
+
+   Result: **Homes** in **Device Sync** lists the two homes. Home B is the
+   active home at once, and the away device shows its board.
+
+3. In **Homes**, select home A.
+
+   Result: The away device shows the board of home A in less than 5 seconds.
+   Home B shows `Ready · last used <time>`.
+
+4. Type a command in a terminal of the board of home A.
 
    Result: The terminal shows the command and its output.
 
-4. On the away device, list the token files.
+5. On the away device, list the token files.
 
    ```sh
    ls -l ~/.horizon/sync-home-token-*
@@ -1143,21 +1161,21 @@ window can select or remove a saved home.
    Result: There is one file for each home, each with the mode `-rw-------`.
    Do not print a file.
 
-5. On home B, stop the home service.
+6. On home B, stop the home service.
 
    ```sh
-   systemctl --user stop horizon-home.service
+   systemctl --user stop <unit-b>
    ```
 
-   Result: On the away device, home A stays connected, and home B shows
-   `Not reachable · last used <time>`.
+   Result: On the away device, home A stays connected. With **Device Sync**
+   open, home B shows `Not reachable · last used <time>`.
 
-6. On the away device, type a second command in the terminal of home A.
+7. On the away device, type a second command in the terminal of home A.
 
    Result: The terminal shows the command and its output. The stop of home B
    did not disturb home A.
 
-7. On home A, list the devices.
+8. On home A, list the devices.
 
    ```sh
    horizon home devices
@@ -1165,25 +1183,56 @@ window can select or remove a saved home.
 
    Result: The away device is online.
 
-8. On home B, start the home service again.
+9. On home B, start the home service again.
 
    ```sh
-   systemctl --user start horizon-home.service
+   systemctl --user start <unit-b>
    ```
 
-   Result: On the away device, home B shows `Ready · last used <time>`.
+   Result: With **Device Sync** open, home B shows `Ready · last used <time>`.
 
-9. On the away device, select home B in **Homes**.
+10. On the away device, select home B in **Homes**.
 
-   Result: The away device shows the board of home B. Home A shows
-   `Ready · last used <time>`.
+    Result: The away device shows the board of home B. Home A shows
+    `Ready · last used <time>`.
 
-10. If the operator agrees, do `REC-20` or `REC-01` on home A now.
+11. On home B, restart the home service.
 
-    Result: The board of home B stays connected while home A restarts.
+    ```sh
+    systemctl --user restart <unit-b>
+    ```
 
-Evidence: the state of each home in **Homes** at steps 2, 5, 8 and 9. Use
-generic names for the homes.
+    Result: The away device connects to home B again with no action of a
+    person.
+
+12. On home B, stop the home service.
+
+    ```sh
+    systemctl --user stop <unit-b>
+    ```
+
+    Result: The toolbar of the away device shows home B as `Offline`. The
+    board stays, with the last output of each panel. The away device does
+    not connect to home A.
+
+13. On the away device, select home A in **Homes**.
+
+    Result: The away device shows the board of home A. A person did this
+    step: there is no automatic change to another home.
+
+14. On home B, start the home service again.
+
+    ```sh
+    systemctl --user start <unit-b>
+    ```
+
+    Result: With **Device Sync** open, home B shows `Ready · last used <time>`.
+
+Evidence: the state of each home in **Homes** after steps 3, 6, 9, 10, 12 and
+13, and the seconds of steps 3 and 11. Use generic names for the homes.
+
+In one run, a selected home connected in less than 5 seconds. After a restart
+of the home service, the away device connected again in about 1 second.
 
 ### 6.17 REC-32: Steps for a lost away device
 
@@ -1256,6 +1305,9 @@ Evidence:
 - the count of devices, of SSH keys and of firewall addresses,
 - the disk encryption of each device,
 - the seconds from step 6 to the message on the device.
+
+In one run, the away device showed the message about 6 seconds after the
+revoke.
 
 ## 7. Pass criteria
 

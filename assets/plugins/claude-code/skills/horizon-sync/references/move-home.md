@@ -144,7 +144,9 @@ Set the final name before the first device pairs:
 While **Auto-generate from OS hostname** is set, the name follows the host name
 that the VM reports. A `tailscale set --hostname`, a startup script or another
 agent can then change the name again. The OS host name can stay different from
-the tailnet name.
+the tailnet name. Make it short before the first `horizon home`, because
+Horizon shows it as the name of the home
+([cloud-home](cloud-home.md#6-start-horizon-home-enable-linger-and-prove-reachability)).
 
 On each away device, use the MagicDNS name of the home, not its tailnet IP
 address. A VM that replaces the home with a new Tailscale login gets a new IP
