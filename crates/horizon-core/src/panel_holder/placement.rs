@@ -49,6 +49,7 @@ impl Placement {
     /// control group is a service below the `user@<uid>.service` of a user
     /// manager. A system service, a scope of a desktop session and a process with
     /// no systemd keep the inherited group.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn of_cgroup(text: &str) -> Self {
         let path = text.lines().find_map(|line| {
             let mut fields = line.splitn(3, ':');
