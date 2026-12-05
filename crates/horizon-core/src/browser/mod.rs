@@ -27,6 +27,8 @@ pub mod remote_session;
 pub use browserctl_control::remote_release;
 pub use browserctl_control::remote_slots;
 pub mod remote_usage;
+pub mod route;
+mod route_switch;
 mod shared_session;
 mod sync_mirror;
 pub mod teach;
@@ -210,12 +212,19 @@ impl BrowserPanelState {
         initial_url: Option<String>,
         session_id: Option<&str>,
     ) -> crate::error::Result<Self> {
-        let mut config = config.resolved_for_launch()?;
+        let mut config = route::managed(config).map_err(|error| crate::error::Error::State(error.to_string()))?;
+        config = config.resolved_for_launch()?;
         let home = crate::horizon_home::HorizonHome::resolve();
         let profile_root_resolved = retain_effective_profile_root(&mut config, &home.root().join("browser-profiles"));
         let initial_url = initial_url.map(|url| normalize_navigation_target(&url));
-        let shared_session = matches!(config.backend, BackendKind::ChromiumCdp | BackendKind::FirefoxBidi)
-            .then(|| shared_session::acquire(&config, session_id.unwrap_or(&panel_local_id)));
+        let shared_session = if matches!(config.backend, BackendKind::ChromiumCdp | BackendKind::FirefoxBidi) {
+            Some(
+                shared_session::acquire(&config, session_id.unwrap_or(&panel_local_id))
+                    .map_err(|error| crate::error::Error::State(error.to_string()))?,
+            )
+        } else {
+            None
+        };
         let mut state = Self {
             status: BrowserStatus::Starting,
             url: None,
@@ -352,12 +361,15 @@ impl BrowserPanelState {
             return;
         }
         let target = self.relaunch_target();
-        self.config.backend = backend;
-        self.shared_session = if matches!(backend, BackendKind::ChromiumCdp | BackendKind::FirefoxBidi) {
-            Some(shared_session::acquire(&self.config, &self.panel_local_id))
-        } else {
-            None
+        let (config, shared_session) = match self.config_for_backend(backend) {
+            Ok(replacement) => replacement,
+            Err(error) => {
+                self.navigation_error = Some(error.to_string());
+                return;
+            }
         };
+        self.config = config;
+        self.shared_session = shared_session;
         self.persisted_config_changed = true;
         self.frame_slot.clear();
         self.frame_slot.clear_backend_capabilities();

@@ -7,4 +7,5 @@ pub mod live_host;
 pub mod machine;
 pub mod profile;
 mod queue;
+pub mod route;
 pub use browserctl_control::manifest::*;

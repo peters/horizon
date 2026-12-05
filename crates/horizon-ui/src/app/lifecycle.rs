@@ -84,6 +84,7 @@ impl HorizonApp {
         let device_activity = self.poll_device_panel_requests(ctx);
         let machine_activity = self.poll_machine_requests(ctx);
         let profile_activity = self.poll_browser_profile_requests();
+        let route_activity = self.poll_browser_route_requests();
         let forward_activity = self.poll_machine_forwards(ctx);
 
         self.animate_pan(ctx);
@@ -99,6 +100,7 @@ impl HorizonApp {
             || device_activity
             || machine_activity
             || profile_activity
+            || route_activity
             || forward_activity
     }
 

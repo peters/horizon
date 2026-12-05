@@ -225,12 +225,14 @@ impl HorizonApp {
                 || self.casting.claims_outstanding()
                 || self.machine_claim.outstanding()
                 || self.browser_profile_claim.outstanding()
+                || self.browser_route_claim.outstanding()
         }
         #[cfg(not(target_os = "linux"))]
         {
             self.device_claim.outstanding()
                 || self.machine_claim.outstanding()
                 || self.browser_profile_claim.outstanding()
+                || self.browser_route_claim.outstanding()
         }
     }
 }

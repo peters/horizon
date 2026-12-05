@@ -51,6 +51,9 @@ pub struct Config {
     pub remote_hosts: RemoteHostsConfig,
     #[serde(default)]
     pub browser_host: BrowserHostConfig,
+    /// Named proxies that a local browser panel can route through.
+    #[serde(default, skip_serializing_if = "crate::browser::route::BrowserRoutes::is_empty")]
+    pub browser_routes: crate::browser::route::BrowserRoutes,
     #[serde(default, skip_serializing_if = "SyncConfig::is_default")]
     pub sync: SyncConfig,
     #[serde(default, skip_serializing_if = "SecretsConfig::is_empty")]
@@ -80,6 +83,7 @@ impl Default for Config {
             browser: crate::browser::BrowserConfig::default(),
             remote_hosts: RemoteHostsConfig::default(),
             browser_host: BrowserHostConfig::default(),
+            browser_routes: crate::browser::route::BrowserRoutes::default(),
             sync: SyncConfig::default(),
             secrets: SecretsConfig::default(),
             presets: default_presets(),
@@ -611,6 +615,7 @@ impl Config {
         let _shortcuts = self.shortcuts.resolve()?;
         self.remote_hosts.validate()?;
         self.browser_host.validate()?;
+        self.browser_routes.validate()?;
         self.sync.validate()?;
         self.secrets.validate().map_err(Error::Config)?;
         validate_ssh_connections(&self.presets, &self.workspaces)?;

@@ -513,4 +513,38 @@ Horizon windows run for an external caller, `clear` and `delete` refuse with
 refused with typed codes (`symlink_refused`, `invalid_input`,
 `profile_not_found`).
 
+## Network routes
+
+Use a network route when a site is region-locked or blocks the network of this
+machine (for example a cloud provider's addresses): the panel then sends its
+traffic through a proxy that the person configured, while other panels stay
+direct. The person names the routes in the Horizon settings (`browser_routes`,
+for example `fintermac` = `socks5://127.0.0.1:1080`); agents see and pass the
+names only, never a proxy address.
+
+`browser_route` operations are `list` and `set`.
+- `list` returns each configured route's `name` and proxy `kind` (`socks5`,
+  `http` or `https`).
+- `set` with `panel_id` and `route` (a configured name, or `direct`) restarts a
+  local Chromium or Firefox panel behind that route. The old browser stops
+  before the replacement starts, and the page reloads at the same URL, so
+  reacquire refs. `restarted: false` means the panel already had that route.
+
+Prefer `browser_create` with `route: "<name>"` when you open a panel for a
+routed site: the first request already goes through the proxy. `browser_list`
+and `browser_panel` report a routed panel's `route`; a panel without `route` is
+direct. A SOCKS5 route also resolves page host names at the proxy, so no name
+lookup leaves this machine around it; Chromium and Firefox also keep WebRTC
+traffic behind the proxy. A route never falls back to the direct network: a
+proxy that does not answer makes navigation fail with `egress_unreachable`;
+report that to the person instead of switching the panel to `direct`.
+
+Refusals carry a code: `unknown_route` (the message lists the configured
+names), `invalid_route`, `unsupported_backend` (Safari, a remote `target`, a
+page of a browser host, or a Firefox panel with an `https://` proxy),
+`shared_profile` (the panel shares its browser with other panels, which keep
+that browser's route), `panel_outside_workspace`, `owned_by_other_agent`,
+`user_active` and `teach_mode`. `browser_duplicate` keeps the source panel's
+route.
+
 Native VNC Device panels use `horizon-device`; Apple TV casting uses `horizon-cast`.

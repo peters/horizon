@@ -345,6 +345,10 @@ impl PanelState {
             if let Some(backend) = profile.backend {
                 config.backend = backend;
             }
+            if let Some(route) = &profile.route {
+                config.egress = Some(route.egress.clone());
+                config.egress_route = Some(route.name.clone());
+            }
         }
         config
     }
@@ -459,6 +463,11 @@ pub struct BrowserProfileState {
     pub host: Option<BrowserHostState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// The network route the panel ran behind, with the proxy it started
+    /// with. A restored panel starts behind the same proxy; it never falls
+    /// back to the direct network.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<crate::browser::route::PanelRoute>,
 }
 
 /// The browser host that served a panel, and the profile of that host.

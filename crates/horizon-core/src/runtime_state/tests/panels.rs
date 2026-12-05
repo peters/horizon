@@ -140,6 +140,7 @@ fn persisted_browser_profile_root_survives_other_config_changes() {
             hidden: false,
             remote_target: None,
             host: None,
+            route: None,
         }),
         ..PanelState::default()
     };
@@ -257,6 +258,7 @@ fn a_persisted_remote_target_restores_as_a_stopped_remote_panel() {
             hidden: false,
             remote_target: Some("ios_phone".to_string()),
             host: None,
+            route: None,
         }),
         ..PanelState::default()
     };
@@ -465,6 +467,7 @@ fn a_persisted_browser_host_restores_the_panel_on_that_host_and_profile() {
                 ssh_target: "browser-vm".to_string(),
                 profile: Some("signed-in".to_string()),
             }),
+            route: None,
         }),
         ..PanelState::default()
     };

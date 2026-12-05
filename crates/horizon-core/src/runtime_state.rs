@@ -48,6 +48,7 @@ fn browser_profile_state(browser: &crate::browser::BrowserPanelState, hidden: bo
             ssh_target: ssh_target.to_string(),
             profile: browser.remote_host_profile().map(str::to_string),
         }),
+        route: browser.route(),
     }
 }
 

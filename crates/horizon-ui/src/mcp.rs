@@ -5,6 +5,9 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod route_dispatch;
+
+use horizon_core::browser::manifest::route::{RouteOperation, RouteOutcome};
 use horizon_core::browser::manifest::{
     self, AgentIdentity, HOST_INSTANCE_ENV,
     cast::{self, CastOperation, CastOutcome},
@@ -173,6 +176,22 @@ impl HorizonMcpServer {
     )]
     async fn machine(&self, Parameters(input): Parameters<MachineOperation>) -> Result<Json<MachineOutcome>, String> {
         dispatch_machine_for(&self.caller, input).await.map(Json)
+    }
+
+    #[tool(
+        name = "browser_route",
+        description = "Network routes of local Horizon browser panels in the calling agent's workspace, for a site that is region-locked or blocks this machine's network. Operations: list returns the configured routes (Horizon settings browser_routes) by name and proxy kind (socks5, http or https), never a proxy address. set(panel_id, route) restarts a local Chromium or Firefox panel behind that route's proxy, or behind the direct network with route=direct; the browser stops before the replacement starts, the page reloads at the same URL, and no request of the replacement leaves before the proxy applies. A SOCKS5 route also resolves page host names at the proxy. Set the route at creation with browser_create route instead when you can, so the first page already uses it. browser_list and browser_panel report a routed panel's route; a direct panel has none. Refusals carry a code: unknown_route (the configured names follow), unsupported_backend (Safari, a remote target, a page of a browser host, or a Firefox panel with an https proxy), shared_profile (the panel shares its browser with other panels, which keep its route), panel_outside_workspace, user_active (the person steers the panel), owned_by_other_agent, teach_mode. A route never falls back to the direct network: a proxy that does not answer makes navigation fail with egress_unreachable."
+    )]
+    async fn browser_route(&self, Parameters(input): Parameters<RouteOperation>) -> Result<Json<RouteOutcome>, String> {
+        route_dispatch::dispatch_browser_route_for_at(
+            None,
+            &self.caller,
+            input,
+            HOST_REQUEST_TIMEOUT,
+            HOST_RESPONSE_HEADROOM,
+        )
+        .await
+        .map(Json)
     }
 
     #[tool(
@@ -730,7 +749,7 @@ mod tests {
         horizon_tools.sort();
         assert_eq!(
             horizon_tools,
-            vec!["browser_profile", "cast", "device_panel", "machine"]
+            vec!["browser_profile", "browser_route", "cast", "device_panel", "machine"]
         );
         let schemas = serde_json::to_string(&server.horizon_router.list_all()).unwrap_or_default();
         assert!(!schemas.contains("browser_ws"));

@@ -14,6 +14,10 @@ pub(super) type ProfileSession = SharedSessionGroup;
 struct RegisteredSession {
     session: Weak<ProfileSession>,
     ever_shared: bool,
+    /// The proxy that the browser of this profile runs behind. One browser
+    /// process serves every page of the profile, so a page cannot join it
+    /// with another route.
+    egress: Option<browserctl_core::Egress>,
 }
 
 type Registry = Mutex<HashMap<PathBuf, RegisteredSession>>;
@@ -31,17 +35,25 @@ pub(super) fn has_shared_members(config: &BrowserConfig, group: &Arc<ProfileSess
         .is_some_and(|entry| entry.ever_shared && Weak::ptr_eq(&entry.session, &Arc::downgrade(group)))
 }
 
-pub(super) fn acquire(config: &BrowserConfig, profile_id: &str) -> Arc<ProfileSession> {
+pub(super) fn acquire(
+    config: &BrowserConfig,
+    profile_id: &str,
+) -> Result<Arc<ProfileSession>, super::route::RouteError> {
     let key = config.profile_dir(profile_id);
     let mut sessions = registry().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     sessions.retain(|_, entry| entry.session.strong_count() > 0);
     if let Some(entry) = sessions.get_mut(&key)
         && let Some(session) = entry.session.upgrade()
     {
+        // One browser process serves every page of the profile, so a page
+        // with another route would go out through the route of that browser.
+        if entry.egress != config.egress {
+            return Err(super::route::RouteError::SharedProfile);
+        }
         // Closed siblings may still be shutting down after their host handles
         // disappear. Keep a shared profile on one backend for this lifetime.
         entry.ever_shared = true;
-        return session;
+        return Ok(session);
     }
     let session = Arc::new(if config.backend == BackendKind::FirefoxBidi {
         SharedSessionGroup::new_firefox(profile_id.to_string())
@@ -53,9 +65,23 @@ pub(super) fn acquire(config: &BrowserConfig, profile_id: &str) -> Arc<ProfileSe
         RegisteredSession {
             session: Arc::downgrade(&session),
             ever_shared: false,
+            egress: config.egress.clone(),
         },
     );
-    session
+    Ok(session)
+}
+
+/// Record the route of the only panel of a profile, which starts its browser
+/// again behind that route.
+pub(super) fn set_egress(config: &BrowserConfig, group: &Arc<ProfileSession>) {
+    if let Some(entry) = registry()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_mut(&config.profile_dir(group.profile_id()))
+        .filter(|entry| Weak::ptr_eq(&entry.session, &Arc::downgrade(group)))
+    {
+        entry.egress.clone_from(&config.egress);
+    }
 }
 
 impl BrowserPanelState {
@@ -148,7 +174,7 @@ mod tests {
         let mut state = BrowserPanelState::inert();
         state.config.profile_root = Some(root.to_path_buf());
         state.panel_local_id = id.to_string();
-        state.shared_session = Some(acquire(&state.config, profile));
+        state.shared_session = Some(acquire(&state.config, profile).expect("profile group"));
         state.status = BrowserStatus::Ready;
         state.url = Some("https://example.test/current".into());
         state
@@ -223,10 +249,10 @@ mod tests {
             profile_root: Some(root.path().to_path_buf()),
             ..BrowserConfig::default()
         };
-        let group = acquire(&config, "source");
+        let group = acquire(&config, "source").expect("profile group");
         let weak = Arc::downgrade(&group);
         let signal = browserctl_core::session::BrowserShutdownSignal::completed().with_shared_profile_cleanup(group);
-        let reacquired = acquire(&config, "source");
+        let reacquired = acquire(&config, "source").expect("profile group");
         assert!(Arc::ptr_eq(
             &weak.upgrade().expect("cleanup retains group"),
             &reacquired
@@ -234,6 +260,70 @@ mod tests {
         drop(reacquired);
         drop(signal);
         assert!(weak.upgrade().is_none());
+    }
+
+    fn fintermac() -> crate::browser::route::PanelRoute {
+        crate::browser::route::PanelRoute {
+            name: "fintermac".into(),
+            egress: browserctl_core::Egress::parse("socks5://127.0.0.1:1080").expect("proxy"),
+        }
+    }
+
+    #[test]
+    fn a_page_cannot_join_a_profile_browser_that_runs_behind_another_route() {
+        let root = tempfile::tempdir().expect("profiles");
+        let direct = BrowserConfig {
+            profile_root: Some(root.path().to_path_buf()),
+            ..BrowserConfig::default()
+        };
+        let mut routed = direct.clone();
+        crate::browser::route::apply(&mut routed, Some(&fintermac())).expect("chromium applies a route");
+        let group = acquire(&direct, "source").expect("profile group");
+        let error = acquire(&routed, "source").expect_err("another route");
+        assert_eq!(error.code(), "shared_profile");
+        assert!(Arc::ptr_eq(&group, &acquire(&direct, "source").expect("same route")));
+    }
+
+    #[test]
+    fn a_standalone_profile_switches_route_and_restarts_behind_it() {
+        let root = tempfile::tempdir().expect("profiles");
+        let mut source = panel(root.path(), "source", "source");
+        let (completion, receiver) = std::sync::mpsc::channel();
+        source.teardown_signal = Some(Box::new(browserctl_core::session::BrowserShutdownSignal::for_test(
+            receiver,
+        )));
+        source.switch_route(Some(&fintermac())).expect("switch");
+        assert_eq!(source.route_name(), Some("fintermac"));
+        assert!(source.config.egress_managed);
+        assert!(source.persisted_config_changed);
+        assert!(
+            source.pending_relaunch.is_some(),
+            "the old browser stops before the new one starts"
+        );
+        // A duplicate copies the panel's config, so it joins the same browser.
+        assert!(acquire(&source.config, "source").is_ok());
+        assert!(
+            acquire(
+                &BrowserConfig {
+                    profile_root: Some(root.path().to_path_buf()),
+                    ..BrowserConfig::default()
+                },
+                "source"
+            )
+            .is_err()
+        );
+        completion.send(()).expect("finish old driver");
+    }
+
+    #[test]
+    fn a_shared_profile_keeps_its_route() {
+        let root = tempfile::tempdir().expect("profiles");
+        let mut source = panel(root.path(), "source", "source");
+        let _sibling = panel(root.path(), "sibling", "source");
+        let error = source.switch_route(Some(&fintermac())).expect_err("shared browser");
+        assert_eq!(error.code(), "shared_profile");
+        assert_eq!(source.route_name(), None);
+        assert!(source.pending_relaunch.is_none());
     }
 
     #[test]
@@ -260,7 +350,7 @@ mod tests {
             source.config.backend = backend;
             source.panel_local_id = "source".into();
             source.status = BrowserStatus::Ready;
-            source.shared_session = Some(acquire(&source.config, "source"));
+            source.shared_session = Some(acquire(&source.config, "source").expect("source group"));
             assert!(!has_shared_members(
                 &source.config,
                 source.shared_session.as_ref().expect("standalone")
@@ -268,7 +358,7 @@ mod tests {
             let mut duplicate = BrowserPanelState::inert();
             duplicate.config = source.config.clone();
             duplicate.panel_local_id = "duplicate".into();
-            duplicate.shared_session = Some(acquire(&duplicate.config, "source"));
+            duplicate.shared_session = Some(acquire(&duplicate.config, "source").expect("duplicate group"));
             let (completion, receiver) = std::sync::mpsc::channel();
             duplicate.teardown_signal = Some(Box::new(browserctl_core::session::BrowserShutdownSignal::for_test(
                 receiver,

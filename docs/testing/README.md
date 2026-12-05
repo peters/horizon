@@ -28,6 +28,7 @@ documents that are not yet STE.
 | [agent-attention](procedures/agent-attention.md) | Agent attention states, lifecycle hook session rollover, sidebar badges, Mark as unread, and jump shortcut | none |
 | [browser-engine-panels](procedures/browser-engine-panels.md) | One browser panel per engine for each agent | none |
 | [browser-firefox-disclosure](procedures/browser-firefox-disclosure.md) | Firefox native webdriver getter and sign-in field | none |
+| [browser-network-route](procedures/browser-network-route.md) | Network route (proxy) of a browser panel: browser_create route and browser_route | none |
 | [browser-passkey-bridge](procedures/browser-passkey-bridge.md) | Browser WebAuthn bridge to an external authenticator command | none |
 | [browser-recording](procedures/browser-recording.md) | Browser panel video and toolbar icons | none |
 | [browser-site-checks](procedures/browser-site-checks.md) | Browser key presses and page zoom for keyboard and reflow checks | none |

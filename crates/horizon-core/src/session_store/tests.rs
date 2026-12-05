@@ -112,6 +112,7 @@ fn delete_session_removes_browser_profiles_from_the_saved_profile_root() {
                     remote_target: None,
                     host: None,
                     session_id: None,
+                    route: None,
                 }),
                 ..PanelState::default()
             }],

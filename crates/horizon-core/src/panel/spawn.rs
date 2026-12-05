@@ -238,7 +238,12 @@ fn spawn_panel_inner(
         PanelKind::Browser => {
             let command = opts.command.take();
             let browser_config = opts.browser_config.take();
-            let follows_browser_host = opts.follows_browser_host;
+            // A route sends a local browser through its proxy, so a routed
+            // panel stays on this computer.
+            let follows_browser_host = opts.follows_browser_host
+                && browser_config
+                    .as_ref()
+                    .is_none_or(|config| config.egress_route.is_none());
             let remote = match (opts.remote_session.take(), opts.remote_target.take()) {
                 (Some(request), _) => BrowserSpawnMode::Remote(Box::new(request)),
                 (None, Some(target)) => BrowserSpawnMode::RestoredRemote(target),
