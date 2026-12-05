@@ -48,7 +48,7 @@ work in progress.
 | Not built | Horizon has no function for this requirement. |
 | Not tested | The function exists, but no check ran. |
 
-The statuses below are from `main` at `db47380bf` and this change, 2026-12-04.
+The statuses below are from `main` at `dc43eca8d` and this change, 2026-12-05.
 The workspace folder check for `SYNC-26` uses the candidate based on
 `e35ab3b72`.
 
@@ -185,6 +185,15 @@ The new rows use the candidate based on `6c5f140fe`. The test procedure uses a h
 | SYNC-61 | A home VNC device panel mirrors its live desktop frames on demand to a paired away device without exposing VNC credentials, host addresses or SSH targets, and falls back to a placeholder when the hub does not advertise `device-frames-v1`. | [`SYNC-UI-17`](../testing/procedures/sync-ui-v2.md), [`QUAL-02`](../testing/procedures/sync-v2-qualification.md) | Pass |
 | SYNC-62 | A mirrored VNC device panel sends zero watch targets when off-screen, writes zero frame bytes to hub or subscriber SQLite stores, and stays out of terminal `SetSubscription` slots. | [`SYNC-UI-17`](../testing/procedures/sync-ui-v2.md), [`QUAL-02`](../testing/procedures/sync-v2-qualification.md) | Pass |
 | SYNC-63 | A mirrored VNC device panel opens in **View only** mode by default, enables **Interact** only for a **Full access** viewer when the home panel is not read-only, and forwards pointer, scroll, key and text input only while **Interact** is on. | [`SYNC-UI-17`](../testing/procedures/sync-ui-v2.md) | Pass |
+
+### Workspace layout presets
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| SYNC-64 | The home workstation publishes each workspace layout preset (`Default`, `Rows`, `Columns`, `Grid`) in `WorkspaceSummary.layout`, and the away device shows the home preset as selected in the mirror workspace toolbar. | [`CTRL-08`](../testing/procedures/sync-control-states.md), `home_catalog_publishes_workspace_layout_preset_and_republishes_on_change`, `away_mirror_workspace_reflects_home_preset_and_gates_arrange_by_role` | Pass |
+| SYNC-65 | An away device with the **Full access** role sends `ArrangeWorkspaceAction` to arrange a home workspace or switch it back to `Default`, and waits for the home summary. Protocol validation rejects invalid workspace IDs and `Unspecified` or unknown layout values; the hub refuses **View & approve** devices; the away toolbar disables layout controls for **View & approve**. | [`CTRL-08`](../testing/procedures/sync-control-states.md), `arrange_workspace_action_golden_wire_validation_and_unknown_oneof_rejection`, `home_exec_arrange_workspace_and_move_panel_preserve_preset`, `disabled_layout_toolbar_blocks_arrange_clicks_for_view_only_mirrors` | Pass |
+| SYNC-66 | A remote `MovePanelAction` into or inside an arranged workspace keeps the layout preset by swapping slots and resizing per preset rules. A remote `MovePanelAction` in a `Default` workspace keeps freeform placement. | `remote_move_panel_inside_arranged_workspace_swaps_slots_and_keeps_preset`, `remote_move_panel_into_arranged_workspace_and_with_size_keeps_preset`, `remote_move_panel_in_default_workspace_moves_freely`, `home_exec_arrange_workspace_and_move_panel_preserve_preset` | Pass |
+| SYNC-67 | Old-peer wire compatibility holds: unknown `WorkspaceLayoutPreset` values in `WorkspaceSummary` sanitize to `Unspecified`, older peers ignore `WorkspaceSummary.layout` and default missing presets to `Unspecified`, and older peers reject unknown `BoardAction` oneof variants cleanly. | `workspace_summary_layout_preset_golden_roundtrip_and_unknown_enum_sanitization`, `arrange_workspace_action_golden_wire_validation_and_unknown_oneof_rejection` | Pass |
 
 ## Out of scope
 

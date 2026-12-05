@@ -2,12 +2,13 @@ use std::collections::HashSet;
 
 use crate::sanitize::{check_owner, clamp_coords, ensure, validate_opt_id};
 use crate::{
-    Attention, BoardAction, BoardActionKind, ClosePanelAction, CloseWorkspaceAction, CreatePanelAction,
-    CreateWorkspaceAction, FitPanelAction, MAX_BOARD_ACTION_COMMAND_BYTES, MAX_LABEL_CHARS, MAX_MACHINE_NAME_BYTES,
-    MAX_MACHINE_PRESET_BYTES, MAX_MACHINE_SESSION_BYTES, MAX_PATH_BYTES, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES,
-    MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MachineSessionSummary, MachineSummary, MovePanelAction, MoveWorkspaceAction,
-    OpenMachinePanelAction, PanelKind, ProtocolValidationError, RenamePanelAction, RenameWorkspaceAction,
-    sanitize_label, sanitize_path_display, validate_sync_id,
+    ArrangeWorkspaceAction, Attention, BoardAction, BoardActionKind, ClosePanelAction, CloseWorkspaceAction,
+    CreatePanelAction, CreateWorkspaceAction, FitPanelAction, MAX_BOARD_ACTION_COMMAND_BYTES, MAX_LABEL_CHARS,
+    MAX_MACHINE_NAME_BYTES, MAX_MACHINE_PRESET_BYTES, MAX_MACHINE_SESSION_BYTES, MAX_PATH_BYTES,
+    MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MachineSessionSummary,
+    MachineSummary, MovePanelAction, MoveWorkspaceAction, OpenMachinePanelAction, PanelKind, ProtocolValidationError,
+    RenamePanelAction, RenameWorkspaceAction, WorkspaceLayoutPreset, sanitize_label, sanitize_path_display,
+    validate_sync_id,
 };
 
 type VResult<T = ()> = Result<T, ProtocolValidationError>;
@@ -122,6 +123,7 @@ pub(crate) fn sanitize_board_action(mut action: BoardAction) -> VResult<BoardAct
             BoardActionKind::OpenMachinePanel(sanitize_open_machine_panel(a)?)
         }
         Some(BoardActionKind::FitPanel(a)) => BoardActionKind::FitPanel(validate_fit_panel(a)?),
+        Some(BoardActionKind::ArrangeWorkspace(a)) => BoardActionKind::ArrangeWorkspace(validate_arrange_workspace(a)?),
         None => return Err(VErr::InvalidPayload("board_action")),
     });
     Ok(action)
@@ -220,5 +222,21 @@ fn validate_fit_panel(a: FitPanelAction) -> VResult<FitPanelAction> {
         let ok = (1..=MAX_TERMINAL_ROWS).contains(&a.rows) && (2..=MAX_TERMINAL_COLS).contains(&a.cols);
         ensure(ok, VErr::InvalidGeometry("board_action.fit_panel"))?;
     }
+    Ok(a)
+}
+
+fn validate_arrange_workspace(a: ArrangeWorkspaceAction) -> VResult<ArrangeWorkspaceAction> {
+    validate_sync_id(&a.workspace_id, "board_action.arrange_workspace.workspace_id")?;
+    let valid_layout = matches!(
+        WorkspaceLayoutPreset::try_from(a.layout),
+        Ok(WorkspaceLayoutPreset::Default
+            | WorkspaceLayoutPreset::Rows
+            | WorkspaceLayoutPreset::Columns
+            | WorkspaceLayoutPreset::Grid)
+    );
+    ensure(
+        valid_layout,
+        VErr::InvalidPayload("board_action.arrange_workspace.layout"),
+    )?;
     Ok(a)
 }

@@ -135,6 +135,7 @@ impl HorizonApp {
                 continue;
             }
             let ws_sort = u32::try_from(planned.len()).unwrap_or(u32::MAX);
+            let ws_layout = Config::to_sync_workspace_layout(b.workspace_layout_value(ws.id)) as i32;
             (
                 ws_sort,
                 ws.id.0,
@@ -144,6 +145,7 @@ impl HorizonApp {
                 ws.color_idx,
                 f32_hash_bits(ws.position[0]),
                 f32_hash_bits(ws.position[1]),
+                ws_layout,
             )
                 .hash(&mut h);
 
@@ -232,6 +234,7 @@ impl HorizonApp {
                 s.color_idx = u32::try_from(ws.color_idx % WORKSPACE_COLORS.len()).unwrap_or(0);
                 (s.position_x, s.position_y) = (ws.position[0], ws.position[1]);
                 s.sort_order = plan.sort_order;
+                s.layout = Config::to_sync_workspace_layout(self.board.workspace_layout_value(ws.id)) as i32;
                 ws_local_ids.insert(ws.id, ws.local_id.clone());
                 workspaces.push(s);
             }

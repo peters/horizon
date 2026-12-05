@@ -1,11 +1,11 @@
 use horizon_sync_protocol::{
-    Attention, BoardAction, BoardActionKind, BoardSummary, ClientInput, ClientInputPayload, ClosePanelAction,
-    CloseWorkspaceAction, CreatePanelAction, CreateWorkspaceAction, DeviceRole, EnvelopePayload, FitPanelAction,
-    InputOutcome, MAX_BOARD_ACTION_COMMAND_BYTES, MAX_COORDINATE_MAGNITUDE, MAX_SYNC_MACHINE_SESSIONS,
+    ArrangeWorkspaceAction, Attention, BoardAction, BoardActionKind, BoardSummary, ClientInput, ClientInputPayload,
+    ClosePanelAction, CloseWorkspaceAction, CreatePanelAction, CreateWorkspaceAction, DeviceRole, EnvelopePayload,
+    FitPanelAction, InputOutcome, MAX_BOARD_ACTION_COMMAND_BYTES, MAX_COORDINATE_MAGNITUDE, MAX_SYNC_MACHINE_SESSIONS,
     MAX_SYNC_MACHINES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MachineSessionSummary, MachineSummary, MovePanelAction,
     MoveWorkspaceAction, NodePublish, OpenMachinePanelAction, PanelKind, ProtocolValidationError, RenamePanelAction,
-    RenameWorkspaceAction, SyncEnvelope, WireCodecError, authorize_input_for_role, decode_and_sanitize_envelope,
-    encode_envelope, evaluate_node_input,
+    RenameWorkspaceAction, SyncEnvelope, WireCodecError, WorkspaceLayoutPreset, WorkspaceSummary,
+    authorize_input_for_role, decode_and_sanitize_envelope, encode_envelope, evaluate_node_input,
 };
 use prost::Message as _;
 
@@ -184,9 +184,8 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
     );
 }
 
-#[test]
-fn all_board_actions_roundtrip_with_empty_target_panel_id_and_require_full_role() {
-    let actions = vec![
+fn sample_board_actions() -> Vec<BoardActionKind> {
+    vec![
         BoardActionKind::CreatePanel(CreatePanelAction {
             workspace_id: "ws-1".into(),
             kind: PanelKind::Shell as i32,
@@ -243,9 +242,20 @@ fn all_board_actions_roundtrip_with_empty_target_panel_id_and_require_full_role(
             cols: 0,
             release: true,
         }),
-    ];
+        BoardActionKind::ArrangeWorkspace(ArrangeWorkspaceAction {
+            workspace_id: "ws-1".into(),
+            layout: WorkspaceLayoutPreset::Grid as i32,
+        }),
+        BoardActionKind::ArrangeWorkspace(ArrangeWorkspaceAction {
+            workspace_id: "ws-1".into(),
+            layout: WorkspaceLayoutPreset::Default as i32,
+        }),
+    ]
+}
 
-    for action in actions {
+#[test]
+fn all_board_actions_roundtrip_with_empty_target_panel_id_and_require_full_role() {
+    for action in sample_board_actions() {
         let inp = board_action_input(action);
         let EnvelopePayload::ClientInput(clean) =
             roundtrip(EnvelopePayload::ClientInput(inp)).expect("valid board action")
@@ -409,4 +419,154 @@ fn board_action_validation_rejects_control_chars_and_invalid_machine_fields() {
         name: "   \x07  ".into(),
     }));
     assert!(roundtrip(EnvelopePayload::ClientInput(empty_rename)).is_err());
+}
+
+#[test]
+fn workspace_summary_layout_preset_golden_roundtrip_and_unknown_enum_sanitization() {
+    for preset in [
+        WorkspaceLayoutPreset::Unspecified,
+        WorkspaceLayoutPreset::Default,
+        WorkspaceLayoutPreset::Rows,
+        WorkspaceLayoutPreset::Columns,
+        WorkspaceLayoutPreset::Grid,
+    ] {
+        let ws = WorkspaceSummary {
+            node_id: "home-node".into(),
+            workspace_id: "ws-1".into(),
+            name: "Main".into(),
+            layout: preset as i32,
+            ..Default::default()
+        };
+        let encoded = ws.encode_to_vec();
+        if preset == WorkspaceLayoutPreset::Unspecified {
+            // Proto3 omits default 0 field on the wire, matching older peers.
+            assert!(!encoded.contains(&0x50));
+        } else {
+            // Field 10, wire type 0 (varint) => tag byte (10 << 3) | 0 = 0x50.
+            assert!(
+                encoded
+                    .windows(2)
+                    .any(|w| w == [0x50, u8::try_from(preset as i32).expect("preset byte")]),
+                "expected golden field-10 tag 0x50 for {preset:?}"
+            );
+        }
+        let EnvelopePayload::NodePublish(clean) = roundtrip(EnvelopePayload::NodePublish(NodePublish {
+            node_id: "home-node".into(),
+            catalog_rev: 1,
+            workspaces: vec![ws],
+            panels: Vec::new(),
+            machines: Vec::new(),
+        }))
+        .expect("publish with layout") else {
+            panic!("expected NodePublish");
+        };
+        assert_eq!(clean.workspaces[0].layout, preset as i32);
+    }
+
+    // Unknown layout enum values sanitize to UNSPECIFIED (0) instead of failing the summary.
+    for unknown in [99, -1] {
+        let EnvelopePayload::NodePublish(clean) = roundtrip(EnvelopePayload::NodePublish(NodePublish {
+            node_id: "home-node".into(),
+            catalog_rev: 2,
+            workspaces: vec![WorkspaceSummary {
+                node_id: "home-node".into(),
+                workspace_id: "ws-1".into(),
+                name: "Main".into(),
+                layout: unknown,
+                ..Default::default()
+            }],
+            panels: Vec::new(),
+            machines: Vec::new(),
+        }))
+        .expect("unknown layout enum should sanitize") else {
+            panic!("expected NodePublish");
+        };
+        assert_eq!(clean.workspaces[0].layout, WorkspaceLayoutPreset::Unspecified as i32);
+    }
+
+    // Old-peer compatibility: an extra unknown field on WorkspaceSummary is ignored cleanly.
+    let mut bytes = WorkspaceSummary {
+        node_id: "home-node".into(),
+        workspace_id: "ws-1".into(),
+        name: "Main".into(),
+        layout: WorkspaceLayoutPreset::Rows as i32,
+        ..Default::default()
+    }
+    .encode_to_vec();
+    // Append unknown varint field 15 = 1 ((15 << 3) | 0 = 0x78).
+    bytes.extend_from_slice(&[0x78, 0x01]);
+    let decoded = WorkspaceSummary::decode(bytes.as_slice()).expect("decode with unknown field");
+    assert_eq!(decoded.workspace_id, "ws-1");
+    assert_eq!(decoded.layout, WorkspaceLayoutPreset::Rows as i32);
+}
+
+#[test]
+fn arrange_workspace_action_golden_wire_validation_and_unknown_oneof_rejection() {
+    let action = ArrangeWorkspaceAction {
+        workspace_id: "ws-1".into(),
+        layout: WorkspaceLayoutPreset::Columns as i32,
+    };
+    let ba = BoardAction {
+        action: Some(BoardActionKind::ArrangeWorkspace(action.clone())),
+    };
+    let encoded = ba.encode_to_vec();
+    // Field 11, wire type 2 (length-delimited) => tag byte (11 << 3) | 2 = 0x5A.
+    assert_eq!(encoded.first().copied(), Some(0x5A));
+    let decoded = BoardAction::decode(encoded.as_slice()).expect("decode golden arrange action");
+    assert_eq!(decoded.action, Some(BoardActionKind::ArrangeWorkspace(action)));
+
+    // Invalid workspace_id values rejected.
+    for bad_ws in ["", "-leading-dash", "has space"] {
+        let bad = board_action_input(BoardActionKind::ArrangeWorkspace(ArrangeWorkspaceAction {
+            workspace_id: bad_ws.into(),
+            layout: WorkspaceLayoutPreset::Rows as i32,
+        }));
+        let err = roundtrip(EnvelopePayload::ClientInput(bad)).expect_err("invalid workspace_id");
+        assert!(matches!(
+            err,
+            WireCodecError::Validation(ProtocolValidationError::InvalidId(
+                "board_action.arrange_workspace.workspace_id"
+            ))
+        ));
+    }
+
+    // UNSPECIFIED and unknown layout enum values rejected on ArrangeWorkspaceAction.
+    for bad_layout in [WorkspaceLayoutPreset::Unspecified as i32, 99, -1] {
+        let bad = board_action_input(BoardActionKind::ArrangeWorkspace(ArrangeWorkspaceAction {
+            workspace_id: "ws-1".into(),
+            layout: bad_layout,
+        }));
+        let err = roundtrip(EnvelopePayload::ClientInput(bad)).expect_err("invalid layout");
+        assert!(matches!(
+            err,
+            WireCodecError::Validation(ProtocolValidationError::InvalidPayload(
+                "board_action.arrange_workspace.layout"
+            ))
+        ));
+    }
+
+    // Old-peer compatibility: an unknown BoardAction oneof field decodes to `action: None`
+    // and is cleanly rejected by `decode_and_sanitize_envelope`.
+    // Encode a ClientInput whose BoardAction (field 10) carries an unknown oneof field 15 (0x7A, len 2, "ok").
+    let mut raw_client_input = ClientInput {
+        device_id: "away-1".into(),
+        input_seq: 9,
+        target_node_id: "home-node".into(),
+        target_panel_id: String::new(),
+        created_at_ms: 10_000,
+        ttl_ms: 30_000,
+        payload: None,
+    }
+    .encode_to_vec();
+    // ClientInput field 10 (board_action), length-delimited: tag = (10 << 3) | 2 = 0x52, len = 4, body = [0x7A, 0x02, b'o', b'k'].
+    raw_client_input.extend_from_slice(&[0x52, 0x04, 0x7A, 0x02, b'o', b'k']);
+    // Wrap inside SyncEnvelope field 20 (client_input): tag = (20 << 3) | 2 = 0xA2, 0x01.
+    let mut raw_env = vec![0xA2, 0x01];
+    prost::encoding::encode_varint(raw_client_input.len() as u64, &mut raw_env);
+    raw_env.extend_from_slice(&raw_client_input);
+    let err = decode_and_sanitize_envelope(&raw_env).expect_err("unknown BoardAction oneof must be rejected");
+    assert!(matches!(
+        err,
+        WireCodecError::Validation(ProtocolValidationError::InvalidPayload("board_action"))
+    ));
 }

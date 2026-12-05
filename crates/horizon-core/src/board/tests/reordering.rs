@@ -172,3 +172,69 @@ fn swapped_slot_order_survives_runtime_state_round_trip() {
     assert_eq!(restored_local_ids, expected_local_ids);
     assert_eq!(restored.workspaces[0].layout, Some(WorkspaceLayout::Rows));
 }
+
+#[test]
+fn remote_move_panel_inside_arranged_workspace_swaps_slots_and_keeps_preset() {
+    let (mut board, workspace_id, panel_ids) = arranged_board(WorkspaceLayout::Rows, 3);
+    let target_pos = board.panel(panel_ids[2]).expect("target").layout.position;
+
+    assert!(board.apply_remote_move_panel(panel_ids[0], None, Some(target_pos), None));
+    assert_eq!(board.workspace_layout_value(workspace_id), Some(WorkspaceLayout::Rows));
+    assert_eq!(
+        board.workspace(workspace_id).expect("ws").panels,
+        [panel_ids[2], panel_ids[1], panel_ids[0]]
+    );
+
+    // Dropping on empty space does not clear the preset.
+    assert!(board.apply_remote_move_panel(panel_ids[0], None, Some([50_000.0, 50_000.0]), None));
+    assert_eq!(board.workspace_layout_value(workspace_id), Some(WorkspaceLayout::Rows));
+}
+
+#[test]
+fn remote_move_panel_into_arranged_workspace_and_with_size_keeps_preset() {
+    let (mut board, arranged_ws, arranged_panels) = arranged_board(WorkspaceLayout::Columns, 2);
+    let other_ws = board.create_workspace("Other");
+    let moved = board
+        .create_panel(
+            PanelOptions {
+                name: Some("Moved".into()),
+                ..PanelOptions::default()
+            },
+            other_ws,
+        )
+        .expect("moved panel");
+
+    // Reassign into arranged workspace keeps Columns preset.
+    assert!(board.apply_remote_move_panel(moved, Some(arranged_ws), Some([0.0, 0.0]), None));
+    assert_eq!(board.panel_workspace_id(moved), Some(arranged_ws));
+    assert_eq!(
+        board.workspace_layout_value(arranged_ws),
+        Some(WorkspaceLayout::Columns)
+    );
+
+    // Resize inside arranged workspace resizes all slots per preset rules and keeps preset.
+    let target_size = [760.0, 520.0];
+    assert!(board.apply_remote_move_panel(moved, None, None, Some(target_size)));
+    assert_eq!(
+        board.workspace_layout_value(arranged_ws),
+        Some(WorkspaceLayout::Columns)
+    );
+    for pid in [arranged_panels[0], arranged_panels[1], moved] {
+        assert_eq!(board.panel(pid).expect("panel").layout.size, target_size);
+    }
+}
+
+#[test]
+fn remote_move_panel_in_default_workspace_moves_freely() {
+    let (mut board, workspace_id, panel_ids) = arranged_board(WorkspaceLayout::Grid, 2);
+    assert!(board.set_workspace_layout_preset(workspace_id, None));
+    assert_eq!(board.workspace_layout_value(workspace_id), None);
+
+    let free_pos = [910.0, 420.0];
+    let free_size = [700.0, 460.0];
+    assert!(board.apply_remote_move_panel(panel_ids[0], None, Some(free_pos), Some(free_size)));
+    assert_eq!(board.workspace_layout_value(workspace_id), None);
+    let panel = board.panel(panel_ids[0]).expect("panel");
+    assert_eq!(panel.layout.position, free_pos);
+    assert_eq!(panel.layout.size, free_size);
+}

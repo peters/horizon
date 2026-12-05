@@ -393,6 +393,7 @@ impl SyncController {
         let target_color = (rw.color_idx as usize) % WORKSPACE_COLORS.len();
         let target_pos =
             (rw.position_x.is_finite() && rw.position_y.is_finite()).then_some([rw.position_x, rw.position_y]);
+        let target_layout = Config::from_sync_workspace_layout(rw.layout).flatten();
 
         if let Some(&id) = self.ws_map.get(&ws_key).filter(|&&id| b.workspace(id).is_some()) {
             let mut changed = false;
@@ -411,8 +412,9 @@ impl SyncController {
                     ws.position = pos;
                     changed = true;
                 }
-                if ws.layout.is_some() {
-                    ws.layout = None;
+                if ws.layout != target_layout {
+                    ws.layout = target_layout;
+                    changed = true;
                 }
             }
             return (id, changed);
@@ -438,7 +440,7 @@ impl SyncController {
                 if let Some(pos) = target_pos {
                     ws.position = pos;
                 }
-                ws.layout = None;
+                ws.layout = target_layout;
                 ws.transient = true;
             }
             return (id, true);
@@ -451,7 +453,7 @@ impl SyncController {
         };
         if let Some(ws) = b.workspace_mut(id) {
             ws.color_idx = target_color;
-            ws.layout = None;
+            ws.layout = target_layout;
             ws.transient = true;
         }
         self.ws_owners.insert(id, ws_key.clone());
@@ -508,9 +510,6 @@ impl SyncController {
         }
         b.panels.push(panel);
         if let Some(ws) = b.workspace_mut(ws_id) {
-            if explicit_layout {
-                ws.layout = None;
-            }
             ws.add_panel(id);
         }
         if !explicit_layout {

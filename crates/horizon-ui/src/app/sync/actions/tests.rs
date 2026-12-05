@@ -6,15 +6,15 @@ use horizon_core::machine_watch::{
     MachineWatchLink, MachineWatchSnapshot, MachineWatchState, WatchedAgent, WatchedAgentState, WatchedSession,
 };
 use horizon_core::sync::{
-    SyncAttention, SyncBoardAction, SyncBoardActionKind, SyncBoardSummary, SyncClosePanelAction,
-    SyncCloseWorkspaceAction, SyncCreatePanelAction, SyncCreateWorkspaceAction, SyncDeviceRole, SyncFitPanelAction,
-    SyncInputOutcome, SyncMovePanelAction, SyncMoveWorkspaceAction, SyncNodeSummary, SyncOpenMachinePanelAction,
-    SyncPanelKind, SyncPanelSummary, SyncRenamePanelAction, SyncRenameWorkspaceAction, SyncSubscriber,
-    SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
+    SyncArrangeWorkspaceAction, SyncAttention, SyncBoardAction, SyncBoardActionKind, SyncBoardSummary,
+    SyncClosePanelAction, SyncCloseWorkspaceAction, SyncCreatePanelAction, SyncCreateWorkspaceAction, SyncDeviceRole,
+    SyncFitPanelAction, SyncInputOutcome, SyncMovePanelAction, SyncMoveWorkspaceAction, SyncNodeSummary,
+    SyncOpenMachinePanelAction, SyncPanelKind, SyncPanelSummary, SyncRenamePanelAction, SyncRenameWorkspaceAction,
+    SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceLayoutPreset, SyncWorkspaceSummary,
 };
 use horizon_core::{
     MachineFacts, PanelKind, PanelOptions, PresetConfig, RemoteHost, RemoteHostCatalog, RemoteHostSources,
-    RemoteHostStatus, SshConnection,
+    RemoteHostStatus, SshConnection, WorkspaceLayout,
 };
 
 use super::fit_lease::{FIT_LEASE_RENEW_INTERVAL, FIT_LEASE_TTL};
@@ -754,4 +754,153 @@ fn create_panel_matches_home_preset_by_exact_name_and_kind_without_leaking_args_
         .expect("custom cmd");
     assert!(custom_cmd.args.is_empty());
     assert_eq!(custom_cmd.command.as_deref(), Some("my-claude"));
+}
+
+#[test]
+fn home_catalog_publishes_workspace_layout_preset_and_republishes_on_change() {
+    let (_tmp, mut app) = test_app();
+    let ws = app.board.create_workspace("Work");
+    app.board.arrange_workspace(ws, WorkspaceLayout::Rows);
+
+    let first = app.next_sync_catalog().expect("initial catalog");
+    assert_eq!(first.workspaces[0].layout, SyncWorkspaceLayoutPreset::Rows as i32);
+    assert!(app.next_sync_catalog().is_none(), "unchanged catalog skips republish");
+
+    assert!(app.board.clear_workspace_layout(ws));
+    let second = app.next_sync_catalog().expect("clearing preset must republish");
+    assert_eq!(second.workspaces[0].layout, SyncWorkspaceLayoutPreset::Default as i32);
+
+    app.board.arrange_workspace(ws, WorkspaceLayout::Grid);
+    let third = app.next_sync_catalog().expect("arranging preset must republish");
+    assert_eq!(third.workspaces[0].layout, SyncWorkspaceLayoutPreset::Grid as i32);
+}
+
+#[test]
+fn home_exec_arrange_workspace_and_move_panel_preserve_preset() {
+    let ctx = Context::default();
+    let (_tmp, mut app) = test_app();
+    let ws = app.board.create_workspace("Work");
+    let ws_local = app.board.workspace(ws).expect("ws").local_id.clone();
+    let p1 = app.board.create_panel(PanelOptions::default(), ws).expect("p1");
+    let p2 = app.board.create_panel(PanelOptions::default(), ws).expect("p2");
+    let p1_local = app.board.panel(p1).expect("p1").local_id.clone();
+
+    let (oc, _) = app.execute_inbound_board_action(
+        &ctx,
+        "away-1",
+        SyncBoardAction {
+            action: Some(SyncBoardActionKind::ArrangeWorkspace(SyncArrangeWorkspaceAction {
+                workspace_id: ws_local.clone(),
+                layout: SyncWorkspaceLayoutPreset::Columns as i32,
+            })),
+        },
+    );
+    assert_eq!(oc, SyncInputOutcome::Delivered);
+    assert_eq!(app.board.workspace_layout_value(ws), Some(WorkspaceLayout::Columns));
+
+    let p2_pos = app.board.panel(p2).expect("p2").layout.position;
+    let (oc, _) = app.execute_inbound_board_action(
+        &ctx,
+        "away-1",
+        SyncBoardAction {
+            action: Some(SyncBoardActionKind::MovePanel(SyncMovePanelAction {
+                panel_id: p1_local,
+                target_workspace_id: String::new(),
+                position_x: p2_pos[0],
+                position_y: p2_pos[1],
+                width: 0.0,
+                height: 0.0,
+            })),
+        },
+    );
+    assert_eq!(oc, SyncInputOutcome::Delivered);
+    assert_eq!(app.board.workspace_layout_value(ws), Some(WorkspaceLayout::Columns));
+    assert_eq!(app.board.workspace(ws).expect("ws").panels, vec![p2, p1]);
+
+    // Switching back to Default clears the preset.
+    let (oc, _) = app.execute_inbound_board_action(
+        &ctx,
+        "away-1",
+        SyncBoardAction {
+            action: Some(SyncBoardActionKind::ArrangeWorkspace(SyncArrangeWorkspaceAction {
+                workspace_id: ws_local,
+                layout: SyncWorkspaceLayoutPreset::Default as i32,
+            })),
+        },
+    );
+    assert_eq!(oc, SyncInputOutcome::Delivered);
+    assert_eq!(app.board.workspace_layout_value(ws), None);
+
+    // Unknown workspace returns TargetMissing.
+    let (oc, _) = app.execute_inbound_board_action(
+        &ctx,
+        "away-1",
+        SyncBoardAction {
+            action: Some(SyncBoardActionKind::ArrangeWorkspace(SyncArrangeWorkspaceAction {
+                workspace_id: "missing-ws".into(),
+                layout: SyncWorkspaceLayoutPreset::Grid as i32,
+            })),
+        },
+    );
+    assert_eq!(oc, SyncInputOutcome::TargetMissing);
+}
+
+#[test]
+fn away_mirror_workspace_reflects_home_preset_and_gates_arrange_by_role() {
+    let (_ctx, _tmp, mut app, mirror_pid) = setup_away_fit_mirror("away-arrange.db");
+    let mirror_ws = app.board.panel_workspace_id(mirror_pid).expect("mirror ws");
+
+    // Reconcile a summary carrying Rows preset onto the mirror workspace.
+    let sum = SyncBoardSummary {
+        store_id: "store-1".into(),
+        nodes: vec![SyncNodeSummary {
+            node_id: "home-node".into(),
+            display_name: "Home".into(),
+            online: true,
+            ..Default::default()
+        }],
+        workspaces: vec![SyncWorkspaceSummary {
+            node_id: "home-node".into(),
+            workspace_id: "ws-1".into(),
+            name: "Work".into(),
+            layout: SyncWorkspaceLayoutPreset::Rows as i32,
+            ..Default::default()
+        }],
+        panels: vec![SyncPanelSummary {
+            node_id: "home-node".into(),
+            panel_id: "p-1".into(),
+            workspace_id: "ws-1".into(),
+            name: "Shell".into(),
+            kind: SyncPanelKind::Shell as i32,
+            rows: 24,
+            cols: 80,
+            position_x: 40.0,
+            position_y: 40.0,
+            width: 600.0,
+            height: 400.0,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let wake: horizon_core::OutputWake = Arc::new(|_| {});
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    assert_eq!(app.board.workspace_layout_value(mirror_ws), Some(WorkspaceLayout::Rows));
+
+    // Full role: can_arrange is true; try_remote_arrange_workspace queues action without mutating local mirror.
+    app.template_config.sync.role = horizon_core::sync::SyncRole::Full;
+    assert!(app.workspace_can_arrange_panels(mirror_ws));
+    assert!(app.try_remote_arrange_workspace(mirror_ws, Some(WorkspaceLayout::Grid)));
+    assert_eq!(
+        app.board.workspace_layout_value(mirror_ws),
+        Some(WorkspaceLayout::Rows),
+        "away mirror must wait for home summary instead of rearranging locally"
+    );
+    assert_eq!(app.sync.pub_sub.1.as_ref().expect("sub").input_records().len(), 1);
+
+    // View & approve role: can_arrange is false; try_remote_arrange_workspace sends nothing and does not mutate.
+    app.template_config.sync.role = horizon_core::sync::SyncRole::ViewAndApprove;
+    assert!(!app.workspace_can_arrange_panels(mirror_ws));
+    assert!(app.try_remote_arrange_workspace(mirror_ws, Some(WorkspaceLayout::Columns)));
+    assert_eq!(app.board.workspace_layout_value(mirror_ws), Some(WorkspaceLayout::Rows));
+    assert_eq!(app.sync.pub_sub.1.as_ref().expect("sub").input_records().len(), 1);
 }

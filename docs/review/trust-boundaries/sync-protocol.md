@@ -70,8 +70,12 @@ input.
   sends unknown protobuf field tags. `WorkspaceSummary.sort_order` (field `9`)
   and `PanelSummary.sort_order` (field `21`) use `uint32` so older peers that
   omit them default to `0`, and `validate_and_sanitize_envelope` keeps both
-  values unchanged. Unknown `PanelKind`, `Attention`, `DeviceRole`,
-  `InputOutcome`, and `PanelFileOutcome` numbers map to `Unspecified`.
+  values unchanged. `WorkspaceSummary.layout` (field `10`) uses
+  `WorkspaceLayoutPreset` so older peers ignore the field or default it to
+  `Unspecified` (`0`), and unknown enum numbers sanitize to `Unspecified`.
+  Unknown `PanelKind`, `Attention`, `DeviceRole`,
+  `InputOutcome`, `PanelFileOutcome`, and `WorkspaceLayoutPreset` numbers map
+  to `Unspecified`.
 - **Terminal lines keep only printable text, tabs, and SGR attributes.**
   `sanitize_ansi_sgr_line` removes OSC 52 clipboard writes, OSC title changes,
   aborted CSI sequences, C0/C1 control strings, DSR queries, and cursor or mode
@@ -136,7 +140,13 @@ input.
   `OpenMachinePanel` checks `machine_name`, `session`, `preset`
   (`MAX_MACHINE_PRESET_BYTES` = `32`), and `folder` with no control characters,
   and `FitPanel` requires `rows` in `1..=MAX_TERMINAL_ROWS` and `cols` in
-  `2..=MAX_TERMINAL_COLS` when `release` is `false`. `sanitize_client_input`
+  `2..=MAX_TERMINAL_COLS` when `release` is `false`. `ArrangeWorkspace` (field
+  `11` of `BoardAction`) validates `workspace_id` with `validate_sync_id` and
+  accepts only explicit `WorkspaceLayoutPreset` targets (`Default`, `Rows`,
+  `Columns`, `Grid`), rejecting `Unspecified` and unknown enum values with
+  `ProtocolValidationError::InvalidPayload`; an older peer that does not know
+  field `11` decodes an empty `BoardAction` oneof and rejects it cleanly.
+  `sanitize_client_input`
   allows an empty `target_panel_id` only for `ClientInputPayload::BoardAction`.
 - **Constrained roles cannot send raw terminal bytes, browser actions, device actions, board actions, or publish nodes.**
   `validate_and_sanitize_hello` refuses `DeviceRole::ViewAndApprove` peers with
