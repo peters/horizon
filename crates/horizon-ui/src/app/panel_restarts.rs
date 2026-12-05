@@ -110,7 +110,9 @@ impl HorizonApp {
         self.panel_starts.cancel(panel_id);
         let _timing = crate::desktop_profile::operation("restart_panel");
         match self.board.begin_panel_restart_presynced(panel_id) {
-            Ok(Some(request)) => {
+            Ok(Some(mut request)) => {
+                request.home = self.session_store.home().clone();
+                request.keep_agents_through_restart = self.template_config.features.keep_agents_through_restart;
                 let (generation, cancel) = self.panel_restarts.begin(panel_id);
                 self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
                 self.sync.invalidate_catalog();

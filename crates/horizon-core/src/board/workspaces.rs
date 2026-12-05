@@ -359,6 +359,11 @@ impl Board {
         // This avoids blocking the UI thread — the child process is cleaned
         // up asynchronously in the background.
         let mut panel = removed_panel?;
+        // The program of a panel whose holder runs it ends with the Close
+        // frame: dropping the terminal alone only detaches from the holder.
+        if let Some(terminal) = panel.terminal_mut() {
+            terminal.close_holder();
+        }
         if let Some(browser) = panel.browser_mut() {
             return Some(browser.close_permanently());
         }

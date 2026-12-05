@@ -153,6 +153,18 @@ impl HorizonHome {
             .join(format!("{}.held", safe_local_id(host_instance)))
     }
 
+    /// Decodes a `%`-encoded agent plugin host directory name written by
+    /// `safe_local_id`, returning `None` for any name that `safe_local_id` did
+    /// not produce.
+    #[must_use]
+    pub fn decode_agent_plugin_host_dir_name(encoded: &str) -> Option<String> {
+        let pairs = encoded.strip_prefix('%')?.as_bytes().chunks(2);
+        let bytes: Option<Vec<u8>> = pairs
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+            .collect();
+        String::from_utf8(bytes?).ok().filter(|id| safe_local_id(id) == encoded)
+    }
+
     #[must_use]
     pub fn claude_plugin_dir_for_host(&self, host_instance: &str) -> PathBuf {
         self.agent_plugin_host_dir(host_instance).join("claude-code")

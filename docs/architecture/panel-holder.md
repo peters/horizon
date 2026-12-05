@@ -20,6 +20,41 @@ restored board shows: the person closed the session another way, or the setting 
 off now. One holder process per panel costs one thread of its own, so the count of
 holders is the count of the agent panels that the board shows.
 
+## A holder under a service manager
+
+`setsid` takes the holder out of the session of Horizon, but not out of its
+control group. A service manager ends a service by its control group:
+
+| Service manager | What a stop or restart ends | What the holder does |
+|---|---|---|
+| systemd user manager, `horizon-home.service` with the default `KillMode=control-group` | Every process in the control group of the service | Starts in a transient scope of its own (`panel_holder/placement.rs`) |
+| launchd `LaunchAgent` without `AbandonProcessGroup` | The main process and every process in its process group | Nothing more: `setsid` gives the holder a process group of its own |
+| No service manager (`horizon home --no-service`, a desktop Horizon) | Nothing | Nothing more |
+
+1. A start reads `/proc/self/cgroup`. When the control group of Horizon is a
+   service below `user@<uid>.service`, the holder starts as
+   `systemd-run --user --scope --quiet --collect --unit=horizon-panel-holder-<12 hex of the socket name>-<time>.scope -- <horizon> --panel-holder`.
+   `systemd-run` moves its own process into the new scope and then runs the
+   holder in the same process, so the PID, the standard input with the launch
+   document, and the reap thread of Horizon do not change.
+2. A user manager that refuses the scope, or a computer with no `systemd-run`,
+   starts the holder in the control group of Horizon, with one warning in the
+   log. That holder works, and a stop or restart of the service ends it.
+3. The unit of Horizon keeps `KillMode=control-group`. Every other process that
+   Horizon starts, such as a shell, a browser or a helper, still ends with the
+   service. `KillMode=process` would also keep those processes after each restart
+   and after a crash.
+4. `horizon home stop` stops the service and then ends the program of each holder
+   of the home (`close_unshown` with no shown panel). A stopped home leaves no
+   agent behind. `horizon home revoke` removes the access of one device and ends
+   no program: a held program is a program of the home, and only the home relays
+   to it.
+5. A system service with `User=` is not a user manager. Its holders keep the
+   control group of the service, and a stop of that service ends them.
+
+You can list the scopes of the holders with
+`systemctl --user list-units 'horizon-panel-holder-*'`.
+
 ## The launch document
 
 Horizon writes one JSON document to the standard input of the holder and closes it.

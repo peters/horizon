@@ -272,6 +272,7 @@ pub struct FeaturesConfig {
     pub organize_workspaces_on_session_load: bool,
     pub sidebar_accordion: bool,
     pub sidebar_view: SidebarView,
+    pub keep_agents_through_restart: bool,
     pub when_window_closes: crate::WindowCloseSetting,
     pub notifications: crate::notify::NotificationSetting,
     #[serde(default = "default_true")]
@@ -284,6 +285,7 @@ impl Default for FeaturesConfig {
             organize_workspaces_on_session_load: false,
             sidebar_accordion: false,
             sidebar_view: SidebarView::default(),
+            keep_agents_through_restart: false,
             when_window_closes: crate::WindowCloseSetting::default(),
             notifications: crate::notify::NotificationSetting::default(),
             watch_machine_sessions: true,
@@ -1535,5 +1537,13 @@ presets:
         let yaml = threads_cfg.to_yaml().expect("config should serialize");
         let reloaded = Config::from_yaml(&yaml).expect("serialized config should parse");
         assert_eq!(reloaded.features.sidebar_view, super::SidebarView::Threads);
+    }
+
+    #[test]
+    fn keep_agents_through_restart_defaults_disabled() {
+        assert!(!FeaturesConfig::default().keep_agents_through_restart);
+        assert!(!Config::default().features.keep_agents_through_restart);
+        let parsed = Config::from_yaml("features: {}\n").expect("empty features should parse");
+        assert!(!parsed.features.keep_agents_through_restart);
     }
 }

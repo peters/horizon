@@ -500,8 +500,11 @@ impl Terminal {
     pub(crate) fn take_for_deferred_shutdown(&mut self) -> Option<DeferredTerminalShutdown> {
         let sender = self.event_sender.clone()?;
         let handle = self.event_loop_handle.take()?;
+        let was_held = self.holder.take().is_some();
         Some(DeferredTerminalShutdown {
-            work_owner: self.work_owner.clone(),
+            // A held program keeps running when Horizon exits; do not send ESC
+            // or suspend its work ledger during shutdown.
+            work_owner: (!was_held).then(|| self.work_owner.clone()).flatten(),
             sender,
             handle,
             terminal_done: Arc::clone(&self.shutdown_complete),
@@ -613,6 +616,7 @@ impl Terminal {
         let Some(handle) = self.event_loop_handle.take() else {
             return false;
         };
+        let _ = self.holder.take();
         let done = Arc::clone(completed);
         let terminal_done = Arc::clone(&self.shutdown_complete);
         std::thread::spawn(move || {

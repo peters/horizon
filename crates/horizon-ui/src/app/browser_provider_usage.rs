@@ -427,6 +427,7 @@ mod tests {
     #[test]
     fn a_claim_in_flight_is_not_queued_again() {
         let (temp, mut app) = crate::app::test_support::test_app();
+        app.settle_browser_host_io();
         let queue = UsageQueue::new(temp.path().join("usage"));
         // The claim of an earlier frame still waits on the worker.
         app.browser_create_host.provider_usage.claiming = true;

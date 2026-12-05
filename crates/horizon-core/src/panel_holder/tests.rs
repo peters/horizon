@@ -11,7 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::{
-    HOLDER_DIR, HolderError, Launch, MAX_SOCKET_PATH, PANEL_HOLDER_ARG, Paths, holder_command, socket_stem, start_with,
+    HOLDER_DIR, HolderError, Launch, MAX_SOCKET_PATH, PANEL_HOLDER_ARG, Paths, Placement, holder_command, socket_stem,
+    start_with,
 };
 use crate::HorizonHome;
 use horizon_pty_tap::frames::{self, Frame, Hello};
@@ -666,7 +667,7 @@ fn a_client_that_breaks_the_protocol_leaves_the_program_running() {
 #[test]
 fn the_launch_document_is_no_argument_of_the_holder() {
     let program = crate::util::stand_in_program();
-    let command = holder_command(Path::new(program));
+    let command = holder_command(Path::new(program), Placement::Inherited, "document");
     let arguments: Vec<_> = command.get_args().collect();
     assert_eq!(
         arguments,
@@ -688,7 +689,7 @@ fn a_start_writes_the_launch_document_to_the_standard_input() {
     .expect("a stand-in program");
     let asked = launch("document", "printf 'never'");
 
-    let started = start_with(&stand_in, &home, &asked);
+    let started = start_with(&stand_in, Placement::Inherited, &home, &asked);
     assert!(
         matches!(started, Err(HolderError::StartExited(Some(0)))),
         "the stand-in ends without answering: {started:?}"

@@ -12,13 +12,16 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::HorizonHome;
 use crate::error::{Error, Result};
+use crate::panel_holder;
 use crate::runtime_state::{AgentSessionBinding, claude_session_transcript_exists};
 use crate::ssh::{SshConnection, SshConnectionStatus};
 use crate::terminal::{Terminal, TerminalSpawnOptions};
 
 use super::super::work_resume::{RestartWorkContext, shutdown_for_restart};
 use super::super::{DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, Panel, PanelContent, PanelId, PanelKind, PanelResume};
+use super::holder;
 use super::start::spawn_abandoned_terminal_cleanup;
 use super::terminal::{Placeholder, placeholder_replay_bytes, working_directory_failure_for};
 use super::{
@@ -48,6 +51,8 @@ pub struct RestartRequest {
     pub machine: Option<String>,
     pub rows: u16,
     pub cols: u16,
+    pub home: HorizonHome,
+    pub keep_agents_through_restart: bool,
     pub work_brief: Option<String>,
     pub(crate) old_terminal: Option<Terminal>,
 }
@@ -177,6 +182,8 @@ pub(in crate::panel) fn begin_panel_restart_presynced(panel: &mut Panel) -> Resu
         machine: panel.machine.clone(),
         rows,
         cols,
+        home: HorizonHome::resolve(),
+        keep_agents_through_restart: false,
         work_brief,
         old_terminal: Some(old_terminal),
     }))
@@ -227,6 +234,11 @@ pub fn prepare_panel_restart(mut request: RestartRequest, cancelled: &AtomicBool
     // Capture `hanging_child` before `shutdown_for_restart` because closing the
     // PTY master marks `shutdown_complete` even if the child ignores SIGHUP.
     let old_hanging_child = request.old_terminal.as_ref().and_then(Terminal::hanging_child);
+    if let Some(old_terminal) = request.old_terminal.as_mut() {
+        // A held program only ends on `Frame::Close`; dropping its socket would
+        // leave the old holder running when the replacement tries to bind.
+        old_terminal.close_holder();
+    }
     if let Some(old_terminal) = request.old_terminal.as_mut()
         && let Err(error) = shutdown_for_restart(old_terminal, request.work_brief.is_some())
     {
@@ -330,10 +342,37 @@ fn preflight_restart_launch(request: &RestartRequest) -> std::result::Result<Pre
 
 fn spawn_restarted_terminal(
     request: &RestartRequest,
-    prepared: PreparedRestartLaunch,
+    mut prepared: PreparedRestartLaunch,
     work: super::super::work_resume::RestartWork,
     cancelled: &AtomicBool,
 ) -> PanelRestart {
+    let (attached, notice) = if request.keep_agents_through_restart
+        && holder::may_hold(
+            request.kind,
+            request.ssh_connection.is_some(),
+            request.machine.is_some(),
+        ) {
+        holder::started_here(
+            &request.home,
+            &panel_holder::Launch {
+                local_id: request.local_id.clone(),
+                program: prepared.program.clone(),
+                args: prepared.launch_args.clone(),
+                cwd: request.launch_cwd.clone(),
+                env: prepared.env.clone(),
+                rows: request.rows,
+                cols: request.cols,
+                cell_width: DEFAULT_CELL_WIDTH,
+                cell_height: DEFAULT_CELL_HEIGHT,
+            },
+        )
+    } else {
+        (None, None)
+    };
+    if let Some(notice) = notice {
+        prepared.replay_bytes.extend_from_slice(notice.as_bytes());
+    }
+
     let spawn_options = TerminalSpawnOptions {
         program: prepared.program,
         args: prepared.launch_args,
@@ -349,11 +388,16 @@ fn spawn_restarted_terminal(
         kitty_keyboard: kitty_keyboard_for_kind(request.kind),
     };
 
-    match Terminal::spawn(spawn_options) {
+    let spawned = match attached {
+        Some(link) => Terminal::spawn_attached(spawn_options, link.socket, link.hello, link.replay),
+        None => Terminal::spawn(spawn_options),
+    };
+    match spawned {
         Ok(mut terminal) => {
             terminal.work_owner = work.owner;
             terminal.work_continuation = work.state;
             if cancelled.load(Ordering::Acquire) {
+                terminal.close_holder();
                 terminal.end_program(&request.title);
                 return PanelRestart::cancelled();
             }
@@ -407,10 +451,11 @@ pub(in crate::panel) fn apply_panel_restart(panel: &mut Panel, mut restart: Pane
 }
 
 fn end_old_terminal(request: &mut RestartRequest) {
-    if let Some(mut old) = request.old_terminal.take()
-        && old.live_process().is_some()
-    {
-        old.end_program(&request.title);
+    if let Some(mut old) = request.old_terminal.take() {
+        old.close_holder();
+        if old.live_process().is_some() {
+            old.end_program(&request.title);
+        }
     }
 }
 

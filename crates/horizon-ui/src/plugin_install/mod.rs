@@ -327,7 +327,9 @@ impl AgentPluginHostLease {
             }
             Err(TryLockError::Error(error)) => return Err(error),
         }
-        if let Err(error) = std::fs::create_dir_all(&instance_dir) {
+        // The file that the holders of the programs of this Horizon lock.
+        if let Err(error) = std::fs::create_dir_all(&instance_dir).and_then(|()| open_lock_file(&held_path(&lock_path)))
+        {
             drop(lock_file);
             let _ = std::fs::remove_file(&lock_path);
             return Err(error);
@@ -485,6 +487,12 @@ impl Drop for AgentPluginHostLease {
     fn drop(&mut self) {
         drop(self.agy_mcp_owner.take());
         release_skill_roots(&mut self.skill_roots);
+        // A program of this Horizon that runs on in a holder reads this folder, so
+        // the folder and its lease stay for the next Horizon of this home.
+        if held_by_a_holder(&self.lock_path) {
+            return;
+        }
+        let _ = std::fs::remove_file(held_path(&self.lock_path));
         if let Err(error) = std::fs::remove_dir_all(&self.host_dir)
             && error.kind() != std::io::ErrorKind::NotFound
         {
@@ -546,18 +554,35 @@ pub(crate) fn install_agent_plugins(
         codex: codex_home.as_deref(),
         agy_config: None,
     };
+    *held_agent_plugin_lease() = install_agent_plugins_for(horizon_home, homes, browser_host);
+    AgentPluginHostGuard
+}
+
+fn install_agent_plugins_for(
+    horizon_home: &HorizonHome,
+    homes: AgentHomes<'_>,
+    browser_host: Option<&BrowserHostConfig>,
+) -> Option<AgentPluginHostLease> {
     let mcp_command = browser_mcp_executable().unwrap_or_else(|| PathBuf::from("horizon"));
     let entry = AgentMcpEntry {
         command: &mcp_command,
         browser_host,
     };
+    let kept = kept_host(horizon_home).and_then(|(host, lease)| {
+        let taken = manifest::configure_host_instance(&host);
+        tracing::info!(
+            taken = taken.is_ok(),
+            "agent programs of an earlier Horizon run on in holders"
+        );
+        taken.is_ok().then_some(lease)
+    });
     let host_dir = horizon_home.agent_plugin_host_dir(manifest::host_instance());
     let claude_plugin_dir = horizon_home.claude_plugin_dir_for_host(manifest::host_instance());
-    let mut lease = match AgentPluginHostLease::acquire(host_dir.clone()) {
+    let mut lease = match kept.map_or_else(|| AgentPluginHostLease::acquire(host_dir.clone()), Ok) {
         Ok(lease) => lease,
         Err(error) => {
             tracing::warn!(%error, "failed to acquire agent plugin host lease");
-            return AgentPluginHostGuard;
+            return None;
         }
     };
     if let Err(error) = work_hooks::install(&horizon_home.agent_work_plugin_dir_for_host(manifest::host_instance())) {
@@ -604,8 +629,7 @@ pub(crate) fn install_agent_plugins(
         Err(error) => tracing::warn!(%error, "failed to prune stale agent plugin hosts"),
     }
 
-    *held_agent_plugin_lease() = Some(lease);
-    AgentPluginHostGuard
+    Some(lease)
 }
 
 pub(crate) fn release_held_agent_plugin_host() {
@@ -657,6 +681,30 @@ fn agent_plugin_host_lock_path(instance_dir: &Path) -> io::Result<PathBuf> {
     Ok(plugin_root.join(name))
 }
 
+/// The file beside the lease of a host that the holders of its programs lock, as
+/// `HorizonHome::agent_plugin_host_held_path` names it.
+fn held_path(lock_path: &Path) -> PathBuf {
+    lock_path.with_extension("held")
+}
+
+/// Whether a holder runs a program of the host of `lock_path`.
+fn held_by_a_holder(lock_path: &Path) -> bool {
+    open_lock_file(&held_path(lock_path)).is_ok_and(|held| matches!(held.try_lock(), Err(TryLockError::WouldBlock)))
+}
+
+/// The lease of a Horizon of this home that ended while its agent programs run on
+/// in holders, with its identity. The tools of those programs carry that identity,
+/// so the Horizon that takes it answers them. A Horizon that still runs holds its
+/// lease, and a folder that no holder reads is removed here as the prune removes it.
+fn kept_host(horizon_home: &HorizonHome) -> Option<(String, AgentPluginHostLease)> {
+    let hosts = std::fs::read_dir(horizon_home.agent_plugin_hosts_dir()).ok()?;
+    hosts.flatten().find_map(|entry| {
+        let host = HorizonHome::decode_agent_plugin_host_dir_name(entry.file_name().to_str()?)?;
+        let lease = AgentPluginHostLease::acquire(entry.path()).ok()?;
+        held_by_a_holder(&lease.lock_path).then_some((host, lease))
+    })
+}
+
 fn open_lock_file(path: &Path) -> std::io::Result<std::fs::File> {
     OpenOptions::new()
         .create(true)
@@ -694,6 +742,10 @@ fn prune_stale_agent_plugin_hosts(current_instance_dir: &Path) -> std::io::Resul
             Err(TryLockError::WouldBlock) => continue,
             Err(TryLockError::Error(error)) => return Err(error),
         }
+        if held_by_a_holder(&host_lock_path) {
+            continue;
+        }
+        let _ = std::fs::remove_file(held_path(&host_lock_path));
         match std::fs::remove_dir_all(&candidate_dir) {
             Ok(()) => pruned_hosts += 1,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -911,6 +963,9 @@ fn sync_file_if_changed(path: &Path, content: &str) -> std::io::Result<bool> {
     temp_file.persist(path).map_err(|error| error.error)?;
     Ok(true)
 }
+
+#[cfg(test)]
+mod kept_folder_tests;
 
 #[cfg(test)]
 mod retired_skill_tests;

@@ -18,6 +18,7 @@
 //! holder.
 
 mod launch;
+mod placement;
 mod serve;
 
 use std::collections::BTreeSet;
@@ -35,6 +36,8 @@ use sha2::{Digest, Sha256};
 
 use crate::util::spawn_stand_in;
 use crate::{HorizonHome, HorizonHomeError};
+
+use self::placement::Placement;
 
 pub use self::launch::Launch;
 pub use horizon_pty_tap::frames::Hello;
@@ -209,20 +212,55 @@ pub fn serve() -> Result<(), HolderError> {
 /// Starts the holder of `launch` and answers its hello.
 ///
 /// The holder leads its own session and outlives this Horizon, so a thread of
-/// this Horizon waits for its end and the system reaps it. This starts a process
-/// and waits for a socket, so only a worker calls it.
+/// this Horizon waits for its end and the system reaps it. A Horizon that runs as
+/// a service of a systemd user manager starts the holder in a scope of its own, so
+/// a stop or restart of that service does not end it (`placement.rs`). This
+/// starts a process and waits for a socket, so only a worker calls it.
 ///
 /// # Errors
 ///
 /// Returns why the holder cannot start or does not answer.
 pub fn start(home: &HorizonHome, launch: &Launch) -> Result<Hello, HolderError> {
     let exe = std::env::current_exe()?;
-    start_with(&exe, home, launch)
+    start_with(&exe, Placement::current(), home, launch)
 }
 
 /// Starts `exe` in the mode of a holder. A test names a stand-in program.
-fn start_with(exe: &Path, home: &HorizonHome, launch: &Launch) -> Result<Hello, HolderError> {
-    let mut child = spawn_stand_in(|| holder_command(exe).spawn())?;
+///
+/// A scope that the user manager refuses, or a computer with no `systemd-run`,
+/// starts the holder in the control group of this Horizon. That holder works, and
+/// only a stop or restart of the service of Horizon ends it.
+fn start_with(exe: &Path, placement: Placement, home: &HorizonHome, launch: &Launch) -> Result<Hello, HolderError> {
+    if placement == Placement::UserScope {
+        match start_command(holder_command(exe, placement, &launch.local_id), home, launch) {
+            Err(HolderError::StartExited(status)) => {
+                tracing::warn!(
+                    ?status,
+                    "the holder of a panel could not start in a systemd scope of its own; a restart of the service of Horizon ends it"
+                );
+            }
+            // No `systemd-run`, or a `systemd-run` that ended before it read the
+            // launch document.
+            Err(HolderError::Io(error))
+                if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::BrokenPipe) =>
+            {
+                tracing::warn!(
+                    %error,
+                    "the holder of a panel starts in the control group of Horizon; a restart of the service of Horizon ends it"
+                );
+            }
+            answer => return answer,
+        }
+    }
+    start_command(
+        holder_command(exe, Placement::Inherited, &launch.local_id),
+        home,
+        launch,
+    )
+}
+
+fn start_command(mut command: Command, home: &HorizonHome, launch: &Launch) -> Result<Hello, HolderError> {
+    let mut child = spawn_stand_in(|| command.spawn())?;
     let answer = start_document(&mut child, home, launch);
     if answer.is_err() {
         let _ = child.kill();
@@ -248,11 +286,10 @@ fn start_document(child: &mut Child, home: &HorizonHome, launch: &Launch) -> Res
 }
 
 /// The command that runs the holder of a panel: the same binary in the mode of a
-/// holder, with no argument that carries the launch.
-fn holder_command(exe: &Path) -> Command {
-    let mut command = Command::new(exe);
+/// holder, with no argument that carries the launch, in `placement`.
+fn holder_command(exe: &Path, placement: Placement, local_id: &str) -> Command {
+    let mut command = placement.command(exe, &[PANEL_HOLDER_ARG], &socket_stem(local_id));
     command
-        .arg(PANEL_HOLDER_ARG)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

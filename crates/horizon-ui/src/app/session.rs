@@ -508,11 +508,45 @@ impl HorizonApp {
         );
         self.board.attach_output_wake(&self.output_wake);
         self.queue_panel_starts();
+        self.close_unshown_holders();
         // The restored board carries the panels it saved again: a transcript
         // delete queued before the restore removes nothing.
         self.keep_restored_transcripts();
         self.startup_selection_restored = runtime_state_selection_was_restored(&self.board, &runtime_state);
         crate::desktop_profile::checkpoint(&mut checkpoint, "restore_board");
+    }
+
+    /// Ends the programs of any holders in this home whose panel is not shown
+    /// on the restored board (or all holders when the setting is off). Queued
+    /// on the coordination worker after `queue_panel_starts` so restored panels
+    /// attach to their holders first.
+    fn close_unshown_holders(&mut self) {
+        let home = self.session_store.home().clone();
+        let shown: std::collections::BTreeSet<String> = if self.template_config.features.keep_agents_through_restart {
+            self.board
+                .panels
+                .iter()
+                .filter(|panel| panel.kind.is_agent() && panel.ssh_connection.is_none() && panel.machine().is_none())
+                .map(|panel| panel.local_id.clone())
+                .collect()
+        } else {
+            std::collections::BTreeSet::new()
+        };
+        self.browser_create_host
+            .io
+            .write(move || match horizon_core::panel_holder::close_unshown(&home, &shown) {
+                Ok(found) if found.ended > 0 || found.alive > 0 => {
+                    tracing::info!(
+                        ended = found.ended,
+                        alive = found.alive,
+                        "closed unshown panel holders on startup"
+                    );
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "could not close unshown panel holders on startup");
+                }
+            });
     }
 
     pub(super) fn refresh_active_session_lease(&mut self) {

@@ -360,7 +360,7 @@ fn execute_stop(horizon_home: &HorizonHome, config_path: &Path) -> Result<(), St
             Err(ControlIpcError::NotRunning)
         ) && !socket_exists_live_or_present(horizon_home)
         {
-            println!("Stopped Horizon home.");
+            report_stopped(horizon_home);
             return Ok(());
         }
         std::thread::sleep(POLL_INTERVAL);
@@ -370,10 +370,29 @@ fn execute_stop(horizon_home: &HorizonHome, config_path: &Path) -> Result<(), St
         send_control_request(horizon_home, &ControlRequest::Status),
         Err(ControlIpcError::NotRunning)
     ) {
-        println!("Stopped Horizon home.");
+        report_stopped(horizon_home);
         Ok(())
     } else {
         Err("timed out waiting for Horizon home to finish stopping".into())
+    }
+}
+
+/// Reports the stop and ends the agent programs that the home kept through
+/// restarts. Their holders run in scopes of their own, so the stop of the service
+/// does not end them, and a stopped home must not leave them behind. This runs
+/// after the home is gone: a holder refuses a second client while the home is
+/// attached to it.
+fn report_stopped(horizon_home: &HorizonHome) {
+    println!("Stopped Horizon home.");
+    match horizon_core::panel_holder::close_unshown(horizon_home, &std::collections::BTreeSet::new()) {
+        Ok(holders) if holders.ended == 0 && holders.alive == 0 => {}
+        Ok(holders) => {
+            println!("Ended {} kept agent program(s).", holders.ended);
+            if holders.alive > 0 {
+                eprintln!("{} kept agent program(s) did not end.", holders.alive);
+            }
+        }
+        Err(error) => eprintln!("Could not end the kept agent programs: {error}"),
     }
 }
 

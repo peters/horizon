@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/panel_holder/**,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/terminal/content.rs,crates/horizon-pty-tap/src/socket.rs,crates/horizon-pty-tap/src/panel.rs,crates/horizon-ui/src/main.rs,crates/horizon-ui/src/plugin_install/mod.rs,docs/architecture/panel-holder.md"
+applyTo: "crates/horizon-core/src/panel_holder/**,crates/horizon-core/src/panel/spawn/holder.rs,crates/horizon-core/src/panel/spawn/start.rs,crates/horizon-core/src/panel/spawn/restart.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/terminal/content.rs,crates/horizon-pty-tap/src/socket.rs,crates/horizon-pty-tap/src/panel.rs,crates/horizon-ui/src/main.rs,crates/horizon-ui/src/plugin_install/mod.rs,docs/architecture/panel-holder.md"
 ---
 
 # Trust boundary of the holder of a panel
@@ -82,6 +82,17 @@ The socket idiom follows [`crates/horizon-sync/src/link.rs`](../../../crates/hor
 - **The holder starts its own session.** It calls `setsid` in the mode of a
   holder, so the end of the Horizon that started it sends it no hangup. The
   `Close` frame, and only that frame, ends the program of a holder.
+- **A stop of the service of Horizon ends no holder.** A Horizon that runs as a
+  service of a systemd user manager starts each holder in a transient scope of
+  its own with `systemd-run --user --scope`. The scope command carries the path of
+  Horizon, the mode argument and a unit name of 12 hexadecimal characters of the
+  socket name and a time. It carries no field of the launch document. The unit of
+  Horizon keeps `KillMode=control-group`, so every other process of Horizon still
+  ends with the service. launchd ends only the process group of the job, and
+  `setsid` gives the holder its own.
+- **A stopped home ends its kept programs.** `horizon home stop` ends the program
+  of each holder of the home after the home is gone, with the bounds of the end of
+  a holder that no panel shows.
 - **A `Close` ends the program as Horizon ends a panel.** The master of the
   terminal closes, `panel/termination.rs` sends `SIGTERM` to the process group
   after `AFTER_HANGUP`, and `SIGKILL` after `AFTER_TERM`. The holder then removes
@@ -129,6 +140,14 @@ The socket idiom follows [`crates/horizon-sync/src/link.rs`](../../../crates/hor
   until the person ends it.
 - **What a program inherits.** The environment of the launch is the environment of
   the Horizon that started the panel, not of the Horizon that attaches again.
+- **The scope comes from the `PATH` of Horizon.** Horizon runs the
+  `systemd-run` that its `PATH` names, as it runs other programs of the person. A
+  user manager that refuses the scope, or a computer with no `systemd-run`, gives
+  a holder in the control group of the service, with one warning in the log. A
+  restart of the service ends that holder.
+- **A system service is not covered.** A Horizon that runs as a system service
+  with `User=` starts its holders in the control group of that service, and a
+  stop of the service ends them.
 - **No encryption and no authentication.** The link is a Unix socket of one
   computer. Horizon adds no handshake beyond the hello of the protocol, so the
   first client that connects is the client of the holder.

@@ -263,6 +263,14 @@ code candidate on the home listeners is untrusted input.
   settings. When the settings write fails, it deletes the token again. It does
   not protect the link or code in the shell history or the process list; the
   code stays single-use and stops after 10 minutes.
+- **`horizon home stop` leaves no kept agent program.** When
+  `features.keep_agents_through_restart` is on, the holders of the agent panels
+  run in transient systemd scopes outside the control group of the home service,
+  so a restart of the service keeps them. After the home is gone, `report_stopped`
+  in `crates/horizon-ui/src/home_cli/mod.rs` ends the program of each holder of
+  this home with `panel_holder::close_unshown`, within the bounds that
+  [`panel-holder.md`](panel-holder.md) states. `horizon home revoke` ends no
+  program, because a revoked device reaches a held program only through the home.
 
 ## Panel file transfer
 
