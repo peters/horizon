@@ -151,7 +151,43 @@ after each step:
    oneshot unit ordered `Before=network-pre.target tailscaled.service ssh.service`.
    Do not use Tailscale SSH, and join with `--accept-dns=false
    --accept-routes=false`.
-5. **Reboot once** and check that Tailscale, the firewall and SSH come back.
+5. **Filter forwarded traffic too.** Docker publishes container ports through
+   the `forward` hook, not `input`, so the table above does not protect them.
+   Add a forward chain to the same table:
+
+   ```nft
+   chain forward {
+     type filter hook forward priority -10; policy accept;
+     ct state established,related accept
+     iifname { "docker0", "br-*" } accept
+     iifname "tailscale0" ip saddr @mine4 accept
+     drop
+   }
+   ```
+
+   Put the Docker data root on the encrypted disk (`"data-root"` in
+   `/etc/docker/daemon.json`) and order `docker.service` after the `/home`
+   mount unit.
+6. **Post-quantum SSH.** Follow current advice for key exchange and keys. In
+   `/etc/ssh/sshd_config.d/`, allow only hybrid key exchange. First read what
+   the installed OpenSSH supports with `ssh -Q kex`:
+   - If the list has `mlkem768x25519-sha256` (OpenSSH 9.9 and later), use
+     `KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512`.
+   - If it does not (for example OpenSSH 9.6 on Ubuntu 24.04), use
+     `KexAlgorithms sntrup761x25519-sha512` only. An unknown name makes
+     `sshd` refuse the whole configuration.
+
+   Use a P-384 host key (`HostKey`, `HostKeyAlgorithms ecdsa-sha2-nistp384`)
+   and accept only P-384 user keys (`PubkeyAcceptedAlgorithms
+   ecdsa-sha2-nistp384`). Give each device its own key
+   (`ssh-keygen -t ecdsa -b 384`); do not copy one key to many devices. Run
+   `sudo sshd -t` before each reload; if it fails, do not reload or reboot.
+   Use the same revert timer as for the firewall, and prove a **new** session
+   from each device before you stop it.
+7. **Use tailnet addresses.** With `--accept-dns=false`, MagicDNS names do not
+   resolve on the home. Use the tailnet IP addresses in SSH configurations,
+   tunnels and scripts that run there.
+8. **Reboot once** and check that Tailscale, the firewall and SSH come back.
 
 ## 5. Encrypt `/home` and unlock it automatically
 
@@ -239,6 +275,9 @@ browser `Cache/` folders, temporary `.claude.json.tmp.*` files and
 `.horizon/diagnostics/`. Run it as a background user unit
 (`systemd-run --user --unit=home-sync ...`) so it survives the session.
 
+Let the script select parts (for example `PARTS="tools" sync-home.sh`), so a
+small part does not scan the whole code folder again.
+
 Traps:
 
 - Do not name a bash array `GROUPS`: it is a read-only bash variable, and the
@@ -246,23 +285,90 @@ Traps:
 - `rsync` exit code `24` (files vanished) is normal for live agent state.
 - SQLite files and agent session files change while agents run. The early runs
   are only a head start. The final run happens with agents and Horizon stopped.
+- Files that only root can read (for example extracted device root file
+  systems in test folders) are not copied, and `rsync` ends with code `23`.
+  Read the log and make sure that the skipped files are not needed.
+- Toolchains are not copied. Install `rustup` and the other toolchains on the
+  home before you build there.
+- The copy keeps the desktop's file modes. Horizon refuses a `HORIZON_HOME`
+  that other users can read: run `chmod 700 ~/.horizon` on the home.
+- `--delete` and `--delete-excluded` remove files that exist only on the home.
+  Exclude each path that the home owns (for example its own user units and
+  CLI settings) from the copy, or keep a copy of them in a repository.
+- `.config/systemd/user` holds the desktop's own user services. Disable the
+  copied units on the home that must not run there, for example a relay that
+  holds the Horizon port.
 
 ## 7. Switch over
+
+Prepare the switch so that the downtime is short and every agent line moves:
 
 1. Install the same tools on the home as on the desktop (git, git-lfs, the
    agent CLIs, the Rust toolchain if the person builds there) and Horizon
    itself ([cloud-home](cloud-home.md#5-install-horizon-verified-checksum-or-source-fallback)).
-2. Stop the agents and Horizon on the desktop. Run the copy script once more
-   with `--delete` so the home matches the desktop exactly.
-3. Start `horizon home` on the cloud home and prove `/sync/probe` from each
-   device ([Set up an existing machine as a home](../SKILL.md#set-up-an-existing-machine-as-a-home)).
-4. Pair the desktop, laptop, Mac and phone as away devices. Add each device's
+2. **Install the newest stable Chrome and Firefox.** Browser panels move to the
+   home and run there, so the home needs both engines:
+   - Chrome: the `google-chrome-stable` package from Google's apt repository
+     (`https://dl.google.com/linux/chrome/deb/`), so that normal updates keep
+     it current.
+   - Firefox: the `firefox` package from Mozilla's apt repository
+     (`https://packages.mozilla.org/apt`), with an apt pin
+     (`Pin: origin packages.mozilla.org`, `Pin-Priority: 1000`). Do not use the
+     Ubuntu snap: its confinement can block the automation that the panels
+     use, and Ubuntu's transitional package replaces Mozilla's package
+     without the pin.
+   - Check `google-chrome --version` and `firefox --version` against the
+     desktop, and open one Chromium and one Firefox panel on the home before
+     the switch.
+3. **Rehearse** with an empty `HORIZON_HOME` and another port, so no agent can
+   start twice:
+   `HORIZON_HOME=~/.horizon-test horizon home run --port 8790`. Prove
+   `/sync/probe` from each device, prove that the public IP gives no answer,
+   and make a pairing code. Stop it and remove the folder.
+4. **Measure the final run.** Run the copy script with `rsync -n --stats`. Most
+   of the time goes to the scan of the code folder (about six minutes for nine
+   million files), not to the transfer. Tell the person the expected downtime.
+5. Run the copy script once while the person still works, just before the
+   switch. The final run then sends only the last minutes of changes.
+6. **Write the switch as one script and run it as a user unit**
+   (`systemd-run --user --unit=switch-home ...`). The agent that prepares the
+   move often runs inside Horizon on the desktop and stops when the window
+   closes. The script does these steps:
+   1. It waits until the real Horizon window closes. Ignore test instances
+      with `--ephemeral`.
+   2. It waits until all agent processes stop, also the processes outside
+      Horizon (the Codex app-server daemon, agents in a normal terminal). They
+      write their last history lines after the window closes. After a grace
+      time, it stops the remaining agents. If an agent still runs, it stops and
+      does not copy. Test each guard before you use it: procps `pgrep` has no
+      `-E` (`-f` already uses extended expressions), and a wrong option makes
+      the guard pass without a wait.
+   3. It stops the desktop's Horizon user services.
+   4. It runs the final copy with `--delete`.
+   5. It moves the desktop's `~/.horizon` aside and makes a new one with mode
+      `700` (keep `bin/` if a launcher lives there). Without this step, the next start on the desktop opens the
+      old session as a second home and starts the agents there too.
+   6. It starts `horizon home` on the home, checks `/sync/probe` and prints a
+      pairing code.
+   7. With `--back`, it stops the home and puts the desktop state back.
+7. After the switch, block the copy script on the desktop. The home is now the
+   source, and a new desktop-to-home copy with `--delete` overwrites newer
+   files.
+8. Pair the desktop, laptop, Mac and phone as away devices. Add each device's
    tailnet address to the home's host firewall first. Tagged devices (for
    example `tag:dev`) are outside `autogroup:member` and need a Tailscale ACL
-   grant or an SSH tunnel; never edit ACLs unasked.
-5. Update outbound allow lists with the home's static IP, and remove the
-   desktop's address only after the person confirms.
-6. Keep the desktop as a reserve until the person says the move is done.
+   grant or an SSH tunnel; never edit ACLs unasked. The home can often reach a
+   tagged device when the device cannot reach the home, so a reverse tunnel
+   from the home works.
+9. Update outbound allow lists with the home's static IP, and remove the
+   desktop's address only after the person confirms. Find the credential that
+   actually has access before you change a list: a CLI can read its secret
+   from the OS key store while its settings file names an older account. Some
+   services keep a separate API access list for each service account. Create
+   a new secret for the home instead of copying the desktop's secret.
+10. Move the desktop's scheduled jobs (database downloads, watchers) to the
+   home, and stop them on the desktop when the person agrees.
+11. Keep the desktop as a reserve until the person says the move is done.
 
 ## 8. Move the home to another region
 
