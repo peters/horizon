@@ -47,7 +47,12 @@ pub(super) fn render_workspace_layout_toolbar(
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = WORKSPACE_LAYOUT_BUTTON_SPACING;
                         let mut layout = workspace.layout;
-                        if workspace_layout_buttons(ui, &mut layout, workspace.color) {
+                        if workspace_layout_buttons(
+                            ui,
+                            &mut layout,
+                            workspace.color,
+                            workspace.capabilities.can_arrange,
+                        ) {
                             action = Some(layout.map_or(WorkspaceAction::ClearLayout, WorkspaceAction::ArrangeLayout));
                         }
 
@@ -66,15 +71,26 @@ pub(super) fn render_workspace_layout_toolbar(
 }
 
 /// Segmented layout controls for workspaces.
-fn workspace_layout_buttons(ui: &mut egui::Ui, selected: &mut Option<WorkspaceLayout>, color: egui::Color32) -> bool {
+fn workspace_layout_buttons(
+    ui: &mut egui::Ui,
+    selected: &mut Option<WorkspaceLayout>,
+    color: egui::Color32,
+    can_arrange: bool,
+) -> bool {
     let mut changed = false;
     ui.spacing_mut().item_spacing.x = WORKSPACE_LAYOUT_BUTTON_SPACING;
     for layout in std::iter::once(None).chain(WorkspaceLayout::ALL.into_iter().map(Some)) {
         let active = *selected == layout;
         let label = layout.map_or("Default", workspace_layout_label);
         let width = layout.map_or(WORKSPACE_LAYOUT_DEFAULT_BUTTON_WIDTH, workspace_layout_button_width);
+        let hover = if can_arrange {
+            layout.map_or("Manual placement", WorkspaceLayout::label)
+        } else {
+            "View & approve cannot arrange home workspaces"
+        };
         let response = ui
-            .add(
+            .add_enabled(
+                can_arrange,
                 Button::new(egui::RichText::new(label).size(10.5).color(if active {
                     theme::FG()
                 } else {
@@ -95,7 +111,8 @@ fn workspace_layout_buttons(ui: &mut egui::Ui, selected: &mut Option<WorkspaceLa
                 ))
                 .corner_radius(8),
             )
-            .on_hover_text(layout.map_or("Manual placement", WorkspaceLayout::label));
+            .on_hover_text(hover)
+            .on_disabled_hover_text(hover);
         if response.clicked() {
             *selected = layout;
             changed = true;
@@ -141,7 +158,10 @@ pub(super) fn show_workspace_context_menu(
             ui.separator();
             ui.label(egui::RichText::new("Arrange Panels").size(11.0).color(theme::FG_DIM()));
             if ui
-                .add(Button::new(egui::RichText::new("Default").size(12.0).color(theme::FG_SOFT())).frame(false))
+                .add_enabled(
+                    workspace.capabilities.can_arrange,
+                    Button::new(egui::RichText::new("Default").size(12.0).color(theme::FG_SOFT())).frame(false),
+                )
                 .clicked()
             {
                 interaction.action = Some(WorkspaceAction::ClearLayout);
@@ -149,7 +169,10 @@ pub(super) fn show_workspace_context_menu(
             }
             for layout in WorkspaceLayout::ALL {
                 let text = egui::RichText::new(layout.label()).size(12.0).color(theme::FG_SOFT());
-                if ui.add(Button::new(text).frame(false)).clicked() {
+                if ui
+                    .add_enabled(workspace.capabilities.can_arrange, Button::new(text).frame(false))
+                    .clicked()
+                {
                     interaction.action = Some(WorkspaceAction::ArrangeLayout(layout));
                     ui.close();
                 }
@@ -429,5 +452,26 @@ mod tests {
                 WorkspaceAction::Cast => "Cast",
             })
         );
+    }
+
+    #[test]
+    fn disabled_layout_toolbar_blocks_arrange_clicks_for_view_only_mirrors() {
+        let toolbar_rect = Rect::from_min_size(Pos2::new(400.0, 140.0), Vec2::new(260.0, 34.0));
+        let mut visual = test_workspace_visual(toolbar_rect);
+        visual.is_remote_mirror = true;
+        visual.layout = Some(WorkspaceLayout::Rows);
+        visual.capabilities.can_arrange = false;
+
+        let grid_center = Pos2::new(
+            toolbar_rect.min.x
+                + f32::from(WORKSPACE_LAYOUT_TOOLBAR_MARGIN_X)
+                + WORKSPACE_LAYOUT_DEFAULT_BUTTON_WIDTH
+                + 2.0 * (WORKSPACE_LAYOUT_BUTTON_SPACING + workspace_layout_button_width(WorkspaceLayout::Rows))
+                + WORKSPACE_LAYOUT_BUTTON_SPACING
+                + workspace_layout_button_width(WorkspaceLayout::Grid) / 2.0,
+            toolbar_rect.min.y + f32::from(WORKSPACE_LAYOUT_TOOLBAR_MARGIN_Y) + WORKSPACE_LAYOUT_BUTTON_HEIGHT / 2.0,
+        );
+
+        assert!(click_toolbar(&visual, grid_center).is_none());
     }
 }

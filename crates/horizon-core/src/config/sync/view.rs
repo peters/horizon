@@ -2,12 +2,13 @@ use std::collections::HashSet;
 
 use horizon_sync_protocol::{
     Attention as SyncAttention, BoardSummary as SyncBoardSummary, InputOutcome as SyncInputOutcome, MAX_ID_BYTES,
-    PanelKind as SyncPanelKind, PanelRef as SyncPanelRef,
+    PanelKind as SyncPanelKind, PanelRef as SyncPanelRef, WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset,
 };
 
 use super::identity::slug_id;
 use crate::agent_work::BlockedCause;
 use crate::attention::Attention;
+use crate::board::WorkspaceLayout;
 use crate::config::Config;
 use crate::panel::PanelKind;
 use crate::sync::{SyncActivePrompt, SyncInputRecord};
@@ -177,6 +178,27 @@ impl Config {
             SyncAttention::NeedsYou => (Attention::NeedsYou, false),
             SyncAttention::Exited => (Attention::Idle, true),
             SyncAttention::Unspecified | SyncAttention::Idle => (Attention::Idle, false),
+        }
+    }
+
+    #[must_use]
+    pub const fn to_sync_workspace_layout(layout: Option<WorkspaceLayout>) -> SyncWorkspaceLayoutPreset {
+        match layout {
+            None => SyncWorkspaceLayoutPreset::Default,
+            Some(WorkspaceLayout::Rows) => SyncWorkspaceLayoutPreset::Rows,
+            Some(WorkspaceLayout::Columns) => SyncWorkspaceLayoutPreset::Columns,
+            Some(WorkspaceLayout::Grid) => SyncWorkspaceLayoutPreset::Grid,
+        }
+    }
+
+    #[must_use]
+    pub fn from_sync_workspace_layout(raw: i32) -> Option<Option<WorkspaceLayout>> {
+        match SyncWorkspaceLayoutPreset::try_from(raw) {
+            Ok(SyncWorkspaceLayoutPreset::Default) => Some(None),
+            Ok(SyncWorkspaceLayoutPreset::Rows) => Some(Some(WorkspaceLayout::Rows)),
+            Ok(SyncWorkspaceLayoutPreset::Columns) => Some(Some(WorkspaceLayout::Columns)),
+            Ok(SyncWorkspaceLayoutPreset::Grid) => Some(Some(WorkspaceLayout::Grid)),
+            Ok(SyncWorkspaceLayoutPreset::Unspecified) | Err(_) => None,
         }
     }
 

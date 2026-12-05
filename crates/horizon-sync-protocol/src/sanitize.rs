@@ -19,7 +19,7 @@ use crate::{
     MAX_SYNC_CURSORS, MAX_SYNC_LINE_BYTES, MAX_SYNC_NODES, MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_SCROLLBACK_LINES,
     MAX_SYNC_TOKEN_BYTES, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS,
     MIN_SYNC_TOKEN_BYTES, PROTOCOL_VERSION, PanelKind, PanelSummary, PanelSyncCursor, PromptAction, PromptDecision,
-    ScreenSnapshot, SyncEnvelope, WorkspaceSummary, effective_client_input_ttl_ms,
+    ScreenSnapshot, SyncEnvelope, WorkspaceLayoutPreset, WorkspaceSummary, effective_client_input_ttl_ms,
 };
 
 const MAX_SGR_PARAM_BYTES: usize = 48;
@@ -306,6 +306,7 @@ fn sanitize_catalog(workspaces: &mut [WorkspaceSummary], panels: &mut [PanelSumm
         ws.name = fallback_label(&ws.name, "Workspace");
         ws.cwd = sanitize_path_display(&ws.cwd);
         ws.origin_label = sanitize_label(&ws.origin_label, MAX_LABEL_CHARS);
+        ws.layout = WorkspaceLayoutPreset::try_from(ws.layout).map_or(0, |v| v as i32);
     }
     let (mut seen_panels, mut per_ws) = (HashSet::with_capacity(panels.len()), HashMap::new());
     panels

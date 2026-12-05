@@ -157,9 +157,36 @@ covers requirement `SYNC-50` of
    Result: The toolbar control shows `Home · 2` with a green dot. When you open
    the popover, the header pill shows `Home · 2 online`.
 
+### 6.8 CTRL-08 — Mirror workspace layout presets
+
+1. On the home instance, open a workspace with at least two terminal panels and
+   click **Rows** in its layout toolbar.
+
+   Result: The home panels arrange in rows. On the **Full access** away
+   instance, the mirror workspace toolbar shows **Rows** as selected.
+
+2. On the **Full access** away instance, click **Grid** in the mirror workspace
+   toolbar.
+
+   Result: The away instance sends `ArrangeWorkspaceAction` to the home. The
+   home workspace switches to **Grid**, and the away mirror updates to **Grid**
+   from the home summary.
+
+3. On the **Full access** away instance, click **Default** in the mirror
+   workspace toolbar.
+
+   Result: The home workspace switches to manual placement (`Default`), and the
+   away mirror toolbar shows **Default** as selected.
+
+4. Pair a second away instance with the **View & approve** role and inspect the
+   mirror workspace toolbar.
+
+   Result: The mirror toolbar shows the home's active preset as selected. The
+   layout buttons are disabled and clicks send no action.
+
 ## 7. Pass criteria
 
-- Tasks `CTRL-01` through `CTRL-07` pass with no regressions.
+- Tasks `CTRL-01` through `CTRL-08` pass with no regressions.
 - Every refused code, removed device, and unreachable failure shows
   `Sync · Error` in the toolbar, never neutral `Sync`.
 - Toolbar labels widen for home names and clamp cleanly within the toolbar

@@ -229,6 +229,65 @@ impl Board {
         true
     }
 
+    /// Apply a workspace layout preset (`Some`) or clear back to manual placement (`None`).
+    /// Returns `false` only if the workspace does not exist.
+    pub fn set_workspace_layout_preset(&mut self, id: WorkspaceId, layout: Option<WorkspaceLayout>) -> bool {
+        if self.workspace(id).is_none() {
+            return false;
+        }
+        match layout {
+            Some(preset) => self.arrange_workspace(id, preset),
+            None => {
+                let _ = self.clear_workspace_layout(id);
+            }
+        }
+        true
+    }
+
+    /// Execute a remote `MovePanel` action while preserving arranged workspace presets:
+    /// moving into or inside an arranged workspace reorders slots instead of clearing the preset,
+    /// and resizing follows the preset rules. In a manual (`Default`) workspace this keeps
+    /// freeform move and resize semantics.
+    pub fn apply_remote_move_panel(
+        &mut self,
+        panel_id: PanelId,
+        target_workspace_id: Option<WorkspaceId>,
+        position: Option<[f32; 2]>,
+        size: Option<[f32; 2]>,
+    ) -> bool {
+        if self.panel(panel_id).is_none() {
+            return false;
+        }
+        let mut reassigned = false;
+        if let Some(target_ws) = target_workspace_id {
+            if self.workspace(target_ws).is_none() {
+                return false;
+            }
+            if self.panel_workspace_id(panel_id) != Some(target_ws) {
+                self.assign_panel_to_workspace(panel_id, target_ws);
+                reassigned = true;
+            }
+        }
+        if let Some(new_size) = size {
+            let _ = self.resize_panel(panel_id, new_size);
+        }
+        if let Some(pos) = position {
+            let skip_zero_pos = reassigned && size.is_none() && pos[0] == 0.0 && pos[1] == 0.0;
+            if !skip_zero_pos && pos[0].is_finite() && pos[1].is_finite() {
+                let is_arranged = self
+                    .panel_workspace_id(panel_id)
+                    .and_then(|ws_id| self.workspace_layout_value(ws_id))
+                    .is_some();
+                if is_arranged {
+                    let _ = self.move_arranged_slot(panel_id, pos);
+                } else {
+                    let _ = self.move_panel(panel_id, pos);
+                }
+            }
+        }
+        true
+    }
+
     #[must_use]
     pub fn workspace_accepts_panel_layout(&self, id: WorkspaceId) -> bool {
         self.workspace(id).is_some()
@@ -256,7 +315,8 @@ impl Board {
         tiled_panel_position([0.0, 0.0], 0)
     }
 
-    pub(super) fn workspace_layout_value(&self, id: WorkspaceId) -> Option<WorkspaceLayout> {
+    #[must_use]
+    pub fn workspace_layout_value(&self, id: WorkspaceId) -> Option<WorkspaceLayout> {
         self.workspace(id)
             .filter(|_| self.workspace_accepts_panel_layout(id))
             .and_then(|workspace| workspace.layout)

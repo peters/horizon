@@ -93,6 +93,9 @@ impl HorizonApp {
     }
 
     pub(super) fn workspace_can_arrange_panels(&self, id: WorkspaceId) -> bool {
+        if self.sync.is_mirror_workspace(id) {
+            return self.template_config.sync.device_role() == horizon_core::sync::SyncDeviceRole::Full;
+        }
         self.board.workspace_accepts_panel_layout(id)
     }
 
@@ -286,6 +289,7 @@ impl HorizonApp {
             }
         }
         if let Some(workspace_id) = clear_workspace_layout
+            && !self.try_remote_arrange_workspace(workspace_id, None)
             && self.board.clear_workspace_layout(workspace_id)
         {
             self.mark_runtime_dirty();
@@ -293,7 +297,9 @@ impl HorizonApp {
         if context_menu_open {
             self.maybe_start_remote_hosts_refresh(ctx);
         }
-        if let Some((workspace_id, layout)) = arrange_workspace {
+        if let Some((workspace_id, layout)) = arrange_workspace
+            && !self.try_remote_arrange_workspace(workspace_id, Some(layout))
+        {
             self.board.arrange_workspace(workspace_id, layout);
             self.mark_runtime_dirty();
         }

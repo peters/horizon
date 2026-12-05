@@ -145,6 +145,25 @@ panels open in **View only** mode by default; **Interact** is enabled only for a
 pointer, scroll, key and text actions with a 5 s TTL only while **Interact** is
 on.
 
+### 10. Workspace layout presets for away devices
+
+A home workstation publishes each workspace's active layout preset
+(`Default`, `Rows`, `Columns`, or `Grid`) in `WorkspaceSummary.layout` (field
+`10`, enum `WorkspaceLayoutPreset`), and republishes whenever the preset
+changes (`SYNC-64`). An away device mirrors that preset in its workspace
+toolbar and context menu instead of forcing manual placement. When the away
+device has the **Full access** role, clicking a preset sends
+`BoardAction::ArrangeWorkspace` (field `11`) and waits for the home's updated
+`BoardSummary` instead of rearranging the local mirror copy (`SYNC-65`). A
+**View & approve** away device disables the layout buttons and cannot send
+`ArrangeWorkspaceAction`. On the home side, `MovePanelAction` into or inside an
+arranged workspace swaps slots and resizes panels per the preset rules without
+clearing the preset, while `Default` (manual) workspaces keep freeform
+placement (`SYNC-66`). Unknown `WorkspaceLayoutPreset` values in
+`WorkspaceSummary` sanitize to `Unspecified`, older peers ignore field `10`,
+and older peers reject unknown `BoardAction` oneof variants cleanly
+(`SYNC-67`).
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the

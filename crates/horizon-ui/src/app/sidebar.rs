@@ -766,12 +766,14 @@ impl HorizonApp {
         }
         if let Some(workspace_id) = actions.clear_layout
             && self.workspace_can_arrange_panels(workspace_id)
+            && !self.try_remote_arrange_workspace(workspace_id, None)
             && self.board.clear_workspace_layout(workspace_id)
         {
             self.mark_runtime_dirty();
         }
         if let Some((workspace_id, layout)) = actions.arrange_layout
             && self.workspace_can_arrange_panels(workspace_id)
+            && !self.try_remote_arrange_workspace(workspace_id, Some(layout))
         {
             self.board.arrange_workspace(workspace_id, layout);
             self.mark_runtime_dirty();

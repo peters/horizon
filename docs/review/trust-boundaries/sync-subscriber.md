@@ -343,10 +343,16 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   dimensions on holder release, mirror close, reconfigure/shutdown, or
   300-second lease expiry, remote board CRUD actions (`CreatePanel`,
   `CreateWorkspace`, `ClosePanel`, `RenamePanel`, `MovePanel`, `CloseWorkspace`,
-  `RenameWorkspace`, `MoveWorkspace`) forward from mirror workspaces and panels
+  `RenameWorkspace`, `MoveWorkspace`, `ArrangeWorkspace`) forward from mirror
+  workspaces and panels
   to the owning home node on `DeviceRole::Full` devices (without spawning local
   panels inside mirror workspaces, reassigning mirror panels into local
-  workspaces, or optimistically renaming when a send is rejected; home-side
+  workspaces, rearranging local mirror workspaces before the home summary
+  arrives, or optimistically renaming when a send is rejected; mirror
+  workspaces show the home's published `WorkspaceSummary.layout` preset and
+  disable arrange controls on `DeviceRole::ViewAndApprove`; home-side
+  `MovePanel` preserves arranged workspace presets by swapping slots and
+  resizing per preset rules; home-side
   `CreatePanel` matches a home preset only by exact `(name, kind)`, clears
   preset `args` when a different custom `command` is supplied, and returns
   `TargetMissing` for unmatched `Ssh` presets without borrowing another

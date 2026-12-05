@@ -122,6 +122,15 @@ message NodeSummary {
   uint64 last_seen_ms = 5;
 }
 
+// Workspace layout preset published in `WorkspaceSummary` and requested via `ArrangeWorkspaceAction`.
+enum WorkspaceLayoutPreset {
+  WORKSPACE_LAYOUT_PRESET_UNSPECIFIED = 0;
+  WORKSPACE_LAYOUT_PRESET_DEFAULT = 1;
+  WORKSPACE_LAYOUT_PRESET_ROWS = 2;
+  WORKSPACE_LAYOUT_PRESET_COLUMNS = 3;
+  WORKSPACE_LAYOUT_PRESET_GRID = 4;
+}
+
 // Compact workspace metadata owned by `node_id`.
 message WorkspaceSummary {
   string node_id = 1;
@@ -133,6 +142,7 @@ message WorkspaceSummary {
   float position_x = 7;
   float position_y = 8;
   uint32 sort_order = 9;
+  WorkspaceLayoutPreset layout = 10;
 }
 
 // Encoded pixel format carried inside a `BrowserFrame`.
@@ -582,6 +592,12 @@ message FitPanelAction {
   bool release = 4;
 }
 
+// Arrange a workspace using a layout preset, or switch it back to manual placement (`DEFAULT`).
+message ArrangeWorkspaceAction {
+  string workspace_id = 1;
+  WorkspaceLayoutPreset layout = 2;
+}
+
 // Board-level mutation or fit-lease action forwarded to a home node (requires `DEVICE_ROLE_FULL`).
 message BoardAction {
   oneof action {
@@ -595,6 +611,7 @@ message BoardAction {
     MoveWorkspaceAction move_workspace = 8;
     OpenMachinePanelAction open_machine_panel = 9;
     FitPanelAction fit_panel = 10;
+    ArrangeWorkspaceAction arrange_workspace = 11;
   }
 }
 

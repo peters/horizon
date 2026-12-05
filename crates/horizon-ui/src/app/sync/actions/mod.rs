@@ -71,7 +71,7 @@ impl HorizonApp {
     }
 
     /// Execute one validated inbound [`SyncBoardAction`] on the home workstation's [`horizon_core::Board`].
-    pub(super) fn execute_inbound_board_action(
+    pub(in crate::app) fn execute_inbound_board_action(
         &mut self,
         ctx: &Context,
         device_id: &str,
@@ -91,6 +91,7 @@ impl HorizonApp {
             SyncBoardActionKind::MoveWorkspace(a) => self.exec_move_workspace(&a),
             SyncBoardActionKind::OpenMachinePanel(a) => self.exec_open_machine_panel(ctx, &a),
             SyncBoardActionKind::FitPanel(a) => self.exec_fit_panel(device_id, &a, Instant::now()),
+            SyncBoardActionKind::ArrangeWorkspace(a) => self.exec_arrange_workspace(&a),
         }
     }
 

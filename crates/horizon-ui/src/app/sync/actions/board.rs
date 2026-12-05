@@ -5,11 +5,11 @@ use std::path::Path;
 
 use egui::{Context, Vec2};
 use horizon_core::sync::{
-    SyncBoardActionKind, SyncClosePanelAction, SyncCloseWorkspaceAction, SyncCreatePanelAction,
-    SyncCreateWorkspaceAction, SyncDeviceRole, SyncInputOutcome, SyncMovePanelAction, SyncMoveWorkspaceAction,
-    SyncRenamePanelAction, SyncRenameWorkspaceAction,
+    SyncArrangeWorkspaceAction, SyncBoardActionKind, SyncClosePanelAction, SyncCloseWorkspaceAction,
+    SyncCreatePanelAction, SyncCreateWorkspaceAction, SyncDeviceRole, SyncInputOutcome, SyncMovePanelAction,
+    SyncMoveWorkspaceAction, SyncRenamePanelAction, SyncRenameWorkspaceAction,
 };
-use horizon_core::{Config, PanelId, PanelKind, PanelOptions, WORKSPACE_COLORS, WorkspaceId};
+use horizon_core::{Config, PanelId, PanelKind, PanelOptions, WORKSPACE_COLORS, WorkspaceId, WorkspaceLayout};
 
 use crate::app::HorizonApp;
 use crate::app::util::clamp_panel_size;
@@ -124,25 +124,20 @@ impl HorizonApp {
         let Some(pid) = self.resolve_local_home_panel(&a.panel_id) else {
             return (SyncInputOutcome::TargetMissing, "panel not found".into());
         };
-        let mut reassigned = false;
-        if !a.target_workspace_id.is_empty() {
-            let Some(target_ws) = self.resolve_local_home_workspace(&a.target_workspace_id) else {
+        let target_ws = if a.target_workspace_id.is_empty() {
+            None
+        } else {
+            let Some(ws_id) = self.resolve_local_home_workspace(&a.target_workspace_id) else {
                 return (SyncInputOutcome::TargetMissing, "target workspace not found".into());
             };
-            if self.board.panel_workspace_id(pid) != Some(target_ws) {
-                self.board.assign_panel_to_workspace(pid, target_ws);
-                reassigned = true;
-            }
-        }
-        let has_size = a.width > 0.0 && a.height > 0.0;
-        if has_size {
+            Some(ws_id)
+        };
+        let size = (a.width > 0.0 && a.height > 0.0).then(|| {
             let clamped = clamp_panel_size(Vec2::new(a.width, a.height));
-            let _ = self.board.resize_panel(pid, [clamped.x, clamped.y]);
-        }
-        let skip_zero_pos = reassigned && !has_size && a.position_x == 0.0 && a.position_y == 0.0;
-        if !skip_zero_pos && a.position_x.is_finite() && a.position_y.is_finite() {
-            let _ = self.board.move_panel(pid, [a.position_x, a.position_y]);
-        }
+            [clamped.x, clamped.y]
+        });
+        let position = (a.position_x.is_finite() && a.position_y.is_finite()).then_some([a.position_x, a.position_y]);
+        let _ = self.board.apply_remote_move_panel(pid, target_ws, position, size);
         (SyncInputOutcome::Delivered, String::new())
     }
 
@@ -179,6 +174,17 @@ impl HorizonApp {
         if delta[0].is_finite() && delta[1].is_finite() {
             let _ = self.board.translate_workspace(ws_id, delta);
         }
+        (SyncInputOutcome::Delivered, String::new())
+    }
+
+    pub(super) fn exec_arrange_workspace(&mut self, a: &SyncArrangeWorkspaceAction) -> (SyncInputOutcome, String) {
+        let Some(ws_id) = self.resolve_local_home_workspace(&a.workspace_id) else {
+            return (SyncInputOutcome::TargetMissing, "workspace not found".into());
+        };
+        let Some(layout) = Config::from_sync_workspace_layout(a.layout) else {
+            return (SyncInputOutcome::TargetMissing, "invalid workspace layout".into());
+        };
+        let _ = self.board.set_workspace_layout_preset(ws_id, layout);
         (SyncInputOutcome::Delivered, String::new())
     }
 
@@ -347,6 +353,27 @@ impl HorizonApp {
             &node_id,
             SyncBoardActionKind::CloseWorkspace(SyncCloseWorkspaceAction {
                 workspace_id: remote_ws_id,
+            }),
+        );
+        true
+    }
+
+    pub(in crate::app) fn try_remote_arrange_workspace(
+        &mut self,
+        workspace_id: WorkspaceId,
+        layout: Option<WorkspaceLayout>,
+    ) -> bool {
+        let Some((node_id, remote_ws_id)) = self.sync.remote_workspace_key(workspace_id) else {
+            return false;
+        };
+        if self.template_config.sync.device_role() != SyncDeviceRole::Full {
+            return true;
+        }
+        let _ = self.send_sync_board_action(
+            &node_id,
+            SyncBoardActionKind::ArrangeWorkspace(SyncArrangeWorkspaceAction {
+                workspace_id: remote_ws_id,
+                layout: Config::to_sync_workspace_layout(layout) as i32,
             }),
         );
         true

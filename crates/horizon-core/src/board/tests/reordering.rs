@@ -172,3 +172,138 @@ fn swapped_slot_order_survives_runtime_state_round_trip() {
     assert_eq!(restored_local_ids, expected_local_ids);
     assert_eq!(restored.workspaces[0].layout, Some(WorkspaceLayout::Rows));
 }
+
+#[test]
+fn remote_move_panel_inside_arranged_workspace_swaps_slots_and_keeps_preset() {
+    let (mut board, workspace_id, panel_ids) = arranged_board(WorkspaceLayout::Rows, 3);
+    let target_pos = board.panel(panel_ids[2]).expect("target").layout.position;
+
+    assert!(board.apply_remote_move_panel(panel_ids[0], None, Some(target_pos), None));
+    assert_eq!(board.workspace_layout_value(workspace_id), Some(WorkspaceLayout::Rows));
+    assert_eq!(
+        board.workspace(workspace_id).expect("ws").panels,
+        [panel_ids[1], panel_ids[2], panel_ids[0]]
+    );
+
+    // Dropping on empty space does not clear the preset.
+    assert!(board.apply_remote_move_panel(panel_ids[0], None, Some([50_000.0, 50_000.0]), None));
+    assert_eq!(board.workspace_layout_value(workspace_id), Some(WorkspaceLayout::Rows));
+}
+
+#[test]
+fn remote_multi_slot_move_matches_local_drag_order() {
+    for layout in [WorkspaceLayout::Rows, WorkspaceLayout::Columns] {
+        // Forward two-slot drag: [A, B, C] -> drag A across B onto C -> [B, C, A].
+        let (mut local_board, local_ws, local_ids) = arranged_board(layout, 3);
+        let middle_pos = local_board.panel(local_ids[1]).expect("B").layout.position;
+        let last_pos = local_board.panel(local_ids[2]).expect("C").layout.position;
+        assert!(local_board.reorder_arranged_slot(local_ids[0], middle_pos));
+        assert!(local_board.reorder_arranged_slot(local_ids[0], last_pos));
+        let local_order: Vec<usize> = local_board
+            .workspace(local_ws)
+            .expect("local ws")
+            .panels
+            .iter()
+            .map(|id| local_ids.iter().position(|orig| orig == id).expect("index"))
+            .collect();
+
+        let (mut remote_board, remote_ws, remote_ids) = arranged_board(layout, 3);
+        let remote_last_pos = remote_board.panel(remote_ids[2]).expect("C").layout.position;
+        assert!(remote_board.apply_remote_move_panel(remote_ids[0], None, Some(remote_last_pos), None));
+        let remote_order: Vec<usize> = remote_board
+            .workspace(remote_ws)
+            .expect("remote ws")
+            .panels
+            .iter()
+            .map(|id| remote_ids.iter().position(|orig| orig == id).expect("index"))
+            .collect();
+
+        assert_eq!(
+            remote_order, local_order,
+            "{layout:?} forward two-slot drag must match local drag"
+        );
+        assert_eq!(remote_order, vec![1, 2, 0]);
+        assert_eq!(remote_board.workspace_layout_value(remote_ws), Some(layout));
+
+        // Backward two-slot drag: [A, B, C] -> drag C across B onto A -> [C, A, B].
+        let (mut local_back, local_back_ws, local_back_ids) = arranged_board(layout, 3);
+        let mid_back_pos = local_back.panel(local_back_ids[1]).expect("B").layout.position;
+        let first_back_pos = local_back.panel(local_back_ids[0]).expect("A").layout.position;
+        assert!(local_back.reorder_arranged_slot(local_back_ids[2], mid_back_pos));
+        assert!(local_back.reorder_arranged_slot(local_back_ids[2], first_back_pos));
+        let local_back_order: Vec<usize> = local_back
+            .workspace(local_back_ws)
+            .expect("local ws")
+            .panels
+            .iter()
+            .map(|id| local_back_ids.iter().position(|orig| orig == id).expect("index"))
+            .collect();
+
+        let (mut remote_back, remote_back_ws, remote_back_ids) = arranged_board(layout, 3);
+        let remote_first_pos = remote_back.panel(remote_back_ids[0]).expect("A").layout.position;
+        assert!(remote_back.apply_remote_move_panel(remote_back_ids[2], None, Some(remote_first_pos), None));
+        let remote_back_order: Vec<usize> = remote_back
+            .workspace(remote_back_ws)
+            .expect("remote ws")
+            .panels
+            .iter()
+            .map(|id| remote_back_ids.iter().position(|orig| orig == id).expect("index"))
+            .collect();
+
+        assert_eq!(
+            remote_back_order, local_back_order,
+            "{layout:?} backward two-slot drag must match local drag"
+        );
+        assert_eq!(remote_back_order, vec![2, 0, 1]);
+        assert_eq!(remote_back.workspace_layout_value(remote_back_ws), Some(layout));
+    }
+}
+
+#[test]
+fn remote_move_panel_into_arranged_workspace_and_with_size_keeps_preset() {
+    let (mut board, arranged_ws, arranged_panels) = arranged_board(WorkspaceLayout::Columns, 2);
+    let other_ws = board.create_workspace("Other");
+    let moved = board
+        .create_panel(
+            PanelOptions {
+                name: Some("Moved".into()),
+                ..PanelOptions::default()
+            },
+            other_ws,
+        )
+        .expect("moved panel");
+
+    // Reassign into arranged workspace keeps Columns preset.
+    assert!(board.apply_remote_move_panel(moved, Some(arranged_ws), Some([0.0, 0.0]), None));
+    assert_eq!(board.panel_workspace_id(moved), Some(arranged_ws));
+    assert_eq!(
+        board.workspace_layout_value(arranged_ws),
+        Some(WorkspaceLayout::Columns)
+    );
+
+    // Resize inside arranged workspace resizes all slots per preset rules and keeps preset.
+    let target_size = [760.0, 520.0];
+    assert!(board.apply_remote_move_panel(moved, None, None, Some(target_size)));
+    assert_eq!(
+        board.workspace_layout_value(arranged_ws),
+        Some(WorkspaceLayout::Columns)
+    );
+    for pid in [arranged_panels[0], arranged_panels[1], moved] {
+        assert_eq!(board.panel(pid).expect("panel").layout.size, target_size);
+    }
+}
+
+#[test]
+fn remote_move_panel_in_default_workspace_moves_freely() {
+    let (mut board, workspace_id, panel_ids) = arranged_board(WorkspaceLayout::Grid, 2);
+    assert!(board.set_workspace_layout_preset(workspace_id, None));
+    assert_eq!(board.workspace_layout_value(workspace_id), None);
+
+    let free_pos = [910.0, 420.0];
+    let free_size = [700.0, 460.0];
+    assert!(board.apply_remote_move_panel(panel_ids[0], None, Some(free_pos), Some(free_size)));
+    assert_eq!(board.workspace_layout_value(workspace_id), None);
+    let panel = board.panel(panel_ids[0]).expect("panel");
+    assert_eq!(panel.layout.position, free_pos);
+    assert_eq!(panel.layout.size, free_size);
+}

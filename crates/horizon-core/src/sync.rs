@@ -57,9 +57,9 @@ pub use crate::config::{MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normaliz
 pub use crate::device::{SyncDeviceActionSink, SyncDeviceMirrorHandle};
 pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
 pub use horizon_sync_protocol::{
-    Attention as SyncAttention, BROWSER_ACTION_MAX_TTL_MS, BoardAction as SyncBoardAction,
-    BoardActionKind as SyncBoardActionKind, BoardSummary as SyncBoardSummary, BrowserAction as SyncBrowserAction,
-    BrowserActionKind as SyncBrowserActionKind, BrowserFrame as SyncBrowserFrame,
+    ArrangeWorkspaceAction as SyncArrangeWorkspaceAction, Attention as SyncAttention, BROWSER_ACTION_MAX_TTL_MS,
+    BoardAction as SyncBoardAction, BoardActionKind as SyncBoardActionKind, BoardSummary as SyncBoardSummary,
+    BrowserAction as SyncBrowserAction, BrowserActionKind as SyncBrowserActionKind, BrowserFrame as SyncBrowserFrame,
     BrowserFrameFormat as SyncBrowserFrameFormat, BrowserHostRef as SyncBrowserHostRef,
     BrowserPanelMeta as SyncBrowserPanelMeta, BrowserWatchTarget as SyncBrowserWatchTarget,
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
@@ -83,7 +83,8 @@ pub use horizon_sync_protocol::{
     PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary, PromptAction as SyncPromptAction,
     PromptDecision as SyncPromptDecision, RenamePanelAction as SyncRenamePanelAction,
     RenameWorkspaceAction as SyncRenameWorkspaceAction, RetentionPolicy as SyncRetentionPolicy,
-    SHORT_PAIRING_CODE_CHARS, ScrollbackPageResponse as SyncScrollbackPage, WorkspaceSummary as SyncWorkspaceSummary,
+    SHORT_PAIRING_CODE_CHARS, ScrollbackPageResponse as SyncScrollbackPage,
+    WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset, WorkspaceSummary as SyncWorkspaceSummary,
     decode_short_pairing_code, detect_allowed_panel_file_media_type, encode_short_pairing_code,
     format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk, sanitize_label,
     validate_pairing_code_format, validate_sync_id,
