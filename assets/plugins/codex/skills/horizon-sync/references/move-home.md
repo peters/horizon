@@ -169,12 +169,19 @@ after each step:
    `/etc/docker/daemon.json`) and order `docker.service` after the `/home`
    mount unit.
 6. **Post-quantum SSH.** Follow current advice for key exchange and keys. In
-   `/etc/ssh/sshd_config.d/`, allow only hybrid key exchange
-   (`KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512`; ML-KEM needs
-   OpenSSH 10), use a P-384 host key (`HostKey`, `HostKeyAlgorithms
-   ecdsa-sha2-nistp384`) and accept only P-384 user keys
-   (`PubkeyAcceptedAlgorithms ecdsa-sha2-nistp384`). Give each device its own
-   key (`ssh-keygen -t ecdsa -b 384`); do not copy one key to many devices.
+   `/etc/ssh/sshd_config.d/`, allow only hybrid key exchange. First read what
+   the installed OpenSSH supports with `ssh -Q kex`:
+   - If the list has `mlkem768x25519-sha256` (OpenSSH 9.9 and later), use
+     `KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512`.
+   - If it does not (for example OpenSSH 9.6 on Ubuntu 24.04), use
+     `KexAlgorithms sntrup761x25519-sha512` only. An unknown name makes
+     `sshd` refuse the whole configuration.
+
+   Use a P-384 host key (`HostKey`, `HostKeyAlgorithms ecdsa-sha2-nistp384`)
+   and accept only P-384 user keys (`PubkeyAcceptedAlgorithms
+   ecdsa-sha2-nistp384`). Give each device its own key
+   (`ssh-keygen -t ecdsa -b 384`); do not copy one key to many devices. Run
+   `sudo sshd -t` before each reload; if it fails, do not reload or reboot.
    Use the same revert timer as for the firewall, and prove a **new** session
    from each device before you stop it.
 7. **Use tailnet addresses.** With `--accept-dns=false`, MagicDNS names do not
