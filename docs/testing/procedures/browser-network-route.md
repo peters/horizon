@@ -167,8 +167,9 @@ apply instead of opening the panel direct.
 1. Stop the fixture. Call `browser_navigate` on the Chromium panel of R02 with
    `url: http://routed.horizon.test:18089/`.
 
-   Result: The navigation fails with `egress_unreachable`. The panel does not
-   load a page through the direct network.
+   Result: The navigation fails with `egress_unreachable`. The message names
+   the route `fixture` and not the proxy address. The panel does not load a
+   page through the direct network.
 
 2. Start the fixture again with the setup step 1 command.
 

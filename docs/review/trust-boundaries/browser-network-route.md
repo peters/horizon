@@ -30,7 +30,8 @@ handler in `crates/horizon-ui/src/app/browser_route_requests.rs`.
    `RouteOperation` refuses unknown fields, and `set` accepts `direct` or a
    name of lowercase letters, digits, `.`, `_` and `-` (at most 64 characters).
    `list` and the panel manifest give the name and the proxy kind, never the
-   address.
+   address. An `egress_unreachable` refusal of a routed panel names the route,
+   not the proxy.
 2. **Checked proxies with no credential.** `BrowserRoutes::validate` refuses a
    duplicate name, the name `direct`, and a proxy that `Egress::parse` refuses:
    a credential, a path, a scheme other than `socks5`, `http` or `https`, and
