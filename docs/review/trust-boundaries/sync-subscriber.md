@@ -20,8 +20,9 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/pairing_link.rs`,
 `crates/horizon-core/src/sync/pairing_qr.rs`,
 `crates/horizon-core/src/sync/panel_file.rs`,
-`crates/horizon-core/src/sync/panel_file_client.rs`, and
-`crates/horizon-core/src/sync/subscriber.rs`),
+`crates/horizon-core/src/sync/panel_file_client.rs`,
+`crates/horizon-core/src/sync/subscriber.rs`, and
+`crates/horizon-core/src/sync/subscriber/connection.rs`),
 `crates/horizon-core/src/terminal/mirror.rs`, and the Sync v2 UI
 controller (`crates/horizon-ui/src/app/sync.rs`,
 `crates/horizon-ui/src/app/sync/away_ctrl.rs`,
@@ -138,10 +139,12 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `last_input_error` and staging accepted `ClientInput` frames for `horizon-sync-sub`
   to persist to SQLite off the UI thread (including on offline wakeups and worker
   shutdown).
-  Unacknowledged rows past `created_at_ms + ttl_ms` transition to
-  `InputOutcome::Expired` without network transmission, while hub-acknowledged
-  rows await authoritative `InputStatus` delivery and completed records prune to
-  `MAX_COMPLETED_RECORDS` (`256`).
+  The subscriber marks unacknowledged rows past `created_at_ms + ttl_ms` as `InputOutcome::Expired`.
+  An acknowledged row keeps its slot until the hub supplies its result.
+  The subscriber commits each result to SQLite before it answers the next application `Ping`.
+  On reconnect to the same store, it can query up to 64 acknowledged sequences with missing results.
+  It archives a row as **outcome unknown** only after a matching, negotiated reply identifies that sequence as pruned.
+  The subscriber clears the payload and releases the slot. It keeps the newest 256 completed rows as history.
 - **Mirrored browser frames decode off the UI thread with zero disk persistence and strict local-host matching.**
   `SyncSubscriber` sends `BrowserWatch` only for explicitly requested targets
   (capped at `MAX_BROWSER_WATCH_TARGETS = 16`). Inbound `BrowserFrame` payloads

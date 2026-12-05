@@ -73,7 +73,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   presence and `devices.last_seen_ms` updates, atomic pairing-code cancellation
   on `HubHandle::create_pairing_code`, batched SQLite flushes, `Ping`/`Pong`
   silence timeouts, one-slot coalesced screen delivery, and lower-priority
-  browser frame forwarding.
+  browser frame forwarding. `src/session/input_status.rs` tracks the input results
+  and the receipt for each subscriber connection.
   `deploy/horizon-hub/` holds the loopback `horizon-hub.service` `systemd` unit,
   TLS `443` `/sync` `Caddyfile`, idempotent `install-hub.sh`, and `--dry-run`
   `provision-hetzner.sh` helper, while `scripts/qualify-sync-netem.sh` and
@@ -251,7 +252,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `horizon-sync-sub` thread with exclusive worker ownership of
   `SyncSubscriberCache`, non-blocking in-memory input staging for UI-thread
   callers, visibility-scoped subscriptions, on-demand scrollback paging, and
-  weak-referenced `SyncMirrorHandle` updates.
+  weak-referenced `SyncMirrorHandle` updates. `sync/subscriber/connection.rs` runs the
+  connected worker and checks the replies to same-store input status queries.
 - Shared domain helpers belong here when both core and UI need them.
 - If a UI feature needs to reconstruct runtime state, sync template-backed
   workspace metadata, or format panel/workspace domain labels, prefer adding a

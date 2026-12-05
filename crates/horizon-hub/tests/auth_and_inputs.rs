@@ -633,8 +633,13 @@ fn verify_dual_session_status_delivery(
         ))
         .is_none()
     );
+    let mut expired = make_input("dev-dual", 2, 1, ClientInputPayload::RawBytes(b"x".to_vec()));
+    expired.created_at_ms = 1;
+    send_payload(publisher_ws, EnvelopePayload::ClientInput(expired));
+    assert_status(publisher_ws, 2, InputOutcome::Expired);
     let mut reconnected_sub = connect_peer(hub.local_addr(), dual_tok, "dev-dual", DeviceRole::Full, "");
     assert_status(&mut reconnected_sub, 1, InputOutcome::Delivered);
+    assert_status(&mut reconnected_sub, 2, InputOutcome::Expired);
     reconnected_sub
 }
 

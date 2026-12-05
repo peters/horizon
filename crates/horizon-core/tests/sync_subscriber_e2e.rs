@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "sync_subscriber_e2e/input_status.rs"]
+mod input_status;
+
 use std::collections::HashMap;
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
@@ -61,10 +64,21 @@ impl FaultProxy {
 fn start_node(hub: &HubHandle, s: (&str, &str, &str), prompt: Option<SyncActivePrompt>) -> (SyncPublisher, Terminal) {
     let (nid, pid, boot) = s;
     let sh = format!("stty -echo; printf '{boot}\\n'; while IFS= read -r c; do eval \"$c\"; done");
+    start_node_command(hub, nid, pid, sh, None, prompt)
+}
+
+fn start_node_command(
+    hub: &HubHandle,
+    nid: &str,
+    pid: &str,
+    command: String,
+    cwd: Option<&Path>,
+    prompt: Option<SyncActivePrompt>,
+) -> (SyncPublisher, Terminal) {
     let term = Terminal::spawn(TerminalSpawnOptions {
         program: "/bin/sh".into(),
-        args: vec!["-c".into(), sh],
-        cwd: None,
+        args: vec!["-c".into(), command],
+        cwd: cwd.map(Path::to_path_buf),
         rows: 8,
         cols: 60,
         cell_width: 8,

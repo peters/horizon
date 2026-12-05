@@ -1,3 +1,5 @@
+mod connection;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::net::TcpStream;
@@ -14,7 +16,7 @@ use horizon_sync_protocol::{
     MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MAX_PENDING_INPUTS_PER_DEVICE,
     MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY,
     MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, PanelFileChunk, PanelMirrorState, PanelRef,
-    PanelSyncRequest, Ping, Pong, ProtocolValidationError, RetentionPolicy, ScrollbackPageRequest, SetSubscription,
+    PanelSyncRequest, Pong, ProtocolValidationError, RetentionPolicy, ScrollbackPageRequest, SetSubscription,
     decode_and_sanitize_envelope, is_input_expired, validate_panel_file_path, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
@@ -40,8 +42,12 @@ use crate::terminal::WeakMirrorHandle;
 type Ws = WebSocket<TcpStream>;
 type PanelKey = (String, String);
 type SubPolicy = (String, DeviceRole, RetentionPolicy);
-type SubSess = (u32, HashSet<u64>, HashMap<PanelKey, (u64, u64)>);
-type SubRun<'a> = (&'a mut Ws, &'a mut SyncSubscriberCache, &'a SharedSub, SubSess);
+type SubRun<'a> = (
+    &'a mut Ws,
+    &'a mut SyncSubscriberCache,
+    &'a SharedSub,
+    connection::Session,
+);
 const MAX_PAGE_QUEUE: usize = 64;
 
 fn now_ms() -> u64 {
@@ -564,6 +570,10 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                 match cache.apply_welcome(&welcome) {
                     Ok(changed) => {
                         let caps = &welcome.capabilities;
+                        let reconcile = known == welcome.store_id
+                            && caps
+                                .iter()
+                                .any(|c| c == horizon_sync_protocol::CAPABILITY_INPUT_STATUS_RECONCILE_V1);
                         let has_pub = caps.iter().any(|c| c == CAPABILITY_NODE_PUBLISH_GRANT_V1);
                         let has_panel_file_fetch = caps.iter().any(|c| c == CAPABILITY_PANEL_FILE_FETCH_V1);
                         let has_dev = caps.iter().any(|c| c == CAPABILITY_DEVICE_FRAMES_V1);
@@ -602,21 +612,7 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                             for h in hs.into_iter().flatten() {
                                 let _ = h.apply_mirror_state(&empty);
                             }
-                            let (mut rx, mut lp, mut sw, mut sq) =
-                                (Instant::now(), Instant::now(), Instant::now(), 0u64);
-                            let s: SubSess = (cfg.initial_catchup_lines, HashSet::new(), HashMap::new());
-                            let mut ctx: SubRun<'_> = (&mut ws, &mut cache, shared, s);
-                            while !shared.2.load(Ordering::Acquire) && rx.elapsed() < cfg.silence_timeout {
-                                let ping_ok = lp.elapsed() < cfg.ping_interval || {
-                                    (sq, lp) = (sq.saturating_add(1), Instant::now());
-                                    let mut p = Ping::default();
-                                    (p.seq, p.sent_at_ms) = (sq, now_ms());
-                                    send_payload(ctx.0, EnvelopePayload::Ping(p)).is_ok()
-                                };
-                                if !ping_ok || !flush_outbound(&mut ctx, &mut sw) || !read_inbound(&mut ctx, &mut rx) {
-                                    break;
-                                }
-                            }
+                            connection::run(&mut ws, &mut cache, shared, &cfg, reconcile);
                         }
                     }
                     Err(err) => {
@@ -695,7 +691,7 @@ fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> bool {
     let (sub_opt, br_watch_opt, dev_watch_opt, due, pages, file_req) = {
         let mut m = ctx.2.lock();
         m.panel_file.sweep_timeout(Instant::now());
-        let sub = std::mem::take(&mut m.dirty.0).then(|| build_subscription(&m, ctx.3.0));
+        let sub = std::mem::take(&mut m.dirty.0).then(|| build_subscription(&m, ctx.3.catchup_lines));
         let br_watch = std::mem::take(&mut m.dirty.2).then(|| BrowserWatch {
             targets: m.browser_watches.clone(),
         });
@@ -733,7 +729,9 @@ fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> bool {
         let Ok(replay) = r_rep else { return false };
         let _ = sync_view(ctx.1, ctx.2);
         for inp in replay {
-            if ctx.3.1.insert(inp.input_seq) && send_payload(ctx.0, EnvelopePayload::ClientInput(inp)).is_err() {
+            if ctx.3.sent_inputs.insert(inp.input_seq)
+                && send_payload(ctx.0, EnvelopePayload::ClientInput(inp)).is_err()
+            {
                 return false;
             }
         }
@@ -757,7 +755,7 @@ fn read_inbound(ctx: &mut SubRun<'_>, rx: &mut Instant) -> bool {
                     }
                     Some(EnvelopePayload::BoardSummary(b)) => apply_board_summary(ctx.1, ctx.2, &b),
                     Some(EnvelopePayload::InputAck(a)) => ctx.1.apply_input_ack(&a).is_ok() && sync_view(ctx.1, ctx.2),
-                    Some(EnvelopePayload::InputStatus(s)) => ctx.1.apply_status(&s).is_ok() && sync_view(ctx.1, ctx.2),
+                    Some(EnvelopePayload::InputStatus(s)) => connection::apply_status(ctx, &s),
                     Some(EnvelopePayload::BrowserFrame(frame)) => apply_browser_frame(ctx, &frame),
                     Some(EnvelopePayload::DeviceFrame(frame)) => apply_device_frame(ctx, &frame),
                     Some(EnvelopePayload::PanelFileChunk(chunk)) => apply_panel_file_chunk(ctx, &chunk),
@@ -814,14 +812,14 @@ fn update_panel(ctx: &mut SubRun<'_>, p: &EnvelopePayload) -> bool {
         let _ = h.apply_mirror_state(&next_state);
     }
     let Some(mut cur) = heal_cur else {
-        ctx.3.2.remove(&key);
+        ctx.3.catchup_requests.remove(&key);
         return true;
     };
     if cur.epoch == 0 || cur.acked_line_no == 0 {
-        cur.max_catchup_lines = ctx.3.0;
+        cur.max_catchup_lines = ctx.3.catchup_lines;
     }
     let mark = (cur.epoch, cur.acked_line_no);
-    ctx.3.2.insert(key, mark) == Some(mark)
+    ctx.3.catchup_requests.insert(key, mark) == Some(mark)
         || send_payload(
             ctx.0,
             EnvelopePayload::PanelSyncRequest(PanelSyncRequest { cursors: vec![cur] }),

@@ -587,7 +587,7 @@ pub(crate) fn flush_and_distribute(st: &mut HubState, now_ms: u64) -> Result {
         }
     }
     for expired in st.store.sweep_expired_inputs(now_ms)? {
-        deliver_status_to_device(st, &expired);
+        offer_status_to_device(st, &expired);
     }
     sweep_expired_panel_files(st, Instant::now());
     Ok(())
@@ -697,16 +697,11 @@ pub(crate) fn dispatch_pending_inputs_to_node(st: &mut HubState, node_id: &str, 
     }
 }
 
-pub(crate) fn deliver_status_to_device(st: &mut HubState, status: &InputStatus) {
-    let mut delivered = false;
+pub(crate) fn offer_status_to_device(st: &mut HubState, status: &InputStatus) {
     for slot in st.sessions.values_mut() {
         if slot.device_id == status.device_id && slot.node_id.is_none() {
-            slot.push_control(EnvelopePayload::InputStatus(status.clone()));
-            delivered = true;
+            slot.offer_input_status(status.input_seq);
         }
-    }
-    if delivered {
-        let _ = st.store.mark_status_delivered(&status.device_id, status.input_seq);
     }
 }
 
