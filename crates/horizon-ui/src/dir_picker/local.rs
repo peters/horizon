@@ -14,6 +14,9 @@ const ROW_HEIGHT: f32 = 34.0;
 
 pub enum DirPickerPurpose {
     WorkspaceFolder,
+    HomeWorkspace {
+        node_id: String,
+    },
     NewWorkspace {
         canvas_pos: [f32; 2],
         preset: PresetConfig,
@@ -47,13 +50,18 @@ impl DirPicker {
     }
 
     pub fn with_seed(purpose: DirPickerPurpose, path: Option<&Path>) -> Self {
-        let query = seed_query(path);
-        let rx = dir_search::spawn_lookup(query.clone());
+        let (query, search_rx) = if matches!(purpose, DirPickerPurpose::HomeWorkspace { .. }) {
+            (String::new(), None)
+        } else {
+            let query = seed_query(path);
+            let rx = dir_search::spawn_lookup(query.clone());
+            (query, Some(rx))
+        };
         Self {
             modal: PickerModalState::new(query.clone()),
             results: Vec::new(),
             selected_purpose: Some(purpose),
-            search_rx: Some(rx),
+            search_rx,
             last_query_sent: query,
             last_query_time: Instant::now(),
             initial_results_loaded: false,
@@ -61,27 +69,34 @@ impl DirPicker {
     }
 
     pub fn show(&mut self, ctx: &Context) -> DirPickerAction {
-        self.update_search();
-        let empty_state = if self.initial_results_loaded {
-            PickerEmptyState {
-                message: "No directories found",
-                color: theme::FG_DIM(),
-            }
+        let home = self.is_home_workspace();
+        let (hint, message, footer) = if home {
+            (
+                "Enter an absolute path on the home",
+                "Leave the path empty to use the home's default folder.",
+                "Create workspace",
+            )
         } else {
-            PickerEmptyState {
-                message: "Searching...",
-                color: theme::FG_DIM(),
-            }
+            self.update_search();
+            let message = if self.initial_results_loaded {
+                "No directories found"
+            } else {
+                "Searching..."
+            };
+            ("Type a path or search...", message, "Skip (use default)")
         };
         let action = self.modal.show(
             ctx,
             &PickerModalConfig {
                 id_source: "dir_picker",
                 heading: self.heading(),
-                hint_text: "Type a path or search...",
+                hint_text: hint,
                 status_text: None,
-                empty_state,
-                footer_action_label: Some("Skip (use default)"),
+                empty_state: PickerEmptyState {
+                    message,
+                    color: theme::FG_DIM(),
+                },
+                footer_action_label: Some(footer),
             },
             &self.results,
             |ui, width, index, path, is_selected| render_result_row(ui, width, index, path.as_path(), is_selected),
@@ -91,6 +106,7 @@ impl DirPicker {
             PickerModalAction::None => DirPickerAction::None,
             PickerModalAction::Cancelled => DirPickerAction::Cancelled,
             PickerModalAction::Submit => self.confirm_selection(),
+            PickerModalAction::FooterAction if home => self.confirm_selection(),
             PickerModalAction::CompleteSelection => {
                 self.complete_selection();
                 DirPickerAction::None
@@ -105,8 +121,13 @@ impl DirPicker {
         self.selected_purpose.as_ref()
     }
 
+    fn is_home_workspace(&self) -> bool {
+        matches!(self.selected_purpose, Some(DirPickerPurpose::HomeWorkspace { .. }))
+    }
+
     fn heading(&self) -> &'static str {
         match &self.selected_purpose {
+            Some(DirPickerPurpose::HomeWorkspace { .. }) => "New workspace on home",
             Some(DirPickerPurpose::WorkspaceFolder | DirPickerPurpose::NewWorkspace { .. }) => {
                 "Select workspace directory"
             }
@@ -150,6 +171,10 @@ impl DirPicker {
     }
 
     fn confirm_selection(&mut self) -> DirPickerAction {
+        if self.is_home_workspace() {
+            let query = self.modal.query().trim();
+            return self.select((!query.is_empty()).then(|| PathBuf::from(query)));
+        }
         if let Some(typed) = dir_search::resolve_query_path(self.modal.query()).filter(|path| path.is_dir()) {
             return self.select(Some(typed));
         }
@@ -275,6 +300,21 @@ mod tests {
     #[test]
     fn seed_query_is_empty_without_workspace_directory() {
         assert!(seed_query(None).is_empty());
+    }
+
+    #[test]
+    fn home_workspace_picker_accepts_a_typed_path_without_a_local_lookup() {
+        let temp = TempDir::new().unwrap();
+        let remote_only = temp.path().join("home project");
+        let mut picker = DirPicker::new(DirPickerPurpose::HomeWorkspace { node_id: "home".into() });
+        picker.modal.set_query(remote_only.to_str().unwrap());
+        assert!(picker.search_rx.is_none());
+        assert!(picker.results.is_empty());
+        let DirPickerAction::Selected(Some(path), purpose) = picker.confirm_selection() else {
+            panic!("expected a folder on the home");
+        };
+        assert_eq!(path, remote_only);
+        assert!(matches!(*purpose, DirPickerPurpose::HomeWorkspace { node_id } if node_id == "home"));
     }
 
     #[test]

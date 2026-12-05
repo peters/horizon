@@ -236,6 +236,8 @@ impl HorizonApp {
         if self.sync.board_mode.mode == next {
             return;
         }
+        self.dir_picker = None;
+        self.pending_preset_pick = None;
         self.capture_current_board_mode_view();
         let remote_target = match &next {
             BoardViewMode::Local => None,

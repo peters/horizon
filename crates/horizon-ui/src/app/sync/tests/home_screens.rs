@@ -6,8 +6,8 @@ use egui::epaint::Shape;
 use egui::{Context, Event, FullOutput, Modifiers, PointerButton, Pos2};
 use horizon_core::SyncMode;
 use horizon_core::sync::{
-    HOME_DB_FILENAME, SHORT_PAIRING_CODE_CHARS, SyncBoardAction, SyncBoardActionKind, SyncCreateWorkspaceAction,
-    SyncDeviceRole, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
+    HOME_DB_FILENAME, SHORT_PAIRING_CODE_CHARS, SyncDeviceRole, SyncInputOutcome, SyncSubscriber, SyncSubscriberAuth,
+    SyncSubscriberConfig,
 };
 
 use super::add_local_terminal;
@@ -404,19 +404,32 @@ fn pair_first_away_and_verify_h3(ctx: &Context, app: &mut HorizonApp, dir: &Path
             .board_summary()
             .is_some_and(|b| b.panels.iter().any(|p| p.name == "agent-shell"))
     });
-    away1
-        .send_board_action(
-            &home_nid,
-            SyncBoardAction {
-                action: Some(SyncBoardActionKind::CreateWorkspace(SyncCreateWorkspaceAction {
-                    name: "FromAway".into(),
-                    ..Default::default()
-                })),
-            },
-        )
-        .expect("send board action");
+    let (_away_dir, mut away) = test_app();
+    away.template_config.sync.set_device_role(SyncDeviceRole::Full);
+    away.sync.pub_sub.1 = Some(away1);
+    away.switch_board_view_mode(
+        ctx,
+        super::super::board_mode::BoardViewMode::RemoteNode(home_nid.clone()),
+    );
+    let folder = dir.join("From Away");
+    std::fs::create_dir(&folder).expect("fixture folder");
+    away.create_workspace_on_home(&home_nid, Some(&folder));
     wait_app_cond(ctx, app, "home executes inbound CreateWorkspace", |a| {
-        a.board.workspaces.iter().any(|w| w.name == "FromAway")
+        a.board
+            .workspaces
+            .iter()
+            .any(|w| w.name == "From Away" && w.cwd.as_deref() == Some(&folder))
+    });
+    away.create_workspace_on_home(&home_nid, Some(&dir.join("Missing")));
+    let away1 = away.sync.pub_sub.1.take().expect("away subscriber");
+    wait_app_cond(ctx, app, "invalid folder uses the default and reports why", |a| {
+        a.board
+            .workspaces
+            .iter()
+            .any(|w| w.name == "Missing" && w.cwd.is_none())
+            && away1.input_records().iter().any(|r| {
+                r.outcome == Some(SyncInputOutcome::Delivered) && r.detail.contains("home path does not exist")
+            })
     });
     away1
 }
