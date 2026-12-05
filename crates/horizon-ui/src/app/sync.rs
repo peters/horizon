@@ -138,6 +138,11 @@ impl SyncController {
         self.home_fit_leases.contains_key(&panel_id)
     }
 
+    #[cfg(test)]
+    pub(in crate::app) fn set_test_subscriber(&mut self, sub: SyncSubscriber) {
+        self.pub_sub.1 = Some(sub);
+    }
+
     pub(in crate::app) fn remote_machines(&self, local_nid: &str) -> Vec<SyncMachineSummary> {
         let Some(summary) = &self.cached_summary else {
             return Vec::new();

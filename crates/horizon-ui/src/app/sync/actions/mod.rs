@@ -71,7 +71,7 @@ impl HorizonApp {
     }
 
     /// Execute one validated inbound [`SyncBoardAction`] on the home workstation's [`horizon_core::Board`].
-    pub(super) fn execute_inbound_board_action(
+    pub(in crate::app) fn execute_inbound_board_action(
         &mut self,
         ctx: &Context,
         device_id: &str,

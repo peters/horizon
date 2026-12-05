@@ -236,7 +236,13 @@ fn update_existing_panel(
 }
 
 impl SyncController {
-    pub(super) fn reconcile(&mut self, cfg: &Config, sum: &SyncBoardSummary, b: &mut Board, w: &OutputWake) -> bool {
+    pub(in crate::app) fn reconcile(
+        &mut self,
+        cfg: &Config,
+        sum: &SyncBoardSummary,
+        b: &mut Board,
+        w: &OutputWake,
+    ) -> bool {
         if self.pub_sub.1.is_none() {
             return false;
         }

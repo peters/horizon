@@ -547,12 +547,19 @@ impl HorizonApp {
         browser_events: &[egui::Event],
         scope: PanelRenderScope,
     ) -> bool {
-        self.clear_inactive_arranged_panel_drag(ctx, panel_id);
+        let released_arranged_preview = self.clear_inactive_arranged_panel_drag(ctx, panel_id);
         let Some(snapshot) = self.panel_snapshot(panel_id, canvas_rect) else {
             return false;
         };
         let outcome = self.show_panel_area(ctx, canvas_rect, panel_id, &snapshot, browser_events, scope);
-        self.apply_panel_outcome(ctx, panel_id, &snapshot, &outcome, workspace_collision_ids)
+        self.apply_panel_outcome(
+            ctx,
+            panel_id,
+            &snapshot,
+            &outcome,
+            workspace_collision_ids,
+            released_arranged_preview,
+        )
     }
 
     #[profiling::function]

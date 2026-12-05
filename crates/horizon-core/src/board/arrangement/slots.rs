@@ -59,29 +59,51 @@ impl Board {
         size
     }
 
-    /// Reorder an arranged workspace by moving the slot that holds `source` onto the slot
-    /// under `point`. Returns whether the order changed.
-    pub(crate) fn swap_slot_at(&mut self, workspace: WorkspaceId, source: Slot, point: [f32; 2]) -> bool {
+    /// Resolve the `(layout, slots, from, to)` for moving `source` onto the slot under `point`.
+    fn slot_move_indices(
+        &self,
+        workspace: WorkspaceId,
+        source: Slot,
+        point: [f32; 2],
+    ) -> Option<(WorkspaceLayout, Vec<Slot>, usize, usize)> {
         if !point[0].is_finite() || !point[1].is_finite() {
-            return false;
+            return None;
         }
-        let Some(layout) = self.workspace_layout_value(workspace) else {
-            return false;
-        };
+        let layout = self.workspace_layout_value(workspace)?;
         let slots = self.arranged_slots(workspace);
-        let Some(from) = slots.iter().position(|slot| *slot == source) else {
-            return false;
-        };
-        let Some(to) = slots.iter().enumerate().position(|(index, slot)| {
+        let from = slots.iter().position(|slot| *slot == source)?;
+        let to = slots.iter().enumerate().position(|(index, slot)| {
             index != from
                 && self
                     .slot_rect(*slot)
                     .is_some_and(|(position, size)| point_in_panel(point, position, size))
-        }) else {
+        })?;
+        Some((layout, slots, from, to))
+    }
+
+    /// Reorder an arranged workspace by swapping the slot that holds `source` with the slot
+    /// under `point`. Returns whether the order changed.
+    pub(crate) fn swap_slot_at(&mut self, workspace: WorkspaceId, source: Slot, point: [f32; 2]) -> bool {
+        let Some((layout, mut order, from, to)) = self.slot_move_indices(workspace, source, point) else {
             return false;
         };
-        let mut order = slots;
         order.swap(from, to);
+        if !self.write_slot_order(workspace, &order) {
+            return false;
+        }
+        self.apply_workspace_layout(workspace, layout);
+        true
+    }
+
+    /// Reorder an arranged workspace by moving the slot that holds `source` to the slot
+    /// under `point`, shifting intermediate slots by one to match a local multi-slot drag.
+    /// Returns whether the order changed.
+    pub(crate) fn move_slot_at(&mut self, workspace: WorkspaceId, source: Slot, point: [f32; 2]) -> bool {
+        let Some((layout, mut order, from, to)) = self.slot_move_indices(workspace, source, point) else {
+            return false;
+        };
+        let moved = order.remove(from);
+        order.insert(to, moved);
         if !self.write_slot_order(workspace, &order) {
             return false;
         }

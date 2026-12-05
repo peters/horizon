@@ -279,7 +279,7 @@ impl Board {
                     .and_then(|ws_id| self.workspace_layout_value(ws_id))
                     .is_some();
                 if is_arranged {
-                    let _ = self.reorder_arranged_slot(panel_id, pos);
+                    let _ = self.move_arranged_slot(panel_id, pos);
                 } else {
                     let _ = self.move_panel(panel_id, pos);
                 }

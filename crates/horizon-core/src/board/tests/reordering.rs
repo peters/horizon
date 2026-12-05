@@ -182,12 +182,81 @@ fn remote_move_panel_inside_arranged_workspace_swaps_slots_and_keeps_preset() {
     assert_eq!(board.workspace_layout_value(workspace_id), Some(WorkspaceLayout::Rows));
     assert_eq!(
         board.workspace(workspace_id).expect("ws").panels,
-        [panel_ids[2], panel_ids[1], panel_ids[0]]
+        [panel_ids[1], panel_ids[2], panel_ids[0]]
     );
 
     // Dropping on empty space does not clear the preset.
     assert!(board.apply_remote_move_panel(panel_ids[0], None, Some([50_000.0, 50_000.0]), None));
     assert_eq!(board.workspace_layout_value(workspace_id), Some(WorkspaceLayout::Rows));
+}
+
+#[test]
+fn remote_multi_slot_move_matches_local_drag_order() {
+    for layout in [WorkspaceLayout::Rows, WorkspaceLayout::Columns] {
+        // Forward two-slot drag: [A, B, C] -> drag A across B onto C -> [B, C, A].
+        let (mut local_board, local_ws, local_ids) = arranged_board(layout, 3);
+        let middle_pos = local_board.panel(local_ids[1]).expect("B").layout.position;
+        let last_pos = local_board.panel(local_ids[2]).expect("C").layout.position;
+        assert!(local_board.reorder_arranged_slot(local_ids[0], middle_pos));
+        assert!(local_board.reorder_arranged_slot(local_ids[0], last_pos));
+        let local_order: Vec<usize> = local_board
+            .workspace(local_ws)
+            .expect("local ws")
+            .panels
+            .iter()
+            .map(|id| local_ids.iter().position(|orig| orig == id).expect("index"))
+            .collect();
+
+        let (mut remote_board, remote_ws, remote_ids) = arranged_board(layout, 3);
+        let remote_last_pos = remote_board.panel(remote_ids[2]).expect("C").layout.position;
+        assert!(remote_board.apply_remote_move_panel(remote_ids[0], None, Some(remote_last_pos), None));
+        let remote_order: Vec<usize> = remote_board
+            .workspace(remote_ws)
+            .expect("remote ws")
+            .panels
+            .iter()
+            .map(|id| remote_ids.iter().position(|orig| orig == id).expect("index"))
+            .collect();
+
+        assert_eq!(
+            remote_order, local_order,
+            "{layout:?} forward two-slot drag must match local drag"
+        );
+        assert_eq!(remote_order, vec![1, 2, 0]);
+        assert_eq!(remote_board.workspace_layout_value(remote_ws), Some(layout));
+
+        // Backward two-slot drag: [A, B, C] -> drag C across B onto A -> [C, A, B].
+        let (mut local_back, local_back_ws, local_back_ids) = arranged_board(layout, 3);
+        let mid_back_pos = local_back.panel(local_back_ids[1]).expect("B").layout.position;
+        let first_back_pos = local_back.panel(local_back_ids[0]).expect("A").layout.position;
+        assert!(local_back.reorder_arranged_slot(local_back_ids[2], mid_back_pos));
+        assert!(local_back.reorder_arranged_slot(local_back_ids[2], first_back_pos));
+        let local_back_order: Vec<usize> = local_back
+            .workspace(local_back_ws)
+            .expect("local ws")
+            .panels
+            .iter()
+            .map(|id| local_back_ids.iter().position(|orig| orig == id).expect("index"))
+            .collect();
+
+        let (mut remote_back, remote_back_ws, remote_back_ids) = arranged_board(layout, 3);
+        let remote_first_pos = remote_back.panel(remote_back_ids[0]).expect("A").layout.position;
+        assert!(remote_back.apply_remote_move_panel(remote_back_ids[2], None, Some(remote_first_pos), None));
+        let remote_back_order: Vec<usize> = remote_back
+            .workspace(remote_back_ws)
+            .expect("remote ws")
+            .panels
+            .iter()
+            .map(|id| remote_back_ids.iter().position(|orig| orig == id).expect("index"))
+            .collect();
+
+        assert_eq!(
+            remote_back_order, local_back_order,
+            "{layout:?} backward two-slot drag must match local drag"
+        );
+        assert_eq!(remote_back_order, vec![2, 0, 1]);
+        assert_eq!(remote_back.workspace_layout_value(remote_back_ws), Some(layout));
+    }
 }
 
 #[test]
