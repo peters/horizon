@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-ui/src/app/sync/catalog.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -32,10 +32,10 @@ input.
   keepalive (`15` s idle, `5` s interval).
 - **Terminal grids act as the outbox with bounded SGR export off the UI thread.**
   `SyncTerminalHandle` and `GridScrollTracker` read `alacritty_terminal::Term`
-  only on the `horizon-sync-pub` worker thread. `format_grid_row` drops hidden,
-  control, and non-SGR escape state, bounds combining marks to
+  only on the `horizon-sync-pub` worker thread. `format_grid_row` exports visible
+  text and its SGR attributes. It bounds combining marks to
   `MAX_COMBINING_CHARS_PER_CELL` (`4`), caps each line at `MAX_SYNC_LINE_BYTES`
-  (`4_096`) ending with `\x1b[0m`, and caps each step to
+  (`4_096`), resets active SGR attributes at the row end and caps each step to
   `MAX_EXPORT_BATCHES_PER_STEP` (`4`) batches of `MAX_BATCH_LINES` (`512`) and
   `MAX_BATCH_ANSI_BYTES` (`262_144`). Grid resizes, history clears, catalog
   re-entries, and process restarts rebase `epoch` above hub-reported watermarks
@@ -44,6 +44,12 @@ input.
   sessions skip history backlog polling until returning to the primary screen, and
   `Welcome.store_id` changes reset cached hub watermarks so full state republishes
   to a new store.
+- **The home constructs OSC 8 links from cells in its terminal grid.** The
+  URI in a cell comes from untrusted terminal output. The exporter removes
+  control characters and requires an absolute URI of at most 2,048 input bytes.
+  It omits targets from concealed cells. It reserves space for text and SGR
+  before it adds links. It closes each link before a style reset or the row end.
+  The terminal supplies neither the OSC parameters nor the sequence delimiters.
 - **Browser frame export runs strictly off the UI thread and strictly on demand.**
   `BrowserFrameExporter` reads `FrameSlot` only on the `horizon-sync-pub` worker
   thread while `BrowserWatchDemand.active_watchers > 0`, performing zero captures

@@ -174,6 +174,41 @@ fn forward_compatibility_preserves_summary_with_unknown_fields_and_enums() {
 }
 
 #[test]
+fn sync_osc8_wire_lines_keep_only_complete_bounded_uri_sequences() {
+    use horizon_sync_protocol::osc8::{CLOSE, MAX_URI_BYTES, PREFIX, ST};
+
+    let clean = |uri: &str| sanitize_ansi_sgr_line(&format!("{PREFIX}{uri}{ST}Label{CLOSE}."));
+    let prefix = "https://example.com/";
+    let uri = format!("{prefix}{}", "é".repeat((MAX_URI_BYTES - prefix.len()) / 2));
+    assert_eq!(uri.len(), MAX_URI_BYTES);
+    assert_eq!(clean(&uri), format!("{PREFIX}{uri}{ST}Label{CLOSE}."));
+    assert_eq!(clean(&format!("{uri}x")), "Label.");
+    assert_eq!(
+        clean("https://exa\rmple.com/\x1bdoc\u{85}\u{7f}"),
+        clean("https://example.com/doc")
+    );
+    assert_eq!(clean("-option"), "Label.");
+    assert_eq!(sanitize_ansi_sgr_line(&format!("plain{PREFIX}{uri}")), "plain");
+    let with_id = format!("\x1b]8;id=outside;{uri}{ST}text{CLOSE}");
+    assert_eq!(sanitize_ansi_sgr_line(&with_id), "text");
+}
+
+#[test]
+fn sync_osc8_wire_truncation_closes_the_link_before_the_sgr_reset() {
+    use horizon_sync_protocol::osc8::{CLOSE, PREFIX, ST};
+
+    let open = format!("{PREFIX}https://example.com/doc{ST}");
+    let line = sanitize_ansi_sgr_line(&format!("\x1b[1m{open}{}", "é".repeat(MAX_SYNC_LINE_BYTES)));
+    assert!(line.starts_with(&format!("\x1b[1m{open}é")));
+    assert!(line.ends_with(&format!("{CLOSE}\x1b[0m")));
+    assert!(line.len() <= MAX_SYNC_LINE_BYTES);
+    assert_eq!(sanitize_ansi_sgr_line(&line), line);
+
+    let invalid = format!("{open}A{PREFIX}-invalid{ST}B{CLOSE}");
+    assert_eq!(sanitize_ansi_sgr_line(&invalid), format!("{open}A{CLOSE}B"));
+}
+
+#[test]
 fn sanitization_bounds_roles_and_outbox_hold() {
     let hostile = "\x1b(B\x1b[1;38:2:255:128:0mOK\x1bé\x1b[?\x1b]52;c;cHduZWR=\x07\u{9d}52;c;cHdu\u{9c}\x1b[6n\x00";
     assert_eq!(sanitize_ansi_sgr_line(hostile), "\x1b[1;38:2:255:128:0mOKé\x1b[0m");

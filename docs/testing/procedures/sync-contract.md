@@ -75,6 +75,7 @@ The rig has three parts:
    for c in 41 42 43 44 45 46; do printf '\e[%sm b%s \e[0m' $c $c; done; printf '\n'
    printf '\e[38;5;208m256-orange\e[0m \e[38;2;255;105;180mtruecolor-pink\e[0m \e[48;2;0;80;160mtruebg\e[0m\n'
    printf 'unicode: æøå ÆØÅ → ✓ │┌─┐└┘ 日本語 한글 end\n'
+   printf 'For details, see \033]8;;https://example.com/\033\\\033[4mExample guide\033[0m\033]8;;\033\\ today.\n'
    printf 'WIDE:%s:END\n' "$(printf '0123456789%.0s' $(seq 1 14))"
    printf '\e]0;rig-title-colors\a'
    printf 'LASTROW cursor-here>'
@@ -249,17 +250,25 @@ pointer near the target, move it with `mousemove_relative`, then click.
 
    Result: The mirror shows `SCROLL-DONE`, which is the newest row.
 
-### 6.4 `RIG-04` — Attributes, colors, Unicode and title
+### 6.4 `RIG-04` Attributes, colors, Unicode, title and hyperlinks
 
 1. Compare the `colors` panel of the two candidates.
 
    Result: Bold, italic, underline, reverse, strike and dim agree. The 16
    colors, the 256-color text, the true-color text and the true-color background
-   agree. The `unicode:` row agrees.
+   agree. The Unicode text and the box drawing agree.
 
 2. Compare the row of the `colors` panel in the two sidebars.
 
    Result: The two rows show `colors — rig-title-colors`.
+
+3. On the away device, click **Example guide** with no modifier key.
+
+   Result: The default handler on the away device opens `https://example.com/`.
+
+4. Click the word **today** in the same row.
+
+   Result: The handler receives no new URI.
 
 ### 6.5 `RIG-05` — Live output
 

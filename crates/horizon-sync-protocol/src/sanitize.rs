@@ -11,6 +11,7 @@ use crate::device::{
     sanitize_device_action, sanitize_device_frame, sanitize_device_frame_ack, sanitize_device_panel_meta,
     sanitize_device_watch, sanitize_device_watch_demand,
 };
+use crate::osc8;
 use crate::panel_file::{sanitize_panel_file_chunk, sanitize_panel_file_chunk_ack, sanitize_panel_file_request};
 use crate::{
     Attention, BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello, InputOutcome,
@@ -90,18 +91,29 @@ pub fn sanitize_path_display(raw: &str) -> String {
 }
 
 /// Strip OSC 52, OSC titles, DSR queries, cursor/mode mutations, and C0/C1 controls while
-/// preserving printable Unicode text, tabs, and bounded SGR sequences (`\x1b[...m`).
+/// preserving printable Unicode text, tabs, bounded SGR sequences and bounded OSC 8 hyperlinks.
 #[must_use]
 pub fn sanitize_ansi_sgr_line(raw: &str) -> String {
     let (budget, bytes) = (MAX_SYNC_LINE_BYTES.saturating_sub(SGR_RESET.len()), raw.as_bytes());
     let mut out = String::with_capacity(bytes.len().min(MAX_SYNC_LINE_BYTES));
     let (mut saw_sgr, mut idx) = (false, 0usize);
+    let mut link_open = false;
     while idx < bytes.len() {
+        let text_budget = if link_open { budget - osc8::CLOSE.len() } else { budget };
         if bytes[idx] == 0x1b {
             let Some(&next) = bytes.get(idx + 1) else { break };
             idx = match next {
-                b'[' => handle_esc_csi(bytes, idx, budget, &mut out, &mut saw_sgr),
-                b']' | b'P' | b'_' | b'^' | b'X' => skip_control_string(bytes, idx + 2),
+                b'[' => handle_esc_csi(bytes, idx, text_budget, &mut out, &mut saw_sgr),
+                b']' => {
+                    let end = skip_control_string(bytes, idx + 2);
+                    if let Some(osc) = raw.get(idx..end)
+                        && osc.starts_with("\x1b]8;")
+                    {
+                        link_open = replace_osc8(&mut out, osc, link_open, budget);
+                    }
+                    end
+                }
+                b'P' | b'_' | b'^' | b'X' => skip_control_string(bytes, idx + 2),
                 0x20..=0x2f => skip_seq_tail(bytes, idx + 2, 0x2f, 0x30),
                 0x30..=0x7e => idx + 2,
                 _ => idx + 1,
@@ -117,7 +129,7 @@ pub fn sanitize_ansi_sgr_line(raw: &str) -> String {
             '\u{9b}' => idx = skip_seq_tail(bytes, idx + ch_len, 0x3f, 0x40),
             '\u{90}' | '\u{98}' | '\u{9d}' | '\u{9e}' | '\u{9f}' => idx = skip_control_string(bytes, idx + ch_len),
             _ if ch == '\t' || !ch.is_control() => {
-                if out.len() + ch_len > budget {
+                if out.len() + ch_len > text_budget {
                     break;
                 }
                 out.push(ch);
@@ -126,10 +138,33 @@ pub fn sanitize_ansi_sgr_line(raw: &str) -> String {
             _ => idx += ch_len,
         }
     }
+    if link_open {
+        out.push_str(osc8::CLOSE);
+    }
     if saw_sgr && !out.ends_with(SGR_RESET) {
         out.push_str(SGR_RESET);
     }
     out
+}
+
+fn replace_osc8(out: &mut String, osc: &str, was_open: bool, budget: usize) -> bool {
+    if was_open {
+        out.push_str(osc8::CLOSE);
+    }
+    let Some(uri) = osc
+        .strip_prefix(osc8::PREFIX)
+        .and_then(|s| s.strip_suffix(osc8::ST))
+        .and_then(osc8::sanitize_uri)
+    else {
+        return false;
+    };
+    if out.len() + osc8::PREFIX.len() + uri.len() + osc8::ST.len() + osc8::CLOSE.len() > budget {
+        return false;
+    }
+    out.push_str(osc8::PREFIX);
+    out.push_str(&uri);
+    out.push_str(osc8::ST);
+    true
 }
 
 fn handle_esc_csi(bytes: &[u8], esc_idx: usize, budget: usize, out: &mut String, saw_sgr: &mut bool) -> usize {

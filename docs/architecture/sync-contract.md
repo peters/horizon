@@ -51,6 +51,7 @@ work in progress.
 The statuses below are from `main` at `dc43eca8d` and this change, 2026-12-05.
 The workspace folder check for `SYNC-26` uses the candidate based on
 `e35ab3b72`. The checks for `SYNC-68` use the candidate based on `a779fa83b`.
+The OSC 8 check for `SYNC-12` uses the candidate based on `1719a575b`.
 
 ## Check values
 
@@ -89,7 +90,7 @@ The workspace folder check for `SYNC-26` uses the candidate based on
 |---|---|---|---|
 | SYNC-10 | A mirror panel shows the full source screen. No column and no row is out of view. | `RIG-03` | Pass |
 | SYNC-11 | The newest row of the source screen is in view. | `RIG-03` | Pass |
-| SYNC-12 | Text attributes and colors agree with the source: SGR attributes, 16 colors, 256 colors and true color. | `RIG-04` | Pass |
+| SYNC-12 | SGR attributes, 16 colors, 256 colors and true color agree with the source. A click on an exported OSC 8 label opens its URI on the away device. | `RIG-04` | Pass |
 | SYNC-13 | Unicode text and box drawing agree with the source. | `RIG-04` | Pass |
 | SYNC-14 | The panel name and the terminal title agree with the source. | `RIG-04` | Pass |
 | SYNC-15 | Output of the source shows on the mirror in less than two seconds on a good network. | `RIG-05` | Pass |

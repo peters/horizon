@@ -76,11 +76,15 @@ input.
   Unknown `PanelKind`, `Attention`, `DeviceRole`,
   `InputOutcome`, `PanelFileOutcome`, and `WorkspaceLayoutPreset` numbers map
   to `Unspecified`.
-- **Terminal lines keep only printable text, tabs, and SGR attributes.**
+- **Terminal lines keep printable text, tabs, SGR attributes and bounded OSC 8 links.**
   `sanitize_ansi_sgr_line` removes OSC 52 clipboard writes, OSC title changes,
   aborted CSI sequences, C0/C1 control strings, DSR queries, and cursor or mode
   changes. Each line caps at `MAX_SYNC_LINE_BYTES` (`4_096`) and adds `\x1b[0m`
   when an SGR attribute stays open.
+  The sanitizer accepts OSC 8 with empty parameters and the seven-bit string
+  terminator. It removes control characters from the URI. It drops a target
+  that exceeds 2,048 input bytes or lacks a valid URI scheme. Each line ends
+  with the link closed, including a line that reaches the byte limit.
 
 ## Untrusted: peer roles, client inputs, and mirror convergence
 
