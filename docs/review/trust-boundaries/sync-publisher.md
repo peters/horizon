@@ -161,8 +161,10 @@ files of the person can write text before it.
   through the interactive shell of the person, as an agent panel does, so it
   can do only what an agent panel can do.
 - **The reads are bounded and off the UI thread.** A worker thread runs one
-  command at a time with a closed standard input, kills it after 20 seconds and
-  drops output above 4 MiB. The publisher reads only the newest snapshot.
+  command at a time in its own pseudo-terminal, so the interactive shell never
+  takes the terminal of `horizon home run`. The command writes to a private
+  temporary file. The worker stops the command after 20 seconds and drops
+  output above 4 MiB. The publisher reads only the newest snapshot.
 - **The parsers drop what they do not know.** The Codex parser reads the first
   JSON value and keeps only listed models. The Agy parser reads only lines with
   a tab. Each model ID and effort must pass `is_valid_agent_model_id` and

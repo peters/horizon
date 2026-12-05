@@ -1,11 +1,10 @@
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read as _};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use crate::process::collect_bounded_child;
 use crate::sync::SyncError;
 
 pub const MAX_TAILSCALE_STATUS_BYTES: usize = 16 * 1_048_576;
@@ -129,7 +128,7 @@ fn run_bounded_candidates(candidates: &[&str], args: &[&str], max_bytes: usize, 
             .stderr(Stdio::null())
             .spawn()
         {
-            Ok(child) => return collect_bounded_child(child, max_bytes, timeout, "tailscale-stdout"),
+            Ok(child) => return collect_bounded_child(child, max_bytes, timeout),
             Err(err) if err.kind() == ErrorKind::NotFound => {}
             Err(err) => {
                 tracing::debug!("{program} spawn failed: {err}");
@@ -138,6 +137,54 @@ fn run_bounded_candidates(candidates: &[&str], args: &[&str], max_bytes: usize, 
         }
     }
     None
+}
+
+fn collect_bounded_child(mut child: Child, max_bytes: usize, timeout: Duration) -> Option<Vec<u8>> {
+    let Some(stdout) = child.stdout.take() else {
+        let _ = (child.kill(), child.wait());
+        return None;
+    };
+    let cap = u64::try_from(max_bytes).unwrap_or(u64::MAX).saturating_add(1);
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    if std::thread::Builder::new()
+        .name("tailscale-stdout".into())
+        .spawn(move || {
+            let mut buf = Vec::new();
+            let _ = tx.send(stdout.take(cap).read_to_end(&mut buf).map(|_| buf));
+        })
+        .is_err()
+    {
+        let _ = (child.kill(), child.wait());
+        return None;
+    }
+    let (mut captured, deadline) = (None, Instant::now() + timeout);
+    let status = loop {
+        if captured.is_none()
+            && let Ok(res) = rx.try_recv()
+        {
+            if res.as_ref().is_ok_and(|b| b.len() > max_bytes) {
+                let _ = (child.kill(), child.wait());
+                return None;
+            }
+            captured = Some(res);
+        }
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) | Err(_) => {
+                let _ = (child.kill(), child.wait());
+                return None;
+            }
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    let rem = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(25));
+    let bytes = captured.or_else(|| rx.recv_timeout(rem).ok())?.ok()?;
+    (bytes.len() <= max_bytes).then_some(bytes)
 }
 
 #[derive(Debug, Default, Deserialize)]

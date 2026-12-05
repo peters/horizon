@@ -3,7 +3,8 @@
 //! A home publishes a catalog only for the agent kinds whose model change it supports, so an away device never
 //! offers a choice that the home cannot carry out. A failed or missing command publishes no catalog for that kind.
 
-use std::process::{Command, Stdio};
+use std::collections::HashMap;
+use std::io::Read as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -14,14 +15,14 @@ use horizon_sync_protocol::{
 };
 use serde::Deserialize;
 
-use crate::process::collect_bounded_child;
-
 /// Agent kinds whose model and effort a home can change for an away device.
 pub const MODEL_SWITCH_KINDS: [SyncPanelKind; 3] = [SyncPanelKind::Claude, SyncPanelKind::Codex, SyncPanelKind::Agy];
 
 const REFRESH_EVERY: Duration = Duration::from_hours(6);
 const RETRY_AFTER_FAILURE: Duration = Duration::from_mins(10);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
+const COMMAND_POLL: Duration = Duration::from_millis(20);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
 const MAX_COMMAND_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 const EFFORT_ORDER: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "ultra"];
 const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -115,16 +116,47 @@ fn read_models(kind: SyncPanelKind) -> Option<Vec<AgentModelOption>> {
 }
 
 /// Run an agent command through the person's interactive shell, the same way that an agent panel starts, so that
-/// the command finds the agent on the `PATH` of the panels.
+/// the command finds the agent on the `PATH` of the panels. The shell gets its own pseudo-terminal: an interactive
+/// shell takes the controlling terminal that it starts on, and the terminal of `horizon home run` must stay with
+/// Horizon. The command writes to a private temporary file, so terminal output never mixes into the catalog.
 fn run_agent_command(command: &str) -> Option<Vec<u8>> {
-    let child = Command::new(crate::panel::default_shell())
-        .args(["-ic", &format!("exec {command}")])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+    let output = tempfile::NamedTempFile::new().ok()?;
+    let script = format!("exec {command} > {}", shell_quote(output.path().to_str()?));
+    let mut shell = crate::Terminal::spawn(crate::terminal::TerminalSpawnOptions {
+        program: crate::panel::default_shell(),
+        args: vec!["-ic".into(), script],
+        cwd: None,
+        rows: 24,
+        cols: 80,
+        cell_width: 8,
+        cell_height: 16,
+        scrollback_limit: 0,
+        window_id: 0,
+        replay_bytes: Vec::new(),
+        env: HashMap::new(),
+        kitty_keyboard: false,
+    })
+    .ok()?;
+    let deadline = Instant::now() + COMMAND_TIMEOUT;
+    while !shell.child_exited() && Instant::now() < deadline {
+        shell.process_events();
+        std::thread::sleep(COMMAND_POLL);
+    }
+    let success = shell.child_exit_status().is_some_and(|status| status.success());
+    if !shell.shutdown_with_timeout(SHUTDOWN_TIMEOUT) || !success {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    output
+        .as_file()
+        .take(MAX_COMMAND_OUTPUT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
         .ok()?;
-    collect_bounded_child(child, MAX_COMMAND_OUTPUT_BYTES, COMMAND_TIMEOUT, "agent-models-stdout")
+    (bytes.len() <= MAX_COMMAND_OUTPUT_BYTES).then_some(bytes)
+}
+
+fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 fn claude_models() -> Vec<AgentModelOption> {

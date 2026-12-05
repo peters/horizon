@@ -179,7 +179,7 @@ away device can show a model list at once, without a read of the agent's
 screen. The home publishes a catalog only for an agent kind whose model change
 the home supports: Claude Code, Codex and Agy. A worker thread runs the
 agent's own command through the interactive shell of the person, as an agent
-panel does: `codex debug models` and `agy models`. Claude Code has no list
+panel does, in a private pseudo-terminal: `codex debug models` and `agy models`. Claude Code has no list
 command, so the home publishes its fixed model names (`opus`, `fable`,
 `sonnet`, `haiku`) when `claude --version` succeeds. The worker reads the
 lists when the home starts and then every six hours, or after ten minutes
