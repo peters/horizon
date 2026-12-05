@@ -1,3 +1,5 @@
+mod input_status;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::net::{Shutdown, TcpStream};
@@ -7,10 +9,11 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
-    CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
-    CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION,
-    PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope,
-    Welcome, decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
+    CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
+    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole, EnvelopePayload, Hello, InputAck,
+    MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest,
+    Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame,
+    encode_envelope,
 };
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Message, WebSocket};
@@ -31,7 +34,7 @@ use crate::panel_file::{
 };
 use crate::server::{
     HubState, SharedHub, apply_panel_sync_request, apply_subscription, broadcast_board_summary,
-    deliver_status_to_device, dispatch_pending_inputs_to_node, flush_and_distribute, refresh_panel_heads,
+    dispatch_pending_inputs_to_node, flush_and_distribute, offer_status_to_device, refresh_panel_heads,
     stage_line_batch, stage_screen_snapshot,
 };
 use crate::{DeviceInfo, Result, unix_now_ms, ws_transport_config};
@@ -53,6 +56,7 @@ pub(crate) struct SessionSlot {
     pub(crate) cursors: HashMap<(String, String), PanelSyncCursor>,
     pub(crate) dispatched_inputs: HashSet<(String, u64)>,
     pub(crate) control_queue: VecDeque<SyncEnvelope>,
+    input_status: input_status::InputStatusDelivery,
     pub(crate) coalesced_screens: HashMap<(String, String), ScreenSnapshot>,
     pub(crate) browser: BrowserSlotState,
     pub(crate) device: DeviceSlotState,
@@ -76,6 +80,7 @@ impl SessionSlot {
             cursors: HashMap::new(),
             dispatched_inputs: HashSet::new(),
             control_queue: VecDeque::new(),
+            input_status: input_status::InputStatusDelivery::default(),
             coalesced_screens: HashMap::new(),
             browser: BrowserSlotState::default(),
             device: DeviceSlotState::default(),
@@ -87,6 +92,10 @@ impl SessionSlot {
         if self.control_queue.len() < MAX_CONTROL_QUEUE {
             self.control_queue.push_back(env_of(payload));
         }
+    }
+
+    pub(crate) fn offer_input_status(&mut self, seq: u64) {
+        self.input_status.offer(seq);
     }
 }
 
@@ -231,7 +240,12 @@ fn register_session(
     if dev.role == DeviceRole::Full && !dev.node_id.is_empty() {
         caps.push(CAPABILITY_NODE_PUBLISH_GRANT_V1.into());
     }
-    let peer_caps: HashSet<String> = hello.capabilities.iter().cloned().collect();
+    let mut peer_caps: HashSet<String> = hello.capabilities.iter().cloned().collect();
+    if node_opt.is_some() || hello.known_store_id != st.store.store_id() {
+        peer_caps.remove(CAPABILITY_INPUT_STATUS_RECONCILE_V1);
+    } else if peer_caps.contains(CAPABILITY_INPUT_STATUS_RECONCILE_V1) {
+        caps.push(CAPABILITY_INPUT_STATUS_RECONCILE_V1.into());
+    }
     if peer_caps.contains(CAPABILITY_PANEL_FILE_TRANSFER_V1) {
         caps.push(CAPABILITY_PANEL_FILE_TRANSFER_V1.into());
     }
@@ -245,14 +259,7 @@ fn register_session(
         acked_input_seq: acked_seq,
     }));
     if node_opt.is_none() {
-        for status in st
-            .store
-            .undelivered_statuses_for_device(&dev.device_id)
-            .unwrap_or_default()
-        {
-            let _ = st.store.mark_status_delivered(&dev.device_id, status.input_seq);
-            slot.push_control(EnvelopePayload::InputStatus(status));
-        }
+        slot.offer_input_status(1);
     }
     if let Some(nid) = &node_opt
         && let Ok(cursors) = st.store.panel_watermarks_for_node(nid)
@@ -297,8 +304,12 @@ impl ConnCtx<'_> {
                     break;
                 }
             }
-            for env in collect_outbound_step(self.shared, self.conn_id) {
-                if encode_envelope(&env).is_ok_and(|b| self.ws.send(Message::Binary(b.into())).is_err()) {
+            let Ok(out) = collect_outbound_step(self.shared, self.conn_id) else {
+                break;
+            };
+            for env in out {
+                let Ok(bytes) = encode_envelope(&env) else { return };
+                if self.ws.send(Message::Binary(bytes.into())).is_err() {
                     return;
                 }
             }
@@ -346,12 +357,12 @@ pub(crate) fn ensure_cursor<'a>(
     })
 }
 
-fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Vec<SyncEnvelope> {
+fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Result<Vec<SyncEnvelope>> {
     let mut st = shared.lock();
     let mut out = Vec::new();
     let st = &mut *st;
     let Some(slot) = st.sessions.get_mut(&conn_id) else {
-        return out;
+        return Ok(out);
     };
     for _ in 0..8 {
         let Some(env) = slot.control_queue.pop_front() else {
@@ -361,6 +372,13 @@ fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Vec<SyncEnvel
             out.push(env);
         }
     }
+    slot.input_status.collect(
+        &st.store,
+        &slot.device_id,
+        MAX_CONTROL_QUEUE - slot.control_queue.len(),
+        st.config.silence_timeout,
+        &mut out,
+    )?;
     let visible: Vec<(String, String)> = slot.visible_panels.iter().cloned().collect();
     for key in &visible {
         if let Some(snap) = slot.coalesced_screens.remove(key) {
@@ -433,7 +451,7 @@ fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Vec<SyncEnvel
             out.push(env_of(EnvelopePayload::PanelFileChunk(chunk)));
         }
     }
-    out
+    Ok(out)
 }
 
 fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>, conn_id: u64, bytes: &[u8]) -> bool {
@@ -459,6 +477,25 @@ fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>,
         );
         if closing || !st.store.is_device_active(&dev_id).unwrap_or(false) {
             return false;
+        }
+        if let EnvelopePayload::InputStatus(query) = &payload
+            && node_id.is_none()
+            && s.capabilities.contains(CAPABILITY_INPUT_STATUS_RECONCILE_V1)
+            && query.device_id == dev_id
+            && query.outcome == 0
+            && query.detail.is_empty()
+        {
+            let pruned = st.store.input_status_pruned(&dev_id, query.input_seq);
+            drop(st);
+            return match pruned {
+                Ok(false) => true,
+                Ok(true) => {
+                    let mut reply = query.clone();
+                    reply.detail = PRUNED_INPUT_STATUS_DETAIL.into();
+                    send_envelope(ws, EnvelopePayload::InputStatus(reply)).is_ok()
+                }
+                Err(_) => false,
+            };
         }
         if matches!(payload, EnvelopePayload::Ping(_) | EnvelopePayload::Pong(_)) {
             let _ = st.store.touch_device_seen(&dev_id, now_ms);
@@ -500,7 +537,11 @@ fn dispatch_payload(
                 }));
             }
         }
-        EnvelopePayload::Pong(_) => {}
+        EnvelopePayload::Pong(pong) => {
+            if let Some(slot) = st.sessions.get_mut(&cid) {
+                return slot.input_status.confirm(&mut st.store, dev_id, &pong).is_ok();
+            }
+        }
         EnvelopePayload::NodePublish(m) if owned == Some(m.node_id.as_str()) => {
             let Ok(changed) = st.store.apply_node_publish(&m, now_ms) else {
                 return false;
@@ -532,10 +573,15 @@ fn dispatch_payload(
                     device_id: dev_id.into(),
                     acked_input_seq: ack,
                 }));
-                if let Some(status) = maybe_st {
-                    let _ = st.store.mark_status_delivered(dev_id, status.input_seq);
-                    slot.push_control(EnvelopePayload::InputStatus(status));
+                // A node that submitted the input also gets its immediate reply. Only a subscriber confirms delivery.
+                if owned.is_some()
+                    && let Some(status) = &maybe_st
+                {
+                    slot.push_control(EnvelopePayload::InputStatus(status.clone()));
                 }
+            }
+            if let Some(status) = maybe_st {
+                offer_status_to_device(st, &status);
             }
             dispatch_pending_inputs_to_node(st, &inp.target_node_id, now_ms);
         }
@@ -545,7 +591,7 @@ fn dispatch_payload(
                 return false;
             };
             if let Some(clean) = maybe_clean {
-                deliver_status_to_device(st, &clean);
+                offer_status_to_device(st, &clean);
             }
         }
         EnvelopePayload::BrowserWatch(watch) => apply_browser_watch(st, cid, watch),

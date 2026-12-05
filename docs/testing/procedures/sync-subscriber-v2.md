@@ -56,3 +56,48 @@ cargo clippy --locked -p horizon-core --all-targets -- -W clippy::pedantic
    subscriber caches, pre-allocation rejection of corrupt, oversized, and
    geometry-mismatched JPEGs, safe read-only default on `SyncDeviceMirrorHandle`,
    and `DeviceRole::Full` vs `ViewAndApprove` and home `view_only` action gating.
+
+## Recover input results after a connection cut
+
+These checks use temporary databases, a loopback hub, and a real home PTY.
+They cover result recovery for the input path in `RIG-08` (SYNC-21 through SYNC-24).
+
+1. Run the connection-cut test.
+
+   ```sh
+   cargo test --locked -p horizon-core --test sync_subscriber_e2e sync_recovers_64_lost_results_and_accepts_write_65
+   ```
+
+   Result: The hub acknowledges 64 separate mirror writes before the publisher starts.
+   The test holds the first result on the socket. The home PTY receives all 64 bytes.
+   The away device keeps all 64 slots past the input TTL. The test cuts the connection.
+   On reconnect, the away device recovers all 64 results and accepts write 65.
+   The home PTY receives exactly 65 bytes.
+
+2. Run the same-store history test.
+
+   ```sh
+   cargo test --locked -p horizon-core --test sync_subscriber_e2e sync_same_store_reconciles_legacy_results
+   ```
+
+   Result: The away device recovers a retained failure and its original detail.
+   It releases a pruned sequence with an unknown outcome.
+   A pending sequence and a missing sequence inside the retention window keep their slots.
+
+3. Run the hub receipt tests.
+
+   ```sh
+   cargo test --locked -p horizon-hub --lib session::input_status::tests
+   ```
+
+   Result: Results wait for space in the control queue. A matching reply confirms only the sequences in its batch.
+   The hub clears legacy delivery flags once on upgrade.
+
+4. Run the separate-hub compatibility test for SYNC-53.
+
+   ```sh
+   cargo test --locked -p horizon-core --test sync_subscriber_e2e sync_old_hub_watermark
+   ```
+
+   Result: An earlier hub can send the receipt watermark and use the normal heartbeat.
+   The acknowledged input keeps its slot. The away device sends no query or input replay.

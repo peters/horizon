@@ -177,6 +177,7 @@ Notes:
 | `This code does not work. Make a new code on the home.` | Code expired (10 min), already used, replaced by role switch, or all active codes cancelled after 20 failed attempts | Run `horizon home code` (or click **New code** on a desktop home) and pair with the fresh code. |
 | `The home removed this device. Pair again to connect.` | Device token was revoked on the home | Confirm the person wants to re-pair, generate a fresh code on the home, and pair again. |
 | Existing separate `horizon-hub` setup | Pre-existing `sync.hub_url` stays active on upgrade | Manage it under **Device Sync → Advanced setup** without resetting its tokens. |
+| `sync input outbox is full` | The away device has 64 inputs without a final result. | Reconnect to the same home to recover retained results. If an old input shows an unknown outcome, check the home terminal before repeating it. |
 
 ## Safety and limits
 

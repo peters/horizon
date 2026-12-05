@@ -150,6 +150,13 @@ input.
   `MAX_PROMPT_REPLY_BYTES = 4_096`) to a live panel with a matched
   `active_prompt_id` (`InputOutcome::PromptStale` or
   `InputOutcome::TargetMissing`).
+- **Input status queries use the existing v2 frames.** A subscriber offers
+  `input-status-reconcile-v1` in `Hello`. The hub confirms the capability in
+  `Welcome` when `known_store_id` matches its store.
+  A query uses `InputStatus` with the device ID, sequence number, zero outcome, and empty detail.
+  The hub reports a pruned sequence with zero outcome and the detail `outcome unknown (hub history pruned)`.
+  The subscriber accepts that reply only for an outstanding query.
+  Peers without the capability use the usual input and heartbeat frames.
 - **Expired inputs never replay or run.** `effective_input_ttl_ms` sets
   `DEFAULT_INPUT_TTL_MS` (`30_000`) when `ttl_ms == 0` and caps TTL at
   `MAX_INPUT_TTL_MS` (`120_000`). `effective_client_input_ttl_ms` caps
