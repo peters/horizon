@@ -849,7 +849,6 @@ mod tests {
         let started = Instant::now();
         assert!(!app.finish_pending_browser_creates(), "the read is not done yet");
         let elapsed = started.elapsed();
-        release.send(()).expect("release the worker");
         assert!(
             elapsed < Duration::from_millis(1500),
             "the frame waited {elapsed:?} for the manifest read"
@@ -866,6 +865,7 @@ mod tests {
             "the first frame judges the create on no snapshot yet"
         );
 
+        release.send(()).expect("release the worker");
         app.settle_browser_host_io();
         let pending = app.browser_create_host.pending.first().expect("the create still waits");
         assert_eq!(
