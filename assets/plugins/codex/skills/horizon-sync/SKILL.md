@@ -164,6 +164,8 @@ Notes:
 - On a connected away device, **Device Sync** lets the person switch between
   multiple saved homes, toggle **Local** vs `<home>` board, reopen closed
   mirrors under **Dismissed Mirrors**, or click **Unpair `<home>`**.
+- The home sets the initial terminal size from its panel layout. Use **Fit to
+  this device** to change the source terminal size for a mirror panel.
 
 ## Troubleshoot Device Sync
 
