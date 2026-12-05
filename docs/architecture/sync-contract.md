@@ -52,6 +52,7 @@ The statuses below are from `main` at `dc43eca8d` and this change, 2026-12-05.
 The workspace folder check for `SYNC-26` uses the candidate based on
 `e35ab3b72`. The checks for `SYNC-68` use the candidate based on `a779fa83b`.
 The OSC 8 check for `SYNC-12` uses the candidate based on `1719a575b`.
+The checks for `SYNC-69` use the candidate based on `1719a575b`.
 
 ## Check values
 
@@ -196,6 +197,12 @@ The new rows use the candidate based on `6c5f140fe`. The test procedure uses a h
 | SYNC-65 | An away device with the **Full access** role sends `ArrangeWorkspaceAction` to arrange a home workspace or switch it back to `Default`, and waits for the home summary. Protocol validation rejects invalid workspace IDs and `Unspecified` or unknown layout values; the hub refuses **View & approve** devices; the away toolbar disables layout controls for **View & approve**. | [`CTRL-08`](../testing/procedures/sync-control-states.md), `arrange_workspace_action_golden_wire_validation_and_unknown_oneof_rejection`, `home_exec_arrange_workspace_and_move_panel_preserve_preset`, `disabled_layout_toolbar_blocks_arrange_clicks_for_view_only_mirrors` | Pass |
 | SYNC-66 | A remote `MovePanelAction` into or inside an arranged workspace keeps the layout preset by moving the panel to the target slot (matching local multi-slot drag order, with away mirror drags kept preview-only until drop) and resizing per preset rules. A remote `MovePanelAction` in a `Default` workspace keeps freeform placement. | `remote_move_panel_inside_arranged_workspace_swaps_slots_and_keeps_preset`, `remote_multi_slot_move_matches_local_drag_order`, `away_arranged_multi_slot_drag_is_preview_only_and_matches_local_drag_on_home`, `remote_move_panel_into_arranged_workspace_and_with_size_keeps_preset`, `remote_move_panel_in_default_workspace_moves_freely`, `home_exec_arrange_workspace_and_move_panel_preserve_preset` | Pass |
 | SYNC-67 | Old-peer wire compatibility holds: unknown `WorkspaceLayoutPreset` values in `WorkspaceSummary` sanitize to `Unspecified`, older peers ignore `WorkspaceSummary.layout` and default missing presets to `Unspecified`, and older peers reject unknown `BoardAction` oneof variants cleanly. | `workspace_summary_layout_preset_golden_roundtrip_and_unknown_enum_sanitization`, `arrange_workspace_action_golden_wire_validation_and_unknown_oneof_rejection` | Pass |
+
+### Agent models
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| SYNC-69 | A home publishes the model catalog of Claude Code, Codex and Agy from each agent's own command, and the hub relays it in `BoardSummary.agent_models`. A kind whose command fails has no catalog. Protocol validation refuses a model ID or an effort that the agent can read as an option, an unknown or non-agent kind, a duplicate kind or model, and a foreign node. | [`MODEL-01`](../testing/procedures/sync-agent-models.md), `agent_model_catalog_rejects_unsafe_ids_duplicates_foreign_owner_and_non_agent_kinds`, `hub_relays_agent_model_catalogs_and_replaces_them_on_the_next_publish`, `codex_catalog_keeps_listed_models_in_priority_order_with_ordered_levels`, `agy_catalog_groups_the_levels_of_one_model` | Pass |
 
 ## Out of scope
 

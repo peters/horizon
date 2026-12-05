@@ -199,6 +199,7 @@ fn device_publish(node_id: &str, panels: Vec<PanelSummary>) -> NodePublish {
         }],
         panels,
         machines: Vec::new(),
+        agent_models: Vec::new(),
     }
 }
 

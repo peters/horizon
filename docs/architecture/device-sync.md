@@ -172,6 +172,29 @@ placement (`SYNC-66`). Unknown `WorkspaceLayoutPreset` values in
 and older peers reject unknown `BoardAction` oneof variants cleanly
 (`SYNC-67`).
 
+### 11. Model catalogs of the agents on a home
+
+A home reads the models of its coding agents and publishes them, so that an
+away device can show a model list at once, without a read of the agent's
+screen. The home publishes a catalog only for an agent kind whose model change
+the home supports: Claude Code, Codex and Agy. A worker thread runs the
+agent's own command through the interactive shell of the person, as an agent
+panel does: `codex debug models` and `agy models`. Claude Code has no list
+command, so the home publishes its fixed model names (`opus`, `fable`,
+`sonnet`, `haiku`) when `claude --version` succeeds. The worker reads the
+lists when the home starts and then every six hours, or after ten minutes
+when a command failed. A command that fails, runs for more than 20 seconds or
+writes more than 4 MiB gives no catalog for that kind. The worker never blocks
+the publisher or the UI thread.
+
+`NodePublish.agent_models` (field `6`) carries the catalogs of the home. The
+hub keeps one row for each node and agent kind and adds the catalogs to
+`BoardSummary.agent_models` (field `7`). Each `AgentModelCatalog` names the
+agent kind and its models. Each `AgentModelOption` has an ID, a label, a
+description, the effort levels and the default level. Protocol validation
+accepts a model ID only when the agent can read it as a value and never as an
+option (`SYNC-69`). An older peer ignores the new fields.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the

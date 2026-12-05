@@ -4,8 +4,9 @@ use std::time::{Duration, Instant};
 
 use horizon_hub::{HubConfig, HubStore, build_bearer_ws_request, start_hub, unix_now_ms, ws_transport_config};
 use horizon_sync_protocol::{
-    BoardSummary, DeviceRole, EnvelopePayload, Hello, NodePublish, PROTOCOL_VERSION, PanelKind, PanelSummary, Pong,
-    RetentionPolicy, SyncEnvelope, WorkspaceSummary, decode_and_sanitize_envelope, encode_envelope,
+    AgentModelCatalog, AgentModelOption, BoardSummary, DeviceRole, EnvelopePayload, Hello, NodePublish,
+    PROTOCOL_VERSION, PanelKind, PanelSummary, Pong, RetentionPolicy, SyncEnvelope, WorkspaceSummary,
+    decode_and_sanitize_envelope, encode_envelope,
 };
 use prost::Message as _;
 use rusqlite::{Connection, params};
@@ -164,6 +165,7 @@ fn hub_preserves_workspace_and_panel_sort_order_and_empty_workspaces() {
             mk_panel("p-alpha-a", "ws-a", "pager", 1, [740.0, 860.0], [600.0, 360.0]),
         ],
         machines: Vec::new(),
+        agent_models: Vec::new(),
     };
     send_payload(&mut ws_node, EnvelopePayload::NodePublish(publish1));
 
@@ -199,6 +201,7 @@ fn hub_preserves_workspace_and_panel_sort_order_and_empty_workspaces() {
             mk_panel("p-zeta-2", "ws-z", "colors", 1, [460.0, 60.0], [900.0, 420.0]),
         ],
         machines: Vec::new(),
+        agent_models: Vec::new(),
     };
     send_payload(&mut ws_node, EnvelopePayload::NodePublish(publish2));
 
@@ -261,4 +264,70 @@ fn hub_migrates_legacy_sqlite_schema_without_sort_order_idempotently() {
     let sum2 = store2.board_summary().expect("board summary second open");
     assert_eq!(sum2.workspaces.len(), 1);
     assert_eq!(sum2.panels.len(), 1);
+}
+
+#[test]
+fn hub_relays_agent_model_catalogs_and_replaces_them_on_the_next_publish() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_hub(&fast_hub_config(tmp.path().join("hub.sqlite"))).expect("start hub");
+    let (tok_node, tok_view) = hub
+        .with_store(|s| {
+            let now = unix_now_ms();
+            Ok::<_, horizon_hub::HubError>((
+                s.issue_device("dev-home", "Home", DeviceRole::Full, "rig-home", now)?
+                    .bearer_token,
+                s.issue_device("dev-away", "Away", DeviceRole::Full, "", now)?
+                    .bearer_token,
+            ))
+        })
+        .expect("issue");
+    let mut ws_node = connect_peer(hub.local_addr(), &tok_node, "dev-home", DeviceRole::Full, "rig-home");
+    let mut ws_view = connect_peer(hub.local_addr(), &tok_view, "dev-away", DeviceRole::Full, "");
+    let catalog = |kind: PanelKind, ids: &[&str]| AgentModelCatalog {
+        node_id: "rig-home".into(),
+        kind: kind as i32,
+        models: ids
+            .iter()
+            .map(|id| AgentModelOption {
+                id: (*id).into(),
+                label: (*id).into(),
+                efforts: vec!["low".into(), "high".into()],
+                default_effort: "high".into(),
+                ..AgentModelOption::default()
+            })
+            .collect(),
+        fetched_at_ms: 7,
+    };
+
+    send_payload(
+        &mut ws_node,
+        EnvelopePayload::NodePublish(NodePublish {
+            node_id: "rig-home".into(),
+            catalog_rev: 1,
+            agent_models: vec![
+                catalog(PanelKind::Codex, &["gpt-6.2-sol"]),
+                catalog(PanelKind::Claude, &["opus", "sonnet"]),
+            ],
+            ..NodePublish::default()
+        }),
+    );
+    let first = recv_board_summary(&mut ws_view, |b| b.agent_models.len() == 2);
+    let kinds: Vec<i32> = first.agent_models.iter().map(|c| c.kind).collect();
+    assert_eq!(kinds, vec![PanelKind::Codex as i32, PanelKind::Claude as i32]);
+    assert_eq!(first.agent_models[1].models.len(), 2);
+    assert_eq!(first.agent_models[1].models[0].default_effort, "high");
+
+    send_payload(
+        &mut ws_node,
+        EnvelopePayload::NodePublish(NodePublish {
+            node_id: "rig-home".into(),
+            catalog_rev: 2,
+            agent_models: vec![catalog(PanelKind::Agy, &["gemini-4-neon"])],
+            ..NodePublish::default()
+        }),
+    );
+    let second = recv_board_summary(&mut ws_view, |b| {
+        b.agent_models.len() == 1 && b.agent_models[0].kind == PanelKind::Agy as i32
+    });
+    assert_eq!(second.agent_models[0].models[0].id, "gemini-4-neon");
 }

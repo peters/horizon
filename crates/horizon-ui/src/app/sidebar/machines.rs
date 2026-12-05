@@ -940,6 +940,7 @@ mod tests {
                     agent_kind: SyncPanelKind::Claude as i32,
                 }],
             }],
+            agent_models: Vec::new(),
         });
 
         let rows = app.sidebar_machine_rows();

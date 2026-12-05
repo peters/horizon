@@ -204,6 +204,21 @@ input.
   `sanitize_panel_file_chunk_ack` checks `node_id`, `panel_id`, non-zero
   `request_id`, and `seq < MAX_PANEL_FILE_CHUNKS`.
 
+## Agent model catalogs
+
+`NodePublish.agent_models` and `BoardSummary.agent_models` carry
+`AgentModelCatalog` values. `sanitize_agent_model_catalogs` caps the catalogs
+at `MAX_AGENT_MODEL_CATALOGS` (`64`), the models of one catalog at
+`MAX_AGENT_MODELS` (`48`) and the levels of one model at
+`MAX_AGENT_MODEL_EFFORTS` (`8`). It refuses a kind that is unknown or not a
+coding agent, a duplicate kind for one node, a duplicate model ID and, in a
+`NodePublish`, a `node_id` of another node. A model ID must have 1 to 96 ASCII
+characters from `[A-Za-z0-9._:/-]`, must not start with `-` and must not hold
+`--`. An effort must have 1 to 24 characters from `[a-z0-9_-]` and must not
+start with `-`. Labels and descriptions go through `sanitize_label`. An empty
+label becomes the model ID, and a default level that the model does not offer
+becomes empty.
+
 ## Panel file transfer
 
 The capability `panel-file-transfer-v1` adds an upload chunk, its reply and a panel folder preview request. Each message identifies one node, panel and request. The decoder bounds each chunk at 256 KiB. The home verifies the total length, the sequence and the media signature. A successful final upload reply carries the saved path. Error replies carry an outcome and an empty path.

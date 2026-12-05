@@ -12,7 +12,7 @@
 //! and a bounded wait.
 
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -256,6 +256,61 @@ fn run_ps(args: &[&str], bound: Duration) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     let _ = stdout.by_ref().take(MAX_PS_OUTPUT_BYTES).read_to_end(&mut bytes).ok()?;
     Some(bytes)
+}
+
+/// Wait at most `timeout` for `child` to end with success and return its standard output, or `None` when it fails,
+/// runs too long or writes more than `max_bytes`. A late or failed child is killed.
+pub(crate) fn collect_bounded_child(
+    mut child: Child,
+    max_bytes: usize,
+    timeout: Duration,
+    thread_name: &str,
+) -> Option<Vec<u8>> {
+    let Some(stdout) = child.stdout.take() else {
+        let _ = (child.kill(), child.wait());
+        return None;
+    };
+    let cap = u64::try_from(max_bytes).unwrap_or(u64::MAX).saturating_add(1);
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    if std::thread::Builder::new()
+        .name(thread_name.into())
+        .spawn(move || {
+            let mut buf = Vec::new();
+            let _ = tx.send(stdout.take(cap).read_to_end(&mut buf).map(|_| buf));
+        })
+        .is_err()
+    {
+        let _ = (child.kill(), child.wait());
+        return None;
+    }
+    let (mut captured, deadline) = (None, Instant::now() + timeout);
+    let status = loop {
+        if captured.is_none()
+            && let Ok(res) = rx.try_recv()
+        {
+            if res.as_ref().is_ok_and(|b| b.len() > max_bytes) {
+                let _ = (child.kill(), child.wait());
+                return None;
+            }
+            captured = Some(res);
+        }
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) | Err(_) => {
+                let _ = (child.kill(), child.wait());
+                return None;
+            }
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    let rem = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(25));
+    let bytes = captured.or_else(|| rx.recv_timeout(rem).ok())?.ok()?;
+    (bytes.len() <= max_bytes).then_some(bytes)
 }
 
 #[cfg(test)]

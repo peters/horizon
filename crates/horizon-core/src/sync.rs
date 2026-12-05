@@ -1,3 +1,4 @@
+mod agent_models;
 mod away_pair;
 mod browser;
 mod cache;
@@ -204,6 +205,8 @@ pub struct SyncPublisherConfig {
     pub stop_on_identity_mismatch: bool,
     pub allow_panel_file_fetch: bool,
     pub panel_file_policy: Option<PanelFilePolicy>,
+    /// Read the model catalogs of the local coding agents and publish them (a home sets this).
+    pub read_agent_models: bool,
 }
 
 impl fmt::Debug for SyncPublisherConfig {
@@ -235,6 +238,7 @@ impl SyncPublisherConfig {
             stop_on_identity_mismatch: false,
             allow_panel_file_fetch: false,
             panel_file_policy: None,
+            read_agent_models: false,
         }
     }
 
@@ -463,6 +467,7 @@ pub(crate) struct PublisherSlot {
     pub(crate) board_actions: Mutex<VecDeque<(SyncInboundBoardAction, u64)>>,
     pub(crate) board_action_results: Mutex<VecDeque<InputStatus>>,
     pub(crate) allow_panel_file_fetch: AtomicBool,
+    pub(crate) agent_models: Option<agent_models::AgentModelCache>,
     pub(crate) stop: AtomicBool,
     pub(crate) condvar: Condvar,
 }
@@ -539,7 +544,10 @@ impl SyncPublisher {
     /// Returns [`SyncPublisherError`] if `config` is invalid or thread spawning fails.
     pub fn start(config: SyncPublisherConfig) -> PubResult<Self> {
         config.validate()?;
-        let slot = Arc::new(PublisherSlot::default());
+        let slot = Arc::new(PublisherSlot {
+            agent_models: config.read_agent_models.then(agent_models::AgentModelCache::start),
+            ..PublisherSlot::default()
+        });
         slot.allow_panel_file_fetch
             .store(config.allow_panel_file_fetch, Ordering::Release);
         let bg = Arc::clone(&slot);

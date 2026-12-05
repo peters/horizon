@@ -107,6 +107,7 @@ fn sample_node_publish_with_machine() -> NodePublish {
                 agent_kind: PanelKind::Claude as i32,
             }],
         }],
+        agent_models: Vec::new(),
     }
 }
 

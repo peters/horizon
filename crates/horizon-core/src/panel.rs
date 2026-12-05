@@ -95,6 +95,7 @@ impl PanelContent {
     }
 }
 
+pub(crate) use self::spawn::default_shell;
 #[cfg(test)]
 use self::spawn::{
     AgentLaunchContext, kitty_keyboard_for_kind, platform_default_shell, resolve_launch_command,

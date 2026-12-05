@@ -225,6 +225,7 @@ fn sample_publish(node_id: &str, ws_id: &str, panel_ids: &[&str], rev: u64) -> N
         workspaces: vec![ws],
         panels,
         machines: Vec::new(),
+        agent_models: Vec::new(),
     }
 }
 

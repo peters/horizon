@@ -201,6 +201,7 @@ fn browser_publish(node_id: &str, panel_id: &str, url: &str) -> NodePublish {
             ..Default::default()
         }],
         machines: Vec::new(),
+        agent_models: Vec::new(),
     }
 }
 

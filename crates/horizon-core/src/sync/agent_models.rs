@@ -1,0 +1,334 @@
+//! Model catalogs of the coding agents on a home, read from each agent's own command on a worker thread.
+//!
+//! A home publishes a catalog only for the agent kinds whose model change it supports, so an away device never
+//! offers a choice that the home cannot carry out. A failed or missing command publishes no catalog for that kind.
+
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use horizon_sync_protocol::{
+    AgentModelCatalog, AgentModelOption, MAX_AGENT_MODEL_EFFORTS, MAX_AGENT_MODELS, PanelKind as SyncPanelKind,
+    is_valid_agent_effort, is_valid_agent_model_id,
+};
+use serde::Deserialize;
+
+use crate::process::collect_bounded_child;
+
+/// Agent kinds whose model and effort a home can change for an away device.
+pub const MODEL_SWITCH_KINDS: [SyncPanelKind; 3] = [SyncPanelKind::Claude, SyncPanelKind::Codex, SyncPanelKind::Agy];
+
+const REFRESH_EVERY: Duration = Duration::from_hours(6);
+const RETRY_AFTER_FAILURE: Duration = Duration::from_mins(10);
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_COMMAND_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+const EFFORT_ORDER: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "ultra"];
+const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+const CLAUDE_MODELS: [(&str, &str); 4] = [
+    ("opus", "Opus"),
+    ("fable", "Fable"),
+    ("sonnet", "Sonnet"),
+    ("haiku", "Haiku"),
+];
+
+/// The newest catalogs and a generation that changes with each new read.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct AgentModelSnapshot {
+    pub generation: u64,
+    pub catalogs: Arc<[AgentModelCatalog]>,
+}
+
+/// Reads the catalogs at start and then every few hours, until it is dropped.
+pub(crate) struct AgentModelCache {
+    shared: Arc<Mutex<AgentModelSnapshot>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl AgentModelCache {
+    pub(crate) fn start() -> Self {
+        let shared = Arc::new(Mutex::new(AgentModelSnapshot::default()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (worker_shared, worker_stop) = (Arc::clone(&shared), Arc::clone(&stop));
+        let spawned = std::thread::Builder::new()
+            .name("horizon-agent-models".into())
+            .spawn(move || refresh_loop(&worker_shared, &worker_stop));
+        if let Err(error) = spawned {
+            tracing::warn!("agent model catalog worker did not start: {error}");
+        }
+        Self { shared, stop }
+    }
+
+    pub(crate) fn snapshot(&self) -> AgentModelSnapshot {
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl Drop for AgentModelCache {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
+fn refresh_loop(shared: &Mutex<AgentModelSnapshot>, stop: &AtomicBool) {
+    while !stop.load(Ordering::Acquire) {
+        let catalogs = read_all_catalogs();
+        let complete = catalogs.len() == MODEL_SWITCH_KINDS.len();
+        {
+            let mut snapshot = shared.lock().unwrap_or_else(PoisonError::into_inner);
+            if *snapshot.catalogs != *catalogs {
+                snapshot.generation = snapshot.generation.wrapping_add(1);
+                snapshot.catalogs = catalogs.into();
+            }
+        }
+        let until = Instant::now() + if complete { REFRESH_EVERY } else { RETRY_AFTER_FAILURE };
+        while Instant::now() < until && !stop.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+}
+
+fn read_all_catalogs() -> Vec<AgentModelCatalog> {
+    let fetched_at_ms = u64::try_from(crate::current_unix_millis()).unwrap_or(0);
+    MODEL_SWITCH_KINDS
+        .iter()
+        .filter_map(|&kind| {
+            let models = read_models(kind)?;
+            Some(AgentModelCatalog {
+                node_id: String::new(),
+                kind: kind as i32,
+                models,
+                fetched_at_ms,
+            })
+        })
+        .collect()
+}
+
+fn read_models(kind: SyncPanelKind) -> Option<Vec<AgentModelOption>> {
+    let models = match kind {
+        SyncPanelKind::Claude => run_agent_command("claude --version").map(|_| claude_models())?,
+        SyncPanelKind::Codex => parse_codex_models(&run_agent_command("codex debug models")?),
+        SyncPanelKind::Agy => parse_agy_models(&run_agent_command("agy models")?),
+        _ => return None,
+    };
+    (!models.is_empty()).then_some(models)
+}
+
+/// Run an agent command through the person's interactive shell, the same way that an agent panel starts, so that
+/// the command finds the agent on the `PATH` of the panels.
+fn run_agent_command(command: &str) -> Option<Vec<u8>> {
+    let child = Command::new(crate::panel::default_shell())
+        .args(["-ic", &format!("exec {command}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    collect_bounded_child(child, MAX_COMMAND_OUTPUT_BYTES, COMMAND_TIMEOUT, "agent-models-stdout")
+}
+
+fn claude_models() -> Vec<AgentModelOption> {
+    CLAUDE_MODELS
+        .iter()
+        .map(|(id, label)| AgentModelOption {
+            id: (*id).to_string(),
+            label: (*label).to_string(),
+            efforts: CLAUDE_EFFORTS.iter().map(|e| (*e).to_string()).collect(),
+            ..AgentModelOption::default()
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct CodexCatalog {
+    models: Vec<CodexModel>,
+}
+
+#[derive(Deserialize)]
+struct CodexModel {
+    slug: String,
+    #[serde(default)]
+    display_name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    visibility: String,
+    #[serde(default)]
+    default_reasoning_level: String,
+    #[serde(default)]
+    supported_reasoning_levels: Vec<CodexLevel>,
+    #[serde(default)]
+    priority: i64,
+}
+
+#[derive(Deserialize)]
+struct CodexLevel {
+    effort: String,
+}
+
+/// Parse the JSON of `codex debug models`: the listed models in Codex's own order, each with its reasoning levels.
+fn parse_codex_models(stdout: &[u8]) -> Vec<AgentModelOption> {
+    let Some(start) = stdout.iter().position(|&b| b == b'{') else {
+        return Vec::new();
+    };
+    let Some(Ok(catalog)) = serde_json::Deserializer::from_slice(&stdout[start..])
+        .into_iter::<CodexCatalog>()
+        .next()
+    else {
+        return Vec::new();
+    };
+    let mut listed: Vec<CodexModel> = catalog
+        .models
+        .into_iter()
+        .filter(|m| m.visibility == "list" && is_valid_agent_model_id(&m.slug))
+        .collect();
+    listed.sort_by_key(|m| m.priority);
+    listed
+        .into_iter()
+        .take(MAX_AGENT_MODELS)
+        .map(|m| {
+            let efforts = valid_efforts(m.supported_reasoning_levels.into_iter().map(|l| l.effort));
+            let default_effort = if efforts.contains(&m.default_reasoning_level) {
+                m.default_reasoning_level
+            } else {
+                String::new()
+            };
+            AgentModelOption {
+                label: m.display_name,
+                id: m.slug,
+                description: m.description,
+                efforts,
+                default_effort,
+            }
+        })
+        .collect()
+}
+
+/// Parse the lines `<id>\t<name>` of `agy models`. Agy names one id for each model and level, such as
+/// `gemini-4-neon-high` and `Gemini 4 Neon (High)`, so the levels of one model come together as one option.
+fn parse_agy_models(stdout: &[u8]) -> Vec<AgentModelOption> {
+    let text = String::from_utf8_lossy(stdout);
+    let mut models: Vec<AgentModelOption> = Vec::new();
+    for line in text.lines() {
+        let Some((id, name)) = line.trim().split_once('\t') else {
+            continue;
+        };
+        let (id, name) = (id.trim(), name.trim());
+        let (base, label, effort) = split_agy_level(id, name);
+        if !is_valid_agent_model_id(base) {
+            continue;
+        }
+        if let Some(existing) = models.iter_mut().find(|m| m.id == base) {
+            if let Some(effort) = effort
+                && !existing.efforts.iter().any(|e| e == effort)
+            {
+                existing.efforts.push(effort.to_string());
+            }
+            continue;
+        }
+        if models.len() == MAX_AGENT_MODELS {
+            continue;
+        }
+        models.push(AgentModelOption {
+            id: base.to_string(),
+            label: label.to_string(),
+            efforts: effort.map(str::to_string).into_iter().collect(),
+            ..AgentModelOption::default()
+        });
+    }
+    for model in &mut models {
+        model.efforts = valid_efforts(std::mem::take(&mut model.efforts).into_iter());
+    }
+    models
+}
+
+fn split_agy_level<'a>(id: &'a str, name: &'a str) -> (&'a str, &'a str, Option<&'a str>) {
+    for effort in EFFORT_ORDER {
+        if let Some(base) = id.strip_suffix(effort).and_then(|rest| rest.strip_suffix('-'))
+            && let Some((label, level)) = name.rsplit_once(" (")
+            && level.trim_end_matches(')').eq_ignore_ascii_case(effort)
+        {
+            return (base, label, Some(effort));
+        }
+    }
+    (id, name, None)
+}
+
+fn valid_efforts(levels: impl Iterator<Item = String>) -> Vec<String> {
+    let mut efforts: Vec<String> = Vec::new();
+    for level in levels {
+        if is_valid_agent_effort(&level) && !efforts.contains(&level) && efforts.len() < MAX_AGENT_MODEL_EFFORTS {
+            efforts.push(level);
+        }
+    }
+    efforts.sort_by_key(|e| EFFORT_ORDER.iter().position(|o| o == e).unwrap_or(EFFORT_ORDER.len()));
+    efforts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CODEX_SAMPLE: &str = r#"note on stdout before the JSON
+{"models":[
+ {"slug":"gpt-6.2-astra","display_name":"GPT-6.2-Astra","description":"Most capable","visibility":"list","priority":2,
+  "default_reasoning_level":"low","supported_reasoning_levels":[{"effort":"low"},{"effort":"ultra"},{"effort":"high"}]},
+ {"slug":"gpt-6.2-sol","display_name":"GPT-6.2-Sol","description":"Fast","visibility":"list","priority":1,
+  "default_reasoning_level":"none","supported_reasoning_levels":[{"effort":"medium"},{"effort":"Bad Level"}]},
+ {"slug":"gpt-reserve","display_name":"GPT-Reserve","visibility":"hide","priority":3,"supported_reasoning_levels":[]},
+ {"slug":"-flag","display_name":"Bad","visibility":"list","priority":4,"supported_reasoning_levels":[]}
+]}
+trailing text"#;
+
+    const AGY_SAMPLE: &str = "Fetching available models...\n\
+gemini-4-neon-high\tGemini 4 Neon (High)\n\
+gemini-4-neon-low\tGemini 4 Neon (Low)\n\
+gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n\
+gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n\
+claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\n\
+bad id\tBroken\n";
+
+    #[test]
+    fn codex_catalog_keeps_listed_models_in_priority_order_with_ordered_levels() {
+        let models = parse_codex_models(CODEX_SAMPLE.as_bytes());
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["gpt-6.2-sol", "gpt-6.2-astra"]);
+        assert_eq!(models[0].label, "GPT-6.2-Sol");
+        assert_eq!(models[0].efforts, ["medium"]);
+        assert_eq!(models[0].default_effort, "");
+        assert_eq!(models[1].efforts, ["low", "high", "ultra"]);
+        assert_eq!(models[1].default_effort, "low");
+        assert_eq!(models[1].description, "Most capable");
+    }
+
+    #[test]
+    fn codex_catalog_without_json_gives_no_models() {
+        assert_eq!(parse_codex_models(b"codex: command not found"), Vec::new());
+        assert_eq!(parse_codex_models(b"{\"models\": 3}"), Vec::new());
+    }
+
+    #[test]
+    fn agy_catalog_groups_the_levels_of_one_model() {
+        let models = parse_agy_models(AGY_SAMPLE.as_bytes());
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["gemini-4-neon", "gemini-pro-orchestrator-neon", "claude-opus-5-5"]
+        );
+        assert_eq!(models[0].label, "Gemini 4 Neon");
+        assert_eq!(models[0].efforts, ["low", "high", "xhigh"]);
+        assert_eq!(models[1].label, "Orchestrator (Neon)");
+        assert_eq!(models[1].efforts, Vec::<String>::new());
+        assert_eq!(models[2].label, "Claude Opus 5.5");
+        assert_eq!(models[2].efforts, ["medium"]);
+    }
+
+    #[test]
+    fn claude_catalog_names_the_aliases_with_every_effort() {
+        let models = claude_models();
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["opus", "fable", "sonnet", "haiku"]);
+        assert!(models.iter().all(|m| m.efforts == CLAUDE_EFFORTS));
+        assert!(models.iter().all(|m| is_valid_agent_model_id(&m.id)));
+    }
+}

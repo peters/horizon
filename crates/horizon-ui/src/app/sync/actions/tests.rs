@@ -190,6 +190,7 @@ fn setup_away_fit_mirror(db_name: &str) -> AwayFit {
         workspaces: vec![rws],
         panels: vec![rpn],
         machines: Vec::new(),
+        agent_models: Vec::new(),
     };
     let wake = app.output_wake.clone();
     assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
@@ -481,6 +482,7 @@ fn away_new_terminal_in_mirror_workspace_forwards_create_panel_without_local_spa
         workspaces: vec![rws],
         panels: vec![rpn],
         machines: Vec::new(),
+        agent_models: Vec::new(),
     };
     let wake = app.output_wake.clone();
     assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
@@ -543,6 +545,7 @@ fn away_create_new_workspace_routes_to_home_in_full_mode_and_switches_local_in_v
         workspaces: vec![rws],
         panels: Vec::new(),
         machines: Vec::new(),
+        agent_models: Vec::new(),
     };
     let wake = app.output_wake.clone();
     assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));

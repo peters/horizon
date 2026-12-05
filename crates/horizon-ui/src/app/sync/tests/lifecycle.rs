@@ -44,6 +44,7 @@ fn home_stop_and_restart_preserves_active_workspace_and_viewport() {
                 ([1_520.0, 60.0], [400.0, 200.0]),
             ),
         ],
+        agent_models: Vec::new(),
     };
 
     let sum_online = make_sum(1, true, "");
@@ -99,6 +100,7 @@ fn home_stop_and_restart_preserves_active_workspace_and_viewport() {
         nodes: vec![mk_node("rig-home", "rig-home", true)],
         workspaces: Vec::new(),
         panels: Vec::new(),
+        agent_models: Vec::new(),
     };
     let _ = app
         .sync
@@ -163,6 +165,7 @@ fn dismissed_mirrors_persist_across_restart_and_reopen_from_ui() {
                 ([440.0, 60.0], [400.0, 200.0]),
             ),
         ],
+        agent_models: Vec::new(),
     };
     let wake1 = app1.output_wake.clone();
     assert!(
@@ -261,6 +264,7 @@ fn clicking_sidebar_close_button_on_focused_mirror_panel_closes_and_dismisses_it
                 ([440.0, 60.0], [400.0, 200.0]),
             ),
         ],
+        agent_models: Vec::new(),
     };
     let wake = app.output_wake.clone();
     assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
@@ -356,6 +360,7 @@ fn board_mode_reconcile_does_not_hijack_local_selection_other_node_or_manual_pan
                 ([1_220.0, 60.0], [400.0, 200.0]),
             ),
         ],
+        agent_models: Vec::new(),
     };
 
     let sum1 = make_sum(1);
@@ -427,6 +432,7 @@ fn reconcile_prunes_stale_dismissed_panels_for_online_nodes_only() {
         ],
         workspaces: Vec::new(),
         panels: Vec::new(),
+        agent_models: Vec::new(),
     };
     let _ = app
         .sync
@@ -561,6 +567,7 @@ fn synced_device_panel_reconciles_upgrades_placeholder_and_watches_by_visibility
         workspaces: vec![mk_ws("studio", "w1", "Lab", 0, [0.0, 0.0], 0)],
         panels: vec![rp],
         machines: Vec::new(),
+        agent_models: Vec::new(),
     };
     let wake = app.output_wake.clone();
 

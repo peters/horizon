@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
 
+use crate::agent_model::sanitize_agent_model_catalogs;
 use crate::board_action_rules::{sanitize_board_action, sanitize_machines};
 use crate::browser::{
     sanitize_browser_action, sanitize_browser_frame, sanitize_browser_frame_ack, sanitize_browser_panel_meta,
@@ -229,6 +230,7 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
             validate_sync_id(&m.node_id, "node_publish.node_id")?;
             sanitize_catalog(&mut m.workspaces, &mut m.panels, Some(m.node_id.as_str()))?;
             sanitize_machines(&mut m.machines, Some(m.node_id.as_str()))?;
+            sanitize_agent_model_catalogs(&mut m.agent_models, Some(m.node_id.as_str()))?;
             EnvelopePayload::NodePublish(m)
         }
         EnvelopePayload::SetSubscription(m) => {
@@ -325,6 +327,7 @@ fn sanitize_board_summary(mut summary: BoardSummary) -> VResult<BoardSummary> {
     }
     sanitize_catalog(&mut summary.workspaces, &mut summary.panels, None)?;
     sanitize_machines(&mut summary.machines, None)?;
+    sanitize_agent_model_catalogs(&mut summary.agent_models, None)?;
     Ok(summary)
 }
 

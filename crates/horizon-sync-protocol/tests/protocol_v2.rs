@@ -369,6 +369,7 @@ fn sort_order_roundtrips_through_sanitization_and_unknown_fields() {
         workspaces: vec![ws_zeta.clone(), ws_alpha.clone()],
         panels: vec![panel_a.clone(), panel_dev.clone()],
         machines: Vec::new(),
+        agent_models: Vec::new(),
     };
     let EnvelopePayload::NodePublish(clean_pub) = roundtrip_wire(EnvelopePayload::NodePublish(pub_msg)) else {
         panic!("expected node publish");
@@ -400,6 +401,7 @@ fn sort_order_roundtrips_through_sanitization_and_unknown_fields() {
         workspaces: vec![ws_zeta, ws_alpha],
         panels: vec![panel_a, panel_dev],
         machines: Vec::new(),
+        agent_models: Vec::new(),
     };
     let EnvelopePayload::BoardSummary(clean_board) = roundtrip_wire(EnvelopePayload::BoardSummary(board)) else {
         panic!("expected board summary");
@@ -529,6 +531,7 @@ fn panel_summary_owner_fields_roundtrip_and_normalize_empty_timestamp() {
         workspaces: Vec::new(),
         panels: vec![owned.clone(), unowned_stale_ts.clone()],
         machines: Vec::new(),
+        agent_models: Vec::new(),
     };
     let EnvelopePayload::NodePublish(clean_pub) = roundtrip_wire(EnvelopePayload::NodePublish(pub_msg)) else {
         panic!("expected NodePublish");
