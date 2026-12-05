@@ -33,6 +33,27 @@ impl BrowserPanelState {
         self.config.egress_route.as_deref()
     }
 
+    /// Why the route of this panel cannot change now, or `None` when it can:
+    /// the panel runs elsewhere (a remote target, a browser host or a mirror),
+    /// is in teach mode, or shares its browser with other panels.
+    #[must_use]
+    pub fn route_lock(&self) -> Option<route::RouteError> {
+        if self.is_remote() || self.is_remote_host() || self.is_sync_mirror() {
+            return Some(route::RouteError::UnsupportedBackend(
+                "this page runs at a remote target or on another machine",
+            ));
+        }
+        if self.teach.is_some() {
+            return Some(route::RouteError::TeachMode);
+        }
+        self.shared_session
+            .as_ref()
+            .is_some_and(|session| {
+                shared_session::has_shared_members(&self.config, session) || session.profile_id() != self.panel_local_id
+            })
+            .then_some(route::RouteError::SharedProfile)
+    }
+
     /// Stop the exact current driver and start a replacement behind `route`,
     /// or direct when `route` is `None`. The browser reads its proxy at start,
     /// so the page reloads at the same URL. The old browser is gone before the
@@ -44,26 +65,19 @@ impl BrowserPanelState {
     /// shares its browser with other panels, is in teach mode, or its backend
     /// cannot apply the route. The panel then keeps its current route.
     pub fn switch_route(&mut self, route: Option<&route::PanelRoute>) -> Result<(), route::RouteError> {
-        if self.is_remote() || self.is_remote_host() || self.is_sync_mirror() {
-            return Err(route::RouteError::UnsupportedBackend(
-                "this page runs at a remote target or on another machine",
-            ));
-        }
-        if self.teach.is_some() {
-            return Err(route::RouteError::TeachMode);
+        match self.route_lock() {
+            // A shared panel that keeps its route changes nothing.
+            Some(route::RouteError::SharedProfile) if self.route().as_ref() == route => return Ok(()),
+            Some(lock) => return Err(lock),
+            None => {}
         }
         if self.route().as_ref() == route {
             return Ok(());
         }
-        if self.shared_session.as_ref().is_some_and(|session| {
-            shared_session::has_shared_members(&self.config, session) || session.profile_id() != self.panel_local_id
-        }) {
-            return Err(route::RouteError::SharedProfile);
-        }
         let mut config = self.config.clone();
         route::apply(&mut config, route)?;
         if let Some(session) = &self.shared_session {
-            shared_session::set_egress(&config, session);
+            self.shared_session = Some(shared_session::renew(&config, session)?);
         }
         let target = self.relaunch_target();
         self.config = config;

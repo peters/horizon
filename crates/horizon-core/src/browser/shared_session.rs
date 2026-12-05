@@ -55,11 +55,7 @@ pub(super) fn acquire(
         entry.ever_shared = true;
         return Ok(session);
     }
-    let session = Arc::new(if config.backend == BackendKind::FirefoxBidi {
-        SharedSessionGroup::new_firefox(profile_id.to_string())
-    } else {
-        SharedSessionGroup::Chromium(SharedBrowserSession::new(profile_id.to_string()))
-    });
+    let session = Arc::new(new_group(config.backend, profile_id));
     sessions.insert(
         key,
         RegisteredSession {
@@ -71,16 +67,43 @@ pub(super) fn acquire(
     Ok(session)
 }
 
-/// Record the route of the only panel of a profile, which starts its browser
-/// again behind that route.
-pub(super) fn set_egress(config: &BrowserConfig, group: &Arc<ProfileSession>) {
-    if let Some(entry) = registry()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get_mut(&config.profile_dir(group.profile_id()))
-        .filter(|entry| Weak::ptr_eq(&entry.session, &Arc::downgrade(group)))
+/// Give the only panel of a profile a new browser group behind the route of
+/// `config`. The old group pinned the launch settings of its browser, proxy
+/// included, so a browser behind another route cannot start in it. The panel
+/// relaunch waits until the old browser is gone before the new group starts
+/// one in the same profile.
+///
+/// # Errors
+/// Another group holds the profile.
+pub(super) fn renew(
+    config: &BrowserConfig,
+    group: &Arc<ProfileSession>,
+) -> Result<Arc<ProfileSession>, super::route::RouteError> {
+    let key = config.profile_dir(group.profile_id());
+    let mut sessions = registry().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if sessions
+        .get(&key)
+        .is_some_and(|entry| entry.session.strong_count() > 0 && !Weak::ptr_eq(&entry.session, &Arc::downgrade(group)))
     {
-        entry.egress.clone_from(&config.egress);
+        return Err(super::route::RouteError::SharedProfile);
+    }
+    let session = Arc::new(new_group(config.backend, group.profile_id()));
+    sessions.insert(
+        key,
+        RegisteredSession {
+            session: Arc::downgrade(&session),
+            ever_shared: false,
+            egress: config.egress.clone(),
+        },
+    );
+    Ok(session)
+}
+
+fn new_group(backend: BackendKind, profile_id: &str) -> ProfileSession {
+    if backend == BackendKind::FirefoxBidi {
+        SharedSessionGroup::new_firefox(profile_id.to_string())
+    } else {
+        SharedSessionGroup::Chromium(SharedBrowserSession::new(profile_id.to_string()))
     }
 }
 
@@ -292,8 +315,14 @@ mod tests {
         source.teardown_signal = Some(Box::new(browserctl_core::session::BrowserShutdownSignal::for_test(
             receiver,
         )));
+        let direct_group = source.shared_session.clone().expect("standalone group");
         source.switch_route(Some(&fintermac())).expect("switch");
         assert_eq!(source.route_name(), Some("fintermac"));
+        let routed_group = source.shared_session.clone().expect("renewed group");
+        assert!(
+            !Arc::ptr_eq(&direct_group, &routed_group),
+            "the old group pinned the direct launch settings of its browser"
+        );
         assert!(source.config.egress_managed);
         assert!(source.persisted_config_changed);
         assert!(
@@ -301,7 +330,10 @@ mod tests {
             "the old browser stops before the new one starts"
         );
         // A duplicate copies the panel's config, so it joins the same browser.
-        assert!(acquire(&source.config, "source").is_ok());
+        assert!(Arc::ptr_eq(
+            &acquire(&source.config, "source").expect("same route"),
+            &routed_group
+        ));
         assert!(
             acquire(
                 &BrowserConfig {
