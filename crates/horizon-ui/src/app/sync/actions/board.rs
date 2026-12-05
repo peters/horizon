@@ -13,6 +13,7 @@ use horizon_core::{Config, PanelId, PanelKind, PanelOptions, WORKSPACE_COLORS, W
 
 use crate::app::HorizonApp;
 use crate::app::util::clamp_panel_size;
+use crate::dir_picker::{DirPicker, DirPickerPurpose};
 
 impl HorizonApp {
     pub(super) fn resolve_create_panel_options(&self, a: &SyncCreatePanelAction) -> Result<PanelOptions, String> {
@@ -94,11 +95,8 @@ impl HorizonApp {
         {
             ws.color_idx = (a.color_idx as usize) % WORKSPACE_COLORS.len();
         }
-        if !a.cwd.trim().is_empty() {
-            let path = Path::new(a.cwd.trim());
-            if path.is_dir() {
-                let _ = self.board.set_workspace_directory(ws_id, Some(path));
-            }
+        if !a.cwd.is_empty() {
+            self.board.set_workspace_directory(ws_id, Some(Path::new(&a.cwd)));
         }
         (SyncInputOutcome::Delivered, String::new())
     }
@@ -209,27 +207,43 @@ impl HorizonApp {
         true
     }
 
-    /// When viewing a remote home board with [`SyncDeviceRole::Full`] access, send
-    /// `CreateWorkspace` to that home node instead of creating a local workspace.
-    pub(in crate::app) fn try_remote_create_workspace(&mut self, name: &str) -> bool {
-        if self.template_config.sync.device_role() != SyncDeviceRole::Full {
-            return false;
-        }
-        let Some(node_id) = self.sync.board_mode.active_remote_node().map(str::to_string) else {
+    pub(in crate::app) fn try_open_home_workspace_picker(&mut self, ctx: &Context) -> bool {
+        let Some(node_id) = self.sync.board_mode.active_remote_node() else {
             return false;
         };
-        if self.sync.pub_sub.1.is_none() {
+        if self.template_config.sync.effective_device_role() != SyncDeviceRole::Full {
             return false;
         }
-        let _ = self.send_sync_board_action(
-            &node_id,
+        self.dir_picker = Some(DirPicker::new(DirPickerPurpose::HomeWorkspace {
+            node_id: node_id.to_owned(),
+        }));
+        ctx.request_repaint();
+        true
+    }
+
+    pub(in crate::app) fn create_workspace_on_home(&mut self, node_id: &str, path: Option<&Path>) {
+        if self.sync.board_mode.active_remote_node() != Some(node_id)
+            || self.template_config.sync.effective_device_role() != SyncDeviceRole::Full
+            || self.sync.pub_sub.1.is_none()
+        {
+            self.sync.notice = Some((
+                "The home board is unavailable for workspace creation.".into(),
+                std::time::Instant::now() + super::NOTICE_TTL,
+            ));
+            return;
+        }
+        let name = path.map_or_else(
+            || format!("Workspace {}", self.board.workspaces.len() + 1),
+            crate::app::session_pickup::folder_name,
+        );
+        self.send_sync_board_action(
+            node_id,
             SyncBoardActionKind::CreateWorkspace(SyncCreateWorkspaceAction {
-                name: name.to_string(),
-                cwd: String::new(),
+                name,
+                cwd: path.map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
                 color_idx: 0,
             }),
         );
-        true
     }
 
     pub(in crate::app) fn try_remote_rename_panel(&mut self, panel_id: PanelId, name: &str) -> bool {

@@ -730,7 +730,9 @@ fn asked_preset(ctx: &Context, app: &mut crate::app::HorizonApp) -> String {
             .and_then(|picker| picker.purpose())
             .and_then(|purpose| match purpose {
                 DirPickerPurpose::AddPanel { preset, .. } => Some(preset.name.clone()),
-                DirPickerPurpose::WorkspaceFolder | DirPickerPurpose::NewWorkspace { .. } => None,
+                DirPickerPurpose::WorkspaceFolder
+                | DirPickerPurpose::HomeWorkspace { .. }
+                | DirPickerPurpose::NewWorkspace { .. } => None,
             });
         if let Some(name) = asked {
             return name;

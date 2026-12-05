@@ -151,6 +151,11 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   On reconnect to the same store, it can query up to 64 acknowledged sequences with missing results.
   It archives a row as **outcome unknown** only after a matching, negotiated reply identifies that sequence as pruned.
   The subscriber clears the payload and releases the slot. It keeps the newest 256 completed rows as history.
+- **The workspace prompt targets the current home board.**
+  `CreateWorkspace` sends the path from the prompt to that home. The prompt
+  uses no directory search on the away device. A board switch closes the
+  prompt. The subscriber shows a non-empty `Delivered` detail once in the
+  Sync notice. It shows the detail as text.
 - **Mirrored browser frames decode off the UI thread with zero disk persistence and strict local-host matching.**
   `SyncSubscriber` sends `BrowserWatch` only for explicitly requested targets
   (capped at `MAX_BROWSER_WATCH_TARGETS = 16`). Inbound `BrowserFrame` payloads

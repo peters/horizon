@@ -135,6 +135,14 @@ horizon home join --home <host>[:<port>] --code <code> [--name <device-name>]
   keep them. The code is single-use and stops after 10 minutes.
 - After the pairing, start Horizon on the away device to see the home board.
 
+## Open a workspace on the home
+
+On a **Full access** away device, show the home board and select `+` in the
+sidebar. Enter an absolute path on the home in **New workspace on home** and
+select **Create workspace**. Leave the field empty to use the default folder.
+If the home cannot use the path, Horizon shows the reason and uses the default
+folder. Add a **Shell** panel to the workspace to work in that folder.
+
 ## Manage a running home
 
 Run these commands on the home machine (or over SSH to a headless home):
