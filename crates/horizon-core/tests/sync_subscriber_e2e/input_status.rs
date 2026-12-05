@@ -61,11 +61,31 @@ impl Relay {
         Self { away, hub }
     }
 
+    /// Forward every frame that is ready in both directions. A slow runner can
+    /// queue many frames between two steps, so one frame per step is too slow.
     fn step(&mut self, hold_results: bool) -> bool {
-        if let Some(msg) = read(&mut self.away) {
-            self.hub.send(msg).expect("forward to hub");
+        loop {
+            let mut moved = false;
+            while let Some(msg) = read(&mut self.away) {
+                self.hub.send(msg).expect("forward to hub");
+                moved = true;
+            }
+            match self.step_from_hub(hold_results) {
+                Some(true) => return true,
+                Some(false) => moved = true,
+                None => {}
+            }
+            if !moved {
+                return false;
+            }
         }
-        if let Some(msg) = read(&mut self.hub) {
+    }
+
+    /// One frame from the hub: `Some(true)` when a held result stops the relay,
+    /// `Some(false)` when a frame was forwarded, `None` when nothing was ready.
+    fn step_from_hub(&mut self, hold_results: bool) -> Option<bool> {
+        let msg = read(&mut self.hub)?;
+        {
             if hold_results
                 && let Message::Binary(bytes) = &msg
                 && matches!(
@@ -73,11 +93,11 @@ impl Relay {
                     Some(EnvelopePayload::InputStatus(_))
                 )
             {
-                return true;
+                return Some(true);
             }
             self.away.send(msg).expect("forward to away device");
         }
-        false
+        Some(false)
     }
 
     fn cut(self) {
