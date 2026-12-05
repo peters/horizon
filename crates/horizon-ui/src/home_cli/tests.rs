@@ -602,3 +602,36 @@ fn ipc_recovers_stale_socket_rejects_symlinks_and_bounds_malformed_frames() {
     assert!(victim.is_file(), "symlink target must never be unlinked");
     svc2.lock().expect("lock").stop(Duration::from_secs(1));
 }
+
+#[test]
+fn a_stopped_home_ends_the_agent_programs_that_it_kept() {
+    // A short path: the socket of a holder has a bound of 100 bytes.
+    let temp = tempfile::Builder::new()
+        .prefix("hz-stop-kept")
+        .tempdir_in("/tmp")
+        .expect("short tempdir for holder socket");
+    let home = private_home(&temp);
+    let local_id = "kept-agent-of-a-stopped-home";
+    horizon_core::panel_holder::serve_on_a_thread(
+        &home,
+        &horizon_core::panel_holder::Launch {
+            local_id: local_id.to_owned(),
+            program: "/bin/sh".to_owned(),
+            args: vec!["-c".to_owned(), "exec cat".to_owned()],
+            cwd: None,
+            env: std::collections::HashMap::new(),
+            rows: 24,
+            cols: 80,
+            cell_width: 8,
+            cell_height: 17,
+        },
+    )
+    .expect("the holder of a kept agent answers its hello");
+
+    super::report_stopped(&home);
+
+    assert!(
+        matches!(horizon_core::panel_holder::probe(&home, local_id), Ok(None)),
+        "the stop ended the holder and its program"
+    );
+}

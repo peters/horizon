@@ -25,6 +25,9 @@ Prove these results:
    session.
 3. A closed panel ends its program.
 4. A panel restart replaces the held program with a new PID.
+5. A `horizon home` that runs as a systemd user service keeps the program and
+   its PID through `systemctl --user restart`, and its panel attaches again.
+   `horizon home stop` ends the program.
 
 ## 2. Applicability
 
@@ -34,6 +37,12 @@ Prove these results:
   those kinds uses a holder.
 - Task K5 needs a real agent program and a Horizon that installs its agent
   integrations. The synthetic stand-in panel has no hooks and no tools.
+- Task K6 needs a Linux computer with a systemd user manager. It needs no
+  display. Do not do K6 on a computer whose own Horizon home you must keep
+  running, such as the live home of the owner.
+- macOS: launchd ends only the process group of a `LaunchAgent` job, and a
+  holder leads a process group of its own. No macOS task applies to the scope
+  of a holder.
 
 ## 3. Safety
 
@@ -239,6 +248,115 @@ integrations, and a private Horizon home of this task.
 
    Result: The folder holds no host folder because no holder runs.
 
+### 6.6 K6 — A restart of the `horizon home` service keeps the program
+
+Do this task as an account that is not `root`, with a private Horizon home and a
+port that no other home uses. The commands use the account `agent`, the folder
+`~/hz` and the port `8790`.
+
+1. Make sure that the account has a systemd user manager:
+
+   ```bash
+   export XDG_RUNTIME_DIR=/run/user/$(id -u)
+   export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+   systemctl --user is-system-running
+   ```
+
+   Result: The command writes `running` or `degraded`.
+
+   > **NOTE:** A container with no systemd as process 1, such as a RunPod pod,
+   > can start a user manager when its cgroup v2 file system is writable. As
+   > `root`: make `/run/systemd/system` and `/run/user/<uid>` (owner `agent`,
+   > mode 0700), make the cgroup
+   > `/sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service` with owner
+   > `agent`, move a shell into its `cgroup.procs`, and run
+   > `/lib/systemd/systemd --user` as `agent` with `setpriv`, with
+   > `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` set as above.
+
+2. Write a synthetic agent that writes a line each second, and a configuration
+   with the setting on and one agent panel that runs it. The agent ignores its
+   arguments, because an agent panel adds arguments such as `--plugin-dir`:
+
+   ```bash
+   export HORIZON_HOME=$HOME/hz/home
+   mkdir -p "$HORIZON_HOME" && chmod 700 "$HORIZON_HOME"
+   cat > ~/hz/fake-agent <<'AGENT'
+   #!/bin/sh
+   printf 'HELD_PID=%s\n' "$$"
+   i=0
+   while :; do i=$((i+1)); printf 'tick %s\n' "$i"; sleep 1; done
+   AGENT
+   chmod 755 ~/hz/fake-agent
+   cat > ~/hz/horizon.yaml <<EOF
+   {"version": 11,
+    "features": {"keep_agents_through_restart": true},
+    "workspaces": [{"name": "Kept",
+      "terminals": [{"name": "Kept Agent", "kind": "claude", "command": "$HOME/hz/fake-agent"}]}]}
+   EOF
+   ```
+
+3. Install and start the home service with the candidate:
+
+   ```bash
+   <candidate> --config ~/hz/horizon.yaml home --port 8790
+   UNIT=$(systemctl --user list-units --plain --no-legend 'horizon-home*' | awk '{print $1}')
+   systemctl --user show "$UNIT" -p KillMode
+   curl -fsS http://127.0.0.1:8790/sync/probe
+   ```
+
+   Result: The unit has `KillMode=control-group`, and the probe answers.
+
+4. Find the holder and its program, and read their control groups:
+
+   ```bash
+   HOLDER=$(pgrep -u "$(id -u)" -f -- '--panel-holder')
+   AGENT=$(pgrep -u "$(id -u)" -f -- "$HOME/hz/fake-agent")
+   cat /proc/$HOLDER/cgroup /proc/$AGENT/cgroup
+   systemctl --user list-units 'horizon-panel-holder-*'
+   ```
+
+   Result: The holder and the program are in one
+   `horizon-panel-holder-<hex>-<hex>.scope`, not in the control group of
+   `$UNIT`. Keep `$HOLDER` and `$AGENT`.
+
+5. Restart the service and wait for the probe:
+
+   ```bash
+   systemctl --user restart "$UNIT"
+   until curl -fsS http://127.0.0.1:8790/sync/probe >/dev/null; do sleep 0.5; done
+   ```
+
+6. Check the program and the link of the new home:
+
+   ```bash
+   ps -o pid,args -p "$HOLDER,$AGENT"
+   MAIN=$(systemctl --user show "$UNIT" -p MainPID --value)
+   PEER=$(ss -xpn | grep -F "$HORIZON_HOME/panel-holders" | awk '{print $8}')
+   ss -xpn | awk -v p="$PEER" '$6 == p'
+   ```
+
+   Result: `$HOLDER` and `$AGENT` still run. The last command shows the peer
+   end of the socket of the holder, and its `users:` field names `pid=$MAIN`:
+   the new home holds the link.
+
+7. Wait 10 seconds and do step 6 again.
+
+   Result: The new home still holds the link. The program writes a line each
+   second, and a holder detaches a client that takes no output for 5 seconds,
+   so the reattached panel reads the live output.
+
+8. Stop the home:
+
+   ```bash
+   <candidate> --config ~/hz/horizon.yaml home stop
+   ps -p "$AGENT"; systemctl --user list-units 'horizon-panel-holder-*'
+   ```
+
+   Result: The command writes `Ended 1 kept agent program(s).` The program has
+   ended, and no holder scope is left.
+
+9. Delete `~/hz`.
+
 ## 7. Pass criteria
 
 - K1 proves that the program of a local agent panel is a child of a holder.
@@ -246,6 +364,10 @@ integrations, and a private Horizon home of this task.
 - K3 proves that a closed panel leaves no holder and no program.
 - K4 proves that a panel restart starts a new program and ends the old one.
 - K5 proves that the hooks and the tools of a real agent work after a restart.
+- K6 proves the same PID through `systemctl --user restart` of the home
+  service, a holder scope outside the control group of the service, a link of
+  the new home to the holder that stays for more than the client write bound,
+  and no program after `horizon home stop`.
 - No holder of the task is left after cleanup.
 
 ## 8. Cleanup

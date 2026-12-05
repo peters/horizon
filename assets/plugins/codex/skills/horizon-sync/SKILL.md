@@ -146,9 +146,13 @@ Run these commands on the home machine (or over SSH to a headless home):
 | Create a **View & approve** pairing code (with link and terminal QR blocks) | `horizon home code --view-and-approve` |
 | List paired devices, roles, and online state | `horizon home devices` |
 | Disconnect and remove one paired device at once | `horizon home revoke <device>` (confirm first) |
-| Stop the home and remove its installed user service | `horizon home stop` (confirm first) |
+| Stop the home, end the agent programs it kept through restarts, and remove its installed user service | `horizon home stop` (confirm first) |
 
 Notes:
+- With `features.keep_agents_through_restart` on, a restart of the home
+  service (`systemctl --user restart`, an upgrade, a crash) keeps the agent
+  programs: each runs in a `horizon-panel-holder-*.scope` of its own, and the
+  panels attach again. `horizon home stop` ends them.
 - Passing a non-default `--port <port>` requires entering `<host>:<port>` (or
   pasting the printed `horizon://pair?home=<host>:<port>&code=<code>` link) on
   away devices because Tailscale discovery probes default port `8787`.
