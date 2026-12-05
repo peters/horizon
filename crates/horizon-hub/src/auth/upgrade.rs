@@ -6,7 +6,8 @@ use tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response}
 use tungstenite::http::{HeaderMap, HeaderValue, StatusCode};
 use zeroize::Zeroizing;
 
-use crate::server::{HubState, SharedHub};
+use super::sha256_digest;
+use crate::server::{HubState, SharedHub, disconnect_device_sessions};
 use crate::store::HubStore;
 use crate::{
     AUTH_RATE_WINDOW_MS, DEVICE_ID_HEADER, DEVICE_NAME_HEADER, DEVICE_ROLE_HEADER, DEVICE_TOKEN_HEADER, DeviceInfo,
@@ -14,6 +15,15 @@ use crate::{
 };
 
 const MAX_TRACKED_AUTH_IPS: usize = 256;
+
+/// A device and the digest of the token that the upgrade accepted or issued.
+///
+/// A redeemed pairing code can replace that token before the session registers, so the
+/// session compares the digest with the store again.
+pub(crate) struct AuthenticatedDevice {
+    pub(crate) info: DeviceInfo,
+    pub(crate) token_sha256: [u8; 32],
+}
 
 fn role_header_value(role: DeviceRole) -> Option<&'static str> {
     match role {
@@ -75,7 +85,7 @@ fn verify_request(
     peer_ip: Option<IpAddr>,
     req: &Request,
     now_ms: u64,
-) -> Result<(DeviceInfo, Option<Zeroizing<String>>)> {
+) -> Result<(AuthenticatedDevice, Option<Zeroizing<String>>)> {
     let h = req.headers();
     let res = if h.contains_key("Authorization") && h.contains_key(PAIRING_CODE_HEADER) {
         store.record_failed_pairing_attempt(now_ms)?;
@@ -86,8 +96,11 @@ fn verify_request(
             .ok()
             .and_then(extract_bearer_token)
             .ok_or(HubError::Auth("malformed Authorization header"))
-            .and_then(|tok| store.authenticate_bearer(tok))
-            .map(|info| (info, None))
+            .and_then(|tok| {
+                let info = store.authenticate_bearer(tok)?;
+                let token_sha256 = sha256_digest(tok);
+                Ok((AuthenticatedDevice { info, token_sha256 }, None))
+            })
     } else if let Some(code_val) = h.get(PAIRING_CODE_HEADER) {
         redeem_pairing_header(store, h, code_val, now_ms)
     } else {
@@ -104,7 +117,7 @@ fn redeem_pairing_header(
     h: &HeaderMap,
     code_val: &HeaderValue,
     now_ms: u64,
-) -> Result<(DeviceInfo, Option<Zeroizing<String>>)> {
+) -> Result<(AuthenticatedDevice, Option<Zeroizing<String>>)> {
     let Ok(code) = code_val.to_str() else {
         store.record_failed_pairing_attempt(now_ms)?;
         return Err(HubError::Auth("invalid pairing code header"));
@@ -129,13 +142,20 @@ fn redeem_pairing_header(
     };
     store
         .redeem_pairing_code_with_node(code.trim(), dev_id.trim(), name, req_node, now_ms)
-        .map(|d| (d.info, Some(d.bearer_token)))
+        .map(|d| {
+            let token_sha256 = sha256_digest(&d.bearer_token);
+            let dev = AuthenticatedDevice {
+                info: d.info,
+                token_sha256,
+            };
+            (dev, Some(d.bearer_token))
+        })
 }
 
 pub(crate) struct UpgradeCallback<'a> {
     pub(crate) shared: &'a SharedHub,
     pub(crate) peer_ip: Option<IpAddr>,
-    pub(crate) authenticated: &'a mut Option<DeviceInfo>,
+    pub(crate) authenticated: &'a mut Option<AuthenticatedDevice>,
 }
 
 impl Callback for UpgradeCallback<'_> {
@@ -143,11 +163,17 @@ impl Callback for UpgradeCallback<'_> {
         let verified = {
             let mut st = self.shared.lock();
             let HubState { store, limiter, .. } = &mut *st;
-            verify_request(store, limiter, self.peer_ip, req, unix_now_ms())
+            let verified = verify_request(store, limiter, self.peer_ip, req, unix_now_ms());
+            if let Ok((dev, Some(_))) = &verified {
+                // The redeemed code replaced any earlier token of this device ID: close its sessions
+                // under the same lock, before one of them handles another frame.
+                disconnect_device_sessions(&mut st, self.shared, &dev.info.device_id);
+            }
+            verified
         };
         match verified {
-            Ok((info, maybe_token)) => {
-                let Some(role_hdr) = role_header_value(info.role) else {
+            Ok((dev, maybe_token)) => {
+                let Some(role_hdr) = role_header_value(dev.info.role) else {
                     return Err(http_error(StatusCode::UNAUTHORIZED, "unauthorized"));
                 };
                 response
@@ -159,11 +185,11 @@ impl Callback for UpgradeCallback<'_> {
                     };
                     tok_hdr.set_sensitive(true);
                     response.headers_mut().insert(DEVICE_TOKEN_HEADER, tok_hdr);
-                    if let Ok(id_hdr) = HeaderValue::from_str(&info.device_id) {
+                    if let Ok(id_hdr) = HeaderValue::from_str(&dev.info.device_id) {
                         response.headers_mut().insert(DEVICE_ID_HEADER, id_hdr);
                     }
                 }
-                *self.authenticated = Some(info);
+                *self.authenticated = Some(dev);
                 Ok(response)
             }
             Err(err) => {

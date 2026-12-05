@@ -43,7 +43,11 @@ through **Advanced setup** and continues to connect unchanged after updates
 Pairing uses single-use eight-character codes with a 10-minute TTL and a
 20-failure lockout that cancels all active codes (`SYNC-44`). The home sets the
 role (**Full access** or **View & approve**) when it makes the code, and the
-server enforces that role on the wire (`SYNC-28`, `SYNC-45`). Away devices
+server enforces that role on the wire (`SYNC-28`, `SYNC-45`). A valid code is
+the consent of the owner. Thus a device ID that the home holds for an away
+device, active or revoked, pairs again with a new code: the home replaces the
+token and the role of that row, and the earlier token stops at once
+(`SYNC-68`). A code does not replace a device that publishes a node. Away devices
 adopt the server-granted role (`adopt_granted_role = true`) and store each
 home's bearer token in a separate `0600` file (`sync-home-token-<home_id>`) and
 cache (`sync-cache-<device_id>-<home_id>.sqlite`). Before a person chooses a

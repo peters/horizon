@@ -11,7 +11,7 @@ use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-pub(crate) use self::upgrade::{AuthRateLimiter, UpgradeCallback};
+pub(crate) use self::upgrade::{AuthRateLimiter, AuthenticatedDevice, UpgradeCallback};
 use crate::store::{HubStore, clean_or_default, count_rows, from_i64, query_vec, sql_i64, verr};
 use crate::{
     DEFAULT_PAIRING_TTL_MS, DeviceInfo, HubError, IssuedDevice, IssuedPairingCode, MAX_ACTIVE_PAIRING_CODES,
@@ -83,11 +83,12 @@ impl HubStore {
         matched.ok_or(HubError::Auth("invalid or revoked bearer token"))
     }
 
-    pub(crate) fn is_device_active(&self, id: &str) -> Result<bool> {
-        let sql = "SELECT 1 FROM devices WHERE device_id = ?1 AND revoked_at_ms IS NULL";
+    /// True while `token_sha256` is the stored credential of the active device `id`.
+    pub(crate) fn holds_credential(&self, id: &str, token_sha256: &[u8; 32]) -> Result<bool> {
+        let sql = "SELECT 1 FROM devices WHERE device_id = ?1 AND revoked_at_ms IS NULL AND token_sha256 = ?2";
         Ok(self
             .conn
-            .query_row(sql, params![id], |r| r.get::<_, i32>(0))
+            .query_row(sql, params![id, token_sha256.as_slice()], |r| r.get::<_, i32>(0))
             .optional()?
             .is_some())
     }
@@ -241,16 +242,22 @@ impl HubStore {
         })
     }
 
+    /// A device ID that the store holds for an away device, active or revoked, pairs again: the code
+    /// replaces its credential and role, and the earlier token stops.
+    ///
     /// # Errors
-    /// Returns [`HubError`] if the pairing code is invalid, expired, redeemed, or `device_id` already exists.
+    /// Returns [`HubError`] if the pairing code is invalid, expired, or redeemed, or `device_id` holds a node grant.
     pub fn redeem_pairing_code(&mut self, code: &str, dev_id: &str, name: &str, now_ms: u64) -> Result<IssuedDevice> {
         self.redeem_pairing_code_with_node(code, dev_id, name, "", now_ms)
     }
 
+    /// A device ID that the store holds with no node grant, active or revoked, pairs again when the code
+    /// grants no node: the code replaces its credential and role, and the earlier token stops.
+    ///
     /// # Errors
-    /// Returns [`HubError`] if the pairing code is invalid, expired, redeemed, `device_id` already exists,
-    /// or `requested_node_id` is invalid, forbidden for the code's role, mismatches the code's bound node,
-    /// or is already owned by another device or node.
+    /// Returns [`HubError`] if the pairing code is invalid, expired, or redeemed, `device_id` exists and
+    /// the stored device or this redemption has a node grant, or `requested_node_id` is invalid, forbidden
+    /// for the code's role, mismatches the code's bound node, or is already owned by another device or node.
     pub fn redeem_pairing_code_with_node(
         &mut self,
         code: &str,
@@ -311,8 +318,20 @@ impl HubStore {
         if tx.execute(upd, params![now_i, dev_id, code_id, max_fail])? != 1 {
             return Err(HubError::Auth("pairing code already redeemed"));
         }
-        let issued = insert_new_device_tx(&tx, dev_id, name, role, &effective_node_id, now_ms, now_i)?;
+        let held = held_device_tx(&tx, dev_id)?;
+        let issued = match &held {
+            None => insert_new_device_tx(&tx, dev_id, name, role, &effective_node_id, now_ms, now_i)?,
+            Some(held) => replace_device_credential_tx(&tx, held, name, role, &effective_node_id, now_ms)?,
+        };
         tx.commit()?;
+        if let Some(held) = held {
+            tracing::info!(
+                device_id = dev_id,
+                role = ?role,
+                was_revoked = held.revoked,
+                "pairing code replaced the credential of a known device"
+            );
+        }
         Ok(issued)
     }
 
@@ -404,6 +423,73 @@ fn insert_new_device_tx(
         created_at_ms: now_ms,
         revoked_at_ms: None,
         last_seen_ms: 0,
+    };
+    Ok(IssuedDevice {
+        info,
+        bearer_token: token,
+    })
+}
+
+struct HeldDevice {
+    device_id: String,
+    node_id: String,
+    revoked: bool,
+    last_seen_ms: u64,
+}
+
+fn held_device_tx(tx: &Connection, id: &str) -> Result<Option<HeldDevice>> {
+    let sql = "SELECT node_id, revoked_at_ms IS NOT NULL, last_seen_ms FROM devices WHERE device_id = ?1";
+    tx.query_row(sql, params![id], |r| {
+        Ok(HeldDevice {
+            device_id: id.into(),
+            node_id: r.get(0)?,
+            revoked: r.get(1)?,
+            last_seen_ms: from_i64(r.get(2)?),
+        })
+    })
+    .optional()
+    .map_err(Into::into)
+}
+
+/// Pair a held device ID again. The code is the consent of the owner, so the row takes the role of
+/// the code and a new token. A node grant is the right to publish a board, and a code does not move
+/// that right: a held device or a redemption with a node grant keeps the refusal.
+fn replace_device_credential_tx(
+    tx: &Connection,
+    held: &HeldDevice,
+    name: &str,
+    role: DeviceRole,
+    node_id: &str,
+    now_ms: u64,
+) -> Result<IssuedDevice> {
+    if !held.node_id.is_empty() || !node_id.is_empty() {
+        return Err(HubError::Auth("device_id already registered"));
+    }
+    if held.revoked
+        && count_rows(tx, "SELECT COUNT(*) FROM devices WHERE revoked_at_ms IS NULL")? >= MAX_REGISTERED_DEVICES
+    {
+        return Err(HubError::Auth("maximum registered devices reached"));
+    }
+    let (clean_name, token) = (clean_or_default(name, &held.device_id), generate_secret_token());
+    let sql = "UPDATE devices SET display_name = ?1, role = ?2, token_sha256 = ?3, created_at_ms = ?4, revoked_at_ms = NULL WHERE device_id = ?5";
+    tx.execute(
+        sql,
+        params![
+            clean_name,
+            role as i32,
+            sha256_digest(&token).as_slice(),
+            sql_i64(now_ms)?,
+            held.device_id
+        ],
+    )?;
+    let info = DeviceInfo {
+        device_id: held.device_id.clone(),
+        display_name: clean_name,
+        role,
+        node_id: String::new(),
+        created_at_ms: now_ms,
+        revoked_at_ms: None,
+        last_seen_ms: held.last_seen_ms,
     };
     Ok(IssuedDevice {
         info,

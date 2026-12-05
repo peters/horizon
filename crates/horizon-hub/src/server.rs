@@ -234,7 +234,7 @@ impl HubHandle {
         let mut st = self.shared.lock();
         let revoked = st.store.revoke_device(device_id, unix_now_ms())?;
         if revoked {
-            disconnect_revoked_slots(&mut st, |id| id == device_id);
+            disconnect_device_slots(&mut st, |id| id == device_id);
             self.shared.refresh_online_devices(&st);
             broadcast_board_summary(&mut st);
         }
@@ -524,26 +524,34 @@ fn bind_hub_listeners(config: &HubConfig) -> Result<(Vec<TcpListener>, Vec<Socke
     Err(std::io::Error::new(ErrorKind::AddrInUse, "unable to bind matching ephemeral port").into())
 }
 
-fn disconnect_revoked_slots(st: &mut HubState, mut is_revoked: impl FnMut(&str) -> bool) {
-    let mut revoked_ids = Vec::new();
-    let mut revoked_nodes = Vec::new();
+/// Close the sessions that the earlier token of `device_id` opened, after a pairing code replaced it.
+pub(crate) fn disconnect_device_sessions(st: &mut HubState, shared: &SharedHub, device_id: &str) {
+    if st.sessions.values().any(|slot| slot.device_id == device_id) {
+        disconnect_device_slots(st, |id| id == device_id);
+        shared.refresh_online_devices(st);
+    }
+}
+
+fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) -> bool) {
+    let mut device_ids = Vec::new();
+    let mut node_ids = Vec::new();
     for (&cid, slot) in &st.sessions {
-        if is_revoked(&slot.device_id) {
+        if is_target(&slot.device_id) {
             slot.disconnect.store(true, Ordering::Release);
-            revoked_ids.push(slot.device_id.clone());
+            device_ids.push(slot.device_id.clone());
             if let Some(nid) = &slot.node_id
                 && st.active_node_conn.get(nid) == Some(&cid)
             {
                 st.active_node_conn.remove(nid);
-                revoked_nodes.push(nid.clone());
+                node_ids.push(nid.clone());
             }
         }
     }
-    for dev_id in revoked_ids {
+    for dev_id in device_ids {
         on_device_revoked(st, &dev_id);
     }
     // The session cleanup later skips these nodes, because they are no longer active.
-    for nid in revoked_nodes {
+    for nid in node_ids {
         on_panel_file_node_disconnect(st, &nid);
     }
 }
@@ -564,7 +572,7 @@ pub(crate) fn flush_and_distribute(st: &mut HubState, now_ms: u64) -> Result {
     if let Ok(revoked) = st.store.revoked_device_ids()
         && !revoked.is_empty()
     {
-        disconnect_revoked_slots(st, |id| revoked.contains(id));
+        disconnect_device_slots(st, |id| revoked.contains(id));
     }
     let (logs, screens, ret) = (
         std::mem::take(&mut st.staged_logs),

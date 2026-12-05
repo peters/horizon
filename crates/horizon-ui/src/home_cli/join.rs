@@ -204,8 +204,8 @@ fn refuse_existing_pair(root: &Path, config: &Config, req: &AwayPairRequest, rep
         .is_some();
     if has_token && !replace {
         return Err(format!(
-            "this computer is already paired with {}. Add --replace only when the home was set up again; \
-             a home does not take a device that it paired or revoked before.",
+            "this computer is already paired with {}. Add --replace to pair it again with this code; \
+             the home then replaces the token of this computer.",
             saved.name
         ));
     }

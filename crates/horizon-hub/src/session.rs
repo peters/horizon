@@ -18,7 +18,7 @@ use horizon_sync_protocol::{
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Message, WebSocket};
 
-use crate::auth::UpgradeCallback;
+use crate::auth::{AuthenticatedDevice, UpgradeCallback};
 use crate::browser::{
     BrowserSlotState, apply_browser_frame_ack, apply_browser_watch, ingest_browser_frame, on_node_disconnect,
     recompute_browser_demands, sync_node_browser_demands,
@@ -48,6 +48,7 @@ const fn env_of(payload: EnvelopePayload) -> SyncEnvelope {
 
 pub(crate) struct SessionSlot {
     pub(crate) device_id: String,
+    token_sha256: [u8; 32],
     pub(crate) role: DeviceRole,
     pub(crate) node_id: Option<String>,
     pub(crate) capabilities: HashSet<String>,
@@ -65,14 +66,15 @@ pub(crate) struct SessionSlot {
 
 impl SessionSlot {
     fn new(
-        device: &DeviceInfo,
+        auth: &AuthenticatedDevice,
         node_id: Option<String>,
         capabilities: HashSet<String>,
         disconnect: Arc<AtomicBool>,
     ) -> Self {
         Self {
-            device_id: device.device_id.clone(),
-            role: device.role,
+            device_id: auth.info.device_id.clone(),
+            token_sha256: auth.token_sha256,
+            role: auth.info.role,
             node_id,
             capabilities,
             disconnect,
@@ -140,13 +142,13 @@ pub(crate) fn run_socket(mut stream: TcpStream, shared: &Arc<SharedHub>, stop: &
     let Ok(mut ws) = tungstenite::accept_hdr_with_config(stream, cb, Some(ws_transport_config())) else {
         return;
     };
-    let Some(dev) = auth_dev else { return };
-    let Some(hello) = read_verified_hello(&mut ws, &dev) else {
+    let Some(auth) = auth_dev else { return };
+    let Some(hello) = read_verified_hello(&mut ws, &auth.info) else {
         return;
     };
 
     let disconnect = Arc::new(AtomicBool::new(false));
-    let Some(conn_id) = register_session(shared, &dev, &hello, Arc::clone(&disconnect), &mut ws) else {
+    let Some(conn_id) = register_session(shared, &auth, &hello, Arc::clone(&disconnect), &mut ws) else {
         return;
     };
     let _ = ws.get_ref().set_read_timeout(Some(POLL_READ_TIMEOUT));
@@ -197,13 +199,22 @@ fn read_verified_hello(ws: &mut WebSocket<TcpStream>, dev: &DeviceInfo) -> Optio
 
 fn register_session(
     shared: &Arc<SharedHub>,
-    dev: &DeviceInfo,
+    auth: &AuthenticatedDevice,
     hello: &Hello,
     disconnect: Arc<AtomicBool>,
     ws: &mut WebSocket<TcpStream>,
 ) -> Option<u64> {
+    let dev = &auth.info;
     let now_ms = unix_now_ms();
     let mut st = shared.lock();
+    // A revoke or a pairing code can end the token between the upgrade and this point.
+    if !st
+        .store
+        .holds_credential(&dev.device_id, &auth.token_sha256)
+        .unwrap_or(false)
+    {
+        return None;
+    }
     let node_opt = (!hello.node_id.is_empty()).then(|| hello.node_id.clone());
     if let Some(nid) = &node_opt
         && let Err(err) =
@@ -249,7 +260,7 @@ fn register_session(
     if peer_caps.contains(CAPABILITY_PANEL_FILE_TRANSFER_V1) {
         caps.push(CAPABILITY_PANEL_FILE_TRANSFER_V1.into());
     }
-    let mut slot = SessionSlot::new(dev, node_opt.clone(), peer_caps, disconnect);
+    let mut slot = SessionSlot::new(auth, node_opt.clone(), peer_caps, disconnect);
     slot.push_control(EnvelopePayload::Welcome(Welcome {
         protocol_version: PROTOCOL_VERSION,
         store_id: st.store.store_id().into(),
@@ -469,13 +480,15 @@ fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>,
         let Some(s) = st.sessions.get(&conn_id) else {
             return false;
         };
-        let (dev_id, role, node_id, closing) = (
+        let (dev_id, token_sha256, role, node_id, closing) = (
             s.device_id.clone(),
+            s.token_sha256,
             s.role,
             s.node_id.clone(),
             s.disconnect.load(Ordering::Acquire),
         );
-        if closing || !st.store.is_device_active(&dev_id).unwrap_or(false) {
+        // A revoke or a later pairing of the device ID ends the token of this session.
+        if closing || !st.store.holds_credential(&dev_id, &token_sha256).unwrap_or(false) {
             return false;
         }
         if let EnvelopePayload::InputStatus(query) = &payload

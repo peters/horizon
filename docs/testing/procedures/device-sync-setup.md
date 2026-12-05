@@ -17,8 +17,9 @@ This procedure checks the complete **Device Sync** guided setup flow with
 It covers zero-idle startup, three-step Linux-to-Linux and macOS-to-Linux
 Tailscale pairing with zero terminal commands, headless `horizon home` CLI and
 user-service operation, all `A4` status states, immediate **Revoke** and
-**Stop being home**, separate-hub upgrade continuity (`SYNC-53`), and
-pairing of an away device from a shell with `horizon home join` (`SYNC-47`).
+**Stop being home**, separate-hub upgrade continuity (`SYNC-53`),
+pairing of an away device from a shell with `horizon home join` (`SYNC-47`),
+and a second pairing of a device ID that the home holds (`SYNC-68`).
 
 ## 2. Applicability
 
@@ -214,7 +215,79 @@ pairing of an away device from a shell with `horizon home join` (`SYNC-47`).
    home board, as after **Pair & Connect** (`SYNC-47`). Do this step on Linux
    and on macOS.
 
-### 6.8 SETUP-07 — Automated workspace verification
+### 6.8 SETUP-09 — Pair a device again that the home holds (`SYNC-68`)
+
+> **CAUTION:** THIS TASK REVOKES A DEVICE AND READS A TOKEN FILE. Use only the
+> test home and the private away `HORIZON_HOME` (`$AWAY_DIR`) of SETUP-08. Do
+> not print the token.
+
+1. Do steps 1 and 2 of SETUP-08. Do not open a Horizon window on the away
+   computer. Make a copy of the away `HORIZON_HOME`:
+
+   ```bash
+   cp -a "$AWAY_DIR" "$AWAY_DIR.first"
+   ```
+
+   Result: On the home, `horizon home devices` shows one row for `ssh-laptop`
+   with **Full access**. `$AWAY_DIR.first` holds the token of the first
+   pairing.
+
+2. On the home, run `horizon home code --view-and-approve`. On the away
+   computer, run the join command with the new link and `--replace`:
+
+   ```bash
+   HORIZON_HOME="$AWAY_DIR" target/debug/horizon home join '<pairing link>' --name ssh-laptop --replace
+   ```
+
+   Result: The command prints `Paired ssh-laptop with <home> (View & approve).`
+   On the home, `horizon home devices` shows one row for `ssh-laptop`, with
+   **View & approve**. There is no second row for the device.
+
+3. On the away computer, send one upgrade request to the home with the token
+   of a `HORIZON_HOME`. Do this for `$AWAY_DIR.first` and for `$AWAY_DIR`:
+
+   ```bash
+   printf 'header = "Authorization: Bearer %s"\n' "$(cat "$AWAY_DIR.first"/sync-home-token-*)" |
+     curl -K - -s -o /dev/null -w '%{http_code}\n' --max-time 5 \
+       -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+       -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+       "http://<host>:<port>/sync"
+   ```
+
+   Result: The token of `$AWAY_DIR.first` gives `401`: the first token does
+   not work. The token of `$AWAY_DIR` gives `101`.
+
+4. On the home, run `horizon home revoke ssh-laptop`. Do step 3 again for
+   `$AWAY_DIR`.
+
+   Result: `horizon home devices` shows no row for `ssh-laptop`, and the token
+   gives `401`.
+
+5. On the home, run `horizon home code`. On the away computer, run the join
+   command of step 2 with the new link.
+
+   Result: The command prints `Paired ssh-laptop with <home> (Full access).`
+   `horizon home devices` shows one row for `ssh-laptop`, with **Full
+   access**. The token of `$AWAY_DIR` gives `101`, and the token of
+   `$AWAY_DIR.first` gives `401`.
+
+6. On the away computer, run the join command with `--replace`, the address of
+   the home and a code that the home did not make:
+
+   ```bash
+   HORIZON_HOME="$AWAY_DIR" target/debug/horizon home join --home <host>:<port> --code ABCD-EFGH --name ssh-laptop --replace
+   ```
+
+   Result: The command stops with `This code does not work. Make a new code on
+   the home.` The row of step 5 does not change, and the token of `$AWAY_DIR`
+   gives `101`.
+
+7. Start Horizon on the away computer with `$AWAY_DIR`.
+
+   Result: Horizon connects to the home without a pairing step and shows the
+   home board. Do this step on Linux and on macOS.
+
+### 6.9 SETUP-07 — Automated workspace verification
 
 1. Run the sync unit, integration, and UI suites across all sync crates:
 
@@ -225,12 +298,13 @@ pairing of an away device from a shell with `horizon home join` (`SYNC-47`).
    Result: Every sync test passes, including default `guided_setup == true`
    routing, separate-hub SQLite/YAML upgrade continuity, `H1`/`H2`/`H3`,
    `A1`/`A2`/`A3`/`A4`, `horizon home` CLI/service tests, the
-   `horizon home join` tests, and `SYNC-01..42`.
+   `horizon home join` tests, the second-pairing tests of `SYNC-68`
+   (`sync_pairing_code_*`), and `SYNC-01..42`.
 
 ## 7. Pass criteria
 
-- Tasks `6.1` through `6.8` pass with zero errors and zero regressions across
-  `SYNC-01` through `SYNC-53`.
+- Tasks `6.1` through `6.9` pass with zero errors and zero regressions across
+  `SYNC-01` through `SYNC-53` and `SYNC-68`.
 - Blocking and strict Clippy tiers and `./scripts/check-maintainability.sh`
   pass on the candidate commit.
 

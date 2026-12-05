@@ -221,14 +221,23 @@ final name before the first device pairs.
    Result: The name stays the same when the host name of the computer changes.
 
 If the name changed by accident, give the home its old name again. The saved
-pairings then work again.
+pairings then work again. As an alternative, pair each device again with a
+new pairing code at the new name. Then unpair the saved home that has the old
+name on each device ([Switch homes, add a home, or unpair a home](#switch-homes-add-a-home-or-unpair-a-home)).
 
-### Pair each device one time
+### Pair a device again
 
-The home keeps the device ID of each away device that it paired. It refuses
-that device ID in a later pairing, also after **Revoke**. The away device then
-shows "This code does not work. Make a new code on the home." with a new
-pairing code. Revoke a device only when it must not come back.
+The home keeps the device ID of each away device that it paired. A device
+with a device ID that the home holds can pair again with a new pairing code,
+also after **Revoke**. The home then does these things:
+
+- It keeps one row for the device and gives the row the role of the new code.
+- It cancels the earlier token of the device at once and closes a session
+  that uses that token.
+
+A pairing code gives access to the home. Show a pairing code only to a person
+who can use the home with that role. A wrong, expired or used pairing code
+changes nothing on the home.
 
 ### Remove a lost away device
 
@@ -242,7 +251,8 @@ pairing code. Revoke a device only when it must not come back.
 2. On the home, click **Revoke** on the row of the device, or run
    `horizon home revoke <device>`.
 
-   Result: The home cancels the token of the device.
+   Result: The home cancels the token of the device. The device cannot
+   connect again without a new pairing code from the home.
 
 3. If the device has an SSH key for the home, remove its public key from the
    home.
@@ -342,7 +352,8 @@ link. The command stops before it uses the pairing code in these conditions:
 - A Horizon window or a `horizon home` uses the same settings.
 - The computer is a home.
 - The computer is already paired with that home address. `--replace` skips
-  this check only. Use it only after you set up the home again.
+  this check. Use it to pair the computer again with a new pairing code, for
+  example after a revoke. The home then replaces the token of the computer.
 - Other users can open the Horizon folder. Run `chmod 700 ~/.horizon`.
 
 ### Restart a home
@@ -425,7 +436,7 @@ control and **Device Sync** popover has one clear meaning:
 | `<home>` | **Connected to a home** | `Connected` | On an away device. The label is the name of the home (for example `cloud-node`). |
 | `<home> · Offline` | **Home is offline** | `Offline` | The board stays, with the last output of each panel. Start Horizon or `horizon home` on the home. |
 | `Sync · Error` | **Code is expired or wrong** | `Error` | "This code does not work. Make a new code on the home." Click **New code** (or run `horizon home code`) on the home and pair again. |
-| `Sync · Error` | **Home removed this device** | `Error` | "The home removed this device. Pair again to connect." The home refuses the device ID of a revoked device in a new pairing. Read [Pair each device one time](#pair-each-device-one-time). |
+| `Sync · Error` | **Home removed this device** | `Error` | "The home removed this device. Pair again to connect." Make a new pairing code on the home and pair the device again. Read [Pair a device again](#pair-a-device-again). |
 | `Sync · Error` | **Home is not reachable** | `Error` | "Cannot reach `<home>`. Make sure that Tailscale is on." Start Tailscale on both computers and click **Retry**. |
 
 The popover also shows these status banners below its header when attention is
