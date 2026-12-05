@@ -351,6 +351,12 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   or hub input rejections (`Expired`, `PromptStale`, `RoleDenied`,
   `TargetMissing`, outbox full) surface as explicit dismissible notices.
 
+- **The home sets the initial size of a new terminal.**
+  `CreatePanel` uses the panel rectangle after the home applies its workspace
+  layout. The home calculates the columns and rows before it starts the PTY.
+  The Sync screen limits bound that allocation. A fit lease starts only with
+  **Fit to this device**.
+
 ## Home setup, pairing links, and tailnet discovery
 
 Each pairing code, pairing link, `tailscale status --json` report, and peer

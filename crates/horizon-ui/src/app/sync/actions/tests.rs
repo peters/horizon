@@ -20,6 +20,8 @@ use horizon_core::{
 use super::fit_lease::{FIT_LEASE_RENEW_INTERVAL, FIT_LEASE_TTL};
 use crate::app::test_support::test_app;
 
+mod panel_width;
+
 fn sample_registered_host(name: &str) -> RemoteHost {
     RemoteHost {
         label: name.to_owned(),

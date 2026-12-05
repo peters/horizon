@@ -11,13 +11,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use alacritty_terminal::event::WindowSize;
+use horizon_sync_protocol::{MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS};
+
 use crate::HorizonHome;
 use crate::panel_holder;
 use crate::runtime_state::AgentSessionBinding;
 use crate::ssh::{SshConnection, SshConnectionStatus};
 use crate::terminal::{Terminal, TerminalSpawnOptions};
 
-use super::super::{DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, PanelId, PanelKind, PanelOptions, PanelResume};
+use super::super::{DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, Panel, PanelId, PanelKind, PanelOptions, PanelResume};
 use super::holder;
 use super::terminal::{
     Placeholder, apply_launch_wrapper, default_terminal_title, placeholder_replay_bytes, prepare_transcript_restore,
@@ -41,6 +44,8 @@ pub struct StartRequest {
     pub ssh_connection: Option<SshConnection>,
     pub rows: u16,
     pub cols: u16,
+    cell_width: u16,
+    cell_height: u16,
     pub kind: PanelKind,
     pub resume: PanelResume,
     pub work_resume: crate::agent_work::ResumePolicy,
@@ -70,6 +75,8 @@ impl StartRequest {
             ssh_connection: opts.ssh_connection.clone(),
             rows: opts.rows,
             cols: opts.cols,
+            cell_width: DEFAULT_CELL_WIDTH,
+            cell_height: DEFAULT_CELL_HEIGHT,
             kind: opts.kind,
             resume: opts.resume.clone(),
             work_resume: opts.work_resume.clone(),
@@ -83,6 +90,20 @@ impl StartRequest {
             keep_agents_through_restart: false,
             restore_budget: None,
         }
+    }
+
+    /// Set a new panel's initial PTY size and the size of its waiting terminal.
+    /// The caller measures the panel after the board applies the workspace layout.
+    pub fn size_to_panel(&mut self, panel: &mut Panel, viewport: WindowSize) {
+        // A synced workspace can contain large panel rectangles. Bound the
+        // allocation before creating the PTY, using the Sync screen limits.
+        let max_rows = u16::try_from(MAX_TERMINAL_ROWS).unwrap_or(u16::MAX);
+        let max_cols = u16::try_from(MAX_TERMINAL_COLS).unwrap_or(u16::MAX);
+        self.rows = viewport.num_lines.clamp(1, max_rows);
+        self.cols = viewport.num_cols.clamp(2, max_cols);
+        self.cell_width = viewport.cell_width;
+        self.cell_height = viewport.cell_height;
+        panel.resize_immediately(self.rows, self.cols, self.cell_width, self.cell_height);
     }
 }
 
@@ -298,8 +319,8 @@ fn start_holder_if_eligible(
                 env: env.clone(),
                 rows: request.rows,
                 cols: request.cols,
-                cell_width: DEFAULT_CELL_WIDTH,
-                cell_height: DEFAULT_CELL_HEIGHT,
+                cell_width: request.cell_width,
+                cell_height: request.cell_height,
             },
         ),
         None => (None, None),
@@ -323,8 +344,8 @@ fn build_spawn_options(
         cwd: request.cwd,
         rows: request.rows,
         cols: request.cols,
-        cell_width: DEFAULT_CELL_WIDTH,
-        cell_height: DEFAULT_CELL_HEIGHT,
+        cell_width: request.cell_width,
+        cell_height: request.cell_height,
         scrollback_limit: scrollback_limit_for_kind(request.kind),
         window_id: request.id.0,
         replay_bytes,
