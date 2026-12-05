@@ -423,6 +423,12 @@ The agent never copies your local SSH private keys, cloud credentials, or
 firewall, and verifies `SHA256SUMS.txt` before installing a downloaded release
 binary.
 
+A home on a rented VM holds your live agent sessions.
+[The home recovery ADR](../architecture/home-recovery.md) gives the backup
+and unlock design and its limits. Ask your agent to do the tests of
+[the home recovery procedure](../testing/procedures/home-recovery.md) after
+the setup and before a planned absence.
+
 ## Control states and error recovery
 
 A failed connection never shows as a neutral `Sync`. Every state of the toolbar

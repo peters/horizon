@@ -1,0 +1,184 @@
+# ADR: Recovery of a self-hosted home and its verification
+
+- **Status:** Accepted (2026-12-05)
+- **Scope:** A cloud home that the `horizon-sync` skill sets up: its disks, its
+  unlock, its updates and its recovery tests. This ADR changes no Horizon
+  source code.
+- **Verification:** [the home recovery procedure](../testing/procedures/home-recovery.md)
+  (`REC-01` to `REC-12`)
+
+## Context
+
+A person can move the home from a desktop to a cloud home with
+[the move-home reference](../../assets/plugins/claude-code/skills/horizon-sync/references/move-home.md)
+of the `horizon-sync` skill. The desktop is then off, or it is an away device.
+The cloud home is the one computer that holds the live work:
+
+- the agent sessions and their programs,
+- the agent memory and the history,
+- the checkouts, also the work that is not in a Git remote,
+- the Horizon state and the pairings of the away devices.
+
+An away device shows the board of the home and holds no copy of the work
+([the Device Sync ADR](device-sync.md)). When the home is down, the work stops
+on each device.
+
+These properties of the cloud home limit the design:
+
+- LUKS encrypts the disk with `/home`. The provider must not hold a key that
+  opens it.
+- The home holds no cloud credential. No program on the home can make or
+  delete a VM, a disk or a snapshot.
+- The home has one Tailscale identity. Each pairing holds its tailnet name.
+- The operator can be away for weeks with only a laptop or a phone.
+
+A recovery design that no one tests fails when the operator needs it. The
+quota is too small, the unlock partner is off, or the operator cannot start
+the restore. Thus the tests are a part of the decision.
+
+## Decision
+
+### 1. One home and no standby
+
+One VM is the home. No second VM runs, and no second VM waits. After a loss,
+the operator makes a new VM from snapshots. The new VM gets the disks, the
+Tailscale identity and the tailnet name of the home, so each pairing stays
+correct.
+
+### 2. Scheduled disk snapshots in another region
+
+A snapshot schedule of the provider makes a snapshot of the boot disk and of
+the data disk at a fixed interval. The provider stores the snapshots in
+another region than the home. The owner account makes the schedule from a
+computer of the operator, so no program on the home can delete a snapshot. A
+lien on the project and deletion protection on the VM prevent a deletion by
+accident. Step 9 of the move-home reference gives the commands.
+
+### 3. A restore script outside the home
+
+The operator keeps one restore script. It makes disks from the newest
+snapshots and a VM with the settings of the home, in a zone that the operator
+selects. The script and its inputs stay in a private place outside the home,
+because the operator needs them when the home is down. The script is not in
+this repository: it holds private names.
+
+A person starts the restore. No program starts it. The operator starts it
+from a device that the operator carries, or from the browser shell of the
+provider. The old VM must be off before the restored VM gets a network path.
+
+### 4. Three ways to unlock the disk
+
+One Clevis `sss` binding with the threshold 1 holds the TPM pin and each Tang
+partner. One unlock partner that answers is enough.
+
+| Way | Use | Limit |
+|---|---|---|
+| TPM pin | A restart of the same VM, with no partner and no person | It does not unlock a new VM. It does not keep out the provider. |
+| Tang partner on an always-on computer of the operator | A new VM after a restore or a region move | The home must reach one partner. The partner must start with no person. |
+| Disk passphrase in a password manager of the operator | Break-glass, when no unlock partner answers | A person must type it. |
+
+Step 5 of the move-home reference gives the setup and the rules for a change.
+
+### 5. Updates from main builds, with no build on the home
+
+CI builds the Linux x64 release asset for each commit of `main` that has
+release inputs, and keeps it for 7 days
+([the release flow](../release-flow.md#main-builds-for-a-self-hosted-home)).
+The home installs this main build. The home keeps the executable that it
+replaces, so a rollback needs no download.
+
+### 6. A recovery matrix that must pass
+
+The procedure has one test for each event that the design must survive:
+
+| ID | Test | What the test proves |
+|---|---|---|
+| `REC-01` | Restart of the same VM | The disk unlocks, the user services start, and each agent session resumes after one message. |
+| `REC-02` | Each unlock partner alone | The TPM pin and each Tang partner give a key, and no Tang key changed. |
+| `REC-03` | Disk passphrase | The value in the password manager opens the disk. The test does not show the value. |
+| `REC-04` | Restart of a Tang partner | A partner comes back with no person, and the home needs no partner while it runs. |
+| `REC-05` | Region availability | The snapshots are current, and each restore zone has the machine type and the quota. |
+| `REC-06` | Start drill | The disks and the VM start from the newest snapshots, with no network path. The test gives the restore time. |
+| `REC-07` | Takeover in another zone or region, and the move back | A restored VM becomes the home: a Tang partner unlocks it, the away devices connect, and no work is lost. |
+| `REC-08` | Update from a main build, and rollback | An update and a rollback keep the agent sessions. |
+| `REC-09` | New pairing of a known away device | A device ID that the home holds pairs again with a new pairing code (`SYNC-68`). |
+| `REC-10` | Steps for a lost away device | The operator can remove one device at once, and the other devices keep their access. |
+| `REC-11` | Two homes | An away device with two homes keeps its work on one home while the other home is down. |
+| `REC-12` | Access of the operator | The operator can start a restore and unlock the disk while the home is down. |
+
+The matrix must pass at these times:
+
+- after the setup of a cloud home,
+- after a change to the unlock or to the backups,
+- before a planned absence of the operator (the subset in the procedure).
+
+An agent does the tests with the `horizon-sync` skill. The operator agrees to
+each restart, each stop of the home and each paid step first.
+
+## Alternatives that this decision does not use now
+
+| Alternative | What it gives | Why not now |
+|---|---|---|
+| A warm standby with asynchronous disk replication | A loss of seconds of work, not of one interval. No disk copy in the restore. | Cost: a second set of disks, the replication, and a second VM. Complexity: the standby holds the Tailscale identity of the home, so each failover needs a sure stop of the old VM. The gain is small: the agent programs end in the two designs, and the disk copy of a restore takes minutes. |
+| A cloud key service as the unlock partner | An unlock in each region, with no computer of the operator | The provider can unlock the disk, and so can each identity with rights on the key. The provider then holds a key that opens `/home`. |
+| Automatic failover | A restore with no person | It needs a monitor that decides that the home is lost, and a credential that can make a VM. A wrong decision starts a second home with the same identity: two homes then unlock the disk and continue the same agent sessions. A loss is rare, so a person decides. |
+| A build on the home | An update from each commit, with no CI artifact | CPU on the home: a build takes the CPU and the memory of the agent sessions for minutes. It also needs the toolchain and the build output on the disk. CI already builds the same asset. |
+
+Examine this decision again when a measured restore time or the snapshot
+interval is too long for the operator.
+
+## Consequences
+
+- The operator pays for the snapshots and for each drill. A drill and a
+  takeover need a time that the operator agreed to.
+- Each restart of the VM ends each program on the home. An agent session
+  resumes its saved conversation and then waits for a message
+  ([the holder of a panel](panel-holder.md) gives the rules for a service
+  restart).
+- A new VM unlocks only through a Tang partner or with the disk passphrase.
+  One Tang partner or more must be on at all times.
+- The home depends on CI for updates. A main build stays for 7 days, and a
+  commit that changes only documentation has no main build.
+- A change to the unlock, to the backups or to the zone of the home makes the
+  earlier test results old. The matrix must pass again.
+
+The table gives the RPO and the RTO of each event. The times are examples
+from one cloud home with a 2 TB data disk and a snapshot interval of one hour.
+Each operator replaces them with the times of a run of the procedure.
+
+| Event | RPO | RTO | Test |
+|---|---|---|---|
+| The home service restarts, or an update installs | None | Seconds. One update took 12 seconds, and no agent session ended. | `REC-08` |
+| The VM restarts | None on the disk. Each program ends. | About one minute. In one run, the TPM pin unlocked the disk in 2 seconds, and the user services were active after 25 seconds. Then each agent session needs one message. | `REC-01` |
+| An unlock partner is off | None | None while one other unlock partner answers. If no partner answers, the time until a person types the disk passphrase. | `REC-02`, `REC-03`, `REC-04` |
+| The VM, a disk or the zone is lost | The work after the newest complete snapshot: about one snapshot interval | The time until the operator starts the restore, then the restore time. In one start drill, the login prompt showed about 10 minutes after the command. The boot disk copy took 51 seconds, and the data disk copy took 8 minutes. The unlock and the start of the user services follow. | `REC-06`, `REC-07` |
+| The region is lost | The same | The same, if a second region has the machine type and the quota | `REC-05`, `REC-07` |
+| An away device is lost | None | Minutes, until the home revokes the device | `REC-10` |
+| The cloud project or the cloud account is lost | All work that is not in a Git remote | This design does not cover the event | None |
+
+## What this decision does not guarantee
+
+- **The loss of the cloud account or of the project.** The snapshots are in
+  the same project as the home. Only the work in a Git remote survives.
+- **Work that is not in a Git remote.** It survives a loss of a disk or of a
+  zone only to the newest complete snapshot.
+- **Programs and memory.** A restore gives the disk at one moment, as after a
+  power loss. A database on the home needs its own dump for a clean copy.
+- **Capacity at the time of a loss.** A machine type in a list is not a VM
+  that starts. A start drill proves the capacity only for its own time.
+- **Protection from the provider.** The TPM pin does not keep out the provider
+  or an owner of the cloud account, who can start the VM from another boot
+  disk. The Tang partners and the disk passphrase protect a disk that is not
+  on its VM.
+- **Tailscale.** The away devices, the Tang partners and SSH need the tailnet.
+  This design has no second network path to the home.
+
+## References
+
+- [The home recovery procedure](../testing/procedures/home-recovery.md)
+- [The move-home reference](../../assets/plugins/claude-code/skills/horizon-sync/references/move-home.md),
+  steps 5, 8, 9, 10 and 11
+- [The release flow](../release-flow.md#main-builds-for-a-self-hosted-home)
+- [The Device Sync ADR](device-sync.md) and
+  [the sync contract](sync-contract.md) (`SYNC-49`, `SYNC-68`)
+- [The holder of a panel](panel-holder.md)

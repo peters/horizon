@@ -4,7 +4,9 @@ description: >-
   Set up, rent, manage, and troubleshoot Horizon Device Sync homes and away devices over
   Tailscale. Use when the person asks to rent a cloud Horizon home, turn a Linux or macOS
   machine into a home (horizon home), move a desktop home with its agent memory to a
-  private encrypted cloud home, connect devices over Tailscale, pair an away device from a
+  private encrypted cloud home, test the recovery of a cloud home (restart, unlock,
+  restore drill, update) or prepare a planned absence, connect devices over Tailscale,
+  pair an away device from a
   shell (horizon home join), generate or revoke pairing codes, or fix Device Sync
   discovery and Tailscale ACL issues. Works with
   horizon-machines for cloud VM creation and Tailscale joining, verifies release checksums
@@ -59,6 +61,7 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
 | Fix discovery, `Cannot reach <home>`, Tailscale ACLs, or service persistence | Follow [Troubleshoot Device Sync](#troubleshoot-device-sync) below |
 | Restart a home, or remove a lost away device | Follow [Restart a home](#restart-a-home) and [Protect and remove away devices](#protect-and-remove-away-devices) below |
 | Change an unlock partner of an encrypted cloud home, back it up, or test a restore | Follow steps 5, 9 and 10 of [move-home](references/move-home.md) |
+| Test that a cloud home comes back after a restart, a lost disk, a bad update or a lost device, or prepare a planned absence | Follow [Recovery testing](#recovery-testing) below |
 
 ## Set up an existing machine as a home
 
@@ -234,6 +237,63 @@ its pairing is a key to the home.
 
 [move-home](references/move-home.md#12-protect-and-remove-away-devices) gives
 the full steps for a cloud home.
+
+## Recovery testing
+
+A cloud home holds the live agent sessions of the person. Test its recovery:
+do not assume it.
+[The home recovery ADR](https://github.com/peters/horizon/blob/main/docs/architecture/home-recovery.md)
+gives the design and its limits.
+[The home recovery procedure](https://github.com/peters/horizon/blob/main/docs/testing/procedures/home-recovery.md)
+gives each test with its commands, its expected result and its evidence.
+
+| ID | Test | Stops the home |
+|---|---|---|
+| `REC-01` | Restart of the same VM: unlock, user services, one message to each agent session | Yes |
+| `REC-02` | Each unlock partner alone | No |
+| `REC-03` | Disk passphrase, with the run wrapper of the password manager | No |
+| `REC-04` | Restart of a Tang partner | No |
+| `REC-05` | Region availability: snapshots, machine type, quota | No |
+| `REC-06` | Start drill: disks and a VM from the newest snapshots, with no network path | No |
+| `REC-07` | Takeover in another zone or region, and the move back | Yes |
+| `REC-08` | Update from a main build, and rollback | The home service only |
+| `REC-09` | New pairing of a known away device | No |
+| `REC-10` | Steps for a lost away device | No |
+| `REC-11` | Two homes on one away device | Only the second home |
+| `REC-12` | Access of the person to a restore while the home is down | No |
+
+Do the tests at these times:
+
+- After the setup or the move of a cloud home: each test.
+- After an unlock change (the Clevis binding, a Tang partner, the disk
+  passphrase, the firmware): `REC-01` to `REC-04`.
+- After a backup change (the snapshot schedule, a disk, the machine type, the
+  zone, the project): `REC-05`, `REC-06` and `REC-12`.
+- After a change of the zone, the machine type or a Tang partner: `REC-07`
+  too.
+- Before a planned absence of the person: `REC-01`, `REC-02`, `REC-03`,
+  `REC-05`, `REC-06`, `REC-10` and `REC-12`. Do `REC-12` on the devices that
+  the person takes along.
+
+Obey these rules in each test:
+
+- **Never run two homes with one Tailscale identity.** A restored VM is a copy
+  of the home. Stop the old VM before the copy gets a network path. A start
+  drill uses a network with no route to the internet.
+- **Ask the person before each restart and each stop of the home**, and before
+  each paid step. The agreement for one test does not apply to the next test.
+- **Tell each agent session on the home before a restart, and again after
+  it.** A resumed session does no work until it gets a message.
+- **Do the cloud commands with the owner account on a computer of the
+  person.** The home holds no cloud credential.
+- **Never print the disk passphrase.** Give it to the test through the run
+  wrapper of the password manager.
+- **Delete only the resources that the test made.** Record each one when you
+  make it. The disks of the home hold the only current copy of the work.
+- **Give the results to the person**, and write the measured times in the
+  table of step 9 of [move-home](references/move-home.md). In the Horizon
+  repository, write a report under `docs/testing/reports/` only when the run
+  must be kept. A report has generic names only.
 
 ## Troubleshoot Device Sync
 

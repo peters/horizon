@@ -132,9 +132,20 @@ thing. Write a UI label exactly as the UI shows it, in bold, for example
 | rig | The hub, the home candidate and the away candidate of the sync contract procedure, each with a private home. | sync lab |
 | tailnet name | The name of a home in its tailnet. It is the first label of the MagicDNS name. Each away device saves it in the address of the home. | machine name, node name |
 | MagicDNS name | The full DNS name that Tailscale gives a device, for example `cloud-node.example.ts.net`. | FQDN |
-| device ID | The identity that an away device sends when it pairs. A home pairs one device ID one time. | device token |
+| device ID | The identity that an away device sends when it pairs. A home keeps one row for each device ID. | device token |
 | unlock partner | A Tang server (a Tang partner) or the TPM of the VM. It lets the encrypted disk of a cloud home unlock with no person. | unlock peer |
 | restore drill | A test that makes disks and a VM from the snapshots of a cloud home and records the time. | DR test |
+| cloud home | A home on a VM that the operator rents from a provider. | cloud hub, home VM |
+| TPM pin | The Clevis `tpm2` pin of the unlock binding. It unlocks the disk only on the VM that sealed it. | TPM key |
+| disk passphrase | The LUKS passphrase of the encrypted disk of a cloud home. A password manager keeps it. It is a secret. | recovery key |
+| start drill | A restore drill that starts the VM with no network path. It does not test the unlock. | dry restore |
+| takeover | The change after which a restored VM is the home. The old VM stays off. | cutover |
+| restore script | The script of the operator that makes the disks and the VM of a restore from snapshots. The operator keeps it outside the home. |- |
+| run wrapper | The command of a password manager that gives a secret to one program and does not print it, for example `nodkey run`. |- |
+| browser shell | The shell in the web console of a provider. It needs only a browser and the cloud account. | cloud console (for the shell) |
+| recovery matrix | The tests `REC-01` to `REC-12` of the home recovery procedure. | DR plan |
+| RPO | The recovery point objective: the maximum work that an event can lose. |- |
+| RTO | The recovery time objective: the maximum time until the home works again after an event. |- |
 
 ## Install and build
 
@@ -142,6 +153,7 @@ thing. Write a UI label exactly as the UI shows it, in bold, for example
 |---|---|---|
 | release build | A Horizon executable from a GitHub release or Homebrew. It has the default features only. | prebuilt, official build |
 | source build | A Horizon executable that you build with `cargo` from the repository. | local build, dev build |
+| main build | The Linux x64 executable that CI builds from one commit of `main` and keeps for 7 days. It is not a release build. | nightly, CI binary |
 | feature | A Cargo feature that adds a function at build time, for example `speech`. | flag, option |
 | platform | One operating system that Horizon supports: Linux or macOS. | OS (in text), target |
 | platform support | The list of functions that work on each platform, in `docs/platform-support.md`. | compatibility matrix |
