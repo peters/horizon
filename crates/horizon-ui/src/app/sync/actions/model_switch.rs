@@ -33,8 +33,11 @@ enum JobState {
     Ready(Option<SavedSettings>),
     Pausing(Instant, Option<SavedSettings>),
     Confirming(PendingConfirm),
-    Restoring(Receiver<std::io::Result<()>>, Instant),
+    /// Putting the saved settings back, then ending with `Delivered`, or with the failure that came before.
+    Restoring(Receiver<std::io::Result<()>>, Instant, Option<Failure>),
 }
+
+type Failure = (SyncInputOutcome, String);
 
 struct PendingConfirm {
     before: usize,
@@ -60,6 +63,31 @@ enum Screen {
 enum Progress {
     Waiting,
     Done(SyncInputOutcome, String),
+}
+
+impl ModelSwitchJob {
+    /// A job that waits for a confirmation, with the settings that it must put back.
+    #[cfg(test)]
+    pub(super) fn confirming_for_test(
+        panel_id: PanelId,
+        saved: SavedSettings,
+        step: Confirmation,
+        deadline: Instant,
+    ) -> Self {
+        Self {
+            device_id: "away-1".into(),
+            input_seq: 1,
+            panel_id,
+            steps: Vec::new().into_iter(),
+            baselines: Some(VecDeque::new()),
+            state: JobState::Confirming(PendingConfirm {
+                before: 0,
+                step,
+                deadline,
+                saved: Some(saved),
+            }),
+        }
+    }
 }
 
 impl HorizonApp {
@@ -154,7 +182,7 @@ impl HorizonApp {
                 JobState::Pausing(until, saved) if now < until => Flow::Wait(JobState::Pausing(until, saved)),
                 JobState::Pausing(_, saved) => Flow::Next(JobState::Ready(saved)),
                 JobState::Confirming(pending) => self.poll_confirm(job.panel_id, pending, now),
-                JobState::Restoring(rx, deadline) => poll_restore(rx, deadline, now),
+                JobState::Restoring(rx, deadline, failure) => poll_restore(rx, deadline, failure, now),
                 JobState::Ready(saved) if job.baselines.is_none() => self.take_baselines(job, saved),
                 JobState::Ready(saved) => self.run_next_step(job, saved, now),
             };
@@ -189,7 +217,7 @@ impl HorizonApp {
         match job.steps.next() {
             Some(SwitchStep::Send(bytes)) => {
                 let Some(panel) = self.board.panel_mut(job.panel_id) else {
-                    return panel_closed();
+                    return fail_after_keys(saved, closed_failure(), now);
                 };
                 panel.write_input(&bytes);
                 Flow::Next(JobState::Ready(saved))
@@ -206,7 +234,7 @@ impl HorizonApp {
                 }))
             }
             None => match saved {
-                Some(saved) => start_restore(saved, now),
+                Some(saved) => start_restore(saved, None, now),
                 None => Flow::Done(SyncInputOutcome::Delivered, String::new()),
             },
         }
@@ -214,11 +242,15 @@ impl HorizonApp {
 
     fn poll_confirm(&self, panel_id: PanelId, pending: PendingConfirm, now: Instant) -> Flow {
         match self.panel_screen(panel_id) {
-            Screen::Gone => panel_closed(),
+            Screen::Gone => fail_after_keys(pending.saved, closed_failure(), now),
             Screen::Text(text) if pending.step.count(&text) > pending.before => {
                 Flow::Next(JobState::Ready(pending.saved))
             }
-            _ if now >= pending.deadline => refused("the agent did not confirm the change"),
+            _ if now >= pending.deadline => fail_after_keys(
+                pending.saved,
+                (SyncInputOutcome::Refused, "the agent did not confirm the change".into()),
+                now,
+            ),
             _ => Flow::Wait(JobState::Confirming(pending)),
         }
     }
@@ -243,7 +275,16 @@ fn poll_capture(rx: Receiver<std::io::Result<SavedSettings>>, deadline: Instant,
     }
 }
 
-fn start_restore(saved: SavedSettings, now: Instant) -> Flow {
+/// After a key went to the agent, a failure still puts the saved settings back before the job ends, so that a
+/// half-done change never becomes the default for new sessions.
+fn fail_after_keys(saved: Option<SavedSettings>, failure: Failure, now: Instant) -> Flow {
+    match saved {
+        Some(saved) => start_restore(saved, Some(failure), now),
+        None => Flow::Done(failure.0, failure.1),
+    }
+}
+
+fn start_restore(saved: SavedSettings, failure: Option<Failure>, now: Instant) -> Flow {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let spawned = std::thread::Builder::new()
         .name("agent-settings-restore".into())
@@ -251,20 +292,32 @@ fn start_restore(saved: SavedSettings, now: Instant) -> Flow {
             let _ = tx.send(saved.restore());
         });
     match spawned {
-        Ok(_) => Flow::Next(JobState::Restoring(rx, now + SETTINGS_TIMEOUT)),
-        Err(_) => refused("the model changed, but the agent default could not be put back"),
+        Ok(_) => Flow::Next(JobState::Restoring(rx, now + SETTINGS_TIMEOUT, failure)),
+        Err(_) => restore_failed(failure),
     }
 }
 
-fn poll_restore(rx: Receiver<std::io::Result<()>>, deadline: Instant, now: Instant) -> Flow {
+fn poll_restore(rx: Receiver<std::io::Result<()>>, deadline: Instant, failure: Option<Failure>, now: Instant) -> Flow {
     match rx.try_recv() {
-        Ok(Ok(())) => Flow::Done(SyncInputOutcome::Delivered, String::new()),
-        Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
-            refused("the model changed, but the agent default could not be put back")
-        }
-        Err(TryRecvError::Empty) if now < deadline => Flow::Wait(JobState::Restoring(rx, deadline)),
-        Err(TryRecvError::Empty) => refused("the model changed, but putting the agent default back did not finish"),
+        Ok(Ok(())) => match failure {
+            Some((outcome, detail)) => Flow::Done(outcome, detail),
+            None => Flow::Done(SyncInputOutcome::Delivered, String::new()),
+        },
+        Err(TryRecvError::Empty) if now < deadline => Flow::Wait(JobState::Restoring(rx, deadline, failure)),
+        Ok(Err(_)) | Err(_) => restore_failed(failure),
     }
+}
+
+fn restore_failed(failure: Option<Failure>) -> Flow {
+    const NOT_PUT_BACK: &str = "the agent default could not be put back";
+    match failure {
+        Some((outcome, detail)) => Flow::Done(outcome, format!("{detail}; {NOT_PUT_BACK}")),
+        None => refused(&format!("the model changed, but {NOT_PUT_BACK}")),
+    }
+}
+
+fn closed_failure() -> Failure {
+    (SyncInputOutcome::TargetMissing, "panel closed on home".into())
 }
 
 fn panel_closed() -> Flow {

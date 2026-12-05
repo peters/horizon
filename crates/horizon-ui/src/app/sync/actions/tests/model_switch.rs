@@ -1,10 +1,12 @@
 use std::time::{Duration, Instant};
 
 use horizon_core::sync::{
-    SyncAgentModelCatalog, SyncAgentModelOption, SyncInputOutcome, SyncPanelKind, SyncSetAgentModelAction,
+    AgentSettingsFile, Confirmation, SyncAgentModelCatalog, SyncAgentModelOption, SyncInputOutcome, SyncPanelKind,
+    SyncSetAgentModelAction,
 };
 use horizon_core::{PanelKind, PanelOptions};
 
+use super::super::model_switch::ModelSwitchJob;
 use crate::app::test_support::test_app;
 
 fn codex_catalog() -> SyncAgentModelCatalog {
@@ -120,4 +122,38 @@ fn home_model_switch_refuses_values_outside_the_catalog_and_missing_panels() {
     assert_eq!(missing.map(|(o, _)| o), Some(SyncInputOutcome::TargetMissing));
     assert_eq!(app.sync.model_switches.len(), 0);
     app.board.shutdown_terminal_panels();
+}
+
+#[test]
+fn home_model_switch_puts_the_settings_back_when_the_agent_does_not_confirm() {
+    let (tmp, mut app) = test_app();
+    let path = tmp.path().join("settings.json");
+    let original = "{\n  \"model\": \"opus\",\n  \"theme\": \"dark\"\n}\n";
+    std::fs::write(&path, original).expect("write settings");
+    let saved = AgentSettingsFile::new(path.clone(), &["model"])
+        .capture()
+        .expect("capture");
+    std::fs::write(&path, "{\"model\": \"sonnet\", \"theme\": \"dark\"}").expect("agent saves the change");
+    let step = Confirmation {
+        marker: "Set model to",
+        value: "sonnet".into(),
+        timeout: Duration::from_secs(8),
+    };
+    let missing_panel = horizon_core::PanelId(u64::MAX);
+    app.sync.model_switches = vec![ModelSwitchJob::confirming_for_test(
+        missing_panel,
+        saved,
+        step,
+        Instant::now(),
+    )];
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut finished = Vec::new();
+    while finished.is_empty() && Instant::now() < deadline {
+        finished = app.step_model_switches(Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(finished.len(), 1, "the job must finish");
+    assert_eq!(finished[0].2, SyncInputOutcome::TargetMissing, "{}", finished[0].3);
+    assert_eq!(std::fs::read_to_string(&path).expect("read settings"), original);
 }
