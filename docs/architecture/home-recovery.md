@@ -5,7 +5,7 @@
   unlock, its updates and its recovery tests. This ADR changes no Horizon
   source code.
 - **Verification:** [the home recovery procedure](../testing/procedures/home-recovery.md)
-  (`REC-01` to `REC-12`)
+  (`REC-01` to `REC-32`)
 
 ## Context
 
@@ -93,18 +93,26 @@ The procedure has one test for each event that the design must survive:
 
 | ID | Test | What the test proves |
 |---|---|---|
-| `REC-01` | Restart of the same VM | The disk unlocks, the user services start, and each agent session resumes after one message. |
+| `REC-01` | Restart of the same VM | The disk unlocks, and the user services start with no person. |
 | `REC-02` | Each unlock partner alone | The TPM pin and each Tang partner give a key, and no Tang key changed. |
 | `REC-03` | Disk passphrase | The value in the password manager opens the disk. The test does not show the value. |
 | `REC-04` | Restart of a Tang partner | A partner comes back with no person, and the home needs no partner while it runs. |
-| `REC-05` | Region availability | The snapshots are current, and each restore zone has the machine type and the quota. |
-| `REC-06` | Start drill | The disks and the VM start from the newest snapshots, with no network path. The test gives the restore time. |
-| `REC-07` | Takeover in another zone or region, and the move back | A restored VM becomes the home: a Tang partner unlocks it, the away devices connect, and no work is lost. |
-| `REC-08` | Update from a main build, and rollback | An update and a rollback keep the agent sessions. |
-| `REC-09` | New pairing of a known away device | A device ID that the home holds pairs again with a new pairing code (`SYNC-68`). |
-| `REC-10` | Steps for a lost away device | The operator can remove one device at once, and the other devices keep their access. |
-| `REC-11` | Two homes | An away device with two homes keeps its work on one home while the other home is down. |
-| `REC-12` | Access of the operator | The operator can start a restore and unlock the disk while the home is down. |
+| `REC-05` | Power loss of a Tang partner | A partner comes back with no person after a power-off with no clean stop. |
+| `REC-06` | Agent sessions after a restart | Each agent session resumes and continues after one message. |
+| `REC-10` | Snapshot schedule | The snapshots have the interval, the retention and the region of the decision, and they are current. |
+| `REC-11` | Start drill in another zone | The disks and the VM start from the newest snapshots, with no network path. The test gives the restore time. |
+| `REC-12` | Start drill in another region | The same, when the region of the home is lost. |
+| `REC-13` | Machine type and quota | Each restore region has the machine type and the quota. |
+| `REC-14` | Takeover in another zone or region, and the move back | A restored VM becomes the home: a Tang partner unlocks it, the away devices connect, and no work is lost. |
+| `REC-15` | Access of the operator | The operator can start a restore and unlock the disk while the home is down. |
+| `REC-20` | Update from a main build | With `features.keep_agents_through_restart` on, an update ends no agent program. |
+| `REC-21` | Rollback | The executable before the update comes back with no download. |
+| `REC-30` | New pairing of a known away device | A device ID that the home holds pairs again with a new pairing code (`SYNC-68`). |
+| `REC-31` | Two homes | An away device with two homes keeps its work on one home while the other home is down. |
+| `REC-32` | Steps for a lost away device | The operator can remove one device at once, and the other devices keep their access. |
+
+The IDs are the IDs of [the tracking epic](https://github.com/peters/horizon/issues/2224).
+They have gaps, so that each group can get more tests.
 
 The matrix must pass at these times:
 
@@ -148,12 +156,12 @@ Each operator replaces them with the times of a run of the procedure.
 
 | Event | RPO | RTO | Test |
 |---|---|---|---|
-| The home service restarts, or an update installs | None | Seconds. One update took 12 seconds, and no agent session ended. | `REC-08` |
-| The VM restarts | None on the disk. Each program ends. | About one minute. In one run, the TPM pin unlocked the disk in 2 seconds, and the user services were active after 25 seconds. Then each agent session needs one message. | `REC-01` |
-| An unlock partner is off | None | None while one other unlock partner answers. If no partner answers, the time until a person types the disk passphrase. | `REC-02`, `REC-03`, `REC-04` |
-| The VM, a disk or the zone is lost | The work after the newest complete snapshot: about one snapshot interval | The time until the operator starts the restore, then the restore time. In one start drill, the login prompt showed about 10 minutes after the command. The boot disk copy took 51 seconds, and the data disk copy took 8 minutes. The unlock and the start of the user services follow. | `REC-06`, `REC-07` |
-| The region is lost | The same | The same, if a second region has the machine type and the quota | `REC-05`, `REC-07` |
-| An away device is lost | None | Minutes, until the home revokes the device | `REC-10` |
+| The home service restarts, or an update installs | None | Seconds. With `features.keep_agents_through_restart` on, one update took 12 seconds, and no agent session ended. With the setting off, each agent session then needs one message. | `REC-20`, `REC-21` |
+| The VM restarts | None on the disk. Each program ends. | About one minute. In one run, the TPM pin unlocked the disk in 2 seconds, and the user services were active after 25 seconds. Then each agent session needs one message. | `REC-01`, `REC-06` |
+| An unlock partner is off | None | None while one other unlock partner answers. If no partner answers, the time until a person types the disk passphrase. | `REC-02` to `REC-05` |
+| The VM, a disk or the zone is lost | The work after the newest complete snapshot: about one snapshot interval | The time until the operator starts the restore, then the restore time. In one start drill, the login prompt showed about 10 minutes after the command. The boot disk copy took 51 seconds, and the data disk copy took 8 minutes. The unlock and the start of the user services follow. | `REC-10`, `REC-11`, `REC-14` |
+| The region is lost | The same | The same, if a second region has the machine type and the quota. In one start drill in another region, the VM ran 4 minutes 43 seconds after the command. | `REC-12`, `REC-13`, `REC-14` |
+| An away device is lost | None | Minutes, until the home revokes the device | `REC-32` |
 | The cloud project or the cloud account is lost | All work that is not in a Git remote | This design does not cover the event | None |
 
 ## What this decision does not guarantee

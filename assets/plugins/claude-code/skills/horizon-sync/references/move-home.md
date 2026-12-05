@@ -721,12 +721,12 @@ After the drill, delete the drill VM and the drill disks. Then write the
 measured time in the table of step 9.
 
 [The home recovery procedure](https://github.com/peters/horizon/blob/main/docs/testing/procedures/home-recovery.md)
-gives the full steps of each drill with the expected results. `REC-06` is the
-start drill. `REC-07` is the full drill as a takeover in another zone, with
-the move back. The procedure also tests
-the unlock partners, an update, the away devices and the access of the person
-(`REC-01` to `REC-12`). Do its tests after the move, after each change to the
-unlock or to the backups, and before a planned absence of the person.
+gives the full steps of each drill with the expected results. `REC-11` and
+`REC-12` are the start drill. `REC-14` is the full drill as a takeover in
+another zone, with the move back. The procedure also tests the unlock
+partners, an update, the away devices and the access of the person (`REC-01`
+to `REC-32`). Do its tests after the move, after each change to the unlock or
+to the backups, and before a planned absence of the person.
 
 ## 11. Restart the home
 

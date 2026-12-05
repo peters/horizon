@@ -249,31 +249,41 @@ gives each test with its commands, its expected result and its evidence.
 
 | ID | Test | Stops the home |
 |---|---|---|
-| `REC-01` | Restart of the same VM: unlock, user services, one message to each agent session | Yes |
+| `REC-01` | Restart of the same VM: unlock and user services | Yes |
 | `REC-02` | Each unlock partner alone | No |
 | `REC-03` | Disk passphrase, with the run wrapper of the password manager | No |
 | `REC-04` | Restart of a Tang partner | No |
-| `REC-05` | Region availability: snapshots, machine type, quota | No |
-| `REC-06` | Start drill: disks and a VM from the newest snapshots, with no network path | No |
-| `REC-07` | Takeover in another zone or region, and the move back | Yes |
-| `REC-08` | Update from a main build, and rollback | The home service only |
-| `REC-09` | New pairing of a known away device | No |
-| `REC-10` | Steps for a lost away device | No |
-| `REC-11` | Two homes on one away device | Only the second home |
-| `REC-12` | Access of the person to a restore while the home is down | No |
+| `REC-05` | Power loss of a Tang partner | No |
+| `REC-06` | Agent sessions after a restart: one message to each session | With `REC-01` |
+| `REC-10` | Snapshot schedule: interval, retention, region, newest snapshots | No |
+| `REC-11` | Start drill in another zone, with no network path | No |
+| `REC-12` | Start drill in another region, with no network path | No |
+| `REC-13` | Machine type and quota in each restore region | No |
+| `REC-14` | Takeover in another zone or region, and the move back | Yes |
+| `REC-15` | Access of the person to a restore while the home is down | No |
+| `REC-20` | Update from a main build | The home service only |
+| `REC-21` | Rollback to the executable before the update | The home service only |
+| `REC-30` | New pairing of a known away device | No |
+| `REC-31` | Two homes on one away device | Only the second home |
+| `REC-32` | Steps for a lost away device | No |
 
 Do the tests at these times:
 
 - After the setup or the move of a cloud home: each test.
 - After an unlock change (the Clevis binding, a Tang partner, the disk
-  passphrase, the firmware): `REC-01` to `REC-04`.
+  passphrase, the firmware): `REC-01` to `REC-06`.
 - After a backup change (the snapshot schedule, a disk, the machine type, the
-  zone, the project): `REC-05`, `REC-06` and `REC-12`.
-- After a change of the zone, the machine type or a Tang partner: `REC-07`
+  zone, the project): `REC-10` to `REC-13` and `REC-15`.
+- After a change of the zone, the machine type or a Tang partner: `REC-14`
   too.
-- Before a planned absence of the person: `REC-01`, `REC-02`, `REC-03`,
-  `REC-05`, `REC-06`, `REC-10` and `REC-12`. Do `REC-12` on the devices that
-  the person takes along.
+- Before a planned absence of the person: each test must have a pass result
+  that is newer than the last change. In the week before, do `REC-01`,
+  `REC-02`, `REC-03`, `REC-06`, `REC-10`, `REC-13`, one start drill,
+  `REC-15` and `REC-32` again. Do `REC-15` on the devices that the person
+  takes along.
+
+`REC-20` passes with no lost agent session only with
+`features.keep_agents_through_restart` on. The setting is off by default.
 
 Obey these rules in each test:
 

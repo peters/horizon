@@ -25,7 +25,7 @@ It also gives the measured times for the RPO and RTO table of the operator.
 
 ## 2. Applicability
 
-- Candidate: `REC-08` tests a main build. The other tasks test the
+- Candidate: `REC-20` tests a main build. The other tasks test the
   installation of the home, not a candidate.
 - Platforms: a cloud home on Linux from
   [the move-home reference](../../../assets/plugins/claude-code/skills/horizon-sync/references/move-home.md).
@@ -78,10 +78,10 @@ Keep these private names out of each public text:
 - The password manager of the operator and its run wrapper. The examples use
   Nodkey and the reference `HOME_LUKS_PASSPHRASE`. Do not write the value.
 - One away device with **Full access** that the operator can touch.
-- For `REC-07`: a subnet of the network of the home in `<restore-region>`,
+- For `REC-14`: a subnet of the network of the home in `<restore-region>`,
   with no ingress rule.
-- For `REC-08`: `gh` on the home with read access to `peters/horizon`.
-- For `REC-11`: a second home on another computer of the operator, with its
+- For `REC-20`: `gh` on the home with read access to `peters/horizon`.
+- For `REC-31`: a second home on another computer of the operator, with its
   own tailnet name. A copy of the first home is not a second home.
 - The restore script of the operator, in its private place outside the home.
 
@@ -96,6 +96,7 @@ These names apply in the steps:
 | `<boot-disk>`, `<data-disk>` | The two cloud disks of the home. |
 | `<restore-zone>`, `<restore-region>` | The zone and the region of a restore. They can be the zone and the region of the home, or other ones. |
 | `<other-region>` | The storage region of the snapshots. It is not the region of the disks. |
+| `<policy>` | The snapshot schedule of the disks of the home. |
 | `<machine-type>`, `<disk-type>` | The machine type of the VM and the type of its disks. |
 | `<disk>` | The LUKS device of the data disk on the home. |
 | `<slot>` | The key slot of the Clevis binding. |
@@ -150,33 +151,54 @@ These names apply in the steps:
 
 ### The recovery matrix
 
-| ID | Task | Stops the home | Cost | Run the task |
-|---|---|---|---|---|
-| `REC-01` | Restart of the same VM | Yes, about one minute | None | After setup, after an unlock change, before an absence |
-| `REC-02` | Each unlock partner alone | No | None | After setup, after an unlock change, before an absence |
-| `REC-03` | Disk passphrase | No | None | After setup, after an unlock change, before an absence |
-| `REC-04` | Restart of a Tang partner | No | None | After setup, after a change of a Tang partner |
-| `REC-05` | Region availability | No | None | After setup, after a backup change, before an absence |
-| `REC-06` | Start drill | No | Disks and one VM for a short time | After setup, after a backup change, before an absence |
-| `REC-07` | Takeover and move back | Yes, two times | Disks, snapshots and one VM | After setup, and after a change of the zone, the machine type or the Tang partners |
-| `REC-08` | Update from a main build, and rollback | The home service only, for seconds | None | After setup, and before an absence in which an update is necessary |
-| `REC-09` | New pairing of a known away device | No | None | After setup, and after an update that changes the pairing |
-| `REC-10` | Steps for a lost away device | No | None | After setup, when a device joins or leaves, before an absence |
-| `REC-11` | Two homes | Only the second home | None | After the setup of a second home |
-| `REC-12` | Access of the operator | No | None | After setup, after a backup change, before an absence |
+| ID | Task | Stops the home | Cost |
+|---|---|---|---|
+| | **Unlock and restart** | | |
+| `REC-01` | Restart of the same VM | Yes, about one minute | None |
+| `REC-02` | Each unlock partner alone | No | None |
+| `REC-03` | Disk passphrase | No | None |
+| `REC-04` | Restart of a Tang partner | No | None |
+| `REC-05` | Power loss of a Tang partner | No | None |
+| `REC-06` | Agent sessions after a restart | With `REC-01` | None |
+| | **Backup and restore** | | |
+| `REC-10` | Snapshot schedule | No | None |
+| `REC-11` | Start drill in another zone | No | Disks and one VM for a short time |
+| `REC-12` | Start drill in another region | No | Disks and one VM for a short time |
+| `REC-13` | Machine type and quota in each restore region | No | None |
+| `REC-14` | Takeover in another zone or region, and the move back | Yes, two times | Disks, snapshots and one VM |
+| `REC-15` | Access of the operator | No | None |
+| | **Update** | | |
+| `REC-20` | Update from a main build | The home service only, for seconds | None |
+| `REC-21` | Rollback to the executable before the update | The home service only, for seconds | None |
+| | **Away devices** | | |
+| `REC-30` | New pairing of a known away device | No | None |
+| `REC-31` | Two homes | Only the second home | None |
+| `REC-32` | Steps for a lost away device | No | None |
 
-| Name | A change to one of these items |
-|---|---|
-| backup change | The snapshot schedule, a disk, the machine type, the zone, the cloud project |
-| unlock change | The Clevis binding, a Tang partner, the disk passphrase, the firmware, the Secure Boot keys |
+The IDs have gaps, so that each group can get more tasks. Do each task after
+the setup of a cloud home. After a change, do these tasks again:
+
+| Change | Items of the change | Tasks |
+|---|---|---|
+| unlock change | The Clevis binding, a Tang partner, the disk passphrase, the firmware, the Secure Boot keys | `REC-01` to `REC-06` |
+| backup change | The snapshot schedule, a disk, the machine type, the zone, the cloud project | `REC-10` to `REC-13`, `REC-15` |
+| A new zone, a new machine type or a new Tang partner | | `REC-14` too |
+| A Horizon update that changes the pairing | | `REC-30` |
+| An away device joins or leaves | | `REC-32` |
+| A second home | | `REC-31` |
 
 ### The tests before a planned absence
 
-Do these tasks in the week before the operator leaves: `REC-01`, `REC-02`,
-`REC-03`, `REC-05`, `REC-06`, `REC-10` and `REC-12`. Do `REC-12` on the
-devices that the operator takes along. Do `REC-08` too if the home must get
-an update in the absence. Do `REC-07` too if it did not pass after the last
-backup change or unlock change.
+Before the operator leaves, each task must have a pass result that is newer
+than the last unlock change and the last backup change.
+
+In the week before the operator leaves, do these tasks again:
+
+- `REC-01`, `REC-02`, `REC-03` and `REC-06`,
+- `REC-10`, `REC-13`, and `REC-11` or `REC-12`,
+- `REC-15`, on the devices that the operator takes along,
+- `REC-32`,
+- `REC-20` and `REC-21`, if the home must get an update in the absence.
 
 ### 6.1 REC-01: Restart of the same VM
 
@@ -193,11 +215,11 @@ backup change or unlock change.
    ```sh
    systemctl --user is-active horizon-home.service
    horizon home devices
-   systemctl --user list-units 'horizon-panel-holder-*' --no-legend | wc -l
    ```
 
-   Result: The service is `active`. You have the list of the away devices and
-   the count of the agent programs.
+   Result: The service is `active`, and you have the list of the away
+   devices. Record also the count of open agent panels that the home board
+   shows on an away device.
 
 3. On the home, restart the VM. The command prints the time first.
 
@@ -244,22 +266,15 @@ backup change or unlock change.
 
    Result: The answer is JSON with `"horizon_sync_probe":1`.
 
-8. On the away device, open the home board in Horizon.
+8. Do `REC-06` now.
 
-   Result: The board shows each workspace. Each agent panel shows its saved
-   conversation and waits for input. No new pairing code was necessary.
-
-9. Send each agent session the message that the restart occurred and that it
-   must continue.
-
-   Result: Each session continues its work.
+   Result: Each agent session continues its work.
 
 Evidence:
 
 - the time until SSH answers, the time of the unlock and the time until the
   user services are active,
-- the count of away devices that connected again,
-- the count of agent sessions that continued.
+- the count of away devices that connected again.
 
 In one run, the TPM pin unlocked the disk in 2 seconds. The user services
 were active 25 seconds after the start.
@@ -305,7 +320,7 @@ were active 25 seconds after the start.
 
 Steps 1 to 3 prove that each unlock partner answers. On the VM of the home,
 the TPM pin always answers. Thus step 5 does not prove a Tang partner on the
-binding. `REC-07` proves that: a new VM has no TPM pin that works.
+binding. `REC-14` proves that: a new VM has no TPM pin that works.
 
 Evidence: the result of each partner, with a generic name for each partner
 (for example `partner-1`).
@@ -391,11 +406,84 @@ Evidence: the two exit codes and the date. Never the value.
 
 Evidence: for each partner, the result and the need for a person at its start.
 
-### 6.5 REC-05: Region availability
+### 6.5 REC-05: Power loss of a Tang partner
+
+> **CAUTION:** THIS TASK CUTS THE POWER OF A COMPUTER OF THE OPERATOR. Work on
+> that computer that is not saved is lost. Let the operator do the power-off,
+> on one Tang partner at a time.
+
+1. Ask the operator to force the power off on one Tang partner.
+
+   Result: The partner goes off with no clean stop. The home continues to
+   run.
+
+2. Ask the operator to start the partner again, with no login.
+
+   Result: The partner starts with no person.
+
+3. Do steps 4 and 5 of `REC-04` for this partner.
+
+   Result: The partner answers, and its keys did not change. If the partner
+   needs a person after a power loss, record this limit of the partner.
+
+A real power loss is the event in which the home and a partner can go off at
+the same time. Thus one Tang partner or more must pass this task.
+
+Evidence: for each partner, the result and the need for a person at its start.
+
+### 6.6 REC-06: Agent sessions after a restart
+
+Do this task at once after `REC-01`. A restart of the VM ends each agent
+program, so each agent session starts from its saved conversation.
+
+1. On an away device, open the home board in Horizon.
+
+   Result: The board shows each workspace. No new pairing code was necessary.
+
+2. Examine each agent panel.
+
+   Result: Each agent panel shows its saved conversation and waits for input.
+   Record each panel that does not show its conversation.
+
+3. Send each agent session the message that the restart occurred and that it
+   must continue.
+
+   Result: Each session continues its work from its saved state.
+
+4. Compare the count of agent sessions that continued with the count of
+   agent panels of step 2 of `REC-01`.
+
+   Result: The two counts are equal. No session is lost.
+
+Evidence: the count of agent sessions before the restart, the count that
+resumed, and the count that continued after the message.
+
+In one run, each session resumed and then did no work until it got a message.
+
+### 6.7 REC-10: Snapshot schedule
 
 Do this task on the computer of the operator. It changes nothing.
 
-1. List the newest snapshots.
+1. Read the snapshot schedule.
+
+   ```sh
+   gcloud compute resource-policies describe <policy> --project=<project> --region=<region>
+   ```
+
+   Result: The output shows the interval (for example `hoursInCycle: 1`), the
+   retention (`maxRetentionDays`) and the storage location. The storage
+   location is `<other-region>`.
+
+2. Make sure that each disk of the home has the schedule.
+
+   ```sh
+   gcloud compute disks describe <boot-disk> --project=<project> --zone=<zone> --format='value(resourcePolicies)'
+   gcloud compute disks describe <data-disk> --project=<project> --zone=<zone> --format='value(resourcePolicies)'
+   ```
+
+   Result: Each command prints the schedule.
+
+3. List the newest snapshots.
 
    ```sh
    gcloud compute snapshots list --project=<project> --sort-by=~creationTimestamp --limit=6 \
@@ -406,45 +494,24 @@ Do this task on the computer of the operator. It changes nothing.
    status `READY`. Each is younger than one snapshot interval, and its
    location is `<other-region>`.
 
-2. Make sure that the restore zone has the machine type.
+4. Make sure that the project has a lien and that the VM has deletion
+   protection.
 
    ```sh
-   gcloud compute machine-types list --project=<project> --zones=<restore-zone> --filter='name=<machine-type>'
+   gcloud alpha resource-manager liens list --project=<project>
+   gcloud compute instances describe <vm> --project=<project> --zone=<zone> --format='value(deletionProtection)'
    ```
 
-   Result: The command prints one row.
+   Result: The first command lists one lien with the restriction
+   `resourcemanager.projects.delete`. The second command prints `True`.
 
-3. Read the quota of the restore region.
+Evidence: the interval, the retention, the age of the newest snapshot of each
+disk, and the storage location as a generic name.
 
-   ```sh
-   gcloud compute regions describe <restore-region> --project=<project> \
-     --flatten='quotas[]' --format='table(quotas.metric,quotas.limit,quotas.usage)'
-   ```
+In one run, the interval was one hour, the retention was 7 days, and the
+snapshots were in another region.
 
-   Result: For the disk type, the limit minus the usage is larger than the
-   size of the two disks. For the machine family, the limit minus the usage
-   is larger than the vCPU count of the VM.
-
-4. Do steps 2 and 3 again for the zone and the region of the home.
-
-   Result: A restore in the home region is also possible. There, the old
-   disks count until you delete them.
-
-5. If a service lets only known IP addresses in, examine the address quota.
-
-   Result: The restore region has a free static address, or the operator
-   accepts a later change of the allow lists.
-
-A machine type in the list is not a VM that starts. `REC-06` proves the
-capacity of the restore zone at the time of its run.
-
-Evidence:
-
-- for each zone, the machine type, the free disk quota and the free vCPU
-  quota,
-- the age of the newest snapshot of each disk.
-
-### 6.6 REC-06: Start drill
+### 6.8 REC-11: Start drill in another zone
 
 > **CAUTION:** THIS TASK RENTS DISKS AND ONE VM. Tell the operator the price,
 > and wait for the answer.
@@ -452,8 +519,9 @@ Evidence:
 > **CAUTION:** GIVE THE DRILL VM NO NETWORK PATH. It has the Tailscale identity
 > of the home. With a path, two homes run with one identity.
 
-Do this task on the computer of the operator, or in the place of `REC-12`.
-The home continues to run.
+Do this task on the computer of the operator, or in the place of `REC-15`.
+The home continues to run. `<restore-zone>` is a zone of the home region that
+is not the zone of the home. Do `REC-10` and `REC-13` first.
 
 1. Make a network for the drill with no route to the internet.
 
@@ -531,20 +599,83 @@ The home continues to run.
 
 This drill proves the snapshots, the quota, the machine type, the capacity
 and the time of the disk copy. It does not prove the unlock or the start of
-Horizon. `REC-07` proves them.
+Horizon. `REC-14` proves them.
 
 Evidence: the time of each disk copy and the time from step 2 to the login
 prompt.
 
-In one run, the copy of a boot disk took 51 seconds and the copy of a 2 TB
+In one run, the copy of a boot disk took 51 seconds, and the copy of a 2 TB
 data disk took 8 minutes. The login prompt showed about 10 minutes after the
 first command.
 
-### 6.7 REC-07: Takeover in another zone or region, and the move back
+### 6.9 REC-12: Start drill in another region
+
+> **CAUTION:** THIS TASK RENTS DISKS AND ONE VM, AND THE DRILL VM MUST HAVE NO
+> NETWORK PATH. The two cautions of `REC-11` apply.
+
+1. Do `REC-11` again with a second name prefix. Use a zone of another region
+   as `<restore-zone>`, and that region as `<restore-region>`.
+
+   Result: Each step of `REC-11` has its result in the other region. The
+   ledger has the names of the second drill.
+
+This task proves that the snapshots, the machine type, the quota and the
+capacity are there when the home region is lost.
+
+Evidence:
+
+- the time of each disk copy,
+- the time from step 2 of `REC-11` to a VM that runs,
+- the time to the login prompt.
+
+In one run, the drill VM ran 4 minutes 43 seconds after the first command,
+and it reached the login prompt.
+
+### 6.10 REC-13: Machine type and quota in each restore region
+
+Do this task on the computer of the operator. It changes nothing.
+
+1. Make sure that the restore zone has the machine type.
+
+   ```sh
+   gcloud compute machine-types list --project=<project> --zones=<restore-zone> --filter='name=<machine-type>'
+   ```
+
+   Result: The command prints one row.
+
+2. Read the quota of the restore region.
+
+   ```sh
+   gcloud compute regions describe <restore-region> --project=<project> \
+     --flatten='quotas[]' --format='table(quotas.metric,quotas.limit,quotas.usage)'
+   ```
+
+   Result: For the disk type, the limit minus the usage is larger than the
+   size of the two disks. For the machine family, the limit minus the usage
+   is larger than the vCPU count of the VM.
+
+3. Do steps 1 and 2 again for each other restore region and for the region of
+   the home.
+
+   Result: Each restore region has the machine type and the quota. In the
+   home region, the old disks count until you delete them.
+
+4. If a service lets only known IP addresses in, examine the address quota.
+
+   Result: The restore region has a free static address, or the operator
+   accepts a later change of the allow lists.
+
+A machine type in the list is not a VM that starts. `REC-11` and `REC-12`
+prove the capacity of a restore zone at the time of their run.
+
+Evidence: for each zone, the machine type, the free disk quota and the free
+vCPU quota.
+
+### 6.11 REC-14: Takeover in another zone or region, and the move back
 
 > **CAUTION:** THIS TASK STOPS THE HOME TWO TIMES AND RENTS DISKS, SNAPSHOTS
 > AND ONE VM. Do it only at the time that the operator gave, after `REC-02`,
-> `REC-03` and `REC-05` passed.
+> `REC-03`, `REC-10` and `REC-13` passed.
 
 > **CAUTION:** DO NOT START A STOPPED VM OF THE HOME WHILE ANOTHER VM OF THE
 > HOME RUNS. Two homes then run with one identity, and each can unlock
@@ -591,13 +722,13 @@ The takeover:
    hold all work of the home.
 
 5. Make the two disks in the restore zone from these snapshots, as in step 2
-   of `REC-06`.
+   of `REC-11`.
 
    Result: The disks `<drill>-boot` and `<drill>-data` are `READY` in
    `<restore-zone>`.
 
 6. Make the new VM in the network of the home. Use the command of step 3 of
-   `REC-06` with these changes:
+   `REC-11` with these changes:
 
    - Use the subnet of the home network in `<restore-region>`.
    - Remove `no-address`, so that the VM gets an external address.
@@ -712,9 +843,63 @@ Evidence:
 - the count of away devices and of agent sessions that continued,
 - the two markers.
 
-### 6.8 REC-08: Update from a main build, and rollback
+### 6.12 REC-15: Access of the operator
 
-> **CAUTION:** THIS TASK RESTARTS THE HOME SERVICE TWO TIMES OR MORE. With
+Do this task as if the home is off. Use only a device that the operator
+carries, or the browser shell of the provider. Do not use the home in a step.
+
+1. Ask the operator to sign in to the cloud account on a device that the
+   operator carries.
+
+   Result: The sign-in works. Its second factor is on a device that the
+   operator carries, and it needs nothing that is on the home.
+
+2. In the browser shell of the provider, list the snapshots.
+
+   ```sh
+   gcloud compute snapshots list --project=<project> --sort-by=~creationTimestamp --limit=2
+   ```
+
+   Result: The command prints the newest snapshots. The operator knows
+   `<project>` with no help from the home.
+
+3. Open the restore script from its private place.
+
+   Result: The script is there. It names the project, the zones, the disks
+   and the machine settings that exist now.
+
+4. Do `REC-11` or `REC-12` from this device or from the browser shell.
+
+   Result: The start drill passes from this place. Record the place: a device
+   that the operator carries, or the browser shell.
+
+5. Ask the operator to open the password manager on a device that the
+   operator carries.
+
+   Result: The entry of the disk passphrase is there. Do not show its value.
+
+6. On the device that the operator carries, examine the access to a restored
+   home.
+
+   ```sh
+   ssh <home> true; echo "exit $?"
+   ```
+
+   Result: The output is `exit 0`. The home trusts the SSH key of this
+   device, and the host firewall admits its tailnet address (`REC-32`). A
+   restored home has the same keys and the same firewall.
+
+7. Ask the operator which Tang partners stay on in the absence.
+
+   Result: One Tang partner or more that passed `REC-04` and `REC-05` with no
+   person stays on. The operator does not carry it.
+
+Evidence: the device type, the place of the restore script as a generic name,
+and the result of each step.
+
+### 6.13 REC-20: Update from a main build
+
+> **CAUTION:** THIS TASK RESTARTS THE HOME SERVICE. With
 > `features.keep_agents_through_restart` off, each agent program ends. Tell
 > each agent session first.
 
@@ -756,10 +941,22 @@ Evidence:
    systemctl --user list-units 'horizon-panel-holder-*' --no-legend | sort > <empty-folder>/before
    ```
 
-   Result: The file has one line for each agent program. If the file is empty
-   while agent panels are open, the setting is off.
+   Result: The file has one line for each agent program that a holder keeps.
 
-5. Install the candidate in one move. The first command keeps the old
+5. Compare the count of lines with the count of open agent panels on the
+   home board.
+
+   Result: The two counts are equal, and the setting
+   `features.keep_agents_through_restart` is on. If the file has fewer lines,
+   stop here: the restart ends each agent program that is not in the file.
+   Then do one of these:
+
+   - Set the setting to on ([the settings store](../../architecture/settings-store.md)),
+     start each agent panel again, and start this task again.
+   - Continue with the operator's agreement. Record the result as `agent
+     programs end at the restart`, and do `REC-06` in place of step 9.
+
+6. Install the candidate in one move. The first command keeps the old
    executable.
 
    ```sh
@@ -769,7 +966,7 @@ Evidence:
 
    Result: `sha256sum <exe>` prints the SHA-256 of step 2.
 
-6. Restart the home service. The commands print the time before the restart
+7. Restart the home service. The commands print the time before the restart
    and after the first probe answer.
 
    ```sh
@@ -779,20 +976,45 @@ Evidence:
 
    Result: The probe answers. Record the seconds between the two times.
 
-7. Compare the agent programs with the list of step 4.
+8. Compare the agent programs with the list of step 4.
 
    ```sh
    systemctl --user list-units 'horizon-panel-holder-*' --no-legend | sort | diff <empty-folder>/before -
+   wc -l < <empty-folder>/before
    ```
 
-   Result: The command prints no difference. No agent program ended.
+   Result: The first command prints no difference, and the count of the
+   second command is the count of step 5. No agent program ended. An empty
+   list proves nothing: see step 5.
 
-8. On an away device, open the home board.
+9. On an away device, open the home board.
 
    Result: Each agent panel shows its newest output, and each session
    continues with no message.
 
-9. Put the old executable back in one move.
+[The holder of a panel](../../architecture/panel-holder.md) gives the limits
+of an agent program that continues through a restart. The setting is off by
+default. With the setting off, each agent program ends at each restart, and
+the result `no agent program ended` does not apply.
+
+Evidence:
+
+- the commit, the run ID and the two SHA-256 values,
+- the seconds of the restart,
+- the state of the setting, and the count of agent programs before and after.
+
+In one run with the setting on, an update took 12 seconds and no agent
+session ended.
+
+### 6.14 REC-21: Rollback to the executable before the update
+
+> **CAUTION:** THIS TASK RESTARTS THE HOME SERVICE. The caution of `REC-20`
+> about the agent programs applies.
+
+Do this task after `REC-20`. If the operator has an update script with a
+rollback, use that script. These steps show the work that it must do.
+
+1. On the home, put the old executable back in one move.
 
    ```sh
    cp -p <exe>.prev <exe>.new && mv <exe>.new <exe>
@@ -800,30 +1022,23 @@ Evidence:
 
    Result: `sha256sum <exe>` prints the SHA-256 of the old executable.
 
-10. Do steps 6 to 8 again.
+2. Do steps 7 to 9 of `REC-20` again.
 
-    Result: The home works with the old executable, and no agent program
-    ended.
+   Result: The home works with the old executable. With the setting on, no
+   agent program ended. With the setting off, do `REC-06` in place of step 9.
 
-11. If the operator wants the update, do steps 5 to 8 again.
+3. If the operator wants the update, do steps 6 to 9 of `REC-20` again.
 
-    Result: The home runs the candidate, and `<exe>.prev` holds the old
-    executable for a later rollback.
+   Result: The home runs the candidate, and `<exe>.prev` holds the old
+   executable for a later rollback.
 
-[The holder of a panel](../../architecture/panel-holder.md) gives the limits
-of an agent program that continues through a restart. With the setting off,
-each agent program ends at each restart. Then send each agent session a
-message after each restart, as in step 9 of `REC-01`.
+A main build stays for 7 days. Thus the rollback uses `<exe>.prev` and not a
+second download.
 
-Evidence:
+Evidence: the two SHA-256 values, the seconds of the restart, the state of
+the setting, and the count of agent programs before and after.
 
-- the commit, the run ID and the two SHA-256 values,
-- the seconds of each restart,
-- the count of agent programs before and after.
-
-In one run, an update took 12 seconds and no agent session ended.
-
-### 6.9 REC-09: New pairing of a known away device
+### 6.15 REC-30: New pairing of a known away device
 
 > **CAUTION:** THIS TASK CHANGES THE ACCESS OF ONE AWAY DEVICE. Use a device
 > that the operator can touch. Do not record the pairing code.
@@ -896,85 +1111,15 @@ a test home, with the token of the earlier pairing.
 Evidence: the count of rows before and after, and the three results. Use a
 generic device name.
 
-### 6.10 REC-10: Steps for a lost away device
-
-> **CAUTION:** STEP 6 REMOVES THE ACCESS OF ONE AWAY DEVICE. Make sure that you
-> name the device of this test, and not a device that the operator uses.
-
-1. On the home, list the devices with the operator.
-
-   ```sh
-   horizon home devices
-   ```
-
-   Result: The operator knows each row by its name. A row that the operator
-   does not know is a finding: revoke it after the operator agrees.
-
-2. On each away device, examine the disk encryption.
-
-   ```sh
-   lsblk -o NAME,TYPE,MOUNTPOINT    # Linux
-   fdesetup status                  # macOS
-   ```
-
-   Result: On Linux, the root file system is on a device of the type `crypt`.
-   On macOS, the command prints `FileVault is On.`
-
-3. On the home, list the SSH keys that the home trusts.
-
-   ```sh
-   ssh-keygen -lf /etc/ssh/authorized_keys/<user>
-   ```
-
-   Result: Each line has a comment that names one device. No two devices use
-   one key.
-
-4. If the home has the host firewall of the move-home reference, list its
-   device addresses.
-
-   ```sh
-   sudo nft list set inet hub mine4
-   ```
-
-   Result: The set has one address for each device of the operator, and no
-   other address.
-
-5. Ask the operator to open the **Machines** page of the Tailscale admin
-   console on a device that the operator carries.
-
-   Result: The page opens with no help from another device. The operator can
-   remove a machine there.
-
-6. On the home, revoke the away device of this test. The command prints the
-   time first.
-
-   ```sh
-   date -u +%T; horizon home revoke <device>
-   ```
-
-   Result: The device shows `The home removed this device. Pair again to
-   connect.` Each other away device stays connected.
-
-7. Pair the device of this test again with steps 2 to 5 of `REC-09`.
-
-   Result: The device shows the home board.
-
-In a real loss, do each step of the move-home reference (step 12) at once.
-Do not give a new pairing code for a lost device.
-
-Evidence:
-
-- the count of devices, of SSH keys and of firewall addresses,
-- the disk encryption of each device,
-- the seconds from step 6 to the message on the device.
-
-### 6.11 REC-11: Two homes
+### 6.16 REC-31: Two homes
 
 > **CAUTION:** THE SECOND HOME IS A DIFFERENT COMPUTER WITH ITS OWN TAILNET
 > NAME AND ITS OWN HORIZON STATE. Do not use a restored copy of the first
 > home: two homes then run with one identity.
 
-Home A is the home of the operator. Home B is the second home.
+Home A is the home of the operator. Home B is the second home. An away
+device connects to one home at a time. Only **Device Sync** in the Horizon
+window can select or remove a saved home.
 
 1. On the away device, pair with each of the two homes.
 
@@ -1033,82 +1178,111 @@ Home A is the home of the operator. Home B is the second home.
    Result: The away device shows the board of home B. Home A shows
    `Ready · last used <time>`.
 
-10. If the operator agrees, do `REC-08` or `REC-01` on home A now.
+10. If the operator agrees, do `REC-20` or `REC-01` on home A now.
 
     Result: The board of home B stays connected while home A restarts.
 
 Evidence: the state of each home in **Homes** at steps 2, 5, 8 and 9. Use
 generic names for the homes.
 
-### 6.12 REC-12: Access of the operator
+### 6.17 REC-32: Steps for a lost away device
 
-Do this task as if the home is off. Use only a device that the operator
-carries, or the browser shell of the provider. Do not use the home in a step.
+> **CAUTION:** STEP 6 REMOVES THE ACCESS OF ONE AWAY DEVICE. Make sure that you
+> name the device of this test, and not a device that the operator uses.
 
-1. Ask the operator to sign in to the cloud account on a device that the
-   operator carries.
-
-   Result: The sign-in works. Its second factor is on a device that the
-   operator carries, and it needs nothing that is on the home.
-
-2. In the browser shell of the provider, list the snapshots.
+1. On the home, list the devices with the operator.
 
    ```sh
-   gcloud compute snapshots list --project=<project> --sort-by=~creationTimestamp --limit=2
+   horizon home devices
    ```
 
-   Result: The command prints the newest snapshots. The operator knows
-   `<project>` with no help from the home.
+   Result: The operator knows each row by its name. A row that the operator
+   does not know is a finding: revoke it after the operator agrees.
 
-3. Open the restore script from its private place.
-
-   Result: The script is there. It names the project, the zones, the disks
-   and the machine settings that exist now.
-
-4. Do `REC-06` from this device or from the browser shell.
-
-   Result: `REC-06` passes from this place.
-
-5. Ask the operator to open the password manager on a device that the
-   operator carries.
-
-   Result: The entry of the disk passphrase is there. Do not show its value.
-
-6. On the device that the operator carries, examine the access to a restored
-   home.
+2. On each away device, examine the disk encryption.
 
    ```sh
-   ssh <home> true; echo "exit $?"
+   lsblk -o NAME,TYPE,MOUNTPOINT    # Linux
+   fdesetup status                  # macOS
    ```
 
-   Result: The output is `exit 0`. The home trusts the SSH key of this
-   device, and the host firewall admits its tailnet address (`REC-10`). A
-   restored home has the same keys and the same firewall.
+   Result: On Linux, the root file system is on a device of the type `crypt`.
+   On macOS, the command prints `FileVault is On.`
 
-7. Ask the operator which Tang partners stay on in the absence.
+3. On the home, list the SSH keys that the home trusts.
 
-   Result: One Tang partner or more that passed `REC-04` with no person stays
-   on. The operator does not carry it.
+   ```sh
+   ssh-keygen -lf /etc/ssh/authorized_keys/<user>
+   ```
 
-Evidence: the device type, the place of the restore script as a generic name,
-and the result of each step.
+   Result: Each line has a comment that names one device. No two devices use
+   one key.
+
+4. If the home has the host firewall of the move-home reference, list its
+   device addresses.
+
+   ```sh
+   sudo nft list set inet hub mine4
+   ```
+
+   Result: The set has one address for each device of the operator, and no
+   other address.
+
+5. Ask the operator to open the **Machines** page of the Tailscale admin
+   console on a device that the operator carries.
+
+   Result: The page opens with no help from another device. The operator can
+   remove a machine there.
+
+6. On the home, revoke the away device of this test. The command prints the
+   time first.
+
+   ```sh
+   date -u +%T; horizon home revoke <device>
+   ```
+
+   Result: The device shows `The home removed this device. Pair again to
+   connect.` Each other away device stays connected.
+
+7. Pair the device of this test again with steps 2 to 5 of `REC-30`.
+
+   Result: The device shows the home board.
+
+In a real loss, do each step of the move-home reference (step 12) at once.
+Do not give a new pairing code for a lost device.
+
+Evidence:
+
+- the count of devices, of SSH keys and of firewall addresses,
+- the disk encryption of each device,
+- the seconds from step 6 to the message on the device.
 
 ## 7. Pass criteria
 
 - Each task of the run has the results that its steps give.
 - `REC-01`: `/home` unlocks and `horizon-home.service` is active with no
-  manual step, and each agent session continues after its message.
-- `REC-02` to `REC-04`: the TPM pin, each Tang partner and the disk passphrase
-  work. One Tang partner or more starts with no person.
-- `REC-05` and `REC-06`: the newest snapshots are younger than one interval.
-  A VM starts from them in the restore zone.
-- `REC-07`: a Tang partner unlocks the restored VM, and the saved pairings
+  manual step.
+- `REC-02` and `REC-03`: the TPM pin, each Tang partner and the disk
+  passphrase work.
+- `REC-04` and `REC-05`: one Tang partner or more starts with no person after
+  a restart and after a power loss.
+- `REC-06`: each agent session continues after its message.
+- `REC-10`: the newest snapshots are younger than one interval, in another
+  region.
+- `REC-11` to `REC-13`: each restore region has the machine type and the
+  quota, and a VM starts from the newest snapshots.
+- `REC-14`: a Tang partner unlocks the restored VM, and the saved pairings
   work. The two markers are on the home after the move back.
-- `REC-08`: the update and the rollback end no agent program.
-- `REC-09` to `REC-11`: the results of the pairing, the revoke and the two
-  homes are as the steps give them.
-- `REC-12`: the operator can do `REC-06` and can get the disk passphrase with
-  no help from the home.
+- `REC-15`: the operator can do a start drill and can get the disk passphrase
+  with no help from the home.
+- `REC-20` and `REC-21`, with `features.keep_agents_through_restart` on: the
+  list of agent programs is not empty, and the update and the rollback do
+  not change it.
+- `REC-20` and `REC-21`, with the setting off: each agent session continues
+  after its message (`REC-06`). The record says that the agent programs
+  ended.
+- `REC-30` to `REC-32`: the results of the pairing, the two homes and the
+  revoke are as the steps give them.
 - No time of the run had two homes with one Tailscale identity.
 - The run recorded the measured times for the RPO and RTO table of the
   operator.
@@ -1118,7 +1292,8 @@ and the result of each step.
 > **CAUTION:** DELETE ONLY THE NAMES IN THE RESOURCE LEDGER OF THIS RUN. Make
 > sure that each name has the prefix of this run before you delete it.
 
-1. After `REC-06`, delete the drill VM, its disks and its network.
+1. After `REC-11` and after `REC-12`, delete the drill VM, its disks and its
+   network.
 
    ```sh
    gcloud compute instances delete <drill>-vm --project=<project> --zone=<restore-zone>
@@ -1131,12 +1306,12 @@ and the result of each step.
    Result: Each command shows the names and asks before it deletes. The
    resources are gone.
 
-2. After `REC-07`, ask the operator whether the new home works.
+2. After `REC-14`, ask the operator whether the new home works.
 
    Result: The operator says that the new home works and that the old
    resources can go.
 
-3. Remove the deletion protection from each stopped VM of `REC-07`.
+3. Remove the deletion protection from each stopped VM of `REC-14`.
 
    ```sh
    gcloud compute instances update <stopped-vm> --project=<project> --zone=<its-zone> --no-deletion-protection
@@ -1145,10 +1320,10 @@ and the result of each step.
    Result: The command names a VM with the status `TERMINATED`, not the VM of
    the home.
 
-4. Delete these resources of `REC-07`, as the ledger names them:
+4. Delete these resources of `REC-14`, as the ledger names them:
 
    - each stopped VM and its disks,
-   - the snapshots of step 4,
+   - the snapshots of step 4 of `REC-14`,
    - the snapshot schedule of the restore region.
 
    Result: `gcloud compute instances list --project=<project>` shows only the
@@ -1166,11 +1341,11 @@ and the result of each step.
    Result: The first command prints `True`. The second command prints the
    snapshot schedule.
 
-6. After `REC-08`, delete the folder of the download.
+6. After `REC-21`, delete the folder of the download.
 
    Result: `<exe>` and `<exe>.prev` stay.
 
-7. After `REC-11`, stop home B if it was only for the test.
+7. After `REC-31`, stop home B if it was only for the test.
 
    Result: The away device shows home B as not reachable, or the operator
    removed it with **Unpair**.
