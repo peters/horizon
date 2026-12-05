@@ -13,14 +13,14 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves that a home publishes the model catalogs of its coding
-agents and that the hub keeps them for away devices.
+agents, that the hub keeps them for away devices, and that an away device can
+change the model of a home agent.
 
 ## 2. Applicability
 
 - Candidate: a Horizon build that has `SYNC-69`.
 - Platforms: Linux and macOS.
-- This procedure does not test: the model list on an away device screen. The
-  app that shows the list has its own procedure.
+- This procedure does not test: the model list on an away device screen.
 
 ## 3. Safety
 
@@ -33,6 +33,9 @@ account.
 - A candidate `horizon` binary at `$CANDIDATE`.
 - `sqlite3`.
 - No other Horizon home on port `18797`.
+- For MODEL-02: an away client with the **Full access** role that can send a
+  `SetAgentModelAction`, and Claude Code, Codex and Agy signed in on the home
+  computer.
 
 ## 5. Setup
 
@@ -77,10 +80,59 @@ account.
 
    Result: after 10 seconds, the query of step 1 gives two rows, `3` and `4`.
 
+### 6.2 MODEL-02 — An away device changes the model of a home agent
+
+> **CAUTION:** USE A NEW TEST PANEL FOR EACH AGENT. The home types Ctrl-U in the
+> panel, which removes a draft in the input line of that agent.
+
+1. On the home, back up the agent settings files:
+
+   ```sh
+   cp ~/.claude/settings.json "$T/claude.json"
+   cp ~/.gemini/antigravity-cli/settings.json "$T/agy.json"
+   ```
+
+   Result: two copies in `$T`.
+
+2. Open a Claude Code panel, a Codex panel and an Agy panel on the home. Wait
+   until each agent shows its input line.
+
+3. From the away client, send `SetAgentModelAction` for each panel with a
+   model and an effort from its catalog that differ from the current values.
+
+   Result: each action completes with `Delivered`. The status line of each
+   agent shows the new model and level. Claude Code shows
+   `Set model to …` and `Set effort level to …`, Codex shows
+   `Model changed to … for this session only` and Agy shows `Model set to …`.
+
+4. Compare the settings files with the backups:
+
+   ```sh
+   cmp ~/.claude/settings.json "$T/claude.json"
+   cmp ~/.gemini/antigravity-cli/settings.json "$T/agy.json"
+   ```
+
+   Result: both files are the same as the backups.
+
+5. Send `SetAgentModelAction` with a model that is not in the catalog, and one
+   for a panel whose agent is working.
+
+   Result: both complete with `Refused` and a detail. The agents get no keys.
+
+6. Run the automatic checks:
+
+   ```sh
+   cargo nextest run -p horizon-sync-protocol -p horizon-core -p horizon-ui -- agent_model model_switch
+   ```
+
+   Result: all tests pass.
+
 ## 7. Pass criteria
 
 - MODEL-01 step 1 gives the three kinds.
 - MODEL-01 step 2 gives no row for a kind whose command is missing.
+- MODEL-02 gives `Delivered` with the new model on each agent, unchanged
+  settings files, and `Refused` for the two refused actions.
 
 ## 8. Cleanup
 

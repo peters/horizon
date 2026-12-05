@@ -4,7 +4,7 @@ use horizon_sync_protocol::{
     FitPanelAction, InputOutcome, MAX_BOARD_ACTION_COMMAND_BYTES, MAX_COORDINATE_MAGNITUDE, MAX_SYNC_MACHINE_SESSIONS,
     MAX_SYNC_MACHINES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MachineSessionSummary, MachineSummary, MovePanelAction,
     MoveWorkspaceAction, NodePublish, OpenMachinePanelAction, PanelKind, ProtocolValidationError, RenamePanelAction,
-    RenameWorkspaceAction, SyncEnvelope, WireCodecError, WorkspaceLayoutPreset, WorkspaceSummary,
+    RenameWorkspaceAction, SetAgentModelAction, SyncEnvelope, WireCodecError, WorkspaceLayoutPreset, WorkspaceSummary,
     authorize_input_for_role, decode_and_sanitize_envelope, encode_envelope, evaluate_node_input,
 };
 use prost::Message as _;
@@ -254,6 +254,11 @@ fn sample_board_actions() -> Vec<BoardActionKind> {
         BoardActionKind::ArrangeWorkspace(ArrangeWorkspaceAction {
             workspace_id: "ws-1".into(),
             layout: WorkspaceLayoutPreset::Default as i32,
+        }),
+        BoardActionKind::SetAgentModel(SetAgentModelAction {
+            panel_id: "p-1".into(),
+            model_id: "gpt-6.2-sol".into(),
+            effort: "high".into(),
         }),
     ]
 }

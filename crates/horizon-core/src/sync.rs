@@ -1,3 +1,4 @@
+mod agent_model_switch;
 mod agent_models;
 mod away_pair;
 mod browser;
@@ -23,6 +24,10 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+pub use self::agent_model_switch::{
+    AgentSettingsFile, Confirmation, ModelSwitchPlan, SavedSettings, SwitchRefusal, SwitchStep, plan_model_switch,
+};
+pub use self::agent_models::MODEL_SWITCH_KINDS;
 pub use self::away_pair::{
     AwayPairEndpoint, AwayPairError, AwayPairProgress, AwayPairRequest, AwayPairTarget, AwaySubscriberTiming,
     apply_away_pair, away_pair_progress, away_subscriber_config, friendly_away_error, host_display_label,
@@ -58,6 +63,7 @@ pub use crate::config::{MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normaliz
 pub use crate::device::{SyncDeviceActionSink, SyncDeviceMirrorHandle};
 pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
 pub use horizon_sync_protocol::{
+    AgentModelCatalog as SyncAgentModelCatalog, AgentModelOption as SyncAgentModelOption,
     ArrangeWorkspaceAction as SyncArrangeWorkspaceAction, Attention as SyncAttention, BROWSER_ACTION_MAX_TTL_MS,
     BoardAction as SyncBoardAction, BoardActionKind as SyncBoardActionKind, BoardSummary as SyncBoardSummary,
     BrowserAction as SyncBrowserAction, BrowserActionKind as SyncBrowserActionKind, BrowserFrame as SyncBrowserFrame,
@@ -85,10 +91,10 @@ pub use horizon_sync_protocol::{
     PromptDecision as SyncPromptDecision, RenamePanelAction as SyncRenamePanelAction,
     RenameWorkspaceAction as SyncRenameWorkspaceAction, RetentionPolicy as SyncRetentionPolicy,
     SHORT_PAIRING_CODE_CHARS, ScrollbackPageResponse as SyncScrollbackPage,
-    WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset, WorkspaceSummary as SyncWorkspaceSummary,
-    decode_short_pairing_code, detect_allowed_panel_file_media_type, encode_short_pairing_code,
-    format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk, sanitize_label,
-    validate_pairing_code_format, validate_sync_id,
+    SetAgentModelAction as SyncSetAgentModelAction, WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset,
+    WorkspaceSummary as SyncWorkspaceSummary, decode_short_pairing_code, detect_allowed_panel_file_media_type,
+    encode_short_pairing_code, format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk,
+    sanitize_label, validate_pairing_code_format, validate_sync_id,
 };
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, InputStatus, MAX_FRAME_BYTES, PING_INTERVAL_MS,
@@ -578,6 +584,13 @@ impl SyncPublisher {
     #[must_use]
     pub fn is_finished(&self) -> bool {
         self.1.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    /// The newest model catalog of one agent kind on this home, if the home reads catalogs and has one.
+    #[must_use]
+    pub fn agent_model_catalog(&self, kind: SyncPanelKind) -> Option<SyncAgentModelCatalog> {
+        let snapshot = self.0.agent_models.as_ref()?.snapshot();
+        snapshot.catalogs.iter().find(|c| c.kind == kind as i32).cloned()
     }
 
     pub fn set_catalog(&self, catalog: SyncNodeCatalog) {

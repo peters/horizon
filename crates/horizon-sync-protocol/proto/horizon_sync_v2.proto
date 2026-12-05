@@ -53,6 +53,8 @@ enum InputOutcome {
   INPUT_OUTCOME_PROMPT_STALE = 3;
   INPUT_OUTCOME_ROLE_DENIED = 4;
   INPUT_OUTCOME_TARGET_MISSING = 5;
+  // The home received the action but could not carry it out. `detail` says why.
+  INPUT_OUTCOME_REFUSED = 6;
 }
 
 // Delivery outcome carried on `PanelFileChunk`.
@@ -619,6 +621,15 @@ message ArrangeWorkspaceAction {
   WorkspaceLayoutPreset layout = 2;
 }
 
+// Change the model and the effort level of one agent panel on the target home node.
+// `model_id` and `effort` must come from the home's `AgentModelCatalog` for the panel's agent kind.
+// The home types the agent's own model command and completes the action only when the agent confirms it.
+message SetAgentModelAction {
+  string panel_id = 1;
+  string model_id = 2;
+  string effort = 3;
+}
+
 // Board-level mutation or fit-lease action forwarded to a home node (requires `DEVICE_ROLE_FULL`).
 message BoardAction {
   oneof action {
@@ -633,6 +644,7 @@ message BoardAction {
     OpenMachinePanelAction open_machine_panel = 9;
     FitPanelAction fit_panel = 10;
     ArrangeWorkspaceAction arrange_workspace = 11;
+    SetAgentModelAction set_agent_model = 12;
   }
 }
 

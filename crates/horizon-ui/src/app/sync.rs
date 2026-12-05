@@ -105,11 +105,28 @@ pub(super) struct SyncController {
     draft: SyncDraft,
     away: AwayUiController,
     home_fit_leases: HashMap<PanelId, actions::HomeFitLease>,
+    model_switches: Vec<actions::ModelSwitchJob>,
+    #[cfg(test)]
+    test_agent_catalogs: Vec<horizon_core::sync::SyncAgentModelCatalog>,
     away_fitted_panels: HashMap<PanelId, actions::AwayFitLease>,
     remote_panel_sizes: HashMap<PanelId, [f32; 2]>,
 }
 
 impl SyncController {
+    /// The model catalog of one agent kind that this home publishes.
+    fn agent_model_catalog(
+        &self,
+        kind: horizon_core::sync::SyncPanelKind,
+    ) -> Option<horizon_core::sync::SyncAgentModelCatalog> {
+        #[cfg(test)]
+        if let Some(catalog) = self.test_agent_catalogs.iter().find(|c| c.kind == kind as i32) {
+            return Some(catalog.clone());
+        }
+        self.home_service
+            .as_ref()
+            .and_then(|home| home.try_lock().ok()?.agent_model_catalog(kind))
+    }
+
     pub(in crate::app) fn remote_workspace_key(&self, ws_id: WorkspaceId) -> Option<PanelKey> {
         self.ws_map
             .iter()

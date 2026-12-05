@@ -445,6 +445,40 @@ probe reply is untrusted input.
   and **Unpair** deletes only the selected home's token and cache files on
   `horizon-sync-ctrl`.
 
+## Agent model changes from an away device
+
+`SetAgentModelAction` (board action field `12`) asks the home to change the
+model and the effort level of one agent panel. The home runs it in
+`crates/horizon-ui/src/app/sync/actions/model_switch.rs` with the plan of
+`crates/horizon-core/src/sync/agent_model_switch.rs`. The model ID, the effort
+and the panel ID are untrusted.
+
+- **Only catalog values reach the terminal.** The home looks up the model and
+  the effort in the catalog that it published for the agent kind of the panel.
+  A value outside that catalog, an agent kind without a supported command, a
+  missing panel and a working agent give `Refused` or `TargetMissing` before a
+  key goes to the panel. Protocol validation already refuses a value with a
+  space, a control character or a leading `-`, so the agent cannot read extra
+  text as a prompt or an option.
+- **The keys are fixed.** The home sends Ctrl-U, the agent's own model command,
+  Escape where the agent opens a completion list, and Enter. Ctrl-U clears a
+  draft that the person typed in that agent's input line.
+- **The home reports success only after the agent confirms.** It counts the
+  confirmation lines of the agent on the screen before the first key and
+  waits up to 8 seconds for a new one. One model change at a time runs for a
+  panel, and for each settings file, so two Claude Code or two Agy panels never
+  overlap. A missing confirmation gives `Refused` with a detail, and a closed
+  panel gives `TargetMissing`. In both cases the home first puts the saved
+  settings back.
+- **The default for new sessions does not change.** Claude Code and Agy save a
+  model change in their settings file. The home reads the file on a worker
+  thread before the first key and puts back the model keys after the agent
+  confirms. When no other key changed, the file gets its earlier bytes. When
+  the file cannot be read as JSON, the home refuses the change.
+- **Not guaranteed:** that the agent accepts the model for the account of the
+  person, or that a concurrent edit of the same model keys in the settings
+  file survives. The running session of the agent keeps the new model.
+
 ## What the guarantees do not cover
 
 - **TLS encryption requires an external tunnel or reverse proxy.**

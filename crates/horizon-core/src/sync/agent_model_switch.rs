@@ -1,0 +1,312 @@
+//! The keystrokes that change the model and the effort of a running coding agent, the screen line that confirms
+//! each change, and the settings file that the change must not alter.
+//!
+//! Each agent has a model command that takes the model as a value: Claude Code `/model <id>` and
+//! `/effort <level>`, Codex `/model <id> --reasoning=<level>`, and Agy `/model <id>-<level>`. Claude Code and Agy
+//! also save the choice as the default for new sessions, so the home puts their settings back after the agent
+//! confirms. The running session keeps the new model.
+
+use std::fs;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use horizon_sync_protocol::{AgentModelCatalog, PanelKind as SyncPanelKind};
+use serde_json::{Map, Value};
+
+const CLEAR_LINE: u8 = 0x15;
+const ESCAPE: u8 = 0x1b;
+const ENTER: u8 = b'\r';
+const POPUP_SETTLE: Duration = Duration::from_millis(400);
+const ESCAPE_SETTLE: Duration = Duration::from_millis(150);
+const CODEX_ENTER_DELAY: Duration = Duration::from_millis(1_000);
+const CONFIRM_TIMEOUT: Duration = Duration::from_secs(8);
+const CLAUDE_SETTINGS_KEYS: &[&str] = &["model", "modelSettings", "effortLevel"];
+const AGY_SETTINGS_KEYS: &[&str] = &["model"];
+
+/// One step of a model change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SwitchStep {
+    Send(Vec<u8>),
+    Pause(Duration),
+    Confirm(Confirmation),
+}
+
+/// A screen line that the agent prints after a change: it holds `marker` and, ignoring case, `value`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Confirmation {
+    pub marker: &'static str,
+    pub value: String,
+    pub timeout: Duration,
+}
+
+impl Confirmation {
+    /// The number of lines of `screen` that confirm this change. The change is confirmed when the number grows
+    /// after the command, so an older confirmation on the screen does not count.
+    #[must_use]
+    pub fn count(&self, screen: &str) -> usize {
+        let value = self.value.to_ascii_lowercase();
+        screen
+            .lines()
+            .filter(|line| line.contains(self.marker) && line.to_ascii_lowercase().contains(&value))
+            .count()
+    }
+}
+
+/// The steps of one model change and the settings file to put back after it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelSwitchPlan {
+    pub steps: Vec<SwitchStep>,
+    pub settings: Option<AgentSettingsFile>,
+}
+
+/// Why a home refuses a model change before it sends a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwitchRefusal {
+    UnsupportedAgent,
+    UnknownModel,
+    UnknownEffort,
+}
+
+impl SwitchRefusal {
+    #[must_use]
+    pub const fn detail(self) -> &'static str {
+        match self {
+            Self::UnsupportedAgent => "the home cannot change the model of this agent",
+            Self::UnknownModel => "the agent does not offer this model",
+            Self::UnknownEffort => "the model does not offer this effort level",
+        }
+    }
+}
+
+/// Plan the change of `kind` to `model_id` and `effort`. Both values must come from `catalog`; an empty `effort`
+/// keeps the current level.
+///
+/// # Errors
+/// Returns a [`SwitchRefusal`] when the agent kind has no supported command or the catalog does not offer the
+/// model or the level.
+pub fn plan_model_switch(
+    kind: SyncPanelKind,
+    catalog: Option<&AgentModelCatalog>,
+    model_id: &str,
+    effort: &str,
+) -> Result<ModelSwitchPlan, SwitchRefusal> {
+    if !super::agent_models::MODEL_SWITCH_KINDS.contains(&kind) {
+        return Err(SwitchRefusal::UnsupportedAgent);
+    }
+    let model = catalog
+        .filter(|c| c.kind == kind as i32)
+        .and_then(|c| c.models.iter().find(|m| m.id == model_id))
+        .ok_or(SwitchRefusal::UnknownModel)?;
+    if !effort.is_empty() && !model.efforts.iter().any(|e| e == effort) {
+        return Err(SwitchRefusal::UnknownEffort);
+    }
+    let plan = match kind {
+        SyncPanelKind::Claude => {
+            let mut steps = command_steps(&format!("/model {model_id}"));
+            steps.push(confirm("Set model to", model_id));
+            if !effort.is_empty() {
+                steps.extend(command_steps(&format!("/effort {effort}")));
+                steps.push(confirm("Set effort level to", effort));
+            }
+            ModelSwitchPlan {
+                steps,
+                settings: claude_settings_path().map(|path| AgentSettingsFile::new(path, CLAUDE_SETTINGS_KEYS)),
+            }
+        }
+        SyncPanelKind::Codex => {
+            let command = if effort.is_empty() {
+                format!("/model {model_id}")
+            } else {
+                format!("/model {model_id} --reasoning={effort}")
+            };
+            let mut steps = vec![
+                SwitchStep::Send(vec![CLEAR_LINE]),
+                SwitchStep::Send(command.into_bytes()),
+            ];
+            steps.extend([SwitchStep::Pause(CODEX_ENTER_DELAY), SwitchStep::Send(vec![ENTER])]);
+            steps.push(confirm("Model changed to", model_id));
+            ModelSwitchPlan { steps, settings: None }
+        }
+        SyncPanelKind::Agy => {
+            let level = if effort.is_empty() {
+                model.default_effort.as_str()
+            } else {
+                effort
+            };
+            let level = if level.is_empty() {
+                model.efforts.first().map_or("", String::as_str)
+            } else {
+                level
+            };
+            let target = if level.is_empty() {
+                model_id.to_string()
+            } else {
+                format!("{model_id}-{level}")
+            };
+            let mut steps = command_steps(&format!("/model {target}"));
+            steps.push(confirm("Model set to", &model.label));
+            ModelSwitchPlan {
+                steps,
+                settings: home_dir().map(|home| {
+                    AgentSettingsFile::new(home.join(".gemini/antigravity-cli/settings.json"), AGY_SETTINGS_KEYS)
+                }),
+            }
+        }
+        _ => return Err(SwitchRefusal::UnsupportedAgent),
+    };
+    Ok(plan)
+}
+
+/// Clear the input line, type `command`, close the completion list that the agent opens for it, then press Enter.
+fn command_steps(command: &str) -> Vec<SwitchStep> {
+    vec![
+        SwitchStep::Send(vec![CLEAR_LINE]),
+        SwitchStep::Send(command.as_bytes().to_vec()),
+        SwitchStep::Pause(POPUP_SETTLE),
+        SwitchStep::Send(vec![ESCAPE]),
+        SwitchStep::Pause(ESCAPE_SETTLE),
+        SwitchStep::Send(vec![ENTER]),
+    ]
+}
+
+fn confirm(marker: &'static str, value: &str) -> SwitchStep {
+    SwitchStep::Confirm(Confirmation {
+        marker,
+        value: value.to_string(),
+        timeout: CONFIRM_TIMEOUT,
+    })
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
+}
+
+fn claude_settings_path() -> Option<PathBuf> {
+    match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir).join("settings.json")),
+        None => home_dir().map(|home| home.join(".claude/settings.json")),
+    }
+}
+
+/// A JSON settings file of an agent and the top-level keys that its model command writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentSettingsFile {
+    path: PathBuf,
+    keys: &'static [&'static str],
+}
+
+/// The content of an [`AgentSettingsFile`] before a model change.
+#[derive(Clone, Debug)]
+pub struct SavedSettings {
+    file: AgentSettingsFile,
+    bytes: Option<Vec<u8>>,
+    value: Map<String, Value>,
+}
+
+impl AgentSettingsFile {
+    #[must_use]
+    pub const fn new(path: PathBuf, keys: &'static [&'static str]) -> Self {
+        Self { path, keys }
+    }
+
+    /// The file that the agent writes. Panels of one agent kind share it.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Read the file before the change. A missing file saves as empty. Run this off the UI thread.
+    ///
+    /// # Errors
+    /// Returns an error when the file exists but cannot be read or is not a JSON object, so that the home does
+    /// not change a default that it cannot put back.
+    pub fn capture(&self) -> io::Result<SavedSettings> {
+        let bytes = match fs::read(&self.path) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        let value = match &bytes {
+            Some(bytes) => parse_object(bytes)?,
+            None => Map::new(),
+        };
+        Ok(SavedSettings {
+            file: self.clone(),
+            bytes,
+            value,
+        })
+    }
+}
+
+impl SavedSettings {
+    /// Put the model keys back. When no other key changed, the file gets its exact earlier bytes. Run this off the
+    /// UI thread.
+    ///
+    /// # Errors
+    /// Returns an I/O error when the file cannot be read, parsed or replaced.
+    pub fn restore(&self) -> io::Result<()> {
+        let path = &self.file.path;
+        let current = match fs::read(path) {
+            Ok(bytes) => parse_object(&bytes)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Map::new(),
+            Err(error) => return Err(error),
+        };
+        let others_unchanged = |a: &Map<String, Value>, b: &Map<String, Value>| {
+            a.iter()
+                .filter(|(k, _)| !self.file.keys.contains(&k.as_str()))
+                .all(|(k, v)| b.get(k) == Some(v))
+        };
+        if others_unchanged(&current, &self.value) && others_unchanged(&self.value, &current) {
+            return match &self.bytes {
+                Some(bytes) => write_replacing(path, bytes),
+                None if path.exists() => fs::remove_file(path),
+                None => Ok(()),
+            };
+        }
+        let mut merged = current;
+        for key in self.file.keys {
+            match self.value.get(*key) {
+                Some(value) => merged.insert((*key).to_string(), value.clone()),
+                None => merged.remove(*key),
+            };
+        }
+        let mut bytes = serde_json::to_vec_pretty(&Value::Object(merged)).map_err(io::Error::other)?;
+        bytes.push(b'\n');
+        write_replacing(path, &bytes)
+    }
+}
+
+fn parse_object(bytes: &[u8]) -> io::Result<Map<String, Value>> {
+    match serde_json::from_slice(bytes).map_err(io::Error::other)? {
+        Value::Object(map) => Ok(map),
+        _ => Err(io::Error::other("settings file is not a JSON object")),
+    }
+}
+
+fn write_replacing(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::other("settings file has no folder"))?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = dir.join(format!(".{name}.horizon-{}", std::process::id()));
+    let result = (|| {
+        let mut file = fs::File::create(&tmp)?;
+        if let Ok(meta) = fs::metadata(path) {
+            file.set_permissions(meta.permissions())?;
+        }
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests;

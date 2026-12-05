@@ -106,6 +106,7 @@ impl Config {
                         SyncInputOutcome::PromptStale => "prompt already resolved",
                         SyncInputOutcome::RoleDenied => "device role is view & approve",
                         SyncInputOutcome::TargetMissing => "remote panel closed",
+                        SyncInputOutcome::Refused => "the home refused it",
                         SyncInputOutcome::Unspecified | SyncInputOutcome::Delivered => "rejected",
                     }
                 } else {
