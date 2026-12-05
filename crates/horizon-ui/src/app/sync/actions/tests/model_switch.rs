@@ -157,3 +157,52 @@ fn home_model_switch_puts_the_settings_back_when_the_agent_does_not_confirm() {
     assert_eq!(finished[0].2, SyncInputOutcome::TargetMissing, "{}", finished[0].3);
     assert_eq!(std::fs::read_to_string(&path).expect("read settings"), original);
 }
+
+#[cfg(unix)]
+#[test]
+fn home_model_switch_refuses_an_overlapping_change_for_another_panel_with_the_same_settings_file() {
+    let (tmp, mut app) = test_app();
+    let ws = app.board.create_workspace("Agents");
+    let script = tmp.path().join("quiet-agent.sh");
+    std::fs::write(&script, "#!/bin/sh\nexec sleep 30\n").expect("write script");
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let mut locals = Vec::new();
+    for _ in 0..2 {
+        let pid = app
+            .board
+            .create_panel(
+                PanelOptions {
+                    kind: PanelKind::Agy,
+                    command: Some(script.to_string_lossy().into_owned()),
+                    ..PanelOptions::default()
+                },
+                ws,
+            )
+            .expect("panel");
+        locals.push(app.board.panel(pid).expect("panel").local_id.clone());
+    }
+    app.sync.test_agent_catalogs = vec![SyncAgentModelCatalog {
+        node_id: String::new(),
+        kind: SyncPanelKind::Agy as i32,
+        models: vec![SyncAgentModelOption {
+            id: "gemini-test".into(),
+            label: "Gemini Test".into(),
+            efforts: vec!["low".into(), "high".into()],
+            ..SyncAgentModelOption::default()
+        }],
+        fetched_at_ms: 1,
+    }];
+
+    // Only the start runs: the settings file is read on a worker thread and nothing is written.
+    assert!(
+        app.start_model_switch("away-1", 1, &action(&locals[0], "gemini-test", "high"))
+            .is_none()
+    );
+    let overlap = app.start_model_switch("away-1", 2, &action(&locals[1], "gemini-test", "low"));
+    assert_eq!(overlap.map(|(o, _)| o), Some(SyncInputOutcome::Refused));
+    app.sync.model_switches.clear();
+    app.board.shutdown_terminal_panels();
+}

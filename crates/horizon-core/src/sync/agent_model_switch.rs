@@ -210,6 +210,12 @@ impl AgentSettingsFile {
         Self { path, keys }
     }
 
+    /// The file that the agent writes. Panels of one agent kind share it.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Read the file before the change. A missing file saves as empty. Run this off the UI thread.
     ///
     /// # Errors

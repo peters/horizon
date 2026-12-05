@@ -466,7 +466,8 @@ and the panel ID are untrusted.
 - **The home reports success only after the agent confirms.** It counts the
   confirmation lines of the agent on the screen before the first key and
   waits up to 8 seconds for a new one. One model change at a time runs for a
-  panel. A missing confirmation gives `Refused` with a detail, and a closed
+  panel, and for each settings file, so two Claude Code or two Agy panels never
+  overlap. A missing confirmation gives `Refused` with a detail, and a closed
   panel gives `TargetMissing`. In both cases the home first puts the saved
   settings back.
 - **The default for new sessions does not change.** Claude Code and Agy save a

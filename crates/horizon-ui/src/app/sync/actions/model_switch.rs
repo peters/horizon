@@ -3,6 +3,7 @@
 //! checks, and every file read or write runs on a worker thread, so the UI thread never blocks.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,8 @@ pub(in crate::app::sync) struct ModelSwitchJob {
     device_id: String,
     input_seq: u64,
     panel_id: PanelId,
+    /// The settings file that the job puts back; one job at a time may hold it.
+    settings_path: Option<PathBuf>,
     steps: std::vec::IntoIter<SwitchStep>,
     /// The confirmation counts on the screen before the first key, one for each `Confirm` step in order.
     baselines: Option<VecDeque<usize>>,
@@ -78,6 +81,7 @@ impl ModelSwitchJob {
             device_id: "away-1".into(),
             input_seq: 1,
             panel_id,
+            settings_path: None,
             steps: Vec::new().into_iter(),
             baselines: Some(VecDeque::new()),
             state: JobState::Confirming(PendingConfirm {
@@ -117,6 +121,18 @@ impl HorizonApp {
             Ok(plan) => plan,
             Err(refusal) => return refuse(refusal.detail()),
         };
+        let settings_path = plan.settings.as_ref().map(|file| file.path().to_path_buf());
+        if settings_path.is_some()
+            && self
+                .sync
+                .model_switches
+                .iter()
+                .any(|job| job.settings_path == settings_path)
+        {
+            // Panels of one agent kind share a settings file: an overlapping change would save the other change's
+            // model and put it back as the default.
+            return refuse("a model change for another agent of this kind is still running");
+        }
         let state = match plan.settings {
             Some(file) => {
                 let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -136,6 +152,7 @@ impl HorizonApp {
             device_id: device_id.to_string(),
             input_seq,
             panel_id,
+            settings_path,
             steps: plan.steps.into_iter(),
             baselines: None,
             state,
