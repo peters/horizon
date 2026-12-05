@@ -328,6 +328,76 @@ pointer near the target, move it with `mousemove_relative`, then click.
 
    Result: The catalog holds no mirror panel of the away candidate.
 
+3. Make the test program in the state path.
+
+   ```bash
+   cat > "$RIG/width-agent" <<'SH'
+   #!/bin/sh
+   set -- $(stty size)
+   printf 'First PTY size (rows columns): %s %s\n' "$1" "$2"
+   printf '<'
+   printf '%*s' "$(($2 - 2))" '' | tr ' ' '='
+   printf '>\n'
+   while IFS= read -r line; do
+     printf 'Current PTY size (rows columns): '
+     stty size
+   done
+   SH
+   chmod +x "$RIG/width-agent"
+   ```
+
+4. Add this preset to the configurations of the two width test candidates.
+   Use the full path of the test program for `command`.
+
+   ```yaml
+   presets:
+     - name: Width probe
+       kind: open_code
+       command: /path/to/width-agent
+   ```
+
+5. Add a workspace to the configuration of the width test home.
+
+   ```yaml
+   workspaces:
+     - name: Demo workspace
+       terminals:
+         - name: Demo terminal
+           kind: command
+           command: /bin/cat
+           size: [980, 490]
+   ```
+
+6. Start the home candidate in a new private `HORIZON_HOME` with `horizon home run`.
+   Pair the away candidate with the headless home as in [SETUP-08](device-sync-setup.md).
+
+7. On the away candidate, press `Ctrl+Shift+N` with **Demo workspace** active.
+   If **New Terminal** opens, select **Width probe**.
+
+   Result: The new panel has the width of its slot in the home workspace.
+   The test program shows the size of that panel on its first line.
+   The mirror shows the full line at the right edge of the terminal.
+
+8. Type Enter in the mirror panel to show the current size.
+
+   Result: The current size agrees with the first size.
+
+9. Select **Fit** in the mirror title bar.
+   Change the panel width with the resize grip.
+   Type Enter to show the fitted size.
+
+   Result: The title bar shows **Fitted**. The current columns agree with the
+   new width.
+
+10. Select **Fitted** in the mirror title bar.
+    Type Enter to show the restored size.
+
+    Result: The current size agrees with the first size.
+
+11. Switch to **Local**. Add **Width probe** to a local workspace.
+
+    Result: The first size agrees with the size of the local panel.
+
 ### 6.10 `RIG-10` — New panel on the home board
 
 1. On the home candidate, with the workspace `Zeta` active, press

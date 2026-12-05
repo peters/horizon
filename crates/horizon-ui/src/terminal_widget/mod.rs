@@ -23,6 +23,8 @@ use super::primary_selection::PrimarySelection;
 
 const FONT_SIZE: f32 = 13.0;
 const LINE_HEIGHT_FACTOR: f32 = 1.3;
+// JetBrains Mono uses a 600-unit advance on a 1000-unit em.
+const TERMINAL_CELL_WIDTH: f32 = 600.0 * (FONT_SIZE / 1000.0);
 
 pub struct TerminalView<'a> {
     panel: &'a mut Panel,
@@ -253,6 +255,11 @@ pub(crate) fn wheel_cell_size(ctx: &Context) -> Vec2 {
 pub(crate) fn viewport_for_available_space(ctx: &Context, available: Vec2) -> layout::TerminalViewportSize {
     let metrics = grid_metrics(ctx);
     terminal_viewport_size(available, metrics.char_width, metrics.line_height)
+}
+
+/// A headless home can size a PTY before egui has initialized a font atlas.
+pub(crate) fn initial_viewport_for_available_space(available: Vec2) -> layout::TerminalViewportSize {
+    terminal_viewport_size(available, TERMINAL_CELL_WIDTH, FONT_SIZE * LINE_HEIGHT_FACTOR)
 }
 
 /// The scrollbar's hit rectangle, in the terminal's own coordinate space, for a

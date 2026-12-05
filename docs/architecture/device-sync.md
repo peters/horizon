@@ -65,6 +65,11 @@ full-screen programs (`SYNC-10`–`SYNC-18`). Mirrors scale the full source
 screen to fit the panel without resizing the home terminal unless the person
 activates an explicit **Fit to this device** lease (`SYNC-20`).
 
+For a new terminal, the home calculates the initial PTY size from the panel
+body after it applies the workspace layout (`SYNC-25`). A headless home can
+calculate this size without a window. A fit lease starts only with **Fit to
+this device**.
+
 ### 5. Progressive, cancellable Tailscale discovery
 
 `SyncHomeDiscovery` (`crates/horizon-core/src/sync/discover.rs`) invokes

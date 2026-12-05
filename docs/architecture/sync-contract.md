@@ -99,13 +99,15 @@ The statuses below are from `main` at `db47380bf` and this change, 2026-12-04.
 
 ### Input and actions
 
+The initial size check for SYNC-25 uses this change on `e35ab3b72`.
+
 | ID | Requirement | Check | Status |
 |---|---|---|---|
 | SYNC-21 | Text that the person types in a mirror panel goes to the source terminal one time. | `RIG-08` | Pass |
 | SYNC-22 | Control keys and arrow keys go to the source terminal. | `RIG-08` | Pass |
 | SYNC-23 | A full-screen program on the source follows key presses from the mirror. | `RIG-08` | Pass |
 | SYNC-24 | Characters outside ASCII that the person types go to the source terminal unchanged. | `RIG-08` | Pass |
-| SYNC-25 | A new terminal that the person makes on the away device is a panel on the home workstation. | `RIG-09` | Pass |
+| SYNC-25 | The home workstation makes the terminal that the person requests from the away device. The home sets the size of the terminal from its panel before it starts the process. | `RIG-09` | Pass |
 | SYNC-26 | The person can close, rename and move a home panel or a home workspace from the away device. | `RIG-17` | Pass |
 | SYNC-27 | The person can open a panel on a home machine from the away device. The away device needs no access of its own. | `RIG-16` | Pass |
 | SYNC-28 | A device with the **View & approve** role cannot send terminal input. It can answer an active prompt. | [`SYNC-UI-12`](../testing/procedures/sync-ui-v2.md) | Pass |

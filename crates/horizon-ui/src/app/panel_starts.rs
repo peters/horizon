@@ -12,9 +12,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use alacritty_terminal::event::WindowSize;
 use horizon_core::{PanelId, PanelStart, prepare_panel_start};
 
 use super::HorizonApp;
+use super::panels::panel_body_size_for_panel_size;
+use crate::terminal_widget::initial_viewport_for_available_space;
 
 /// Tracks panels currently waiting on the coordination worker to finish
 /// preparing and spawning their terminal process.
@@ -62,8 +65,24 @@ impl HorizonApp {
         let keep_agents_through_restart = self.template_config.features.keep_agents_through_restart;
         for mut request in self.board.take_pending_starts() {
             let id = request.id;
-            if self.panel_starts.waiting.contains_key(&id) || self.board.panel(id).is_none() {
+            if self.panel_starts.waiting.contains_key(&id) {
                 continue;
+            }
+            let Some(panel) = self.board.panel_mut(id) else {
+                continue;
+            };
+            if !request.is_restore {
+                let body_size = panel_body_size_for_panel_size(panel.layout.size.into());
+                let viewport = initial_viewport_for_available_space(body_size);
+                request.size_to_panel(
+                    panel,
+                    WindowSize {
+                        num_lines: viewport.rows,
+                        num_cols: viewport.cols,
+                        cell_width: viewport.cell_width,
+                        cell_height: viewport.cell_height,
+                    },
+                );
             }
             request.home = home.clone();
             request.keep_agents_through_restart = keep_agents_through_restart;
