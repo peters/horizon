@@ -54,12 +54,12 @@ cache (`sync-cache-<device_id>-<home_id>.sqlite`). Before a person chooses a
 role or configures a hub URL, Horizon spawns zero sync threads and writes zero
 sync files (`SYNC-40`).
 
-### 4. Sanitized SGR grid export instead of raw PTY passthrough
+### 4. Terminal grid export
 
-The home exports the parsed `alacritty_terminal` grid as sanitized SGR ANSI
-screen snapshots (`ScreenSnapshot`) and scrollback batches (`LineLogBatch`) in
-`crates/horizon-core/src/terminal/ansi_export.rs`, and the away device renders
-them in a PTY-less `alacritty_terminal` (`crates/horizon-core/src/terminal/mirror.rs`).
+The home exports text, SGR attributes and OSC 8 hyperlinks from the parsed
+`alacritty_terminal` grid. The exporter in `crates/horizon-core/src/terminal/ansi_export.rs`
+sends screen snapshots (`ScreenSnapshot`) and scrollback batches (`LineLogBatch`).
+The away device renders them in a PTY-less terminal in `crates/horizon-core/src/terminal/mirror.rs`.
 
 This choice avoids raw PTY desynchronization after reconnects and blocks unsafe
 escape passthrough (such as clipboard writes or terminal queries), while
@@ -68,6 +68,10 @@ preserving SGR attributes (bold, dim, italic, underline, inverse, strikeout),
 full-screen programs (`SYNC-10`–`SYNC-18`). Mirrors scale the full source
 screen to fit the panel without resizing the home terminal unless the person
 activates an explicit **Fit to this device** lease (`SYNC-20`).
+
+The home closes each link at a row boundary or a change of text attributes.
+The mirror opens the URI with the handler on the away device when the person clicks its label.
+An older hub or away device that removes OSC 8 shows the label as text.
 
 For a new terminal, the home calculates the initial PTY size from the panel
 body after it applies the workspace layout (`SYNC-25`). A headless home can
@@ -188,7 +192,7 @@ changes. Every row that matches must pass on the candidate head before merge.
 |---|---|---|
 | Any Device Sync code or config | `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync`, blocking + strict Clippy, `./scripts/check-maintainability.sh` | Confirm that each requirement with the status `Pass` in [the sync contract](sync-contract.md) stays `Pass` and update the status commit when requirements change. |
 | Sync UI (`crates/horizon-ui/src/app/sync/ui/**`, `away_ctrl.rs`, `home_ctrl.rs`) | `cargo nextest run -p horizon-ui -- sync` (including `home_screens`, `away_screens`, `control_states`, `popover_route`) | Isolated desktop smoke and PR GIF from [device-sync-setup](../testing/procedures/device-sync-setup.md), [sync-home-screens](../testing/procedures/sync-home-screens.md), [sync-away-screens](../testing/procedures/sync-away-screens.md), or [sync-control-states](../testing/procedures/sync-control-states.md), covering default `guided_setup = true`, `H1`/`H2`/`H3`, `A1`/`A2`/`A3`, `A4` states, and **Dismissed Mirrors** reopen. |
-| Terminal export or mirror (`ansi_export.rs`, `mirror.rs`, `reconcile.rs`) | `cargo nextest run -p horizon-sync-protocol -p horizon-core -p horizon-ui -- sync` (`RIG-01`–`RIG-17`) | Visual check of SGR attributes, 16/256/24-bit RGB colors, Unicode, box drawing, full-screen programs, scrollback, and **Fit to this device** per [sync-contract](../testing/procedures/sync-contract.md). |
+| Terminal export or mirror (`ansi_export.rs`, `mirror.rs`, `reconcile.rs`) | `cargo nextest run -p horizon-sync-protocol -p horizon-core -p horizon-ui -- sync` (`RIG-01`–`RIG-17`) | Check OSC 8 links, SGR attributes, 16/256/24-bit RGB colors, Unicode, box drawing, full-screen programs, scrollback and **Fit to this device**. See [the sync contract procedure](../testing/procedures/sync-contract.md). |
 | Tailnet discovery, pairing, listener binding, or transport (`discover*`, `home*`, `subscriber.rs`, `publisher.rs`, `crates/horizon-hub/**`) | `cargo test --locked -p horizon-core --test sync_discovery --test sync_home_service --test sync_subscriber_e2e` and `cargo test --locked -p horizon-hub` | Cross-machine Tailscale smoke on Linux and macOS per [device-sync-setup](../testing/procedures/device-sync-setup.md) and [sync-home-discovery](../testing/procedures/sync-home-discovery.md): verify loopback + tailnet-only listeners (`SYNC-52`), real `tailscale status --json` discovery, code pairing, live mirrored terminal color/input, immediate **Revoke**, and separate-hub continuity (`SYNC-53`). |
 | Headless loop or `horizon home` CLI/services (`headless*`, `home_cli/**`) | `cargo nextest run -p horizon-ui -- headless` and `cargo test --locked -p horizon-ui --test home_cli --test home_isolation` | Live Linux `systemd --user` and macOS `LaunchAgent` start, SSH-disconnect survival, restart token persistence, `code`, `devices`, `revoke`, and clean `stop` unit removal per [headless-home-loop](../testing/procedures/headless-home-loop.md) and [device-sync-setup](../testing/procedures/device-sync-setup.md). |
 | Bundled `horizon-sync` / `horizon-machines` skills (`assets/plugins/*/skills/horizon-sync/**`, `plugin_install/**`) | `python3 -B scripts/check-horizon-mcp-skills.py` and `cargo test --locked -p horizon-ui --bin horizon plugin_install::` | Keep both `claude-code` and `codex` bundles byte-identical, keep `build.rs` and `plugin_install` embeddings aligned, and follow [horizon-mcp-skills](../testing/procedures/horizon-mcp-skills.md). |

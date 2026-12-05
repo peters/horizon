@@ -16,6 +16,7 @@
 mod board_action_rules;
 mod browser;
 mod device;
+pub mod osc8;
 mod outbox;
 mod pairing_code;
 mod panel_file;

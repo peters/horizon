@@ -199,6 +199,9 @@ Notes:
   mirrors under **Dismissed Mirrors**, or click **Unpair `<home>`**.
 - The home sets the initial terminal size from its panel layout. Use **Fit to
   this device** to change the source terminal size for a mirror panel.
+- Click an OSC 8 link label in a mirrored terminal to open its URI on the away
+  device. This also works with **View & approve**. For a URL shown as plain
+  text, use Ctrl-click on Linux or Command-click on macOS.
 
 ### Restart a home
 

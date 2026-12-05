@@ -209,8 +209,11 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   before `build_mirror_vt_bytes` resets terminal modes (`MODE_RESET`
   disabling mouse reporting, alternate screen, origin mode, scroll margins,
   non-ASCII G0 charsets, cursor-key mode, and autowrap) and
-  feeds sanitized SGR text into `ansi::Processor`, so remote output cannot spawn
-  processes, write clipboard OSC sequences, or inject PTY query replies. Mirror
+  feeds sanitized text, SGR attributes and OSC 8 links into `ansi::Processor`.
+  The mirror stores a link on its cells. A click opens the URI with the same
+  platform handler that a local terminal uses. The handler decides which
+  schemes it supports. The label can differ from the target.
+  The wire cannot request a clipboard write or a PTY query reply. Mirror
   panels keep the source terminal's exact `(rows, cols)` grid and scale only the
   rendered cell/font metrics inside the panel viewport without sending automatic
   resizes back to the source terminal.

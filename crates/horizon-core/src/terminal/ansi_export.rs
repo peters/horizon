@@ -12,10 +12,13 @@ use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, NamedColor as N};
 use horizon_sync_protocol::{
     LineLogBatch, MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES, MAX_SYNC_LINE_BYTES, MAX_SYNC_SCROLLBACK_LINES,
-    MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, ScreenSnapshot,
+    MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, ScreenSnapshot, osc8,
 };
 
+mod row;
+
 use super::{OutputWakeState, Terminal, TerminalEventProxy};
+use row::ExportRow;
 
 const STYLE_MASK: F = F::from_bits_retain(
     F::BOLD.bits() | F::DIM.bits() | F::ITALIC.bits() | F::UNDERLINE.bits() | F::INVERSE.bits() | F::STRIKEOUT.bits(),
@@ -386,7 +389,10 @@ fn row_ptr_token(row: &Row<Cell>, cols: usize) -> usize {
 fn newest_history_anchor(grid: &Grid<Cell>) -> Option<(usize, String)> {
     (grid.history_size() > 0).then(|| {
         let (cols, row, mut scratch) = (clamped_cols(grid), &grid[Line(-1)], String::with_capacity(32));
-        (row_ptr_token(row, cols), format_grid_row(row, cols, &mut scratch))
+        (
+            row_ptr_token(row, cols),
+            format_grid_row(row, cols, &mut scratch).into_ansi(MAX_SYNC_LINE_BYTES),
+        )
     })
 }
 
@@ -394,7 +400,9 @@ fn find_anchor_distance(grid: &Grid<Cell>, hist: usize, ptr_tok: usize, prev_tex
     let (cols, mut scratch) = (clamped_cols(grid), String::with_capacity(32));
     for dist in 1..=hist {
         let row = &grid[Line(-(i32::try_from(dist).unwrap_or(i32::MAX)))];
-        if row_ptr_token(row, cols) == ptr_tok && format_grid_row(row, cols, &mut scratch) == prev_text {
+        if row_ptr_token(row, cols) == ptr_tok
+            && format_grid_row(row, cols, &mut scratch).into_ansi(MAX_SYNC_LINE_BYTES) == prev_text
+        {
             return Some(dist - 1);
         }
     }
@@ -414,7 +422,7 @@ fn slice_history_batch(grid: &Grid<Cell>, tail: u64, from: u64) -> Vec<String> {
             break;
         }
         let r_idx = Line(-(i32::try_from(dist).unwrap_or(i32::MAX)));
-        let line = format_grid_row(&grid[r_idx], cols, &mut scratch);
+        let line = format_grid_row(&grid[r_idx], cols, &mut scratch).into_ansi(MAX_SYNC_LINE_BYTES);
         if !out.is_empty() && bytes.saturating_add(line.len()) > MAX_BATCH_ANSI_BYTES {
             break;
         }
@@ -432,34 +440,52 @@ fn extract_screen_state(term: &Term<TerminalEventProxy>) -> ScreenTuple {
     let pt = grid.cursor.point;
     let cur_r = u32::try_from(pt.line.0.max(0)).unwrap_or(0).min(rows_u - 1);
     let cur_c = u32::try_from(pt.column.0).unwrap_or(0).min(cols_u);
-    let (mut lines, mut bytes, mut scratch) = (Vec::with_capacity(scr_n), 0usize, String::with_capacity(32));
+    let (mut rows, mut bytes, mut scratch) = (Vec::with_capacity(scr_n), 0usize, String::with_capacity(32));
     for r in 0..scr_n {
         let line = format_grid_row(&grid[Line(i32::try_from(r).unwrap_or(i32::MAX))], cols, &mut scratch);
-        if bytes.saturating_add(line.len()) > MAX_BATCH_ANSI_BYTES {
+        if bytes + line.text.len() > MAX_BATCH_ANSI_BYTES {
             break;
         }
-        bytes = bytes.saturating_add(line.len());
-        lines.push(line);
+        bytes += line.text.len();
+        rows.push(line);
     }
-    while lines.last().is_some_and(String::is_empty) {
-        lines.pop();
+    while rows.last().is_some_and(|row| row.text.is_empty()) {
+        rows.pop();
     }
+    // Reserve all visible text and SGR before spending the snapshot budget on link targets.
+    let mut spare = MAX_BATCH_ANSI_BYTES - bytes;
+    let lines = rows
+        .into_iter()
+        .map(|row| {
+            let text_len = row.text.len();
+            let line = row.into_ansi(spare);
+            spare -= line.len() - text_len;
+            line
+        })
+        .collect();
     let vis = term.mode().contains(TermMode::SHOW_CURSOR);
     ((rows_u, cols_u), (cur_r, cur_c), vis, lines)
 }
 
-fn format_grid_row(row: &Row<Cell>, cols: usize, scratch: &mut String) -> String {
+fn format_grid_row(row: &Row<Cell>, cols: usize, scratch: &mut String) -> ExportRow {
     let mut end = cols;
     while end > 0 {
         let c = &row[Column(end - 1)];
         let styled = c.flags.intersects(F::INVERSE | F::UNDERLINE | F::STRIKEOUT);
-        if c.c != ' ' || c.zerowidth().is_some() || c.bg != Color::Named(N::Background) || styled {
+        if c.c != ' '
+            || c.zerowidth().is_some_and(|chars| !chars.is_empty())
+            || c.bg != Color::Named(N::Background)
+            || styled
+            || (!c.flags.contains(F::HIDDEN)
+                && c.hyperlink()
+                    .is_some_and(|link| osc8::sanitize_uri(link.uri()).is_some()))
+        {
             break;
         }
         end -= 1;
     }
     let budget = MAX_SYNC_LINE_BYTES.saturating_sub(SGR_RESET.len());
-    let mut out = String::with_capacity(end.saturating_add(16).min(MAX_SYNC_LINE_BYTES));
+    let mut out = ExportRow::with_capacity(end.saturating_add(16).min(MAX_SYNC_LINE_BYTES));
     let mut cur_style = DEFAULT_STYLE;
     for col in 0..end {
         let cell = &row[Column(col)];
@@ -473,23 +499,27 @@ fn format_grid_row(row: &Row<Cell>, cols: usize, scratch: &mut String) -> String
         if next != cur_style {
             emit_sgr(scratch, next);
         }
-        if out.len().saturating_add(scratch.len()).saturating_add(ch.len_utf8()) > budget {
+        if out.text.len() + scratch.len() + ch.len_utf8() > budget {
             break;
         }
         if !scratch.is_empty() {
-            out.push_str(scratch);
+            out.text.push_str(scratch);
             cur_style = next;
         }
-        out.push(ch);
+        let start = out.text.len();
+        out.text.push(ch);
         let zw = cell.zerowidth().unwrap_or(&[]);
         for &extra in zw.iter().take(MAX_COMBINING_CHARS_PER_CELL) {
-            if !extra.is_control() && out.len().saturating_add(extra.len_utf8()) <= budget {
-                out.push(extra);
+            if !extra.is_control() && out.text.len().saturating_add(extra.len_utf8()) <= budget {
+                out.text.push(extra);
             }
+        }
+        if !hidden && let Some(link) = cell.hyperlink() {
+            out.record_link(start, link);
         }
     }
     if cur_style != DEFAULT_STYLE {
-        out.push_str(SGR_RESET);
+        out.text.push_str(SGR_RESET);
     }
     out
 }
@@ -527,3 +557,6 @@ fn emit_color(out: &mut String, color: Color, is_fg: bool) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
