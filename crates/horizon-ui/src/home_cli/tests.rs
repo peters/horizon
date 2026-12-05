@@ -1,4 +1,5 @@
 mod e2e;
+mod join;
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::IpAddr;
@@ -23,6 +24,7 @@ use super::ipc::{
     CONTROL_SOCKET_NAME, CONTROL_SUBDIR, ControlIpcError, ControlRequest, ControlResponse, ControlServer,
     MAX_IPC_FRAME_BYTES, send_control_request,
 };
+use super::join::{JoinArgs, JoinInput};
 use super::service::{
     ServiceSpec, launch_agent_plist_path, remove_service_unit_file, render_launch_agent_plist, render_systemd_unit,
     systemd_unit_path, write_private_service_file,
@@ -117,6 +119,55 @@ fn parse_home_args_accepts_subcommands_and_rejects_malformed_inputs() {
         &["--port"],
         &["--port", "70000"],
         &["stop", "--view-and-approve"],
+    ] {
+        assert!(parse_home(bad).is_err(), "expected error for {bad:?}");
+    }
+}
+
+#[test]
+fn parse_home_args_reads_join_link_or_home_and_code() {
+    let Ok((HomeCommand::Join(join), None)) = parse_home(&[
+        "join",
+        "--home",
+        "studio:7443",
+        "--code",
+        "ABCD-EFGH",
+        "--name",
+        "laptop",
+        "--replace",
+    ]) else {
+        panic!("expected join with --home and --code");
+    };
+    assert_eq!(join.device_name.as_deref(), Some("laptop"));
+    assert!(join.replace);
+    assert!(matches!(join.input, JoinInput::Address { ref home, .. } if home == "studio:7443"));
+    assert!(!format!("{join:?}").contains("ABCD"), "Debug output must hide the code");
+    assert!(matches!(
+        parse_home(&["join", "horizon://pair?home=studio&code=ABCD-EFGH"]),
+        Ok((
+            HomeCommand::Join(JoinArgs {
+                input: JoinInput::Link(_),
+                replace: false,
+                ..
+            }),
+            None
+        ))
+    ));
+
+    for bad in [
+        &["join"][..],
+        &["join", "--home", "studio"],
+        &["join", "--code", "ABCD-EFGH"],
+        &[
+            "join",
+            "horizon://pair?home=studio&code=ABCD-EFGH",
+            "--home",
+            "studio",
+            "--code",
+            "ABCD-EFGH",
+        ],
+        &["join", "--name"],
+        &["join", "--home", "studio", "--code", "ABCD-EFGH", "extra"],
     ] {
         assert!(parse_home(bad).is_err(), "expected error for {bad:?}");
     }

@@ -17,13 +17,14 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::sync::{
-    SyncBoardSummary, SyncBrowserWatchTarget, SyncConnectionFailure, SyncDeviceRole, SyncDeviceWatchTarget,
-    SyncHomeService, SyncMachineSummary, SyncMode, SyncPanelRef, SyncPublisher, SyncPublisherConfig, SyncSubscriber,
-    SyncSubscriberAuth, SyncSubscriberConfig,
+    AwayPairEndpoint, SyncBoardSummary, SyncBrowserWatchTarget, SyncConnectionFailure, SyncDeviceRole,
+    SyncDeviceWatchTarget, SyncHomeService, SyncMachineSummary, SyncMode, SyncPanelRef, SyncPublisher,
+    SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, start_away_pair,
 };
 use horizon_core::{Board, Config, PanelId, SyncConfig, WorkspaceId};
 use zeroize::Zeroizing;
 
+pub(crate) use self::away_ctrl::AWAY_SUBSCRIBER_TIMING;
 use self::away_ctrl::{AwayPairRequest, AwayUiController};
 use self::board_mode::BoardModeState;
 use self::home_ctrl::{HomeUiState, HomeWorkerEvent, HomeWorkerOp, execute_home_worker_op, stop_home_arc};
@@ -59,11 +60,9 @@ pub(in crate::app::sync) enum CtrlOp {
     HoldUntil(Receiver<()>),
 }
 
-type AwayPairOutcome = (String, String, String);
-
 enum CtrlEvent {
     Configured(u64, OldPair, bool, Option<String>, Option<(String, String)>),
-    AwayPairStarted(u64, Option<SyncSubscriber>, AwayPairOutcome, Option<String>),
+    AwayPairStarted(u64, Option<SyncSubscriber>, AwayPairEndpoint, Option<String>),
     TokenSaved(u64, Option<SyncPublisher>, Option<String>),
     FallbackPublisherStarted(u64, Option<SyncPublisher>, Option<String>),
     Home(HomeWorkerEvent),
@@ -397,11 +396,11 @@ impl SyncController {
                     }
                 }
                 CtrlEvent::Configured(_, pair, _, _, _) => stop_old_pair(pair),
-                CtrlEvent::AwayPairStarted(g, sub_opt, (hid, ws_url, resolved_name), err) if g == self.cfg_gen.2 => {
+                CtrlEvent::AwayPairStarted(g, sub_opt, endpoint, err) if g == self.cfg_gen.2 => {
                     self.flags[0] = false;
                     self.inputs.1.clear();
                     if let Some(pending) = &mut self.away.pending_pair {
-                        (pending.home_id, pending.ws_url, pending.resolved_name) = (hid, ws_url, resolved_name);
+                        pending.endpoint = endpoint;
                     }
                     if let Some(msg) = err {
                         self.away.pending_pair = None;
@@ -479,7 +478,7 @@ fn run_ctrl_worker(cmd_rx: &Receiver<(Option<Context>, CtrlOp)>, evt_tx: &Sender
             }
             CtrlOp::PairAwayHome(g, old, root, cfg, req) => {
                 stop_old_pair(old);
-                let (sub_opt, outcome, err) = away_ctrl::run_pair_away_home(&root, &cfg, &req);
+                let (sub_opt, outcome, err) = start_away_pair(&root, &cfg, &req, AWAY_SUBSCRIBER_TIMING);
                 let _ = evt_tx.send(CtrlEvent::AwayPairStarted(g, sub_opt, outcome, err));
             }
             CtrlOp::SaveToken(g, root, token, maybe_pub_cfg) => {

@@ -17,7 +17,8 @@ This procedure checks the complete **Device Sync** guided setup flow with
 It covers zero-idle startup, three-step Linux-to-Linux and macOS-to-Linux
 Tailscale pairing with zero terminal commands, headless `horizon home` CLI and
 user-service operation, all `A4` status states, immediate **Revoke** and
-**Stop being home**, and separate-hub upgrade continuity (`SYNC-53`).
+**Stop being home**, separate-hub upgrade continuity (`SYNC-53`), and
+pairing of an away device from a shell with `horizon home join` (`SYNC-47`).
 
 ## 2. Applicability
 
@@ -168,7 +169,52 @@ user-service operation, all `A4` status states, immediate **Revoke** and
    automatically using `sync-bearer-token`, and opens **Advanced setup** when
    **Sync** is clicked, with zero user action.
 
-### 6.7 SETUP-07 — Automated workspace verification
+### 6.7 SETUP-08 — Pair an away device from a shell with `horizon home join`
+
+> **CAUTION:** DO NOT RUN THIS TASK ON A COMPUTER WHERE A HORIZON WINDOW OR A
+> HOME USES THE SAME `HORIZON_HOME`. Use a private `HORIZON_HOME` on the away
+> computer.
+
+1. On the home computer, run `horizon home code` in the test `HORIZON_HOME`.
+
+   Result: The command prints a pairing code and a `horizon://pair` link.
+
+2. Open an SSH session to the away computer. Do not open a Horizon window on
+   it. Run this command with the link from step 1. Put the link in single
+   quotes.
+
+   ```bash
+   HORIZON_HOME="$AWAY_DIR" target/debug/horizon home join '<pairing link>' --name ssh-laptop
+   ```
+
+   Result: The command prints `Paired ssh-laptop with <home> (Full access).` in
+   less than 30 seconds. The output does not show the code or the token. On the
+   home, `horizon home devices` shows `ssh-laptop`.
+
+3. Run the command from step 2 again.
+
+   Result: The command stops with `this computer is already paired with
+   <home>`. The home does not record a failed code attempt.
+
+4. Run `horizon home join --home <host>:<port> --code ABCD-EFGH` on a second
+   private away `HORIZON_HOME`.
+
+   Result: The command stops with `This code does not work. Make a new code on
+   the home.` It writes no `settings.sqlite` and no home token.
+
+5. Run `horizon home join` with a new code in the `HORIZON_HOME` of a running
+   `horizon home`, and in a `HORIZON_HOME` where a Horizon window is open.
+
+   Result: The command stops before it uses the code. It tells you to stop the
+   home or to close Horizon.
+
+6. Start Horizon on the away computer of step 2.
+
+   Result: Horizon connects to the home without a pairing step and shows the
+   home board, as after **Pair & Connect** (`SYNC-47`). Do this step on Linux
+   and on macOS.
+
+### 6.8 SETUP-07 — Automated workspace verification
 
 1. Run the sync unit, integration, and UI suites across all sync crates:
 
@@ -178,11 +224,12 @@ user-service operation, all `A4` status states, immediate **Revoke** and
 
    Result: Every sync test passes, including default `guided_setup == true`
    routing, separate-hub SQLite/YAML upgrade continuity, `H1`/`H2`/`H3`,
-   `A1`/`A2`/`A3`/`A4`, `horizon home` CLI/service tests, and `SYNC-01..42`.
+   `A1`/`A2`/`A3`/`A4`, `horizon home` CLI/service tests, the
+   `horizon home join` tests, and `SYNC-01..42`.
 
 ## 7. Pass criteria
 
-- Tasks `6.1` through `6.7` pass with zero errors and zero regressions across
+- Tasks `6.1` through `6.8` pass with zero errors and zero regressions across
   `SYNC-01` through `SYNC-53`.
 - Blocking and strict Clippy tiers and `./scripts/check-maintainability.sh`
   pass on the candidate commit.

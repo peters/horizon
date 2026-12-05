@@ -1,3 +1,4 @@
+mod away_pair;
 mod browser;
 mod cache;
 mod device;
@@ -21,6 +22,11 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+pub use self::away_pair::{
+    AwayPairEndpoint, AwayPairError, AwayPairProgress, AwayPairRequest, AwayPairTarget, AwaySubscriberTiming,
+    apply_away_pair, away_pair_progress, away_subscriber_config, friendly_away_error, host_display_label,
+    probe_ws_home_name, start_away_pair,
+};
 pub use self::browser::{
     SyncBrowserActionSink, SyncBrowserHandle, SyncBrowserLiveFn, SyncBrowserMirrorHandle, browser_action_to_commands,
     browser_command_to_action, decode_browser_frame_rgb, match_local_browser_host_ref,
