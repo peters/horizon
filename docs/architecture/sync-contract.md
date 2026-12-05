@@ -52,7 +52,7 @@ The statuses below are from `main` at `dc43eca8d` and this change, 2026-12-05.
 The workspace folder check for `SYNC-26` uses the candidate based on
 `e35ab3b72`. The checks for `SYNC-68` use the candidate based on `a779fa83b`.
 The OSC 8 check for `SYNC-12` uses the candidate based on `1719a575b`.
-The checks for `SYNC-69` use the candidate based on `1719a575b`.
+The checks for `SYNC-69` use the candidate based on `794f7d194`.
 
 ## Check values
 
