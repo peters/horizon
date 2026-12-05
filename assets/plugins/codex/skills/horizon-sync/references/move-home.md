@@ -299,17 +299,31 @@ Prepare the switch so that the downtime is short and every agent line moves:
 1. Install the same tools on the home as on the desktop (git, git-lfs, the
    agent CLIs, the Rust toolchain if the person builds there) and Horizon
    itself ([cloud-home](cloud-home.md#5-install-horizon-verified-checksum-or-source-fallback)).
-2. **Rehearse** with an empty `HORIZON_HOME` and another port, so no agent can
+2. **Install the newest stable Chrome and Firefox.** Browser panels move to the
+   home and run there, so the home needs both engines:
+   - Chrome: the `google-chrome-stable` package from Google's apt repository
+     (`https://dl.google.com/linux/chrome/deb/`), so that normal updates keep
+     it current.
+   - Firefox: the `firefox` package from Mozilla's apt repository
+     (`https://packages.mozilla.org/apt`), with an apt pin
+     (`Pin: origin packages.mozilla.org`, `Pin-Priority: 1000`). Do not use the
+     Ubuntu snap: its confinement can block the automation that the panels
+     use, and Ubuntu's transitional package replaces Mozilla's package
+     without the pin.
+   - Check `google-chrome --version` and `firefox --version` against the
+     desktop, and open one Chromium and one Firefox panel on the home before
+     the switch.
+3. **Rehearse** with an empty `HORIZON_HOME` and another port, so no agent can
    start twice:
    `HORIZON_HOME=~/.horizon-test horizon home run --port 8790`. Prove
    `/sync/probe` from each device, prove that the public IP gives no answer,
    and make a pairing code. Stop it and remove the folder.
-3. **Measure the final run.** Run the copy script with `rsync -n --stats`. Most
+4. **Measure the final run.** Run the copy script with `rsync -n --stats`. Most
    of the time goes to the scan of the code folder (about six minutes for nine
    million files), not to the transfer. Tell the person the expected downtime.
-4. Run the copy script once while the person still works, just before the
+5. Run the copy script once while the person still works, just before the
    switch. The final run then sends only the last minutes of changes.
-5. **Write the switch as one script and run it as a user unit**
+6. **Write the switch as one script and run it as a user unit**
    (`systemd-run --user --unit=switch-home ...`). The agent that prepares the
    move often runs inside Horizon on the desktop and stops when the window
    closes. The script does these steps:
@@ -330,24 +344,24 @@ Prepare the switch so that the downtime is short and every agent line moves:
    6. It starts `horizon home` on the home, checks `/sync/probe` and prints a
       pairing code.
    7. With `--back`, it stops the home and puts the desktop state back.
-6. After the switch, block the copy script on the desktop. The home is now the
+7. After the switch, block the copy script on the desktop. The home is now the
    source, and a new desktop-to-home copy with `--delete` overwrites newer
    files.
-7. Pair the desktop, laptop, Mac and phone as away devices. Add each device's
+8. Pair the desktop, laptop, Mac and phone as away devices. Add each device's
    tailnet address to the home's host firewall first. Tagged devices (for
    example `tag:dev`) are outside `autogroup:member` and need a Tailscale ACL
    grant or an SSH tunnel; never edit ACLs unasked. The home can often reach a
    tagged device when the device cannot reach the home, so a reverse tunnel
    from the home works.
-8. Update outbound allow lists with the home's static IP, and remove the
+9. Update outbound allow lists with the home's static IP, and remove the
    desktop's address only after the person confirms. Find the credential that
    actually has access before you change a list: a CLI can read its secret
    from the OS key store while its settings file names an older account. Some
    services keep a separate API access list for each service account. Create
    a new secret for the home instead of copying the desktop's secret.
-9. Move the desktop's scheduled jobs (database downloads, watchers) to the
+10. Move the desktop's scheduled jobs (database downloads, watchers) to the
    home, and stop them on the desktop when the person agrees.
-10. Keep the desktop as a reserve until the person says the move is done.
+11. Keep the desktop as a reserve until the person says the move is done.
 
 ## 8. Move the home to another region
 
