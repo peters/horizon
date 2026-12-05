@@ -22,6 +22,7 @@ mod input;
 mod orientation;
 mod render;
 mod review;
+pub(crate) mod route_picker;
 mod select_popup;
 mod teach;
 
@@ -246,6 +247,7 @@ pub struct BrowserView<'a> {
     fullscreen_active: bool,
     shortcut_bindings: &'a [horizon_core::ShortcutBinding],
     frame_has_pointer_button: bool,
+    routes: &'a horizon_core::browser::route::BrowserRoutes,
 }
 
 impl<'a> BrowserView<'a> {
@@ -257,6 +259,7 @@ impl<'a> BrowserView<'a> {
         fullscreen_active: bool,
         shortcut_bindings: &'a [horizon_core::ShortcutBinding],
         frame_has_pointer_button: bool,
+        routes: &'a horizon_core::browser::route::BrowserRoutes,
     ) -> BrowserView<'a> {
         Self {
             panel,
@@ -265,6 +268,7 @@ impl<'a> BrowserView<'a> {
             fullscreen_active,
             shortcut_bindings,
             frame_has_pointer_button,
+            routes,
         }
     }
 
@@ -281,7 +285,7 @@ impl<'a> BrowserView<'a> {
             let Some(browser) = self.panel.browser_mut() else {
                 return false;
             };
-            chrome::show(ui, panel_id, browser, state, interactive)
+            chrome::show(ui, panel_id, browser, state, self.routes, interactive)
         };
         let body = {
             let Some(browser) = self.panel.browser_mut() else {
