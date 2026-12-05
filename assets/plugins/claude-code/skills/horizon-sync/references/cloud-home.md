@@ -142,6 +142,12 @@ afterward, first prove SSH works directly to `$TS_IP`, update `machine` (`set`)
 to use `$TS_IP`, and only then remove the public `tcp/22` rule in the cloud
 firewall.
 
+Before the first device pairs, make sure that the tailnet name of the VM is
+final. Each paired device saves the MagicDNS name (`$TS_DNS`), and a later
+change of the name breaks each pairing. Ask the person to lock the name in the
+Tailscale admin console
+([move-home](move-home.md#set-and-lock-the-tailnet-name-of-the-home)).
+
 ## 5. Install `horizon` (verified checksum or source fallback)
 
 The Linux x64 `horizon` binary links only `libc`, `libm`, `libz`, and `libgcc_s`

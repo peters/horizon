@@ -34,7 +34,17 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   Advanced setup** for setups without a tailnet.
 - **8-character single-use pairing codes.** Each code encodes the device role
   (**Full access** or **View & approve**), expires after 10 minutes, works once,
-  and locks out all active codes after 20 failed attempts.
+  and locks out all active codes after 20 failed attempts. A new code cancels
+  the code before it.
+- **One name and one device list for each home.** A pairing link holds the
+  MagicDNS name of the home, and each away device saves that address. Set and
+  lock the tailnet name of the home before the first device pairs
+  ([move-home](references/move-home.md#set-and-lock-the-tailnet-name-of-the-home)).
+  A home pairs each device ID one time: it refuses an ID that it paired or
+  revoked before.
+- **Each away device pairs with the home itself.** The address is the MagicDNS
+  name of the home and the port of `horizon home` (`8787` by default). Do not
+  give an away device the address of a separate `horizon-hub` service.
 
 ## Choose the workflow
 
@@ -46,6 +56,8 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
 | Pair a new away device, list devices, revoke access, or stop a home | Follow [Manage a running home](#manage-a-running-home) below |
 | Pair an away device over SSH or with no one at its screen | Follow [Pair an away device from a shell](#pair-an-away-device-from-a-shell) below |
 | Fix discovery, `Cannot reach <home>`, Tailscale ACLs, or service persistence | Follow [Troubleshoot Device Sync](#troubleshoot-device-sync) below |
+| Restart a home, or remove a lost away device | Follow [Restart a home](#restart-a-home) and [Protect and remove away devices](#protect-and-remove-away-devices) below |
+| Change an unlock partner of an encrypted cloud home, back it up, or test a restore | Follow steps 5, 9 and 10 of [move-home](references/move-home.md) |
 
 ## Set up an existing machine as a home
 
@@ -99,7 +111,11 @@ SSH and wants it to act as a headless Horizon Home (`horizon home`).
    - Expect HTTP `200` JSON with `"horizon_sync_probe":1` and `"home_name"`. If
      the probe times out, diagnose the Tailscale ACL or firewall before asking
      the person to pair (see [Troubleshoot Device Sync](#troubleshoot-device-sync)).
-5. **Give the person the pairing step.** Report the home name, tailnet address,
+5. **Make sure that the name of the home is final.** Each paired device saves
+   the MagicDNS name of the home. Ask the person to lock the name in the
+   Tailscale admin console before the first device pairs
+   ([move-home](references/move-home.md#set-and-lock-the-tailnet-name-of-the-home)).
+6. **Give the person the pairing step.** Report the home name, tailnet address,
    single-use 8-character pairing code (10-minute TTL), and `horizon://pair?...`
    link, with the exact UI step:
    > Open **Device Sync** in Horizon → **Connect to a home** → select `<home>`
@@ -128,9 +144,17 @@ horizon home join --home <host>[:<port>] --code <code> [--name <device-name>]
   home.
 - The command waits at most 30 seconds for the home to accept the code. It
   never prints the code or the token.
-- When the device is already paired with that home, the command stops. Use
-  `--replace` only when the home was set up again: a home does not take a device
-  ID that it paired or revoked before.
+- When the device is already paired with that home address, the command
+  stops. Use `--replace` only when the home was set up again: a home does not
+  take a device ID that it paired or revoked before. `--replace` does not
+  change that rule of the home.
+- The command stops when the saved homes are full (32 homes).
+- The command stops with `HORIZON_HOME <path> is open to other users; make it
+  private with chmod 700` when group or other users can open the folder. Older
+  installations made the folder with mode `775`. Run `chmod 700` on the folder
+  and run the command again.
+- A new code on the home cancels the code before it. Make one code, and use it
+  at once.
 - The pairing link and code go on the command line, so the shell history can
   keep them. The code is single-use and stops after 10 minutes.
 - After the pairing, start Horizon on the away device to see the home board.
@@ -175,6 +199,37 @@ Notes:
 - The home sets the initial terminal size from its panel layout. Use **Fit to
   this device** to change the source terminal size for a mirror panel.
 
+### Restart a home
+
+- A restart of the home service keeps the agent programs only with
+  `features.keep_agents_through_restart` on (the first note above).
+  [The holder of a panel](https://github.com/peters/horizon/blob/main/docs/architecture/panel-holder.md)
+  gives its rules and limits.
+- A restart of the computer ends each program on the home, the agent programs
+  too. After the start, each agent panel resumes its saved conversation and
+  then waits for input.
+- Before a planned restart, tell the person and each other agent session the
+  time. Let each session save its state first.
+- After the restart, tell the person that each agent session needs a message,
+  for example `continue`, before it does work again.
+
+### Protect and remove away devices
+
+An away device with **Full access** can type in each terminal of the home, so
+its pairing is a key to the home.
+
+- Before a laptop pairs, make sure that its disk is encrypted (Linux: a
+  `crypt` device in `lsblk`; macOS: `fdesetup status`).
+- If a device is lost, do these steps at once, after the person names the
+  device:
+  1. Ask the person to remove the device in the Tailscale admin console.
+  2. Run `horizon home revoke <device>` on the home.
+  3. Remove the SSH key of the device from each computer that trusts it.
+- A revoke is final for that device ID: the home does not pair it again.
+
+[move-home](references/move-home.md#12-protect-and-remove-away-devices) gives
+the full steps for a cloud home.
+
 ## Troubleshoot Device Sync
 
 | Symptom | Likely cause | Check and fix |
@@ -184,8 +239,11 @@ Notes:
 | `horizon home` exits after SSH disconnect on Linux | `systemd` user linger is off, or `horizon home` fell back to `--no-service` | Check `loginctl show-user "$USER" -p Linger --value` and enable linger (`loginctl enable-linger "$USER"`). Check `systemctl --user status horizon-home.service` and `~/.horizon/logs/home.log`. |
 | `horizon home` binds `127.0.0.1` only, or fails to bind tailnet IP on a container | Container lacks `/dev/net/tun` (Tailscale userspace networking has no kernel `tailscale0` interface to bind) | Use a full-kernel VM (Hetzner, AWS, GCP, Azure) for an always-on Horizon Home, or use **Advanced setup** with an SSH tunnel to `127.0.0.1:8787`. |
 | `horizon home` prints `Tailscale is not on` on macOS | Tailscale app/daemon is not signed in or stopped | Check `/Applications/Tailscale.app/Contents/MacOS/Tailscale status` and ask the person to connect Tailscale on that Mac, then restart `horizon home`. |
-| `This code does not work. Make a new code on the home.` | Code expired (10 min), already used, replaced by role switch, or all active codes cancelled after 20 failed attempts | Run `horizon home code` (or click **New code** on a desktop home) and pair with the fresh code. |
-| `The home removed this device. Pair again to connect.` | Device token was revoked on the home | Confirm the person wants to re-pair, generate a fresh code on the home, and pair again. |
+| `This code does not work. Make a new code on the home.` | Code expired (10 min), already used, replaced by a newer code or a role switch, or all active codes cancelled after 20 failed attempts | Run `horizon home code` (or click **New code** on a desktop home) and pair with the fresh code. |
+| `This code does not work. Make a new code on the home.` with a fresh code | The home already holds the device ID of this device, from an earlier pairing or a revoke. Or the device sent the code to another service, for example a separate `horizon-hub`. | Make sure that the address is the MagicDNS name of the home and the port of `horizon home` (`8787` by default). For a device ID that the home holds, a new code does not help. If the home got a new tailnet name, restore the old name (next row). |
+| A saved home shows `Not reachable` after the home got a new tailnet name | The away device saved the old MagicDNS name of the home | Ask the person to give the home its old name in the Tailscale admin console and to lock it ([move-home](references/move-home.md#set-and-lock-the-tailnet-name-of-the-home)). The saved pairing then works again. |
+| `The home removed this device. Pair again to connect.` | Device token was revoked on the home | The home does not pair that device ID again, so a fresh code gives `This code does not work`. Tell the person, and do not revoke a device that must come back. |
+| `HORIZON_HOME <path> is open to other users; make it private with chmod 700` | Group or other users can open the Horizon folder (older installations used mode `775`, and a copy keeps the mode) | Run `chmod 700` on that folder. |
 | Existing separate `horizon-hub` setup | Pre-existing `sync.hub_url` stays active on upgrade | Manage it under **Device Sync → Advanced setup** without resetting its tokens. |
 | `sync input outbox is full` | The away device has 64 inputs without a final result. | Reconnect to the same home to recover retained results. If an old input shows an unknown outcome, check the home terminal before repeating it. |
 
@@ -211,12 +269,19 @@ Notes:
   `logout`, `switch`, or `set` on the person's computer.
 - **Keep private identifiers private.** Never publish private hostnames, tailnet
   names, IP addresses, or local paths in public issues, PRs, or logs.
+- **Do not change the tailnet name of a home that has paired devices.** Each
+  paired device loses the home.
+- **Never run two copies of one home.** Stop the old machine before a restored
+  or moved copy gets a network path
+  ([move-home](references/move-home.md#10-prepare-and-test-a-restore)).
+- **Ask before you remove a unit, a timer or a credential that you did not
+  make.** Another session can own it.
 
 ## References
 
 | Reference | Contents |
 |---|---|
-| [move-home](references/move-home.md) | Move a desktop home to a private cloud home: sole-owner account, Confidential VM with no inbound ports, guest agents removed, host firewall for shared tailnets, LUKS `/home` with Clevis/Tang auto-unlock, rerunnable copy of agent memory and code, switch-over and region moves |
+| [move-home](references/move-home.md) | Move a desktop home to a private cloud home: pre-flight and post-move checklists, sole-owner account, Confidential VM with no inbound ports, locked tailnet name, guest agents removed, host firewall for shared tailnets, LUKS `/home` with TPM, Tang and passphrase unlock, rerunnable copy of agent memory and code with its exclusions, switch-over, region moves, snapshots, restore drill, restart, lost devices and troubleshooting |
 | [cloud-home](references/cloud-home.md) | End-to-end workflow to rent a cloud VM, join Tailscale (interactive URL or OAuth stdin), install verified Horizon, start `horizon home`, prove `/sync/probe`, and tear down cleanly |
 
 ## Panel files

@@ -130,6 +130,11 @@ thing. Write a UI label exactly as the UI shows it, in bold, for example
 | source terminal | The terminal on the home workstation that a mirror panel shows. | origin terminal |
 | sync contract | The list of sync requirements in `docs/architecture/sync-contract.md`. | sync spec |
 | rig | The hub, the home candidate and the away candidate of the sync contract procedure, each with a private home. | sync lab |
+| tailnet name | The name of a home in its tailnet. It is the first label of the MagicDNS name. Each away device saves it in the address of the home. | machine name, node name |
+| MagicDNS name | The full DNS name that Tailscale gives a device, for example `cloud-node.example.ts.net`. | FQDN |
+| device ID | The identity that an away device sends when it pairs. A home pairs one device ID one time. | device token |
+| unlock partner | A Tang server (a Tang partner) or the TPM of the VM. It lets the encrypted disk of a cloud home unlock with no person. | unlock peer |
+| restore drill | A test that makes disks and a VM from the snapshots of a cloud home and records the time. | DR test |
 
 ## Install and build
 
