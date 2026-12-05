@@ -1,9 +1,5 @@
 ---
-<<<<<<< HEAD
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs"
-=======
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs"
->>>>>>> 88186fd51 (Transfer images and PDFs for a panel)
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs"
 ---
 
 # Trust boundary of the sync node publisher
