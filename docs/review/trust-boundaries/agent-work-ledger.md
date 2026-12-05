@@ -44,6 +44,13 @@ untrusted input.
   `handoff` (`crates/horizon-core/src/agent_work/ledger.rs`). `TurnLedger` also
   ignores unrelated `prompt_id` values and resets to `TurnState::Unknown` if time
   moves backward.
+- **A permission request without a tool ID follows the announced tool call.**
+  Claude Code sends `PermissionRequest` without `tool_use_id`, directly after
+  the `PreToolUse` event of the same tool. `TurnLedger` keeps the ID and tool
+  name of the last `PreToolUse` event in the turn and uses that ID only when the
+  tool name of the request is the same. A request for another tool stays
+  uncorrelated and keeps the turn blocked until the turn ends. A permission step
+  of a question tool does not change the cause from question to permission.
 - **Live Claude registry entries are bounded and checked against the panel PTY.**
   `snapshot_live_claude_sessions_in`
   (`crates/horizon-core/src/runtime_state/claude_live_sessions.rs`) reads at most

@@ -90,6 +90,16 @@ panel.
    Result: The `Claude` panel row changes to **Working**, and then to **Done**
    in the accent color. The `Alpha` workspace row shows `done`.
 
+6. Send `UserPromptSubmit`, then `PreToolUse` with tool name `Bash` and a tool
+   ID, then `PermissionRequest` with tool name `Bash` and no tool ID.
+
+   Result: The `Claude` panel row shows **Needs you**.
+
+7. Send `PostToolUse` with tool name `Bash` and the tool ID of step 6.
+
+   Result: The `Claude` panel row changes to **Working**. It does not stay at
+   **Needs you** until the turn ends.
+
 ### 6.2 A2 — Background work and failed turns
 
 1. Send `UserPromptSubmit` and then `Stop` with `background_tasks` set to `2` on

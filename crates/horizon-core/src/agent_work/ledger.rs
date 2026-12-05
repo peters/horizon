@@ -124,6 +124,11 @@ pub struct TurnLedger {
     #[serde(default)]
     pub(super) pending_causes: Vec<(String, BlockedCause)>,
     pub(super) turn_closed: bool,
+    /// The last tool call that `PreToolUse` announced in this turn. Claude Code
+    /// sends `PermissionRequest` without a `tool_use_id`, directly after the
+    /// `PreToolUse` of the same tool, so the request is matched to this call.
+    #[serde(default)]
+    pub(super) last_tool_use: Option<(String, String)>,
     #[serde(default = "legacy_stop_review")]
     pub(super) stop_review: StopReview,
 }
@@ -231,6 +236,7 @@ impl TurnLedger {
                 };
                 self.pending_questions.clear();
                 self.pending_causes.clear();
+                self.last_tool_use = None;
                 self.blocked_cause = None;
                 self.ended_at_millis = None;
                 self.deliberate_exit = false;
@@ -275,7 +281,10 @@ impl TurnLedger {
                 }
             }
             _ if self.turn_closed => return,
-            "PermissionRequest" => self.block_on(event.tool_use_id.as_deref(), BlockedCause::Permission),
+            "PermissionRequest" => {
+                let id = self.permission_target(event);
+                self.block_on(id.as_deref(), BlockedCause::Permission);
+            }
             "Elicitation" => self.block_on(event.tool_use_id.as_deref(), BlockedCause::Question),
             "PreToolUse"
                 if matches!(
@@ -283,7 +292,12 @@ impl TurnLedger {
                     Some("AskUserQuestion" | "request_user_input")
                 ) =>
             {
+                self.remember_tool_use(event);
                 self.block_on(event.tool_use_id.as_deref(), BlockedCause::Question);
+            }
+            "PreToolUse" => {
+                self.remember_tool_use(event);
+                return;
             }
             "PostToolUse" | "ElicitationResult" => self.resolve_blocker(event.tool_use_id.as_deref()),
             _ => return,
@@ -316,6 +330,21 @@ impl TurnLedger {
             self.state_changed_at_millis = now_millis;
         }
         self.updated_at_millis = now_millis;
+    }
+
+    fn remember_tool_use(&mut self, event: &HookEvent) {
+        let id = event.tool_use_id.clone().filter(|id| !id.is_empty());
+        self.last_tool_use = id.zip(event.tool_name.clone());
+    }
+
+    /// The tool call that a `PermissionRequest` asks about: its own
+    /// `tool_use_id`, or else the last announced call of the same tool.
+    fn permission_target(&self, event: &HookEvent) -> Option<String> {
+        if let Some(id) = event.tool_use_id.clone().filter(|id| !id.is_empty()) {
+            return Some(id);
+        }
+        let (id, tool) = self.last_tool_use.as_ref()?;
+        (event.tool_name.as_deref() == Some(tool.as_str())).then(|| id.clone())
     }
 
     fn resolve_blocker(&mut self, tool_use_id: Option<&str>) {
@@ -351,6 +380,7 @@ impl TurnLedger {
         self.prompt_id = None;
         self.pending_questions.clear();
         self.pending_causes.clear();
+        self.last_tool_use = None;
         self.blocked_cause = None;
         self.branch = None;
         self.pull_request = None;
@@ -380,7 +410,10 @@ impl TurnLedger {
             self.pending_questions.push(id.clone());
         }
         if let Some((_, existing)) = self.pending_causes.iter_mut().find(|(pending, _)| pending == &id) {
-            *existing = cause;
+            // The permission step of a question tool is still a question.
+            if *existing != BlockedCause::Question {
+                *existing = cause;
+            }
         } else {
             self.pending_causes.push((id, cause));
         }
@@ -458,6 +491,37 @@ mod tests {
             ledger.apply(&result, 3);
             assert_eq!(ledger.state, expected);
         }
+    }
+
+    #[test]
+    fn a_permission_without_an_id_follows_the_announced_tool_call() {
+        let mut ledger = TurnLedger::default();
+        ledger.apply(&event("UserPromptSubmit", Some("p")), 1);
+        let tool = |name: &str, tool: &str, id: Option<&str>| HookEvent {
+            tool_name: Some(tool.into()),
+            tool_use_id: id.map(Into::into),
+            ..event(name, Some("p"))
+        };
+        ledger.apply(&tool("PreToolUse", "AskUserQuestion", Some("q1")), 2);
+        ledger.apply(&tool("PermissionRequest", "AskUserQuestion", None), 3);
+        assert_eq!(ledger.blocked_cause(), Some(BlockedCause::Question));
+        ledger.apply(&tool("PostToolUse", "AskUserQuestion", Some("q1")), 4);
+        assert_eq!(ledger.state, TurnState::Working);
+        ledger.apply(&tool("PreToolUse", "Bash", Some("b1")), 5);
+        assert_eq!(ledger.state, TurnState::Working);
+        ledger.apply(&tool("PermissionRequest", "Bash", None), 6);
+        assert_eq!(ledger.blocked_cause(), Some(BlockedCause::Permission));
+        assert_eq!(ledger.state_changed_at_millis, 6);
+        ledger.apply(&tool("PostToolUse", "Bash", Some("b1")), 7);
+        assert_eq!(ledger.state, TurnState::Working);
+        assert_eq!(ledger.state_changed_at_millis, 7);
+        ledger.apply(&tool("PermissionRequest", "Read", None), 8);
+        ledger.apply(&tool("PostToolUse", "Read", Some("r1")), 9);
+        assert_eq!(
+            ledger.state,
+            TurnState::Blocked,
+            "a request for another tool stays uncorrelated"
+        );
     }
 
     #[test]
