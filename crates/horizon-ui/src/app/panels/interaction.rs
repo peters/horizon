@@ -158,6 +158,11 @@ impl HorizonApp {
                     outcome.duplicate_browser = true;
                     ui.close();
                 }
+                if let Some(browser) = self.board.panel_mut(panel_id).and_then(horizon_core::Panel::browser_mut)
+                    && crate::browser_widget::route_picker::menu(ui, browser, &self.template_config.browser_routes)
+                {
+                    ui.close();
+                }
                 ui.separator();
             }
             if let Some(workspace) = self.show_workspace_destination(ui, drag_response, panel_id, current_workspace_id) {
