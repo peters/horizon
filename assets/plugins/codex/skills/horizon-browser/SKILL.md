@@ -528,7 +528,11 @@ names only, never a proxy address.
 - `set` with `panel_id` and `route` (a configured name, or `direct`) restarts a
   local Chromium or Firefox panel behind that route. The old browser stops
   before the replacement starts, and the page reloads at the same URL, so
-  reacquire refs. `restarted: false` means the panel already had that route.
+  reacquire refs. `set` answers when the replacement is ready and you own the
+  panel, so the next action can follow at once. `restarted: false` means the
+  panel already had that route. A restart that does not finish answers
+  `restart_failed` or `restart_timeout` with the route that the panel now has;
+  call `browser_panel` before you continue.
 
 Prefer `browser_create` with `route: "<name>"` when you open a panel for a
 routed site: the first request already goes through the proxy. `browser_list`

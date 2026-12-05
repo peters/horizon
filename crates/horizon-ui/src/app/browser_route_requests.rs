@@ -18,6 +18,8 @@ use super::answer_retries::{RefusedAnswer, RefusedAnswers};
 use super::browser_request_claims::HOST_RETIRING;
 use super::device_requests::{HostCaller, HostCallerError};
 
+mod restart;
+
 /// How often Horizon asks the coordination worker for waiting route requests.
 const ROUTE_REQUEST_POLL: Duration = Duration::from_millis(200);
 
@@ -38,12 +40,20 @@ pub(in crate::app) struct BrowserRouteClaimState {
     writing: usize,
     /// Answers the worker could not write yet, retried until each deadline.
     refused: RefusedAnswers<RouteAnswer>,
+    /// Route changes whose answer waits until the restarted browser is up and
+    /// the calling agent owns it again.
+    restarting: Vec<restart::PendingRestart>,
+    publish_owner: restart::OwnerPublisher,
 }
 
 impl BrowserRouteClaimState {
     /// Whether this host still owes a claim or an answer.
     pub(in crate::app) fn outstanding(&self) -> bool {
-        self.claiming || !self.claimed.is_empty() || self.writing > 0 || !self.refused.is_empty()
+        self.claiming
+            || !self.claimed.is_empty()
+            || !self.restarting.is_empty()
+            || self.writing > 0
+            || !self.refused.is_empty()
     }
 }
 
@@ -61,15 +71,21 @@ impl HorizonApp {
         let changed = !claimed.is_empty();
         for (root, request) in claimed {
             let outcome = self.browser_route_outcome(&request);
-            self.write_browser_route_answer(RouteAnswer { root, request, outcome });
+            let answer = RouteAnswer { root, request, outcome };
+            if answer.outcome.restarted {
+                self.await_route_restart(answer);
+            } else {
+                self.write_browser_route_answer(answer);
+            }
         }
+        let restarted = self.advance_route_restarts();
         let due = self.browser_route_claim.refused.due(manifest::now_millis());
         let retried = !due.is_empty();
         for answer in due {
             self.write_browser_route_answer(answer.result);
         }
         self.claim_browser_route_requests(root);
-        changed || retried
+        changed || retried || restarted
     }
 
     fn claim_browser_route_requests(&mut self, root: &Path) {
@@ -232,7 +248,11 @@ impl HorizonApp {
     /// Refuses claimed requests that no frame will apply because the board is
     /// exiting or switching sessions.
     pub(in crate::app) fn refuse_claimed_browser_route_requests(&mut self) {
-        for (root, request) in std::mem::take(&mut self.browser_route_claim.claimed) {
+        let restarting = std::mem::take(&mut self.browser_route_claim.restarting)
+            .into_iter()
+            .map(restart::PendingRestart::into_request);
+        let claimed = std::mem::take(&mut self.browser_route_claim.claimed);
+        for (root, request) in claimed.into_iter().chain(restarting) {
             let outcome = RouteOutcome::failed(request.operation.operation_name(), HOST_RETIRING.0, HOST_RETIRING.1);
             self.write_browser_route_answer(RouteAnswer { root, request, outcome });
         }

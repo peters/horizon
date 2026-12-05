@@ -142,12 +142,17 @@ apply instead of opening the panel direct.
    `route: fixture`.
 
    Result: `ok: true`, `route: fixture`, `restarted: true`. The panel restarts.
+   The answer comes after the restarted browser shows its page.
+   `browser_panel` shows the calling agent as the owner of the panel.
 
-2. Call `browser_navigate` on the Firefox panel with
+2. Immediately after step 1, in the same MCP session and with no wait, call
+   `browser_navigate` on the Firefox panel with
    `url: http://routed.horizon.test:18089/`.
 
-   Result: The page shows `reached as routed.horizon.test:18089`. The fixture
-   shows a `CONNECT routed.horizon.test:18089 kind=name` line.
+   Result: The navigation passes. It does not fail with `lost browser
+   ownership while waiting`. The page shows `reached as
+   routed.horizon.test:18089`. The fixture shows a
+   `CONNECT routed.horizon.test:18089 kind=name` line.
 
 3. Call `browser_route` with `operation: set`, the same `panel_id` and
    `route: fixture` again.
@@ -172,6 +177,18 @@ apply instead of opening the panel direct.
    Result: `route: direct`, `restarted: true`. The navigation fails with an
    unknown host, and the fixture shows no new `CONNECT` line. The Firefox
    profile does not keep the proxy of the earlier session.
+
+6. Call `browser_route` with `operation: set`, the Chromium `panel_id` of R02
+   and `route: direct`. Immediately after the answer, call `browser_navigate`
+   on that panel with `url: http://127.0.0.1:18089/`. Then set
+   `route: fixture` on the same panel again.
+
+   Result: Each set gives `ok: true` and `restarted: true`. The Chromium panel
+   restarts and stays open; it does not show `shared browser process
+   configuration does not match`. The navigation after the first set passes
+   and shows `reached as 127.0.0.1:18089`. The fixture shows no `CONNECT`
+   line for it. After the second set, `browser_list` shows `route: fixture`
+   for the panel.
 
 ### 6.5 R05 — Report a proxy that does not answer
 

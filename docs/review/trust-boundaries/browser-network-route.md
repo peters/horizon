@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/browser/route.rs,crates/horizon-core/src/browser/route_switch.rs,crates/horizon-core/src/browser/manifest/route.rs,crates/horizon-core/src/browser/shared_session.rs,crates/horizon-ui/src/app/browser_route_requests.rs,crates/horizon-ui/src/mcp/route_dispatch.rs"
+applyTo: "crates/horizon-core/src/browser/route.rs,crates/horizon-core/src/browser/route_switch.rs,crates/horizon-core/src/browser/manifest/route.rs,crates/horizon-core/src/browser/shared_session.rs,crates/horizon-ui/src/app/browser_route_requests.rs,crates/horizon-ui/src/app/browser_route_requests/**,crates/horizon-ui/src/mcp/route_dispatch.rs"
 ---
 
 # Trust boundary of browser network routes
@@ -61,6 +61,15 @@ handler in `crates/horizon-ui/src/app/browser_route_requests.rs`.
    (`user_active`). The queue files are private (`0700` directory, `0600`
    atomic files), and the actor and the host instance must match on
    cancellation and on the answer.
+8. **The caller keeps the restarted panel.** The restarted driver writes a new
+   manifest with no owner. A `set` that restarts its panel answers only when
+   the replacement browser is ready, the panel is still in the workspace of
+   the caller, and one locked write (`publish_requested_panel`, as for a
+   create) has given the new manifest to the caller. Another agent that
+   claims the panel during the restart wins it: the caller then gets
+   `owned_by_other_agent`. A restart that fails or passes the request deadline
+   answers `restart_failed` or `restart_timeout`, and the panel keeps its new
+   route.
 
 ## What the code does not guarantee
 

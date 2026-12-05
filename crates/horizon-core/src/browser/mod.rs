@@ -702,6 +702,13 @@ impl BrowserPanelState {
         self.persisted_config_changed = true;
     }
 
+    /// Keeps the next relaunch waiting for this teardown, so a test can switch
+    /// the panel without starting a browser.
+    #[doc(hidden)]
+    pub fn hold_teardown_for_tests(&mut self, signal: BrowserShutdownSignal) {
+        self.teardown_signal = Some(Box::new(signal));
+    }
+
     /// Drain driver events into panel state, separating visible activity from
     /// URL changes that must dirty the persisted runtime state.
     pub fn drain_events(&mut self) -> BrowserDrainOutput {
