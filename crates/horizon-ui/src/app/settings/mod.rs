@@ -6,6 +6,7 @@ mod remote_browsers;
 mod remote_devices;
 mod remote_recovery;
 mod remote_usage;
+mod routes;
 mod secrets;
 mod shortcuts;
 #[cfg(test)]

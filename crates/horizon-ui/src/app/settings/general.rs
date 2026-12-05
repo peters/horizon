@@ -22,6 +22,7 @@ pub(super) fn render(ui: &mut Ui, config: &mut Config, view: GeneralView<'_>) ->
     changed |= render_appearance_section(ui, config);
     changed |= render_features_section(ui, config, view);
     changed |= render_overlays_section(ui, config);
+    changed |= super::routes::render(ui, config);
     changed
 }
 
