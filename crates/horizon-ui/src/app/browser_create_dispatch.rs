@@ -5,7 +5,7 @@ use std::time::Instant;
 use horizon_core::browser::manifest::{
     self, BrowserCreateAuditStatus, BrowserCreateRequest, BrowserCreateResult, ManifestWorkspace,
 };
-use horizon_core::browser::{BackendAvailability, BackendKind};
+use horizon_core::browser::{BackendAvailability, BackendKind, route};
 use horizon_core::{PanelKind, PanelOptions};
 
 use super::HorizonApp;
@@ -88,6 +88,15 @@ impl HorizonApp {
                 return;
             }
         };
+        if request.route.is_some() && request.target.is_some() {
+            fail_create(
+                &mut self.browser_create_host.io,
+                &request,
+                "unsupported_backend",
+                "a remote target states its egress at its provider; do not combine route with target",
+            );
+            return;
+        }
         // A remote target takes the value and slot work of its plan off this
         // thread; its panel opens on a later frame, once they are at hand.
         if request.target.is_some() {
@@ -116,6 +125,15 @@ impl HorizonApp {
 
         let mut browser_config = self.template_config.browser.clone();
         browser_config.backend = backend;
+        if let Err(error) = self.apply_requested_route(&mut browser_config, request.route.as_deref()) {
+            fail_create(
+                &mut self.browser_create_host.io,
+                &request,
+                error.code(),
+                &error.to_string(),
+            );
+            return;
+        }
         let options = duplicate.unwrap_or_else(|| PanelOptions {
             command: request.url.clone(),
             kind: PanelKind::Browser,
@@ -125,6 +143,19 @@ impl HorizonApp {
             ..PanelOptions::default()
         });
         self.open_requested_browser_panel(request, actor_panel, options, started_at);
+    }
+
+    /// Sets the egress of a local create to its named route, or to the direct
+    /// network when it names none.
+    fn apply_requested_route(
+        &self,
+        browser_config: &mut horizon_core::browser::BrowserConfig,
+        name: Option<&str>,
+    ) -> Result<(), route::RouteError> {
+        let resolved = name
+            .map(|name| self.template_config.browser_routes.resolve(name))
+            .transpose()?;
+        route::apply(browser_config, resolved.as_ref())
     }
 
     /// Opens the panel of a create whose request is resolved, and audits its

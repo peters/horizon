@@ -21,6 +21,7 @@ mod browser_remote_credentials;
 mod browser_remote_slots;
 mod browser_request_claims;
 mod browser_requests;
+mod browser_route_requests;
 mod browser_visibility_requests;
 mod canvas;
 mod canvas_backdrop;
@@ -266,6 +267,7 @@ pub struct HorizonApp {
     pub(in crate::app) machine_claim: machine_requests::MachineClaimState,
     /// Claimed `browser_profile` MCP requests, background profile jobs, and pending answers.
     pub(in crate::app) browser_profile_claim: browser_profile_requests::BrowserProfileClaimState,
+    pub(in crate::app) browser_route_claim: browser_route_requests::BrowserRouteClaimState,
     canvas_grid_cache: CanvasGridCache,
     canvas_backdrop_cache: canvas_backdrop::BackdropCache,
     frame_stats: FrameStats,

@@ -30,10 +30,10 @@ impl HorizonApp {
         source_manifest: Option<&manifest::BrowserManifest>,
     ) -> Result<PanelOptions, (&'static str, &'static str)> {
         let refuse = |code, message| Err((code, message));
-        if request.target.is_some() || request.backend.is_some() || request.url.is_some() {
+        if request.target.is_some() || request.backend.is_some() || request.url.is_some() || request.route.is_some() {
             return refuse(
                 "invalid_request",
-                "duplication uses the source panel's backend and current URL",
+                "duplication uses the source panel's backend, route and current URL",
             );
         }
         let source = request.duplicate_from.as_deref().unwrap_or_default();

@@ -118,6 +118,21 @@ guarantee that the code gives, and what the code does not guarantee.
     hook or registry read latency below 500 ms during steady operation, separate
     sidebar words for blocked and failed turns, or hook or title state inside
     plain `Shell` panels.
+- [`browser-network-route`](trust-boundaries/browser-network-route.md) (added
+  after this audit)
+  - Untrusted: `browser_route` inputs, the `route` of a `browser_create`
+    request, files under `<runtime-root>/runtime/browser-route-requests/` and
+    `<runtime-root>/routed-sessions/`, and the pages of a routed panel.
+  - Guarantees: agents name routes only (no proxy address in a request, an
+    answer or a manifest); `BrowserRoutes::validate` refuses credentials,
+    `socks5h` and duplicate names; unknown names, Safari, remote targets,
+    browser-host pages and Firefox `https://` proxies are refused, never sent
+    direct; routed creates use their own queue; one route for each profile
+    browser (`shared_profile`); the old browser stops before the replacement;
+    SOCKS5 names resolve at the proxy and WebRTC stays behind it.
+  - Does not guarantee: where the proxy sends traffic, no local lookup for an
+    HTTP proxy, traffic outside the panel's browser, or a live panel that
+    follows a changed route address.
 - [`browser-remote-bridge`](trust-boundaries/browser-remote-bridge.md) (added
   after this audit, with #1780)
   - Untrusted: the remote host and its record, the results of that host, and the

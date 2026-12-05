@@ -85,6 +85,7 @@ pub(in crate::panel) fn placeholder_panel(
         hidden: !visible,
         remote_target: opts.remote_target.clone(),
         host: opts.browser_host.clone(),
+        route: opts.browser_config.as_ref().and_then(crate::browser::route::of_config),
     });
     if opts.remote_workspace.is_some() {
         RemoteWorkspaceReference::validate_client_panel(

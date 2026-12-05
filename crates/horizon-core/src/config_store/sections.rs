@@ -60,6 +60,10 @@ pub(super) fn encode(config: &Config) -> Result<Vec<Row>> {
             data: json(&config.browser_host)?,
         },
         Row {
+            section: "browser_routes",
+            data: json(&config.browser_routes)?,
+        },
+        Row {
             section: "sync",
             data: json(&config.sync)?,
         },
@@ -89,6 +93,7 @@ pub(super) fn decode(rows: &BTreeMap<String, String>) -> Result<Config> {
         browser,
         remote_hosts,
         browser_host,
+        browser_routes,
         sync,
         secrets,
         presets,
@@ -104,6 +109,7 @@ pub(super) fn decode(rows: &BTreeMap<String, String>) -> Result<Config> {
         browser: section(rows, "browser")?.unwrap_or(browser),
         remote_hosts: section(rows, "remote_hosts")?.unwrap_or(remote_hosts),
         browser_host: section(rows, "browser_host")?.unwrap_or(browser_host),
+        browser_routes: section(rows, "browser_routes")?.unwrap_or(browser_routes),
         sync: section(rows, "sync")?.unwrap_or(sync),
         secrets: section(rows, "secrets")?.unwrap_or(secrets),
         presets: scrubbed_section(rows, "presets")?.unwrap_or(presets),
@@ -174,6 +180,28 @@ mod tests {
         let decoded = decode(&rows(&config)).expect("decode");
 
         assert_eq!(decoded.to_yaml().expect("yaml"), config.to_yaml().expect("yaml"));
+    }
+
+    #[test]
+    fn named_browser_routes_survive_a_store_round_trip() {
+        let mut config = Config::default();
+        config.browser_routes.0.push(crate::browser::route::BrowserRoute {
+            name: "fintermac".to_string(),
+            proxy: "socks5://127.0.0.1:1080".to_string(),
+        });
+
+        let stored = rows(&config);
+        let decoded = decode(&stored).expect("decode");
+
+        assert_eq!(decoded.browser_routes, config.browser_routes);
+        assert!(stored["browser_routes"].contains("fintermac"));
+        assert!(
+            decode(&rows(&Config::default()))
+                .expect("decode")
+                .browser_routes
+                .0
+                .is_empty()
+        );
     }
 
     #[test]
