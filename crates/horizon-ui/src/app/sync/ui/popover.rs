@@ -16,6 +16,7 @@ use egui::{
     Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 use horizon_core::SyncMode;
+pub(in crate::app::sync) use horizon_core::sync::friendly_away_error;
 
 #[cfg(test)]
 use super::SyncStatusInput;
@@ -330,36 +331,6 @@ impl HorizonApp {
             legacy_hub_configured: sc.is_advanced_hub_configured() || legacy_runtime,
         }
     }
-}
-
-#[must_use]
-pub(in crate::app::sync) fn friendly_away_error(raw: &str, home_name: &str, is_pairing_code: bool) -> String {
-    const REACH_KEYS: &[&str] = &[
-        "refused",
-        "timed out",
-        "no hub address",
-        "unreachable",
-        "lookup address",
-        "name or service not known",
-        "nodename nor servname",
-        "no such host",
-        "reset",
-    ];
-    let lower = raw.to_ascii_lowercase();
-    if lower.contains("401") || lower.contains("unauthorized") {
-        return if is_pairing_code {
-            String::from("This code does not work. Make a new code on the home.")
-        } else {
-            String::from("The home removed this device. Pair again to connect.")
-        };
-    }
-    if lower.contains("429") || lower.contains("rate limit") {
-        return String::from("Too many attempts. Wait a minute and try again.");
-    }
-    if REACH_KEYS.iter().any(|k| lower.contains(k)) {
-        return format!("Cannot reach {home_name}. Make sure that Tailscale is on.");
-    }
-    raw.to_string()
 }
 
 #[must_use]

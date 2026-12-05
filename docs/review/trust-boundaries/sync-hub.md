@@ -252,6 +252,17 @@ code candidate on the home listeners is untrusted input.
   require absolute UTF-8 paths, refuse NUL and newline characters, escape
   `systemd` and XML characters, and write `0600` non-symlink files with zero
   secrets.
+- **`horizon home join` changes only the settings of its own `HORIZON_HOME`.**
+  In `crates/horizon-ui/src/home_cli/join.rs`, the command reads the pairing
+  link or code from its arguments, keeps it in `Zeroizing` memory, and hides it
+  in `Debug` output. It stops before it sends the code when a home answers on
+  the control socket, when a live session lease shows an open window for the
+  same settings, when the settings make this computer a home, when the device is
+  already paired with that home, or when the saved homes are full. It waits at
+  most 30 seconds, prints no token or code, and writes the token before the
+  settings. When the settings write fails, it deletes the token again. It does
+  not protect the link or code in the shell history or the process list; the
+  code stays single-use and stops after 10 minutes.
 
 ## Panel file transfer
 

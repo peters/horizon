@@ -4,8 +4,9 @@ description: >-
   Set up, rent, manage, and troubleshoot Horizon Device Sync homes and away devices over
   Tailscale. Use when the person asks to rent a cloud Horizon home, turn a Linux or macOS
   machine into a home (horizon home), move a desktop home with its agent memory to a
-  private encrypted cloud home, connect devices over Tailscale, generate or revoke
-  pairing codes, or fix Device Sync discovery and Tailscale ACL issues. Works with
+  private encrypted cloud home, connect devices over Tailscale, pair an away device from a
+  shell (horizon home join), generate or revoke pairing codes, or fix Device Sync
+  discovery and Tailscale ACL issues. Works with
   horizon-machines for cloud VM creation and Tailscale joining, verifies release checksums
   before installing Horizon, never prints secrets, and always confirms paid cloud resources
   or destructive actions first.
@@ -43,6 +44,7 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
 | Move the desktop that is the home today (files, agent memory, history, Horizon state) to a private, encrypted cloud home and switch the other devices to it | Follow [move-home](references/move-home.md) together with [cloud-home](references/cloud-home.md) and the `horizon-machines` skill |
 | Turn an existing Linux or macOS machine into a Horizon Home over SSH | Follow [Set up an existing machine as a home](#set-up-an-existing-machine-as-a-home) below |
 | Pair a new away device, list devices, revoke access, or stop a home | Follow [Manage a running home](#manage-a-running-home) below |
+| Pair an away device over SSH or with no one at its screen | Follow [Pair an away device from a shell](#pair-an-away-device-from-a-shell) below |
 | Fix discovery, `Cannot reach <home>`, Tailscale ACLs, or service persistence | Follow [Troubleshoot Device Sync](#troubleshoot-device-sync) below |
 
 ## Set up an existing machine as a home
@@ -105,7 +107,33 @@ SSH and wants it to act as a headless Horizon Home (`horizon home`).
    > **Pair & Connect**.
 
    Horizon does not register an OS URL handler for `horizon://pair`; the person
-   always pastes the link into **Device Sync**.
+   pastes the link into **Device Sync**, or pairs from a shell as described in
+   [Pair an away device from a shell](#pair-an-away-device-from-a-shell).
+
+## Pair an away device from a shell
+
+Use `horizon home join` on the away device when nobody can click **Pair &
+Connect**, for example over SSH. It does the same steps as **Pair & Connect**
+and writes the same settings and home token.
+
+```bash
+horizon home join 'horizon://pair?home=<host>:<port>&code=<code>' [--name <device-name>]
+horizon home join --home <host>[:<port>] --code <code> [--name <device-name>]
+```
+
+- Quote the link: the shell reads `&` as a control character.
+- Close Horizon on the away device first. The command stops when a Horizon
+  window or a `horizon home` uses the same `HORIZON_HOME` and settings, because
+  the window would write over the pairing. It also stops when the computer is a
+  home.
+- The command waits at most 30 seconds for the home to accept the code. It
+  never prints the code or the token.
+- When the device is already paired with that home, the command stops. Use
+  `--replace` only when the home was set up again: a home does not take a device
+  ID that it paired or revoked before.
+- The pairing link and code go on the command line, so the shell history can
+  keep them. The code is single-use and stops after 10 minutes.
+- After the pairing, start Horizon on the away device to see the home board.
 
 ## Manage a running home
 

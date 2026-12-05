@@ -86,6 +86,11 @@ scan starts.
 `systemd --user` units on Linux or `launchd` user agents
 (`~/Library/LaunchAgents/io.horizon.home[.<hash>].plist`) on macOS (`SYNC-51`).
 `horizon home stop` stops the service and removes its unit file cleanly.
+`horizon home join` runs on an away device with no window. It pairs the device
+with the pairing steps of **Pair & Connect** (`horizon_core::sync::away_pair`)
+and writes the same settings and home token (`SYNC-47`). It stops when a window
+or a home uses the same `HORIZON_HOME`, because the window would write over the
+settings.
 
 ### 7. Opt-in panel file fetch with home-side checks
 

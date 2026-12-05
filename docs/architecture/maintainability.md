@@ -233,6 +233,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `DeviceWatchTarget` clamping for on-demand VNC device frame sync.
   `sync/pairing_link.rs` owns `PairingLink` and `parse_pairing_input` for
   `horizon://pair` links and short pairing codes.
+  `sync/away_pair.rs` owns the away pairing steps (request checks, code
+  redemption, progress and the settings change) that the Device Sync window and
+  `horizon home join` share.
   `sync/panel_file.rs` reads allowed files for previews. `sync/panel_upload.rs` owns
   incomplete uploads, private storage for each panel and the working folder checks for previews.
   `sync/publisher.rs` owns hub-watermark scrollback export, `store_id`
@@ -366,7 +369,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     (`home_cli/daemon.rs`), private Unix control socket and JSON wire codec
     (`home_cli/ipc.rs` and `home_cli/ipc/codec.rs`), per-instance `systemd --user`
     and `launchd` lifecycle and unit renderers (`home_cli/service.rs` and
-    `home_cli/service/render.rs`), and `H4` terminal output text (`home_cli/format.rs`).
+    `home_cli/service/render.rs`), `H4` terminal output text (`home_cli/format.rs`),
+    and away pairing from a shell (`home_cli/join.rs`).
   - `notify`: desktop-focus observation and grouped desktop notice scheduling
     for `Attention` transitions from `app/attention.rs`
   - `panel_chrome`: panel titlebar chrome, badges, and rename UI

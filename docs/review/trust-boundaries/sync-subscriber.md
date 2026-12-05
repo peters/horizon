@@ -11,6 +11,7 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/config/sync/tokens.rs`,
 `crates/horizon-core/src/config/sync/view.rs`,
 `crates/horizon-core/src/runtime_state.rs`, `crates/horizon-core/src/sync.rs`,
+`crates/horizon-core/src/sync/away_pair.rs`,
 `crates/horizon-core/src/sync/browser.rs`,
 `crates/horizon-core/src/sync/cache.rs`,
 `crates/horizon-core/src/sync/discover.rs`,
@@ -78,6 +79,11 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   authentication immediately after the HTTP 101 upgrade so a mid-handshake drop
   never strands the redeemed credential. Plaintext bearer tokens stay in memory
   (`redeemed_bearer_token`) and are never written to the SQLite cache file.
+  `crates/horizon-core/src/sync/away_pair.rs` is the one pairing path of an
+  away device: the Device Sync window and `horizon home join` both use
+  `start_away_pair`, `away_pair_progress` and `apply_away_pair`. The caller
+  writes the redeemed token only with `Config::write_home_sync_token` (`0600`)
+  and never logs or prints the token or the pairing code.
   When `SyncSubscriberConfig::adopt_granted_role` is `true`, `connect_sub_ws`
   reads `X-Horizon-Device-Role` on HTTP `101`, adopts only `full` or
   `view_and_approve` before `Hello`, and ignores unknown header values. When

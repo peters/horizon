@@ -3,6 +3,7 @@
 pub(crate) mod daemon;
 pub(crate) mod format;
 pub(crate) mod ipc;
+pub(crate) mod join;
 pub(crate) mod service;
 
 use std::fs::OpenOptions;
@@ -22,6 +23,7 @@ use self::format::{format_code_output_with_style, format_devices_output, format_
 use self::ipc::{
     ControlIpcError, ControlRequest, ControlResponse, send_control_request, socket_exists_live_or_present,
 };
+use self::join::{JoinArgs, JoinParse, PairingSecret, execute_join};
 use self::service::{ServiceActivation, ServiceSpec, activate_user_service, stop_installed_user_service};
 
 const START_READY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -35,6 +37,8 @@ usage: horizon [--config <path>] home [--no-service] [--port <port>]
        horizon [--config <path>] home devices
        horizon [--config <path>] home revoke <device>
        horizon [--config <path>] home stop
+       horizon [--config <path>] home join <horizon://pair link> [--name <device-name>] [--replace]
+       horizon [--config <path>] home join --home <host[:port]> --code <code> [--name <device-name>] [--replace]
        horizon [--config <path>] home run [--port <port>]";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +61,7 @@ pub(crate) enum HomeCommand {
         target: String,
     },
     Stop,
+    Join(JoinArgs),
     Help,
 }
 
@@ -85,6 +90,7 @@ where
     let mut device_name: Option<String> = None;
     let mut dns_name: Option<String> = None;
     let mut revoke_target: Option<String> = None;
+    let mut join = JoinParse::default();
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -94,7 +100,7 @@ where
                 let value = next_non_flag_value(args, &arg)?;
                 *config_path = Some(PathBuf::from(value));
             }
-            "run" | "code" | "devices" | "revoke" | "stop" if subcommand.is_none() => {
+            "run" | "code" | "devices" | "revoke" | "stop" | "join" if subcommand.is_none() => {
                 subcommand = Some(arg);
             }
             "--no-service" if subcommand.is_none() => {
@@ -119,6 +125,12 @@ where
             }
             "--view-and-approve" if subcommand.as_deref() == Some("code") => {
                 view_and_approve = true;
+            }
+            "--home" | "--code" | "--name" | "--replace" if subcommand.as_deref() == Some("join") => {
+                join.flag(&arg, args)?;
+            }
+            value if subcommand.as_deref() == Some("join") && !value.starts_with('-') && join.link.is_none() => {
+                join.link = Some(PairingSecret::new(value.to_owned()));
             }
             value if subcommand.as_deref() == Some("revoke") && !value.starts_with('-') && revoke_target.is_none() => {
                 if value.trim().is_empty() {
@@ -147,6 +159,7 @@ where
             Ok(HomeCommand::Revoke { target })
         }
         Some("stop") => Ok(HomeCommand::Stop),
+        Some("join") => join.finish().map(HomeCommand::Join),
         Some(other) => Err(format!("unknown home subcommand '{other}'")),
     }
 }
@@ -182,6 +195,7 @@ pub(crate) fn run_home_command(command: &HomeCommand, horizon_home: &HorizonHome
         HomeCommand::Devices => execute_devices(horizon_home),
         HomeCommand::Revoke { target } => execute_revoke(horizon_home, target),
         HomeCommand::Stop => execute_stop(horizon_home, config_path),
+        HomeCommand::Join(join) => execute_join(horizon_home, config_path, join),
     };
     match outcome {
         Ok(()) => 0,
