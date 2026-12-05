@@ -210,8 +210,10 @@ Notes:
   then waits for input.
 - Before a planned restart, tell the person and each other agent session the
   time. Let each session save its state first.
-- After the restart, tell the person that each agent session needs a message,
-  for example `continue`, before it does work again.
+- After the restart, make sure that `horizon-home.service` is active. Then
+  tell each other agent session on the home that the restart occurred and
+  that it must continue. The person or the agent that restarted the computer
+  does this.
 
 ### Protect and remove away devices
 
@@ -237,6 +239,7 @@ the full steps for a cloud home.
 | `curl http://<ts-ip>:8787/sync/probe` times out from away device, even though `tailscale ping` succeeds | Tailscale ACL blocks `tcp:8787` between the away device and the home (common when either device has a `tag:*`, since tagged devices are excluded from `autogroup:member`) | Inspect `tailscale status --json` tags on both devices. Add a Tailscale ACL grant allowing `tcp:8787` in the direction away → home (for example `autogroup:member` → `tag:horizon`, or `tag:dev` → `autogroup:member`). Never edit Tailscale ACLs unasked. |
 | Home is not listed in **Connect to a home**, but probe works on custom port | Discovery probes default port `8787` only | Paste the full `horizon://pair?home=<host>:<port>&code=<code>` link, or click **Type an address instead** and enter `<host>:<port>`. |
 | `horizon home` exits after SSH disconnect on Linux | `systemd` user linger is off, or `horizon home` fell back to `--no-service` | Check `loginctl show-user "$USER" -p Linger --value` and enable linger (`loginctl enable-linger "$USER"`). Check `systemctl --user status horizon-home.service` and `~/.horizon/logs/home.log`. |
+| After a restart of a home with an encrypted `/home`, the disk is mounted but `horizon-home.service` is `inactive` | The user manager started before the unlock and found no user units | Run `systemctl --user daemon-reload` and `systemctl --user start default.target timers.target sockets.target paths.target`. Add the system unit of [move-home](references/move-home.md#start-the-user-services-after-the-unlock). |
 | `horizon home` binds `127.0.0.1` only, or fails to bind tailnet IP on a container | Container lacks `/dev/net/tun` (Tailscale userspace networking has no kernel `tailscale0` interface to bind) | Use a full-kernel VM (Hetzner, AWS, GCP, Azure) for an always-on Horizon Home, or use **Advanced setup** with an SSH tunnel to `127.0.0.1:8787`. |
 | `horizon home` prints `Tailscale is not on` on macOS | Tailscale app/daemon is not signed in or stopped | Check `/Applications/Tailscale.app/Contents/MacOS/Tailscale status` and ask the person to connect Tailscale on that Mac, then restart `horizon home`. |
 | `This code does not work. Make a new code on the home.` | Code expired (10 min), already used, replaced by a newer code or a role switch, or all active codes cancelled after 20 failed attempts | Run `horizon home code` (or click **New code** on a desktop home) and pair with the fresh code. |

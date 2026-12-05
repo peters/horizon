@@ -302,6 +302,11 @@ after each step:
    pin needs the package `clevis-tpm2`). With `"t":1`, one pin that answers is
    enough.
 
+   Put all partners in this one binding. Clevis asks the pins of one binding
+   at the same time. With one binding for each partner, Clevis tries the slots
+   in sequence. A Tang partner that does not answer then holds each later
+   slot until its connection times out.
+
    A cloud key service as a partner is always reachable. But the provider and
    each person with rights on the key can then unlock the disk. A Tang partner
    on a computer of the person keeps the provider out. But the home unlocks
@@ -314,14 +319,53 @@ after each step:
 7. **Prove it with a real restart.** Run `sudo systemctl reboot`. SSH must
    answer while `/home` is locked, and `/home` must mount without help within
    about half a minute. A test in the system that runs does not prove the
-   order of the services at start.
+   order of the services at start. Examine the user services too, not only
+   the mount (see
+   [Start the user services after the unlock](#start-the-user-services-after-the-unlock)).
 8. **Break-glass.** If no pin answers, SSH in and answer the pending
    password prompt with `sudo systemd-tty-ask-password-agent`, using the
    passphrase from the password manager.
-9. **Back up the LUKS header.** Run
+9. **Back up the LUKS header.** After the last change of the bindings, run
    `sudo cryptsetup luksHeaderBackup <disk> --header-backup-file <file>` and
    move the file off the home to a private place of the person. The file holds
    the key slots of its time: keep it as a secret.
+
+### Start the user services after the unlock
+
+The disk unlocks after the start of the system, because the unlock needs the
+network. The user manager of the person (`user@<uid>.service`, kept by linger)
+starts before `/home` is there. It finds no user units, so `horizon home` and
+each other user service stay off after the disk unlocks.
+
+Symptom: `/home` is mounted, `systemctl --user is-active horizon-home.service`
+prints `inactive`, and each away device shows the home as offline.
+
+Add a system unit that starts the user services when the mount is there:
+
+```ini
+[Unit]
+Requires=<home-mount>.service
+After=<home-mount>.service user@<uid>.service
+[Service]
+Type=oneshot
+User=<user>
+Environment=XDG_RUNTIME_DIR=/run/user/<uid>
+ExecStart=/usr/bin/systemctl --user daemon-reload
+ExecStart=/usr/bin/systemctl --user start default.target timers.target sockets.target paths.target
+[Install]
+WantedBy=multi-user.target
+```
+
+`<home-mount>.service` is the mount unit of item 4.
+
+> **CAUTION:** DO NOT MAKE `user@<uid>.service` WAIT FOR THE MOUNT. A locked
+> disk then also stops the login of the person, and that login is the way in
+> to type the passphrase.
+
+Restart the home for real, and then run
+`systemctl --user is-active horizon-home.service` in a new SSH session.
+
+Result: The command prints `active`, and the away devices connect again.
 
 ### Change an unlock partner
 
@@ -344,11 +388,30 @@ after each step:
 
    Result: `/home` mounts without help while the old partner is off.
 6. Remove the old partner from the binding with a second `clevis luks edit`.
-7. Back up the LUKS header again (item 9 above), and destroy the older header
-   backups. An old backup still holds the key slot of the old binding.
+7. Test each pin of the binding on its own. For each Tang partner, use the
+   command of item 2. For the TPM pin:
+
+   ```sh
+   echo ok | sudo clevis encrypt tpm2 '{"pcr_bank":"sha256","pcr_ids":"7"}' | sudo clevis decrypt
+   ```
+
+   Result: Each command prints `ok`.
+8. After the last change, back up the LUKS header again (item 9 above), and
+   destroy the older header backups. An old backup still holds the key slot
+   of the old binding.
 
 A restart of the same VM can unlock with the TPM pin only. The restore drill
 (step 10) proves the Tang partner on a new VM.
+
+If an older setup has one binding for each partner, move the partners into one
+`sss` binding and remove the other slots. In a shell with no terminal, such as
+an agent shell, `clevis luks unbind -f` waits: `cryptsetup luksKillSlot -q`
+reads a passphrase from standard input. Give it the key of a slot that stays:
+
+```sh
+sudo clevis luks pass -d <disk> -s <kept-slot> \
+  | sudo clevis luks unbind -d <disk> -s <old-slot> -f
+```
 
 Two facts about the TPM pin:
 
@@ -671,8 +734,11 @@ Before a planned restart of the VM:
 1. Tell the person and each other agent session the time of the restart.
 2. Let each session save its state: commit its work or write its notes.
 3. Restart the VM, and make sure that `/home` unlocks (step 5).
-4. Tell the person to send a message, for example `continue`, to each agent
-   session. A resumed session does no work until it gets a message.
+4. Make sure that the user services run (step 5).
+5. Tell each other agent session on the home that the restart occurred and
+   that it must continue. The person or the agent that restarted the VM does
+   this step. A resumed session does no work until it gets a message, for
+   example `continue`.
 
 ## 12. Protect and remove away devices
 
@@ -713,6 +779,9 @@ A revoke is final for that device ID: the home does not pair it again.
 | Docker on the home cannot connect to its socket after a copy | A copied `DOCKER_HOST` or Docker context names the rootless socket of the desktop. | Remove the `DOCKER_HOST` line from the copied shell files and select the context of the home (step 6). |
 | A job of the desktop runs on the home | An earlier run copied `.config/systemd/user`. | Disable the copied unit after you asked its owner (step 6). |
 | `/home` stays locked after a restart | No pin answers: the Tang partner is off, PCR 7 changed, or the VM is new. | Use the break-glass step. Then repair the binding (step 5). |
+| `/home` is mounted after a restart, but `systemctl --user is-active horizon-home.service` prints `inactive` and each device is offline | The user manager started before the mount and found no user units. | Run `systemctl --user daemon-reload` and `systemctl --user start default.target timers.target sockets.target paths.target`. Then add the system unit of step 5. |
+| The unlock at start is slow | One binding for each partner, and a Tang partner in an earlier slot does not answer. | Put all partners in one `sss` binding (step 5). |
+| `clevis luks unbind -f` does not return in an agent shell | `cryptsetup luksKillSlot -q` waits for a passphrase on standard input. | Pipe the key of a slot that stays into the command (step 5). |
 | The home goes online and offline in the tailnet after a restore | The old VM and the restored VM run with one Tailscale identity. | Stop one of the two at once (step 10). |
 | The disk copy of a restore fails with a quota error | The region has no quota for a second copy. | Delete an unused disk, or request quota (step 10). |
 
@@ -726,6 +795,8 @@ The move is complete only when each item has a proof:
   was online after the move.
 - [ ] **Unlock.** A real restart unlocked `/home` without help, and the old
   desktop is not a partner (step 5).
+- [ ] **User services.** After that restart, `horizon-home.service` and the
+  timers of the person were active with no manual step (step 5).
 - [ ] **Passphrase and header.** The password manager holds the passphrase,
   and a private place holds the current LUKS header backup.
 - [ ] **Snapshots.** The newest snapshot of each disk is younger than one
@@ -737,8 +808,8 @@ The move is complete only when each item has a proof:
 - [ ] **Credentials.** Each tool on the home uses a credential of the home,
   and the signing key of the home is registered (step 6).
 - [ ] **Jobs.** Each scheduled job runs in one place only (step 7).
-- [ ] **Sessions.** Each agent session got a message after the last restart
-  (step 11).
+- [ ] **Sessions.** Each agent session got the message that the restart
+  occurred and that it must continue (step 11).
 - [ ] **Desktop.** The copy script is blocked on the desktop (step 7).
 
 ## Safety summary

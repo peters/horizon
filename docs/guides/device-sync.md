@@ -352,7 +352,8 @@ A restart of the home service ends the agent programs, unless the setting
 [the holder of a panel](../architecture/panel-holder.md) for the rules of that
 setting. A restart of the computer always ends each program on the home. After
 the start, each agent panel resumes its saved conversation and waits for
-input. Send a message, for example `continue`, to each agent session.
+input. Tell each agent session that the restart occurred and that it must
+continue.
 
 ### Keep `horizon home` active after logout and restart
 
