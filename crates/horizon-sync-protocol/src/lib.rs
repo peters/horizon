@@ -55,6 +55,10 @@ pub const CAPABILITY_BOARD_ACTIONS_V1: &str = "board-actions-v1";
 pub const CAPABILITY_BROWSER_FRAMES_V1: &str = "browser-frames-v1";
 pub const CAPABILITY_BROWSER_HOST_REF_V1: &str = "browser-host-ref-v1";
 pub const CAPABILITY_DEVICE_FRAMES_V1: &str = "device-frames-v1";
+/// A subscriber can query an acknowledged sequence in the same store with an `InputStatus` without outcome or detail.
+pub const CAPABILITY_INPUT_STATUS_RECONCILE_V1: &str = "input-status-reconcile-v1";
+/// The store has pruned this sequence. Only a negotiated reconciliation reply uses this detail.
+pub const PRUNED_INPUT_STATUS_DETAIL: &str = "outcome unknown (hub history pruned)";
 pub const CAPABILITY_NODE_PUBLISH_GRANT_V1: &str = "node_publish_grant_v1";
 pub const CAPABILITY_PANEL_FILE_TRANSFER_V1: &str = "panel-file-transfer-v1";
 pub const CAPABILITY_PANEL_FILE_FETCH_V1: &str = "panel-file-fetch-v1";

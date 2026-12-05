@@ -51,10 +51,23 @@ impl HubStore {
     /// Returns [`HubError`] if path permissions/symlinks are unsafe or SQLite initialization fails.
     pub fn open(path: &Path) -> Result<Self> {
         prepare_private_db_file(path)?;
-        let conn = Connection::open(path)?;
+        let mut conn = Connection::open(path)?;
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
         conn.execute_batch(SCHEMA_SQL)?;
         ensure_schema_columns(&conn)?;
+        // Older hubs marked results on enqueue. Protect retained results from pruning until a peer confirms them.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx.execute(
+            "INSERT OR IGNORE INTO hub_meta VALUES ('input_status_receipts', '1')",
+            [],
+        )? != 0
+        {
+            tx.execute(
+                "UPDATE input_queue SET status_delivered = 0 WHERE status_delivered != 0",
+                [],
+            )?;
+        }
+        tx.commit()?;
         let fresh = format!("store-{}", Uuid::new_v4().simple());
         conn.execute(
             "INSERT OR IGNORE INTO hub_meta (key, value) VALUES ('store_id', ?1)",

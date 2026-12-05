@@ -90,6 +90,10 @@ impl Config {
                 && seen.insert(r.input_seq)
                 && oc != SyncInputOutcome::Delivered
             {
+                if oc == SyncInputOutcome::Unspecified {
+                    out = Some(format!("Sync input to {} has an unknown outcome", r.target_node_id));
+                    continue;
+                }
                 let why = if r.detail.trim().is_empty() {
                     match oc {
                         SyncInputOutcome::Expired => "expired before node reconnected",

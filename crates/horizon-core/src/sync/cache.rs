@@ -4,15 +4,17 @@ use std::time::Duration;
 
 use horizon_sync_protocol::{
     BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputAck, InputOutcome, InputStatus,
-    LineLogBatch, PanelMirrorState, ProtocolValidationError, RetentionPolicy, SyncEnvelope, Welcome,
-    authorize_input_for_role, decode_and_sanitize_envelope, effective_input_ttl_ms, encode_envelope, is_input_expired,
-    validate_sync_id,
+    LineLogBatch, PRUNED_INPUT_STATUS_DETAIL, PanelMirrorState, ProtocolValidationError, RetentionPolicy, SyncEnvelope,
+    Welcome, authorize_input_for_role, decode_and_sanitize_envelope, effective_input_ttl_ms, encode_envelope,
+    is_input_expired, validate_sync_id,
 };
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
 
 use super::{PubResult, SyncError};
 
 pub(super) const MAX_DISMISSED_PANELS: usize = 1_024;
+// This local history entry is distinct from NULL (pending) and from every wire outcome.
+const PRUNED_INPUT_OUTCOME: i32 = -1;
 
 const SCHEMA_SQL: &str = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; CREATE TABLE IF NOT EXISTS sub_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS cached_board (singleton INTEGER PRIMARY KEY CHECK (singleton=1), store_id TEXT NOT NULL, proto BLOB NOT NULL); CREATE TABLE IF NOT EXISTS cached_panels (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, epoch INTEGER NOT NULL, base_line_no INTEGER NOT NULL, tail_line_no INTEGER NOT NULL, screen_rev INTEGER NOT NULL, screen_proto BLOB, PRIMARY KEY (node_id, panel_id)) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS cached_scrollback (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, line_no INTEGER NOT NULL, ansi TEXT NOT NULL, PRIMARY KEY (node_id, panel_id, line_no)) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS input_outbox (input_seq INTEGER PRIMARY KEY, device_id TEXT NOT NULL, target_node_id TEXT NOT NULL, target_panel_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, ttl_ms INTEGER NOT NULL, acked INTEGER NOT NULL DEFAULT 0, outcome INTEGER, detail TEXT NOT NULL DEFAULT '', input_proto BLOB); CREATE TABLE IF NOT EXISTS dismissed_panels (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, PRIMARY KEY (node_id, panel_id)) WITHOUT ROWID;";
 const SQL_RECORDS: &str = "SELECT input_seq, device_id, target_node_id, target_panel_id, created_at_ms, ttl_ms, acked, outcome, detail FROM input_outbox ORDER BY input_seq ASC";
@@ -108,8 +110,12 @@ impl SyncSubscriberCache {
             (rec.target_node_id, rec.target_panel_id) = (r.get(2)?, r.get(3)?);
             (rec.created_at_ms, rec.acked, rec.detail) = (from_i64(r.get(4)?), r.get::<_, i64>(6)? != 0, r.get(8)?);
             rec.ttl_ms = u32::try_from(r.get::<_, i64>(5)?.max(0)).unwrap_or(0);
-            let o = r.get::<_, Option<i32>>(7)?.and_then(|v| InputOutcome::try_from(v).ok());
-            rec.outcome = o.filter(|&v| v != InputOutcome::Unspecified);
+            rec.outcome = match r.get::<_, Option<i32>>(7)? {
+                Some(PRUNED_INPUT_OUTCOME) => Some(InputOutcome::Unspecified),
+                value => value
+                    .and_then(|v| InputOutcome::try_from(v).ok())
+                    .filter(|&v| v != InputOutcome::Unspecified),
+            };
             Ok(rec)
         })?;
         let recs = rows.collect::<Result<_, _>>()?;
@@ -255,6 +261,14 @@ impl SyncSubscriberCache {
             let _ = record_hub_ack(&tx, ack.acked_input_seq)?;
             tx.commit()?;
         }
+        Ok(())
+    }
+
+    pub(super) fn archive_pruned_input(&self, seq: u64) -> PubResult<()> {
+        self.0.execute(
+            "UPDATE input_outbox SET outcome=?1, detail=?2, input_proto=NULL WHERE input_seq=?3 AND acked=1 AND (outcome IS NULL OR outcome=0)",
+            params![PRUNED_INPUT_OUTCOME, PRUNED_INPUT_STATUS_DETAIL, sql_i64(seq)?],
+        )?;
         Ok(())
     }
 

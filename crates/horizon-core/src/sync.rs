@@ -738,6 +738,7 @@ pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, out: &
     (h.protocol_version, h.role) = (PROTOCOL_VERSION, cfg.role as i32);
     (h.device_id, h.display_name, h.known_store_id) = (cfg.device_id.clone(), eff_name, known.into());
     h.capabilities = vec![
+        horizon_sync_protocol::CAPABILITY_INPUT_STATUS_RECONCILE_V1.into(),
         "line_log_v2".into(),
         "paged_scrollback_v2".into(),
         CAPABILITY_BOARD_ACTIONS_V1.into(),

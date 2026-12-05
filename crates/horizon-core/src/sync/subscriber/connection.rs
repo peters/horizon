@@ -1,0 +1,93 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
+use std::time::Instant;
+
+use horizon_sync_protocol::{
+    EnvelopePayload, InputStatus, MAX_PENDING_INPUTS_PER_DEVICE, PRUNED_INPUT_STATUS_DETAIL, Ping,
+};
+
+use super::{
+    PanelKey, SharedSub, SubRun, SyncSubscriberCache, SyncSubscriberConfig, Ws, flush_outbound, now_ms, read_inbound,
+    send_payload, sync_view,
+};
+
+#[derive(Default)]
+pub(super) struct Session {
+    pub(super) catchup_lines: u32,
+    pub(super) sent_inputs: HashSet<u64>,
+    pub(super) catchup_requests: HashMap<PanelKey, (u64, u64)>,
+    status_queries: HashSet<u64>,
+}
+
+pub(super) fn run(
+    ws: &mut Ws,
+    cache: &mut SyncSubscriberCache,
+    shared: &SharedSub,
+    cfg: &SyncSubscriberConfig,
+    reconcile: bool,
+) {
+    let mut session = Session {
+        catchup_lines: cfg.initial_catchup_lines,
+        ..Default::default()
+    };
+    if reconcile {
+        session.status_queries = shared
+            .lock()
+            .outbox
+            .2
+            .iter()
+            .filter(|r| r.acked && r.outcome.is_none())
+            .take(MAX_PENDING_INPUTS_PER_DEVICE)
+            .map(|r| r.input_seq)
+            .collect();
+        for &input_seq in &session.status_queries {
+            let query = InputStatus {
+                device_id: cfg.device_id.clone(),
+                input_seq,
+                ..Default::default()
+            };
+            if send_payload(ws, EnvelopePayload::InputStatus(query)).is_err() {
+                return;
+            }
+        }
+    }
+    let now = Instant::now();
+    let (mut rx, mut last_ping, mut last_sweep, mut seq) = (now, now, now, 0u64);
+    let mut ctx = (ws, cache, shared, session);
+    while !shared.2.load(Ordering::Acquire) && rx.elapsed() < cfg.silence_timeout {
+        if last_ping.elapsed() >= cfg.ping_interval {
+            seq = seq.saturating_add(1);
+            last_ping = Instant::now();
+            if send_payload(
+                ctx.0,
+                EnvelopePayload::Ping(Ping {
+                    seq,
+                    sent_at_ms: now_ms(),
+                }),
+            )
+            .is_err()
+            {
+                break;
+            }
+        }
+        if !flush_outbound(&mut ctx, &mut last_sweep) || !read_inbound(&mut ctx, &mut rx) {
+            break;
+        }
+    }
+}
+
+pub(super) fn apply_status(ctx: &mut SubRun<'_>, status: &InputStatus) -> bool {
+    if status.device_id != ctx.2.0.0 {
+        return true;
+    }
+    let result = if status.outcome == 0 {
+        if status.detail != PRUNED_INPUT_STATUS_DETAIL || !ctx.3.status_queries.remove(&status.input_seq) {
+            return true;
+        }
+        ctx.1.archive_pruned_input(status.input_seq)
+    } else {
+        ctx.3.status_queries.remove(&status.input_seq);
+        ctx.1.apply_status(status)
+    };
+    result.is_ok() && sync_view(ctx.1, ctx.2)
+}

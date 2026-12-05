@@ -13,6 +13,7 @@ production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/probe.rs`,
 `crates/horizon-hub/src/store.rs`, `crates/horizon-hub/src/queue.rs`,
 `crates/horizon-hub/src/server.rs`, `crates/horizon-hub/src/session.rs`,
+`crates/horizon-hub/src/session/input_status.rs`,
 `deploy/horizon-hub/horizon-hub.service`,
 `deploy/horizon-hub/Caddyfile`, `deploy/horizon-hub/install-hub.sh`, and
 `deploy/horizon-hub/provision-hetzner.sh`. In
@@ -106,16 +107,14 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `Welcome.capabilities` only when `dev.role == DeviceRole::Full` and
   `dev.node_id` is non-empty. Subscriber
   sessions (`slot.node_id == None`) cannot publish nodes, logs, screens, browser
-  frames, or node input statuses. `register_session` and
-  `deliver_status_to_device` deliver `InputStatus` frames and mark
-  `status_delivered` only for subscriber slots (`slot.node_id.is_none()`), so a
-  sibling publisher session cannot consume subscriber status updates.
+  frames, or node input statuses. The hub sends stored input results to subscriber
+  connections for the device that owns the input. A node that submits an input can also receive its immediate reply.
   `start_hub` calls `HubStore::reset_presence` once at server startup so opening
   `HubStore::open` from CLI commands keeps live node presence unchanged.
   `register_node_online` binds `nodes.owner_device_id` on first registration,
   refuses conflicting devices, and caps total nodes at `MAX_SYNC_NODES` (`32`).
   `NodePublish`, `LineLogBatch`, `ScreenSnapshot`, `BrowserFrame`, `DeviceFrame`,
-  and `InputStatus` frames must match the session's owned `node_id`. `HubStore::open`
+  and node `InputStatus` frames must match the session's owned `node_id`. `HubStore::open`
   adds `sort_order INTEGER NOT NULL DEFAULT 0` to `workspaces` and `panels` if a
   legacy store does not have that column. `apply_node_publish` saves each
   `sort_order`, replaces `workspaces`, `panels`, and `machines` rows only for
@@ -182,6 +181,18 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `MAX_HUB_INPUT_TTL_MS` (`30_000` ms). `sweep_expired_inputs` marks undelivered
   expired inputs `InputOutcome::Expired` so late node reconnects never run them.
   The hub never runs shell commands.
+- **The hub keeps input results until the subscriber confirms receipt.**
+  On upgrade, the hub clears the delivery flags that the earlier hub set on enqueue.
+  On reconnect, it offers retained results for the authenticated device in sequence order.
+  It reads at most 64 results per batch when the control queue has space.
+  It sends an application `Ping` after the results.
+  Only the matching application `Pong` on that connection confirms the exact sequences in the batch.
+  A disconnect keeps unconfirmed results available for the next connection.
+
+  A subscriber can query its own acknowledged sequence when both peers agree on
+  `input-status-reconcile-v1` for the same store. The query contains only the device ID and sequence number.
+  The hub checks for the exact row and the device's history limit in one SQLite read.
+  It reports a pruned result only for an absent row below that limit. The query never dispatches input to the home.
 - **Database paths and deployment scripts enforce loopback binding, sandboxed service execution, and dry-run cloud safety.**
   `HubStore::open` refuses symlinked parent folders and non-regular database
   files, creates new parent folders at mode `0700`, and creates or checks the
