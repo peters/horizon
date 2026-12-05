@@ -71,8 +71,10 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `MAX_REGISTERED_DEVICES` (`128`),
   and active pairing codes cap at `MAX_ACTIVE_PAIRING_CODES` (`32`) with TTL
   bounds `DEFAULT_PAIRING_TTL_MS` (`600_000` ms) and `MAX_PAIRING_TTL_MS`
-  (`3_600_000` ms). Each pairing code is single-use and refuses duplicate
-  `device_id` registration. During pairing redemption, `verify_request` accepts
+  (`3_600_000` ms). Each pairing code is single-use. `HubStore::issue_device`
+  refuses a `device_id` that `devices` holds, and a pairing code replaces the
+  token of a held `device_id` only as the next rule states. During pairing
+  redemption, `verify_request` accepts
   an optional `X-Horizon-Node-Id` header (`NODE_ID_HEADER`) and validates it
   with `validate_sync_id`. If the pairing code has `DeviceRole::Full` and an
   empty `node_id`, redemption binds `devices.node_id` to `X-Horizon-Node-Id`
@@ -89,11 +91,36 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `HubStore::open` adds `last_seen_ms` to `devices` on older stores,
   `session.rs` updates it on connect, heartbeat, and disconnect, and
   `HubHandle::devices` reports active `HubDeviceStatus` rows.
+- **A valid pairing code pairs a held away device again and ends its earlier token.**
+  When `HubStore::redeem_pairing_code_with_node` gets a `device_id` that
+  `devices` holds, active or revoked, `replace_device_credential_tx` updates
+  that row in the transaction that uses the code. The row gets a new
+  `token_sha256`, the role of the code, the cleaned name, a new
+  `created_at_ms`, and `revoked_at_ms = NULL`. The row keeps its `device_id`
+  and its `input_queue` rows, so the input sequence of the device continues.
+  A revoked row that becomes active counts toward `MAX_REGISTERED_DEVICES`.
+  A pairing code never moves the right to publish a node: the redemption
+  refuses a held row with a non-empty `node_id`, and a redemption that grants
+  a node for a held `device_id`. Thus a pairing code cannot replace
+  `HOME_LOCAL_DEVICE_ID` or another publisher. Such a refusal, and a wrong,
+  expired, used, or cancelled code, change no device row, record one failed
+  attempt, and get the same HTTP `401` reply as a wrong code with an unknown
+  `device_id`.
+  After a redemption, `UpgradeCallback` calls `disconnect_device_sessions`
+  while it holds the hub lock, which closes each open session of that
+  `device_id`. A session keeps the token digest of its upgrade
+  (`AuthenticatedDevice::token_sha256`). `register_session` and each inbound
+  frame compare that digest with the store through
+  `HubStore::holds_credential`. A connection that completed its upgrade with
+  the earlier token, or before a revoke, and sent no `Hello` gets no session.
+  The hub writes one `tracing` line at the `info` level with the `device_id`,
+  the role and `was_revoked` for each such pairing, and never the token or
+  the code.
 - **Revocation disconnects only the revoked device.** `HubStore::revoke_device`
   and `HubHandle::revoke_device` set `revoked_at_ms`, mark owned nodes offline,
   disconnect live sockets of that `device_id` (both publisher and subscriber
   sessions when present), and keep sibling devices open. Every inbound frame
-  rechecks `is_device_active`.
+  rechecks `HubStore::holds_credential` for the token of its session.
 
 ## Untrusted: multi-node publications, terminal logs, inputs, database paths, and deployment CLI inputs
 
@@ -295,6 +322,13 @@ The hub confirms its transfer capability when an away device connects. For each 
   proxy (`127.0.0.1`), `UpgradeCallback` sees `peer_ip = 127.0.0.1`, so failed
   unauthenticated upgrades share the loopback `AuthRateLimiter` bucket while
   valid bearer tokens and pairing codes still verify before rate-limit checks.
+- **A pairing code does not prove which device presents it.** A person with a
+  valid pairing code can name a `device_id` that the home holds for an away
+  device. The home then gives that row the new token and the role of the
+  code. The earlier holder of the row loses its access until it pairs again,
+  and the new holder gets the retained input results of that `device_id`. The
+  pairing code is the consent of the owner, as for a new device. The device
+  list of the home shows the new name and role.
 - **Peers in the same tailnet can reach the tailnet listener of a home.** On a
   tailnet address, the tailnet encrypts the `ws://` link. Any peer in the same
   tailnet can send discovery probes or pairing code attempts up to the

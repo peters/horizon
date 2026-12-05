@@ -40,8 +40,9 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   MagicDNS name of the home, and each away device saves that address. Set and
   lock the tailnet name of the home before the first device pairs
   ([move-home](references/move-home.md#set-and-lock-the-tailnet-name-of-the-home)).
-  A home pairs each device ID one time: it refuses an ID that it paired or
-  revoked before.
+  A home keeps one row for each device ID. A device ID that the home holds,
+  active or revoked, pairs again only with a new pairing code. The home then
+  replaces the token and the role of that row, and the earlier token stops.
 - **Each away device pairs with the home itself.** The address is the MagicDNS
   name of the home and the port of `horizon home` (`8787` by default). Do not
   give an away device the address of a separate `horizon-hub` service.
@@ -145,9 +146,9 @@ horizon home join --home <host>[:<port>] --code <code> [--name <device-name>]
 - The command waits at most 30 seconds for the home to accept the code. It
   never prints the code or the token.
 - When the device is already paired with that home address, the command
-  stops. Use `--replace` only when the home was set up again: a home does not
-  take a device ID that it paired or revoked before. `--replace` does not
-  change that rule of the home.
+  stops. Add `--replace` to pair the device again with a new code, for
+  example after a revoke or when the home was set up again. The home then
+  replaces the token of the device and keeps one row for its device ID.
 - The command stops when the saved homes are full (32 homes).
 - The command stops with `HORIZON_HOME <path> is open to other users; make it
   private with chmod 700` when group or other users can open the folder. Older
@@ -227,7 +228,9 @@ its pairing is a key to the home.
   1. Ask the person to remove the device in the Tailscale admin console.
   2. Run `horizon home revoke <device>` on the home.
   3. Remove the SSH key of the device from each computer that trusts it.
-- A revoke is final for that device ID: the home does not pair it again.
+- A revoked device comes back only with a new pairing code from the home. The
+  home then pairs the same device ID again and gives it the role of that
+  code. Do not give a new code for a lost device.
 
 [move-home](references/move-home.md#12-protect-and-remove-away-devices) gives
 the full steps for a cloud home.
@@ -243,9 +246,9 @@ the full steps for a cloud home.
 | `horizon home` binds `127.0.0.1` only, or fails to bind tailnet IP on a container | Container lacks `/dev/net/tun` (Tailscale userspace networking has no kernel `tailscale0` interface to bind) | Use a full-kernel VM (Hetzner, AWS, GCP, Azure) for an always-on Horizon Home, or use **Advanced setup** with an SSH tunnel to `127.0.0.1:8787`. |
 | `horizon home` prints `Tailscale is not on` on macOS | Tailscale app/daemon is not signed in or stopped | Check `/Applications/Tailscale.app/Contents/MacOS/Tailscale status` and ask the person to connect Tailscale on that Mac, then restart `horizon home`. |
 | `This code does not work. Make a new code on the home.` | Code expired (10 min), already used, replaced by a newer code or a role switch, or all active codes cancelled after 20 failed attempts | Run `horizon home code` (or click **New code** on a desktop home) and pair with the fresh code. |
-| `This code does not work. Make a new code on the home.` with a fresh code | The home already holds the device ID of this device, from an earlier pairing or a revoke. Or the device sent the code to another service, for example a separate `horizon-hub`. | Make sure that the address is the MagicDNS name of the home and the port of `horizon home` (`8787` by default). For a device ID that the home holds, a new code does not help. If the home got a new tailnet name, restore the old name (next row). |
-| A saved home shows `Not reachable` after the home got a new tailnet name | The away device saved the old MagicDNS name of the home | Ask the person to give the home its old name in the Tailscale admin console and to lock it ([move-home](references/move-home.md#set-and-lock-the-tailnet-name-of-the-home)). The saved pairing then works again. |
-| `The home removed this device. Pair again to connect.` | Device token was revoked on the home | The home does not pair that device ID again, so a fresh code gives `This code does not work`. Tell the person, and do not revoke a device that must come back. |
+| `This code does not work. Make a new code on the home.` with a fresh code | The device sent the code to another service, for example a separate `horizon-hub`. Or the home runs a Horizon version that refuses a device ID that it holds, from an earlier pairing or a revoke. | Make sure that the address is the MagicDNS name of the home and the port of `horizon home` (`8787` by default). A current home pairs a device ID that it holds again with a fresh code, so update Horizon on the home. If the home got a new tailnet name and cannot be updated, restore the old name (next row). |
+| A saved home shows `Not reachable` after the home got a new tailnet name | The away device saved the old MagicDNS name of the home | Ask the person to give the home its old name in the Tailscale admin console and to lock it ([move-home](references/move-home.md#set-and-lock-the-tailnet-name-of-the-home)). The saved pairing then works again. As an alternative, pair the device again with a fresh code at the new name. |
+| `The home removed this device. Pair again to connect.` | The home revoked the token of the device, or a later pairing of the same device ID replaced it | If the person wants the device back, make a fresh code on the home and pair the device again (`horizon home join ... --replace` from a shell). The home keeps one row for the device ID. |
 | `HORIZON_HOME <path> is open to other users; make it private with chmod 700` | Group or other users can open the Horizon folder (older installations used mode `775`, and a copy keeps the mode) | Run `chmod 700` on that folder. |
 | Existing separate `horizon-hub` setup | Pre-existing `sync.hub_url` stays active on upgrade | Manage it under **Device Sync → Advanced setup** without resetting its tokens. |
 | `sync input outbox is full` | The away device has 64 inputs without a final result. | Reconnect to the same home to recover retained results. If an old input shows an unknown outcome, check the home terminal before repeating it. |

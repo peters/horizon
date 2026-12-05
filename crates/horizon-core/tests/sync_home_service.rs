@@ -301,7 +301,48 @@ fn verify_second_away_device_revocation(home: &SyncHomeService, dir: &Path, tail
     assert_eq!(remaining[0].device_id, "dev-away-1");
     assert!(remaining[0].online);
     wait_until("away2 disconnected immediately", || !away2.is_online());
+    let revoked_token = away2.redeemed_bearer_token().expect("away2 token").to_string();
     assert!(away2.shutdown(ms(1_000)));
+    verify_revoked_device_pairs_again(home, dir, tailnet_url, &revoked_token);
+}
+
+/// A new code pairs the device ID of a revoked device again, with the cache that the device has.
+fn verify_revoked_device_pairs_again(home: &SyncHomeService, dir: &Path, tailnet_url: &str, revoked_token: &str) {
+    let full_code = home.create_code(DeviceRole::Full).expect("code for the second pairing");
+    let mut away2 = start_away_subscriber(
+        tailnet_url,
+        SyncSubscriberAuth::pairing_code(full_code.code()),
+        &dir.join("away2-cache.sqlite"),
+        "dev-away-2",
+        "Away Phone",
+        DeviceRole::Full,
+    );
+    wait_until("away2 online after the second pairing", || away2.is_online());
+    let new_token = away2.redeemed_bearer_token().expect("new away2 token").to_string();
+    assert_ne!(new_token, revoked_token);
+    let devices = home.devices().expect("devices after the second pairing");
+    assert_eq!(devices.len(), 2);
+    let again = devices.iter().find(|d| d.device_id == "dev-away-2").expect("away2 row");
+    assert_eq!(again.role, DeviceRole::Full);
+    assert!(again.online);
+
+    let mut stale = start_away_subscriber(
+        tailnet_url,
+        SyncSubscriberAuth::bearer(revoked_token),
+        &dir.join("stale-cache.sqlite"),
+        "dev-away-2",
+        "Away Phone",
+        DeviceRole::ViewAndApprove,
+    );
+    wait_until("the revoked token is refused", || stale.last_error().is_some());
+    assert!(!stale.is_online());
+    assert!(stale.shutdown(ms(1_000)));
+    assert!(away2.is_online());
+
+    assert!(home.revoke("dev-away-2").expect("revoke away2 again"));
+    wait_until("away2 disconnected again", || !away2.is_online());
+    assert!(away2.shutdown(ms(1_000)));
+    assert_eq!(home.devices().expect("devices after the second revoke").len(), 1);
 }
 
 fn verify_clean_stop_and_restart_persistence(

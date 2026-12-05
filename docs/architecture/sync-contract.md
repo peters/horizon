@@ -50,7 +50,7 @@ work in progress.
 
 The statuses below are from `main` at `dc43eca8d` and this change, 2026-12-05.
 The workspace folder check for `SYNC-26` uses the candidate based on
-`e35ab3b72`.
+`e35ab3b72`. The checks for `SYNC-68` use the candidate based on `a779fa83b`.
 
 ## Check values
 
@@ -159,6 +159,7 @@ The initial size check for SYNC-25 uses this change on `e35ab3b72`.
 | SYNC-51 | `horizon home` runs a home on a computer with no display. Its subcommands make a code, list the devices, revoke a device and stop the home. | [`SETUP-04`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
 | SYNC-52 | The home listens only on the loopback address and on the tailnet address of the computer. | [`SETUP-02`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
 | SYNC-53 | A setup with a separate hub continues to work after the update. | [`SETUP-06`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
+| SYNC-68 | An away device with a device ID that the home holds pairs again with a new pairing code, also after **Revoke**. The home keeps one row for the device, with the role of the new code. The earlier token of the device stops at once. A wrong or used code changes nothing. A pairing code does not replace a device that publishes a node. | [`SETUP-09`](../testing/procedures/device-sync-setup.md), the tests in `crates/horizon-hub/tests/repair_known_device.rs`, `home_service_lifecycle_pairing_code_cancellation_device_revocation_and_restart_persistence` | Pass |
 
 ### Panel file fetch
 

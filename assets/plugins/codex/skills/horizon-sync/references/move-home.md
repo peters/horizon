@@ -766,14 +766,16 @@ If a device is lost or stolen, do these steps at once:
 5. If the device was a Tang partner, remove it from the binding (step 5).
 6. Rotate each credential that the device held.
 
-A revoke is final for that device ID: the home does not pair it again.
+A revoked device comes back only with a new pairing code from the home. The
+home then pairs the same device ID again. Do not give a new code for a lost
+device.
 
 ## Troubleshooting
 
 | Symptom | Cause | Check and fix |
 |---|---|---|
-| Each away device shows `Not reachable` for the home after a name change | The tailnet name of the home changed. Each device saved the old MagicDNS name. | Ask the person to give the home its old name in the Tailscale admin console and to lock it (step 3). The saved pairings then work again. |
-| A new pairing code gives `This code does not work. Make a new code on the home.` | The code is older than 10 minutes, or a newer code replaced it. Or the device sent the code to another service, for example a separate `horizon-hub`. Or the home already holds the device ID of this device from an earlier pairing or a revoke. | Make one new code and use it at once. Use the MagicDNS name of the home and the port of `horizon home` (`8787` by default). If the device paired with this home before, restore the old name of the home so that the saved pairing works. |
+| Each away device shows `Not reachable` for the home after a name change | The tailnet name of the home changed. Each device saved the old MagicDNS name. | Ask the person to give the home its old name in the Tailscale admin console and to lock it (step 3). The saved pairings then work again. As an alternative, pair each device again with a new code at the new name. |
+| A new pairing code gives `This code does not work. Make a new code on the home.` | The code is older than 10 minutes, or a newer code replaced it. Or the device sent the code to another service, for example a separate `horizon-hub`. Or the home runs a Horizon version that refuses a device ID that it holds from an earlier pairing or a revoke. | Make one new code and use it at once. Use the MagicDNS name of the home and the port of `horizon home` (`8787` by default). A current home pairs a device ID that it holds again with a new code. If the home cannot be updated, restore the old name of the home so that the saved pairing works. |
 | `HORIZON_HOME <path> is open to other users; make it private with chmod 700` | The copy kept the mode of the desktop folder. Older installations made it with mode `775`. | Run `chmod 700 ~/.horizon` on that computer. |
 | A scheduled job on the home fails with `unauthorized` after a copy | A copied tool profile replaced the profile of the home. | Sign in again on the home, and exclude the profile from the copy (step 6). |
 | Docker on the home cannot connect to its socket after a copy | A copied `DOCKER_HOST` or Docker context names the rootless socket of the desktop. | Remove the `DOCKER_HOST` line from the copied shell files and select the context of the home (step 6). |
