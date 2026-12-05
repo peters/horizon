@@ -27,6 +27,7 @@ pub fn show(
     panel_id: horizon_core::PanelId,
     browser: &mut BrowserPanelState,
     state: &mut BrowserUiState,
+    routes: &horizon_core::browser::route::BrowserRoutes,
     interactive: bool,
 ) -> (bool, bool) {
     if let Some(identity) = browser.remote_identity_display() {
@@ -65,6 +66,8 @@ pub fn show(
         clicked |= remote_host_upload_button(ui, browser, interactive);
         clicked |= super::orientation::controls(ui, browser, interactive);
         clicked |= backend_picker(ui, panel_id, browser, interactive);
+        clicked |=
+            super::route_picker::chrome_picker(ui, panel_id, browser, routes, picker_enabled(browser, interactive));
         clicked |= zoom_picker(ui, browser, state, interactive);
         // Measure after the nav buttons so the cap fits the real remainder.
         // The owner name is an unrestricted external string: cap the chip to
@@ -814,7 +817,14 @@ mod tests {
         let mut pass = |time: f64, moved: bool| {
             ctx.run_ui(hover_input_size(pointer, time, width, height, moved), |ui| {
                 let mut state = crate::browser_widget::BrowserUiState::default();
-                super::show(ui, horizon_core::PanelId(2), browser, &mut state, true);
+                super::show(
+                    ui,
+                    horizon_core::PanelId(2),
+                    browser,
+                    &mut state,
+                    &horizon_core::browser::route::BrowserRoutes::default(),
+                    true,
+                );
             })
             .discard_textures()
         };
@@ -921,7 +931,14 @@ mod tests {
                     ..egui::RawInput::default()
                 },
                 |ui| {
-                    super::show(ui, horizon_core::PanelId(9), browser, &mut state, true);
+                    super::show(
+                        ui,
+                        horizon_core::PanelId(9),
+                        browser,
+                        &mut state,
+                        &horizon_core::browser::route::BrowserRoutes::default(),
+                        true,
+                    );
                 },
             )
             .discard_textures();
@@ -954,7 +971,14 @@ mod tests {
                         ..egui::RawInput::default()
                     },
                     |ui| {
-                        super::show(ui, horizon_core::PanelId(1), &mut remote, &mut state, true);
+                        super::show(
+                            ui,
+                            horizon_core::PanelId(1),
+                            &mut remote,
+                            &mut state,
+                            &horizon_core::browser::route::BrowserRoutes::default(),
+                            true,
+                        );
                         assert!(ui.min_rect().right() <= width);
                     },
                 )
@@ -1019,7 +1043,14 @@ mod tests {
             let mut browser = BrowserPanelState::inert();
             let mut state = crate::browser_widget::BrowserUiState::default();
             crate::test_egui::accesskit_labels(|ui| {
-                super::show(ui, horizon_core::PanelId(1), &mut browser, &mut state, interactive);
+                super::show(
+                    ui,
+                    horizon_core::PanelId(1),
+                    &mut browser,
+                    &mut state,
+                    &horizon_core::browser::route::BrowserRoutes::default(),
+                    interactive,
+                );
             })
         };
 
@@ -1039,7 +1070,14 @@ mod tests {
             browser.status = status;
             let mut state = crate::browser_widget::BrowserUiState::default();
             let labels = crate::test_egui::accesskit_labels(|ui| {
-                super::show(ui, horizon_core::PanelId(1), &mut browser, &mut state, true);
+                super::show(
+                    ui,
+                    horizon_core::PanelId(1),
+                    &mut browser,
+                    &mut state,
+                    &horizon_core::browser::route::BrowserRoutes::default(),
+                    true,
+                );
             });
             assert!(
                 disabled_label(&labels, "Record"),
@@ -1081,7 +1119,14 @@ mod tests {
         local.status = BrowserStatus::Ready;
         let mut state = crate::browser_widget::BrowserUiState::default();
         let local_labels = crate::test_egui::accesskit_labels(|ui| {
-            super::show(ui, horizon_core::PanelId(1), &mut local, &mut state, true);
+            super::show(
+                ui,
+                horizon_core::PanelId(1),
+                &mut local,
+                &mut state,
+                &horizon_core::browser::route::BrowserRoutes::default(),
+                true,
+            );
         });
         assert!(
             !local_labels.iter().any(|(label, _)| label == "Upload file"),
@@ -1098,7 +1143,14 @@ mod tests {
         );
         remote.status = BrowserStatus::Ready;
         let remote_labels = crate::test_egui::accesskit_labels(|ui| {
-            super::show(ui, horizon_core::PanelId(2), &mut remote, &mut state, true);
+            super::show(
+                ui,
+                horizon_core::PanelId(2),
+                &mut remote,
+                &mut state,
+                &horizon_core::browser::route::BrowserRoutes::default(),
+                true,
+            );
         });
         assert!(
             remote_labels.iter().any(|(label, _)| label == "Upload file"),

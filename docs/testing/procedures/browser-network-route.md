@@ -1,6 +1,6 @@
 ---
 procedure: browser-network-route
-feature: Network route (proxy) of a browser panel through browser_create route and browser_route
+feature: Network route (proxy) of a browser panel through the panel toolbar, the panel menu, the Settings window, browser_create route and browser_route
 platforms: [linux, macos]
 cost: none
 destructive: no
@@ -85,6 +85,8 @@ apply instead of opening the panel direct.
            kind: codex
            command: /usr/bin/python3
            args: ["<work>/probe.py", "<work>/identity.json"]
+         - name: Browser
+           kind: browser
    ```
 
    Result: The file exists.
@@ -100,7 +102,8 @@ apply instead of opening the panel direct.
    `HOME=<home folder>` and the two variables from `<work>/identity.json`.
    Remove all `CLAUDE_CODE_*` variables from its environment.
 
-   Result: `browser_list` returns an empty list.
+   Result: `browser_list` shows only the panel `Browser`, with no `route`
+   field and no owner.
 
 ## 6. Tasks
 
@@ -205,7 +208,9 @@ apply instead of opening the panel direct.
 
 ### 6.6 R06 — Refuse a route that cannot apply
 
-1. Call `browser_create` with `route: unknown`.
+1. Call `browser_create` with `route: unknown` and `allow_additional: true`.
+   Without `allow_additional`, the create refuses a second Chromium panel
+   before it reads the route.
 
    Result: The create fails with `unknown_route`. The message names `fixture`
    and `tls-only`. No panel opens.
@@ -247,9 +252,70 @@ apply instead of opening the panel direct.
    Result: The page loads through the fixture, and `browser_list` shows
    `route: fixture`.
 
+### 6.8 R08 — Choose a route in the panel toolbar
+
+1. Find the panel `Browser` of the configuration. It has not opened an
+   address yet. Do not type an address.
+
+   Result: The toolbar shows `Direct` to the right of the engine picker. The
+   page is `about:blank`.
+
+2. Open the `Direct` picker.
+
+   Result: The list shows `Direct`, `fixture (socks5)` and
+   `tls-only (https)`.
+
+3. Select `fixture (socks5)`. Type `http://routed.horizon.test:18089/` in the
+   address bar and push Enter.
+
+   Result: The picker shows `via fixture` in the accent color. The page shows
+   `reached as routed.horizon.test:18089`, and the fixture shows a `CONNECT`
+   line.
+
+4. Set the engine picker to Firefox, then open the route picker.
+
+   Result: The panel stays `via fixture`. `tls-only (https)` is disabled, and
+   its tooltip says that Firefox reads a `socks5://` or an `http://` proxy.
+
+### 6.9 R09 — Change the route from the panel menu
+
+1. Right-click the title bar of the panel of R08 and open `Network route`.
+
+   Result: The submenu shows the same items. `fixture (socks5)` is selected.
+
+2. Select `Direct`. Navigate the panel to `http://routed.horizon.test:18089/`
+   again.
+
+   Result: The toolbar shows `Direct`. The navigation fails with an unknown
+   host, and the fixture shows no new `CONNECT` line.
+
+3. Right-click the title bar of the duplicate of R07 and open
+   `Network route`.
+
+   Result: The submenu says that the panel shares its browser with other
+   panels and shows no route items.
+
+### 6.10 R10 — Edit the routes in the Settings window
+
+1. Open the Settings window, tab `General`, and scroll to
+   `Browser network routes`.
+
+   Result: The section shows the rows `fixture` and `tls-only` with their
+   proxies.
+
+2. Push `+ Add route`. Change the new proxy to
+   `socks5://user:secret@127.0.0.1:1080`.
+
+   Result: A red message says that an egress proxy holds no credential.
+
+3. Push the `X` of the new row.
+
+   Result: The red message goes away. The settings keep `fixture` and
+   `tls-only` only.
+
 ## 7. Pass criteria
 
-- R01 to R07 give the specified results.
+- R01 to R10 give the specified results.
 - No answer, log line or panel title shows the proxy address to an agent.
 - No step loads `routed.horizon.test` without a `CONNECT` line in the fixture.
 

@@ -164,6 +164,7 @@ struct PanelBodyContext<'a> {
     browser_shortcut_bindings: &'a [ShortcutBinding],
     browser_frame_has_pointer_button: bool,
     browser_fullscreen_active: bool,
+    browser_routes: &'a horizon_core::browser::route::BrowserRoutes,
     /// Canvas points at the bottom of the body that the terminal scrollbar
     /// leaves to a corner resize grip; zero when the panel has no grip.
     terminal_scrollbar_bottom_clearance: f32,
@@ -226,6 +227,7 @@ fn show_panel_body_contents(
                 body_context.browser_fullscreen_active,
                 body_context.browser_shortcut_bindings,
                 body_context.browser_frame_has_pointer_button,
+                body_context.browser_routes,
             )
             .show(ui, body_context.browser_events, is_focused, interactive)
         }
@@ -435,6 +437,7 @@ impl HorizonApp {
                                     browser_shortcut_bindings: &all_shortcut_bindings,
                                     browser_frame_has_pointer_button: frame_has_pointer_button,
                                     browser_fullscreen_active: true,
+                                    browser_routes: &self.template_config.browser_routes,
                                     terminal_scrollbar_bottom_clearance: 0.0,
                                     terminal_resize_locked,
                                     input_blocked,
@@ -809,6 +812,7 @@ impl HorizonApp {
                                     browser_shortcut_bindings,
                                     browser_frame_has_pointer_button: scope.frame_has_pointer_button,
                                     browser_fullscreen_active: false,
+                                    browser_routes: &self.template_config.browser_routes,
                                     terminal_scrollbar_bottom_clearance,
                                     terminal_resize_locked,
                                     input_blocked,
