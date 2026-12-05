@@ -148,6 +148,11 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `InputOutcome::Expired` without network transmission, while hub-acknowledged
   rows await authoritative `InputStatus` delivery and completed records prune to
   `MAX_COMPLETED_RECORDS` (`256`).
+- **The workspace prompt targets the current home board.**
+  `CreateWorkspace` sends the path from the prompt to that home. The prompt
+  uses no directory search on the away device. A board switch closes the
+  prompt. The subscriber shows a non-empty `Delivered` detail once in the
+  Sync notice. It shows the detail as text.
 - **Mirrored browser frames decode off the UI thread with zero disk persistence and strict local-host matching.**
   `SyncSubscriber` sends `BrowserWatch` only for explicitly requested targets
   (capped at `MAX_BROWSER_WATCH_TARGETS = 16`). Inbound `BrowserFrame` payloads

@@ -476,36 +476,52 @@ pointer near the target, move it with `mousemove_relative`, then click.
    Result: The home candidate sets the source terminal back to its initial
    columns and rows.
 
-### 6.17 `RIG-17` — Remote panel and workspace actions (`SYNC-25`, `SYNC-26`)
+### 6.17 `RIG-17` Remote panel and workspace actions (`SYNC-09`, `SYNC-25`, `SYNC-26`)
 
-1. On a **Full** away candidate showing the home board, select `+` in the
-   sidebar to make a new workspace, then add a terminal panel in that mirror
-   workspace.
+1. Make a test folder with a space in its name on the home. Show the home
+   board on a **Full access** away device. Select `+` in the sidebar.
 
-   Result: The home candidate makes the new workspace and starts the terminal
-   panel locally, and the away candidate shows the new mirror workspace and
-   mirror panel without switching to **Local**.
+   The **New workspace on home** prompt opens. It shows no local folders.
 
-2. On the away candidate, rename the `ticker` mirror panel to `ticker-renamed`
+2. Enter the absolute path of the test folder. Select **Create workspace**.
+   Add a **Shell** panel to the new workspace on the away device. Enter `pwd`.
+
+   The home creates the workspace. The away device shows the workspace and
+   the shell on the home board. The command shows the test folder.
+
+3. Hold Ctrl and double-click empty space on the home board. Enter an
+   absolute path to a folder that does not exist on the home. Select **Create
+   workspace**.
+
+   The home creates the workspace with its default folder. The away device
+   shows a notice that the path does not exist.
+
+4. Open **New workspace on home** again. Leave the field empty. Select
+   **Create workspace**. Then switch to **Local** and select `+`.
+
+   The home uses its default folder without a notice. On **Local**, `+`
+   creates an empty workspace on the away device.
+
+5. On the away candidate, rename the `ticker` mirror panel to `ticker-renamed`
    and drag it to a new position on the canvas.
 
    Result: The home candidate renames the `ticker` panel to `ticker-renamed`
    and moves it to the new position.
 
-3. On the away candidate, rename the `Mike` mirror workspace to `Mike-2` and
+6. On the away candidate, rename the `Mike` mirror workspace to `Mike-2` and
    drag the workspace label to a new position on the canvas.
 
    Result: The home candidate renames `Mike` to `Mike-2` and updates its
    position.
 
-4. On the away candidate, open the context menu of the `ticker-renamed` mirror
+7. On the away candidate, open the context menu of the `ticker-renamed` mirror
    and select **Close on home**.
 
    Result: The home candidate closes the panel, and the mirror leaves the away
    board. Selecting the titlebar close button (`×`) on another mirror still
    closes the mirror locally without closing the panel on home.
 
-5. On a **View & approve** away candidate, open the context menu of a mirror
+8. On a **View & approve** away candidate, open the context menu of a mirror
    panel and workspace.
 
    Result: **Close on home** and **Close Workspace on Home** do not show, and

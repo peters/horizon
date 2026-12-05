@@ -1,9 +1,5 @@
 ---
-<<<<<<< HEAD
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs"
-=======
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs"
->>>>>>> 88186fd51 (Transfer images and PDFs for a panel)
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-ui/src/app/sync/catalog.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -71,7 +67,7 @@ input.
   Every inbound binary frame passes `decode_and_sanitize_envelope`.
   `handle_client_input` ignores inputs for other `node_id`s, deduplicates
   `(device_id, input_seq)` in a `MAX_RECENT_INPUTS` (`256`) ring and in-flight
-  board-action set so reconnect replays never run twice, and runs
+  board-action map so reconnect replays never run twice, and runs
   `evaluate_node_input` against current wall-clock time, `SyncTerminalHandle::is_live`,
   and the panel's active `prompt_id`. Expired inputs return `InputOutcome::Expired`,
   missing or exited terminals return `InputOutcome::TargetMissing`, and
@@ -133,6 +129,15 @@ input.
   device gets no hint about file existence. The node records each refusal reason
   and each served file with `tracing::info!` and never logs file bytes.
 
+- **The home checks a workspace path before it creates the workspace.**
+  A `CreateWorkspace` action can contain an untrusted `cwd`. The publisher
+  checks the path on its worker thread with the permissions of the home
+  process. It accepts an absolute path to a directory that it can read and
+  enter. If the check fails, the home uses its default folder. After it
+  creates the workspace, it returns `Delivered` with a fixed reason in
+  `InputStatus.detail`. The reason contains no path. An empty path uses the
+  default folder with an empty detail.
+
 ## Panel file transfer
 
 File bytes, type declarations, lengths, sequences and paths from a peer are untrusted. The home checks the file setting and the local panel registration before file access. The worker selects the panel's folder and generates the name of each uploaded file. It publishes a complete file after checking its length and signature. The upload folder and files permit access only to the home user. A preview must name a file in that panel's working folder or private upload folder. The home checks the path against retained panel output and opens an owned regular file under the permitted root. A refusal carries no path or file data. Local programs that run as the home user can read or change these files.
@@ -148,6 +153,10 @@ File bytes, type declarations, lengths, sequences and paths from a peer are untr
   from that hub to reflect the hub's `DeviceRole` enforcement; a compromised hub
   can send `RawBytes` to any live terminal panel registered in `SyncNodeCatalog`
   or queue validated `BoardAction` commands for the home workstation UI.
+- **A workspace path check applies at the time of the request.**
+  The path can change before a terminal starts. The home follows symbolic
+  links that its operating system lets it traverse. Normal terminal launch
+  permissions apply when a terminal starts.
 - **Wall-clock skew affects TTL checks.** `evaluate_node_input` compares
   `created_at_ms + ttl_ms` against local `current_unix_millis`.
 - **An agent that writes text to a panel can expose allowed files under the home or temporary folder.**
