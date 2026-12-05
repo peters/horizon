@@ -12,6 +12,7 @@
 //! # Ok::<(), horizon_sync_protocol::WireCodecError>(())
 //! ```
 
+mod agent_model;
 #[path = "board_action.rs"]
 mod board_action_rules;
 mod browser;
@@ -35,6 +36,7 @@ pub mod pb {
     include!(concat!(env!("OUT_DIR"), "/horizon.sync.v2.rs"));
 }
 
+pub use self::agent_model::*;
 pub use self::board_action_rules::*;
 pub use self::browser::*;
 pub use self::device::*;
@@ -135,6 +137,11 @@ pub const MAX_DEVICE_QUALITY: u32 = 90;
 pub const DEFAULT_DEVICE_QUALITY: u32 = 70;
 pub const MAX_DEVICE_SCROLL_DELTA: i32 = 32;
 pub const MAX_DEVICE_TEXT_BYTES: usize = 4_096;
+pub const MAX_AGENT_MODEL_CATALOGS: usize = 64;
+pub const MAX_AGENT_MODELS: usize = 48;
+pub const MAX_AGENT_MODEL_EFFORTS: usize = 8;
+pub const MAX_AGENT_MODEL_ID_BYTES: usize = 96;
+pub const MAX_AGENT_EFFORT_BYTES: usize = 24;
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum WireCodecError {

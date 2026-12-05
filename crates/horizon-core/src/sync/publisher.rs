@@ -16,6 +16,7 @@ use horizon_sync_protocol::{
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
+use super::agent_models::AgentModelCache;
 use super::browser::BrowserFrameExporter;
 use super::device::{DeviceFrameExporter, dispatch_device_action};
 use super::panel_file::PanelFileNodeService;
@@ -46,12 +47,15 @@ struct PanelTrack {
     sent: (u64, u64, u64),
 }
 
+/// What the last summary publish held: workspaces, panels, machines and the agent model catalog generation.
+type PublishSignature = (Vec<WorkspaceSummary>, Vec<PanelSummary>, Vec<MachineSummary>, u64);
+
 #[derive(Default)]
 struct PublisherRuntime {
     store_id: Option<String>,
     initial_synced: bool,
     catalog_rev: Option<u64>,
-    last_sig: Option<(Vec<WorkspaceSummary>, Vec<PanelSummary>, Vec<MachineSummary>)>,
+    last_sig: Option<PublishSignature>,
     panels: HashMap<String, PanelTrack>,
     browser_exporter: BrowserFrameExporter,
     device_exporter: DeviceFrameExporter,
@@ -284,11 +288,21 @@ impl SessionCtx<'_> {
 
         let (panel_summaries, sig_panels) = build_panel_summaries(&self.cfg.node_id, &panels, &self.rt.panels);
         let machines = build_machine_summaries(&self.cfg.node_id, &cat.machines);
-        let next_sig = (workspaces.clone(), sig_panels, machines.clone());
+        let models = self
+            .slot
+            .agent_models
+            .as_ref()
+            .map(AgentModelCache::snapshot)
+            .unwrap_or_default();
+        let next_sig = (workspaces.clone(), sig_panels, machines.clone(), models.generation);
         if self.rt.last_sig.as_ref() != Some(&next_sig) {
             let mut msg = NodePublish::default();
             (msg.node_id, msg.catalog_rev) = (self.cfg.node_id.clone(), self.rt.catalog_rev.unwrap_or(0));
             (msg.workspaces, msg.panels, msg.machines) = (workspaces, panel_summaries, machines);
+            msg.agent_models = models.catalogs.to_vec();
+            for catalog in &mut msg.agent_models {
+                catalog.node_id.clone_from(&self.cfg.node_id);
+            }
             if send_payload(self.ws, EnvelopePayload::NodePublish(msg)).is_err() {
                 return false;
             }

@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -147,6 +147,31 @@ input.
 ## Panel file transfer
 
 File bytes, type declarations, lengths, sequences and paths from a peer are untrusted. The home checks the file setting and the local panel registration before file access. The worker selects the panel's folder and generates the name of each uploaded file. It publishes a complete file after checking its length and signature. The upload folder and files permit access only to the home user. A preview must name a file in that panel's working folder or private upload folder. The home checks the path against retained panel output and opens an owned regular file under the permitted root. A refusal carries no path or file data. Local programs that run as the home user can read or change these files.
+
+## Agent model catalogs
+
+A home with `read_agent_models` runs the model list commands of its coding
+agents (`claude --version`, `codex debug models` and `agy models`) in
+`crates/horizon-core/src/sync/agent_models.rs`. The output of these commands is
+untrusted text: an agent update can change its format, and the shell startup
+files of the person can write text before it.
+
+- **The commands are fixed.** The home builds each command from a constant. No
+  peer, hub frame or catalog value goes into a command line. The command runs
+  through the interactive shell of the person, as an agent panel does, so it
+  can do only what an agent panel can do.
+- **The reads are bounded and off the UI thread.** A worker thread runs one
+  command at a time in its own pseudo-terminal, so the interactive shell never
+  takes the terminal of `horizon home run`. The command writes to a private
+  temporary file. The worker stops the command after 20 seconds and drops
+  output above 4 MiB. The publisher reads only the newest snapshot.
+- **The parsers drop what they do not know.** The Codex parser reads the first
+  JSON value and keeps only listed models. The Agy parser reads only lines with
+  a tab. Each model ID and effort must pass `is_valid_agent_model_id` and
+  `is_valid_agent_effort`, so an ID cannot start with `-` or hold a space or a
+  control character. The publisher sets `node_id` on each catalog.
+- **Not guaranteed:** that a published model works for the account of the
+  person. The catalog is what the agent command printed.
 
 ## What the guarantees do not cover
 

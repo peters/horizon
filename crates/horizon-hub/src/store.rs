@@ -2,8 +2,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use horizon_sync_protocol::{
-    BoardSummary, MAX_LABEL_CHARS, MAX_SYNC_MACHINES, MAX_SYNC_NODES, MAX_SYNC_SCROLLBACK_LINES, MAX_SYNC_TOTAL_PANELS,
-    MAX_SYNC_WORKSPACES, NodePublish, NodeSummary, PanelSummary, ProtocolValidationError, sanitize_label,
+    BoardSummary, MAX_AGENT_MODEL_CATALOGS, MAX_LABEL_CHARS, MAX_SYNC_MACHINES, MAX_SYNC_NODES,
+    MAX_SYNC_SCROLLBACK_LINES, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, NodePublish, NodeSummary, PanelSummary,
+    ProtocolValidationError, sanitize_label,
 };
 use prost::Message;
 use rusqlite::{Connection, OptionalExtension as _, Params, Row, Transaction, TransactionBehavior, params};
@@ -19,6 +20,7 @@ CREATE TABLE IF NOT EXISTS nodes (node_id TEXT PRIMARY KEY, owner_device_id TEXT
 CREATE TABLE IF NOT EXISTS workspaces (node_id TEXT NOT NULL, workspace_id TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, proto BLOB NOT NULL, PRIMARY KEY (node_id, workspace_id));
 CREATE TABLE IF NOT EXISTS panels (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, workspace_id TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, proto BLOB NOT NULL, PRIMARY KEY (node_id, panel_id));
 CREATE TABLE IF NOT EXISTS machines (node_id TEXT NOT NULL, name TEXT NOT NULL, proto BLOB NOT NULL, PRIMARY KEY (node_id, name));
+CREATE TABLE IF NOT EXISTS agent_models (node_id TEXT NOT NULL, kind INTEGER NOT NULL, proto BLOB NOT NULL, PRIMARY KEY (node_id, kind));
 CREATE TABLE IF NOT EXISTS panel_screens (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, epoch INTEGER NOT NULL, screen_rev INTEGER NOT NULL, proto BLOB NOT NULL, PRIMARY KEY (node_id, panel_id));
 CREATE TABLE IF NOT EXISTS panel_logs (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, epoch INTEGER NOT NULL, base_line_no INTEGER NOT NULL, tail_line_no INTEGER NOT NULL, total_bytes INTEGER NOT NULL, PRIMARY KEY (node_id, panel_id));
 CREATE TABLE IF NOT EXISTS scrollback_lines (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, epoch INTEGER NOT NULL, line_no INTEGER NOT NULL, text TEXT NOT NULL, byte_len INTEGER NOT NULL, PRIMARY KEY (node_id, panel_id, epoch, line_no));
@@ -221,6 +223,7 @@ impl HubStore {
         if m.workspaces.iter().any(|w| w.node_id != m.node_id)
             || m.panels.iter().any(|p| p.node_id != m.node_id)
             || m.machines.iter().any(|mc| mc.node_id != m.node_id)
+            || m.agent_models.iter().any(|c| c.node_id != m.node_id)
         {
             return Err(verr(ProtocolValidationError::IdentityConflict("node_publish.node_id")));
         }
@@ -239,6 +242,14 @@ impl HubStore {
         let tot_ws = count_other_node(&tx, "workspaces", &m.node_id)?.saturating_add(m.workspaces.len());
         let tot_pn = count_other_node(&tx, "panels", &m.node_id)?.saturating_add(m.panels.len());
         let tot_mc = count_other_node(&tx, "machines", &m.node_id)?.saturating_add(m.machines.len());
+        let tot_am = count_other_node(&tx, "agent_models", &m.node_id)?.saturating_add(m.agent_models.len());
+        if tot_am > MAX_AGENT_MODEL_CATALOGS {
+            return Err(verr(ProtocolValidationError::CountExceeded(
+                "agent_models",
+                tot_am,
+                MAX_AGENT_MODEL_CATALOGS,
+            )));
+        }
         if tot_ws > MAX_SYNC_WORKSPACES {
             return Err(verr(ProtocolValidationError::CountExceeded(
                 "workspaces",
@@ -285,6 +296,13 @@ impl HubStore {
             tx.execute(
                 "INSERT INTO machines (node_id, name, proto) VALUES (?1, ?2, ?3)",
                 params![m.node_id, mc.name, mc.encode_to_vec()],
+            )?;
+        }
+        tx.execute("DELETE FROM agent_models WHERE node_id = ?1", params![m.node_id])?;
+        for catalog in &m.agent_models {
+            tx.execute(
+                "INSERT INTO agent_models (node_id, kind, proto) VALUES (?1, ?2, ?3)",
+                params![m.node_id, i64::from(catalog.kind), catalog.encode_to_vec()],
             )?;
         }
         for tbl in ["panel_screens", "panel_logs", "scrollback_lines"] {
@@ -366,6 +384,11 @@ impl HubStore {
             "SELECT proto FROM machines ORDER BY node_id ASC, name ASC",
             [],
         )?;
+        let agent_models = decode_blobs(
+            &self.conn,
+            "SELECT proto FROM agent_models ORDER BY node_id ASC, kind ASC",
+            [],
+        )?;
         Ok(BoardSummary {
             store_id: self.store_id.clone(),
             board_rev: rev_s.parse().unwrap_or(1),
@@ -373,6 +396,7 @@ impl HubStore {
             workspaces,
             panels,
             machines,
+            agent_models,
         })
     }
 }

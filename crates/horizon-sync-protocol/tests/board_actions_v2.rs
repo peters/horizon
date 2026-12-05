@@ -49,6 +49,7 @@ fn machine_summary_has_no_ssh_secret_fields_and_roundtrips_with_sanitization() {
                 agent_kind: PanelKind::Codex as i32,
             }],
         }],
+        agent_models: Vec::new(),
     };
     let EnvelopePayload::NodePublish(clean) = roundtrip(EnvelopePayload::NodePublish(publish)).expect("publish") else {
         panic!("expected NodePublish");
@@ -111,6 +112,7 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
         workspaces: Vec::new(),
         panels: Vec::new(),
         machines: too_many,
+        agent_models: Vec::new(),
     }))
     .expect_err("too many machines");
     assert!(matches!(
@@ -136,6 +138,7 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
                 ..Default::default()
             },
         ],
+        agent_models: Vec::new(),
     }))
     .expect_err("duplicate machine");
     assert!(matches!(
@@ -155,6 +158,7 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
                 name: "-oProxyCommand=id".into(),
                 ..Default::default()
             }],
+            agent_models: Vec::new(),
         }))
         .is_err()
     );
@@ -179,6 +183,7 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
                 sessions: too_many_sessions,
                 ..Default::default()
             }],
+            agent_models: Vec::new(),
         }))
         .is_err()
     );
@@ -456,6 +461,7 @@ fn workspace_summary_layout_preset_golden_roundtrip_and_unknown_enum_sanitizatio
             workspaces: vec![ws],
             panels: Vec::new(),
             machines: Vec::new(),
+            agent_models: Vec::new(),
         }))
         .expect("publish with layout") else {
             panic!("expected NodePublish");
@@ -477,6 +483,7 @@ fn workspace_summary_layout_preset_golden_roundtrip_and_unknown_enum_sanitizatio
             }],
             panels: Vec::new(),
             machines: Vec::new(),
+            agent_models: Vec::new(),
         }))
         .expect("unknown layout enum should sanitize") else {
             panic!("expected NodePublish");

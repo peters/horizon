@@ -246,6 +246,7 @@ message BoardSummary {
   repeated WorkspaceSummary workspaces = 4;
   repeated PanelSummary panels = 5;
   repeated MachineSummary machines = 6;
+  repeated AgentModelCatalog agent_models = 7;
 }
 
 // Node-to-hub catalog publication for workspaces, panels, and machines owned by `node_id`.
@@ -255,6 +256,26 @@ message NodePublish {
   repeated WorkspaceSummary workspaces = 3;
   repeated PanelSummary panels = 4;
   repeated MachineSummary machines = 5;
+  repeated AgentModelCatalog agent_models = 6;
+}
+
+// One model that an agent kind offers on a home, with the effort levels that the agent accepts for it.
+// `id` is the value that the agent's own model command takes. An empty `efforts` list means the model has no level.
+message AgentModelOption {
+  string id = 1;
+  string label = 2;
+  string description = 3;
+  repeated string efforts = 4;
+  string default_effort = 5;
+}
+
+// The models that one agent kind offers on the home `node_id`. The home reads the list from the agent's own command
+// and publishes only the kinds whose model change it supports.
+message AgentModelCatalog {
+  string node_id = 1;
+  PanelKind kind = 2;
+  repeated AgentModelOption models = 3;
+  uint64 fetched_at_ms = 4;
 }
 
 // Subscriber watermark used to resume or heal a panel's scrollback and screen.

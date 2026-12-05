@@ -165,6 +165,7 @@ fn multi_node_owner_summary() -> SyncBoardSummary {
             ),
         ],
         machines: Vec::new(),
+        agent_models: Vec::new(),
     }
 }
 

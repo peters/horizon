@@ -296,3 +296,7 @@ the full steps for a cloud home.
 ## Panel files
 
 An away device with Full access and the `panel-file-transfer-v1` capability can upload an image or PDF of up to 20 MiB to a local panel. Enable `sync.allow_panel_file_fetch` in the home settings and restart the test home. A preview can read a file named in the panel output under its working folder or its private upload folder. A successful upload returns the saved path.
+
+## Agent models
+
+A home publishes the models of Claude Code, Codex and Agy to its away devices. It reads them with `codex debug models`, `agy models` and, for Claude Code, a fixed list of `opus`, `fable`, `sonnet` and `haiku` when `claude --version` works. The home reads the lists at start and every six hours. If an away device shows no models for an agent, run that command on the home in a shell: the home uses the same `PATH` as an agent panel. The hub keeps the catalogs in the `agent_models` table of `~/.horizon/sync-home.sqlite`.

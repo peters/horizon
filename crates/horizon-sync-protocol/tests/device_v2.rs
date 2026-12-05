@@ -424,6 +424,7 @@ fn device_panel_meta_and_backward_compat_with_older_peers() {
         workspaces: Vec::new(),
         panels: vec![summary.clone()],
         machines: Vec::new(),
+        agent_models: Vec::new(),
     });
     let EnvelopePayload::NodePublish(clean) = roundtrip(env).expect("publish") else {
         panic!("expected NodePublish");
