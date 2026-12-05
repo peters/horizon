@@ -32,12 +32,20 @@ impl HorizonApp {
     }
 
     pub(in crate::app) fn open_new_workspace_dir_picker(&mut self, ctx: &Context) {
+        if self.try_open_home_workspace_picker(ctx) {
+            return;
+        }
+        self.switch_to_local_for_created_workspace(ctx);
         self.dir_picker = Some(DirPicker::new(DirPickerPurpose::WorkspaceFolder));
         ctx.request_repaint();
     }
 
     fn execute_dir_picker_result(&mut self, ctx: &Context, path: Option<&PathBuf>, purpose: DirPickerPurpose) {
         match purpose {
+            DirPickerPurpose::HomeWorkspace { node_id } => {
+                self.create_workspace_on_home(&node_id, path.map(PathBuf::as_path));
+                return;
+            }
             DirPickerPurpose::WorkspaceFolder => {
                 let name = path.map_or_else(
                     || format!("Workspace {}", self.board.workspaces.len() + 1),
@@ -112,6 +120,9 @@ impl HorizonApp {
             .iter()
             .find(|(_, rect)| rect.contains(screen_pos))
             .map(|(id, _)| *id);
+        if hit_workspace.is_none() && self.try_open_home_workspace_picker(ctx) {
+            return;
+        }
         self.pending_preset_pick = Some((hit_workspace, [canvas_pos.x, canvas_pos.y], std::time::Instant::now()));
     }
 
@@ -213,6 +224,7 @@ impl HorizonApp {
                 self.open_panel_dir_picker(workspace_id, preset, canvas_pos);
             }
             PresetPickerAction::CreateWorkspace { canvas_pos, preset } => {
+                self.switch_to_local_for_created_workspace(ctx);
                 self.dir_picker = Some(DirPicker::new(DirPickerPurpose::NewWorkspace { canvas_pos, preset }));
             }
             PresetPickerAction::CreateWorkspaceDirect { canvas_pos, preset } => {

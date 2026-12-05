@@ -551,8 +551,14 @@ fn away_create_new_workspace_routes_to_home_in_full_mode_and_switches_local_in_v
     assert_eq!(app.board_view_mode(), &BoardViewMode::RemoteNode("home-node".into()));
     let ws_count_before = app.board.workspaces.len();
 
-    // 1. In Home mode with Full role, `+` creates a workspace on home and stays in Home mode.
+    // In Home mode with Full access, `+` first asks for the home folder.
     app.create_new_workspace(&ctx, None);
+    assert!(matches!(
+        app.dir_picker.as_ref().and_then(crate::dir_picker::DirPicker::purpose),
+        Some(crate::dir_picker::DirPickerPurpose::HomeWorkspace { node_id }) if node_id == "home-node"
+    ));
+    assert!(app.sync.pub_sub.1.as_ref().unwrap().input_records().is_empty());
+    app.create_workspace_on_home("home-node", None);
     assert_eq!(app.board_view_mode(), &BoardViewMode::RemoteNode("home-node".into()));
     assert_eq!(
         app.board.workspaces.len(),

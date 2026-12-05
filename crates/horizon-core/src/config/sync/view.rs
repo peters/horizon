@@ -88,8 +88,13 @@ impl Config {
         for r in recs {
             if let Some(oc) = r.outcome
                 && seen.insert(r.input_seq)
-                && oc != SyncInputOutcome::Delivered
             {
+                if oc == SyncInputOutcome::Delivered {
+                    if !r.detail.trim().is_empty() {
+                        out = Some(r.detail.trim().to_owned());
+                    }
+                    continue;
+                }
                 if oc == SyncInputOutcome::Unspecified {
                     out = Some(format!("Sync input to {} has an unknown outcome", r.target_node_id));
                     continue;

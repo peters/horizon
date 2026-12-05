@@ -1,3 +1,5 @@
+mod workspace_folder;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::net::TcpStream;
@@ -56,7 +58,7 @@ struct PublisherRuntime {
     panel_files: PanelFileNodeService,
     hub_epochs: HashMap<String, u64>,
     recent_inputs: VecDeque<(String, u64, InputStatus)>,
-    in_flight_board_actions: HashSet<(String, u64)>,
+    in_flight_board_actions: HashMap<(String, u64), Option<&'static str>>,
 }
 
 impl PublisherRuntime {
@@ -411,10 +413,17 @@ impl SessionCtx<'_> {
     fn flush_board_action_results(&mut self) -> bool {
         let mut pending = self.slot.sweep_expired_board_actions(now_ms());
         pending.extend(self.slot.board_action_results_lock().drain(..));
-        for status in pending {
-            self.rt
+        for mut status in pending {
+            let folder_notice = self
+                .rt
                 .in_flight_board_actions
-                .remove(&(status.device_id.clone(), status.input_seq));
+                .remove(&(status.device_id.clone(), status.input_seq))
+                .flatten();
+            if status.outcome == InputOutcome::Delivered as i32
+                && let Some(notice) = folder_notice
+            {
+                status.detail = notice.into();
+            }
             self.record_recent_input(status.device_id.clone(), status.input_seq, status.clone());
             if send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_err() {
                 return false;
@@ -444,7 +453,7 @@ impl SessionCtx<'_> {
         }
         if let Some(ClientInputPayload::BoardAction(action)) = &inp.payload {
             let key = (inp.device_id.clone(), inp.input_seq);
-            if self.rt.in_flight_board_actions.contains(&key) {
+            if self.rt.in_flight_board_actions.contains_key(&key) {
                 return true;
             }
             let oc = evaluate_node_input(DeviceRole::Full, &inp, now_ms(), true, None);
@@ -458,9 +467,7 @@ impl SessionCtx<'_> {
                 self.record_recent_input(inp.device_id, inp.input_seq, status.clone());
                 return send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_ok();
             }
-            let mut queue = self.slot.board_actions_lock();
-            if queue.len() >= MAX_INBOUND_BOARD_ACTIONS {
-                drop(queue);
+            if self.slot.board_actions_lock().len() >= MAX_INBOUND_BOARD_ACTIONS {
                 let status = InputStatus {
                     device_id: inp.device_id.clone(),
                     input_seq: inp.input_seq,
@@ -473,14 +480,15 @@ impl SessionCtx<'_> {
             let expires_at_ms = inp
                 .created_at_ms
                 .saturating_add(u64::from(effective_client_input_ttl_ms(&inp)));
+            let mut action = action.clone();
+            let folder_notice = workspace_folder::prepare(&mut action);
             let item = SyncInboundBoardAction {
                 device_id: inp.device_id,
                 input_seq: inp.input_seq,
-                action: action.clone(),
+                action,
             };
-            queue.push_back((item, expires_at_ms));
-            drop(queue);
-            self.rt.in_flight_board_actions.insert(key);
+            self.slot.board_actions_lock().push_back((item, expires_at_ms));
+            self.rt.in_flight_board_actions.insert(key, folder_notice);
             return true;
         }
         let cat = self.slot.catalog_lock().clone();

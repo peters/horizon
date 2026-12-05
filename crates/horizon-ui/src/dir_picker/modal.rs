@@ -100,7 +100,7 @@ impl PickerModalState {
             results,
             &mut render_row,
             |ui| {
-                if render_footer(ui, config.footer_action_label) {
+                if render_footer(ui, config.footer_action_label, !results.is_empty()) {
                     PickerModalAction::FooterAction
                 } else {
                     PickerModalAction::None
@@ -347,12 +347,14 @@ fn render_empty_state(ui: &mut egui::Ui, empty_state: &PickerEmptyState<'_>, res
     });
 }
 
-fn render_footer(ui: &mut egui::Ui, footer_action_label: Option<&str>) -> bool {
+fn render_footer(ui: &mut egui::Ui, footer_action_label: Option<&str>, has_results: bool) -> bool {
     let mut footer_action = false;
     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
         ui.horizontal(|ui| {
             keyboard_hint(ui, "enter", "select");
-            keyboard_hint(ui, "tab", "complete");
+            if has_results {
+                keyboard_hint(ui, "tab", "complete");
+            }
             keyboard_hint(ui, "esc", "cancel");
             if let Some(label) = footer_action_label {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
