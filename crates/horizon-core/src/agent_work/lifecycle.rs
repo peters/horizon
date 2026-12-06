@@ -734,8 +734,9 @@ impl WorkIntegration {
     }
 
     /// Adds the plugin to the shell command line of the launch. The Pi
-    /// extension goes directly after the program, so that it comes before the
-    /// first message that the panel can pass as the last argument.
+    /// extension goes directly after the program, also after the `exec
+    /// '<path>'` form of an owned command, so that it comes before the first
+    /// message that the panel can pass as the last argument.
     fn add_to(self, command: &mut String, plugin: &str) {
         match self {
             Self::ClaudePlugin => {
@@ -745,11 +746,33 @@ impl WorkIntegration {
             Self::PiExtension => {
                 let extension = Path::new(plugin).join(PI_EXTENSION_FILE);
                 let flag = format!(" -e {}", quote_argument(&extension.to_string_lossy()));
-                let program_end = command.find(' ').unwrap_or(command.len());
-                command.insert_str(program_end, &flag);
+                command.insert_str(program_word_end(command), &flag);
             }
         }
     }
+}
+
+/// The byte index after the program word of a shell command line: a plain
+/// word, or the single-quoted path that `quote_argument` writes after `exec `.
+fn program_word_end(command: &str) -> usize {
+    let start = if command.starts_with("exec '") {
+        "exec ".len()
+    } else {
+        0
+    };
+    let rest = &command[start..];
+    if !rest.starts_with('\'') {
+        return rest.find(' ').map_or(command.len(), |end| start + end);
+    }
+    let mut search = 1;
+    while let Some(close) = rest[search..].find('\'').map(|offset| search + offset) {
+        if rest[close..].starts_with("'\\''") {
+            search = close + "'\\''".len();
+        } else {
+            return start + close + 1;
+        }
+    }
+    command.len()
 }
 
 impl WorkOwner {
@@ -1028,6 +1051,15 @@ mod tests {
         let mut bare = "pi".to_owned();
         integration.add_to(&mut bare, "/p");
         assert_eq!(bare, "pi -e '/p/pi/horizon-work.ts'");
+        let mut owned = format!("exec {} --session abc", quote_argument("/opt/my pi's/pi"));
+        integration.add_to(&mut owned, "/p");
+        assert_eq!(
+            owned,
+            "exec '/opt/my pi'\\''s/pi' -e '/p/pi/horizon-work.ts' --session abc"
+        );
+        let mut owned_bare = "exec '/bin/pi'".to_owned();
+        integration.add_to(&mut owned_bare, "/p");
+        assert_eq!(owned_bare, "exec '/bin/pi' -e '/p/pi/horizon-work.ts'");
 
         let mut claude = "claude".to_owned();
         WorkIntegration::of(PanelKind::Claude)
