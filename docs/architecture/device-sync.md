@@ -355,13 +355,29 @@ sanitization clamps values further in the future than
 `MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS` (`300_000` ms) to `0`, away devices must
 never compute billing from them, and older peers ignore fields `10` and `11`.
 
+### 15. Home folder listing for away devices
+
+An away device with the **Full access** role can list one level of subfolders
+under a home node's home folder through `FolderListRequest` (field `60`) and
+`FolderListReply` (field `61`), gated by the `folder-list-v1` capability
+(`SYNC-88`, `SYNC-89`). The hub relays requests in RAM only from connected
+**Full access** away devices to connected nodes that advertise `folder-list-v1`,
+refuses **View & approve** devices with `RoleDenied`, and enforces one in-flight
+request per device, a rate limit, and a timeout to `Unavailable`. The home node
+runs each listing on a worker thread off the UI thread and off the publisher
+loop with a time limit, confines canonicalized paths and symbolic links to the
+Horizon user's home folder, returns sorted directory names only (up to 500
+entries with `.git` detection and opt-in hidden folders), and includes up to 12
+deduplicated existing `recent` project folders inside the home folder on the
+first empty-path request.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
   status `Pass` in [the sync contract](sync-contract.md).
 - Trust boundaries stay documented and routed in `docs/review/trust-boundaries/`
   (`sync-protocol.md`, `sync-hub.md`, `sync-publisher.md`,
-  `sync-subscriber.md`, `sync-device.md`).
+  `sync-subscriber.md`, `sync-device.md`, `sync-folder-list.md`).
 - Horizon does not move a home to another computer. The recovery of a home on
   a rented VM is in [the home recovery ADR](home-recovery.md).
 - Automated tests alone are not sufficient when transport, discovery, terminal

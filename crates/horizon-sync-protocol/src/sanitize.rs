@@ -13,6 +13,7 @@ use crate::device::{
     sanitize_device_action, sanitize_device_frame, sanitize_device_frame_ack, sanitize_device_panel_meta,
     sanitize_device_watch, sanitize_device_watch_demand,
 };
+use crate::folder_list::{sanitize_folder_list_reply, sanitize_folder_list_request};
 use crate::osc8;
 use crate::panel_file::{sanitize_panel_file_chunk, sanitize_panel_file_chunk_ack, sanitize_panel_file_request};
 use crate::{
@@ -301,6 +302,8 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
         EnvelopePayload::DeviceWatchDemand(m) => EnvelopePayload::DeviceWatchDemand(sanitize_device_watch_demand(m)?),
         EnvelopePayload::DeviceFrame(m) => EnvelopePayload::DeviceFrame(sanitize_device_frame(m)?),
         EnvelopePayload::DeviceFrameAck(m) => EnvelopePayload::DeviceFrameAck(sanitize_device_frame_ack(m)?),
+        EnvelopePayload::FolderListRequest(m) => EnvelopePayload::FolderListRequest(sanitize_folder_list_request(m)?),
+        EnvelopePayload::FolderListReply(m) => EnvelopePayload::FolderListReply(sanitize_folder_list_reply(m)?),
     };
     Ok(SyncEnvelope { payload: Some(clean) })
 }

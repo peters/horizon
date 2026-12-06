@@ -18,6 +18,7 @@ mod board_action_rules;
 mod brief;
 mod browser;
 mod device;
+mod folder_list;
 mod input_modes;
 pub mod osc8;
 mod outbox;
@@ -43,6 +44,7 @@ pub use self::board_action_rules::*;
 pub use self::brief::*;
 pub use self::browser::*;
 pub use self::device::*;
+pub use self::folder_list::*;
 pub use self::input_modes::*;
 pub use self::outbox::*;
 pub use self::pairing_code::*;
@@ -62,6 +64,7 @@ pub const CAPABILITY_BOARD_ACTIONS_V1: &str = "board-actions-v1";
 pub const CAPABILITY_BROWSER_FRAMES_V1: &str = "browser-frames-v1";
 pub const CAPABILITY_BROWSER_HOST_REF_V1: &str = "browser-host-ref-v1";
 pub const CAPABILITY_DEVICE_FRAMES_V1: &str = "device-frames-v1";
+pub const CAPABILITY_FOLDER_LIST_V1: &str = "folder-list-v1";
 /// A subscriber can query an acknowledged sequence in the same store with an `InputStatus` without outcome or detail.
 pub const CAPABILITY_INPUT_STATUS_RECONCILE_V1: &str = "input-status-reconcile-v1";
 /// The store has pruned this sequence. Only a negotiated reconciliation reply uses this detail.

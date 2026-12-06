@@ -3,11 +3,12 @@ mod workspace_folder;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::net::TcpStream;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    Attention, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputOutcome, InputStatus,
-    MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES,
+    Attention, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, FolderListRequest, InputOutcome,
+    InputStatus, MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES,
     MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary,
     NodePublish, PanelFileChunk, PanelFileChunkAck, PanelFileRequest, PanelKind, PanelSummary, PanelSyncCursor,
     PendingRestart, Ping, Pong, PromptDecision, Welcome, WorkspaceSummary, clamp_machine_timestamp_ms,
@@ -19,6 +20,7 @@ use tungstenite::{Error as WsErr, Message, WebSocket};
 use super::agent_models::AgentModelCache;
 use super::browser::BrowserFrameExporter;
 use super::device::{DeviceFrameExporter, dispatch_device_action};
+use super::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, FolderListNodeService};
 use super::panel_file::PanelFileNodeService;
 use super::{
     MAX_INBOUND_BOARD_ACTIONS, PublisherSlot, SyncActivePrompt, SyncInboundBoardAction, SyncNodeCatalog,
@@ -66,6 +68,7 @@ struct PublisherRuntime {
     browser_exporter: BrowserFrameExporter,
     device_exporter: DeviceFrameExporter,
     panel_files: PanelFileNodeService,
+    folder_lists: FolderListNodeService,
     hub_epochs: HashMap<String, u64>,
     recent_inputs: VecDeque<(String, u64, InputStatus)>,
     in_flight_board_actions: HashMap<(String, u64), Option<&'static str>>,
@@ -78,6 +81,7 @@ impl PublisherRuntime {
         self.browser_exporter.reset();
         self.device_exporter.reset();
         self.panel_files.clear();
+        self.folder_lists.clear();
         if store_changed {
             (self.catalog_rev, self.hub_epochs, self.recent_inputs) = (None, HashMap::new(), VecDeque::new());
             self.in_flight_board_actions.clear();
@@ -189,6 +193,9 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &PublisherSl
     if let Some(policy) = &cfg.panel_file_policy {
         rt.panel_files = PanelFileNodeService::new(policy.clone());
     }
+    if let Some(home_dir) = &cfg.folder_list_home_dir {
+        rt.folder_lists = FolderListNodeService::new(Some(home_dir.clone()), DEFAULT_FOLDER_LIST_NODE_TIMEOUT);
+    }
 
     while !slot.is_stopped() {
         let known = rt.store_id.clone().unwrap_or_default();
@@ -259,6 +266,9 @@ fn run_session(ws: &mut Ws, cfg: &SyncPublisherConfig, slot: &PublisherSlot, rt:
             return;
         }
         ctx.rt.panel_files.sweep_expired(Instant::now());
+        if !ctx.flush_folder_list_replies() {
+            return;
+        }
         if !ctx.flush_board_action_results() {
             return;
         }
@@ -411,6 +421,7 @@ impl SessionCtx<'_> {
                         Some(EnvelopePayload::PanelFilePreview(req)) => self.handle_panel_file_request(&req, true),
                         Some(EnvelopePayload::PanelFileUpload(chunk)) => self.handle_panel_upload(&chunk),
                         Some(EnvelopePayload::PanelFileChunkAck(ack)) => self.handle_panel_file_chunk_ack(&ack),
+                        Some(EnvelopePayload::FolderListRequest(req)) => self.handle_folder_list_request(req),
                         Some(EnvelopePayload::Error(err)) => {
                             let is_mismatch = err.code == "identity_mismatch";
                             self.slot.set_error(Some(format!("{}: {}", err.code, err.message)));
@@ -577,6 +588,48 @@ impl SessionCtx<'_> {
         }
         if let Some(chunk) = self.rt.panel_files.handle_ack(ack) {
             return send_payload(self.ws, EnvelopePayload::PanelFileChunk(chunk)).is_ok();
+        }
+        true
+    }
+
+    fn handle_folder_list_request(&mut self, req: FolderListRequest) -> bool {
+        if req.node_id != self.cfg.node_id {
+            return true;
+        }
+        let recent_candidates = if req.path.is_empty() {
+            self.collect_recent_folder_candidates()
+        } else {
+            Vec::new()
+        };
+        if let Some(immediate) = self.rt.folder_lists.submit(req, recent_candidates) {
+            return send_payload(self.ws, EnvelopePayload::FolderListReply(immediate)).is_ok();
+        }
+        true
+    }
+
+    fn collect_recent_folder_candidates(&self) -> Vec<PathBuf> {
+        let Some(cat) = self.slot.catalog_lock().clone() else {
+            return Vec::new();
+        };
+        let mut candidates = Vec::new();
+        for ws in cat.workspaces.iter().rev() {
+            if !ws.cwd.is_empty() {
+                candidates.push(PathBuf::from(&ws.cwd));
+            }
+        }
+        for panel in cat.panels.iter().rev() {
+            if let Some(dir) = &panel.file_working_dir {
+                candidates.push(dir.clone());
+            }
+        }
+        candidates
+    }
+
+    fn flush_folder_list_replies(&mut self) -> bool {
+        for reply in self.rt.folder_lists.take_ready(Instant::now()) {
+            if send_payload(self.ws, EnvelopePayload::FolderListReply(reply)).is_err() {
+                return false;
+            }
         }
         true
     }

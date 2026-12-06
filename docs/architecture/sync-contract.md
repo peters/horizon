@@ -69,6 +69,7 @@ The automated checks for `SYNC-85` use the candidate based on `790611d785`.
 | `AWAY-*` | A task of [the Device Sync away screens procedure](../testing/procedures/sync-away-screens.md). |
 | `SETUP-nn` | A task of [the Device Sync guided setup procedure](../testing/procedures/device-sync-setup.md). |
 | `PFILE-nn` | A task of [the panel file fetch procedure](../testing/procedures/sync-panel-file-fetch.md). |
+| `FLIST-nn` | A task of [the folder listing procedure](../testing/procedures/sync-folder-list.md). |
 | `SYNC-UI-nn` | A task of [the Sync v2 UI procedure](../testing/procedures/sync-ui-v2.md). |
 | `QUAL-nn` | A task of [the Sync v2 qualification procedure](../testing/procedures/sync-v2-qualification.md). |
 | `BRIEF-nn` | A task of [the agent brief procedure](../testing/procedures/sync-agent-brief.md). |
@@ -241,6 +242,13 @@ The check for SYNC-77 uses the candidate based on `b8adb0754`.
 | ID | Requirement | Check | Status |
 |---|---|---|---|
 | SYNC-87 | A home publishes `MachineSummary.started_at_ms` (field `10`, from `machines.json` `started_at_millis`, `0` when unknown) and `MachineSummary.last_agent_activity_ms` (field `11`, newest real agent activity on that machine, `0` when unknown). A first agent observation does not count as activity, and per-machine activity survives after an agent exits. The home republishes when either value changes without per-second floods. Protocol validation clamps values further in the future than `MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS` (`300_000` ms) to `0`. Away devices treat both fields as display hints and never compute billing from them. Older peers ignore both fields. | [`MACH-ACT-01`..`MACH-ACT-04`](../testing/procedures/sync-machine-activity.md), `machine_summary_activity_timestamps_roundtrip_clamp_future_and_old_peer_compat`, `hub_relays_machine_activity_timestamps_and_clamps_future_values`, `publisher_republishes_machine_activity_timestamps_when_changed`, `home_collect_sync_machines_tracks_start_time_and_real_agent_activity_without_flooding` | Pass |
+
+### Folder listing
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| SYNC-88 | The hub advertises `folder-list-v1` and relays `FolderListRequest` only from a connected away device with the **Full access** role to a connected node that advertised `folder-list-v1`. It refuses **View & approve** devices with `RoleDenied`, rejects node sessions, enforces one in-flight request per device, a rate limit, and a timeout to `Unavailable`, routes each `FolderListReply` only to the asking device in RAM, and drops unknown replies. | [`FLIST-01`, `FLIST-02`](../testing/procedures/sync-folder-list.md), `sync_folder_list_messages_and_capability_round_trip`, `sync_folder_list_validation_rejects_malformed_requests`, `sync_folder_list_validation_rejects_malformed_replies`, `sync_folder_list_hub_routes_only_to_asker_and_drops_unknown_replies`, `sync_folder_list_hub_refuses_view_and_approve_and_node_sessions`, `sync_folder_list_hub_enforces_capability_inflight_rate_and_timeout`, `sync_folder_list_queued_request_expires_with_its_route` | Pass |
+| SYNC-89 | A home node lists one level of one directory off the UI thread and off the publisher loop with a time limit, returning directory names only (sorted case-insensitively, up to 500 entries with `truncated`, skipping names over 255 bytes or invalid UTF-8, marking `.git` folders, hiding dot folders unless asked), confining canonicalized paths and symbolic links to the user home folder, and populating up to 12 deduplicated existing `recent` folders inside the home folder on empty-path requests only. | [`FLIST-03`](../testing/procedures/sync-folder-list.md), `sync_folder_list_lists_only_directories_sorted_with_hidden_and_git_flags`, `sync_folder_list_truncates_at_500_sorted_entries`, `sync_folder_list_enforces_home_confinement_and_symlink_rules`, `sync_folder_list_reports_not_found_and_not_a_directory`, `sync_folder_list_recent_is_bounded_deduped_inside_home_and_only_on_empty_path`, `sync_folder_list_worker_service_runs_off_thread_and_returns_reply` | Pass |
 
 ## Out of scope
 

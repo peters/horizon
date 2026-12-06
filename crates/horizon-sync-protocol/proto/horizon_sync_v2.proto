@@ -68,6 +68,18 @@ enum PanelFileOutcome {
   PANEL_FILE_OUTCOME_DISABLED = 6;
 }
 
+// Delivery outcome carried on `FolderListReply`.
+enum FolderListOutcome {
+  FOLDER_LIST_OUTCOME_UNSPECIFIED = 0;
+  FOLDER_LIST_OUTCOME_OK = 1;
+  FOLDER_LIST_OUTCOME_NOT_FOUND = 2;
+  FOLDER_LIST_OUTCOME_NOT_A_DIRECTORY = 3;
+  FOLDER_LIST_OUTCOME_DENIED = 4;
+  FOLDER_LIST_OUTCOME_ROLE_DENIED = 5;
+  FOLDER_LIST_OUTCOME_INVALID = 6;
+  FOLDER_LIST_OUTCOME_UNAVAILABLE = 7;
+}
+
 // Initial peer handshake frame sent after an authenticated WebSocket upgrade.
 message Hello {
   uint32 protocol_version = 1;
@@ -768,6 +780,33 @@ message PanelFileUploadReply {
   string saved_path = 6;
 }
 
+// Away-device request to list the subfolders of one folder of a home node.
+message FolderListRequest {
+  string node_id = 1;
+  uint64 request_id = 2;
+  string path = 3;
+  bool show_hidden = 4;
+}
+
+// One direct subfolder returned in a `FolderListReply`.
+message FolderEntry {
+  string name = 1;
+  bool is_git_repo = 2;
+}
+
+// Home-node or hub reply to a `FolderListRequest`.
+message FolderListReply {
+  string node_id = 1;
+  uint64 request_id = 2;
+  FolderListOutcome outcome = 3;
+  string path = 4;
+  string parent = 5;
+  repeated FolderEntry entries = 6;
+  bool truncated = 7;
+  repeated string recent = 8;
+  string home = 9;
+}
+
 // Top-level binary WebSocket frame envelope for Horizon Sync v2.
 message SyncEnvelope {
   oneof payload {
@@ -806,5 +845,8 @@ message SyncEnvelope {
     DeviceWatchDemand device_watch_demand = 51;
     DeviceFrame device_frame = 52;
     DeviceFrameAck device_frame_ack = 53;
+
+    FolderListRequest folder_list_request = 60;
+    FolderListReply folder_list_reply = 61;
   }
 }
