@@ -520,6 +520,15 @@ and the panel ID are untrusted.
   draws these strings only as plain egui text and never passes them to a shell
   or child command.
 
+## Pending restart of a home
+
+An away device reads `NodeSummary.pending_restart` from the board summary
+(`crates/horizon-ui/src/app/sync/pending_restart.rs`). The value is untrusted
+display text that protocol validation already bounds. The device shows it only
+for an online node that is not this device, in the Device Sync chip and window,
+and it never acts on it. A wrong deadline changes only the text, and the chip
+redraws once a second only while a value is present.
+
 ## What the guarantees do not cover
 
 - **TLS encryption requires an external tunnel or reverse proxy.**

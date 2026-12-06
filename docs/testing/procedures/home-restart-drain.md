@@ -1,6 +1,6 @@
 ---
 procedure: home-restart-drain
-feature: Planned restart of a Horizon home with a drain (SYNC-72, SYNC-76)
+feature: Planned restart of a Horizon home with a drain (SYNC-72, SYNC-76, SYNC-81)
 platforms: [linux, macos]
 cost: rents compute
 destructive: no
@@ -21,6 +21,8 @@ Prove these results:
 3. A real Claude Code agent in a panel of the home gets the notice text one
    time, at its next tool call or prompt.
 4. A working agent holds the restart until the deadline.
+5. An away device shows the pending restart of its home, and clears it after
+   a cancel and after the restart.
 
 ## 2. Applicability
 
@@ -214,15 +216,65 @@ Prove these results:
    About 30 seconds after the request, the home restarts while the agent still
    works, and the status prints `No restart is pending.`
 
+### 6.5 DRAIN-07 — An away device shows the pending restart
+
+Do this task on [the isolated desktop fixture](../../../scripts/device-smoke/README.md#isolated-desktop-fixture).
+Use generic names only, because this task gives the PR GIF.
+
+1. Start a home with `--no-service` in the fixture, as
+   [the away screens procedure](sync-away-screens.md) tells, with the display
+   name `studio` and one shell panel.
+
+2. Start a desktop window in the fixture with a different private
+   `HORIZON_HOME`, and pair it with the home as an away device with
+   **Full access**. Show the board of the home in the window.
+
+   Result: The Device Sync chip shows `studio` and the latency in milliseconds.
+
+3. On the home, ask for a restart:
+
+   ```bash
+   horizon home restart --drain 3m --reason "deploy"
+   ```
+
+   Result: In 2 seconds or less, the chip shows `Restarts in 3 min` with a
+   yellow dot. The text counts down.
+
+4. Click the chip.
+
+   Result: The Device Sync window shows a yellow banner:
+   `studio restarts in 3 min (deploy), or earlier when no agent works.`
+
+5. Click **Local** in the window.
+
+   Result: The chip shows `Local` and `studio`. The banner stays in the Device
+   Sync window.
+
+6. Show the board of the home again, then cancel the restart on the home:
+
+   ```bash
+   horizon home restart --cancel
+   ```
+
+   Result: The chip shows the latency again, and the banner goes away.
+
+7. Ask for a restart with `--drain 1m` while no agent works.
+
+   Result: The chip shows `Restarts in 1 min`. About 5 seconds later the home
+   restarts. The chip shows the home as offline for a short time, then the
+   latency again, without `Restarts`.
+
 ## 7. Pass criteria
 
 - DRAIN-01, DRAIN-02 and DRAIN-04 give the results above for `SYNC-72`.
 - DRAIN-03 gives the results above for `SYNC-76`.
+- DRAIN-07 gives the results above for `SYNC-81`.
 - The automated tests of `SYNC-72` and `SYNC-76` pass:
 
   ```bash
   cargo nextest run -p horizon-core restart_drain
-  cargo nextest run -p horizon-ui -- restart_drain home_cli agent_work_hook
+  cargo nextest run -p horizon-ui -- restart_drain home_cli agent_work_hook pending_restart
+  cargo nextest run -p horizon-sync-protocol -p horizon-hub -- pending_restart
   cargo test --locked -p horizon-ui --test home_cli
   ```
 

@@ -231,6 +231,10 @@ Notes:
   It restarts in place: the process ID stays, so a `systemd --user` unit or a
   `LaunchAgent` keeps it, and a new build at the same path starts. A drain
   can be at most `24h`. A new request replaces the pending one.
+- Away devices that show the board of the home see the pending restart:
+  `Restarts in N min` in the Device Sync chip, and the deadline and reason in
+  the Device Sync window. It clears when the home restarts or the request is
+  cancelled. An older hub or away device does not show it.
 - The command works only for a home that `horizon home run` hosts (the user
   service or `--no-service`). A desktop window that is a home has no control
   socket and does not restart.

@@ -323,6 +323,12 @@ code candidate on the home listeners is untrusted input.
   so a stopped home leaves no notice for its agents. The command does not prove who asked for the
   restart beyond the owner of the socket, and the reason reaches the agents of
   the home as text.
+- While the drain waits, the home publishes the deadline and the reason in
+  `NodePublish.pending_restart`. The hub sanitizes the value with
+  `sanitize_pending_restart`, stores it as an encoded blob in the
+  `pending_restart` column of the node row, and replaces it on each publish of
+  that node, so a publish without the field clears it. The column is added by
+  the schema migration, and an older database gets it on the first start.
 
 ## Panel file transfer
 

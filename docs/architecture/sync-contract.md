@@ -56,7 +56,8 @@ The checks for `SYNC-69` and `SYNC-70` use the candidate based on `ea012835f`.
 The checks for `SYNC-72` use the candidate `805d211a6` and the review fix
 `46c56bba3` of #2240 (merged as `765e82dd8`). `DRAIN-04` used a real Codex
 agent. `SYNC-76` needs a real Claude Code agent and is not run yet.
-The check for `SYNC-78` uses the candidate based on `8dc64a40d`.
+The check for `SYNC-78` uses the candidate based on `8dc64a40d`. `SYNC-81`
+stays Not tested until `DRAIN-07` runs on an isolated desktop.
 
 ## Check values
 
@@ -227,6 +228,7 @@ The check for SYNC-77 uses the candidate based on `b8adb0754`.
 |---|---|---|---|
 | SYNC-72 | `horizon home restart --drain <duration>` writes a private restart notice and starts a drain. The home restarts in place, with the same process ID, when no agent panel works for 5 seconds or when the deadline passes. `--cancel` removes the notice, `--status` shows the deadline, the reason and the working agent panels, and a start or a stop of the home removes the notice. | [`DRAIN-01`, `DRAIN-02`, `DRAIN-04`](../testing/procedures/home-restart-drain.md), `drain_restarts_after_the_settle_time_or_at_the_deadline`, `control_socket_starts_reports_and_cancels_a_drain`, `restart_drain_waits_for_a_working_agent_until_the_deadline_and_stops_the_loop`, `horizon_home_restart_drains_reports_cancels_and_restarts_the_daemon_in_place` | Pass |
 | SYNC-76 | Each Claude Code agent session of a home gets the text of a pending restart notice one time, at its next tool result or prompt. A notice that is not private gives no text. | [`DRAIN-03`](../testing/procedures/home-restart-drain.md), [`NOTICE-01`, `NOTICE-02`](../testing/procedures/restart-notice-hook.md), `store_round_trips_a_private_notice_and_delivers_once_per_session`, `store_refuses_unsafe_or_broken_notices`, `restart_notice_reaches_each_session_once_at_a_tool_result_or_prompt` | Not tested |
+| SYNC-81 | While a planned restart of a home is pending, the home publishes its deadline and its reason in `NodePublish.pending_restart`, and the next publish after the restart starts or after a cancel leaves the field out. The hub keeps the value in the row of the node and sends it in `NodeSummary.pending_restart`. Protocol validation drops a value without a deadline and makes the reason one line of at most 200 characters. An away device that shows the board of an online home shows `Restarts in N min` in its Device Sync chip and the deadline and the reason in its Device Sync window. A reader without the field ignores it. | [`DRAIN-07`](../testing/procedures/home-restart-drain.md), `pending_restart_is_bounded_and_dropped_without_a_deadline`, `hub_relays_the_pending_restart_of_a_node_and_clears_it_on_the_next_publish`, `texts_name_the_time_left_and_the_reason`, `a_pending_restart_replaces_the_reading_on_the_home_board_only`, `the_catalog_names_the_pending_restart_until_it_ends`, `an_away_device_shows_the_pending_restart_of_its_online_home` | Not tested |
 
 ## Out of scope
 

@@ -277,6 +277,14 @@ shared logic is in `crates/horizon-core/src/restart_drain.rs`.
   home, and a new build at the same path starts. Each start of a home removes
   an earlier notice, and a stop of the home during a drain removes the notice
   too, so no agent gets it when no restart comes.
+- While the drain waits, the home publishes the deadline and the reason in
+  `NodePublish.pending_restart`. The hub keeps them in the row of the node and
+  sends them in `NodeSummary.pending_restart`. An away device that shows the
+  board of that home, while the home is online, shows `Restarts in N min` in
+  its Device Sync chip and the full sentence in its Device Sync window. The
+  first publish after the restart or a cancel leaves the field out, so the
+  away device clears it (`SYNC-81`). An older hub or away device ignores the
+  field.
 - A desktop window that is a home has no control socket, so the command does
   not reach it (`SYNC-72`).
 

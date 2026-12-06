@@ -79,6 +79,8 @@ pub(in crate::app::sync) struct SyncChipInput<'a> {
     pub active_home_name: Option<&'a str>,
     /// The newest hub heartbeat, on an away device with a live subscription.
     pub latency: Option<HubLatencyEvent>,
+    /// The status of a pending planned restart of the home, such as `Restarts in 3 min`.
+    pub restart: Option<&'a str>,
 }
 
 #[must_use]
@@ -141,7 +143,14 @@ pub(in crate::app::sync) fn sync_chip(input: SyncChipInput<'_>) -> SyncChip {
         SyncControlState::ConnectedHome { home_name } => SyncChip {
             glyph: ChipGlyph::Server,
             title: home_name.clone(),
-            status: Some(connected_status(input.latency)),
+            status: Some(input.restart.map_or_else(
+                || connected_status(input.latency),
+                |text| ChipStatus {
+                    mark: ChipMark::Dot(SyncVisualState::Connecting),
+                    text: text.to_owned(),
+                    tone: ChipTone::Warn,
+                },
+            )),
             chevron: true,
         },
         SyncControlState::HomeOffline { home_name } if input.local_board => SyncChip {
@@ -397,6 +406,7 @@ mod tests {
             local_board,
             active_home_name: Some("cloud-node"),
             latency,
+            restart: None,
         })
     }
 
@@ -404,6 +414,35 @@ mod tests {
         SyncControlState::ConnectedHome {
             home_name: "cloud-node".into(),
         }
+    }
+
+    #[test]
+    fn a_pending_restart_replaces_the_reading_on_the_home_board_only() {
+        let state = connected();
+        let input = |local_board| SyncChipInput {
+            state: &state,
+            local_board,
+            active_home_name: Some("cloud-node"),
+            latency: Some(HubLatencyEvent::Reply(Duration::from_millis(12))),
+            restart: Some("Restarts in 3 min"),
+        };
+        let home = sync_chip(input(false));
+        assert_eq!(home.title, "cloud-node");
+        let status = home.status.expect("status");
+        assert_eq!(
+            (status.text.as_str(), status.tone, status.mark),
+            (
+                "Restarts in 3 min",
+                ChipTone::Warn,
+                ChipMark::Dot(SyncVisualState::Connecting)
+            )
+        );
+        let local = sync_chip(input(true));
+        assert_eq!(
+            local.status.expect("status").text,
+            "cloud-node",
+            "the local board keeps the home name"
+        );
     }
 
     #[test]
@@ -454,6 +493,7 @@ mod tests {
             local_board: true,
             active_home_name: None,
             latency: None,
+            restart: None,
         });
         assert_eq!(first_pairing.title, "Sync");
 
@@ -513,6 +553,7 @@ mod tests {
             local_board: false,
             active_home_name: None,
             latency: None,
+            restart: None,
         });
         assert_eq!((unnamed.glyph, unnamed.title.as_str()), (ChipGlyph::Sync, "Sync"));
         assert_eq!(chip(&SyncControlState::RemovedDevice, false, None).title, "Sync");

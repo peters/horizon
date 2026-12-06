@@ -246,6 +246,16 @@ whitespace to single spaces, trims ends, and caps each value at
 (cutting on a word boundary and adding `…` when truncated). Older peers ignore
 fields `29` to `31` and decode missing fields as empty strings.
 
+## Pending restart of a home
+
+`NodePublish.pending_restart` and `NodeSummary.pending_restart` carry the
+deadline and the reason of a planned restart. `sanitize_pending_restart` drops
+a value with a zero deadline and passes the reason through `sanitize_label`
+with `MAX_RESTART_REASON_CHARS` (`200`), so it is one line without control
+characters. The hub sanitizes the value again before it stores it. These
+fields are display text only: an away device never acts on them, and a wrong
+deadline only changes the text that it shows.
+
 ## Panel file transfer
 
 The capability `panel-file-transfer-v1` adds an upload chunk, its reply and a panel folder preview request. Each message identifies one node, panel and request. The decoder bounds each chunk at 256 KiB. The home verifies the total length, the sequence and the media signature. A successful final upload reply carries the saved path. Error replies carry an outcome and an empty path.

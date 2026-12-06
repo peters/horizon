@@ -130,20 +130,16 @@ pub(super) fn show_connected_away_popover(app: &mut HorizonApp, ctx: &Context) {
     let mut reopen_all = false;
     let mut retry_connect = false;
     let now_ms = now_unix_ms();
+    let home_restart = app.away_home_restart();
 
     show_guided_popover_frame(ctx, |ui| {
         render_guided_header(app, ui, pill_text, pill_state);
         scroll_popover_body(ui, |ui| {
-            if let (Some(err), Some(act)) = (raw_err.as_deref(), active_snap.as_ref())
-                && !online
-                && !busy
-            {
-                let message = if matches!(failure, Some(SyncConnectionFailure::Unreachable)) {
-                    format!("Cannot reach {}.", act.name)
-                } else {
-                    friendly_away_error(err, &act.name, false)
-                };
+            if let Some(message) = away_error_message(raw_err.as_deref(), active_snap.as_ref(), failure.as_ref()) {
                 render_away_error_banner(ui, &message, !is_auth_failure, &mut retry_connect);
+            }
+            if let Some(restart) = &home_restart {
+                render_restart_banner(ui, &restart.banner_text(now_ms));
             }
             let list = BoardList {
                 homes: &homes,
@@ -261,6 +257,20 @@ fn home_card_status(
     }
 }
 
+/// The error of the connection to the active home, when it is down and no attempt runs.
+fn away_error_message(
+    raw_err: Option<&str>,
+    active: Option<&ActiveHomeSnapshot>,
+    failure: Option<&SyncConnectionFailure>,
+) -> Option<String> {
+    let (err, act) = raw_err.zip(active).filter(|(_, act)| !act.online && !act.busy)?;
+    Some(if matches!(failure, Some(SyncConnectionFailure::Unreachable)) {
+        format!("Cannot reach {}.", act.name)
+    } else {
+        friendly_away_error(err, &act.name, false)
+    })
+}
+
 fn render_away_error_banner(ui: &mut Ui, message: &str, show_retry: bool, retry: &mut bool) {
     Frame::new()
         .fill(theme::alpha(theme::PALETTE_RED(), 24))
@@ -279,6 +289,19 @@ fn render_away_error_banner(ui: &mut Ui, message: &str, show_retry: bool, retry:
                     });
                 }
             });
+        });
+}
+
+/// The pending planned restart of the home, in the status-frame recipe of a warning.
+fn render_restart_banner(ui: &mut Ui, message: &str) {
+    Frame::new()
+        .fill(theme::alpha(theme::PALETTE_YELLOW(), 24))
+        .corner_radius(CornerRadius::same(8))
+        .stroke(Stroke::new(1.0, theme::alpha(theme::PALETTE_YELLOW(), 90)))
+        .inner_margin(Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_width(GUIDED_CONTENT_WIDTH - 20.0);
+            ui.add(Label::new(RichText::new(message).size(11.5).color(theme::PALETTE_YELLOW())).wrap());
         });
 }
 

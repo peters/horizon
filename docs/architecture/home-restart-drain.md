@@ -73,6 +73,17 @@ it, so only one start uses it. A list that is older than `WAKE_MAX_AGE`
 (30 minutes) is not used. The start then types `WAKE_PROMPT` into each of
 those panels, so the agents continue their task without a person.
 
+### 5. Away devices see the pending restart
+
+While a notice is pending, the home puts its deadline and reason in the
+`PendingRestart` of its node publish. The field is new and optional, so an
+older hub or away device skips it. Protocol validation drops a value with a
+zero deadline and makes the reason one line of at most `MAX_RESTART_REASON_CHARS`
+(200) characters. The home changes its catalog when the notice ID changes, so a
+new request, a cancel and the restart each make a new publish. An away device
+shows the value only for an online home, so a home that went down for the
+restart shows as offline, not as a restart in the past.
+
 ## Consequences
 
 - `horizon home restart` writes and removes the notice through the control

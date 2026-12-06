@@ -79,3 +79,46 @@ impl HorizonApp {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use horizon_core::restart_drain::{RestartDrain, RestartNotice};
+
+    use crate::app::headless::HeadlessStopHandle;
+    use crate::app::test_support::test_app;
+
+    #[test]
+    fn the_catalog_names_the_pending_restart_until_it_ends() {
+        let ctx = egui::Context::default();
+        let (_tmp, mut app) = test_app();
+        let drain = RestartDrain::new();
+        app.attach_restart_drain(drain.clone(), HeadlessStopHandle::new());
+        app.poll_restart_drain(&ctx);
+        let catalog = app.next_sync_catalog().expect("first catalog");
+        assert_eq!(catalog.pending_restart, None);
+
+        let now_ms = u64::try_from(horizon_core::current_unix_millis()).unwrap_or(0);
+        let notice = RestartNotice::new(now_ms, Duration::from_secs(600), Some("deploy")).expect("notice");
+        let deadline_ms = notice.deadline_ms;
+        drain.begin(notice).expect("begin");
+        app.poll_restart_drain(&ctx);
+        let pending = app
+            .next_sync_catalog()
+            .expect("a new notice makes a new catalog")
+            .pending_restart
+            .expect("pending restart");
+        assert_eq!((pending.deadline_ms, pending.reason.as_str()), (deadline_ms, "deploy"));
+        app.poll_restart_drain(&ctx);
+        assert!(
+            app.next_sync_catalog().is_none(),
+            "the same notice makes no new catalog"
+        );
+
+        drain.cancel().expect("cancel");
+        app.poll_restart_drain(&ctx);
+        let catalog = app.next_sync_catalog().expect("a cancel makes a new catalog");
+        assert_eq!(catalog.pending_restart, None);
+    }
+}
