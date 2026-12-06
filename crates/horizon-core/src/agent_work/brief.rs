@@ -59,6 +59,12 @@ impl JsonlBriefState {
             result: self.result.clone(),
         }
     }
+
+    fn begin_turn(&mut self) {
+        self.result.clear();
+        self.now.clear();
+        self.last_assistant_text.clear();
+    }
 }
 
 /// Reads at most [`MAX_BRIEF_HEAD_LINES`] lines and [`MAX_BRIEF_HEAD_BYTES`]
@@ -246,8 +252,7 @@ fn apply_claude_user(state: &mut JsonlBriefState, val: &Value) {
     if state.goal.is_empty() && !state.head_scanned {
         state.goal = goal;
     }
-    state.result.clear();
-    state.now.clear();
+    state.begin_turn();
 }
 
 fn apply_claude_assistant(state: &mut JsonlBriefState, val: &Value) {
@@ -263,7 +268,7 @@ fn apply_claude_assistant(state: &mut JsonlBriefState, val: &Value) {
         Some("tool_use") => {
             state.result.clear();
         }
-        Some("stop_sequence" | "refusal") => {
+        Some("stop_sequence" | "refusal" | "max_tokens") => {
             state.now.clear();
         }
         _ => {}
@@ -282,8 +287,7 @@ fn apply_pi_message(state: &mut JsonlBriefState, val: &Value) {
                 if state.goal.is_empty() && !state.head_scanned {
                     state.goal = goal;
                 }
-                state.result.clear();
-                state.now.clear();
+                state.begin_turn();
             }
         }
         Some("assistant") => {
@@ -299,6 +303,9 @@ fn apply_pi_message(state: &mut JsonlBriefState, val: &Value) {
                 }
                 Some("toolUse" | "tool_use") => {
                     state.result.clear();
+                }
+                Some("aborted" | "error" | "length") => {
+                    state.now.clear();
                 }
                 _ => {}
             }
@@ -362,8 +369,7 @@ fn apply_codex_response_item(state: &mut JsonlBriefState, val: &Value) {
                     if state.goal.is_empty() && !state.head_scanned {
                         state.goal = goal;
                     }
-                    state.result.clear();
-                    state.now.clear();
+                    state.begin_turn();
                 }
             }
             Some("assistant") => {
@@ -410,8 +416,7 @@ fn apply_codex_event_msg(state: &mut JsonlBriefState, val: &Value) {
     };
     match payload.get("type").and_then(Value::as_str) {
         Some("task_started") => {
-            state.result.clear();
-            state.now.clear();
+            state.begin_turn();
         }
         Some("task_complete") => {
             let last = payload
@@ -436,8 +441,7 @@ fn apply_codex_event_msg(state: &mut JsonlBriefState, val: &Value) {
                 if state.goal.is_empty() && !state.head_scanned {
                     state.goal = goal;
                 }
-                state.result.clear();
-                state.now.clear();
+                state.begin_turn();
             }
         }
         Some("agent_message") => {
@@ -791,5 +795,164 @@ mod tests {
         assert_eq!(brief.goal, "Fix Codex head goal scanning");
         assert_eq!(brief.now, "");
         assert_eq!(brief.result, "Codex head scan reads past 200 KiB developer lines.");
+    }
+
+    #[test]
+    fn claude_max_tokens_and_pi_non_final_stop_reasons_clear_now_without_setting_result() {
+        let mut claude_file = NamedTempFile::new().expect("claude temp file");
+        let claude_lines = [
+            r#"{"type":"user","message":{"content":"Check stop reasons"}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"/repo/src/lib.rs"}}],"stop_reason":"tool_use"}}"#,
+        ];
+        for line in claude_lines {
+            writeln!(claude_file, "{line}").expect("write claude");
+        }
+        claude_file.flush().expect("flush claude");
+
+        let mut claude_state = JsonlGitScanState::default();
+        let (_, brief) = scan_jsonl_facts_and_brief(claude_file.path(), &mut claude_state).expect("claude scan 1");
+        assert_eq!(brief.now, "Edit lib.rs");
+        assert_eq!(brief.result, "");
+
+        writeln!(
+            claude_file,
+            r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Partial output truncated"}}],"stop_reason":"max_tokens"}}}}"#
+        )
+        .expect("write claude max_tokens");
+        claude_file.flush().expect("flush claude max_tokens");
+
+        let (_, brief) = scan_jsonl_facts_and_brief(claude_file.path(), &mut claude_state).expect("claude scan 2");
+        assert_eq!(brief.goal, "Check stop reasons");
+        assert_eq!(brief.now, "");
+        assert_eq!(brief.result, "");
+
+        let mut pi_file = NamedTempFile::new().expect("pi temp file");
+        writeln!(
+            pi_file,
+            r#"{{"type":"message","message":{{"role":"user","content":[{{"type":"text","text":"Run checks on pi"}}]}}}}"#
+        )
+        .expect("write pi user");
+        pi_file.flush().expect("flush pi user");
+
+        let mut pi_state = JsonlGitScanState::default();
+        for stop_reason in ["aborted", "error", "length"] {
+            writeln!(
+                pi_file,
+                r#"{{"type":"message","message":{{"role":"assistant","content":[{{"type":"toolCall","name":"read","arguments":{{"path":"/repo/src/brief.rs"}}}}],"stopReason":"toolUse"}}}}"#
+            )
+            .expect("write pi toolCall");
+            pi_file.flush().expect("flush pi toolCall");
+
+            let (_, brief) = scan_jsonl_facts_and_brief(pi_file.path(), &mut pi_state).expect("pi tool scan");
+            assert_eq!(brief.now, "read brief.rs");
+            assert_eq!(brief.result, "");
+
+            writeln!(
+                pi_file,
+                r#"{{"type":"message","message":{{"role":"assistant","content":[{{"type":"text","text":"Interrupted reply"}}],"stopReason":"{stop_reason}"}}}}"#
+            )
+            .expect("write pi stop");
+            pi_file.flush().expect("flush pi stop");
+
+            let (_, brief) = scan_jsonl_facts_and_brief(pi_file.path(), &mut pi_state).expect("pi stop scan");
+            assert_eq!(brief.goal, "Run checks on pi");
+            assert_eq!(brief.now, "");
+            assert_eq!(brief.result, "");
+        }
+    }
+
+    #[test]
+    fn new_turn_clears_last_assistant_text_when_turn_ends_without_text() {
+        // Claude: turn 1 ends with text, turn 2 has only tool calls and end_turn with no text.
+        let mut claude_file = NamedTempFile::new().expect("claude temp file");
+        let claude_turn_1 = [
+            r#"{"type":"user","message":{"content":"Run tests"}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"All tests pass."}],"stop_reason":"end_turn"}}"#,
+        ];
+        for line in claude_turn_1 {
+            writeln!(claude_file, "{line}").expect("write claude turn 1");
+        }
+        claude_file.flush().expect("flush claude turn 1");
+
+        let mut claude_state = JsonlGitScanState::default();
+        let (_, brief) = scan_jsonl_facts_and_brief(claude_file.path(), &mut claude_state).expect("claude scan 1");
+        assert_eq!(brief.result, "All tests pass.");
+        assert_eq!(brief.now, "");
+
+        let claude_turn_2 = [
+            r#"{"type":"user","message":{"content":"Format code"}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"cargo fmt"}}],"stop_reason":"tool_use"}}"#,
+            r#"{"type":"assistant","message":{"content":[],"stop_reason":"end_turn"}}"#,
+        ];
+        for line in claude_turn_2 {
+            writeln!(claude_file, "{line}").expect("write claude turn 2");
+        }
+        claude_file.flush().expect("flush claude turn 2");
+
+        let (_, brief) = scan_jsonl_facts_and_brief(claude_file.path(), &mut claude_state).expect("claude scan 2");
+        assert_eq!(brief.now, "");
+        assert_eq!(brief.result, "");
+
+        // Codex: turn 1 ends with text, turn 2 has only tool calls and task_complete with null last_agent_message.
+        let mut codex_file = NamedTempFile::new().expect("codex temp file");
+        let codex_turn_1 = [
+            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Run tests"}]}}"#,
+            r#"{"type":"event_msg","payload":{"type":"task_started","turn_id":"turn-1"}}"#,
+            r#"{"type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"All tests pass."}]}}"#,
+            r#"{"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-1","last_agent_message":"All tests pass."}}"#,
+        ];
+        for line in codex_turn_1 {
+            writeln!(codex_file, "{line}").expect("write codex turn 1");
+        }
+        codex_file.flush().expect("flush codex turn 1");
+
+        let mut codex_state = JsonlGitScanState::default();
+        let (_, brief) = scan_jsonl_facts_and_brief(codex_file.path(), &mut codex_state).expect("codex scan 1");
+        assert_eq!(brief.result, "All tests pass.");
+        assert_eq!(brief.now, "");
+
+        let codex_turn_2 = [
+            r#"{"type":"event_msg","payload":{"type":"task_started","turn_id":"turn-2"}}"#,
+            r#"{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"cargo fmt\"}"}}"#,
+            r#"{"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-2","last_agent_message":null}}"#,
+        ];
+        for line in codex_turn_2 {
+            writeln!(codex_file, "{line}").expect("write codex turn 2");
+        }
+        codex_file.flush().expect("flush codex turn 2");
+
+        let (_, brief) = scan_jsonl_facts_and_brief(codex_file.path(), &mut codex_state).expect("codex scan 2");
+        assert_eq!(brief.now, "");
+        assert_eq!(brief.result, "");
+
+        // Pi: turn 1 ends with text, turn 2 has only tool calls and stop with no text.
+        let mut pi_file = NamedTempFile::new().expect("pi temp file");
+        let pi_turn_1 = [
+            r#"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"Run tests"}]}}"#,
+            r#"{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"All tests pass."}],"stopReason":"stop"}}"#,
+        ];
+        for line in pi_turn_1 {
+            writeln!(pi_file, "{line}").expect("write pi turn 1");
+        }
+        pi_file.flush().expect("flush pi turn 1");
+
+        let mut pi_state = JsonlGitScanState::default();
+        let (_, brief) = scan_jsonl_facts_and_brief(pi_file.path(), &mut pi_state).expect("pi scan 1");
+        assert_eq!(brief.result, "All tests pass.");
+        assert_eq!(brief.now, "");
+
+        let pi_turn_2 = [
+            r#"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"Format code"}]}}"#,
+            r#"{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","name":"bash","arguments":{"command":"cargo fmt"}}],"stopReason":"toolUse"}}"#,
+            r#"{"type":"message","message":{"role":"assistant","content":[],"stopReason":"stop"}}"#,
+        ];
+        for line in pi_turn_2 {
+            writeln!(pi_file, "{line}").expect("write pi turn 2");
+        }
+        pi_file.flush().expect("flush pi turn 2");
+
+        let (_, brief) = scan_jsonl_facts_and_brief(pi_file.path(), &mut pi_state).expect("pi scan 2");
+        assert_eq!(brief.now, "");
+        assert_eq!(brief.result, "");
     }
 }
