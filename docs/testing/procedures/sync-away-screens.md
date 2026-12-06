@@ -94,13 +94,15 @@ home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
    **Pair & Connect**.
 
    Result: The code and address auto-fill cleanly. After pairing completes, the
-   toolbar button switches dynamically to `cloud-node` (`A2`), and reopening the
-   popover shows screen `A3`: the list **Show in this window** with the row of
-   the active home (workspace and panel count, hub latency, selection mark) and
-   the **Local** row, then **Add a home**, **Use this computer as a home**,
-   **Hub latency**, the row of this device, and **Unpair**. The toolbar shows
-   no separate board switch, and the frame-rate reading stands at the left,
-   after the tagline.
+   toolbar button switches to `cloud-node` (`A2`). When you open the popover,
+   screen `A3` shows **SHOW IN THIS WINDOW** and the state pill on the first
+   row, with no `Device Sync` title and no close button. Below it are the row of
+   the active home (workspace and panel count, hub latency, selection mark), the
+   **Local** row, **Add a home**, **Use this computer as a home**, the compact
+   **CONNECTION TO `<HOME>`** section with its sparkline and **2m** / **15m**
+   switch, the row of this device, and **Unpair**. The toolbar shows no separate
+   board switch, and the frame-rate reading stands at the left, after the
+   tagline.
 
 4. Pair a second synthetic home (`office-desktop`) through **Add a home**,
    click the row of each home in `A3`, click the **Local** row and then the row
@@ -118,15 +120,17 @@ home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
    (`A3`), click the row **Dismissed mirrors** to open its list, and click
    **Reopen** (or **Reopen all**).
 
-   Result: `A3` shows the row **Dismissed mirrors** with a count only while at
-   least one mirror is dismissed, the list stays closed until a click on the
-   row, clicking **Reopen** restores the mirror panel live on the home board,
-   and the row hides again once empty.
+   Result: `A3` shows **Dismissed mirrors**, a count pill, **Reopen all**, and a
+   chevron button only while at least one mirror is dismissed. The list stays
+   closed until you click **Dismissed mirrors**, the count pill, or the chevron.
+   Clicking **Reopen** restores the mirror panel live on the home board, and the
+   row hides again once empty.
 
-6. Press `Esc` (and repeat after reopening with **×**).
+6. Press `Esc`, then open the popover again and click outside the popover, then
+   open it again and click the toolbar control.
 
-   Result: Discovery and probe polling stop cleanly and the popover closes with
-   no errors.
+   Result: Each action stops discovery and probe polling cleanly and closes the
+   popover with no errors.
 
 ### 6.3 AWAY-AUTO — Automated multi-home pairing, switching, unpair, and reload suite
 
@@ -188,7 +192,8 @@ home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
 
    Result: The toolbar shows the home name and a round-trip time in milliseconds.
 
-2. Open **Device Sync** and point at a dot on the **Hub latency** graph.
+2. Open the popover and point at a dot on the sparkline under **CONNECTION TO
+   `<HOME>`**.
 
    Result: The tooltip shows the round-trip time and age of that observation.
 

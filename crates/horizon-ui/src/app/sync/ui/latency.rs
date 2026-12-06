@@ -3,7 +3,8 @@
 use std::time::{Duration, Instant};
 
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2,
+    Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Label, Layout, Painter, Pos2, Rect, RichText, Sense,
+    Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2,
 };
 use horizon_core::sync::{HUB_LATENCY_WINDOW, HubLatencyEvent, HubLatencyHistory};
 
@@ -199,9 +200,22 @@ impl Plot {
         );
     }
 
-    fn series(&self, p: &Painter, history: &HubLatencyHistory) -> (u32, u32, u32) {
+    fn series(&self, p: &Painter, history: &HubLatencyHistory, compact: bool) -> (u32, u32, u32) {
         let (mut replies, mut missed, mut outages) = (0, 0, 0);
         let mut previous: Option<(Instant, Pos2)> = None;
+        let fill_alpha = if compact { 36 } else { 24 };
+        let line_width = if compact { 1.5 } else { 1.75 };
+        let dot_radius = if compact { 2.0 } else { 2.25 };
+        let floor = if compact {
+            self.rect.bottom() + 2.0
+        } else {
+            self.rect.bottom()
+        };
+        let missed_y = if compact {
+            self.rect.top() - 1.0
+        } else {
+            self.rect.top() - 7.0
+        };
         for (index, sample) in history.samples().iter().enumerate() {
             if sample.event == HubLatencyEvent::Disconnected {
                 let until = history.samples().get(index + 1).map_or(self.now, |next| next.at);
@@ -220,31 +234,228 @@ impl Plot {
                     if let Some((at, prev)) = previous
                         && sample.at.saturating_duration_since(at) <= history.ping_interval().saturating_mul(2)
                     {
-                        let floor = self.rect.bottom();
                         p.add(Shape::convex_polygon(
                             vec![prev, point, pos2(point.x, floor), pos2(prev.x, floor)],
-                            theme::alpha(theme::ACCENT(), 24),
+                            theme::alpha(theme::ACCENT(), fill_alpha),
                             Stroke::NONE,
                         ));
-                        p.line_segment([prev, point], Stroke::new(1.75, theme::ACCENT()));
+                        p.line_segment([prev, point], Stroke::new(line_width, theme::ACCENT()));
                     }
-                    p.circle_filled(point, 2.25, theme::ACCENT());
+                    p.circle_filled(point, dot_radius, theme::ACCENT());
                     previous = Some((sample.at, point));
                 }
                 HubLatencyEvent::Missed => {
                     missed += 1;
                     previous = None;
-                    missed_mark(
-                        p,
-                        pos2(self.x(sample.at), self.rect.top() - 7.0),
-                        theme::PALETTE_YELLOW(),
-                    );
+                    missed_mark(p, pos2(self.x(sample.at), missed_y), theme::PALETTE_YELLOW());
                 }
                 HubLatencyEvent::Connected | HubLatencyEvent::Disconnected => previous = None,
             }
         }
         (replies, missed, outages)
     }
+}
+
+fn history_window_compact(ui: &mut Ui, origin: Pos2) -> Duration {
+    let id = ui.make_persistent_id("hub_latency_window");
+    let mut extended = ui.data(|data| data.get_temp::<bool>(id).unwrap_or_default());
+    let bounds = Rect::from_min_size(origin, Vec2::new(64.0, 20.0));
+    let p = ui.painter_at(bounds);
+    p.rect_stroke(
+        bounds,
+        CornerRadius::same(7),
+        Stroke::new(1.0, theme::BORDER_SUBTLE()),
+        StrokeKind::Inside,
+    );
+    for (long, label, offset, seg_w) in [(false, "2m", 0.0, 30.0), (true, "15m", 30.0, 34.0)] {
+        let rect = Rect::from_min_size(origin + Vec2::new(offset, 0.0), Vec2::new(seg_w, 20.0)).shrink(1.0);
+        let resp = ui.interact(rect, id.with(long), Sense::click());
+        if resp.clicked() {
+            extended = long;
+            ui.data_mut(|data| data.insert_temp(id, long));
+        }
+        let selected = long == extended;
+        let minutes = if long { 15 } else { 2 };
+        resp.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Button, true, selected, format!("Last {minutes} minutes"))
+        });
+        if selected {
+            p.rect_filled(rect, CornerRadius::same(6), theme::BORDER_SUBTLE());
+        } else if resp.hovered() {
+            p.rect_filled(
+                rect,
+                CornerRadius::same(6),
+                theme::blend(theme::PANEL_BG(), theme::FG(), 0.06),
+            );
+        }
+        if resp.has_focus() {
+            p.rect_stroke(
+                rect,
+                CornerRadius::same(6),
+                Stroke::new(1.0, theme::ACCENT()),
+                StrokeKind::Inside,
+            );
+        }
+        p.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(10.5),
+            if selected { theme::FG() } else { theme::FG_DIM() },
+        );
+        resp.on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(format!("Show the last {minutes} minutes"));
+    }
+    if extended {
+        HUB_LATENCY_WINDOW
+    } else {
+        Duration::from_mins(2)
+    }
+}
+
+fn attach_hover_tooltip(response: egui::Response, chart: Rect, now: Instant, plot: &Plot, history: &HubLatencyHistory) {
+    if let Some(pointer) = response
+        .hover_pos()
+        .filter(|pos| chart.expand2(Vec2::new(3.0, 9.0)).contains(*pos))
+        && let Some(sample) = history
+            .samples()
+            .iter()
+            .rev()
+            .filter(|s| now.saturating_duration_since(s.at) <= plot.span)
+            .min_by(|a, b| {
+                (plot.x(a.at) - pointer.x)
+                    .abs()
+                    .total_cmp(&(plot.x(b.at) - pointer.x).abs())
+            })
+        && (plot.x(sample.at) - pointer.x).abs() <= 8.0
+    {
+        let text = match sample.event {
+            HubLatencyEvent::Connected => "Connected".into(),
+            HubLatencyEvent::Reply(rtt) => format_rtt(rtt),
+            HubLatencyEvent::Missed => "Ping missed".into(),
+            HubLatencyEvent::Disconnected => "Disconnected".into(),
+        };
+        response.on_hover_text(format!(
+            "{text} · {} s ago",
+            now.saturating_duration_since(sample.at).as_secs()
+        ));
+    } else {
+        response.on_hover_text(
+            "Round-trip time on this hub connection. A cross marks an unanswered ping. A hatched band marks time offline.",
+        );
+    }
+}
+
+fn count_window_samples(history: &HubLatencyHistory, now: Instant, span: Duration) -> (u32, u32, u32) {
+    let (mut replies, mut missed, mut outages) = (0, 0, 0);
+    for (index, sample) in history.samples().iter().enumerate() {
+        if sample.event == HubLatencyEvent::Disconnected {
+            let until = history.samples().get(index + 1).map_or(now, |next| next.at);
+            if now.saturating_duration_since(until) <= span {
+                outages += 1;
+            }
+        }
+        if now.saturating_duration_since(sample.at) > span {
+            continue;
+        }
+        match sample.event {
+            HubLatencyEvent::Reply(_) => replies += 1,
+            HubLatencyEvent::Missed => missed += 1,
+            HubLatencyEvent::Connected | HubLatencyEvent::Disconnected => {}
+        }
+    }
+    (replies, missed, outages)
+}
+
+fn paint_compact_reading(p: &Painter, left: Pos2, label: &str, color: Color32) -> f32 {
+    if let Some(number) = label.strip_suffix(" ms") {
+        let num_rect = p.text(left, Align2::LEFT_CENTER, number, FontId::monospace(18.0), color);
+        let unit_rect = p.text(
+            pos2(num_rect.right() + 4.0, left.y + 2.0),
+            Align2::LEFT_CENTER,
+            "ms",
+            FontId::proportional(11.0),
+            theme::FG_DIM(),
+        );
+        unit_rect.right() - left.x
+    } else {
+        let size = if label.len() > 10 { 14.0 } else { 18.0 };
+        let rect = p.text(left, Align2::LEFT_CENTER, label, FontId::monospace(size), color);
+        rect.width()
+    }
+}
+
+pub(in crate::app::sync) fn show_compact(ui: &mut Ui, history: &HubLatencyHistory, home_name: &str) {
+    let now = Instant::now();
+    let (header_rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
+    let span = history_window_compact(ui, pos2(header_rect.right() - 64.0, header_rect.top()));
+    let label_rect = Rect::from_min_max(
+        header_rect.min,
+        pos2((header_rect.right() - 72.0).max(header_rect.left()), header_rect.max.y),
+    );
+    let heading = format!("CONNECTION TO {}", home_name.to_uppercase());
+    ui.scope_builder(
+        UiBuilder::new()
+            .max_rect(label_rect)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.add(Label::new(RichText::new(heading).size(10.5).strong().color(theme::FG_DIM())).truncate());
+        },
+    );
+
+    let (body_rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::hover());
+    let p = ui.painter_at(body_rect);
+    let waiting = if history.samples().is_empty() {
+        "Waiting for hub"
+    } else {
+        "Measuring…"
+    };
+    let (value, color) = latency_label(history.current(now), waiting);
+    let (replies, missed, outages) = count_window_samples(history, now, span);
+    let total = replies + missed;
+    let subtitle = if total == 0 {
+        String::from("No completed pings")
+    } else {
+        format!("{missed} of {total} pings missed")
+    };
+    let reading_w = paint_compact_reading(&p, pos2(body_rect.left(), body_rect.center().y - 7.0), &value, color);
+    let sub_color = if missed > 0 {
+        theme::PALETTE_YELLOW()
+    } else {
+        theme::FG_DIM()
+    };
+    let sub_rect = p.text(
+        pos2(body_rect.left(), body_rect.center().y + 11.0),
+        Align2::LEFT_CENTER,
+        &subtitle,
+        FontId::proportional(11.0),
+        sub_color,
+    );
+    let left_w = reading_w.max(sub_rect.width()).min(body_rect.width() * 0.55);
+    let chart = Rect::from_min_max(
+        pos2(
+            (body_rect.left() + left_w + 14.0).min(body_rect.right() - 24.0),
+            body_rect.top() + 6.0,
+        ),
+        pos2(body_rect.right(), body_rect.bottom() - 2.0),
+    );
+    let plot = Plot::new(chart, now, history, span);
+    let _ = plot.series(&p, history, true);
+    let summary = if outages == 0 {
+        subtitle
+    } else if outages == 1 {
+        format!("{subtitle}, 1 outage")
+    } else {
+        format!("{subtitle}, {outages} outages")
+    };
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Label,
+            true,
+            format!("Connection to {home_name}: {value}. {summary}."),
+        )
+    });
+    attach_hover_tooltip(response, chart, now, &plot, history);
 }
 
 fn probe_legend(p: &Painter, left: Pos2, replies: u32, missed: u32, outages: u32) -> String {
@@ -318,38 +529,9 @@ pub(in crate::app::sync) fn show(ui: &mut Ui, history: &HubLatencyHistory) {
     );
     let plot = Plot::new(chart, now, history, span);
     plot.grid(&p);
-    let (replies, missed, outages) = plot.series(&p, history);
+    let (replies, missed, outages) = plot.series(&p, history, false);
     let summary = probe_legend(&p, pos2(inner.left(), inner.bottom() - 4.0), replies, missed, outages);
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Hub latency {value}. {summary}.")));
-    if let Some(pointer) = response
-        .hover_pos()
-        .filter(|pos| chart.expand2(Vec2::new(3.0, 9.0)).contains(*pos))
-        && let Some(sample) = history
-            .samples()
-            .iter()
-            .rev()
-            .filter(|s| now.saturating_duration_since(s.at) <= plot.span)
-            .min_by(|a, b| {
-                (plot.x(a.at) - pointer.x)
-                    .abs()
-                    .total_cmp(&(plot.x(b.at) - pointer.x).abs())
-            })
-        && (plot.x(sample.at) - pointer.x).abs() <= 8.0
-    {
-        let text = match sample.event {
-            HubLatencyEvent::Connected => "Connected".into(),
-            HubLatencyEvent::Reply(rtt) => format_rtt(rtt),
-            HubLatencyEvent::Missed => "Ping missed".into(),
-            HubLatencyEvent::Disconnected => "Disconnected".into(),
-        };
-        response.on_hover_text(format!(
-            "{text} · {} s ago",
-            now.saturating_duration_since(sample.at).as_secs()
-        ));
-    } else {
-        response.on_hover_text(
-            "Round-trip time on this hub connection. A cross marks an unanswered ping. A hatched band marks time offline.",
-        );
-    }
+    attach_hover_tooltip(response, chart, now, &plot, history);
 }

@@ -441,7 +441,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `H2`/`H3` to `sync/ui/popover/home.rs` and `sync/ui/popover/home/devices.rs`,
     shared guided frames and vector icons to `sync/ui/popover/widgets.rs`,
     **Connect to a home** (`A1`) to `sync/ui/popover/connect_home.rs`,
-    **Connected away device** (`A3`) to `sync/ui/popover/connected_away.rs`,
+    **Connected away device** (`A3`) to `sync/ui/popover/connected_away.rs` and
+    `sync/ui/popover/connected_away/dismissed.rs`,
     and dispatches the
     separate-hub form to `sync/ui/popover/advanced.rs`
   - `undrawn`: `eframe::App::logic` background pass for hidden, minimized, or
