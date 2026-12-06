@@ -195,8 +195,9 @@ Prove these results:
    <candidate> home restart --status
    ```
 
-   Result: The status names the deadline, the reason `pi test` and one working
-   agent panel.
+   Result: The status names the deadline, the reason `pi test` and `Agent
+   panels that work now: 1.` Read the status again every 2 seconds. It shows
+   `1` until the Pi turn ends, then `0`.
 
 4. Wait until the home restarts. Read the requests of the scripted model:
 
@@ -207,9 +208,8 @@ Prove these results:
        r = json.loads(line); print(r['tool_results'], r['notices'])"
    ```
 
-   Result: The first requests show `0` notices. Each request after the first
-   tool result that comes after step 3 shows `1` notice, also the last one. The
-   text is `Horizon restarts in 3 min (pi test). Finish the current step,
+   Result: The requests before step 3 show `0` notices. The first request
+   after the next tool result shows `1` notice. The text is `Horizon restarts in 3 min (pi test). Finish the current step,
    commit and push, do not start long jobs.` or the same text with `2 min`.
    The Pi panel shows the message as `[horizon-restart-notice]`, then
    `NOTICE SEEN`.
@@ -220,8 +220,9 @@ Prove these results:
    grep "restart drain ended" "$HORIZON_HOME/logs/home.log"
    ```
 
-   Result: The drain ended because no agent panel worked (`Settled`), some
-   seconds after `NOTICE SEEN`, not at the deadline.
+   Result: The line shows `cause=Drained`, about 5 seconds after `NOTICE SEEN`,
+   not at the deadline. The restart folder holds `notice.json` and one
+   `delivered-*` file until the home restarts.
 
 6. Stop the home with `<candidate> home stop`, and stop the scripted model.
 
