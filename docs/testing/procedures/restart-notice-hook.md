@@ -1,6 +1,6 @@
 ---
 procedure: restart-notice-hook
-feature: The restart notice that the work hook gives a Claude Code agent
+feature: The restart notice that the work hook gives a Claude Code agent and a Pi agent
 platforms: [linux, macos]
 cost: runs a real agent
 destructive: no
@@ -18,6 +18,9 @@ Prove these results:
    restart notice at its next tool result or prompt.
 2. The agent gets each notice one time.
 3. A notice that is not private gives the agent no text.
+4. A real Pi agent in a panel of a Horizon home gets the notice one time,
+   before its next model request, and the drain counts the Pi panel as working
+   until its turn ends.
 
 ## 2. Applicability
 
@@ -29,6 +32,9 @@ Prove these results:
   it.
 - This procedure does not test Codex panels. Codex panels have no Horizon hook
   and do not get the notice.
+- NOTICE-03 needs Pi 1.8.0 or later. It uses a scripted model endpoint on
+  `127.0.0.1`, so it needs no Pi sign-in and costs no money. Step 6.3.1
+  writes the endpoint, `pi-mock-model.py`.
 
 ## 3. Safety
 
@@ -139,14 +145,181 @@ Prove these results:
    Result: The new transcript has no `Horizon restarts` text, and the restart
    folder holds no `delivered-*` file.
 
+### 6.3 NOTICE-03 — A real Pi agent gets the notice, and the drain waits for it
+
+1. Make the private folders, a Pi agent folder with the scripted model, and
+   the configuration of one Pi panel. The panel has no `command`, so Horizon
+   starts its own `pi` command and adds the extension:
+
+   ```bash
+   export HZ=/var/tmp/hz-notice-pi
+   install -d -m 700 "$HZ" "$HZ/home" "$HZ/pi-agent" /var/tmp/hz-notice-pi-work
+   export HORIZON_HOME="$HZ/home" HORIZON_HOME_SERVICE_DIR="$HZ/units"
+   cat > "$HZ/pi-agent/models.json" <<EOF
+   {"providers": {"mock": {"baseUrl": "http://127.0.0.1:18931/v1",
+     "api": "openai-completions", "apiKey": "mock",
+     "models": [{"id": "scripted", "contextWindow": 32000, "maxTokens": 4000}]}}}
+   EOF
+   cat > "$HZ/horizon.yaml" <<EOF
+   {"version": 11,
+    "workspaces": [{"name": "Notice", "cwd": "/var/tmp/hz-notice-pi-work",
+      "terminals": [{"name": "Pi", "kind": "pi",
+        "args": ["--agent-dir", "$HZ/pi-agent", "--offline",
+          "--model", "mock/scripted", "Run sleep commands until told otherwise."]}]}]}
+   EOF
+   ```
+
+   Write the scripted model endpoint. It is an OpenAI-compatible chat endpoint
+   that logs the role and the text of each message of each request to the file
+   that its second argument names. It answers with a `bash` tool call of
+   `sleep 12; date` until a message holds `Horizon restarts in`, then answers
+   `NOTICE SEEN` and ends the turn:
+
+   ```bash
+   cat > "$HZ/pi-mock-model.py" <<'EOF'
+   #!/usr/bin/env python3
+   """Scripted OpenAI-compatible chat endpoint for the Pi restart notice smoke.
+
+   Each request is logged (role and text of each message) to LOG. The model calls
+   `bash` with `sleep 12; date` until a message carries the Horizon restart notice,
+   then answers one line and ends the turn. Usage: pi-mock-model.py PORT LOG
+   """
+   import json
+   import sys
+   import time
+   from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+   PORT, LOG = int(sys.argv[1]), sys.argv[2]
+   NOTICE = "Horizon restarts in"
+   MAX_TOOL_CALLS = 10
+
+
+   def text_of(content):
+       if isinstance(content, str):
+           return content
+       if isinstance(content, list):
+           return " ".join(part.get("text", "") for part in content if isinstance(part, dict))
+       return ""
+
+
+   class Handler(BaseHTTPRequestHandler):
+       def log_message(self, *args):
+           pass
+
+       def do_GET(self):
+           body = json.dumps({"object": "list", "data": [{"id": "scripted", "object": "model"}]}).encode()
+           self.send_response(200)
+           self.send_header("Content-Type", "application/json")
+           self.send_header("Content-Length", str(len(body)))
+           self.end_headers()
+           self.wfile.write(body)
+
+       def do_POST(self):
+           request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+           messages = request.get("messages", [])
+           texts = [(m.get("role"), text_of(m.get("content"))) for m in messages]
+           tool_results = sum(1 for role, _ in texts if role == "tool")
+           notices = sum(text.count(NOTICE) for _, text in texts)
+           with open(LOG, "a") as log:
+               log.write(json.dumps({"at": time.time(), "tool_results": tool_results, "notices": notices,
+                                     "messages": [{"role": r, "text": t[:400]} for r, t in texts]}) + "\n")
+           if notices or tool_results >= MAX_TOOL_CALLS:
+               delta = {"role": "assistant", "content": "NOTICE SEEN" if notices else "done"}
+               finish = "stop"
+           else:
+               delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": f"call_{tool_results + 1}", "type": "function",
+                        "function": {"name": "bash", "arguments": json.dumps({"command": "sleep 12; date"})}}]}
+               finish = "tool_calls"
+           base = {"id": f"chatcmpl-{tool_results}", "object": "chat.completion.chunk", "created": int(time.time()),
+                   "model": "scripted"}
+           if request.get("stream"):
+               self.send_response(200)
+               self.send_header("Content-Type", "text/event-stream")
+               self.end_headers()
+               for choice in ({"index": 0, "delta": delta, "finish_reason": None},
+                              {"index": 0, "delta": {}, "finish_reason": finish}):
+                   self.wfile.write(f"data: {json.dumps(dict(base, choices=[choice]))}\n\n".encode())
+               usage = dict(base, choices=[], usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15})
+               self.wfile.write(f"data: {json.dumps(usage)}\n\ndata: [DONE]\n\n".encode())
+               self.wfile.flush()
+           else:
+               message = {"role": "assistant", "content": delta.get("content"), "tool_calls": delta.get("tool_calls")}
+               body = json.dumps(dict(base, object="chat.completion",
+                                      choices=[{"index": 0, "message": message, "finish_reason": finish}])).encode()
+               self.send_response(200)
+               self.send_header("Content-Type", "application/json")
+               self.send_header("Content-Length", str(len(body)))
+               self.end_headers()
+               self.wfile.write(body)
+
+
+   ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+   EOF
+   ```
+
+   Start it:
+
+   ```bash
+   python3 "$HZ/pi-mock-model.py" 18931 "$HZ/model.log" &
+   ```
+
+2. Start the home without a service:
+
+   ```bash
+   <candidate> --config "$HZ/horizon.yaml" home --no-service --port 0
+   ```
+
+   Result: After some seconds, `$HZ/model.log` holds the first request, and the
+   Pi panel runs `sleep 12; date`.
+
+3. Request a planned restart while Pi works, and read the status:
+
+   ```bash
+   <candidate> home restart --drain 3m --reason "pi test"
+   <candidate> home restart --status
+   ```
+
+   Result: The status names the deadline, the reason `pi test` and `Agent
+   panels that work now: 1.` Read the status again every 2 seconds. It shows
+   `1` until the Pi turn ends, then `0`.
+
+4. Wait until the home restarts. Read the requests of the scripted model:
+
+   ```bash
+   python3 -c "
+   import json
+   for line in open('$HZ/model.log'):
+       r = json.loads(line); print(r['tool_results'], r['notices'])"
+   ```
+
+   Result: The requests before step 3 show `0` notices. The first request
+   after the next tool result shows `1` notice. The text is `Horizon restarts in 3 min (pi test). Finish the current step,
+   commit and push, do not start long jobs.` or the same text with `2 min`.
+   The Pi panel shows the message as `[horizon-restart-notice]`, then
+   `NOTICE SEEN`.
+
+5. Read the log of the home:
+
+   ```bash
+   grep "restart drain ended" "$HORIZON_HOME/logs/home.log"
+   ```
+
+   Result: The line shows `cause=Drained`, about 5 seconds after `NOTICE SEEN`,
+   not at the deadline. The restart folder holds `notice.json` and one
+   `delivered-*` file until the home restarts.
+
+6. Stop the home with `<candidate> home stop`, and stop the scripted model.
+
 ## 7. Pass criteria
 
-- NOTICE-01 and NOTICE-02 give the results above.
+- NOTICE-01, NOTICE-02 and NOTICE-03 give the results above.
 - The automated tests pass:
 
   ```bash
   cargo nextest run -p horizon-core restart_drain
   cargo nextest run -p horizon-ui agent_work_hook
+  cargo nextest run -p horizon-ui a_pi_ledger dedicated_plugin pi_extension
+  cargo nextest run -p horizon-core pi_launch
   ```
 
 ## 8. Cleanup
@@ -158,7 +331,7 @@ Prove these results:
 2. Remove the private folder:
 
    ```bash
-   rm -rf /var/tmp/hz-notice
+   rm -rf /var/tmp/hz-notice /var/tmp/hz-notice-pi /var/tmp/hz-notice-pi-work
    ```
 
 ## 9. Record of results

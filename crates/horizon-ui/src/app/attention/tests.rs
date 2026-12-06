@@ -283,6 +283,66 @@ fn closing_a_panel_removes_its_work_record_off_the_ui_thread() {
 }
 
 #[test]
+fn a_pi_ledger_from_the_extension_makes_the_panel_work_and_rest() {
+    let (temp, ctx, mut app) = test_app_with_config_and_startup(
+        &horizon_core::Config::default(),
+        horizon_core::StartupDecision::Ephemeral {
+            runtime_state: Box::new(horizon_core::RuntimeState::default()),
+        },
+    );
+    let workspace = app.board.create_workspace("a");
+    let panel = app
+        .board
+        .create_panel(
+            PanelOptions {
+                name: Some("Pi".to_owned()),
+                kind: PanelKind::Pi,
+                command: Some("sleep".to_owned()),
+                args: vec!["30".to_owned()],
+                ..PanelOptions::default()
+            },
+            workspace,
+        )
+        .expect("pi panel");
+    let local = local_id(&app, panel);
+    app.board.focused = None;
+    let store = WorkStore::new(app.session_store.home().root());
+    store
+        .register_owner(&local, PanelKind::Pi, "owner", None, temp.path())
+        .expect("register launch");
+    let apply = |event_name: &str, at: i64| {
+        let input: HookInput = serde_json::from_value(serde_json::json!({
+            "session_id": "pi-session",
+            "prompt_id": "run-1",
+            "hook_event_name": event_name,
+            "cwd": temp.path(),
+            "transcript_path": temp.path().join("session.jsonl"),
+        }))
+        .expect("hook input");
+        store
+            .apply_hook(&local, PanelKind::Pi, "owner", &input, at)
+            .expect("apply hook");
+    };
+    let wait_for = |app: &mut crate::app::HorizonApp, working: bool| {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            run_app_frame(&ctx, app);
+            if (app.panel_attention(&local) == Attention::Working) == working {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the pi panel never had working={working}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    let now = horizon_core::current_unix_millis();
+    apply("UserPromptSubmit", now);
+    wait_for(&mut app, true);
+    apply("Stop", now + 1);
+    wait_for(&mut app, false);
+}
+
+#[test]
 fn a_blocked_ledger_read_never_stalls_refresh_attention_and_applies_when_released() {
     let (temp, ctx, mut app) = test_app_with_config_and_startup(
         &horizon_core::Config::default(),

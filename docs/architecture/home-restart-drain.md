@@ -54,6 +54,33 @@ reads the notice of its home.
 - Codex panels report their state through the terminal title and run no
   Horizon hook, so they do not get the notice.
 
+#### 2.1 Pi panels
+
+A Pi panel that Horizon starts with its own `pi` command loads the Horizon Pi
+extension with `pi -e <plugin>/pi/horizon-work.ts`. Horizon puts the flag
+directly after `pi`, before the first message. The extension sends the turn
+events of Pi to the same `horizon --agent-work-hook` command, as hook input
+with identifiers only:
+
+| Pi event | Hook event |
+|---|---|
+| `session_start` | `SessionStart` (`startup`, `new` as `clear`, `resume` and `fork` as `resume`, `reload` as `compact`) |
+| first `agent_start` of a run | `UserPromptSubmit` with a new prompt ID |
+| `tool_execution_end` | `PostToolUse` |
+| `agent_settled` | `Stop`, or `Interrupt` when Pi aborted the run |
+| `session_shutdown` for `quit` | `SessionEnd` |
+
+- The hook applies the events to a work ledger of kind Pi, so the attention
+  state of the panel, and with it the drain, sees an open turn. Pi panels never
+  continue their work after a restart: the ledger has no handoff.
+- When the hook gives the notice text, the extension sends it with
+  `pi.sendMessage` and `deliverAs: "steer"`. Pi adds the message before its
+  next model request (verified with Pi 1.8.0). An idle session keeps the
+  message for its next turn and does not start a turn.
+- A Pi panel with a custom command does not get the extension, because Horizon
+  cannot know that the command takes `-e`. Such a panel keeps the screen
+  detection of its working line and gets no notice.
+
 ### 3. The drain state
 
 `RestartDrain` is the state that the control socket of a home and the home

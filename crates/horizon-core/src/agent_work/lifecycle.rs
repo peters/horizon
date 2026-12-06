@@ -15,8 +15,8 @@ use super::repository::{
     scan_jsonl_facts_and_brief,
 };
 use super::{
-    ResumePolicy, SuspendRecord, TranscriptSnapshot, TurnLedger, TurnState, WORK_EXECUTABLE_ENV, WORK_KIND_ENV,
-    WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore,
+    PI_EXTENSION_FILE, ResumePolicy, SuspendRecord, TranscriptSnapshot, TurnLedger, TurnState, WORK_EXECUTABLE_ENV,
+    WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore,
 };
 
 const MISSING_TRANSCRIPT_COOLDOWN: Duration = Duration::from_secs(2);
@@ -628,8 +628,10 @@ impl WorkLaunch<'_> {
     }
 
     /// Whether this launch reports its attention state through a work ledger.
+    /// A Pi panel reports it through the Horizon extension, which Horizon can
+    /// add only to its own `pi` command.
     pub(crate) fn is_observed(&self) -> bool {
-        cfg!(unix) && self.kind == PanelKind::Claude
+        cfg!(unix) && (self.kind == PanelKind::Claude || (self.kind == PanelKind::Pi && self.default_command))
     }
 
     /// Whether this launch continues the work of its panel after a restart.
@@ -657,7 +659,8 @@ impl WorkLaunch<'_> {
             .ok()?;
         let home = HorizonHome::resolve();
         let plugin = home.agent_work_plugin_dir_for_host(crate::browser::manifest::host_instance());
-        if !plugin.join("hooks/hooks.json").is_file() {
+        let integration = WorkIntegration::of(self.kind)?;
+        if !plugin.join(integration.required_file()).is_file() {
             return None;
         }
         let executable = std::env::current_exe().ok()?;
@@ -678,13 +681,12 @@ impl WorkLaunch<'_> {
         if let Some(owned_command) = owned_command {
             owned_command.clone_into(&mut args[1]);
         }
-        args[1].push_str(" --plugin-dir ");
-        args[1].push_str(&quote_argument(plugin));
+        integration.add_to(&mut args[1], plugin);
         for (key, value) in [
             (WORK_ROOT_ENV, root),
             (WORK_PANEL_ENV, self.panel),
             (WORK_OWNER_ENV, &token),
-            (WORK_KIND_ENV, "claude"),
+            (WORK_KIND_ENV, integration.kind_value()),
             (WORK_EXECUTABLE_ENV, executable),
         ] {
             env.insert(key.to_owned(), value.to_owned());
@@ -697,6 +699,80 @@ impl WorkLaunch<'_> {
             continues: self.continues_work(),
         }))
     }
+}
+
+/// How a launch loads the hooks of the work plugin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WorkIntegration {
+    /// `claude --plugin-dir <plugin>` loads `hooks/hooks.json`.
+    ClaudePlugin,
+    /// `pi -e <plugin>/pi/horizon-work.ts` loads the extension.
+    PiExtension,
+}
+
+impl WorkIntegration {
+    fn of(kind: PanelKind) -> Option<Self> {
+        match kind {
+            PanelKind::Claude => Some(Self::ClaudePlugin),
+            PanelKind::Pi => Some(Self::PiExtension),
+            _ => None,
+        }
+    }
+
+    const fn required_file(self) -> &'static str {
+        match self {
+            Self::ClaudePlugin => "hooks/hooks.json",
+            Self::PiExtension => PI_EXTENSION_FILE,
+        }
+    }
+
+    const fn kind_value(self) -> &'static str {
+        match self {
+            Self::ClaudePlugin => "claude",
+            Self::PiExtension => "pi",
+        }
+    }
+
+    /// Adds the plugin to the shell command line of the launch. The Pi
+    /// extension goes directly after the program, also after the `exec
+    /// '<path>'` form of an owned command, so that it comes before the first
+    /// message that the panel can pass as the last argument.
+    fn add_to(self, command: &mut String, plugin: &str) {
+        match self {
+            Self::ClaudePlugin => {
+                command.push_str(" --plugin-dir ");
+                command.push_str(&quote_argument(plugin));
+            }
+            Self::PiExtension => {
+                let extension = Path::new(plugin).join(PI_EXTENSION_FILE);
+                let flag = format!(" -e {}", quote_argument(&extension.to_string_lossy()));
+                command.insert_str(program_word_end(command), &flag);
+            }
+        }
+    }
+}
+
+/// The byte index after the program word of a shell command line: a plain
+/// word, or the single-quoted path that `quote_argument` writes after `exec `.
+fn program_word_end(command: &str) -> usize {
+    let start = if command.starts_with("exec '") {
+        "exec ".len()
+    } else {
+        0
+    };
+    let rest = &command[start..];
+    if !rest.starts_with('\'') {
+        return rest.find(' ').map_or(command.len(), |end| start + end);
+    }
+    let mut search = 1;
+    while let Some(close) = rest[search..].find('\'').map(|offset| search + offset) {
+        if rest[close..].starts_with("'\\''") {
+            search = close + "'\\''".len();
+        } else {
+            return start + close + 1;
+        }
+    }
+    command.len()
 }
 
 impl WorkOwner {
@@ -947,6 +1023,50 @@ mod tests {
         };
         assert!(!owner.continues_work());
         assert!(!owner.prepare_suspend());
+    }
+
+    #[test]
+    fn pi_launch_with_its_own_command_loads_the_extension_before_the_message() {
+        let policy = ResumePolicy::default();
+        let launch = |default_command| WorkLaunch {
+            panel: "panel",
+            kind: PanelKind::Pi,
+            policy: &policy,
+            cwd: None,
+            session_id: None,
+            default_command,
+        };
+        assert_eq!(launch(true).is_observed(), cfg!(unix));
+        assert!(!launch(false).is_observed(), "a custom command may not take -e");
+        assert!(!launch(true).continues_work());
+
+        let integration = WorkIntegration::of(PanelKind::Pi).expect("pi");
+        assert_eq!(integration.kind_value(), "pi");
+        let mut command = "pi --session abc 'fix the bug'".to_owned();
+        integration.add_to(&mut command, "/home/a b/plugin");
+        assert_eq!(
+            command,
+            "pi -e '/home/a b/plugin/pi/horizon-work.ts' --session abc 'fix the bug'"
+        );
+        let mut bare = "pi".to_owned();
+        integration.add_to(&mut bare, "/p");
+        assert_eq!(bare, "pi -e '/p/pi/horizon-work.ts'");
+        let mut owned = format!("exec {} --session abc", quote_argument("/opt/my pi's/pi"));
+        integration.add_to(&mut owned, "/p");
+        assert_eq!(
+            owned,
+            "exec '/opt/my pi'\\''s/pi' -e '/p/pi/horizon-work.ts' --session abc"
+        );
+        let mut owned_bare = "exec '/bin/pi'".to_owned();
+        integration.add_to(&mut owned_bare, "/p");
+        assert_eq!(owned_bare, "exec '/bin/pi' -e '/p/pi/horizon-work.ts'");
+
+        let mut claude = "claude".to_owned();
+        WorkIntegration::of(PanelKind::Claude)
+            .expect("claude")
+            .add_to(&mut claude, "/p");
+        assert_eq!(claude, "claude --plugin-dir '/p'");
+        assert_eq!(WorkIntegration::of(PanelKind::Codex), None);
     }
 
     #[test]

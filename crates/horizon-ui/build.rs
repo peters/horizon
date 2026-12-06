@@ -18,6 +18,7 @@ const ASSETS: &[&str] = &[
     "icons/icon-512.png",
     "icons/logo.svg",
     "plugins/claude-code/.claude-plugin/plugin.json",
+    "plugins/pi/horizon-work.ts",
     "plugins/claude-code/skills/horizon-browser/SKILL.md",
     "plugins/claude-code/skills/horizon-cast/SKILL.md",
     "plugins/claude-code/skills/horizon-cast/references/casting.md",
