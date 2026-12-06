@@ -253,6 +253,9 @@ impl HorizonApp {
     pub(super) fn apply_panel_transitions(&mut self, ctx: &Context) {
         let panels_to_close = std::mem::take(&mut self.panels_to_close);
         for panel_id in panels_to_close {
+            if self.close_mirror_panel_on_home_instead(panel_id) {
+                continue;
+            }
             self.attention.cancel_restart(panel_id);
             self.close_panel(panel_id);
             self.panel_screen_rects.remove(&panel_id);

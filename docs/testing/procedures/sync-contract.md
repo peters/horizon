@@ -426,7 +426,19 @@ pointer near the target, move it with `mousemove_relative`, then click.
    Result: The away candidate shows the home board, and the canvas shows the
    same workspace as before the stop.
 
-### 6.12 `RIG-12` — Close a mirror
+### 6.12 `RIG-12` — Close a mirror on a View & approve device
+
+This check uses the away candidate with the **View & approve** role. Stop the
+away candidate. Write `$RIG/away-view.yaml` with these two lines, and start the
+away candidate again with `--config "$RIG/away-view.yaml"` in place of
+`--blank`:
+
+```yaml
+sync:
+  role: view_and_approve
+```
+
+After the check, stop the away candidate and start it again with `--blank`.
 
 1. On the away candidate, click the row of `ticker` in the sidebar, then click
    the close control of that row.
@@ -599,8 +611,7 @@ pointer near the target, move it with `mousemove_relative`, then click.
    and select **Close on home**.
 
    Result: The home candidate closes the panel, and the mirror leaves the away
-   board. Selecting the titlebar close button (`×`) on another mirror still
-   closes the mirror locally without closing the panel on home.
+   board. `RIG-18` checks the other close controls.
 
 8. On a **View & approve** away candidate, open the context menu of a mirror
    panel and workspace.
@@ -608,6 +619,53 @@ pointer near the target, move it with `mousemove_relative`, then click.
    Result: **Close on home** and **Close Workspace on Home** do not show, and
    attempts to send remote board actions fail without starting a local panel in
    a mirror workspace.
+
+### 6.18 `RIG-18` Close a mirror on a Full access device (`SYNC-33`, `SYNC-78`)
+
+Use the away candidate with the **Full access** role (`--blank`).
+
+> **CAUTION:** EACH STEP STOPS A PANEL ON THE HOME CANDIDATE. Use only the rig
+> panels.
+
+1. On the away candidate, click the close control in the title bar of the
+   `colors` mirror.
+
+   Result: The home candidate closes `colors` in less than five seconds. The
+   mirror goes away on the away candidate and does not come back. **Device
+   Sync** shows no row **Dismissed mirrors**.
+
+2. On the away candidate, click the row of `scroll` in the sidebar, then click
+   the close control of that row.
+
+   Result: The home candidate closes `scroll`, and the mirror goes away on the
+   away candidate. The workspace layout on the home has no empty slot.
+
+3. On the home candidate, add a **Shell** panel to `Mike`. On the away
+   candidate, open the menu of the workspace `Mike` and select **Close all
+   panels**.
+
+   Result: The home candidate closes every panel in `Mike`, and the away
+   candidate shows the same board as the home candidate.
+
+4. Stop the away candidate. Start a build without `SYNC-78` on the same state
+   path, close one mirror with the title bar `×`, and stop it. Start the
+   candidate again on that state path.
+
+   Result: The mirror that the older build hid shows again, and **Device
+   Sync** shows no row **Dismissed mirrors**.
+
+5. Stop the home candidate. Wait until the away candidate shows the home as
+   offline. On the away candidate, click the close control in the title bar
+   of a mirror.
+
+   Result: The mirror goes away on the away candidate, and **Device Sync**
+   shows it under **Dismissed mirrors**. Start the home candidate again. The
+   panel still runs on the home.
+
+6. Stop the away candidate and start it again on the same state path.
+
+   Result: The mirror from step 5 shows again, and **Device Sync** shows no
+   row **Dismissed mirrors**.
 
 ## 7. Pass criteria
 

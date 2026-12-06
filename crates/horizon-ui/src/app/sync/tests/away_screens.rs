@@ -639,3 +639,62 @@ fn a3_connected_away_lists_and_reopens_dismissed_mirrors() {
     app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
     home.stop(Duration::from_millis(1_500));
 }
+
+#[test]
+fn full_device_closes_a_mirror_on_its_online_home_and_falls_back_when_it_goes_away() {
+    use horizon_core::sync::SyncBoardActionKind;
+
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    let away_root = tmp.path().join("away-close");
+    std::fs::create_dir_all(&away_root).expect("away root");
+    (app.sync.cfg_gen.0, app.sync.flags[4]) = (away_root, true);
+    app.template_config.sync.guided_setup = true;
+
+    let mut home = start_fast_home(&tmp.path().join("home-close"), "home-close", "home-close");
+    let (_terms, cat) = build_home_catalog(
+        &["ops"],
+        &[("p-1", "ws-0", "alpha-shell"), ("p-2", "ws-0", "beta-shell")],
+    );
+    home.set_catalog(cat);
+    let port = home.tailnet_state().listen_addrs[0].port();
+    let code = home.create_code(SyncDeviceRole::Full).expect("code");
+    let link = PairingLink::new("127.0.0.1", Some(port), code.code()).expect("link");
+    app.open_connect_home_view(SyncPopoverView::ChooseRole);
+    app.sync.away.draft.pairing_input = Zeroizing::new(format_pairing_link(&link));
+    app.sync.away.on_pairing_input_changed();
+    app.submit_away_pair(&ctx);
+    pump_until(&ctx, &mut app, "paired and mirrored two panels", |a| {
+        a.sync.panels.len() == 2 && a.sync.home_node_reachable("home-close")
+    });
+
+    let pid_1 = app.sync.panels[&("home-close".into(), "p-1".into())].0;
+    assert!(
+        app.close_mirror_panel_on_home_instead(pid_1),
+        "SYNC-78: an online home closes it"
+    );
+    let mut closes = Vec::new();
+    pump_until(&ctx, &mut app, "the home gets the close", |_| {
+        closes.extend(home.take_board_actions());
+        !closes.is_empty()
+    });
+    assert!(matches!(
+        &closes[0].action.action,
+        Some(SyncBoardActionKind::ClosePanel(close)) if close.panel_id == "p-1"
+    ));
+    assert!(
+        app.sync.dismissed_mirror_rows().is_empty(),
+        "a full device hides nothing"
+    );
+
+    home.stop(Duration::from_millis(1_500));
+    pump_until(&ctx, &mut app, "the home goes offline", |a| {
+        !a.sync.home_node_reachable("home-close")
+    });
+    let pid_2 = app.sync.panels[&("home-close".into(), "p-2".into())].0;
+    assert!(
+        !app.close_mirror_panel_on_home_instead(pid_2),
+        "SYNC-33: an offline home leaves the close to this device"
+    );
+    app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+}

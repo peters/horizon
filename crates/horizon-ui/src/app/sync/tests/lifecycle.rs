@@ -236,12 +236,44 @@ fn dismissed_mirrors_persist_across_restart_and_reopen_from_ui() {
 }
 
 #[test]
-fn clicking_sidebar_close_button_on_focused_mirror_panel_closes_and_dismisses_it() {
+fn sidebar_close_of_a_mirror_on_a_full_device_without_its_home_hides_it_here() {
+    // The stub subscriber never connects, so the home cannot get a close now.
+    let (app, tmp) = click_sidebar_close_on_mirror(SyncDeviceRole::Full);
+
+    assert_eq!(
+        app.board.panels.len(),
+        1,
+        "SYNC-33: the close works while the home is away"
+    );
+    assert!(app.sync.dismissed.contains(&("rig-home".into(), "p-ticker".into())));
+    let sub = app.sync.pub_sub.1.as_ref().expect("sub");
+    assert_eq!(sub.dismissed_panels(), vec![("rig-home".into(), "p-ticker".into())]);
+    assert!(
+        sub.input_records().is_empty(),
+        "SYNC-78: no close waits for an offline home"
+    );
+    drop(tmp);
+}
+
+#[test]
+fn sidebar_close_of_a_mirror_on_a_view_only_device_hides_it_here() {
+    let (app, tmp) = click_sidebar_close_on_mirror(SyncDeviceRole::ViewAndApprove);
+
+    assert_eq!(app.board.panels.len(), 1, "SYNC-33: sidebar close must close mirror");
+    assert!(app.sync.dismissed.contains(&("rig-home".into(), "p-ticker".into())));
+    let sub = app.sync.pub_sub.1.as_ref().expect("sub");
+    assert_eq!(sub.dismissed_panels(), vec![("rig-home".into(), "p-ticker".into())]);
+    assert!(sub.input_records().is_empty(), "a view-only device sends no close");
+    drop(tmp);
+}
+
+fn click_sidebar_close_on_mirror(role: SyncDeviceRole) -> (HorizonApp, tempfile::TempDir) {
     use crate::test_egui::DiscardTextures;
     use egui::epaint::Shape;
 
     let (tmp, mut app) = test_app();
     attach_stub_subscriber(&mut app, &tmp, "sync33-sidebar");
+    app.template_config.sync.set_device_role(role);
     let sum = SyncBoardSummary {
         store_id: "s1".into(),
         board_rev: 1,
@@ -313,13 +345,8 @@ fn clicking_sidebar_close_button_on_focused_mirror_panel_closes_and_dismisses_it
     let ticker_pos = text_center(&output, "ticker");
     let ticker_close_pos = egui::pos2(crate::app::SIDEBAR_WIDTH - 21.0, ticker_pos.y);
     run(&mut app, click_at(ticker_close_pos));
-
-    assert_eq!(app.board.panels.len(), 1, "SYNC-33: sidebar close must close mirror");
-    assert!(app.sync.dismissed.contains(&("rig-home".into(), "p-ticker".into())));
-    assert_eq!(
-        app.sync.pub_sub.1.as_ref().expect("sub").dismissed_panels(),
-        vec![("rig-home".into(), "p-ticker".into())]
-    );
+    let _ = app.sync.reap_closed(&mut app.board);
+    (app, tmp)
 }
 
 #[test]

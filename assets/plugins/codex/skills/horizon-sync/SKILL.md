@@ -209,6 +209,13 @@ Notes:
   mirrors under **Dismissed mirrors**, or click **Unpair `<home>`**.
 - The home sets the initial terminal size from its panel layout. Use **Fit to
   this device** to change the source terminal size for a mirror panel.
+- On a **Full access** device, any close of a mirror panel (title bar `×`,
+  sidebar close, **Close on home**, **Close all panels** of a mirror
+  workspace) closes the panel on the home for every device. While the home is
+  offline, the close hides the mirror on this device only, until Device Sync
+  starts again there. On a **View &
+  approve** device the close hides the mirror only there; reopen it under
+  **Dismissed mirrors**.
 - Click an OSC 8 link label in a mirrored terminal to open its URI on the away
   device. This also works with **View & approve**. For a URL shown as plain
   text, use Ctrl-click on Linux or Command-click on macOS.

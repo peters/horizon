@@ -142,6 +142,16 @@ impl SyncController {
             .find_map(|(key, &(pid, _, _))| (pid == panel_id).then(|| key.clone()))
     }
 
+    /// Whether this device is connected and the last board summary shows the
+    /// home `node_id` online, so a board action can reach it now.
+    pub(in crate::app) fn home_node_reachable(&self, node_id: &str) -> bool {
+        self.pub_sub.1.as_ref().is_some_and(SyncSubscriber::is_online)
+            && self
+                .cached_summary
+                .as_ref()
+                .is_some_and(|summary| summary.nodes.iter().any(|node| node.node_id == node_id && node.online))
+    }
+
     pub(in crate::app) fn is_mirror_workspace(&self, ws_id: WorkspaceId) -> bool {
         self.ws_map.values().any(|&id| id == ws_id)
     }
@@ -672,6 +682,14 @@ fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> Sta
             (s_cfg.poll_interval, s_cfg.reconnect_min, s_cfg.reconnect_max) = (POLL_STEP, RECONN_MIN, RECONN_MAX);
             let r = SyncSubscriber::start(s_cfg);
             s_out = r.inspect_err(|e| err = Some(e.to_string())).ok();
+            // A device with full access shows the same panels as its home: each
+            // subscriber start reopens the mirrors hidden here, those that an
+            // older build hid and those closed while the home was offline.
+            if eff_sc.device_role() == SyncDeviceRole::Full
+                && let Some(sub) = &s_out
+            {
+                let _ = sub.reopen_all_panels();
+            }
         }
     } else if c_opt.is_some() {
         err = Some("Enable Mirror remote while redeeming a pairing code".into());

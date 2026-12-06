@@ -212,7 +212,7 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
 3. Close a mirror panel inside the detached mirror window.
 
-   Result: The mirror closes, stays dismissed, drops its hub subscription, and removes its stale detached screen rectangle.
+   Result: On a **View & approve** device, the mirror closes, stays dismissed, drops its hub subscription, and removes its stale detached screen rectangle. On a **Full access** device, the home closes the panel (`SYNC-78`), and the mirror leaves the detached window.
 
 ### 6.12 `SYNC-UI-12` — View & approve role and prompt approval bar (`SYNC-28`)
 

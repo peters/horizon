@@ -300,6 +300,31 @@ impl HorizonApp {
         true
     }
 
+    /// A user close of a mirror panel on a device with full access closes the
+    /// panel on its home, so the home and every device keep the same panels and
+    /// a home layout has no slot for a panel that one device hid. Returns
+    /// `false` when the panel is not a mirror, this device may only view, the
+    /// home is offline or the close cannot be queued; the caller then closes
+    /// the panel on this device only, so a close control always closes.
+    pub(in crate::app) fn close_mirror_panel_on_home_instead(&mut self, panel_id: PanelId) -> bool {
+        if self.template_config.sync.device_role() != SyncDeviceRole::Full {
+            return false;
+        }
+        let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel_id) else {
+            return false;
+        };
+        if !self.sync.home_node_reachable(&node_id) {
+            return false;
+        }
+        self.release_sync_panel_fit(panel_id);
+        self.send_sync_board_action(
+            &node_id,
+            SyncBoardActionKind::ClosePanel(SyncClosePanelAction {
+                panel_id: remote_panel_id,
+            }),
+        )
+    }
+
     pub(in crate::app) fn try_remote_close_panel_on_home(&mut self, panel_id: PanelId) -> bool {
         let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel_id) else {
             return false;
