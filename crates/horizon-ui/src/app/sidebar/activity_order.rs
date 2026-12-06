@@ -18,7 +18,7 @@ use egui::{
 use horizon_core::{
     Attention, SidebarWorkspaceOrder, WorkspaceActivityBucket, WorkspaceActivityGroup, WorkspaceActivityInput,
     WorkspaceId, folder_activity_by_workspace, format_workspace_relative_time, group_workspaces_by_activity,
-    workspace_folders_from_board,
+    panel_last_activity_millis, workspace_folders_from_board,
 };
 
 use crate::app::HorizonApp;
@@ -151,7 +151,17 @@ impl HorizonApp {
                 }
                 let row = self.sidebar_row(workspace.id);
                 let folder_ts = folder_activity.get(&workspace.id).copied().unwrap_or(0);
-                let last_activity_millis = row.last_activity_millis.max(folder_ts);
+                // The row cache refreshes about once a second, but the cache key reads the panels
+                // of the board. Read the same panels here, or a rebuild can store a time that is
+                // older than its key and stay wrong until the next minute.
+                let live_panel_ts = workspace
+                    .panels
+                    .iter()
+                    .filter_map(|panel_id| self.board.panel(*panel_id))
+                    .map(|panel| panel_last_activity_millis(panel, 0))
+                    .max()
+                    .unwrap_or(0);
+                let last_activity_millis = row.last_activity_millis.max(folder_ts).max(live_panel_ts);
                 if last_activity_millis > 0 {
                     has_timestamped_activity = true;
                     let label = format_workspace_relative_time(now_millis, last_activity_millis);
@@ -710,5 +720,13 @@ mod tests {
         assert_eq!(app.sidebar_chrome.order.rebuild_count(), 3);
         assert_eq!(app.sidebar_chrome.order.groups().len(), 1);
         assert_eq!(app.sidebar_chrome.order.groups()[0].workspaces, vec![ws_a, ws_b]);
+
+        // A newer panel time is used at once, also when the row cache still holds the old time.
+        let panel_b = app.board.workspace(ws_b).expect("ws_b").panels[0];
+        app.board.panel_mut(panel_b).expect("pb").launched_at_millis = base_now + MINUTE;
+        app.refresh_workspace_order_at(&ctx, base_now + MINUTE + 600);
+        assert_eq!(app.sidebar_chrome.order.rebuild_count(), 4);
+        assert_eq!(app.sidebar_chrome.order.groups()[0].workspaces, vec![ws_b, ws_a]);
+        assert_eq!(app.sidebar_chrome.order.age_label(ws_b), "<1m");
     }
 }
