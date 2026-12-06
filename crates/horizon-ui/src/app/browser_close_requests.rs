@@ -497,7 +497,6 @@ mod tests {
         let started = Instant::now();
         app.apply_browser_close_request(&close, actor_panel);
         let elapsed = started.elapsed();
-        release.send(()).expect("release the worker");
         assert!(
             elapsed < Duration::from_millis(1500),
             "the frame waited {elapsed:?} for the close's manifest read"
@@ -508,6 +507,7 @@ mod tests {
             "nothing closes before the dispatch audit lands"
         );
 
+        release.send(()).expect("release the worker");
         app.settle_browser_host_io();
         assert!(
             app.board.panel(browser_id).is_none(),

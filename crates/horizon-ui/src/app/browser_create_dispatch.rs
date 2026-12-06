@@ -427,7 +427,6 @@ mod tests {
         let started = Instant::now();
         app.start_claimed_browser_create(request);
         let elapsed = started.elapsed();
-        release.send(()).expect("release the worker");
         assert!(
             elapsed < Duration::from_millis(1500),
             "the frame waited {elapsed:?} for the source manifest read"
@@ -443,6 +442,7 @@ mod tests {
         );
         assert!(app.browser_create_host.pending.is_empty());
 
+        release.send(()).expect("release the worker");
         app.settle_browser_host_io();
         assert!(
             !app.browser_create_host.io.busy(),
