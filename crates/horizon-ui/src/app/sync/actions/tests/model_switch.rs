@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
 use horizon_core::sync::{
-    AgentSettingsFile, Confirmation, SyncAgentModelCatalog, SyncAgentModelOption, SyncInputOutcome, SyncPanelKind,
-    SyncSetAgentModelAction,
+    AgentSettingsFile, Confirmation, SwitchStep, SyncAgentModelCatalog, SyncAgentModelOption, SyncInputOutcome,
+    SyncPanelKind, SyncSetAgentModelAction, plan_model_switch,
 };
 use horizon_core::{PanelKind, PanelOptions};
 
@@ -138,6 +138,8 @@ fn home_model_switch_puts_the_settings_back_when_the_agent_does_not_confirm() {
         marker: "Set model to",
         value: "sonnet".into(),
         timeout: Duration::from_secs(8),
+        question: None,
+        rejection: None,
     };
     let missing_panel = horizon_core::PanelId(u64::MAX);
     app.sync.model_switches = vec![ModelSwitchJob::confirming_for_test(
@@ -205,4 +207,107 @@ fn home_model_switch_refuses_an_overlapping_change_for_another_panel_with_the_sa
     assert_eq!(overlap.map(|(o, _)| o), Some(SyncInputOutcome::Refused));
     app.sync.model_switches.clear();
     app.board.shutdown_terminal_panels();
+}
+
+/// The `Confirm` step that the home plans for `/model sonnet` in Claude Code.
+fn claude_sonnet_confirmation() -> Confirmation {
+    let catalog = SyncAgentModelCatalog {
+        node_id: String::new(),
+        kind: SyncPanelKind::Claude as i32,
+        models: vec![SyncAgentModelOption {
+            id: "sonnet".into(),
+            label: "Sonnet".into(),
+            ..SyncAgentModelOption::default()
+        }],
+        fetched_at_ms: 1,
+    };
+    plan_model_switch(SyncPanelKind::Claude, Some(&catalog), "sonnet", "")
+        .expect("plan")
+        .steps
+        .into_iter()
+        .find_map(|step| match step {
+            SwitchStep::Confirm(confirmation) => Some(confirmation),
+            _ => None,
+        })
+        .expect("a confirmation")
+}
+
+/// Run a Claude Code stand-in that prints `script_body`, with a job that already sent `/model sonnet` and waits for
+/// its answer. Returns the outcome, its detail, and the settings file content after the job.
+#[cfg(unix)]
+fn run_claude_stand_in(script_body: &str) -> (SyncInputOutcome, String, String, String) {
+    let (tmp, mut app) = test_app();
+    let ws = app.board.create_workspace("Agents");
+    let script = tmp.path().join("claude-stand-in.sh");
+    std::fs::write(&script, format!("#!/bin/sh\n{script_body}")).expect("write script");
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let panel_id = app
+        .board
+        .create_panel(
+            PanelOptions {
+                kind: PanelKind::Claude,
+                command: Some(script.to_string_lossy().into_owned()),
+                ..PanelOptions::default()
+            },
+            ws,
+        )
+        .expect("panel");
+    let path = tmp.path().join("settings.json");
+    let original = "{\n  \"model\": \"fable\"\n}\n".to_string();
+    std::fs::write(&path, &original).expect("write settings");
+    let saved = AgentSettingsFile::new(path.clone(), &["model"])
+        .capture()
+        .expect("capture");
+    app.sync.model_switches = vec![ModelSwitchJob::confirming_for_test(
+        panel_id,
+        saved,
+        claude_sonnet_confirmation(),
+        Instant::now() + Duration::from_secs(8),
+    )];
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut finished = Vec::new();
+    while finished.is_empty() && Instant::now() < deadline {
+        finished = app.step_model_switches(Instant::now());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let settings = std::fs::read_to_string(&path).expect("read settings");
+    app.board.shutdown_terminal_panels();
+    assert_eq!(finished.len(), 1, "the job must finish");
+    let (_, _, outcome, detail) = finished.remove(0);
+    (outcome, detail, settings, original)
+}
+
+#[cfg(unix)]
+#[test]
+fn home_model_switch_accepts_the_claude_switch_question_for_the_requested_model() {
+    let (outcome, detail, settings, original) = run_claude_stand_in(
+        "printf '  Switch model?\\n  Your next response will be slower and use more tokens\\n'\n\
+         printf '  \\342\\235\\257 1. Yes, switch to Sonnet 5.5\\n    2. No, go back\\n'\n\
+         printf '  Enter to confirm \\302\\267 Esc to cancel\\n'\n\
+         IFS= read -r answer\n\
+         if [ -z \"$answer\" ]; then echo '  Set model to Sonnet 5.5 and saved as your default'; \\\n\
+         else echo \"  unexpected: $answer\"; fi\n\
+         exec sleep 30\n",
+    );
+    assert_eq!(outcome, SyncInputOutcome::Delivered, "{detail}");
+    assert_eq!(settings, original, "the saved default goes back");
+}
+
+#[cfg(unix)]
+#[test]
+fn home_model_switch_reports_a_kept_model_at_once() {
+    let started = Instant::now();
+    let (outcome, detail, settings, original) =
+        run_claude_stand_in("echo '  Kept model as Fable 5.2'\nexec sleep 30\n");
+    assert_eq!(outcome, SyncInputOutcome::Refused);
+    assert_eq!(detail, "Claude Code kept the current model");
+    assert!(
+        started.elapsed() < Duration::from_secs(6),
+        "a rejection does not wait for the timeout"
+    );
+    assert_eq!(settings, original);
 }

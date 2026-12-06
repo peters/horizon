@@ -119,7 +119,14 @@ account.
 
    Result: both complete with `Refused` and a detail. The agents get no keys.
 
-6. Run the automatic checks:
+6. In the Claude Code panel, send one short prompt and wait for the answer.
+   Then, from the away client, send `SetAgentModelAction` with another model.
+
+   Result: Claude Code shows `Switch model?` for a short time, the home
+   accepts it, and the action completes with `Delivered`. The panel shows
+   `Set model to …`, not `Kept model as …`.
+
+7. Run the automatic checks:
 
    ```sh
    cargo nextest run -p horizon-sync-protocol -p horizon-core -p horizon-ui -- agent_model model_switch

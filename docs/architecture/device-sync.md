@@ -201,7 +201,9 @@ model ID and an effort level from the catalog. The home refuses a value that
 is not in its catalog, an agent that is working and an agent kind that it does
 not support. Otherwise it types the agent's own command: Claude Code
 `/model <id>` and `/effort <level>`, Codex `/model <id> --reasoning=<level>`,
-and Agy `/model <id>-<level>`. The home completes the action with `Delivered`
+and Agy `/model <id>-<level>`. When Claude Code asks `Switch model?` for the
+requested model, the home accepts it, and a `Kept model as` line ends the
+action with `Refused`. The home completes the action with `Delivered`
 only when the agent prints its confirmation line, and with the new outcome
 `Refused` and a detail when it does not. Claude Code and Agy save each change
 as the default for new sessions, so the home puts their settings back after

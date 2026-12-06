@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::sync::{
-    Confirmation, SavedSettings, SwitchStep, SyncInputOutcome, SyncSetAgentModelAction, plan_model_switch,
+    Confirmation, SavedSettings, ScreenTally, SwitchStep, SyncInputOutcome, SyncSetAgentModelAction, plan_model_switch,
 };
 use horizon_core::{AgentStatus, Config, PanelId};
 
@@ -26,8 +26,8 @@ pub(in crate::app::sync) struct ModelSwitchJob {
     /// The settings file that the job puts back; one job at a time may hold it.
     settings_path: Option<PathBuf>,
     steps: std::vec::IntoIter<SwitchStep>,
-    /// The confirmation counts on the screen before the first key, one for each `Confirm` step in order.
-    baselines: Option<VecDeque<usize>>,
+    /// The confirmation and rejection lines on the screen before the first key, one tally for each `Confirm` step.
+    baselines: Option<VecDeque<ScreenTally>>,
     state: JobState,
 }
 
@@ -43,8 +43,10 @@ enum JobState {
 type Failure = (SyncInputOutcome, String);
 
 struct PendingConfirm {
-    before: usize,
+    before: ScreenTally,
     step: Confirmation,
+    /// Whether the job already answered the agent's question, so that it never answers twice.
+    answered: bool,
     deadline: Instant,
     saved: Option<SavedSettings>,
 }
@@ -85,8 +87,9 @@ impl ModelSwitchJob {
             steps: Vec::new().into_iter(),
             baselines: Some(VecDeque::new()),
             state: JobState::Confirming(PendingConfirm {
-                before: 0,
+                before: ScreenTally::default(),
                 step,
+                answered: false,
                 deadline,
                 saved: Some(saved),
             }),
@@ -223,7 +226,7 @@ impl HorizonApp {
             Screen::Text(text) => text,
         };
         let counts = job.steps.as_slice().iter().filter_map(|step| match step {
-            SwitchStep::Confirm(confirmation) => Some(confirmation.count(&text)),
+            SwitchStep::Confirm(confirmation) => Some(confirmation.tally(&text)),
             _ => None,
         });
         job.baselines = Some(counts.collect());
@@ -241,11 +244,12 @@ impl HorizonApp {
             }
             Some(SwitchStep::Pause(wait)) => Flow::Next(JobState::Pausing(now + wait, saved)),
             Some(SwitchStep::Confirm(step)) => {
-                let before = job.baselines.as_mut().and_then(VecDeque::pop_front).unwrap_or(0);
+                let before = job.baselines.as_mut().and_then(VecDeque::pop_front).unwrap_or_default();
                 let deadline = now + step.timeout;
                 Flow::Next(JobState::Confirming(PendingConfirm {
                     before,
                     step,
+                    answered: false,
                     deadline,
                     saved,
                 }))
@@ -257,19 +261,42 @@ impl HorizonApp {
         }
     }
 
-    fn poll_confirm(&self, panel_id: PanelId, pending: PendingConfirm, now: Instant) -> Flow {
-        match self.panel_screen(panel_id) {
-            Screen::Gone => fail_after_keys(pending.saved, closed_failure(), now),
-            Screen::Text(text) if pending.step.count(&text) > pending.before => {
-                Flow::Next(JobState::Ready(pending.saved))
+    fn poll_confirm(&mut self, panel_id: PanelId, mut pending: PendingConfirm, now: Instant) -> Flow {
+        let text = match self.panel_screen(panel_id) {
+            Screen::Gone => return fail_after_keys(pending.saved, closed_failure(), now),
+            Screen::Busy => None,
+            Screen::Text(text) => Some(text),
+        };
+        if let Some(text) = text {
+            let tally = pending.step.tally(&text);
+            if tally.confirmed > pending.before.confirmed {
+                return Flow::Next(JobState::Ready(pending.saved));
             }
-            _ if now >= pending.deadline => fail_after_keys(
+            if let Some(rejection) = pending
+                .step
+                .rejection
+                .filter(|_| tally.rejected > pending.before.rejected)
+            {
+                return fail_after_keys(pending.saved, (SyncInputOutcome::Refused, rejection.detail.into()), now);
+            }
+            if !pending.answered
+                && let Some(keys) = pending.step.question_keys(&text)
+                && let Some(panel) = self.board.panel_mut(panel_id)
+            {
+                panel.write_input(keys);
+                pending.answered = true;
+                pending.deadline = now + pending.step.timeout;
+                return Flow::Wait(JobState::Confirming(pending));
+            }
+        }
+        if now >= pending.deadline {
+            return fail_after_keys(
                 pending.saved,
                 (SyncInputOutcome::Refused, "the agent did not confirm the change".into()),
                 now,
-            ),
-            _ => Flow::Wait(JobState::Confirming(pending)),
+            );
         }
+        Flow::Wait(JobState::Confirming(pending))
     }
 
     fn panel_screen(&self, panel_id: PanelId) -> Screen {

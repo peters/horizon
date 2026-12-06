@@ -463,6 +463,12 @@ and the panel ID are untrusted.
 - **The keys are fixed.** The home sends Ctrl-U, the agent's own model command,
   Escape where the agent opens a completion list, and Enter. Ctrl-U clears a
   draft that the person typed in that agent's input line.
+- **The home answers one known question, once.** In a conversation with a
+  prompt cache, Claude Code asks `Switch model?` before it changes the model.
+  The home sends one Enter only when the screen shows that title and a
+  `Yes, switch to` choice that names the requested model. A `Kept model as`
+  line gives `Refused` at once, with the detail
+  `Claude Code kept the current model`. The home answers no other question.
 - **The home reports success only after the agent confirms.** It counts the
   confirmation lines of the agent on the screen before the first key and
   waits up to 8 seconds for a new one. One model change at a time runs for a
