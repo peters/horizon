@@ -22,12 +22,14 @@ use crate::remote_hosts::{RemoteHost, RemoteHostCatalog};
 use crate::ssh::SshConnection;
 
 mod reconnect;
+mod terminfo;
 mod workspace_place;
 
 pub use reconnect::{
     AfterConnectionLoss, ConnectionLoss, RECONNECT_RESET_AFTER, SSH_CONNECTION_FAILURE, after_connection_loss,
     attaches_a_tmux_session, reconnect_delay,
 };
+pub use terminfo::with_term_fallback;
 pub use workspace_place::WorkspacePlace;
 
 const SESSION_ID_CHARS: usize = 8;
@@ -953,6 +955,75 @@ mod tests {
                 .as_ref()
                 .and_then(|conn| conn.remote_command.as_deref()),
             Some("tmux -u new-session -A -s hz-aaaa1111-2 -c '/workspace/sub' \\; set-option status off")
+        );
+    }
+
+    #[test]
+    fn placed_panel_ssh_args_wrap_tmux_in_the_term_fallback_and_keep_folder_quoting() {
+        const LAUNCHER: &str =
+            "sh -c 'infocmp \"$TERM\" >/dev/null 2>&1 || TERM=xterm-256color; export TERM; exec \"$@\"' sh";
+        let catalog = sample_catalog();
+        let place = WorkspacePlace::machine_with_folder("gpu-box", Some("/workspace/my 'dir' x"));
+
+        let mut shell = PanelOptions {
+            name: Some("Shell".to_owned()),
+            kind: PanelKind::Shell,
+            ..PanelOptions::default()
+        };
+        place_command(
+            &mut shell,
+            &place,
+            &catalog,
+            &PlaceWorkspace {
+                local_id: "c8dfe3af-1234-5678-9abc-def012345678",
+                sessions: &[],
+            },
+        )
+        .expect("placed shell");
+        let conn = shell.ssh_connection.as_ref().expect("ssh connection");
+        let tmux =
+            "tmux -u new-session -A -s hz-c8dfe3af-1 -c '/workspace/my '\\''dir'\\'' x' \\; set-option status off";
+        assert_eq!(conn.remote_command.as_deref(), Some(tmux));
+        assert_eq!(
+            crate::machine_watch::extract_attached_tmux_session(conn.remote_command.as_deref()),
+            Some("hz-c8dfe3af-1".to_owned())
+        );
+        let args = conn.to_command_args();
+        assert_eq!(
+            args.last().map(String::as_str),
+            Some(format!("{LAUNCHER} {tmux}").as_str())
+        );
+        assert_eq!(args.iter().filter(|arg| arg.starts_with("sh -c ")).count(), 1);
+        assert!(args.iter().any(|arg| arg == "-t"));
+
+        let mut htop = PanelOptions {
+            kind: PanelKind::Command,
+            command: Some("htop".to_owned()),
+            args: vec!["--tree".to_owned()],
+            ..PanelOptions::default()
+        };
+        place_command(
+            &mut htop,
+            &place,
+            &catalog,
+            &PlaceWorkspace {
+                local_id: "c8dfe3af-1234-5678-9abc-def012345678",
+                sessions: &["hz-c8dfe3af-1"],
+            },
+        )
+        .expect("placed command");
+        let htop_conn = htop.ssh_connection.as_ref().expect("ssh connection");
+        let htop_tmux = htop_conn.remote_command.as_deref().expect("remote command");
+        assert!(htop_tmux.starts_with("tmux -u new-session -A -s hz-c8dfe3af-2 -c "));
+        assert_eq!(
+            htop_conn.to_command_args().last().map(String::as_str),
+            Some(format!("{LAUNCHER} {htop_tmux}").as_str())
+        );
+
+        let kill = SessionKill::over(conn, "hz-c8dfe3af-1").expect("session kill");
+        assert_eq!(
+            kill.args.last().map(String::as_str),
+            Some("tmux kill-session -t hz-c8dfe3af-1")
         );
     }
 
