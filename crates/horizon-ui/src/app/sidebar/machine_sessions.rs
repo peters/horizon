@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use egui::{Color32, CursorIcon, Pos2, Rect, Sense, Stroke, Vec2, pos2};
+use horizon_core::Attention;
 use horizon_core::agent_definition;
 use horizon_core::machine_watch::{MachineWatchLink, MachineWatchState, WatchedAgentState, WatchedSession};
 
@@ -11,6 +12,7 @@ use crate::app::panels::panel_kind_icon;
 use crate::theme;
 
 use super::rows;
+use super::state_marks;
 use super::text;
 
 /// Vertical height of one compact `tmux` session sub-row.
@@ -22,8 +24,7 @@ const BADGE_SIZE: f32 = 9.5;
 const NAME_SIZE: f32 = 11.5;
 const STATUS_SIZE: f32 = 10.5;
 const ICON_SIZE: f32 = 9.0;
-const DOT_RADIUS: f32 = 2.75;
-const DOT_INSET: f32 = 12.0;
+const MARK_INSET: f32 = 12.0;
 
 /// User action produced by clicking a watched `tmux` session sub-row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,9 +131,17 @@ fn render_session_row(
     painter.line_segment([pos2(guide_x, center_y), pos2(guide_x + 8.0, center_y)], guide);
     let left = guide_x + 13.0;
 
-    if hovered {
-        let highlight = Rect::from_min_max(pos2(left - 5.0, row.min.y + 1.0), pos2(card.max.x, row.max.y - 1.0));
+    let highlight = Rect::from_min_max(pos2(left - 5.0, row.min.y + 1.0), pos2(card.max.x, row.max.y - 1.0));
+    let is_needs_you = session
+        .agent
+        .as_ref()
+        .is_some_and(|agent| agent.state == WatchedAgentState::NeedsYou);
+    if is_needs_you {
+        painter.rect_filled(highlight, 6, state_marks::needs_you_card_fill(hovered));
+    } else if hovered {
         painter.rect_filled(highlight, 6, theme::alpha(theme::PANEL_BG_ALT(), 170));
+    }
+    if hovered {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
 
@@ -143,10 +152,10 @@ fn render_session_row(
     painter.galley(pos2(left, center_y - icon.size().y / 2.0), icon, icon_color);
 
     let badge = session_state_badge(session);
-    let dot_color = session_status_dot(session, is_open);
-    let dot_center = Pos2::new(card.max.x - DOT_INSET, center_y);
-    let right_limit = if dot_color.is_some() {
-        dot_center.x - DOT_RADIUS - 6.0
+    let status_attention = session_status_attention(session, is_open);
+    let mark_center = Pos2::new(card.max.x - MARK_INSET, center_y);
+    let right_limit = if status_attention.is_some() {
+        mark_center.x - state_marks::SESSION_MARK_BOX * 0.5 - 5.0
     } else {
         card.max.x - 8.0
     };
@@ -188,8 +197,8 @@ fn render_session_row(
         painter.galley(pos2(badge_left, center_y - galley.size().y / 2.0), galley, badge_color);
     }
 
-    if let Some(dot) = dot_color {
-        painter.circle_filled(dot_center, DOT_RADIUS, dot);
+    if let Some(attention) = status_attention {
+        state_marks::paint_mark(ui, mark_center, state_marks::SESSION_MARK_BOX, attention);
     }
 
     response.widget_info(|| {
@@ -205,31 +214,27 @@ fn session_icon(session: &WatchedSession) -> (&'static str, Color32) {
     if let Some(agent) = &session.agent
         && agent_definition(agent.kind).is_some()
     {
-        return panel_kind_icon(agent.kind, theme::ACCENT(), true);
+        return panel_kind_icon(agent.kind, theme::FG_SOFT(), true);
     }
     ("tm", theme::FG_DIM())
 }
 
 pub(super) fn session_state_badge(session: &WatchedSession) -> Option<(&'static str, Color32)> {
     let agent = session.agent.as_ref()?;
-    match agent.state {
-        WatchedAgentState::NeedsYou => Some(("Needs you", theme::PALETTE_YELLOW())),
-        WatchedAgentState::Done => Some(("Done", theme::ACCENT())),
-        WatchedAgentState::Working => Some(("Working", theme::FG_SOFT())),
-        WatchedAgentState::Idle => None,
-    }
+    let style = state_marks::style(state_marks::from_watched(agent.state));
+    style.word.map(|word| (word, style.word_color))
 }
 
-pub(super) fn session_status_dot(session: &WatchedSession, is_open: bool) -> Option<Color32> {
+pub(super) fn session_status_attention(session: &WatchedSession, is_open: bool) -> Option<Attention> {
     if let Some(agent) = &session.agent {
-        match agent.state {
-            WatchedAgentState::NeedsYou => return Some(theme::PALETTE_YELLOW()),
-            WatchedAgentState::Done => return Some(theme::ACCENT()),
-            WatchedAgentState::Working => return Some(theme::PALETTE_GREEN()),
-            WatchedAgentState::Idle => {}
-        }
+        return Some(state_marks::from_watched(agent.state));
     }
-    is_open.then(|| theme::alpha(theme::ACCENT(), 190))
+    is_open.then_some(Attention::Idle)
+}
+
+#[cfg(test)]
+pub(super) fn session_status_mark(session: &WatchedSession, is_open: bool) -> Option<state_marks::StateStyle> {
+    session_status_attention(session, is_open).map(state_marks::style)
 }
 
 fn session_spoken(machine_name: &str, session: &WatchedSession, is_open: bool) -> String {
@@ -284,7 +289,8 @@ mod tests {
     use crate::test_egui::DiscardTextures;
     use crate::theme;
 
-    use super::{MachineSessionAction, render_machine_session_rows, session_state_badge, session_status_dot};
+    use super::{MachineSessionAction, render_machine_session_rows, session_state_badge, session_status_mark};
+    use crate::app::sidebar::state_marks::MarkShape;
 
     fn collect_texts(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
         match shape {
@@ -347,30 +353,34 @@ mod tests {
     }
 
     #[test]
-    fn maps_agent_states_and_open_status_to_expected_badges_and_dots() {
+    fn maps_agent_states_and_open_status_through_shared_state_marks_table() {
         theme::set_theme(theme::ResolvedTheme::Dark);
         let state = sample_state();
 
-        // Plain non-agent session: no badge, subtle open dot only when open.
+        // Plain non-agent session: no badge; open idle session uses FG_DIM hollow ring, not ACCENT.
         assert_eq!(session_state_badge(&state.sessions[0]), None);
-        assert_eq!(session_status_dot(&state.sessions[0], false), None);
-        assert!(session_status_dot(&state.sessions[0], true).is_some());
+        assert_eq!(session_status_mark(&state.sessions[0], false), None);
+        let open_idle = session_status_mark(&state.sessions[0], true).expect("open idle mark");
+        assert_eq!(open_idle.mark_color, theme::FG_DIM());
+        assert_eq!(open_idle.shape, MarkShape::Idle);
+        assert_ne!(open_idle.mark_color, theme::ACCENT());
 
-        // NeedsYou -> PALETTE_YELLOW.
+        // NeedsYou -> PALETTE_YELLOW filled circle with `!`.
         assert_eq!(
             session_state_badge(&state.sessions[1]),
             Some(("Needs you", theme::PALETTE_YELLOW()))
         );
-        assert_eq!(
-            session_status_dot(&state.sessions[1], false),
-            Some(theme::PALETTE_YELLOW())
-        );
+        let needs_you = session_status_mark(&state.sessions[1], false).expect("needs you mark");
+        assert_eq!(needs_you.mark_color, theme::PALETTE_YELLOW());
+        assert_eq!(needs_you.shape, MarkShape::NeedsYou);
 
-        // Done -> ACCENT.
+        // Done -> ACCENT filled circle with check.
         assert_eq!(session_state_badge(&state.sessions[2]), Some(("Done", theme::ACCENT())));
-        assert_eq!(session_status_dot(&state.sessions[2], false), Some(theme::ACCENT()));
+        let done = session_status_mark(&state.sessions[2], false).expect("done mark");
+        assert_eq!(done.mark_color, theme::ACCENT());
+        assert_eq!(done.shape, MarkShape::Done);
 
-        // Working -> FG_SOFT badge + PALETTE_GREEN dot.
+        // Working -> PALETTE_GREEN ring + green word.
         let working = WatchedSession {
             name: "work".to_owned(),
             agent: Some(WatchedAgent {
@@ -381,8 +391,10 @@ mod tests {
             folder: None,
             command: None,
         };
-        assert_eq!(session_state_badge(&working), Some(("Working", theme::FG_SOFT())));
-        assert_eq!(session_status_dot(&working, false), Some(theme::PALETTE_GREEN()));
+        assert_eq!(session_state_badge(&working), Some(("Working", theme::PALETTE_GREEN())));
+        let working_mark = session_status_mark(&working, false).expect("working mark");
+        assert_eq!(working_mark.mark_color, theme::PALETTE_GREEN());
+        assert_eq!(working_mark.shape, MarkShape::Working);
     }
 
     #[test]

@@ -165,16 +165,31 @@ changed paints the shapes of the frame before and builds nothing.
 
 | Token | Dark | Light | Role |
 |---|---|---|---|
-| `PALETTE_GREEN` | `#A6E3A1` | `#128654` | Success, in stock, done, healthy frame rate |
-| `PALETTE_YELLOW` | `#E9BE6D` | `#A35C00` | Warning, low stock, caution banners |
-| `PALETTE_RED` | `#F38BA8` | `#C71636` | Error, out of stock, needs input, destructive text |
+| `PALETTE_GREEN` | `#A6E3A1` | `#128654` | Success, in stock, active agent work, healthy frame rate |
+| `PALETTE_YELLOW` | `#E9BE6D` | `#A35C00` | Warning, low stock, caution banners, agent needs you |
+| `PALETTE_RED` | `#F38BA8` | `#C71636` | Error, out of stock, destructive text |
 | `PALETTE_CYAN` | `#66D4D6` | `#007492` | Informational highlight |
 | `BTN_CLOSE` | `#EB6058` | `#CF3742` | Close control hover, destructive confirm fill |
 
-State colors are used three ways: as text or a dot (always beside words or a
+State colors are used three ways: as text or a mark (always beside words or a
 shape, see [Do and don't](#do-and-dont)), as a translucent fill plus outline
 (`alpha(color, 24-34)` fill, `alpha(color, 90)` 1 px outline), and as a blend
 tint on a neutral fill.
+
+#### Sidebar agent attention states
+
+Workspace rows, panel rows, Threads group headers and marked-tile badges, and
+machine session rows all use one shared table (`sidebar/state_marks.rs`). Among
+attention marks, `ACCENT` means only `Done` (finished and not seen). Selection
+and focus keep `ACCENT` as before.
+
+| State | Color token | Mark | Word & surface |
+|---|---|---|---|
+| `Needs you` | `PALETTE_YELLOW` | Filled circle with `PANEL_BG` cutout `!` | `Needs you` (darkened 0.16 toward `FG` in light theme); only state with a tinted card (`blend(PANEL_BG_ALT, PALETTE_YELLOW, 0.12)`, `0.18` hovered) |
+| `Working` | `PALETTE_GREEN` | Ring (1.5 px stroke) with filled center dot; turns when animation is allowed | `Working` (`PALETTE_GREEN` in dark, darkened 0.10 toward `FG` in light for 4.5:1 contrast) |
+| `Background` | `PALETTE_GREEN` (`alpha 150` dark, `alpha 200` light) | Static ring with filled center dot, no turning | `Background` (muted green in dark, secondary text in light) |
+| `Done` (not seen) | `ACCENT` | Filled circle with `PANEL_BG` cutout check | `Done` in `ACCENT` |
+| `Idle` (or done and seen) | `FG_DIM` | Small hollow ring | No word; also used for open idle machine sessions |
 
 ### Workspace accents
 
@@ -795,25 +810,26 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   (radius 7) for New workspace (`+`) and Fit active workspace (`Fit`).
 - In the `Threads` view, agent panels and resumable local sessions appear in
   non-empty groups in fixed order: `PINNED` (filled `FG_SOFT` dot), `NEEDS YOU`
-  (filled `PALETTE_YELLOW` dot), `READY FOR REVIEW` (filled `ACCENT` dot),
-  `WORKING` (filled `PALETTE_GREEN` dot), `IDLE` (hollow `FG_SOFT` circle),
-  `NOT OPEN` (hollow `BORDER_STRONG` circle), and `RESOLVED` (hollow `FG_DIM`
-  circle with a right-aligned disclosure chevron, closed by default). Each
-  thread row is 46 high with an 8 px horizontal card inset and radius 10. Open
-  rows use a solid 30 x 30 workspace tile (radius 9) and fill
-  `blend(PANEL_BG_ALT, accent, 0.20)` when focused; live Claude sessions running
-  outside Horizon use a lightly tinted 30 x 30 outlined tile (`0.10` fill,
-  `1.2` stroke) with `Outside` / `Outside · <branch>` (or `<cause> · outside` in
-  `PALETTE_YELLOW`) and never spawn a duplicate panel on click; `NOT OPEN` rows
-  use a 30 x 30 dashed outline tile (radius 9, no fill) and a right-aligned JetBrains
-  Mono 10 `Resume` action in `ACCENT` (in place of the open row's `FG_DIM`
-  compact duration). Line 1 is the Inter 13 weight 620 task title (with
+  (`PALETTE_YELLOW` `!` mark), `READY FOR REVIEW` (`ACCENT` check mark),
+  `WORKING` (`PALETTE_GREEN` ring with center dot), `IDLE` (`FG_DIM` hollow
+  ring), `NOT OPEN` (hollow `BORDER_STRONG` circle), and `RESOLVED` (hollow
+  `FG_DIM` circle with a right-aligned disclosure chevron, closed by default).
+  Each thread row is 46 high with an 8 px horizontal card inset and radius 10.
+  Open rows use a solid 30 x 30 workspace tile (radius 9) and fill
+  `blend(PANEL_BG_ALT, accent, 0.20)` when focused, or the `Needs you` tinted
+  card when unfocused in `Needs you`; live Claude sessions running outside
+  Horizon use a lightly tinted 30 x 30 outlined tile (`0.10` fill, `1.2` stroke)
+  with `Outside` / `Outside · <branch>` (or `<cause> · outside` in the
+  `Needs you` word color) and never spawn a duplicate panel on click; `NOT OPEN`
+  rows use a 30 x 30 dashed outline tile (radius 9, no fill) and a right-aligned
+  JetBrains Mono 10 `Resume` action in `ACCENT` (in place of the open row's
+  `FG_DIM` compact duration). Line 1 is the Inter 13 weight 620 task title (with
   hover-only 17 x 17 `Pin` and `Resolve` vector icon controls at the right edge
   and matching context-menu actions); Line 2 pairs the 2-letter JetBrains Mono 10
   agent code (`CC`, `CX`, `PI`) in its agent color with one structured fact
-  (`Permission` or `Question` in `PALETTE_YELLOW`, pull request or branch, or
-  relative session age in `FG_DIM`). `NOT OPEN` previews 3 rows with an indented
-  `N more in the last 14 days` button to expand the rest.
+  (`Permission` or `Question` in the `Needs you` word color, pull request or
+  branch, or relative session age in `FG_DIM`). `NOT OPEN` previews 3 rows with
+  an indented `N more in the last 14 days` button to expand the rest.
 - Sidebar workspace rows are 46 high with an 8 px horizontal card inset and
   radius 10. At rest an inactive row has no card fill; hover is
   `alpha(PANEL_BG_ALT, 128)`, dragging is `blend(PANEL_BG_ALT, accent, 0.22)`,
@@ -825,11 +841,13 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   the first letters of the first two words in Inter weight 700.
 - The workspace name is Inter 13 at weight 620 (`FG` when active or showing an
   agent attention badge, otherwise a 0.35 blend toward `FG_SOFT`). Beneath it
-  sits a factual second line (Inter 11.5 in `FG_SOFT` blended 0.14 toward
-  `BG_ELEVATED`) showing the panel count (`1 panel`, `N panels`, or empty so the
-  name centers vertically) and, when an agent panel is non-idle, a 6 px dot and
-  state word in front of it (`needs you` in `PALETTE_YELLOW`, `done`, `working`,
-  or `background` in `ACCENT`) — never scraped terminal screen text.
+  sits a factual second line. When any agent in the workspace is non-idle, the
+  second line shows each non-zero state count in order (`needs you`, `working`,
+  `done`) as an 8 px mark from the attention table beside its count number,
+  followed by the panel facts (`1 panel`, `N panels`, or `<machine> · N panels`
+  in Inter 11.5 secondary text) when there is room. When all counts are zero,
+  only the facts text appears (or empty so the name centers vertically) — never
+  scraped terminal screen text.
 - With **Accordion Sidebar** off, workspaces with panels start expanded unless
   the user folds them with the chevron. With **Accordion Sidebar** on, Horizon
   expands the active workspace automatically when the active workspace changes
@@ -841,12 +859,12 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
 - Panel rows hang from a 1 px tree guide (`BORDER_STRONG` alpha 200) under the
   tile. An agent row shows the agent's task (its terminal title without the
   spinner or approval prefix) next to the kind label, plus its attention state
-  word (`Needs you` in `PALETTE_YELLOW`, `Done` in `ACCENT`, `Working` or
-  `Background` in secondary text). The focused row is
-  `blend(PANEL_BG_ALT, accent, 0.20)` with radius 8. The close button shows
-  only on the hovered or focused row; otherwise a non-idle agent shows a status
-  dot (`PALETTE_YELLOW` for `Needs you`, `ACCENT` for `Done`, `PALETTE_GREEN`
-  for `Working` or `Background`) in its place.
+  word from the shared attention table (`Needs you`, `Working`, `Background`, or
+  `Done`). The focused row is `blend(PANEL_BG_ALT, accent, 0.20)` with radius 8;
+  an unfocused `Needs you` row uses the `Needs you` tinted card
+  (`blend(PANEL_BG_ALT, PALETTE_YELLOW, 0.12)`). The close button shows only on
+  the hovered or focused row; otherwise every non-idle panel and every idle
+  agent panel shows its 13 px attention mark from the shared table in its place.
 - Panel titlebar and sidebar "Move to Workspace" menus focus a search field
   once on open. Names filter case-insensitively; a bounded scroll list keeps
   other menu actions reachable as the workspace count grows. Rows use 12 pt

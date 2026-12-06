@@ -25,7 +25,7 @@ use crate::app::panel_chrome::panel_kind_icon;
 use crate::theme;
 
 use self::marks_ui::{HOVER_ACTIONS_RESERVE, ThreadMarkAction};
-use super::{SidebarActions, rows, text};
+use super::{SidebarActions, rows, state_marks, text};
 
 const SWITCH_TOP_GAP: f32 = 10.0;
 const SWITCH_HEIGHT: f32 = 28.0;
@@ -557,6 +557,8 @@ fn render_open_thread_row(
                 CARD_RADIUS,
                 theme::blend(theme::PANEL_BG_ALT(), tile_accent, 0.20),
             );
+        } else if panel.attention == Attention::NeedsYou {
+            painter.rect_filled(card, CARD_RADIUS, state_marks::needs_you_card_fill(hovered));
         } else if hovered {
             painter.rect_filled(card, CARD_RADIUS, theme::alpha(theme::PANEL_BG_ALT(), HOVER_ALPHA));
         }
@@ -566,7 +568,7 @@ fn render_open_thread_row(
 
         let tile = rows::tile_rect(card);
         paint_solid_tile(ui, tile, &row.tile_initials, tile_accent, panel.is_focused);
-        marks_ui::paint_marked_tile_attention(ui.painter(), tile, row);
+        marks_ui::paint_marked_tile_attention(ui, tile, row);
 
         let title_color = if panel.is_focused || panel.attention.shows_badge() {
             theme::FG()
@@ -786,7 +788,9 @@ fn paint_two_line_body(
 
 fn fact_style(fact: &ThreadFact) -> (Color32, f32) {
     match fact {
-        ThreadFact::NeedsYouCause(_) | ThreadFact::ExternalNeedsYou(_) => (theme::PALETTE_YELLOW(), text::MEDIUM),
+        ThreadFact::NeedsYouCause(_) | ThreadFact::ExternalNeedsYou(_) => {
+            (state_marks::style(Attention::NeedsYou).word_color, text::MEDIUM)
+        }
         ThreadFact::PullRequest(_) => (text::secondary(), text::MEDIUM),
         ThreadFact::Branch(_) | ThreadFact::External(_) | ThreadFact::Age(_) => (theme::FG_DIM(), text::REGULAR),
     }

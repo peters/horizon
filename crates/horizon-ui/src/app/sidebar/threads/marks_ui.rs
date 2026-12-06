@@ -11,7 +11,7 @@ use horizon_core::{Attention, ThreadGroupKind};
 use crate::theme;
 
 use super::super::caption::Counts;
-use super::super::{rows, text};
+use super::super::{rows, state_marks, text};
 use super::{
     CARD_RADIUS, GROUP_COUNT_GAP, GROUP_DOT_GAP, GROUP_DOT_SIDE, GROUP_FONT, GROUP_HEADER_HEIGHT, GROUP_LEFT_INSET,
     GROUP_LETTER_SPACING, HOVER_ALPHA, MONO_SIZE, RIGHT_INSET, TILE_RADIUS, paint_two_line_body,
@@ -76,7 +76,7 @@ pub(super) fn render_group_header(
             );
         }
         let dot_center = pos2(row.min.x + GROUP_LEFT_INSET + GROUP_DOT_SIDE * 0.5, row.center().y);
-        paint_group_dot(painter, dot_center, kind);
+        paint_group_dot(ui, dot_center, kind);
 
         let right_pad = if collapsible { CHEVRON_SIDE + 24.0 } else { 24.0 };
         let name_left = row.min.x + GROUP_LEFT_INSET + GROUP_DOT_SIDE + GROUP_DOT_GAP;
@@ -152,19 +152,32 @@ fn clicked_here(ui: &egui::Ui, response: &Response, rect: Rect) -> bool {
     })
 }
 
-fn paint_group_dot(painter: &Painter, center: Pos2, kind: ThreadGroupKind) {
+fn paint_group_dot(ui: &egui::Ui, center: Pos2, kind: ThreadGroupKind) {
+    let painter = ui.painter();
     let radius = GROUP_DOT_SIDE * 0.5;
-    let _ = match kind {
-        ThreadGroupKind::Pinned => painter.circle_filled(center, radius, theme::FG_SOFT()),
-        ThreadGroupKind::NeedsYou => painter.circle_filled(center, radius, theme::PALETTE_YELLOW()),
-        ThreadGroupKind::ReadyForReview => painter.circle_filled(center, radius, theme::ACCENT()),
-        ThreadGroupKind::Working => painter.circle_filled(center, radius, theme::PALETTE_GREEN()),
-        ThreadGroupKind::Idle => painter.circle_stroke(center, radius - 0.6, Stroke::new(1.2_f32, theme::FG_SOFT())),
-        ThreadGroupKind::NotOpen => {
-            painter.circle_stroke(center, radius - 0.6, Stroke::new(1.2_f32, theme::BORDER_STRONG()))
+    match kind {
+        ThreadGroupKind::Pinned => {
+            painter.circle_filled(center, radius, theme::FG_SOFT());
         }
-        ThreadGroupKind::Resolved => painter.circle_stroke(center, radius - 0.6, Stroke::new(1.2_f32, theme::FG_DIM())),
-    };
+        ThreadGroupKind::NeedsYou => {
+            state_marks::paint_mark(ui, center, state_marks::WORKSPACE_MARK_BOX, Attention::NeedsYou);
+        }
+        ThreadGroupKind::ReadyForReview => {
+            state_marks::paint_mark(ui, center, state_marks::WORKSPACE_MARK_BOX, Attention::Done);
+        }
+        ThreadGroupKind::Working => {
+            state_marks::paint_mark(ui, center, state_marks::WORKSPACE_MARK_BOX, Attention::Working);
+        }
+        ThreadGroupKind::Idle => {
+            state_marks::paint_mark(ui, center, state_marks::WORKSPACE_MARK_BOX, Attention::Idle);
+        }
+        ThreadGroupKind::NotOpen => {
+            painter.circle_stroke(center, radius - 0.6, Stroke::new(1.2_f32, theme::BORDER_STRONG()));
+        }
+        ThreadGroupKind::Resolved => {
+            painter.circle_stroke(center, radius - 0.6, Stroke::new(1.2_f32, theme::FG_DIM()));
+        }
+    }
 }
 
 fn paint_chevron(painter: &Painter, center: Pos2, open: bool, color: Color32) {
@@ -202,9 +215,9 @@ fn paint_chevron(painter: &Painter, center: Pos2, open: bool, color: Color32) {
     }
 }
 
-/// Paints a small corner attention dot on a `Pinned` or `Resolved` live tile so
-/// its underlying turn state remains visible outside its state group.
-pub(super) fn paint_marked_tile_attention(painter: &Painter, tile: Rect, row: &ThreadRow) {
+/// Paints a small corner attention mark on a `Pinned` or `Resolved` live tile
+/// so its underlying turn state remains visible outside its state group.
+pub(super) fn paint_marked_tile_attention(ui: &egui::Ui, tile: Rect, row: &ThreadRow) {
     if row.mark.is_none() {
         return;
     }
@@ -213,20 +226,12 @@ pub(super) fn paint_marked_tile_attention(painter: &Painter, tile: Rect, row: &T
         ThreadTarget::ExternalSession(ext) => Some(ext.attention),
         ThreadTarget::NotOpenSession(_) => None,
     };
-    let Some(attention) = attention else {
+    let Some(attention) = attention.filter(|state| *state != Attention::Idle) else {
         return;
     };
-    let dot_color = match attention {
-        Attention::NeedsYou => Some(theme::PALETTE_YELLOW()),
-        Attention::Done => Some(theme::ACCENT()),
-        Attention::Working | Attention::Background => Some(theme::PALETTE_GREEN()),
-        Attention::Idle => None,
-    };
-    if let Some(color) = dot_color {
-        let center = pos2(tile.max.x - 2.0, tile.min.y + 2.0);
-        painter.circle_filled(center, 4.4, theme::BG_ELEVATED());
-        painter.circle_filled(center, 3.0, color);
-    }
+    let center = pos2(tile.max.x - 2.0, tile.min.y + 2.0);
+    ui.painter().circle_filled(center, 5.2, theme::BG_ELEVATED());
+    state_marks::paint_mark(ui, center, state_marks::WORKSPACE_MARK_BOX, attention);
 }
 
 /// Paints an outlined, lightly tinted tile for a live external Claude session.
@@ -453,7 +458,11 @@ pub(super) fn render_external_thread_row(
 
     if visible {
         let pointer_in_card = ui.rect_contains_pointer(card);
-        if response.hovered() || pointer_in_card {
+        let hovered = response.hovered() || pointer_in_card;
+        if ext.attention == Attention::NeedsYou {
+            ui.painter()
+                .rect_filled(card, CARD_RADIUS, state_marks::needs_you_card_fill(hovered));
+        } else if hovered {
             ui.painter()
                 .rect_filled(card, CARD_RADIUS, theme::alpha(theme::PANEL_BG_ALT(), HOVER_ALPHA));
         }
@@ -463,7 +472,7 @@ pub(super) fn render_external_thread_row(
         }
         let tile = rows::tile_rect(card);
         paint_external_tile(ui, tile, &row.tile_initials, tile_accent, row.workspace.is_some());
-        paint_marked_tile_attention(ui.painter(), tile, row);
+        paint_marked_tile_attention(ui, tile, row);
 
         let title_color = if ext.attention.shows_badge() {
             theme::FG()

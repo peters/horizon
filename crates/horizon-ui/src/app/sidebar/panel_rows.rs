@@ -9,6 +9,7 @@ use crate::app::panels::panel_kind_icon;
 use crate::theme;
 
 use super::rows::{self, TILE_INSET, TILE_SIDE};
+use super::state_marks;
 use super::text;
 use super::{SidebarPanelEntry, WorkspaceSidebarEntry};
 
@@ -69,6 +70,8 @@ pub(super) fn paint_panel_row(
     let highlight = Rect::from_min_max(pos2(left - 6.0, row.min.y + 1.0), pos2(card.max.x, row.max.y - 1.0));
     if panel.is_focused {
         painter.rect_filled(highlight, 8, theme::blend(theme::PANEL_BG_ALT(), workspace.color, 0.20));
+    } else if panel.attention == Attention::NeedsYou {
+        painter.rect_filled(highlight, 8, state_marks::needs_you_card_fill(hovered));
     } else if hovered {
         painter.rect_filled(highlight, 8, theme::alpha(theme::PANEL_BG_ALT(), 170));
     }
@@ -83,19 +86,9 @@ pub(super) fn paint_panel_row(
     } else {
         theme::FG_SOFT()
     };
-    let word = panel.attention.word();
-    let word_color = match panel.attention {
-        Attention::NeedsYou => theme::PALETTE_YELLOW(),
-        Attention::Done => theme::ACCENT(),
-        Attention::Working | Attention::Background => {
-            if panel.is_focused {
-                theme::FG_SOFT()
-            } else {
-                text::secondary()
-            }
-        }
-        Attention::Idle => text::secondary(),
-    };
+    let state_style = state_marks::style(panel.attention);
+    let word = state_style.word;
+    let word_color = state_style.word_color;
     let state_width = word.map_or(0.0, |text_word| {
         text::line(ui, text_word, STATE_SIZE, text::REGULAR, word_color, STATE_WIDTH)
             .size()
@@ -121,16 +114,8 @@ pub(super) fn paint_panel_row(
         }
         let cross = text::line(ui, "\u{00D7}", 15.0, text::REGULAR, cross_color, CLOSE_SIDE);
         painter.galley(mark - cross.size() / 2.0, cross, cross_color);
-    } else {
-        let dot_color = match panel.attention {
-            Attention::NeedsYou => Some(theme::PALETTE_YELLOW()),
-            Attention::Done => Some(theme::ACCENT()),
-            Attention::Working | Attention::Background => Some(theme::PALETTE_GREEN()),
-            Attention::Idle => None,
-        };
-        if let Some(dot) = dot_color {
-            painter.circle_filled(mark, 3.0, dot);
-        }
+    } else if panel.attention != Attention::Idle || panel.kind.is_agent() {
+        state_marks::paint_mark(ui, mark, state_marks::PANEL_MARK_BOX, panel.attention);
     }
     title_elided
 }

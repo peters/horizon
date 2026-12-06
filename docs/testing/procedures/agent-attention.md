@@ -70,14 +70,15 @@ panel.
 
 2. Send a `UserPromptSubmit` hook event for the `Claude` panel.
 
-   Result: Within one second, the `Claude` panel row shows **Working** and a
-   green dot. The `Alpha` workspace row shows an accent dot and `working` before
-   its panel count.
+   Result: Within one second, the `Claude` panel row shows **Working** in green
+   with a green turning ring and center dot. The `Alpha` workspace row shows the
+   green ring and `1` before its panel count.
 
 3. Send a `PermissionRequest` hook event for the same turn.
 
-   Result: The `Claude` panel row shows **Needs you** in warning yellow. The
-   `Alpha` workspace row shows a yellow dot and `needs you`.
+   Result: The `Claude` panel row shows **Needs you** in yellow with a yellow
+   `!` circle and a yellow-tinted card. The `Alpha` workspace row shows the
+   yellow `!` circle and `1`.
 
 4. Click the `Claude` panel row in the sidebar.
 
@@ -88,7 +89,8 @@ panel.
    the turn.
 
    Result: The `Claude` panel row changes to **Working**, and then to **Done**
-   in the accent color. The `Alpha` workspace row shows `done`.
+   in the accent color with an accent check circle. The `Alpha` workspace row
+   shows the accent check circle and `1`.
 
 6. Send `UserPromptSubmit`, then `PreToolUse` with tool name `Bash` and a tool
    ID, then `PermissionRequest` with tool name `Bash` and no tool ID.
@@ -105,8 +107,8 @@ panel.
 1. Send `UserPromptSubmit` and then `Stop` with `background_tasks` set to `2` on
    the `Claude` panel while `Beta` holds focus.
 
-   Result: The `Claude` panel row shows **Background**, and `Alpha` shows
-   `background`.
+   Result: The `Claude` panel row shows **Background** with a static muted green
+   ring and center dot. `Alpha` shows the muted green ring and `1`.
 
 2. Send `UserPromptSubmit` and then `StopFailure` on the `Claude` panel while
    `Beta` holds focus.
@@ -142,7 +144,8 @@ panel.
 1. Put the `Codex` panel in **Done** and the `Claude` panel in **Needs you**,
    then focus the `Shell` panel in `Beta`.
 
-   Result: `Alpha` shows `needs you`, and `Beta` is active.
+   Result: `Alpha` shows the yellow `!` circle with `1` and the accent check
+   circle with `1`, and `Beta` is active.
 
 2. Press `Ctrl+Shift+G`.
 
@@ -169,21 +172,32 @@ panel.
 1. Right-click an idle agent panel row in the sidebar and click
    **Mark as unread**.
 
-   Result: The panel row shows **Done**, and its workspace row shows `done`.
+   Result: The panel row shows **Done** with an accent check circle, and `Alpha`
+   shows the accent check circle and `1`.
 
 2. Click that panel row, then right-click the panel titlebar on the board and
    click **Mark as unread**.
 
-   Result: The first click clears **Done**, and the titlebar menu marks the
-   panel **Done** again for more than one second even while the panel stays
-   focused.
+   Result: The first click clears **Done** to an idle hollow ring, and the
+   titlebar menu marks the panel **Done** again for more than one second even
+   while the panel stays focused.
 
-3. Open **Settings** and switch **Theme** between **Dark** and **Light**.
+3. Open **Settings** and set **Theme** to **Light**.
 
-   Result: Workspace rows, panel rows, and state words remain readable in both
-   themes.
+   Result: The sidebar switches to the light surface.
 
-4. Close one agent panel from its row close button `×`.
+4. Examine the `Needs you`, `Working`, `Background`, `Done`, and `Idle` panel
+   rows and the `Alpha` count marks in **Light** theme.
+
+   Result: Each state mark and word is distinct and readable on the light
+   surface. Only `Needs you` has a tinted card, and only `Done` uses the accent
+   color.
+
+5. Set **Theme** back to **Dark** and close **Settings**.
+
+   Result: The sidebar returns to the dark surface with all marks readable.
+
+6. Close one agent panel from its row close button `×`.
 
    Result: The panel closes while the window stays responsive, and its work
    record file under `<private home>/.horizon/agent-work` is removed.
