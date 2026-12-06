@@ -19,11 +19,27 @@ const REFRESH: Duration = Duration::from_secs(1);
 pub(in crate::app) struct WorkspaceRow {
     pub(in crate::app) attention: Attention,
     pub(in crate::app) waiting: Waiting,
+    pub(in crate::app) working: usize,
+    pub(in crate::app) background: usize,
     pub(in crate::app) panel_count: usize,
     pub(in crate::app) machine: Option<String>,
 }
 
 impl WorkspaceRow {
+    /// Total running agents (`Working` plus `Background`).
+    pub(super) const fn active_working_count(&self) -> usize {
+        self.working + self.background
+    }
+
+    /// Mark state for the running count: `Working` when any turn is open,
+    /// otherwise `Background`.
+    pub(super) const fn working_mark_state(&self) -> Attention {
+        if self.working > 0 {
+            Attention::Working
+        } else {
+            Attention::Background
+        }
+    }
     /// Factual secondary text under the workspace name.
     ///
     /// Returns an empty string for an empty local workspace so the name centers
@@ -120,11 +136,22 @@ impl HorizonApp {
                     .filter_map(|id| self.board.panel(*id))
                     .map(|panel| self.panel_attention_of(panel))
                     .collect();
+                let mut working = 0_usize;
+                let mut background = 0_usize;
+                for &state in &agent_states {
+                    match state {
+                        Attention::Working => working += 1,
+                        Attention::Background => background += 1,
+                        Attention::Idle | Attention::Done | Attention::NeedsYou => {}
+                    }
+                }
                 (
                     workspace.id,
                     WorkspaceRow {
                         attention: Attention::heaviest(agent_states.iter().copied()),
                         waiting: Waiting::from_states(agent_states),
+                        working,
+                        background,
                         panel_count: workspace.panels.len(),
                         machine: workspace.place.machine().map(str::to_owned),
                     },
@@ -181,6 +208,8 @@ mod tests {
         let row = WorkspaceRow {
             attention: Attention::NeedsYou,
             waiting: Waiting { needs_you: 1, done: 2 },
+            working: 0,
+            background: 0,
             panel_count: 3,
             machine: None,
         };

@@ -421,7 +421,7 @@ pub fn terminal_color_to_egui(color: TerminalColor, colors: &Colors) -> Color32 
 pub fn ensure_terminal_text_contrast(fg: Color32, bg: Color32) -> Color32 {
     const MIN_CONTRAST_RATIO: f32 = 3.6;
 
-    if contrast_ratio(fg, bg) >= MIN_CONTRAST_RATIO {
+    if contrast_ratio_impl(fg, bg) >= MIN_CONTRAST_RATIO {
         return fg;
     }
 
@@ -433,7 +433,7 @@ pub fn ensure_terminal_text_contrast(fg: Color32, bg: Color32) -> Color32 {
 
     for amount in [0.18, 0.32, 0.46, 0.60, 0.74, 0.88, 1.0] {
         let adjusted = blend(fg, target, amount);
-        if contrast_ratio(adjusted, bg) >= MIN_CONTRAST_RATIO {
+        if contrast_ratio_impl(adjusted, bg) >= MIN_CONTRAST_RATIO {
             return adjusted;
         }
     }
@@ -622,7 +622,12 @@ fn relative_luminance(color: Color32) -> f32 {
     0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
 }
 
-fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+#[cfg(test)]
+pub(crate) fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+    contrast_ratio_impl(a, b)
+}
+
+fn contrast_ratio_impl(a: Color32, b: Color32) -> f32 {
     let a = relative_luminance(a);
     let b = relative_luminance(b);
     let (lighter, darker) = if a >= b { (a, b) } else { (b, a) };

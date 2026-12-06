@@ -10,6 +10,7 @@ mod panel_rows;
 pub(in crate::app) mod place;
 mod rich_menu;
 mod rows;
+mod state_marks;
 mod text;
 mod threads;
 mod toolbar;
