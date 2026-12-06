@@ -58,6 +58,7 @@ The checks for `SYNC-72` use the candidate `805d211a6` and the review fix
 agent. `SYNC-76` needs a real Claude Code agent and is not run yet.
 The check for `SYNC-78` uses the candidate based on `8dc64a40d`. `SYNC-81`
 stays Not tested until `DRAIN-07` runs on an isolated desktop.
+The automated checks for `SYNC-85` use the candidate based on `790611d785`.
 
 ## Check values
 
@@ -174,6 +175,7 @@ The check for SYNC-71 uses the candidate based on `01faf0543`.
 | SYNC-52 | The home listens only on the loopback address and on the tailnet address of the computer. | [`SETUP-02`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
 | SYNC-53 | A setup with a separate hub continues to work after the update. | [`SETUP-06`, `SETUP-07`](../testing/procedures/device-sync-setup.md) | Pass |
 | SYNC-68 | An away device with a device ID that the home holds pairs again with a new pairing code, also after **Revoke**. The home keeps one row for the device, with the role of the new code. The earlier token of the device stops at once. A wrong or used code changes nothing. A pairing code does not replace a device that publishes a node. | [`SETUP-09`](../testing/procedures/device-sync-setup.md), the tests in `crates/horizon-hub/tests/repair_known_device.rs`, `home_service_lifecycle_pairing_code_cancellation_device_revocation_and_restart_persistence` | Pass |
+| SYNC-85 | The home classifies local Tailscale status as `Ready`, `Missing`, `Stopped`, `SignedOut` (with a validated `https://` `AuthURL`) or `LoopbackOnly`, checks Tailscale in the background while not tailnet-reachable, and rebinds its listeners automatically when tailnet addresses appear without a Horizon restart (avoiding a rebind loop for unchanged unbindable IPs until an explicit retry). Repeated local-home activation keeps the same home service and valid pairing code, and switching from away mode preserves saved homes and rolls back to the previous away board if local home start fails. | [`SYNC-HOME-AUTO`](../testing/procedures/sync-home-screens.md), `parse_home_tailnet_status_classifies_all_backend_states`, `bounded_tailscale_runner_distinguishes_missing_stopped_nonzero_json_and_limits`, `sanitize_tailscale_auth_url_enforces_https_length_and_charset_rules`, `build_tailnet_state_respects_overrides_and_loopback_downgrade`, `home_service_tailnet_reachable_tracks_status_and_lifecycle`, the tests in `crates/horizon-ui/src/app/sync/tests/home_recovery.rs` | Pass |
 
 ### Panel file fetch
 
