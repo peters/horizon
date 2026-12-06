@@ -205,7 +205,12 @@ and older peers reject unknown `BoardAction` oneof variants cleanly
 browser panel's active `engine` and cached `available_engines` in
 `BrowserPanelMeta`, honors `CreatePanelAction.browser_engine` for available
 local backends, and switches live local browser panels through
-`SetBrowserEngineAction` (`SYNC-90`, `SYNC-91`).
+`SetBrowserEngineAction` (`SYNC-90`, `SYNC-91`). The hub advertises
+`browser-engine-v1` in `Welcome` for its own support only and checks the target
+home's capabilities at dispatch time: when a connected home did not advertise
+`browser-engine-v1`, the hub refuses `CreatePanelAction` with a non-`Unspecified`
+`browser_engine` (and `SetBrowserEngineAction`) with `InputOutcome::Refused`
+instead of forwarding them, while `Unspecified` still reaches the home.
 
 ### 11. Model catalogs of the agents on a home
 
