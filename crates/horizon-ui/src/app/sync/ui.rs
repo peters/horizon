@@ -1,6 +1,7 @@
 //! Shared Device Sync UI models, toolbar/popover entry points, panel chips, and mirror polling.
 
 pub(super) mod banners;
+mod latency;
 pub(super) mod popover;
 pub(super) mod state;
 pub(super) mod toolbar;
@@ -169,6 +170,17 @@ pub(super) fn sync_state_color(state: SyncVisualState) -> Color32 {
         SyncVisualState::Online => theme::PALETTE_GREEN(),
         SyncVisualState::Offline => theme::FG_DIM(),
     }
+}
+
+fn scroll_popover_body(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    let mut body = ui.available_rect_before_wrap();
+    body.max.y = (util::viewport_local_rect(ui.ctx()).bottom() - 24.0).max(body.top() + 64.0);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt("hub_connection_details")
+            .auto_shrink([false, true])
+            .show(ui, contents);
+    });
 }
 
 impl HorizonApp {

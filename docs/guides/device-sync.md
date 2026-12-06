@@ -119,6 +119,16 @@ from a full redraw when you view them on a smaller display.
 
 ## Work on an away device
 
+### Read the hub latency graph
+
+On a connected away device, the toolbar shows the round-trip time to the hub in milliseconds. Click the home name to open **Hub latency**.
+Select **2m** for recent pings or **15m** for a longer view. Point at a dot to read its time and latency.
+A cross marks an unanswered ping. A hatched band shows when the hub connection was offline.
+The count below the graph includes completed pings. TCP can retransmit a packet before the hub replies.
+
+Horizon keeps the graph in memory while this device monitors the same hub.
+An automatic reconnect or **Retry** keeps the history. Switching homes or restarting Horizon starts a new graph.
+
 ### Switch between the home board and the local board
 
 Click **Local** in the toolbar (or open **Device Sync** and click **Show Local

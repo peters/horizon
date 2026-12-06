@@ -1,0 +1,355 @@
+//! Hub heartbeat history on the away device.
+
+use std::time::{Duration, Instant};
+
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2,
+};
+use horizon_core::sync::{HUB_LATENCY_WINDOW, HubLatencyEvent, HubLatencyHistory};
+
+use crate::theme;
+
+pub(super) fn latency_label(event: Option<HubLatencyEvent>, waiting: &str) -> (String, Color32) {
+    match event {
+        Some(HubLatencyEvent::Reply(rtt)) => (format_rtt(rtt), theme::FG()),
+        Some(HubLatencyEvent::Missed) => ("No reply".into(), theme::PALETTE_YELLOW()),
+        Some(HubLatencyEvent::Disconnected) => ("Offline".into(), theme::PALETTE_RED()),
+        _ => (waiting.into(), theme::FG_SOFT()),
+    }
+}
+
+fn format_rtt(rtt: Duration) -> String {
+    if rtt.as_millis() == 0 {
+        "<1 ms".into()
+    } else {
+        format!("{:.0} ms", rtt.as_secs_f32() * 1_000.0)
+    }
+}
+
+pub(super) fn paint_reading(p: &Painter, right: Pos2, label: &str, color: Color32, size: f32) {
+    if let Some(number) = label.strip_suffix(" ms") {
+        let unit = p.text(
+            right,
+            Align2::RIGHT_CENTER,
+            "ms",
+            FontId::proportional(size - 1.0),
+            theme::FG_SOFT(),
+        );
+        p.text(
+            pos2(unit.left() - 3.0, right.y),
+            Align2::RIGHT_CENTER,
+            number,
+            FontId::monospace(size),
+            color,
+        );
+    } else {
+        p.text(right, Align2::RIGHT_CENTER, label, FontId::monospace(size), color);
+    }
+}
+
+fn history_window(ui: &mut Ui, origin: Pos2) -> Duration {
+    let id = ui.make_persistent_id("hub_latency_window");
+    let mut extended = ui.data(|data| data.get_temp::<bool>(id).unwrap_or_default());
+    let bounds = Rect::from_min_size(origin, Vec2::new(72.0, 20.0));
+    let p = ui.painter_at(bounds);
+    p.rect_filled(bounds, 5.0, theme::PANEL_BG());
+    for (long, label, offset) in [(false, "2m", 0.0), (true, "15m", 36.0)] {
+        let rect = Rect::from_min_size(origin + Vec2::new(offset, 0.0), Vec2::new(36.0, 20.0)).shrink(1.0);
+        let resp = ui.interact(rect, id.with(long), Sense::click());
+        if resp.clicked() {
+            extended = long;
+            ui.data_mut(|data| data.insert_temp(id, long));
+        }
+        let selected = long == extended;
+        let minutes = if long { 15 } else { 2 };
+        resp.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Button, true, selected, format!("Last {minutes} minutes"))
+        });
+        if selected || resp.hovered() {
+            p.rect_filled(
+                rect,
+                4.0,
+                theme::blend(theme::PANEL_BG(), theme::FG(), if selected { 0.12 } else { 0.06 }),
+            );
+        }
+        if resp.has_focus() {
+            p.rect_stroke(rect, 4.0, Stroke::new(1.0, theme::ACCENT()), StrokeKind::Inside);
+        }
+        p.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(11.0),
+            if selected { theme::FG() } else { theme::FG_SOFT() },
+        );
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(format!("Show the last {minutes} minutes"));
+    }
+    if extended {
+        HUB_LATENCY_WINDOW
+    } else {
+        Duration::from_mins(2)
+    }
+}
+
+fn missed_mark(p: &Painter, center: Pos2, color: Color32) {
+    let stroke = Stroke::new(1.6, color);
+    for dy in [-2.7, 2.7] {
+        p.line_segment([center + Vec2::new(-2.7, -dy), center + Vec2::new(2.7, dy)], stroke);
+    }
+}
+
+fn offline_band(p: &Painter, rect: Rect) {
+    let p = p.with_clip_rect(rect);
+    let color = theme::PALETTE_RED();
+    p.rect_filled(rect, 0.0, theme::alpha(color, 25));
+    let mut x = rect.left() - rect.height();
+    while x < rect.right() {
+        p.line_segment(
+            [pos2(x, rect.bottom()), pos2(x + rect.height(), rect.top())],
+            Stroke::new(1.0, theme::alpha(color, 95)),
+        );
+        x += 6.0;
+    }
+}
+
+struct Plot {
+    rect: Rect,
+    now: Instant,
+    span: Duration,
+    ceiling_ms: f32,
+}
+
+impl Plot {
+    fn new(rect: Rect, now: Instant, history: &HubLatencyHistory, span: Duration) -> Self {
+        let peak = history
+            .samples()
+            .iter()
+            .filter_map(|s| match s.event {
+                HubLatencyEvent::Reply(rtt) if now.saturating_duration_since(s.at) <= span => {
+                    Some(rtt.as_secs_f32() * 1_000.0)
+                }
+                _ => None,
+            })
+            .fold(10.0, f32::max);
+        let unit = 10.0_f32.powf(peak.log10().floor());
+        let ceiling_ms = [1.0, 2.0, 5.0, 10.0]
+            .into_iter()
+            .map(|n| n * unit)
+            .find(|n| *n >= peak)
+            .unwrap_or(peak);
+        Self {
+            rect,
+            now,
+            span,
+            ceiling_ms,
+        }
+    }
+
+    fn x(&self, at: Instant) -> f32 {
+        let age = self.now.saturating_duration_since(at).as_secs_f32();
+        self.rect.right() - self.rect.width() * (age / self.span.as_secs_f32()).clamp(0.0, 1.0)
+    }
+
+    fn reply_position(&self, at: Instant, rtt: Duration) -> Pos2 {
+        let fraction = (rtt.as_secs_f32() * 1_000.0 / self.ceiling_ms).clamp(0.0, 1.0);
+        pos2(self.x(at), self.rect.bottom() - self.rect.height() * fraction)
+    }
+
+    fn grid(&self, painter: &Painter) {
+        let stroke = Stroke::new(0.75, theme::BORDER_SUBTLE());
+        let font = FontId::monospace(9.5);
+        for (y, label) in [
+            (self.rect.top(), format!("{:.0} ms", self.ceiling_ms)),
+            (self.rect.center().y, format!("{:.0}", self.ceiling_ms / 2.0)),
+            (self.rect.bottom(), "0".into()),
+        ] {
+            painter.hline(self.rect.x_range(), y, stroke);
+            painter.text(
+                pos2(self.rect.left() - 6.0, y),
+                Align2::RIGHT_CENTER,
+                label,
+                font.clone(),
+                theme::FG_DIM(),
+            );
+        }
+        let axis_y = self.rect.bottom() + 6.0;
+        painter.text(
+            pos2(self.rect.left(), axis_y),
+            Align2::LEFT_TOP,
+            format!("{} min ago", self.span.as_secs() / 60),
+            font.clone(),
+            theme::FG_DIM(),
+        );
+        painter.text(
+            pos2(self.rect.right(), axis_y),
+            Align2::RIGHT_TOP,
+            "Now",
+            font,
+            theme::FG_DIM(),
+        );
+    }
+
+    fn outage(&self, p: &Painter, from: Instant, until: Instant) {
+        let left = self.x(from).min(self.rect.right() - 4.0);
+        let right = self.x(until).max(left + 4.0).min(self.rect.right());
+        offline_band(
+            p,
+            Rect::from_min_max(pos2(left, self.rect.top()), pos2(right, self.rect.bottom())),
+        );
+    }
+
+    fn series(&self, p: &Painter, history: &HubLatencyHistory) -> (u32, u32, u32) {
+        let (mut replies, mut missed, mut outages) = (0, 0, 0);
+        let mut previous: Option<(Instant, Pos2)> = None;
+        for (index, sample) in history.samples().iter().enumerate() {
+            if sample.event == HubLatencyEvent::Disconnected {
+                let until = history.samples().get(index + 1).map_or(self.now, |next| next.at);
+                if self.now.saturating_duration_since(until) <= self.span {
+                    self.outage(p, sample.at, until);
+                    outages += 1;
+                }
+            }
+            if self.now.saturating_duration_since(sample.at) > self.span {
+                continue;
+            }
+            match sample.event {
+                HubLatencyEvent::Reply(rtt) => {
+                    replies += 1;
+                    let point = self.reply_position(sample.at, rtt);
+                    if let Some((at, prev)) = previous
+                        && sample.at.saturating_duration_since(at) <= history.ping_interval().saturating_mul(2)
+                    {
+                        let floor = self.rect.bottom();
+                        p.add(Shape::convex_polygon(
+                            vec![prev, point, pos2(point.x, floor), pos2(prev.x, floor)],
+                            theme::alpha(theme::ACCENT(), 24),
+                            Stroke::NONE,
+                        ));
+                        p.line_segment([prev, point], Stroke::new(1.75, theme::ACCENT()));
+                    }
+                    p.circle_filled(point, 2.25, theme::ACCENT());
+                    previous = Some((sample.at, point));
+                }
+                HubLatencyEvent::Missed => {
+                    missed += 1;
+                    previous = None;
+                    missed_mark(
+                        p,
+                        pos2(self.x(sample.at), self.rect.top() - 7.0),
+                        theme::PALETTE_YELLOW(),
+                    );
+                }
+                HubLatencyEvent::Connected | HubLatencyEvent::Disconnected => previous = None,
+            }
+        }
+        (replies, missed, outages)
+    }
+}
+
+fn probe_legend(p: &Painter, left: Pos2, replies: u32, missed: u32, outages: u32) -> String {
+    let total = replies + missed;
+    let label = match (total, missed) {
+        (0, _) => "No completed pings".into(),
+        (_, 0) => format!("0 of {total} pings missed"),
+        _ => format!(
+            "{missed} of {total} pings missed ({:.1}%)",
+            100.0 * f64::from(missed) / f64::from(total)
+        ),
+    };
+    let legend_color = if missed > 0 {
+        theme::PALETTE_YELLOW()
+    } else {
+        theme::FG_DIM()
+    };
+    missed_mark(p, left + Vec2::new(3.0, 0.0), legend_color);
+    let font = FontId::proportional(11.5);
+    let text = p.text(
+        left + Vec2::new(13.0, 0.0),
+        Align2::LEFT_CENTER,
+        &label,
+        font.clone(),
+        theme::FG_SOFT(),
+    );
+    if outages == 0 {
+        return label;
+    }
+    let swatch = Rect::from_center_size(pos2(text.right() + 16.0, left.y), Vec2::splat(11.0));
+    offline_band(p, swatch);
+    let outage = if outages == 1 {
+        "1 outage".into()
+    } else {
+        format!("{outages} outages")
+    };
+    p.text(
+        pos2(swatch.right() + 5.0, left.y),
+        Align2::LEFT_CENTER,
+        &outage,
+        font,
+        theme::FG_SOFT(),
+    );
+    format!("{label}, {outage}")
+}
+
+pub(in crate::app::sync) fn show(ui: &mut Ui, history: &HubLatencyHistory) {
+    let now = Instant::now();
+    let (card, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 142.0), Sense::hover());
+    let p = ui.painter_at(card);
+    p.rect_filled(card, CornerRadius::same(9), theme::PANEL_BG_ALT());
+    let inner = card.shrink(10.0);
+    p.text(
+        inner.left_top(),
+        Align2::LEFT_TOP,
+        "Hub latency",
+        FontId::proportional(13.0),
+        theme::FG(),
+    );
+    let span = history_window(ui, pos2(inner.left() + 82.0, inner.top() - 1.0));
+    let waiting = if history.samples().is_empty() {
+        "Waiting for hub"
+    } else {
+        "Measuring…"
+    };
+    let (value, color) = latency_label(history.current(now), waiting);
+    paint_reading(&p, pos2(inner.right(), inner.top() + 8.0), &value, color, 14.0);
+    let chart = Rect::from_min_max(
+        pos2(inner.left() + 47.0, inner.top() + 37.0),
+        pos2(inner.right() - 3.0, inner.bottom() - 36.0),
+    );
+    let plot = Plot::new(chart, now, history, span);
+    plot.grid(&p);
+    let (replies, missed, outages) = plot.series(&p, history);
+    let summary = probe_legend(&p, pos2(inner.left(), inner.bottom() - 4.0), replies, missed, outages);
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Hub latency {value}. {summary}.")));
+    if let Some(pointer) = response
+        .hover_pos()
+        .filter(|pos| chart.expand2(Vec2::new(3.0, 9.0)).contains(*pos))
+        && let Some(sample) = history
+            .samples()
+            .iter()
+            .rev()
+            .filter(|s| now.saturating_duration_since(s.at) <= plot.span)
+            .min_by(|a, b| {
+                (plot.x(a.at) - pointer.x)
+                    .abs()
+                    .total_cmp(&(plot.x(b.at) - pointer.x).abs())
+            })
+        && (plot.x(sample.at) - pointer.x).abs() <= 8.0
+    {
+        let text = match sample.event {
+            HubLatencyEvent::Connected => "Connected".into(),
+            HubLatencyEvent::Reply(rtt) => format_rtt(rtt),
+            HubLatencyEvent::Missed => "Ping missed".into(),
+            HubLatencyEvent::Disconnected => "Disconnected".into(),
+        };
+        response.on_hover_text(format!(
+            "{text} · {} s ago",
+            now.saturating_duration_since(sample.at).as_secs()
+        ));
+    } else {
+        response.on_hover_text(
+            "Round-trip time on this hub connection. A cross marks an unanswered ping. A hatched band marks time offline.",
+        );
+    }
+}

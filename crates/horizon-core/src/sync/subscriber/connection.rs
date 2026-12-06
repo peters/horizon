@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
@@ -7,9 +8,17 @@ use horizon_sync_protocol::{
 };
 
 use super::{
-    PanelKey, SharedSub, SubRun, SyncSubscriberCache, SyncSubscriberConfig, Ws, flush_outbound, now_ms, read_inbound,
-    send_payload, sync_view,
+    PanelKey, SharedSub, SubRun, SyncSubscriber, SyncSubscriberCache, SyncSubscriberConfig, Ws, flush_outbound, now_ms,
+    read_inbound, send_payload, sync_view,
 };
+use crate::sync::HubLatencyHistory;
+
+impl SyncSubscriber {
+    #[must_use]
+    pub fn hub_latency(&self) -> Arc<HubLatencyHistory> {
+        self.0.lock().hub_pings.history()
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Session {
@@ -52,23 +61,19 @@ pub(super) fn run(
         }
     }
     let now = Instant::now();
-    let (mut rx, mut last_ping, mut last_sweep, mut seq) = (now, now, now, 0u64);
+    let (mut rx, mut last_sweep, mut seq) = (now, now, 0u64);
+    let mut last_ping: Option<Instant> = None;
     let mut ctx = (ws, cache, shared, session);
     while !shared.2.load(Ordering::Acquire) && rx.elapsed() < cfg.silence_timeout {
-        if last_ping.elapsed() >= cfg.ping_interval {
+        if last_ping.is_none_or(|sent| sent.elapsed() >= cfg.ping_interval) {
             seq = seq.saturating_add(1);
-            last_ping = Instant::now();
-            if send_payload(
-                ctx.0,
-                EnvelopePayload::Ping(Ping {
-                    seq,
-                    sent_at_ms: now_ms(),
-                }),
-            )
-            .is_err()
-            {
+            let sent = Instant::now();
+            let sent_at_ms = now_ms();
+            if send_payload(ctx.0, EnvelopePayload::Ping(Ping { seq, sent_at_ms })).is_err() {
                 break;
             }
+            shared.lock().hub_pings.sent(seq, sent_at_ms, sent);
+            last_ping = Some(sent);
         }
         if !flush_outbound(&mut ctx, &mut last_sweep) || !read_inbound(&mut ctx, &mut rx) {
             break;

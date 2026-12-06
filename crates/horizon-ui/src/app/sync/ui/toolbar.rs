@@ -6,7 +6,10 @@ use egui::{
 
 #[cfg(test)]
 use super::SyncStatusInput;
-use super::state::{MAX_TOOLBAR_SYNC_WIDTH, MIN_TOOLBAR_SYNC_WIDTH, toolbar_sync_width_for_text};
+use horizon_core::sync::HubLatencyEvent;
+
+use super::latency::{latency_label, paint_reading};
+use super::state::{MAX_TOOLBAR_SYNC_WIDTH, MIN_TOOLBAR_SYNC_WIDTH, SyncControlState, toolbar_sync_width_for_text};
 use super::{SyncDraft, SyncPopoverView, SyncVisualState, sync_state_color};
 use crate::app::root_chrome::{ROOT_TOOLBAR_BUTTON_GAP, ROOT_TOOLBAR_BUTTON_HEIGHT, RootToolbarLayout};
 use crate::app::sync::board_mode::BoardViewMode;
@@ -18,6 +21,7 @@ const CLUSTER_GAP: f32 = 12.0;
 const BRAND_COMPACT_WIDTH: f32 = 72.0;
 const SEARCH_MIN_WIDTH: f32 = 180.0;
 const SEARCH_MAX_WIDTH: f32 = 420.0;
+const LATENCY_WIDTH: f32 = 65.0;
 
 pub(in crate::app) struct ToolbarSyncSlots {
     pub(in crate::app) sync_rect: Rect,
@@ -92,29 +96,58 @@ impl HorizonApp {
 
     pub(in crate::app) fn sync_toolbar_width(&self, ctx: &Context) -> f32 {
         let (control_state, _) = self.sync_control_state();
-        let label = control_state.toolbar_label();
+        let (label, event) = self.sync_toolbar_reading(&control_state);
+        let latency_width = if event.is_some() { LATENCY_WIDTH } else { 0.0 };
         let text_w = ctx.fonts_mut(|fonts| {
             fonts
                 .layout_no_wrap(label, FontId::proportional(11.5), Color32::WHITE)
                 .size()
                 .x
         });
-        toolbar_sync_width_for_text(text_w)
+        toolbar_sync_width_for_text(text_w + latency_width)
+    }
+
+    fn sync_toolbar_reading(&self, state: &SyncControlState) -> (String, Option<HubLatencyEvent>) {
+        if let Some(sub) = &self.sync.pub_sub.1 {
+            match state {
+                SyncControlState::ConnectedHome { home_name } => {
+                    let event = sub
+                        .hub_latency()
+                        .current(std::time::Instant::now())
+                        .unwrap_or(HubLatencyEvent::Connected);
+                    return (home_name.clone(), Some(event));
+                }
+                SyncControlState::Unreachable { home_name } | SyncControlState::HomeOffline { home_name }
+                    if sub.hub_latency().current(std::time::Instant::now()) == Some(HubLatencyEvent::Disconnected) =>
+                {
+                    return (home_name.clone(), Some(HubLatencyEvent::Disconnected));
+                }
+                _ => {}
+            }
+        }
+        (state.toolbar_label(), None)
     }
 
     pub(in crate::app) fn render_toolbar_sync_item(&mut self, ui: &mut Ui, rect: Rect) {
         let (control_state, _) = self.sync_control_state();
         let state = control_state.visual_state();
-        let label = control_state.toolbar_label();
-        let dot_color = sync_state_color(state);
+        let (label, event) = self.sync_toolbar_reading(&control_state);
+        let latency = event.map(|e| latency_label(Some(e), "…"));
 
         let resp = ui.interact(rect, Id::unique("toolbar_sync_btn"), Sense::click());
         let mut response = resp.on_hover_cursor(CursorIcon::PointingHand);
         if state == SyncVisualState::Error {
             response = response.on_hover_text(control_state.popover_text());
+        } else if latency.is_some() {
+            response = response.on_hover_text("Open Device Sync to see hub latency and missed pings.");
         }
-        let spoken = format!("Device Sync: {label}");
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, spoken.clone()));
+        response.widget_info(|| {
+            let spoken = match &latency {
+                Some((value, _)) => format!("Device Sync: {label}, hub latency {value}"),
+                None => format!("Device Sync: {label}"),
+            };
+            egui::WidgetInfo::labeled(egui::Role::Button, true, spoken)
+        });
         let active = self.sync.flags[3];
         let fill = if active {
             theme::alpha(theme::ACCENT(), 40)
@@ -134,10 +167,35 @@ impl HorizonApp {
         let p = ui.painter();
         p.rect_filled(rect, CornerRadius::same(10), fill);
         p.rect_stroke(rect, CornerRadius::same(10), stroke, StrokeKind::Inside);
-        p.circle_filled(Pos2::new(rect.min.x + 12.0, rect.center().y), 3.5, dot_color);
+        let dot = Pos2::new(rect.min.x + 12.0, rect.center().y);
+        match event {
+            Some(HubLatencyEvent::Missed) => {
+                p.circle_stroke(dot, 3.5, Stroke::new(1.5, theme::PALETTE_YELLOW()));
+            }
+            Some(HubLatencyEvent::Disconnected) => {
+                let stroke = Stroke::new(1.3, theme::PALETTE_RED());
+                p.circle_stroke(dot, 3.5, stroke);
+                p.line_segment([dot + Vec2::new(-2.5, 2.5), dot + Vec2::new(2.5, -2.5)], stroke);
+            }
+            _ => {
+                p.circle_filled(dot, 3.5, sync_state_color(state));
+            }
+        }
         let fg = [theme::FG_SOFT(), theme::ACCENT()][usize::from(active)];
         let text_left = rect.min.x + 21.0;
-        let max_w = (rect.max.x - text_left - 8.0).max(12.0);
+        let text_right = if let Some((value, color)) = &latency {
+            let boundary = rect.right() - LATENCY_WIDTH;
+            p.vline(
+                boundary,
+                (rect.center().y - 6.0)..=(rect.center().y + 6.0),
+                Stroke::new(1.0, theme::BORDER_SUBTLE()),
+            );
+            paint_reading(p, Pos2::new(rect.right() - 8.0, rect.center().y), value, *color, 11.5);
+            boundary
+        } else {
+            rect.right()
+        };
+        let max_w = (text_right - text_left - 8.0).max(12.0);
         let mut job = egui::text::LayoutJob::single_section(
             label,
             egui::TextFormat {
