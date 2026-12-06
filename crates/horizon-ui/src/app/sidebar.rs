@@ -1,3 +1,4 @@
+mod activity_order;
 mod caption;
 mod fold;
 mod list;
@@ -19,11 +20,12 @@ pub(in crate::app) use list::ListCache;
 pub(in crate::app) use panel_rows::format_brief_tooltip;
 
 /// Per-run state owned by the sidebar chrome (collapsible workspace folds,
-/// cached caption count strings, and the cached `Threads` view).
+/// cached caption count strings, activity sort cache, and the cached `Threads` view).
 #[derive(Default)]
 pub(in crate::app) struct SidebarChrome {
     pub(super) folds: fold::Folds,
     pub(super) counts: caption::Counts,
+    pub(super) order: activity_order::WorkspaceOrderState,
     pub(super) threads: threads::ThreadsState,
     pub(super) machines: machines_footer::MachinesFooterState,
 }
@@ -34,7 +36,8 @@ use egui::{Color32, Context, CornerRadius, CursorIcon, Id, Order, Pos2, Rect, Se
 use horizon_core::agent_work::AgentBrief;
 use horizon_core::browser::manifest::machine::MachinePanelPreset;
 use horizon_core::{
-    Attention, PanelId, PanelKind, SidebarView, WorkspaceDockSide, WorkspaceId, WorkspaceLayout, WorkspacePlace,
+    Attention, PanelId, PanelKind, SidebarView, SidebarWorkspaceOrder, WorkspaceDockSide, WorkspaceId, WorkspaceLayout,
+    WorkspacePlace,
 };
 
 use crate::theme;
@@ -75,6 +78,8 @@ struct SidebarPanelEntry {
 #[derive(Default)]
 struct SidebarActions {
     select_view: Option<SidebarView>,
+    select_workspace_order: Option<SidebarWorkspaceOrder>,
+    toggle_older_fold: bool,
     create_workspace: bool,
     fit_active_workspace: bool,
     toggle_fold: Option<String>,
@@ -184,6 +189,7 @@ impl HorizonApp {
         let workspace_data = if view == SidebarView::Workspaces {
             self.sidebar_chrome.threads.note_workspaces_view();
             self.refresh_sidebar_rows(std::time::Instant::now());
+            self.refresh_workspace_order_at(ctx, horizon_core::current_unix_millis());
             let _ = self.sync_sidebar_folds();
             self.sidebar_workspace_data()
         } else {
@@ -303,6 +309,13 @@ impl HorizonApp {
             SidebarView::Threads => (threads::caption_name(), self.sidebar_chrome.threads.visible_count()),
         };
         self.render_sidebar_header(ui, caption_label, caption_count, actions);
+        let workspace_order = self.template_config.features.sidebar_workspace_order;
+        if view == SidebarView::Workspaces {
+            if let Some(next_order) = activity_order::render_order_control(ui, workspace_order) {
+                actions.select_workspace_order = Some(next_order);
+            }
+            ui.add_space(2.0);
+        }
         if let Some(notice) = self.attention.active_notice(std::time::Instant::now()) {
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
@@ -340,8 +353,12 @@ impl HorizonApp {
 
                 match view {
                     SidebarView::Workspaces => {
-                        for workspace in workspace_data {
-                            self.render_sidebar_workspace(ui, workspace, actions, &mut drag_state);
+                        if workspace_order == SidebarWorkspaceOrder::ByLastActivity {
+                            self.render_sidebar_workspaces_by_activity(ui, workspace_data, actions, &mut drag_state);
+                        } else {
+                            for workspace in workspace_data {
+                                self.render_sidebar_workspace(ui, workspace, true, actions, &mut drag_state);
+                            }
                         }
                     }
                     SidebarView::Threads => {
@@ -394,10 +411,51 @@ impl HorizonApp {
         }
     }
 
+    fn render_sidebar_workspaces_by_activity(
+        &mut self,
+        ui: &mut egui::Ui,
+        workspace_data: &[WorkspaceSidebarEntry],
+        actions: &mut SidebarActions,
+        drag_state: &mut SidebarWorkspaceDragState,
+    ) {
+        let by_id: HashMap<WorkspaceId, usize> = workspace_data
+            .iter()
+            .enumerate()
+            .map(|(idx, entry)| (entry.id, idx))
+            .collect();
+        let older_expanded = self.sidebar_chrome.order.older_expanded;
+        let groups_len = self.sidebar_chrome.order.groups().len();
+        for group_idx in 0..groups_len {
+            ui.add_space(if group_idx == 0 {
+                activity_order::GROUP_FIRST_GAP
+            } else {
+                activity_order::GROUP_GAP
+            });
+            let (group, count) = {
+                let bucket = &self.sidebar_chrome.order.groups()[group_idx];
+                (bucket.group, bucket.workspaces.len())
+            };
+            if activity_order::render_group_header(ui, group, count, older_expanded, &mut self.sidebar_chrome.counts) {
+                actions.toggle_older_fold = true;
+            }
+            if group.is_folded_by_default() && !older_expanded {
+                continue;
+            }
+            ui.add_space(activity_order::GROUP_ROW_GAP);
+            for ws_idx in 0..count {
+                let ws_id = self.sidebar_chrome.order.groups()[group_idx].workspaces[ws_idx];
+                if let Some(&data_idx) = by_id.get(&ws_id) {
+                    self.render_sidebar_workspace(ui, &workspace_data[data_idx], false, actions, drag_state);
+                }
+            }
+        }
+    }
+
     fn render_sidebar_workspace(
         &mut self,
         ui: &mut egui::Ui,
         workspace: &WorkspaceSidebarEntry,
+        allow_drag: bool,
         actions: &mut SidebarActions,
         drag_state: &mut SidebarWorkspaceDragState,
     ) {
@@ -414,14 +472,16 @@ impl HorizonApp {
         let row_focused = ui.memory(|memory| memory.has_focus(row_id));
         let highlighted = hovered || fold_focused || row_focused;
         let mark = fold::Mark::of(open, fold::reveal_folded(workspace.is_active, highlighted), foldable);
+        let activity_age = self.sidebar_chrome.order.age_label(workspace.id);
         let parts = if row_visible {
             rows::paint(
                 ui,
                 row_rect,
                 workspace,
+                activity_age,
                 mark,
                 hovered,
-                self.sidebar_drag_workspace == Some(workspace.id),
+                allow_drag && self.sidebar_drag_workspace == Some(workspace.id),
             )
         } else {
             rows::Parts {
@@ -435,7 +495,12 @@ impl HorizonApp {
         let fold_rect = foldable.then(|| parts.fold.unwrap_or_else(|| fold::rect(row_rect)));
         let click_right = fold_rect.map_or(row_rect.max.x, |rect| rect.min.x);
         let click_rect = Rect::from_min_max(row_rect.min, Pos2::new(click_right, row_rect.max.y));
-        let row_response = ui.interact(click_rect, row_id, Sense::click_and_drag());
+        let row_sense = if allow_drag {
+            Sense::click_and_drag()
+        } else {
+            Sense::click()
+        };
+        let row_response = ui.interact(click_rect, row_id, row_sense);
         row_response.widget_info(|| {
             let panels = (!workspace.panels.is_empty()).then_some(workspace.panels.len());
             let spoken = text::workspace_spoken(&workspace.name, workspace.row.attention, panels, workspace.detached);
@@ -469,7 +534,11 @@ impl HorizonApp {
         }
         let row_clicked = row_response.clicked();
         let drag_hovered = hovered && ui.rect_contains_pointer(click_rect);
-        self.handle_sidebar_workspace_drag(ui, workspace, row_rect, &row_response, drag_state, drag_hovered);
+        if allow_drag {
+            self.handle_sidebar_workspace_drag(ui, workspace, row_rect, &row_response, drag_state, drag_hovered);
+        } else if drag_hovered {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
 
         if row_clicked {
             actions.select_workspace = Some(workspace.id);
@@ -687,6 +756,13 @@ impl HorizonApp {
     fn apply_sidebar_actions(&mut self, ctx: &Context, actions: &SidebarActions) {
         if let Some(view) = actions.select_view {
             self.set_sidebar_view(ctx, view);
+        }
+        if let Some(order) = actions.select_workspace_order {
+            self.set_sidebar_workspace_order(ctx, order);
+        }
+        if actions.toggle_older_fold {
+            self.sidebar_chrome.order.toggle_older();
+            ctx.request_repaint();
         }
         if actions.expand_not_open {
             self.sidebar_chrome.threads.not_open_expanded = true;

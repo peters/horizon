@@ -17,7 +17,7 @@ use egui::{Color32, Context, CursorIcon, Rect, Sense, Stroke, StrokeKind, Vec2, 
 use horizon_core::{
     AgentSessionKey, Attention, OpenPanelThread, OpenThreadInput, PanelId, PickupRow, SidebarView, THREADS_CAPTION,
     ThreadFact, ThreadList, ThreadRow, ThreadTarget, ThreadWorkspace, agent_task_title, current_unix_millis,
-    open_thread_inputs_from_board, workspace_folders_from_board,
+    open_thread_inputs_from_board, panel_last_activity_millis, panel_since_millis, workspace_folders_from_board,
 };
 
 use crate::app::HorizonApp;
@@ -364,11 +364,7 @@ impl HorizonApp {
             } else {
                 remote_agent.attention
             };
-            let since_millis = if remote_agent.since_millis > 0 {
-                remote_agent.since_millis
-            } else {
-                panel.last_output_at_millis().unwrap_or(panel.launched_at_millis)
-            };
+            let since_millis = panel_since_millis(panel, remote_agent.since_millis);
             let fallback_display = if remote_agent.label.is_empty() {
                 panel.display_title()
             } else {
@@ -397,11 +393,7 @@ impl HorizonApp {
                     is_focused: self.board.focused == Some(panel.id),
                     since_millis,
                     state_duration: String::new(),
-                    last_activity_millis: panel
-                        .last_output_at_millis()
-                        .unwrap_or(0)
-                        .max(since_millis)
-                        .max(panel.launched_at_millis),
+                    last_activity_millis: panel_last_activity_millis(panel, since_millis),
                 },
             });
         }

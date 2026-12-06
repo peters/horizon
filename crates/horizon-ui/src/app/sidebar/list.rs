@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use horizon_core::{Attention, Waiting, WorkspaceId};
+use horizon_core::{Attention, Waiting, WorkspaceId, panel_last_activity_millis, panel_since_millis};
 
 use super::super::HorizonApp;
 use super::WorkspaceSidebarEntry;
@@ -23,6 +23,8 @@ pub(in crate::app) struct WorkspaceRow {
     pub(in crate::app) background: usize,
     pub(in crate::app) panel_count: usize,
     pub(in crate::app) machine: Option<String>,
+    pub(in crate::app) last_activity_millis: i64,
+    pub(in crate::app) oldest_needs_you_since_millis: Option<i64>,
 }
 
 impl WorkspaceRow {
@@ -130,19 +132,41 @@ impl HorizonApp {
             .workspaces
             .iter()
             .map(|workspace| {
-                let agent_states: Vec<Attention> = workspace
-                    .panels
-                    .iter()
-                    .filter_map(|id| self.board.panel(*id))
-                    .map(|panel| self.panel_attention_of(panel))
-                    .collect();
+                let mut agent_states = Vec::with_capacity(workspace.panels.len());
                 let mut working = 0_usize;
                 let mut background = 0_usize;
-                for &state in &agent_states {
+                let mut last_activity_millis = 0_i64;
+                let mut oldest_needs_you_since_millis: Option<i64> = None;
+
+                for panel_id in &workspace.panels {
+                    let Some(panel) = self.board.panel(*panel_id) else {
+                        continue;
+                    };
+                    let (state, attention_since) = self.panel_attention_and_since(panel);
+                    agent_states.push(state);
                     match state {
                         Attention::Working => working += 1,
                         Attention::Background => background += 1,
-                        Attention::Idle | Attention::Done | Attention::NeedsYou => {}
+                        Attention::NeedsYou => {
+                            let since = panel_since_millis(panel, attention_since);
+                            if since > 0 {
+                                oldest_needs_you_since_millis =
+                                    Some(oldest_needs_you_since_millis.map_or(since, |cur| cur.min(since)));
+                            }
+                        }
+                        Attention::Idle | Attention::Done => {}
+                    }
+                    let since = panel_since_millis(panel, attention_since);
+                    if panel.kind.is_agent()
+                        || matches!(
+                            panel.kind,
+                            horizon_core::PanelKind::Shell
+                                | horizon_core::PanelKind::Command
+                                | horizon_core::PanelKind::Ssh
+                        )
+                        || panel.last_output_at_millis().is_some()
+                    {
+                        last_activity_millis = last_activity_millis.max(panel_last_activity_millis(panel, since));
                     }
                 }
                 (
@@ -154,6 +178,8 @@ impl HorizonApp {
                         background,
                         panel_count: workspace.panels.len(),
                         machine: workspace.place.machine().map(str::to_owned),
+                        last_activity_millis,
+                        oldest_needs_you_since_millis,
                     },
                 )
             })
@@ -212,6 +238,7 @@ mod tests {
             background: 0,
             panel_count: 3,
             machine: None,
+            ..WorkspaceRow::default()
         };
         assert_eq!(row.facts(), "3 panels");
         assert_eq!(row.tooltip_facts(), "1 needs you \u{00B7} 2 done \u{00B7} 3 panels");

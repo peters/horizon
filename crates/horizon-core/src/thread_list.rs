@@ -558,6 +558,28 @@ pub fn compact_state_duration(now_millis: i64, since_millis: i64) -> String {
     }
 }
 
+/// Effective state/activity start timestamp for `panel`, falling back to its
+/// last output or launch timestamp when `attention_since_millis <= 0`.
+#[must_use]
+pub fn panel_since_millis(panel: &Panel, attention_since_millis: i64) -> i64 {
+    if attention_since_millis > 0 {
+        attention_since_millis
+    } else {
+        panel.last_output_at_millis().unwrap_or(panel.launched_at_millis)
+    }
+}
+
+/// Most recent activity timestamp for `panel`, shared between the Threads view
+/// and sidebar workspace sorting.
+#[must_use]
+pub fn panel_last_activity_millis(panel: &Panel, since_millis: i64) -> i64 {
+    panel
+        .last_output_at_millis()
+        .unwrap_or(0)
+        .max(since_millis)
+        .max(panel.launched_at_millis)
+}
+
 #[must_use]
 pub fn open_thread_inputs_from_board(
     board: &Board,
@@ -581,11 +603,7 @@ pub fn open_thread_inputs_from_board(
             } else {
                 attention.state(&p.local_id)
             };
-            let since_millis = match attention.since_millis(&p.local_id) {
-                s if s > 0 => s,
-                _ => p.last_output_at_millis().unwrap_or(p.launched_at_millis),
-            };
-            let last_out = p.last_output_at_millis().unwrap_or(0);
+            let since_millis = panel_since_millis(p, attention.since_millis(&p.local_id));
             let title = agent_task_title(
                 p.kind,
                 &p.title,
@@ -609,7 +627,7 @@ pub fn open_thread_inputs_from_board(
                     is_focused: board.focused == Some(p.id),
                     since_millis,
                     state_duration: String::new(),
-                    last_activity_millis: last_out.max(since_millis).max(p.launched_at_millis),
+                    last_activity_millis: panel_last_activity_millis(p, since_millis),
                 },
             })
         })

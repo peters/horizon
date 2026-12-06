@@ -23,6 +23,8 @@ const CARD_RADIUS: u8 = 10;
 const TEXT_GAP: f32 = 10.0;
 const NAME_SIZE: f32 = 13.0;
 const LINE_SIZE: f32 = 11.5;
+const AGE_SIZE: f32 = 10.0;
+const AGE_GAP: f32 = 6.0;
 const COUNT_SIZE: f32 = 10.5;
 const COUNT_MARK_GAP: f32 = 3.0;
 const COUNT_ITEM_GAP: f32 = 7.0;
@@ -90,6 +92,7 @@ pub(super) fn paint(
     ui: &egui::Ui,
     row: Rect,
     workspace: &WorkspaceSidebarEntry,
+    activity_age: &str,
     mark: Mark,
     hovered: bool,
     dragging: bool,
@@ -115,7 +118,7 @@ pub(super) fn paint(
     let fold = mark.shows().then(|| super::fold::rect(row));
     let right = text_right(card, mark);
     let name_right = paint_detached_badge(ui, card, workspace, text_left, right);
-    let text = paint_text(ui, card, workspace, text_left, name_right, right);
+    let text = paint_text(ui, card, workspace, activity_age, text_left, name_right, right);
 
     Parts {
         fold,
@@ -204,12 +207,21 @@ fn paint_text(
     ui: &egui::Ui,
     card: Rect,
     workspace: &WorkspaceSidebarEntry,
+    activity_age: &str,
     text_left: f32,
     name_right: f32,
     line_right: f32,
 ) -> TextLayout {
     let attention = workspace.row.attention;
-    let name_width = (name_right - text_left).max(1.0);
+    let age_galley = (!activity_age.is_empty()).then(|| text::mono(ui, activity_age, AGE_SIZE, theme::FG_DIM()));
+    let (age_galley, effective_name_right) = match age_galley {
+        Some(galley) if name_right - galley.size().x - AGE_GAP - text_left >= MIN_NAME_WIDTH => {
+            let right = name_right - galley.size().x - AGE_GAP;
+            (Some(galley), right)
+        }
+        _ => (None, name_right),
+    };
+    let name_width = (effective_name_right - text_left).max(1.0);
     let line_width = (line_right - text_left).max(1.0);
     let name_color = if workspace.is_active || attention.shows_badge() {
         theme::FG()
@@ -236,6 +248,11 @@ fn paint_text(
 
     let name_elided = name.elided;
     ui.painter().galley(pos2(text_left, top), name, name_color);
+    if let Some(age) = age_galley {
+        let age_x = name_right - age.size().x;
+        let age_y = top + (name_height - age.size().y) * 0.5;
+        ui.painter().galley(pos2(age_x, age_y), age, theme::FG_DIM());
+    }
 
     let second_center = top + name_height + gap + second_height / 2.0;
     let mut x = text_left;
@@ -386,6 +403,7 @@ mod tests {
             background: 0,
             panel_count: 6,
             machine: None,
+            ..WorkspaceRow::default()
         };
         assert_eq!(
             workspace_count_entries(&mixed),
@@ -403,6 +421,7 @@ mod tests {
             background: 2,
             panel_count: 2,
             machine: None,
+            ..WorkspaceRow::default()
         };
         assert_eq!(
             workspace_count_entries(&background_only),
@@ -416,6 +435,7 @@ mod tests {
             background: 0,
             panel_count: 3,
             machine: None,
+            ..WorkspaceRow::default()
         };
         assert_eq!(workspace_count_entries(&idle), [None, None, None]);
     }
@@ -435,6 +455,7 @@ mod tests {
                 background: 0,
                 panel_count: 7,
                 machine: None,
+                ..WorkspaceRow::default()
             },
         );
         let output = ctx
@@ -445,7 +466,7 @@ mod tests {
                 },
                 |ui| {
                     let row = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(260.0, ROW_HEIGHT));
-                    let _ = paint(ui, row, &entry, Mark::Open, false, false);
+                    let _ = paint(ui, row, &entry, "3m", Mark::Open, false, false);
                 },
             )
             .discard_textures();
@@ -459,6 +480,8 @@ mod tests {
         let x_done = x_of("4").expect("done count");
         let x_facts = x_of("7 panels").expect("facts text");
         assert!(x_needs < x_working && x_working < x_done && x_done < x_facts);
+        let x_age = x_of("3m").expect("relative age text");
+        assert!(x_age > x_of("Checkout redesign").expect("workspace name"));
     }
 
     #[test]
@@ -497,9 +520,10 @@ mod tests {
                             background: 0,
                             panel_count: 2,
                             machine: None,
+                            ..WorkspaceRow::default()
                         },
                     );
-                    parts = Some(paint(ui, row, &entry, Mark::Open, false, false));
+                    parts = Some(paint(ui, row, &entry, "", Mark::Open, false, false));
                 },
             )
             .discard_textures();
