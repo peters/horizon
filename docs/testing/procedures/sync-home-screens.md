@@ -12,11 +12,12 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure checks the **Device Sync** home screens (`H1`, `H2`, and `H3`)
-and the home controller (`SYNC-40`, `SYNC-43`, `SYNC-44`, `SYNC-45`, `SYNC-46`).
-It covers the flag-off baseline, the isolated desktop visual check, primary
-navigation, pairing codes, role switches, device revocation, stop home, and
-relaunch persistence.
+This procedure checks the **Device Sync** home screens (`H1`, `H2`, and `H3`),
+the **Welcome** start page entry, and the home controller (`SYNC-40`, `SYNC-43`,
+`SYNC-44`, `SYNC-45`, `SYNC-46`, and `SYNC-77`). It covers the flag-off
+baseline, the isolated desktop visual check, primary navigation, repeated
+activation idempotency, Tailscale non-ready state checks, pairing codes, role
+switches, device revocation, stop home, and relaunch persistence.
 
 ## 2. Applicability
 
@@ -102,52 +103,67 @@ relaunch persistence.
    Result: Horizon opens with **Sync** in the toolbar and writes no `sync-*`
    file in `$GUIDED_HOME`.
 
-2. Click **Sync** in the toolbar and capture a screenshot.
+2. Examine the **Welcome** start page on the empty board and capture a
+   screenshot.
+
+   Result: The **Welcome** start page shows the **Use this computer as a home**
+   card with the hint **Access your local workspaces from your phone or another
+   computer.**.
+
+3. Click **Sync** in the toolbar and capture a screenshot.
 
    Result: The `400` pt **Device Sync** (`H1`) popover opens inside the window
    with no clipping. It shows the `Laptop — Home — Desktop` diagram,
-   **Not set up**, **Make this the home**, **Connect to a home**,
-   `Nothing connects until you choose.`, and **Advanced setup**.
+   **Not set up**, **Use this computer as a home** with the hint **Access your
+   local workspaces from your phone or another computer.**, **Connect to a
+   home**, `Nothing connects until you choose.`, and **Advanced setup**.
 
-3. Click **Advanced setup**, examine the popover, and click **← Back**.
+4. Click **Advanced setup**, examine the popover, and click **← Back**.
 
    Result: **Advanced setup** shows the separate-hub form with **← Back** in
    the header. **← Back** returns to `H1` with no sync worker thread started.
 
-4. Click **Connect to a home**, examine the route switch, and click **← Back**.
+5. Click **Connect to a home**, examine the route switch, and click **← Back**.
 
    Result: The route leaves `H1` and returns cleanly to `H1` with no errors or
    worker threads.
 
-5. Press `Esc`, reopen **Sync**, and click **×**.
+6. Press `Esc`, reopen **Sync**, and click **×**.
 
    Result: Both `Esc` and **×** close the popover cleanly.
 
-### 6.3 SYNC-HOME-H2-H3 — Home setup, pairing codes, devices, revoke, and stop home
+### 6.3 SYNC-HOME-H2-H3 — Home setup, repeated click, pairing codes, devices, revoke, and stop home
 
-1. Reopen **Sync** on the isolated desktop and click **Make this the home**.
+1. Reopen **Sync** on the isolated desktop and click **Use this computer as a
+   home**.
 
    Result: Horizon writes `sync.mode = home` and starts `SyncHomeService` on
-   `horizon-sync-ctrl`. The toolbar shows **Home** and the `H2` popover shows
-   the home identity card, **Full access** / **View & approve**, an
-   eight-character pairing code in eight cells, a dark-on-light pairing QR code
-   (at least 180 px with a 4-module quiet zone) and caption `Scan with another
-   device with a camera`, **Copy link**, **New code**, **No devices yet**, and
-   **Stop being home**.
+   `horizon-sync-ctrl`. The toolbar shows **Home**. When Tailscale is ready,
+   the `H2` popover shows the home identity card, **Full access** / **View &
+   approve**, **Scan with Horizon on iPhone** above a dark-on-light pairing QR
+   code (at least 180 px with a 4-module quiet zone), **Copy link**, **New
+   code**, an eight-character pairing code in eight cells, **No devices yet**,
+   and **Stop being home**.
 
-2. Click **New code**, then click **View & approve**, then click **Copy link**.
+2. Record the active eight-character pairing code, close the popover, and click
+   **Use this computer as a home** again on the **Welcome** start page.
+
+   Result: Horizon opens the active `H2` popover with the same home service and
+   the same valid pairing code and QR code.
+
+3. Click **New code**, then click **View & approve**, then click **Copy link**.
 
    Result: **New code** and **View & approve** replace the eight-character
    pairing code and its pairing QR code and update the role hint. **Copy link**
    changes to **Copied** and puts a `horizon://pair` pairing link on the
    clipboard.
 
-3. Click **Stop being home** and examine the prompt, then click **Cancel**.
+4. Click **Stop being home** and examine the prompt, then click **Cancel**.
 
    Result: The inline red confirmation asks once before disconnect. **Cancel**
    dismisses the prompt and keeps the home online.
 
-4. Click **Stop being home**, then click **Stop home**.
+5. Click **Stop being home**, then click **Stop home**.
 
    Result: Horizon writes `sync.mode = off`, stops `SyncHomeService`, clears
    the pairing code and pairing QR code, returns the popover to `H1`, and keeps
@@ -155,9 +171,9 @@ relaunch persistence.
 
 ### 6.4 SYNC-HOME-PERSIST — Relaunch persistence with `sync.mode = home`
 
-1. Click **Make this the home**, close the candidate window normally, and start
-   `target/debug/horizon` again against the same private home (without
-   `--ephemeral`, with `HORIZON_SYNC_GUIDED_SETUP=1`).
+1. Click **Use this computer as a home**, close the candidate window normally,
+   and start `target/debug/horizon` again against the same private home
+   (without `--ephemeral`, with `HORIZON_SYNC_GUIDED_SETUP=1`).
 
    Result: Horizon loads `sync.mode = home` from `settings.sqlite`, starts
    `SyncHomeService` automatically off the UI thread, and restores the **Home**
@@ -178,10 +194,13 @@ relaunch persistence.
    - `PairingQrMatrix` decodes back to the exact `horizon://pair` link at error
      correction level M with a 4-module quiet zone, fits links up to 512 bytes,
      and renders readable terminal text blocks.
-   - `H1` renders exact copy with zero worker threads and zero `sync-*` files.
-   - **Make this the home** starts `SyncHomeService` on `horizon-sync-ctrl`,
-     shows an eight-character pairing code in eight cells, and paints a cached
-     dark-on-light pairing QR code of at least 180 px.
+   - `H1` and the **Welcome** start page render **Use this computer as a home**
+     with **Access your local workspaces from your phone or another computer.**,
+     with zero worker threads and zero `sync-*` files.
+   - **Use this computer as a home** starts `SyncHomeService` on
+     `horizon-sync-ctrl`, shows **Scan with Horizon on iPhone** above a cached
+     dark-on-light pairing QR code of at least 180 px, and shows an
+     eight-character pairing code in eight cells.
    - **New code** and **View & approve** issue fresh codes, replace the cached
      pairing QR texture, and cancel older codes on the hub, while **Copy link**
      copies a `horizon://pair` link.
@@ -194,9 +213,12 @@ relaunch persistence.
      and home executes inbound `CreateWorkspace` actions.
    - **Revoke** disconnects the chosen away device at once and removes its row.
    - **Stop being home** -> **Stop home** disconnects online away devices,
-     returns to `H1`, and keeps paired away devices in `sync-home.sqlite`.
-   - When Tailscale is off, the popover shows **Tailscale is not on** and hides
-     the **Tailscale** tag.
+     returns to `H1` (or `A3` `Not connected` when saved homes exist), and keeps
+     paired away devices in `sync-home.sqlite`.
+   - When Tailscale is `Missing`, `Stopped`, `SignedOut`, or `LoopbackOnly`,
+     the popover shows the `Tailscale needed` pill and Tailscale guidance,
+     hides the **Tailscale** tag, and hides the invitation card until the home
+     is tailnet-reachable.
    - Stale-generation events clear in-flight flags, active Home mode hides
      **← Back** and disables separate-hub actions, and contended board-action
      completion offloads without UI stalls.
@@ -209,9 +231,26 @@ relaunch persistence.
      available tailnet address without a Horizon restart and avoid loops when
      the same unbindable IP repeats until an explicit retry runs.
 
+### 6.6 SYNC-HOME-TAILSCALE — Tailscale non-ready state checks on desktop
+
+1. Start the candidate on an isolated desktop in a private home where Tailscale
+   is `Missing`, `Stopped`, `SignedOut`, or `LoopbackOnly`.
+2. Click **Use this computer as a home**.
+
+   Result: The popover shows the `Tailscale needed` pill and Tailscale
+   guidance for that state, and hides the invitation card (QR code, pairing
+   code, and **Copy link**) while the home is not tailnet-reachable.
+
+3. Make Tailscale `Ready` on the computer while the candidate stays open.
+
+   Result: Horizon detects the tailnet address in the background, rebinds the
+   home listeners automatically with no Horizon restart, shows the
+   **Tailscale** tag, and reveals the invitation card with **Scan with Horizon
+   on iPhone** above the QR code.
+
 ## 7. Pass criteria
 
-- Tasks `6.1` through `6.5` pass with zero errors, zero UI stalls, and zero
+- Tasks `6.1` through `6.6` pass with zero errors, zero UI stalls, and zero
   visual clipping or overlap in captured frames.
 - Flag-off baseline keeps the separate-hub popover unchanged.
 - Active Home mode shows the **Home** / **Home · N** toolbar badge, hides

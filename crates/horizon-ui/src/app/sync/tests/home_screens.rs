@@ -67,7 +67,7 @@ fn collect_texts(out: &FullOutput) -> Vec<String> {
     texts
 }
 
-fn find_text_center(out: &FullOutput, needle: &str) -> Option<Pos2> {
+fn find_text_rect(out: &FullOutput, needle: &str) -> Option<egui::Rect> {
     let mut found = None;
     for clipped in &out.shapes {
         visit_shape(&clipped.shape, &mut |s| {
@@ -75,11 +75,15 @@ fn find_text_center(out: &FullOutput, needle: &str) -> Option<Pos2> {
                 && let Shape::Text(t) = s
                 && t.galley.job.text == needle
             {
-                found = Some(t.pos + t.galley.size() * 0.5);
+                found = Some(egui::Rect::from_min_size(t.pos, t.galley.size()));
             }
         });
     }
     found
+}
+
+fn find_text_center(out: &FullOutput, needle: &str) -> Option<Pos2> {
+    find_text_rect(out, needle).map(|r| r.center())
 }
 
 fn click_events(pos: Pos2) -> Vec<Event> {
@@ -160,8 +164,8 @@ fn h1_choose_role_renders_exact_copy_zero_io_and_routes_to_advanced_or_away() {
         "Home",
         "Desktop",
         "One computer is the home. It runs your terminals and agents. Your other devices show its board and send their actions to it.",
-        "Make this the home",
-        "This computer runs the work and stays on.",
+        "Use this computer as a home",
+        "Access your local workspaces from your phone or another computer.",
         "Connect to a home",
         "Show the board of a home that you have.",
         "Nothing connects until you choose.",
@@ -230,7 +234,7 @@ fn h2_h3_make_home_role_switch_pairing_redemption_revoke_and_stop_home_e2e() {
         ([20.0, 60.0], [500.0, 320.0]),
     );
 
-    let _ = click_label(&ctx, &mut app, "Make this the home");
+    let _ = click_label(&ctx, &mut app, "Use this computer as a home");
     assert_eq!(app.template_config.sync.mode, SyncMode::Home);
     assert!(!app.template_config.sync.node_id.is_empty());
     assert!(app.template_config.sync.effective_hub_url().is_empty());
@@ -491,13 +495,16 @@ fn verify_second_device_revoke_and_stop_home(
         resolve_popover_route(app.sync_popover_route_input()),
         SyncPopoverRoute::ChooseRole
     );
-    assert_texts(&collect_texts(&render_settled_frame(ctx, app)), &["Make this the home"]);
+    assert_texts(
+        &collect_texts(&render_settled_frame(ctx, app)),
+        &["Use this computer as a home"],
+    );
 
     wait_app_cond(ctx, app, "away1 disconnected on Stop home", |_| !away1.is_online());
     assert!(away1.shutdown(Duration::from_secs(1)));
     assert!(db_path.exists());
 
-    let _ = click_label(ctx, app, "Make this the home");
+    let _ = click_label(ctx, app, "Use this computer as a home");
     wait_app_cond(ctx, app, "restarted home loads preserved paired device", |a| {
         a.sync
             .home
@@ -522,7 +529,7 @@ fn tailscale_off_home_renders_amber_banner() {
         ..HomeStartOverrides::default()
     };
 
-    let _ = click_label(&ctx, &mut app, "Make this the home");
+    let _ = click_label(&ctx, &mut app, "Use this computer as a home");
     wait_app_cond(&ctx, &mut app, "loopback-only home started", |a| {
         a.sync.home.snapshot.is_some()
     });
@@ -531,11 +538,20 @@ fn tailscale_off_home_renders_amber_banner() {
     assert_texts(
         &texts,
         &[
-            "Tailscale is not on",
-            "Other devices cannot reach this home. Start Tailscale on this computer.",
+            "Tailscale needed",
+            "Home is reachable on this computer only",
+            "Horizon could not bind a tailnet address yet. Make sure Tailscale is connected on this computer and retry.",
+            "Retry tailnet listener",
         ],
     );
     assert!(!texts.iter().any(|t| t == "Tailscale"));
+    assert!(!texts.iter().any(|t| t == "Scan with Horizon on iPhone"));
+    assert!(!texts.iter().any(|t| t == "Copy link"));
+    assert!(!texts.iter().any(|t| t == "ADD A DEVICE"));
+    assert!(
+        app.sync.home.pairing_qr.is_empty(),
+        "loopback-only home must never cache or paint a pairing QR"
+    );
     app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
 }
 
@@ -619,7 +635,7 @@ fn contended_home_mutex_offloads_board_action_completion_without_blocking_ui() {
         "shell",
         ([20.0, 60.0], [480.0, 300.0]),
     );
-    let _ = click_label(&ctx, &mut app, "Make this the home");
+    let _ = click_label(&ctx, &mut app, "Use this computer as a home");
     wait_app_cond(&ctx, &mut app, "Home service online", |a| {
         a.sync.home.snapshot.is_some() && a.sync.is_online()
     });
@@ -656,6 +672,65 @@ fn find_texture_mesh_rects(out: &FullOutput, tex_id: egui::TextureId) -> Vec<egu
     rects
 }
 
+fn assert_live_qr_layout(frame: &egui::FullOutput, tex: egui::TextureId) {
+    let qr_rects = find_texture_mesh_rects(frame, tex);
+    assert_eq!(qr_rects.len(), 1, "expected one painted QR mesh");
+    assert!(
+        qr_rects[0].width() >= MIN_PAIRING_QR_PX && qr_rects[0].height() >= MIN_PAIRING_QR_PX,
+        "QR must be at least 180px on screen: {:?}",
+        qr_rects[0]
+    );
+    assert_texts(&collect_texts(frame), &["Scan with Horizon on iPhone"]);
+    let caption_rect = find_text_rect(frame, "Scan with Horizon on iPhone").expect("QR caption rect");
+    assert!(
+        caption_rect.max.y <= qr_rects[0].min.y,
+        "QR caption ({caption_rect:?}) must appear strictly above QR image ({:?})",
+        qr_rects[0]
+    );
+    let copy_rect = find_text_rect(frame, "Copy link").expect("Copy link rect");
+    assert!(
+        copy_rect.min.y >= qr_rects[0].max.y,
+        "Copy link ({copy_rect:?}) must appear cleanly below QR image ({:?})",
+        qr_rects[0]
+    );
+    let stop_rect = find_text_rect(frame, "Stop being home").expect("Stop being home rect");
+    assert!(
+        stop_rect.max.y <= 820.0 && qr_rects[0].max.x <= 1_280.0,
+        "Home invitation popover must fit within 1280x820 viewport without clipping (stop={stop_rect:?}, qr={:?})",
+        qr_rects[0]
+    );
+}
+
+fn assert_expired_qr_cleared(ctx: &Context, app: &mut HorizonApp, tex2: egui::TextureId) {
+    let active = app.sync.home.active_code.as_mut().expect("active code");
+    active.issued_at = Instant::now()
+        .checked_sub(active.ttl + Duration::from_secs(5))
+        .unwrap_or(active.issued_at);
+    let expired_frame = render_settled_frame(ctx, app);
+    assert!(
+        app.sync.home.pairing_qr.is_empty(),
+        "expired code must drop cached QR texture"
+    );
+    assert!(
+        app.sync
+            .home
+            .active_code
+            .as_ref()
+            .is_some_and(|c| c.qr_matrix.is_none()),
+        "expired code must drop QR matrix"
+    );
+    let expired_texts = collect_texts(&expired_frame);
+    assert!(expired_texts.iter().any(|t| t == "Single use · code expired"));
+    assert!(
+        !expired_texts.iter().any(|t| t == "Scan with Horizon on iPhone"),
+        "expired code must not show QR caption"
+    );
+    assert!(
+        find_texture_mesh_rects(&expired_frame, tex2).is_empty(),
+        "expired code must not paint QR texture"
+    );
+}
+
 #[test]
 fn pairing_qr_caches_texture_renders_at_least_180px_and_drops_when_code_clears() {
     for total_modules in [29usize, 33, 37, 41, 45, 53, 89] {
@@ -677,7 +752,7 @@ fn pairing_qr_caches_texture_renders_at_least_180px_and_drops_when_code_clears()
         ..HomeStartOverrides::default()
     };
 
-    let _ = click_label(&ctx, &mut app, "Make this the home");
+    let _ = click_label(&ctx, &mut app, "Use this computer as a home");
     wait_app_cond(&ctx, &mut app, "Home service online with active code", |a| {
         a.sync.home.active_code.is_some() && a.sync.is_online()
     });
@@ -689,20 +764,11 @@ fn pairing_qr_caches_texture_renders_at_least_180px_and_drops_when_code_clears()
         .pairing_qr
         .texture_id()
         .expect("cached pairing QR texture");
-    let qr_rects = find_texture_mesh_rects(&frame1, tex1);
-    assert_eq!(qr_rects.len(), 1, "expected one painted QR mesh");
-    assert!(
-        qr_rects[0].width() >= MIN_PAIRING_QR_PX && qr_rects[0].height() >= MIN_PAIRING_QR_PX,
-        "QR must be at least 180px on screen: {:?}",
-        qr_rects[0]
-    );
-    assert_texts(&collect_texts(&frame1), &["Scan with another device with a camera"]);
+    assert_live_qr_layout(&frame1, tex1);
 
-    // Painting another frame with the same pairing link reuses the cached texture handle.
     let _frame2 = run_one_frame(&ctx, &mut app, Vec::new());
     assert_eq!(app.sync.home.pairing_qr.texture_id(), Some(tex1));
 
-    // Requesting a new code replaces the cached texture for the new pairing link.
     let first_code = active_code_str(&app);
     let _ = click_label(&ctx, &mut app, "New code");
     assert!(
@@ -714,38 +780,8 @@ fn pairing_qr_caches_texture_renders_at_least_180px_and_drops_when_code_clears()
     let tex2 = app.sync.home.pairing_qr.texture_id().expect("new cached QR texture");
     assert_ne!(tex1, tex2, "new pairing code must produce a fresh QR texture");
 
-    // Expiring the code drops both the cached texture and the QR matrix, and stops painting it.
-    let active = app.sync.home.active_code.as_mut().expect("active code");
-    active.issued_at = Instant::now()
-        .checked_sub(active.ttl + Duration::from_secs(5))
-        .unwrap_or(active.issued_at);
-    let expired_frame = render_settled_frame(&ctx, &mut app);
-    assert!(
-        app.sync.home.pairing_qr.is_empty(),
-        "expired code must drop cached QR texture"
-    );
-    assert!(
-        app.sync
-            .home
-            .active_code
-            .as_ref()
-            .is_some_and(|c| c.qr_matrix.is_none()),
-        "expired code must drop QR matrix"
-    );
-    let expired_texts = collect_texts(&expired_frame);
-    assert!(expired_texts.iter().any(|t| t == "Single use · code expired"));
-    assert!(
-        !expired_texts
-            .iter()
-            .any(|t| t == "Scan with another device with a camera"),
-        "expired code must not show QR caption"
-    );
-    assert!(
-        find_texture_mesh_rects(&expired_frame, tex2).is_empty(),
-        "expired code must not paint QR texture"
-    );
+    assert_expired_qr_cleared(&ctx, &mut app, tex2);
 
-    // Clearing the active code drops the QR state cleanly.
     let _ = click_label(&ctx, &mut app, "New code");
     wait_app_cond(&ctx, &mut app, "fresh code after expiry", |a| {
         a.sync
