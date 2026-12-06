@@ -180,10 +180,16 @@ screen. The home publishes a catalog only for an agent kind whose model change
 the home supports: Claude Code, Codex and Agy. A worker thread runs the
 agent's own command through the interactive shell of the person, as an agent
 panel does, in a private pseudo-terminal: `codex debug models` and `agy models`. Claude Code has no list
-command, so the home publishes its fixed model names (`opus`, `fable`,
-`sonnet`, `haiku`) when `claude --version` succeeds. The worker reads the
-lists when the home starts and then every six hours, or after ten minutes
-when a command failed. A command that fails, runs for more than 20 seconds or
+command. It keeps the model list of its own picker in
+`cache/model-catalog/*-cc.json` under its settings folder, and the home reads
+the newest of these files: the full model IDs, the names with the version, the
+descriptions, which models are in the main list and which are further models,
+the tags and notes, and the levels of each model with their names and tags.
+When there is no such file, the home publishes the fixed model names (`opus`,
+`fable`, `sonnet`, `haiku`) when `claude --version` succeeds. The worker reads
+the lists when the home starts and then every six hours, or after ten minutes
+when a command failed. It reads the Claude Code file again within a minute
+after Claude Code writes a new one. A command that fails, runs for more than 20 seconds or
 writes more than 4 MiB gives no catalog for that kind. The worker never blocks
 the publisher or the UI thread.
 
@@ -191,7 +197,10 @@ the publisher or the UI thread.
 hub keeps one row for each node and agent kind and adds the catalogs to
 `BoardSummary.agent_models` (field `7`). Each `AgentModelCatalog` names the
 agent kind and its models. Each `AgentModelOption` has an ID, a label, a
-description, the effort levels and the default level. Protocol validation
+description, the effort levels and the default level. Fields `6` to `11` are
+for the picker of an away device: `more` (a further model), a tag with a
+warning mark, a note, `effort_options` (the name and tag of each level) and a
+level description. Protocol validation
 accepts a model ID only when the agent can read it as a value and never as an
 option (`SYNC-69`). An older peer ignores the new fields.
 
@@ -205,7 +214,10 @@ and Agy `/model <id>-<level>`. When Claude Code asks `Switch model?` for the
 requested model, the home accepts it, and a `Kept model as` line ends the
 action with `Refused`. The home completes the action with `Delivered`
 only when the agent prints its confirmation line, and with the new outcome
-`Refused` and a detail when it does not. Claude Code and Agy save each change
+`Refused` and a detail when it does not. Claude Code names the model in its
+confirmation with the name from its catalog, for example `Set model to Opus
+4.6` for `claude-opus-4-6`, so the home waits for that name. A value counts
+only as a whole name: `Opus 4` does not take the line for `Opus 4.6`. Claude Code and Agy save each change
 as the default for new sessions, so the home puts their settings back after
 the change. The change applies to the running session only (`SYNC-70`).
 

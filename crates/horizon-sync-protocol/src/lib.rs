@@ -142,6 +142,8 @@ pub const MAX_AGENT_MODELS: usize = 48;
 pub const MAX_AGENT_MODEL_EFFORTS: usize = 8;
 pub const MAX_AGENT_MODEL_ID_BYTES: usize = 96;
 pub const MAX_AGENT_EFFORT_BYTES: usize = 24;
+pub const MAX_AGENT_BADGE_CHARS: usize = 48;
+pub const MAX_AGENT_NOTICE_CHARS: usize = 240;
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum WireCodecError {

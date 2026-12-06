@@ -94,7 +94,7 @@ impl Confirmation {
         let value = self.value.to_ascii_lowercase();
         let mut tally = ScreenTally::default();
         for line in screen.lines() {
-            if line.contains(self.marker) && line.to_ascii_lowercase().contains(&value) {
+            if line.contains(self.marker) && names_value(line, &value) {
                 tally.confirmed += 1;
             } else if self.rejection.is_some_and(|r| line.contains(r.marker)) {
                 tally.rejected += 1;
@@ -111,9 +111,26 @@ impl Confirmation {
         let asked = screen.lines().any(|line| line.trim() == question.title);
         let names_value = screen
             .lines()
-            .any(|line| line.contains(question.accept) && line.to_ascii_lowercase().contains(&value));
+            .any(|line| line.contains(question.accept) && names_value(line, &value));
         (asked && names_value).then_some(question.keys)
     }
+}
+
+/// Whether `line` names `value` (lower case) as a whole name: `Opus 5` is not named by `Set model to Opus 5.5`,
+/// and `gpt-6` is not named by `gpt-6-mini`.
+fn names_value(line: &str, value: &str) -> bool {
+    if value.is_empty() {
+        return false;
+    }
+    let line = line.to_ascii_lowercase();
+    line.match_indices(value).any(|(start, _)| {
+        let mut rest = line[start + value.len()..].chars();
+        match rest.next() {
+            None => true,
+            Some('.') => !rest.next().is_some_and(char::is_alphanumeric),
+            Some(next) => !(next.is_alphanumeric() || matches!(next, '-' | '_')),
+        }
+    })
 }
 
 /// The steps of one model change and the settings file to put back after it.
@@ -170,7 +187,7 @@ pub fn plan_model_switch(
             steps.push(SwitchStep::Confirm(Confirmation {
                 question: Some(CLAUDE_SWITCH_QUESTION),
                 rejection: Some(CLAUDE_KEPT_MODEL),
-                ..confirmation("Set model to", model_id)
+                ..confirmation("Set model to", &model.label)
             }));
             if !effort.is_empty() {
                 steps.extend(command_steps(&format!("/effort {effort}")));
@@ -256,10 +273,7 @@ fn home_dir() -> Option<PathBuf> {
 }
 
 fn claude_settings_path() -> Option<PathBuf> {
-    match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
-        Some(dir) => Some(PathBuf::from(dir).join("settings.json")),
-        None => home_dir().map(|home| home.join(".claude/settings.json")),
-    }
+    super::agent_models::claude_config_dir().map(|dir| dir.join("settings.json"))
 }
 
 /// A JSON settings file of an agent and the top-level keys that its model command writes.

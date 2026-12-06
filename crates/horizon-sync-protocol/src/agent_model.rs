@@ -2,9 +2,10 @@ use std::collections::HashSet;
 
 use crate::sanitize::{check_owner, ensure};
 use crate::{
-    AgentModelCatalog, AgentModelOption, MAX_AGENT_EFFORT_BYTES, MAX_AGENT_MODEL_CATALOGS, MAX_AGENT_MODEL_EFFORTS,
-    MAX_AGENT_MODEL_ID_BYTES, MAX_AGENT_MODELS, MAX_LABEL_CHARS, PanelKind, ProtocolValidationError,
-    SetAgentModelAction, sanitize_label, validate_sync_id,
+    AgentEffortOption, AgentModelCatalog, AgentModelOption, MAX_AGENT_BADGE_CHARS, MAX_AGENT_EFFORT_BYTES,
+    MAX_AGENT_MODEL_CATALOGS, MAX_AGENT_MODEL_EFFORTS, MAX_AGENT_MODEL_ID_BYTES, MAX_AGENT_MODELS,
+    MAX_AGENT_NOTICE_CHARS, MAX_LABEL_CHARS, PanelKind, ProtocolValidationError, SetAgentModelAction, sanitize_label,
+    validate_sync_id,
 };
 
 type VResult<T = ()> = Result<T, ProtocolValidationError>;
@@ -103,8 +104,31 @@ fn sanitize_agent_models(models: &mut [AgentModelOption]) -> VResult {
         if !levels.contains(model.default_effort.as_str()) {
             model.default_effort.clear();
         }
+        sanitize_badge(&mut model.badge, &mut model.badge_warning);
+        model.notice = sanitize_label(&model.notice, MAX_AGENT_NOTICE_CHARS);
+        model.effort_description = sanitize_label(&model.effort_description, MAX_AGENT_NOTICE_CHARS);
+        sanitize_effort_options(&mut model.effort_options, &model.efforts);
     }
     Ok(())
+}
+
+/// Keep one named option for each listed level, in the order of `efforts`, and drop the others.
+fn sanitize_effort_options(options: &mut Vec<AgentEffortOption>, efforts: &[String]) {
+    let mut kept = Vec::with_capacity(options.len().min(efforts.len()));
+    for level in efforts {
+        if let Some(mut option) = options.iter().find(|o| &o.id == level).cloned() {
+            let label = sanitize_label(&option.label, MAX_LABEL_CHARS);
+            option.label = if label.is_empty() { level.clone() } else { label };
+            sanitize_badge(&mut option.badge, &mut option.badge_warning);
+            kept.push(option);
+        }
+    }
+    *options = kept;
+}
+
+fn sanitize_badge(badge: &mut String, warning: &mut bool) {
+    *badge = sanitize_label(badge, MAX_AGENT_BADGE_CHARS);
+    *warning &= !badge.is_empty();
 }
 
 pub(crate) fn validate_set_agent_model(a: SetAgentModelAction) -> VResult<SetAgentModelAction> {

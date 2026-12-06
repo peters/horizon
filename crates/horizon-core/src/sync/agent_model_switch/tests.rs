@@ -58,7 +58,7 @@ fn claude_changes_model_then_effort_and_puts_its_settings_back() {
     );
     assert_eq!(
         confirmations(&plan),
-        [("Set model to", "sonnet".into()), ("Set effort level to", "low".into())]
+        [("Set model to", "Sonnet".into()), ("Set effort level to", "low".into())]
     );
     assert!(plan.settings.is_some());
 }
@@ -172,6 +172,57 @@ fn claude_switch_question_is_accepted_only_for_the_requested_model() {
         claude_model_confirmation("sonnet").question_keys("❯ /model sonnet\n  ⎿  Set model to Sonnet 5.5\n"),
         None
     );
+}
+
+/// Claude Code 2.1.337 takes the full ID from its own catalog and answers with the catalog name.
+#[test]
+fn claude_full_model_id_is_typed_and_confirmed_by_its_catalog_name() {
+    let cat = catalog(
+        SyncPanelKind::Claude,
+        &[
+            ("claude-opus-4-6", "Opus 4.6", &["high"]),
+            ("claude-opus-4", "Opus 4", &[]),
+        ],
+    );
+    let plan = plan_model_switch(SyncPanelKind::Claude, Some(&cat), "claude-opus-4-6", "").expect("plan");
+    assert!(sent_text(&plan).contains(&"/model claude-opus-4-6".to_string()));
+    let confirmation = plan
+        .steps
+        .into_iter()
+        .find_map(|step| match step {
+            SwitchStep::Confirm(confirmation) => Some(confirmation),
+            _ => None,
+        })
+        .expect("a confirmation");
+    assert_eq!(confirmation.value, "Opus 4.6");
+    let question = "  Switch model?\n  ❯ 1. Yes, switch to Opus 4.6\n    2. No, go back\n";
+    assert_eq!(confirmation.question_keys(question), Some(&b"\r"[..]));
+    let answer = "❯ /model claude-opus-4-6\n  ⎿  Set model to Opus 4.6 and saved as your default for new sessions\n";
+    assert_eq!(confirmation.count(answer), 1);
+
+    let shorter = plan_model_switch(SyncPanelKind::Claude, Some(&cat), "claude-opus-4", "").expect("plan");
+    let SwitchStep::Confirm(shorter) = shorter
+        .steps
+        .into_iter()
+        .find(|s| matches!(s, SwitchStep::Confirm(_)))
+        .expect("step")
+    else {
+        unreachable!("filtered to a confirmation");
+    };
+    assert_eq!(shorter.count(answer), 0, "Opus 4 must not take the answer for Opus 4.6");
+    assert_eq!(shorter.question_keys(question), None);
+}
+
+#[test]
+fn a_value_counts_only_as_a_whole_name() {
+    let opus = confirmation("Set model to", "Opus 5");
+    assert_eq!(opus.count("  ⎿  Set model to Opus 5.5 and saved"), 0);
+    assert_eq!(opus.count("  ⎿  Set model to Opus 5 and saved"), 1);
+    assert_eq!(opus.count("  ⎿  Set model to Opus 5."), 1);
+    assert_eq!(opus.count("  ⎿  Set model to Opus 5"), 1);
+    let codex = confirmation("Model changed to", "gpt-6");
+    assert_eq!(codex.count("• Model changed to gpt-6-mini high"), 0);
+    assert_eq!(codex.count("• Model changed to gpt-6 high"), 1);
 }
 
 #[test]

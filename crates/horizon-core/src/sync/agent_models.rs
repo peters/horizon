@@ -1,10 +1,14 @@
-//! Model catalogs of the coding agents on a home, read from each agent's own command on a worker thread.
+//! Model catalogs of the coding agents on a home, read on a worker thread: Claude Code's from the model list that
+//! it keeps for its own picker, and the others from each agent's own command.
 //!
 //! A home publishes a catalog only for the agent kinds whose model change it supports, so an away device never
 //! offers a choice that the home cannot carry out. A failed or missing command publishes no catalog for that kind.
 
+mod claude_catalog;
+
 use std::collections::HashMap;
 use std::io::Read as _;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -19,6 +23,7 @@ use serde::Deserialize;
 pub const MODEL_SWITCH_KINDS: [SyncPanelKind; 3] = [SyncPanelKind::Claude, SyncPanelKind::Codex, SyncPanelKind::Agy];
 
 const REFRESH_EVERY: Duration = Duration::from_hours(6);
+const CLAUDE_CATALOG_CHECK_EVERY: Duration = Duration::from_mins(1);
 const RETRY_AFTER_FAILURE: Duration = Duration::from_mins(10);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
 const COMMAND_POLL: Duration = Duration::from_millis(20);
@@ -71,43 +76,81 @@ impl Drop for AgentModelCache {
     }
 }
 
+/// Read every catalog, then read Claude Code's again whenever it writes a new model list, so a new model or a new
+/// tag reaches the away devices within a minute and not only at the next full refresh.
 fn refresh_loop(shared: &Mutex<AgentModelSnapshot>, stop: &AtomicBool) {
     while !stop.load(Ordering::Acquire) {
+        let mut claude_stamp = claude_catalog::stamp();
         let catalogs = read_all_catalogs();
         let complete = catalogs.len() == MODEL_SWITCH_KINDS.len();
-        {
-            let mut snapshot = shared.lock().unwrap_or_else(PoisonError::into_inner);
-            if *snapshot.catalogs != *catalogs {
-                snapshot.generation = snapshot.generation.wrapping_add(1);
-                snapshot.catalogs = catalogs.into();
-            }
-        }
+        store(shared, catalogs);
         let until = Instant::now() + if complete { REFRESH_EVERY } else { RETRY_AFTER_FAILURE };
+        let mut next_check = Instant::now() + CLAUDE_CATALOG_CHECK_EVERY;
         while Instant::now() < until && !stop.load(Ordering::Acquire) {
             std::thread::sleep(Duration::from_secs(1));
+            if Instant::now() < next_check {
+                continue;
+            }
+            next_check = Instant::now() + CLAUDE_CATALOG_CHECK_EVERY;
+            let stamp = claude_catalog::stamp();
+            if stamp != claude_stamp {
+                claude_stamp = stamp;
+                let current = shared.lock().unwrap_or_else(PoisonError::into_inner).catalogs.clone();
+                store(shared, replace_kind(&current, read_catalog(SyncPanelKind::Claude)));
+            }
         }
     }
 }
 
+fn store(shared: &Mutex<AgentModelSnapshot>, catalogs: Vec<AgentModelCatalog>) {
+    let mut snapshot = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    if *snapshot.catalogs != *catalogs {
+        snapshot.generation = snapshot.generation.wrapping_add(1);
+        snapshot.catalogs = catalogs.into();
+    }
+}
+
+/// `current` with the catalog of `fresh`'s kind replaced, in the order of [`MODEL_SWITCH_KINDS`].
+fn replace_kind(current: &[AgentModelCatalog], fresh: Option<AgentModelCatalog>) -> Vec<AgentModelCatalog> {
+    let kind = fresh.as_ref().map_or(SyncPanelKind::Claude as i32, |c| c.kind);
+    let mut catalogs: Vec<AgentModelCatalog> = current.iter().filter(|c| c.kind != kind).cloned().collect();
+    catalogs.extend(fresh);
+    catalogs.sort_by_key(|c| MODEL_SWITCH_KINDS.iter().position(|k| *k as i32 == c.kind));
+    catalogs
+}
+
 fn read_all_catalogs() -> Vec<AgentModelCatalog> {
-    let fetched_at_ms = u64::try_from(crate::current_unix_millis()).unwrap_or(0);
     MODEL_SWITCH_KINDS
         .iter()
-        .filter_map(|&kind| {
-            let models = read_models(kind)?;
-            Some(AgentModelCatalog {
-                node_id: String::new(),
-                kind: kind as i32,
-                models,
-                fetched_at_ms,
-            })
-        })
+        .filter_map(|&kind| read_catalog(kind))
         .collect()
+}
+
+fn read_catalog(kind: SyncPanelKind) -> Option<AgentModelCatalog> {
+    Some(AgentModelCatalog {
+        node_id: String::new(),
+        kind: kind as i32,
+        models: read_models(kind)?,
+        fetched_at_ms: u64::try_from(crate::current_unix_millis()).unwrap_or(0),
+    })
+}
+
+/// The folder of Claude Code's settings and caches: `CLAUDE_CONFIG_DIR`, else `~/.claude`.
+pub(super) fn claude_config_dir() -> Option<PathBuf> {
+    match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .map(|home| PathBuf::from(home).join(".claude")),
+    }
 }
 
 fn read_models(kind: SyncPanelKind) -> Option<Vec<AgentModelOption>> {
     let models = match kind {
-        SyncPanelKind::Claude => run_agent_command("claude --version").map(|_| claude_models())?,
+        SyncPanelKind::Claude => match claude_catalog::read() {
+            Some(models) => models,
+            None => run_agent_command("claude --version").map(|_| claude_models())?,
+        },
         SyncPanelKind::Codex => parse_codex_models(&run_agent_command("codex debug models")?),
         SyncPanelKind::Agy => parse_agy_models(&run_agent_command("agy models")?),
         _ => return None,
@@ -231,6 +274,7 @@ fn parse_codex_models(stdout: &[u8]) -> Vec<AgentModelOption> {
                 description: m.description,
                 efforts,
                 default_effort,
+                ..AgentModelOption::default()
             }
         })
         .collect()

@@ -1,7 +1,7 @@
 use horizon_sync_protocol::{
-    AgentModelCatalog, AgentModelOption, BoardSummary, EnvelopePayload, MAX_AGENT_MODELS, NodePublish, PanelKind,
-    ProtocolValidationError, SyncEnvelope, WireCodecError, decode_and_sanitize_envelope, encode_envelope,
-    is_valid_agent_effort, is_valid_agent_model_id,
+    AgentEffortOption, AgentModelCatalog, AgentModelOption, BoardSummary, EnvelopePayload, MAX_AGENT_BADGE_CHARS,
+    MAX_AGENT_MODELS, MAX_AGENT_NOTICE_CHARS, NodePublish, PanelKind, ProtocolValidationError, SyncEnvelope,
+    WireCodecError, decode_and_sanitize_envelope, encode_envelope, is_valid_agent_effort, is_valid_agent_model_id,
 };
 
 fn roundtrip(payload: EnvelopePayload) -> Result<EnvelopePayload, WireCodecError> {
@@ -17,6 +17,7 @@ fn model(id: &str, efforts: &[&str], default_effort: &str) -> AgentModelOption {
         description: "Fast model".into(),
         efforts: efforts.iter().map(|e| (*e).to_string()).collect(),
         default_effort: default_effort.into(),
+        ..AgentModelOption::default()
     }
 }
 
@@ -211,4 +212,40 @@ fn set_agent_model_action_accepts_catalog_values_and_refuses_option_like_or_spac
             "{model:?} {effort:?}"
         );
     }
+}
+
+#[test]
+fn agent_model_picker_fields_are_capped_and_levels_follow_the_listed_efforts() {
+    let effort = |id: &str, label: &str, badge: &str, warning: bool| AgentEffortOption {
+        id: id.into(),
+        label: label.into(),
+        badge: badge.into(),
+        badge_warning: warning,
+    };
+    let mut option = model("claude-opus-9-1", &["low", "max"], "low");
+    option.more = true;
+    option.badge = format!("Until March 3\u{7}{}", "x".repeat(200));
+    option.notice = "n".repeat(1_000);
+    option.effort_description = " Higher effort takes longer. ".into();
+    option.effort_options = vec![
+        effort("max", "Max", "3x usage", true),
+        effort("ultra", "Ultra", "", false),
+        effort("low", "", "", true),
+    ];
+    let EnvelopePayload::NodePublish(clean) =
+        publish(vec![catalog(PanelKind::Claude, vec![option])]).expect("valid publish")
+    else {
+        panic!("node publish");
+    };
+    let clean = &clean.agent_models[0].models[0];
+    assert!(clean.more);
+    assert!(clean.badge.starts_with("Until March 3x"));
+    assert_eq!(clean.badge.chars().count(), MAX_AGENT_BADGE_CHARS);
+    assert_eq!(clean.notice.chars().count(), MAX_AGENT_NOTICE_CHARS);
+    assert_eq!(clean.effort_description, "Higher effort takes longer.");
+    assert_eq!(
+        clean.effort_options,
+        [effort("low", "low", "", false), effort("max", "Max", "3x usage", true)],
+        "levels follow `efforts`, an unlisted level goes, an empty label takes the ID and a warning needs a tag"
+    );
 }
