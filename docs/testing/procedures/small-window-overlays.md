@@ -18,7 +18,7 @@ keeps one compact row for each panel at `800 x 600`.
 
 ## 2. Applicability
 
-- Candidate: each candidate that changes `minimap.rs` or `work_resume.rs`.
+- Candidate: each candidate that changes `minimap.rs`, `minimap/` or `work_resume.rs`.
 - Platforms: Linux, with the fixture.
 - This procedure does not test: detached workspace windows or actual agent
   continuation runs.
@@ -77,7 +77,29 @@ keeps one compact row for each panel at `800 x 600`.
    the default settings, the minimap shows only when the board is at least
    `996 x 384` points.
 
-### 5.2 BANNER — The work-review card keeps one row for each panel
+### 5.2 MAPSHAPE — The minimap keeps the shape of the board
+
+1. Make three more workspaces with one panel each. Push **Ctrl+Shift+A** so
+   that the four workspaces are in one row.
+
+   Result: The minimap is wider than it is high. Each workspace in the minimap
+   has the same shape as on the board: a square panel stays square.
+
+2. Set the candidate window size to `2560 x 1400`.
+
+   Result: The minimap grows with the window. It stays in the lower right
+   corner and takes less than a third of the board width.
+
+3. Click the middle of a workspace in the minimap.
+
+   Result: The board moves so that this point of the workspace is in the
+   middle of the board.
+
+4. Set the candidate window size to `1280 x 800` again.
+
+   Result: The minimap has its configured size again.
+
+### 5.3 BANNER — The work-review card keeps one row for each panel
 
 1. Set the candidate window size to `800 x 600`.
 
@@ -98,7 +120,7 @@ keeps one compact row for each panel at `800 x 600`.
 
 - In task 5.1, the minimap hides at `800 x 600` and `1024 x 640`, and it shows
   again at `1280 x 800` without covering the panel.
-- In task 5.2, the panel name, the reason text and **Resume work** stay on one
+- In task 5.3, the panel name, the reason text and **Resume work** stay on one
   row at `800 x 600`, and the tooltip shows the full reason text.
 
 ## 7. Cleanup

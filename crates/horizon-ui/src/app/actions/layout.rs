@@ -142,14 +142,16 @@ impl HorizonApp {
         }
         let viewport = viewport_local_rect(ctx);
         let overlays = &self.template_config.overlays;
-        let size = Vec2::new(overlays.minimap_width.max(120.0), overlays.minimap_height.max(120.0))
-            + Vec2::splat(MINIMAP_PAD * 2.0);
+        let configured = Vec2::new(overlays.minimap_width, overlays.minimap_height);
         let canvas = if root {
             self.canvas_rect(ctx)
         } else {
             Rect::from_min_max(Pos2::new(viewport.min.x, viewport.min.y + TOOLBAR_HEIGHT), viewport.max)
         };
-        crate::app::minimap::minimap_fits(canvas, size)
+        // The map takes the shape of the board inside its room, so the room is
+        // the largest rectangle that the map can cover.
+        let size = crate::app::minimap::minimap_room(canvas, configured) + Vec2::splat(MINIMAP_PAD * 2.0);
+        crate::app::minimap::minimap_fits(canvas, crate::app::minimap::minimap_fit_size(configured))
             .then(|| Rect::from_min_size(viewport.max - Vec2::splat(MINIMAP_MARGIN) - size, size))
     }
 

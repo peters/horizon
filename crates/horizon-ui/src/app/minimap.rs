@@ -43,6 +43,9 @@ struct MinimapModel {
     content_min: [f32; 2],
     scale_x: f32,
     scale_y: f32,
+    /// Where the content starts inside the map, so a board narrower or lower
+    /// than the map is centered instead of stretched.
+    content_offset: Vec2,
     outer_size: Vec2,
     view_min: Pos2,
     view_max: Pos2,
@@ -97,6 +100,33 @@ pub(in crate::app) fn minimap_fits(canvas: Rect, outer: Vec2) -> bool {
     canvas.width() >= 3.0 * outer.x && canvas.height() >= 2.0 * outer.y
 }
 
+/// The configured map size with its lower bound.
+fn minimap_configured_size(configured: Vec2) -> Vec2 {
+    configured.max(Vec2::splat(120.0))
+}
+
+/// The size with frame that decides whether the map shows: the configured size,
+/// so the map does not come and go when the shape of the board changes.
+pub(in crate::app) fn minimap_fit_size(configured: Vec2) -> Vec2 {
+    minimap_configured_size(configured) + Vec2::splat(MINIMAP_PAD * 2.0)
+}
+
+/// The shortest side of the map, so a long row of workspaces stays visible.
+const MINIMAP_MIN_SIDE: f32 = 48.0;
+/// The share of the canvas that the room of the map may take on a large screen.
+const MINIMAP_ROOM_CANVAS_SHARE: Vec2 = Vec2::new(0.2, 0.18);
+
+/// The room for the map content: the configured size, grown with the canvas
+/// on a large screen. The map then takes the shape of the board inside this
+/// room with one scale for both axes, so workspaces keep their proportions.
+/// The room stays inside the [`minimap_fits`] limits with its frame.
+pub(in crate::app) fn minimap_room(canvas: Rect, configured: Vec2) -> Vec2 {
+    let configured = minimap_configured_size(configured);
+    let grown = canvas.size() * MINIMAP_ROOM_CANVAS_SHARE;
+    let limit = Vec2::new(canvas.width() / 3.0, canvas.height() / 2.0) - Vec2::splat(MINIMAP_PAD * 2.0);
+    configured.max(grown).min(limit.max(configured))
+}
+
 fn minimap_model(
     app: &HorizonApp,
     canvas_rect: Rect,
@@ -114,14 +144,17 @@ fn minimap_model(
     }
 
     let overlays = &app.template_config.overlays;
-    let map_w = overlays.minimap_width.max(120.0);
-    let map_h = overlays.minimap_height.max(120.0);
+    let room = minimap_room(canvas_rect, Vec2::new(overlays.minimap_width, overlays.minimap_height));
+    let scale = (room.x / content_w).min(room.y / content_h);
+    let content_size = Vec2::new(content_w * scale, content_h * scale);
+    let map_size = content_size.max(Vec2::splat(MINIMAP_MIN_SIDE));
 
     Some(MinimapModel {
         content_min,
-        scale_x: map_w / content_w,
-        scale_y: map_h / content_h,
-        outer_size: Vec2::new(map_w + MINIMAP_PAD * 2.0, map_h + MINIMAP_PAD * 2.0),
+        scale_x: scale,
+        scale_y: scale,
+        content_offset: (map_size - content_size) * 0.5,
+        outer_size: map_size + Vec2::splat(MINIMAP_PAD * 2.0),
         view_min,
         view_max,
     })
@@ -661,8 +694,8 @@ fn workspace_minimap_bounds(
 
 fn minimap_point(model: &MinimapModel, canvas_x: f32, canvas_y: f32) -> Pos2 {
     Pos2::new(
-        MINIMAP_PAD + (canvas_x - model.content_min[0]) * model.scale_x,
-        MINIMAP_PAD + (canvas_y - model.content_min[1]) * model.scale_y,
+        MINIMAP_PAD + model.content_offset.x + (canvas_x - model.content_min[0]) * model.scale_x,
+        MINIMAP_PAD + model.content_offset.y + (canvas_y - model.content_min[1]) * model.scale_y,
     )
 }
 
@@ -723,7 +756,10 @@ mod tests {
     use egui::{Pos2, Rect, Vec2};
     use horizon_core::WorkspaceId;
 
-    use super::{MinimapModel, panel_minimap_screen_rect, workspace_minimap_screen_rect, workspace_style_alpha};
+    use super::{
+        MINIMAP_PAD, MinimapModel, minimap_fits, minimap_room, panel_minimap_screen_rect,
+        workspace_minimap_screen_rect, workspace_style_alpha,
+    };
     use crate::app::WS_EMPTY_SIZE;
 
     fn test_model() -> MinimapModel {
@@ -731,6 +767,7 @@ mod tests {
             content_min: [100.0, 200.0],
             scale_x: 0.5,
             scale_y: 0.25,
+            content_offset: Vec2::ZERO,
             outer_size: Vec2::ZERO,
             view_min: Pos2::ZERO,
             view_max: Pos2::ZERO,
@@ -751,6 +788,37 @@ mod tests {
         let rect = panel_minimap_screen_rect(Pos2::new(10.0, 20.0), &test_model(), [140.0, 240.0], [20.0, 40.0]);
 
         assert_eq!(rect, Rect::from_min_max(Pos2::new(36.0, 36.0), Pos2::new(46.0, 46.0)));
+    }
+
+    #[test]
+    fn minimap_room_grows_with_a_large_canvas_and_stays_inside_the_fit_limits() {
+        let configured = Vec2::new(320.0, 180.0);
+        let small = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0));
+        assert_eq!(minimap_room(small, configured), configured);
+
+        let wide = Rect::from_min_size(Pos2::ZERO, Vec2::new(5120.0, 1440.0));
+        let room = minimap_room(wide, configured);
+        assert!(
+            room.x > configured.x && room.y > configured.y,
+            "a large screen gets a larger map"
+        );
+        assert!(minimap_fits(wide, room + Vec2::splat(MINIMAP_PAD * 2.0)));
+    }
+
+    #[test]
+    fn minimap_point_keeps_one_scale_and_centers_a_narrow_board() {
+        let model = MinimapModel {
+            content_min: [0.0, 0.0],
+            scale_x: 0.1,
+            scale_y: 0.1,
+            content_offset: Vec2::new(30.0, 0.0),
+            outer_size: Vec2::ZERO,
+            view_min: Pos2::ZERO,
+            view_max: Pos2::ZERO,
+        };
+        let square = panel_minimap_screen_rect(Pos2::ZERO, &model, [0.0, 0.0], [400.0, 400.0]);
+        assert_eq!(square.width(), square.height(), "a square panel stays square");
+        assert_eq!(square.min, Pos2::new(MINIMAP_PAD + 30.0, MINIMAP_PAD));
     }
 
     #[test]

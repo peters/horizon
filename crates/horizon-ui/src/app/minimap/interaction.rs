@@ -23,7 +23,11 @@ pub(super) fn render_scoped_minimap(
     let Some(model) = minimap_model(app, canvas_rect, workspace_bounds, scope) else {
         return;
     };
-    if !minimap_fits(canvas_rect, model.outer_size) {
+    let configured = Vec2::new(
+        app.template_config.overlays.minimap_width,
+        app.template_config.overlays.minimap_height,
+    );
+    if !minimap_fits(canvas_rect, super::minimap_fit_size(configured)) {
         return;
     }
 
@@ -78,8 +82,8 @@ pub(super) fn render_scoped_minimap(
 
 fn center_minimap_point(app: &mut HorizonApp, model: &MinimapModel, canvas_rect: Rect, origin: Pos2, pointer: Pos2) {
     let local = pointer - origin;
-    let canvas_x = model.content_min[0] + (local.x - MINIMAP_PAD) / model.scale_x;
-    let canvas_y = model.content_min[1] + (local.y - MINIMAP_PAD) / model.scale_y;
+    let canvas_x = model.content_min[0] + (local.x - MINIMAP_PAD - model.content_offset.x) / model.scale_x;
+    let canvas_y = model.content_min[1] + (local.y - MINIMAP_PAD - model.content_offset.y) / model.scale_y;
 
     app.pan_target = None;
     app.canvas_view.align_canvas_point_to_screen(
