@@ -119,7 +119,13 @@ pub(super) fn paint_pairing_qr(
     let outer_px = display_px + QR_FRAME_PAD_PX * 2.0;
 
     ui.vertical_centered(|ui| {
-        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.spacing_mut().item_spacing.y = 6.0;
+        ui.label(
+            RichText::new("Scan with Horizon on iPhone")
+                .size(12.0)
+                .strong()
+                .color(theme::FG_SOFT()),
+        );
         let (alloc, resp) = ui.allocate_exact_size(Vec2::splat(outer_px), Sense::hover());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Pairing QR code"));
         let outer_rect = Rect::from_min_size(alloc.min.round(), Vec2::splat(outer_px));
@@ -137,11 +143,6 @@ pub(super) fn paint_pairing_qr(
             CornerRadius::same(8),
             Stroke::new(1.0, theme::BORDER_SUBTLE()),
             StrokeKind::Inside,
-        );
-        ui.label(
-            RichText::new("Scan with another device with a camera")
-                .size(11.5)
-                .color(theme::FG_DIM()),
         );
     });
 }

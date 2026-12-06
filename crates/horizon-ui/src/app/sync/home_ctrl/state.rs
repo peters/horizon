@@ -155,9 +155,7 @@ pub(in crate::app::sync) struct HomeUiState {
     pub tailscale_probing: bool,
     pub tailscale_last_probe: Option<Instant>,
     pub tailscale_recovering: bool,
-    #[allow(dead_code)]
     pub tailscale_manual_hint: Option<(String, String)>,
-    #[allow(dead_code)]
     pub tailscale_pending_open_url: Option<String>,
     pub prev_away_config: Option<PreviousAwayBoardSnapshot>,
     pub(super) probed_tailscale_status: Option<HomeTailscaleStatus>,
@@ -234,19 +232,16 @@ impl HomeUiState {
             .map_or(0, |s| s.devices.iter().filter(|d| d.online).count())
     }
 
-    #[allow(dead_code)]
     #[must_use]
     pub(in crate::app::sync) fn invitation_ready(&self) -> bool {
         self.snapshot.as_ref().is_some_and(|s| s.tailnet_reachable)
     }
 
-    #[allow(dead_code)]
     #[must_use]
     pub(in crate::app::sync) fn tailscale_status(&self) -> Option<&HomeTailscaleStatus> {
         self.snapshot.as_ref().map(|s| &s.tailscale_status)
     }
 
-    #[allow(dead_code)]
     pub(in crate::app::sync) fn take_pending_open_url(&mut self) -> Option<String> {
         self.tailscale_pending_open_url.take()
     }
@@ -425,7 +420,6 @@ pub(in crate::app::sync) enum HomeWorkerOp {
     ProbeTailscale {
         generation: u64,
     },
-    #[allow(dead_code)]
     RecoverTailscale {
         generation: u64,
         action: TailscaleRecoveryAction,

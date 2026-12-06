@@ -30,8 +30,10 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
   `127.0.0.1` and on its Tailscale address(es) on port `8787` by default (never
   `0.0.0.0`). The tailnet encrypts the `ws://` link; never expose port `8787` on
   a public cloud firewall.
-- **No separate hub required.** Both desktop Horizon (**Sync → Make this the
-  home**) and headless `horizon home` run the hub inside the Horizon process.
+- **No separate hub required.** Both desktop Horizon (**Use this computer as a
+  home** on the **Welcome** start page, under **Sync**, or in the **Homes**
+  list) and headless `horizon home` run the hub inside the Horizon process.
+  A desktop home must stay awake with Horizon open.
   A standalone `horizon-hub` server stays available under **Device Sync →
   Advanced setup** for setups without a tailnet.
 - **8-character single-use pairing codes.** Each code encodes the device role
@@ -105,8 +107,8 @@ SSH and wants it to act as a headless Horizon Home (`horizon home`).
    - On macOS, `horizon home` installs and loads
      `~/Library/LaunchAgents/io.horizon.home.plist` (`RunAtLoad` + `KeepAlive`).
    - If another Horizon GUI window already holds that `HORIZON_HOME`, tell the
-     person to click **Sync → Make this the home** in that window instead of
-     killing their desktop session unasked.
+     person to click **Sync → Use this computer as a home** in that window. Do
+     not stop their desktop session unasked.
 4. **Verify reachability from this computer before handing over the code.**
    - Extract the remote Tailscale IPv4 (`<ts-ip>`) and port (`<port>`, default
      `8787`) and probe it from this computer:
@@ -197,16 +199,26 @@ Notes:
 - Passing a non-default `--port <port>` requires entering `<host>:<port>` (or
   pasting the printed `horizon://pair?home=<host>:<port>&code=<code>` link) on
   away devices because Tailscale discovery probes default port `8787`.
-- On a desktop home, all of these actions live directly in the **Device Sync**
-  popover (**Add a device**, **New code**, **Revoke**, **Stop being home**).
-  While a pairing code is active, the popover also shows the `horizon://pair`
-  link as a QR code so another device with a camera can read it, and removes
-  the QR code when the code expires or is used.
+- On a desktop home, open **Use this computer as a home** from the **Welcome**
+  start page, **Sync**, or the **Show in this window** / **Homes** list on an
+  away device. The **Device Sync** popover holds **Add a device**, **New
+  code**, **Revoke**, and **Stop being home**. When Tailscale is ready, the
+  invitation card shows **Scan with Horizon on iPhone** above the QR code for
+  the `horizon://pair` link, **Copy link**, and the eight-character pairing
+  code. Horizon removes the QR code when the pairing code expires or pairs a
+  device. If Tailscale is `Missing`, `Stopped`, `SignedOut`, or
+  `LoopbackOnly`, Horizon hides the invitation card and shows Tailscale
+  guidance. Horizon checks Tailscale in the background and rebinds
+  automatically when a tailnet address appears, with no Horizon restart.
 - On a connected away device, the toolbar has one **Device Sync** control. It
   names the board that the window shows (`<home>` or **Local**) and the state
   of the connection. A click opens the list **Show in this window**: click the
   row of a saved home or the **Local** row to change the board, reopen closed
-  mirrors under **Dismissed mirrors**, or click **Unpair `<home>`**.
+  mirrors under **Dismissed mirrors**, or click **Unpair `<home>`**. The
+  popover also includes **Use this computer as a home**. Before Horizon
+  switches to a local home, it identifies the local board and asks for
+  approval. The local home shares only the local board and keeps saved homes
+  available after **Stop being home**.
 - The home sets the initial terminal size from its panel layout. Use **Fit to
   this device** to change the source terminal size for a mirror panel.
 - On a **Full access** device, any close of a mirror panel (title bar `×`,
@@ -389,6 +401,7 @@ Switching homes or restarting Horizon starts a new history.
 | `horizon home` exits after SSH disconnect on Linux | `systemd` user linger is off, or `horizon home` fell back to `--no-service` | Check `loginctl show-user "$USER" -p Linger --value` and enable linger (`loginctl enable-linger "$USER"`). Check `systemctl --user status horizon-home.service` and `~/.horizon/logs/home.log`. |
 | After a restart of a home with an encrypted `/home`, the disk is mounted but `horizon-home.service` is `inactive` | The user manager started before the unlock and found no user units | Run `systemctl --user daemon-reload` and `systemctl --user start default.target timers.target sockets.target paths.target`. Add the system unit of [move-home](references/move-home.md#start-the-user-services-after-the-unlock). |
 | `horizon home` binds `127.0.0.1` only, or fails to bind tailnet IP on a container | Container lacks `/dev/net/tun` (Tailscale userspace networking has no kernel `tailscale0` interface to bind) | Use a full-kernel VM (Hetzner, AWS, GCP, Azure) for an always-on Horizon Home, or use **Advanced setup** with an SSH tunnel to `127.0.0.1:8787`. |
+| Desktop home hides the QR code and shows Tailscale guidance | Tailscale is `Missing`, `Stopped`, `SignedOut`, or `LoopbackOnly` | Follow the Tailscale steps in the popover. Horizon checks Tailscale in the background and rebinds automatically when a tailnet address appears, with no Horizon restart. |
 | `horizon home` prints `Tailscale is not on` on macOS | Tailscale app/daemon is not signed in or stopped | Check `/Applications/Tailscale.app/Contents/MacOS/Tailscale status` and ask the person to connect Tailscale on that Mac, then restart `horizon home`. |
 | `This code does not work. Make a new code on the home.` | Code expired (10 min), already used, replaced by a newer code or a role switch, or all active codes cancelled after 20 failed attempts | Run `horizon home code` (or click **New code** on a desktop home) and pair with the fresh code. |
 | `This code does not work. Make a new code on the home.` with a fresh code | The device sent the code to another service, for example a separate `horizon-hub`. Or the home runs a Horizon version that refuses a device ID that it holds, from an earlier pairing or a revoke. | Make sure that the address is the MagicDNS name of the home and the port of `horizon home` (`8787` by default). A current home pairs a device ID that it holds again with a fresh code, so update Horizon on the home. If the home got a new tailnet name and cannot be updated, restore the old name (next row). |
