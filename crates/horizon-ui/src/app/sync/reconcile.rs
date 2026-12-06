@@ -1,6 +1,7 @@
 //! Sync v2 remote board, workspace, and panel mirror reconciliation.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use horizon_core::browser::BrowserPanelState;
 use horizon_core::sync::{SyncBoardSummary, SyncPanelSummary, SyncWorkspaceSummary};
@@ -9,6 +10,7 @@ use horizon_core::{
     PanelId, PanelKind, SyncPlaceholderState, WORKSPACE_COLORS, WorkspaceId, WorkspaceLayout,
 };
 
+use super::geometry_hold::PanelGeometry;
 use super::{PanelKey, SYNC_PANEL_ID_BASE, SyncController};
 
 fn vec2_close(left: [f32; 2], right: [f32; 2]) -> bool {
@@ -201,13 +203,21 @@ fn sorted_summary_panels(sum: &SyncBoardSummary) -> Vec<&SyncPanelSummary> {
     list
 }
 
+/// How reconcile treats the home layout of a mirror panel that already exists.
+#[derive(Clone, Copy)]
+struct PanelLayoutUpdate {
+    prev_remote_size: Option<[f32; 2]>,
+    /// The user drags or resizes the panel on this device, or the home has not confirmed it yet.
+    keep_local: bool,
+}
+
 fn update_existing_panel(
     b: &mut Board,
     pid: PanelId,
     ws_id: WorkspaceId,
     target_name: &str,
     ps: &SyncPanelSummary,
-    prev_remote_size: Option<[f32; 2]>,
+    layout: PanelLayoutUpdate,
 ) -> bool {
     let mut changed = false;
     let old_ws = b.panel(pid).map(|p| p.workspace_id);
@@ -230,7 +240,9 @@ fn update_existing_panel(
             let _ = panel.rename(target_name);
             changed = true;
         }
-        changed |= apply_panel_layout(panel, ps, prev_remote_size);
+        if !layout.keep_local {
+            changed |= apply_panel_layout(panel, ps, layout.prev_remote_size);
+        }
     }
     changed
 }
@@ -491,7 +503,23 @@ impl SyncController {
                 .then(|| self.remote_panel_sizes.insert(pid, [ps.width, ps.height]))
                 .flatten();
             let remote_changed = self.upsert_remote_state(pid, ps);
-            let panel_changed = update_existing_panel(b, pid, ws_id, target_name, ps, prev_remote_size);
+            let keep_local_layout = has_explicit_panel_layout(ps)
+                && b.panel(pid).is_some_and(|panel| {
+                    let local = PanelGeometry {
+                        position: panel.layout.position,
+                        size: panel.layout.size,
+                    };
+                    let remote = PanelGeometry {
+                        position: [ps.position_x, ps.position_y],
+                        size: [ps.width, ps.height],
+                    };
+                    self.geometry_holds.keeps_local(pid, local, remote, Instant::now())
+                });
+            let layout = PanelLayoutUpdate {
+                prev_remote_size,
+                keep_local: keep_local_layout,
+            };
+            let panel_changed = update_existing_panel(b, pid, ws_id, target_name, ps, layout);
             let device_changed = sync_existing_device_mirror(self.pub_sub.1.as_ref(), b, pid, kind, ps);
             return badge_changed || remote_changed || panel_changed || device_changed;
         }

@@ -62,6 +62,17 @@ pub struct StartRequest {
     pub(crate) restore_budget: Option<Arc<AtomicUsize>>,
 }
 
+/// Bound a terminal grid that comes from a panel size to the Sync screen limits.
+///
+/// A synced workspace, or a `MovePanel` from an away device, can give a panel a very large
+/// rectangle. Bound the grid before a PTY is created or resized for it.
+#[must_use]
+pub fn bounded_terminal_grid(rows: u16, cols: u16) -> (u16, u16) {
+    let max_rows = u16::try_from(MAX_TERMINAL_ROWS).unwrap_or(u16::MAX);
+    let max_cols = u16::try_from(MAX_TERMINAL_COLS).unwrap_or(u16::MAX);
+    (rows.clamp(1, max_rows), cols.clamp(2, max_cols))
+}
+
 impl StartRequest {
     #[must_use]
     pub(crate) fn from_options(id: PanelId, local_id: String, opts: &PanelOptions) -> Self {
@@ -95,12 +106,7 @@ impl StartRequest {
     /// Set a new panel's initial PTY size and the size of its waiting terminal.
     /// The caller measures the panel after the board applies the workspace layout.
     pub fn size_to_panel(&mut self, panel: &mut Panel, viewport: WindowSize) {
-        // A synced workspace can contain large panel rectangles. Bound the
-        // allocation before creating the PTY, using the Sync screen limits.
-        let max_rows = u16::try_from(MAX_TERMINAL_ROWS).unwrap_or(u16::MAX);
-        let max_cols = u16::try_from(MAX_TERMINAL_COLS).unwrap_or(u16::MAX);
-        self.rows = viewport.num_lines.clamp(1, max_rows);
-        self.cols = viewport.num_cols.clamp(2, max_cols);
+        (self.rows, self.cols) = bounded_terminal_grid(viewport.num_lines, viewport.num_cols);
         self.cell_width = viewport.cell_width;
         self.cell_height = viewport.cell_height;
         panel.resize_immediately(self.rows, self.cols, self.cell_width, self.cell_height);

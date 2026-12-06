@@ -6,7 +6,7 @@ mod terminal;
 
 pub use restart::{PanelRestart, RestartRequest, prepare_panel_restart};
 pub(super) use restart::{apply_panel_restart, begin_panel_restart_presynced};
-pub use start::{PanelStart, StartRequest, prepare_panel_start};
+pub use start::{PanelStart, StartRequest, bounded_terminal_grid, prepare_panel_start};
 pub(super) use terminal::{Placeholder, apply_panel_start, fail_panel_start, placeholder_panel, placeholder_terminal};
 #[cfg(test)]
 use terminal::{disconnected_snapshot_launch_command, prepare_transcript_restore};

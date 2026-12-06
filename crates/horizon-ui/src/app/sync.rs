@@ -4,6 +4,7 @@ pub(super) mod actions;
 pub(super) mod away_ctrl;
 mod board_mode;
 mod catalog;
+pub(super) mod geometry_hold;
 pub(super) mod home_ctrl;
 pub(super) mod prompt;
 mod reconcile;
@@ -110,6 +111,7 @@ pub(super) struct SyncController {
     test_agent_catalogs: Vec<horizon_core::sync::SyncAgentModelCatalog>,
     away_fitted_panels: HashMap<PanelId, actions::AwayFitLease>,
     remote_panel_sizes: HashMap<PanelId, [f32; 2]>,
+    geometry_holds: geometry_hold::GeometryHolds,
 }
 
 impl SyncController {
@@ -151,8 +153,27 @@ impl SyncController {
         self.away_fitted_panels.contains_key(&panel_id)
     }
 
+    /// Keep the local layout of `panels` while the user drags or resizes them on this device.
+    pub(in crate::app) fn note_geometry_gesture(&mut self, panels: &[PanelId], now: Instant) {
+        for &panel_id in panels {
+            self.geometry_holds.note_gesture(panel_id, now);
+        }
+    }
+
+    /// End a drag or resize on `panels` and keep their layout until the home confirms it.
+    pub(in crate::app) fn release_geometry_gesture(&mut self, panels: &[PanelId], now: Instant) {
+        for &panel_id in panels {
+            self.geometry_holds.release_gesture(panel_id, now);
+        }
+    }
+
     pub(in crate::app) fn has_active_home_fit_lease(&self, panel_id: PanelId) -> bool {
         self.home_fit_leases.contains_key(&panel_id)
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn test_input_record_count(&self) -> usize {
+        self.pub_sub.1.as_ref().map_or(0, |sub| sub.input_records().len())
     }
 
     #[cfg(test)]
@@ -334,6 +355,7 @@ impl SyncController {
         self.owner_links.clear();
         self.owner_links_dirty = false;
         self.remote_panel_sizes.clear();
+        self.geometry_holds.clear();
         if had_remote {
             self.remote_attention_version = self.remote_attention_version.wrapping_add(1);
         }

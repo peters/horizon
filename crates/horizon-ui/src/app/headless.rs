@@ -6,6 +6,7 @@
 //! publication and input handling, periodic `RuntimeState` autosave, and
 //! bounded exit cleanup identical to a windowed host.
 
+mod grid_fit;
 mod tick;
 
 use std::path::{Path, PathBuf};

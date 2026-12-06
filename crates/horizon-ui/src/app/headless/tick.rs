@@ -103,6 +103,7 @@ impl HorizonApp {
         self.queue_panel_starts();
         self.normalize_workspace_state(ctx);
         self.apply_pending_workspace_changes();
+        let grids_fitted = self.fit_headless_terminal_grids();
         self.poll_machine_watch(ctx);
         self.refresh_attention(ctx);
 
@@ -118,6 +119,7 @@ impl HorizonApp {
 
         let active = had_panel_output
             || sync_activity
+            || grids_fitted
             || reaped_mirrors
             || host_io_applied
             || host_activity
