@@ -71,6 +71,11 @@ checks, reconnect timers, sidebar actions, and `tmux` session cleanup.
      session names to `[a-z0-9_-]+` and refuses `-` at index `0`.
      `extract_managed_tmux_session` accepts only `hz-` session names for
      cleanup.
+   - `with_term_fallback` puts a constant `sh -c` launcher before a remote
+     command that attaches a `tmux` session, when `SshConnection::to_command_args`
+     builds the `ssh` arguments. The launcher holds no input text. The checked
+     `tmux` words follow it unchanged and reach `tmux` through `exec "$@"`.
+     The saved `remote_command` keeps the plain `tmux` form.
    - `validate_fact` limits `provider`, `size`, `place`, `price_per_hour`, and
      `task` to `1..=MAX_FACT_CHARS` (`64`) printable characters with no control
      characters. Port `0` is refused. `validate_started_at_millis` refuses

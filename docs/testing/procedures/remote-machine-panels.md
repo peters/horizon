@@ -1,6 +1,6 @@
 ---
 procedure: remote-machine-panels
-feature: Workspace machine placement, per-workspace remote folders, one-click remote tmux panels, and auto-reconnect
+feature: Workspace machine placement, per-workspace remote folders, one-click remote tmux panels, the remote TERM fallback, and auto-reconnect
 platforms: [linux, macos]
 cost: none
 destructive: no
@@ -15,7 +15,9 @@ owner: peters
 This procedure makes sure that `<home>/machines.json` registers remote machines
 and that the **Place** menu places workspaces on a machine. It also checks
 per-workspace remote folders across a restart, remote `tmux` panel launch
-without a local folder prompt, reconnect, and session cleanup.
+without a local folder prompt, reconnect, and session cleanup. It also checks
+that a remote `tmux` panel opens on a host without the `alacritty` terminfo
+entry.
 
 ## 2. Applicability
 
@@ -39,6 +41,20 @@ without a local folder prompt, reconnect, and session cleanup.
   loopback `sshd` account.
 - A private `<home>/machines.json` file with mode `0600` that names `gpu-box` on
   the loopback `sshd` port.
+- For task 6.8: a disposable Linux machine (for example a rented pod) that
+  runs the candidate and the loopback `sshd`, with the `ncurses-term` package.
+  On it:
+  - The `alacritty` entries (`a/alacritty*`) are moved from the system
+    terminfo folders to the private folder `/opt/local-terminfo/a/`.
+  - The candidate starts with `TERMINFO=/opt/local-terminfo`, so its panels
+    set `TERM=alacritty`.
+  - The `sshd` configuration has `Match User <gpu-box-user>` with
+    `SetEnv TERMINFO=/opt/local-terminfo`. Thus `gpu-box` has the entry.
+  - A second account `<bare-user>` has no `TERMINFO` and no `alacritty`
+    entry, like a stock host. `machines.json` names it as `bare-box`.
+
+  `SetEnv TERMINFO` alone does not hide the system entry, because ncurses
+  also reads the system folders.
 
 ## 5. Setup
 
@@ -223,6 +239,53 @@ without a local folder prompt, reconnect, and session cleanup.
    Result: Session `hz-...-1` still runs on `gpu-box` so a saved session can
    reattach on the next start.
 
+### 6.8 TERMINFO — Open a panel on a host without the `alacritty` entry
+
+> **CAUTION:** TASK 6.8 CHANGES THE SYSTEM TERMINFO FOLDERS. DO THIS
+> TASK ONLY ON A DISPOSABLE MACHINE, NEVER ON A WORKSTATION.
+
+1. Run the command below on the isolated desktop:
+
+   ```sh
+   ssh -t -p <port> -i <key> <bare-user>@127.0.0.1 'infocmp alacritty; tmux -V'
+   ```
+
+   Result: `infocmp` prints `no match in terminfo database` for `alacritty`,
+   and `tmux -V` prints the `tmux` version.
+
+2. Run the command below on the isolated desktop:
+
+   ```sh
+   TERM=alacritty ssh -t -p <port> -i <key> <bare-user>@127.0.0.1 'tmux -u new-session -A -s bare-check'
+   ```
+
+   Result: `tmux` stops with `missing or unsuitable terminal: alacritty`. This
+   result shows that the host does not have the entry.
+
+3. Open the sidebar **MACHINES** section, right-click `bare-box`, and click
+   **Open tmux Shell**.
+
+   Result: An SSH panel opens on `bare-box` and shows the `Connected` badge.
+   The panel does not show `missing or unsuitable terminal`.
+
+4. Type the command below in the panel and press `Enter`:
+
+   ```sh
+   tmux display-message -p '#{client_termname}'
+   ```
+
+   Result: The panel prints `xterm-256color`.
+
+5. Type the same command in the first panel on `gpu-box` and press `Enter`.
+
+   Result: The panel prints `alacritty`. A host with the entry keeps
+   `TERM=alacritty`.
+
+6. Set the login shell of `<bare-user>` to `bash`, `zsh`, `dash`, `fish` and
+   `tcsh` in turn (`usermod -s`). Do step 3 again for each shell.
+
+   Result: The panel opens for each login shell.
+
 ## 7. Pass criteria
 
 - 6.1 shows `gpu-box` in **Place**, on the sidebar row, and on the workspace
@@ -239,6 +302,8 @@ without a local folder prompt, reconnect, and session cleanup.
   session.
 - 6.7 removes the `tmux` session of an explicitly closed panel and keeps the
   `tmux` session of an open panel when Horizon exits.
+- 6.8 opens a `tmux` panel on `bare-box` with `xterm-256color` and keeps
+  `alacritty` on `gpu-box`.
 
 ## 8. Cleanup
 
@@ -247,6 +312,7 @@ without a local folder prompt, reconnect, and session cleanup.
    Result: Neither process remains in `ps`.
 
 2. Remove the temporary state path, synthetic folders, and throwaway SSH keys.
+   Delete the disposable machine of task 6.8.
 
    Result: The temporary folders no longer exist.
 
