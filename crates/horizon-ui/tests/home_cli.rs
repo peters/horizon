@@ -356,7 +356,15 @@ fn horizon_home_restart_drains_reports_cancels_and_restarts_the_daemon_in_place(
     );
     assert!(!horizon_home.join("restart-drain/notice.json").exists());
 
+    // A stop during a pending drain removes the notice, so no agent gets it
+    // after the home has ended.
+    stdout_of(&cli(&["home", "restart", "--drain", "10m", "--reason", "stop test"]));
+    assert!(horizon_home.join("restart-drain/notice.json").is_file());
     assert!(stdout_of(&cli(&["home", "stop"])).contains("Stopped Horizon home."));
     let status = daemon.wait().expect("wait for the home");
     assert!(status.success(), "{status:?}");
+    assert!(
+        !horizon_home.join("restart-drain/notice.json").exists(),
+        "a stop during a drain leaves no notice"
+    );
 }

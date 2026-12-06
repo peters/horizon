@@ -318,8 +318,9 @@ code candidate on the home listeners is untrusted input.
   reason to one line of at most 200 characters before `NoticeStore::write`
   writes it atomically at mode `0600` into the private folder
   `<horizon_root>/restart-drain`. The loop restarts with `exec` of its own
-  program and arguments, so the restart starts no other program. A start of the
-  home removes an earlier notice. The command does not prove who asked for the
+  program and arguments, so the restart starts no other program. Each end of the
+  home loop, a restart or a stop, and each start of the home remove the notice,
+  so a stopped home leaves no notice for its agents. The command does not prove who asked for the
   restart beyond the owner of the socket, and the reason reaches the agents of
   the home as text.
 

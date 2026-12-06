@@ -251,7 +251,8 @@ shared logic is in `crates/horizon-core/src/restart_drain.rs`.
   replaces its process with the same program and arguments (`exec`). The
   process ID stays, so a `systemd --user` unit or a `LaunchAgent` keeps the
   home, and a new build at the same path starts. Each start of a home removes
-  an earlier notice.
+  an earlier notice, and a stop of the home during a drain removes the notice
+  too, so no agent gets it when no restart comes.
 - A desktop window that is a home has no control socket, so the command does
   not reach it (`SYNC-72`).
 

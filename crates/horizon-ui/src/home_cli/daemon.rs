@@ -142,12 +142,14 @@ fn start_and_drive_home_daemon(
     runner.run();
     drop(signal_guard);
     ipc_server.shutdown();
+    // A stop during a drain ends the planned restart too, so no agent may get
+    // the notice after this point.
+    if let Err(error) = notices.clear() {
+        tracing::warn!(%error, "could not remove the restart notice at the end of the home loop");
+    }
     let Some(cause) = drain.restart_cause() else {
         return Ok(HomeDaemonExit::Stopped);
     };
-    if let Err(error) = notices.clear() {
-        tracing::warn!(%error, "could not remove the restart notice before the restart");
-    }
     tracing::info!(?cause, "restarting Horizon home after the drain");
     Ok(HomeDaemonExit::Restart)
 }

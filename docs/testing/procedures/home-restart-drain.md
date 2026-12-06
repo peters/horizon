@@ -121,9 +121,15 @@ Prove these results:
 
    Result: Each command fails and the home keeps running.
 
-6. Stop the home with `horizon home stop`.
+6. Ask for a restart with a long drain, then stop the home:
 
-   Result: The command prints `Stopped Horizon home.`
+   ```bash
+   horizon home restart --drain 10m --reason "stop test"
+   horizon home stop
+   ```
+
+   Result: The stop command prints `Stopped Horizon home.` The file
+   `$HORIZON_HOME/restart-drain/notice.json` does not exist.
 
 ### 6.2 DRAIN-02 — The home restarts in place under its user service
 
