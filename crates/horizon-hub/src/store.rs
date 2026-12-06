@@ -4,7 +4,7 @@ use std::path::Path;
 use horizon_sync_protocol::{
     BoardSummary, MAX_AGENT_MODEL_CATALOGS, MAX_LABEL_CHARS, MAX_SYNC_MACHINES, MAX_SYNC_NODES,
     MAX_SYNC_SCROLLBACK_LINES, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, NodePublish, NodeSummary, PanelSummary,
-    ProtocolValidationError, sanitize_label,
+    PendingRestart, ProtocolValidationError, sanitize_label, sanitize_pending_restart,
 };
 use prost::Message;
 use rusqlite::{Connection, OptionalExtension as _, Params, Row, Transaction, TransactionBehavior, params};
@@ -312,8 +312,8 @@ impl HubStore {
             tx.execute(&prune, params![m.node_id])?;
         }
         tx.execute(
-            "UPDATE nodes SET catalog_rev = ?1, last_seen_ms = ?2 WHERE node_id = ?3",
-            params![rev_i, now_i, m.node_id],
+            "UPDATE nodes SET catalog_rev = ?1, last_seen_ms = ?2, pending_restart = ?3 WHERE node_id = ?4",
+            params![rev_i, now_i, pending_restart_blob(m), m.node_id],
         )?;
         bump_board_rev(&tx)?;
         tx.commit()?;
@@ -328,16 +328,20 @@ impl HubStore {
             .query_row("SELECT value FROM hub_meta WHERE key = 'board_rev'", [], |r| r.get(0))?;
         let nodes = query_vec(
             &self.conn,
-            "SELECT node_id, display_name, color_idx, online, last_seen_ms FROM nodes ORDER BY node_id ASC",
+            "SELECT node_id, display_name, color_idx, online, last_seen_ms, pending_restart FROM nodes ORDER BY node_id ASC",
             [],
             |r| {
                 let col = u32::try_from(r.get::<_, i64>(2)?).unwrap_or(0);
+                let pending_restart = r
+                    .get::<_, Option<Vec<u8>>>(5)?
+                    .and_then(|blob| PendingRestart::decode(blob.as_slice()).ok());
                 Ok(NodeSummary {
                     node_id: r.get(0)?,
                     display_name: r.get(1)?,
                     color_idx: col,
                     online: r.get::<_, i64>(3)? != 0,
                     last_seen_ms: from_i64(r.get(4)?),
+                    pending_restart,
                 })
             },
         )?;
@@ -401,6 +405,13 @@ impl HubStore {
     }
 }
 
+/// The sanitized pending restart of a publish, as the blob of its node row.
+fn pending_restart_blob(m: &NodePublish) -> Option<Vec<u8>> {
+    let mut restart = m.pending_restart.clone();
+    sanitize_pending_restart(&mut restart);
+    restart.map(|pending| pending.encode_to_vec())
+}
+
 fn ensure_schema_columns(conn: &Connection) -> Result {
     for (table, column, alter_sql) in [
         (
@@ -422,6 +433,11 @@ fn ensure_schema_columns(conn: &Connection) -> Result {
             "devices",
             "last_seen_ms",
             "ALTER TABLE devices ADD COLUMN last_seen_ms INTEGER NOT NULL DEFAULT 0",
+        ),
+        (
+            "nodes",
+            "pending_restart",
+            "ALTER TABLE nodes ADD COLUMN pending_restart BLOB",
         ),
     ] {
         let pragma = format!("PRAGMA table_info({table})");

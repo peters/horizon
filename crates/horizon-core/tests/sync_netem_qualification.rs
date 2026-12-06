@@ -183,6 +183,7 @@ fn spawn_pty_node(addr: SocketAddr, tok: &str, nid: &str, pid: &str) -> (SyncPub
         workspaces: vec![ws],
         panels: vec![pn],
         machines: Vec::new(),
+        pending_restart: None,
     });
     (pub_h, term)
 }
@@ -538,6 +539,7 @@ fn spawn_pty_and_browser_node(addr: SocketAddr, tok: &str, nid: &str) -> (SyncPu
         workspaces: vec![ws],
         panels: vec![pty_reg, browser_reg],
         machines: Vec::new(),
+        pending_restart: None,
     });
     (pub_h, term, frame_slot)
 }
@@ -723,6 +725,7 @@ fn spawn_pty_and_device_node(
         workspaces: vec![ws],
         panels: vec![pty_reg, dev_reg],
         machines: Vec::new(),
+        pending_restart: None,
     });
     (pub_h, term, bridge)
 }

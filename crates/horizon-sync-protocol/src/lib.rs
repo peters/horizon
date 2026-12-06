@@ -84,6 +84,8 @@ pub const MAX_HELLO_BYTES: usize = 4_096;
 pub const MAX_CAPABILITIES: usize = 32;
 pub const MAX_ID_BYTES: usize = 128;
 pub const MAX_LABEL_CHARS: usize = 128;
+/// The longest reason of a [`PendingRestart`], the same bound as the restart notice of a home.
+pub const MAX_RESTART_REASON_CHARS: usize = 200;
 pub const MAX_PATH_BYTES: usize = 1_024;
 pub const MAX_SYNC_NODES: usize = 32;
 pub const MAX_SYNC_MACHINES: usize = 32;

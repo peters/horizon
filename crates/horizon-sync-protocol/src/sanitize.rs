@@ -18,12 +18,12 @@ use crate::panel_file::{sanitize_panel_file_chunk, sanitize_panel_file_chunk_ack
 use crate::{
     Attention, BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello, INPUT_MODES_KNOWN,
     InputOutcome, MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES, MAX_CAPABILITIES, MAX_COORDINATE_MAGNITUDE, MAX_ID_BYTES,
-    MAX_LABEL_CHARS, MAX_PATH_BYTES, MAX_PROMPT_REPLY_BYTES, MAX_RAW_INPUT_BYTES, MAX_SCROLLBACK_PAGE_LIMIT,
-    MAX_SUBSCRIBED_PANELS, MAX_SYNC_CURSORS, MAX_SYNC_LINE_BYTES, MAX_SYNC_NODES, MAX_SYNC_PANELS_PER_WORKSPACE,
-    MAX_SYNC_SCROLLBACK_LINES, MAX_SYNC_TOKEN_BYTES, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MAX_TERMINAL_COLS,
-    MAX_TERMINAL_ROWS, MIN_SYNC_TOKEN_BYTES, PROTOCOL_VERSION, PanelKind, PanelSummary, PanelSyncCursor, PromptAction,
-    PromptDecision, ScreenSnapshot, SyncEnvelope, WorkspaceLayoutPreset, WorkspaceSummary,
-    effective_client_input_ttl_ms,
+    MAX_LABEL_CHARS, MAX_PATH_BYTES, MAX_PROMPT_REPLY_BYTES, MAX_RAW_INPUT_BYTES, MAX_RESTART_REASON_CHARS,
+    MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS, MAX_SYNC_CURSORS, MAX_SYNC_LINE_BYTES, MAX_SYNC_NODES,
+    MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_SCROLLBACK_LINES, MAX_SYNC_TOKEN_BYTES, MAX_SYNC_TOTAL_PANELS,
+    MAX_SYNC_WORKSPACES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MIN_SYNC_TOKEN_BYTES, PROTOCOL_VERSION, PanelKind,
+    PanelSummary, PanelSyncCursor, PendingRestart, PromptAction, PromptDecision, ScreenSnapshot, SyncEnvelope,
+    WorkspaceLayoutPreset, WorkspaceSummary, effective_client_input_ttl_ms,
 };
 
 const MAX_SGR_PARAM_BYTES: usize = 48;
@@ -233,6 +233,7 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
             sanitize_catalog(&mut m.workspaces, &mut m.panels, Some(m.node_id.as_str()))?;
             sanitize_machines(&mut m.machines, Some(m.node_id.as_str()))?;
             sanitize_agent_model_catalogs(&mut m.agent_models, Some(m.node_id.as_str()))?;
+            sanitize_pending_restart(&mut m.pending_restart);
             EnvelopePayload::NodePublish(m)
         }
         EnvelopePayload::SetSubscription(m) => {
@@ -326,11 +327,23 @@ fn sanitize_board_summary(mut summary: BoardSummary) -> VResult<BoardSummary> {
         validate_sync_id(&node.node_id, "node.node_id")?;
         ensure(seen_nodes.insert(node.node_id.clone()), VErr::IdentityConflict("nodes"))?;
         node.display_name = fallback_label(&node.display_name, &node.node_id);
+        sanitize_pending_restart(&mut node.pending_restart);
     }
     sanitize_catalog(&mut summary.workspaces, &mut summary.panels, None)?;
     sanitize_machines(&mut summary.machines, None)?;
     sanitize_agent_model_catalogs(&mut summary.agent_models, None)?;
     Ok(summary)
+}
+
+/// Drops a restart with no deadline and bounds the reason to one plain line.
+pub fn sanitize_pending_restart(restart: &mut Option<PendingRestart>) {
+    if let Some(pending) = restart {
+        if pending.deadline_ms == 0 {
+            *restart = None;
+        } else {
+            pending.reason = sanitize_label(&pending.reason, MAX_RESTART_REASON_CHARS);
+        }
+    }
 }
 
 fn sanitize_catalog(workspaces: &mut [WorkspaceSummary], panels: &mut [PanelSummary], owner: Option<&str>) -> VResult {

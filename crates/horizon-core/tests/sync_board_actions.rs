@@ -77,6 +77,7 @@ fn sample_catalog_with_machine() -> SyncNodeCatalog {
         }],
         panels: Vec::new(),
         machines: vec![m],
+        pending_restart: None,
     }
 }
 

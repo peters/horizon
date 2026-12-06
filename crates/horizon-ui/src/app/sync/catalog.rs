@@ -369,6 +369,7 @@ impl HorizonApp {
             workspaces,
             panels,
             machines,
+            pending_restart: self.pending_restart_for_sync(),
         })
     }
 }

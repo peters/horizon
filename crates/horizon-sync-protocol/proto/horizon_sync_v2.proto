@@ -115,6 +115,15 @@ message PanelRef {
   string panel_id = 2;
 }
 
+// A planned restart of a home that `horizon home restart --drain` announced. Display only.
+// A message with `deadline_ms` 0 means that no restart is pending.
+message PendingRestart {
+  // Unix time in milliseconds at which the home restarts at the latest. It restarts earlier when no agent works.
+  uint64 deadline_ms = 1;
+  // The reason that the person gave, or empty.
+  string reason = 2;
+}
+
 // Per-node connectivity metadata inside `BoardSummary`.
 message NodeSummary {
   string node_id = 1;
@@ -122,6 +131,8 @@ message NodeSummary {
   uint32 color_idx = 3;
   bool online = 4;
   uint64 last_seen_ms = 5;
+  // The pending planned restart of the node, from its last `NodePublish`. Unset when none is pending.
+  PendingRestart pending_restart = 6;
 }
 
 // Workspace layout preset published in `WorkspaceSummary` and requested via `ArrangeWorkspaceAction`.
@@ -266,6 +277,8 @@ message NodePublish {
   repeated PanelSummary panels = 4;
   repeated MachineSummary machines = 5;
   repeated AgentModelCatalog agent_models = 6;
+  // The pending planned restart of this node. Unset when none is pending.
+  PendingRestart pending_restart = 7;
 }
 
 // One model that an agent kind offers on a home, with the effort levels that the agent accepts for it.

@@ -50,6 +50,7 @@ fn machine_summary_has_no_ssh_secret_fields_and_roundtrips_with_sanitization() {
             }],
         }],
         agent_models: Vec::new(),
+        pending_restart: None,
     };
     let EnvelopePayload::NodePublish(clean) = roundtrip(EnvelopePayload::NodePublish(publish)).expect("publish") else {
         panic!("expected NodePublish");
@@ -113,6 +114,7 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
         panels: Vec::new(),
         machines: too_many,
         agent_models: Vec::new(),
+        pending_restart: None,
     }))
     .expect_err("too many machines");
     assert!(matches!(
@@ -139,6 +141,7 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
             },
         ],
         agent_models: Vec::new(),
+        pending_restart: None,
     }))
     .expect_err("duplicate machine");
     assert!(matches!(
@@ -159,6 +162,7 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
                 ..Default::default()
             }],
             agent_models: Vec::new(),
+            pending_restart: None,
         }))
         .is_err()
     );
@@ -184,6 +188,7 @@ fn machine_summary_rejects_oversized_duplicate_and_malformed_entries() {
                 ..Default::default()
             }],
             agent_models: Vec::new(),
+            pending_restart: None,
         }))
         .is_err()
     );
@@ -467,6 +472,7 @@ fn workspace_summary_layout_preset_golden_roundtrip_and_unknown_enum_sanitizatio
             panels: Vec::new(),
             machines: Vec::new(),
             agent_models: Vec::new(),
+            pending_restart: None,
         }))
         .expect("publish with layout") else {
             panic!("expected NodePublish");
@@ -489,6 +495,7 @@ fn workspace_summary_layout_preset_golden_roundtrip_and_unknown_enum_sanitizatio
             panels: Vec::new(),
             machines: Vec::new(),
             agent_models: Vec::new(),
+            pending_restart: None,
         }))
         .expect("unknown layout enum should sanitize") else {
             panic!("expected NodePublish");

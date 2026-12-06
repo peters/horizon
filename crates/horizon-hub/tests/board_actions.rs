@@ -108,6 +108,7 @@ fn sample_node_publish_with_machine() -> NodePublish {
             }],
         }],
         agent_models: Vec::new(),
+        pending_restart: None,
     }
 }
 

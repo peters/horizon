@@ -923,6 +923,7 @@ mod tests {
                 color_idx: 0,
                 online: true,
                 last_seen_ms: 1,
+                pending_restart: None,
             }],
             workspaces: Vec::new(),
             panels: Vec::new(),
