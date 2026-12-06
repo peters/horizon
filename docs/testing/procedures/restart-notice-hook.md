@@ -33,8 +33,8 @@ Prove these results:
 - This procedure does not test Codex panels. Codex panels have no Horizon hook
   and do not get the notice.
 - NOTICE-03 needs Pi 1.8.0 or later. It uses a scripted model endpoint on
-  `127.0.0.1`, so it needs no Pi sign-in and costs no money. The endpoint is
-  `pi-mock-model.py`; its text is in step 6.3.1.
+  `127.0.0.1`, so it needs no Pi sign-in and costs no money. Step 6.3.1
+  writes the endpoint, `pi-mock-model.py`.
 
 ## 3. Safety
 
@@ -169,11 +169,95 @@ Prove these results:
    EOF
    ```
 
-   Write `pi-mock-model.py` to `$HZ`. It is an OpenAI-compatible chat endpoint
+   Write the scripted model endpoint. It is an OpenAI-compatible chat endpoint
    that logs the role and the text of each message of each request to the file
    that its second argument names. It answers with a `bash` tool call of
    `sleep 12; date` until a message holds `Horizon restarts in`, then answers
-   `NOTICE SEEN` and ends the turn. Start it:
+   `NOTICE SEEN` and ends the turn:
+
+   ```bash
+   cat > "$HZ/pi-mock-model.py" <<'EOF'
+   #!/usr/bin/env python3
+   """Scripted OpenAI-compatible chat endpoint for the Pi restart notice smoke.
+
+   Each request is logged (role and text of each message) to LOG. The model calls
+   `bash` with `sleep 12; date` until a message carries the Horizon restart notice,
+   then answers one line and ends the turn. Usage: pi-mock-model.py PORT LOG
+   """
+   import json
+   import sys
+   import time
+   from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+   PORT, LOG = int(sys.argv[1]), sys.argv[2]
+   NOTICE = "Horizon restarts in"
+   MAX_TOOL_CALLS = 10
+
+
+   def text_of(content):
+       if isinstance(content, str):
+           return content
+       if isinstance(content, list):
+           return " ".join(part.get("text", "") for part in content if isinstance(part, dict))
+       return ""
+
+
+   class Handler(BaseHTTPRequestHandler):
+       def log_message(self, *args):
+           pass
+
+       def do_GET(self):
+           body = json.dumps({"object": "list", "data": [{"id": "scripted", "object": "model"}]}).encode()
+           self.send_response(200)
+           self.send_header("Content-Type", "application/json")
+           self.send_header("Content-Length", str(len(body)))
+           self.end_headers()
+           self.wfile.write(body)
+
+       def do_POST(self):
+           request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+           messages = request.get("messages", [])
+           texts = [(m.get("role"), text_of(m.get("content"))) for m in messages]
+           tool_results = sum(1 for role, _ in texts if role == "tool")
+           notices = sum(text.count(NOTICE) for _, text in texts)
+           with open(LOG, "a") as log:
+               log.write(json.dumps({"at": time.time(), "tool_results": tool_results, "notices": notices,
+                                     "messages": [{"role": r, "text": t[:400]} for r, t in texts]}) + "\n")
+           if notices or tool_results >= MAX_TOOL_CALLS:
+               delta = {"role": "assistant", "content": "NOTICE SEEN" if notices else "done"}
+               finish = "stop"
+           else:
+               delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": f"call_{tool_results + 1}", "type": "function",
+                        "function": {"name": "bash", "arguments": json.dumps({"command": "sleep 12; date"})}}]}
+               finish = "tool_calls"
+           base = {"id": f"chatcmpl-{tool_results}", "object": "chat.completion.chunk", "created": int(time.time()),
+                   "model": "scripted"}
+           if request.get("stream"):
+               self.send_response(200)
+               self.send_header("Content-Type", "text/event-stream")
+               self.end_headers()
+               for choice in ({"index": 0, "delta": delta, "finish_reason": None},
+                              {"index": 0, "delta": {}, "finish_reason": finish}):
+                   self.wfile.write(f"data: {json.dumps(dict(base, choices=[choice]))}\n\n".encode())
+               usage = dict(base, choices=[], usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15})
+               self.wfile.write(f"data: {json.dumps(usage)}\n\ndata: [DONE]\n\n".encode())
+               self.wfile.flush()
+           else:
+               message = {"role": "assistant", "content": delta.get("content"), "tool_calls": delta.get("tool_calls")}
+               body = json.dumps(dict(base, object="chat.completion",
+                                      choices=[{"index": 0, "message": message, "finish_reason": finish}])).encode()
+               self.send_response(200)
+               self.send_header("Content-Type", "application/json")
+               self.send_header("Content-Length", str(len(body)))
+               self.end_headers()
+               self.wfile.write(body)
+
+
+   ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+   EOF
+   ```
+
+   Start it:
 
    ```bash
    python3 "$HZ/pi-mock-model.py" 18931 "$HZ/model.log" &
