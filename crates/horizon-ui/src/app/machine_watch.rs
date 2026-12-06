@@ -236,6 +236,30 @@ impl MachineWatchController {
             .filter(|held| held.state == state)
             .map_or(0, |held| held.since_millis)
     }
+
+    /// Newest agent state-change timestamp observed on `machine`, if any.
+    pub(in crate::app) fn latest_agent_activity_millis(&self, machine: &str) -> Option<i64> {
+        self.last_agent_states
+            .iter()
+            .filter(|((name, _), _)| name.eq_ignore_ascii_case(machine))
+            .map(|(_, observed)| observed.since_millis)
+            .filter(|millis| *millis > 0)
+            .max()
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn set_agent_state_for_test(
+        &mut self,
+        machine: &str,
+        session: &str,
+        state: WatchedAgentState,
+        since_millis: i64,
+    ) {
+        self.last_agent_states.insert(
+            (machine.to_owned(), session.to_owned()),
+            ObservedRemoteAgent { state, since_millis },
+        );
+    }
 }
 
 impl HorizonApp {

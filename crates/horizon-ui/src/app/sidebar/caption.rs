@@ -11,8 +11,6 @@ use super::text;
 
 /// The height of a caption.
 pub(in crate::app) const HEIGHT: f32 = 22.0;
-/// The gap above a group.
-pub(in crate::app) const GROUP_GAP: f32 = 14.0;
 /// The gap from a caption to the first row of its group.
 pub(in crate::app) const ROW_GAP: f32 = 6.0;
 const LEFT_INSET: f32 = 16.0;
@@ -92,14 +90,6 @@ impl Counts {
         }
         &held.1
     }
-}
-
-/// Draws a sidebar group caption with top and bottom rhythm gaps.
-pub(super) fn group(ui: &mut egui::Ui, caption: &str, count: Option<&str>, controls: &[Control<'_>]) -> Option<Press> {
-    ui.add_space(GROUP_GAP);
-    let press = render(ui, caption, count, controls);
-    ui.add_space(ROW_GAP);
-    press
 }
 
 /// Draws one caption row of height [`HEIGHT`], with its count and right-aligned

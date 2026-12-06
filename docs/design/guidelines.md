@@ -856,6 +856,14 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   Long names truncate with a full-name tooltip. Sidebar menus are sublayers
   above the sidebar chrome, so search fields and results remain clickable.
   The search control is a menu search field.
+- The **MACHINES** section pins at the bottom of the sidebar outside the main
+  scroll area in both the **Workspaces** and **Threads** views, separated by a
+  1 px `BORDER_SUBTLE` top rule. The section caps at 40 % of the sidebar height
+  and scrolls inside itself above that limit. Its header shows `MACHINES · N` on
+  the left, the total hourly rate and today's cost in monospace `FG`, and a fold
+  chevron that collapses the section to the header row only. A connected rented
+  machine with a price and no session in `Working` or `Needs you` replaces its
+  right-side badge with `Idle <duration>` in `PALETTE_YELLOW`.
 
 ### Menu search field
 

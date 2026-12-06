@@ -84,6 +84,12 @@ notifications, and stops the watch when **Watch remote tmux sessions** is off.
 
    Result: The row `job-run` shows the **Needs you** badge in yellow.
 
+4. If `gpu-box` has a price, set `@horizon_state` on `job-run` to `done` and
+   wait four seconds.
+
+   Result: No session on `gpu-box` is in **Working** or **Needs you**, and the
+   right text on the `gpu-box` row shows `Idle` with the idle time in yellow.
+
 ### 6.2 MW-2 — Jump shortcut attach and attached SSH panel attention badges
 
 1. Click the candidate window.
@@ -199,6 +205,8 @@ notifications, and stops the watch when **Watch remote tmux sessions** is off.
 
 - Every task from 6.1 through 6.4 produces its stated result.
 - Both plain `tmux` sessions and agent-state sessions appear under `gpu-box`.
+- A connected priced machine with no **Working** or **Needs you** session shows
+  its `Idle` marker in yellow on the machine row.
 - `Ctrl+Shift+G` attaches an unattached remote session in **Needs you** or
   **Done** and cycles to an attached SSH panel.
 - Attached SSH panels show **Needs you**, **Working**, and **Done** in the
