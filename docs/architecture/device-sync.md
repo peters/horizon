@@ -214,6 +214,8 @@ the change. The change applies to the running session only (`SYNC-70`).
 - Trust boundaries stay documented and routed in `docs/review/trust-boundaries/`
   (`sync-protocol.md`, `sync-hub.md`, `sync-publisher.md`,
   `sync-subscriber.md`, `sync-device.md`).
+- Horizon does not move a home to another computer. The recovery of a home on
+  a rented VM is in [the home recovery ADR](home-recovery.md).
 - Automated tests alone are not sufficient when transport, discovery, terminal
   rendering, UI screens, or OS user services change; isolated desktop and
   cross-machine checks below are mandatory.

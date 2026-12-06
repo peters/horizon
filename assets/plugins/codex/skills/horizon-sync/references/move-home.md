@@ -144,7 +144,9 @@ Set the final name before the first device pairs:
 While **Auto-generate from OS hostname** is set, the name follows the host name
 that the VM reports. A `tailscale set --hostname`, a startup script or another
 agent can then change the name again. The OS host name can stay different from
-the tailnet name.
+the tailnet name. Make it short before the first `horizon home`, because
+Horizon shows it as the name of the home
+([cloud-home](cloud-home.md#6-start-horizon-home-enable-linger-and-prove-reachability)).
 
 On each away device, use the MagicDNS name of the home, not its tailnet IP
 address. A VM that replaces the home with a new Tailscale login gets a new IP
@@ -661,6 +663,10 @@ Facts about these snapshots:
 - A snapshot in the same project does not survive the loss of the project or
   of the cloud account.
 
+[The home recovery ADR](https://github.com/peters/horizon/blob/main/docs/architecture/home-recovery.md)
+gives the reasons for this backup design, the alternatives and the events
+that it does not cover.
+
 Tell the person these limits. Replace each estimate with the time from the
 restore drill (step 10):
 
@@ -715,6 +721,14 @@ gcloud compute disks create <drill-disk> --project=<project> --zone=<zone> \
 
 After the drill, delete the drill VM and the drill disks. Then write the
 measured time in the table of step 9.
+
+[The home recovery procedure](https://github.com/peters/horizon/blob/main/docs/testing/procedures/home-recovery.md)
+gives the full steps of each drill with the expected results. `REC-11` and
+`REC-12` are the start drill. `REC-14` is the full drill as a takeover in
+another zone, with the move back. The procedure also tests the unlock
+partners, an update, the away devices and the access of the person (`REC-01`
+to `REC-32`). Do its tests after the move, after each change to the unlock or
+to the backups, and before a planned absence of the person.
 
 ## 11. Restart the home
 
@@ -804,6 +818,8 @@ The move is complete only when each item has a proof:
 - [ ] **Snapshots.** The newest snapshot of each disk is younger than one
   interval, in another region (step 9).
 - [ ] **Restore.** A restore drill ran, and its time is recorded (step 10).
+- [ ] **Recovery matrix.** Each test of the home recovery procedure passed
+  (step 10).
 - [ ] **Quota.** The restore region has the machine type and the disk quota.
 - [ ] **Protection.** The project has a lien, and the VM has deletion
   protection.

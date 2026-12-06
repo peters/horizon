@@ -201,6 +201,18 @@ the person asks.
 
 ## 6. Start `horizon home`, enable linger, and prove reachability
 
+Set a short OS host name on the VM before the first `horizon home`, for
+example the tailnet name of the home:
+
+```sh
+sudo hostnamectl set-hostname <home-name>
+```
+
+Horizon takes the name of the home from the OS host name. `/sync/probe` gives
+this name to each device in the tailnet that asks, before a pairing. The
+default host name of a cloud VM can be a long name that contains the name of
+the cloud project. A long name also does not fit in **Device Sync**.
+
 Start the home service on the VM:
 
 ```sh
