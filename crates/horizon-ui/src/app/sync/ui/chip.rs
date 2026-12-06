@@ -97,6 +97,17 @@ pub(in crate::app::sync) fn sync_chip(input: SyncChipInput<'_>) -> SyncChip {
             status: None,
             chevron: false,
         },
+        // Before the first home is saved, there is no board to choose and the chip names the control.
+        SyncControlState::Connecting if input.local_board && input.active_home_name.is_some() => SyncChip {
+            glyph: ChipGlyph::Laptop,
+            title: "Local".into(),
+            status: status(
+                ChipMark::Dot(SyncVisualState::Connecting),
+                "Connecting\u{2026}",
+                ChipTone::Warn,
+            ),
+            chevron: true,
+        },
         SyncControlState::Connecting => SyncChip {
             glyph: input.active_home_name.map_or(ChipGlyph::Sync, |_| ChipGlyph::Server),
             title: input.active_home_name.unwrap_or("Sync").to_string(),
@@ -432,6 +443,20 @@ mod tests {
         let unreachable = SyncControlState::Unreachable {
             home_name: "cloud-node".into(),
         };
+        let connecting = chip(&SyncControlState::Connecting, true, None);
+        assert_eq!(
+            (connecting.glyph, connecting.title.as_str()),
+            (ChipGlyph::Laptop, "Local")
+        );
+        assert_eq!(connecting.status.expect("status").text, "Connecting\u{2026}");
+        let first_pairing = sync_chip(SyncChipInput {
+            state: &SyncControlState::Connecting,
+            local_board: true,
+            active_home_name: None,
+            latency: None,
+        });
+        assert_eq!(first_pairing.title, "Sync");
+
         let shown = chip(&unreachable, true, None);
         assert_eq!((shown.glyph, shown.title.as_str()), (ChipGlyph::Laptop, "Local"));
         assert_eq!(shown.status.expect("status").mark, ChipMark::Alert);
