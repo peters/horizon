@@ -232,6 +232,31 @@ fn toolbar_sync_width_scales_with_home_name_and_clamps_bounds() {
 }
 
 #[test]
+fn narrow_toolbar_hides_the_tagline_and_then_the_frame_rate_for_the_sync_slots() {
+    let reserve = |width: f32| {
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(width, 900.0));
+        let mut layout = root_toolbar_layout(viewport);
+        let slots = reserve_toolbar_sync_slots_with_width(viewport, &mut layout, true, MAX_TOOLBAR_SYNC_WIDTH);
+        let left = slots.board_switch_rect.map_or(slots.sync_rect.min.x, |rect| rect.min.x);
+        assert!(layout.brand_rect.max.x <= layout.search_rect.min.x, "width={width}");
+        assert!(layout.search_rect.max.x <= left, "width={width}");
+        (layout.show_tagline, layout.show_fps)
+    };
+
+    assert_eq!(reserve(1600.0), (true, true));
+    let mut seen = Vec::new();
+    let mut width = 1600.0;
+    while width >= 800.0 {
+        let parts = reserve(width);
+        if seen.last() != Some(&parts) {
+            seen.push(parts);
+        }
+        width -= 20.0;
+    }
+    assert_eq!(seen, [(true, true), (false, true), (false, false)]);
+}
+
+#[test]
 fn renders_all_three_a4_banners_and_emits_retry_click() {
     let ctx = Context::default();
     let collect_texts = |output: &egui::FullOutput| -> Vec<String> {
