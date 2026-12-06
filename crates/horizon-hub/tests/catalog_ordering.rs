@@ -385,7 +385,7 @@ fn hub_relays_panel_summary_brief_fields() {
 }
 
 #[test]
-fn hub_relays_the_pending_restart_of_a_node_and_clears_it_on_the_next_publish() {
+fn hub_relays_the_pending_restart_of_a_node_and_clears_it_on_a_new_session_or_publish() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let hub = start_hub(&fast_hub_config(tmp.path().join("hub.sqlite"))).expect("start hub");
     let (tok_node, tok_view) = hub
@@ -427,6 +427,13 @@ fn hub_relays_the_pending_restart_of_a_node_and_clears_it_on_the_next_publish() 
     assert!(restart.reason.starts_with("deploy"));
     assert!(!restart.reason.contains('\u{1b}'), "the reason is one plain line");
     assert!(restart.reason.chars().count() <= 200);
+
+    // A node that registers again starts without the restart of its earlier session.
+    drop(ws_node);
+    let mut ws_node = connect_peer(hub.local_addr(), &tok_node, "dev-home", DeviceRole::Full, "rig-home");
+    recv_board_summary(&mut ws_view, |b| {
+        b.nodes.iter().any(|node| node.node_id == "rig-home" && node.online) && restart_of(b).is_none()
+    });
 
     send_payload(
         &mut ws_node,

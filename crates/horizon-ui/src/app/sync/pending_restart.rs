@@ -85,9 +85,6 @@ impl SyncController {
 impl HorizonApp {
     /// The pending restart of the home that this away device is connected to.
     pub(in crate::app) fn away_home_restart(&self) -> Option<HomeRestart> {
-        if !self.sync.is_online() {
-            return None;
-        }
         let (local_node_id, _, _) = self.template_config.sync.effective_identity();
         self.sync.home_pending_restart(&local_node_id)
     }

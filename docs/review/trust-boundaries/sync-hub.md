@@ -327,7 +327,9 @@ code candidate on the home listeners is untrusted input.
   `NodePublish.pending_restart`. The hub sanitizes the value with
   `sanitize_pending_restart`, stores it as an encoded blob in the
   `pending_restart` column of the node row, and replaces it on each publish of
-  that node, so a publish without the field clears it. The column is added by
+  that node, so a publish without the field clears it. A new registration of
+  the node clears it too, so a home that comes back from the restart does not
+  show the old deadline before its first publish. The column is added by
   the schema migration, and an older database gets it on the first start.
 
 ## Panel file transfer
