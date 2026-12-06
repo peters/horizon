@@ -3,10 +3,10 @@ use prost::Message;
 use horizon_sync_protocol::{
     Attention, BoardSummary, ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS, DeviceRole, EnvelopePayload, Hello,
     InputAck, InputOutbox, InputOutcome, InputStatus, MAX_FRAME_BYTES, MAX_HELLO_BYTES, MAX_SYNC_LINE_BYTES,
-    MAX_SYNC_SCROLLBACK_LINES, NodePublish, NodeSummary, PROTOCOL_VERSION, PROTOCOL_VERSION_V2, PanelKind, PanelMirrorState,
-    PanelPublisherState, PanelSummary, PendingRestart, PromptAction, RedactedToken, RetentionPolicy, ScrollbackPageRequest,
-    SyncEnvelope, Welcome, WireCodecError, WorkspaceSummary, decode_and_sanitize_envelope, decode_envelope,
-    decode_hello_frame, encode_envelope, evaluate_node_input, sanitize_ansi_sgr_line, token_matches,
+    MAX_SYNC_SCROLLBACK_LINES, NodePublish, NodeSummary, PROTOCOL_VERSION, PROTOCOL_VERSION_V2, PanelKind,
+    PanelMirrorState, PanelPublisherState, PanelSummary, PendingRestart, PromptAction, RedactedToken, RetentionPolicy,
+    ScrollbackPageRequest, SyncEnvelope, Welcome, WireCodecError, WorkspaceSummary, decode_and_sanitize_envelope,
+    decode_envelope, decode_hello_frame, encode_envelope, evaluate_node_input, sanitize_ansi_sgr_line, token_matches,
 };
 
 struct Rng(u64);

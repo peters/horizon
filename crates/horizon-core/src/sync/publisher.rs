@@ -12,8 +12,7 @@ use horizon_sync_protocol::{
     NodePublish, PanelFileChunk, PanelFileChunkAck, PanelFileRequest, PanelKind, PanelSummary, PanelSyncCursor,
     PendingRestart, Ping, Pong, PromptDecision, Welcome, WorkspaceSummary, decode_and_sanitize_envelope,
     effective_client_input_ttl_ms, evaluate_node_input, sanitize_brief_field, sanitize_label, sanitize_path_display,
-    validate_machine_name,
-    validate_machine_session, validate_sync_id,
+    validate_machine_name, validate_machine_session, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
