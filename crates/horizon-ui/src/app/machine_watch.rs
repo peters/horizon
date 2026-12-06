@@ -168,6 +168,9 @@ pub(in crate::app) struct MachineWatchController {
     /// preserved across transient `Offline`/`Connecting` drops to prevent duplicate
     /// desktop notifications on reconnect.
     last_agent_states: BTreeMap<(String, String), ObservedRemoteAgent>,
+    /// Newest real agent activity timestamp per machine (ASCII-lowercased name),
+    /// preserved after sessions exit and dropped when the machine leaves the watch set.
+    last_machine_activity: BTreeMap<String, i64>,
     /// Refused machines already retried once after an interactive SSH panel connected.
     retried_refusals: BTreeSet<String>,
     reconciled: Option<u64>,
@@ -189,6 +192,7 @@ impl MachineWatchController {
             watch,
             snapshot,
             last_agent_states: BTreeMap::new(),
+            last_machine_activity: BTreeMap::new(),
             retried_refusals: BTreeSet::new(),
             reconciled: None,
             programs: None,
@@ -238,18 +242,38 @@ impl MachineWatchController {
             .map_or(0, |held| held.since_millis)
     }
 
-    /// Newest real agent state-transition timestamp observed on `machine`, if any.
+    fn record_machine_activity(&mut self, machine: &str, now_millis: i64) {
+        if now_millis <= 0 {
+            return;
+        }
+        let key = machine.to_ascii_lowercase();
+        self.last_machine_activity
+            .entry(key)
+            .and_modify(|prev| *prev = (*prev).max(now_millis))
+            .or_insert(now_millis);
+    }
+
+    /// Newest real agent activity or state-transition timestamp observed on
+    /// `machine`, if any.
     ///
-    /// First observations (for example right after connecting or restarting) are
-    /// excluded because the session may already have been in that state for an
-    /// unknown duration.
+    /// Combines the per-machine activity map (which survives session exits)
+    /// with remaining session entries. First observations (for example right
+    /// after connecting or restarting) are excluded because the session may
+    /// already have been in that state for an unknown duration.
     pub(in crate::app) fn latest_agent_activity_millis(&self, machine: &str) -> Option<i64> {
-        self.last_agent_states
+        let recorded = self
+            .last_machine_activity
+            .get(&machine.to_ascii_lowercase())
+            .copied()
+            .filter(|millis| *millis > 0);
+        let session = self
+            .last_agent_states
             .iter()
             .filter(|((name, _), observed)| name.eq_ignore_ascii_case(machine) && !observed.first_observation)
             .map(|(_, observed)| observed.since_millis)
             .filter(|millis| *millis > 0)
-            .max()
+            .max();
+        recorded.into_iter().chain(session).max()
     }
 
     #[cfg(test)]
@@ -578,6 +602,11 @@ impl HorizonApp {
         self.machine_watch
             .last_agent_states
             .retain(|(machine, _), _| active_machines.contains(machine.as_str()));
+        let active_machine_keys: BTreeSet<String> =
+            next.machines.iter().map(|m| m.machine.to_ascii_lowercase()).collect();
+        self.machine_watch
+            .last_machine_activity
+            .retain(|machine_key, _| active_machine_keys.contains(machine_key));
 
         let mut transitions = RemoteAgentTransitions::default();
         for machine in &next.machines {
@@ -590,11 +619,19 @@ impl HorizonApp {
                 .filter(|session| session.agent.is_some())
                 .map(|session| session.name.as_str())
                 .collect();
+            let mut removed_activity = false;
             self.machine_watch
                 .last_agent_states
-                .retain(|(held_machine, held_session), _| {
-                    held_machine != &machine.machine || live_agent_sessions.contains(held_session.as_str())
+                .retain(|(held_machine, held_session), held| {
+                    let keep = held_machine != &machine.machine || live_agent_sessions.contains(held_session.as_str());
+                    if !keep && (!held.first_observation || is_active_agent_state(held.state)) {
+                        removed_activity = true;
+                    }
+                    keep
                 });
+            if removed_activity {
+                self.machine_watch.record_machine_activity(&machine.machine, now_millis);
+            }
 
             for session in &machine.sessions {
                 let Some(agent) = &session.agent else {
@@ -602,6 +639,12 @@ impl HorizonApp {
                 };
                 let key = (machine.machine.clone(), session.name.clone());
                 let prev = self.machine_watch.last_agent_states.get(&key).copied();
+                if let Some(held) = prev
+                    && held.state != agent.state
+                    && is_active_agent_state(held.state)
+                {
+                    self.machine_watch.record_machine_activity(&machine.machine, now_millis);
+                }
                 let (since_millis, first_observation) = match prev {
                     Some(held) if held.state == agent.state => (held.since_millis, held.first_observation),
                     Some(_) => (now_millis, false),
@@ -695,6 +738,10 @@ impl HorizonApp {
             enabled: true,
         });
     }
+}
+
+fn is_active_agent_state(state: WatchedAgentState) -> bool {
+    matches!(state, WatchedAgentState::Working | WatchedAgentState::NeedsYou)
 }
 
 fn canonical_machine_name(snapshot: &MachineWatchSnapshot, machine: &str) -> String {

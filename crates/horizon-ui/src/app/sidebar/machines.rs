@@ -1139,4 +1139,89 @@ mod tests {
         let rows_after_transition = app.sidebar_machine_rows_at(check_at);
         assert_eq!(rows_after_transition[0].idle_label.as_deref(), Some("Idle 2 h"));
     }
+
+    #[test]
+    fn idle_label_preserves_activity_when_working_session_disappears_or_turns_idle() {
+        use std::sync::Arc;
+
+        use horizon_core::machine_watch::{
+            MachineWatchLink, MachineWatchSnapshot, MachineWatchState, WatchedAgent, WatchedAgentState, WatchedSession,
+        };
+
+        const HOUR_MS: i64 = 3_600_000;
+        const MINUTE_MS: i64 = 60_000;
+        let (_temp, mut app) = test_app();
+        let now_millis = 1_765_000_000_000_i64;
+
+        let mut gpu = registered_host("gpu-box", Some("NVIDIA A40"), Some("EU-SE-1"), Some("$0.69/h"));
+        gpu.machine_facts.as_mut().expect("facts").started_at_millis = Some(now_millis - 5 * HOUR_MS);
+        let mut build = registered_host("build-box", Some("cx22"), Some("fsn1"), Some("$0.09/h"));
+        build.machine_facts.as_mut().expect("facts").started_at_millis = Some(now_millis - 5 * HOUR_MS);
+        let mut idle_only = registered_host("idle-box", Some("cx22"), Some("fsn1"), Some("$0.09/h"));
+        idle_only.machine_facts.as_mut().expect("facts").started_at_millis = Some(now_millis - 5 * HOUR_MS);
+        app.remote_hosts_catalog = RemoteHostCatalog {
+            hosts: vec![gpu, build, idle_only],
+            refreshed_at: None,
+        };
+
+        let session = |name: &str, state: WatchedAgentState| WatchedSession {
+            name: name.to_owned(),
+            agent: Some(WatchedAgent {
+                kind: PanelKind::Claude,
+                state,
+                label: "app".to_owned(),
+            }),
+            folder: None,
+            command: None,
+        };
+        let machine = |name: &str, sessions: Vec<WatchedSession>| MachineWatchState {
+            machine: name.to_owned(),
+            link: MachineWatchLink::Connected,
+            sessions,
+        };
+
+        // 1. First observation: gpu-box is Working, build-box is Working, idle-box is Idle.
+        let snap1 = Arc::new(MachineWatchSnapshot {
+            version: 1,
+            machines: vec![
+                machine("gpu-box", vec![session("agent-1", WatchedAgentState::Working)]),
+                machine("build-box", vec![session("agent-2", WatchedAgentState::Working)]),
+                machine("idle-box", vec![session("agent-3", WatchedAgentState::Idle)]),
+            ],
+            needs_you: 0,
+            done: 0,
+        });
+        app.observe_machine_watch_snapshot_at(snap1, now_millis);
+        let rows1 = app.sidebar_machine_rows_at(now_millis);
+        assert_eq!(rows1[0].idle_label, None);
+        assert_eq!(rows1[1].idle_label, None);
+        assert_eq!(rows1[2].idle_label.as_deref(), Some("Idle 5 h"));
+
+        // 2. gpu-box Working session disappears -> "Idle <1m" (does NOT fall back to 5 h);
+        //    build-box transitions Working -> Idle -> "Idle <1m";
+        //    idle-box first-observed Idle session disappears -> does NOT count, stays "Idle 5 h".
+        let change_at = now_millis + 2 * MINUTE_MS;
+        let snap2 = Arc::new(MachineWatchSnapshot {
+            version: 2,
+            machines: vec![
+                machine("gpu-box", Vec::new()),
+                machine("build-box", vec![session("agent-2", WatchedAgentState::Idle)]),
+                machine("idle-box", Vec::new()),
+            ],
+            needs_you: 0,
+            done: 0,
+        });
+        app.observe_machine_watch_snapshot_at(snap2, change_at);
+
+        let rows_just_after = app.sidebar_machine_rows_at(change_at + 15_000);
+        assert_eq!(rows_just_after[0].idle_label.as_deref(), Some("Idle <1m"));
+        assert_eq!(rows_just_after[1].idle_label.as_deref(), Some("Idle <1m"));
+        assert_eq!(rows_just_after[2].idle_label.as_deref(), Some("Idle 5 h"));
+
+        // 3. Idle duration grows over time for both gpu-box and build-box.
+        let rows_later = app.sidebar_machine_rows_at(change_at + 15 * MINUTE_MS);
+        assert_eq!(rows_later[0].idle_label.as_deref(), Some("Idle 15 m"));
+        assert_eq!(rows_later[1].idle_label.as_deref(), Some("Idle 15 m"));
+        assert_eq!(rows_later[2].idle_label.as_deref(), Some("Idle 5 h"));
+    }
 }
