@@ -80,7 +80,8 @@ untrusted input.
   reads an in-memory `AgentBrief` (`goal`, `now`, `result`) from the `.jsonl`
   transcript of a Claude Code, Codex, or Pi session and never writes that brief
   to `WorkStore` or any new file on disk. The head read for `goal` stops at 64
-  lines or 64 KiB, and the incremental tail scan shares `MAX_JSONL_SCAN_BYTES`
+  lines or 1 MiB total (skipping any single line above 512 KiB), and the
+  incremental tail scan shares `MAX_JSONL_SCAN_BYTES`
   (`16_777_216` bytes) and `MAX_JSONL_LINE_BYTES` (`65_536` bytes). Each brief
   field is sanitized to one line with ANSI escape sequences and control
   characters removed, whitespace collapsed, and length capped at 140 characters

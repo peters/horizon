@@ -286,8 +286,8 @@ A home workstation extracts an in-memory `AgentBrief` (`goal`, `now`, `result`)
 for each Claude Code, Codex, and Pi panel whose `.jsonl` transcript is
 resolvable on `AttentionWorker`, and keeps it in memory next to the Git facts
 without writing a new file to disk. `goal` is the first real user message from
-a bounded head read (at most 64 lines or 64 KiB, skipping metadata, sidechain,
-and command-wrapper lines). `now` is the newest assistant text line or tool call
+a bounded head read (at most 64 lines and 1 MiB total, skipping any single line
+above 512 KiB as well as metadata, sidechain, and `<…>` wrapper blocks). `now` is the newest assistant text line or tool call
 (`<ToolName> <short target>`, using only a file basename or the first 40
 characters of a command) from the incremental tail scan, and becomes empty when
 the turn finishes. `result` is the first line of the last assistant text when

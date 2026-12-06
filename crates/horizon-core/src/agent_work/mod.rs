@@ -18,7 +18,7 @@ pub use startup::resume_brief;
 pub(crate) use startup::{RestoreBudget, WorkContinuation, append_seed, configured_resume_limit};
 
 pub use crate::runtime_state::live_claude_session_ids_for_horizon_root;
-pub use brief::{AgentBrief, MAX_BRIEF_HEAD_BYTES, MAX_BRIEF_HEAD_LINES};
+pub use brief::{AgentBrief, MAX_BRIEF_HEAD_BYTES, MAX_BRIEF_HEAD_LINE_BYTES, MAX_BRIEF_HEAD_LINES};
 pub use lifecycle::{
     ReconciledPanelSession, ResolvedSessionFacts, SessionFactsCache, WatchedAgentPanel, WatchedAgentPoll,
     WatchedPanelGitTarget, poll_watched_agent_panels, user_home_for_horizon_root, watched_panel_git_targets,

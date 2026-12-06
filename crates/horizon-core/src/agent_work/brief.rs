@@ -2,7 +2,7 @@
 //! Claude Code, Codex, and Pi `.jsonl` session transcripts off the UI thread.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use horizon_sync_protocol::sanitize_brief_field;
@@ -13,8 +13,12 @@ use crate::util::truncate_chars;
 /// Maximum number of lines inspected at the head of a transcript for `goal`.
 pub const MAX_BRIEF_HEAD_LINES: usize = 64;
 
-/// Maximum number of bytes inspected at the head of a transcript for `goal`.
-pub const MAX_BRIEF_HEAD_BYTES: u64 = 64 * 1024;
+/// Maximum total number of bytes inspected at the head of a transcript for `goal`.
+pub const MAX_BRIEF_HEAD_BYTES: u64 = 1024 * 1024;
+
+/// Maximum length of a single line buffered during the head scan for `goal`.
+/// Longer lines are skipped whole without aborting the head scan.
+pub const MAX_BRIEF_HEAD_LINE_BYTES: usize = 512 * 1024;
 
 /// Maximum number of characters kept from a command or query tool target.
 const MAX_TOOL_TARGET_CHARS: usize = 40;
@@ -58,7 +62,8 @@ impl JsonlBriefState {
 }
 
 /// Reads at most [`MAX_BRIEF_HEAD_LINES`] lines and [`MAX_BRIEF_HEAD_BYTES`]
-/// bytes from the start of `file` to populate `state.goal` once per session.
+/// bytes from the start of `file` to populate `state.goal` once per session,
+/// skipping any single line longer than [`MAX_BRIEF_HEAD_LINE_BYTES`].
 pub(super) fn scan_head_goal(file: &mut fs::File, state: &mut JsonlBriefState) {
     if state.head_scanned || !state.goal.is_empty() {
         state.head_scanned = true;
@@ -67,38 +72,84 @@ pub(super) fn scan_head_goal(file: &mut fs::File, state: &mut JsonlBriefState) {
     if file.seek(SeekFrom::Start(0)).is_err() {
         return;
     }
-    let mut reader = BufReader::new(file.take(MAX_BRIEF_HEAD_BYTES));
-    let mut line = String::new();
+    let mut bounded = file.take(MAX_BRIEF_HEAD_BYTES);
+    let mut chunk = [0u8; 8192];
+    let mut line_buf: Vec<u8> = Vec::new();
+    let mut oversized = false;
     let mut lines_read = 0usize;
     let mut bytes_read = 0u64;
 
-    while lines_read < MAX_BRIEF_HEAD_LINES {
-        line.clear();
-        let Ok(n) = reader.read_line(&mut line) else {
-            break;
-        };
-        if n == 0 {
-            break;
-        }
-        lines_read += 1;
-        bytes_read = bytes_read.saturating_add(u64::try_from(n).unwrap_or(0));
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
-        };
-        if let Some(goal) = extract_goal_from_value(&val) {
-            state.goal = goal;
-            state.head_scanned = true;
-            return;
+    'outer: loop {
+        match bounded.read(&mut chunk) {
+            Ok(0) => {
+                if !oversized
+                    && !line_buf.is_empty()
+                    && bounded.limit() > 0
+                    && let Some(goal) = extract_goal_from_bytes(&line_buf)
+                {
+                    state.goal = goal;
+                    state.head_scanned = true;
+                    return;
+                }
+                break;
+            }
+            Ok(n) => {
+                for piece in chunk[..n].split_inclusive(|&b| b == b'\n') {
+                    bytes_read = bytes_read.saturating_add(u64::try_from(piece.len()).unwrap_or(0));
+                    if let Some(body) = piece.strip_suffix(b"\n") {
+                        lines_read += 1;
+                        if !oversized {
+                            let goal = if line_buf.is_empty() {
+                                (body.len() <= MAX_BRIEF_HEAD_LINE_BYTES)
+                                    .then(|| extract_goal_from_bytes(body))
+                                    .flatten()
+                            } else if line_buf.len() + body.len() <= MAX_BRIEF_HEAD_LINE_BYTES {
+                                line_buf.extend_from_slice(body);
+                                extract_goal_from_bytes(&line_buf)
+                            } else {
+                                None
+                            };
+                            if let Some(goal) = goal {
+                                state.goal = goal;
+                                state.head_scanned = true;
+                                return;
+                            }
+                        }
+                        line_buf.clear();
+                        oversized = false;
+                        if lines_read >= MAX_BRIEF_HEAD_LINES {
+                            break 'outer;
+                        }
+                    } else if !oversized {
+                        if line_buf.len() + piece.len() <= MAX_BRIEF_HEAD_LINE_BYTES {
+                            line_buf.extend_from_slice(piece);
+                        } else {
+                            line_buf.clear();
+                            oversized = true;
+                        }
+                    }
+                }
+            }
+            Err(_) => break,
         }
     }
 
     if lines_read >= MAX_BRIEF_HEAD_LINES || bytes_read >= MAX_BRIEF_HEAD_BYTES {
         state.head_scanned = true;
     }
+}
+
+fn extract_goal_from_bytes(raw: &[u8]) -> Option<String> {
+    let trimmed = raw.strip_suffix(b"\r").unwrap_or(raw);
+    if !contains_needle(trimmed, b"\"user\"") && !contains_needle(trimmed, b"\"user_message\"") {
+        return None;
+    }
+    let text = std::str::from_utf8(trimmed).ok()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let val = serde_json::from_str::<Value>(text).ok()?;
+    extract_goal_from_value(&val)
 }
 
 /// Fast pre-filter before JSON decoding during incremental tail scans.
@@ -167,7 +218,7 @@ fn extract_goal_from_value(val: &Value) -> Option<String> {
             {
                 return None;
             }
-            let text = extract_codex_content_text(payload.get("content")?)?;
+            let text = extract_user_content_text(payload.get("content")?, &["input_text", "text"])?;
             clean_real_user_goal(&text)
         }
         "event_msg" => {
@@ -303,7 +354,9 @@ fn apply_codex_response_item(state: &mut JsonlBriefState, val: &Value) {
     match payload.get("type").and_then(Value::as_str) {
         Some("message") => match payload.get("role").and_then(Value::as_str) {
             Some("user") => {
-                if let Some(text) = payload.get("content").and_then(extract_codex_content_text)
+                if let Some(text) = payload
+                    .get("content")
+                    .and_then(|c| extract_user_content_text(c, &["input_text", "text"]))
                     && let Some(goal) = clean_real_user_goal(&text)
                 {
                     if state.goal.is_empty() && !state.head_scanned {
@@ -314,12 +367,12 @@ fn apply_codex_response_item(state: &mut JsonlBriefState, val: &Value) {
                 }
             }
             Some("assistant") => {
-                if let Some(text) = payload.get("content").and_then(extract_codex_content_text) {
-                    let line = sanitize_first_line(&text);
-                    if !line.is_empty() {
-                        state.last_assistant_text.clone_from(&line);
-                        state.now = line;
-                    }
+                apply_codex_assistant_content(state, payload.get("content"));
+                if payload.get("phase").and_then(Value::as_str) == Some("final_answer")
+                    && !state.last_assistant_text.is_empty()
+                {
+                    state.result.clone_from(&state.last_assistant_text);
+                    state.now.clear();
                 }
             }
             _ => {}
@@ -406,25 +459,15 @@ fn extract_claude_user_text(val: &Value) -> Option<String> {
 }
 
 fn extract_content_text(content: &Value) -> Option<String> {
-    match content {
-        Value::String(s) => Some(s.clone()),
-        Value::Array(blocks) => blocks.iter().find_map(|block| {
-            if block.get("type").and_then(Value::as_str) == Some("text") {
-                block.get("text").and_then(Value::as_str).map(str::to_owned)
-            } else {
-                None
-            }
-        }),
-        _ => None,
-    }
+    extract_user_content_text(content, &["text"])
 }
 
-fn extract_codex_content_text(content: &Value) -> Option<String> {
+fn extract_user_content_text(content: &Value, block_types: &[&str]) -> Option<String> {
     match content {
-        Value::String(s) => Some(s.clone()),
+        Value::String(s) => (!is_wrapper_text(s)).then(|| s.clone()),
         Value::Array(blocks) => blocks.iter().find_map(|block| {
-            let btype = block.get("type").and_then(Value::as_str);
-            if matches!(btype, Some("input_text" | "output_text" | "text")) {
+            let btype = block.get("type").and_then(Value::as_str)?;
+            if block_types.contains(&btype) {
                 let text = block.get("text").and_then(Value::as_str)?;
                 if !is_wrapper_text(text) {
                     return Some(text.to_owned());
@@ -436,15 +479,37 @@ fn extract_codex_content_text(content: &Value) -> Option<String> {
     }
 }
 
+fn apply_codex_assistant_content(state: &mut JsonlBriefState, content: Option<&Value>) {
+    let Some(content) = content else {
+        return;
+    };
+    if let Some(text) = content.as_str() {
+        let line = sanitize_first_line(text);
+        if !line.is_empty() {
+            state.last_assistant_text.clone_from(&line);
+            state.now = line;
+        }
+        return;
+    }
+    let Some(blocks) = content.as_array() else {
+        return;
+    };
+    for block in blocks {
+        if matches!(block.get("type").and_then(Value::as_str), Some("output_text" | "text"))
+            && let Some(text) = block.get("text").and_then(Value::as_str)
+        {
+            let line = sanitize_first_line(text);
+            if !line.is_empty() {
+                state.last_assistant_text.clone_from(&line);
+                state.now = line;
+            }
+        }
+    }
+}
+
 fn is_wrapper_text(raw: &str) -> bool {
     let trimmed = raw.trim_start();
-    trimmed.is_empty()
-        || trimmed.starts_with("<command-")
-        || trimmed.starts_with("<local-command")
-        || trimmed.starts_with("<environment_context")
-        || trimmed.starts_with("<system-reminder")
-        || trimmed.starts_with("<INSTRUCTIONS")
-        || trimmed.starts_with("# AGENTS.md")
+    trimmed.is_empty() || trimmed.starts_with('<') || trimmed.starts_with("# AGENTS.md")
 }
 
 fn clean_real_user_goal(raw: &str) -> Option<String> {
@@ -618,5 +683,113 @@ mod tests {
         assert_eq!(brief.goal, "Fix sync brief throttle");
         assert_eq!(brief.now, "");
         assert_eq!(brief.result, "Throttle added and verified.");
+    }
+
+    #[test]
+    fn codex_real_rollout_reads_goal_past_large_developer_lines_and_uses_output_text() {
+        let mut file = NamedTempFile::new().expect("temp file");
+        let developer_padding = "policy ".repeat(30_000); // ~210 KiB
+        let oversized_padding = "blob".repeat(140_000); // ~560 KiB (> 512 KiB single-line cap)
+        let lines = [
+            serde_json::json!({
+                "type": "session_meta",
+                "payload": {"id": "rollout-1", "cwd": "/repo"}
+            })
+            .to_string(),
+            serde_json::json!({
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": "developer",
+                    "content": [{"type": "input_text", "text": developer_padding}]
+                }
+            })
+            .to_string(),
+            serde_json::json!({
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": "developer",
+                    "content": [{"type": "input_text", "text": oversized_padding}]
+                }
+            })
+            .to_string(),
+            serde_json::json!({
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "<permissions instructions>workspace-write</permissions instructions>"},
+                        {"type": "input_text", "text": "<environment_context><cwd>/repo</cwd></environment_context>"},
+                        {"type": "input_text", "text": "Fix Codex head goal scanning"}
+                    ]
+                }
+            })
+            .to_string(),
+            serde_json::json!({
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": "exec_command",
+                    "arguments": "{\"cmd\":\"cargo nextest run -p horizon-core\"}"
+                }
+            })
+            .to_string(),
+        ];
+        for line in lines {
+            writeln!(file, "{line}").expect("write");
+        }
+        file.flush().expect("flush");
+
+        let mut state = JsonlGitScanState::default();
+        let (_, brief) = scan_jsonl_facts_and_brief(file.path(), &mut state).expect("scan 1");
+        assert_eq!(brief.goal, "Fix Codex head goal scanning");
+        assert_eq!(brief.now, "exec_command cargo nextest run -p horizon-core");
+        assert_eq!(brief.result, "");
+
+        // Assistant output_text updates Now while working (no agent_message event).
+        writeln!(
+            file,
+            "{}",
+            serde_json::json!({
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": "assistant",
+                    "phase": "commentary",
+                    "content": [{"type": "output_text", "text": "Updating brief head reader.\nDetails on line 2."}]
+                }
+            })
+        )
+        .expect("write commentary");
+        file.flush().expect("flush");
+
+        let (_, brief) = scan_jsonl_facts_and_brief(file.path(), &mut state).expect("scan 2");
+        assert_eq!(brief.goal, "Fix Codex head goal scanning");
+        assert_eq!(brief.now, "Updating brief head reader.");
+        assert_eq!(brief.result, "");
+
+        // Final assistant output_text populates Result and clears Now without needing task_complete.
+        writeln!(
+            file,
+            "{}",
+            serde_json::json!({
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": "assistant",
+                    "phase": "final_answer",
+                    "content": [{"type": "output_text", "text": "Codex head scan reads past 200 KiB developer lines.\nAll tests pass."}]
+                }
+            })
+        )
+        .expect("write final_answer");
+        file.flush().expect("flush");
+
+        let (_, brief) = scan_jsonl_facts_and_brief(file.path(), &mut state).expect("scan 3");
+        assert_eq!(brief.goal, "Fix Codex head goal scanning");
+        assert_eq!(brief.now, "");
+        assert_eq!(brief.result, "Codex head scan reads past 200 KiB developer lines.");
     }
 }
