@@ -15,6 +15,7 @@
 mod art;
 mod cache;
 mod frame;
+mod home_card;
 mod layout;
 mod page;
 mod pickup;
@@ -350,9 +351,10 @@ impl HorizonApp {
             Id::unique("welcome_page_measure_test"),
         ));
         let foot_rows = page::shortcut_rows(&measure, width, &self.shortcut_lines());
+        let home_active = self.is_local_home_active();
         let metrics = self
             .welcome
-            .metrics(&measure, width, pickup.len(), foot_rows, canvas.height());
+            .metrics(&measure, width, pickup.len(), foot_rows, canvas.height(), home_active);
         (metrics.block_height, metrics.pickup_height)
     }
 }

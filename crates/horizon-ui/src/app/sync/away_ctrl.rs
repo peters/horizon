@@ -56,6 +56,7 @@ pub(in crate::app::sync) struct AwayUiController {
     saved_reachability: HashMap<String, bool>,
     last_saved_probe_at: Option<Instant>,
     pub pending_pair: Option<PendingAwayPair>,
+    pub confirm_start_local_home: bool,
     #[cfg(test)]
     injected_homes: Option<Vec<DiscoveredHome>>,
 }
@@ -208,6 +209,7 @@ impl AwayUiController {
     }
 
     pub fn stop_popover_polls(&mut self) {
+        self.confirm_start_local_home = false;
         if self.last_discovery_at.take().is_some() || self.discovery.is_in_flight() {
             self.discovery.cancel();
         }
@@ -218,7 +220,13 @@ impl AwayUiController {
 }
 
 impl HorizonApp {
+    #[must_use]
+    pub(in crate::app) fn is_local_home_active(&self) -> bool {
+        self.sync.is_home_mode_active(&self.template_config)
+    }
+
     pub(in crate::app::sync) fn open_connect_home_view(&mut self, return_view: SyncPopoverView) {
+        self.sync.away.confirm_start_local_home = false;
         self.sync.away.draft = AwayConnectDraft {
             device_name: self.template_config.sync.effective_identity().2,
             return_view,
@@ -345,10 +353,13 @@ impl HorizonApp {
         if already || !next.sync.select_active_home(home_id, now_unix_ms()) {
             return;
         }
+        next.sync.enabled = true;
         if let Some(active) = next.sync.active_home() {
             next.sync.set_device_role(active.role.to_device_role());
         }
+        self.ensure_sync_root();
         self.reset_away_session_state();
+        self.sync.away.confirm_start_local_home = false;
         (self.sync.away.last_saved_probe_at, self.template_config) = (None, next.clone());
         self.settings_io.save_config(self.config_path.clone(), next.clone());
         self.sync.dispatch_configure(&next, None, ctx);
@@ -383,6 +394,7 @@ impl HorizonApp {
     }
 
     fn reset_away_session_state(&mut self) {
+        self.sync.away.confirm_start_local_home = false;
         (
             self.sync.away.pending_pair,
             self.sync.cached_summary,
@@ -486,4 +498,46 @@ pub(super) fn run_unpair_away_home(root: &Path, home_id: &str, next_cfg: &Config
 #[must_use]
 pub(in crate::app::sync) fn now_unix_ms() -> u64 {
     u64::try_from(current_unix_millis()).unwrap_or(0)
+}
+
+#[cfg(test)]
+impl HorizonApp {
+    pub(in crate::app) fn configure_fast_local_home_for_test(&mut self) {
+        let tail_ip = if std::net::TcpListener::bind("127.0.0.2:0").is_ok() {
+            std::net::IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 2))
+        } else {
+            std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
+        };
+        self.template_config.sync.guided_setup = true;
+        self.sync.home.start_overrides = super::home_ctrl::HomeStartOverrides {
+            port: 0,
+            tailnet_ips: Some(vec![tail_ip]),
+            device_name: Some("welcome-home".into()),
+            dns_name: Some("welcome-home.example.ts.net.".into()),
+            ..super::home_ctrl::HomeStartOverrides::default()
+        };
+    }
+
+    pub(in crate::app) fn sync_home_snapshot_for_test(
+        &self,
+    ) -> (bool, bool, Option<u16>, Option<(String, String)>, u64) {
+        let popover_open = self.sync.flags[3];
+        let is_home_view = self.sync.draft.popover_view == SyncPopoverView::Home;
+        let port = self.sync.home.snapshot.as_ref().map(|s| s.listen_port);
+        let code = self
+            .sync
+            .home
+            .active_code
+            .as_ref()
+            .map(|c| (c.code_id.clone(), c.canonical_code.as_str().to_owned()));
+        (popover_open, is_home_view, port, code, self.sync.cfg_gen.2)
+    }
+
+    pub(in crate::app) fn close_sync_popover_for_test(&mut self) {
+        super::ui::popover::close_guided_popover(self);
+    }
+
+    pub(in crate::app) fn shutdown_sync_for_test(&mut self) {
+        self.sync.shutdown_bounded(&mut self.board, Duration::from_secs(2));
+    }
 }

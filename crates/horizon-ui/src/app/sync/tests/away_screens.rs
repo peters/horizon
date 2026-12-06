@@ -624,3 +624,150 @@ fn a3_connected_away_lists_and_reopens_dismissed_mirrors() {
     app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
     home.stop(Duration::from_millis(1_500));
 }
+
+#[test]
+fn a3_use_local_home_confirms_shares_local_board_and_reconnects_after_stop() {
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    let away_root = app.session_store.home().root().to_path_buf();
+    std::fs::create_dir_all(&away_root).expect("away root");
+    (app.sync.cfg_gen.0, app.sync.flags[4]) = (away_root.clone(), true);
+    app.template_config.sync.guided_setup = true;
+
+    let _local_ws = app.board.create_workspace_at("LocalWork", [0.0, 0.0]);
+    let mut home_alpha = start_fast_home(&tmp.path().join("alpha-root"), "home-alpha", "home-alpha");
+    let (_terms, cat) = build_home_catalog(&["remote-ops"], &[("pa-1", "ws-0", "remote-shell")]);
+    home_alpha.set_catalog(cat);
+    let port = home_alpha.tailnet_state().listen_addrs[0].port();
+    let code = home_alpha.create_code(SyncDeviceRole::Full).expect("code");
+    let link = PairingLink::new("127.0.0.1", Some(port), code.code()).expect("link");
+
+    app.open_connect_home_view(SyncPopoverView::ChooseRole);
+    app.sync.away.draft.pairing_input = Zeroizing::new(format_pairing_link(&link));
+    app.sync.away.on_pairing_input_changed();
+    app.submit_away_pair(&ctx);
+    pump_until(&ctx, &mut app, "paired with home-alpha", |a| {
+        a.template_config.sync.mode == SyncMode::Away && a.sync.panels.len() == 1
+    });
+
+    app.sync.flags[3] = true;
+    app.sync.draft.popover_view = SyncPopoverView::Auto;
+    let initial = render_sync_frame(&ctx, &mut app).join("\n");
+    assert!(
+        initial.contains("Use this computer as a home")
+            && initial.contains("Access your local workspaces from your phone or another computer.")
+            && initial.contains("+  Add a home")
+            && !initial.contains("Start local home?"),
+        "initial A3:\n{initial}"
+    );
+
+    click_button_by_text(&ctx, &mut app, "Use this computer as a home");
+    assert!(app.sync.away.confirm_start_local_home);
+    let confirming = render_sync_frame(&ctx, &mut app).join("\n");
+    assert!(
+        confirming.contains("Start local home?")
+            && confirming.contains("home-alpha")
+            && confirming.contains("Local board (1 workspace: LocalWork)")
+            && confirming.contains("Cancel")
+            && confirming.contains("Start local home"),
+        "A3 confirmation:\n{confirming}"
+    );
+
+    click_button_by_text(&ctx, &mut app, "Cancel");
+    assert!(!app.sync.away.confirm_start_local_home);
+    assert_eq!(app.template_config.sync.mode, SyncMode::Away);
+    assert_eq!(app.sync.panels.len(), 1, "Cancel leaves away board untouched");
+
+    app.configure_fast_local_home_for_test();
+    click_button_by_text(&ctx, &mut app, "Use this computer as a home");
+    let _ = render_sync_frame(&ctx, &mut app);
+    click_button_by_text(&ctx, &mut app, "Start local home");
+    pump_until(&ctx, &mut app, "local home started from A3", |a| {
+        a.template_config.sync.mode == SyncMode::Home && a.sync.home.snapshot.is_some() && a.sync.is_online()
+    });
+    assert!(!app.sync.away.confirm_start_local_home);
+    assert_eq!(app.template_config.sync.homes.len(), 1, "saved homes preserved");
+    assert!(
+        app.sync.panels.is_empty(),
+        "remote mirrors cleared when starting local home"
+    );
+    let local_names: Vec<&str> = app.board.workspaces.iter().map(|w| w.name.as_str()).collect();
+    assert_eq!(local_names, vec!["LocalWork"]);
+
+    app.stop_guided_home_mode(&ctx);
+    assert_eq!(app.template_config.sync.mode, SyncMode::Off);
+    assert_eq!(
+        resolve_popover_route(app.sync_popover_route_input()),
+        SyncPopoverRoute::ConnectedAway
+    );
+    let stopped_a3 = render_sync_frame(&ctx, &mut app).join("\n");
+    assert!(
+        stopped_a3.contains("Not connected")
+            && stopped_a3.contains("home-alpha")
+            && stopped_a3.contains("Use this computer as a home")
+            && !stopped_a3.contains("THIS DEVICE")
+            && !stopped_a3.contains("Unpair home-alpha"),
+        "A3 after stop:\n{stopped_a3}"
+    );
+
+    click_button_by_text(&ctx, &mut app, "home-alpha");
+    pump_until(&ctx, &mut app, "reconnected to home-alpha from A3", |a| {
+        a.template_config.sync.mode == SyncMode::Away
+            && a.sync.is_online()
+            && a.sync.panels.contains_key(&("home-alpha".into(), "pa-1".into()))
+    });
+
+    // When stopped (SyncMode::Off) with saved homes, clicking "Use this computer as a home"
+    // starts local home directly without the away-disconnect confirmation.
+    app.stop_guided_home_mode(&ctx);
+    app.template_config.sync.mode = SyncMode::Off;
+    app.sync.flags[3] = true;
+    app.sync.draft.popover_view = SyncPopoverView::Auto;
+    let _ = render_sync_frame(&ctx, &mut app);
+    click_button_by_text(&ctx, &mut app, "Use this computer as a home");
+    assert!(!app.sync.away.confirm_start_local_home);
+    assert_eq!(app.template_config.sync.mode, SyncMode::Home);
+
+    app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+    home_alpha.stop(Duration::from_millis(1_500));
+}
+
+#[test]
+fn h1_choose_role_wraps_local_home_hint_within_card_width() {
+    let ctx = Context::default();
+    let (_tmp, mut app) = test_app();
+    app.template_config.sync.guided_setup = true;
+    app.sync.flags[3] = true;
+    app.sync.draft.popover_view = SyncPopoverView::ChooseRole;
+
+    let raw = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1_280.0, 820.0))),
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(raw, |ui| {
+        app.render_toolbar(ui.ctx());
+        app.render_sync_popover(ui.ctx());
+    });
+    out.textures_delta.clear();
+    let texts = collect_rendered_texts(&out);
+    let hint = "Access your local workspaces from your phone or another computer.";
+    assert!(texts.iter().any(|t| t == "Use this computer as a home"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == hint), "{texts:?}");
+    let hint_shape = out
+        .shapes
+        .iter()
+        .find_map(|c| match &c.shape {
+            Shape::Text(t) if t.galley.text() == hint => Some(t),
+            _ => None,
+        })
+        .expect("hint text shape");
+    assert!(
+        hint_shape.galley.rows.len() >= 2,
+        "65-char hint should wrap cleanly inside H1 card"
+    );
+    assert!(
+        hint_shape.galley.size().x <= 277.0,
+        "wrapped hint must not overflow into right chevron: width={}",
+        hint_shape.galley.size().x
+    );
+}

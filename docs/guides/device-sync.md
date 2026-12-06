@@ -11,11 +11,12 @@ release. See [First steps](../first-steps.md) and
 One computer is the **home**. It stays on and runs the terminals, the agents,
 the machines, and the hub in the Horizon process. You do not need a separate
 `horizon-hub` program, a URL, a manual token, or a device ID. A home can be a
-Linux desktop, a Mac, or a computer with no display.
+Linux desktop, a Mac, or a computer with no display. A desktop home must stay
+awake with Horizon open.
 
-Each other computer is an **away device**. It connects to a home, shows the
-home board, and sends your actions to that home. An away device keeps a list of
-paired homes and shows one board at a time. Your local workspaces stay on the
+Each phone or other computer is an **away device**. It connects to a home, shows
+the home board, and sends your actions to that home. An away device keeps a list
+of paired homes and shows one board at a time. Your local workspaces stay on the
 away device while you view a home board.
 
 Horizon does not merge two boards, and it does not move a home to another
@@ -38,18 +39,32 @@ use **Advanced setup** with [the self-hosted sync hub guide](sync-hub.md).
 
 ## Set up Device Sync in three steps
 
-### Step 1: Make one computer the home
+### Step 1: Use this computer as a home
 
-1. On the computer that runs your work, click **Sync** in the toolbar.
+You can start a desktop home from three places. Each entry shows the hint
+*Access your local workspaces from your phone or another computer.*:
 
-   Result: The **Device Sync** popover opens with the pill `Not set up`.
+- The **Welcome** start page on an empty board.
+- The **Device Sync** role chooser (**Sync** in the toolbar -> **Use this
+  computer as a home**).
+- The **Homes** list in **Device Sync** on an away device.
 
-2. Click **Make this the home**.
+The home computer must stay awake with Horizon open while away devices use it.
 
-   Result: Horizon starts the hub in the Horizon process, shows `Home` in the
-   toolbar, and displays an eight-character pairing code with a QR code of the
-   pairing link so another device with a camera can read it. When the pairing
-   code expires or pairs a device, the QR code goes away with it.
+1. On the home computer, click **Use this computer as a home** on the
+   **Welcome** start page. As an alternative, click **Sync** in the toolbar and
+   click **Use this computer as a home**.
+
+   Result: Horizon starts the hub in the Horizon process and shows `Home` in
+   the toolbar. If Tailscale is ready, Horizon shows the invitation card.
+
+2. If Tailscale is not ready, follow the Tailscale recovery guidance in the
+   popover.
+
+   Result: Horizon hides the invitation card until this computer has a usable
+   tailnet address. When Tailscale becomes ready, Horizon binds the tailnet
+   address in the background and shows the invitation card automatically, with
+   no Horizon restart.
 
 3. Under **Add a device**, select **Full access** or **View & approve**:
    - **Full access** can type in terminals and can open, close, rename, and
@@ -59,10 +74,38 @@ use **Advanced setup** with [the self-hosted sync hub guide](sync-hub.md).
    Result: If you change the role, Horizon cancels the previous pairing code
    and makes a new code for that role.
 
-4. If you want to send one link instead of the code, click **Copy link**.
+4. Examine the invitation card:
+   - **Scan with Horizon on iPhone** appears above the QR code.
+   - **Copy link** and the eight-character pairing code appear beside it.
+   - The card shows the role and the 10-minute single-use expiry.
+   - When the pairing code expires or pairs a device, the QR code goes away
+     with it.
+
+5. If you want to send one link to another computer, click **Copy link**.
 
    Result: Your clipboard holds a single-use pairing link
    (`horizon://pair?home=<host>&code=<code>`) that stops after 10 minutes.
+
+#### Tailscale recovery states on a desktop home
+
+Horizon checks the local Tailscale state, shows the `Tailscale needed` pill,
+and shows guidance for each non-ready state:
+
+- `Missing`: Tailscale is not installed. Click **Open tailscale.com/download**
+  and install Tailscale on this computer.
+- `Stopped`: The Tailscale service is stopped. Click **Start Tailscale** to
+  start it.
+- `SignedOut`: Tailscale is not signed in to a tailnet. Click **Sign in to
+  Tailscale** to sign in.
+- `LoopbackOnly`: Tailscale reports no usable tailnet address, so the home
+  binds `127.0.0.1` only. Check Tailscale on this computer and click **Retry
+  tailnet listener**.
+
+Horizon hides the invitation card until a usable tailnet address is available.
+Horizon checks Tailscale in the background (or when you click **Check again**)
+and rebinds its listeners automatically when a tailnet address appears, with no
+Horizon restart. If you switched from an away home and Tailscale is not ready,
+click **Back to previous home** to return.
 
 ### Step 2: Connect the away device
 
@@ -70,7 +113,21 @@ use **Advanced setup** with [the self-hosted sync hub guide](sync-hub.md).
 > person with a **Full access** pairing code can type in the terminals of your
 > home.
 
-1. On the away device, click **Sync** in the toolbar.
+#### Connect an iPhone
+
+1. Open Horizon on the iPhone.
+2. Scan the QR code under **Scan with Horizon on iPhone**.
+
+   Result: Horizon on the iPhone fills the home address and the pairing code.
+
+3. Tap **Connect**.
+
+   Result: Horizon opens Inbox on the iPhone, and the home lists the phone as
+   `Online` under **Devices**.
+
+#### Connect another computer
+
+1. On the away computer, click **Sync** in the toolbar.
 
    Result: The **Device Sync** popover opens.
 
@@ -177,13 +234,21 @@ active prompt, you can approve or reject that prompt from its mirror panel.
 
 ### Switch homes, add a home, or unpair a home
 
-Open **Device Sync** on a connected away device to manage **Homes**:
+Open **Device Sync** on an away device to manage **Homes**:
 
 - The connected home shows `Connected · N workspaces · N panels`. Each other
   home shows `Ready · last used <time>` or `Not reachable · last used <time>`.
 - Select another home card to disconnect from the current home and connect to
   the selected home.
 - Click **+ Add a home** to pair an additional home.
+- Click **Use this computer as a home** (*Access your local workspaces from
+  your phone or another computer.*) to turn this away device into a local home.
+
+Before Horizon switches an away device to a local home, it identifies the local
+board and asks for approval. The local home shares only the local board of this
+computer. Horizon keeps your saved homes so you can connect to them again after
+**Stop being home**. If you cancel, or if home setup fails, Horizon leaves the
+previous board available.
 
 > **CAUTION:** UNPAIR A HOME ONLY WHEN THIS DEVICE NO LONGER NEEDS IT.
 > **Unpair** deletes the saved token for that home on this away device.
@@ -217,9 +282,10 @@ Each row under **Devices** shows the device name, the role (**Full access** or
 - To remove one away device, click **Revoke** on its row. Horizon disconnects
   its session at once and removes its row.
 - To turn off home mode, click **Stop being home** and then **Stop home**.
-  Horizon disconnects online away devices, stops the hub in the process, and
-  returns **Device Sync** to `Not set up`. Paired device records remain in
-  `~/.horizon/sync-home.sqlite`.
+  Horizon disconnects online away devices and stops the hub in the process. If
+  this computer has saved homes, **Device Sync** shows **Homes** in `Not
+  connected` state so you can connect again; otherwise it returns to `Not set
+  up`. Paired device records remain in `~/.horizon/sync-home.sqlite`.
 
 ## Keep the name of the home and its devices
 
@@ -455,6 +521,7 @@ control and **Device Sync** popover has one clear meaning:
 | Toolbar control | State | Popover pill | Popover text and action |
 |---|---|---|---|
 | `Sync` | **Not set up** | `Not set up` | No home and no pairing. Horizon starts no sync thread and writes no sync file. |
+| `Sync` | **Not connected** | `Not connected` | Saved homes exist on this device after **Stop being home**. Select a saved home in **Homes** to connect again. |
 | `Sync...` | **Connecting** | `Connecting...` | Pairing or a reconnect is in progress. |
 | `Home` or `Home · N` | **Home** | `Home` or `Home · N online` | On the home. `N` is the count of online away devices. |
 | `<home>` | **Connected to a home** | `Connected` | On an away device. The label is the name of the home (for example `cloud-node`). |
@@ -470,9 +537,10 @@ needed:
   Tailscale on this away device and on the home, then click **Retry**.
 - **`<home>` is offline** ("You see its last output. The board connects again
   when the home starts.") — start Horizon or `horizon home` on the home.
-- **Tailscale is not on** ("Other devices cannot reach this home. Start
-  Tailscale on this computer.") — start Tailscale on the home so away devices
-  can reach its tailnet address.
+- **Tailscale needed** (`Missing`, `Stopped`, `SignedOut`, or `LoopbackOnly`)
+  — follow the Tailscale recovery guidance in the popover. Horizon hides the
+  invitation card until a usable tailnet address appears, then rebinds
+  automatically with no Horizon restart.
 
 Note that Horizon adds no URL handler for `horizon://pair` to the platform.
 Paste a pairing link into **Pairing code or pairing link** in **Device Sync**,
