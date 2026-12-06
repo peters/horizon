@@ -4,8 +4,9 @@ applyTo: "crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attentio
 
 # Trust boundary of the agent work ledger and of the attention state
 
-Horizon gives an agent panel a way to report its turn state on Linux and on
-macOS. It stores no prompt text and does not block the UI thread:
+Horizon gives an agent panel a way to report its turn state and its brief on
+Linux and on macOS. It writes no prompt text to disk and does not block the UI
+thread:
 
 - A **Claude** panel receives the work-hook plugin directory with
   `--plugin-dir` (`crates/horizon-core/src/agent_work/lifecycle.rs`). Each hook
@@ -70,11 +71,23 @@ untrusted input.
 
 ## Horizon guarantees
 
-- **Metadata only.** Stored records keep session, prompt, tool IDs, timestamps,
-  `background_tasks` counts, sanitized Git branch names (`MAX_BRANCH_CHARS` is
-  `96`, no control characters or spaces, never detached `HEAD`), positive
-  pull-request numbers (`1..=999_999_999`), `cwd`, and transcript path, never
-  user prompts, model replies, or tool arguments.
+- **Metadata only on disk; bounded brief in memory only.** Stored `WorkStore`
+  records keep session, prompt, tool IDs, timestamps, `background_tasks` counts,
+  sanitized Git branch names (`MAX_BRANCH_CHARS` is `96`, no control characters
+  or spaces, never detached `HEAD`), positive pull-request numbers
+  (`1..=999_999_999`), `cwd`, and transcript path, never user prompts, model
+  replies, or tool arguments. `SessionFactsCache` on `AttentionWorker` also
+  reads an in-memory `AgentBrief` (`goal`, `now`, `result`) from the `.jsonl`
+  transcript of a Claude Code, Codex, or Pi session and never writes that brief
+  to `WorkStore` or any new file on disk. The head read for `goal` stops at 64
+  lines or 64 KiB, and the incremental tail scan shares `MAX_JSONL_SCAN_BYTES`
+  (`16_777_216` bytes) and `MAX_JSONL_LINE_BYTES` (`65_536` bytes). Each brief
+  field is sanitized to one line with ANSI escape sequences and control
+  characters removed, whitespace collapsed, and length capped at 140 characters
+  (cut at a word with `…`). Tool calls record only `<ToolName> <short target>`
+  (a file basename or the first 40 characters of a command), never full tool
+  inputs or file contents. Horizon draws brief fields in egui only and never
+  passes them to a shell or child command.
 - **Branch and pull-request facts stay sanitized and off the UI thread.**
   `read_folder_branch` (`crates/horizon-core/src/agent_work/repository.rs`) reads
   only Git `HEAD` metadata of local workspaces on `AttentionWorker`, and skips
@@ -161,3 +174,7 @@ untrusted input.
 - **Manual shells do not register hooks.** When a user starts an agent binary
   inside a `Shell` panel, Horizon uses neither `WorkLaunch` nor
   `title_reports_state`.
+- **No secret redaction in agent briefs.** Transcript text is untrusted agent
+  output and user prompts that can hold secrets the person typed. Horizon bounds
+  and sanitizes brief fields for display, but it does not redact secrets that
+  the person typed into a prompt or that an agent printed as assistant text.

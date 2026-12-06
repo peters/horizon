@@ -505,6 +505,14 @@ and the panel ID are untrusted.
   person, or that a concurrent edit of the same model keys in the settings
   file survives. The running session of the agent keeps the new model.
 
+- **Mirrored agent briefs render as plain text only.** `RemoteMirrorState::from_summary`
+  copies the sanitized `brief_goal`, `brief_now`, and `brief_result` strings
+  from `BoardSummary` panels. The desktop sidebar shows `brief_now` (or
+  `brief_result` when `Attention::Done`) as secondary text on the panel row and
+  shows `Goal`, `Now`, and `Result` lines in hover tooltips. The subscriber
+  draws these strings only as plain egui text and never passes them to a shell
+  or child command.
+
 ## What the guarantees do not cover
 
 - **TLS encryption requires an external tunnel or reverse proxy.**

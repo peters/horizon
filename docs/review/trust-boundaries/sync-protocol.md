@@ -235,6 +235,17 @@ the last request of an agent panel. `sanitize_panel_summary` clears a model ID
 that fails the model ID rule above, and clears the level when it fails the
 effort rule or when the model ID is empty. These fields are display text only.
 
+## Agent brief
+
+`PanelSummary.brief_goal` (field `29`), `PanelSummary.brief_now` (field `30`),
+and `PanelSummary.brief_result` (field `31`) carry one-line agent brief strings.
+`sanitize_panel_summary` runs `sanitize_brief_field` on each string: it removes
+ANSI escape sequences and control characters, collapses ASCII and Unicode
+whitespace to single spaces, trims ends, and caps each value at
+`MAX_BRIEF_CHARS` (`140`) characters and `MAX_BRIEF_BYTES` (`160`) UTF-8 bytes
+(cutting on a word boundary and adding `…` when truncated). Older peers ignore
+fields `29` to `31` and decode missing fields as empty strings.
+
 ## Panel file transfer
 
 The capability `panel-file-transfer-v1` adds an upload chunk, its reply and a panel folder preview request. Each message identifies one node, panel and request. The decoder bounds each chunk at 256 KiB. The home verifies the total length, the sequence and the media signature. A successful final upload reply carries the saved path. Error replies carry an outcome and an empty path.
@@ -245,9 +256,10 @@ The capability `panel-file-transfer-v1` adds an upload chunk, its reply and a pa
   This crate runs only in memory. TLS, tunnel setup, and HTTP upgrade
   authentication belong to the network transport layer.
 - **An authenticated node can publish arbitrary bounded content for its panels.**
-  A peer with valid credentials can send synthetic terminal text, titles,
-  `owner_panel_id` values, `owner_updated_at_ms` timestamps, or attention
-  states within the wire bounds. `owner_panel_id` is a display and navigation
-  hint only and grants no remote authority.
+  A peer with valid credentials can send synthetic terminal text, titles, agent
+  brief fields, `owner_panel_id` values, `owner_updated_at_ms` timestamps, or
+  attention states within the wire bounds. `owner_panel_id` is a display and
+  navigation hint only and grants no remote authority. Brief fields are display
+  text only and carry no secret redaction.
 - **Same-user local processes share OS privileges.** This library cannot isolate
   memory from another process of the same operating-system user.

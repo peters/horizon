@@ -280,6 +280,28 @@ shared logic is in `crates/horizon-core/src/restart_drain.rs`.
 - A desktop window that is a home has no control socket, so the command does
   not reach it (`SYNC-72`).
 
+### 13. Agent brief (Goal, Now, Result)
+
+A home workstation extracts an in-memory `AgentBrief` (`goal`, `now`, `result`)
+for each Claude Code, Codex, and Pi panel whose `.jsonl` transcript is
+resolvable on `AttentionWorker`, and keeps it in memory next to the Git facts
+without writing a new file to disk. `goal` is the first real user message from
+a bounded head read (at most 64 lines or 64 KiB, skipping metadata, sidechain,
+and command-wrapper lines). `now` is the newest assistant text line or tool call
+(`<ToolName> <short target>`, using only a file basename or the first 40
+characters of a command) from the incremental tail scan, and becomes empty when
+the turn finishes. `result` is the first line of the last assistant text when
+the turn finishes.
+
+`PanelSummary` carries `brief_goal` (field `29`), `brief_now` (field `30`), and
+`brief_result` (field `31`). Both the publisher and protocol validation sanitize
+each string to one line with ANSI escape sequences and control characters
+removed, whitespace collapsed, and length capped at `140` characters and `160`
+UTF-8 bytes (cutting on a word boundary with `…`). The home always publishes
+available briefs to paired devices, throttles brief-only catalog republishes to
+at most once every 2 seconds per panel, and does not redact secrets that the
+person typed into a prompt. Older peers ignore fields `29` to `31` (`SYNC-78`).
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the
