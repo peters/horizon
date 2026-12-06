@@ -3,7 +3,8 @@ use egui::{
 };
 
 use crate::app::root_chrome::{
-    ROOT_TOOLBAR_BUTTON_GAP, ROOT_TOOLBAR_FPS_WIDTH, RootToolbarLayout, ToolbarAction, ToolbarItem, root_toolbar_layout,
+    ROOT_TOOLBAR_BUTTON_GAP, ROOT_TOOLBAR_CLUSTER_GAP, ROOT_TOOLBAR_FPS_WIDTH, RootToolbarLayout, ToolbarAction,
+    ToolbarItem, root_toolbar_layout,
 };
 use crate::app::util;
 use crate::app::{HorizonApp, TOOLBAR_HEIGHT};
@@ -46,7 +47,7 @@ impl HorizonApp {
                     Stroke::new(1.0_f32, theme::alpha(theme::BORDER_SUBTLE(), 170)),
                 );
 
-                Self::render_toolbar_brand(ui, &layout);
+                self.render_toolbar_brand(ui, &layout);
                 self.render_toolbar_search_rect(ui, &layout);
                 if let Some(slots) = &sync_slots {
                     self.render_sync_toolbar_control(ui, slots);
@@ -56,7 +57,7 @@ impl HorizonApp {
         self.render_sync_popover(ctx);
     }
 
-    fn render_toolbar_brand(ui: &mut egui::Ui, layout: &RootToolbarLayout) {
+    fn render_toolbar_brand(&self, ui: &mut egui::Ui, layout: &RootToolbarLayout) {
         ui.scope_builder(
             UiBuilder::new()
                 .max_rect(layout.brand_rect)
@@ -75,6 +76,10 @@ impl HorizonApp {
                             .color(theme::FG_DIM())
                             .size(10.5),
                     );
+                }
+                if layout.show_fps {
+                    ui.add_space(ROOT_TOOLBAR_CLUSTER_GAP);
+                    self.render_toolbar_fps_reading(ui);
                 }
             },
         );
@@ -99,7 +104,6 @@ impl HorizonApp {
 
                 for item in &layout.visible_items {
                     match *item {
-                        ToolbarItem::FpsMeter => self.render_toolbar_fps_meter(ui),
                         // Casting is Linux-only, so no other build lists this item.
                         #[cfg(target_os = "linux")]
                         ToolbarItem::Cast => self.render_toolbar_cast(ui),
@@ -112,7 +116,9 @@ impl HorizonApp {
         );
     }
 
-    fn render_toolbar_fps_meter(&self, ui: &mut egui::Ui) {
+    /// The frame rate as a quiet reading: it is a measurement, not an action, so it
+    /// stands in the brand cluster without a button frame.
+    fn render_toolbar_fps_reading(&self, ui: &mut egui::Ui) {
         let stats = self.frame_stats.snapshot();
         // Classify the number on screen, so "60" never shows in the below-60 color.
         let shown_fps = stats.fps.round();
@@ -122,7 +128,7 @@ impl HorizonApp {
             format!("{shown_fps:.0}")
         };
         let accent = if stats.sample_count == 0 {
-            theme::BORDER_SUBTLE()
+            theme::FG_DIM()
         } else if shown_fps >= 100.0 {
             theme::PALETTE_GREEN()
         } else if shown_fps >= 60.0 {
@@ -130,33 +136,28 @@ impl HorizonApp {
         } else {
             theme::PALETTE_RED()
         };
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(fps_meter_width(), 24.0), Sense::hover());
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(ROOT_TOOLBAR_FPS_WIDTH, 24.0), Sense::hover());
         let painter = ui.painter();
-        let stroke_color = theme::alpha(theme::blend(theme::BORDER_SUBTLE(), accent, 0.36), 220);
-        let fill_color = theme::alpha(theme::blend(theme::PANEL_BG_ALT(), accent, 0.10), 232);
-        let dot_center = Pos2::new(rect.min.x + 10.0, rect.center().y);
-
-        painter.rect_filled(rect, CornerRadius::same(10), fill_color);
-        painter.rect_stroke(
-            rect,
-            CornerRadius::same(10),
-            Stroke::new(1.0_f32, stroke_color),
-            egui::StrokeKind::Outside,
+        let center_y = rect.center().y;
+        painter.vline(
+            rect.left(),
+            (center_y - 8.0)..=(center_y + 8.0),
+            Stroke::new(1.0_f32, theme::BORDER_SUBTLE()),
         );
-        painter.circle_filled(dot_center, 3.0, theme::alpha(accent, 230));
-        painter.text(
-            Pos2::new(rect.min.x + 18.0, rect.center().y),
+        painter.circle_filled(Pos2::new(rect.left() + 15.0, center_y), 3.0, theme::alpha(accent, 230));
+        let number = painter.text(
+            Pos2::new(rect.left() + 24.0, center_y),
             Align2::LEFT_CENTER,
             value,
             FontId::monospace(11.5),
-            theme::FG(),
+            theme::FG_SOFT(),
         );
         painter.text(
-            Pos2::new(rect.max.x - 8.0, rect.center().y),
-            Align2::RIGHT_CENTER,
+            Pos2::new(number.right() + 4.0, center_y),
+            Align2::LEFT_CENTER,
             "fps",
-            FontId::proportional(8.5),
-            theme::alpha(theme::FG_DIM(), 220),
+            FontId::proportional(10.0),
+            theme::FG_DIM(),
         );
 
         let tooltip = if stats.sample_count == 0 {
@@ -180,8 +181,4 @@ impl HorizonApp {
             ToolbarAction::Quit => self.request_quit(),
         }
     }
-}
-
-fn fps_meter_width() -> f32 {
-    ROOT_TOOLBAR_FPS_WIDTH
 }

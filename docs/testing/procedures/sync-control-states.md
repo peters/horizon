@@ -121,7 +121,17 @@ covers requirement `SYNC-50` of
    Result: The mirrored workspace appears. The toolbar control becomes wider to
    fit `cloud-node` with a green dot. The popover header pill shows `Connected`.
 
-2. Stop `cloud-node` while the away candidate stays open.
+2. Set the window of the away candidate to 1600, then 900, then 800 pixels
+   wide. Then set it to 1600 pixels again.
+
+   Result: At 1600 pixels, the toolbar shows **Horizon**, the tagline and the
+   frame-rate reading at the left of the search field. At 900 pixels, the
+   tagline does not show and the frame-rate reading stays. At 800 pixels, the
+   frame-rate reading also does not show. The board switch and the Sync control
+   stay at each width, and no control overlaps the search field. At 1600 pixels
+   again, the tagline and the frame-rate reading come back.
+
+3. Stop `cloud-node` while the away candidate stays open.
 
    Result: The toolbar control shows `cloud-node · Offline` with a muted dot.
    The mirrored board keeps its last terminal output. When you open the popover,
