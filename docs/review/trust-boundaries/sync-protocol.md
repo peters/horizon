@@ -190,7 +190,8 @@ input.
   `sanitize_screen_snapshot` clears each bit outside `INPUT_MODES_KNOWN`
   (application cursor keys, application keypad, bracketed paste and five Kitty
   keyboard flags). An older peer ignores field `13`, and its mirror keeps the
-  default modes.
+  default modes. An older separate `horizon-hub` decodes and encodes each
+  snapshot again, so it drops field `13` before it reaches the away devices.
 - **Panel file messages stay bounded and check file magic bytes.**
   `CAPABILITY_PANEL_FILE_FETCH_V1` (`"panel-file-fetch-v1"`) declares support
   for `PanelFileRequest` (field `40`), `PanelFileChunk` (field `41`), and

@@ -74,7 +74,9 @@ terminal (`ScreenSnapshot.input_modes`). The mirror sets them on its own
 terminal, so the away device encodes keys and pastes as the home terminal
 does. Agents such as Claude Code and Codex turn on the Kitty keyboard
 protocol. Without these modes, Ctrl+Enter and Shift+Enter arrive as Enter
-(`SYNC-73`).
+(`SYNC-73`). The home, each away device and a separate `horizon-hub`, if one
+is used, must have `SYNC-73`: an older hub drops the field when it encodes the
+snapshot again.
 
 The home closes each link at a row boundary or a change of text attributes.
 The mirror opens the URI with the handler on the away device when the person clicks its label.

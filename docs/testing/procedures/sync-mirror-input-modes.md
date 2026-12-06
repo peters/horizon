@@ -18,8 +18,10 @@ Ctrl+Enter in an agent that uses the Kitty keyboard protocol.
 
 ## 2. Applicability
 
-- Candidate: a Horizon build that has `SYNC-73` on the home, the hub and the
-  away device.
+- Candidate: a Horizon build that has `SYNC-73` on the home and the away
+  device. `horizon home run` has the hub in the same process. If you use a
+  separate `horizon-hub`, it must also have `SYNC-73`, because an older hub
+  drops `ScreenSnapshot.input_modes`.
 - Platforms: Linux and macOS.
 - This procedure does not test: mouse reporting modes. The mirror keeps mouse
   reporting off.
