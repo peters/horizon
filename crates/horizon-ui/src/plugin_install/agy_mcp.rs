@@ -12,12 +12,13 @@
 
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use horizon_core::{BrowserHostConfig, browser_mcp_args};
 use serde_json::{Map, Value};
 
+use super::config_file::ConfigFile;
 use super::{
     AgentPluginHostLease, BROWSER_SKILL_FILES, CAST_SKILL_FILES, DEVICE_SKILL_FILES, EmbeddedFile,
     HORIZON_BROWSER_SKILL, HORIZON_CAST_SKILL, HORIZON_DEVICE_SKILL, HORIZON_MACHINES_SKILL, HORIZON_MOBILE_SKILL,
@@ -242,63 +243,18 @@ fn validate_command_path(command: &Path) -> io::Result<&str> {
     })
 }
 
-fn lock_mcp_config(config_dir: &Path) -> io::Result<File> {
+pub(super) fn lock_mcp_config(config_dir: &Path) -> io::Result<File> {
     let lock = open_private_lock_file(&config_dir.join(CONFIG_LOCK_FILE), "Agy MCP configuration lock")?;
     super::mcp_skills::lock_config_file(&lock, "Agy MCP configuration is busy; registration deferred")?;
     Ok(lock)
 }
 
 fn write_registration(config_dir: &Path, command: &str, browser_host: Option<&BrowserHostConfig>) -> io::Result<bool> {
-    let path = config_dir.join("mcp_config.json");
-    let metadata = match fs::symlink_metadata(&path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            return Err(io::Error::other(
-                "Agy MCP configuration is a symlink; registration left unchanged",
-            ));
-        }
-        Ok(metadata) if !metadata.is_file() => {
-            return Err(io::Error::other(
-                "Agy MCP configuration is not a regular file; registration left unchanged",
-            ));
-        }
-        Ok(metadata) => Some(metadata),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
-    let original = if metadata.is_some() {
-        Some(fs::read_to_string(&path)?)
-    } else {
-        None
-    };
-    let Some(updated) = update_registration(original.as_deref(), command, browser_host)? else {
+    let file = ConfigFile::read(config_dir.join("mcp_config.json"), "Agy MCP configuration")?;
+    let Some(updated) = update_registration(file.text(), command, browser_host)? else {
         return Ok(false);
     };
-
-    let mut temporary = tempfile::NamedTempFile::new_in(config_dir)?;
-    if let Some(metadata) = &metadata {
-        temporary.as_file().set_permissions(metadata.permissions())?;
-    }
-    temporary.write_all(updated.as_bytes())?;
-    temporary.as_file().sync_all()?;
-    let unchanged = match (fs::symlink_metadata(&path), fs::read_to_string(&path)) {
-        (Ok(current_meta), Ok(current_text)) => {
-            !current_meta.file_type().is_symlink()
-                && metadata.is_some()
-                && original.as_deref() == Some(current_text.as_str())
-        }
-        (Err(meta_err), Err(read_err)) => {
-            metadata.is_none()
-                && meta_err.kind() == io::ErrorKind::NotFound
-                && read_err.kind() == io::ErrorKind::NotFound
-        }
-        _ => false,
-    };
-    if !unchanged {
-        return Err(io::Error::other(
-            "Agy MCP configuration changed during registration; retry on next launch",
-        ));
-    }
-    temporary.persist(&path).map_err(|error| error.error)?;
+    file.replace(Some(&updated))?;
     Ok(true)
 }
 

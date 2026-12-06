@@ -1,5 +1,5 @@
 ---
-applyTo: "assets/plugins/pi/**,crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-core/src/restart_drain.rs,crates/horizon-core/src/restart_drain/**,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/codex_hooks.rs,crates/horizon-ui/src/plugin_install/codex_hooks/**,crates/horizon-ui/src/plugin_install/codex_trust.rs,crates/horizon-ui/src/plugin_install/json_member.rs,crates/horizon-ui/src/plugin_install/config_file.rs,crates/horizon-ui/src/app/restart_drain.rs,crates/horizon-ui/src/app/restart_wake.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs"
+applyTo: "assets/plugins/pi/**,crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-core/src/restart_drain.rs,crates/horizon-core/src/restart_drain/**,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/codex_hooks.rs,crates/horizon-ui/src/plugin_install/codex_hooks/**,crates/horizon-ui/src/plugin_install/codex_trust.rs,crates/horizon-ui/src/plugin_install/json_member.rs,crates/horizon-ui/src/plugin_install/config_file.rs,crates/horizon-ui/src/app/restart_drain.rs,crates/horizon-ui/src/app/restart_wake.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs,crates/horizon-ui/src/agent_work_hook/**,crates/horizon-ui/src/plugin_install/agy_hooks.rs"
 ---
 
 # Trust boundary of the agent work ledger and of the attention state
@@ -18,6 +18,13 @@ thread:
   The extension (`assets/plugins/pi/horizon-work.ts`) sends Pi's turn events as
   the same JSON hook input to `<candidate> --agent-work-hook`, with
   `HORIZON_WORK_KIND=pi`.
+- An **Agy** panel reports through the `horizon` hook set that Horizon writes
+  into the Agy user hooks file `~/.gemini/config/hooks.json`
+  (`crates/horizon-ui/src/plugin_install/agy_hooks.rs`). Agy runs its command
+  for `SessionStart`, `PreInvocation` and `Stop`. In a Horizon Agy panel the
+  command runs `<candidate> --agent-work-hook` with `HORIZON_WORK_KIND=agy`,
+  which reads the camelCase input of Agy
+  (`crates/horizon-ui/src/agent_work_hook/agy.rs`).
 - A **Codex** panel reports through the Horizon groups that Horizon writes
   into the Codex user hooks file `<codex home>/hooks.json` and trusts in
   `<codex home>/config.toml` (`crates/horizon-ui/src/plugin_install/codex_hooks.rs`,
@@ -28,7 +35,7 @@ thread:
   `crates/horizon-core/src/agent_work/title.rs` and feeds that state into an
   in-memory `TitleClaim`, which yields to the ledger.
 - Every other agent kind, a Pi panel with a custom command, and any `Claude`,
-  `Pi` or `Codex` launch before its first event or state title, falls back to the terminal screen indicator (`AgentStatus`).
+  `Pi`, `Agy` or `Codex` launch before its first event or state title, falls back to the terminal screen indicator (`AgentStatus`).
 
 `crates/horizon-core/src/attention.rs` turns these inputs into `Attention`
 (`Idle`, `Working`, `Background`, `Done`, `NeedsYou`) on `AttentionBoard`.
@@ -79,6 +86,13 @@ untrusted input.
   `codex_input` (`crates/horizon-ui/src/agent_work_hook.rs`) uses `cwd` as the
   transcript path when Codex gives none, and the hook applies no event that
   names an `agent_id`, so a subagent cannot change the turn of the panel.
+- **The Agy input gives no turn ID.** `agy::translate` opens a turn at a
+  `PreInvocation` only when the ledger of the panel has no open turn, gives
+  the turn the prompt ID `agy-<time>`, and closes only the open turn at `Stop`.
+  It ignores every call from another conversation of the process except a
+  `SessionStart`, which starts a new conversation (`clear`). It reads only the
+  conversation ID, the event name, `cwd`, `transcriptPath` and
+  `terminationReason`, never `lastUserInput` or tool arguments.
 - **Title claims are bounded and store no text.** `title_state` applies only to
   `PanelKind::Codex`, rejects titles longer than `MAX_STATE_TITLE_BYTES` (`512`
   bytes), matches only a braille spinner frame at the start of the title or the
@@ -118,8 +132,8 @@ untrusted input.
   `PR #<number>` labels in egui only and never passes them to a shell or child
   command. When a folder switches to another branch, Horizon hides a pull
   request that was recorded on the old branch.
-- **Observation is separate from work continuation.** Every Unix `Claude` and
-  `Codex` launch, and a Unix `Pi` launch with Horizon's own command, is observed
+- **Observation is separate from work continuation.** Every Unix `Claude`,
+  `Codex` or `Agy` launch, and a Unix `Pi` launch with Horizon's own command, is observed
   (`WorkLaunch::is_observed`), while automatic handoff preparation,
   shutdown cancellation, and seeded resume prompts run only when
   `WorkLaunch::continues_work` holds (Linux, `Claude`, default command, and
@@ -173,7 +187,9 @@ untrusted input.
   `deliverAs: "steer"`, and starts no turn in an idle session. It sends only
   session, prompt and tool identifiers, `cwd` and the session file path to the
   hook, never prompt text, tool arguments or model output, and it does nothing
-  without the `HORIZON_WORK_*` environment of a Pi panel. The windowless loop reads only the
+  without the `HORIZON_WORK_*` environment of a Pi panel. An Agy conversation
+  gets the same text one time at a `PreInvocation`, as the only system message
+  of `injectSteps`. The windowless loop reads only the
   attention states in memory to count its working agent panels
   (`crates/horizon-ui/src/app/restart_drain.rs`).
 - **Horizon changes only its own groups and trust entries of Codex.**
@@ -193,6 +209,21 @@ untrusted input.
   Horizon group that no other group follows, and the trust of the removed
   groups, unless a holder keeps agent programs of that Horizon.
   `HORIZON_AGENT_INTEGRATIONS=off` writes and removes nothing.
+- **Horizon changes only its own member of the Agy hooks file.**
+  `agy_hooks::bind` and the last `AgyHooksLease::release` change the
+  `horizon` member of `~/.gemini/config/hooks.json` with
+  `json_member::set` and `json_member::remove`, which keep every other byte of
+  the text. The edit takes the Agy configuration lock of the MCP registration
+  (`.mcp-config.lock`), refuses a symlink, a file that is not a regular file,
+  invalid JSON, a value that is not an object and a file that names
+  `horizon` two times, and `ConfigFile::replace` writes the file atomically
+  with its permissions, or writes nothing when another program changed it
+  after the read. The hook command does nothing but read its input and give
+  `{}` outside a Horizon Agy panel, and Agy runs it with a 10 second timeout
+  and fails open. The last Horizon of the user removes the member, unless a
+  holder keeps agent programs of that Horizon, and removes a file that then
+  holds only an empty object. `HORIZON_AGENT_INTEGRATIONS=off` writes and
+  removes nothing.
 - **The wake after a planned restart types only a fixed prompt.** Before the
   restart, `horizon home run` writes the IDs of the agent panels that worked
   during the drain to `<horizon_root>/restart-drain/wake.json` with
@@ -227,8 +258,8 @@ untrusted input.
 - **Shared label for questions and failures.** Both `TurnState::Blocked` and an
   unseen `TurnState::Failed` show `Needs you` in the sidebar.
 - **A notice is not authenticated.** A process of the same user can write a
-  notice, and its reason then reaches the Claude Code, Pi and Codex sessions
-  of the home as text.
+  notice, and its reason then reaches the Claude Code, Pi, Codex and Agy
+  sessions of the home as text.
 - **The Pi extension trusts Pi.** Pi runs the extension in its own process, so
   Pi and every other extension that the person installed can change or drop its
   events. A Pi panel with a custom command gets no extension, no ledger and no
@@ -239,6 +270,13 @@ untrusted input.
   moves to another index loses its trust until the next Horizon start writes
   the new key. A Horizon group that another group follows stays after the
   last Horizon exits, inert outside Horizon panels.
+- **Agy hooks follow Agy.** Agy runs the hook set of every name in its user
+  hooks file, and another tool or the person can change or remove the
+  `horizon` member while Horizon runs; Horizon writes it again only at its
+  next start. A holder that keeps Agy panels of a Horizon that already exited
+  does not keep the member when the last Horizon of another home exits. A
+  model call of another conversation, such as a subagent, does not keep the
+  turn of the panel open.
 - **Manual shells do not register hooks.** When a user starts an agent binary
   inside a `Shell` panel, Horizon uses neither `WorkLaunch` nor
   `title_reports_state`.

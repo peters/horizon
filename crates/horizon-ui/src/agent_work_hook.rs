@@ -7,6 +7,8 @@ use horizon_core::PanelKind;
 use horizon_core::agent_work::{HookInput, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore};
 use horizon_core::restart_drain::NoticeStore;
 
+mod agy;
+
 const MAX_HOOK_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug)]
@@ -40,7 +42,14 @@ pub(crate) fn run_if_requested() -> bool {
         .unwrap_or_default()
         .as_millis();
     let now = i64::try_from(now).unwrap_or(i64::MAX);
-    match context.process(io::stdin().lock(), now) {
+    let result = context.process(io::stdin().lock(), now);
+    if context.kind == PanelKind::Agy {
+        // Agy reads a JSON object from every hook, also when nothing changes.
+        let notice = result.as_ref().ok().and_then(Option::as_ref);
+        println!("{}", agy::output(notice.map(|output| output.context.as_str())));
+    }
+    match result {
+        Ok(Some(_)) if context.kind == PanelKind::Agy => {}
         Ok(Some(output)) => {
             println!(
                 "{}",
@@ -69,6 +78,14 @@ struct HookOutput {
     context: String,
 }
 
+/// A hook input after the ledger took it.
+enum Applied {
+    Lifecycle(HookInput),
+    Agy(agy::AgyCall),
+    /// An event of a Codex subagent.
+    Subagent,
+}
+
 struct HookContext {
     root: PathBuf,
     store: WorkStore,
@@ -83,6 +100,7 @@ impl HookContext {
             "claude" => PanelKind::Claude,
             "codex" => PanelKind::Codex,
             "pi" => PanelKind::Pi,
+            "agy" => PanelKind::Agy,
             _ => return None,
         };
         let root = PathBuf::from(std::env::var_os(WORK_ROOT_ENV)?);
@@ -111,8 +129,8 @@ impl HookContext {
             .store
             .begin_hook(&self.panel, &self.owner)
             .map_err(|error| self.fail(error))?;
-        let input = match self.read_and_apply(input, now) {
-            Ok(input) => input,
+        let applied = match self.read_and_apply(input, now) {
+            Ok(applied) => applied,
             Err(error) => {
                 // Invalidate launch health before removing the in-flight marker so
                 // concurrent readers never observe an unvetoed window.
@@ -124,9 +142,11 @@ impl HookContext {
         self.store
             .finish_hook(&self.panel, &self.owner, &token)
             .map_err(|error| self.fail(error))?;
-        // An event of a Codex subagent does not change the turn of the panel.
-        let Some(input) = input else {
-            return Ok(None);
+        let input = match applied {
+            Applied::Lifecycle(input) => input,
+            Applied::Agy(call) => return Ok(self.agy_notice(&call, now)),
+            // An event of a Codex subagent does not change the turn of the panel.
+            Applied::Subagent => return Ok(None),
         };
         let resume = self.resume_context(&input, now).map_err(|error| self.fail(error))?;
         Ok(resume
@@ -154,25 +174,53 @@ impl HookContext {
             })
     }
 
-    fn read_and_apply(&self, input: impl Read, now: i64) -> io::Result<Option<HookInput>> {
+    /// Gives the pending restart notice to the Agy conversation of the panel one
+    /// time, before its next model call. Another conversation, such as a
+    /// subagent, does not take it.
+    fn agy_notice(&self, call: &agy::AgyCall, now: i64) -> Option<HookOutput> {
+        if call.event != agy::PRE_INVOCATION || call.foreign {
+            return None;
+        }
+        let now = u64::try_from(now).ok()?;
+        NoticeStore::new(&self.root)
+            .deliver_once(&call.conversation_id, now)
+            .map(|context| HookOutput {
+                event: call.event.clone(),
+                context,
+            })
+    }
+
+    fn read_and_apply(&self, input: impl Read, now: i64) -> io::Result<Applied> {
         let mut bytes = Vec::new();
         input.take(MAX_HOOK_BYTES + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_HOOK_BYTES {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "hook input exceeds limit"));
         }
-        let invalid = |_| io::Error::new(io::ErrorKind::InvalidData, "invalid lifecycle input");
-        let input: HookInput = if self.kind == PanelKind::Codex {
-            let mut value: serde_json::Value = serde_json::from_slice(&bytes).map_err(invalid)?;
-            if !codex_input(&mut value) {
-                return Ok(None);
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid lifecycle input");
+        if self.kind == PanelKind::Agy {
+            let record = self.store.read_report(&self.panel)?;
+            let ledger = record
+                .as_ref()
+                .filter(|record| record.owner_token == self.owner)
+                .map(|record| &record.ledger);
+            let call = agy::translate(&bytes, ledger, now).ok_or_else(invalid)?;
+            if let Some(input) = &call.lifecycle {
+                self.store.apply_hook(&self.panel, self.kind, &self.owner, input, now)?;
             }
-            serde_json::from_value(value).map_err(invalid)?
+            return Ok(Applied::Agy(call));
+        }
+        let input: HookInput = if self.kind == PanelKind::Codex {
+            let mut value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+            if !codex_input(&mut value) {
+                return Ok(Applied::Subagent);
+            }
+            serde_json::from_value(value).map_err(|_| invalid())?
         } else {
-            serde_json::from_slice(&bytes).map_err(invalid)?
+            serde_json::from_slice(&bytes).map_err(|_| invalid())?
         };
         self.store
             .apply_hook(&self.panel, self.kind, &self.owner, &input, now)?;
-        Ok(Some(input))
+        Ok(Applied::Lifecycle(input))
     }
 
     fn resume_context(&self, input: &HookInput, now: i64) -> io::Result<Option<String>> {
@@ -628,6 +676,64 @@ mod tests {
             ),
             None
         );
+        assert_eq!(state().0, TurnState::Finished);
+    }
+
+    #[test]
+    fn agy_hooks_open_and_close_the_turn_and_inject_the_notice_once() {
+        use horizon_core::agent_work::TurnState;
+        use horizon_core::restart_drain::{NoticeStore, RestartNotice};
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = tempfile::tempdir().expect("fixture");
+        std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        let context = HookContext {
+            root: temp.path().to_path_buf(),
+            store: WorkStore::new(temp.path()),
+            panel: "panel".into(),
+            owner: "owner".into(),
+            kind: PanelKind::Agy,
+        };
+        context
+            .store
+            .register_owner("panel", PanelKind::Agy, "owner", None, temp.path())
+            .expect("register");
+        let transcript = temp.path().join("conversation.jsonl");
+        let run = |name: &str, conversation: &str, at: i64| {
+            let event = serde_json::json!({
+                "conversationId": conversation, "hookEventName": name, "cwd": temp.path(),
+                "transcriptPath": transcript, "invocationNum": 1, "terminationReason": "NO_TOOL_CALL",
+            });
+            context
+                .process(serde_json::to_vec(&event).expect("event").as_slice(), at)
+                .expect("hook succeeds")
+        };
+        let state = || {
+            let record = context.store.read_report("panel").expect("read").expect("record");
+            (record.ledger.state, record.ledger.prompt_id)
+        };
+
+        assert_eq!(run("SessionStart", "c1", 10), None);
+        assert_eq!(run("PreInvocation", "c1", 20), None);
+        assert_eq!(state(), (TurnState::Working, Some("agy-20".to_owned())));
+
+        let notice = RestartNotice::new(1_000, std::time::Duration::from_secs(120), None).expect("notice");
+        NoticeStore::new(temp.path()).write(&notice).expect("write notice");
+        assert_eq!(run("Stop", "c1", 1_000), None, "only a model call carries it");
+        assert_eq!(state().0, TurnState::Finished);
+        assert_eq!(run("PreInvocation", "subagent", 1_100), None, "another conversation");
+        assert_eq!(state().0, TurnState::Finished);
+        let delivered = run("PreInvocation", "c1", 1_200).expect("the next model call takes it");
+        assert_eq!(delivered.event, "PreInvocation");
+        assert!(delivered.context.starts_with("Horizon restarts in 2 min."));
+        assert_eq!(state(), (TurnState::Working, Some("agy-1200".to_owned())));
+        assert_eq!(run("PreInvocation", "c1", 1_300), None, "one time per conversation");
+        assert_eq!(
+            state(),
+            (TurnState::Working, Some("agy-1200".to_owned())),
+            "the same turn"
+        );
+        assert_eq!(run("Stop", "c1", 1_400), None);
         assert_eq!(state().0, TurnState::Finished);
     }
 }

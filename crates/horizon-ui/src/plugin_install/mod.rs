@@ -9,6 +9,7 @@ use horizon_core::{
     user_home_dir,
 };
 
+mod agy_hooks;
 mod agy_mcp;
 mod codex_hooks;
 mod codex_trust;
@@ -312,6 +313,7 @@ pub(crate) struct AgentPluginHostLease {
     skill_roots: Vec<SkillRootLease>,
     agy_mcp_owner: Option<std::fs::File>,
     codex_hooks: Option<codex_hooks::CodexHooksLease>,
+    agy_hooks: Option<agy_hooks::AgyHooksLease>,
 }
 
 impl AgentPluginHostLease {
@@ -346,6 +348,7 @@ impl AgentPluginHostLease {
             skill_roots: Vec::new(),
             agy_mcp_owner: None,
             codex_hooks: None,
+            agy_hooks: None,
         })
     }
 
@@ -478,6 +481,12 @@ impl AgentPluginHostLease {
             }
         };
         agy_mcp::bind_skills(&mut self.skill_roots, agy_root, &host_id, mcp_bound);
+        if cfg!(unix) {
+            match agy_hooks::bind(agy_root, &host_id) {
+                Ok(hooks) => self.agy_hooks = Some(hooks),
+                Err(error) => tracing::warn!(%error, "Agy work hooks unavailable; preserving existing hooks"),
+            }
+        }
     }
 
     fn bind_codex_hooks(&mut self, codex_home: &Path) {
@@ -505,6 +514,9 @@ impl Drop for AgentPluginHostLease {
         release_skill_roots(&mut self.skill_roots);
         let held = held_by_a_holder(&self.lock_path);
         if let Some(hooks) = self.codex_hooks.take() {
+            hooks.release(held);
+        }
+        if let Some(hooks) = self.agy_hooks.take() {
             hooks.release(held);
         }
         // A program of this Horizon that runs on in a holder reads this folder, so

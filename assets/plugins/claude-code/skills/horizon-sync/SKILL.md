@@ -224,8 +224,8 @@ Notes:
 
 - Prefer a planned restart of a running home:
   `horizon home restart --drain 3m --reason "<why>"`. The home writes a
-  notice, and each Claude Code, Pi and Codex agent panel of the home gets
-  this text one time, at its next tool call or prompt: `Horizon restarts in N min (<why>).
+  notice, and each Claude Code, Pi, Codex and Agy agent panel of the home
+  gets this text one time, at its next tool call, prompt or model call: `Horizon restarts in N min (<why>).
   Finish the current step, commit and push, do not start long jobs.` The home
   restarts when no agent panel works for 5 s, or when the drain time ends.
   It restarts in place: the process ID stays, so a `systemd --user` unit or a
@@ -257,6 +257,13 @@ Notes:
   hook groups and trust entries, the hooks do nothing outside a Horizon Codex
   panel, and the last Horizon that exits removes them. Do not edit the Horizon
   groups or their `[hooks.state]` entries by hand while Horizon runs.
+- An Agy panel gets the notice through the `horizon` hook set that Horizon
+  writes into the Agy user hooks file `~/.gemini/config/hooks.json` while it
+  runs, as a system message before the next model call. The set also reports
+  when Agy works, so the drain waits for it. Horizon changes only its own
+  `horizon` member of the file, the set does nothing outside a Horizon Agy
+  panel, and the last Horizon that exits removes it. Do not edit or remove the
+  `horizon` member by hand while Horizon runs.
 - If you are an agent and this notice arrives in your context, finish the
   current step, commit and push your work, and do not start a long job. Do not
   cancel the restart unless the person tells you to.
