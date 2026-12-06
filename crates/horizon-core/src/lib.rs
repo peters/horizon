@@ -46,6 +46,7 @@ mod view;
 mod window_close;
 pub mod window_wake;
 mod workspace;
+pub mod workspace_order;
 
 pub use agent_work::BlockedCause;
 pub use agents::{
@@ -117,11 +118,17 @@ pub use terminal::{
 pub use thread_list::{
     NOT_OPEN_PREVIEW_LIMIT, NotOpenThread, OpenPanelThread, OpenThreadInput, THREADS_CAPTION, ThreadFact, ThreadGroup,
     ThreadGroupKind, ThreadList, ThreadRow, ThreadTarget, ThreadWorkspace, ThreadWorkspaceFolder, agent_short_label,
-    agent_task_title, compact_state_duration, open_thread_inputs_from_board, workspace_folders_from_board,
-    workspace_initials,
+    agent_task_title, compact_state_duration, open_thread_inputs_from_board, panel_last_activity_millis,
+    panel_since_millis, workspace_folders_from_board, workspace_initials,
 };
 pub use transcript::PanelTranscript;
 pub use util::truncate_chars;
 pub use view::{CanvasViewState, DEFAULT_CANVAS_ZOOM, MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM, clamp_canvas_zoom};
 pub use window_close::{RunningPrograms, WindowCloseSetting};
 pub use workspace::{WORKSPACE_COLORS, Workspace, WorkspaceId};
+pub use workspace_order::{
+    ACTIVE_NOW_WINDOW_MILLIS, EARLIER_TODAY_WINDOW_MILLIS, OLDER_THRESHOLD_DAYS, OLDER_THRESHOLD_MILLIS,
+    SidebarWorkspaceOrder, WorkspaceActivityBucket, WorkspaceActivityGroup, WorkspaceActivityInput,
+    classify_workspace_group, folder_activity_by_workspace, format_workspace_relative_time,
+    group_workspaces_by_activity,
+};

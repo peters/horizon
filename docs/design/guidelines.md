@@ -808,6 +808,16 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   `THREADS` caption (Inter 10 at weight 620, 1.1 extra letter spacing, `FG_DIM`),
   a monospace count beside it, and right-aligned 22 x 22 vector icon controls
   (radius 7) for New workspace (`+`) and Fit active workspace (`Fit`).
+- In the `Workspaces` view, a 22 px `Order` row sits directly below the
+  `WORKSPACES` caption with a right-aligned toggle (`By last activity` default
+  or `Manual`, persisted in `settings.sqlite` under
+  `features.sidebar_workspace_order`). In `By last activity` mode, non-empty
+  groups appear in fixed order: `NEEDS YOU` (with the `Needs you` mark, oldest
+  wait first), `ACTIVE NOW` (under 1 hour), `EARLIER TODAY` (1 to 24 hours),
+  `THIS WEEK` (1 to under 8 days), and `OLDER` (8 days or more inactive, folded
+  by default behind a clickable disclosure chevron). Within each time group,
+  newest activity appears first. `Manual` mode hides the group headers and
+  preserves drag-and-drop board order.
 - In the `Threads` view, agent panels and resumable local sessions appear in
   non-empty groups in fixed order: `PINNED` (filled `FG_SOFT` dot), `NEEDS YOU`
   (`PALETTE_YELLOW` `!` mark), `READY FOR REVIEW` (`ACCENT` check mark),
@@ -840,14 +850,17 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   `blend(PANEL_BG_ALT, accent, 0.26)` or 0.42 for the active workspace, showing
   the first letters of the first two words in Inter weight 700.
 - The workspace name is Inter 13 at weight 620 (`FG` when active or showing an
-  agent attention badge, otherwise a 0.35 blend toward `FG_SOFT`). Beneath it
-  sits a factual second line. When any agent in the workspace is non-idle, the
-  second line shows each non-zero state count in order (`needs you`, `working`,
-  `done`) as an 8 px mark from the attention table beside its count number,
-  followed by the panel facts (`1 panel`, `N panels`, or `<machine> · N panels`
-  in Inter 11.5 secondary text) when there is room. When all counts are zero,
-  only the facts text appears (or empty so the name centers vertically) — never
-  scraped terminal screen text.
+  agent attention badge, otherwise a 0.35 blend toward `FG_SOFT`). When the
+  workspace has a recorded activity timestamp and room permits, its short
+  relative age (`<1m`, `3m`, `2h`, `5d`, in JetBrains Mono 10 `FG_DIM`,
+  refreshed at most once per minute) sits right-aligned on the first line.
+  Beneath it sits a factual second line. When any agent in the workspace is
+  non-idle, the second line shows each non-zero state count in order
+  (`needs you`, `working`, `done`) as an 8 px mark from the attention table
+  beside its count number, followed by the panel facts (`1 panel`, `N panels`,
+  or `<machine> · N panels` in Inter 11.5 secondary text) when there is room.
+  When all counts are zero, only the facts text appears (or empty so the name
+  centers vertically) — never scraped terminal screen text.
 - With **Accordion Sidebar** off, workspaces with panels start expanded unless
   the user folds them with the chevron. With **Accordion Sidebar** on, Horizon
   expands the active workspace automatically when the active workspace changes

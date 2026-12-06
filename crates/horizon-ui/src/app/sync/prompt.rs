@@ -331,11 +331,7 @@ impl HorizonApp {
             };
             let exited = remote.exited || panel.child_exited();
             let attention = if exited { Attention::Idle } else { remote.attention };
-            let since_millis = if remote.attention_updated_at_ms > 0 {
-                remote.attention_updated_at_ms
-            } else {
-                panel.last_output_at_millis().unwrap_or(panel.launched_at_millis)
-            };
+            let since_millis = horizon_core::panel_since_millis(panel, remote.attention_updated_at_ms);
             let title = agent_task_title(
                 panel.kind,
                 &panel.title,
@@ -359,11 +355,7 @@ impl HorizonApp {
                     is_focused: self.board.focused == Some(panel.id),
                     since_millis,
                     state_duration: String::new(),
-                    last_activity_millis: panel
-                        .last_output_at_millis()
-                        .unwrap_or(0)
-                        .max(since_millis)
-                        .max(panel.launched_at_millis),
+                    last_activity_millis: horizon_core::panel_last_activity_millis(panel, since_millis),
                 },
             });
         }

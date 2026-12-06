@@ -276,6 +276,7 @@ pub struct FeaturesConfig {
     pub organize_workspaces_on_session_load: bool,
     pub sidebar_accordion: bool,
     pub sidebar_view: SidebarView,
+    pub sidebar_workspace_order: crate::SidebarWorkspaceOrder,
     pub keep_agents_through_restart: bool,
     pub when_window_closes: crate::WindowCloseSetting,
     pub notifications: crate::notify::NotificationSetting,
@@ -289,6 +290,7 @@ impl Default for FeaturesConfig {
             organize_workspaces_on_session_load: true,
             sidebar_accordion: false,
             sidebar_view: SidebarView::default(),
+            sidebar_workspace_order: crate::SidebarWorkspaceOrder::default(),
             keep_agents_through_restart: false,
             when_window_closes: crate::WindowCloseSetting::default(),
             notifications: crate::notify::NotificationSetting::default(),
@@ -1550,6 +1552,24 @@ presets:
         let yaml = threads_cfg.to_yaml().expect("config should serialize");
         let reloaded = Config::from_yaml(&yaml).expect("serialized config should parse");
         assert_eq!(reloaded.features.sidebar_view, super::SidebarView::Threads);
+    }
+
+    #[test]
+    fn sidebar_workspace_order_defaults_to_by_last_activity_and_round_trips_manual() {
+        let default_cfg = Config::from_yaml("features: {}\n").expect("empty features should parse");
+        assert_eq!(
+            default_cfg.features.sidebar_workspace_order,
+            crate::SidebarWorkspaceOrder::ByLastActivity
+        );
+
+        let mut manual_cfg = Config::default();
+        manual_cfg.features.sidebar_workspace_order = crate::SidebarWorkspaceOrder::Manual;
+        let yaml = manual_cfg.to_yaml().expect("config should serialize");
+        let reloaded = Config::from_yaml(&yaml).expect("serialized config should parse");
+        assert_eq!(
+            reloaded.features.sidebar_workspace_order,
+            crate::SidebarWorkspaceOrder::Manual
+        );
     }
 
     #[test]

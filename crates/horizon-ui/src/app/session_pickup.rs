@@ -276,9 +276,12 @@ impl HorizonApp {
     /// Applies any finished worker read of the local agent session stores, and
     /// starts a queued follow-up read when the board changed mid-scan.
     pub(in crate::app) fn poll_session_pickup(&mut self, ctx: &Context) -> bool {
-        let threads_visible =
-            self.sidebar_visible && self.template_config.features.sidebar_view == horizon_core::SidebarView::Threads;
-        if !self.session_pickup.asked && (self.welcome_page_visible() || threads_visible) {
+        let sidebar_needs_pickup = self.sidebar_visible
+            && (self.template_config.features.sidebar_view == horizon_core::SidebarView::Threads
+                || (self.template_config.features.sidebar_view == horizon_core::SidebarView::Workspaces
+                    && self.template_config.features.sidebar_workspace_order
+                        == horizon_core::SidebarWorkspaceOrder::ByLastActivity));
+        if !self.session_pickup.asked && (self.welcome_page_visible() || sidebar_needs_pickup) {
             self.session_pickup.asked = true;
             let _ = self.request_session_pickup(ctx);
         }

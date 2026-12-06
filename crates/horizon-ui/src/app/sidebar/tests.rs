@@ -692,6 +692,8 @@ fn an_empty_workspace_is_removed_from_its_row_and_the_last_one_stays() {
 fn scrolled_sidebar_culls_offscreen_row_painting_and_skips_folded_titles() {
     let (_temp, mut app) = crate::app::test_support::test_app();
     app.template_config.features.sidebar_accordion = true;
+    // This test is about culling: keep the rows in board order, not newest first.
+    app.template_config.features.sidebar_workspace_order = horizon_core::SidebarWorkspaceOrder::Manual;
     let mut first_ws = None;
     for idx in 0..26 {
         let ws = app.board.create_workspace(&format!("Workspace {idx:02}"));

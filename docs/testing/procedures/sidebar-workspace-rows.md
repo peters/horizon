@@ -13,10 +13,12 @@ owner: peters
 ## 1. Purpose
 
 This procedure makes sure that the sidebar keeps a fixed 210 px width with a
-tracked `WORKSPACES` caption, workspace count, and vector icon controls (`+`
-and `Fit`). It also makes sure that each workspace row displays a tile with
-initials, a left-edge active bar, a factual second line, and a fold chevron
-that expands or folds panel rows in flat and **Accordion Sidebar** modes.
+tracked `WORKSPACES` caption, workspace count, vector icon controls (`+` and
+`Fit`), and the workspace order toggle (`By last activity` or `Manual`). It
+also makes sure that the sidebar groups workspaces by attention and last
+activity, folds `OLDER` by default, and displays each workspace row with a tile,
+a left-edge active bar, a short relative time, a factual second line, and a fold
+chevron in flat and **Accordion Sidebar** modes.
 
 ## 2. Applicability
 
@@ -162,6 +164,51 @@ that expands or folds panel rows in flat and **Accordion Sidebar** modes.
    `Show panels` or `Hide panels`. Panel rows report their kind and label, and
    panel close buttons report `Close panel`.
 
+### 6.8 ORDER AND GROUPS: Activity sort, Older fold, and Manual toggle
+
+1. Open a synthetic board with eight or more workspaces across different activity
+   times, including one workspace with a `Needs you` agent and one workspace
+   with no activity for eight days or more.
+
+   Result: The sidebar header shows `Order` with `By last activity` selected by
+   default. Non-empty groups appear in the sequence `NEEDS YOU`, `ACTIVE NOW`,
+   `EARLIER TODAY`, `THIS WEEK`, and `OLDER`.
+
+2. Examine the workspaces in `NEEDS YOU` and the time groups.
+
+   Result: `NEEDS YOU` puts the longest wait first. Each time group puts the
+   newest activity first. Each workspace row with activity shows a short
+   relative time (for example `<1m`, `3m`, `2h`, or `5d`) at the right edge of
+   its first line.
+
+3. Examine the `OLDER` group header.
+
+   Result: `OLDER` shows its workspace count and a `>` chevron. Its workspace
+   rows stay hidden while folded.
+
+4. Click the `OLDER` group header.
+
+   Result: The chevron turns to `v` and the workspaces inactive for eight days
+   or more appear beneath `OLDER`.
+
+5. Click the `OLDER` group header again.
+
+   Result: The chevron turns to `>` and the `OLDER` workspaces fold again.
+
+6. Click `By last activity` in the sidebar header.
+
+   Result: The control changes to `Manual`, the activity group headers hide,
+   and workspaces appear in manual board order with drag reorder enabled.
+
+7. Restart the candidate with the same settings store.
+
+   Result: The sidebar opens in `Manual` order.
+
+8. Click `Manual` in the sidebar header.
+
+   Result: The control changes back to `By last activity` and restores the
+   grouped activity order.
+
 ## 7. Pass criteria
 
 - 6.1 keeps the sidebar fixed at 210 px with `WORKSPACES`, count, `+`, and
@@ -178,6 +225,10 @@ that expands or folds panel rows in flat and **Accordion Sidebar** modes.
 - 6.6 displays `NEW WINDOW` cleanly and shows elided names on hover.
 - 6.7 gives caption controls, workspace rows, fold chevrons, and panel rows
   accurate spoken names.
+- 6.8 sorts workspaces by attention and last activity by default, folds `OLDER`
+  (8 days or more inactive) until clicked, shows short relative times, toggles
+  to `Manual` drag order and back, and persists the sort choice in
+  `settings.sqlite`.
 
 ## 8. Cleanup
 
