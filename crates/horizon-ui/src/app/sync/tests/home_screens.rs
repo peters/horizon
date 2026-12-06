@@ -218,6 +218,7 @@ fn h2_h3_make_home_role_switch_pairing_redemption_revoke_and_stop_home_e2e() {
         tailnet_ips: Some(vec![tail_ip]),
         device_name: Some("cloud-node".into()),
         dns_name: Some("cloud-node.example.ts.net.".into()),
+        ..HomeStartOverrides::default()
     };
     let ws_id = app.board.create_workspace_at("Main", [0.0, 0.0]);
     add_local_terminal(
@@ -518,6 +519,7 @@ fn tailscale_off_home_renders_amber_banner() {
         tailnet_ips: Some(Vec::new()),
         device_name: Some("cloud-node".into()),
         dns_name: None,
+        ..HomeStartOverrides::default()
     };
 
     let _ = click_label(&ctx, &mut app, "Make this the home");
@@ -548,6 +550,7 @@ fn stale_home_start_and_refresh_events_clear_inflight_flags_and_stop_stale_servi
         tailnet_ips: Some(vec![simulated_tailnet_ip()]),
         device_name: Some("cloud-node".into()),
         dns_name: None,
+        ..HomeStartOverrides::default()
     };
 
     // Simulate an in-flight start whose generation is superseded before its event arrives.
@@ -605,6 +608,7 @@ fn contended_home_mutex_offloads_board_action_completion_without_blocking_ui() {
         tailnet_ips: Some(vec![tail_ip]),
         device_name: Some("cloud-node".into()),
         dns_name: Some("cloud-node.example.ts.net.".into()),
+        ..HomeStartOverrides::default()
     };
     let ws_id = app.board.create_workspace_at("Main", [0.0, 0.0]);
     add_local_terminal(
@@ -670,6 +674,7 @@ fn pairing_qr_caches_texture_renders_at_least_180px_and_drops_when_code_clears()
         tailnet_ips: Some(vec![tail_ip]),
         device_name: Some("home.example".into()),
         dns_name: Some("home.example.".into()),
+        ..HomeStartOverrides::default()
     };
 
     let _ = click_label(&ctx, &mut app, "Make this the home");

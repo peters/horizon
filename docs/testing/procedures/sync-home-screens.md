@@ -21,8 +21,13 @@ relaunch persistence.
 ## 2. Applicability
 
 - Candidate: a Horizon build that changes `crates/horizon-core/src/sync/pairing_qr.rs`,
+  `crates/horizon-core/src/sync/home.rs`,
+  `crates/horizon-core/src/sync/home/tailnet.rs`,
+  `crates/horizon-core/src/sync/home/tailnet/process.rs`,
+  `crates/horizon-core/src/sync/home/tailnet/recovery.rs`,
   `crates/horizon-ui/src/app/sync/home_ctrl.rs`,
   `crates/horizon-ui/src/app/sync/home_ctrl/state.rs`,
+  `crates/horizon-ui/src/app/sync/home_ctrl/worker.rs`,
   `crates/horizon-ui/src/app/sync/ui/popover/choose_role.rs`,
   `crates/horizon-ui/src/app/sync/ui/popover/home.rs`,
   `crates/horizon-ui/src/app/sync/ui/popover/home/devices.rs`,
@@ -195,6 +200,14 @@ relaunch persistence.
    - Stale-generation events clear in-flight flags, active Home mode hides
      **← Back** and disables separate-hub actions, and contended board-action
      completion offloads without UI stalls.
+   - `horizon-core` classifies Tailscale as `Ready`, `Missing`, `Stopped`,
+     `SignedOut`, or `LoopbackOnly`, validates `AuthURL` values to `https://`
+     within bounds, and returns bounded non-shell recovery outcomes.
+   - Repeated `open_or_start_local_home` keeps the same home service and valid
+     pairing code; starting a local home from away mode preserves saved homes
+     and rolls back on failure; background Tailscale probes rebind to a newly
+     available tailnet address without a Horizon restart and avoid loops when
+     the same unbindable IP repeats until an explicit retry runs.
 
 ## 7. Pass criteria
 

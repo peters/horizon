@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 pub use self::tailnet::{
-    HomeTailnetDiscovery, HomeTailnetState, MAX_TAILSCALE_STATUS_BYTES, TAILSCALE_STATUS_TIMEOUT,
-    discover_home_tailnet, parse_home_tailnet_status, resolve_home_listen_addrs,
+    HomeTailnetDiscovery, HomeTailnetState, HomeTailscaleStatus, MAX_TAILSCALE_STATUS_BYTES, TAILSCALE_STATUS_TIMEOUT,
+    TailscaleRecoveryAction, TailscaleRecoveryOutcome, discover_home_tailnet, extract_tailscale_auth_url,
+    parse_home_tailnet_status, resolve_home_listen_addrs, run_tailscale_recovery, sanitize_tailscale_auth_url,
 };
 use self::tailnet::{non_empty_trimmed, trim_dns_name};
 use horizon_hub::{DEFAULT_FLUSH_INTERVAL_MS, HubConfig, HubError, HubHandle, start_hub, unix_now_ms};
@@ -74,6 +75,7 @@ pub struct SyncHomeConfig {
     pub color_idx: u32,
     pub port: u16,
     pub tailnet_ips: Option<Vec<IpAddr>>,
+    pub tailscale_status_override: Option<HomeTailscaleStatus>,
     pub tailnet_device_name: Option<String>,
     pub tailnet_dns_name: Option<String>,
     pub retention: SyncRetentionPolicy,
@@ -98,6 +100,7 @@ impl SyncHomeConfig {
             color_idx: 0,
             port: DEFAULT_HUB_PORT,
             tailnet_ips: None,
+            tailscale_status_override: None,
             tailnet_device_name: None,
             tailnet_dns_name: None,
             retention: SyncRetentionPolicy::default(),
@@ -135,6 +138,12 @@ impl SyncHomeConfig {
     #[must_use]
     pub fn with_tailnet_ips(mut self, ips: Vec<IpAddr>) -> Self {
         self.tailnet_ips = Some(ips);
+        self
+    }
+
+    #[must_use]
+    pub fn with_tailscale_status_override(mut self, status: HomeTailscaleStatus) -> Self {
+        self.tailscale_status_override = Some(status);
         self
     }
 
@@ -308,6 +317,11 @@ impl SyncHomeService {
     }
 
     #[must_use]
+    pub fn tailnet_reachable(&self) -> bool {
+        !self.stopped && self.tailnet.tailscale_status.is_ready() && self.tailnet_ws_url().is_some()
+    }
+
+    #[must_use]
     pub fn db_path(&self) -> &Path {
         &self.db_path
     }
@@ -420,7 +434,7 @@ fn start_home_hub(
     if let Some(explicit_ips) = &cfg.tailnet_ips {
         let req_addrs = resolve_home_listen_addrs(cfg.port, explicit_ips)?;
         let hub = start_hub(&build_hub_config(cfg, db_path, home_name, req_addrs))?;
-        let state = build_tailnet_state(cfg, home_name, true, None, None, hub.local_addrs());
+        let state = build_tailnet_state(cfg, home_name, None, None, None, hub.local_addrs());
         return Ok((hub, state));
     }
     let disc = discover_home_tailnet();
@@ -446,7 +460,7 @@ fn start_home_hub(
     let state = build_tailnet_state(
         cfg,
         home_name,
-        disc.tailscale_online,
+        Some(disc.tailscale_status),
         Some(disc.device_name.as_str()),
         disc.dns_name,
         hub.local_addrs(),
@@ -457,13 +471,26 @@ fn start_home_hub(
 fn build_tailnet_state(
     cfg: &SyncHomeConfig,
     fallback_name: &str,
-    online_hint: bool,
+    disc_status: Option<HomeTailscaleStatus>,
     disc_name: Option<&str>,
     disc_dns: Option<String>,
     bound_addrs: &[SocketAddr],
 ) -> HomeTailnetState {
     let listen_addrs = bound_addrs.to_vec();
     let tailnet_ips: Vec<IpAddr> = listen_addrs.iter().skip(1).map(SocketAddr::ip).collect();
+    let tailscale_status = if let Some(override_status) = &cfg.tailscale_status_override {
+        override_status.clone()
+    } else if let Some(status) = disc_status {
+        if status.is_ready() && tailnet_ips.is_empty() {
+            HomeTailscaleStatus::LoopbackOnly
+        } else {
+            status
+        }
+    } else if tailnet_ips.is_empty() {
+        HomeTailscaleStatus::LoopbackOnly
+    } else {
+        HomeTailscaleStatus::Ready
+    };
     let device_name = cfg
         .tailnet_device_name
         .as_deref()
@@ -472,7 +499,8 @@ fn build_tailnet_state(
         .unwrap_or_else(|| fallback_name.to_string());
     let dns_name = cfg.tailnet_dns_name.as_deref().and_then(trim_dns_name).or(disc_dns);
     HomeTailnetState {
-        tailscale_online: online_hint && !tailnet_ips.is_empty(),
+        tailscale_online: tailscale_status.is_ready() && !tailnet_ips.is_empty(),
+        tailscale_status,
         device_name,
         dns_name,
         tailnet_ips,
@@ -514,9 +542,15 @@ fn map_core_token_err(err: CoreError) -> SyncError {
 
 #[cfg(test)]
 mod tests {
-    use super::HomePairingCode;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use std::path::PathBuf;
+    use std::time::Duration;
+
     use horizon_sync_protocol::DeviceRole;
+    use tempfile::tempdir;
     use zeroize::Zeroizing;
+
+    use super::{HomePairingCode, HomeTailscaleStatus, SyncHomeConfig, SyncHomeService, build_tailnet_state};
 
     #[test]
     fn home_pairing_code_debug_redacts_secret() {
@@ -529,5 +563,81 @@ mod tests {
         let dbg = format!("{code:?}");
         assert!(dbg.contains("[REDACTED]"));
         assert!(!dbg.contains("super_secret_pairing_code_value"));
+    }
+
+    #[test]
+    fn build_tailnet_state_respects_overrides_and_loopback_downgrade() {
+        let loopback = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8787);
+        let tailnet = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(100, 106, 71, 89)), 8787);
+        let base_cfg = SyncHomeConfig::new(PathBuf::from("/tmp/horizon-test"), "node-1", "Home");
+
+        let explicit_ready = build_tailnet_state(&base_cfg, "Home", None, None, None, &[loopback, tailnet]);
+        assert_eq!(explicit_ready.tailscale_status, HomeTailscaleStatus::Ready);
+        assert!(explicit_ready.tailscale_online);
+
+        let explicit_loopback = build_tailnet_state(&base_cfg, "Home", None, None, None, &[loopback]);
+        assert_eq!(explicit_loopback.tailscale_status, HomeTailscaleStatus::LoopbackOnly);
+        assert!(!explicit_loopback.tailscale_online);
+
+        let override_cfg = base_cfg
+            .clone()
+            .with_tailscale_status_override(HomeTailscaleStatus::SignedOut {
+                auth_url: Some("https://login.tailscale.com/a/test".into()),
+            });
+        let overridden = build_tailnet_state(&override_cfg, "Home", None, None, None, &[loopback, tailnet]);
+        assert_eq!(
+            overridden.tailscale_status,
+            HomeTailscaleStatus::SignedOut {
+                auth_url: Some("https://login.tailscale.com/a/test".into()),
+            }
+        );
+        assert!(!overridden.tailscale_online);
+
+        let downgraded = build_tailnet_state(
+            &base_cfg,
+            "Home",
+            Some(HomeTailscaleStatus::Ready),
+            Some("studio"),
+            None,
+            &[loopback],
+        );
+        assert_eq!(downgraded.tailscale_status, HomeTailscaleStatus::LoopbackOnly);
+        assert!(!downgraded.tailscale_online);
+
+        let preserved_missing = build_tailnet_state(
+            &base_cfg,
+            "Home",
+            Some(HomeTailscaleStatus::Missing),
+            None,
+            None,
+            &[loopback],
+        );
+        assert_eq!(preserved_missing.tailscale_status, HomeTailscaleStatus::Missing);
+        assert!(!preserved_missing.tailscale_online);
+    }
+
+    #[test]
+    fn home_service_tailnet_reachable_tracks_status_and_lifecycle() {
+        let dir = tempdir().expect("tempdir");
+        let cfg = SyncHomeConfig::new(dir.path().to_path_buf(), "node-loop", "Loop Home")
+            .with_port(0)
+            .with_tailnet_ips(Vec::new());
+        let mut svc = SyncHomeService::start(cfg).expect("start loopback home");
+        assert_eq!(svc.tailnet_state().tailscale_status, HomeTailscaleStatus::LoopbackOnly);
+        assert!(!svc.tailnet_reachable());
+        svc.stop(Duration::from_millis(200));
+
+        #[cfg(target_os = "linux")]
+        {
+            let dir_ready = tempdir().expect("tempdir ready");
+            let ready_cfg = SyncHomeConfig::new(dir_ready.path().to_path_buf(), "node-ready", "Ready Home")
+                .with_port(0)
+                .with_tailnet_ips(vec![IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2))]);
+            let mut ready_svc = SyncHomeService::start(ready_cfg).expect("start ready home");
+            assert_eq!(ready_svc.tailnet_state().tailscale_status, HomeTailscaleStatus::Ready);
+            assert!(ready_svc.tailnet_reachable());
+            ready_svc.stop(Duration::from_millis(200));
+            assert!(!ready_svc.tailnet_reachable());
+        }
     }
 }

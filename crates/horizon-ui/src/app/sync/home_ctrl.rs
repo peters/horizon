@@ -1,152 +1,39 @@
-//! Off-UI-thread Home service worker execution and `SyncController` / `HorizonApp` dispatch (`W10`).
+//! `SyncController` / `HorizonApp` Home mode orchestration, Tailscale probe/recovery dispatch, and polling (`W10`).
 
 mod state;
+mod worker;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::Context;
-use horizon_core::sync::{SyncDeviceRole, SyncHomeConfig, SyncHomeService, SyncInputOutcome};
+use horizon_core::sync::{
+    HomeTailnetDiscovery, SyncDeviceRole, SyncHomeService, SyncInputOutcome, TailscaleRecoveryAction,
+    TailscaleRecoveryOutcome,
+};
 use horizon_core::{Config, SyncConfig, SyncMode};
 
+#[cfg(test)]
+pub(in crate::app::sync) use self::state::HomeStartOverrides;
 pub(in crate::app::sync) use self::state::{
-    ActiveHomeCode, HomeStartOverrides, HomeStartedPayload, HomeUiState, HomeWorkerEvent, HomeWorkerOp,
+    ActiveHomeCode, HomeStartedPayload, HomeUiState, HomeWorkerEvent, HomeWorkerOp, PreviousAwayBoardSnapshot,
     display_home_address, format_home_device_last_seen,
 };
 use self::state::{
     FLAG_AUTO_STARTED, FLAG_CONFIRM_STOP, FLAG_CREATING_CODE, FLAG_PENDING_OUTPUT, FLAG_REFRESHING,
     FLAG_SERVICE_ONLINE, FLAG_SHOW_ADD, FLAG_STARTING,
 };
+pub(super) use self::worker::{execute_home_worker_op, stop_home_arc};
 use super::ui::{SyncDraft, SyncPopoverView};
-use super::{CtrlOp, POLL_STEP, RECONN_MAX, RECONN_MIN, SyncController, stop_old_pair};
+use super::{CtrlOp, SyncController, stop_old_pair};
 use crate::app::HorizonApp;
 use crate::home_cli::format::HomeStatusView;
 
 const POPOVER_REFRESH_INTERVAL: Duration = Duration::from_millis(700);
 const BACKGROUND_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
-const HOME_STOP_TIMEOUT: Duration = Duration::from_millis(800);
-
-pub(super) fn stop_home_arc(service: Option<Arc<Mutex<SyncHomeService>>>) {
-    if let Some(svc) = service {
-        svc.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .stop(HOME_STOP_TIMEOUT);
-    }
-}
-
-pub(super) fn execute_home_worker_op(op: HomeWorkerOp) -> Option<HomeWorkerEvent> {
-    match op {
-        HomeWorkerOp::Start {
-            generation,
-            old_pair,
-            old_home,
-            root,
-            cfg,
-            explicit_setup,
-            overrides,
-        } => {
-            stop_old_pair(old_pair);
-            stop_home_arc(old_home);
-            let result = start_home_on_worker(&root, &cfg, explicit_setup, &overrides);
-            Some(HomeWorkerEvent::Started { generation, result })
-        }
-        HomeWorkerOp::CreateCode {
-            generation,
-            service,
-            role,
-        } => {
-            let result = create_code_on_worker(&service, role);
-            Some(HomeWorkerEvent::CodeCreated { generation, result })
-        }
-        HomeWorkerOp::Refresh { generation, service } => {
-            let result = {
-                let guard = service.lock().unwrap_or_else(PoisonError::into_inner);
-                HomeStatusView::from_service(&guard)
-            };
-            Some(HomeWorkerEvent::Refreshed { generation, result })
-        }
-        HomeWorkerOp::Revoke {
-            generation,
-            service,
-            device_id,
-        } => {
-            let result = {
-                let guard = service.lock().unwrap_or_else(PoisonError::into_inner);
-                guard
-                    .revoke(&device_id)
-                    .map_err(|e| e.to_string())
-                    .and_then(|_| HomeStatusView::from_service(&guard))
-            };
-            Some(HomeWorkerEvent::Revoked {
-                generation,
-                device_id,
-                result,
-            })
-        }
-        HomeWorkerOp::Stop { service } => {
-            stop_home_arc(Some(service));
-            None
-        }
-        HomeWorkerOp::CompleteBoardAction {
-            service,
-            device_id,
-            input_seq,
-            outcome,
-            detail,
-        } => {
-            service
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .complete_board_action(&device_id, input_seq, outcome, &detail);
-            None
-        }
-    }
-}
-
-fn start_home_on_worker(
-    root: &Path,
-    cfg: &Config,
-    explicit_setup: bool,
-    overrides: &HomeStartOverrides,
-) -> Result<HomeStartedPayload, String> {
-    SyncConfig::warm_machine_id_cache();
-    let (node_id, _did, display_name) = cfg.sync.effective_identity();
-    let mut home_cfg = SyncHomeConfig::new(root.to_path_buf(), node_id, display_name)
-        .with_port(overrides.port)
-        .with_allow_panel_file_fetch(cfg.sync.allow_panel_file_fetch)
-        .with_agent_models(true);
-    (home_cfg.poll_interval, home_cfg.reconnect_min, home_cfg.reconnect_max) = (POLL_STEP, RECONN_MIN, RECONN_MAX);
-    if let Some(ips) = &overrides.tailnet_ips {
-        home_cfg = home_cfg.with_tailnet_ips(ips.clone());
-    }
-    if let Some(dev_name) = &overrides.device_name {
-        home_cfg = home_cfg.with_tailnet_metadata(dev_name.clone(), overrides.dns_name.clone());
-    } else if overrides.dns_name.is_some() {
-        home_cfg.tailnet_dns_name.clone_from(&overrides.dns_name);
-    }
-    let service = SyncHomeService::start(home_cfg).map_err(|e| e.to_string())?;
-    let status = HomeStatusView::from_service(&service)?;
-    let initial_code = if explicit_setup || status.devices.is_empty() {
-        let issued = service.create_code(SyncDeviceRole::Full).map_err(|e| e.to_string())?;
-        Some(ActiveHomeCode::from_issued(&status, issued, &status.devices))
-    } else {
-        None
-    };
-    Ok((Arc::new(Mutex::new(service)), status, initial_code))
-}
-
-fn create_code_on_worker(
-    service: &Arc<Mutex<SyncHomeService>>,
-    role: SyncDeviceRole,
-) -> Result<(HomeStatusView, ActiveHomeCode), String> {
-    let guard = service.lock().unwrap_or_else(PoisonError::into_inner);
-    let baseline = guard.devices().map_err(|e| e.to_string())?;
-    let issued = guard.create_code(role).map_err(|e| e.to_string())?;
-    let status = HomeStatusView::from_service(&guard)?;
-    let code = ActiveHomeCode::from_issued(&status, issued, &baseline);
-    Ok((status, code))
-}
+const POPOVER_TAILSCALE_PROBE_INTERVAL: Duration = Duration::from_millis(2_500);
+const BACKGROUND_TAILSCALE_PROBE_INTERVAL: Duration = Duration::from_secs(6);
 
 impl SyncController {
     #[must_use]
@@ -156,61 +43,8 @@ impl SyncController {
 
     pub(super) fn handle_home_event(&mut self, event: HomeWorkerEvent) {
         match event {
-            HomeWorkerEvent::Started { generation, result } => {
-                if self.home.start_gen.is_none_or(|g| g == generation) {
-                    self.home.start_gen = None;
-                    self.home.set(FLAG_STARTING, false);
-                }
-                if generation != self.cfg_gen.2 {
-                    if let Ok((svc, _, _)) = result {
-                        let _ = self.send_op(None, CtrlOp::Home(HomeWorkerOp::Stop { service: svc }));
-                    }
-                    return;
-                }
-                self.home.set(FLAG_STARTING, false);
-                self.home.set(FLAG_CREATING_CODE, false);
-                match result {
-                    Ok((service, status, code)) => {
-                        self.status_error = None;
-                        self.home.set(FLAG_SERVICE_ONLINE, true);
-                        self.home.last_service_error = None;
-                        self.home.set(FLAG_SHOW_ADD, code.is_some());
-                        self.home.set_active_code(code);
-                        self.home.snapshot = Some(status);
-                        self.home.last_refresh = Some(Instant::now());
-                        self.cursors.1 = None;
-                        self.home_service = Some(service);
-                    }
-                    Err(err) => {
-                        self.home.set(FLAG_SERVICE_ONLINE, false);
-                        self.status_error = Some(err);
-                    }
-                }
-            }
-            HomeWorkerEvent::CodeCreated { generation, result } => {
-                if self.home.code_gen.is_none_or(|g| g == generation) {
-                    self.home.code_gen = None;
-                    self.home.set(FLAG_CREATING_CODE, false);
-                }
-                if generation == self.cfg_gen.2 {
-                    self.home.set(FLAG_CREATING_CODE, false);
-                    match result {
-                        Ok((status, code)) => {
-                            self.status_error = None;
-                            self.home.selected_role = code.role;
-                            self.home.set_active_code(Some(code));
-                            self.home.copied_until = None;
-                            self.home.set(FLAG_SHOW_ADD, true);
-                            self.home.snapshot = Some(status);
-                            self.home.last_refresh = Some(Instant::now());
-                        }
-                        Err(err) => {
-                            self.status_error = Some(err);
-                            self.home.sync_selected_role_to_active_code();
-                        }
-                    }
-                }
-            }
+            HomeWorkerEvent::Started { generation, result } => self.handle_home_started(generation, result),
+            HomeWorkerEvent::CodeCreated { generation, result } => self.handle_home_code_created(generation, result),
             HomeWorkerEvent::Refreshed { generation, result } => {
                 if self.home.refresh_gen.is_none_or(|g| g == generation) {
                     self.home.refresh_gen = None;
@@ -219,7 +53,7 @@ impl SyncController {
                 if generation == self.cfg_gen.2 {
                     self.home.set(FLAG_REFRESHING, false);
                     if let Ok(status) = result {
-                        self.home.apply_snapshot(status);
+                        self.home.apply_snapshot(*status);
                     }
                 }
             }
@@ -233,7 +67,7 @@ impl SyncController {
                     match result {
                         Ok(status) => {
                             self.status_error = None;
-                            self.home.apply_snapshot(status);
+                            self.home.apply_snapshot(*status);
                         }
                         Err(err) => {
                             self.status_error = Some(err);
@@ -242,6 +76,114 @@ impl SyncController {
                     }
                 }
             }
+            HomeWorkerEvent::TailscaleProbed { generation, discovery } => {
+                self.handle_tailscale_probed(generation, discovery);
+            }
+            HomeWorkerEvent::TailscaleRecovered { generation, outcome } => {
+                self.handle_tailscale_recovered(generation, outcome);
+            }
+        }
+    }
+
+    fn handle_home_started(&mut self, generation: u64, result: Result<Box<HomeStartedPayload>, String>) {
+        if self.home.start_gen.is_none_or(|g| g == generation) {
+            self.home.start_gen = None;
+            self.home.set(FLAG_STARTING, false);
+        }
+        if generation != self.cfg_gen.2 {
+            if let Ok(payload) = result {
+                let (svc, _, _) = *payload;
+                let _ = self.send_op(None, CtrlOp::Home(HomeWorkerOp::Stop { service: svc }));
+            }
+            return;
+        }
+        self.home.set(FLAG_STARTING, false);
+        self.home.set(FLAG_CREATING_CODE, false);
+        match result {
+            Ok(payload) => {
+                let (service, status, code) = *payload;
+                self.status_error = None;
+                self.home.set(FLAG_SERVICE_ONLINE, true);
+                self.home.last_service_error = None;
+                self.home.prev_away_config = None;
+                self.home.pending_away_rollback = false;
+                self.home.probed_tailscale_status = None;
+                self.home.pending_tailnet_rebind = false;
+                if status.tailnet_reachable {
+                    self.home.last_rebind_ips = None;
+                    self.home.tailscale_manual_hint = None;
+                    self.home.tailscale_pending_open_url = None;
+                }
+                self.home.set(FLAG_SHOW_ADD, code.is_some());
+                self.home.set_active_code(code);
+                self.home.snapshot = Some(status);
+                let now = Instant::now();
+                self.home.last_refresh = Some(now);
+                self.home.tailscale_last_probe = Some(now);
+                self.cursors.1 = None;
+                self.home_service = Some(service);
+            }
+            Err(err) => {
+                self.home.set(FLAG_SERVICE_ONLINE, false);
+                self.status_error = Some(err);
+                if self.home.prev_away_config.is_some() && self.home_service.is_none() {
+                    self.home.pending_away_rollback = true;
+                }
+            }
+        }
+    }
+
+    fn handle_home_code_created(
+        &mut self,
+        generation: u64,
+        result: Result<Box<(HomeStatusView, ActiveHomeCode)>, String>,
+    ) {
+        if self.home.code_gen.is_none_or(|g| g == generation) {
+            self.home.code_gen = None;
+            self.home.set(FLAG_CREATING_CODE, false);
+        }
+        if generation != self.cfg_gen.2 {
+            return;
+        }
+        self.home.set(FLAG_CREATING_CODE, false);
+        match result {
+            Ok(payload) => {
+                let (mut status, code) = *payload;
+                self.status_error = None;
+                self.home.preserve_probed_status(&mut status);
+                self.home.selected_role = code.role;
+                self.home.set_active_code(Some(code));
+                self.home.copied_until = None;
+                self.home.set(FLAG_SHOW_ADD, true);
+                self.home.snapshot = Some(status);
+                self.home.last_refresh = Some(Instant::now());
+            }
+            Err(err) => {
+                self.status_error = Some(err);
+                self.home.sync_selected_role_to_active_code();
+            }
+        }
+    }
+
+    fn handle_tailscale_probed(&mut self, generation: u64, discovery: HomeTailnetDiscovery) {
+        if self.home.probe_gen.is_none_or(|g| g == generation) {
+            self.home.probe_gen = None;
+            self.home.tailscale_probing = false;
+        }
+        if generation == self.cfg_gen.2 {
+            self.home.tailscale_probing = false;
+            self.home.apply_tailscale_probe(discovery);
+        }
+    }
+
+    fn handle_tailscale_recovered(&mut self, generation: u64, outcome: TailscaleRecoveryOutcome) {
+        if self.home.recover_gen.is_none_or(|g| g == generation) {
+            self.home.recover_gen = None;
+            self.home.tailscale_recovering = false;
+        }
+        if generation == self.cfg_gen.2 {
+            self.home.tailscale_recovering = false;
+            self.home.apply_tailscale_recovery(outcome);
         }
     }
 
@@ -338,6 +280,38 @@ impl SyncController {
             self.home.revoking_ids.insert(device_id);
         }
     }
+
+    pub(in crate::app::sync) fn dispatch_probe_tailscale(&mut self, ctx: &Context) {
+        if self.home.tailscale_probing || self.home.is_starting() {
+            return;
+        }
+        let generation = self.cfg_gen.2;
+        self.home.probe_gen = Some(generation);
+        self.home.tailscale_probing = true;
+        self.home.tailscale_last_probe = Some(Instant::now());
+        let notify = self.flags[3].then_some(ctx);
+        if !self.send_op(notify, CtrlOp::Home(HomeWorkerOp::ProbeTailscale { generation })) {
+            self.home.probe_gen = None;
+            self.home.tailscale_probing = false;
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(in crate::app::sync) fn dispatch_recover_tailscale(&mut self, action: TailscaleRecoveryAction, ctx: &Context) {
+        if self.home.tailscale_recovering {
+            return;
+        }
+        let generation = self.cfg_gen.2;
+        self.home.recover_gen = Some(generation);
+        self.home.tailscale_recovering = true;
+        self.home.tailscale_manual_hint = None;
+        self.home.tailscale_pending_open_url = None;
+        let op = HomeWorkerOp::RecoverTailscale { generation, action };
+        if !self.send_op(Some(ctx), CtrlOp::Home(op)) {
+            self.home.recover_gen = None;
+            self.home.tailscale_recovering = false;
+        }
+    }
 }
 
 impl HorizonApp {
@@ -351,7 +325,34 @@ impl HorizonApp {
         self.sync.home_service = Some(service);
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn open_or_start_local_home(&mut self, ctx: &Context) {
+        self.sync.flags[3] = true;
+        if self.sync.is_home_mode_active(&self.template_config) {
+            self.sync.draft.popover_view = SyncPopoverView::Home;
+            return;
+        }
+        self.capture_previous_away_snapshot();
+        self.start_guided_home_mode(ctx);
+    }
+
+    fn capture_previous_away_snapshot(&mut self) {
+        let sc = &self.template_config.sync;
+        if sc.mode == SyncMode::Away && (sc.active_home().is_some() || !sc.hub_url.trim().is_empty()) {
+            self.sync.home.prev_away_config = Some(PreviousAwayBoardSnapshot {
+                enabled: sc.enabled,
+                mode: sc.mode,
+                active_home_id: sc.active_home_id.clone(),
+            });
+        } else {
+            self.sync.home.prev_away_config = None;
+        }
+    }
+
     pub(in crate::app::sync) fn start_guided_home_mode(&mut self, ctx: &Context) {
+        if self.sync.home.prev_away_config.is_none() {
+            self.capture_previous_away_snapshot();
+        }
         let mut next = self.template_config.clone();
         next.sync.enabled = true;
         next.sync.mode = SyncMode::Home;
@@ -359,8 +360,11 @@ impl HorizonApp {
             let (nid, _, _) = next.sync.effective_identity();
             next.sync.node_id = nid;
         }
+        self.sync.away.pending_pair = None;
+        self.sync.away.stop_popover_polls();
         self.sync.clear_mirrors(&mut self.board);
         self.sync.cached_summary = None;
+        self.sync.had_live_remote_session = false;
         self.sync.board_mode.reset_to_local();
         self.template_config = next.clone();
         self.sync.draft = SyncDraft::from_config(&next);
@@ -372,6 +376,50 @@ impl HorizonApp {
         self.sync.dispatch_start_home(&root, &next, true, ctx);
     }
 
+    #[allow(dead_code)]
+    pub(in crate::app::sync) fn cancel_or_rollback_home_setup(&mut self, ctx: &Context) {
+        if self.sync.home.prev_away_config.is_some() {
+            self.rollback_home_to_previous_away(ctx, false);
+        } else {
+            self.stop_guided_home_mode(ctx);
+        }
+    }
+
+    fn rollback_home_to_previous_away(&mut self, ctx: &Context, keep_error: bool) {
+        self.sync.home.pending_away_rollback = false;
+        let Some(prev) = self.sync.home.prev_away_config.take() else {
+            return;
+        };
+        let saved_error = keep_error.then(|| self.sync.status_error.clone()).flatten();
+        let mut next = self.template_config.clone();
+        next.sync.enabled = prev.enabled;
+        next.sync.mode = prev.mode;
+        next.sync.active_home_id = prev.active_home_id;
+        self.template_config = next.clone();
+        self.sync.draft = SyncDraft::from_config(&next);
+        self.sync.draft.popover_view = SyncPopoverView::Auto;
+        self.sync.home.reset_after_stop();
+        if let Some(service) = self.sync.home_service.take() {
+            let _ = self
+                .sync
+                .send_op(Some(ctx), CtrlOp::Home(HomeWorkerOp::Stop { service }));
+        }
+        self.settings_io.save_config(self.config_path.clone(), next.clone());
+        if self.sync.cfg_gen.0.as_os_str().is_empty() {
+            self.sync.cfg_gen.0 = self.session_store.home().root().to_path_buf();
+        }
+        if next.sync.mode == SyncMode::Away
+            && (next.sync.active_home().is_some() || !next.sync.hub_url.trim().is_empty())
+        {
+            self.sync.dispatch_configure(&next, None, ctx);
+        } else {
+            self.sync.cfg_gen.2 = self.sync.cfg_gen.2.wrapping_add(1);
+            self.sync.cfg_gen.1 = Some(next.sync.fingerprint());
+        }
+        self.sync.status_error = saved_error;
+        ctx.request_repaint();
+    }
+
     pub(in crate::app::sync) fn stop_guided_home_mode(&mut self, ctx: &Context) {
         self.sync.cfg_gen.2 = self.sync.cfg_gen.2.wrapping_add(1);
         let mut next = self.template_config.clone();
@@ -379,7 +427,11 @@ impl HorizonApp {
         self.template_config = next.clone();
         self.sync.cfg_gen.1 = Some(next.sync.fingerprint());
         self.sync.draft = SyncDraft::from_config(&next);
-        self.sync.draft.popover_view = SyncPopoverView::ChooseRole;
+        self.sync.draft.popover_view = if next.sync.homes.is_empty() {
+            SyncPopoverView::ChooseRole
+        } else {
+            SyncPopoverView::Auto
+        };
         self.sync.status_error = None;
         self.sync.home.reset_after_stop();
         self.settings_io.save_config(self.config_path.clone(), next);
@@ -388,6 +440,38 @@ impl HorizonApp {
                 .sync
                 .send_op(Some(ctx), CtrlOp::Home(HomeWorkerOp::Stop { service }));
         }
+    }
+
+    pub(in crate::app::sync) fn rebind_home_for_tailnet(&mut self, ctx: &Context) {
+        self.sync.home.pending_tailnet_rebind = false;
+        if self.template_config.sync.mode != SyncMode::Home || self.sync.home.is_starting() {
+            return;
+        }
+        let want_code =
+            self.sync.home.show_add_device() || self.sync.home.snapshot.as_ref().is_none_or(|s| s.devices.is_empty());
+        let root = self.session_store.home().root().to_path_buf();
+        let cfg = self.template_config.clone();
+        self.sync.dispatch_start_home(&root, &cfg, want_code, ctx);
+    }
+
+    #[allow(dead_code)]
+    pub(in crate::app::sync) fn retry_home_tailscale(&mut self, ctx: &Context) {
+        self.sync.status_error = None;
+        self.sync.home.last_service_error = None;
+        self.sync.home.tailscale_manual_hint = None;
+        self.sync.home.tailscale_pending_open_url = None;
+        self.sync.home.tailscale_last_probe = None;
+        self.sync.home.probed_tailscale_status = None;
+        self.sync.home.last_rebind_ips = None;
+        self.sync.home.pending_tailnet_rebind = false;
+        if self.sync.home.is_starting() {
+            return;
+        }
+        let want_code =
+            self.sync.home.show_add_device() || self.sync.home.snapshot.as_ref().is_none_or(|s| s.devices.is_empty());
+        let root = self.session_store.home().root().to_path_buf();
+        let cfg = self.template_config.clone();
+        self.sync.dispatch_start_home(&root, &cfg, want_code, ctx);
     }
 
     pub(super) fn poll_home_mode(&mut self, ctx: &Context, had_panel_output: bool) -> Option<bool> {
@@ -404,6 +488,13 @@ impl HorizonApp {
             self.sync.draft.popover_view = view;
         }
         self.sync.drain_events();
+        if self.sync.home.pending_away_rollback {
+            self.rollback_home_to_previous_away(ctx, true);
+            return Some(false);
+        }
+        if self.sync.home.pending_tailnet_rebind {
+            self.rebind_home_for_tailnet(ctx);
+        }
         self.sync.home.prune_expired_qr(Instant::now());
         if configured_home
             && self.sync.home_service.is_none()
@@ -431,40 +522,66 @@ impl HorizonApp {
                 self.sync.home.set(FLAG_PENDING_OUTPUT, true);
             }
         }
-        if let Some(home) = self.sync.home_service.clone() {
-            if let Ok(svc) = home.try_lock() {
-                self.sync.home.set(FLAG_SERVICE_ONLINE, svc.is_online());
-                self.sync.home.last_service_error = svc.last_error();
-                if let Some(cat) = self.sync.home.pending_catalog.take() {
-                    svc.set_catalog(cat);
-                    self.sync.home.set(FLAG_PENDING_OUTPUT, false);
-                } else if self.sync.home.has(FLAG_PENDING_OUTPUT) {
-                    svc.notify_output();
-                    self.sync.home.set(FLAG_PENDING_OUTPUT, false);
-                }
-            }
-            let interval = [BACKGROUND_REFRESH_INTERVAL, POPOVER_REFRESH_INTERVAL][usize::from(self.sync.flags[3])];
-            let due = self.sync.home.snapshot.is_none()
-                || self
-                    .sync
-                    .home
-                    .last_refresh
-                    .is_none_or(|last| last.elapsed() >= interval);
-            if due && !self.sync.home.has(FLAG_REFRESHING) {
-                self.sync.home.refresh_gen = Some(self.sync.cfg_gen.2);
-                self.sync.home.set(FLAG_REFRESHING, true);
-                let op = HomeWorkerOp::Refresh {
-                    generation: self.sync.cfg_gen.2,
-                    service: home,
-                };
-                let notify = self.sync.flags[3].then_some(ctx);
-                if !self.sync.send_op(notify, CtrlOp::Home(op)) {
-                    self.sync.home.refresh_gen = None;
-                    self.sync.home.set(FLAG_REFRESHING, false);
-                }
-            }
-        }
+        self.poll_home_service_and_tailscale(ctx);
         ctx.request_repaint_after(Duration::from_millis(250));
         Some(changed)
+    }
+
+    fn poll_home_service_and_tailscale(&mut self, ctx: &Context) {
+        let Some(home) = self.sync.home_service.clone() else {
+            return;
+        };
+        if let Ok(svc) = home.try_lock() {
+            self.sync.home.set(FLAG_SERVICE_ONLINE, svc.is_online());
+            self.sync.home.last_service_error = svc.last_error();
+            if let Some(cat) = self.sync.home.pending_catalog.take() {
+                svc.set_catalog(cat);
+                self.sync.home.set(FLAG_PENDING_OUTPUT, false);
+            } else if self.sync.home.has(FLAG_PENDING_OUTPUT) {
+                svc.notify_output();
+                self.sync.home.set(FLAG_PENDING_OUTPUT, false);
+            }
+        }
+        let interval = [BACKGROUND_REFRESH_INTERVAL, POPOVER_REFRESH_INTERVAL][usize::from(self.sync.flags[3])];
+        let due = self.sync.home.snapshot.is_none()
+            || self
+                .sync
+                .home
+                .last_refresh
+                .is_none_or(|last| last.elapsed() >= interval);
+        if due && !self.sync.home.has(FLAG_REFRESHING) {
+            self.sync.home.refresh_gen = Some(self.sync.cfg_gen.2);
+            self.sync.home.set(FLAG_REFRESHING, true);
+            let op = HomeWorkerOp::Refresh {
+                generation: self.sync.cfg_gen.2,
+                service: home,
+            };
+            let notify = self.sync.flags[3].then_some(ctx);
+            if !self.sync.send_op(notify, CtrlOp::Home(op)) {
+                self.sync.home.refresh_gen = None;
+                self.sync.home.set(FLAG_REFRESHING, false);
+            }
+        }
+        self.poll_home_tailscale_if_needed(ctx);
+    }
+
+    fn poll_home_tailscale_if_needed(&mut self, ctx: &Context) {
+        let needs_probe = self.sync.home.snapshot.as_ref().is_some_and(|s| !s.tailnet_reachable)
+            && !self.sync.home.tailscale_probe_disabled()
+            && !self.sync.home.tailscale_probing
+            && !self.sync.home.is_starting();
+        if !needs_probe {
+            return;
+        }
+        let interval =
+            [BACKGROUND_TAILSCALE_PROBE_INTERVAL, POPOVER_TAILSCALE_PROBE_INTERVAL][usize::from(self.sync.flags[3])];
+        let due = self
+            .sync
+            .home
+            .tailscale_last_probe
+            .is_none_or(|last| last.elapsed() >= interval);
+        if due {
+            self.sync.dispatch_probe_tailscale(ctx);
+        }
     }
 }

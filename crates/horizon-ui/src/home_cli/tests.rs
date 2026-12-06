@@ -13,8 +13,8 @@ use std::time::Duration;
 use horizon_core::HorizonHome;
 use horizon_core::restart_drain::RestartDrain;
 use horizon_core::sync::{
-    DEFAULT_HUB_PORT, HomePairedDevice, HomePairingCode, PairingQrMatrix, SyncDeviceRole, SyncHomeConfig,
-    SyncHomeService,
+    DEFAULT_HUB_PORT, HomePairedDevice, HomePairingCode, HomeTailscaleStatus, PairingQrMatrix, SyncDeviceRole,
+    SyncHomeConfig, SyncHomeService,
 };
 use zeroize::Zeroizing;
 
@@ -182,6 +182,8 @@ fn h4_summary_code_devices_and_revoke_matching_follow_spec() {
         node_id: "cloud-node".into(),
         listen_port: DEFAULT_HUB_PORT,
         tailscale_online: true,
+        tailscale_status: HomeTailscaleStatus::Ready,
+        tailnet_reachable: true,
         dns_name: Some("cloud-node.example.ts.net".into()),
         tailnet_ips: vec!["100.64.0.42".parse().expect("ip")],
         devices: Vec::new(),
@@ -283,6 +285,8 @@ fn h4_code_output_appends_plain_and_ansi_qr_blocks_after_link() {
         node_id: "home-example".into(),
         listen_port: 9443,
         tailscale_online: false,
+        tailscale_status: HomeTailscaleStatus::Stopped,
+        tailnet_reachable: false,
         dns_name: Some("home.example".into()),
         tailnet_ips: Vec::new(),
         devices: Vec::new(),

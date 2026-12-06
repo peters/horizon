@@ -107,6 +107,21 @@ second even on tailnets with hundreds of fleet nodes) and then scans the
 remaining peers with immediate cancellation when the popover closes or a new
 scan starts.
 
+On the home side, `discover_home_tailnet` and `parse_home_tailnet_status`
+(`crates/horizon-core/src/sync/home/tailnet.rs`) classify the local Tailscale
+state as `Ready`, `Missing`, `Stopped`, `SignedOut` (with a validated
+`https://` `AuthURL`), or `LoopbackOnly`, and `run_tailscale_recovery`
+(`crates/horizon-core/src/sync/home/tailnet/recovery.rs`) runs bounded,
+non-shell recovery (`tailscale up --timeout=2s` or `/usr/bin/open -a Tailscale`
+on macOS). While a home is not tailnet-reachable, `home_ctrl` probes Tailscale
+off the UI thread and calls `rebind_home_for_tailnet` to stop and restart
+`SyncHomeService` on the loopback and tailnet addresses (`SYNC-52`) with no
+Horizon restart once tailnet IPs appear. An unchanged-IP guard prevents a
+rebind loop if the same unbindable IP repeats until an explicit retry runs.
+Repeated `open_or_start_local_home` keeps the same home service and valid
+pairing code, and starting a local home from away mode preserves `sync.homes`
+and rolls back to the previous away board if local home start fails (`SYNC-77`).
+
 ### 6. Identical windowless run loop and user services for `horizon home`
 
 `horizon home` runs the same `HorizonApp` state loop without a window or GPU
