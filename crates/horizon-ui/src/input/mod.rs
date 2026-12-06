@@ -666,7 +666,24 @@ mod tests {
                 b"\x1b[127;3u",
             ),
             ("Super+Tab", id(Key::Tab), Modifiers::NONE, sup, dis, true, b"\x1b[9;9u"),
+            (
+                "Keypad Enter",
+                super::KeyIdentity::new(Key::Enter, Some(Key::Enter), None)
+                    .with_functional_key(Some(super::KittyFunctionalKey::KpEnter)),
+                Modifiers::NONE,
+                none,
+                dis,
+                true,
+                b"\x1b[57414u",
+            ),
         ]);
+        let keypad_enter_release = translate_key_event_with_physical(
+            super::KeyIdentity::new(Key::Enter, Some(Key::Enter), None)
+                .with_functional_key(Some(super::KittyFunctionalKey::KpEnter)),
+            super::KeyEventContext::new(false, false, Modifiers::NONE, events),
+        )
+        .map(|translation| translation.bytes);
+        assert_eq!(keypad_enter_release.as_deref(), Some(&b"\x1b[57414;1:3u"[..]));
     }
 
     #[test]

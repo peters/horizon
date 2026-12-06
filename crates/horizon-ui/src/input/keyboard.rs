@@ -103,8 +103,8 @@ pub fn translate_key_event_with_physical(
         })
         .or_else(|| printable_text(key_identity.key, context.modifiers));
     let control = control_modifier(context.modifiers);
-    let kitty = context.mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL)
-        && !keeps_legacy_kitty_bytes(key_identity.key, &context);
+    let kitty =
+        context.mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL) && !keeps_legacy_kitty_bytes(key_identity, &context);
 
     if kitty {
         let bytes = build_sequence(SequenceRequest {
@@ -253,8 +253,11 @@ pub fn paste_bytes(text: &str, mode: TermMode, bracketed: bool) -> Vec<u8> {
 /// Tab and Backspace press, and reports no release of these keys, unless the
 /// application asked for every key as an escape code. A shell prompt then
 /// still accepts `reset` after a program exits without restoring the mode.
-fn keeps_legacy_kitty_bytes(key: Key, context: &KeyEventContext) -> bool {
-    if !matches!(key, Key::Enter | Key::Tab | Key::Backspace) || context.mode.contains(TermMode::REPORT_ALL_KEYS_AS_ESC)
+/// Keypad Enter has its own functional key code and is not part of this rule.
+fn keeps_legacy_kitty_bytes(key_identity: KeyIdentity<'_>, context: &KeyEventContext) -> bool {
+    if key_identity.functional_key.is_some()
+        || !matches!(key_identity.key, Key::Enter | Key::Tab | Key::Backspace)
+        || context.mode.contains(TermMode::REPORT_ALL_KEYS_AS_ESC)
     {
         return false;
     }
