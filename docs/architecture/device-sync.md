@@ -201,7 +201,11 @@ clearing the preset, while `Default` (manual) workspaces keep freeform
 placement (`SYNC-66`). Unknown `WorkspaceLayoutPreset` values in
 `WorkspaceSummary` sanitize to `Unspecified`, older peers ignore field `10`,
 and older peers reject unknown `BoardAction` oneof variants cleanly
-(`SYNC-67`).
+(`SYNC-67`). A home that advertises `browser-engine-v1` also publishes each
+browser panel's active `engine` and cached `available_engines` in
+`BrowserPanelMeta`, honors `CreatePanelAction.browser_engine` for available
+local backends, and switches live local browser panels through
+`SetBrowserEngineAction` (`SYNC-90`, `SYNC-91`).
 
 ### 11. Model catalogs of the agents on a home
 

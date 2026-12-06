@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
-    CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_FOLDER_LIST_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1,
-    CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole,
-    EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk,
-    PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome,
-    decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
+    CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
+    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_FOLDER_LIST_V1,
+    CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
+    CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION,
+    PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError,
+    ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
 };
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Message, WebSocket};
@@ -247,6 +247,7 @@ fn register_session(
         "line_log_v2".into(),
         "paged_scrollback_v2".into(),
         CAPABILITY_BOARD_ACTIONS_V1.into(),
+        CAPABILITY_BROWSER_ENGINE_V1.into(),
         CAPABILITY_BROWSER_FRAMES_V1.into(),
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
         CAPABILITY_DEVICE_FRAMES_V1.into(),

@@ -275,6 +275,22 @@ impl BrowserPanelState {
         state
     }
 
+    /// Driver-less remote-host panel for tests that exercise state checks
+    /// without opening an SSH channel.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn inert_remote_host(target: &str, profile: Option<&str>) -> Self {
+        let mut state = Self::inert();
+        state.status = BrowserStatus::Ready;
+        state.remote_host = Some(RemoteHostSlot {
+            view: None,
+            target: target.to_string(),
+            profile: profile.map(str::to_string),
+            failure: None,
+        });
+        state
+    }
+
     /// Whether the page of this panel belongs to a browser host on another
     /// machine.
     #[must_use]

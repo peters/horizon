@@ -3,10 +3,10 @@ use std::time::{Duration, Instant};
 
 use horizon_hub::{HubConfig, build_bearer_ws_request, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
-    Attention, BoardAction, BoardActionKind, CAPABILITY_BOARD_ACTIONS_V1, ClientInput, ClientInputPayload,
-    CreatePanelAction, DeviceRole, EnvelopePayload, Hello, InputOutcome, InputStatus, MachineSessionSummary,
-    MachineSummary, NodePublish, OpenMachinePanelAction, PROTOCOL_VERSION, PanelKind, SyncEnvelope, WorkspaceSummary,
-    decode_and_sanitize_envelope, encode_envelope,
+    Attention, BoardAction, BoardActionKind, CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, ClientInput,
+    ClientInputPayload, CreatePanelAction, DeviceRole, EnvelopePayload, Hello, InputOutcome, InputStatus,
+    MachineSessionSummary, MachineSummary, NodePublish, OpenMachinePanelAction, PROTOCOL_VERSION, PanelKind,
+    SyncEnvelope, WorkspaceSummary, decode_and_sanitize_envelope, encode_envelope,
 };
 use tempfile::TempDir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
@@ -64,6 +64,7 @@ fn send_hello(ws: &mut ClientWs, device_id: &str, node_id: &str, role: DeviceRol
         _ => None,
     });
     assert!(caps.iter().any(|c| c == CAPABILITY_BOARD_ACTIONS_V1));
+    assert!(caps.iter().any(|c| c == CAPABILITY_BROWSER_ENGINE_V1));
 }
 
 fn send_board_action(ws: &mut ClientWs, device_id: &str, input_seq: u64, action: BoardActionKind) {
@@ -171,6 +172,7 @@ fn hub_stores_node_machines_and_routes_board_actions_with_role_enforcement() {
             name: "Shell".into(),
             cwd: String::new(),
             command: String::new(),
+            browser_engine: 0,
         }),
     );
     let denied = recv_matching(&mut ws_view, |p| match p {

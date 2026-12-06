@@ -4,13 +4,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::agent_model::validate_set_agent_model;
 use crate::sanitize::{check_owner, clamp_coords, ensure, validate_opt_id};
 use crate::{
-    ArrangeWorkspaceAction, Attention, BoardAction, BoardActionKind, ClosePanelAction, CloseWorkspaceAction,
-    CreatePanelAction, CreateWorkspaceAction, FitPanelAction, MAX_BOARD_ACTION_COMMAND_BYTES, MAX_LABEL_CHARS,
-    MAX_MACHINE_NAME_BYTES, MAX_MACHINE_PRESET_BYTES, MAX_MACHINE_SESSION_BYTES, MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS,
-    MAX_PATH_BYTES, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS,
-    MachineSessionSummary, MachineSummary, MovePanelAction, MoveWorkspaceAction, OpenMachinePanelAction, PanelKind,
-    ProtocolValidationError, RenamePanelAction, RenameWorkspaceAction, WorkspaceLayoutPreset, sanitize_label,
-    sanitize_path_display, validate_sync_id,
+    ArrangeWorkspaceAction, Attention, BoardAction, BoardActionKind, BrowserEngine, ClosePanelAction,
+    CloseWorkspaceAction, CreatePanelAction, CreateWorkspaceAction, FitPanelAction, MAX_BOARD_ACTION_COMMAND_BYTES,
+    MAX_LABEL_CHARS, MAX_MACHINE_NAME_BYTES, MAX_MACHINE_PRESET_BYTES, MAX_MACHINE_SESSION_BYTES,
+    MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS, MAX_PATH_BYTES, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES,
+    MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MachineSessionSummary, MachineSummary, MovePanelAction, MoveWorkspaceAction,
+    OpenMachinePanelAction, PanelKind, ProtocolValidationError, RenamePanelAction, RenameWorkspaceAction,
+    SetBrowserEngineAction, WorkspaceLayoutPreset, sanitize_label, sanitize_path_display, validate_sync_id,
 };
 
 type VResult<T = ()> = Result<T, ProtocolValidationError>;
@@ -152,6 +152,9 @@ pub(crate) fn sanitize_board_action(mut action: BoardAction) -> VResult<BoardAct
         Some(BoardActionKind::FitPanel(a)) => BoardActionKind::FitPanel(validate_fit_panel(a)?),
         Some(BoardActionKind::ArrangeWorkspace(a)) => BoardActionKind::ArrangeWorkspace(validate_arrange_workspace(a)?),
         Some(BoardActionKind::SetAgentModel(a)) => BoardActionKind::SetAgentModel(validate_set_agent_model(a)?),
+        Some(BoardActionKind::SetBrowserEngine(a)) => {
+            BoardActionKind::SetBrowserEngine(validate_set_browser_engine(a)?)
+        }
         None => return Err(VErr::InvalidPayload("board_action")),
     });
     Ok(action)
@@ -167,6 +170,7 @@ fn sanitize_create_panel(mut a: CreatePanelAction) -> VResult<CreatePanelAction>
         MAX_BOARD_ACTION_COMMAND_BYTES,
         "board_action.create_panel.command",
     )?;
+    a.browser_engine = BrowserEngine::try_from(a.browser_engine).map_or(0, |v| v as i32);
     Ok(a)
 }
 
@@ -265,6 +269,19 @@ fn validate_arrange_workspace(a: ArrangeWorkspaceAction) -> VResult<ArrangeWorks
     ensure(
         valid_layout,
         VErr::InvalidPayload("board_action.arrange_workspace.layout"),
+    )?;
+    Ok(a)
+}
+
+fn validate_set_browser_engine(a: SetBrowserEngineAction) -> VResult<SetBrowserEngineAction> {
+    validate_sync_id(&a.panel_id, "board_action.set_browser_engine.panel_id")?;
+    let valid_engine = matches!(
+        BrowserEngine::try_from(a.engine),
+        Ok(BrowserEngine::Chromium | BrowserEngine::Firefox)
+    );
+    ensure(
+        valid_engine,
+        VErr::InvalidPayload("board_action.set_browser_engine.engine"),
     )?;
     Ok(a)
 }

@@ -26,6 +26,12 @@ fn f32_hash_bits(val: f32) -> u32 {
 /// Minimum interval between brief-only catalog republishes for a single panel.
 pub(super) const BRIEF_REPUBLISH_INTERVAL: Duration = Duration::from_secs(2);
 
+type PanelAttentionInfo = (
+    horizon_core::Attention,
+    i64,
+    Option<horizon_core::agent_work::BlockedCause>,
+);
+
 struct PlannedWorkspace {
     id: WorkspaceId,
     sort_order: u32,
@@ -151,7 +157,12 @@ impl HorizonApp {
         Some((owner.id, owner.local_id.as_str()))
     }
 
-    fn plan_sync_catalog(&self, machines: &[SyncMachineSummary], now: Instant) -> (u64, Vec<PlannedWorkspace>) {
+    fn plan_sync_catalog(
+        &self,
+        machines: &[SyncMachineSummary],
+        available_browser_engines: &[i32],
+        now: Instant,
+    ) -> (u64, Vec<PlannedWorkspace>) {
         let b = &self.board;
         let panel_by_id: HashMap<PanelId, &Panel> = b
             .panels
@@ -220,6 +231,8 @@ impl HorizonApp {
                         br.display_url(),
                         br.title.as_str(),
                         br.loading,
+                        horizon_core::browser::sync_browser_engine_from_backend(br.backend()) as i32,
+                        available_browser_engines,
                         br.remote_host_target(),
                         br.remote_host_profile(),
                     )
@@ -268,18 +281,18 @@ impl HorizonApp {
         self.next_sync_catalog_at(Instant::now())
     }
 
-    pub(in crate::app) fn next_sync_catalog_at(&mut self, now: Instant) -> Option<SyncNodeCatalog> {
-        let machines = self.collect_sync_machines();
-        let (fp, planned) = self.plan_sync_catalog(&machines, now);
-        if self.sync.cursors.1 == Some(fp) {
-            return None;
-        }
-        self.sync.cursors.1 = Some(fp);
-
+    fn collect_planned_workspaces_and_attention(
+        &self,
+        planned: &[PlannedWorkspace],
+    ) -> (
+        Vec<SyncWorkspaceSummary>,
+        HashMap<WorkspaceId, String>,
+        HashMap<PanelId, PanelAttentionInfo>,
+    ) {
         let mut workspaces = Vec::with_capacity(planned.len());
         let mut ws_local_ids = HashMap::with_capacity(planned.len());
         let mut att_by_id = HashMap::new();
-        for plan in &planned {
+        for plan in planned {
             if let Some(ws) = self.board.workspace(plan.id) {
                 let mut s = SyncWorkspaceSummary::default();
                 (s.workspace_id, s.name) = (ws.local_id.clone(), ws.name.clone());
@@ -299,6 +312,19 @@ impl HorizonApp {
                 }
             }
         }
+        (workspaces, ws_local_ids, att_by_id)
+    }
+
+    pub(in crate::app) fn next_sync_catalog_at(&mut self, now: Instant) -> Option<SyncNodeCatalog> {
+        let available_browser_engines = self.sync.available_browser_engines();
+        let machines = self.collect_sync_machines();
+        let (fp, planned) = self.plan_sync_catalog(&machines, &available_browser_engines, now);
+        if self.sync.cursors.1 == Some(fp) {
+            return None;
+        }
+        self.sync.cursors.1 = Some(fp);
+
+        let (workspaces, ws_local_ids, att_by_id) = self.collect_planned_workspaces_and_attention(&planned);
 
         let panel_idx_map: HashMap<PanelId, usize> = self
             .board
@@ -355,8 +381,18 @@ impl HorizonApp {
                     next_published_briefs.insert(local_id, (b.clone(), published_at));
                 }
                 let p = &mut self.board.panels[idx];
-                let mut reg =
-                    build_sync_panel_registration(p, ws_id, sort_order, att_info, owner, device_ui, brief.as_ref());
+                let mut reg = build_sync_panel_registration(
+                    p,
+                    ws_id,
+                    sort_order,
+                    att_info,
+                    SyncPanelMetaInputs {
+                        owner,
+                        device_ui,
+                        brief: brief.as_ref(),
+                        available_browser_engines: &available_browser_engines,
+                    },
+                );
                 if let Some(in_use) = model_in_use {
                     reg.summary.agent_model = in_use.model;
                     reg.summary.agent_effort = in_use.effort;
@@ -376,6 +412,14 @@ impl HorizonApp {
     }
 }
 
+#[derive(Clone, Copy)]
+struct SyncPanelMetaInputs<'a> {
+    owner: Option<(&'a str, u64)>,
+    device_ui: Option<&'a crate::device_widget::DeviceUiState>,
+    brief: Option<&'a AgentBrief>,
+    available_browser_engines: &'a [i32],
+}
+
 fn build_sync_panel_registration(
     p: &mut Panel,
     ws_id: &str,
@@ -385,22 +429,26 @@ fn build_sync_panel_registration(
         i64,
         Option<horizon_core::agent_work::BlockedCause>,
     ),
-    owner: Option<(&str, u64)>,
-    device_ui: Option<&crate::device_widget::DeviceUiState>,
-    brief: Option<&AgentBrief>,
+    inputs: SyncPanelMetaInputs<'_>,
 ) -> SyncPanelRegistration {
     let title = p.display_title().into_owned();
     let exited = p.child_exited();
     let att_ms = u64::try_from(since_ms.max(0)).unwrap_or(0);
     let layout = p.layout;
     let mut reg = if let Some(br) = p.browser_mut() {
-        let meta = br.sync_browser_meta();
+        let meta = br.sync_browser_meta_with_available(inputs.available_browser_engines);
         let handle = br.sync_handle();
         SyncPanelRegistration::new_browser(&p.local_id, ws_id, &title, meta, handle)
     } else if let Some(dev) = p.device() {
-        let fb = device_ui.and_then(crate::device_widget::DeviceUiState::sync_framebuffer_size);
-        let connected = device_ui.is_some_and(crate::device_widget::DeviceUiState::sync_connected);
-        let desktop_name = device_ui.and_then(crate::device_widget::DeviceUiState::sync_desktop_name);
+        let fb = inputs
+            .device_ui
+            .and_then(crate::device_widget::DeviceUiState::sync_framebuffer_size);
+        let connected = inputs
+            .device_ui
+            .is_some_and(crate::device_widget::DeviceUiState::sync_connected);
+        let desktop_name = inputs
+            .device_ui
+            .and_then(crate::device_widget::DeviceUiState::sync_desktop_name);
         let meta = dev.sync_device_meta(fb, connected, desktop_name);
         let handle = dev.sync_handle();
         SyncPanelRegistration::new_device(&p.local_id, ws_id, &title, meta, handle)
@@ -419,11 +467,11 @@ fn build_sync_panel_registration(
         }
         reg
     };
-    if let Some((owner_id, updated_at_ms)) = owner {
+    if let Some((owner_id, updated_at_ms)) = inputs.owner {
         owner_id.clone_into(&mut reg.summary.owner_panel_id);
         reg.summary.owner_updated_at_ms = updated_at_ms;
     }
-    if let Some(brief) = brief {
+    if let Some(brief) = inputs.brief {
         brief.goal.clone_into(&mut reg.summary.brief_goal);
         brief.now.clone_into(&mut reg.summary.brief_now);
         brief.result.clone_into(&mut reg.summary.brief_result);

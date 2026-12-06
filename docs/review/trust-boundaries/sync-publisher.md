@@ -147,6 +147,17 @@ input.
   creates the workspace, it returns `Delivered` with a fixed reason in
   `InputStatus.detail`. The reason contains no path. An empty path uses the
   default folder with an empty detail.
+- **Remote browser engine switches accept only live local browser panels and available engines.**
+  `SetBrowserEngineAction` carries an untrusted `panel_id` and `engine`.
+  The home requires a concrete engine (`Chromium` or `Firefox`) whose backend
+  availability check passes on the home, resolves `panel_id` to a live local
+  browser panel, refuses unknown, non-browser, stopped, remote-session,
+  browser-host, mirrored, shared-session, and teach-mode panels with a clear
+  `InputStatus.detail`, treats a matching engine as a delivered no-op, and
+  delegates switches to `BrowserPanelState::switch_backend`.
+  It does not guarantee that the browser program is installed: the availability
+  check reports platform support only. A missing program fails when the panel
+  starts, and the panel status shows the error.
 
 ## Panel file transfer
 

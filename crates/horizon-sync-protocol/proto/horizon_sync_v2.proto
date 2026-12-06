@@ -177,6 +177,13 @@ enum BrowserFrameFormat {
   BROWSER_FRAME_FORMAT_WEBP = 2;
 }
 
+// Browser engine for remote browser panel creation and switching.
+enum BrowserEngine {
+  BROWSER_ENGINE_UNSPECIFIED = 0;
+  BROWSER_ENGINE_CHROMIUM = 1;
+  BROWSER_ENGINE_FIREFOX = 2;
+}
+
 // Non-secret hint pointing at a remote `horizon-browser host` page.
 message BrowserHostRef {
   string ssh_target = 1;
@@ -194,6 +201,8 @@ message BrowserPanelMeta {
   bool can_go_back = 6;
   bool can_go_forward = 7;
   BrowserHostRef browser_host_ref = 8;
+  BrowserEngine engine = 9;
+  repeated BrowserEngine available_engines = 10;
 }
 
 // Encoded pixel format carried inside a `DeviceFrame`.
@@ -611,6 +620,8 @@ message CreatePanelAction {
   string name = 3;
   string cwd = 4;
   string command = 5;
+  // Only for PANEL_KIND_BROWSER; UNSPECIFIED keeps the home default.
+  BrowserEngine browser_engine = 6;
 }
 
 // Remote workspace creation on the target home node.
@@ -691,6 +702,12 @@ message SetAgentModelAction {
   string effort = 3;
 }
 
+// Change the engine of one open local browser panel on the target home node.
+message SetBrowserEngineAction {
+  string panel_id = 1;
+  BrowserEngine engine = 2;
+}
+
 // Board-level mutation or fit-lease action forwarded to a home node (requires `DEVICE_ROLE_FULL`).
 message BoardAction {
   oneof action {
@@ -706,6 +723,7 @@ message BoardAction {
     FitPanelAction fit_panel = 10;
     ArrangeWorkspaceAction arrange_workspace = 11;
     SetAgentModelAction set_agent_model = 12;
+    SetBrowserEngineAction set_browser_engine = 13;
   }
 }
 

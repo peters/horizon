@@ -31,6 +31,9 @@ pub mod route;
 mod route_switch;
 mod shared_session;
 mod sync_mirror;
+pub use sync_mirror::{
+    available_sync_browser_engines, backend_from_sync_browser_engine, sync_browser_engine_from_backend,
+};
 pub mod teach;
 
 pub use browserctl_core::remote;
@@ -354,9 +357,7 @@ impl BrowserPanelState {
             // of a page of a browser host is fixed by the profile of that host.
             return;
         }
-        if self.shared_session.as_ref().is_some_and(|session| {
-            shared_session::has_shared_members(&self.config, session) || session.profile_id() != self.panel_local_id
-        }) {
+        if self.is_shared_session() {
             self.navigation_error = Some("Shared browser panels must keep the same backend".into());
             return;
         }

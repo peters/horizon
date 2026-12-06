@@ -1,10 +1,11 @@
 use prost::Message;
 
 use horizon_sync_protocol::{
-    BROWSER_ACTION_MAX_TTL_MS, BrowserAction, BrowserActionKind, BrowserDirtyRect, BrowserFrame, BrowserFrameAck,
-    BrowserFrameFormat, BrowserHostRef, BrowserKeyEvent, BrowserPanelMeta, BrowserPointerEvent, BrowserViewportResize,
-    BrowserWatch, BrowserWatchTarget, BrowserWheelEvent, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
-    ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputOutbox, InputOutcome, MAX_BROWSER_FPS,
+    BROWSER_ACTION_MAX_TTL_MS, BrowserAction, BrowserActionKind, BrowserDirtyRect, BrowserEngine, BrowserFrame,
+    BrowserFrameAck, BrowserFrameFormat, BrowserHostRef, BrowserKeyEvent, BrowserPanelMeta, BrowserPointerEvent,
+    BrowserViewportResize, BrowserWatch, BrowserWatchTarget, BrowserWheelEvent, CAPABILITY_BROWSER_ENGINE_V1,
+    CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1, ClientInput, ClientInputPayload, DeviceRole,
+    EnvelopePayload, InputOutbox, InputOutcome, MAX_BROWSER_AVAILABLE_ENGINES, MAX_BROWSER_FPS,
     MAX_BROWSER_FRAME_BYTES, MAX_BROWSER_QUALITY, MAX_BROWSER_URL_LEN, MAX_BROWSER_VIEWPORT_WIDTH,
     MAX_BROWSER_WATCH_TARGETS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT,
     MIN_BROWSER_VIEWPORT_WIDTH, PanelKind, PanelSummary, ProtocolValidationError, SyncEnvelope, WireCodecError,
@@ -429,6 +430,8 @@ fn browser_panel_meta_and_backward_compat_with_older_peers() {
                 profile: "work-1".into(),
                 page_id: "page-42".into(),
             }),
+            engine: 0,
+            available_engines: Vec::new(),
         }),
         ..Default::default()
     };
@@ -500,4 +503,81 @@ fn browser_panel_meta_and_backward_compat_with_older_peers() {
     })
     .expect("encode");
     assert!(decode_envelope(&env_bytes).is_ok());
+}
+
+#[test]
+fn sync_browser_panel_meta_engine_and_available_engines_validation() {
+    assert_eq!(CAPABILITY_BROWSER_ENGINE_V1, "browser-engine-v1");
+    assert_eq!(MAX_BROWSER_AVAILABLE_ENGINES, 4);
+
+    let publish_meta = |meta: BrowserPanelMeta| {
+        EnvelopePayload::NodePublish(horizon_sync_protocol::NodePublish {
+            node_id: "node-a".into(),
+            catalog_rev: 1,
+            workspaces: Vec::new(),
+            panels: vec![PanelSummary {
+                node_id: "node-a".into(),
+                panel_id: "br-1".into(),
+                workspace_id: "ws-1".into(),
+                name: "Browser".into(),
+                kind: PanelKind::Browser as i32,
+                browser_meta: Some(meta),
+                ..Default::default()
+            }],
+            machines: Vec::new(),
+            agent_models: Vec::new(),
+            pending_restart: None,
+        })
+    };
+
+    // Valid engine and deduplicated available_engines round-trip cleanly.
+    let EnvelopePayload::NodePublish(clean) = roundtrip(publish_meta(BrowserPanelMeta {
+        url: "https://example.com".into(),
+        engine: BrowserEngine::Firefox as i32,
+        available_engines: vec![
+            BrowserEngine::Chromium as i32,
+            BrowserEngine::Firefox as i32,
+            BrowserEngine::Chromium as i32,
+            99,
+        ],
+        ..Default::default()
+    }))
+    .expect("valid browser meta") else {
+        panic!("expected NodePublish");
+    };
+    let meta = clean.panels[0].browser_meta.as_ref().expect("browser_meta");
+    assert_eq!(meta.engine, BrowserEngine::Firefox as i32);
+    assert_eq!(
+        meta.available_engines,
+        vec![BrowserEngine::Chromium as i32, BrowserEngine::Firefox as i32]
+    );
+
+    // Unknown engine maps to Unspecified on read.
+    let EnvelopePayload::NodePublish(unknown_clean) = roundtrip(publish_meta(BrowserPanelMeta {
+        engine: 77,
+        available_engines: vec![BrowserEngine::Unspecified as i32, 88],
+        ..Default::default()
+    }))
+    .expect("unknown engine sanitized") else {
+        panic!("expected NodePublish");
+    };
+    let meta = unknown_clean.panels[0].browser_meta.as_ref().expect("browser_meta");
+    assert_eq!(meta.engine, BrowserEngine::Unspecified as i32);
+    assert!(meta.available_engines.is_empty());
+
+    // More than MAX_BROWSER_AVAILABLE_ENGINES entries are rejected.
+    let err = roundtrip(publish_meta(BrowserPanelMeta {
+        engine: BrowserEngine::Chromium as i32,
+        available_engines: vec![1, 2, 1, 2, 1],
+        ..Default::default()
+    }))
+    .expect_err("too many available_engines");
+    assert!(matches!(
+        err,
+        WireCodecError::Validation(ProtocolValidationError::CountExceeded(
+            "browser_meta.available_engines",
+            5,
+            4
+        ))
+    ));
 }
