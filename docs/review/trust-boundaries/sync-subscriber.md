@@ -524,9 +524,10 @@ and the panel ID are untrusted.
 
 An away device reads `NodeSummary.pending_restart` from the board summary
 (`crates/horizon-ui/src/app/sync/pending_restart.rs`). The value is untrusted
-display text that protocol validation already bounds. The device shows it only
-for an online node that is not this device, in the Device Sync chip and window,
-and it never acts on it. A wrong deadline changes only the text, and the chip
+display text that protocol validation already bounds. The device shows only
+the value of the online home node whose board the window shows, or on the
+Local board of the home that the home row opens, in the Device Sync chip and
+window. It never acts on the value. A wrong deadline changes only the text, and the chip
 redraws once a second only while a value is present.
 
 ## What the guarantees do not cover
