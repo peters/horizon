@@ -224,8 +224,8 @@ Notes:
 
 - Prefer a planned restart of a running home:
   `horizon home restart --drain 3m --reason "<why>"`. The home writes a
-  notice, and each Claude Code agent panel of the home gets this text one
-  time, at its next tool call or prompt: `Horizon restarts in N min (<why>).
+  notice, and each Claude Code agent panel and each Pi panel of the home gets
+  this text one time, at its next tool call or prompt: `Horizon restarts in N min (<why>).
   Finish the current step, commit and push, do not start long jobs.` The home
   restarts when no agent panel works for 5 s, or when the drain time ends.
   It restarts in place: the process ID stays, so a `systemd --user` unit or a
@@ -246,6 +246,10 @@ Notes:
 - The command works only for a home that `horizon home run` hosts (the user
   service or `--no-service`). A desktop window that is a home has no control
   socket and does not restart.
+- A Pi panel gets the notice through the Horizon Pi extension, which Horizon
+  loads with `pi -e` only when the panel uses its own `pi` command. The
+  extension also reports when Pi works, so the drain waits for it. A Pi panel
+  with a custom command gets no notice.
 - Codex panels do not get the notice yet: they report their state through the
   terminal title and have no Horizon hook.
 - If you are an agent and this notice arrives in your context, finish the

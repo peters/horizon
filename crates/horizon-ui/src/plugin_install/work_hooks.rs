@@ -1,8 +1,10 @@
 use std::io;
 use std::path::Path;
 
-use horizon_core::agent_work::{HOOK_COMMAND, HOOK_SHELL};
+use horizon_core::agent_work::{HOOK_COMMAND, HOOK_SHELL, PI_EXTENSION_FILE};
 use serde_json::json;
+
+const PI_EXTENSION: &str = include_str!(concat!(env!("OUT_DIR"), "/assets/plugins/pi/horizon-work.ts"));
 
 /// This plugin is attached only to opted-in panels. Its command uses a quoted
 /// environment expansion so paths remain data and every hook runs the same
@@ -36,6 +38,7 @@ pub(super) fn install(directory: &Path) -> io::Result<()> {
         &directory.join("hooks/hooks.json"),
         &json!({"hooks": hooks}).to_string(),
     )?;
+    super::sync_file_if_changed(&directory.join(PI_EXTENSION_FILE), PI_EXTENSION)?;
     Ok(())
 }
 
@@ -52,6 +55,9 @@ mod tests {
         assert_eq!(value["hooks"].as_object().expect("events").len(), 10);
         assert_eq!(value["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"], 3);
         assert!(!text.contains(directory.path().to_str().expect("path")));
+        let extension = std::fs::read_to_string(directory.path().join(PI_EXTENSION_FILE)).expect("pi extension");
+        assert!(extension.contains("--agent-work-hook"));
+        assert!(extension.contains("HORIZON_WORK_EXECUTABLE"));
         install(directory.path()).expect("idempotent install");
         assert_eq!(
             text,

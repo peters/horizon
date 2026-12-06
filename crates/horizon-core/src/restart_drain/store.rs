@@ -127,6 +127,17 @@ impl NoticeStore {
         })
     }
 
+    /// The text of the pending notice for the agent session `session_id`, one
+    /// time for each notice and session. A notice that cannot be read or
+    /// claimed gives `None`, so a broken file never stops the agent.
+    #[must_use]
+    pub fn deliver_once(&self, session_id: &str, now_ms: u64) -> Option<String> {
+        let notice = self.read().ok()??;
+        self.claim_delivery(&notice.id, session_id)
+            .ok()?
+            .then(|| notice.agent_message(now_ms))
+    }
+
     /// Claims the delivery of `notice_id` to `session_id`. Gives `true` one
     /// time for each pair, also when two hooks of the session run at once.
     ///

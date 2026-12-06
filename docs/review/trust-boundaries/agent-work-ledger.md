@@ -12,11 +12,17 @@ thread:
   `--plugin-dir` (`crates/horizon-core/src/agent_work/lifecycle.rs`). Each hook
   event arrives as one JSON document on the standard input of
   `<candidate> --agent-work-hook` (`crates/horizon-ui/src/agent_work_hook.rs`).
+- A **Pi** panel that Horizon starts with its own `pi` command receives the
+  Horizon Pi extension with `pi -e <plugin>/pi/horizon-work.ts`, directly after
+  `pi` (`WorkIntegration` in `crates/horizon-core/src/agent_work/lifecycle.rs`).
+  The extension (`assets/plugins/pi/horizon-work.ts`) sends Pi's turn events as
+  the same JSON hook input to `<candidate> --agent-work-hook`, with
+  `HORIZON_WORK_KIND=pi`.
 - A **Codex** panel writes its state into its terminal title. Horizon classifies
   that title against a fixed rule in `crates/horizon-core/src/agent_work/title.rs`
   and feeds that state into an in-memory `TitleClaim`.
-- Every other agent kind, and any `Claude` or `Codex` launch before its first
-  event or state title, falls back to the terminal screen indicator (`AgentStatus`).
+- Every other agent kind, a Pi panel with a custom command, and any `Claude`,
+  `Pi` or `Codex` launch before its first event or state title, falls back to the terminal screen indicator (`AgentStatus`).
 
 `crates/horizon-core/src/attention.rs` turns these inputs into `Attention`
 (`Idle`, `Working`, `Background`, `Done`, `NeedsYou`) on `AttentionBoard`.
@@ -151,7 +157,12 @@ untrusted input.
   so two hooks of one session cannot both deliver it. The hook then writes only
   the fixed text of `RestartNotice::agent_message` with the cleaned reason. A
   notice that cannot be read or claimed gives no output and does not change the
-  work ledger or the health markers. The windowless loop reads only the
+  work ledger or the health markers. The Pi extension passes only the
+  `additionalContext` string of the hook output to `pi.sendMessage` with
+  `deliverAs: "steer"`, and starts no turn in an idle session. It sends only
+  session, prompt and tool identifiers, `cwd` and the session file path to the
+  hook, never prompt text, tool arguments or model output, and it does nothing
+  without the `HORIZON_WORK_*` environment of a Pi panel. The windowless loop reads only the
   attention states in memory to count its working agent panels
   (`crates/horizon-ui/src/app/restart_drain.rs`).
 - **The wake after a planned restart types only a fixed prompt.** Before the
@@ -188,8 +199,12 @@ untrusted input.
 - **Shared label for questions and failures.** Both `TurnState::Blocked` and an
   unseen `TurnState::Failed` show `Needs you` in the sidebar.
 - **A notice is not authenticated.** A process of the same user can write a
-  notice, and its reason then reaches the Claude Code sessions of the home as
-  text. Codex panels have no hook and do not get the notice.
+  notice, and its reason then reaches the Claude Code and Pi sessions of the
+  home as text. Codex panels have no hook and do not get the notice.
+- **The Pi extension trusts Pi.** Pi runs the extension in its own process, so
+  Pi and every other extension that the person installed can change or drop its
+  events. A Pi panel with a custom command gets no extension, no ledger and no
+  notice.
 - **Manual shells do not register hooks.** When a user starts an agent binary
   inside a `Shell` panel, Horizon uses neither `WorkLaunch` nor
   `title_reports_state`.

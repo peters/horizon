@@ -82,6 +82,7 @@ impl HookContext {
         let kind = match std::env::var(WORK_KIND_ENV).ok()?.as_str() {
             "claude" => PanelKind::Claude,
             "codex" => PanelKind::Codex,
+            "pi" => PanelKind::Pi,
             _ => return None,
         };
         let root = PathBuf::from(std::env::var_os(WORK_ROOT_ENV)?);
@@ -140,15 +141,12 @@ impl HookContext {
         if !matches!(event, "PostToolUse" | "UserPromptSubmit") {
             return None;
         }
-        let store = NoticeStore::new(&self.root);
-        let notice = store.read().ok()??;
         let now = u64::try_from(now).ok()?;
-        store
-            .claim_delivery(&notice.id, &input.event.session_id)
-            .ok()?
-            .then(|| HookOutput {
+        NoticeStore::new(&self.root)
+            .deliver_once(&input.event.session_id, now)
+            .map(|context| HookOutput {
                 event: event.to_owned(),
-                context: notice.agent_message(now),
+                context,
             })
     }
 
@@ -475,5 +473,68 @@ mod tests {
             context.store.read("panel").expect("health stays valid").is_some(),
             "the notice never changes the work evidence"
         );
+    }
+
+    #[test]
+    fn pi_extension_events_open_and_close_the_turn_and_take_the_notice() {
+        use horizon_core::agent_work::TurnState;
+        use horizon_core::restart_drain::{NoticeStore, RestartNotice};
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = tempfile::tempdir().expect("fixture");
+        std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        let context = HookContext {
+            root: temp.path().to_path_buf(),
+            store: WorkStore::new(temp.path()),
+            panel: "panel".into(),
+            owner: "owner".into(),
+            kind: PanelKind::Pi,
+        };
+        context
+            .store
+            .register_owner("panel", PanelKind::Pi, "owner", None, temp.path())
+            .expect("register");
+        let session_file = temp.path().join("session.jsonl");
+        let run = |name: &str, extra: serde_json::Value, at: i64| {
+            let mut event = serde_json::json!({
+                "session_id": "pi-session", "hook_event_name": name,
+                "cwd": temp.path(), "transcript_path": session_file,
+            });
+            if let (Some(event), Some(extra)) = (event.as_object_mut(), extra.as_object()) {
+                event.extend(extra.clone());
+            }
+            context
+                .process(serde_json::to_vec(&event).expect("event").as_slice(), at)
+                .expect("hook succeeds")
+        };
+        let state = || {
+            context
+                .store
+                .read_report("panel")
+                .expect("read")
+                .expect("record")
+                .ledger
+                .state
+        };
+
+        assert_eq!(run("SessionStart", serde_json::json!({"source": "startup"}), 10), None);
+        let notice = RestartNotice::new(1_000, std::time::Duration::from_secs(120), None).expect("notice");
+        NoticeStore::new(temp.path()).write(&notice).expect("write notice");
+        let delivered = run("UserPromptSubmit", serde_json::json!({"prompt_id": "run-1"}), 1_000)
+            .expect("the run start takes the notice");
+        assert!(delivered.context.starts_with("Horizon restarts in 2 min."));
+        assert_eq!(state(), TurnState::Working);
+        assert_eq!(
+            run(
+                "PostToolUse",
+                serde_json::json!({"prompt_id": "run-1", "tool_name": "bash", "tool_use_id": "t1"}),
+                2_000
+            ),
+            None,
+            "one time per session"
+        );
+        assert_eq!(state(), TurnState::Working);
+        assert_eq!(run("Stop", serde_json::json!({"prompt_id": "run-1"}), 3_000), None);
+        assert_eq!(state(), TurnState::Finished);
     }
 }

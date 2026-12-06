@@ -1,6 +1,6 @@
 ---
 procedure: restart-notice-hook
-feature: The restart notice that the work hook gives a Claude Code agent
+feature: The restart notice that the work hook gives a Claude Code agent and a Pi agent
 platforms: [linux, macos]
 cost: runs a real agent
 destructive: no
@@ -18,6 +18,9 @@ Prove these results:
    restart notice at its next tool result or prompt.
 2. The agent gets each notice one time.
 3. A notice that is not private gives the agent no text.
+4. A real Pi agent in a panel of a Horizon home gets the notice one time,
+   before its next model request, and the drain counts the Pi panel as working
+   until its turn ends.
 
 ## 2. Applicability
 
@@ -29,6 +32,9 @@ Prove these results:
   it.
 - This procedure does not test Codex panels. Codex panels have no Horizon hook
   and do not get the notice.
+- NOTICE-03 needs Pi 1.8.0 or later. It uses a scripted model endpoint on
+  `127.0.0.1`, so it needs no Pi sign-in and costs no money. The endpoint is
+  `pi-mock-model.py`; its text is in step 6.3.1.
 
 ## 3. Safety
 
@@ -139,14 +145,96 @@ Prove these results:
    Result: The new transcript has no `Horizon restarts` text, and the restart
    folder holds no `delivered-*` file.
 
+### 6.3 NOTICE-03 — A real Pi agent gets the notice, and the drain waits for it
+
+1. Make the private folders, a Pi agent folder with the scripted model, and
+   the configuration of one Pi panel. The panel has no `command`, so Horizon
+   starts its own `pi` command and adds the extension:
+
+   ```bash
+   export HZ=/var/tmp/hz-notice-pi
+   install -d -m 700 "$HZ" "$HZ/home" "$HZ/pi-agent" /var/tmp/hz-notice-pi-work
+   export HORIZON_HOME="$HZ/home" HORIZON_HOME_SERVICE_DIR="$HZ/units"
+   cat > "$HZ/pi-agent/models.json" <<EOF
+   {"providers": {"mock": {"baseUrl": "http://127.0.0.1:18931/v1",
+     "api": "openai-completions", "apiKey": "mock",
+     "models": [{"id": "scripted", "contextWindow": 32000, "maxTokens": 4000}]}}}
+   EOF
+   cat > "$HZ/horizon.yaml" <<EOF
+   {"version": 11,
+    "workspaces": [{"name": "Notice", "cwd": "/var/tmp/hz-notice-pi-work",
+      "terminals": [{"name": "Pi", "kind": "pi",
+        "args": ["--agent-dir", "$HZ/pi-agent", "--offline",
+          "--model", "mock/scripted", "Run sleep commands until told otherwise."]}]}]}
+   EOF
+   ```
+
+   Write `pi-mock-model.py` to `$HZ`. It is an OpenAI-compatible chat endpoint
+   that logs the role and the text of each message of each request to the file
+   that its second argument names. It answers with a `bash` tool call of
+   `sleep 12; date` until a message holds `Horizon restarts in`, then answers
+   `NOTICE SEEN` and ends the turn. Start it:
+
+   ```bash
+   python3 "$HZ/pi-mock-model.py" 18931 "$HZ/model.log" &
+   ```
+
+2. Start the home without a service:
+
+   ```bash
+   <candidate> --config "$HZ/horizon.yaml" home --no-service --port 0
+   ```
+
+   Result: After some seconds, `$HZ/model.log` holds the first request, and the
+   Pi panel runs `sleep 12; date`.
+
+3. Request a planned restart while Pi works, and read the status:
+
+   ```bash
+   <candidate> home restart --drain 3m --reason "pi test"
+   <candidate> home restart --status
+   ```
+
+   Result: The status names the deadline, the reason `pi test` and one working
+   agent panel.
+
+4. Wait until the home restarts. Read the requests of the scripted model:
+
+   ```bash
+   python3 -c "
+   import json
+   for line in open('$HZ/model.log'):
+       r = json.loads(line); print(r['tool_results'], r['notices'])"
+   ```
+
+   Result: The first requests show `0` notices. Each request after the first
+   tool result that comes after step 3 shows `1` notice, also the last one. The
+   text is `Horizon restarts in 3 min (pi test). Finish the current step,
+   commit and push, do not start long jobs.` or the same text with `2 min`.
+   The Pi panel shows the message as `[horizon-restart-notice]`, then
+   `NOTICE SEEN`.
+
+5. Read the log of the home:
+
+   ```bash
+   grep "restart drain ended" "$HORIZON_HOME/logs/home.log"
+   ```
+
+   Result: The drain ended because no agent panel worked (`Settled`), some
+   seconds after `NOTICE SEEN`, not at the deadline.
+
+6. Stop the home with `<candidate> home stop`, and stop the scripted model.
+
 ## 7. Pass criteria
 
-- NOTICE-01 and NOTICE-02 give the results above.
+- NOTICE-01, NOTICE-02 and NOTICE-03 give the results above.
 - The automated tests pass:
 
   ```bash
   cargo nextest run -p horizon-core restart_drain
   cargo nextest run -p horizon-ui agent_work_hook
+  cargo nextest run -p horizon-ui a_pi_ledger dedicated_plugin pi_extension
+  cargo nextest run -p horizon-core pi_launch
   ```
 
 ## 8. Cleanup
@@ -158,7 +246,7 @@ Prove these results:
 2. Remove the private folder:
 
    ```bash
-   rm -rf /var/tmp/hz-notice
+   rm -rf /var/tmp/hz-notice /var/tmp/hz-notice-pi /var/tmp/hz-notice-pi-work
    ```
 
 ## 9. Record of results
