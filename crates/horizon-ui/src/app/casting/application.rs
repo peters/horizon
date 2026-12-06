@@ -93,8 +93,8 @@ mod tests {
         requests::tests::{await_pairing, synthetic_pairing_receiver},
     };
     use crate::app::root_chrome::{
-        ROOT_TOOLBAR_BUTTON_GAP, ROOT_TOOLBAR_BUTTON_HEIGHT, ROOT_TOOLBAR_CAST_WIDTH, ROOT_TOOLBAR_FPS_WIDTH,
-        ROOT_TOOLBAR_MENU_WIDTH, ToolbarItem, root_toolbar_layout,
+        ROOT_TOOLBAR_BUTTON_GAP, ROOT_TOOLBAR_BUTTON_HEIGHT, ROOT_TOOLBAR_CAST_WIDTH, ROOT_TOOLBAR_MENU_WIDTH,
+        ToolbarItem, root_toolbar_layout,
     };
     use crate::app::test_support::{
         editor_workspace_state, raw_input, run_app_frame_with_input, test_app_with_startup,
@@ -133,7 +133,6 @@ mod tests {
         let mut cast = None;
         for item in &layout.visible_items {
             let width = match item {
-                ToolbarItem::FpsMeter => ROOT_TOOLBAR_FPS_WIDTH,
                 ToolbarItem::Cast => ROOT_TOOLBAR_CAST_WIDTH,
                 ToolbarItem::Menu => ROOT_TOOLBAR_MENU_WIDTH,
             };

@@ -18,7 +18,6 @@ use crate::theme;
 
 pub(in crate::app) const ROOT_TOOLBAR_BOARD_SWITCH_WIDTH: f32 = 152.0;
 const CLUSTER_GAP: f32 = 12.0;
-const BRAND_COMPACT_WIDTH: f32 = 72.0;
 const SEARCH_MIN_WIDTH: f32 = 180.0;
 const SEARCH_MAX_WIDTH: f32 = 420.0;
 const LATENCY_WIDTH: f32 = 65.0;
@@ -67,9 +66,7 @@ pub(in crate::app) fn reserve_toolbar_sync_slots_with_width(
     });
     let right_cluster_min_x = board_switch_rect.map_or(sync_rect.min.x, |rect| rect.min.x);
     let (mut left_b, right_b) = (layout.brand_rect.max.x + CLUSTER_GAP, right_cluster_min_x - CLUSTER_GAP);
-    if right_b - left_b < SEARCH_MIN_WIDTH && layout.show_tagline {
-        layout.show_tagline = false;
-        layout.brand_rect.max.x = layout.brand_rect.min.x + BRAND_COMPACT_WIDTH;
+    while right_b - left_b < SEARCH_MIN_WIDTH && layout.hide_next_brand_part() {
         left_b = layout.brand_rect.max.x + CLUSTER_GAP;
     }
     let avail = (right_b - left_b).max(0.0);

@@ -46,12 +46,14 @@ narrow window.
    `vnc_address`.
 
    Result: The VNC viewer shows the fixture desktop. The Horizon window shows
-   the toolbar with **Horizon**, the search field, the FPS meter and **Menu**.
+   the toolbar with **Horizon**, the frame-rate reading (a dot, a number and
+   `fps`) at the left, the search field and **Menu**.
 
 2. Set the Horizon window to 1600 × 1000 pixels or the size of the fixture
    desktop.
 
-   Result: The toolbar also shows the tagline after **Horizon**.
+   Result: The toolbar also shows the tagline after **Horizon**. The frame-rate
+   reading stands after the tagline, without a button frame.
 
 ## 6. Tasks
 
@@ -102,7 +104,8 @@ Give each result to the report with the task ID.
    DISPLAY=<display> xdotool search --pid <child-pid> --name '^Horizon$' windowsize %1 800 900
    ```
 
-   Result: The tagline stays after **Horizon**. The FPS meter and **Menu** stay.
+   Result: The tagline stays after **Horizon**. The frame-rate reading and
+   **Menu** stay.
    The search field gets narrower and cuts its placeholder text. No control
    overlaps the search field.
 
