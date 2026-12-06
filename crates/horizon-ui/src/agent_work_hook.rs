@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use horizon_core::PanelKind;
 use horizon_core::agent_work::{HookInput, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore};
+use horizon_core::restart_drain::NoticeStore;
 
 const MAX_HOOK_BYTES: u64 = 1024 * 1024;
 
@@ -40,10 +41,10 @@ pub(crate) fn run_if_requested() -> bool {
         .as_millis();
     let now = i64::try_from(now).unwrap_or(i64::MAX);
     match context.process(io::stdin().lock(), now) {
-        Ok(Some(additional_context)) => {
+        Ok(Some(output)) => {
             println!(
                 "{}",
-                serde_json::json!({"hookSpecificOutput": {"hookEventName":"SessionStart", "additionalContext":additional_context}})
+                serde_json::json!({"hookSpecificOutput": {"hookEventName": output.event, "additionalContext": output.context}})
             );
         }
         Ok(None) => {}
@@ -61,7 +62,15 @@ pub(crate) fn run_if_requested() -> bool {
     true
 }
 
+/// Text that the hook adds to the context of the agent for one event.
+#[derive(Debug, PartialEq, Eq)]
+struct HookOutput {
+    event: String,
+    context: String,
+}
+
 struct HookContext {
+    root: PathBuf,
     store: WorkStore,
     panel: String,
     owner: String,
@@ -81,6 +90,7 @@ impl HookContext {
         }
         Some(Self {
             store: WorkStore::new(&root),
+            root,
             panel: std::env::var(WORK_PANEL_ENV).ok()?,
             owner: std::env::var(WORK_OWNER_ENV).ok()?,
             kind,
@@ -95,7 +105,7 @@ impl HookContext {
         }
     }
 
-    fn process(&self, input: impl Read, now: i64) -> Result<Option<String>, HookError> {
+    fn process(&self, input: impl Read, now: i64) -> Result<Option<HookOutput>, HookError> {
         let token = self
             .store
             .begin_hook(&self.panel, &self.owner)
@@ -113,7 +123,33 @@ impl HookContext {
         self.store
             .finish_hook(&self.panel, &self.owner, &token)
             .map_err(|error| self.fail(error))?;
-        self.resume_context(&input, now).map_err(|error| self.fail(error))
+        let resume = self.resume_context(&input, now).map_err(|error| self.fail(error))?;
+        Ok(resume
+            .map(|context| HookOutput {
+                event: "SessionStart".to_owned(),
+                context,
+            })
+            .or_else(|| self.restart_notice(&input, now)))
+    }
+
+    /// Gives the pending restart notice of the home to each agent session one
+    /// time, at its next tool result or prompt. A notice that cannot be read
+    /// or claimed is skipped: it never changes the work evidence.
+    fn restart_notice(&self, input: &HookInput, now: i64) -> Option<HookOutput> {
+        let event = input.event.hook_event_name.as_str();
+        if !matches!(event, "PostToolUse" | "UserPromptSubmit") {
+            return None;
+        }
+        let store = NoticeStore::new(&self.root);
+        let notice = store.read().ok()??;
+        let now = u64::try_from(now).ok()?;
+        store
+            .claim_delivery(&notice.id, &input.event.session_id)
+            .ok()?
+            .then(|| HookOutput {
+                event: event.to_owned(),
+                context: notice.agent_message(now),
+            })
     }
 
     fn read_and_apply(&self, input: impl Read, now: i64) -> io::Result<HookInput> {
@@ -175,6 +211,7 @@ mod tests {
     fn malformed_oversized_and_rejected_inputs_invalidate_health_without_leaking_pending_markers() {
         let temp = tempfile::tempdir().expect("fixture");
         let context = HookContext {
+            root: temp.path().to_path_buf(),
             store: WorkStore::new(temp.path()),
             panel: "panel".into(),
             owner: "owner".into(),
@@ -212,6 +249,7 @@ mod tests {
         let wrong_owner = HookContext {
             owner: "wrong-owner".into(),
             ..HookContext {
+                root: temp.path().to_path_buf(),
                 store: WorkStore::new(temp.path()),
                 panel: "panel".into(),
                 owner: "owner".into(),
@@ -229,6 +267,7 @@ mod tests {
 
         let temp = tempfile::tempdir().expect("fixture");
         let context = HookContext {
+            root: temp.path().to_path_buf(),
             store: WorkStore::new(temp.path()),
             panel: "panel".into(),
             owner: "owner".into(),
@@ -298,6 +337,7 @@ mod tests {
         use horizon_core::agent_work::{SuspendRecord, TranscriptSnapshot, TurnState};
         let temp = tempfile::tempdir().expect("fixture");
         let context = HookContext {
+            root: temp.path().to_path_buf(),
             store: WorkStore::new(temp.path()),
             panel: "panel".into(),
             owner: "old".into(),
@@ -354,8 +394,9 @@ mod tests {
             .process(event("SessionStart", "resume").as_slice(), 20)
             .expect("hook")
             .expect("context");
-        assert!(brief.contains("Unix time 11 ms"));
-        assert!(!brief.contains("private prompt"));
+        assert_eq!(brief.event, "SessionStart");
+        assert!(brief.context.contains("Unix time 11 ms"));
+        assert!(!brief.context.contains("private prompt"));
         assert!(
             context
                 .process(event("SessionStart", "resume").as_slice(), 21)
@@ -367,6 +408,72 @@ mod tests {
                 .process(event("UserPromptSubmit", "").as_slice(), 22)
                 .expect("new prompt")
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn restart_notice_reaches_each_session_once_at_a_tool_result_or_prompt() {
+        use horizon_core::restart_drain::{NoticeStore, RestartNotice};
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = tempfile::tempdir().expect("fixture");
+        std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        let context = HookContext {
+            root: temp.path().to_path_buf(),
+            store: WorkStore::new(temp.path()),
+            panel: "panel".into(),
+            owner: "owner".into(),
+            kind: PanelKind::Claude,
+        };
+        context
+            .store
+            .register_owner("panel", PanelKind::Claude, "owner", Some("s1"), temp.path())
+            .expect("register");
+        let transcript = temp.path().join("s1.jsonl");
+        std::fs::write(&transcript, "{}\n").expect("transcript");
+        let event = |session: &str, name: &str, prompt: &str| {
+            serde_json::to_vec(&serde_json::json!({
+                "session_id": session, "prompt_id": prompt, "hook_event_name": name,
+                "tool_name": "Bash", "tool_use_id": "u1", "cwd": temp.path(), "transcript_path": transcript,
+            }))
+            .expect("event")
+        };
+        let run = |session: &str, name: &str, prompt: &str, at: i64| {
+            context
+                .process(event(session, name, prompt).as_slice(), at)
+                .expect("hook succeeds")
+        };
+        assert_eq!(run("s1", "UserPromptSubmit", "p1", 10), None, "no notice is pending");
+
+        let notice = RestartNotice::new(1_000, std::time::Duration::from_secs(180), Some("update")).expect("notice");
+        NoticeStore::new(temp.path()).write(&notice).expect("write notice");
+        assert_eq!(
+            run("s1", "PreToolUse", "p1", 1_000),
+            None,
+            "only results and prompts carry it"
+        );
+        let delivered = run("s1", "PostToolUse", "p1", 1_000).expect("notice delivered");
+        assert_eq!(delivered.event, "PostToolUse");
+        assert_eq!(
+            delivered.context,
+            "Horizon restarts in 3 min (update). Finish the current step, commit and push, do not start long jobs."
+        );
+        assert_eq!(run("s1", "PostToolUse", "p1", 2_000), None, "one time per session");
+        assert_eq!(run("s1", "UserPromptSubmit", "p2", 3_000), None);
+
+        let replacement = RestartNotice::new(4_000, std::time::Duration::from_secs(60), None).expect("notice");
+        NoticeStore::new(temp.path())
+            .write(&replacement)
+            .expect("replace notice");
+        let again = run("s1", "UserPromptSubmit", "p3", 4_000).expect("new notice delivered");
+        assert_eq!(again.event, "UserPromptSubmit");
+        assert!(again.context.starts_with("Horizon restarts in 1 min. Finish"));
+
+        NoticeStore::new(temp.path()).clear().expect("clear");
+        assert_eq!(run("s1", "PostToolUse", "p3", 5_000), None, "a cleared notice is gone");
+        assert!(
+            context.store.read("panel").expect("health stays valid").is_some(),
+            "the notice never changes the work evidence"
         );
     }
 }

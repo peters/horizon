@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs"
+applyTo: "crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-core/src/restart_drain.rs,crates/horizon-core/src/restart_drain/**,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs"
 ---
 
 # Trust boundary of the agent work ledger and of the attention state
@@ -125,6 +125,19 @@ untrusted input.
   saved bindings from newer `WorkStore` records before
   `AgentSessionCatalog::load_for_runtime_state` validates exact sessions, while
   preserving `AgentSessionKey` uniqueness and `busy_session_ids` isolation.
+- **A restart notice reaches each session one time and never changes the
+  evidence.** After `HookContext::process` (`crates/horizon-ui/src/agent_work_hook.rs`)
+  has applied a `PostToolUse` or `UserPromptSubmit` event, it reads
+  `<horizon_root>/restart-drain/notice.json` with `NoticeStore::read`
+  (`crates/horizon-core/src/restart_drain/store.rs`). The read requires a
+  `0700` folder and a regular `0600` file of the same user, opens it with
+  `O_NOFOLLOW`, reads at most `65_536` bytes and checks the shape with
+  `RestartNotice::is_valid`. `NoticeStore::claim_delivery` creates one empty
+  marker for the notice ID and the SHA-256 of the session ID with `create_new`,
+  so two hooks of one session cannot both deliver it. The hook then writes only
+  the fixed text of `RestartNotice::agent_message` with the cleaned reason. A
+  notice that cannot be read or claimed gives no output and does not change the
+  work ledger or the health markers.
 - **No UI-thread file I/O.** `AttentionWorker` in
   `crates/horizon-ui/src/app/attention.rs` runs `poll_watched_agent_panels` at
   most every `500` ms, runs pre-restart session checks, and runs
@@ -140,6 +153,9 @@ untrusted input.
   `Codex` plain-title completion waits `400` ms to settle.
 - **Shared label for questions and failures.** Both `TurnState::Blocked` and an
   unseen `TurnState::Failed` show `Needs you` in the sidebar.
+- **A notice is not authenticated.** A process of the same user can write a
+  notice, and its reason then reaches the Claude Code sessions of the home as
+  text. Codex panels have no hook and do not get the notice.
 - **Manual shells do not register hooks.** When a user starts an agent binary
   inside a `Shell` panel, Horizon uses neither `WorkLaunch` nor
   `title_reports_state`.
