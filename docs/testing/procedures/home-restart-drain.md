@@ -387,7 +387,7 @@ Use generic names only, because this task gives the PR GIF.
 
   ```bash
   cargo nextest run -p horizon-core restart_drain startup
-  cargo nextest run -p horizon-ui -- restart_drain restart_wake home_cli agent_work_hook pending_restart
+  cargo nextest run -p horizon-ui -- restart_drain restart_wake seed_wake home_cli agent_work_hook pending_restart
   cargo nextest run -p horizon-sync-protocol -p horizon-hub -- pending_restart
   cargo test --locked -p horizon-ui --test home_cli
   ```
