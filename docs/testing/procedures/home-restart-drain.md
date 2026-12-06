@@ -1,6 +1,6 @@
 ---
 procedure: home-restart-drain
-feature: Planned restart of a Horizon home with a drain (SYNC-72, SYNC-76, SYNC-77, SYNC-81)
+feature: Planned restart of a Horizon home with a drain (SYNC-72, SYNC-76, SYNC-79, SYNC-81)
 platforms: [linux, macos]
 cost: rents compute
 destructive: no
@@ -341,9 +341,9 @@ Use generic names only, because this task gives the PR GIF.
 
 - DRAIN-01, DRAIN-02 and DRAIN-04 give the results above for `SYNC-72`.
 - DRAIN-03 gives the results above for `SYNC-76`.
-- DRAIN-05 gives the results above for `SYNC-77`.
+- DRAIN-05 gives the results above for `SYNC-79`.
 - DRAIN-07 gives the results above for `SYNC-81`.
-- The automated tests of `SYNC-72`, `SYNC-76` and `SYNC-77` pass:
+- The automated tests of `SYNC-72`, `SYNC-76` and `SYNC-79` pass:
 
   ```bash
   cargo nextest run -p horizon-core restart_drain
