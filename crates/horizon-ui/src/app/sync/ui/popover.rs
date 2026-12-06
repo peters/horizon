@@ -166,13 +166,13 @@ pub(in crate::app::sync) fn close_guided_popover(app: &mut HorizonApp) {
     app.sync.away.stop_popover_polls();
 }
 
-pub(in crate::app::sync) fn show_guided_popover_frame(ctx: &Context, add_contents: impl FnOnce(&mut Ui)) {
+pub(in crate::app::sync) fn show_guided_popover_frame(ctx: &Context, add_contents: impl FnOnce(&mut Ui)) -> Rect {
     let vp = util::viewport_local_rect(ctx);
     let anchor = Pos2::new(
         popover_anchor_x(ctx, GUIDED_POPOVER_WIDTH),
         vp.min.y + TOOLBAR_HEIGHT + 8.0,
     );
-    egui::Area::new(Id::unique("sync_popover_area"))
+    let area = egui::Area::new(Id::unique("sync_popover_area"))
         .order(Order::Tooltip)
         .fixed_pos(anchor)
         .show(ctx, |ui| {
@@ -192,7 +192,9 @@ pub(in crate::app::sync) fn show_guided_popover_frame(ctx: &Context, add_content
                 Stroke::new(1.5, theme::alpha(theme::ACCENT(), 18)),
                 StrokeKind::Outside,
             );
+            inner.response.rect
         });
+    area.inner
 }
 
 pub(in crate::app::sync) fn render_guided_header(

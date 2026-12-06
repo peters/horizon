@@ -179,10 +179,10 @@ from a full redraw when you view them on a smaller display.
 
 ### Read the hub latency graph
 
-On a connected away device, the Device Sync control in the toolbar shows the round-trip time to the hub in milliseconds while the window shows the home board. Click the control to open **Hub latency**.
-Select **2m** for recent pings or **15m** for a longer view. Point at a dot to read its time and latency.
+On a connected away device, the Device Sync control in the toolbar shows the round-trip time to the hub in milliseconds while the window shows the home board. Click the control to see the **CONNECTION TO `<HOME>`** section.
+Select **2m** for recent pings or **15m** for a longer view. The left side shows the current round-trip time and the count of missed pings. The right side shows a sparkline of the history. Point at a dot to read its time and latency.
 A cross marks an unanswered ping. A hatched band shows when the hub connection was offline.
-The count below the graph includes completed pings. TCP can retransmit a packet before the hub replies.
+The missed count includes completed pings. TCP can retransmit a packet before the hub replies.
 
 Horizon keeps the graph in memory while this device monitors the same hub.
 An automatic reconnect or **Retry** keeps the history. Switching homes or restarting Horizon starts a new graph.
@@ -235,10 +235,10 @@ depend on the screen resolution of the device.
   and the panel continues to run on the home. The hide lasts until Device Sync
   starts again on this device.
 - On a **View & approve** device, the close button hides the mirror panel on
-  this device only. To show a dismissed mirror panel again, open **Device
-  Sync** and click **Reopen all** in the row **Dismissed mirrors**. To show one
-  mirror panel, click **Dismissed mirrors** to open the list, then click
-  **Reopen**.
+  this device only. To show all dismissed mirror panels again, open the Device
+  Sync popover and click **Reopen all** in the **Dismissed mirrors** row. To
+  show one mirror panel, click **Dismissed mirrors**, the count pill, or the
+  chevron button to open the list, then click **Reopen**.
 - Each time Device Sync starts on a **Full access** device, at the start of
   Horizon or after a change to the sync settings, all hidden mirror panels show
   again. This includes the mirror panels that an older build hid.

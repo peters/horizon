@@ -1,5 +1,7 @@
 //! Guided screen `A3`: **Connected away device** (`SYNC-48`, `SYNC-49`).
 
+mod dismissed;
+
 use egui::{
     Align, Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Frame, Id, Label, Layout, Margin, Pos2, Rect,
     RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
@@ -9,8 +11,8 @@ use horizon_core::sync::{HubLatencyEvent, SavedHome, SyncConnectionFailure, Sync
 use super::board_rows::{BOARD_LIST_LABEL, BoardRow, add_home_row, board_row, local_board_row, section_label};
 use super::widgets::{paint_box, paint_chevron_right, paint_home_icon};
 use super::{
-    DeviceGlyphKind, GUIDED_CONTENT_WIDTH, SyncPopoverView, format_paired_date, format_relative_last_used,
-    friendly_away_error, render_guided_header, show_guided_popover_frame,
+    DeviceGlyphKind, GUIDED_CONTENT_WIDTH, SyncPopoverView, close_guided_popover, format_paired_date,
+    format_relative_last_used, friendly_away_error, paint_status_dot_pill, show_guided_popover_frame,
 };
 use crate::app::HorizonApp;
 use crate::app::sync::away_ctrl::now_unix_ms;
@@ -113,8 +115,8 @@ pub(super) fn show_connected_away_popover(app: &mut HorizonApp, ctx: &Context) {
     let now_ms = now_unix_ms();
     let home_restart = app.away_home_restart();
 
-    show_guided_popover_frame(ctx, |ui| {
-        render_guided_header(app, ui, pill_text, pill_state);
+    let popover_rect = show_guided_popover_frame(ctx, |ui| {
+        render_away_header(ui, pill_text, pill_state);
         scroll_popover_body(ui, |ui| {
             if let Some(message) = away_error_message(raw_err.as_deref(), active_snap.as_ref(), failure.as_ref())
                 && render_away_error_banner(ui, &message, !is_auth_failure)
@@ -148,9 +150,9 @@ pub(super) fn show_connected_away_popover(app: &mut HorizonApp, ctx: &Context) {
             if let Some(act) = &active_snap {
                 if let Some(sub) = &app.sync.pub_sub.1 {
                     paint_thin_divider(ui);
-                    latency::show(ui, &sub.hub_latency());
+                    latency::show_compact(ui, &sub.hub_latency(), &act.home.name);
                 }
-                render_dismissed_mirrors_row(ui, &dismissed_rows, &mut action);
+                dismissed::render_dismissed_mirrors_row(ui, &dismissed_rows, &mut action);
                 paint_thin_divider(ui);
                 if render_this_device_row(ui, &device_label, act, now_ms) {
                     action = Some(AwayAction::Unpair(act.home.id.clone()));
@@ -159,9 +161,37 @@ pub(super) fn show_connected_away_popover(app: &mut HorizonApp, ctx: &Context) {
         });
     });
 
+    let clicked_outside = detect_outside_click(ctx, popover_rect);
     if let Some(action) = action {
         apply_away_action(app, ctx, &local_nid, is_away_mode && active_snap.is_some(), action);
+    } else if clicked_outside {
+        close_guided_popover(app);
     }
+}
+
+fn detect_outside_click(ctx: &Context, popover_rect: Rect) -> bool {
+    let frame_id = Id::unique("a3_popover_open_frames");
+    let frame_nr = ctx.cumulative_frame_nr();
+    let was_open = ctx.data_mut(|d| {
+        let (prev, cur) = d
+            .get_temp::<(Option<u64>, Option<u64>)>(frame_id)
+            .unwrap_or((None, None));
+        let prev = if cur == Some(frame_nr) { prev } else { cur };
+        d.insert_temp(frame_id, (prev, Some(frame_nr)));
+        prev == Some(frame_nr.saturating_sub(1))
+    });
+    let clicked = was_open
+        && ctx.input(|input| {
+            input.pointer.any_click()
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|pos| !popover_rect.contains(pos))
+        });
+    if clicked {
+        ctx.data_mut(|d| d.remove::<(Option<u64>, Option<u64>)>(frame_id));
+    }
+    clicked
 }
 
 fn apply_away_action(app: &mut HorizonApp, ctx: &Context, local_nid: &str, confirm_needed: bool, action: AwayAction) {
@@ -192,7 +222,6 @@ fn render_board_list(app: &HorizonApp, ui: &mut Ui, list: &BoardList<'_>) -> Opt
     let online = list.active.is_some_and(|active| active.online);
     let reading = active_home_reading(app, online);
     let mut choice = None;
-    section_label(ui, BOARD_LIST_LABEL);
     for home in list.homes {
         let is_active = list.active_id == Some(home.id.as_str());
         let (dot_col, sub_line) = home_card_status(app, home, is_active, list.active, list.failure, list.now_ms);
@@ -236,6 +265,19 @@ fn local_board_summary(app: &HorizonApp) -> String {
         [only] => format!("Local board (1 workspace: {only})"),
         many => format!("Local board ({} workspaces)", many.len()),
     }
+}
+
+fn render_away_header(ui: &mut Ui, pill_text: &str, pill_state: SyncVisualState) {
+    ui.allocate_ui_with_layout(
+        Vec2::new(GUIDED_CONTENT_WIDTH, 22.0),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            section_label(ui, BOARD_LIST_LABEL);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                paint_status_dot_pill(ui, pill_text, pill_state);
+            });
+        },
+    );
 }
 
 fn connected_away_pill(
@@ -471,68 +513,6 @@ fn subtle_button(label: impl Into<String>, size: f32) -> egui::Button<'static> {
         .fill(theme::PANEL_BG_ALT())
         .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
         .corner_radius(CornerRadius::same(8))
-}
-
-/// One row for the dismissed mirrors. A click on its label opens the list.
-fn render_dismissed_mirrors_row(
-    ui: &mut Ui,
-    rows: &[crate::app::sync::ui::DismissedMirrorRow],
-    action: &mut Option<AwayAction>,
-) {
-    if rows.is_empty() {
-        return;
-    }
-    paint_thin_divider(ui);
-    let open_id = Id::unique("a3_dismissed_mirrors_open");
-    let mut open = ui.data(|data| data.get_temp::<bool>(open_id)).unwrap_or(false);
-    ui.allocate_ui_with_layout(
-        Vec2::new(GUIDED_CONTENT_WIDTH, 26.0),
-        Layout::left_to_right(Align::Center),
-        |ui| {
-            let (mark, _) = ui.allocate_exact_size(Vec2::new(10.0, 10.0), Sense::hover());
-            paint_fold_mark(ui, mark, open);
-            let label = format!("Dismissed mirrors ({})", rows.len());
-            let toggle = egui::Button::new(RichText::new(label).size(12.0).color(theme::FG_SOFT())).frame(false);
-            if ui.add(toggle).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                open = !open;
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add(subtle_button("Reopen all", 11.5))
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    *action = Some(AwayAction::ReopenAll);
-                }
-            });
-        },
-    );
-    ui.data_mut(|data| data.insert_temp(open_id, open));
-    if open {
-        let mut reopen_one = None;
-        egui::ScrollArea::vertical()
-            .id_salt("a3_dismissed_mirrors")
-            .max_height(140.0)
-            .show(ui, |ui| {
-                super::advanced::render_dismissed_mirror_rows(ui, rows, &mut reopen_one);
-            });
-        if let Some((nid, pid)) = reopen_one {
-            *action = Some(AwayAction::ReopenOne(nid, pid));
-        }
-    }
-}
-
-/// A chevron that points right on a closed list and down on an open list.
-fn paint_fold_mark(ui: &Ui, rect: Rect, open: bool) {
-    let c = rect.center();
-    let stroke = Stroke::new(1.4, theme::FG_DIM());
-    let (a, tip, b) = if open {
-        (Vec2::new(-3.5, -1.5), Vec2::new(0.0, 2.0), Vec2::new(3.5, -1.5))
-    } else {
-        (Vec2::new(-1.5, -3.5), Vec2::new(2.0, 0.0), Vec2::new(-1.5, 3.5))
-    };
-    ui.painter().line_segment([c + a, c + tip], stroke);
-    ui.painter().line_segment([c + tip, c + b], stroke);
 }
 
 /// This device, its pairing and its role in one row, with **Unpair** at the right.

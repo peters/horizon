@@ -1,3 +1,5 @@
+mod compact;
+
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
@@ -590,15 +592,21 @@ fn a3_connected_away_lists_and_reopens_dismissed_mirrors() {
     let _ = app.reap_closed_sync_mirrors();
     assert_eq!(app.sync.dismissed_mirror_rows().len(), 2);
 
-    let folded_a3 = render_sync_frame(&ctx, &mut app).join("\n");
+    let folded_texts = render_sync_frame(&ctx, &mut app);
+    let folded_a3 = folded_texts.join("\n");
     assert!(
-        folded_a3.contains("Dismissed mirrors (2)") && !folded_a3.contains("alpha-shell"),
-        "A3 keeps the dismissed mirrors in one row until a click:\n{folded_a3}"
+        folded_texts.iter().any(|t| t == "Dismissed mirrors")
+            && folded_texts.iter().any(|t| t == "2")
+            && !folded_a3.contains("Dismissed mirrors (2)")
+            && !folded_a3.contains("alpha-shell"),
+        "A3 keeps the dismissed mirrors in one row with a count pill until a click:\n{folded_a3}"
     );
-    click_button_by_text(&ctx, &mut app, "Dismissed mirrors (2)");
-    let dismissed_a3 = render_sync_frame(&ctx, &mut app).join("\n");
+    click_button_by_text(&ctx, &mut app, "Dismissed mirrors");
+    let dismissed_texts = render_sync_frame(&ctx, &mut app);
+    let dismissed_a3 = dismissed_texts.join("\n");
     assert!(
-        dismissed_a3.contains("Dismissed mirrors (2)")
+        dismissed_texts.iter().any(|t| t == "Dismissed mirrors")
+            && dismissed_texts.iter().any(|t| t == "2")
             && dismissed_a3.contains("alpha-shell")
             && dismissed_a3.contains("beta-shell")
             && dismissed_a3.contains("Reopen all"),
@@ -804,10 +812,16 @@ fn a3_use_local_home_confirms_shares_local_board_and_reconnects_after_stop() {
     );
 
     click_button_by_text(&ctx, &mut app, "Use this computer as a home");
+    assert!(
+        app.sync.flags[3],
+        "clicking Use this computer as a home must not close A3"
+    );
     assert!(app.sync.away.confirm_start_local_home);
     let confirming = render_sync_frame(&ctx, &mut app).join("\n");
     assert!(
-        confirming.contains("Start local home?")
+        confirming.contains("SHOW IN THIS WINDOW")
+            && !confirming.contains("Device Sync")
+            && confirming.contains("Start local home?")
             && confirming.contains("home-alpha")
             && confirming.contains("Local board (1 workspace: LocalWork)")
             && confirming.contains("Cancel")
@@ -816,6 +830,7 @@ fn a3_use_local_home_confirms_shares_local_board_and_reconnects_after_stop() {
     );
 
     click_button_by_text(&ctx, &mut app, "Cancel");
+    assert!(app.sync.flags[3], "clicking Cancel must not close A3");
     assert!(!app.sync.away.confirm_start_local_home);
     assert_eq!(app.template_config.sync.mode, SyncMode::Away);
     assert_eq!(app.sync.panels.len(), 1, "Cancel leaves away board untouched");
@@ -844,7 +859,9 @@ fn a3_use_local_home_confirms_shares_local_board_and_reconnects_after_stop() {
     );
     let stopped_a3 = render_sync_frame(&ctx, &mut app).join("\n");
     assert!(
-        stopped_a3.contains("Not connected")
+        stopped_a3.contains("SHOW IN THIS WINDOW")
+            && !stopped_a3.contains("Device Sync")
+            && stopped_a3.contains("Not connected")
             && stopped_a3.contains("home-alpha")
             && stopped_a3.contains("Use this computer as a home")
             && !stopped_a3.contains(" · this device")
