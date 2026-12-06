@@ -374,6 +374,9 @@ impl PanelMirrorState {
         let (dims, cur) = ((s.rows, s.cols), (s.cursor_row, s.cursor_col));
         self.core
             .set_canonical_screen(s.screen_rev, dims, cur, s.cursor_visible, &s.lines);
+        if let Some(screen) = self.core.screen.as_mut() {
+            screen.input_modes = s.input_modes;
+        }
         let catch_up_from = self.has_log_gap().then_some(self.core.tail_line_no);
         ScreenApplyOutcome::Applied {
             epoch_reset,

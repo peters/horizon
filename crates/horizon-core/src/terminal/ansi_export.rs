@@ -17,6 +17,7 @@ use horizon_sync_protocol::{
 
 mod row;
 
+use super::input_modes::input_modes_from_term_mode;
 use super::{OutputWakeState, Terminal, TerminalEventProxy};
 use row::ExportRow;
 
@@ -40,7 +41,7 @@ struct CellStyle(Color, Color, F);
 
 const DEFAULT_STYLE: CellStyle = CellStyle(Color::Named(N::Foreground), Color::Named(N::Background), F::empty());
 
-type ScreenTuple = ((u32, u32), (u32, u32), bool, Vec<String>);
+type ScreenTuple = ((u32, u32), (u32, u32), bool, u32, Vec<String>);
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct GridScrollTracker {
@@ -184,7 +185,7 @@ impl SyncTerminalHandle {
         self.output_wake.record_export();
         let (sent_epoch, sent_line_no, sent_screen_rev) = sent;
         let term = self.term.lock();
-        let (alt, (dims, cur, vis, lines)) = sync_grid_locked(&term, tr);
+        let (alt, (dims, cur, vis, input_modes, lines)) = sync_grid_locked(&term, tr);
         let grid = term.grid();
 
         let have_from = if sent_epoch == tr.epoch { sent_line_no } else { 0 };
@@ -213,6 +214,7 @@ impl SyncTerminalHandle {
             (s.node_id, s.panel_id, s.epoch, s.screen_rev) = (node_id.into(), panel_id.into(), tr.epoch, tr.screen_rev);
             (s.base_line_no, s.tail_line_no, s.rows, s.cols) = (floor, tr.tail_line_no, dims.0, dims.1);
             (s.cursor_row, s.cursor_col, s.cursor_visible, s.lines) = (cur.0, cur.1, vis, lines);
+            s.input_modes = input_modes;
             s
         });
         (batches, cursor, snap)
@@ -464,7 +466,8 @@ fn extract_screen_state(term: &Term<TerminalEventProxy>) -> ScreenTuple {
         })
         .collect();
     let vis = term.mode().contains(TermMode::SHOW_CURSOR);
-    ((rows_u, cols_u), (cur_r, cur_c), vis, lines)
+    let input_modes = input_modes_from_term_mode(*term.mode());
+    ((rows_u, cols_u), (cur_r, cur_c), vis, input_modes, lines)
 }
 
 fn format_grid_row(row: &Row<Cell>, cols: usize, scratch: &mut String) -> ExportRow {

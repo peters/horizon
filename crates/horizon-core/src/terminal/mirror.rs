@@ -8,6 +8,7 @@ use alacritty_terminal::term::{self, Term};
 use alacritty_terminal::vte::ansi;
 use horizon_sync_protocol::{MAX_SYNC_SCROLLBACK_LINES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, PanelMirrorState};
 
+use super::input_modes::{INPUT_MODE_RESET, input_mode_vt_bytes};
 use super::{OutputWakeState, PendingClipboard, RuntimeTitle, Terminal, TerminalDimensions, TerminalEventProxy};
 
 const MODE_RESET: &[u8] =
@@ -199,6 +200,7 @@ impl Terminal {
         let scrollback_limit = scrollback_limit.clamp(1, MAX_SYNC_SCROLLBACK_LINES);
         let cfg = term::Config {
             scrolling_history: scrollback_limit,
+            kitty_keyboard: true,
             ..term::Config::default()
         };
         let (event_tx, event_rx) = mpsc::channel();
@@ -306,6 +308,7 @@ fn build_mirror_vt_bytes(state: &PanelMirrorState, rows: u16, cols: u16, screen_
     let extra = if screen_only { 0 } else { sb.len().saturating_mul(48) };
     let mut buf = Vec::with_capacity(extra.saturating_add(1_024).min(524_288));
     buf.extend_from_slice(MODE_RESET);
+    buf.extend_from_slice(INPUT_MODE_RESET);
     let clrs = [b"\x1b[H\x1b[J\x1b[3J".as_slice(), b"\x1b[H\x1b[J"];
     buf.extend_from_slice(clrs[usize::from(screen_only)]);
     if !screen_only && !sb.is_empty() {
@@ -325,6 +328,7 @@ fn build_mirror_vt_bytes(state: &PanelMirrorState, rows: u16, cols: u16, screen_
         let cc = scr.cursor_col.min(u32::from(cols).saturating_sub(1)) + 1;
         let vis = if scr.cursor_visible { 'h' } else { 'l' };
         let _ = write!(buf, "\x1b[{cr};{cc}H\x1b[?7h\x1b[?25{vis}");
+        buf.extend(input_mode_vt_bytes(scr.input_modes));
     } else {
         buf.extend_from_slice(b"\x1b[H\x1b[?7h\x1b[?25h");
     }
@@ -425,6 +429,45 @@ mod tests {
             assert_eq!(guard.grid().cursor.point.column, Column(expected.len()));
             assert_eq!(guard.grid()[Line(0)][Column(expected.len())].c, ' ');
         }
+    }
+
+    #[test]
+    fn home_keyboard_modes_reach_the_mirror_and_leave_it_again() {
+        use alacritty_terminal::term::TermMode;
+
+        let (src, _src_h) = Terminal::spawn_synced_mirror(6, 40, 64);
+        let src_handle = src.sync_handle();
+        let (mirror, mirror_handle) = Terminal::spawn_synced_mirror(6, 40, 64);
+        let (mut tracker, mut sent) = (GridScrollTracker::default(), (0u64, 0u64, 0u64));
+        let mut state = PanelMirrorState::new("home", "agent");
+        let mut step = |bytes: &[u8]| {
+            ansi::Processor::<ansi::StdSyncHandler>::default().advance(&mut *src.term.lock(), bytes);
+            let (_, next_line, snap) = src_handle.export_step("home", "agent", &mut tracker, sent);
+            let snap = snap.expect("a mode change must publish a screen snapshot");
+            sent = (tracker.epoch, next_line, snap.screen_rev);
+            let wire = encode_envelope(&SyncEnvelope {
+                payload: Some(EnvelopePayload::ScreenSnapshot(snap)),
+            })
+            .expect("encode snapshot");
+            let Some(EnvelopePayload::ScreenSnapshot(clean)) =
+                decode_and_sanitize_envelope(&wire).expect("decode").payload
+            else {
+                panic!("expected ScreenSnapshot");
+            };
+            let _ = state.apply_screen_snapshot(&clean);
+            assert!(mirror_handle.apply_mirror_state(&state));
+            mirror.mode()
+        };
+        let carried = TermMode::APP_CURSOR | TermMode::BRACKETED_PASTE | TermMode::KITTY_KEYBOARD_PROTOCOL;
+
+        let on = step(b"prompt> \x1b[>1u\x1b[?2004h\x1b[?1h");
+        assert_eq!(
+            on & carried,
+            TermMode::DISAMBIGUATE_ESC_CODES | TermMode::BRACKETED_PASTE | TermMode::APP_CURSOR
+        );
+
+        let off = step(b"\x1b[<u\x1b[?2004l\x1b[?1l");
+        assert_eq!(off & carried, TermMode::empty());
     }
 
     #[test]

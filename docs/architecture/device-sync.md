@@ -69,6 +69,13 @@ full-screen programs (`SYNC-10`–`SYNC-18`). Mirrors scale the full source
 screen to fit the panel without resizing the home terminal unless the person
 activates an explicit **Fit to this device** lease (`SYNC-20`).
 
+Each screen snapshot also carries the keyboard and paste modes of the home
+terminal (`ScreenSnapshot.input_modes`). The mirror sets them on its own
+terminal, so the away device encodes keys and pastes as the home terminal
+does. Agents such as Claude Code and Codex turn on the Kitty keyboard
+protocol. Without these modes, Ctrl+Enter and Shift+Enter arrive as Enter
+(`SYNC-73`).
+
 The home closes each link at a row boundary or a change of text attributes.
 The mirror opens the URI with the handler on the away device when the person clicks its label.
 An older hub or away device that removes OSC 8 shows the label as text.

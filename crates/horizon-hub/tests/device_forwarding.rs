@@ -619,6 +619,7 @@ fn terminal_traffic_has_priority_over_device_frame_bursts() {
             cursor_col: 13,
             cursor_visible: true,
             lines: vec!["priority-line".into()],
+            input_modes: 0,
         }),
     );
 

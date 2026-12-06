@@ -210,6 +210,14 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   disabling mouse reporting, alternate screen, origin mode, scroll margins,
   non-ASCII G0 charsets, cursor-key mode, and autowrap) and
   feeds sanitized text, SGR attributes and OSC 8 links into `ansi::Processor`.
+  `ScreenSnapshot.input_modes` is untrusted. Sanitization keeps only the bits in
+  `INPUT_MODES_KNOWN`. The mirror resets cursor-key mode, keypad mode,
+  bracketed paste and the Kitty keyboard flags on each apply, then
+  `input_mode_vt_bytes` builds fixed sequences for those bits only
+  (`CSI ? 1 h`, `ESC =`, `CSI ? 2004 h`, `CSI = flags ; 1 u` with flags at most
+  31). The field cannot carry other escape sequences, mouse modes or text. The
+  modes change only how the away device encodes its own key presses and pastes
+  for the home terminal (`SYNC-73`).
   The mirror stores a link on its cells. A click opens the URI with the same
   platform handler that a local terminal uses. The handler decides which
   schemes it supports. The label can differ from the target.

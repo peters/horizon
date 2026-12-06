@@ -15,13 +15,14 @@ use crate::device::{
 use crate::osc8;
 use crate::panel_file::{sanitize_panel_file_chunk, sanitize_panel_file_chunk_ack, sanitize_panel_file_request};
 use crate::{
-    Attention, BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello, InputOutcome,
-    MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES, MAX_CAPABILITIES, MAX_COORDINATE_MAGNITUDE, MAX_ID_BYTES, MAX_LABEL_CHARS,
-    MAX_PATH_BYTES, MAX_PROMPT_REPLY_BYTES, MAX_RAW_INPUT_BYTES, MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS,
-    MAX_SYNC_CURSORS, MAX_SYNC_LINE_BYTES, MAX_SYNC_NODES, MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_SCROLLBACK_LINES,
-    MAX_SYNC_TOKEN_BYTES, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS,
-    MIN_SYNC_TOKEN_BYTES, PROTOCOL_VERSION, PanelKind, PanelSummary, PanelSyncCursor, PromptAction, PromptDecision,
-    ScreenSnapshot, SyncEnvelope, WorkspaceLayoutPreset, WorkspaceSummary, effective_client_input_ttl_ms,
+    Attention, BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello, INPUT_MODES_KNOWN,
+    InputOutcome, MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES, MAX_CAPABILITIES, MAX_COORDINATE_MAGNITUDE, MAX_ID_BYTES,
+    MAX_LABEL_CHARS, MAX_PATH_BYTES, MAX_PROMPT_REPLY_BYTES, MAX_RAW_INPUT_BYTES, MAX_SCROLLBACK_PAGE_LIMIT,
+    MAX_SUBSCRIBED_PANELS, MAX_SYNC_CURSORS, MAX_SYNC_LINE_BYTES, MAX_SYNC_NODES, MAX_SYNC_PANELS_PER_WORKSPACE,
+    MAX_SYNC_SCROLLBACK_LINES, MAX_SYNC_TOKEN_BYTES, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MAX_TERMINAL_COLS,
+    MAX_TERMINAL_ROWS, MIN_SYNC_TOKEN_BYTES, PROTOCOL_VERSION, PanelKind, PanelSummary, PanelSyncCursor, PromptAction,
+    PromptDecision, ScreenSnapshot, SyncEnvelope, WorkspaceLayoutPreset, WorkspaceSummary,
+    effective_client_input_ttl_ms,
 };
 
 const MAX_SGR_PARAM_BYTES: usize = 48;
@@ -409,6 +410,7 @@ fn sanitize_screen_snapshot(mut s: ScreenSnapshot) -> VResult<ScreenSnapshot> {
     ensure(dims_ok, VErr::InvalidGeometry("screen_snapshot"))?;
     check_count(s.lines.len(), s.rows as usize, "screen_snapshot.lines")?;
     sanitize_lines_in_place(&mut s.lines)?;
+    s.input_modes &= INPUT_MODES_KNOWN;
     Ok(s)
 }
 

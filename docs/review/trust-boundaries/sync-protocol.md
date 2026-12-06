@@ -186,6 +186,11 @@ input.
   `MAX_SYNC_PANEL_ANSI_BYTES = 262_144`) and drop older epochs on rollover.
   They cap buffered out-of-order batches and apply `ScreenSnapshot` updates only
   when `(epoch, screen_rev)` advances.
+- **`ScreenSnapshot.input_modes` carries known bits only.**
+  `sanitize_screen_snapshot` clears each bit outside `INPUT_MODES_KNOWN`
+  (application cursor keys, application keypad, bracketed paste and five Kitty
+  keyboard flags). An older peer ignores field `13`, and its mirror keeps the
+  default modes.
 - **Panel file messages stay bounded and check file magic bytes.**
   `CAPABILITY_PANEL_FILE_FETCH_V1` (`"panel-file-fetch-v1"`) declares support
   for `PanelFileRequest` (field `40`), `PanelFileChunk` (field `41`), and
