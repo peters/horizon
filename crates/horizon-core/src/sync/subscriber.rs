@@ -56,6 +56,7 @@ fn now_ms() -> u64 {
 
 #[derive(Default)]
 struct SubscriberMem {
+    hub_pings: super::latency::HubPings,
     core: (bool, Option<String>, Option<Zeroizing<String>>, Option<BoardSummary>),
     granted_role: Option<DeviceRole>,
     last_error: Option<String>,
@@ -131,6 +132,7 @@ impl SyncSubscriber {
     pub fn is_online(&self) -> bool {
         self.0.lock().core.0
     }
+
     #[must_use]
     pub fn last_error(&self) -> Option<String> {
         self.0.lock().last_error.clone()
@@ -582,6 +584,7 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                             .filter(|&r| r != DeviceRole::Unspecified);
                         let hs = {
                             let mut m = shared.lock();
+                            m.hub_pings.connected(connected_at, cfg.ping_interval, changed);
                             (m.granted_role, m.hub_device_frames, m.retry_requested) = (granted_role, has_dev, false);
                             m.panel_file_fetch_capable = has_panel_file_fetch;
                             m.panel_file.fail_all(PanelFileFetchError::Disconnected);
@@ -623,6 +626,9 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                 }
                 {
                     let mut m = shared.lock();
+                    if m.core.0 {
+                        m.hub_pings.disconnected(Instant::now());
+                    }
                     (m.core.0, m.hub_device_frames, m.panel_file_fetch_capable) = (false, false, false);
                     m.panel_file.fail_all(PanelFileFetchError::Disconnected);
                 }
@@ -752,6 +758,10 @@ fn read_inbound(ctx: &mut SubRun<'_>, rx: &mut Instant) -> bool {
                         let mut pong = Pong::default();
                         (pong.seq, pong.sent_at_ms) = (p.seq, p.sent_at_ms);
                         send_payload(ctx.0, EnvelopePayload::Pong(pong)).is_ok()
+                    }
+                    Some(EnvelopePayload::Pong(p)) => {
+                        ctx.2.lock().hub_pings.received(&p, *rx);
+                        true
                     }
                     Some(EnvelopePayload::BoardSummary(b)) => apply_board_summary(ctx.1, ctx.2, &b),
                     Some(EnvelopePayload::InputAck(a)) => ctx.1.apply_input_ack(&a).is_ok() && sync_view(ctx.1, ctx.2),

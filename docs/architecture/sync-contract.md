@@ -137,6 +137,9 @@ The initial size check for SYNC-25 uses this change on `e35ab3b72`.
 | SYNC-38 | The person can set the sync identity in **Device Sync** with no restart. | [`SYNC-UI-08`](../testing/procedures/sync-ui-v2.md) | Pass |
 | SYNC-39 | The toolbar control shows when sync is configured but the hub refuses the connection. | [`SYNC-UI-09`](../testing/procedures/sync-ui-v2.md) | Pass |
 | SYNC-40 | With an empty hub URL, Horizon starts no sync thread and writes no sync file. | [`SYNC-UI-01`](../testing/procedures/sync-ui-v2.md) | Pass |
+| SYNC-71 | An away device shows the round-trip time to its hub and up to 15 minutes of answered pings, missed pings and interruptions. Reconnecting to the same hub keeps this history. | [`AWAY-LATENCY`](../testing/procedures/sync-away-screens.md), `sync_hub_latency_observes_real_pongs_and_retains_the_outage_after_retry` | Pass |
+
+The check for SYNC-71 uses the candidate based on `01faf0543`.
 
 ### Agents
 
@@ -210,7 +213,7 @@ The new rows use the candidate based on `6c5f140fe`. The test procedure uses a h
 - Browser panel content. See
   [issue #2143](https://github.com/peters/horizon/issues/2143). SYNC-07 covers
   the placeholder only.
-- Network quality. See
+- Network impairment benchmarks. See
   [the qualification procedure](../testing/procedures/sync-v2-qualification.md).
 - The hub and its trust boundary. See
   [the hub guide](../guides/sync-hub.md) and

@@ -12,9 +12,9 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use horizon_core::sync::{
-    ParsedPairingInput, SyncActivePrompt, SyncAttention, SyncError, SyncInputRecord, SyncNodeCatalog, SyncPanelKind,
-    SyncPanelRegistration, SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth,
-    SyncSubscriberConfig, SyncWorkspaceSummary, parse_pairing_input,
+    HubLatencyEvent, ParsedPairingInput, SyncActivePrompt, SyncAttention, SyncConnectionFailure, SyncError,
+    SyncInputRecord, SyncNodeCatalog, SyncPanelKind, SyncPanelRegistration, SyncPublisher, SyncPublisherConfig,
+    SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary, parse_pairing_input,
 };
 use horizon_core::{Terminal, TerminalSpawnOptions};
 use horizon_hub::{DEFAULT_HUB_PORT, HubConfig, HubHandle, HubStore, start_hub, unix_now_ms};
@@ -154,6 +154,44 @@ fn new_hub(db: &Path) -> HubHandle {
 
 fn status_of(rs: &[SyncInputRecord], seq: u64) -> Option<InputOutcome> {
     rs.iter().find(|r| r.input_seq == seq).and_then(|r| r.outcome)
+}
+
+#[test]
+fn sync_hub_latency_observes_real_pongs_and_retains_the_outage_after_retry() {
+    let tmp = tempfile::tempdir().expect("private state");
+    let hub = new_hub(&tmp.path().join("hub.sqlite"));
+    let role = DeviceRole::ViewAndApprove;
+    let token = hub
+        .with_store(|store| store.issue_device("dev-sub", "Away", role, "", unix_now_ms()))
+        .expect("test device")
+        .bearer_token;
+    let proxy = FaultProxy::start(hub.local_addr());
+    let mut sub = start_sub(proxy.0, (&token, false), &tmp.path().join("away.sqlite"), role);
+    let has_reply = || {
+        matches!(
+            sub.hub_latency().current(Instant::now()),
+            Some(HubLatencyEvent::Reply(_))
+        )
+    };
+    wait_until("first heartbeat reply", has_reply);
+    proxy.set_down(true);
+    wait_until("subscriber recorded disconnect", || {
+        sub.hub_latency().current(Instant::now()) == Some(HubLatencyEvent::Disconnected)
+    });
+    wait_until("interrupted handshake is reported as unreachable", || {
+        sub.last_failure() == Some(SyncConnectionFailure::Unreachable)
+    });
+    proxy.set_down(false);
+    sub.retry_now();
+    wait_until("first reply on new connection", has_reply);
+    let history = sub.hub_latency();
+    assert!(
+        history
+            .samples()
+            .iter()
+            .any(|s| s.event == HubLatencyEvent::Disconnected)
+    );
+    assert!(sub.shutdown(Duration::from_secs(2)));
 }
 
 #[test]

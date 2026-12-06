@@ -62,6 +62,11 @@ Every HTTP upgrade header and binary WebSocket frame from a hub (`Welcome`,
 `ProtocolError`) and every
 blob or row read back from `SyncSubscriberCache` is untrusted input.
 
+- A hub can echo, delay or omit its heartbeat reply. The subscriber accepts one reply
+  for the outstanding ping on the authenticated socket. It matches both the sequence
+  and the echoed timestamp. It measures elapsed time on the local monotonic clock.
+  The subscriber keeps at most 256 observations in memory. The graph has no control
+  over connection timeouts, retry policy or device permissions.
 - **Configuration, credential handling, and transport bounds run before traffic.**
   `SyncSubscriberConfig::validate` checks the `ws://` hub URL, refuses
   `DeviceRole::Unspecified`, empty `cache_path`, invalid `device_id`

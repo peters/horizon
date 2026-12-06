@@ -13,7 +13,7 @@ use super::{
 use crate::app::HorizonApp;
 use crate::app::sync::away_ctrl::now_unix_ms;
 use crate::app::sync::board_mode::BoardViewMode;
-use crate::app::sync::ui::SyncVisualState;
+use crate::app::sync::ui::{SyncVisualState, latency, scroll_popover_body};
 use crate::theme;
 
 struct ActiveHomeSnapshot {
@@ -77,41 +77,45 @@ pub(super) fn show_connected_away_popover(app: &mut HorizonApp, ctx: &Context) {
 
     show_guided_popover_frame(ctx, |ui| {
         render_guided_header(app, ui, pill_text, pill_state);
-        if let (Some(err), Some(act)) = (raw_err.as_deref(), active_snap.as_ref())
-            && !online
-            && !busy
-        {
-            render_away_error_banner(
-                ui,
-                &friendly_away_error(err, &act.name, false),
-                !is_auth_failure,
-                &mut retry_connect,
-            );
-        }
-        render_homes_header(ui, homes.len(), &mut add_home);
-        for home in &homes {
-            let is_active = active_id.as_deref() == Some(home.id.as_str());
-            let (dot_col, sub_line) =
-                home_card_status(app, home, is_active, active_snap.as_ref(), failure.as_ref(), now_ms);
-            if paint_saved_home_card(ui, home, is_active, dot_col, &sub_line) && !is_active {
-                select_home_id = Some(home.id.clone());
+        scroll_popover_body(ui, |ui| {
+            if let (Some(err), Some(act)) = (raw_err.as_deref(), active_snap.as_ref())
+                && !online
+                && !busy
+            {
+                let message = if matches!(failure, Some(SyncConnectionFailure::Unreachable)) {
+                    format!("Cannot reach {}.", act.name)
+                } else {
+                    friendly_away_error(err, &act.name, false)
+                };
+                render_away_error_banner(ui, &message, !is_auth_failure, &mut retry_connect);
             }
-        }
-        if let Some(act) = &active_snap {
-            paint_thin_divider(ui);
-            render_board_section(app, ui, &act.name, &mut toggle_board_local);
-            render_a3_dismissed_mirrors(ui, &dismissed_rows, &mut reopen_one, &mut reopen_all);
-            paint_thin_divider(ui);
-            render_this_device_section(ui, &device_label, act, now_ms);
-            render_unpair_footer(ui, act, &mut unpair_id);
-        }
+            render_homes_header(ui, homes.len(), &mut add_home);
+            for home in &homes {
+                let is_active = active_id.as_deref() == Some(home.id.as_str());
+                let (dot_col, sub_line) =
+                    home_card_status(app, home, is_active, active_snap.as_ref(), failure.as_ref(), now_ms);
+                if paint_saved_home_card(ui, home, is_active, dot_col, &sub_line) && !is_active {
+                    select_home_id = Some(home.id.clone());
+                }
+            }
+            if let Some(act) = &active_snap {
+                if let Some(sub) = &app.sync.pub_sub.1 {
+                    latency::show(ui, &sub.hub_latency());
+                }
+                paint_thin_divider(ui);
+                render_board_section(app, ui, &act.name, &mut toggle_board_local);
+                render_a3_dismissed_mirrors(ui, &dismissed_rows, &mut reopen_one, &mut reopen_all);
+                paint_thin_divider(ui);
+                render_this_device_section(ui, &device_label, act, now_ms);
+                render_unpair_footer(ui, act, &mut unpair_id);
+            }
+        });
     });
 
     if add_home {
         app.open_connect_home_view(SyncPopoverView::ConnectedAway);
     } else if retry_connect {
-        let cfg = app.template_config.clone();
-        app.sync.dispatch_configure(&cfg, None, ctx);
+        app.retry_sync_connection(ctx);
     } else if let Some(id) = select_home_id {
         app.select_saved_sync_home(&id, ctx);
     } else if let Some(to_local) = toggle_board_local {
@@ -409,13 +413,17 @@ fn render_this_device_section(ui: &mut Ui, device_name: &str, act: &ActiveHomeSn
 }
 
 fn render_unpair_footer(ui: &mut Ui, act: &ActiveHomeSnapshot, unpair_id: &mut Option<String>) {
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        let label = format!("Unpair {}", act.name);
-        let btn = egui::Button::new(RichText::new(label).size(12.0).color(theme::PALETTE_RED())).frame(false);
-        if ui.add(btn).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-            *unpair_id = Some(act.id.clone());
-        }
-    });
+    ui.allocate_ui_with_layout(
+        Vec2::new(GUIDED_CONTENT_WIDTH, 24.0),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            let label = format!("Unpair {}", act.name);
+            let btn = egui::Button::new(RichText::new(label).size(12.0).color(theme::PALETTE_RED())).frame(false);
+            if ui.add(btn).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                *unpair_id = Some(act.id.clone());
+            }
+        },
+    );
 }
 
 fn paint_thin_divider(ui: &mut Ui) {

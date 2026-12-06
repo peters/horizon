@@ -316,6 +316,14 @@ Obey these rules in each test:
   repository, write a report under `docs/testing/reports/` only when the run
   must be kept. A report has generic names only.
 
+## Check the connection to the hub
+
+On the away device, read the round-trip time beside the home name in the toolbar.
+Open **Device Sync** to see **Hub latency**. Select **2m** or **15m** to inspect pings from before and after a reconnect or **Retry**.
+A cross means the hub did not answer a ping in time. A hatched band shows time offline.
+The percentage counts unanswered application pings. TCP retransmissions can also increase latency.
+Switching homes or restarting Horizon starts a new history.
+
 ## Troubleshoot Device Sync
 
 | Symptom | Likely cause | Check and fix |

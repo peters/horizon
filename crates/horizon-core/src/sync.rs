@@ -6,6 +6,7 @@ mod cache;
 mod device;
 mod discover;
 mod home;
+mod latency;
 pub(crate) mod pairing_link;
 mod pairing_qr;
 mod panel_file;
@@ -52,6 +53,7 @@ pub use self::home::{
     SyncHomeConfig, SyncHomeService, TAILSCALE_STATUS_TIMEOUT, discover_home_tailnet, parse_home_tailnet_status,
     resolve_home_listen_addrs,
 };
+pub use self::latency::{HUB_LATENCY_WINDOW, HubLatencyEvent, HubLatencyHistory, HubLatencySample};
 pub use self::pairing_link::{
     MAX_PAIRING_LINK_LEN, PairingLink, PairingLinkError, ParsedPairingInput, format_pairing_link, parse_pairing_input,
     parse_pairing_link,
@@ -105,6 +107,7 @@ use horizon_sync_protocol::{
 use socket2::{SockRef, TcpKeepalive};
 use thiserror::Error;
 use tungstenite::client::{IntoClientRequest as _, client_with_config};
+use tungstenite::error::ProtocolError;
 use tungstenite::http::HeaderValue;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsErr, Message, WebSocket};
@@ -174,7 +177,10 @@ pub(crate) fn classify_subscriber_failure(err: &SyncError, using_pairing_code: b
         SyncPublisherError::WebSocket(ws)
             if matches!(
                 ws.as_ref(),
-                WsErr::Io(_) | WsErr::ConnectionClosed | WsErr::AlreadyClosed
+                WsErr::Io(_)
+                    | WsErr::ConnectionClosed
+                    | WsErr::AlreadyClosed
+                    | WsErr::Protocol(ProtocolError::HandshakeIncomplete | ProtocolError::ResetWithoutClosingHandshake)
             ) =>
         {
             SyncConnectionFailure::Unreachable

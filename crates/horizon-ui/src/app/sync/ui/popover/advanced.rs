@@ -4,14 +4,14 @@ use egui::{
     Align, Context, CornerRadius, Frame, Id, Layout, Margin, Order, Pos2, RichText, Sense, Stroke, StrokeKind,
     TextEdit, Ui, Vec2,
 };
-use horizon_core::sync::SyncDeviceRole;
+use horizon_core::sync::{SyncDeviceRole, SyncSubscriber};
 use horizon_core::{Config, SyncConfig};
 use zeroize::Zeroizing;
 
 use super::{GUIDED_POPOVER_WIDTH, POPOVER_WIDTH, SyncPopoverView};
 use crate::app::sync::ui::banners::{SyncBannerAction, render_status_pill, render_sync_banner};
 use crate::app::sync::ui::state::SyncControlState;
-use crate::app::sync::ui::{DismissedMirrorRow, SyncDraft};
+use crate::app::sync::ui::{DismissedMirrorRow, SyncDraft, latency, scroll_popover_body};
 use crate::app::{HorizonApp, TOOLBAR_HEIGHT, util};
 use crate::theme;
 
@@ -49,18 +49,35 @@ pub(super) fn show_advanced_sync_popover(app: &mut HorizonApp, ctx: &Context) {
                     ui.set_width(width - 28.0);
                     ui.spacing_mut().item_spacing.y = 8.0;
                     app.render_advanced_popover_header(ui, &control_state);
-                    if let Some(ref b) = banner
-                        && render_sync_banner(ui, b) == SyncBannerAction::Retry
-                    {
-                        do_retry = true;
-                    }
-                    render_node_list(ui, &rows);
-                    if !dismissed_rows.is_empty() {
+                    let history = app
+                        .sync
+                        .pub_sub
+                        .1
+                        .as_ref()
+                        .filter(|_| !app.sync.is_home_mode_active(&app.template_config))
+                        .map(SyncSubscriber::hub_latency);
+                    let mut details = |ui: &mut Ui| {
+                        if let Some(ref b) = banner
+                            && render_sync_banner(ui, b) == SyncBannerAction::Retry
+                        {
+                            do_retry = true;
+                        }
+                        if let Some(history) = &history {
+                            latency::show(ui, history);
+                        }
+                        render_node_list(ui, &rows);
+                        if !dismissed_rows.is_empty() {
+                            ui.separator();
+                            render_dismissed_mirrors_section(ui, &dismissed_rows, &mut reopen_one, &mut reopen_all);
+                        }
                         ui.separator();
-                        render_dismissed_mirrors_section(ui, &dismissed_rows, &mut reopen_one, &mut reopen_all);
+                        app.render_pairing_form(ui, &mut do_connect, &mut do_unpair);
+                    };
+                    if history.is_some() {
+                        scroll_popover_body(ui, details);
+                    } else {
+                        details(ui);
                     }
-                    ui.separator();
-                    app.render_pairing_form(ui, &mut do_connect, &mut do_unpair);
                 });
             if guided {
                 ui.painter().rect_stroke(

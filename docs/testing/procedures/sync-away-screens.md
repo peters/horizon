@@ -168,9 +168,49 @@ persistence.
    and granted role, shows the active home name in the toolbar (`A2`), and
    opens `A3` when clicked without prompting for a new pairing code.
 
+### 6.5 AWAY-LATENCY — Hub round-trip time and history
+
+1. Connect the isolated away device to a test home as in task 6.2.
+
+   Result: The toolbar shows the home name and a round-trip time in milliseconds.
+
+2. Open **Device Sync** and point at a dot on the **Hub latency** graph.
+
+   Result: The tooltip shows the round-trip time and age of that observation.
+
+3. Close the popover for at least 20 seconds.
+
+4. Open **Device Sync** again.
+
+   Result: The graph includes the pings from when the popover was closed.
+
+5. Pause only the test hub process for 21 seconds, then resume it.
+
+   Result: An unanswered ping makes a cross and breaks the line. The miss count increases.
+
+6. Stop the test hub and wait for the away device to show **Offline**.
+
+   Result: The graph shows a hatched band. The toolbar shows the home name and **Offline**.
+
+7. Start the same test hub with its original private state.
+
+   Result: A new dot gives a fresh round-trip time. The hatched band stays visible between the two connections.
+
+8. Narrow the test window and open **Device Sync** again.
+
+   Result: The latency value stays visible beside the home name. The graph fits inside the popover.
+
+9. Select **15m** and then **2m**.
+
+   Result: Each view shows the selected time scale. The outage stays at the correct time.
+
+10. Switch to a second saved test home.
+
+   Result: Its graph starts with its own samples. The previous outage belongs to the first home.
+
 ## 7. Pass criteria
 
-- Tasks `6.1` through `6.4` pass with zero errors, zero visual regressions, and
+- Tasks `6.1` through `6.5` pass with zero errors, zero visual regressions, and
   zero legacy `sync-bearer-token` writes during away pairing, switching,
   unpairing, or relaunch.
 - Blocking and strict Clippy tiers pass on the candidate commit.
