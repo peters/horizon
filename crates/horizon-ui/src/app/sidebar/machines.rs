@@ -7,15 +7,13 @@
 //! beneath each machine row.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
-use std::time::Duration;
 
 use egui::{Button, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, WidgetInfo, pos2};
 use horizon_core::browser::manifest::machine::MachinePanelPreset;
 use horizon_core::machine_watch::{
     MachineWatchLink, MachineWatchState, WatchedAgent, WatchedAgentState, WatchedSession,
 };
-use horizon_core::machines_file::current_unix_millis;
+use horizon_core::machines_file::parse_hourly_rate;
 use horizon_core::sync::{SyncAttention, SyncMachineSummary};
 use horizon_core::{Config, MachineFacts, PanelId, PanelKind, RemoteHost, SshConnectionStatus};
 
@@ -24,7 +22,8 @@ use crate::theme;
 use super::super::HorizonApp;
 use super::super::machine_forwards::{MachineForwardAction, MachinePortForwardsController};
 use super::machine_sessions::{MachineSessionAction, render_machine_session_rows};
-use super::{SidebarActions, caption, rows, text};
+use super::machines_footer::{MachineIdleInput, machine_idle_label};
+use super::{SidebarActions, rows, text};
 
 /// Height of one machine row in the sidebar.
 pub(super) const ROW_HEIGHT: f32 = 40.0;
@@ -36,7 +35,6 @@ const CARD_RADIUS: u8 = 10;
 const HOVER_ALPHA: u8 = 128;
 const NAME_SIZE: f32 = 12.5;
 const LINE_SIZE: f32 = 10.5;
-const LIVE_UPTIME_REPAINT_INTERVAL: Duration = Duration::from_secs(30);
 const MIN_NAME_WIDTH: f32 = 48.0;
 
 /// Live connection state summarized across all open SSH panels for one machine.
@@ -80,6 +78,14 @@ pub(in crate::app) struct MachineSidebarRow {
     pub(in crate::app) name: String,
     pub(in crate::app) second_line: String,
     pub(in crate::app) price: Option<String>,
+    /// Raw hourly rate string used to aggregate footer cost totals.
+    pub(in crate::app) price_per_hour: Option<String>,
+    /// Machine start timestamp used for live uptime and today's cost totals
+    /// (`None` for synced remote machines until M1 publishes timestamps).
+    pub(in crate::app) started_at_millis: Option<i64>,
+    /// Idle marker shown in `PALETTE_YELLOW` in place of `price` for rented,
+    /// connected machines with no active agent session.
+    pub(in crate::app) idle_label: Option<String>,
     pub(in crate::app) tooltip_details: Option<String>,
     pub(in crate::app) has_live_uptime: bool,
     pub(in crate::app) state: MachineState,
@@ -122,8 +128,9 @@ pub(super) fn machine_click(row: &MachineSidebarRow, actions: &mut SidebarAction
 
 impl HorizonApp {
     /// Collects sidebar rows for local registered machines and synced home workstation machines.
+    #[cfg(test)]
     pub(super) fn sidebar_machine_rows(&self) -> Vec<MachineSidebarRow> {
-        self.sidebar_machine_rows_at(current_unix_millis())
+        self.sidebar_machine_rows_at(horizon_core::machines_file::current_unix_millis())
     }
 
     pub(super) fn sidebar_machine_rows_at(&self, now_millis: i64) -> Vec<MachineSidebarRow> {
@@ -170,10 +177,15 @@ impl HorizonApp {
             tip_lines.push(p.clone());
         }
         let state = parse_remote_machine_state(&machine.status);
+        // Synced remote machines receive live uptime, today's cost, and idle
+        // markers once M1 publishes start and last-activity timestamps.
         MachineSidebarRow {
             name: machine.name.clone(),
             second_line,
-            price,
+            price: price.clone(),
+            price_per_hour: price,
+            started_at_millis: None,
+            idle_label: None,
             tooltip_details: Some(tip_lines.join("\n")),
             has_live_uptime: false,
             state,
@@ -188,13 +200,32 @@ impl HorizonApp {
         let facts = host.machine_facts.as_ref();
         let second_line = facts.map_or_else(|| fallback_host.clone(), |info| info.second_line(&fallback_host));
         let price = facts.and_then(|info| info.status_badge(now_millis));
-        let has_live_uptime = facts.is_some_and(|info| info.started_at_millis.is_some());
+        let price_per_hour = facts.and_then(|info| info.price_per_hour.clone());
+        let started_at_millis = facts.and_then(|info| info.started_at_millis);
+        let has_live_uptime = started_at_millis.is_some();
+        let watch_state = self.machine_watch.snapshot.machine(&host.label);
+        let is_rented = price_per_hour.as_deref().and_then(parse_hourly_rate).is_some();
+        let is_connected = state == MachineState::Connected || watch_state.is_some_and(|w| w.link.is_connected());
+        let idle_label = machine_idle_label(
+            MachineIdleInput {
+                is_rented,
+                is_connected,
+                is_remote_synced: false,
+                watch_state,
+                latest_activity_millis: self.machine_watch.latest_agent_activity_millis(&host.label),
+                started_at_millis,
+            },
+            now_millis,
+        );
         let tooltip_details = facts.and_then(|info| machine_tooltip_details(info, &fallback_host, price.as_deref()));
 
         MachineSidebarRow {
             name: host.label.clone(),
             second_line,
             price,
+            price_per_hour,
+            started_at_millis,
+            idle_label,
             tooltip_details,
             has_live_uptime,
             state,
@@ -253,50 +284,6 @@ impl HorizonApp {
         let panel = preferred_panel.or(connected_panel).or(first_panel);
         (state, panel)
     }
-
-    /// Renders the **`MACHINES`** section below workspaces whenever at least one
-    /// local registered machine or synced home machine exists.
-    pub(super) fn render_sidebar_machines(&mut self, ui: &mut egui::Ui, actions: &mut SidebarActions) {
-        let rows = self.sidebar_machine_rows();
-        if rows.is_empty() {
-            return;
-        }
-        let watch_snapshot = Arc::clone(&self.machine_watch.snapshot);
-        let (local_nid, _, _) = self.template_config.sync.effective_identity();
-        let remote_machines = self.sync.remote_machines(&local_nid);
-        let open_by_machine: Vec<BTreeSet<String>> = rows
-            .iter()
-            .map(|row| {
-                if row.remote_node.is_some() {
-                    BTreeSet::new()
-                } else {
-                    self.open_machine_sessions_for(&row.name)
-                }
-            })
-            .collect();
-        let count = self.sidebar_chrome.counts.text(caption::MACHINES, rows.len());
-        let _ = caption::group(ui, caption::MACHINES, Some(count), &[]);
-        for (row, open_sessions) in rows.iter().zip(&open_by_machine) {
-            let synthetic_watch = row.remote_node.as_deref().and_then(|node_id| {
-                remote_machines
-                    .iter()
-                    .find(|m| m.node_id == node_id && m.name == row.name)
-                    .and_then(remote_machine_watch_state)
-            });
-            let watch_state = if row.remote_node.is_some() {
-                synthetic_watch.as_ref()
-            } else {
-                watch_snapshot.machine(&row.name)
-            };
-            render_sidebar_machine_row(ui, row, watch_state, open_sessions, &mut self.machine_forwards, actions);
-        }
-        if rows.iter().any(|row| row.has_live_uptime) {
-            ui.ctx().request_repaint_after(LIVE_UPTIME_REPAINT_INTERVAL);
-        }
-        if self.machine_forwards.has_open_prompt() && ui.ctx().egui_wants_keyboard_input() {
-            self.terminal_keyboard_events.clear();
-        }
-    }
 }
 
 fn parse_remote_machine_state(status: &str) -> MachineState {
@@ -309,7 +296,7 @@ fn parse_remote_machine_state(status: &str) -> MachineState {
     }
 }
 
-fn remote_machine_watch_state(machine: &SyncMachineSummary) -> Option<MachineWatchState> {
+pub(super) fn remote_machine_watch_state(machine: &SyncMachineSummary) -> Option<MachineWatchState> {
     if machine.sessions.is_empty() {
         return None;
     }
@@ -367,7 +354,7 @@ fn machine_tooltip_details(facts: &MachineFacts, fallback_host: &str, badge: Opt
 }
 
 /// Renders one machine row, its context menu, and its nested forward and `tmux` sub-rows.
-fn render_sidebar_machine_row(
+pub(super) fn render_sidebar_machine_row(
     ui: &mut egui::Ui,
     row: &MachineSidebarRow,
     watch_state: Option<&MachineWatchState>,
@@ -447,12 +434,20 @@ fn paint_machine_row(ui: &egui::Ui, card: Rect, row: &MachineSidebarRow) -> (boo
     let max_width = (text_right - text_left).max(1.0);
 
     let badge_max = (max_width - MIN_NAME_WIDTH).max(1.0);
-    let price = row
-        .price
-        .as_deref()
-        .map(|price| text::mono_line(ui, price, LINE_SIZE, theme::FG_SOFT(), badge_max));
-    let price_width = price.as_ref().map_or(0.0, |galley| galley.size().x + 6.0);
-    let name_width = (text_right - text_left - price_width).max(1.0);
+    let badge = match row.idle_label.as_deref() {
+        Some(idle) => Some((
+            text::mono_line(ui, idle, LINE_SIZE, theme::PALETTE_YELLOW(), badge_max),
+            theme::PALETTE_YELLOW(),
+        )),
+        None => row.price.as_deref().map(|price| {
+            (
+                text::mono_line(ui, price, LINE_SIZE, theme::FG_SOFT(), badge_max),
+                theme::FG_SOFT(),
+            )
+        }),
+    };
+    let badge_width = badge.as_ref().map_or(0.0, |(galley, _)| galley.size().x + 6.0);
+    let name_width = (text_right - text_left - badge_width).max(1.0);
 
     let name = text::line(ui, &row.name, NAME_SIZE, text::SEMIBOLD, theme::FG(), name_width);
     let second = (!row.second_line.is_empty()).then(|| {
@@ -475,11 +470,14 @@ fn paint_machine_row(ui: &egui::Ui, card: Rect, row: &MachineSidebarRow) -> (boo
     let line_elided = second.as_ref().is_some_and(|galley| galley.elided);
     let painter = ui.painter();
     painter.galley(pos2(text_left, top), name, theme::FG());
-    if let Some(price) = price {
+    if let Some((badge_galley, badge_color)) = badge {
         painter.galley(
-            pos2(text_right - price.size().x, top + (name_height - price.size().y) / 2.0),
-            price,
-            theme::FG_SOFT(),
+            pos2(
+                text_right - badge_galley.size().x,
+                top + (name_height - badge_galley.size().y) / 2.0,
+            ),
+            badge_galley,
+            badge_color,
         );
     }
     if let Some(second) = second {
@@ -785,6 +783,9 @@ mod tests {
             name: "build-1".into(),
             second_line: "cx22 \u{00b7} fsn1".into(),
             price: None,
+            price_per_hour: None,
+            started_at_millis: None,
+            idle_label: None,
             tooltip_details: None,
             has_live_uptime: false,
             state: MachineState::Closed,
@@ -963,5 +964,264 @@ mod tests {
         assert!(texts.iter().any(|t| t == "remote-gpu"), "{texts:?}");
         assert!(texts.iter().any(|t| t == "train_run"), "{texts:?}");
         assert!(texts.iter().any(|t| t == "Needs you"), "{texts:?}");
+    }
+
+    #[test]
+    fn pins_machines_footer_in_workspaces_and_threads_views_and_folds_to_header() {
+        use horizon_core::SidebarView;
+        use horizon_core::machine_watch::{
+            MachineWatchLink, MachineWatchSnapshot, MachineWatchState, WatchedAgent, WatchedAgentState, WatchedSession,
+        };
+
+        let (_temp, mut app) = test_app();
+        for index in 0..30 {
+            let _ = app.board.create_workspace(&format!("Workspace {index}"));
+        }
+        let now_millis = horizon_core::machines_file::current_unix_millis();
+        let mut gpu = registered_host("gpu-box", Some("NVIDIA A40"), Some("EU-SE-1"), Some("$0.69/h"));
+        gpu.machine_facts.as_mut().expect("facts").started_at_millis = Some(now_millis - 3_600_000);
+        let mut cpu = registered_host("cpu-box", Some("cx22"), Some("fsn1"), Some("0.09"));
+        cpu.machine_facts.as_mut().expect("facts").started_at_millis = Some(now_millis - 3_600_000);
+        let free = registered_host("home-nas", Some("x86"), Some("lan"), None);
+        app.remote_hosts_catalog = RemoteHostCatalog {
+            hosts: vec![gpu, cpu, free],
+            refreshed_at: None,
+        };
+        app.machine_watch.snapshot = std::sync::Arc::new(MachineWatchSnapshot {
+            version: 1,
+            machines: vec![MachineWatchState {
+                machine: "gpu-box".to_owned(),
+                link: MachineWatchLink::Connected,
+                sessions: vec![WatchedSession {
+                    name: "agent-1".to_owned(),
+                    agent: Some(WatchedAgent {
+                        kind: PanelKind::Claude,
+                        state: WatchedAgentState::Idle,
+                        label: "app".to_owned(),
+                    }),
+                    folder: None,
+                    command: None,
+                }],
+            }],
+            needs_you: 0,
+            done: 0,
+        });
+        app.machine_watch.set_agent_state_for_test(
+            "gpu-box",
+            "agent-1",
+            WatchedAgentState::Idle,
+            now_millis - 3 * 3_600_000,
+        );
+
+        let ctx = egui::Context::default();
+        // Workspaces view shows pinned footer even with 30 workspaces.
+        app.template_config.features.sidebar_view = SidebarView::Workspaces;
+        let ws_texts = rendered_texts(&ctx, &mut app);
+        assert!(ws_texts.iter().any(|t| t == "MACHINES"), "{ws_texts:?}");
+        assert!(ws_texts.iter().any(|t| t == "\u{00b7} 3"), "{ws_texts:?}");
+        assert!(
+            ws_texts
+                .iter()
+                .any(|t| t.starts_with("$0.78/h \u{00b7} $") && t.ends_with(" today")),
+            "{ws_texts:?}"
+        );
+        assert!(ws_texts.iter().any(|t| t == "gpu-box"), "{ws_texts:?}");
+        assert!(ws_texts.iter().any(|t| t == "Idle 3 h"), "{ws_texts:?}");
+
+        // Threads view also shows the pinned Machines footer.
+        app.template_config.features.sidebar_view = SidebarView::Threads;
+        let threads_texts = rendered_texts(&ctx, &mut app);
+        assert!(threads_texts.iter().any(|t| t == "MACHINES"), "{threads_texts:?}");
+        assert!(threads_texts.iter().any(|t| t == "\u{00b7} 3"), "{threads_texts:?}");
+        assert!(threads_texts.iter().any(|t| t == "gpu-box"), "{threads_texts:?}");
+
+        // Folding hides machine rows while keeping the header and cost summary.
+        app.sidebar_chrome.folds.toggle_machines();
+        let folded_texts = rendered_texts(&ctx, &mut app);
+        assert!(folded_texts.iter().any(|t| t == "MACHINES"), "{folded_texts:?}");
+        assert!(folded_texts.iter().any(|t| t == "\u{00b7} 3"), "{folded_texts:?}");
+        assert!(
+            folded_texts
+                .iter()
+                .any(|t| t.starts_with("$0.78/h \u{00b7} $") && t.ends_with(" today")),
+            "{folded_texts:?}"
+        );
+        assert!(!folded_texts.iter().any(|t| t == "gpu-box"), "{folded_texts:?}");
+    }
+
+    #[test]
+    fn idle_label_ignores_first_observation_until_real_transition_and_falls_back_to_start_or_plain_idle() {
+        use std::sync::Arc;
+
+        use horizon_core::machine_watch::{
+            MachineWatchLink, MachineWatchSnapshot, MachineWatchState, WatchedAgent, WatchedAgentState, WatchedSession,
+        };
+
+        const HOUR_MS: i64 = 3_600_000;
+        let (_temp, mut app) = test_app();
+        let now_millis = 1_765_000_000_000_i64;
+
+        let mut with_start = registered_host("gpu-box", Some("NVIDIA A40"), Some("EU-SE-1"), Some("$0.69/h"));
+        with_start.machine_facts.as_mut().expect("facts").started_at_millis = Some(now_millis - 5 * HOUR_MS);
+        let no_start = registered_host("cpu-box", Some("cx22"), Some("fsn1"), Some("$0.09/h"));
+        app.remote_hosts_catalog = RemoteHostCatalog {
+            hosts: vec![with_start, no_start],
+            refreshed_at: None,
+        };
+
+        let make_snapshot = |version: u64, gpu_state: WatchedAgentState| {
+            Arc::new(MachineWatchSnapshot {
+                version,
+                machines: vec![
+                    MachineWatchState {
+                        machine: "gpu-box".to_owned(),
+                        link: MachineWatchLink::Connected,
+                        sessions: vec![WatchedSession {
+                            name: "agent-1".to_owned(),
+                            agent: Some(WatchedAgent {
+                                kind: PanelKind::Claude,
+                                state: gpu_state,
+                                label: "app".to_owned(),
+                            }),
+                            folder: None,
+                            command: None,
+                        }],
+                    },
+                    MachineWatchState {
+                        machine: "cpu-box".to_owned(),
+                        link: MachineWatchLink::Connected,
+                        sessions: vec![WatchedSession {
+                            name: "agent-2".to_owned(),
+                            agent: Some(WatchedAgent {
+                                kind: PanelKind::Claude,
+                                state: WatchedAgentState::Idle,
+                                label: "app".to_owned(),
+                            }),
+                            folder: None,
+                            command: None,
+                        }],
+                    },
+                ],
+                needs_you: 0,
+                done: 0,
+            })
+        };
+
+        // 1. Restart case: first observation sees both sessions Idle at `now_millis`.
+        //    gpu-box falls back to started_at_millis (5 h ago -> "Idle 5 h"),
+        //    cpu-box has no start time -> plain "Idle".
+        let first_snap = make_snapshot(1, WatchedAgentState::Idle);
+        app.observe_machine_watch_snapshot_at(first_snap, now_millis);
+
+        let rows = app.sidebar_machine_rows_at(now_millis);
+        assert_eq!(rows[0].idle_label.as_deref(), Some("Idle 5 h"));
+        assert_eq!(rows[1].idle_label.as_deref(), Some("Idle"));
+
+        // 2. Repeated poll still Idle does not turn first observation into a real transition.
+        let still_idle = make_snapshot(2, WatchedAgentState::Idle);
+        app.observe_machine_watch_snapshot_at(still_idle, now_millis + 5 * 60_000);
+
+        let rows_later = app.sidebar_machine_rows_at(now_millis + 5 * 60_000);
+        assert_eq!(rows_later[0].idle_label.as_deref(), Some("Idle 5 h"));
+        assert_eq!(rows_later[1].idle_label.as_deref(), Some("Idle"));
+
+        // 3. Real transition Working -> Idle uses the transition time.
+        let working_at = now_millis + 10 * 60_000;
+        let working_snap = make_snapshot(3, WatchedAgentState::Working);
+        app.observe_machine_watch_snapshot_at(working_snap, working_at);
+        assert_eq!(app.sidebar_machine_rows_at(working_at)[0].idle_label, None);
+
+        let idle_again_at = now_millis + 20 * 60_000;
+        let idle_again_snap = make_snapshot(4, WatchedAgentState::Idle);
+        app.observe_machine_watch_snapshot_at(idle_again_snap, idle_again_at);
+
+        let check_at = idle_again_at + 2 * HOUR_MS;
+        let rows_after_transition = app.sidebar_machine_rows_at(check_at);
+        assert_eq!(rows_after_transition[0].idle_label.as_deref(), Some("Idle 2 h"));
+    }
+
+    #[test]
+    fn idle_label_preserves_activity_when_working_session_disappears_or_turns_idle() {
+        use std::sync::Arc;
+
+        use horizon_core::machine_watch::{
+            MachineWatchLink, MachineWatchSnapshot, MachineWatchState, WatchedAgent, WatchedAgentState, WatchedSession,
+        };
+
+        const HOUR_MS: i64 = 3_600_000;
+        const MINUTE_MS: i64 = 60_000;
+        let (_temp, mut app) = test_app();
+        let now_millis = 1_765_000_000_000_i64;
+
+        let mut gpu = registered_host("gpu-box", Some("NVIDIA A40"), Some("EU-SE-1"), Some("$0.69/h"));
+        gpu.machine_facts.as_mut().expect("facts").started_at_millis = Some(now_millis - 5 * HOUR_MS);
+        let mut build = registered_host("build-box", Some("cx22"), Some("fsn1"), Some("$0.09/h"));
+        build.machine_facts.as_mut().expect("facts").started_at_millis = Some(now_millis - 5 * HOUR_MS);
+        let mut idle_only = registered_host("idle-box", Some("cx22"), Some("fsn1"), Some("$0.09/h"));
+        idle_only.machine_facts.as_mut().expect("facts").started_at_millis = Some(now_millis - 5 * HOUR_MS);
+        app.remote_hosts_catalog = RemoteHostCatalog {
+            hosts: vec![gpu, build, idle_only],
+            refreshed_at: None,
+        };
+
+        let session = |name: &str, state: WatchedAgentState| WatchedSession {
+            name: name.to_owned(),
+            agent: Some(WatchedAgent {
+                kind: PanelKind::Claude,
+                state,
+                label: "app".to_owned(),
+            }),
+            folder: None,
+            command: None,
+        };
+        let machine = |name: &str, sessions: Vec<WatchedSession>| MachineWatchState {
+            machine: name.to_owned(),
+            link: MachineWatchLink::Connected,
+            sessions,
+        };
+
+        // 1. First observation: gpu-box is Working, build-box is Working, idle-box is Idle.
+        let snap1 = Arc::new(MachineWatchSnapshot {
+            version: 1,
+            machines: vec![
+                machine("gpu-box", vec![session("agent-1", WatchedAgentState::Working)]),
+                machine("build-box", vec![session("agent-2", WatchedAgentState::Working)]),
+                machine("idle-box", vec![session("agent-3", WatchedAgentState::Idle)]),
+            ],
+            needs_you: 0,
+            done: 0,
+        });
+        app.observe_machine_watch_snapshot_at(snap1, now_millis);
+        let rows1 = app.sidebar_machine_rows_at(now_millis);
+        assert_eq!(rows1[0].idle_label, None);
+        assert_eq!(rows1[1].idle_label, None);
+        assert_eq!(rows1[2].idle_label.as_deref(), Some("Idle 5 h"));
+
+        // 2. gpu-box Working session disappears -> "Idle <1m" (does NOT fall back to 5 h);
+        //    build-box transitions Working -> Idle -> "Idle <1m";
+        //    idle-box first-observed Idle session disappears -> does NOT count, stays "Idle 5 h".
+        let change_at = now_millis + 2 * MINUTE_MS;
+        let snap2 = Arc::new(MachineWatchSnapshot {
+            version: 2,
+            machines: vec![
+                machine("gpu-box", Vec::new()),
+                machine("build-box", vec![session("agent-2", WatchedAgentState::Idle)]),
+                machine("idle-box", Vec::new()),
+            ],
+            needs_you: 0,
+            done: 0,
+        });
+        app.observe_machine_watch_snapshot_at(snap2, change_at);
+
+        let rows_just_after = app.sidebar_machine_rows_at(change_at + 15_000);
+        assert_eq!(rows_just_after[0].idle_label.as_deref(), Some("Idle <1m"));
+        assert_eq!(rows_just_after[1].idle_label.as_deref(), Some("Idle <1m"));
+        assert_eq!(rows_just_after[2].idle_label.as_deref(), Some("Idle 5 h"));
+
+        // 3. Idle duration grows over time for both gpu-box and build-box.
+        let rows_later = app.sidebar_machine_rows_at(change_at + 15 * MINUTE_MS);
+        assert_eq!(rows_later[0].idle_label.as_deref(), Some("Idle 15 m"));
+        assert_eq!(rows_later[1].idle_label.as_deref(), Some("Idle 15 m"));
+        assert_eq!(rows_later[2].idle_label.as_deref(), Some("Idle 5 h"));
     }
 }

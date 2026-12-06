@@ -29,6 +29,8 @@ pub(in crate::app) struct Folds {
     accordion_active: TrackedActive,
     /// Manual chevron override within the current `accordion_active` epoch.
     accordion_override: AccordionOverride,
+    /// Whether the pinned `MACHINES` footer section is folded to its header row.
+    machines_folded: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -130,6 +132,14 @@ impl Folds {
         {
             self.accordion_override = AccordionOverride::FollowActive;
         }
+    }
+
+    pub(in crate::app) const fn is_machines_open(&self) -> bool {
+        !self.machines_folded
+    }
+
+    pub(in crate::app) const fn toggle_machines(&mut self) {
+        self.machines_folded = !self.machines_folded;
     }
 }
 
@@ -248,7 +258,7 @@ fn press_and_release_here(ui: &egui::Ui, rect: Rect) -> bool {
     })
 }
 
-fn paint(ui: &egui::Ui, center: Pos2, mark: Mark, color: egui::Color32) {
+pub(super) fn paint(ui: &egui::Ui, center: Pos2, mark: Mark, color: egui::Color32) {
     let stroke = Stroke::new(STROKE, color);
     let painter = ui.painter();
     match mark {

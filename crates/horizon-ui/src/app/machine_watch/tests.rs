@@ -712,3 +712,73 @@ fn marking_session_seen_preserves_concurrent_peer_transitions_and_suppresses_sta
     let flush_2 = flush_1 + horizon_core::notify::SPACING + horizon_core::notify::GROUP + Duration::from_millis(50);
     assert_no_stale_unfocused_notice(&mut app, &ctx, &watch, &temp.path().join("unfocused_2"), &sink, flush_2);
 }
+
+#[test]
+fn latest_agent_activity_survives_session_exit_and_drops_when_machine_unwatched() {
+    use horizon_core::machine_watch::{MachineWatchSnapshot, MachineWatchState, WatchedAgent, WatchedSession};
+
+    let (_temp, _ctx, mut app) = test_app_with_startup(ephemeral());
+    let t0 = 1_765_000_000_000_i64;
+
+    let session = |name: &str, state: WatchedAgentState| WatchedSession {
+        name: name.to_owned(),
+        agent: Some(WatchedAgent {
+            kind: PanelKind::Claude,
+            state,
+            label: "app".to_owned(),
+        }),
+        folder: None,
+        command: None,
+    };
+    let machine = |name: &str, sessions: Vec<WatchedSession>| MachineWatchState {
+        machine: name.to_owned(),
+        link: MachineWatchLink::Connected,
+        sessions,
+    };
+
+    // First observation: GPU-Box is NeedsYou, Idle-Box is Idle.
+    app.observe_machine_watch_snapshot_at(
+        Arc::new(MachineWatchSnapshot {
+            version: 1,
+            machines: vec![
+                machine("GPU-Box", vec![session("agent-1", WatchedAgentState::NeedsYou)]),
+                machine("Idle-Box", vec![session("agent-2", WatchedAgentState::Idle)]),
+            ],
+            needs_you: 1,
+            done: 0,
+        }),
+        t0,
+    );
+    assert_eq!(app.machine_watch.latest_agent_activity_millis("gpu-box"), None);
+    assert_eq!(app.machine_watch.latest_agent_activity_millis("idle-box"), None);
+
+    // Both sessions disappear at t1:
+    // - GPU-Box was NeedsYou -> records t1 (case-insensitive lookup matches).
+    // - Idle-Box was first-observed Idle -> does not record.
+    let t1 = t0 + 60_000;
+    app.observe_machine_watch_snapshot_at(
+        Arc::new(MachineWatchSnapshot {
+            version: 2,
+            machines: vec![machine("GPU-Box", Vec::new()), machine("Idle-Box", Vec::new())],
+            needs_you: 0,
+            done: 0,
+        }),
+        t1,
+    );
+    assert_eq!(app.machine_watch.latest_agent_activity_millis("gpu-box"), Some(t1));
+    assert_eq!(app.machine_watch.latest_agent_activity_millis("GPU-BOX"), Some(t1));
+    assert_eq!(app.machine_watch.latest_agent_activity_millis("idle-box"), None);
+
+    // GPU-Box leaves the watch set at t2 -> its activity entry is dropped.
+    let t2 = t1 + 60_000;
+    app.observe_machine_watch_snapshot_at(
+        Arc::new(MachineWatchSnapshot {
+            version: 3,
+            machines: vec![machine("Idle-Box", Vec::new())],
+            needs_you: 0,
+            done: 0,
+        }),
+        t2,
+    );
+    assert_eq!(app.machine_watch.latest_agent_activity_millis("gpu-box"), None);
+}

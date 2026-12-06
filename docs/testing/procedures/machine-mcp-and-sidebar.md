@@ -78,8 +78,9 @@ Remote Hosts overlay adds and removes machines and that the sidebar
 
 2. Examine `<home>/machines.json` and the sidebar in the candidate window.
 
-   Result: `<home>/machines.json` has mode `0600`, and the sidebar shows
-   **MACHINES** with count `1`, `gpu-box`, `Build release · NVIDIA A40`,
+   Result: `<home>/machines.json` has mode `0600`. The **MACHINES** section pins
+   at the bottom of the sidebar with `MACHINES · 1`, the total hourly rate, and
+   today's cost. The `gpu-box` row shows `Build release · NVIDIA A40`,
    `24m · $0.24`, and a muted outline status dot.
 
 3. Call `machine` with `operation: "set"`, `name: "gpu-box"`, loopback `host`,
@@ -152,6 +153,22 @@ Remote Hosts overlay adds and removes machines and that the sidebar
 
    Result: The active workspace row in the sidebar shows `gpu-box`.
 
+3. Click **Threads** in the sidebar view switch.
+
+   Result: The pinned **MACHINES** section stays at the bottom of the sidebar.
+
+4. Click the **MACHINES** header row to fold the section.
+
+   Result: The section folds to the header row and hides `gpu-box`.
+
+5. Click the **MACHINES** header row again.
+
+   Result: The section opens and shows `gpu-box`.
+
+6. Click **Workspaces** in the sidebar view switch.
+
+   Result: The sidebar shows workspaces above the pinned **MACHINES** section.
+
 ### 6.5 REMOVE — Remove `gpu-box` live through `machine` MCP
 
 1. Call the `machine` MCP tool with `operation: "remove"` and
@@ -176,7 +193,9 @@ Remote Hosts overlay adds and removes machines and that the sidebar
   `<home>/machines.json` stays unchanged.
 - 6.3 adds `dev-box` through **Pin to Machines** with live watched `tmux`
   session `dev_1` and removes it through **Remove from Machines**.
-- 6.4 shows all five menu actions and places the active workspace on `gpu-box`.
+- 6.4 shows all five menu actions, places the active workspace on `gpu-box`,
+  keeps **MACHINES** pinned in **Threads** view, and folds and opens the
+  section from its header row.
 - 6.5 removes `gpu-box` live from both the sidebar and `<home>/machines.json`.
 
 ## 8. Cleanup

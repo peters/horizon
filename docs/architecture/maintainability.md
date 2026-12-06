@@ -394,8 +394,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `Workspaces` | `Threads` view switch and grouped thread rows (including
     worker-cached Git branch, `PR #<n>`, and live external Claude session facts
     from `app/attention.rs` and `horizon_core::thread_list::external`) in
-    `sidebar/threads.rs` and `sidebar/threads/marks_ui.rs`, the root toolbar in
-    `sidebar/toolbar.rs` (its Menu in
+    `sidebar/threads.rs` and `sidebar/threads/marks_ui.rs`, the pinned bottom
+    `MACHINES` footer (height reservation, 40 % cap, cached cost totals, fold
+    header, and idle-machine rule) in `sidebar/machines_footer.rs`, the root
+    toolbar in `sidebar/toolbar.rs` (its Menu in
     `sidebar/toolbar/buttons.rs`), and the described Menu rows in
     `sidebar/rich_menu.rs`
   - `settings`: settings editor state and save/apply flows

@@ -15,7 +15,7 @@ use super::text;
 
 /// Vertical height of one compact `tmux` session sub-row.
 pub(super) const SESSION_ROW_HEIGHT: f32 = 24.0;
-const STATUS_ROW_HEIGHT: f32 = 22.0;
+pub(super) const STATUS_ROW_HEIGHT: f32 = 22.0;
 const BADGE_MAX_WIDTH: f32 = 80.0;
 const BADGE_GAP: f32 = 6.0;
 const BADGE_SIZE: f32 = 9.5;

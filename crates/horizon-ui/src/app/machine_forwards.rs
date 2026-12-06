@@ -46,6 +46,20 @@ impl MachinePortForwardsController {
         self.prompt.is_some()
     }
 
+    /// Vertical height occupied by the inline port prompt (when open) and active
+    /// port-forward sub-rows under `machine`.
+    pub(in crate::app) fn machine_rows_height(&self, machine: &str) -> f32 {
+        let is_m = |n: &str| n.eq_ignore_ascii_case(machine);
+        let prompt_height = self
+            .prompt
+            .as_ref()
+            .filter(|p| is_m(&p.machine))
+            .map_or(0.0, |p| if p.error.is_some() { 118.0 } else { 90.0 });
+        let snap = self.forwards.snapshot();
+        let row_count = snap.iter().filter(|f| is_m(&f.machine)).count();
+        prompt_height + f32::from(u16::try_from(row_count).unwrap_or(u16::MAX)) * 24.0
+    }
+
     pub(in crate::app) fn stop_machine(&mut self, machine: &str) {
         let eq = |n: &str| n.eq_ignore_ascii_case(machine);
         if self.prompt.as_ref().is_some_and(|p| eq(&p.machine)) {

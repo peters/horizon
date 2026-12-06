@@ -3,6 +3,7 @@ mod fold;
 mod list;
 mod machine_sessions;
 mod machines;
+mod machines_footer;
 mod menus;
 mod new_workspace;
 mod panel_rows;
@@ -22,6 +23,7 @@ pub(in crate::app) struct SidebarChrome {
     pub(super) folds: fold::Folds,
     pub(super) counts: caption::Counts,
     pub(super) threads: threads::ThreadsState,
+    pub(super) machines: machines_footer::MachinesFooterState,
 }
 
 use std::collections::HashMap;
@@ -72,6 +74,7 @@ struct SidebarActions {
     create_workspace: bool,
     fit_active_workspace: bool,
     toggle_fold: Option<String>,
+    toggle_machines_fold: bool,
     select_workspace: Option<WorkspaceId>,
     workspace_drop: Option<SidebarWorkspaceDropAction>,
     focus_panel: Option<PanelId>,
@@ -191,7 +194,7 @@ impl HorizonApp {
             .order(Order::Tooltip)
             .show(ctx, |ui| {
                 Self::paint_sidebar_frame(ui, sidebar_origin, sidebar_size, sidebar_width);
-                self.render_sidebar_contents(ui, view, &workspace_data, &mut actions);
+                self.render_sidebar_contents(ui, sidebar_size.y, view, &workspace_data, &mut actions);
             });
 
         self.apply_sidebar_actions(ctx, &actions);
@@ -281,6 +284,7 @@ impl HorizonApp {
     fn render_sidebar_contents(
         &mut self,
         ui: &mut egui::Ui,
+        sidebar_height: f32,
         view: SidebarView,
         workspace_data: &[WorkspaceSidebarEntry],
         actions: &mut SidebarActions,
@@ -311,11 +315,17 @@ impl HorizonApp {
             ui.add_space(4.0);
         }
 
+        ui.spacing_mut().item_spacing.y = 0.0;
         let available = ui.available_height();
+        let pinned_machines = self.prepare_sidebar_machines_footer(sidebar_height, available);
+        let scroll_height = match &pinned_machines {
+            Some(footer) => (available - footer.reserved_height()).max(0.0),
+            None => (available - 8.0).max(0.0),
+        };
         let mut drag_state = SidebarWorkspaceDragState::default();
         egui::ScrollArea::vertical()
             .id_salt(("sidebar_scroll", view == SidebarView::Threads))
-            .max_height(available)
+            .max_height(scroll_height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
@@ -327,7 +337,6 @@ impl HorizonApp {
                         for workspace in workspace_data {
                             self.render_sidebar_workspace(ui, workspace, actions, &mut drag_state);
                         }
-                        self.render_sidebar_machines(ui, actions);
                     }
                     SidebarView::Threads => {
                         self.render_sidebar_threads_body(ui, actions);
@@ -344,7 +353,11 @@ impl HorizonApp {
             }
         }
 
-        ui.add_space(8.0);
+        if let Some(footer) = &pinned_machines {
+            self.render_pinned_machines_footer(ui, footer, actions);
+        } else {
+            ui.add_space(8.0);
+        }
     }
 
     fn render_sidebar_header(
@@ -693,6 +706,10 @@ impl HorizonApp {
             self.sidebar_chrome
                 .folds
                 .toggle(local_id, active_local_id.as_deref(), accordion);
+            ctx.request_repaint();
+        }
+        if actions.toggle_machines_fold {
+            self.sidebar_chrome.folds.toggle_machines();
             ctx.request_repaint();
         }
         let workspace_drop_target = actions
