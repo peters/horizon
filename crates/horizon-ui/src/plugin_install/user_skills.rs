@@ -217,14 +217,14 @@ fn skill_live_dir(skill_dir: &Path) -> Option<PathBuf> {
     Some(skill_coord_dir(skill_dir)?.join(name))
 }
 
-fn lock_coord(leases_dir: &Path) -> io::Result<std::fs::File> {
+pub(super) fn lock_coord(leases_dir: &Path) -> io::Result<std::fs::File> {
     std::fs::create_dir_all(leases_dir)?;
     let file = open_lock_file(&leases_dir.join(".lock"))?;
     file.lock()?;
     Ok(file)
 }
 
-fn another_live_host(live_dir: &Path, current: &Path) -> io::Result<bool> {
+pub(super) fn another_live_host(live_dir: &Path, current: &Path) -> io::Result<bool> {
     let entries = match std::fs::read_dir(live_dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),

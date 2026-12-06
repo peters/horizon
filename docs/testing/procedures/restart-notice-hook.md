@@ -1,6 +1,6 @@
 ---
 procedure: restart-notice-hook
-feature: The restart notice that the work hook gives a Claude Code agent and a Pi agent
+feature: The restart notice that the work hook gives a Claude Code agent, a Pi agent and a Codex agent
 platforms: [linux, macos]
 cost: runs a real agent
 destructive: no
@@ -21,6 +21,10 @@ Prove these results:
 4. A real Pi agent in a panel of a Horizon home gets the notice one time,
    before its next model request, and the drain counts the Pi panel as working
    until its turn ends.
+5. A real Codex agent in a panel of a Horizon home gets the notice one time,
+   at its next tool result, and the drain counts the Codex panel as working
+   until its turn ends. Horizon adds its hook groups and trust entries to the
+   Codex home and removes them again, and every other byte stays.
 
 ## 2. Applicability
 
@@ -30,11 +34,12 @@ Prove these results:
   `horizon home restart`, has its own procedure:
   [the planned restart procedure](home-restart-drain.md), when the candidate has
   it.
-- This procedure does not test Codex panels. Codex panels have no Horizon hook
-  and do not get the notice.
 - NOTICE-03 needs Pi 1.8.0 or later. It uses a scripted model endpoint on
   `127.0.0.1`, so it needs no Pi sign-in and costs no money. Step 6.3.1
   writes the endpoint, `pi-mock-model.py`.
+- NOTICE-04 needs Codex 0.174 or later, signed in on the test computer. It uses
+  a private Codex home with a link to the Codex sign-in file, so the Codex
+  files of the person do not change.
 
 ## 3. Safety
 
@@ -44,6 +49,10 @@ Prove these results:
 
 > **CAUTION:** DO NOT COPY A CLAUDE CODE SIGN-IN TO A RENTED COMPUTER. DO THIS
 > PROCEDURE ON A COMPUTER WHERE `claude` IS ALREADY SIGNED IN.
+
+> **CAUTION:** NOTICE-04 RUNS A REAL CODEX AGENT WITH THE CODEX SIGN-IN OF THE
+> TEST COMPUTER. THE AGENT COSTS MONEY. DO NOT COPY A CODEX SIGN-IN TO A RENTED
+> COMPUTER.
 
 ## 4. Equipment and preconditions
 
@@ -310,16 +319,90 @@ Prove these results:
 
 6. Stop the home with `<candidate> home stop`, and stop the scripted model.
 
+### 6.4 NOTICE-04 — A real Codex agent gets the notice, and the drain waits for it
+
+1. Make the private folders, a private Codex home with a link to the Codex
+   sign-in file and a hooks file of another tool, and the configuration of one
+   Codex panel:
+
+   ```bash
+   export HZ=/var/tmp/hz-notice-codex
+   install -d -m 700 "$HZ" "$HZ/home" "$HZ/user" "$HZ/codex" /var/tmp/hz-notice-codex-work
+   ln -s "$HOME/.codex/auth.json" "$HZ/codex/auth.json"
+   printf '%s\n' '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "true"}]}]}}' > "$HZ/codex/hooks.json"
+   REAL=$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$HZ/codex")
+   printf 'model_reasoning_effort = "low"\n\n[hooks.state."%s/hooks.json:stop:0:0"]\ntrusted_hash = "sha256:2ba34c7a02841fada06b868a093d041fd3d9de81883c789a321916b0aa118851"\n' "$REAL" > "$HZ/codex/config.toml"
+   cp -p "$HZ/codex/hooks.json" "$HZ/hooks.before"; cp -p "$HZ/codex/config.toml" "$HZ/config.before"
+   export HORIZON_HOME="$HZ/home" HORIZON_HOME_SERVICE_DIR="$HZ/units" CODEX_HOME="$HZ/codex"
+   W=/var/tmp/hz-notice-codex-work
+   cat > "$HZ/horizon.yaml" <<EOF
+   {"version": 11,
+    "workspaces": [{"name": "Notice", "cwd": "$W",
+      "terminals": [{"name": "Codex", "kind": "codex",
+        "args": ["-c", "projects.\"$W\".trust_level=\"trusted\"", "-a", "never", "-s", "workspace-write",
+          "Run the shell command 'sleep 15; date' ten times, one tool call each. If a message from Horizon reaches you, write it word for word, then stop."]}]}]}
+   EOF
+   ```
+
+   The `[hooks.state]` entry trusts the `Stop` group of the other tool, so
+   Codex starts without its hook review dialog. On macOS, also trust
+   `/private$W`, the real path of the folder.
+
+2. Start the home without a service, with the private home folder:
+
+   ```bash
+   HOME="$HZ/user" <candidate> --config "$HZ/horizon.yaml" home --no-service --port 0
+   ```
+
+   Result: The Codex panel runs `sleep 15; date`. The hooks file has the
+   `Stop` group of the other tool first, and one Horizon group in each of the
+   eight events. `config.toml` has nine `[hooks.state."$REAL/hooks.json:..."]`
+   entries, and its first line is as before. Codex does not show its hook
+   review dialog.
+
+3. Request a planned restart while Codex works, and read the status:
+
+   ```bash
+   <candidate> home restart --drain 3m --reason "codex test"
+   <candidate> home restart --status
+   ```
+
+   Result: The status shows `Agent panels that work now: 1.` Read the status
+   again every 2 seconds. It shows `1` until the Codex turn ends, then `0`.
+
+4. Read the Codex panel and the log of the home:
+
+   ```bash
+   grep "restart drain ended" "$HORIZON_HOME/logs/home.log"
+   ```
+
+   Result: Codex writes the text `Horizon restarts in 3 min (codex test).
+   Finish the current step, commit and push, do not start long jobs.` (or
+   `2 min`) one time, then stops. The log line shows `cause=Drained`, about
+   5 seconds after the Codex turn ended, not at the deadline.
+
+5. Stop the home with `<candidate> home stop`. Compare the Codex files with
+   the copies:
+
+   ```bash
+   cmp "$HZ/hooks.before" "$HZ/codex/hooks.json" && echo same
+   diff "$HZ/config.before" "$HZ/codex/config.toml"
+   ```
+
+   Result: The command prints `same`. The only difference in `config.toml`
+   is the `[tui]` table that Codex writes at its first start.
+
 ## 7. Pass criteria
 
-- NOTICE-01, NOTICE-02 and NOTICE-03 give the results above.
+- NOTICE-01, NOTICE-02, NOTICE-03 and NOTICE-04 give the results above.
 - The automated tests pass:
 
   ```bash
   cargo nextest run -p horizon-core restart_drain
   cargo nextest run -p horizon-ui agent_work_hook
   cargo nextest run -p horizon-ui a_pi_ledger dedicated_plugin pi_extension
-  cargo nextest run -p horizon-core pi_launch
+  cargo nextest run -p horizon-core pi_launch codex_launch
+  cargo nextest run -p horizon-ui codex json_member
   ```
 
 ## 8. Cleanup
@@ -331,7 +414,8 @@ Prove these results:
 2. Remove the private folder:
 
    ```bash
-   rm -rf /var/tmp/hz-notice /var/tmp/hz-notice-pi /var/tmp/hz-notice-pi-work
+   rm -rf /var/tmp/hz-notice /var/tmp/hz-notice-pi /var/tmp/hz-notice-pi-work \
+     /var/tmp/hz-notice-codex /var/tmp/hz-notice-codex-work
    ```
 
 ## 9. Record of results

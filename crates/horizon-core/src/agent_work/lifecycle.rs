@@ -629,9 +629,16 @@ impl WorkLaunch<'_> {
 
     /// Whether this launch reports its attention state through a work ledger.
     /// A Pi panel reports it through the Horizon extension, which Horizon can
-    /// add only to its own `pi` command.
+    /// add only to its own `pi` command. Codex reads the Horizon hooks from its
+    /// user hooks file, so every Codex command that keeps the panel environment
+    /// reports.
     pub(crate) fn is_observed(&self) -> bool {
-        cfg!(unix) && (self.kind == PanelKind::Claude || (self.kind == PanelKind::Pi && self.default_command))
+        cfg!(unix)
+            && match self.kind {
+                PanelKind::Claude | PanelKind::Codex => true,
+                PanelKind::Pi => self.default_command,
+                _ => false,
+            }
     }
 
     /// Whether this launch continues the work of its panel after a restart.
@@ -708,6 +715,10 @@ enum WorkIntegration {
     ClaudePlugin,
     /// `pi -e <plugin>/pi/horizon-work.ts` loads the extension.
     PiExtension,
+    /// Codex runs the Horizon groups of its user hooks file, which Horizon
+    /// writes and trusts while it runs. The launch only adds the panel
+    /// environment.
+    CodexUserHooks,
 }
 
 impl WorkIntegration {
@@ -715,13 +726,16 @@ impl WorkIntegration {
         match kind {
             PanelKind::Claude => Some(Self::ClaudePlugin),
             PanelKind::Pi => Some(Self::PiExtension),
+            PanelKind::Codex => Some(Self::CodexUserHooks),
             _ => None,
         }
     }
 
     const fn required_file(self) -> &'static str {
         match self {
-            Self::ClaudePlugin => "hooks/hooks.json",
+            // The work plugin of this host exists only when the agent
+            // integrations are on, which is also when Horizon writes the Codex hooks.
+            Self::ClaudePlugin | Self::CodexUserHooks => "hooks/hooks.json",
             Self::PiExtension => PI_EXTENSION_FILE,
         }
     }
@@ -730,6 +744,7 @@ impl WorkIntegration {
         match self {
             Self::ClaudePlugin => "claude",
             Self::PiExtension => "pi",
+            Self::CodexUserHooks => "codex",
         }
     }
 
@@ -748,6 +763,7 @@ impl WorkIntegration {
                 let flag = format!(" -e {}", quote_argument(&extension.to_string_lossy()));
                 command.insert_str(program_word_end(command), &flag);
             }
+            Self::CodexUserHooks => {}
         }
     }
 }
@@ -1066,7 +1082,30 @@ mod tests {
             .expect("claude")
             .add_to(&mut claude, "/p");
         assert_eq!(claude, "claude --plugin-dir '/p'");
-        assert_eq!(WorkIntegration::of(PanelKind::Codex), None);
+        assert_eq!(WorkIntegration::of(PanelKind::Grok), None);
+    }
+
+    #[test]
+    fn codex_launch_reports_through_its_user_hooks_without_changing_the_command() {
+        let policy = ResumePolicy::default();
+        for default_command in [true, false] {
+            let launch = WorkLaunch {
+                panel: "panel",
+                kind: PanelKind::Codex,
+                policy: &policy,
+                cwd: None,
+                session_id: None,
+                default_command,
+            };
+            assert_eq!(launch.is_observed(), cfg!(unix));
+            assert!(!launch.continues_work());
+        }
+        let integration = WorkIntegration::of(PanelKind::Codex).expect("codex");
+        assert_eq!(integration.kind_value(), "codex");
+        assert_eq!(integration.required_file(), "hooks/hooks.json");
+        let mut command = "codex resume 019a".to_owned();
+        integration.add_to(&mut command, "/p");
+        assert_eq!(command, "codex resume 019a");
     }
 
     #[test]

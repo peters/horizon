@@ -51,8 +51,8 @@ reads the notice of its home.
   be up to one minute shorter.
 - A notice that the hook cannot read or claim gives no output. It does not
   change the work ledger or the health markers of the panel.
-- Codex panels report their state through the terminal title and run no
-  Horizon hook, so they do not get the notice.
+- Pi and Codex panels get the notice through the paths in sections 2.1 and
+  2.2.
 
 #### 2.1 Pi panels
 
@@ -80,6 +80,57 @@ with identifiers only:
 - A Pi panel with a custom command does not get the extension, because Horizon
   cannot know that the command takes `-e`. Such a panel keeps the screen
   detection of its working line and gets no notice.
+
+#### 2.2 Codex panels
+
+Codex has no flag that loads hooks for one launch, and it runs a hook of its
+user hooks file `<codex home>/hooks.json` only when its `config.toml` trusts
+it. While a Horizon of this user runs, Horizon adds one group with its own
+handler to each of these events in the hooks file: `SessionStart`,
+`UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `Stop`,
+`Interrupt` and `SessionEnd`. It adds a `[hooks.state]` entry with the trust
+hash of that handler for each group. Each Codex panel gets the same panel
+environment as a Claude Code panel (`HORIZON_WORK_*`, kind `codex`), and a
+work ledger of kind Codex. The handler is:
+
+```sh
+[ "${HORIZON_WORK_KIND:-}" = codex ] && [ -x "${HORIZON_WORK_EXECUTABLE:-}" ] && exec "$HORIZON_WORK_EXECUTABLE" --agent-work-hook; cat >/dev/null
+```
+
+- Outside a Horizon Codex panel the handler reads its input and gives no
+  output, which changes nothing in Codex.
+- The hook input of Codex has the same fields as the input of Claude Code
+  (`session_id`, `turn_id` as the prompt ID, `cwd`, `transcript_path`). A
+  session without a rollout file has no transcript path; the folder of the
+  session stands in for it. An event of a subagent names its `agent_id` and
+  does not change the turn of the panel.
+- The hook gives the notice at a `UserPromptSubmit` or `PostToolUse` event as
+  `hookSpecificOutput.additionalContext`, the same as for Claude Code. Codex
+  panels never continue their work after a restart. When a Codex panel has a
+  ledger, the ledger has priority over the state in its terminal title.
+- The trust key is `<hooks file>:<event label>:<group index>:0`, with the
+  real path of the hooks file (on macOS, `/private/var/...` for `/var/...`).
+  The trust hash is `sha256:` and the SHA-256 of the compact JSON with sorted
+  keys of `{"event_name": <event label>, "hooks": [{"async": false,
+  "command": ..., "timeout": <timeout>, "type": "command"}]}` (verified with
+  Codex 0.174). The timeout is 10 seconds, and 3 seconds for `Interrupt` and
+  `SessionEnd`, which is the limit of Codex for these events.
+- Horizon changes only its own groups and trust entries. It keeps every other
+  byte of `hooks.json` and, through `toml_edit`, of `config.toml`. It writes
+  both files atomically under its own lock `<codex home>/.horizon-hooks.lock`,
+  the trust first. It refuses a symlink, a file that is not a regular file,
+  invalid JSON or TOML, and a `hooks` value or `[hooks.state]` that is not an
+  object or a table. It writes nothing when another program changed a file
+  during the edit.
+- Each Horizon of the user holds a lease in
+  `<codex home>/.horizon-leases/codex-hooks/`. The last Horizon that exits
+  removes each Horizon group that is the last group of its event, and the
+  trust entries of the removed groups, unless a holder keeps agent programs of
+  that Horizon running. A Horizon group that another group follows stays with
+  its trust, because its removal would move the trust keys of the groups
+  after it. The next Horizon uses that group again. A file that holds only
+  an empty object or nothing after the removal is deleted.
+  `HORIZON_AGENT_INTEGRATIONS=off` writes and removes nothing.
 
 ### 3. The drain state
 
