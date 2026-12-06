@@ -19,13 +19,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use horizon_core::restart_drain::{NoticeStore, RestartDrain, RestartNotice};
 use horizon_core::sync::{HomePairedDevice, HomePairingCode, SyncDeviceRole, SyncHomeService};
-use horizon_core::{HorizonHome, HorizonHomeError, current_effective_uid};
+use horizon_core::{HorizonHome, HorizonHomeError, current_effective_uid, current_unix_millis};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use self::codec::{decode_request, decode_response, encode_request, encode_response};
 use super::format::{HomeStatusView, resolve_revoke_target};
+use super::restart::RestartView;
 use crate::app::headless::HeadlessStopHandle;
 
 pub(crate) const CONTROL_SUBDIR: &str = "home-ctl";
@@ -44,6 +46,9 @@ pub(crate) enum ControlRequest {
     Devices,
     Revoke { target: String },
     Stop,
+    RestartDrain { drain_ms: u64, reason: Option<String> },
+    RestartCancel,
+    RestartStatus,
 }
 
 #[derive(Clone)]
@@ -63,6 +68,8 @@ pub(crate) enum ControlResponse {
         display_name: String,
     },
     Stopped,
+    Restart(RestartView),
+    RestartCancelled(RestartNotice),
 }
 
 impl std::fmt::Debug for ControlResponse {
@@ -93,6 +100,8 @@ impl std::fmt::Debug for ControlResponse {
                 .field("display_name", display_name)
                 .finish(),
             Self::Stopped => formatter.write_str("Stopped"),
+            Self::Restart(view) => formatter.debug_tuple("Restart").field(view).finish(),
+            Self::RestartCancelled(notice) => formatter.debug_tuple("RestartCancelled").field(notice).finish(),
         }
     }
 }
@@ -111,6 +120,14 @@ pub(crate) enum ControlIpcError {
     Transport(String),
 }
 
+/// What the control socket of a running home reaches.
+struct ControlContext {
+    service: Arc<Mutex<SyncHomeService>>,
+    stop_handle: HeadlessStopHandle,
+    drain: RestartDrain,
+    notices: NoticeStore,
+}
+
 pub(crate) struct ControlServer {
     sock_path: PathBuf,
     bound_inode: (u64, u64),
@@ -123,6 +140,7 @@ impl ControlServer {
         horizon_home: &HorizonHome,
         service: Arc<Mutex<SyncHomeService>>,
         stop_handle: HeadlessStopHandle,
+        drain: RestartDrain,
     ) -> Result<Self, ControlIpcError> {
         let ctl_dir = horizon_home
             .prepare_private_subdir(CONTROL_SUBDIR)
@@ -141,9 +159,15 @@ impl ControlServer {
 
         let shutdown = Arc::new(AtomicBool::new(false));
         let shutdown_for_worker = Arc::clone(&shutdown);
+        let context = ControlContext {
+            service,
+            stop_handle,
+            drain,
+            notices: NoticeStore::new(horizon_home.root()),
+        };
         let worker = std::thread::Builder::new()
             .name("horizon-home-ipc".into())
-            .spawn(move || accept_loop(&listener, &service, &stop_handle, &shutdown_for_worker))
+            .spawn(move || accept_loop(&listener, &context, &shutdown_for_worker))
             .map_err(|error| ControlIpcError::Transport(error.to_string()))?;
 
         Ok(Self {
@@ -290,13 +314,8 @@ fn send_request_at(
     decode_response(&raw_line)
 }
 
-fn accept_loop(
-    listener: &UnixListener,
-    service: &Arc<Mutex<SyncHomeService>>,
-    stop_handle: &HeadlessStopHandle,
-    shutdown: &AtomicBool,
-) {
-    while !shutdown.load(Ordering::Acquire) && !stop_handle.is_stopped() {
+fn accept_loop(listener: &UnixListener, context: &ControlContext, shutdown: &AtomicBool) {
+    while !shutdown.load(Ordering::Acquire) && !context.stop_handle.is_stopped() {
         match listener.accept() {
             Ok((mut stream, _)) => {
                 // On BSD/macOS, accepted sockets inherit O_NONBLOCK from the listener;
@@ -305,7 +324,7 @@ fn accept_loop(
                     tracing::debug!(%error, "could not set accepted home control socket to blocking mode");
                     continue;
                 }
-                let should_stop = handle_client(&mut stream, service, stop_handle);
+                let should_stop = handle_client(&mut stream, context);
                 if should_stop {
                     shutdown.store(true, Ordering::Release);
                     return;
@@ -322,11 +341,7 @@ fn accept_loop(
     }
 }
 
-fn handle_client(
-    stream: &mut UnixStream,
-    service: &Arc<Mutex<SyncHomeService>>,
-    stop_handle: &HeadlessStopHandle,
-) -> bool {
+fn handle_client(stream: &mut UnixStream, context: &ControlContext) -> bool {
     let _ = stream.set_read_timeout(Some(IPC_IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IPC_IO_TIMEOUT));
 
@@ -346,23 +361,23 @@ fn handle_client(
     };
 
     let mut stop_requested = false;
-    let reply = match dispatch_request(request, service, stop_handle, &mut stop_requested) {
+    let reply = match dispatch_request(request, context, &mut stop_requested) {
         Ok(response) => encode_response(&response),
         Err(message) => Zeroizing::new(json!({ "ok": false, "error": message }).to_string()),
     };
     let _ = write_raw_json_line(stream, &reply);
     if stop_requested {
-        stop_handle.stop();
+        context.stop_handle.stop();
     }
     stop_requested
 }
 
 fn dispatch_request(
     request: ControlRequest,
-    service: &Arc<Mutex<SyncHomeService>>,
-    _stop_handle: &HeadlessStopHandle,
+    context: &ControlContext,
     stop_requested: &mut bool,
 ) -> Result<ControlResponse, String> {
+    let service = &context.service;
     match request {
         ControlRequest::Status => {
             let svc = service.lock().unwrap_or_else(PoisonError::into_inner);
@@ -402,7 +417,49 @@ fn dispatch_request(
             *stop_requested = true;
             Ok(ControlResponse::Stopped)
         }
+        ControlRequest::RestartDrain { drain_ms, reason } => begin_restart_drain(context, drain_ms, reason.as_deref()),
+        ControlRequest::RestartCancel => {
+            let notice = context.drain.cancel().map_err(|error| error.to_string())?;
+            context
+                .notices
+                .clear()
+                .map_err(|error| format!("cancelled the restart, but could not remove its notice: {error}"))?;
+            Ok(ControlResponse::RestartCancelled(notice))
+        }
+        ControlRequest::RestartStatus => Ok(ControlResponse::Restart(restart_view(&context.drain))),
     }
+}
+
+/// Writes the notice before the drain starts, so that the agent hooks can
+/// read every notice that the home loop drains for.
+fn begin_restart_drain(
+    context: &ControlContext,
+    drain_ms: u64,
+    reason: Option<&str>,
+) -> Result<ControlResponse, String> {
+    context.drain.check_can_begin().map_err(|error| error.to_string())?;
+    let notice =
+        RestartNotice::new(now_ms(), Duration::from_millis(drain_ms), reason).map_err(|error| error.to_string())?;
+    context
+        .notices
+        .write(&notice)
+        .map_err(|error| format!("could not write the restart notice: {error}"))?;
+    context.drain.begin(notice).map_err(|error| error.to_string())?;
+    Ok(ControlResponse::Restart(restart_view(&context.drain)))
+}
+
+fn restart_view(drain: &RestartDrain) -> RestartView {
+    let status = drain.status();
+    RestartView {
+        notice: status.notice,
+        working_agents: u64::try_from(status.working_agents).unwrap_or(u64::MAX),
+        restarting: status.restarting,
+        now_ms: now_ms(),
+    }
+}
+
+fn now_ms() -> u64 {
+    u64::try_from(current_unix_millis()).unwrap_or(0)
 }
 
 fn read_bounded_line(stream: &mut UnixStream) -> Result<String, ControlIpcError> {

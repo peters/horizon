@@ -1,0 +1,246 @@
+---
+procedure: home-restart-drain
+feature: Planned restart of a Horizon home with a drain (SYNC-72)
+platforms: [linux, macos]
+cost: rents compute
+destructive: no
+secrets: Claude Code sign-in of the test account (task DRAIN-03 only)
+owner: peters
+---
+
+# Planned restart of a home with a drain test procedure
+
+## 1. Purpose
+
+Prove these results:
+
+1. `horizon home restart --drain <duration>` writes a private notice, and
+   `--status` and `--cancel` show and remove it.
+2. The home restarts in place when no agent panel works, and keeps its process
+   ID under a `systemd --user` unit and under a `LaunchAgent`.
+3. A real Claude Code agent in a panel of the home gets the notice text one
+   time, at its next tool call or prompt.
+4. A working agent holds the restart until the deadline.
+
+## 2. Applicability
+
+- Candidate: a build that has `crates/horizon-core/src/restart_drain.rs`.
+- Platforms: Linux (a rented pod) and macOS (the macOS smoke computer).
+- This procedure does not test Codex panels. Codex panels have no Horizon hook
+  and do not get the notice.
+- This procedure does not test a desktop window that is a home. Such a window
+  has no control socket.
+
+## 3. Safety
+
+> **CAUTION:** TASK DRAIN-03 RENTS A POD AND RUNS A REAL AGENT. THE POD AND THE
+> AGENT COST MONEY. USE A SMALL MODEL, ARM THE DELETE TIMERS OF THE POD, AND
+> DELETE THE POD AFTER THE TEST.
+
+> **CAUTION:** TASK DRAIN-03 COPIES THE CLAUDE CODE SIGN-IN OF THE TEST ACCOUNT
+> TO THE TEST COMPUTER. GET THE APPROVAL OF THE OWNER FIRST. DELETE THE COPY IN
+> THE CLEANUP.
+
+> **CAUTION:** DO NOT DO THIS PROCEDURE ON A COMPUTER WHOSE OWN HORIZON HOME
+> MUST KEEP RUNNING, SUCH AS THE LIVE HOME OF THE OWNER. A RESTART CLOSES THE
+> PANELS OF THAT HOME.
+
+## 4. Equipment and preconditions
+
+- A `horizon` binary built from the candidate, on the test computer.
+- A private state folder for the test, such as `/var/tmp/hz-drain`. All
+  commands below use `HORIZON_HOME=/var/tmp/hz-drain/home` and
+  `HORIZON_HOME_SERVICE_DIR=/var/tmp/hz-drain/units`.
+- For DRAIN-02 on Linux: a working `systemd --user` manager. On a pod, start
+  one as [the agent kept through restart procedure](agent-kept-through-restart.md)
+  task K6 tells.
+- For DRAIN-03: the `claude` command, signed in, and a seeded private home as
+  `docs/testing/procedures/agent-kept-through-restart.md` task K5 tells.
+
+## 5. Setup
+
+1. Make the private folders:
+
+   ```bash
+   install -d -m 700 /var/tmp/hz-drain/home /var/tmp/hz-drain/units
+   export HORIZON_HOME=/var/tmp/hz-drain/home
+   export HORIZON_HOME_SERVICE_DIR=/var/tmp/hz-drain/units
+   ```
+
+   Result: Both folders exist with mode `0700`.
+
+## 6. Tasks
+
+### 6.1 DRAIN-01 — Request, show and cancel a restart
+
+1. Start the home without a service:
+
+   ```bash
+   horizon home --no-service --port 0
+   ```
+
+   Result: The command prints `Horizon home is running on`.
+
+2. Ask for a restart:
+
+   ```bash
+   horizon home restart --drain 3m --reason "test update"
+   ```
+
+   Result: The command prints `Horizon home restarts in 3 min (test update),
+   or earlier when no agent panel works.` The file
+   `$HORIZON_HOME/restart-drain/notice.json` exists with mode `0600`.
+
+3. Show the restart:
+
+   ```bash
+   horizon home restart --status
+   ```
+
+   Result: The command prints `A restart is pending:` with the time and the
+   reason.
+
+4. Cancel the restart:
+
+   ```bash
+   horizon home restart --cancel
+   horizon home restart --cancel
+   ```
+
+   Result: The first command prints `Cancelled the restart (test update).` The
+   second command fails with `no restart is pending`. The notice file does not
+   exist.
+
+5. Make sure that bad values fail:
+
+   ```bash
+   horizon home restart --drain 3
+   horizon home restart --drain 25h
+   horizon home restart --reason x
+   ```
+
+   Result: Each command fails and the home keeps running.
+
+6. Ask for a restart with a long drain, then stop the home:
+
+   ```bash
+   horizon home restart --drain 10m --reason "stop test"
+   horizon home stop
+   ```
+
+   Result: The stop command prints `Stopped Horizon home.` The file
+   `$HORIZON_HOME/restart-drain/notice.json` does not exist.
+
+### 6.2 DRAIN-02 — The home restarts in place under its user service
+
+1. Start the home as a user service:
+
+   ```bash
+   horizon home --port 0
+   ```
+
+   Result: On Linux, `systemctl --user status` shows the unit of the home as
+   `active`. On macOS, `launchctl list` shows the label `io.horizon.home.<hash>`.
+
+2. Write down the process ID of the home and the start count of the service:
+   on Linux, `MainPID` and `NRestarts` of the unit; on macOS, `pid` and `runs`
+   of `launchctl print gui/$(id -u)/io.horizon.home.<hash>`.
+
+3. Ask for a restart with no wait:
+
+   ```bash
+   horizon home restart --drain 0s --reason "in place"
+   ```
+
+4. Poll the status until it prints `No restart is pending.`:
+
+   ```bash
+   horizon home restart --status
+   ```
+
+   Result: In less than 30 seconds the status prints `No restart is pending.`
+   The process ID of the home did not change, and the start count of the
+   service did not change.
+
+5. Do steps 1 to 4 on the other platform.
+
+6. Stop the home with `horizon home stop`.
+
+   Result: The command prints `Stopped Horizon home.` and removes the unit file.
+
+### 6.3 DRAIN-03 — A real agent gets the notice one time
+
+1. Start the home with one Claude Code panel in its saved session, as task K5
+   of [the agent kept through restart procedure](agent-kept-through-restart.md)
+   tells. Use a small model.
+
+2. In the agent panel, ask for a task that runs about ten short shell commands
+   with a pause of 20 seconds between them, and that reports each message
+   from Horizon that it gets.
+
+3. While the agent works, ask for a restart:
+
+   ```bash
+   horizon home restart --drain 3m --reason "drain test"
+   ```
+
+   Result: At its next tool call the agent reports the text `Horizon restarts
+   in 3 min (drain test). Finish the current step, commit and push, do not
+   start long jobs.` The agent stops its long task.
+
+4. Look at the transcript of the session (`~/.claude/projects/<folder>/<session>.jsonl`
+   in the private home of the agent) and count the notice text.
+
+   Result: The notice text is in the transcript one time.
+
+5. Poll `horizon home restart --status`.
+
+   Result: While the agent works, `Agent panels that work now` shows `1`. Five
+   seconds after the turn of the agent ends, the home restarts and the status
+   prints `No restart is pending.`
+
+### 6.4 DRAIN-04 — A working agent holds the restart until the deadline
+
+1. In the agent panel of DRAIN-03, ask for a task that runs `sleep 120` in one
+   shell command.
+
+2. Ask for a restart with a short drain:
+
+   ```bash
+   horizon home restart --drain 30s --reason "deadline test"
+   ```
+
+   Result: The status shows `Agent panels that work now: 1` until the deadline.
+   About 30 seconds after the request, the home restarts while the agent still
+   works, and the status prints `No restart is pending.`
+
+## 7. Pass criteria
+
+- DRAIN-01 to DRAIN-04 give the results above.
+- The automated tests of `SYNC-72` pass:
+
+  ```bash
+  cargo nextest run -p horizon-core restart_drain
+  cargo nextest run -p horizon-ui -- restart_drain home_cli agent_work_hook
+  cargo test --locked -p horizon-ui --test home_cli
+  ```
+
+## 8. Cleanup
+
+1. Stop each home of the test with `horizon home stop`.
+
+   Result: No `horizon home run` process of the test runs.
+
+2. Remove the private folder and each copied sign-in file:
+
+   ```bash
+   rm -rf /var/tmp/hz-drain
+   ```
+
+3. Delete the pod and make sure that `runpodctl pod list` does not show it.
+
+## 9. Record of results
+
+If the run must be kept, write a report in `docs/testing/reports/` with
+[the report template](../reports/TEMPLATE.md). If not, put the results in the
+pull request. Keep private evidence out of the repository.

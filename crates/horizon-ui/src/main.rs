@@ -694,7 +694,7 @@ fn init_tracing() {
 
 const CLI_USAGE: &str =
     "usage: horizon [--config <path>] [--ephemeral] [--new-session] [--blank] [--profile-ui] [--profile-ui-file <path>]
-       horizon [--config <path>] home [code [--view-and-approve] | devices | revoke <device> | stop | join <link>]
+       horizon [--config <path>] home [code [--view-and-approve] | devices | revoke <device> | stop | restart --drain <duration> | join <link>]
        horizon [--config <path>] --export-config [<path>]
        horizon [--config <path>] --export-remote-profile <path>
        horizon [--config <path>] --import-remote-profile <path>";

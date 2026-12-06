@@ -309,6 +309,20 @@ code candidate on the home listeners is untrusted input.
   this home with `panel_holder::close_unshown`, within the bounds that
   [`panel-holder.md`](panel-holder.md) states. `horizon home revoke` ends no
   program, because a revoked device reaches a held program only through the home.
+- **`horizon home restart` restarts only its own home and bounds its notice.**
+  The operations `restart_drain`, `restart_cancel` and `restart_status` arrive
+  only on the private control socket of the home. In
+  `crates/horizon-ui/src/home_cli/ipc/codec.rs`, `decode_request` accepts a
+  `drain_ms` of at most 24 hours and a reason of at most 400 characters, and
+  `RestartNotice::new` (`crates/horizon-core/src/restart_drain.rs`) cleans the
+  reason to one line of at most 200 characters before `NoticeStore::write`
+  writes it atomically at mode `0600` into the private folder
+  `<horizon_root>/restart-drain`. The loop restarts with `exec` of its own
+  program and arguments, so the restart starts no other program. Each end of the
+  home loop, a restart or a stop, and each start of the home remove the notice,
+  so a stopped home leaves no notice for its agents. The command does not prove who asked for the
+  restart beyond the owner of the socket, and the reason reaches the agents of
+  the home as text.
 
 ## Panel file transfer
 

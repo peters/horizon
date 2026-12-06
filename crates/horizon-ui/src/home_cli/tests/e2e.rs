@@ -13,7 +13,7 @@ use horizon_core::sync::{
 };
 use horizon_core::{Config, HorizonHome, PanelKind, PanelState, RuntimeState, SessionStore, Terminal, WorkspaceState};
 
-use crate::home_cli::daemon::{HomeDaemonOptions, run_home_daemon};
+use crate::home_cli::daemon::{HomeDaemonExit, HomeDaemonOptions, run_home_daemon};
 use crate::home_cli::ipc::{ControlIpcError, ControlRequest, ControlResponse, send_control_request};
 
 fn wait_until(timeout: Duration, message: &str, mut predicate: impl FnMut() -> bool) {
@@ -222,7 +222,10 @@ fn home_daemon_pairs_subscribers_streams_live_board_and_revokes_and_stops_cleanl
         send_control_request(&home, &ControlRequest::Stop),
         Ok(ControlResponse::Stopped)
     ));
-    daemon_thread.join().expect("join daemon").expect("daemon exit");
+    assert_eq!(
+        daemon_thread.join().expect("join daemon").expect("daemon exit"),
+        HomeDaemonExit::Stopped
+    );
     assert!(stop_started.elapsed() < Duration::from_secs(4));
     assert!(matches!(
         send_control_request(&home, &ControlRequest::Status),

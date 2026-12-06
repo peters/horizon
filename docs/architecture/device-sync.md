@@ -111,7 +111,7 @@ scan starts.
 
 `horizon home` runs the same `HorizonApp` state loop without a window or GPU
 (`docs/architecture/headless-home.md`), keeps subcommands `code`, `devices`,
-`revoke`, and `stop` over private local IPC, and installs per-instance
+`revoke`, `stop`, and `restart` over private local IPC, and installs per-instance
 `systemd --user` units on Linux or `launchd` user agents
 (`~/Library/LaunchAgents/io.horizon.home[.<hash>].plist`) on macOS (`SYNC-51`).
 `horizon home stop` stops the service and removes its unit file cleanly.
@@ -236,6 +236,37 @@ confirmation with the name from its catalog, for example `Set model to Opus
 only as a whole name: `Opus 4` does not take the line for `Opus 4.6`. Claude Code and Agy save each change
 as the default for new sessions, so the home puts their settings back after
 the change. The change applies to the running session only (`SYNC-70`).
+
+### 12. Planned restart of a home with a drain
+
+A restart of a home ends the turn of each agent that works, unless the agent
+knows of the restart first. `horizon home restart --drain <duration>
+[--reason <text>]` asks the running home for a planned restart over the
+control socket. `--cancel` stops the request and `--status` shows it. The
+shared logic is in `crates/horizon-core/src/restart_drain.rs`.
+
+- The control socket writes a `RestartNotice` (an ID, the time of the request,
+  the deadline and the reason) atomically to
+  `<horizon_root>/restart-drain/notice.json` (`0600`, in a `0700` folder) and
+  then starts the drain. A new request replaces the notice with a new ID. A
+  drain can be at most 24 hours, and a reason is one line of at most 200
+  characters.
+- The work hook of each Claude Code panel reads the notice at `PostToolUse` and
+  `UserPromptSubmit`. It claims an empty marker file for the notice ID and the
+  session ID with `create_new`, so each session gets the text one time, as
+  `hookSpecificOutput.additionalContext`: `Horizon restarts in N min (<reason>).
+  Finish the current step, commit and push, do not start long jobs.` A notice
+  that the hook cannot read changes nothing in the work ledger.
+- The windowless loop counts its local agent panels with the attention state
+  `Working` on each pass. It stops when no agent panel works for 5 seconds or
+  when the deadline passes. Then `horizon home run` removes the notice and
+  replaces its process with the same program and arguments (`exec`). The
+  process ID stays, so a `systemd --user` unit or a `LaunchAgent` keeps the
+  home, and a new build at the same path starts. Each start of a home removes
+  an earlier notice, and a stop of the home during a drain removes the notice
+  too, so no agent gets it when no restart comes.
+- A desktop window that is a home has no control socket, so the command does
+  not reach it (`SYNC-72`).
 
 ## Consequences
 

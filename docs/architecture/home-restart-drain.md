@@ -75,7 +75,9 @@ those panels, so the agents continue their task without a person.
 
 ## Consequences
 
-- The control socket operations, the home loop and the restart itself use
-  this module. Until they land, no program writes a notice.
+- `horizon home restart` writes and removes the notice through the control
+  socket of a running `horizon home`, and the windowless loop of the home
+  restarts in place when the drain ends. See section 12 of
+  [the Device Sync ADR](device-sync.md).
 - A process of the same user can write a notice. Its reason then reaches the
   Claude Code sessions of the home as text.
