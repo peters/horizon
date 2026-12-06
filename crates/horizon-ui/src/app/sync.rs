@@ -91,6 +91,7 @@ pub(super) struct SyncController {
     owner_links: HashMap<PanelId, CachedSyncLink>,
     owner_links_dirty: bool,
     published_owners: HashMap<PanelId, (String, u64)>,
+    published_briefs: HashMap<String, (horizon_core::agent_work::AgentBrief, Instant)>,
     remote_attention_version: u64,
     prompt_replies: HashMap<PanelId, String>,
     dismissed: HashSet<PanelKey>,

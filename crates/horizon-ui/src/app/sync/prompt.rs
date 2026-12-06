@@ -9,7 +9,7 @@ use egui::{
     Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Key, Margin, Pos2, Rect, RichText, Sense, Stroke,
     StrokeKind, TextEdit, Ui, Vec2,
 };
-use horizon_core::agent_work::BlockedCause;
+use horizon_core::agent_work::{AgentBrief, BlockedCause};
 use horizon_core::sync::{SyncDeviceRole, SyncPanelSummary, SyncPromptAction};
 use horizon_core::{
     Attention, Config, OpenPanelThread, OpenThreadInput, PanelId, SYNC_PROMPT_LABEL_INPUT,
@@ -42,6 +42,7 @@ pub(in crate::app) struct RemoteMirrorState {
     pub(in crate::app) active_prompt_label: String,
     pub(in crate::app) owner_panel_id: Option<String>,
     pub(in crate::app) owner_updated_at_ms: u64,
+    pub(in crate::app) brief: AgentBrief,
 }
 
 impl RemoteMirrorState {
@@ -73,6 +74,11 @@ impl RemoteMirrorState {
             active_prompt_label: ps.active_prompt_label.clone(),
             owner_panel_id,
             owner_updated_at_ms,
+            brief: AgentBrief {
+                goal: ps.brief_goal.clone(),
+                now: ps.brief_now.clone(),
+                result: ps.brief_result.clone(),
+            },
         }
     }
 

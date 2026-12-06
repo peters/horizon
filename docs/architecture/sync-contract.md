@@ -56,6 +56,7 @@ The checks for `SYNC-69` and `SYNC-70` use the candidate based on `ea012835f`.
 The checks for `SYNC-72` use the candidate `805d211a6` and the review fix
 `46c56bba3` of #2240 (merged as `765e82dd8`). `DRAIN-04` used a real Codex
 agent. `SYNC-76` needs a real Claude Code agent and is not run yet.
+The check for `SYNC-78` uses the candidate based on `8dc64a40d`.
 
 ## Check values
 
@@ -68,6 +69,7 @@ agent. `SYNC-76` needs a real Claude Code agent and is not run yet.
 | `PFILE-nn` | A task of [the panel file fetch procedure](../testing/procedures/sync-panel-file-fetch.md). |
 | `SYNC-UI-nn` | A task of [the Sync v2 UI procedure](../testing/procedures/sync-ui-v2.md). |
 | `QUAL-nn` | A task of [the Sync v2 qualification procedure](../testing/procedures/sync-v2-qualification.md). |
+| `BRIEF-nn` | A task of [the agent brief procedure](../testing/procedures/sync-agent-brief.md). |
 | Real | A comparison of a real home board with the catalog that the hub serves. |
 | Setup | Seen one time while the test setup was made. No repeatable check exists. |
 | None | No check exists. The change that builds the function adds one. |
@@ -152,6 +154,7 @@ The check for SYNC-71 uses the candidate based on `01faf0543`.
 | SYNC-41 | The Threads view of the away device shows the agent sessions of the home board. | [`SYNC-UI-10`](../testing/procedures/sync-ui-v2.md) | Pass |
 | SYNC-42 | The attention state of a home panel shows on the away device. | [`SYNC-UI-10`](../testing/procedures/sync-ui-v2.md) | Pass |
 | SYNC-58 | The home workstation publishes same-board browser and device ownership links (`owner_panel_id`, `owner_updated_at_ms`) from in-memory state, and the away device resolves links strictly within one `node_id` with a clickable titlebar jump pill. | [`SYNC-UI-16`](../testing/procedures/sync-ui-v2.md) | Pass |
+| SYNC-78 | The home workstation extracts an in-memory one-line agent brief (`brief_goal`, `brief_now`, `brief_result`, capped at 140 characters / 160 bytes) from resolvable Claude Code, Codex, and Pi transcripts off the UI thread, throttles brief-only republishes to at most once every 2 seconds per panel, and publishes it in `PanelSummary` fields 29 to 31. The hub relays the fields to paired away devices, the desktop sidebar shows `now` (or `result` for Done) and hover tooltips show Goal, Now, and Result, and older peers ignore fields 29 to 31. | [`BRIEF-01`](../testing/procedures/sync-agent-brief.md), `panel_summary_brief_fields_roundtrip_and_old_peer_ignores_fields_29_to_31`, `hub_relays_panel_summary_brief_fields`, `home_catalog_fingerprint_changes_with_brief_and_throttles_brief_only_updates` | Pass |
 
 ### Setup and home
 

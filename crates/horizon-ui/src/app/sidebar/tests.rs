@@ -50,6 +50,7 @@ fn sidebar_entry(id: horizon_core::PanelId, is_focused: bool) -> SidebarPanelEnt
         kind: horizon_core::PanelKind::Device,
         is_focused,
         attention: horizon_core::Attention::Idle,
+        brief: None,
     }
 }
 

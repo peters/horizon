@@ -11,6 +11,8 @@ use sha2::{Digest, Sha256};
 use super::model_in_use::{AgentModelInUse, line_may_name_model, model_record};
 use crate::util::truncate_chars;
 
+use super::brief::{AgentBrief, JsonlBriefState, apply_jsonl_brief_value, line_may_contain_brief, scan_head_goal};
+
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_BRANCH_CHARS: usize = 96;
 pub const MAX_PULL_REQUEST_NUMBER: u64 = 999_999_999;
@@ -196,22 +198,44 @@ pub(super) struct JsonlGitScanState {
     pub(super) last_scanned_bytes: u64,
     pub(super) skipping_oversized_line: bool,
     facts: RawSessionGitFacts,
+    brief: JsonlBriefState,
 }
 
 /// Incrementally scans structured Git branch and pull-request metadata from a
 /// regular `.jsonl` session transcript file, resuming from `state.offset` and
 /// capping each poll with `Read::take(MAX_JSONL_SCAN_BYTES)`.
+#[cfg(test)]
 #[must_use]
 pub(super) fn scan_jsonl_git_facts(path: &Path, state: &mut JsonlGitScanState) -> Option<RawSessionGitFacts> {
-    scan_jsonl_git_facts_with_budget(path, state, MAX_JSONL_SCAN_BYTES, MAX_JSONL_LINE_BYTES)
+    scan_jsonl_facts_and_brief(path, state).map(|(facts, _)| facts)
 }
 
+/// Incrementally scans both Git facts and the in-memory [`AgentBrief`] from a
+/// regular `.jsonl` session transcript file in a single pass.
+#[must_use]
+pub(super) fn scan_jsonl_facts_and_brief(
+    path: &Path,
+    state: &mut JsonlGitScanState,
+) -> Option<(RawSessionGitFacts, AgentBrief)> {
+    scan_jsonl_with_budget(path, state, MAX_JSONL_SCAN_BYTES, MAX_JSONL_LINE_BYTES)
+}
+
+#[cfg(test)]
 fn scan_jsonl_git_facts_with_budget(
     path: &Path,
     state: &mut JsonlGitScanState,
     scan_budget: u64,
     line_budget: usize,
 ) -> Option<RawSessionGitFacts> {
+    scan_jsonl_with_budget(path, state, scan_budget, line_budget).map(|(facts, _)| facts)
+}
+
+fn scan_jsonl_with_budget(
+    path: &Path,
+    state: &mut JsonlGitScanState,
+    scan_budget: u64,
+    line_budget: usize,
+) -> Option<(RawSessionGitFacts, AgentBrief)> {
     state.last_scanned_bytes = 0;
     let meta = fs::symlink_metadata(path).ok()?;
     if !meta.file_type().is_file() {
@@ -220,7 +244,7 @@ fn scan_jsonl_git_facts_with_budget(
     let pre_id = file_identity(&meta);
     let pre_stamp = (meta.len(), meta.modified().ok());
     if state.file_id == Some(pre_id) && state.caught_up_stamp == Some(pre_stamp) {
-        return Some(state.facts.clone());
+        return Some((state.facts.clone(), state.brief.to_brief()));
     }
     let mut file = fs::File::open(path).ok()?;
     let opened_meta = file.metadata().ok()?;
@@ -236,12 +260,16 @@ fn scan_jsonl_git_facts_with_budget(
             ..JsonlGitScanState::default()
         };
     }
-    if state.offset > 0 && file.seek(SeekFrom::Start(state.offset)).is_err() {
-        return Some(state.facts.clone());
+    let scanned_head = !state.brief.head_scanned;
+    if scanned_head {
+        scan_head_goal(&mut file, &mut state.brief);
+    }
+    if (scanned_head || state.offset > 0) && file.seek(SeekFrom::Start(state.offset)).is_err() {
+        return Some((state.facts.clone(), state.brief.to_brief()));
     }
     let reached_eof = scan_jsonl_from_offset(&mut file, state, scan_budget, line_budget);
     state.caught_up_stamp = reached_eof.then_some(opened_stamp);
-    Some(state.facts.clone())
+    Some((state.facts.clone(), state.brief.to_brief()))
 }
 
 fn scan_jsonl_from_offset(
@@ -267,11 +295,11 @@ fn scan_jsonl_from_offset(
                         if !oversized {
                             if line_buf.is_empty() {
                                 if body.len() <= line_cap {
-                                    inspect_jsonl_bytes(&mut state.facts, body);
+                                    inspect_jsonl_bytes(state, body);
                                 }
                             } else if line_buf.len() + body.len() <= line_cap {
                                 line_buf.extend_from_slice(body);
-                                inspect_jsonl_bytes(&mut state.facts, &line_buf);
+                                inspect_jsonl_bytes(state, &line_buf);
                             }
                         }
                         line_buf.clear();
@@ -295,32 +323,39 @@ fn scan_jsonl_from_offset(
         state.offset = cursor;
         state.skipping_oversized_line = true;
     } else if reached_eof && !line_buf.is_empty() {
-        inspect_jsonl_bytes(&mut state.facts, &line_buf);
+        inspect_jsonl_bytes(state, &line_buf);
     }
     state.last_scanned_bytes = cursor.saturating_sub(start_offset);
     reached_eof
 }
 
-fn inspect_jsonl_bytes(facts: &mut RawSessionGitFacts, raw: &[u8]) {
+fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {
     let trimmed = raw.strip_suffix(b"\r").unwrap_or(raw);
-    let git = line_may_contain_git_facts(trimmed);
-    let model = line_may_name_model(trimmed);
-    if !git && !model {
+    let want_git = line_may_contain_git_facts(trimmed);
+    let want_model = line_may_name_model(trimmed);
+    let want_brief = line_may_contain_brief(trimmed);
+    if !want_git && !want_model && !want_brief {
         return;
     }
-    let Ok(val) = serde_json::from_str::<Value>(&String::from_utf8_lossy(trimmed)) else {
+    let line = String::from_utf8_lossy(trimmed);
+    if line.trim().is_empty() {
+        return;
+    }
+    let Ok(val) = serde_json::from_str::<Value>(&line) else {
         return;
     };
-    if val.get("isSidechain").and_then(Value::as_bool) == Some(true)
-        || val.get("recordType").is_some_and(Value::is_string)
-    {
-        return;
+    let is_sidechain_or_record = val.get("isSidechain").and_then(Value::as_bool) == Some(true)
+        || val.get("recordType").is_some_and(Value::is_string);
+    if !is_sidechain_or_record {
+        if want_git {
+            apply_jsonl_git_value(&mut state.facts, &val);
+        }
+        if want_model && let Some(in_use) = model_record(&val) {
+            state.facts.model_in_use = Some(in_use);
+        }
     }
-    if git {
-        apply_jsonl_git_line(facts, &val);
-    }
-    if model && let Some(in_use) = model_record(&val) {
-        facts.model_in_use = Some(in_use);
+    if want_brief {
+        apply_jsonl_brief_value(&mut state.brief, &val);
     }
 }
 
@@ -330,7 +365,7 @@ fn line_may_contain_git_facts(bytes: &[u8]) -> bool {
         .any(|needle| bytes.windows(needle.len()).any(|w| w == *needle))
 }
 
-fn apply_jsonl_git_line(facts: &mut RawSessionGitFacts, val: &Value) {
+fn apply_jsonl_git_value(facts: &mut RawSessionGitFacts, val: &Value) {
     let branch_keys = ["gitBranch", "git_branch", "headBranch", "headRefName"];
     let line_branch = json_str(val, &branch_keys)
         .or_else(|| json_nested_str(val, "git", &["branch", "gitBranch", "git_branch"]))

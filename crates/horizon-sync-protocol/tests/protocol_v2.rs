@@ -646,3 +646,85 @@ fn panel_summary_owner_fields_reject_invalid_self_and_decode_legacy() {
         ("p-legacy", "", 0)
     );
 }
+
+#[test]
+fn panel_summary_brief_fields_roundtrip_and_old_peer_ignores_fields_29_to_31() {
+    use horizon_sync_protocol::{MAX_BRIEF_BYTES, MAX_BRIEF_CHARS};
+
+    #[derive(prost::Message)]
+    struct LegacyPanelSummary {
+        #[prost(string, tag = "1")]
+        node_id: String,
+        #[prost(string, tag = "2")]
+        panel_id: String,
+        #[prost(string, tag = "3")]
+        workspace_id: String,
+        #[prost(string, tag = "4")]
+        name: String,
+        #[prost(string, tag = "27")]
+        agent_model: String,
+        #[prost(string, tag = "28")]
+        agent_effort: String,
+    }
+
+    let noisy_goal = format!("\x1b[33mShip\x1b[0m\n\t{}", "brief ".repeat(35));
+    let noisy_now = "  \x1b[32mEdit\x1b[0m   catalog.rs\x07\nignored";
+    let noisy_result = "All 42 tests passed.\r\n";
+
+    let panel = PanelSummary {
+        node_id: "n1".into(),
+        panel_id: "p-agent".into(),
+        workspace_id: "w1".into(),
+        name: "Claude".into(),
+        kind: PanelKind::Claude as i32,
+        agent_model: "claude-opus-4-6".into(),
+        agent_effort: "high".into(),
+        brief_goal: noisy_goal,
+        brief_now: noisy_now.into(),
+        brief_result: noisy_result.into(),
+        ..Default::default()
+    };
+
+    let EnvelopePayload::NodePublish(clean_pub) = roundtrip_wire(EnvelopePayload::NodePublish(NodePublish {
+        node_id: "n1".into(),
+        catalog_rev: 1,
+        panels: vec![panel.clone()],
+        ..Default::default()
+    })) else {
+        panic!("expected NodePublish");
+    };
+    let clean = &clean_pub.panels[0];
+    assert_eq!(clean.agent_model, "claude-opus-4-6");
+    assert_eq!(clean.agent_effort, "high");
+    assert!(clean.brief_goal.starts_with("Ship brief"));
+    assert!(clean.brief_goal.ends_with('\u{2026}'));
+    assert!(clean.brief_goal.chars().count() <= MAX_BRIEF_CHARS);
+    assert!(clean.brief_goal.len() <= MAX_BRIEF_BYTES);
+    assert!(!clean.brief_goal.contains('\x1b'));
+    assert_eq!(clean.brief_now, "Edit catalog.rs ignored");
+    assert_eq!(clean.brief_result, "All 42 tests passed.");
+
+    // Simulate an older peer that only knows fields 1..=28: decoding a PanelSummary
+    // with fields 29..=31 into a legacy struct preserves fields 27..=28 and ignores
+    // unknown tags 29..=31, and decoding a legacy PanelSummary without fields 29..=31
+    // produces empty brief strings while keeping agent_model and agent_effort intact.
+    let wire_panel = clean.encode_to_vec();
+    let old_peer = LegacyPanelSummary::decode(wire_panel.as_slice()).expect("old peer decodes");
+    assert_eq!(old_peer.panel_id, "p-agent");
+    assert_eq!(old_peer.name, "Claude");
+    assert_eq!(old_peer.agent_model, "claude-opus-4-6");
+    assert_eq!(old_peer.agent_effort, "high");
+
+    let legacy_wire = old_peer.encode_to_vec();
+    let new_peer = PanelSummary::decode(legacy_wire.as_slice()).expect("new peer decodes legacy");
+    assert_eq!(new_peer.agent_model, "claude-opus-4-6");
+    assert_eq!(new_peer.agent_effort, "high");
+    assert_eq!(
+        (
+            new_peer.brief_goal.as_str(),
+            new_peer.brief_now.as_str(),
+            new_peer.brief_result.as_str()
+        ),
+        ("", "", "")
+    );
+}

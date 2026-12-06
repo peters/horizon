@@ -15,6 +15,7 @@
 mod agent_model;
 #[path = "board_action.rs"]
 mod board_action_rules;
+mod brief;
 mod browser;
 mod device;
 mod input_modes;
@@ -39,6 +40,7 @@ pub mod pb {
 
 pub use self::agent_model::*;
 pub use self::board_action_rules::*;
+pub use self::brief::*;
 pub use self::browser::*;
 pub use self::device::*;
 pub use self::input_modes::*;

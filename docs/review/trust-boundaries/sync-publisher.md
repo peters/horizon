@@ -216,6 +216,29 @@ untrusted text: the agent writes it, and its format can change with an update.
   `/model` command typed in the terminal shows only after the agent sends its
   next request.
 
+## Agent brief
+
+The home reads an in-memory `AgentBrief` (`goal`, `now`, `result`) per agent
+panel from its `.jsonl` transcript on `AttentionWorker` and publishes it in
+`PanelSummary` fields `29` (`brief_goal`), `30` (`brief_now`), and `31`
+(`brief_result`). The transcript text is untrusted agent output and user
+prompts that can hold secrets the person typed.
+
+- **Bounded, one-line, no tool input, paired devices only.** `build_panel_summaries`
+  runs `sanitize_brief_field` on each brief field so every published value is
+  one line with ANSI sequences and control characters removed, whitespace
+  collapsed, and length capped at `MAX_BRIEF_CHARS` (`140`) characters and
+  `MAX_BRIEF_BYTES` (`160`) UTF-8 bytes. Tool calls publish only
+  `<ToolName> <short target>` (a file basename or the first 40 characters of a
+  command), never full tool inputs or file contents. The hub relays `PanelSummary`
+  only to authenticated paired devices.
+- **Throttled republish.** `plan_sync_catalog` includes the brief fields in its
+  catalog fingerprint, and `next_sync_catalog` throttles brief-only republishes
+  to at most once every 2 seconds per panel so rapid agent output does not flood
+  the hub.
+- **Not guaranteed:** Horizon does not redact secrets that the person typed into
+  a prompt or that an agent wrote as assistant text.
+
 ## What the guarantees do not cover
 
 - **TLS encryption requires an external tunnel or reverse proxy.**

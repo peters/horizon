@@ -1,6 +1,7 @@
 //! Conservative evidence for continuing work after a host restart.
 //! Reading a conversation is not permission to start another turn.
 
+mod brief;
 mod command;
 mod discovery;
 mod ledger;
@@ -17,9 +18,10 @@ pub use startup::resume_brief;
 pub(crate) use startup::{RestoreBudget, WorkContinuation, append_seed, configured_resume_limit};
 
 pub use crate::runtime_state::live_claude_session_ids_for_horizon_root;
+pub use brief::{AgentBrief, MAX_BRIEF_HEAD_BYTES, MAX_BRIEF_HEAD_LINE_BYTES, MAX_BRIEF_HEAD_LINES};
 pub use lifecycle::{
-    ReconciledPanelSession, SessionFactsCache, WatchedAgentPanel, WatchedAgentPoll, WatchedPanelGitTarget,
-    poll_watched_agent_panels, user_home_for_horizon_root, watched_panel_git_targets,
+    ReconciledPanelSession, ResolvedSessionFacts, SessionFactsCache, WatchedAgentPanel, WatchedAgentPoll,
+    WatchedPanelGitTarget, poll_watched_agent_panels, user_home_for_horizon_root, watched_panel_git_targets,
 };
 pub(crate) use lifecycle::{WorkLaunch, WorkOwner, valid_observed_session_id};
 

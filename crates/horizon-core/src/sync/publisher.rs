@@ -11,8 +11,8 @@ use horizon_sync_protocol::{
     MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary,
     NodePublish, PanelFileChunk, PanelFileChunkAck, PanelFileRequest, PanelKind, PanelSummary, PanelSyncCursor, Ping,
     Pong, PromptDecision, Welcome, WorkspaceSummary, decode_and_sanitize_envelope, effective_client_input_ttl_ms,
-    evaluate_node_input, sanitize_label, sanitize_path_display, validate_machine_name, validate_machine_session,
-    validate_sync_id,
+    evaluate_node_input, sanitize_brief_field, sanitize_label, sanitize_path_display, validate_machine_name,
+    validate_machine_session, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
@@ -693,6 +693,12 @@ fn build_panel_summaries(
             item.owner_panel_id.clear();
             item.owner_updated_at_ms = 0;
         }
+        item.brief_goal = sanitize_brief_field(&item.brief_goal);
+        item.brief_now = sanitize_brief_field(&item.brief_now);
+        item.brief_result = sanitize_brief_field(&item.brief_result);
+        // Keep brief_goal, brief_now, and brief_result in the republish signature
+        // so brief updates trigger catalog publication; rapid brief-only updates
+        // are throttled in the home producer to at most once every 2 s per panel.
         let mut norm = item.clone();
         (
             norm.tail_line_no,

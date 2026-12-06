@@ -4,6 +4,7 @@ use thiserror::Error;
 
 use crate::agent_model::{is_valid_agent_effort, is_valid_agent_model_id, sanitize_agent_model_catalogs};
 use crate::board_action_rules::{sanitize_board_action, sanitize_machines};
+use crate::brief::sanitize_brief_field;
 use crate::browser::{
     sanitize_browser_action, sanitize_browser_frame, sanitize_browser_frame_ack, sanitize_browser_panel_meta,
     sanitize_browser_watch, sanitize_browser_watch_demand,
@@ -381,6 +382,9 @@ fn sanitize_panel_summary(
     p.name = fallback_label(&p.name, "Panel");
     p.title = sanitize_label(&p.title, MAX_LABEL_CHARS);
     p.active_prompt_label = sanitize_label(&p.active_prompt_label, MAX_LABEL_CHARS);
+    p.brief_goal = sanitize_brief_field(&p.brief_goal);
+    p.brief_now = sanitize_brief_field(&p.brief_now);
+    p.brief_result = sanitize_brief_field(&p.brief_result);
     (p.rows, p.cols) = (p.rows.min(MAX_TERMINAL_ROWS), p.cols.min(MAX_TERMINAL_COLS));
     let max_sb = u32::try_from(MAX_SYNC_SCROLLBACK_LINES).unwrap_or(u32::MAX);
     p.scrollback_limit = p.scrollback_limit.min(max_sb);

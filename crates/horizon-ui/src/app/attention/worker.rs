@@ -7,8 +7,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel}
 
 use horizon_core::PanelId;
 use horizon_core::agent_work::{
-    ReconciledPanelSession, SessionFactsCache, ThreadGitFacts, TurnLedger, WatchedAgentPanel, WatchedPanelGitTarget,
-    WorkStore, poll_watched_agent_panels, user_home_for_horizon_root,
+    AgentBrief, ReconciledPanelSession, SessionFactsCache, ThreadGitFacts, TurnLedger, WatchedAgentPanel,
+    WatchedPanelGitTarget, WorkStore, poll_watched_agent_panels, user_home_for_horizon_root,
 };
 use horizon_core::thread_list::ExternalClaudeSession;
 
@@ -39,6 +39,7 @@ pub(super) struct AttentionResult {
     pub foreign_claude_sessions: HashSet<String>,
     pub external_claude_sessions: Vec<ExternalClaudeSession>,
     pub git_facts: HashMap<String, ThreadGitFacts>,
+    pub briefs: HashMap<String, AgentBrief>,
 }
 
 pub(super) struct AttentionWorker {
@@ -153,6 +154,7 @@ struct WorkerCache {
     external_claude_sessions: Vec<ExternalClaudeSession>,
     session_facts: SessionFactsCache,
     git_facts: HashMap<String, ThreadGitFacts>,
+    briefs: HashMap<String, AgentBrief>,
 }
 
 fn poll_watched(
@@ -166,9 +168,9 @@ fn poll_watched(
     let poll = cache
         .session_facts
         .poll_watched(store, user_home, &watched.panels, watched.watch_external);
-    let git_facts = cache
+    let resolved = cache
         .session_facts
-        .resolve(store, user_home, &watched.git_targets, &poll);
+        .resolve_with_briefs(store, user_home, &watched.git_targets, &poll);
     let session_ids: Vec<(String, String)> = poll
         .sessions
         .iter()
@@ -182,7 +184,8 @@ fn poll_watched(
         || session_ids != cache.session_ids
         || poll.foreign_claude_sessions != cache.foreign_claude_sessions
         || poll.external_claude_sessions != cache.external_claude_sessions
-        || git_facts != cache.git_facts;
+        || resolved.git_facts != cache.git_facts
+        || resolved.briefs != cache.briefs;
     cache.ledgers.clear();
     for (local_id, record) in poll.raw_records {
         cache.ledgers.insert(local_id, record);
@@ -192,7 +195,8 @@ fn poll_watched(
     cache
         .external_claude_sessions
         .clone_from(&poll.external_claude_sessions);
-    cache.git_facts.clone_from(&git_facts);
+    cache.git_facts.clone_from(&resolved.git_facts);
+    cache.briefs.clone_from(&resolved.briefs);
     if differed || force_reply {
         if reads
             .send(AttentionResult {
@@ -201,7 +205,8 @@ fn poll_watched(
                 sessions: poll.sessions,
                 foreign_claude_sessions: poll.foreign_claude_sessions,
                 external_claude_sessions: poll.external_claude_sessions,
-                git_facts,
+                git_facts: resolved.git_facts,
+                briefs: resolved.briefs,
             })
             .is_err()
         {
