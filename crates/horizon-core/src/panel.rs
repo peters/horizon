@@ -102,8 +102,8 @@ use self::spawn::{
     scrollback_limit_for_kind,
 };
 pub use self::spawn::{
-    NAMED_SECRETS_LATE_LINE, PanelRestart, PanelStart, RestartRequest, StartRequest, browser_actor,
-    current_unix_millis, prepare_panel_restart, prepare_panel_start, receives_named_secrets,
+    NAMED_SECRETS_LATE_LINE, PanelRestart, PanelStart, RestartRequest, StartRequest, bounded_terminal_grid,
+    browser_actor, current_unix_millis, prepare_panel_restart, prepare_panel_start, receives_named_secrets,
 };
 #[cfg(test)]
 pub(crate) use self::spawn::{agent_env_for_panel, launch_command_for_test};

@@ -21,10 +21,11 @@ impl HorizonApp {
             let Some(terminal) = panel.terminal_mut().filter(|t| !t.is_synced_mirror()) else {
                 continue;
             };
-            if (terminal.rows(), terminal.cols()) == (viewport.rows, viewport.cols) {
+            let (rows, cols) = horizon_core::bounded_terminal_grid(viewport.rows, viewport.cols);
+            if (terminal.rows(), terminal.cols()) == (rows, cols) {
                 continue;
             }
-            terminal.resize_immediately(viewport.rows, viewport.cols, viewport.cell_width, viewport.cell_height);
+            terminal.resize_immediately(rows, cols, viewport.cell_width, viewport.cell_height);
             changed = true;
         }
         changed
@@ -66,15 +67,9 @@ mod tests {
         app.board.shutdown_terminal_panels();
     }
 
-    #[test]
-    fn a_size_from_an_away_device_resizes_the_home_grid() {
+    fn move_from_away(app: &mut HorizonApp, id: horizon_core::PanelId, size: [f32; 2]) {
         use horizon_core::sync::{SyncBoardAction, SyncBoardActionKind, SyncInputOutcome, SyncMovePanelAction};
 
-        let (_temp, mut app) = test_app();
-        let ws = app.board.create_workspace("Work");
-        let id = app.board.create_panel(PanelOptions::default(), ws).expect("panel");
-        let _ = app.fit_headless_terminal_grids();
-        let before = grid(&app, id);
         let panel = app.board.panel(id).expect("panel");
         let (local_id, position) = (panel.local_id.clone(), panel.layout.position);
         let action = SyncBoardAction {
@@ -83,16 +78,38 @@ mod tests {
                 target_workspace_id: String::new(),
                 position_x: position[0],
                 position_y: position[1],
-                width: 1_200.0,
-                height: 700.0,
+                width: size[0],
+                height: size[1],
             })),
         };
         let (outcome, detail) = app.execute_inbound_board_action(&egui::Context::default(), "away", action);
         assert_eq!(outcome, SyncInputOutcome::Delivered, "{detail}");
+    }
+
+    #[test]
+    fn a_size_from_an_away_device_resizes_the_home_grid() {
+        let (_temp, mut app) = test_app();
+        let ws = app.board.create_workspace("Work");
+        let id = app.board.create_panel(PanelOptions::default(), ws).expect("panel");
+        let _ = app.fit_headless_terminal_grids();
+        let before = grid(&app, id);
+        move_from_away(&mut app, id, [1_200.0, 700.0]);
         assert_eq!(app.board.panel(id).expect("panel").layout.size, [1_200.0, 700.0]);
         assert!(app.fit_headless_terminal_grids());
         let after = grid(&app, id);
         assert!(after.0 > before.0 && after.1 > before.1, "{after:?} > {before:?}");
+        app.board.shutdown_terminal_panels();
+    }
+
+    #[test]
+    fn a_huge_size_from_an_away_device_keeps_the_grid_within_the_sync_limits() {
+        let (_temp, mut app) = test_app();
+        let ws = app.board.create_workspace("Work");
+        let id = app.board.create_panel(PanelOptions::default(), ws).expect("panel");
+        move_from_away(&mut app, id, [1.0e6, 1.0e6]);
+        assert!(app.fit_headless_terminal_grids());
+        assert_eq!(grid(&app, id), horizon_core::bounded_terminal_grid(u16::MAX, u16::MAX));
+        assert!(!app.fit_headless_terminal_grids(), "a bounded grid stays as it is");
         app.board.shutdown_terminal_panels();
     }
 }
