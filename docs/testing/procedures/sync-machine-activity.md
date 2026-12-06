@@ -4,7 +4,7 @@
 
 Check that a home publishes `MachineSummary.started_at_ms` (field `10`) and
 `MachineSummary.last_agent_activity_ms` (field `11`) over Device Sync
-(`SYNC-85`). Both fields are home-side display hints. Away devices must clamp
+(`SYNC-87`). Both fields are home-side display hints. Away devices must clamp
 future values and must never compute billing from them.
 
 ## Prerequisites

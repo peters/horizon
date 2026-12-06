@@ -341,7 +341,7 @@ person typed into a prompt. Older peers ignore fields `29` to `31` (`SYNC-78`).
 
 A home publishes two Unix epoch millisecond timestamps on each `MachineSummary`
 so away devices can show uptime, estimated cost so far, and idle time
-(`SYNC-85`): `started_at_ms` (field `10`, from `machines.json`
+(`SYNC-87`): `started_at_ms` (field `10`, from `machines.json`
 `started_at_millis`, `0` when unknown) and `last_agent_activity_ms` (field `11`,
 the newest real agent activity on that machine, `0` when unknown).
 
