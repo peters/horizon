@@ -8,9 +8,17 @@ use tempfile::TempDir;
 use super::HorizonApp;
 use crate::input;
 
+/// The default configuration without the session-load tidy, so a fixture keeps
+/// the geometry that it restores. Tests of the tidy opt in.
+pub(super) fn fixture_config() -> Config {
+    let mut config = Config::default();
+    config.features.organize_workspaces_on_session_load = false;
+    config
+}
+
 pub(super) fn test_app() -> (TempDir, HorizonApp) {
     let (temp, _ctx, app) = test_app_with_config_and_startup(
-        &Config::default(),
+        &fixture_config(),
         StartupDecision::Ephemeral {
             runtime_state: Box::new(RuntimeState::default()),
         },
@@ -19,7 +27,7 @@ pub(super) fn test_app() -> (TempDir, HorizonApp) {
 }
 
 pub(super) fn test_app_with_startup(startup: StartupDecision) -> (TempDir, Context, HorizonApp) {
-    test_app_with_config_and_startup(&Config::default(), startup)
+    test_app_with_config_and_startup(&fixture_config(), startup)
 }
 
 pub(super) fn test_app_with_config_and_startup(

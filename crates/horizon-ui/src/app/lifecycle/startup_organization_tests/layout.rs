@@ -306,7 +306,8 @@ fn manual_alignment_is_a_clean_no_op_when_row_and_view_are_already_aligned() {
     let workspace_ids: Vec<_> = app.board.workspaces.iter().map(|workspace| workspace.id).collect();
     let alignment = app
         .board
-        .align_workspaces_horizontally(&workspace_ids)
+        .tidy_workspaces(&workspace_ids, &workspace_ids)
+        .alignment
         .expect("two workspaces");
     let (min, max) = app
         .board
@@ -502,7 +503,8 @@ fn already_aligned_startup_does_not_mark_runtime_dirty() {
     let workspace_ids: Vec<_> = app.board.workspaces.iter().map(|workspace| workspace.id).collect();
     let alignment = app
         .board
-        .align_workspaces_horizontally(&workspace_ids)
+        .tidy_workspaces(&workspace_ids, &workspace_ids)
+        .alignment
         .expect("two workspaces");
     let (min, max) = app
         .board
@@ -761,6 +763,8 @@ fn fewer_than_two_attached_workspaces_are_stable_no_ops() {
     app.theme_applied = true;
 
     run_frame_at_configured_size(&ctx, &mut app);
+    let only_position = workspace_position(&app, "only");
+    app.runtime_dirty_since = None;
     let later = app.board.create_workspace_at("later", [900.0, 700.0]);
     let later_panel = app
         .board
@@ -781,7 +785,7 @@ fn fewer_than_two_attached_workspaces_are_stable_no_ops() {
     let later_position = app.board.workspace(later).expect("later workspace").position;
     run_frame_at_configured_size(&ctx, &mut app);
 
-    assert_position_near(workspace_position(&app, "only"), [100.0, 300.0]);
+    assert_position_near(workspace_position(&app, "only"), only_position);
     let current_later_position = app.board.workspace(later).expect("later workspace").position;
     assert_position_near(current_later_position, later_position);
     assert!(
@@ -825,4 +829,49 @@ fn non_finite_startup_geometry_does_not_move_neighbors_or_mark_dirty() {
         right_before.map(f32::to_bits)
     );
     assert!(app.runtime_dirty_since.is_none());
+}
+
+#[test]
+fn the_tidy_shortcut_arranges_hand_placed_panels_and_lines_up_the_workspaces() {
+    let mut messy = editor_workspace_state("messy", [100.0, 300.0]);
+    messy.panels = vec![
+        editor_panel_state("messy-a", [120.0, 360.0]),
+        editor_panel_state("messy-b", [150.0, 380.0]),
+        editor_panel_state("messy-c", [600.0, 900.0]),
+    ];
+    let (_temp, ctx, mut app) = test_app_with_startup(StartupDecision::Ephemeral {
+        runtime_state: Box::new(RuntimeState {
+            canvas_view: Some(CanvasViewState::default()),
+            workspaces: vec![messy, editor_workspace_state("right", [1_400.0, 700.0])],
+            ..RuntimeState::default()
+        }),
+    });
+    app.theme_applied = true;
+    app.runtime_dirty_since = None;
+
+    app.execute_command(&ctx, &CommandId::AlignWorkspacesHorizontally);
+
+    let messy_id = app.board.workspace_id_by_local_id("messy").expect("messy workspace");
+    assert_eq!(
+        app.board.workspace_layout_value(messy_id),
+        Some(horizon_core::WorkspaceLayout::Grid)
+    );
+    let layouts: Vec<_> = app
+        .board
+        .panels
+        .iter()
+        .filter(|panel| panel.workspace_id == messy_id)
+        .map(|panel| (panel.layout.position, panel.layout.size))
+        .collect();
+    for (index, (a_pos, a_size)) in layouts.iter().enumerate() {
+        for (b_pos, b_size) in &layouts[index + 1..] {
+            let overlap = a_pos[0] < b_pos[0] + b_size[0]
+                && b_pos[0] < a_pos[0] + a_size[0]
+                && a_pos[1] < b_pos[1] + b_size[1]
+                && b_pos[1] < a_pos[1] + a_size[1];
+            assert!(!overlap, "the shortcut leaves no overlapping panels");
+        }
+    }
+    assert_horizontal_row(&app, "messy", "right");
+    assert!(app.runtime_dirty_since.is_some());
 }

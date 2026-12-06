@@ -282,7 +282,7 @@ Most app shortcuts use **Ctrl+Shift** so they do not steal shell chords (Ctrl+C,
 | **Ctrl+Shift+B** | Toggle sidebar |
 | **Ctrl+Shift+U** | Toggle HUD |
 | **Ctrl+Shift+M** | Toggle minimap |
-| **Ctrl+Shift+A** | Align visible attached workspaces into a horizontal row in sidebar order |
+| **Ctrl+Shift+A** | Tidy the board: arrange the panels of each workspace with its layout (Grid if you placed them by hand), then line up the workspaces in a row in sidebar order |
 | **Ctrl+Shift+,** | Open settings editor |
 | **Ctrl+Shift+F** | Focus the terminal search bar |
 | **Ctrl+0** | Reset canvas zoom to 100% |
@@ -408,13 +408,13 @@ presets:
     kind: browser
 
 features:
-  # Optional: align attached workspaces whenever a session loads, including startup
+  # Tidy the board whenever a session loads, including startup (default: true)
   organize_workspaces_on_session_load: true
   # Optional: collapse inactive workspaces in the sidebar
   sidebar_accordion: true
 ```
 
-`features.organize_workspaces_on_session_load` defaults to `false`. When enabled, Horizon performs the same horizontal alignment as **Ctrl+Shift+A** (sidebar order, left to right) whenever a restored session is ready, both at startup and after an in-app session switch; detached workspaces are unchanged. A short **Preparing session view…** overlay blocks root-window input while restored window geometry settles. The default-disabled path does not show this overlay. Changing the setting in the live editor takes effect when a session is next loaded.
+`features.organize_workspaces_on_session_load` defaults to `true`. Horizon then tidies the board the same way as **Ctrl+Shift+A** whenever a restored session is ready, both at startup and after an in-app session switch: each workspace gets its layout again (Grid if you placed its panels by hand), and the workspaces line up left to right in sidebar order. Detached workspaces don't change, and a session load leaves the layout of a Device Sync home alone. A short **Preparing session view…** overlay blocks root-window input while restored window geometry settles. Set it to `false` to keep your panels exactly where you left them; that path doesn't show the overlay. Changing the setting in the live editor takes effect when a session is next loaded.
 
 `features.sidebar_accordion` defaults to `false`. When enabled, only the active workspace lists panels in the sidebar; other workspaces collapse to a name, accent, and panel count. Enable it from Settings → General → Features, or by setting the flag in the YAML of the settings editor. Like other General feature toggles, the Settings editor applies the change immediately as a live preview; save to persist it, or close/revert without saving to restore the previous value.
 

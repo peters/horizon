@@ -50,6 +50,7 @@ documents that are not yet STE.
 | [session-pickup](procedures/session-pickup.md) | The Recent agent sessions window of the toolbar Menu | none |
 | [settings-panel](procedures/settings-panel.md) | Settings panel layout | none |
 | [sidebar-workspace-rows](procedures/sidebar-workspace-rows.md) | The workspace and panel rows of the sidebar | none |
+| [workspace-tidy](procedures/workspace-tidy.md) | Tidy Workspaces (Ctrl+Shift+A) and the tidy at session load | none |
 | [sync-away-screens](procedures/sync-away-screens.md) | Device Sync away pairing, Connected Away board list, dismissed mirrors reopen, and away toolbar control (`A1`, `A2`, `A3`) | none |
 | [sync-board-actions](procedures/sync-board-actions.md) | Sync v2 remote board actions, Fit to this device leases, and remote machines (`SYNC-08`, `SYNC-20`, `SYNC-25`–`SYNC-27`) | none |
 | [sync-contract](procedures/sync-contract.md) | Sync v2 board, terminal SGR/color/Unicode/scrollback, input, and lifecycle contract (`RIG-01`–`RIG-17`, `SYNC-01`–`SYNC-42`) | none |

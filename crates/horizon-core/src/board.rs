@@ -5,7 +5,7 @@ mod geometry;
 mod shutdown;
 mod workspaces;
 
-pub use arrangement::WorkspaceAlignment;
+pub use arrangement::{WorkspaceAlignment, WorkspaceTidy};
 use shutdown::FORCED_BROWSER_SHUTDOWN_WAIT;
 pub use shutdown::{ForcedBrowserShutdownStatus, OrphanedRemoteHold, ShutdownProgress};
 

@@ -115,7 +115,7 @@ fn persistent_session_switch_waits_for_viewport_before_finalizing_target() {
 /// inside one window keeps the size and the place of that window.
 #[test]
 fn the_saved_view_of_the_target_is_protected_and_the_window_stays_during_session_switch() {
-    let config = Config::default();
+    let config = crate::app::test_support::fixture_config();
     let (_temp, ctx, mut app) = test_app_with_config_and_startup(
         &config,
         StartupDecision::Ephemeral {
@@ -182,7 +182,7 @@ fn session_switch_cancels_native_input_before_panel_ids_are_reused() {
             Ok(b"synthetic stale drop".to_vec())
         }
     }
-    let config = Config::default();
+    let config = crate::app::test_support::fixture_config();
     let (_temp, ctx, mut app) = test_app_with_config_and_startup(
         &config,
         StartupDecision::Ephemeral {
@@ -268,7 +268,7 @@ fn session_manager_frame(
 #[test]
 fn the_session_card_stays_above_the_backdrop_after_a_backdrop_dismissal() {
     let (_temp, ctx, mut app) = test_app_with_config_and_startup(
-        &Config::default(),
+        &crate::app::test_support::fixture_config(),
         StartupDecision::Ephemeral {
             runtime_state: Box::new(RuntimeState::default()),
         },

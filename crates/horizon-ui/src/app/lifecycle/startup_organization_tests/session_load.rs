@@ -1,7 +1,23 @@
 use super::*;
 
 #[test]
-fn startup_organization_is_disabled_by_default() {
+fn startup_organization_is_enabled_by_default() {
+    let runtime_state = two_workspace_runtime(Some(CanvasViewState::new([24.0, -12.0], 1.0)));
+    let (_temp, ctx, mut app) = test_app_with_config_and_startup(
+        &Config::default(),
+        StartupDecision::Ephemeral {
+            runtime_state: Box::new(runtime_state),
+        },
+    );
+    app.theme_applied = true;
+
+    run_frame_at_configured_size(&ctx, &mut app);
+
+    assert_horizontal_row(&app, "left", "right");
+}
+
+#[test]
+fn startup_organization_off_keeps_the_restored_positions() {
     let runtime_state = two_workspace_runtime(Some(CanvasViewState::new([24.0, -12.0], 1.0)));
     let expected_left = runtime_state.workspaces[0].position.expect("left position");
     let expected_right = runtime_state.workspaces[1].position.expect("right position");

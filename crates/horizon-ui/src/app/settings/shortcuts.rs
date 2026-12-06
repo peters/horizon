@@ -69,7 +69,7 @@ impl EditableShortcut {
             Self::ToggleSidebar => "Toggle Sidebar",
             Self::ToggleHud => "Toggle HUD",
             Self::ToggleMinimap => "Toggle Minimap",
-            Self::AlignWorkspaces => "Align Workspaces",
+            Self::AlignWorkspaces => "Tidy Workspaces",
             Self::ToggleSettings => "Toggle Settings",
             Self::ResetZoom => "Reset Zoom",
             Self::ZoomIn => "Zoom In",

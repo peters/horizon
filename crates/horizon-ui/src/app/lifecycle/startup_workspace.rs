@@ -2,6 +2,7 @@ use egui::Context;
 use horizon_core::WorkspaceId;
 
 use super::super::HorizonApp;
+use super::super::actions::TidyScope;
 
 impl HorizonApp {
     #[profiling::function]
@@ -11,7 +12,7 @@ impl HorizonApp {
         }
 
         let visible_anchor = self.startup_workspace_view_anchor(ctx);
-        let Some(alignment) = self.align_attached_workspaces_horizontally(ctx) else {
+        let Some(alignment) = self.tidy_attached_workspaces(ctx, TidyScope::Local) else {
             tracing::debug!("startup workspace organization skipped: no valid multi-workspace alignment");
             return None;
         };

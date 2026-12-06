@@ -56,6 +56,27 @@ impl Board {
     /// workspace stays put and becomes the left end of the row. Returns the
     /// alignment anchor and whether any positions changed, or `None` when
     /// fewer than two selected workspaces exist or their geometry is invalid.
+    /// Whether the workspace and each of its panels have a finite position and
+    /// a finite, positive size. A missing workspace is not valid.
+    pub(in crate::board) fn workspace_geometry_is_valid(&self, workspace_id: WorkspaceId) -> bool {
+        let Some(workspace) = self.workspace(workspace_id) else {
+            return false;
+        };
+        workspace.position.iter().all(|component| component.is_finite())
+            && self
+                .panels
+                .iter()
+                .filter(|panel| panel.workspace_id == workspace_id)
+                .all(|panel| {
+                    panel.layout.position.iter().all(|component| component.is_finite())
+                        && panel
+                            .layout
+                            .size
+                            .iter()
+                            .all(|component| component.is_finite() && *component > 0.0)
+                })
+    }
+
     pub fn align_workspaces_horizontally(&mut self, workspace_ids: &[WorkspaceId]) -> Option<WorkspaceAlignment> {
         if workspace_ids.len() < 2 {
             return None;
@@ -71,21 +92,7 @@ impl Board {
         }
 
         let invalid_workspace = entries.iter().find_map(|(workspace_id, frame)| {
-            let workspace = self.workspace(*workspace_id)?;
-            let workspace_is_finite = workspace.position.iter().all(|component| component.is_finite());
-            let panels_are_valid = self
-                .panels
-                .iter()
-                .filter(|panel| panel.workspace_id == *workspace_id)
-                .all(|panel| {
-                    panel.layout.position.iter().all(|component| component.is_finite())
-                        && panel
-                            .layout
-                            .size
-                            .iter()
-                            .all(|component| component.is_finite() && *component > 0.0)
-                });
-            (!workspace_is_finite || !panels_are_valid || !frame.iter().all(|component| component.is_finite()))
+            (!self.workspace_geometry_is_valid(*workspace_id) || !frame.iter().all(|component| component.is_finite()))
                 .then_some(*workspace_id)
         });
         if let Some(workspace_id) = invalid_workspace {
