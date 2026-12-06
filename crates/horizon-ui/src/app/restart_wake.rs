@@ -77,11 +77,18 @@ impl HorizonApp {
             return;
         }
         if now.saturating_duration_since(since) >= WAKE_TIMEOUT {
-            tracing::warn!(
-                panels = wake.targets.len(),
-                "gave up waking agent panels that did not become ready after the restart"
-            );
-            return;
+            // A typed prompt still gets its Enter; only untyped panels are dropped.
+            let before = wake.targets.len();
+            wake.targets.retain(|target| target.enter_at.is_some());
+            if wake.targets.len() < before {
+                tracing::warn!(
+                    panels = before - wake.targets.len(),
+                    "gave up waking agent panels that did not become ready after the restart"
+                );
+            }
+            if wake.targets.is_empty() {
+                return;
+            }
         }
         ctx.request_repaint_after(WAKE_POLL);
         self.restart_wake = Some(wake);
@@ -95,7 +102,8 @@ impl HorizonApp {
             .iter()
             .position(|panel| panel.local_id == target.local_id)
         else {
-            return true;
+            // A panel that closed after its prompt was typed needs no Enter.
+            return target.enter_at.is_none();
         };
         if let Some(enter_at) = target.enter_at {
             if now < enter_at {
@@ -136,5 +144,66 @@ impl HorizonApp {
 impl RestartWake {
     pub(super) fn targets_for_test(&self) -> Vec<String> {
         self.targets.iter().map(|target| target.local_id.clone()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use horizon_core::{Panel, PanelKind, PanelOptions};
+
+    use super::{RestartWake, WAKE_TIMEOUT, WakeTarget};
+    use crate::app::test_support::{end_board_programs, test_app};
+
+    #[test]
+    fn a_typed_prompt_gets_its_enter_after_the_timeout() {
+        let (temp, mut app) = test_app();
+        let workspace = app.board.ensure_workspace();
+        let panel_id = app
+            .create_panel_with_options(
+                PanelOptions {
+                    kind: PanelKind::Command,
+                    command: Some("/bin/sh".into()),
+                    args: vec!["-c".into(), "read line; echo GOT-ENTER; exec cat".into()],
+                    cwd: Some(temp.path().to_path_buf()),
+                    ..PanelOptions::default()
+                },
+                workspace,
+            )
+            .expect("panel");
+        app.settle_panel_starts();
+        let local_id = app.board.panel(panel_id).expect("panel").local_id.clone();
+        let now = Instant::now();
+        app.restart_wake = Some(RestartWake {
+            since: now.checked_sub(WAKE_TIMEOUT + Duration::from_secs(1)).expect("past"),
+            targets: vec![
+                WakeTarget {
+                    local_id: local_id.clone(),
+                    enter_at: Some(now),
+                },
+                WakeTarget {
+                    local_id: "never-ready".into(),
+                    enter_at: None,
+                },
+                WakeTarget {
+                    local_id: "closed-after-typing".into(),
+                    enter_at: Some(now),
+                },
+            ],
+        });
+        app.poll_restart_wake(&egui::Context::default());
+        assert!(app.restart_wake.is_none(), "every target is done or dropped");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !app
+            .board
+            .panel(panel_id)
+            .and_then(Panel::terminal)
+            .is_some_and(|term| term.last_lines_text(5).contains("GOT-ENTER"))
+        {
+            assert!(Instant::now() < deadline, "the typed panel did not get its Enter");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        end_board_programs(&mut app);
     }
 }
