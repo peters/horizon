@@ -1,6 +1,6 @@
 ---
 procedure: home-restart-drain
-feature: Planned restart of a Horizon home with a drain (SYNC-72)
+feature: Planned restart of a Horizon home with a drain (SYNC-72, SYNC-76)
 platforms: [linux, macos]
 cost: rents compute
 destructive: no
@@ -26,8 +26,8 @@ Prove these results:
 
 - Candidate: a build that has `crates/horizon-core/src/restart_drain.rs`.
 - Platforms: Linux (a rented pod) and macOS (the macOS smoke computer).
-- This procedure does not test Codex panels. Codex panels have no Horizon hook
-  and do not get the notice.
+- Codex panels have no Horizon hook and do not get the notice. DRAIN-04 can
+  use a Codex panel, because the drain reads the state of each agent panel.
 - This procedure does not test a desktop window that is a home. Such a window
   has no control socket.
 
@@ -201,8 +201,8 @@ Prove these results:
 
 ### 6.4 DRAIN-04 — A working agent holds the restart until the deadline
 
-1. In the agent panel of DRAIN-03, ask for a task that runs `sleep 120` in one
-   shell command.
+1. In the agent panel of DRAIN-03, or in a Codex panel of the home, ask for a
+   task that runs `sleep 120` in one shell command.
 
 2. Ask for a restart with a short drain:
 
@@ -216,8 +216,9 @@ Prove these results:
 
 ## 7. Pass criteria
 
-- DRAIN-01 to DRAIN-04 give the results above.
-- The automated tests of `SYNC-72` pass:
+- DRAIN-01, DRAIN-02 and DRAIN-04 give the results above for `SYNC-72`.
+- DRAIN-03 gives the results above for `SYNC-76`.
+- The automated tests of `SYNC-72` and `SYNC-76` pass:
 
   ```bash
   cargo nextest run -p horizon-core restart_drain
