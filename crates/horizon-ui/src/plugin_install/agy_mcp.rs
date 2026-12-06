@@ -404,7 +404,7 @@ fn path_is_missing_or_real_dir(path: &Path) -> bool {
     }
 }
 
-fn open_private_lock_file(path: &Path, label: &str) -> io::Result<File> {
+pub(super) fn open_private_lock_file(path: &Path, label: &str) -> io::Result<File> {
     reject_symlink_or_non_file(path, label)?;
     let mut options = OpenOptions::new();
     options.create(true).truncate(false).read(true).write(true);
@@ -459,7 +459,7 @@ fn reject_symlink_or_non_file(path: &Path, label: &str) -> io::Result<()> {
     }
 }
 
-fn ensure_real_directory(dir: &Path, label: &str) -> io::Result<()> {
+pub(super) fn ensure_real_directory(dir: &Path, label: &str) -> io::Result<()> {
     match fs::symlink_metadata(dir) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err(io::Error::other(format!(

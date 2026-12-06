@@ -10,7 +10,11 @@ use horizon_core::{
 };
 
 mod agy_mcp;
+mod codex_hooks;
+mod codex_trust;
+mod config_file;
 mod grok_mcp;
+mod json_member;
 mod mcp_skills;
 mod user_skills;
 mod work_hooks;
@@ -307,6 +311,7 @@ pub(crate) struct AgentPluginHostLease {
     lock_file: Option<std::fs::File>,
     skill_roots: Vec<SkillRootLease>,
     agy_mcp_owner: Option<std::fs::File>,
+    codex_hooks: Option<codex_hooks::CodexHooksLease>,
 }
 
 impl AgentPluginHostLease {
@@ -340,6 +345,7 @@ impl AgentPluginHostLease {
             lock_file: Some(lock_file),
             skill_roots: Vec::new(),
             agy_mcp_owner: None,
+            codex_hooks: None,
         })
     }
 
@@ -474,6 +480,16 @@ impl AgentPluginHostLease {
         agy_mcp::bind_skills(&mut self.skill_roots, agy_root, &host_id, mcp_bound);
     }
 
+    fn bind_codex_hooks(&mut self, codex_home: &Path) {
+        let Some(host_id) = self.host_dir.file_name() else {
+            return;
+        };
+        match codex_hooks::bind(codex_home, host_id) {
+            Ok(hooks) => self.codex_hooks = Some(hooks),
+            Err(error) => tracing::warn!(%error, "Codex work hooks unavailable; preserving existing hooks"),
+        }
+    }
+
     fn owns_agy_mcp(&self) -> bool {
         self.agy_mcp_owner.is_some()
     }
@@ -487,9 +503,13 @@ impl Drop for AgentPluginHostLease {
     fn drop(&mut self) {
         drop(self.agy_mcp_owner.take());
         release_skill_roots(&mut self.skill_roots);
+        let held = held_by_a_holder(&self.lock_path);
+        if let Some(hooks) = self.codex_hooks.take() {
+            hooks.release(held);
+        }
         // A program of this Horizon that runs on in a holder reads this folder, so
         // the folder and its lease stay for the next Horizon of this home.
-        if held_by_a_holder(&self.lock_path) {
+        if held {
             return;
         }
         let _ = std::fs::remove_file(held_path(&self.lock_path));
@@ -618,6 +638,11 @@ fn install_agent_plugins_for(
     }
     if let Some(root) = agy_mcp::config_dir(homes.agy_config, homes.user) {
         lease.bind_agy(&root, entry);
+    }
+    if cfg!(unix)
+        && let Some(root) = provider_home(homes.codex, homes.user, ".codex")
+    {
+        lease.bind_codex_hooks(&root);
     }
     sync_leased_user_skills(&lease, horizon_home, &claude_plugin_dir, homes, entry);
 

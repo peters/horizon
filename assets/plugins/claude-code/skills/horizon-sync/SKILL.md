@@ -224,7 +224,7 @@ Notes:
 
 - Prefer a planned restart of a running home:
   `horizon home restart --drain 3m --reason "<why>"`. The home writes a
-  notice, and each Claude Code agent panel and each Pi panel of the home gets
+  notice, and each Claude Code, Pi and Codex agent panel of the home gets
   this text one time, at its next tool call or prompt: `Horizon restarts in N min (<why>).
   Finish the current step, commit and push, do not start long jobs.` The home
   restarts when no agent panel works for 5 s, or when the drain time ends.
@@ -250,8 +250,13 @@ Notes:
   loads with `pi -e` only when the panel uses its own `pi` command. The
   extension also reports when Pi works, so the drain waits for it. A Pi panel
   with a custom command gets no notice.
-- Codex panels do not get the notice yet: they report their state through the
-  terminal title and have no Horizon hook.
+- A Codex panel gets the notice through the Horizon hooks that Horizon adds to
+  the Codex user hooks file `<codex home>/hooks.json` while it runs, with
+  their own trust entries in `<codex home>/config.toml`. The hooks also report
+  when Codex works, so the drain waits for it. Horizon changes only its own
+  hook groups and trust entries, the hooks do nothing outside a Horizon Codex
+  panel, and the last Horizon that exits removes them. Do not edit the Horizon
+  groups or their `[hooks.state]` entries by hand while Horizon runs.
 - If you are an agent and this notice arrives in your context, finish the
   current step, commit and push your work, and do not start a long job. Do not
   cancel the restart unless the person tells you to.

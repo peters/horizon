@@ -124,6 +124,10 @@ impl HookContext {
         self.store
             .finish_hook(&self.panel, &self.owner, &token)
             .map_err(|error| self.fail(error))?;
+        // An event of a Codex subagent does not change the turn of the panel.
+        let Some(input) = input else {
+            return Ok(None);
+        };
         let resume = self.resume_context(&input, now).map_err(|error| self.fail(error))?;
         Ok(resume
             .map(|context| HookOutput {
@@ -150,17 +154,25 @@ impl HookContext {
             })
     }
 
-    fn read_and_apply(&self, input: impl Read, now: i64) -> io::Result<HookInput> {
+    fn read_and_apply(&self, input: impl Read, now: i64) -> io::Result<Option<HookInput>> {
         let mut bytes = Vec::new();
         input.take(MAX_HOOK_BYTES + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_HOOK_BYTES {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "hook input exceeds limit"));
         }
-        let input: HookInput = serde_json::from_slice(&bytes)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid lifecycle input"))?;
+        let invalid = |_| io::Error::new(io::ErrorKind::InvalidData, "invalid lifecycle input");
+        let input: HookInput = if self.kind == PanelKind::Codex {
+            let mut value: serde_json::Value = serde_json::from_slice(&bytes).map_err(invalid)?;
+            if !codex_input(&mut value) {
+                return Ok(None);
+            }
+            serde_json::from_value(value).map_err(invalid)?
+        } else {
+            serde_json::from_slice(&bytes).map_err(invalid)?
+        };
         self.store
             .apply_hook(&self.panel, self.kind, &self.owner, &input, now)?;
-        Ok(input)
+        Ok(Some(input))
     }
 
     fn resume_context(&self, input: &HookInput, now: i64) -> io::Result<Option<String>> {
@@ -178,6 +190,25 @@ impl HookContext {
         }
         Ok(None)
     }
+}
+
+/// Prepares the hook input of Codex for the ledger. Codex gives no transcript
+/// path for a session without a rollout file, so the folder of the session
+/// stands in for it. Gives `false` for an event of a subagent, which names
+/// its `agent_id`.
+fn codex_input(value: &mut serde_json::Value) -> bool {
+    let Some(input) = value.as_object_mut() else {
+        return true;
+    };
+    if input.get("agent_id").is_some_and(|agent| !agent.is_null()) {
+        return false;
+    }
+    if input.get("transcript_path").is_none_or(serde_json::Value::is_null)
+        && let Some(cwd) = input.get("cwd").cloned()
+    {
+        input.insert("transcript_path".to_owned(), cwd);
+    }
+    true
 }
 
 #[cfg(test)]
@@ -536,5 +567,67 @@ mod tests {
         assert_eq!(state(), TurnState::Working);
         assert_eq!(run("Stop", serde_json::json!({"prompt_id": "run-1"}), 3_000), None);
         assert_eq!(state(), TurnState::Finished);
+    }
+
+    #[test]
+    fn codex_hooks_open_and_close_the_turn_and_take_the_notice_once() {
+        use horizon_core::agent_work::TurnState;
+        use horizon_core::restart_drain::{NoticeStore, RestartNotice};
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = tempfile::tempdir().expect("fixture");
+        std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        let context = HookContext {
+            root: temp.path().to_path_buf(),
+            store: WorkStore::new(temp.path()),
+            panel: "panel".into(),
+            owner: "owner".into(),
+            kind: PanelKind::Codex,
+        };
+        context
+            .store
+            .register_owner("panel", PanelKind::Codex, "owner", None, temp.path())
+            .expect("register");
+        let run = |name: &str, extra: serde_json::Value, at: i64| {
+            let mut event = serde_json::json!({
+                "session_id": "019a-thread", "hook_event_name": name, "cwd": temp.path(),
+                "transcript_path": null, "model": "gpt-5", "permission_mode": "default",
+            });
+            if let (Some(event), Some(extra)) = (event.as_object_mut(), extra.as_object()) {
+                event.extend(extra.clone());
+            }
+            context
+                .process(serde_json::to_vec(&event).expect("event").as_slice(), at)
+                .expect("hook succeeds")
+        };
+        let state = || {
+            let record = context.store.read_report("panel").expect("read").expect("record");
+            (record.ledger.state, record.transcript_path)
+        };
+
+        assert_eq!(run("SessionStart", serde_json::json!({"source": "startup"}), 10), None);
+        assert_eq!(run("UserPromptSubmit", serde_json::json!({"turn_id": "t1"}), 20), None);
+        assert_eq!(state(), (TurnState::Working, temp.path().to_path_buf()));
+
+        let notice = RestartNotice::new(1_000, std::time::Duration::from_secs(120), None).expect("notice");
+        NoticeStore::new(temp.path()).write(&notice).expect("write notice");
+        let subagent =
+            serde_json::json!({"turn_id": "t1", "tool_name": "shell", "tool_use_id": "u0", "agent_id": "a1"});
+        assert_eq!(run("PostToolUse", subagent, 1_000), None, "a subagent does not take it");
+        let tool = serde_json::json!({"turn_id": "t1", "tool_name": "shell", "tool_use_id": "u1"});
+        let delivered = run("PostToolUse", tool.clone(), 1_100).expect("the tool result takes it");
+        assert_eq!(delivered.event, "PostToolUse");
+        assert!(delivered.context.starts_with("Horizon restarts in 2 min."));
+        assert_eq!(run("PostToolUse", tool, 1_200), None, "one time per session");
+        assert_eq!(state().0, TurnState::Working);
+        assert_eq!(
+            run(
+                "Stop",
+                serde_json::json!({"turn_id": "t1", "stop_hook_active": false}),
+                1_300
+            ),
+            None
+        );
+        assert_eq!(state().0, TurnState::Finished);
     }
 }

@@ -1,5 +1,5 @@
 ---
-applyTo: "assets/plugins/pi/**,crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-core/src/restart_drain.rs,crates/horizon-core/src/restart_drain/**,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/app/restart_drain.rs,crates/horizon-ui/src/app/restart_wake.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs"
+applyTo: "assets/plugins/pi/**,crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-core/src/restart_drain.rs,crates/horizon-core/src/restart_drain/**,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/plugin_install/codex_hooks.rs,crates/horizon-ui/src/plugin_install/codex_hooks/**,crates/horizon-ui/src/plugin_install/codex_trust.rs,crates/horizon-ui/src/plugin_install/json_member.rs,crates/horizon-ui/src/plugin_install/config_file.rs,crates/horizon-ui/src/app/restart_drain.rs,crates/horizon-ui/src/app/restart_wake.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs"
 ---
 
 # Trust boundary of the agent work ledger and of the attention state
@@ -18,9 +18,15 @@ thread:
   The extension (`assets/plugins/pi/horizon-work.ts`) sends Pi's turn events as
   the same JSON hook input to `<candidate> --agent-work-hook`, with
   `HORIZON_WORK_KIND=pi`.
-- A **Codex** panel writes its state into its terminal title. Horizon classifies
-  that title against a fixed rule in `crates/horizon-core/src/agent_work/title.rs`
-  and feeds that state into an in-memory `TitleClaim`.
+- A **Codex** panel reports through the Horizon groups that Horizon writes
+  into the Codex user hooks file `<codex home>/hooks.json` and trusts in
+  `<codex home>/config.toml` (`crates/horizon-ui/src/plugin_install/codex_hooks.rs`,
+  `crates/horizon-ui/src/plugin_install/codex_trust.rs`). In a Horizon Codex
+  panel the handler runs `<candidate> --agent-work-hook` with
+  `HORIZON_WORK_KIND=codex`. A Codex panel also writes its state into its
+  terminal title. Horizon classifies that title against a fixed rule in
+  `crates/horizon-core/src/agent_work/title.rs` and feeds that state into an
+  in-memory `TitleClaim`, which yields to the ledger.
 - Every other agent kind, a Pi panel with a custom command, and any `Claude`,
   `Pi` or `Codex` launch before its first event or state title, falls back to the terminal screen indicator (`AgentStatus`).
 
@@ -69,6 +75,10 @@ untrusted input.
   rejects dead or zombie processes, and checks Linux `/proc/<pid>/stat` start
   times. It walks at most `MAX_PROCESS_TREE_DEPTH` (`16`) parent hops to prove
   `<pid>` belongs to the panel PTY root and checks `folder_identity` on `cwd`.
+- **Codex input stands in for missing paths and skips subagents.**
+  `codex_input` (`crates/horizon-ui/src/agent_work_hook.rs`) uses `cwd` as the
+  transcript path when Codex gives none, and the hook applies no event that
+  names an `agent_id`, so a subagent cannot change the turn of the panel.
 - **Title claims are bounded and store no text.** `title_state` applies only to
   `PanelKind::Codex`, rejects titles longer than `MAX_STATE_TITLE_BYTES` (`512`
   bytes), matches only a braille spinner frame at the start of the title or the
@@ -108,8 +118,9 @@ untrusted input.
   `PR #<number>` labels in egui only and never passes them to a shell or child
   command. When a folder switches to another branch, Horizon hides a pull
   request that was recorded on the old branch.
-- **Observation is separate from work continuation.** Every Unix `Claude` launch
-  is observed (`WorkLaunch::is_observed`), while automatic handoff preparation,
+- **Observation is separate from work continuation.** Every Unix `Claude` and
+  `Codex` launch, and a Unix `Pi` launch with Horizon's own command, is observed
+  (`WorkLaunch::is_observed`), while automatic handoff preparation,
   shutdown cancellation, and seeded resume prompts run only when
   `WorkLaunch::continues_work` holds (Linux, `Claude`, default command, and
   `ResumePolicy.enabled`).
@@ -165,6 +176,23 @@ untrusted input.
   without the `HORIZON_WORK_*` environment of a Pi panel. The windowless loop reads only the
   attention states in memory to count its working agent panels
   (`crates/horizon-ui/src/app/restart_drain.rs`).
+- **Horizon changes only its own groups and trust entries of Codex.**
+  `codex_hooks::bind` adds one group with the fixed Horizon handler to eight
+  events of `<codex home>/hooks.json` with `json_member::set` and
+  `json_member::push`, which keep every other byte, and adds a
+  `[hooks.state."<hooks file>:<event>:<group>:0"]` entry with the trust hash of
+  that handler to `config.toml` with `codex_trust::apply` through `toml_edit`.
+  `codex_trust::apply` removes only entries whose table holds nothing but the
+  Horizon hash. The edits take `<codex home>/.horizon-hooks.lock`, refuse a
+  symlink, a file that is not a regular file, invalid JSON or TOML, and a
+  `hooks` value or `[hooks.state]` that is not an object or a table, and
+  `ConfigFile::replace` writes each file atomically with its permissions, or
+  writes nothing when another program changed it after the read. The handler
+  does nothing but read its input outside a Horizon Codex panel, and Codex runs
+  it with a 10 second timeout (3 seconds for `Interrupt` and `SessionEnd`). The last Horizon of the user removes each
+  Horizon group that no other group follows, and the trust of the removed
+  groups, unless a holder keeps agent programs of that Horizon.
+  `HORIZON_AGENT_INTEGRATIONS=off` writes and removes nothing.
 - **The wake after a planned restart types only a fixed prompt.** Before the
   restart, `horizon home run` writes the IDs of the agent panels that worked
   during the drain to `<horizon_root>/restart-drain/wake.json` with
@@ -199,12 +227,18 @@ untrusted input.
 - **Shared label for questions and failures.** Both `TurnState::Blocked` and an
   unseen `TurnState::Failed` show `Needs you` in the sidebar.
 - **A notice is not authenticated.** A process of the same user can write a
-  notice, and its reason then reaches the Claude Code and Pi sessions of the
-  home as text. Codex panels have no hook and do not get the notice.
+  notice, and its reason then reaches the Claude Code, Pi and Codex sessions
+  of the home as text.
 - **The Pi extension trusts Pi.** Pi runs the extension in its own process, so
   Pi and every other extension that the person installed can change or drop its
   events. A Pi panel with a custom command gets no extension, no ledger and no
   notice.
+- **Codex hooks follow Codex.** Codex runs every trusted group of its user
+  hooks file, and another tool or the person can change, remove or move the
+  Horizon groups and their trust while Horizon runs. A Horizon group that
+  moves to another index loses its trust until the next Horizon start writes
+  the new key. A Horizon group that another group follows stays after the
+  last Horizon exits, inert outside Horizon panels.
 - **Manual shells do not register hooks.** When a user starts an agent binary
   inside a `Shell` panel, Horizon uses neither `WorkLaunch` nor
   `title_reports_state`.
