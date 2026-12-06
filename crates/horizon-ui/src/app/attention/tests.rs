@@ -211,7 +211,7 @@ fn shortcut_press(binding: horizon_core::ShortcutBinding) -> egui::Event {
 #[test]
 fn jump_shortcut_consumes_its_chord_before_terminal_input() {
     let (_temp, ctx, mut app) = test_app_with_config_and_startup(
-        &horizon_core::Config::default(),
+        &crate::app::test_support::fixture_config(),
         horizon_core::StartupDecision::Ephemeral {
             runtime_state: Box::new(horizon_core::RuntimeState::default()),
         },

@@ -107,7 +107,7 @@ fn viewport_stabilization_blocks_global_session_ui_shortcuts() {
 #[test]
 fn viewport_stabilization_is_non_modal_when_organization_is_disabled() {
     let (_temp, _ctx, mut app) = test_app_with_config_and_startup(
-        &Config::default(),
+        &fixture_config(),
         StartupDecision::Ephemeral {
             runtime_state: Box::new(two_workspace_runtime(None)),
         },
@@ -125,7 +125,7 @@ fn viewport_stabilization_is_non_modal_when_organization_is_disabled() {
 #[test]
 fn disabled_organization_seeds_initial_view_before_accepting_root_input() {
     let (_temp, ctx, mut app) = test_app_with_config_and_startup(
-        &Config::default(),
+        &fixture_config(),
         StartupDecision::Ephemeral {
             runtime_state: Box::new(two_workspace_runtime(None)),
         },
@@ -263,7 +263,7 @@ fn blocked_runtime_save_retains_the_dirty_marker() {
 #[test]
 fn non_modal_stabilization_can_save_user_changes() {
     let (temp, _ctx, mut app) = test_app_with_config_and_startup(
-        &Config::default(),
+        &fixture_config(),
         StartupDecision::Ephemeral {
             runtime_state: Box::new(two_workspace_runtime(None)),
         },

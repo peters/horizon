@@ -6,6 +6,7 @@ mod disposal;
 mod layout;
 mod panel_working_directory;
 mod reordering;
+mod tidy;
 mod workspace;
 mod workspace_separation;
 

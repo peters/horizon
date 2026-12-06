@@ -120,9 +120,20 @@ fn workspace_commands(shortcuts: &AppShortcuts, primary_label: &str) -> Vec<Comm
         ),
         command_entry(
             CommandId::AlignWorkspacesHorizontally,
-            "Align Workspaces",
+            "Tidy Workspaces",
             shortcuts.align_workspaces_horizontally.display_label(primary_label),
-            &["arrange", "horizontal", "layout", "row", "sidebar", "order", "organize"],
+            &[
+                "align",
+                "arrange",
+                "grid",
+                "horizontal",
+                "layout",
+                "row",
+                "sidebar",
+                "order",
+                "organize",
+                "sort",
+            ],
         ),
     ]
 }
@@ -228,7 +239,7 @@ mod tests {
             .find(|entry| entry.id == CommandId::AlignWorkspacesHorizontally)
             .expect("workspace alignment command");
 
-        assert_eq!(entry.label, "Align Workspaces");
+        assert_eq!(entry.label, "Tidy Workspaces");
         assert_eq!(entry.shortcut.as_deref(), Some("Ctrl+Shift+A"));
     }
 

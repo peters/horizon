@@ -11,9 +11,11 @@ mod alignment;
 mod panel_collisions;
 mod reordering;
 mod slots;
+mod tidy;
 
 pub use alignment::WorkspaceAlignment;
 pub(crate) use slots::Slot;
+pub use tidy::WorkspaceTidy;
 
 impl Board {
     /// After the workspace `source` was moved, push every overlapping

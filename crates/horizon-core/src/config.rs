@@ -286,7 +286,7 @@ pub struct FeaturesConfig {
 impl Default for FeaturesConfig {
     fn default() -> Self {
         Self {
-            organize_workspaces_on_session_load: false,
+            organize_workspaces_on_session_load: true,
             sidebar_accordion: false,
             sidebar_view: SidebarView::default(),
             keep_agents_through_restart: false,
@@ -1140,9 +1140,9 @@ workspaces:
     }
 
     #[test]
-    fn session_load_workspace_organization_defaults_disabled() {
-        assert!(!FeaturesConfig::default().organize_workspaces_on_session_load);
-        assert!(!Config::default().features.organize_workspaces_on_session_load);
+    fn session_load_workspace_organization_defaults_enabled() {
+        assert!(FeaturesConfig::default().organize_workspaces_on_session_load);
+        assert!(Config::default().features.organize_workspaces_on_session_load);
     }
 
     #[test]
@@ -1247,9 +1247,17 @@ workspaces:
     }
 
     #[test]
-    fn missing_session_load_workspace_organization_setting_keeps_it_disabled() {
+    fn missing_session_load_workspace_organization_setting_turns_it_on() {
         let config =
             Config::from_yaml("features:\n  speech:\n    enabled: false\n").expect("config should deserialize");
+
+        assert!(config.features.organize_workspaces_on_session_load);
+    }
+
+    #[test]
+    fn explicit_session_load_workspace_organization_false_is_preserved() {
+        let config = Config::from_yaml("features:\n  organize_workspaces_on_session_load: false\n")
+            .expect("config should deserialize");
 
         assert!(!config.features.organize_workspaces_on_session_load);
     }

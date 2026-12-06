@@ -5,6 +5,9 @@ mod panels;
 mod pickers;
 mod search;
 mod support;
+mod tidy;
+
+pub(super) use self::tidy::TidyScope;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -62,14 +65,22 @@ pub(super) fn align_attached_workspaces(
     board: &mut horizon_core::Board,
     detached_workspaces: &BTreeMap<String, DetachedWorkspaceViewportState>,
 ) -> Option<WorkspaceAlignment> {
+    let workspace_ids = attached_workspace_ids(board, detached_workspaces);
+    board.align_workspaces_horizontally(&workspace_ids)
+}
+
+/// The workspaces in the main window, in sidebar order.
+fn attached_workspace_ids(
+    board: &horizon_core::Board,
+    detached_workspaces: &BTreeMap<String, DetachedWorkspaceViewportState>,
+) -> Vec<WorkspaceId> {
     let detached_workspace_ids = detached_workspace_ids(board, detached_workspaces);
-    let workspace_ids: Vec<_> = board
+    board
         .workspaces
         .iter()
         .filter(|workspace| !detached_workspace_ids.contains(&workspace.id))
         .map(|workspace| workspace.id)
-        .collect();
-    board.align_workspaces_horizontally(&workspace_ids)
+        .collect()
 }
 
 impl HorizonApp {

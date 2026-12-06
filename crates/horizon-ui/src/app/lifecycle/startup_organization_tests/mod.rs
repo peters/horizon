@@ -6,7 +6,7 @@ use horizon_core::{
 
 use crate::app::session::{StartupBootstrap, StartupBootstrapOutcome};
 use crate::app::test_support::{
-    editor_panel_state, editor_workspace_state, raw_input, run_app_frame, run_app_frame_with_input,
+    editor_panel_state, editor_workspace_state, fixture_config, raw_input, run_app_frame, run_app_frame_with_input,
     test_app_with_config_and_startup, test_app_with_startup,
 };
 use crate::app::{HorizonApp, WS_BG_PAD, WS_TITLE_HEIGHT};

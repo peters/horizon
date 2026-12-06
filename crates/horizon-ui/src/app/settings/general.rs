@@ -122,7 +122,7 @@ fn render_features_section(ui: &mut Ui, config: &mut Config, view: GeneralView<'
             .changed();
         super::dim_label(
             ui,
-            "Align attached workspaces horizontally in sidebar order whenever a session loads, including at startup. Detached workspaces are unchanged.",
+            "Arrange the panels of each workspace with its layout (Grid when placed by hand) and line the workspaces up in sidebar order whenever a session loads, including at startup. Ctrl+Shift+A does the same at any time. Detached workspaces are unchanged.",
         );
 
         ui.add_space(10.0);
