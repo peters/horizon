@@ -166,8 +166,11 @@ untrusted input.
   list that attached again to the program that its holder kept through the
   restart (`Terminal::kept_through_restart`), whose program runs, whose
   attention state is `Idle` or `Done`, and whose hook or title state answered,
-  or after 15 seconds for other agent kinds. A kept panel that works gets no
-  prompt, and a program that Horizon started again gets no typed prompt. The
+  or after 15 seconds for other agent kinds. A kept panel that the list names
+  in `still_working` (it worked when the deadline ended the drain) or that
+  works gets no prompt, and a program that Horizon started again gets no typed
+  prompt. `still_working` must be a part of `panels`, and a list of an earlier
+  build without it reads as empty. The
   home gives up after 180 seconds.
 - **No UI-thread file I/O.** `AttentionWorker` in
   `crates/horizon-ui/src/app/attention.rs` runs `poll_watched_agent_panels` at

@@ -155,6 +155,7 @@ fn start_and_drive_home_daemon(
     let wake = WakeList {
         restarted_at_ms: now_ms(),
         panels: drain.workers(),
+        still_working: drain.still_working(),
     };
     if !wake.panels.is_empty()
         && let Err(error) = notices.write_wake(&wake)
@@ -171,17 +172,17 @@ fn start_and_drive_home_daemon(
 
 /// The agent panels that the previous process of this home asked to wake,
 /// when its restart ended recently.
-fn take_fresh_wake(notices: &NoticeStore) -> Vec<String> {
+fn take_fresh_wake(notices: &NoticeStore) -> Option<WakeList> {
     match notices.take_wake() {
-        Ok(Some(wake)) if wake.is_fresh(now_ms()) => wake.panels,
+        Ok(Some(wake)) if wake.is_fresh(now_ms()) => Some(wake),
         Ok(Some(_)) => {
             tracing::warn!("the restart took too long; the agent panels are not woken");
-            Vec::new()
+            None
         }
-        Ok(None) => Vec::new(),
+        Ok(None) => None,
         Err(error) => {
             tracing::warn!(%error, "could not read the agent panels to wake after the restart");
-            Vec::new()
+            None
         }
     }
 }

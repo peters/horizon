@@ -295,8 +295,8 @@ shared logic is in `crates/horizon-core/src/restart_drain.rs`.
   those panels whose program ran on in its holder
   (`features.keep_agents_through_restart`), when the panel is back and its
   agent is idle or done: its hook or title state answered and it does not work
-  or wait for the person. A kept panel that still works, or works again on its
-  own, gets no prompt. A program that the restart ended and Horizon started
+  or wait for the person. A kept panel that still worked when the deadline
+  ended the drain, or that works again on its own, gets no prompt. A program that the restart ended and Horizon started
   again gets no typed prompt. A list older than 30 minutes is not used
   (`SYNC-77`).
 

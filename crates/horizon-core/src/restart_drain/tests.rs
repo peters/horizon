@@ -241,6 +241,32 @@ fn drain_keeps_only_valid_bounded_worker_ids() {
 }
 
 #[test]
+fn deadline_records_the_agents_that_still_work() {
+    let drain = RestartDrain::new();
+    drain
+        .begin(RestartNotice::new(0, Duration::from_mins(1), None).expect("notice"))
+        .expect("begin");
+    let _ = drain.observe(1_000, &["short".to_owned(), "long".to_owned()]);
+    let _ = drain.observe(2_000, &["long".to_owned()]);
+    assert!(drain.still_working().is_empty(), "nothing is recorded before the end");
+    assert_eq!(
+        drain.observe(60_000, &["long".to_owned(), "../escape".to_owned()]),
+        Some(RestartCause::DeadlinePassed)
+    );
+    assert_eq!(drain.workers(), vec!["long".to_owned(), "short".to_owned()]);
+    assert_eq!(drain.still_working(), vec!["long".to_owned()]);
+
+    let drained = RestartDrain::new();
+    drained
+        .begin(RestartNotice::new(0, Duration::from_mins(1), None).expect("notice"))
+        .expect("begin");
+    let _ = drained.observe(1_000, &["short".to_owned()]);
+    let _ = drained.observe(2_000, &[]);
+    assert_eq!(drained.observe(8_000, &[]), Some(RestartCause::Drained));
+    assert!(drained.still_working().is_empty());
+}
+
+#[test]
 fn wake_list_is_taken_once_and_checked() {
     let temp = tempfile::tempdir().expect("temp");
     std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).expect("chmod");
@@ -250,6 +276,7 @@ fn wake_list_is_taken_once_and_checked() {
     let wake = WakeList {
         restarted_at_ms: 1_000,
         panels: vec!["agent-1".into(), "agent_2".into()],
+        still_working: vec!["agent_2".into()],
     };
     store.write_wake(&wake).expect("write");
     store.clear().expect("clear keeps the wake list");
@@ -267,6 +294,7 @@ fn wake_list_is_taken_once_and_checked() {
     let broken = WakeList {
         restarted_at_ms: 1,
         panels: vec!["a/b".into()],
+        still_working: Vec::new(),
     };
     store.write_wake(&broken).expect("write broken");
     assert!(store.take_wake().is_err());
@@ -279,7 +307,20 @@ fn wake_list_is_taken_once_and_checked() {
         !WakeList {
             restarted_at_ms: 1,
             panels: ids(MAX_WAKE_PANELS + 1),
+            still_working: Vec::new(),
         }
         .is_valid()
     );
+    assert!(
+        !WakeList {
+            restarted_at_ms: 1,
+            panels: vec!["a".into()],
+            still_working: vec!["b".into()],
+        }
+        .is_valid(),
+        "a panel that still works is one of the panels"
+    );
+    let earlier: WakeList =
+        serde_json::from_str(r#"{"restarted_at_ms":1,"panels":["a"]}"#).expect("a list of an earlier build");
+    assert!(earlier.still_working.is_empty());
 }

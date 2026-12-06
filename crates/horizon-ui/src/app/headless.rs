@@ -1300,12 +1300,14 @@ mod tests {
 
     #[test]
     fn restart_wake_types_the_prompt_only_into_a_kept_agent_that_is_ready() {
+        use horizon_core::restart_drain::WakeList;
+
         let temp = tempfile::Builder::new()
             .prefix("hz-wake")
             .tempdir_in("/tmp")
             .expect("short tempdir for holder sockets");
         let (home, store, config_path) = private_home(&temp);
-        let (ready, busy) = ("kept-ready", "kept-busy");
+        let (ready, busy, late) = ("kept-ready", "kept-busy", "kept-late");
         let mut config = Config::default();
         config.features.keep_agents_through_restart = true;
         let kept_panel = |local_id: &str| PanelState {
@@ -1322,13 +1324,13 @@ mod tests {
             workspaces: vec![WorkspaceState {
                 local_id: "ws-kept".to_owned(),
                 name: "Kept".to_owned(),
-                panels: vec![kept_panel(ready), kept_panel(busy)],
+                panels: vec![kept_panel(ready), kept_panel(busy), kept_panel(late)],
                 ..WorkspaceState::default()
             }],
             ..RuntimeState::default()
         };
         let _session = store.create_session_from_runtime(initial).expect("create session");
-        for local_id in [ready, busy] {
+        for local_id in [ready, busy, late] {
             start_test_held_agent(&home, local_id);
         }
         let mut runner = bootstrap_held_headless_home(
@@ -1351,7 +1353,7 @@ mod tests {
         };
         wait_until(Duration::from_secs(10), "the kept panels did not attach again", || {
             let _ = runner.step_tick();
-            kept(&runner, ready) && kept(&runner, busy)
+            kept(&runner, ready) && kept(&runner, busy) && kept(&runner, late)
         });
         // A program that the restart ended starts again with no holder to attach to.
         runner.app_mut().template_config.features.keep_agents_through_restart = false;
@@ -1365,6 +1367,7 @@ mod tests {
         for (panel, events) in [
             (ready, &["SessionStart", "UserPromptSubmit", "Stop"][..]),
             (busy, &["SessionStart", "UserPromptSubmit"][..]),
+            (late, &["SessionStart", "UserPromptSubmit", "Stop"][..]),
             (relaunched.as_str(), &["SessionStart", "UserPromptSubmit", "Stop"][..]),
         ] {
             let session = format!("sess-{panel}");
@@ -1390,16 +1393,24 @@ mod tests {
                 let states = runner.app().attention.board();
                 runner.app().panel_attention(busy) == Attention::Working
                     && states.from_ledger(ready)
+                    && states.from_ledger(late)
                     && states.from_ledger(&relaunched)
             },
         );
 
-        runner.app_mut().schedule_restart_wake(vec![
-            ready.to_owned(),
-            busy.to_owned(),
-            relaunched.clone(),
-            "panel-gone".into(),
-        ]);
+        // `late` still worked when the deadline ended the drain, so its kept
+        // program continues by itself, even when its state reads idle now.
+        runner.app_mut().schedule_restart_wake(Some(WakeList {
+            restarted_at_ms: 0,
+            panels: vec![
+                ready.to_owned(),
+                busy.to_owned(),
+                late.to_owned(),
+                relaunched.clone(),
+                "panel-gone".into(),
+            ],
+            still_working: vec![late.to_owned()],
+        }));
         let screen = |runner: &HeadlessHomeRunner, local_id: &str| {
             runner
                 .app()
@@ -1436,10 +1447,14 @@ mod tests {
             "a kept agent that still works gets no wake prompt"
         );
         assert!(
+            !screen(&runner, late).contains("Horizon restarted."),
+            "a kept agent that still worked at the deadline gets no wake prompt"
+        );
+        assert!(
             !screen(&runner, &relaunched).contains("Horizon restarted."),
             "a program that Horizon started again gets no typed wake prompt"
         );
-        for local_id in [ready, busy] {
+        for local_id in [ready, busy, late] {
             let panel_id = runner
                 .app()
                 .board

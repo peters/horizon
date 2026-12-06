@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use horizon_core::Attention;
-use horizon_core::restart_drain::WAKE_PROMPT;
+use horizon_core::restart_drain::{WAKE_PROMPT, WakeList};
 
 use super::HorizonApp;
 
@@ -31,10 +31,19 @@ struct WakeTarget {
 }
 
 impl HorizonApp {
-    /// Schedules the wake of `panels`, the agent panels of the wake list.
-    /// Only the panels that attach again to a program that ran on in its holder
-    /// get the prompt.
-    pub(crate) fn schedule_restart_wake(&mut self, panels: Vec<String>) {
+    /// Schedules the wake of the agent panels of `wake`. Only the panels that
+    /// attach again to a program that ran on in its holder, and that did not
+    /// still work when the deadline ended the drain, get the prompt: a kept
+    /// program that still worked continues its work itself.
+    pub(crate) fn schedule_restart_wake(&mut self, wake: Option<WakeList>) {
+        let Some(wake) = wake else {
+            return;
+        };
+        let panels: Vec<String> = wake
+            .panels
+            .into_iter()
+            .filter(|panel| !wake.still_working.contains(panel))
+            .collect();
         if panels.is_empty() {
             return;
         }
