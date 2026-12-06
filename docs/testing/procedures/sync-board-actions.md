@@ -46,6 +46,24 @@ before away-device UI controls use them.
    Result: All tests pass. The subscriber receives sanitized home machines and
    receives `InputStatus` replies for dispatched `BoardAction` requests.
 
+4. Run the protocol and home tests for browser engine choice (`SYNC-90`,
+   `SYNC-91`).
+
+   ```bash
+   cargo test -p horizon-sync-protocol --test browser_v2 sync_browser_panel_meta_engine_and_available_engines_validation
+   cargo test -p horizon-sync-protocol --test board_actions_v2 sync_browser_engine_board_actions_roundtrip_and_validate
+   cargo test -p horizon-ui --lib app::sync::actions::tests::browser_engine
+   ```
+
+   Result: All tests pass. The protocol validates `BrowserEngine` values on
+   `CreatePanelAction`, `SetBrowserEngineAction`, and `BrowserPanelMeta` (at
+   most 4 deduplicated available engines, rejecting `Unspecified` on
+   `SetBrowserEngineAction`). On the home, creating a browser panel selects the
+   requested available engine or refuses an unavailable engine with a detail,
+   switching an open live local browser panel calls `switch_backend`, the same
+   engine is a delivered no-op, ineligible panels are refused with clear
+   details, and `BrowserPanelMeta` publishes `engine` and `available_engines`.
+
 ## Pass Criteria
 
 - Each test command exits with status `0`.

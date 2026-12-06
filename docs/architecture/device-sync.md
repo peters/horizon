@@ -201,7 +201,16 @@ clearing the preset, while `Default` (manual) workspaces keep freeform
 placement (`SYNC-66`). Unknown `WorkspaceLayoutPreset` values in
 `WorkspaceSummary` sanitize to `Unspecified`, older peers ignore field `10`,
 and older peers reject unknown `BoardAction` oneof variants cleanly
-(`SYNC-67`).
+(`SYNC-67`). A home that advertises `browser-engine-v1` also publishes each
+browser panel's active `engine` and cached `available_engines` in
+`BrowserPanelMeta`, honors `CreatePanelAction.browser_engine` for available
+local backends, and switches live local browser panels through
+`SetBrowserEngineAction` (`SYNC-90`, `SYNC-91`). The hub advertises
+`browser-engine-v1` in `Welcome` for its own support only and checks the target
+home's capabilities at dispatch time: when a connected home did not advertise
+`browser-engine-v1`, the hub refuses `CreatePanelAction` with a non-`Unspecified`
+`browser_engine` (and `SetBrowserEngineAction`) with `InputOutcome::Refused`
+instead of forwarding them, while `Unspecified` still reaches the home.
 
 ### 11. Model catalogs of the agents on a home
 

@@ -93,6 +93,7 @@ pub(super) struct SyncController {
     owner_links_dirty: bool,
     published_owners: HashMap<PanelId, (String, u64)>,
     published_briefs: HashMap<String, (horizon_core::agent_work::AgentBrief, Instant)>,
+    available_browser_engines: Option<Vec<i32>>,
     remote_attention_version: u64,
     prompt_replies: HashMap<PanelId, String>,
     dismissed: HashSet<PanelKey>,
@@ -117,6 +118,19 @@ pub(super) struct SyncController {
 }
 
 impl SyncController {
+    /// Cached list of locally available Sync v2 browser engine wire values,
+    /// computed once per controller from `BackendKind::availability`.
+    pub(in crate::app::sync) fn available_browser_engines(&mut self) -> Vec<i32> {
+        self.available_browser_engines
+            .get_or_insert_with(horizon_core::browser::available_sync_browser_engines)
+            .clone()
+    }
+
+    #[cfg(test)]
+    pub(in crate::app::sync) fn set_available_browser_engines_for_tests(&mut self, engines: Vec<i32>) {
+        self.available_browser_engines = Some(engines);
+    }
+
     /// The model catalog of one agent kind that this home publishes.
     fn agent_model_catalog(
         &self,

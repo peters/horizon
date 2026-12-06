@@ -4,10 +4,11 @@
 use std::path::Path;
 
 use egui::{Context, Vec2};
+use horizon_core::browser::backend_from_sync_browser_engine;
 use horizon_core::sync::{
-    SyncArrangeWorkspaceAction, SyncBoardActionKind, SyncClosePanelAction, SyncCloseWorkspaceAction,
+    SyncArrangeWorkspaceAction, SyncBoardActionKind, SyncBrowserEngine, SyncClosePanelAction, SyncCloseWorkspaceAction,
     SyncCreatePanelAction, SyncCreateWorkspaceAction, SyncDeviceRole, SyncInputOutcome, SyncMovePanelAction,
-    SyncMoveWorkspaceAction, SyncRenamePanelAction, SyncRenameWorkspaceAction,
+    SyncMoveWorkspaceAction, SyncRenamePanelAction, SyncRenameWorkspaceAction, SyncSetBrowserEngineAction,
 };
 use horizon_core::{Config, PanelId, PanelKind, PanelOptions, WORKSPACE_COLORS, WorkspaceId, WorkspaceLayout};
 
@@ -16,7 +17,10 @@ use crate::app::util::clamp_panel_size;
 use crate::dir_picker::{DirPicker, DirPickerPurpose};
 
 impl HorizonApp {
-    pub(super) fn resolve_create_panel_options(&self, a: &SyncCreatePanelAction) -> Result<PanelOptions, String> {
+    pub(super) fn resolve_create_panel_options(
+        &mut self,
+        a: &SyncCreatePanelAction,
+    ) -> Result<PanelOptions, (SyncInputOutcome, String)> {
         let kind = Config::from_sync_panel_kind(a.kind);
         let req_name = a.name.trim();
         let req_cmd = a.command.trim();
@@ -35,7 +39,10 @@ impl HorizonApp {
             }
             opts
         } else if kind == PanelKind::Ssh {
-            return Err("matching SSH preset not found on home".into());
+            return Err((
+                SyncInputOutcome::TargetMissing,
+                "matching SSH preset not found on home".into(),
+            ));
         } else {
             let mut opts = PanelOptions {
                 kind,
@@ -53,6 +60,23 @@ impl HorizonApp {
             }
             opts
         };
+        if kind == PanelKind::Browser
+            && let Some(backend) = backend_from_sync_browser_engine(a.browser_engine)
+        {
+            if !self.sync.available_browser_engines().contains(&a.browser_engine) {
+                return Err((
+                    SyncInputOutcome::Refused,
+                    format!(
+                        "{} browser engine is not available on this home",
+                        backend.display_name()
+                    ),
+                ));
+            }
+            options
+                .browser_config
+                .get_or_insert_with(|| self.template_config.browser.clone())
+                .backend = backend;
+        }
         if !a.cwd.trim().is_empty() {
             let path = Path::new(a.cwd.trim());
             if path.is_dir() {
@@ -68,7 +92,7 @@ impl HorizonApp {
         };
         let options = match self.resolve_create_panel_options(a) {
             Ok(options) => options,
-            Err(detail) => return (SyncInputOutcome::TargetMissing, detail),
+            Err(err) => return err,
         };
         match self.create_panel_with_options(options, ws_id) {
             Ok(panel_id) => {
@@ -77,6 +101,75 @@ impl HorizonApp {
             }
             Err(error) => (SyncInputOutcome::TargetMissing, error.to_string()),
         }
+    }
+
+    pub(super) fn exec_set_browser_engine(&mut self, a: &SyncSetBrowserEngineAction) -> (SyncInputOutcome, String) {
+        let Some(backend) = backend_from_sync_browser_engine(a.engine) else {
+            return (SyncInputOutcome::Refused, "browser engine is required".into());
+        };
+        if !self.sync.available_browser_engines().contains(&a.engine) {
+            return (
+                SyncInputOutcome::Refused,
+                format!(
+                    "{} browser engine is not available on this home",
+                    backend.display_name()
+                ),
+            );
+        }
+        let Some(pid) = self.resolve_local_home_panel(&a.panel_id) else {
+            return (SyncInputOutcome::TargetMissing, "panel not found".into());
+        };
+        let Some(panel) = self.board.panel_mut(pid) else {
+            return (SyncInputOutcome::TargetMissing, "panel not found".into());
+        };
+        let Some(browser) = panel.browser_mut() else {
+            return (SyncInputOutcome::Refused, "panel is not a browser panel".into());
+        };
+        if browser.is_remote() {
+            return (
+                SyncInputOutcome::Refused,
+                "cannot change engine of a remote browser session".into(),
+            );
+        }
+        if browser.is_remote_host() {
+            return (
+                SyncInputOutcome::Refused,
+                "cannot change engine of a browser-host page".into(),
+            );
+        }
+        if browser.is_sync_mirror() {
+            return (
+                SyncInputOutcome::Refused,
+                "cannot change engine of a mirrored browser panel".into(),
+            );
+        }
+        if browser.teach().is_some() {
+            return (
+                SyncInputOutcome::Refused,
+                "cannot change engine while teach mode is active".into(),
+            );
+        }
+        if browser.is_shared_session() {
+            return (
+                SyncInputOutcome::Refused,
+                "cannot change engine of a shared browser session".into(),
+            );
+        }
+        if !browser.status.is_alive() {
+            return (SyncInputOutcome::Refused, "browser panel is not running".into());
+        }
+        if browser.backend() == backend {
+            return (SyncInputOutcome::Delivered, String::new());
+        }
+        browser.switch_backend(backend);
+        if browser.backend() != backend {
+            let detail = browser
+                .navigation_error
+                .clone()
+                .unwrap_or_else(|| "could not switch browser engine".into());
+            return (SyncInputOutcome::Refused, detail);
+        }
+        (SyncInputOutcome::Delivered, String::new())
     }
 
     pub(super) fn exec_create_workspace(
@@ -208,6 +301,7 @@ impl HorizonApp {
                 name: name.to_string(),
                 cwd: String::new(),
                 command: command.unwrap_or_default().to_string(),
+                browser_engine: SyncBrowserEngine::Unspecified as i32,
             }),
         );
         true

@@ -210,6 +210,17 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `MAX_HUB_INPUT_TTL_MS` (`30_000` ms). `sweep_expired_inputs` marks undelivered
   expired inputs `InputOutcome::Expired` so late node reconnects never run them.
   The hub never runs shell commands.
+- **Browser engine actions are gated at dispatch time on the target node's capability.**
+  `register_session` advertises `CAPABILITY_BROWSER_ENGINE_V1` (`"browser-engine-v1"`) in
+  `Welcome.capabilities` for the hub itself. Before `dispatch_pending_inputs_to_node`
+  pushes a queued `BoardAction::CreatePanel` with `browser_engine != Unspecified` or a
+  `BoardAction::SetBrowserEngine` to the active node connection, it checks that the node
+  session advertised `CAPABILITY_BROWSER_ENGINE_V1`. When the node lacks that capability,
+  the hub does not forward the action, records `InputOutcome::Refused` with detail
+  `"home does not support browser engine choice"` through `record_input_status`, and
+  offers that status to the submitting device so the action is not dispatched again.
+  `CreatePanel` with `BrowserEngine::Unspecified` still dispatches to nodes without the
+  capability.
 - **The hub keeps input results until the subscriber confirms receipt.**
   On upgrade, the hub clears the delivery flags that the earlier hub set on enqueue.
   On reconnect, it offers retained results for the authenticated device in sequence order.

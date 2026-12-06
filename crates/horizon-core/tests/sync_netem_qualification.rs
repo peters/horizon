@@ -532,6 +532,8 @@ fn spawn_pty_and_browser_node(addr: SocketAddr, tok: &str, nid: &str) -> (SyncPu
             can_go_back: false,
             can_go_forward: false,
             browser_host_ref: None,
+            engine: 0,
+            available_engines: Vec::new(),
         },
         browser_handle,
     );

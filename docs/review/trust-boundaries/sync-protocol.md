@@ -92,7 +92,10 @@ input.
   `BrowserPanelMeta` caps display URLs at `MAX_BROWSER_URL_LEN` (`4_096`) bytes
   without control characters, sanitizes `page_title` to `MAX_LABEL_CHARS`,
   clamps viewport bounds to `MAX_BROWSER_VIEWPORT_WIDTH` (`1_920`) by
-  `MAX_BROWSER_VIEWPORT_HEIGHT` (`1_200`), and validates optional
+  `MAX_BROWSER_VIEWPORT_HEIGHT` (`1_200`), maps unknown `engine` values to
+  `BrowserEngine::Unspecified`, bounds `available_engines` to
+  `MAX_BROWSER_AVAILABLE_ENGINES` (`4`) entries (deduplicated, dropping
+  `Unspecified` and unknown values), and validates optional
   `BrowserHostRef` hints (`ssh_target` non-empty, `<= 255` bytes, no leading
   `-`, whitespace, or control characters; `profile` empty or `1..=40` lowercase
   alphanumeric or `-`; `page_id` as a sync ID). `BrowserHostRef` is a
@@ -156,8 +159,14 @@ input.
   `11` of `BoardAction`) validates `workspace_id` with `validate_sync_id` and
   accepts only explicit `WorkspaceLayoutPreset` targets (`Default`, `Rows`,
   `Columns`, `Grid`), rejecting `Unspecified` and unknown enum values with
-  `ProtocolValidationError::InvalidPayload`; an older peer that does not know
-  field `11` decodes an empty `BoardAction` oneof and rejects it cleanly.
+  `ProtocolValidationError::InvalidPayload`; `SetBrowserEngine` (field `13` of
+  `BoardAction`) validates `panel_id` with `validate_sync_id` and accepts only
+  explicit `BrowserEngine` targets (`Chromium`, `Firefox`), rejecting
+  `Unspecified` and unknown values with
+  `ProtocolValidationError::InvalidPayload`; `CreatePanel.browser_engine`
+  (field `6`) maps unknown `BrowserEngine` values to `Unspecified`; an older
+  peer that does not know field `11` or `13` decodes an empty `BoardAction`
+  oneof and rejects it cleanly.
   `sanitize_client_input`
   allows an empty `target_panel_id` only for `ClientInputPayload::BoardAction`.
 - **Constrained roles cannot send raw terminal bytes, browser actions, device actions, board actions, or publish nodes.**

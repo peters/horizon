@@ -1,15 +1,15 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use horizon_sync_protocol::{
-    ArrangeWorkspaceAction, Attention, BoardAction, BoardActionKind, BoardSummary, ClientInput, ClientInputPayload,
-    ClosePanelAction, CloseWorkspaceAction, CreatePanelAction, CreateWorkspaceAction, DeviceRole, EnvelopePayload,
-    FitPanelAction, InputOutcome, MAX_BOARD_ACTION_COMMAND_BYTES, MAX_COORDINATE_MAGNITUDE,
-    MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES, MAX_TERMINAL_COLS,
-    MAX_TERMINAL_ROWS, MachineSessionSummary, MachineSummary, MovePanelAction, MoveWorkspaceAction, NodePublish,
-    OpenMachinePanelAction, PanelKind, ProtocolValidationError, RenamePanelAction, RenameWorkspaceAction,
-    SetAgentModelAction, SyncEnvelope, WireCodecError, WorkspaceLayoutPreset, WorkspaceSummary,
-    authorize_input_for_role, clamp_machine_timestamp_ms, decode_and_sanitize_envelope, encode_envelope,
-    evaluate_node_input,
+    ArrangeWorkspaceAction, Attention, BoardAction, BoardActionKind, BoardSummary, BrowserEngine,
+    CAPABILITY_BROWSER_ENGINE_V1, ClientInput, ClientInputPayload, ClosePanelAction, CloseWorkspaceAction,
+    CreatePanelAction, CreateWorkspaceAction, DeviceRole, EnvelopePayload, FitPanelAction, InputOutcome,
+    MAX_BOARD_ACTION_COMMAND_BYTES, MAX_COORDINATE_MAGNITUDE, MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS,
+    MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MachineSessionSummary,
+    MachineSummary, MovePanelAction, MoveWorkspaceAction, NodePublish, OpenMachinePanelAction, PanelKind,
+    ProtocolValidationError, RenamePanelAction, RenameWorkspaceAction, SetAgentModelAction, SetBrowserEngineAction,
+    SyncEnvelope, WireCodecError, WorkspaceLayoutPreset, WorkspaceSummary, authorize_input_for_role,
+    clamp_machine_timestamp_ms, decode_and_sanitize_envelope, encode_envelope, evaluate_node_input,
 };
 use prost::Message as _;
 
@@ -210,6 +210,7 @@ fn sample_board_actions() -> Vec<BoardActionKind> {
             name: "Shell".into(),
             cwd: "/workspace".into(),
             command: "bash".into(),
+            browser_engine: 0,
         }),
         BoardActionKind::CreateWorkspace(CreateWorkspaceAction {
             name: "API".into(),
@@ -272,6 +273,10 @@ fn sample_board_actions() -> Vec<BoardActionKind> {
             panel_id: "p-1".into(),
             model_id: "gpt-6.2-sol".into(),
             effort: "high".into(),
+        }),
+        BoardActionKind::SetBrowserEngine(SetBrowserEngineAction {
+            panel_id: "br-1".into(),
+            engine: BrowserEngine::Firefox as i32,
         }),
     ]
 }
@@ -397,6 +402,7 @@ fn board_action_validation_rejects_control_chars_and_invalid_machine_fields() {
         name: "Bad".into(),
         cwd: String::new(),
         command: "ls\x1b]52;c;abc\x07".into(),
+        browser_engine: 0,
     }));
     assert!(roundtrip(EnvelopePayload::ClientInput(bad_cmd)).is_err());
 
@@ -406,6 +412,7 @@ fn board_action_validation_rejects_control_chars_and_invalid_machine_fields() {
         name: "Long".into(),
         cwd: String::new(),
         command: "a".repeat(MAX_BOARD_ACTION_COMMAND_BYTES + 1),
+        browser_engine: 0,
     }));
     assert!(roundtrip(EnvelopePayload::ClientInput(long_cmd)).is_err());
 
@@ -724,4 +731,95 @@ fn machine_summary_activity_timestamps_roundtrip_clamp_future_and_old_peer_compa
     assert_eq!(clean_board.machines[0].last_agent_activity_ms, active);
     assert_eq!(clean_board.machines[1].started_at_ms, 0);
     assert_eq!(clean_board.machines[1].last_agent_activity_ms, 0);
+}
+
+#[test]
+fn sync_browser_engine_board_actions_roundtrip_and_validate() {
+    assert_eq!(CAPABILITY_BROWSER_ENGINE_V1, "browser-engine-v1");
+
+    // CreatePanelAction preserves Chromium/Firefox/Unspecified and maps unknown engine to Unspecified.
+    for (input_engine, expected_engine) in [
+        (BrowserEngine::Unspecified as i32, BrowserEngine::Unspecified as i32),
+        (BrowserEngine::Chromium as i32, BrowserEngine::Chromium as i32),
+        (BrowserEngine::Firefox as i32, BrowserEngine::Firefox as i32),
+        (99, BrowserEngine::Unspecified as i32),
+        (-3, BrowserEngine::Unspecified as i32),
+    ] {
+        let inp = board_action_input(BoardActionKind::CreatePanel(CreatePanelAction {
+            workspace_id: "ws-1".into(),
+            kind: PanelKind::Browser as i32,
+            name: "Browser".into(),
+            cwd: String::new(),
+            command: String::new(),
+            browser_engine: input_engine,
+        }));
+        let EnvelopePayload::ClientInput(clean) =
+            roundtrip(EnvelopePayload::ClientInput(inp)).expect("create browser panel")
+        else {
+            panic!("expected ClientInput");
+        };
+        let Some(ClientInputPayload::BoardAction(BoardAction {
+            action: Some(BoardActionKind::CreatePanel(cp)),
+        })) = clean.payload
+        else {
+            panic!("expected CreatePanel");
+        };
+        assert_eq!(cp.browser_engine, expected_engine);
+    }
+
+    // SetBrowserEngineAction accepts Chromium and Firefox and requires Full role.
+    for engine in [BrowserEngine::Chromium, BrowserEngine::Firefox] {
+        let inp = board_action_input(BoardActionKind::SetBrowserEngine(SetBrowserEngineAction {
+            panel_id: "br-1".into(),
+            engine: engine as i32,
+        }));
+        assert_eq!(
+            authorize_input_for_role(DeviceRole::ViewAndApprove, &inp),
+            Err(ProtocolValidationError::RoleDenied)
+        );
+        assert!(authorize_input_for_role(DeviceRole::Full, &inp).is_ok());
+        let EnvelopePayload::ClientInput(clean) =
+            roundtrip(EnvelopePayload::ClientInput(inp)).expect("valid set_browser_engine")
+        else {
+            panic!("expected ClientInput");
+        };
+        let Some(ClientInputPayload::BoardAction(BoardAction {
+            action: Some(BoardActionKind::SetBrowserEngine(act)),
+        })) = clean.payload
+        else {
+            panic!("expected SetBrowserEngine");
+        };
+        assert_eq!(act.panel_id, "br-1");
+        assert_eq!(act.engine, engine as i32);
+    }
+
+    // Unspecified and unknown engine values are rejected on SetBrowserEngineAction.
+    for bad_engine in [BrowserEngine::Unspecified as i32, 99, -1] {
+        let bad = board_action_input(BoardActionKind::SetBrowserEngine(SetBrowserEngineAction {
+            panel_id: "br-1".into(),
+            engine: bad_engine,
+        }));
+        let err = roundtrip(EnvelopePayload::ClientInput(bad)).expect_err("invalid engine");
+        assert!(matches!(
+            err,
+            WireCodecError::Validation(ProtocolValidationError::InvalidPayload(
+                "board_action.set_browser_engine.engine"
+            ))
+        ));
+    }
+
+    // Invalid panel_id values are rejected on SetBrowserEngineAction.
+    for bad_panel in ["", "-bad", "has space"] {
+        let bad = board_action_input(BoardActionKind::SetBrowserEngine(SetBrowserEngineAction {
+            panel_id: bad_panel.into(),
+            engine: BrowserEngine::Chromium as i32,
+        }));
+        let err = roundtrip(EnvelopePayload::ClientInput(bad)).expect_err("invalid panel_id");
+        assert!(matches!(
+            err,
+            WireCodecError::Validation(ProtocolValidationError::InvalidId(
+                "board_action.set_browser_engine.panel_id"
+            ))
+        ));
+    }
 }

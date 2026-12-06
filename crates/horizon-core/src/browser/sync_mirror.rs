@@ -4,11 +4,42 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use browserctl_core::{BackendCapabilities, BrowserCommand, BrowserEventWaker};
-use horizon_sync_protocol::{BrowserHostRef, BrowserPanelMeta, DeviceRole};
+use browserctl_core::{BackendAvailability, BackendCapabilities, BackendKind, BrowserCommand, BrowserEventWaker};
+use horizon_sync_protocol::{BrowserEngine, BrowserHostRef, BrowserPanelMeta, DeviceRole};
 
 use super::{BrowserDrainOutput, BrowserPanelState, BrowserStatus};
 use crate::sync::{SyncBrowserHandle, SyncBrowserMirrorHandle, browser_action_to_commands};
+
+/// Map a local [`BackendKind`] to the Sync v2 [`BrowserEngine`] wire enum.
+#[must_use]
+pub const fn sync_browser_engine_from_backend(backend: BackendKind) -> BrowserEngine {
+    match backend {
+        BackendKind::ChromiumCdp => BrowserEngine::Chromium,
+        BackendKind::FirefoxBidi => BrowserEngine::Firefox,
+        BackendKind::SafariWebDriver => BrowserEngine::Unspecified,
+    }
+}
+
+/// Map a Sync v2 [`BrowserEngine`] wire value to a local [`BackendKind`].
+#[must_use]
+pub fn backend_from_sync_browser_engine(raw: i32) -> Option<BackendKind> {
+    match BrowserEngine::try_from(raw) {
+        Ok(BrowserEngine::Chromium) => Some(BackendKind::ChromiumCdp),
+        Ok(BrowserEngine::Firefox) => Some(BackendKind::FirefoxBidi),
+        Ok(BrowserEngine::Unspecified) | Err(_) => None,
+    }
+}
+
+/// Return the Sync v2 [`BrowserEngine`] wire values whose backend availability check
+/// passes on this home, reusing [`BackendKind::availability`].
+#[must_use]
+pub fn available_sync_browser_engines() -> Vec<i32> {
+    [BackendKind::ChromiumCdp, BackendKind::FirefoxBidi]
+        .into_iter()
+        .filter(|backend| matches!(backend.availability(), BackendAvailability::Available))
+        .map(|backend| sync_browser_engine_from_backend(backend) as i32)
+        .collect()
+}
 
 pub(super) struct SyncPublisherBridge {
     live: Arc<AtomicBool>,
@@ -78,6 +109,13 @@ impl BrowserPanelState {
     /// Build a compact [`BrowserPanelMeta`] snapshot for `NodePublish`.
     #[must_use]
     pub fn sync_browser_meta(&self) -> BrowserPanelMeta {
+        self.sync_browser_meta_with_available(&available_sync_browser_engines())
+    }
+
+    /// Build a compact [`BrowserPanelMeta`] snapshot for `NodePublish` using a
+    /// precomputed list of available engines to avoid repeated availability checks.
+    #[must_use]
+    pub fn sync_browser_meta_with_available(&self, available_engines: &[i32]) -> BrowserPanelMeta {
         let (viewport_width, viewport_height) = self.frame_slot.latest().map_or((0, 0), |f| (f.width, f.height));
         BrowserPanelMeta {
             url: self.display_url().to_string(),
@@ -88,6 +126,8 @@ impl BrowserPanelState {
             can_go_back: false,
             can_go_forward: false,
             browser_host_ref: self.remote_host_ref(),
+            engine: sync_browser_engine_from_backend(self.backend()) as i32,
+            available_engines: available_engines.to_vec(),
         }
     }
 
@@ -190,5 +230,8 @@ impl BrowserPanelState {
         }
         self.title.clone_from(&meta.page_title);
         self.loading = meta.loading;
+        if let Some(backend) = backend_from_sync_browser_engine(meta.engine) {
+            self.config.backend = backend;
+        }
     }
 }

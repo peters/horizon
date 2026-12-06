@@ -294,6 +294,8 @@ fn synced_browser_panel_reconciles_watches_by_visibility_and_falls_back_on_unmat
             profile: "work".into(),
             page_id: "page-9".into(),
         }),
+        engine: 0,
+        available_engines: Vec::new(),
     });
     let sum = SyncBoardSummary {
         store_id: "s1".into(),
@@ -365,6 +367,8 @@ fn matching_browser_host_ref_stays_on_sync_mirror_without_colliding_on_panel_act
                 profile: "work".into(),
                 page_id: "page-1".into(),
             }),
+            engine: 0,
+            available_engines: Vec::new(),
         });
         SyncBoardSummary {
             store_id: "s1".into(),

@@ -114,6 +114,7 @@ impl HorizonApp {
                 SyncInputOutcome::Refused,
                 "a model change runs from the home action queue".into(),
             ),
+            SyncBoardActionKind::SetBrowserEngine(a) => self.exec_set_browser_engine(&a),
         }
     }
 

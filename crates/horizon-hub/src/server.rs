@@ -7,7 +7,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    BrowserWatchDemand, DeviceRole, DeviceWatchDemand, EnvelopePayload, InputStatus, LineLogBatch,
+    BoardAction, BoardActionKind, BrowserEngine, BrowserWatchDemand, CAPABILITY_BROWSER_ENGINE_V1, ClientInput,
+    ClientInputPayload, DeviceRole, DeviceWatchDemand, EnvelopePayload, InputOutcome, InputStatus, LineLogBatch,
     MAX_SUBSCRIBED_PANELS, MAX_SYNC_TOTAL_PANELS, PanelSyncCursor, PanelSyncRequest, ScreenSnapshot, SetSubscription,
 };
 
@@ -30,6 +31,7 @@ const MAX_STAGED_BATCHES: usize = 64;
 const MAX_TRACKED_CURSORS: usize = MAX_SYNC_TOTAL_PANELS + MAX_SUBSCRIBED_PANELS;
 const ACCEPT_RETRY_BACKOFF: Duration = Duration::from_millis(50);
 const WAKE_TOKEN: mio::Token = mio::Token(usize::MAX);
+const UNSUPPORTED_BROWSER_ENGINE_DETAIL: &str = "home does not support browser engine choice";
 
 pub(crate) struct HubState {
     pub(crate) store: HubStore,
@@ -698,17 +700,49 @@ fn upsert_bounded_cursors(
     }
 }
 
+fn requires_browser_engine_capability(inp: &ClientInput) -> bool {
+    match inp.payload.as_ref() {
+        Some(ClientInputPayload::BoardAction(BoardAction {
+            action: Some(BoardActionKind::CreatePanel(action)),
+        })) => action.browser_engine != BrowserEngine::Unspecified as i32,
+        Some(ClientInputPayload::BoardAction(BoardAction {
+            action: Some(BoardActionKind::SetBrowserEngine(_)),
+        })) => true,
+        _ => false,
+    }
+}
+
 pub(crate) fn dispatch_pending_inputs_to_node(st: &mut HubState, node_id: &str, now_ms: u64) {
     let _ = flush_and_distribute(st, now_ms);
     let Some(&cid) = st.active_node_conn.get(node_id) else {
         return;
     };
+    let Some(supports_browser_engine) = st
+        .sessions
+        .get(&cid)
+        .map(|slot| slot.capabilities.contains(CAPABILITY_BROWSER_ENGINE_V1))
+    else {
+        return;
+    };
     let Ok(pending) = st.store.pending_inputs_for_node(node_id, now_ms) else {
         return;
     };
-    let Some(slot) = st.sessions.get_mut(&cid) else { return };
     for inp in pending {
-        if slot.dispatched_inputs.insert((inp.device_id.clone(), inp.input_seq)) {
+        if !supports_browser_engine && requires_browser_engine_capability(&inp) {
+            let status = InputStatus {
+                device_id: inp.device_id,
+                input_seq: inp.input_seq,
+                outcome: InputOutcome::Refused as i32,
+                detail: UNSUPPORTED_BROWSER_ENGINE_DETAIL.into(),
+            };
+            if let Ok(Some(recorded)) = st.store.record_input_status(node_id, &status) {
+                offer_status_to_device(st, &recorded);
+            }
+            continue;
+        }
+        if let Some(slot) = st.sessions.get_mut(&cid)
+            && slot.dispatched_inputs.insert((inp.device_id.clone(), inp.input_seq))
+        {
             slot.push_control(EnvelopePayload::ClientInput(inp));
         }
     }

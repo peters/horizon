@@ -35,6 +35,29 @@ pub(super) fn has_shared_members(config: &BrowserConfig, group: &Arc<ProfileSess
         .is_some_and(|entry| entry.ever_shared && Weak::ptr_eq(&entry.session, &Arc::downgrade(group)))
 }
 
+impl BrowserPanelState {
+    /// Whether this panel shares a persistent browser profile with another panel,
+    /// preventing independent backend switching.
+    #[must_use]
+    pub fn is_shared_session(&self) -> bool {
+        self.shared_session.as_ref().is_some_and(|session| {
+            has_shared_members(&self.config, session) || session.profile_id() != self.panel_local_id
+        })
+    }
+
+    /// Driver-less shared-session browser panel for tests that exercise
+    /// shared-session guards without spawning a browser process.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn inert_shared_session(panel_local_id: &str, shared_profile_id: &str) -> Self {
+        let mut state = Self::inert();
+        state.panel_local_id = panel_local_id.to_string();
+        state.status = BrowserStatus::Ready;
+        state.shared_session = Some(Arc::new(new_group(state.config.backend, shared_profile_id)));
+        state
+    }
+}
+
 pub(super) fn acquire(
     config: &BrowserConfig,
     profile_id: &str,

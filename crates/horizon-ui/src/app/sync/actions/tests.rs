@@ -20,6 +20,7 @@ use horizon_core::{
 use super::fit_lease::{FIT_LEASE_RENEW_INTERVAL, FIT_LEASE_TTL};
 use crate::app::test_support::test_app;
 
+mod browser_engine;
 mod machine_activity;
 mod model_switch;
 mod panel_width;
@@ -399,6 +400,7 @@ fn home_executes_panel_board_actions() {
                 name: "RemoteShell".into(),
                 cwd: String::new(),
                 command: String::new(),
+                browser_engine: 0,
             })),
         },
     );
@@ -701,6 +703,7 @@ fn create_panel_matches_home_preset_by_exact_name_and_kind_without_leaking_args_
             name: "prod-box".into(),
             cwd: String::new(),
             command: String::new(),
+            browser_engine: 0,
         })
         .expect("prod-box preset");
     assert_eq!(
@@ -719,6 +722,7 @@ fn create_panel_matches_home_preset_by_exact_name_and_kind_without_leaking_args_
                 name: "staging-box".into(),
                 cwd: String::new(),
                 command: String::new(),
+                browser_engine: 0,
             })),
         },
     );
@@ -733,6 +737,7 @@ fn create_panel_matches_home_preset_by_exact_name_and_kind_without_leaking_args_
             name: "Claude Auto".into(),
             cwd: String::new(),
             command: String::new(),
+            browser_engine: 0,
         })
         .expect("exact claude");
     assert_eq!(exact_claude.args, vec!["--permission-mode", "auto"]);
@@ -744,6 +749,7 @@ fn create_panel_matches_home_preset_by_exact_name_and_kind_without_leaking_args_
             name: "Claude Safe".into(),
             cwd: String::new(),
             command: String::new(),
+            browser_engine: 0,
         })
         .expect("other claude");
     assert!(other_name.args.is_empty());
@@ -755,6 +761,7 @@ fn create_panel_matches_home_preset_by_exact_name_and_kind_without_leaking_args_
             name: "Claude Auto".into(),
             cwd: String::new(),
             command: "my-claude".into(),
+            browser_engine: 0,
         })
         .expect("custom cmd");
     assert!(custom_cmd.args.is_empty());

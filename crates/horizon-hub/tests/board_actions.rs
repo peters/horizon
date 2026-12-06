@@ -3,10 +3,10 @@ use std::time::{Duration, Instant};
 
 use horizon_hub::{HubConfig, build_bearer_ws_request, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
-    Attention, BoardAction, BoardActionKind, CAPABILITY_BOARD_ACTIONS_V1, ClientInput, ClientInputPayload,
-    CreatePanelAction, DeviceRole, EnvelopePayload, Hello, InputOutcome, InputStatus, MachineSessionSummary,
-    MachineSummary, NodePublish, OpenMachinePanelAction, PROTOCOL_VERSION, PanelKind, SyncEnvelope, WorkspaceSummary,
-    decode_and_sanitize_envelope, encode_envelope,
+    Attention, BoardAction, BoardActionKind, BrowserEngine, CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1,
+    ClientInput, ClientInputPayload, CreatePanelAction, DeviceRole, EnvelopePayload, Hello, InputOutcome, InputStatus,
+    MachineSessionSummary, MachineSummary, NodePublish, OpenMachinePanelAction, PROTOCOL_VERSION, PanelKind, Pong,
+    SetBrowserEngineAction, SyncEnvelope, WorkspaceSummary, decode_and_sanitize_envelope, encode_envelope,
 };
 use tempfile::TempDir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
@@ -34,8 +34,19 @@ fn recv_matching<T>(ws: &mut ClientWs, mut pred: impl FnMut(EnvelopePayload) -> 
         match ws.read() {
             Ok(Message::Binary(b)) => {
                 let env = decode_and_sanitize_envelope(&b).expect("decode");
-                if let Some(val) = env.payload.and_then(&mut pred) {
-                    return val;
+                if let Some(payload) = env.payload {
+                    if let EnvelopePayload::Ping(ping) = &payload {
+                        send_payload(
+                            ws,
+                            EnvelopePayload::Pong(Pong {
+                                seq: ping.seq,
+                                sent_at_ms: ping.sent_at_ms,
+                            }),
+                        );
+                    }
+                    if let Some(val) = pred(payload) {
+                        return val;
+                    }
                 }
             }
             Ok(_) | Err(tungstenite::Error::Io(_)) => {}
@@ -45,7 +56,13 @@ fn recv_matching<T>(ws: &mut ClientWs, mut pred: impl FnMut(EnvelopePayload) -> 
     panic!("timed out waiting for expected frame");
 }
 
-fn send_hello(ws: &mut ClientWs, device_id: &str, node_id: &str, role: DeviceRole) {
+fn send_hello_with_caps(
+    ws: &mut ClientWs,
+    device_id: &str,
+    node_id: &str,
+    role: DeviceRole,
+    capabilities: Vec<String>,
+) {
     send_payload(
         ws,
         EnvelopePayload::Hello(Hello {
@@ -55,7 +72,7 @@ fn send_hello(ws: &mut ClientWs, device_id: &str, node_id: &str, role: DeviceRol
             display_name: device_id.into(),
             color_idx: 0,
             role: role as i32,
-            capabilities: vec![CAPABILITY_BOARD_ACTIONS_V1.into()],
+            capabilities,
             known_store_id: String::new(),
         }),
     );
@@ -64,6 +81,11 @@ fn send_hello(ws: &mut ClientWs, device_id: &str, node_id: &str, role: DeviceRol
         _ => None,
     });
     assert!(caps.iter().any(|c| c == CAPABILITY_BOARD_ACTIONS_V1));
+    assert!(caps.iter().any(|c| c == CAPABILITY_BROWSER_ENGINE_V1));
+}
+
+fn send_hello(ws: &mut ClientWs, device_id: &str, node_id: &str, role: DeviceRole) {
+    send_hello_with_caps(ws, device_id, node_id, role, vec![CAPABILITY_BOARD_ACTIONS_V1.into()]);
 }
 
 fn send_board_action(ws: &mut ClientWs, device_id: &str, input_seq: u64, action: BoardActionKind) {
@@ -171,6 +193,7 @@ fn hub_stores_node_machines_and_routes_board_actions_with_role_enforcement() {
             name: "Shell".into(),
             cwd: String::new(),
             command: String::new(),
+            browser_engine: 0,
         }),
     );
     let denied = recv_matching(&mut ws_view, |p| match p {
@@ -325,4 +348,189 @@ fn hub_relays_machine_activity_timestamps_and_clamps_future_values() {
     });
     assert_eq!(updated.machines[0].started_at_ms, started);
     assert_eq!(updated.machines[0].last_agent_activity_ms, newer_activity);
+}
+
+fn create_browser_panel_action(browser_engine: BrowserEngine) -> BoardActionKind {
+    BoardActionKind::CreatePanel(CreatePanelAction {
+        workspace_id: "ws-1".into(),
+        kind: PanelKind::Browser as i32,
+        name: "Browser".into(),
+        cwd: String::new(),
+        command: String::new(),
+        browser_engine: browser_engine as i32,
+    })
+}
+
+fn set_browser_engine_action(panel_id: &str, engine: BrowserEngine) -> BoardActionKind {
+    BoardActionKind::SetBrowserEngine(SetBrowserEngineAction {
+        panel_id: panel_id.into(),
+        engine: engine as i32,
+    })
+}
+
+fn assert_refused_unsupported_engine(ws_away: &mut ClientWs, input_seq: u64) {
+    let status = recv_matching(ws_away, |p| match p {
+        EnvelopePayload::InputStatus(s) if s.input_seq == input_seq => Some(s),
+        _ => None,
+    });
+    assert_eq!(status.outcome, InputOutcome::Refused as i32);
+    assert_eq!(status.detail, "home does not support browser engine choice");
+}
+
+fn recv_forwarded_input(ws_home: &mut ClientWs) -> ClientInput {
+    recv_matching(ws_home, |p| match p {
+        EnvelopePayload::ClientInput(inp) => Some(inp),
+        _ => None,
+    })
+}
+
+fn start_hub_with_home_and_away() -> (TempDir, horizon_hub::HubHandle, String, String) {
+    let tmp = TempDir::new().expect("tmp");
+    let mut cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), tmp.path().join("hub.sqlite"));
+    cfg.flush_interval = Duration::from_millis(25);
+    let hub = start_hub(&cfg).expect("start hub");
+    let now = unix_now_ms();
+    let node_tok = hub
+        .with_store(|s| s.issue_device("dev-home", "Home", DeviceRole::Full, "node-home", now))
+        .expect("issue node")
+        .bearer_token
+        .to_string();
+    let away_tok = hub
+        .with_store(|s| s.issue_device("dev-away", "Away", DeviceRole::Full, "", now))
+        .expect("issue away")
+        .bearer_token
+        .to_string();
+    (tmp, hub, node_tok, away_tok)
+}
+
+#[test]
+fn sync_hub_refuses_browser_engine_choice_when_node_lacks_capability() {
+    let (_tmp, hub, node_tok, away_tok) = start_hub_with_home_and_away();
+    let mut ws_away = connect_ws(hub.local_addr(), &away_tok);
+    send_hello(&mut ws_away, "dev-away", "", DeviceRole::Full);
+
+    // Queue actions while the home node is offline: CreatePanel with an explicit engine,
+    // SetBrowserEngine, and CreatePanel with Unspecified.
+    send_board_action(
+        &mut ws_away,
+        "dev-away",
+        1,
+        create_browser_panel_action(BrowserEngine::Firefox),
+    );
+    send_board_action(
+        &mut ws_away,
+        "dev-away",
+        2,
+        set_browser_engine_action("panel-1", BrowserEngine::Chromium),
+    );
+    send_board_action(
+        &mut ws_away,
+        "dev-away",
+        3,
+        create_browser_panel_action(BrowserEngine::Unspecified),
+    );
+
+    // Home node connects without CAPABILITY_BROWSER_ENGINE_V1.
+    let mut ws_home = connect_ws(hub.local_addr(), &node_tok);
+    send_hello_with_caps(
+        &mut ws_home,
+        "dev-home",
+        "node-home",
+        DeviceRole::Full,
+        vec![CAPABILITY_BOARD_ACTIONS_V1.into()],
+    );
+
+    assert_refused_unsupported_engine(&mut ws_away, 1);
+    assert_refused_unsupported_engine(&mut ws_away, 2);
+
+    // The node without the capability must not receive seq 1 or 2; the first forwarded input is seq 3.
+    let first = recv_forwarded_input(&mut ws_home);
+    assert_eq!(first.input_seq, 3);
+    assert!(matches!(
+        first.payload,
+        Some(ClientInputPayload::BoardAction(BoardAction {
+            action: Some(BoardActionKind::CreatePanel(ref a))
+        })) if a.browser_engine == BrowserEngine::Unspecified as i32
+    ));
+
+    // Refusal also applies while the node is already connected without the capability.
+    send_board_action(
+        &mut ws_away,
+        "dev-away",
+        4,
+        create_browser_panel_action(BrowserEngine::Chromium),
+    );
+    send_board_action(
+        &mut ws_away,
+        "dev-away",
+        5,
+        create_browser_panel_action(BrowserEngine::Unspecified),
+    );
+    assert_refused_unsupported_engine(&mut ws_away, 4);
+    assert_eq!(recv_forwarded_input(&mut ws_home).input_seq, 5);
+}
+
+#[test]
+fn sync_hub_forwards_browser_engine_actions_when_node_advertises_capability() {
+    let (_tmp, hub, node_tok, away_tok) = start_hub_with_home_and_away();
+    let mut ws_away = connect_ws(hub.local_addr(), &away_tok);
+    send_hello(&mut ws_away, "dev-away", "", DeviceRole::Full);
+
+    // Connect first without the capability to refuse seq 1, then reconnect with the capability
+    // to confirm refused inputs are not re-dispatched and new browser-engine actions are forwarded.
+    let mut ws_home_old = connect_ws(hub.local_addr(), &node_tok);
+    send_hello_with_caps(
+        &mut ws_home_old,
+        "dev-home",
+        "node-home",
+        DeviceRole::Full,
+        vec![CAPABILITY_BOARD_ACTIONS_V1.into()],
+    );
+    send_board_action(
+        &mut ws_away,
+        "dev-away",
+        1,
+        create_browser_panel_action(BrowserEngine::Firefox),
+    );
+    assert_refused_unsupported_engine(&mut ws_away, 1);
+
+    let mut ws_home_new = connect_ws(hub.local_addr(), &node_tok);
+    send_hello_with_caps(
+        &mut ws_home_new,
+        "dev-home",
+        "node-home",
+        DeviceRole::Full,
+        vec![CAPABILITY_BOARD_ACTIONS_V1.into(), CAPABILITY_BROWSER_ENGINE_V1.into()],
+    );
+
+    send_board_action(
+        &mut ws_away,
+        "dev-away",
+        2,
+        create_browser_panel_action(BrowserEngine::Firefox),
+    );
+    send_board_action(
+        &mut ws_away,
+        "dev-away",
+        3,
+        set_browser_engine_action("panel-1", BrowserEngine::Chromium),
+    );
+
+    let forwarded_create = recv_forwarded_input(&mut ws_home_new);
+    assert_eq!(forwarded_create.input_seq, 2);
+    assert!(matches!(
+        forwarded_create.payload,
+        Some(ClientInputPayload::BoardAction(BoardAction {
+            action: Some(BoardActionKind::CreatePanel(ref a))
+        })) if a.browser_engine == BrowserEngine::Firefox as i32
+    ));
+
+    let forwarded_switch = recv_forwarded_input(&mut ws_home_new);
+    assert_eq!(forwarded_switch.input_seq, 3);
+    assert!(matches!(
+        forwarded_switch.payload,
+        Some(ClientInputPayload::BoardAction(BoardAction {
+            action: Some(BoardActionKind::SetBrowserEngine(ref a))
+        })) if a.panel_id == "panel-1" && a.engine == BrowserEngine::Chromium as i32
+    ));
 }
