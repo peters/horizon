@@ -341,6 +341,7 @@ Switching homes or restarting Horizon starts a new history.
 | `HORIZON_HOME <path> is open to other users; make it private with chmod 700` | Group or other users can open the Horizon folder (older installations used mode `775`, and a copy keeps the mode) | Run `chmod 700` on that folder. |
 | Existing separate `horizon-hub` setup | Pre-existing `sync.hub_url` stays active on upgrade | Manage it under **Device Sync → Advanced setup** without resetting its tokens. |
 | `sync input outbox is full` | The away device has 64 inputs without a final result. | Reconnect to the same home to recover retained results. If an old input shows an unknown outcome, check the home terminal before repeating it. |
+| Ctrl+Enter or Shift+Enter in an agent on a home panel works as Enter from an away device | The home, the away device or a separate `horizon-hub` is older than `SYNC-73`, so the mirror does not get the keyboard modes of the home program | Update Horizon on the home and on each away device, and update a separate `horizon-hub` if one is used. An older home sends no modes, an older hub drops them, and an older away device ignores them. |
 
 ## Safety and limits
 

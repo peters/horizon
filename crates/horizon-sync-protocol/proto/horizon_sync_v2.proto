@@ -325,6 +325,10 @@ message ScreenSnapshot {
   uint32 cursor_col = 10;
   bool cursor_visible = 11;
   repeated string lines = 12;
+  // Keyboard and paste modes that the home program set, so a viewer encodes keys as the home terminal does.
+  // Bit 0: application cursor keys. Bit 1: application keypad. Bit 2: bracketed paste.
+  // Bits 3-7: Kitty keyboard protocol flags 1, 2, 4, 8 and 16. Other bits are reserved and cleared.
+  uint32 input_modes = 13;
 }
 
 // On-demand request to page older immutable scrollback before `end_line_no_exclusive`.

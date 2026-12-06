@@ -1,6 +1,7 @@
 mod ansi_export;
 mod content;
 mod events;
+mod input_modes;
 mod lifecycle;
 mod mirror;
 mod replay;

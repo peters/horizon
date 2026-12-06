@@ -63,6 +63,7 @@ fn terminal_with_lines(lines: Vec<String>) -> Terminal {
         cursor_col: 0,
         cursor_visible: true,
         lines,
+        input_modes: 0,
     });
     assert!(mirror_h.apply_mirror_state(&mirror_state));
     term
