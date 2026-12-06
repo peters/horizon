@@ -3,6 +3,7 @@ mod ime;
 mod input;
 mod layout;
 mod render;
+mod resize_budget;
 mod scrollbar;
 
 use egui::{Context, FontId, Vec2};
@@ -18,6 +19,7 @@ use self::layout::{
 };
 pub(crate) use self::render::TerminalGridCache;
 use self::render::{render_cursor, render_grid};
+use self::resize_budget::resize_within_frame_budget;
 use self::scrollbar::render_scrollbar;
 use super::primary_selection::PrimarySelection;
 
@@ -205,8 +207,18 @@ impl<'a> TerminalView<'a> {
 
         let metrics = grid_metrics(ctx);
         let viewport = terminal_viewport_size(available, metrics.char_width, metrics.line_height);
-        self.panel
-            .resize(viewport.rows, viewport.cols, viewport.cell_width, viewport.cell_height);
+        let current = self.panel.terminal().map(|t| (t.rows(), t.cols()));
+        let grid_changes = current.is_some_and(|grid| grid != (viewport.rows, viewport.cols));
+        if !grid_changes {
+            self.panel
+                .resize(viewport.rows, viewport.cols, viewport.cell_width, viewport.cell_height);
+        } else if !resize_within_frame_budget(ctx, || {
+            self.panel
+                .resize(viewport.rows, viewport.cols, viewport.cell_width, viewport.cell_height);
+        }) && let Some((rows, cols)) = current
+        {
+            return (mirror_grid_metrics(ctx, available, rows, cols), rows, cols);
+        }
         (metrics, viewport.rows, viewport.cols)
     }
 }

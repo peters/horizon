@@ -33,6 +33,7 @@ documents that are not yet STE.
 | [browser-recording](procedures/browser-recording.md) | Browser panel video and toolbar icons | none |
 | [browser-site-checks](procedures/browser-site-checks.md) | Browser key presses and page zoom for keyboard and reflow checks | none |
 | [cast-window-button](procedures/cast-window-button.md) | The whole-window Cast button in the root toolbar | none |
+| [layout-switch-frame-budget](procedures/layout-switch-frame-budget.md) | Terminal resize budget for each frame during a layout switch with full scrollback | none |
 | [remote-ios-click](procedures/remote-ios-click.md) | Trusted clicks and field entry on physical iOS browsers | paid device |
 | [desktop-notifications](procedures/desktop-notifications.md) | Desktop notifications for unfocused agent transitions and Settings controls | none |
 | [device-panel-interact](procedures/device-panel-interact.md) | Device panel Interact toggle and keyboard/pointer isolation | none |
