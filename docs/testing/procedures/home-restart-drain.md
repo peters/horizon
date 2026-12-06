@@ -30,8 +30,10 @@ Prove these results:
 
 - Candidate: a build that has `crates/horizon-core/src/restart_drain.rs`.
 - Platforms: Linux (a rented pod) and macOS (the macOS smoke computer).
-- Codex panels have no Horizon hook and do not get the notice. DRAIN-04 can
-  use a Codex panel, because the drain reads the state of each agent panel.
+- Claude Code, Pi and Codex panels get the notice. The
+  [restart notice procedure](restart-notice-hook.md) tests each of them.
+  DRAIN-04 can use any agent panel, because the drain reads the state of each
+  agent panel.
 - This procedure does not test a desktop window that is a home. Such a window
   has no control socket.
 
@@ -251,8 +253,8 @@ Prove these results:
    horizon home restart --drain 3m --reason "wake test"
    ```
 
-   Result: A Claude Code agent gets the notice and ends its step. A Codex
-   agent ends its task. Five seconds after the turn ends, the home restarts.
+   Result: The agent gets the notice and ends its step. Five seconds after
+   the turn ends, the home restarts.
 
 5. Look at the agent panel from an away device, or read the transcript of the
    session.
