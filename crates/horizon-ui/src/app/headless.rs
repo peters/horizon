@@ -1298,39 +1298,59 @@ mod tests {
         runner.shutdown();
     }
 
-    #[test]
-    fn restart_wake_types_the_prompt_only_into_a_kept_agent_that_is_ready() {
-        use horizon_core::restart_drain::WakeList;
+    fn panel_screen(runner: &HeadlessHomeRunner, local_id: &str) -> String {
+        runner
+            .app()
+            .board
+            .panels
+            .iter()
+            .find(|panel| panel.local_id == local_id)
+            .and_then(Panel::terminal)
+            .map(|term| term.last_lines_text(10))
+            .unwrap_or_default()
+    }
 
-        let temp = tempfile::Builder::new()
-            .prefix("hz-wake")
-            .tempdir_in("/tmp")
-            .expect("short tempdir for holder sockets");
-        let (home, store, config_path) = private_home(&temp);
-        let (ready, busy, late) = ("kept-ready", "kept-busy", "kept-late");
+    fn panel_kept(runner: &HeadlessHomeRunner, local_id: &str) -> bool {
+        runner
+            .app()
+            .board
+            .panels
+            .iter()
+            .find(|panel| panel.local_id == local_id && !panel.is_starting())
+            .and_then(Panel::terminal)
+            .is_some_and(horizon_core::Terminal::kept_through_restart)
+    }
+
+    /// A headless home whose saved Claude panels `local_ids` attach to programs
+    /// that held through an earlier restart.
+    fn kept_agent_home(temp: &tempfile::TempDir, local_ids: &[&str]) -> (HorizonHome, HeadlessHomeRunner) {
+        let (home, store, config_path) = private_home(temp);
         let mut config = Config::default();
         config.features.keep_agents_through_restart = true;
-        let kept_panel = |local_id: &str| PanelState {
-            local_id: local_id.to_owned(),
-            name: local_id.to_owned(),
-            kind: PanelKind::Claude,
-            command: Some("/bin/sh".to_owned()),
-            args: vec!["-c".to_owned(), "printf 'headless-kept\\n'; exec cat".to_owned()],
-            cwd: Some("/tmp".to_owned()),
-            resume: PanelResume::Fresh,
-            ..PanelState::default()
-        };
+        let panels = local_ids
+            .iter()
+            .map(|local_id| PanelState {
+                local_id: (*local_id).to_owned(),
+                name: (*local_id).to_owned(),
+                kind: PanelKind::Claude,
+                command: Some("/bin/sh".to_owned()),
+                args: vec!["-c".to_owned(), "printf 'headless-kept\\n'; exec cat".to_owned()],
+                cwd: Some("/tmp".to_owned()),
+                resume: PanelResume::Fresh,
+                ..PanelState::default()
+            })
+            .collect();
         let initial = RuntimeState {
             workspaces: vec![WorkspaceState {
                 local_id: "ws-kept".to_owned(),
                 name: "Kept".to_owned(),
-                panels: vec![kept_panel(ready), kept_panel(busy), kept_panel(late)],
+                panels,
                 ..WorkspaceState::default()
             }],
             ..RuntimeState::default()
         };
         let _session = store.create_session_from_runtime(initial).expect("create session");
-        for local_id in [ready, busy, late] {
+        for local_id in local_ids {
             start_test_held_agent(&home, local_id);
         }
         let mut runner = bootstrap_held_headless_home(
@@ -1339,45 +1359,30 @@ mod tests {
             store,
             temp.path().join("manifest"),
             temp.path().join("agent-stores"),
-            busy,
+            local_ids[0],
         );
-        let kept = |runner: &HeadlessHomeRunner, local_id: &str| {
-            runner
-                .app()
-                .board
-                .panels
-                .iter()
-                .find(|panel| panel.local_id == local_id && !panel.is_starting())
-                .and_then(Panel::terminal)
-                .is_some_and(horizon_core::Terminal::kept_through_restart)
-        };
         wait_until(Duration::from_secs(10), "the kept panels did not attach again", || {
             let _ = runner.step_tick();
-            kept(&runner, ready) && kept(&runner, busy) && kept(&runner, late)
+            local_ids.iter().all(|local_id| panel_kept(&runner, local_id))
         });
-        // A program that the restart ended starts again with no holder to attach to.
-        runner.app_mut().template_config.features.keep_agents_through_restart = false;
-        let relaunched = spawn_standin_claude_panel(&mut runner, temp.path());
-        assert!(!kept(&runner, &relaunched), "a new start is not a kept program");
+        (home, runner)
+    }
 
+    /// Applies the Claude hook `events` of each panel to the work ledger.
+    fn report_turns(home: &HorizonHome, dir: &Path, turns: &[(&str, &[&str])]) {
         let work_store = WorkStore::new(home.root());
-        let transcript = temp.path().join("transcript.jsonl");
+        let transcript = dir.join("transcript.jsonl");
         std::fs::write(&transcript, "{}\n").expect("write transcript");
         let base_ms = horizon_core::current_unix_millis();
-        for (panel, events) in [
-            (ready, &["SessionStart", "UserPromptSubmit", "Stop"][..]),
-            (busy, &["SessionStart", "UserPromptSubmit"][..]),
-            (late, &["SessionStart", "UserPromptSubmit", "Stop"][..]),
-            (relaunched.as_str(), &["SessionStart", "UserPromptSubmit", "Stop"][..]),
-        ] {
+        for (panel, events) in turns {
             let session = format!("sess-{panel}");
             work_store
-                .register_owner(panel, PanelKind::Claude, "owner-tok", Some(&session), temp.path())
+                .register_owner(panel, PanelKind::Claude, "owner-tok", Some(&session), dir)
                 .expect("register work owner");
-            for (offset, event) in (1..).zip(events) {
+            for (offset, event) in (1..).zip(events.iter()) {
                 let hook: HookInput = serde_json::from_value(serde_json::json!({
                     "session_id": session, "prompt_id": "prompt-1", "hook_event_name": event,
-                    "source": "startup", "cwd": temp.path(), "transcript_path": transcript,
+                    "source": "startup", "cwd": dir, "transcript_path": transcript,
                 }))
                 .expect("valid hook");
                 work_store
@@ -1385,6 +1390,34 @@ mod tests {
                     .expect("apply hook");
             }
         }
+    }
+
+    #[test]
+    fn restart_wake_types_the_prompt_only_into_a_kept_agent_that_is_ready() {
+        use horizon_core::restart_drain::WakeList;
+
+        let temp = tempfile::Builder::new()
+            .prefix("hz-wake")
+            .tempdir_in("/tmp")
+            .expect("short tempdir for holder sockets");
+        let (ready, busy, late) = ("kept-ready", "kept-busy", "kept-late");
+        let (home, mut runner) = kept_agent_home(&temp, &[ready, busy, late]);
+        // A program that the restart ended starts again with no holder to attach to.
+        runner.app_mut().template_config.features.keep_agents_through_restart = false;
+        let relaunched = spawn_standin_claude_panel(&mut runner, temp.path());
+        assert!(!panel_kept(&runner, &relaunched), "a new start is not a kept program");
+
+        let ended: &[&str] = &["SessionStart", "UserPromptSubmit", "Stop"];
+        report_turns(
+            &home,
+            temp.path(),
+            &[
+                (ready, ended),
+                (busy, &["SessionStart", "UserPromptSubmit"]),
+                (late, ended),
+                (relaunched.as_str(), ended),
+            ],
+        );
         wait_until(
             Duration::from_secs(5),
             "the ledgers did not reach the attention board",
@@ -1392,9 +1425,9 @@ mod tests {
                 let _ = runner.step_tick();
                 let states = runner.app().attention.board();
                 runner.app().panel_attention(busy) == Attention::Working
-                    && states.from_ledger(ready)
-                    && states.from_ledger(late)
-                    && states.from_ledger(&relaunched)
+                    && [ready, late, relaunched.as_str()]
+                        .iter()
+                        .all(|panel| states.from_ledger(panel))
             },
         );
 
@@ -1411,23 +1444,12 @@ mod tests {
             ],
             still_working: vec![late.to_owned()],
         }));
-        let screen = |runner: &HeadlessHomeRunner, local_id: &str| {
-            runner
-                .app()
-                .board
-                .panels
-                .iter()
-                .find(|panel| panel.local_id == local_id)
-                .and_then(Panel::terminal)
-                .map(|term| term.last_lines_text(10))
-                .unwrap_or_default()
-        };
         wait_until(
             Duration::from_secs(5),
             "the kept ready agent did not get the wake prompt",
             || {
                 let _ = runner.step_tick();
-                screen(&runner, ready).contains("Horizon restarted.")
+                panel_screen(&runner, ready).contains("Horizon restarted.")
             },
         );
         wait_until(
@@ -1442,27 +1464,28 @@ mod tests {
                 })
             },
         );
-        assert!(
-            !screen(&runner, busy).contains("Horizon restarted."),
-            "a kept agent that still works gets no wake prompt"
-        );
-        assert!(
-            !screen(&runner, late).contains("Horizon restarted."),
-            "a kept agent that still worked at the deadline gets no wake prompt"
-        );
-        assert!(
-            !screen(&runner, &relaunched).contains("Horizon restarted."),
-            "a program that Horizon started again gets no typed wake prompt"
-        );
-        for local_id in [ready, busy, late] {
-            let panel_id = runner
-                .app()
-                .board
-                .panels
-                .iter()
-                .find(|panel| panel.local_id == local_id)
-                .map(|panel| panel.id)
-                .expect("kept panel");
+        for (panel, why) in [
+            (busy, "a kept agent that works gets no wake prompt"),
+            (
+                late,
+                "a kept agent that still worked at the deadline gets no wake prompt",
+            ),
+            (
+                relaunched.as_str(),
+                "a program that Horizon started again gets no typed wake prompt",
+            ),
+        ] {
+            assert!(!panel_screen(&runner, panel).contains("Horizon restarted."), "{why}");
+        }
+        let kept_ids: Vec<_> = runner
+            .app()
+            .board
+            .panels
+            .iter()
+            .filter(|panel| [ready, busy, late].contains(&panel.local_id.as_str()))
+            .map(|panel| panel.id)
+            .collect();
+        for panel_id in kept_ids {
             runner.app_mut().close_panel(panel_id);
         }
         runner.shutdown();
