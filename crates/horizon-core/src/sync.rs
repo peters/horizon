@@ -5,6 +5,7 @@ mod browser;
 mod cache;
 mod device;
 mod discover;
+mod folder_list;
 mod home;
 mod latency;
 pub(crate) mod pairing_link;
@@ -47,6 +48,7 @@ pub use self::discover::{
     SyncHomeDiscovery, TailnetPeer, TailnetSnapshot, discover_tailnet_homes, parse_tailscale_peers_json,
     probe_home_endpoint, probe_peers,
 };
+pub use self::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, list_home_folder};
 pub use self::home::{
     DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HOME_DB_FILENAME, HOME_LOCAL_DEVICE_ID, HOME_LOCAL_TOKEN_FILENAME,
     HomePairedDevice, HomePairingCode, HomeTailnetDiscovery, HomeTailnetState, HomeTailscaleStatus,
@@ -74,8 +76,8 @@ pub use horizon_sync_protocol::{
     BrowserFrameFormat as SyncBrowserFrameFormat, BrowserHostRef as SyncBrowserHostRef,
     BrowserPanelMeta as SyncBrowserPanelMeta, BrowserWatchTarget as SyncBrowserWatchTarget,
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
-    CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
-    CAPABILITY_PANEL_FILE_TRANSFER_V1, ClosePanelAction as SyncClosePanelAction,
+    CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_FOLDER_LIST_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
+    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, ClosePanelAction as SyncClosePanelAction,
     CloseWorkspaceAction as SyncCloseWorkspaceAction, CreatePanelAction as SyncCreatePanelAction,
     CreateWorkspaceAction as SyncCreateWorkspaceAction, DEFAULT_DEVICE_ACTION_TTL_MS, DeviceAction as SyncDeviceAction,
     DeviceActionKind as SyncDeviceActionKind, DeviceFrame as SyncDeviceFrame, DeviceFrameAck as SyncDeviceFrameAck,
@@ -83,18 +85,20 @@ pub use horizon_sync_protocol::{
     DevicePanelMeta as SyncDevicePanelMeta, DevicePointerAction as SyncDevicePointerAction,
     DeviceRole as SyncDeviceRole, DeviceScrollAction as SyncDeviceScrollAction,
     DeviceTextAction as SyncDeviceTextAction, DeviceWatchDemand as SyncDeviceWatchDemand,
-    DeviceWatchTarget as SyncDeviceWatchTarget, FitPanelAction as SyncFitPanelAction, InputOutcome as SyncInputOutcome,
-    LineLogBatch as SyncLineLogBatch, MAX_DEVICE_ACTION_TTL_MS, MAX_LABEL_CHARS, MAX_PAIRING_CODE_FAILED_ATTEMPTS,
-    MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, MachineSessionSummary as SyncMachineSessionSummary,
-    MachineSummary as SyncMachineSummary, MovePanelAction as SyncMovePanelAction,
-    MoveWorkspaceAction as SyncMoveWorkspaceAction, NodeSummary as SyncNodeSummary,
-    OpenMachinePanelAction as SyncOpenMachinePanelAction, PAIRING_CODE_ALPHABET, PanelFileChunk as SyncPanelFileChunk,
-    PanelFileChunkAck as SyncPanelFileChunkAck, PanelFileOutcome as SyncPanelFileOutcome,
-    PanelFileRequest as SyncPanelFileRequest, PanelKind as SyncPanelKind, PanelMirrorState as SyncPanelMirrorState,
-    PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary, PendingRestart as SyncPendingRestart,
-    PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision, RenamePanelAction as SyncRenamePanelAction,
-    RenameWorkspaceAction as SyncRenameWorkspaceAction, RetentionPolicy as SyncRetentionPolicy,
-    SHORT_PAIRING_CODE_CHARS, ScrollbackPageResponse as SyncScrollbackPage,
+    DeviceWatchTarget as SyncDeviceWatchTarget, FitPanelAction as SyncFitPanelAction, FolderEntry as SyncFolderEntry,
+    FolderListOutcome as SyncFolderListOutcome, FolderListReply as SyncFolderListReply,
+    FolderListRequest as SyncFolderListRequest, InputOutcome as SyncInputOutcome, LineLogBatch as SyncLineLogBatch,
+    MAX_DEVICE_ACTION_TTL_MS, MAX_FOLDER_LIST_ENTRIES, MAX_FOLDER_LIST_RECENT, MAX_FOLDER_NAME_BYTES, MAX_LABEL_CHARS,
+    MAX_PAIRING_CODE_FAILED_ATTEMPTS, MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES,
+    MachineSessionSummary as SyncMachineSessionSummary, MachineSummary as SyncMachineSummary,
+    MovePanelAction as SyncMovePanelAction, MoveWorkspaceAction as SyncMoveWorkspaceAction,
+    NodeSummary as SyncNodeSummary, OpenMachinePanelAction as SyncOpenMachinePanelAction, PAIRING_CODE_ALPHABET,
+    PanelFileChunk as SyncPanelFileChunk, PanelFileChunkAck as SyncPanelFileChunkAck,
+    PanelFileOutcome as SyncPanelFileOutcome, PanelFileRequest as SyncPanelFileRequest, PanelKind as SyncPanelKind,
+    PanelMirrorState as SyncPanelMirrorState, PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary,
+    PendingRestart as SyncPendingRestart, PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision,
+    RenamePanelAction as SyncRenamePanelAction, RenameWorkspaceAction as SyncRenameWorkspaceAction,
+    RetentionPolicy as SyncRetentionPolicy, SHORT_PAIRING_CODE_CHARS, ScrollbackPageResponse as SyncScrollbackPage,
     SetAgentModelAction as SyncSetAgentModelAction, WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset,
     WorkspaceSummary as SyncWorkspaceSummary, decode_short_pairing_code, detect_allowed_panel_file_media_type,
     encode_short_pairing_code, format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk,
@@ -219,6 +223,8 @@ pub struct SyncPublisherConfig {
     pub stop_on_identity_mismatch: bool,
     pub allow_panel_file_fetch: bool,
     pub panel_file_policy: Option<PanelFilePolicy>,
+    /// Optional override for the home folder root used by folder listing (defaults to the OS user home folder).
+    pub folder_list_home_dir: Option<PathBuf>,
     /// Read the model catalogs of the local coding agents and publish them (a home sets this).
     pub read_agent_models: bool,
 }
@@ -252,6 +258,7 @@ impl SyncPublisherConfig {
             stop_on_identity_mismatch: false,
             allow_panel_file_fetch: false,
             panel_file_policy: None,
+            folder_list_home_dir: None,
             read_agent_models: false,
         }
     }
@@ -705,6 +712,7 @@ pub(crate) fn connect_node_ws(cfg: &SyncPublisherConfig, known: &str) -> PubResu
         CAPABILITY_BROWSER_FRAMES_V1.into(),
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
         CAPABILITY_DEVICE_FRAMES_V1.into(),
+        CAPABILITY_FOLDER_LIST_V1.into(),
         CAPABILITY_PANEL_FILE_FETCH_V1.into(),
         CAPABILITY_PANEL_FILE_TRANSFER_V1.into(),
     ];

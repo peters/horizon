@@ -389,6 +389,27 @@ guarantee that the code gives, and what the code does not guarantee.
   - Does not guarantee: protection against another local process of the same OS
     user, behavior of the remote account's `tmux`/shell after SSH
     authentication, or remote `tmux` cleanup when the host is unreachable.
+- [`sync-folder-list`](trust-boundaries/sync-folder-list.md) (added after this audit)
+  - Untrusted: `FolderListRequest` from an away device (`node_id`, `request_id`,
+    `path`, `show_hidden`), `FolderListReply` from a node, and home directory
+    entries read during listing.
+  - Guarantees: protocol validation enforces `MAX_PATH_BYTES` (`1_024`),
+    non-zero `request_id`, empty or absolute paths without NUL or control
+    characters, at most `500` entries with UTF-8 names up to `255` bytes, and at
+    most `12` `recent` paths; the hub forwards only from connected
+    `DeviceRole::Full` away devices to connected nodes advertising
+    `CAPABILITY_FOLDER_LIST_V1` (`"folder-list-v1"`), refuses
+    `DeviceRole::ViewAndApprove` with `RoleDenied`, enforces one in-flight
+    request per device, a rate limit (`30` per `60` s), and a `5` s timeout to
+    `Unavailable`, and routes replies only to the requesting device in RAM; the
+    home node lists one directory level off the UI thread and off the publisher
+    loop with a `3` s timeout, returns directory names only (sorted
+    case-insensitively, hidden folders opt-in, `.git` presence check), and
+    confines canonicalized paths and symbolic links to the user home folder.
+  - Does not guarantee: secrecy of home folder names from a `DeviceRole::Full`
+    away device, confinement of `CreateWorkspaceAction.cwd`, race-free listing
+    while folders change on disk, or one uniform refusal outcome across
+    `NotFound`, `NotADirectory`, and `Denied`.
 - [`sync-hub`](trust-boundaries/sync-hub.md) (added after this audit)
   - Untrusted: TCP sockets, HTTP upgrade headers (`Authorization`,
     `X-Horizon-Pairing-Code`, `X-Horizon-Device-Id`, `X-Horizon-Device-Name`),
