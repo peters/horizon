@@ -86,6 +86,7 @@ impl HorizonApp {
             }
             request.home = home.clone();
             request.keep_agents_through_restart = keep_agents_through_restart;
+            request.restart_wake = request.is_restore && self.takes_restart_seed_wake(&request.local_id);
             let cancel = Arc::new(AtomicBool::new(false));
             self.panel_starts.waiting.insert(id, Arc::clone(&cancel));
             self.browser_create_host.io.then(

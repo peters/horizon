@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use crate::PanelKind;
 use crate::horizon_home::HorizonHome;
 use crate::panel::current_unix_millis;
+use crate::restart_drain::WAKE_PROMPT;
 
 use super::{
     AskReason, RestartDecision, RestartEvidence, StoredWork, TranscriptSnapshot, TurnState, WorkLaunch, WorkStore,
@@ -108,6 +109,9 @@ pub(crate) struct StartupPlan {
     pub(crate) owner: Option<std::sync::Arc<super::WorkOwner>>,
     pub(crate) state: WorkContinuation,
     seed: Option<String>,
+    /// Seeds [`WAKE_PROMPT`] when no resume brief applies: the panel worked
+    /// during the drain of a planned restart and its turn ended.
+    wake: bool,
 }
 
 impl WorkLaunch<'_> {
@@ -119,8 +123,25 @@ impl WorkLaunch<'_> {
         args: &mut [String],
         env: &mut std::collections::HashMap<String, String>,
     ) -> StartupPlan {
+        self.start_after_restart(program, is_restore, unambiguous, false, args, env)
+    }
+
+    /// [`Self::start`] for a panel that worked during the drain of a planned
+    /// restart when `restart_wake` is set: a session whose turn ended, so that
+    /// no resume brief or question applies, gets [`WAKE_PROMPT`] as its seed.
+    pub(crate) fn start_after_restart(
+        &self,
+        program: &str,
+        is_restore: bool,
+        unambiguous: bool,
+        restart_wake: bool,
+        args: &mut [String],
+        env: &mut std::collections::HashMap<String, String>,
+    ) -> StartupPlan {
         let owned = unambiguous.then(|| self.owned_command(program, args, env)).flatten();
         let mut plan = StartupPlan::prepare(self, is_restore, unambiguous && owned.is_some());
+        plan.wake =
+            restart_wake && plan.seed.is_none() && plan.state.reason.is_none() && wakes_after_restart(self, is_restore);
         plan.owner = self.attach(owned.as_deref(), args, env);
         plan.state.own_process(args, owned.as_deref());
         plan.seed_if_attached(plan.owner.is_some() && self.continues_work(), args);
@@ -148,6 +169,7 @@ impl StartupPlan {
             owner: None,
             state,
             seed,
+            wake: false,
         }
     }
 
@@ -158,8 +180,21 @@ impl StartupPlan {
             } else {
                 self.state.reason = Some(AskReason::MissingEvidence);
             }
+        } else if std::mem::take(&mut self.wake)
+            && attached
+            && REMAINING.get() > 0
+            && append_seed(PanelKind::Claude, args, WAKE_PROMPT)
+        {
+            REMAINING.set(REMAINING.get().saturating_sub(1));
         }
     }
+}
+
+/// Whether the start of a panel of the wake list may seed [`WAKE_PROMPT`]: a
+/// restored Claude session, under the same opt-in, platform and command rules
+/// as a resume brief.
+fn wakes_after_restart(launch: &WorkLaunch<'_>, is_restore: bool) -> bool {
+    is_restore && launch.session_id.is_some() && launch.continues_work()
 }
 
 fn inspect(launch: &WorkLaunch<'_>) -> Option<(RestartDecision, Option<String>)> {

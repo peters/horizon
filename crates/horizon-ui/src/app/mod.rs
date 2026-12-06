@@ -376,6 +376,9 @@ pub struct HorizonApp {
     restart_drain: Option<restart_drain::RestartDrainLink>,
     /// The agent panels that a windowless home wakes after a planned restart.
     restart_wake: Option<restart_wake::RestartWake>,
+    /// The panels of the wake list whose relaunched Claude program may carry
+    /// the wake prompt as its seed. Each start takes its panel out.
+    restart_seed_wake: Option<restart_wake::SeedWake>,
 }
 
 fn resolve_shortcuts(config: &Config) -> AppShortcuts {

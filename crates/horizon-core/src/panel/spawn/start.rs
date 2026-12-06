@@ -57,6 +57,9 @@ pub struct StartRequest {
     pub machine: Option<String>,
     pub home: HorizonHome,
     pub keep_agents_through_restart: bool,
+    /// The panel worked during the drain of a planned restart; see
+    /// [`crate::agent_work::WorkLaunch::restart_wake`].
+    pub restart_wake: bool,
     /// Shared unattended work-resume budget for panels restored together,
     /// carried across worker threads because `RestoreBudget` is thread-local.
     pub(crate) restore_budget: Option<Arc<AtomicUsize>>,
@@ -99,6 +102,7 @@ impl StartRequest {
             machine: opts.machine.clone(),
             home: HorizonHome::resolve(),
             keep_agents_through_restart: false,
+            restart_wake: false,
             restore_budget: None,
         }
     }
@@ -299,7 +303,14 @@ fn start_work_plan(
             session_id: session_binding.map(|binding| binding.session_id.as_str()),
             default_command: request.command.is_none(),
         }
-        .start(program, request.is_restore, request.args.is_empty(), launch_args, env)
+        .start_after_restart(
+            program,
+            request.is_restore,
+            request.args.is_empty(),
+            request.restart_wake,
+            launch_args,
+            env,
+        )
     });
     (plan.owner, plan.state)
 }
