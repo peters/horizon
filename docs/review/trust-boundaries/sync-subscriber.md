@@ -310,7 +310,7 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `SyncController::reap_closed` records closed mirrors in `dismissed`, persists
   them through `SyncSubscriber::dismiss_panel`, and removes empty sync
   workspaces only when they leave `BoardSummary.workspaces` and hold no local
-  panels; **Dismissed Mirrors** in the **Device Sync** popover lets the user
+  panels; **Dismissed mirrors** in the **Device Sync** popover lets the user
   reopen dismissed mirrors in the current session or after a restart.
   `RemoteMirrorState` (`sync/prompt.rs`) caches each mirror panel's
   `BoardSummary` attention state, `attention_updated_at_ms`, active prompt

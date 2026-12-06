@@ -202,9 +202,11 @@ Notes:
   While a pairing code is active, the popover also shows the `horizon://pair`
   link as a QR code so another device with a camera can read it, and removes
   the QR code when the code expires or is used.
-- On a connected away device, **Device Sync** lets the person switch between
-  multiple saved homes, toggle **Local** vs `<home>` board, reopen closed
-  mirrors under **Dismissed Mirrors**, or click **Unpair `<home>`**.
+- On a connected away device, the toolbar has one **Device Sync** control. It
+  names the board that the window shows (`<home>` or **Local**) and the state
+  of the connection. A click opens the list **Show in this window**: click the
+  row of a saved home or the **Local** row to change the board, reopen closed
+  mirrors under **Dismissed mirrors**, or click **Unpair `<home>`**.
 - The home sets the initial terminal size from its panel layout. Use **Fit to
   this device** to change the source terminal size for a mirror panel.
 - Click an OSC 8 link label in a mirrored terminal to open its URI on the away

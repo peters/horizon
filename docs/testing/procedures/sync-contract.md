@@ -496,12 +496,14 @@ pointer near the target, move it with `mousemove_relative`, then click.
    with no device suffix. The local workspace `Local Notes` stays out of view in
    the sidebar, canvas, minimap, search, and command palette.
 
-2. Select **Local** in the toolbar board switch next to the **Sync** button.
+2. Click the Device Sync control in the toolbar, then click the **Local** row in
+   **Show in this window**.
 
    Result: The away candidate shows `Local Notes` only and keeps the local board
-   selected across sync updates.
+   selected across sync updates. The control shows **Local** and the name of
+   the home.
 
-3. Select the home name in the toolbar board switch.
+3. Click the row of the home in **Show in this window**.
 
    Result: The away candidate shows the home board again and keeps `Local Notes`
    saved on disk.
@@ -511,8 +513,8 @@ pointer near the target, move it with `mousemove_relative`, then click.
 
    Result: Horizon shows **Local** with the new local workspace in the sidebar
    and on the canvas, and keeps **Local** selected across sync updates.
-   Selecting the home name in the toolbar board switch shows the home board
-   again.
+   A click on the row of the home in **Show in this window** shows the home
+   board again.
 
 ### 6.16 `RIG-16` — Home machines and Fit to this device (`SYNC-08`, `SYNC-20`, `SYNC-27`)
 

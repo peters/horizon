@@ -387,7 +387,7 @@ fn pair_first_away_and_verify_h3(ctx: &Context, app: &mut HorizonApp, dir: &Path
     assert_texts(
         &h3_texts,
         &[
-            "Home · 1",
+            "1 device",
             "Home · 1 online",
             "DEVICES  1",
             "Add a device",
@@ -461,7 +461,7 @@ fn verify_second_device_revoke_and_stop_home(
     });
 
     let frame_two = render_settled_frame(ctx, app);
-    assert_texts(&collect_texts(&frame_two), &["Home · 2"]);
+    assert_texts(&collect_texts(&frame_two), &["Home", "2 devices"]);
     let revoke_positions = find_all_text_centers(&frame_two, "Revoke");
     assert_eq!(revoke_positions.len(), 2);
     let _ = run_one_frame(ctx, app, click_events(revoke_positions[1]));

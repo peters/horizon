@@ -36,8 +36,10 @@ pub(super) fn elevated_card_frame(margin: Margin) -> Frame {
 
 pub(super) fn show_guided_popover_frame(ctx: &Context, id_salt: &'static str, add_contents: impl FnOnce(&mut Ui)) {
     let vp = util::viewport_local_rect(ctx);
-    let anchor_x = (vp.max.x - GUIDED_POPOVER_WIDTH - 14.0).max(vp.min.x + 12.0);
-    let anchor = Pos2::new(anchor_x, vp.min.y + TOOLBAR_HEIGHT + 6.0);
+    let anchor = Pos2::new(
+        super::popover_anchor_x(ctx, GUIDED_POPOVER_WIDTH),
+        vp.min.y + TOOLBAR_HEIGHT + 6.0,
+    );
 
     egui::Area::new(Id::unique(id_salt))
         .order(Order::Tooltip)

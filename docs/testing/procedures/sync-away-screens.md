@@ -17,7 +17,7 @@ This procedure checks the away controller (`away_ctrl.rs`), the guided
 and the **Connected away device** (`A3`) popover (`SYNC-47`, `SYNC-48`,
 `SYNC-49`). It covers the default flag-off baseline, the isolated-desktop
 visual check, pairing-link auto-fill, real multi-home pairing and switching,
-**Show Local board**, per-home `0600` token isolation, **Unpair**, and relaunch
+the **Show in this window** board list, per-home `0600` token isolation, **Unpair**, and relaunch
 persistence.
 
 ## 2. Applicability
@@ -95,24 +95,30 @@ persistence.
 
    Result: The code and address auto-fill cleanly. After pairing completes, the
    toolbar button switches dynamically to `cloud-node` (`A2`), and reopening the
-   popover shows screen `A3` (**Homes**, active home card with workspace/panel
-   count, **+ Add**, **Board** radio options, **This device**, and **Unpair**).
+   popover shows screen `A3`: the list **Show in this window** with the row of
+   the active home (workspace and panel count, hub latency, selection mark) and
+   the **Local** row, then **Add a home**, **Hub latency**, the row of this
+   device, and **Unpair**. The toolbar shows no separate board switch, and the
+   frame-rate reading stands at the left, after the tagline.
 
-4. Pair a second synthetic home (`office-desktop`) through **+ Add**, switch
-   between both homes in `A3`, toggle **Local** and the active home board,
-   and click **Unpair** on one home.
+4. Pair a second synthetic home (`office-desktop`) through **Add a home**,
+   click the row of each home in `A3`, click the **Local** row and then the row
+   of the active home, and click **Unpair** on one home.
 
-   Result: Switching homes replaces mirrored panels and updates the toolbar
-   label dynamically. **Local** shows only the local workspace without deleting
-   it. **Unpair** removes only the chosen home and its token file while keeping
-   the remaining home paired.
+   Result: A click on the row of a home replaces mirrored panels and the
+   toolbar control shows the name of that home. A click on **Local** shows only
+   the local workspace without deleting it, and the control shows **Local**
+   and the name of the home. **Unpair** removes only the chosen home and its
+   token file while keeping the remaining home paired.
 
 5. Close one mirrored panel locally on the away board, open **Device Sync**
-   (`A3`), and click **Reopen** (or **Reopen all**) under **Dismissed Mirrors**.
+   (`A3`), click the row **Dismissed mirrors** to open its list, and click
+   **Reopen** (or **Reopen all**).
 
-   Result: `A3` shows **Dismissed Mirrors** only while at least one mirror is
-   dismissed, clicking **Reopen** restores the mirror panel live on the home
-   board, and the section hides again once empty.
+   Result: `A3` shows the row **Dismissed mirrors** with a count only while at
+   least one mirror is dismissed, the list stays closed until a click on the
+   row, clicking **Reopen** restores the mirror panel live on the home board,
+   and the row hides again once empty.
 
 6. Press `Esc` (and repeat after reopening with **×**).
 
@@ -144,7 +150,7 @@ persistence.
      activating the remaining saved home;
    - Unpairing the last home returns `sync.mode` to `off`, clears mirrors, and
      routes the popover back to `H1`;
-   - Closing mirrored panels locally lists them under **Dismissed Mirrors** in
+   - Closing mirrored panels locally lists them under **Dismissed mirrors** in
      `A3`, **Reopen** and **Reopen all** restore them live, and revoking the
      away device switches `A3` to the **Error** pill and **Device removed**
      status without an inapplicable **Retry** button;

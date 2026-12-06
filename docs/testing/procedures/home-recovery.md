@@ -1140,10 +1140,10 @@ These rules apply to an away device with two saved homes:
 
 2. On the away device, pair with home B through **+ Add a home**.
 
-   Result: **Homes** in **Device Sync** lists the two homes. Home B is the
+   Result: **Show in this window** in **Device Sync** lists the two homes. Home B is the
    active home at once, and the away device shows its board.
 
-3. In **Homes**, select home A.
+3. In **Show in this window**, click the row of home A.
 
    Result: The away device shows the board of home A in less than 5 seconds.
    Home B shows `Ready · last used <time>`.
@@ -1191,7 +1191,7 @@ These rules apply to an away device with two saved homes:
 
    Result: With **Device Sync** open, home B shows `Ready · last used <time>`.
 
-10. On the away device, select home B in **Homes**.
+10. On the away device, click the row of home B in **Show in this window**.
 
     Result: The away device shows the board of home B. Home A shows
     `Ready · last used <time>`.
@@ -1215,7 +1215,7 @@ These rules apply to an away device with two saved homes:
     board stays, with the last output of each panel. The away device does
     not connect to home A.
 
-13. On the away device, select home A in **Homes**.
+13. On the away device, click the row of home A in **Show in this window**.
 
     Result: The away device shows the board of home A. A person did this
     step: there is no automatic change to another home.
@@ -1228,7 +1228,7 @@ These rules apply to an away device with two saved homes:
 
     Result: With **Device Sync** open, home B shows `Ready · last used <time>`.
 
-Evidence: the state of each home in **Homes** after steps 3, 6, 9, 10, 12 and
+Evidence: the state of each home in **Show in this window** after steps 3, 6, 9, 10, 12 and
 13, and the seconds of steps 3 and 11. Use generic names for the homes.
 
 In one run, a selected home connected in less than 5 seconds. After a restart
