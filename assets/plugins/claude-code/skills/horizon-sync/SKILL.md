@@ -465,3 +465,7 @@ Each Claude Code and Codex panel on a home also publishes the model ID and the e
 ## Agent briefs
 
 A home always publishes a bounded one-line brief (`Goal`, `Now`, `Result`, capped at 140 characters and 160 bytes) for each Claude Code, Codex and Pi panel whose transcript is resolvable. The home reads the transcript in memory on its attention worker thread, omits full tool inputs and file contents, and throttles brief-only updates to at most once every 2 seconds per panel. Horizon does not redact secrets that a person typed into a prompt; briefs go only to paired devices.
+
+## Machine activity
+
+A home publishes `MachineSummary.started_at_ms` (from `machines.json` `started_at_millis`, `0` when unknown) and `MachineSummary.last_agent_activity_ms` (the newest real agent activity on that machine, `0` when unknown) so away devices can show uptime, estimated cost so far, and idle time. A first agent observation after a restart gives `0`, and per-machine activity survives after an agent exits. Both values are home-side display hints; protocol validation clamps future timestamps beyond 5 minutes to `0`, away devices never compute billing from them, and older peers ignore both fields.

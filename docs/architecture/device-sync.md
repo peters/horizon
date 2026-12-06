@@ -337,6 +337,24 @@ available briefs to paired devices, throttles brief-only catalog republishes to
 at most once every 2 seconds per panel, and does not redact secrets that the
 person typed into a prompt. Older peers ignore fields `29` to `31` (`SYNC-78`).
 
+### 14. Machine start time and agent activity
+
+A home publishes two Unix epoch millisecond timestamps on each `MachineSummary`
+so away devices can show uptime, estimated cost so far, and idle time
+(`SYNC-84`): `started_at_ms` (field `10`, from `machines.json`
+`started_at_millis`, `0` when unknown) and `last_agent_activity_ms` (field `11`,
+the newest real agent activity on that machine, `0` when unknown).
+
+The home reuses its machine watch activity tracker (`latest_agent_activity_millis`).
+A first observation of an agent after start or reconnect does not count as
+activity and publishes `0`. After an agent exits, the per-machine activity time
+survives until the machine leaves the watch set. The home republishes the
+catalog only when a timestamp or another machine field changes, so steady ticks
+cause zero republishes. Both timestamps are home-side display hints: protocol
+sanitization clamps values further in the future than
+`MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS` (`300_000` ms) to `0`, away devices must
+never compute billing from them, and older peers ignore fields `10` and `11`.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the

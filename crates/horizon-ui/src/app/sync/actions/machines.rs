@@ -53,6 +53,17 @@ impl HorizonApp {
                         .collect()
                 })
                 .unwrap_or_default();
+            let started_at_ms = facts
+                .and_then(|f| f.started_at_millis)
+                .filter(|&ms| ms > 0)
+                .and_then(|ms| u64::try_from(ms).ok())
+                .unwrap_or(0);
+            let last_agent_activity_ms = self
+                .machine_watch
+                .latest_agent_activity_millis(&host.label)
+                .filter(|&ms| ms > 0)
+                .and_then(|ms| u64::try_from(ms).ok())
+                .unwrap_or(0);
             out.push(SyncMachineSummary {
                 node_id: String::new(),
                 name: host.label.clone(),
@@ -63,6 +74,8 @@ impl HorizonApp {
                 folder: host.default_folder.clone().unwrap_or_default(),
                 status: status.to_string(),
                 sessions,
+                started_at_ms,
+                last_agent_activity_ms,
             });
         }
         out

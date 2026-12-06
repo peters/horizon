@@ -256,6 +256,12 @@ message MachineSummary {
   string folder = 7;
   string status = 8;
   repeated MachineSessionSummary sessions = 9;
+  // Home-side machine start time in Unix epoch milliseconds (0 when unknown).
+  // Display hint only; away devices must clamp future times and never compute billing from it.
+  uint64 started_at_ms = 10;
+  // Home-side newest real agent activity on this machine in Unix epoch milliseconds (0 when unknown).
+  // Display hint only; away devices must clamp future times and never compute billing from it.
+  uint64 last_agent_activity_ms = 11;
 }
 
 // Hub-wide compact catalog pushed to connected peers.

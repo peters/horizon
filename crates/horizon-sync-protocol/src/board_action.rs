@@ -1,15 +1,16 @@
 use std::collections::HashSet;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::agent_model::validate_set_agent_model;
 use crate::sanitize::{check_owner, clamp_coords, ensure, validate_opt_id};
 use crate::{
     ArrangeWorkspaceAction, Attention, BoardAction, BoardActionKind, ClosePanelAction, CloseWorkspaceAction,
     CreatePanelAction, CreateWorkspaceAction, FitPanelAction, MAX_BOARD_ACTION_COMMAND_BYTES, MAX_LABEL_CHARS,
-    MAX_MACHINE_NAME_BYTES, MAX_MACHINE_PRESET_BYTES, MAX_MACHINE_SESSION_BYTES, MAX_PATH_BYTES,
-    MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MachineSessionSummary,
-    MachineSummary, MovePanelAction, MoveWorkspaceAction, OpenMachinePanelAction, PanelKind, ProtocolValidationError,
-    RenamePanelAction, RenameWorkspaceAction, WorkspaceLayoutPreset, sanitize_label, sanitize_path_display,
-    validate_sync_id,
+    MAX_MACHINE_NAME_BYTES, MAX_MACHINE_PRESET_BYTES, MAX_MACHINE_SESSION_BYTES, MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS,
+    MAX_PATH_BYTES, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS,
+    MachineSessionSummary, MachineSummary, MovePanelAction, MoveWorkspaceAction, OpenMachinePanelAction, PanelKind,
+    ProtocolValidationError, RenamePanelAction, RenameWorkspaceAction, WorkspaceLayoutPreset, sanitize_label,
+    sanitize_path_display, validate_sync_id,
 };
 
 type VResult<T = ()> = Result<T, ProtocolValidationError>;
@@ -70,11 +71,34 @@ fn validate_clean_optional_text(raw: &str, max_bytes: usize, field: &'static str
     Ok(trimmed.to_string())
 }
 
+/// Clamp a home-side machine timestamp (Unix epoch milliseconds) against
+/// `now_ms`.
+///
+/// Returns `0` when the timestamp is `0` (unknown) or further in the future
+/// than [`MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS`].
+#[must_use]
+pub const fn clamp_machine_timestamp_ms(timestamp_ms: u64, now_ms: u64) -> u64 {
+    if timestamp_ms == 0 || timestamp_ms > now_ms.saturating_add(MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS) {
+        0
+    } else {
+        timestamp_ms
+    }
+}
+
+fn current_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or(0)
+}
+
 pub(crate) fn sanitize_machines(machines: &mut [MachineSummary], owner: Option<&str>) -> VResult {
     ensure(
         machines.len() <= MAX_SYNC_MACHINES,
         VErr::CountExceeded("machines", machines.len(), MAX_SYNC_MACHINES),
     )?;
+    let now_ms = current_unix_ms();
     let mut seen_machines = HashSet::with_capacity(machines.len());
     for machine in machines {
         check_owner(&mut machine.node_id, owner, "machine.node_id")?;
@@ -88,6 +112,8 @@ pub(crate) fn sanitize_machines(machines: &mut [MachineSummary], owner: Option<&
         machine.folder = sanitize_path_display(&machine.folder);
         machine.status = sanitize_label(&machine.status, MAX_LABEL_CHARS);
         sanitize_machine_sessions(&mut machine.sessions)?;
+        machine.started_at_ms = clamp_machine_timestamp_ms(machine.started_at_ms, now_ms);
+        machine.last_agent_activity_ms = clamp_machine_timestamp_ms(machine.last_agent_activity_ms, now_ms);
     }
     Ok(())
 }

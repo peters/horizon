@@ -90,6 +90,8 @@ pub const MAX_PATH_BYTES: usize = 1_024;
 pub const MAX_SYNC_NODES: usize = 32;
 pub const MAX_SYNC_MACHINES: usize = 32;
 pub const MAX_SYNC_MACHINE_SESSIONS: usize = 32;
+/// Maximum allowed forward clock skew for home-side `MachineSummary` timestamps before clamping to `0`.
+pub const MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS: u64 = 300_000;
 pub const MAX_MACHINE_NAME_BYTES: usize = 64;
 pub const MAX_MACHINE_SESSION_BYTES: usize = 64;
 pub const MAX_MACHINE_PRESET_BYTES: usize = 32;

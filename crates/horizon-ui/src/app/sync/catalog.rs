@@ -101,6 +101,8 @@ fn hash_sync_machines(machines: &[SyncMachineSummary], h: &mut DefaultHasher) {
             &mc.price_per_hour,
             &mc.folder,
             &mc.status,
+            mc.started_at_ms,
+            mc.last_agent_activity_ms,
         )
             .hash(h);
         for sess in &mc.sessions {

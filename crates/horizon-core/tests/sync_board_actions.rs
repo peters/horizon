@@ -201,3 +201,73 @@ fn expired_queued_board_action_is_dropped_and_reported_expired() {
     assert!(publisher.take_board_actions().is_empty());
     shutdown_cluster(publisher, sub_full, sub_view);
 }
+
+#[test]
+fn publisher_republishes_machine_activity_timestamps_when_changed() {
+    let tmp = TempDir::new().expect("tmp");
+    let (_hub, publisher, sub_full, sub_view) = start_sync_cluster(&tmp);
+    let now = unix_now_ms();
+    let started = now.saturating_sub(7_200_000);
+    let first_activity = now.saturating_sub(300_000);
+    let second_activity = now.saturating_sub(60_000);
+
+    let make_catalog = |started_at_ms, last_agent_activity_ms, future_ts| SyncNodeCatalog {
+        workspaces: Vec::new(),
+        panels: Vec::new(),
+        machines: vec![
+            SyncMachineSummary {
+                name: "gpu-box".into(),
+                provider: "RunPod".into(),
+                status: "connected".into(),
+                started_at_ms,
+                last_agent_activity_ms,
+                ..Default::default()
+            },
+            SyncMachineSummary {
+                name: "gpu-unknown".into(),
+                status: "connected".into(),
+                started_at_ms: 0,
+                last_agent_activity_ms: future_ts,
+                ..Default::default()
+            },
+        ],
+        pending_restart: None,
+    };
+
+    publisher.set_catalog(make_catalog(started, first_activity, now.saturating_add(3_600_000)));
+    wait_until(Duration::from_secs(4), || {
+        sub_full.board_summary().is_some_and(|b| {
+            b.machines.len() == 2
+                && b.machines
+                    .iter()
+                    .any(|m| m.name == "gpu-box" && m.last_agent_activity_ms == first_activity)
+        })
+    });
+    let first = sub_full.board_summary().expect("first summary");
+    let box_first = first.machines.iter().find(|m| m.name == "gpu-box").expect("gpu-box");
+    assert_eq!(box_first.started_at_ms, started);
+    assert_eq!(box_first.last_agent_activity_ms, first_activity);
+    let unknown = first
+        .machines
+        .iter()
+        .find(|m| m.name == "gpu-unknown")
+        .expect("gpu-unknown");
+    assert_eq!(unknown.started_at_ms, 0);
+    assert_eq!(unknown.last_agent_activity_ms, 0);
+
+    // Updating only last_agent_activity_ms triggers a republish to subscribers.
+    publisher.set_catalog(make_catalog(started, second_activity, 0));
+    wait_until(Duration::from_secs(4), || {
+        sub_full.board_summary().is_some_and(|b| {
+            b.machines
+                .iter()
+                .any(|m| m.name == "gpu-box" && m.last_agent_activity_ms == second_activity)
+        })
+    });
+    let second = sub_full.board_summary().expect("second summary");
+    let box_second = second.machines.iter().find(|m| m.name == "gpu-box").expect("gpu-box");
+    assert_eq!(box_second.started_at_ms, started);
+    assert_eq!(box_second.last_agent_activity_ms, second_activity);
+
+    shutdown_cluster(publisher, sub_full, sub_view);
+}
