@@ -23,9 +23,9 @@ pub(super) const SESSION_MARK_BOX: f32 = 11.0;
 const WORKING_STROKE: f32 = 1.5;
 const COMPACT_WORKING_STROKE: f32 = 1.35;
 const IDLE_STROKE: f32 = 1.25;
-const ROTATION_PERIOD_SECS: f64 = 1.2;
-const ROTATION_PERIOD_F32: f32 = 1.2;
-const REPAINT_CADENCE: Duration = Duration::from_millis(32);
+const WORKING_STEP_COUNT: u8 = 8;
+const WORKING_STEP_DURATION: Duration = Duration::from_millis(500);
+const WORKING_CYCLE_SECS: f64 = 4.0;
 const ARC_SWEEP: f32 = TAU * 0.30;
 const ARC_SEGMENTS: usize = 10;
 const WORKING_BASE_RING_ALPHA: u8 = 80;
@@ -148,9 +148,10 @@ pub(super) fn needs_you_card_fill(hovered: bool) -> Color32 {
 /// Paints the attention mark centered at `center` inside a `box_side` square.
 ///
 /// Allocation-free on the render hot path. When `attention` is
-/// [`Attention::Working`] and egui animations are enabled
-/// (`ui.style().animation_time > 0.0`), draws a rotating arc segment and
-/// schedules the next frame at [`REPAINT_CADENCE`].
+/// [`Attention::Working`], the window is focused, and egui animations are
+/// enabled (`ui.style().animation_time > 0.0`), draws a stepped turning arc
+/// (8 positions, one step every 500 ms derived from frame time) and schedules
+/// the next repaint at [`WORKING_STEP_DURATION`].
 pub(super) fn paint_mark(ui: &egui::Ui, center: Pos2, box_side: f32, attention: Attention) {
     let resolved = style(attention);
     let painter = ui.painter();
@@ -227,32 +228,40 @@ fn paint_working(
         COMPACT_WORKING_STROKE
     };
     let dot_r = (radius * 0.34).clamp(1.0, 1.8);
-    let animate = allow_turn && ui.style().animation_time > 0.0;
+    let (window_focused, time) = ui.input(|input| (input.focused, input.time));
+    let animate = allow_turn && window_focused && ui.style().animation_time > 0.0;
 
     if animate {
-        ui.ctx().request_repaint_after(REPAINT_CADENCE);
+        ui.ctx().request_repaint_after(WORKING_STEP_DURATION);
         let base_color = theme::alpha(color, WORKING_BASE_RING_ALPHA);
         painter.circle_stroke(center, radius, Stroke::new(stroke_w, base_color));
-        paint_turning_arc(ui, painter, center, radius, stroke_w, color);
+        paint_turning_arc(painter, center, radius, stroke_w, color, working_step(time));
     } else {
         painter.circle_stroke(center, radius, Stroke::new(stroke_w, color));
     }
     painter.circle_filled(center, dot_r, color);
 }
 
-fn paint_turning_arc(ui: &egui::Ui, painter: &egui::Painter, center: Pos2, radius: f32, stroke_w: f32, color: Color32) {
-    let time = ui.input(|input| input.time);
-    let phase = Duration::from_secs_f64(time.rem_euclid(ROTATION_PERIOD_SECS)).as_secs_f32() / ROTATION_PERIOD_F32;
-    let start_angle = phase * TAU;
+fn working_step(time_secs: f64) -> u8 {
+    if !time_secs.is_finite() {
+        return 0;
+    }
+    let cycle_ms = Duration::from_secs_f64(time_secs.rem_euclid(WORKING_CYCLE_SECS)).as_millis();
+    let step = (cycle_ms / WORKING_STEP_DURATION.as_millis()) % u128::from(WORKING_STEP_COUNT);
+    u8::try_from(step).unwrap_or(0)
+}
+
+fn paint_turning_arc(painter: &egui::Painter, center: Pos2, radius: f32, stroke_w: f32, color: Color32, step: u8) {
+    let start_angle = f32::from(step) * (TAU / f32::from(WORKING_STEP_COUNT));
     let stroke = Stroke::new(stroke_w, color);
 
     let mut prev = pos2(
         center.x + start_angle.cos() * radius,
         center.y + start_angle.sin() * radius,
     );
-    for step in 1..=ARC_SEGMENTS {
+    for segment in 1..=ARC_SEGMENTS {
         #[allow(clippy::cast_precision_loss)]
-        let frac = step as f32 / ARC_SEGMENTS as f32;
+        let frac = segment as f32 / ARC_SEGMENTS as f32;
         let angle = start_angle + frac * ARC_SWEEP;
         let next = pos2(center.x + angle.cos() * radius, center.y + angle.sin() * radius);
         painter.line_segment([prev, next], stroke);
@@ -273,8 +282,8 @@ mod tests {
     use crate::theme::{self, ResolvedTheme};
 
     use super::{
-        BACKGROUND_ALPHA_DARK, BACKGROUND_ALPHA_LIGHT, MarkShape, PANEL_MARK_BOX, WORKSPACE_MARK_BOX, cutout_color,
-        format_count, needs_you_card_fill, paint_mark, style,
+        BACKGROUND_ALPHA_DARK, BACKGROUND_ALPHA_LIGHT, MarkShape, PANEL_MARK_BOX, WORKING_STEP_DURATION,
+        WORKSPACE_MARK_BOX, cutout_color, format_count, needs_you_card_fill, paint_mark, style, working_step,
     };
 
     #[test]
@@ -452,5 +461,62 @@ mod tests {
         assert_eq!(format_count(1, &mut buf), "1");
         assert_eq!(format_count(42, &mut buf), "42");
         assert_eq!(format_count(12_345, &mut buf), "12345");
+    }
+
+    #[test]
+    fn working_step_advances_every_500ms_across_eight_positions() {
+        assert_eq!(working_step(0.0), 0);
+        assert_eq!(working_step(0.499), 0);
+        assert_eq!(working_step(0.5), 1);
+        assert_eq!(working_step(1.0), 2);
+        assert_eq!(working_step(1.5), 3);
+        assert_eq!(working_step(2.0), 4);
+        assert_eq!(working_step(2.5), 5);
+        assert_eq!(working_step(3.0), 6);
+        assert_eq!(working_step(3.5), 7);
+        assert_eq!(working_step(4.0), 0);
+        assert_eq!(working_step(4.5), 1);
+        assert_eq!(working_step(f64::NAN), 0);
+    }
+
+    #[test]
+    fn working_mark_requests_500ms_repaint_only_when_focused_and_animated() {
+        use std::time::Duration;
+
+        theme::set_theme(ResolvedTheme::Dark);
+        let run = |attention: Attention, focused: bool, animation_time: f32| -> Duration {
+            let ctx = egui::Context::default();
+            ctx.all_styles_mut(|s| s.animation_time = animation_time);
+            let frame_input = || egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(40.0, 40.0))),
+                focused,
+                time: Some(1.25),
+                ..egui::RawInput::default()
+            };
+            let mut repaint_delay = Duration::ZERO;
+            for _ in 0..4 {
+                let output = ctx
+                    .run_ui(frame_input(), |ui| {
+                        paint_mark(ui, egui::pos2(20.0, 20.0), PANEL_MARK_BOX, attention);
+                    })
+                    .discard_textures();
+                repaint_delay = output
+                    .viewport_output
+                    .get(&egui::ViewportId::ROOT)
+                    .map_or(Duration::MAX, |viewport| viewport.repaint_delay);
+                if !repaint_delay.is_zero() {
+                    break;
+                }
+            }
+            repaint_delay
+        };
+
+        assert_eq!(run(Attention::Working, true, 0.1), WORKING_STEP_DURATION);
+        assert_eq!(run(Attention::Working, false, 0.1), Duration::MAX);
+        assert_eq!(run(Attention::Working, true, 0.0), Duration::MAX);
+        assert_eq!(run(Attention::Background, true, 0.1), Duration::MAX);
+        assert_eq!(run(Attention::NeedsYou, true, 0.1), Duration::MAX);
+        assert_eq!(run(Attention::Done, true, 0.1), Duration::MAX);
+        assert_eq!(run(Attention::Idle, true, 0.1), Duration::MAX);
     }
 }
