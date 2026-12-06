@@ -71,11 +71,16 @@ checks, reconnect timers, sidebar actions, and `tmux` session cleanup.
      session names to `[a-z0-9_-]+` and refuses `-` at index `0`.
      `extract_managed_tmux_session` accepts only `hz-` session names for
      cleanup.
-   - `with_term_fallback` puts a constant `sh -c` launcher before a remote
+   - `with_remote_terminfo` puts a constant `sh -c` launcher before a remote
      command that attaches a `tmux` session, when `SshConnection::to_command_args`
-     builds the `ssh` arguments. The launcher holds no input text. The checked
-     `tmux` words follow it unchanged and reach `tmux` through `exec "$@"`.
-     The saved `remote_command` keeps the plain `tmux` form.
+     builds the `ssh` arguments. The launcher holds no input text: only fixed
+     shell text and the base64 form of the bundled `alacritty` terminfo source.
+     The checked `tmux` words follow it unchanged and reach `tmux` through
+     `exec "$@"`. The saved `remote_command` keeps the plain `tmux` form.
+   - The launcher writes only to `$HOME/.terminfo` of the remote account
+     (`mkdir -p` and `tic -x -o`), only when `TERM` is `alacritty`,
+     `infocmp alacritty` fails and `tic` is on the remote `PATH`. It never calls `sudo`. When `infocmp "$TERM"`
+     still fails, it sets `TERM=xterm-256color`.
    - `validate_fact` limits `provider`, `size`, `place`, `price_per_hour`, and
      `task` to `1..=MAX_FACT_CHARS` (`64`) printable characters with no control
      characters. Port `0` is refused. `validate_started_at_millis` refuses
@@ -125,8 +130,8 @@ checks, reconnect timers, sidebar actions, and `tmux` session cleanup.
   process of the same user can edit `<home>/machines.json`, write to
   `runtime/machine-requests/`, or read the per-machine SSH key file.
 - **It does not examine the remote `tmux` binary or shell startup files.** Once
-  `ssh` authenticates to the chosen host, the remote account controls what `tmux`
-  and the remote shell run.
+  `ssh` authenticates to the chosen host, the remote account controls what `tmux`,
+  `infocmp`, `tic` and the remote shell run, and what `$HOME/.terminfo` holds.
 - **It does not guarantee remote session removal when offline.** `SessionKill`
   is best-effort and stops after `SESSION_KILL_TIMEOUT` if the host does not
   answer.

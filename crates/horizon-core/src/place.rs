@@ -29,7 +29,7 @@ pub use reconnect::{
     AfterConnectionLoss, ConnectionLoss, RECONNECT_RESET_AFTER, SSH_CONNECTION_FAILURE, after_connection_loss,
     attaches_a_tmux_session, reconnect_delay,
 };
-pub use terminfo::with_term_fallback;
+pub use terminfo::with_remote_terminfo;
 pub use workspace_place::WorkspacePlace;
 
 const SESSION_ID_CHARS: usize = 8;
@@ -959,9 +959,8 @@ mod tests {
     }
 
     #[test]
-    fn placed_panel_ssh_args_wrap_tmux_in_the_term_fallback_and_keep_folder_quoting() {
-        const LAUNCHER: &str =
-            "sh -c 'infocmp \"$TERM\" >/dev/null 2>&1 || TERM=xterm-256color; export TERM; exec \"$@\"' sh";
+    fn placed_panel_ssh_args_run_tmux_through_the_terminfo_launcher_and_keep_folder_quoting() {
+        let launcher = super::terminfo::launcher();
         let catalog = sample_catalog();
         let place = WorkspacePlace::machine_with_folder("gpu-box", Some("/workspace/my 'dir' x"));
 
@@ -991,7 +990,7 @@ mod tests {
         let args = conn.to_command_args();
         assert_eq!(
             args.last().map(String::as_str),
-            Some(format!("{LAUNCHER} {tmux}").as_str())
+            Some(format!("{launcher} {tmux}").as_str())
         );
         assert_eq!(args.iter().filter(|arg| arg.starts_with("sh -c ")).count(), 1);
         assert!(args.iter().any(|arg| arg == "-t"));
@@ -1017,7 +1016,7 @@ mod tests {
         assert!(htop_tmux.starts_with("tmux -u new-session -A -s hz-c8dfe3af-2 -c "));
         assert_eq!(
             htop_conn.to_command_args().last().map(String::as_str),
-            Some(format!("{LAUNCHER} {htop_tmux}").as_str())
+            Some(format!("{launcher} {htop_tmux}").as_str())
         );
 
         let kill = SessionKill::over(conn, "hz-c8dfe3af-1").expect("session kill");

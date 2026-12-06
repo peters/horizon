@@ -3,7 +3,7 @@ mod connection_status;
 
 use serde::{Deserialize, Serialize};
 
-use crate::place::with_term_fallback;
+use crate::place::with_remote_terminfo;
 
 pub use config_parser::{DiscoveredSshHost, discover_ssh_hosts};
 pub use connection_status::SshConnectionStatus;
@@ -35,15 +35,15 @@ impl SshConnection {
     }
 
     /// Arguments for an interactive `ssh` panel. A remote command that
-    /// attaches a `tmux` session gets the `TERM` fallback launcher
-    /// ([`with_term_fallback`]).
+    /// attaches a `tmux` session gets the terminfo launcher
+    /// ([`with_remote_terminfo`]).
     #[must_use]
     pub fn to_command_args(&self) -> Vec<String> {
         let mut args = self.base_transport_args(false);
         args.push(self.transport_target());
 
         if let Some(remote_command) = non_empty(self.remote_command.as_deref()) {
-            args.push(with_term_fallback(remote_command).into_owned());
+            args.push(with_remote_terminfo(remote_command).into_owned());
         }
 
         args
