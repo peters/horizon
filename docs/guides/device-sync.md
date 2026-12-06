@@ -165,19 +165,25 @@ depend on the screen resolution of the device.
 
    Result: The source terminal on the home gets its original size back.
 
-### Close a mirror locally or close a panel on the home
+### Close a mirror panel
 
-- To hide a mirror panel on this away device only, click the close button of
-  the mirror panel. To show a dismissed mirror panel again, open **Device Sync**
-  and click **Reopen all** in the row **Dismissed mirrors**. To show one
+- On a **Full access** device, each close control of a mirror panel closes the
+  panel on the home: the close button in the title bar, the close button in
+  the sidebar, **Close on home** in the panel menu, and **Close all panels** of
+  a mirror workspace. The home stops the terminal or agent session, and the
+  panel goes away on the home and on every device. The home and the devices
+  thus keep the same panels.
+- On a **View & approve** device, the close button hides the mirror panel on
+  this device only. To show a dismissed mirror panel again, open **Device
+  Sync** and click **Reopen all** in the row **Dismissed mirrors**. To show one
   mirror panel, click **Dismissed mirrors** to open the list, then click
   **Reopen**.
-- To stop and close a panel on the home (**Full access** only), open the menu
-  of the mirror panel and select **Close on home**.
+- When a **Full access** device starts, the mirror panels that an older build
+  hid on that device show again.
 
-> **CAUTION:** SELECT **CLOSE ON HOME** ONLY WHEN YOU WANT TO STOP THAT PANEL
-> ON THE HOME. **Close on home** closes the source terminal or agent session on
-> the home for every device.
+> **CAUTION:** ON A **FULL ACCESS** DEVICE, CLOSE A MIRROR PANEL ONLY WHEN YOU
+> WANT TO STOP THAT PANEL ON THE HOME. The close stops the source terminal or
+> agent session on the home for every device.
 
 ### Answer prompts with View & approve
 

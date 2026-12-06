@@ -160,6 +160,21 @@ impl HorizonApp {
     }
 
     pub(in crate::app) fn close_workspace_panels(&mut self, workspace_id: WorkspaceId) {
+        if self.sync.is_mirror_workspace(workspace_id)
+            && self.template_config.sync.device_role() == horizon_core::sync::SyncDeviceRole::Full
+        {
+            let panel_ids = self
+                .board
+                .workspace(workspace_id)
+                .map(|workspace| workspace.panels.clone())
+                .unwrap_or_default();
+            for panel_id in panel_ids {
+                if !self.close_mirror_panel_on_home_instead(panel_id) {
+                    self.close_panel(panel_id);
+                }
+            }
+            return;
+        }
         self.refresh_remote_recovery_scope();
         if let Some(panel_ids) = self.board.workspace(workspace_id).map(|ws| ws.panels.clone()) {
             self.queue_closed_panel_session_kills(panel_ids);

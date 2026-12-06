@@ -671,6 +671,13 @@ fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> Sta
             (s_cfg.poll_interval, s_cfg.reconnect_min, s_cfg.reconnect_max) = (POLL_STEP, RECONN_MIN, RECONN_MAX);
             let r = SyncSubscriber::start(s_cfg);
             s_out = r.inspect_err(|e| err = Some(e.to_string())).ok();
+            // A device with full access closes mirror panels on their home, so
+            // a panel that an older build hid only here comes back once.
+            if eff_sc.device_role() == SyncDeviceRole::Full
+                && let Some(sub) = &s_out
+            {
+                let _ = sub.reopen_all_panels();
+            }
         }
     } else if c_opt.is_some() {
         err = Some("Enable Mirror remote while redeeming a pairing code".into());

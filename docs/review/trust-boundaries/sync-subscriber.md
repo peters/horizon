@@ -379,9 +379,12 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `CreatePanel` matches a home preset only by exact `(name, kind)`, clears
   preset `args` when a different custom `command` is supplied, and returns
   `TargetMissing` for unmatched `Ssh` presets without borrowing another
-  preset's `args` or `ssh_connection`; standard
-  mirror `×` close still dismisses locally while **Close on home** / **Close
-  Workspace on Home** are shown only on `DeviceRole::Full` devices), and local
+  preset's `args` or `ssh_connection`; on a
+  `DeviceRole::Full` device every user close of a mirror panel, the `×`
+  included, goes through `close_mirror_panel_on_home_instead` and sends
+  `ClosePanel` to the home without a local dismiss (`SYNC-78`); a view-only
+  device still dismisses locally, and **Close on home** / **Close Workspace on
+  Home** are shown only on `DeviceRole::Full` devices), and local
   or hub input rejections (`Expired`, `PromptStale`, `RoleDenied`,
   `TargetMissing`, outbox full) surface as explicit dismissible notices.
 

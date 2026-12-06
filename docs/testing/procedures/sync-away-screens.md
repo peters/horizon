@@ -111,7 +111,9 @@ persistence.
    and the name of the home. **Unpair** removes only the chosen home and its
    token file while keeping the remaining home paired.
 
-5. Close one mirrored panel locally on the away board, open **Device Sync**
+5. On a **View & approve** away device (a **Full access** device closes the
+   panel on the home, `SYNC-78`), close one mirrored panel on the away board,
+   open **Device Sync**
    (`A3`), click the row **Dismissed mirrors** to open its list, and click
    **Reopen** (or **Reopen all**).
 
@@ -150,7 +152,7 @@ persistence.
      activating the remaining saved home;
    - Unpairing the last home returns `sync.mode` to `off`, clears mirrors, and
      routes the popover back to `H1`;
-   - Closing mirrored panels locally lists them under **Dismissed mirrors** in
+   - On a **View & approve** device, closing mirrored panels lists them under **Dismissed mirrors** in
      `A3`, **Reopen** and **Reopen all** restore them live, and revoking the
      away device switches `A3` to the **Error** pill and **Device removed**
      status without an inapplicable **Retry** button;

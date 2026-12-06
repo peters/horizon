@@ -761,7 +761,9 @@ impl HorizonApp {
         if let Some(panel_id) = actions.close_panel_on_home {
             let _ = self.try_remote_close_panel_on_home(panel_id);
         }
-        if let Some(panel_id) = actions.close_panel {
+        if let Some(panel_id) = actions.close_panel
+            && !self.close_mirror_panel_on_home_instead(panel_id)
+        {
             self.attention.cancel_restart(panel_id);
             self.close_panel(panel_id);
             self.panel_screen_rects.remove(&panel_id);
