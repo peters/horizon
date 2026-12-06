@@ -30,7 +30,7 @@ Prove these results:
 
 - Candidate: a build that has `crates/horizon-core/src/restart_drain.rs`.
 - Platforms: Linux (a rented pod) and macOS (the macOS smoke computer).
-- Claude Code, Pi and Codex panels get the notice. The
+- Claude Code, Pi, Codex and Agy panels get the notice. The
   [restart notice procedure](restart-notice-hook.md) tests each of them.
   DRAIN-04 can use any agent panel, because the drain reads the state of each
   agent panel.

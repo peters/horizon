@@ -1,6 +1,6 @@
 ---
 procedure: restart-notice-hook
-feature: The restart notice that the work hook gives a Claude Code agent, a Pi agent and a Codex agent
+feature: The restart notice that the work hook gives a Claude Code agent, a Pi agent, a Codex agent and an Agy agent
 platforms: [linux, macos]
 cost: runs a real agent
 destructive: no
@@ -25,6 +25,10 @@ Prove these results:
    at its next tool result, and the drain counts the Codex panel as working
    until its turn ends. Horizon adds its hook groups and trust entries to the
    Codex home and removes them again, and every other byte stays.
+6. A real Agy agent in a panel of a Horizon home gets the notice one time,
+   before its next model call, and the drain counts the Agy panel as working
+   until its turn ends. Horizon adds its `horizon` hook set to the Agy user
+   hooks file and removes it again, and every other byte of the file stays.
 
 ## 2. Applicability
 
@@ -40,6 +44,9 @@ Prove these results:
 - NOTICE-04 needs Codex 0.174 or later, signed in on the test computer. It uses
   a private Codex home with a link to the Codex sign-in file, so the Codex
   files of the person do not change.
+- NOTICE-05 needs Agy 1.5.25 or later, signed in on the test computer. It uses
+  the real Agy user hooks file `~/.gemini/config/hooks.json` of the test
+  computer.
 
 ## 3. Safety
 
@@ -53,6 +60,12 @@ Prove these results:
 > **CAUTION:** NOTICE-04 RUNS A REAL CODEX AGENT WITH THE CODEX SIGN-IN OF THE
 > TEST COMPUTER. THE AGENT COSTS MONEY. DO NOT COPY A CODEX SIGN-IN TO A RENTED
 > COMPUTER.
+
+> **CAUTION:** NOTICE-05 RUNS A REAL AGY AGENT WITH THE AGY SIGN-IN OF THE TEST
+> COMPUTER AND USES ITS QUOTA. DO NOT COPY AN AGY SIGN-IN TO A RENTED COMPUTER.
+
+> **CAUTION:** NOTICE-05 CHANGES THE AGY USER HOOKS FILE OF THE TEST COMPUTER
+> WHILE THE HOME RUNS. KEEP A COPY OF THE FILE, AND COMPARE IT AFTER THE TEST.
 
 ## 4. Equipment and preconditions
 
@@ -392,17 +405,110 @@ Prove these results:
    Result: The command prints `same`. The only difference in `config.toml`
    is the `[tui]` table that Codex writes at its first start.
 
+### 6.5 NOTICE-05 — A real Agy agent gets the notice, and the drain waits for it
+
+1. Keep a copy of the Agy user hooks file, if it exists:
+
+   ```bash
+   export HZ=/var/tmp/hz-notice-agy
+   install -d -m 700 "$HZ" "$HZ/home" /var/tmp/hz-notice-agy-work
+   cp -p ~/.gemini/config/hooks.json "$HZ/hooks.before" 2>/dev/null || echo "no hooks file"
+   ```
+
+2. Make the configuration of one Agy panel. The agent gets a task of ten short
+   shell commands, and it reports each message from Horizon:
+
+   ```bash
+   export HORIZON_HOME="$HZ/home" HORIZON_HOME_SERVICE_DIR="$HZ/units"
+   cat > "$HZ/horizon.yaml" <<EOF
+   {"version": 11,
+    "workspaces": [{"name": "Notice", "cwd": "/var/tmp/hz-notice-agy-work",
+      "terminals": [{"name": "Agy", "kind": "agy",
+        "args": ["--dangerously-skip-permissions", "-p",
+          "Run the shell command 'sleep 15; date' ten times, one tool call each. If a system message from Horizon reaches you, write it word for word, then stop."]}]}]}
+   EOF
+   ```
+
+   > **CAUTION:** THE NEXT STEP CHANGES THE AGY USER HOOKS FILE OF THE TEST
+   > COMPUTER.
+
+3. Start the home as a user service:
+
+   ```bash
+   <candidate> --config "$HZ/horizon.yaml" home --port 0
+   ```
+
+   On macOS, Agy keeps its sign-in in the login keychain, and a program that
+   an SSH session starts cannot read that keychain: `agy usage` then answers
+   `Please sign in`. The user service runs in the desktop session, where Agy
+   can read it. In a terminal of the desktop session, `--no-service` also
+   works.
+
+   Result: The Agy panel runs `sleep 15; date`. The hooks file has a `horizon`
+   member, and every other member is as before:
+
+   ```bash
+   python3 -c "
+   import json, os
+   d = json.load(open(os.path.expanduser('~/.gemini/config/hooks.json')))
+   print(sorted(d), sorted(d['horizon']))"
+   ```
+
+   The output names `horizon` and the names of the other sets, then
+   `['PreInvocation', 'SessionStart', 'Stop']`.
+
+4. Request a planned restart while Agy works, and read the status:
+
+   ```bash
+   <candidate> home restart --drain 3m --reason "agy test"
+   <candidate> home restart --status
+   ```
+
+   Result: The status shows `Agent panels that work now: 1.` Read the status
+   again every 2 seconds. It shows `1` until the Agy turn ends, then `0`.
+
+5. Read the Agy panel and the log of the home:
+
+   ```bash
+   grep "restart drain ended" "$HORIZON_HOME/logs/home.log"
+   ls "$HORIZON_HOME/restart-drain"
+   ```
+
+   Result: Agy writes the text `Horizon restarts in 3 min (agy test). Finish
+   the current step, commit and push, do not start long jobs.` (or `2 min`)
+   one time, then stops. The transcript of the conversation
+   (`~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript_full.jsonl`)
+   shows the text one time as a system message from a `PreInvocation` hook. The log line shows `cause=Drained`, about 5 seconds
+   after the Agy turn ended, not at the deadline. The restart folder holds one
+   `delivered-*` file until the home restarts.
+
+6. Stop the home with `<candidate> home stop`. Wait until no process of the
+   home runs, because the home removes the `horizon` member only when it
+   exits, which can take 20 seconds:
+
+   ```bash
+   while pgrep -f "$HZ/horizon.yaml" >/dev/null; do sleep 1; done
+   ```
+
+   Compare the hooks file with the copy:
+
+   ```bash
+   if [ -f "$HZ/hooks.before" ]; then cmp "$HZ/hooks.before" ~/.gemini/config/hooks.json && echo same; else test ! -e ~/.gemini/config/hooks.json && echo removed; fi
+   ```
+
+   Result: The command prints `same` or `removed`.
+
 ## 7. Pass criteria
 
-- NOTICE-01, NOTICE-02, NOTICE-03 and NOTICE-04 give the results above.
+- NOTICE-01, NOTICE-02, NOTICE-03, NOTICE-04 and NOTICE-05 give the results above.
 - The automated tests pass:
 
   ```bash
   cargo nextest run -p horizon-core restart_drain
   cargo nextest run -p horizon-ui agent_work_hook
   cargo nextest run -p horizon-ui a_pi_ledger dedicated_plugin pi_extension
-  cargo nextest run -p horizon-core pi_launch codex_launch
-  cargo nextest run -p horizon-ui codex json_member
+  cargo nextest run -p horizon-core pi_launch codex_launch agy_launch
+  cargo nextest run -p horizon-ui codex agy json_member
   ```
 
 ## 8. Cleanup
@@ -415,7 +521,8 @@ Prove these results:
 
    ```bash
    rm -rf /var/tmp/hz-notice /var/tmp/hz-notice-pi /var/tmp/hz-notice-pi-work \
-     /var/tmp/hz-notice-codex /var/tmp/hz-notice-codex-work
+     /var/tmp/hz-notice-codex /var/tmp/hz-notice-codex-work \
+     /var/tmp/hz-notice-agy /var/tmp/hz-notice-agy-work
    ```
 
 ## 9. Record of results

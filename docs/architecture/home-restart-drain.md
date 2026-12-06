@@ -51,8 +51,8 @@ reads the notice of its home.
   be up to one minute shorter.
 - A notice that the hook cannot read or claim gives no output. It does not
   change the work ledger or the health markers of the panel.
-- Pi and Codex panels get the notice through the paths in sections 2.1 and
-  2.2.
+- Pi, Codex and Agy panels get the notice through the paths in sections
+  2.1, 2.2 and 2.3.
 
 #### 2.1 Pi panels
 
@@ -131,6 +131,54 @@ work ledger of kind Codex. The handler is:
   after it. The next Horizon uses that group again. A file that holds only
   an empty object or nothing after the removal is deleted.
   `HORIZON_AGENT_INTEGRATIONS=off` writes and removes nothing.
+
+#### 2.3 Agy panels
+
+Agy (Google Antigravity CLI) has no flag that loads hooks for one launch. It
+reads named hook sets from its user hooks file `~/.gemini/config/hooks.json`.
+Horizon writes its own set with the name `horizon` into that file while a
+Horizon of this user runs. Each Agy panel gets the same panel environment as a
+Claude Code panel (`HORIZON_WORK_*`, kind `agy`), and a work ledger of kind
+Agy.
+
+The set runs one command for `SessionStart`, `PreInvocation` and `Stop`:
+
+```sh
+[ "${HORIZON_WORK_KIND:-}" = agy ] && [ -x "${HORIZON_WORK_EXECUTABLE:-}" ] && exec "$HORIZON_WORK_EXECUTABLE" --agent-work-hook; cat >/dev/null; echo '{}'
+```
+
+Outside a Horizon Agy panel the command reads its input and gives `{}`, which
+changes nothing in Agy. In a panel the hook reads the camelCase input of Agy.
+Agy gives no turn ID, so the ledger of the panel decides:
+
+| Agy event | Ledger event |
+|---|---|
+| `SessionStart` | `SessionStart` (`startup`; `clear` for a new conversation in the same panel) |
+| `PreInvocation` with no open turn | `UserPromptSubmit` with the prompt ID `agy-<time>` |
+| `PreInvocation` in an open turn | none |
+| `Stop` in an open turn | `Stop`; `Interrupt` for `USER_CANCELED`; `StopFailure` for `ERROR` |
+
+- Calls from another conversation of the same process, for example a
+  subagent, do not change the turn of the panel. Only a `SessionStart` changes
+  the conversation of the ledger.
+- The hook gives the notice at a `PreInvocation`, before the next model call,
+  as `{"injectSteps":[{"systemMessage":{"systemMessage":"<notice>"}}]}`. Each
+  conversation gets each notice one time. Agy panels never continue their work
+  after a restart.
+- Horizon changes only the `horizon` member of the file. It keeps every other
+  byte, so the sets of other tools, their order and their format stay. It
+  writes the file atomically under the Agy configuration lock of the MCP
+  registration (`.mcp-config.lock`). It refuses a symlink, a file that is not
+  a regular file, a file that is not a JSON object and a file that names
+  `horizon` two times, and it writes nothing when another program changed the
+  file during the edit.
+- Each Horizon of the user holds a lease in
+  `~/.gemini/config/.horizon-leases/agy-hooks/`. The last Horizon that exits
+  removes the `horizon` member, unless a holder keeps agent programs of that
+  Horizon running. It removes the file when the file then holds only an empty
+  object. `HORIZON_AGENT_INTEGRATIONS=off` writes and removes nothing.
+- Agy runs hooks before each model call and fails open: a hook that fails or
+  times out (10 seconds) does not stop Agy.
 
 ### 3. The drain state
 

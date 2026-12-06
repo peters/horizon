@@ -629,13 +629,14 @@ impl WorkLaunch<'_> {
 
     /// Whether this launch reports its attention state through a work ledger.
     /// A Pi panel reports it through the Horizon extension, which Horizon can
-    /// add only to its own `pi` command. Codex reads the Horizon hooks from its
-    /// user hooks file, so every Codex command that keeps the panel environment
+    /// add only to its own `pi` command. Codex and Agy read the Horizon hooks
+    /// from their user hooks files, so every Codex or Agy command that keeps
+    /// the panel environment
     /// reports.
     pub(crate) fn is_observed(&self) -> bool {
         cfg!(unix)
             && match self.kind {
-                PanelKind::Claude | PanelKind::Codex => true,
+                PanelKind::Claude | PanelKind::Codex | PanelKind::Agy => true,
                 PanelKind::Pi => self.default_command,
                 _ => false,
             }
@@ -719,6 +720,9 @@ enum WorkIntegration {
     /// writes and trusts while it runs. The launch only adds the panel
     /// environment.
     CodexUserHooks,
+    /// Agy runs the `horizon` hooks of its user hooks file, which Horizon
+    /// writes while it runs. The launch only adds the panel environment.
+    AgyUserHooks,
 }
 
 impl WorkIntegration {
@@ -727,6 +731,7 @@ impl WorkIntegration {
             PanelKind::Claude => Some(Self::ClaudePlugin),
             PanelKind::Pi => Some(Self::PiExtension),
             PanelKind::Codex => Some(Self::CodexUserHooks),
+            PanelKind::Agy => Some(Self::AgyUserHooks),
             _ => None,
         }
     }
@@ -734,8 +739,9 @@ impl WorkIntegration {
     const fn required_file(self) -> &'static str {
         match self {
             // The work plugin of this host exists only when the agent
-            // integrations are on, which is also when Horizon writes the Codex hooks.
-            Self::ClaudePlugin | Self::CodexUserHooks => "hooks/hooks.json",
+            // integrations are on, which is also when Horizon writes the Codex
+            // and Agy hooks.
+            Self::ClaudePlugin | Self::CodexUserHooks | Self::AgyUserHooks => "hooks/hooks.json",
             Self::PiExtension => PI_EXTENSION_FILE,
         }
     }
@@ -745,6 +751,7 @@ impl WorkIntegration {
             Self::ClaudePlugin => "claude",
             Self::PiExtension => "pi",
             Self::CodexUserHooks => "codex",
+            Self::AgyUserHooks => "agy",
         }
     }
 
@@ -763,7 +770,7 @@ impl WorkIntegration {
                 let flag = format!(" -e {}", quote_argument(&extension.to_string_lossy()));
                 command.insert_str(program_word_end(command), &flag);
             }
-            Self::CodexUserHooks => {}
+            Self::CodexUserHooks | Self::AgyUserHooks => {}
         }
     }
 }
@@ -1106,6 +1113,29 @@ mod tests {
         let mut command = "codex resume 019a".to_owned();
         integration.add_to(&mut command, "/p");
         assert_eq!(command, "codex resume 019a");
+    }
+
+    #[test]
+    fn agy_launch_reports_through_its_user_hooks_without_changing_the_command() {
+        let policy = ResumePolicy::default();
+        for default_command in [true, false] {
+            let launch = WorkLaunch {
+                panel: "panel",
+                kind: PanelKind::Agy,
+                policy: &policy,
+                cwd: None,
+                session_id: None,
+                default_command,
+            };
+            assert_eq!(launch.is_observed(), cfg!(unix));
+            assert!(!launch.continues_work());
+        }
+        let integration = WorkIntegration::of(PanelKind::Agy).expect("agy");
+        assert_eq!(integration.kind_value(), "agy");
+        assert_eq!(integration.required_file(), "hooks/hooks.json");
+        let mut command = "agy --resume conv-1".to_owned();
+        integration.add_to(&mut command, "/p");
+        assert_eq!(command, "agy --resume conv-1");
     }
 
     #[test]
