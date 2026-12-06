@@ -256,6 +256,10 @@ message MachineSummary {
   string folder = 7;
   string status = 8;
   repeated MachineSessionSummary sessions = 9;
+  // Unix epoch milliseconds when the machine started (0 when unset).
+  uint64 started_at_ms = 10;
+  // Unix epoch milliseconds of the latest observed agent activity on this machine (0 when unset).
+  uint64 last_activity_ms = 11;
 }
 
 // Hub-wide compact catalog pushed to connected peers.

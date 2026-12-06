@@ -143,12 +143,12 @@ impl HorizonApp {
             .collect();
         let (local_nid, _, _) = self.template_config.sync.effective_identity();
         for remote in self.sync.remote_machines(&local_nid) {
-            rows.push(self.build_remote_machine_sidebar_row(&remote));
+            rows.push(self.build_remote_machine_sidebar_row(&remote, now_millis));
         }
         rows
     }
 
-    fn build_remote_machine_sidebar_row(&self, machine: &SyncMachineSummary) -> MachineSidebarRow {
+    fn build_remote_machine_sidebar_row(&self, machine: &SyncMachineSummary, now_millis: i64) -> MachineSidebarRow {
         let dev_name = self.sync.remote_node_display_name(&machine.node_id);
         let mut spec_parts = Vec::new();
         if !machine.size.is_empty() {
@@ -165,7 +165,22 @@ impl HorizonApp {
         } else {
             spec_parts.join(" \u{00b7} ")
         };
-        let price = (!machine.price_per_hour.is_empty()).then(|| machine.price_per_hour.clone());
+        let price_per_hour = (!machine.price_per_hour.is_empty()).then(|| machine.price_per_hour.clone());
+        let started_at_millis = (machine.started_at_ms > 0)
+            .then(|| i64::try_from(machine.started_at_ms).ok())
+            .flatten();
+        let latest_activity_millis = (machine.last_activity_ms > 0)
+            .then(|| i64::try_from(machine.last_activity_ms).ok())
+            .flatten();
+        let facts = MachineFacts {
+            provider: (!machine.provider.is_empty()).then(|| machine.provider.clone()),
+            size: (!machine.size.is_empty()).then(|| machine.size.clone()),
+            place: (!machine.place.is_empty()).then(|| machine.place.clone()),
+            price_per_hour: price_per_hour.clone(),
+            task: None,
+            started_at_millis,
+        };
+        let price = facts.status_badge(now_millis);
         let mut tip_lines = vec![format!("On {dev_name}")];
         if !spec_parts.is_empty() {
             tip_lines.push(spec_parts.join(" \u{00b7} "));
@@ -173,21 +188,32 @@ impl HorizonApp {
         if !machine.folder.is_empty() {
             tip_lines.push(machine.folder.clone());
         }
-        if let Some(p) = &price {
+        if let Some(p) = &price_per_hour {
             tip_lines.push(p.clone());
         }
         let state = parse_remote_machine_state(&machine.status);
-        // Synced remote machines receive live uptime, today's cost, and idle
-        // markers once M1 publishes start and last-activity timestamps.
+        let is_rented = price_per_hour.as_deref().and_then(parse_hourly_rate).is_some();
+        let remote_watch = remote_machine_watch_state(machine);
+        let idle_label = machine_idle_label(
+            MachineIdleInput {
+                is_rented,
+                is_connected: state == MachineState::Connected,
+                is_remote_synced: true,
+                watch_state: remote_watch.as_ref(),
+                latest_activity_millis,
+                started_at_millis,
+            },
+            now_millis,
+        );
         MachineSidebarRow {
             name: machine.name.clone(),
             second_line,
-            price: price.clone(),
-            price_per_hour: price,
-            started_at_millis: None,
-            idle_label: None,
+            price,
+            price_per_hour,
+            started_at_millis,
+            idle_label,
             tooltip_details: Some(tip_lines.join("\n")),
-            has_live_uptime: false,
+            has_live_uptime: started_at_millis.is_some(),
             state,
             panel: None,
             remote_node: Some(machine.node_id.clone()),
@@ -941,6 +967,8 @@ mod tests {
                     attention: SyncAttention::NeedsYou as i32,
                     agent_kind: SyncPanelKind::Claude as i32,
                 }],
+                started_at_ms: 0,
+                last_activity_ms: 0,
             }],
             agent_models: Vec::new(),
         });

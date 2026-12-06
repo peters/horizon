@@ -48,6 +48,8 @@ fn machine_summary_has_no_ssh_secret_fields_and_roundtrips_with_sanitization() {
                 attention: Attention::NeedsYou as i32,
                 agent_kind: PanelKind::Codex as i32,
             }],
+            started_at_ms: 1_765_000_000_000,
+            last_activity_ms: 1_765_001_800_000,
         }],
         agent_models: Vec::new(),
         pending_restart: None,
@@ -65,6 +67,8 @@ fn machine_summary_has_no_ssh_secret_fields_and_roundtrips_with_sanitization() {
     assert_eq!(m.sessions[0].session, "build_1");
     assert_eq!(m.sessions[0].attention, Attention::NeedsYou as i32);
     assert_eq!(m.sessions[0].agent_kind, PanelKind::Codex as i32);
+    assert_eq!(m.started_at_ms, 1_765_000_000_000);
+    assert_eq!(m.last_activity_ms, 1_765_001_800_000);
 
     // Verify proto schema itself contains no SSH secret/target fields in MachineSummary.
     let proto_src = include_str!("../proto/horizon_sync_v2.proto");

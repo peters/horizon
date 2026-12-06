@@ -136,7 +136,10 @@ pub(super) struct MachineIdleInput<'a> {
 /// activity timestamps over Sync.
 #[must_use]
 pub(super) fn machine_idle_label(input: MachineIdleInput<'_>, now_millis: i64) -> Option<String> {
-    if input.is_remote_synced || !input.is_rented || !input.is_connected {
+    if !input.is_rented || !input.is_connected {
+        return None;
+    }
+    if input.is_remote_synced && input.latest_activity_millis.is_none() && input.started_at_millis.is_none() {
         return None;
     }
     let has_active_session = input.watch_state.is_some_and(|state| {
@@ -614,12 +617,23 @@ mod tests {
                 is_connected: true,
                 is_remote_synced: true,
                 watch_state: Some(&idle_watch),
-                latest_activity_millis: Some(now - 3 * HOUR_MS),
-                started_at_millis: Some(now - 5 * HOUR_MS),
+                latest_activity_millis: None,
+                started_at_millis: None,
             },
         ] {
             assert_eq!(machine_idle_label(input, now), None, "{input:?}");
         }
+
+        // Synced remote machine with timestamps reports idle duration.
+        let remote_with_ts = MachineIdleInput {
+            is_rented: true,
+            is_connected: true,
+            is_remote_synced: true,
+            watch_state: Some(&idle_watch),
+            latest_activity_millis: Some(now - 3 * HOUR_MS),
+            started_at_millis: Some(now - 5 * HOUR_MS),
+        };
+        assert_eq!(machine_idle_label(remote_with_ts, now).as_deref(), Some("Idle 3 h"));
     }
 
     #[test]

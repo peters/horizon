@@ -758,6 +758,8 @@ fn build_machine_summaries(node_id: &str, machines: &[MachineSummary]) -> Vec<Ma
                 folder: sanitize_path_display(&raw.folder),
                 status: sanitize_label(&raw.status, MAX_LABEL_CHARS),
                 sessions,
+                started_at_ms: raw.started_at_ms,
+                last_activity_ms: raw.last_activity_ms,
             }
         })
         .collect()

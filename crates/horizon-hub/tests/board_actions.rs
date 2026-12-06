@@ -106,6 +106,8 @@ fn sample_node_publish_with_machine() -> NodePublish {
                 attention: Attention::Working as i32,
                 agent_kind: PanelKind::Claude as i32,
             }],
+            started_at_ms: 1_765_000_000_000,
+            last_activity_ms: 1_765_000_600_000,
         }],
         agent_models: Vec::new(),
         pending_restart: None,
