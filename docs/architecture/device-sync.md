@@ -256,7 +256,7 @@ shared logic is in `crates/horizon-core/src/restart_drain.rs`.
   session ID with `create_new`, so each session gets the text one time, as
   `hookSpecificOutput.additionalContext`: `Horizon restarts in N min (<reason>).
   Finish the current step, commit and push, do not start long jobs.` A notice
-  that the hook cannot read changes nothing in the work ledger.
+  that the hook cannot read changes nothing in the work ledger (`SYNC-76`).
 - The windowless loop counts its local agent panels with the attention state
   `Working` on each pass. It stops when no agent panel works for 5 seconds or
   when the deadline passes. Then `horizon home run` removes the notice and
