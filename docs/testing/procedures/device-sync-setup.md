@@ -14,7 +14,7 @@ owner: peters
 
 This procedure checks the complete **Device Sync** guided setup flow with
 `SyncConfig::guided_setup` enabled by default (`SYNC-43` through `SYNC-53`,
-`SYNC-68`, and `SYNC-77`). It covers zero-idle startup, the **Welcome** start
+`SYNC-68`, and `SYNC-85`). It covers zero-idle startup, the **Welcome** start
 page entry, Tailscale state recovery, three-step Linux-to-Linux and timed
 Linux-to-macOS **Copy link** pairing with zero terminal commands, physical
 iPhone QR scan checks, headless `horizon home` CLI and user-service operation,
@@ -335,7 +335,7 @@ separate-hub upgrade continuity (`SYNC-53`), and `horizon home join` (`SYNC-47`)
    `horizon home join` tests, the second-pairing tests of `SYNC-68`
    (`sync_pairing_code_*`), and `SYNC-01..42`.
 
-### 6.10 SETUP-10 — Tailscale state recovery on a desktop home (`SYNC-77`)
+### 6.10 SETUP-10 — Tailscale state recovery on a desktop home (`SYNC-85`)
 
 1. Start the candidate on an isolated desktop in a private home for each
    non-ready Tailscale state: `Missing`, `Stopped`, `SignedOut`, and
@@ -395,7 +395,7 @@ separate-hub upgrade continuity (`SYNC-53`), and `horizon home join` (`SYNC-47`)
 ## 7. Pass criteria
 
 - Tasks `6.1` through `6.11` pass with zero errors and zero regressions across
-  `SYNC-01` through `SYNC-53`, `SYNC-68`, and `SYNC-77`.
+  `SYNC-01` through `SYNC-53`, `SYNC-68`, and `SYNC-85`.
 - Blocking and strict Clippy tiers and `./scripts/check-maintainability.sh`
   pass on the candidate commit.
 

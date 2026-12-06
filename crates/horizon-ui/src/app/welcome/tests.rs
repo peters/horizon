@@ -864,3 +864,35 @@ pub(super) fn press_named(ctx: &mut Context, app: &mut crate::app::HorizonApp, l
     run_app_frame(ctx, app);
     true
 }
+
+#[test]
+fn clicking_the_home_card_on_connected_away_device_asks_confirmation_before_switching() {
+    let (_tmp, mut app) = tiles_app();
+    let mut ctx = Context::default();
+    ctx.enable_accesskit();
+    app.template_config.sync.guided_setup = true;
+    app.template_config.sync.enabled = true;
+    app.template_config
+        .sync
+        .upsert_home(horizon_core::sync::SavedHome {
+            id: "studio-home".into(),
+            name: "studio-home".into(),
+            address: "100.64.0.10:8787".into(),
+            role: horizon_core::sync::SyncRole::Full,
+            paired_at_ms: 1_000,
+            last_used_ms: 2_000,
+        })
+        .expect("save home");
+    assert!(app.template_config.sync.select_active_home("studio-home", 3_000));
+    assert_eq!(app.template_config.sync.mode, horizon_core::SyncMode::Away);
+
+    let spoken = super::home_card::spoken(false);
+    assert!(press_named(&mut ctx, &mut app, &spoken));
+    assert_eq!(
+        app.template_config.sync.mode,
+        horizon_core::SyncMode::Away,
+        "must not switch away from connected remote home before user confirms"
+    );
+    let (popover_open, is_away_view, confirming) = app.sync_away_confirm_local_home_for_test();
+    assert!(popover_open && is_away_view && confirming);
+}

@@ -15,7 +15,7 @@ owner: peters
 This procedure proves that the toolbar control and the **Device Sync** popover
 show distinct states for all `A4` states, the `Not connected` state in `A3`
 after **Stop being home** when saved homes remain available, and the three
-status banners. It covers requirement `SYNC-50` and `SYNC-77` of
+status banners. It covers requirement `SYNC-50` and `SYNC-85` of
 [the sync contract](../../architecture/sync-contract.md).
 
 ## 2. Applicability

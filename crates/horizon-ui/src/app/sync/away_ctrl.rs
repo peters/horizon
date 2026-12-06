@@ -537,6 +537,17 @@ impl HorizonApp {
         super::ui::popover::close_guided_popover(self);
     }
 
+    pub(in crate::app) fn sync_away_confirm_local_home_for_test(&self) -> (bool, bool, bool) {
+        (
+            self.sync.flags[3],
+            matches!(
+                self.sync.draft.popover_view,
+                SyncPopoverView::ConnectedAway | SyncPopoverView::Auto
+            ),
+            self.sync.away.confirm_start_local_home,
+        )
+    }
+
     pub(in crate::app) fn shutdown_sync_for_test(&mut self) {
         self.sync.shutdown_bounded(&mut self.board, Duration::from_secs(2));
     }

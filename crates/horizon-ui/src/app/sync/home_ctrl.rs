@@ -324,6 +324,17 @@ impl HorizonApp {
         self.sync.home_service = Some(service);
     }
 
+    pub(crate) fn request_local_home_from_welcome(&mut self, ctx: &Context) {
+        if self.template_config.sync.mode == SyncMode::Away && !self.template_config.sync.homes.is_empty() {
+            self.sync.flags[3] = true;
+            self.sync.draft.popover_view = SyncPopoverView::ConnectedAway;
+            self.sync.away.confirm_start_local_home = true;
+            ctx.request_repaint();
+            return;
+        }
+        self.open_or_start_local_home(ctx);
+    }
+
     pub(crate) fn open_or_start_local_home(&mut self, ctx: &Context) {
         self.sync.flags[3] = true;
         if self.sync.is_home_mode_active(&self.template_config) {

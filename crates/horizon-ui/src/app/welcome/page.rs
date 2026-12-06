@@ -65,7 +65,7 @@ impl HorizonApp {
             self.start_welcome_tile(ctx, tile);
         }
         if painted.home_card {
-            self.open_or_start_local_home(ctx);
+            self.request_local_home_from_welcome(ctx);
         }
         if let Some(press) = painted.pickup {
             self.apply_welcome_pickup_press(ctx, &press);

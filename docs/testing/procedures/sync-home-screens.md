@@ -14,7 +14,7 @@ owner: peters
 
 This procedure checks the **Device Sync** home screens (`H1`, `H2`, and `H3`),
 the **Welcome** start page entry, and the home controller (`SYNC-40`, `SYNC-43`,
-`SYNC-44`, `SYNC-45`, `SYNC-46`, and `SYNC-77`). It covers the flag-off
+`SYNC-44`, `SYNC-45`, `SYNC-46`, and `SYNC-85`). It covers the flag-off
 baseline, the isolated desktop visual check, primary navigation, repeated
 activation idempotency, Tailscale non-ready state checks, pairing codes, role
 switches, device revocation, stop home, and relaunch persistence.
