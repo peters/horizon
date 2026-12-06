@@ -10,6 +10,7 @@ use crate::typeface::Weight;
 use super::super::HorizonApp;
 use super::super::session_pickup::SessionPickup;
 use super::cache::WelcomeMetrics;
+use super::home_card;
 use super::layout::{ROW_GAP, TILE_GAP, page_width};
 use super::pickup as pickup_section;
 use super::pickup::PickupSectionPress;
@@ -34,9 +35,10 @@ impl HorizonApp {
         ));
         let shortcut_lines = self.shortcut_lines();
         let foot_rows = shortcut_rows(&measure, width, &shortcut_lines);
+        let home_active = self.is_local_home_active();
         let metrics = self
             .welcome
-            .metrics(&measure, width, pickup.len(), foot_rows, canvas.height());
+            .metrics(&measure, width, pickup.len(), foot_rows, canvas.height(), home_active);
         let top = page_top(canvas.height(), metrics.block_height) + canvas.min.y;
         let left = canvas.min.x + (canvas.width() - width) * 0.5;
         let inner = Rect::from_min_max(Pos2::new(left, top), Pos2::new(left + width, canvas.max.y));
@@ -45,12 +47,25 @@ impl HorizonApp {
             inner,
             metrics.block_height + PAGE_PAD_BOTTOM,
             "welcome_page",
-            |ui, content| paint_page(ui, content, metrics, &shortcut_lines, &pickup, &self.session_pickup),
+            |ui, content| {
+                paint_page(
+                    ui,
+                    content,
+                    metrics,
+                    home_active,
+                    &shortcut_lines,
+                    &pickup,
+                    &self.session_pickup,
+                )
+            },
         )
         .unwrap_or_default();
 
         if let Some(tile) = painted.tile {
             self.start_welcome_tile(ctx, tile);
+        }
+        if painted.home_card {
+            self.request_local_home_from_welcome(ctx);
         }
         if let Some(press) = painted.pickup {
             self.apply_welcome_pickup_press(ctx, &press);
@@ -61,6 +76,7 @@ impl HorizonApp {
 #[derive(Default)]
 struct WelcomePagePress {
     tile: Option<WelcomeTile>,
+    home_card: bool,
     pickup: Option<PickupSectionPress>,
 }
 
@@ -68,6 +84,7 @@ fn paint_page(
     ui: &mut Ui,
     content: Rect,
     metrics: WelcomeMetrics,
+    home_active: bool,
     shortcuts: &[(String, String)],
     pickup: &[horizon_core::PickupFolder],
     state: &SessionPickup,
@@ -89,17 +106,24 @@ fn paint_page(
     }
     let rows = u16::try_from(WelcomeTile::ALL.len().div_ceil(metrics.columns.max(1))).map_or(1.0, f32::from);
     let below_tiles = y + rows * metrics.tile_height + (rows - 1.0).max(0.0) * ROW_GAP;
+    let home_rect = Rect::from_min_size(
+        Pos2::new(content.min.x, below_tiles + ROW_GAP),
+        Vec2::new(content.width(), metrics.home_card_height),
+    );
+    let home_card = home_card::paint_home_card(ui, home_rect, home_active);
+    let below_home = home_rect.max.y;
     let pickup_press = if metrics.pickup_height > 0.0 {
-        pickup_section::paint_section(ui, content, below_tiles + pickup_section::SECTION_GAP, pickup, |row| {
+        pickup_section::paint_section(ui, content, below_home + pickup_section::SECTION_GAP, pickup, |row| {
             state.is_confirmed(row.kind, &row.session_id)
         })
     } else {
         None
     };
-    let foot = below_tiles + metrics.pickup_height + SHORTCUTS_GAP;
+    let foot = below_home + metrics.pickup_height + SHORTCUTS_GAP;
     let _ = paint_shortcuts(&painter, content, foot, shortcuts);
     WelcomePagePress {
         tile: pressed,
+        home_card,
         pickup: pickup_press,
     }
 }

@@ -13,8 +13,9 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves that the toolbar control and the **Device Sync** popover
-show distinct states for all eight `A4` states and the three status banners. It
-covers requirement `SYNC-50` of
+show distinct states for all `A4` states, the `Not connected` state in `A3`
+after **Stop being home** when saved homes remain available, and the three
+status banners. It covers requirement `SYNC-50` and `SYNC-85` of
 [the sync contract](../../architecture/sync-contract.md).
 
 ## 2. Applicability
@@ -193,9 +194,30 @@ covers requirement `SYNC-50` of
    Result: The mirror toolbar shows the home's active preset as selected. The
    layout buttons are disabled and clicks send no action.
 
+### 6.9 CTRL-09 — Not connected state in A3 after Stop being home
+
+1. On an away device with at least one saved home, open **Device Sync** (`A3`).
+2. Click **Use this computer as a home** under **Homes**.
+
+   Result: Horizon shows the inline local-board prompt.
+
+3. Accept the inline local-board prompt.
+
+   Result: The toolbar control shows `Home` and the popover opens in Home mode.
+
+4. Click **Stop being home**.
+
+   Result: Horizon shows the inline stop prompt.
+
+5. Click **Stop home**.
+
+   Result: Horizon stops the home service and returns the toolbar control to
+   `Sync`. When you open **Device Sync**, screen `A3` shows the `Not connected`
+   pill and lists each saved home so you can select one to connect again.
+
 ## 7. Pass criteria
 
-- Tasks `CTRL-01` through `CTRL-08` pass with no regressions.
+- Tasks `CTRL-01` through `CTRL-09` pass with no regressions.
 - Every refused code, removed device, and unreachable failure shows
   `Sync · Error` in the toolbar, never neutral `Sync`.
 - Toolbar labels widen for home names and clamp cleanly within the toolbar

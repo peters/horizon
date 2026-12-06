@@ -245,24 +245,48 @@ Chromium browser. A usual macOS installation has only Safari.
 Horizon gives the `horizon-browser` MCP tools automatically to Claude Code,
 Codex and Grok panels.
 
-## Connect a second computer with Device Sync
+## Connect a phone or second computer with Device Sync
 
-Device Sync needs a source build from `main` and Tailscale on both computers.
-One computer is the **home**, and each other computer is an **away device**.
+Device Sync needs a source build from `main` and Tailscale on each device. One
+computer is the **home**, and each phone or other computer is an **away
+device**. The home computer must stay awake with Horizon open.
 
-1. On the computer that runs your work, click **Sync** in the toolbar.
-2. Select **Make this the home**.
+1. On the home computer, click **Use this computer as a home** on the
+   **Welcome** start page. As an alternative, click **Sync** in the toolbar and
+   select **Use this computer as a home**.
 
-   Result: Horizon starts the hub in the process and shows an eight-character
-   pairing code.
+   Result: Horizon starts the hub in the process. If Tailscale is ready,
+   Horizon shows the invitation with **Scan with Horizon on iPhone** above a QR
+   code, **Copy link**, and an eight-character pairing code.
 
-3. On the away device, click **Sync**.
-4. Select **Connect to a home**.
-5. Select the home under **Home**.
-6. Type the pairing code in **Pairing code or pairing link**.
-7. Click **Pair & Connect**.
+2. If Tailscale is missing, stopped, or signed out on the home computer, follow
+   the Tailscale steps in the popover.
 
-   Result: The away device shows the home board.
+   Result: Horizon checks Tailscale in the background and shows the invitation
+   automatically when Tailscale is ready, with no Horizon restart.
+
+3. If you connect an iPhone, open Horizon on the iPhone.
+4. Scan the QR code under **Scan with Horizon on iPhone**.
+
+   Result: Horizon on the iPhone fills the home address and the pairing code.
+
+5. Tap **Connect** on the iPhone.
+
+   Result: The iPhone opens Inbox and appears as online on the home.
+
+6. If you connect another computer, click **Copy link** on the home computer, or
+   read the eight-character pairing code.
+
+   Result: Each pairing code works one time and expires after 10 minutes.
+
+7. On the away computer, click **Sync**.
+8. Select **Connect to a home**.
+9. If you use the pairing link, paste it in **Pairing code or pairing link**.
+10. If you use the pairing code alone, select the home under **Home**.
+11. If you did step 10, type the pairing code in **Pairing code or pairing link**.
+12. Click **Pair & Connect**.
+
+   Result: The away computer shows the home board.
 
 For roles, multiple homes, `horizon home` on a computer with no display, and
 error recovery, read [the Device Sync guide](guides/device-sync.md). For a

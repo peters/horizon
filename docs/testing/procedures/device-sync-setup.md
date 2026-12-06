@@ -13,13 +13,13 @@ owner: peters
 ## 1. Purpose
 
 This procedure checks the complete **Device Sync** guided setup flow with
-`SyncConfig::guided_setup` enabled by default (`SYNC-43` through `SYNC-53`).
-It covers zero-idle startup, three-step Linux-to-Linux and macOS-to-Linux
-Tailscale pairing with zero terminal commands, headless `horizon home` CLI and
-user-service operation, all `A4` status states, immediate **Revoke** and
-**Stop being home**, separate-hub upgrade continuity (`SYNC-53`),
-pairing of an away device from a shell with `horizon home join` (`SYNC-47`),
-and a second pairing of a device ID that the home holds (`SYNC-68`).
+`SyncConfig::guided_setup` enabled by default (`SYNC-43` through `SYNC-53`,
+`SYNC-68`, and `SYNC-85`). It covers zero-idle startup, the **Welcome** start
+page entry, Tailscale state recovery, three-step Linux-to-Linux and timed
+Linux-to-macOS **Copy link** pairing with zero terminal commands, physical
+iPhone QR scan checks, headless `horizon home` CLI and user-service operation,
+all `A4` status states, immediate **Revoke** and **Stop being home**,
+separate-hub upgrade continuity (`SYNC-53`), and `horizon home join` (`SYNC-47`).
 
 ## 2. Applicability
 
@@ -41,6 +41,8 @@ and a second pairing of a device ID that the home holds (`SYNC-68`).
   machine (Linux x86_64 and macOS ARM64), with SHA-256 hashes recorded.
 - Two Linux computers and one macOS computer connected to the same tailnet with
   `tailscale status --json` reporting `BackendState == "Running"`.
+- One physical iPhone with the Horizon iOS app on the same tailnet for Task
+  `6.11`.
 - Isolated desktop fixture (`Xvfb` + `openbox`) for synthetic PR GIF capture.
 - Separate temporary `HORIZON_HOME` directories (`chmod 700`) on each machine.
 
@@ -71,50 +73,82 @@ and a second pairing of a device ID that the home holds (`SYNC-68`).
    Result: The toolbar shows **Sync** with a muted dot. Horizon spawns zero
    `horizon-sync-*` threads and writes zero `sync-*` files.
 
-2. Click **Sync** in the toolbar.
+2. Examine the **Welcome** start page on the empty board.
 
-   Result: Screen `H1` (**Device Sync**, **Not set up**, **Make this the
-   home**, **Connect to a home**, **Advanced setup**) opens directly by default.
-   Clicking **Advanced setup** opens the separate-hub form with **← Back**, and
-   setting `HORIZON_SYNC_GUIDED_SETUP=0` opens the separate-hub form directly.
+   Result: The **Welcome** start page shows **Use this computer as a home**
+   with the hint `Access your local workspaces from your phone or another
+   computer.`.
+
+3. Click **Sync** in the toolbar.
+
+   Result: Screen `H1` (**Device Sync**, **Not set up**, **Use this computer as
+   a home**, **Connect to a home**, **Advanced setup**) opens directly by
+   default. **Advanced setup** opens the separate-hub form with **← Back**.
+   When `HORIZON_SYNC_GUIDED_SETUP=0` is set, Horizon opens the separate-hub
+   form directly.
+
+4. Close the popover and click **Use this computer as a home** on the
+   **Welcome** start page.
+
+   Result: Horizon starts the local home and opens screen `H2` directly.
 
 ### 6.2 SETUP-02 — Two Linux computers in one tailnet (three guided steps)
 
-1. On the home Linux machine, click **Sync** -> **Make this the home**.
+1. On the home Linux machine, click **Sync** and then click **Use this computer
+   as a home**.
 
-   Result: The toolbar switches to **Home**, `H2` shows the computer's tailnet
-   name, address, **Tailscale** pill, **Full access** / **View & approve**
-   switch, an eight-character single-use pairing code with a 10-minute
-   countdown, and a dark-on-light pairing QR code of the pairing link.
+   Result: The toolbar switches to **Home**. Screen `H2` shows the tailnet name
+   and address, the **Tailscale** pill, the **Full access** / **View & approve**
+   switch, **Scan with Horizon on iPhone** above a dark-on-light QR code,
+   **Copy link**, and an eight-character single-use pairing code with a
+   10-minute countdown.
 
-2. Verify listener scope on the home machine (`ss -ltnp` or `lsof -iTCP -sTCP:LISTEN`).
+2. Examine listener scope on the home machine with `ss -ltnp` or
+   `lsof -iTCP -sTCP:LISTEN`.
 
-   Result: The in-process hub listens only on `127.0.0.1` and the computer's
-   tailnet address, never on `0.0.0.0` or `::` (`SYNC-52`).
+   Result: The in-process hub listens only on `127.0.0.1` and the tailnet
+   address of the computer, never on `0.0.0.0` or `::` (`SYNC-52`).
 
-3. On the away Linux machine, click **Sync** -> **Connect to a home**, confirm
-   the home appears under **Home** via tailnet discovery, enter the
-   eight-character code (or paste the `horizon://pair` link), and click
-   **Pair & Connect**.
+3. On the away Linux machine, click **Sync** and then click **Connect to a
+   home**.
+
+   Result: The home appears under **Home** through tailnet discovery.
+
+4. Type the eight-character pairing code (or paste the `horizon://pair` link)
+   and click **Pair & Connect**.
 
    Result: The away window mirrors the home board live over Tailscale, shows
    the home name in the toolbar (`A2`), and lets a **Full access** device run
    terminal input and remote board actions with zero terminal setup commands.
 
-### 6.3 SETUP-03 — Cross-platform macOS and Linux pairing (both directions)
+### 6.3 SETUP-03 — Cross-platform macOS and Linux timed Copy link pairing (both directions)
 
-1. Repeat Task `6.2` with macOS ARM64 as the home and Linux x86_64 as the away
-   device (including a **View & approve** pairing code).
+1. On the macOS ARM64 home, start a timer and click **Use this computer as a
+   home**.
 
-   Result: Linux discovers and pairs with the macOS home, mirrors its board,
-   adopts **View & approve** automatically, and persists `<home>` token and
-   cache files separately.
+   Result: Screen `H2` opens with **Scan with Horizon on iPhone**, the QR code,
+   **Copy link**, and the eight-character pairing code.
 
-2. Repeat Task `6.2` with Linux x86_64 as the home and macOS ARM64 as the away
-   device.
+2. Select **View & approve** on the macOS home and click **Copy link**.
 
-   Result: macOS discovers and pairs with the Linux home, mirrors its board,
-   and reconnects cleanly after relaunch with the same private `HORIZON_HOME`.
+   Result: The clipboard holds a fresh `horizon://pair` pairing link for the
+   **View & approve** role.
+
+3. On the Linux x86_64 away device, click **Sync** and select **Connect to a
+   home**.
+4. Paste the pairing link into **Pairing code or pairing link** and click
+   **Pair & Connect**.
+5. Stop the timer when the home board appears and record the elapsed time.
+
+   Result: Linux pairs with the macOS home, mirrors its board, adopts **View &
+   approve** automatically, and saves `<home>` token and cache files
+   separately.
+
+6. Repeat steps 1 through 5 with Linux x86_64 as the home (**Full access**) and
+   macOS ARM64 as the away device, and record the elapsed time.
+
+   Result: macOS pairs with the Linux home, mirrors its board, and connects
+   again cleanly after relaunch with the same private `HORIZON_HOME`.
 
 ### 6.4 SETUP-04 — Headless `horizon home` CLI and user-service operation
 
@@ -301,10 +335,67 @@ and a second pairing of a device ID that the home holds (`SYNC-68`).
    `horizon home join` tests, the second-pairing tests of `SYNC-68`
    (`sync_pairing_code_*`), and `SYNC-01..42`.
 
+### 6.10 SETUP-10 — Tailscale state recovery on a desktop home (`SYNC-85`)
+
+1. Start the candidate on an isolated desktop in a private home for each
+   non-ready Tailscale state: `Missing`, `Stopped`, `SignedOut`, and
+   `LoopbackOnly`.
+2. Click **Use this computer as a home** in each state.
+
+   Result: Horizon shows the Tailscale guidance for that state and hides the
+   invitation card (QR code, pairing code, and **Copy link**) until a usable
+   tailnet address exists.
+
+3. Restore Tailscale to `Ready` while the candidate stays open, with no Horizon
+   restart.
+
+   Result: Horizon detects the tailnet address in the background, rebinds the
+   home listeners automatically, and shows the invitation card with **Scan with
+   Horizon on iPhone** above the QR code.
+
+4. Examine listener scope with `ss -ltnp` on Linux or `lsof -iTCP -sTCP:LISTEN`
+   on macOS.
+
+   Result: The hub listens only on `127.0.0.1` and the tailnet address, never
+   on `0.0.0.0` or `::`.
+
+### 6.11 SETUP-11 — Physical iPhone QR scan (in-app scanner and iPhone Camera app)
+
+1. On the desktop home, click **Use this computer as a home**.
+
+   Result: The invitation card shows **Scan with Horizon on iPhone** above a
+   dark-on-light QR code with its quiet zone intact.
+
+2. Open Horizon on the physical iPhone on the same tailnet.
+3. Scan the QR code with the in-app Horizon scanner.
+
+   Result: Horizon on the iPhone fills the home address and the pairing code
+   automatically.
+
+4. Tap **Connect** on the iPhone.
+
+   Result: Horizon on the iPhone opens Inbox. The desktop home lists the iPhone
+   as `Online` under **Devices** and removes the used QR code.
+
+5. On the desktop home, click **Add a device**.
+
+   Result: A fresh single-use QR code appears under **Scan with Horizon on
+   iPhone**.
+
+6. Open the iPhone Camera app and point it at the QR code.
+
+   Result: The iPhone Camera app detects the `horizon://pair` link and shows a
+   banner to open Horizon.
+
+7. Tap the banner on the iPhone.
+
+   Result: Horizon opens with the home address and the fresh pairing code
+   filled in, ready for **Connect**.
+
 ## 7. Pass criteria
 
-- Tasks `6.1` through `6.9` pass with zero errors and zero regressions across
-  `SYNC-01` through `SYNC-53` and `SYNC-68`.
+- Tasks `6.1` through `6.11` pass with zero errors and zero regressions across
+  `SYNC-01` through `SYNC-53`, `SYNC-68`, and `SYNC-85`.
 - Blocking and strict Clippy tiers and `./scripts/check-maintainability.sh`
   pass on the candidate commit.
 

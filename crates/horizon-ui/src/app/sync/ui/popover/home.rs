@@ -2,6 +2,7 @@
 
 mod devices;
 pub(in crate::app::sync) mod qr;
+mod tailscale;
 
 use std::time::{Duration, Instant};
 
@@ -9,10 +10,11 @@ use egui::{
     Align, Align2, Context, CornerRadius, CursorIcon, FontId, Id, Label, Layout, Margin, Pos2, Rect, RichText, Sense,
     Stroke, Ui, Vec2,
 };
-use horizon_core::sync::{SHORT_PAIRING_CODE_CHARS, SyncDeviceRole};
+use horizon_core::sync::{SHORT_PAIRING_CODE_CHARS, SyncDeviceRole, TailscaleRecoveryAction};
 
 use self::devices::{paint_secondary_icon_button, render_devices_section, render_stop_home_footer};
 use self::qr::paint_pairing_qr;
+use self::tailscale::render_tailscale_guidance_card;
 use super::SyncPopoverView;
 use super::widgets::{
     GUIDED_INNER_WIDTH, GuidedPillTone, elevated_card_frame, paint_box, paint_server_node_icon, paint_tag_pill,
@@ -29,6 +31,12 @@ struct HomePopoverActions {
     switch_role: Option<SyncDeviceRole>,
     new_code: bool,
     copy_link: Option<String>,
+    copy_command: Option<String>,
+    open_url: Option<String>,
+    probe_tailscale: bool,
+    recover_tailscale: Option<TailscaleRecoveryAction>,
+    retry_tailscale: bool,
+    rollback_to_prev_home: bool,
     open_add_device: bool,
     hide_add_device: bool,
     revoke_device: Option<String>,
@@ -41,10 +49,14 @@ pub(super) fn show_home_popover(app: &mut HorizonApp, ctx: &Context) {
     let now = Instant::now();
     let online_count = app.sync.home.online_device_count();
     let active_err = app.sync.active_error();
+    let tailnet_unavailable = app.sync.home.snapshot.as_ref().is_some_and(|s| !s.tailnet_reachable);
+    let invitation_ready = app.sync.home.invitation_ready();
     let (pill_text, pill_tone) = if app.sync.home.is_starting() && app.sync.home.snapshot.is_none() {
         ("Connecting…".to_owned(), GuidedPillTone::Warning)
     } else if !app.sync.is_online() && active_err.is_some() {
         ("Error".to_owned(), GuidedPillTone::Danger)
+    } else if tailnet_unavailable {
+        ("Tailscale needed".to_owned(), GuidedPillTone::Warning)
     } else if online_count > 0 {
         (format!("Home · {online_count} online"), GuidedPillTone::Success)
     } else {
@@ -60,25 +72,21 @@ pub(super) fn show_home_popover(app: &mut HorizonApp, ctx: &Context) {
         if let Some(err) = active_err.as_deref() {
             render_status_banner(ui, theme::PALETTE_RED(), "Home service error", err);
         }
-        if app.sync.home.snapshot.as_ref().is_some_and(|s| !s.tailscale_online) {
-            render_status_banner(
-                ui,
-                theme::PALETTE_YELLOW(),
-                "Tailscale is not on",
-                "Other devices cannot reach this home. Start Tailscale on this computer.",
-            );
-        }
         render_home_identity_card(ui, app.sync.home.snapshot.as_ref(), &fallback_name);
         chosen_board = super::board_rows::node_board_rows(app, ui);
 
         let has_devices = app.sync.home.snapshot.as_ref().is_some_and(|s| !s.devices.is_empty());
-        let show_add = app.sync.home.show_add_device() || (!has_devices && app.sync.home.is_starting());
-        if show_add {
+        let show_add =
+            invitation_ready && (app.sync.home.show_add_device() || (!has_devices && app.sync.home.is_starting()));
+        if tailnet_unavailable {
+            app.sync.home.pairing_qr.clear();
+            render_tailscale_guidance_card(ui, &app.sync.home, &mut actions);
+        } else if show_add {
             render_add_device_section(ui, ctx, &mut app.sync.home, has_devices, now, &mut actions);
         } else {
             app.sync.home.prune_expired_qr(now);
         }
-        render_devices_section(ui, &app.sync.home, show_add, &mut actions);
+        render_devices_section(ui, &app.sync.home, show_add || !invitation_ready, &mut actions);
         render_stop_home_footer(ui, app.sync.home.confirm_stop(), online_count, &mut actions);
     });
 
@@ -89,11 +97,33 @@ pub(super) fn show_home_popover(app: &mut HorizonApp, ctx: &Context) {
 }
 
 fn apply_home_popover_actions(app: &mut HorizonApp, ctx: &Context, actions: HomePopoverActions, now: Instant) {
+    if let Some(url) = app.sync.home.take_pending_open_url() {
+        ctx.open_url(egui::OpenUrl::new_tab(url));
+    }
     if actions.close_popover {
         app.sync.flags[3] = false;
         app.sync.draft.popover_view = SyncPopoverView::Auto;
         app.sync.home.set_confirm_stop(false);
         return;
+    }
+    if actions.rollback_to_prev_home {
+        app.cancel_or_rollback_home_setup(ctx);
+        return;
+    }
+    if let Some(url) = actions.open_url {
+        ctx.open_url(egui::OpenUrl::new_tab(url));
+    }
+    if actions.probe_tailscale {
+        app.sync.dispatch_probe_tailscale(ctx);
+    }
+    if let Some(action) = actions.recover_tailscale {
+        app.sync.dispatch_recover_tailscale(action, ctx);
+    }
+    if actions.retry_tailscale {
+        app.retry_home_tailscale(ctx);
+    }
+    if let Some(command) = actions.copy_command {
+        ctx.copy_text(command);
     }
     if let Some(link) = actions.copy_link {
         ctx.copy_text(link);
@@ -104,7 +134,7 @@ fn apply_home_popover_actions(app: &mut HorizonApp, ctx: &Context, actions: Home
         app.sync.dispatch_create_home_code(role, ctx);
     } else if actions.new_code {
         app.sync.dispatch_create_home_code(app.sync.home.effective_role(), ctx);
-    } else if actions.open_add_device {
+    } else if actions.open_add_device && app.sync.home.invitation_ready() {
         app.sync.home.set_show_add_device(true);
         let expired = app
             .sync
@@ -240,6 +270,10 @@ fn render_pairing_code_card(
     now: Instant,
     actions: &mut HomePopoverActions,
 ) {
+    if !home.invitation_ready() {
+        home.pairing_qr.clear();
+        return;
+    }
     home.prune_expired_qr(now);
     let creating = home.is_creating_code();
     let remaining = (!creating)
@@ -274,7 +308,6 @@ fn render_pairing_code_card(
     elevated_card_frame(Margin::symmetric(12, 10)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 7.0;
-        paint_eight_code_cells(ui, &chars, has_live_code);
 
         if has_live_code
             && let Some(code) = home.active_code.as_ref()
@@ -283,6 +316,8 @@ fn render_pairing_code_card(
         {
             paint_pairing_qr(ui, ctx, &mut home.pairing_qr, code.pairing_link.as_str(), matrix);
         }
+
+        paint_eight_code_cells(ui, &chars, has_live_code);
 
         ui.vertical_centered(|ui| ui.label(RichText::new(exp_txt).size(12.0).color(exp_col)));
 

@@ -105,11 +105,11 @@ impl SyncController {
                 self.status_error = None;
                 self.home.set(FLAG_SERVICE_ONLINE, true);
                 self.home.last_service_error = None;
-                self.home.prev_away_config = None;
                 self.home.pending_away_rollback = false;
                 self.home.probed_tailscale_status = None;
                 self.home.pending_tailnet_rebind = false;
                 if status.tailnet_reachable {
+                    self.home.prev_away_config = None;
                     self.home.last_rebind_ips = None;
                     self.home.tailscale_manual_hint = None;
                     self.home.tailscale_pending_open_url = None;
@@ -296,7 +296,6 @@ impl SyncController {
         }
     }
 
-    #[allow(dead_code)]
     pub(in crate::app::sync) fn dispatch_recover_tailscale(&mut self, action: TailscaleRecoveryAction, ctx: &Context) {
         if self.home.tailscale_recovering {
             return;
@@ -325,7 +324,17 @@ impl HorizonApp {
         self.sync.home_service = Some(service);
     }
 
-    #[allow(dead_code)]
+    pub(crate) fn request_local_home_from_welcome(&mut self, ctx: &Context) {
+        if self.template_config.sync.mode == SyncMode::Away && !self.template_config.sync.homes.is_empty() {
+            self.sync.flags[3] = true;
+            self.sync.draft.popover_view = SyncPopoverView::ConnectedAway;
+            self.sync.away.confirm_start_local_home = true;
+            ctx.request_repaint();
+            return;
+        }
+        self.open_or_start_local_home(ctx);
+    }
+
     pub(crate) fn open_or_start_local_home(&mut self, ctx: &Context) {
         self.sync.flags[3] = true;
         if self.sync.is_home_mode_active(&self.template_config) {
@@ -376,7 +385,6 @@ impl HorizonApp {
         self.sync.dispatch_start_home(&root, &next, true, ctx);
     }
 
-    #[allow(dead_code)]
     pub(in crate::app::sync) fn cancel_or_rollback_home_setup(&mut self, ctx: &Context) {
         if self.sync.home.prev_away_config.is_some() {
             self.rollback_home_to_previous_away(ctx, false);
@@ -454,7 +462,6 @@ impl HorizonApp {
         self.sync.dispatch_start_home(&root, &cfg, want_code, ctx);
     }
 
-    #[allow(dead_code)]
     pub(in crate::app::sync) fn retry_home_tailscale(&mut self, ctx: &Context) {
         self.sync.status_error = None;
         self.sync.home.last_service_error = None;

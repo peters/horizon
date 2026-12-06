@@ -1,4 +1,4 @@
-//! Screen `H1` — First-run Device Sync role chooser (`Make this the home` vs `Connect to a home`).
+//! Screen `H1` — First-run Device Sync role chooser (`Use this computer as a home` vs `Connect to a home`).
 
 use egui::{
     Align, Align2, Context, CornerRadius, CursorIcon, FontId, Id, Label, Layout, Pos2, Rect, RichText, Sense, Stroke,
@@ -45,8 +45,8 @@ pub(super) fn show_choose_role_popover(app: &mut HorizonApp, ctx: &Context) {
             ui,
             "sync_choose_home_card",
             RoleCardIcon::Home,
-            "Make this the home",
-            "This computer runs the work and stays on.",
+            "Use this computer as a home",
+            "Access your local workspaces from your phone or another computer.",
         );
         choose_away = render_role_choice_card(
             ui,
@@ -62,7 +62,7 @@ pub(super) fn show_choose_role_popover(app: &mut HorizonApp, ctx: &Context) {
     if close_popover {
         super::close_guided_popover(app);
     } else if choose_home {
-        app.start_guided_home_mode(ctx);
+        app.open_or_start_local_home(ctx);
     } else if choose_away {
         app.open_connect_home_view(SyncPopoverView::ChooseRole);
     } else if open_advanced {
@@ -168,7 +168,22 @@ fn render_role_choice_card(
     title: &'static str,
     subtitle: &'static str,
 ) -> bool {
-    let (_, rect) = ui.allocate_space(Vec2::new(GUIDED_INNER_WIDTH, ROLE_CARD_HEIGHT));
+    let text_width = (GUIDED_INNER_WIDTH - 60.0 - 28.0).max(1.0);
+    let title_galley = ui
+        .painter()
+        .layout(title.to_owned(), FontId::proportional(13.5), theme::FG(), text_width);
+    let subtitle_galley = ui.painter().layout(
+        subtitle.to_owned(),
+        FontId::proportional(12.0),
+        theme::FG_SOFT(),
+        text_width,
+    );
+    let text_gap = 3.0;
+    let title_h = title_galley.size().y;
+    let text_block_h = title_h + text_gap + subtitle_galley.size().y;
+    let card_height = (text_block_h + 24.0).max(ROLE_CARD_HEIGHT);
+
+    let (_, rect) = ui.allocate_space(Vec2::new(GUIDED_INNER_WIDTH, card_height));
     let resp = ui
         .interact(rect, Id::unique(id_salt), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
@@ -210,18 +225,11 @@ fn render_role_choice_card(
     }
 
     let text_x = badge.max.x + 12.0;
-    p.text(
-        Pos2::new(text_x, rect.center().y - 9.0),
-        Align2::LEFT_CENTER,
-        title,
-        FontId::proportional(13.5),
-        theme::FG(),
-    );
-    p.text(
-        Pos2::new(text_x, rect.center().y + 10.0),
-        Align2::LEFT_CENTER,
-        subtitle,
-        FontId::proportional(12.0),
+    let text_top = rect.center().y - text_block_h * 0.5;
+    p.galley(Pos2::new(text_x, text_top), title_galley, theme::FG());
+    p.galley(
+        Pos2::new(text_x, text_top + title_h + text_gap),
+        subtitle_galley,
         theme::FG_SOFT(),
     );
     let chev_col = if resp.hovered() { theme::FG() } else { theme::FG_DIM() };

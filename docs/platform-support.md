@@ -67,7 +67,7 @@ through `$SHELL -ic` (`crates/horizon-core/src/panel/spawn.rs`).
 
 | Function | Linux | macOS |
 |---|---|---|
-| Home in the Horizon process (**Make this the home**) | Yes | Yes |
+| Home in the Horizon process (**Use this computer as a home**) | Yes | Yes |
 | Away device (**Connect to a home**, mirror panels, multiple homes) | Yes | Yes |
 | Tailnet home discovery (`tailscale status --json` and `/sync/probe`) | Yes (note 1) | Yes (note 1) |
 | Home with no display (`horizon home`) | Yes (note 2) | Yes (note 2) |

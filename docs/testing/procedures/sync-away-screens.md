@@ -15,10 +15,10 @@ owner: peters
 This procedure checks the away controller (`away_ctrl.rs`), the guided
 **Connect to a home** (`A1`) screen, the dynamic `<home>` away toolbar (`A2`),
 and the **Connected away device** (`A3`) popover (`SYNC-47`, `SYNC-48`,
-`SYNC-49`). It covers the default flag-off baseline, the isolated-desktop
-visual check, pairing-link auto-fill, real multi-home pairing and switching,
-the **Show in this window** board list, per-home `0600` token isolation, **Unpair**, and relaunch
-persistence.
+`SYNC-49`, and `SYNC-85`). It covers the default flag-off baseline, the
+isolated-desktop visual check, pairing-link auto-fill, real multi-home pairing
+and switching, the **Show in this window** board list, **Use this computer as a
+home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
 
 ## 2. Applicability
 
@@ -97,9 +97,10 @@ persistence.
    toolbar button switches dynamically to `cloud-node` (`A2`), and reopening the
    popover shows screen `A3`: the list **Show in this window** with the row of
    the active home (workspace and panel count, hub latency, selection mark) and
-   the **Local** row, then **Add a home**, **Hub latency**, the row of this
-   device, and **Unpair**. The toolbar shows no separate board switch, and the
-   frame-rate reading stands at the left, after the tagline.
+   the **Local** row, then **Add a home**, **Use this computer as a home**,
+   **Hub latency**, the row of this device, and **Unpair**. The toolbar shows
+   no separate board switch, and the frame-rate reading stands at the left,
+   after the tagline.
 
 4. Pair a second synthetic home (`office-desktop`) through **Add a home**,
    click the row of each home in `A3`, click the **Local** row and then the row
@@ -157,7 +158,12 @@ persistence.
      away device switches `A3` to the **Error** pill and **Device removed**
      status without an inapplicable **Retry** button;
    - Dynamic toolbar sizing clamps cleanly across short, medium, and long home
-     names, and relative time labels format deterministically.
+     names, and relative time labels format deterministically;
+   - **Use this computer as a home** in `A3` **Homes** asks inline about the
+     local board first, leaves the previous board untouched on **Cancel**,
+     shares only the local board when accepted, keeps saved homes intact, and
+     returns to `A3` `Not connected` after **Stop being home** so a saved home
+     can connect again.
 
 ### 6.4 AWAY-PERSIST — Manual relaunch persistence check
 
@@ -216,9 +222,51 @@ persistence.
 
    Result: Its graph starts with its own samples. The previous outage belongs to the first home.
 
+### 6.6 AWAY-TO-HOME — Switch to a local home from Homes and connect again
+
+1. On a connected away device with at least one saved home and a local
+   workspace, open **Device Sync** (`A3`).
+
+   Result: The **Homes** list shows **Use this computer as a home** with the
+   hint `Access your local workspaces from your phone or another computer.`.
+
+2. Click **Use this computer as a home**.
+
+   Result: Horizon shows an inline prompt that identifies the local board
+   before it switches modes.
+
+3. Click **Cancel** on the inline prompt.
+
+   Result: Horizon closes the prompt, stays connected to the away home, and
+   leaves the previous board untouched.
+
+4. Click **Use this computer as a home** again.
+
+   Result: Horizon shows the inline local-board prompt again.
+
+5. Accept the inline prompt to switch to local home mode.
+
+   Result: Horizon switches to local home mode, shares only the local board
+   (and never panels from the previous away home), and keeps the saved homes in
+   settings.
+
+6. Click **Stop being home**.
+
+   Result: Horizon shows the stop prompt.
+
+7. Click **Stop home**.
+
+   Result: Horizon stops the local home service and returns **Device Sync** to
+   screen `A3` with the `Not connected` pill and the saved homes still listed.
+
+8. Select a saved home in **Homes**.
+
+   Result: Horizon connects again with the saved token and shows the home board
+   with no new pairing code.
+
 ## 7. Pass criteria
 
-- Tasks `6.1` through `6.5` pass with zero errors, zero visual regressions, and
+- Tasks `6.1` through `6.6` pass with zero errors, zero visual regressions, and
   zero legacy `sync-bearer-token` writes during away pairing, switching,
   unpairing, or relaunch.
 - Blocking and strict Clippy tiers pass on the candidate commit.

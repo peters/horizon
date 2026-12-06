@@ -688,6 +688,82 @@ fn the_browser_tile_opens_a_browser_panel_in_a_workspace() {
     assert_eq!(app.board.panels[0].kind, PanelKind::Browser);
 }
 
+#[test]
+fn the_home_card_renders_exact_copy_below_the_four_tiles_without_extra_layouts() {
+    let (_temp, mut app) = tiles_app();
+    let ctx = Context::default();
+    let shapes = frame_shapes_at(&ctx, &mut app, [1400.0, 900.0]);
+    let layouts_after_first = app.welcome.layouts();
+    for _ in 0..4 {
+        let _ = frame_with(&ctx, &mut app, [1400.0, 900.0], Vec::new());
+    }
+    assert_eq!(
+        app.welcome.layouts(),
+        layouts_after_first,
+        "a still page with the home card does not re-measure"
+    );
+
+    assert_eq!(tile_rects(&shapes).len(), 4);
+    assert_eq!(painted_drawings(&shapes).len(), 4);
+    let tiles_bottom = block_rect(&shapes).max.y;
+    let (title, _) = text_shape(&shapes, super::home_card::HOME_CARD_TITLE).expect("home card title");
+    let (hint, _) = text_shape(&shapes, super::home_card::HOME_CARD_HINT).expect("home card hint");
+    let (action, _) = text_shape(&shapes, super::home_card::HOME_CARD_ACTION_START).expect("home card action");
+    let (shortcuts, _) = text_shape(&shapes, SHORTCUTS_LEAD).expect("shortcuts line");
+
+    assert!(title.pos.y > tiles_bottom, "home card stands below the 4-tile grid");
+    assert!(hint.pos.y > title.pos.y, "hint stands below title");
+    assert!(action.pos.y < shortcuts.pos.y, "home card stands above shortcuts row");
+}
+
+#[test]
+fn clicking_the_home_card_starts_local_home_and_reclicking_preserves_service_and_code() {
+    let (_temp, mut app) = tiles_app();
+    app.configure_fast_local_home_for_test();
+    let mut ctx = Context::default();
+    ctx.enable_accesskit();
+
+    assert!(press_named(&mut ctx, &mut app, &super::home_card::spoken(false)));
+    let (open, home_view, _, _, _) = app.sync_home_snapshot_for_test();
+    assert!(open && home_view && app.is_local_home_active());
+
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    let (first_port, first_code, first_gen) = loop {
+        run_app_frame(&ctx, &mut app);
+        let (_, _, port, code, generation) = app.sync_home_snapshot_for_test();
+        if let (Some(port), Some(code)) = (port, code) {
+            break (port, code, generation);
+        }
+        assert!(Instant::now() < deadline, "local home never became ready");
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    };
+
+    let active_texts = frame_texts(&ctx, &mut app);
+    assert!(
+        active_texts
+            .iter()
+            .any(|t| t == super::home_card::HOME_CARD_ACTION_OPEN),
+        "active home card should say Open home status: {active_texts:?}"
+    );
+    let layouts_while_active = app.welcome.layouts();
+    for _ in 0..3 {
+        let _ = frame_with(&ctx, &mut app, [1200.0, 900.0], Vec::new());
+    }
+    assert_eq!(app.welcome.layouts(), layouts_while_active);
+
+    app.close_sync_popover_for_test();
+    assert!(!app.sync_home_snapshot_for_test().0);
+
+    assert!(press_named(&mut ctx, &mut app, &super::home_card::spoken(true)));
+    let (open2, home_view2, port2, code2, gen2) = app.sync_home_snapshot_for_test();
+    assert!(open2 && home_view2);
+    assert_eq!(gen2, first_gen, "re-clicking must not restart the home service");
+    assert_eq!(port2, Some(first_port));
+    assert_eq!(code2, Some(first_code), "re-clicking must keep the active pairing code");
+
+    app.shutdown_sync_for_test();
+}
+
 fn programs_folder(temp: &tempfile::TempDir) -> std::path::PathBuf {
     let folder = temp.path().join("bin");
     std::fs::create_dir_all(&folder).expect("the folder of the programs");
@@ -787,4 +863,36 @@ pub(super) fn press_named(ctx: &mut Context, app: &mut crate::app::HorizonApp, l
     let _ = frame(app, vec![button(false)]);
     run_app_frame(ctx, app);
     true
+}
+
+#[test]
+fn clicking_the_home_card_on_connected_away_device_asks_confirmation_before_switching() {
+    let (_tmp, mut app) = tiles_app();
+    let mut ctx = Context::default();
+    ctx.enable_accesskit();
+    app.template_config.sync.guided_setup = true;
+    app.template_config.sync.enabled = true;
+    app.template_config
+        .sync
+        .upsert_home(horizon_core::sync::SavedHome {
+            id: "studio-home".into(),
+            name: "studio-home".into(),
+            address: "100.64.0.10:8787".into(),
+            role: horizon_core::sync::SyncRole::Full,
+            paired_at_ms: 1_000,
+            last_used_ms: 2_000,
+        })
+        .expect("save home");
+    assert!(app.template_config.sync.select_active_home("studio-home", 3_000));
+    assert_eq!(app.template_config.sync.mode, horizon_core::SyncMode::Away);
+
+    let spoken = super::home_card::spoken(false);
+    assert!(press_named(&mut ctx, &mut app, &spoken));
+    assert_eq!(
+        app.template_config.sync.mode,
+        horizon_core::SyncMode::Away,
+        "must not switch away from connected remote home before user confirms"
+    );
+    let (popover_open, is_away_view, confirming) = app.sync_away_confirm_local_home_for_test();
+    assert!(popover_open && is_away_view && confirming);
 }
