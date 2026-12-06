@@ -1,6 +1,6 @@
 ---
 procedure: home-restart-drain
-feature: Planned restart of a Horizon home with a drain (SYNC-72, SYNC-76, SYNC-79, SYNC-81)
+feature: Planned restart of a Horizon home with a drain (SYNC-72, SYNC-76, SYNC-79, SYNC-80, SYNC-81)
 platforms: [linux, macos]
 cost: rents compute
 destructive: no
@@ -23,7 +23,9 @@ Prove these results:
 4. A working agent holds the restart until the deadline.
 5. After the restart, the home wakes each agent that worked during the drain
    and whose program ran on in its holder.
-6. An away device shows the pending restart of its home, and clears it after
+6. A relaunched Claude Code session with **Continue work after restart** on
+   starts with the wake prompt as its seed.
+7. An away device shows the pending restart of its home, and clears it after
    a cancel and after the restart.
 
 ## 2. Applicability
@@ -289,7 +291,44 @@ Prove these results:
    kill <holder process ID>
    ```
 
-### 6.6 DRAIN-07 — An away device shows the pending restart
+### 6.6 DRAIN-06 — A relaunched Claude Code session starts with the wake prompt
+
+This task needs Linux and a signed-in `claude` command, as DRAIN-03.
+
+1. Start the home with one Claude Code panel in its saved session, with the
+   setting that keeps agent programs through a restart off, as task K5 of
+   [the agent kept through restart procedure](agent-kept-through-restart.md)
+   tells. Use a small model.
+
+2. Before the start of step 1, set `work_resume.enabled` to `true` for the
+   agent panel in the saved session. This is the value of **Continue work
+   after restart** in the panel menu of a Horizon window.
+
+3. In the agent panel, ask for a task that runs about five short shell
+   commands with a pause of 10 seconds between them.
+
+4. While the agent works, ask for a restart:
+
+   ```bash
+   horizon home restart --drain 3m --reason "seed test"
+   ```
+
+   Result: The agent gets the notice and ends its step. Five seconds after the
+   turn ends, the home restarts and starts the agent again.
+
+5. Read the transcript of the session.
+
+   Result: The resumed session starts with the prompt `Horizon restarted.
+   Continue the task that you worked on before the restart notice.` one time,
+   and the agent starts a new turn. Nothing typed the prompt into the panel.
+
+6. Stop the home, set `work_resume.enabled` to `false` in the saved session,
+   start the home again, and do steps 3 and 4 again.
+
+   Result: The home starts the agent again, and the session gets no wake
+   prompt.
+
+### 6.7 DRAIN-07 — An away device shows the pending restart
 
 Do this task on [the isolated desktop fixture](../../../scripts/device-smoke/README.md#isolated-desktop-fixture).
 Use generic names only, because this task gives the PR GIF.
@@ -342,12 +381,13 @@ Use generic names only, because this task gives the PR GIF.
 - DRAIN-01, DRAIN-02 and DRAIN-04 give the results above for `SYNC-72`.
 - DRAIN-03 gives the results above for `SYNC-76`.
 - DRAIN-05 gives the results above for `SYNC-79`.
+- DRAIN-06 gives the results above for `SYNC-80`.
 - DRAIN-07 gives the results above for `SYNC-81`.
-- The automated tests of `SYNC-72`, `SYNC-76` and `SYNC-79` pass:
+- The automated tests of `SYNC-72`, `SYNC-76`, `SYNC-79`, `SYNC-80` and `SYNC-81` pass:
 
   ```bash
-  cargo nextest run -p horizon-core restart_drain
-  cargo nextest run -p horizon-ui -- restart_drain restart_wake home_cli agent_work_hook pending_restart
+  cargo nextest run -p horizon-core restart_drain startup
+  cargo nextest run -p horizon-ui -- restart_drain restart_wake seed_wake home_cli agent_work_hook pending_restart
   cargo nextest run -p horizon-sync-protocol -p horizon-hub -- pending_restart
   cargo test --locked -p horizon-ui --test home_cli
   ```

@@ -3,6 +3,7 @@
 //! that the agent continues its task without a person. A program that the
 //! restart ended and Horizon started again gets no typed prompt.
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use horizon_core::Attention;
@@ -25,6 +26,23 @@ pub(crate) struct RestartWake {
     targets: Vec<WakeTarget>,
 }
 
+/// The panels of the wake list that the first start of a relaunched program
+/// may seed with the wake prompt, for [`WAKE_TIMEOUT`] after the start.
+pub(crate) struct SeedWake {
+    since: Instant,
+    panels: BTreeSet<String>,
+}
+
+impl SeedWake {
+    /// The seed wake of `panels`, from now on, or `None` without panels.
+    pub(crate) fn armed(panels: Vec<String>) -> Option<Self> {
+        (!panels.is_empty()).then(|| Self {
+            since: Instant::now(),
+            panels: panels.into_iter().collect(),
+        })
+    }
+}
+
 struct WakeTarget {
     local_id: String,
     enter_at: Option<Instant>,
@@ -33,8 +51,10 @@ struct WakeTarget {
 impl HorizonApp {
     /// Schedules the wake of the agent panels of `wake`. Only the panels that
     /// attach again to a program that ran on in its holder, and that did not
-    /// still work when the deadline ended the drain, get the prompt: a kept
-    /// program that still worked continues its work itself.
+    /// still work when the deadline ended the drain, get the typed prompt: a
+    /// kept program that still worked continues its work itself. A relaunched
+    /// Claude program gets the prompt as the seed of its start instead; see
+    /// [`Self::takes_restart_seed_wake`].
     pub(crate) fn schedule_restart_wake(&mut self, wake: Option<WakeList>) {
         let Some(wake) = wake else {
             return;
@@ -61,6 +81,15 @@ impl HorizonApp {
                 })
                 .collect(),
         });
+    }
+
+    /// Whether the start of the restored panel `local_id` may seed the wake
+    /// prompt. Gives `true` one time for each panel of the wake list that the
+    /// home armed at its start ([`Self::new_after_restart`]).
+    pub(super) fn takes_restart_seed_wake(&mut self, local_id: &str) -> bool {
+        self.restart_seed_wake
+            .as_mut()
+            .is_some_and(|seed| seed.since.elapsed() < WAKE_TIMEOUT && seed.panels.remove(local_id))
     }
 
     /// Types the wake prompt into each kept panel once it is idle or done, then
@@ -153,7 +182,7 @@ mod tests {
 
     use horizon_core::{Panel, PanelKind, PanelOptions};
 
-    use super::{RestartWake, WAKE_TIMEOUT, WakeTarget};
+    use super::{RestartWake, SeedWake, WAKE_TIMEOUT, WakeTarget};
     use crate::app::test_support::{end_board_programs, test_app};
 
     #[test]
@@ -205,5 +234,19 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         end_board_programs(&mut app);
+    }
+
+    #[test]
+    fn a_relaunched_panel_of_the_wake_list_takes_the_seed_one_time() {
+        let (_temp, mut app) = test_app();
+        assert!(!app.takes_restart_seed_wake("a"), "no wake list, no seed");
+        app.restart_seed_wake = SeedWake::armed(vec!["a".into(), "b".into()]);
+        assert!(
+            app.takes_restart_seed_wake("b"),
+            "a relaunched program that still worked lost its turn and gets the seed"
+        );
+        assert!(app.takes_restart_seed_wake("a"));
+        assert!(!app.takes_restart_seed_wake("a"), "one time");
+        assert!(!app.takes_restart_seed_wake("c"), "not in the list");
     }
 }

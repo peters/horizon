@@ -70,6 +70,30 @@ impl HorizonApp {
         startup: StartupDecision,
         observed_keyboard_inputs: input::ObservedKeyboardInputs,
     ) -> Self {
+        Self::new_after_restart(
+            egui_ctx,
+            config,
+            config_path,
+            session_store,
+            startup,
+            observed_keyboard_inputs,
+            Vec::new(),
+        )
+    }
+
+    /// Like [`Self::new_with_egui_context`], for a windowless home that starts
+    /// after a planned restart. The restore can queue the first panel starts
+    /// in this call, so the seed wake of `restart_seed_panels` is armed before
+    /// the session opens.
+    pub(super) fn new_after_restart(
+        egui_ctx: &Context,
+        config: &Config,
+        config_path: PathBuf,
+        session_store: SessionStore,
+        startup: StartupDecision,
+        observed_keyboard_inputs: input::ObservedKeyboardInputs,
+        restart_seed_panels: Vec<String>,
+    ) -> Self {
         let shortcuts = resolve_shortcuts(config);
         let action_commands_cache = command_registry::action_commands(&shortcuts, util::primary_shortcut_label());
         pin_chrome_to_native_display_scale(egui_ctx);
@@ -98,6 +122,7 @@ impl HorizonApp {
             named_secrets,
         };
         let mut app = Self::initial_state(config, bootstrap);
+        app.restart_seed_wake = super::restart_wake::SeedWake::armed(restart_seed_panels);
         app.restore_saved_session_deletion_notice();
 
         match startup {
@@ -224,7 +249,7 @@ impl HorizonApp {
             transcript_deletes: super::transcript_deletes::PendingTranscriptDeletes::default(),
             keep_running: super::keep_running::KeepRunning::default(),
             window_wake: super::keep_running::WindowWakeWorker::default(),
-            pending_close_workspace_panels: None, restart_drain: None, restart_wake: None,
+            pending_close_workspace_panels: None, restart_drain: None, restart_wake: None, restart_seed_wake: None,
         }
     }
 }

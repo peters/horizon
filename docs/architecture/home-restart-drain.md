@@ -82,6 +82,18 @@ reports it, so this list, and not the state after the start, makes the
 decision. A kept panel that works, or works again on its own, gets no prompt. A program that the
 restart ended and Horizon started again gets no typed prompt.
 
+A relaunched Claude Code panel of the list gets `WAKE_PROMPT` as the seed of
+its resumed session instead (`WorkLaunch::start_after_restart`). The seed has
+the rules of a resume brief: the panel has **Continue work after restart** on,
+the computer is Linux, the panel uses the default command, its work hooks
+attach, it has a session ID, and the restore budget has a place. The seed
+applies only when no resume brief and no question to the person apply, so the
+brief of an interrupted turn wins. A panel in `still_working` can get the seed,
+because the restart ended its program. Without the opt-in, a relaunched panel
+gets no wake. Each panel of the list can take the seed one time, in the first
+180 seconds after the start. The home takes the wake list before it restores
+the session, because the restore can start the relaunched panels at once.
+
 ### 5. Away devices see the pending restart
 
 While a notice is pending, the home puts its deadline and reason in the
