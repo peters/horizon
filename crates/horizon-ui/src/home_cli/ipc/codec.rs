@@ -2,12 +2,14 @@
 
 use std::net::IpAddr;
 
+use horizon_core::restart_drain::{MAX_DRAIN, MAX_REASON_CHARS, RestartNotice};
 use horizon_core::sync::{HomePairedDevice, HomePairingCode, SyncDeviceRole};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::{ControlIpcError, ControlRequest, ControlResponse, MAX_TARGET_CHARS};
 use crate::home_cli::format::HomeStatusView;
+use crate::home_cli::restart::RestartView;
 
 pub(super) fn encode_request(request: &ControlRequest) -> Value {
     match request {
@@ -24,6 +26,14 @@ pub(super) fn encode_request(request: &ControlRequest) -> Value {
             "target": target,
         }),
         ControlRequest::Stop => json!({ "v": 1, "op": "stop" }),
+        ControlRequest::RestartDrain { drain_ms, reason } => json!({
+            "v": 1,
+            "op": "restart_drain",
+            "drain_ms": drain_ms,
+            "reason": reason,
+        }),
+        ControlRequest::RestartCancel => json!({ "v": 1, "op": "restart_cancel" }),
+        ControlRequest::RestartStatus => json!({ "v": 1, "op": "restart_status" }),
     }
 }
 
@@ -40,6 +50,22 @@ pub(super) fn decode_request(raw_line: &str) -> Result<ControlRequest, String> {
         Some("status") if obj.len() == 2 => Ok(ControlRequest::Status),
         Some("devices") if obj.len() == 2 => Ok(ControlRequest::Devices),
         Some("stop") if obj.len() == 2 => Ok(ControlRequest::Stop),
+        Some("restart_cancel") if obj.len() == 2 => Ok(ControlRequest::RestartCancel),
+        Some("restart_status") if obj.len() == 2 => Ok(ControlRequest::RestartStatus),
+        Some("restart_drain") if obj.len() == 4 => {
+            let max_drain_ms = u64::try_from(MAX_DRAIN.as_millis()).unwrap_or(u64::MAX);
+            let drain_ms = obj
+                .get("drain_ms")
+                .and_then(Value::as_u64)
+                .filter(|drain_ms| *drain_ms <= max_drain_ms)
+                .ok_or_else(|| "invalid drain_ms".to_owned())?;
+            let reason = match obj.get("reason") {
+                Some(Value::Null) => None,
+                Some(Value::String(reason)) if reason.chars().count() <= MAX_REASON_CHARS * 2 => Some(reason.clone()),
+                _ => return Err("invalid restart reason".into()),
+            };
+            Ok(ControlRequest::RestartDrain { drain_ms, reason })
+        }
         Some("create_code") if obj.len() == 3 => {
             let role = obj
                 .get("role")
@@ -105,6 +131,19 @@ pub(super) fn encode_response(response: &ControlResponse) -> Zeroizing<String> {
             "ok": true,
             "kind": "stopped",
         }),
+        ControlResponse::Restart(view) => json!({
+            "ok": true,
+            "kind": "restart",
+            "notice": view.notice,
+            "working_agents": view.working_agents,
+            "restarting": view.restarting,
+            "now_ms": view.now_ms,
+        }),
+        ControlResponse::RestartCancelled(notice) => json!({
+            "ok": true,
+            "kind": "restart_cancelled",
+            "notice": notice,
+        }),
     };
     Zeroizing::new(value.to_string())
 }
@@ -167,8 +206,31 @@ pub(super) fn decode_response(raw_line: &str) -> Result<ControlResponse, Control
             display_name: req_str(obj, "display_name")?,
         }),
         Some("stopped") => Ok(ControlResponse::Stopped),
+        Some("restart") => Ok(ControlResponse::Restart(RestartView {
+            notice: match obj.get("notice") {
+                Some(Value::Null) | None => None,
+                Some(value) => Some(decode_notice(value)?),
+            },
+            working_agents: req_u64(obj, "working_agents")?,
+            restarting: obj
+                .get("restarting")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| ControlIpcError::Transport("missing restarting bool".into()))?,
+            now_ms: req_u64(obj, "now_ms")?,
+        })),
+        Some("restart_cancelled") => Ok(ControlResponse::RestartCancelled(decode_notice(
+            obj.get("notice")
+                .ok_or_else(|| ControlIpcError::Transport("missing notice".into()))?,
+        )?)),
         _ => Err(ControlIpcError::Transport("unknown control response kind".into())),
     }
+}
+
+fn decode_notice(value: &Value) -> Result<RestartNotice, ControlIpcError> {
+    serde_json::from_value::<RestartNotice>(value.clone())
+        .ok()
+        .filter(RestartNotice::is_valid)
+        .ok_or_else(|| ControlIpcError::Transport("invalid restart notice".into()))
 }
 
 fn encode_status(status: &HomeStatusView) -> Value {

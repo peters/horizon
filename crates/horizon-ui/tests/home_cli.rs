@@ -265,3 +265,98 @@ fn horizon_home_cli_accepts_relative_config_and_isolates_multiple_home_services(
     );
     assert!(!unit_two.exists(), "Home 2 service file must be removed on stop");
 }
+
+fn stdout_of(output: &Output) -> String {
+    assert!(
+        output.status.success(),
+        "stdout: {} stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn horizon_home_restart_drains_reports_cancels_and_restarts_the_daemon_in_place() {
+    use std::time::{Duration, Instant};
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let user_home = temp.path().join("user-home");
+    let horizon_home = user_home.join(".horizon");
+    let service_dir = temp.path().join("service-units");
+    std::fs::create_dir_all(&horizon_home).expect("create horizon_home");
+    std::fs::set_permissions(&horizon_home, std::fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+    std::fs::create_dir_all(&service_dir).expect("create service_dir");
+    let log = std::fs::File::create(temp.path().join("home.log")).expect("log");
+
+    let mut daemon = Command::new(env!("CARGO_BIN_EXE_horizon"))
+        .args(["home", "run", "--port", "0", "--tailnet-ip", "127.0.0.1"])
+        .current_dir(&user_home)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", &user_home)
+        .env("HORIZON_HOME", &horizon_home)
+        .env("HORIZON_HOME_SERVICE_DIR", &service_dir)
+        .env("HORIZON_AGENT_INTEGRATIONS", "off")
+        .stdin(Stdio::null())
+        .stdout(log.try_clone().expect("log clone"))
+        .stderr(log)
+        .spawn()
+        .expect("spawn horizon home run");
+    let cli = |args: &[&str]| run_horizon_cli(&user_home, &horizon_home, &service_dir, args);
+    let wait_for = |message: &str, mut ready: Box<dyn FnMut() -> bool + '_>| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !ready() {
+            assert!(Instant::now() < deadline, "{message}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    wait_for(
+        "the home did not answer",
+        Box::new(|| cli(&["home", "restart", "--status"]).status.success()),
+    );
+    assert_eq!(
+        stdout_of(&cli(&["home", "restart", "--status"])),
+        "No restart is pending.\n"
+    );
+
+    let requested = stdout_of(&cli(&["home", "restart", "--drain", "1m", "--reason", "test update"]));
+    assert!(
+        requested.starts_with("Horizon home restarts in 1 min (test update), or earlier when no agent panel works."),
+        "{requested}"
+    );
+    assert!(horizon_home.join("restart-drain/notice.json").is_file());
+    let pending = stdout_of(&cli(&["home", "restart", "--status"]));
+    assert!(
+        pending.starts_with("A restart is pending: Horizon home restarts in 1 min (test update)"),
+        "{pending}"
+    );
+    assert_eq!(
+        stdout_of(&cli(&["home", "restart", "--cancel"])),
+        "Cancelled the restart (test update).\n"
+    );
+    assert!(!horizon_home.join("restart-drain/notice.json").exists());
+    let again = cli(&["home", "restart", "--cancel"]);
+    assert!(!again.status.success());
+    assert!(String::from_utf8_lossy(&again.stderr).contains("no restart is pending"));
+
+    stdout_of(&cli(&["home", "restart", "--drain", "0s"]));
+    // Until the process ends, the old home reports the pending or started
+    // restart. Only the new process image reports that no restart is pending.
+    wait_for(
+        "the home did not restart in place",
+        Box::new(|| {
+            let status = cli(&["home", "restart", "--status"]);
+            status.status.success() && String::from_utf8_lossy(&status.stdout) == "No restart is pending.\n"
+        }),
+    );
+    assert!(
+        daemon.try_wait().expect("try_wait").is_none(),
+        "the restarted home keeps the process ID"
+    );
+    assert!(!horizon_home.join("restart-drain/notice.json").exists());
+
+    assert!(stdout_of(&cli(&["home", "stop"])).contains("Stopped Horizon home."));
+    let status = daemon.wait().expect("wait for the home");
+    assert!(status.success(), "{status:?}");
+}

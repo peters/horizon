@@ -106,6 +106,7 @@ impl HorizonApp {
         let grids_fitted = self.fit_headless_terminal_grids();
         self.poll_machine_watch(ctx);
         self.refresh_attention(ctx);
+        self.poll_restart_drain(ctx);
 
         let follows = self.attention.reads() && !self.undrawn.follows_read();
         self.undrawn.set_follows_read(follows);

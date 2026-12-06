@@ -1,5 +1,6 @@
 mod e2e;
 mod join;
+mod restart;
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::IpAddr;
@@ -10,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use horizon_core::HorizonHome;
+use horizon_core::restart_drain::RestartDrain;
 use horizon_core::sync::{
     DEFAULT_HUB_PORT, HomePairedDevice, HomePairingCode, PairingQrMatrix, SyncDeviceRole, SyncHomeConfig,
     SyncHomeService,
@@ -521,11 +523,12 @@ fn ipc_recovers_stale_socket_rejects_symlinks_and_bounds_malformed_frames() {
 
     let svc = start_test_home_service(&home);
     let stop = HeadlessStopHandle::new();
-    let mut server = ControlServer::bind(&home, Arc::clone(&svc), stop.clone()).expect("recover stale socket");
+    let mut server =
+        ControlServer::bind(&home, Arc::clone(&svc), stop.clone(), RestartDrain::new()).expect("recover stale socket");
 
     // Second bind while running must fail with AlreadyRunning.
     assert!(matches!(
-        ControlServer::bind(&home, Arc::clone(&svc), stop.clone()),
+        ControlServer::bind(&home, Arc::clone(&svc), stop.clone(), RestartDrain::new()),
         Err(ControlIpcError::AlreadyRunning)
     ));
 
@@ -592,7 +595,7 @@ fn ipc_recovers_stale_socket_rejects_symlinks_and_bounds_malformed_frames() {
     std::os::unix::fs::symlink(&victim, &sock_path).expect("symlink sock");
     let svc2 = start_test_home_service(&home);
     assert!(matches!(
-        ControlServer::bind(&home, Arc::clone(&svc2), HeadlessStopHandle::new()),
+        ControlServer::bind(&home, Arc::clone(&svc2), HeadlessStopHandle::new(), RestartDrain::new()),
         Err(ControlIpcError::UnsafePath(_))
     ));
     assert!(matches!(

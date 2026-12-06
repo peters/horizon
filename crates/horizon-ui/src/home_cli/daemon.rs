@@ -7,6 +7,7 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
+use horizon_core::restart_drain::{NoticeStore, RestartDrain};
 use horizon_core::sync::{DEFAULT_HUB_PORT, SyncHomeConfig, SyncHomeService};
 use horizon_core::{Config, HorizonHome, SessionStore, SyncConfig};
 use tokio::sync::oneshot;
@@ -36,12 +37,21 @@ impl Default for HomeDaemonOptions {
     }
 }
 
+/// How the home loop ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HomeDaemonExit {
+    /// A stop request or a signal ended the home.
+    Stopped,
+    /// A restart drain ended; the caller starts the home again.
+    Restart,
+}
+
 pub(crate) fn run_home_daemon(
     horizon_home: &HorizonHome,
     config_path: PathBuf,
     mut config: Config,
     mut options: HomeDaemonOptions,
-) -> Result<(), String> {
+) -> Result<HomeDaemonExit, String> {
     let ready_tx = options.ready_tx.take();
     let result = start_and_drive_home_daemon(horizon_home, config_path, &mut config, options, ready_tx.as_ref());
     if let Err(ref err) = result
@@ -58,7 +68,7 @@ fn start_and_drive_home_daemon(
     config: &mut Config,
     options: HomeDaemonOptions,
     ready_tx: Option<&SyncSender<Result<(), String>>>,
-) -> Result<(), String> {
+) -> Result<HomeDaemonExit, String> {
     match send_control_request(horizon_home, &ControlRequest::Status) {
         Ok(_) => return Err(ControlIpcError::AlreadyRunning.to_string()),
         Err(ControlIpcError::UnsafePath(reason)) => return Err(format!("unsafe control socket path: {reason}")),
@@ -102,8 +112,21 @@ fn start_and_drive_home_daemon(
     ));
     runner.app_mut().attach_sync_home_service(Arc::clone(&home_service));
 
-    let mut ipc_server = ControlServer::bind(horizon_home, Arc::clone(&home_service), runner.stop_handle())
-        .map_err(|e| e.to_string())?;
+    let drain = RestartDrain::new();
+    let mut ipc_server = ControlServer::bind(
+        horizon_home,
+        Arc::clone(&home_service),
+        runner.stop_handle(),
+        drain.clone(),
+    )
+    .map_err(|e| e.to_string())?;
+    // This start fulfils a restart that an earlier process of this home announced.
+    let notices = NoticeStore::new(horizon_home.root());
+    if let Err(error) = notices.clear() {
+        tracing::warn!(%error, "could not remove an earlier restart notice");
+    }
+    let stop = runner.stop_handle();
+    runner.app_mut().attach_restart_drain(drain.clone(), stop);
 
     let _ = runner.step_tick();
     let signal_guard = if options.install_signal_handlers {
@@ -119,7 +142,14 @@ fn start_and_drive_home_daemon(
     runner.run();
     drop(signal_guard);
     ipc_server.shutdown();
-    Ok(())
+    let Some(cause) = drain.restart_cause() else {
+        return Ok(HomeDaemonExit::Stopped);
+    };
+    if let Err(error) = notices.clear() {
+        tracing::warn!(%error, "could not remove the restart notice before the restart");
+    }
+    tracing::info!(?cause, "restarting Horizon home after the drain");
+    Ok(HomeDaemonExit::Restart)
 }
 
 struct SignalWatcherGuard {

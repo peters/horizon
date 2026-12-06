@@ -4,6 +4,7 @@ pub(crate) mod daemon;
 pub(crate) mod format;
 pub(crate) mod ipc;
 pub(crate) mod join;
+pub(crate) mod restart;
 pub(crate) mod service;
 
 use std::fs::OpenOptions;
@@ -18,12 +19,13 @@ use std::time::{Duration, Instant};
 use horizon_core::sync::{DEFAULT_HUB_PORT, SyncDeviceRole};
 use horizon_core::{HorizonHome, SessionStore, StartupChooser, StartupDecision, StartupPromptReason};
 
-use self::daemon::{HomeDaemonOptions, run_home_daemon};
+use self::daemon::{HomeDaemonExit, HomeDaemonOptions, run_home_daemon};
 use self::format::{format_code_output_with_style, format_devices_output, format_home_summary};
 use self::ipc::{
     ControlIpcError, ControlRequest, ControlResponse, send_control_request, socket_exists_live_or_present,
 };
 use self::join::{JoinArgs, JoinParse, PairingSecret, execute_join};
+use self::restart::{RestartArgs, RestartParse, execute_restart};
 use self::service::{ServiceActivation, ServiceSpec, activate_user_service, stop_installed_user_service};
 
 const START_READY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -37,6 +39,9 @@ usage: horizon [--config <path>] home [--no-service] [--port <port>]
        horizon [--config <path>] home devices
        horizon [--config <path>] home revoke <device>
        horizon [--config <path>] home stop
+       horizon [--config <path>] home restart --drain <duration> [--reason <text>]
+       horizon [--config <path>] home restart --cancel
+       horizon [--config <path>] home restart --status
        horizon [--config <path>] home join <horizon://pair link> [--name <device-name>] [--replace]
        horizon [--config <path>] home join --home <host[:port]> --code <code> [--name <device-name>] [--replace]
        horizon [--config <path>] home run [--port <port>]";
@@ -61,6 +66,7 @@ pub(crate) enum HomeCommand {
         target: String,
     },
     Stop,
+    Restart(RestartArgs),
     Join(JoinArgs),
     Help,
 }
@@ -91,6 +97,7 @@ where
     let mut dns_name: Option<String> = None;
     let mut revoke_target: Option<String> = None;
     let mut join = JoinParse::default();
+    let mut restart = RestartParse::default();
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -100,7 +107,7 @@ where
                 let value = next_non_flag_value(args, &arg)?;
                 *config_path = Some(PathBuf::from(value));
             }
-            "run" | "code" | "devices" | "revoke" | "stop" | "join" if subcommand.is_none() => {
+            "run" | "code" | "devices" | "revoke" | "stop" | "restart" | "join" if subcommand.is_none() => {
                 subcommand = Some(arg);
             }
             "--no-service" if subcommand.is_none() => {
@@ -125,6 +132,9 @@ where
             }
             "--view-and-approve" if subcommand.as_deref() == Some("code") => {
                 view_and_approve = true;
+            }
+            "--drain" | "--reason" | "--cancel" | "--status" if subcommand.as_deref() == Some("restart") => {
+                restart.flag(&arg, args)?;
             }
             "--home" | "--code" | "--name" | "--replace" if subcommand.as_deref() == Some("join") => {
                 join.flag(&arg, args)?;
@@ -159,6 +169,7 @@ where
             Ok(HomeCommand::Revoke { target })
         }
         Some("stop") => Ok(HomeCommand::Stop),
+        Some("restart") => restart.finish().map(HomeCommand::Restart),
         Some("join") => join.finish().map(HomeCommand::Join),
         Some(other) => Err(format!("unknown home subcommand '{other}'")),
     }
@@ -195,6 +206,7 @@ pub(crate) fn run_home_command(command: &HomeCommand, horizon_home: &HorizonHome
         HomeCommand::Devices => execute_devices(horizon_home),
         HomeCommand::Revoke { target } => execute_revoke(horizon_home, target),
         HomeCommand::Stop => execute_stop(horizon_home, config_path),
+        HomeCommand::Restart(args) => execute_restart(horizon_home, args),
         HomeCommand::Join(join) => execute_join(horizon_home, config_path, join),
     };
     match outcome {
@@ -270,7 +282,7 @@ fn execute_run(
 ) -> Result<(), String> {
     let abs_config_path = service::absolutize_path(config_path, "config path")?;
     let config = crate::load_config(&abs_config_path)?;
-    run_home_daemon(
+    let exit = run_home_daemon(
         horizon_home,
         abs_config_path,
         config,
@@ -282,7 +294,33 @@ fn execute_run(
             install_signal_handlers: true,
             ready_tx: None,
         },
-    )
+    )?;
+    match exit {
+        HomeDaemonExit::Stopped => Ok(()),
+        HomeDaemonExit::Restart => Err(restart_in_place()),
+    }
+}
+
+/// Replaces this process with a new `horizon home run` with the same
+/// arguments and environment. The process ID stays, so a `systemd --user`
+/// unit or a `LaunchAgent` keeps the home, and a new build at the same path
+/// starts. Returns only when the start fails.
+fn restart_in_place() -> String {
+    let program = restart_program();
+    let error = Command::new(&program).args(std::env::args_os().skip(1)).exec();
+    format!("could not restart Horizon home with {}: {error}", program.display())
+}
+
+/// The path of this program. Linux names a replaced program `<path> (deleted)`;
+/// the new build is at `<path>`.
+fn restart_program() -> PathBuf {
+    let program = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("horizon"));
+    if !program.exists()
+        && let Some(path) = program.to_str().and_then(|path| path.strip_suffix(" (deleted)"))
+    {
+        return PathBuf::from(path);
+    }
+    program
 }
 
 fn execute_code(horizon_home: &HorizonHome, view_and_approve: bool) -> Result<(), String> {

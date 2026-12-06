@@ -186,6 +186,8 @@ Run these commands on the home machine (or over SSH to a headless home):
 | List paired devices, roles, and online state | `horizon home devices` |
 | Disconnect and remove one paired device at once | `horizon home revoke <device>` (confirm first) |
 | Stop the home, end the agent programs it kept through restarts, and remove its installed user service | `horizon home stop` (confirm first) |
+| Restart the home when its agent panels finish their current step, at the latest after the drain time | `horizon home restart --drain <duration> [--reason <text>]` (confirm first; for example `--drain 3m`) |
+| Show or cancel a pending restart | `horizon home restart --status`, `horizon home restart --cancel` |
 
 Notes:
 - With `features.keep_agents_through_restart` on, a restart of the home
@@ -211,6 +213,23 @@ Notes:
 
 ### Restart a home
 
+- Prefer a planned restart of a running home:
+  `horizon home restart --drain 3m --reason "<why>"`. The home writes a
+  notice, and each Claude Code agent panel of the home gets this text one
+  time, at its next tool call or prompt: `Horizon restarts in N min (<why>).
+  Finish the current step, commit and push, do not start long jobs.` The home
+  restarts when no agent panel works for 5 s, or when the drain time ends.
+  It restarts in place: the process ID stays, so a `systemd --user` unit or a
+  `LaunchAgent` keeps it, and a new build at the same path starts. A drain
+  can be at most `24h`. A new request replaces the pending one.
+- The command works only for a home that `horizon home run` hosts (the user
+  service or `--no-service`). A desktop window that is a home has no control
+  socket and does not restart.
+- Codex panels do not get the notice yet: they report their state through the
+  terminal title and have no Horizon hook.
+- If you are an agent and this notice arrives in your context, finish the
+  current step, commit and push your work, and do not start a long job. Do not
+  cancel the restart unless the person tells you to.
 - A restart of the home service keeps the agent programs only with
   `features.keep_agents_through_restart` on (the first note above).
   [The holder of a panel](https://github.com/peters/horizon/blob/main/docs/architecture/panel-holder.md)

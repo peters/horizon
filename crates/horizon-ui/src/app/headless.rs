@@ -1220,4 +1220,81 @@ mod tests {
         });
         runner2.shutdown();
     }
+
+    #[test]
+    fn restart_drain_waits_for_a_working_agent_until_the_deadline_and_stops_the_loop() {
+        use horizon_core::restart_drain::{RestartCause, RestartDrain, RestartNotice};
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (home, store, config_path) = private_home(&temp);
+        let manifest_root = temp.path().join("mcp-root");
+        create_private_dir(&manifest_root);
+        let mut runner = HeadlessHomeRunner::with_startup(
+            &Config::default(),
+            config_path,
+            store,
+            StartupDecision::Ephemeral {
+                runtime_state: Box::new(RuntimeState::default()),
+            },
+            HeadlessHomeOptions {
+                manifest_root: Some(manifest_root),
+                ..HeadlessHomeOptions::default()
+            },
+        )
+        .expect("runner");
+        runner.app_mut().session_pickup = SessionPickup::reading(temp.path().join("agent-stores"));
+        let agent_local = spawn_standin_claude_panel(&mut runner, temp.path());
+        let work_store = WorkStore::new(home.root());
+        let transcript = temp.path().join("transcript.jsonl");
+        std::fs::write(&transcript, "{}\n").expect("write transcript");
+        work_store
+            .register_owner(
+                &agent_local,
+                PanelKind::Claude,
+                "owner-tok",
+                Some("sess-1"),
+                temp.path(),
+            )
+            .expect("register work owner");
+        let hook: HookInput = serde_json::from_value(serde_json::json!({
+            "session_id": "sess-1", "prompt_id": "prompt-1", "hook_event_name": "UserPromptSubmit",
+            "cwd": temp.path(), "transcript_path": transcript,
+        }))
+        .expect("valid hook");
+        work_store
+            .apply_hook(
+                &agent_local,
+                PanelKind::Claude,
+                "owner-tok",
+                &hook,
+                horizon_core::current_unix_millis(),
+            )
+            .expect("apply hook");
+        wait_until(Duration::from_secs(5), "agent attention did not reach Working", || {
+            let _ = runner.step_tick();
+            runner.app().panel_attention(&agent_local) == Attention::Working
+        });
+
+        let drain = RestartDrain::new();
+        let stop = runner.stop_handle();
+        runner.app_mut().attach_restart_drain(drain.clone(), stop);
+        let now_ms = u64::try_from(horizon_core::current_unix_millis()).expect("time");
+        let notice = RestartNotice::new(now_ms, Duration::from_millis(1_500), Some("test")).expect("notice");
+        drain.begin(notice).expect("begin drain");
+        let _ = runner.step_tick();
+        assert_eq!(drain.status().working_agents, 1);
+        assert_eq!(drain.restart_cause(), None, "a working agent holds the restart");
+        assert!(!runner.stop_handle().is_stopped());
+
+        wait_until(
+            Duration::from_secs(5),
+            "the drain did not stop the loop at the deadline",
+            || {
+                let _ = runner.step_tick();
+                runner.stop_handle().is_stopped()
+            },
+        );
+        assert_eq!(drain.restart_cause(), Some(RestartCause::DeadlinePassed));
+        runner.shutdown();
+    }
 }
