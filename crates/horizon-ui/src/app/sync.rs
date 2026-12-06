@@ -681,8 +681,9 @@ fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> Sta
             (s_cfg.poll_interval, s_cfg.reconnect_min, s_cfg.reconnect_max) = (POLL_STEP, RECONN_MIN, RECONN_MAX);
             let r = SyncSubscriber::start(s_cfg);
             s_out = r.inspect_err(|e| err = Some(e.to_string())).ok();
-            // A device with full access closes mirror panels on their home, so
-            // a panel that an older build hid only here comes back once.
+            // A device with full access shows the same panels as its home: each
+            // subscriber start reopens the mirrors hidden here, those that an
+            // older build hid and those closed while the home was offline.
             if eff_sc.device_role() == SyncDeviceRole::Full
                 && let Some(sub) = &s_out
             {

@@ -212,7 +212,8 @@ Notes:
 - On a **Full access** device, any close of a mirror panel (title bar `×`,
   sidebar close, **Close on home**, **Close all panels** of a mirror
   workspace) closes the panel on the home for every device. While the home is
-  offline, the close hides the mirror on this device only. On a **View &
+  offline, the close hides the mirror on this device only, until Device Sync
+  starts again there. On a **View &
   approve** device the close hides the mirror only there; reopen it under
   **Dismissed mirrors**.
 - Click an OSC 8 link label in a mirrored terminal to open its URI on the away

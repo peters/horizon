@@ -662,6 +662,11 @@ Use the away candidate with the **Full access** role (`--blank`).
    shows it under **Dismissed mirrors**. Start the home candidate again. The
    panel still runs on the home.
 
+6. Stop the away candidate and start it again on the same state path.
+
+   Result: The mirror from step 5 shows again, and **Device Sync** shows no
+   row **Dismissed mirrors**.
+
 ## 7. Pass criteria
 
 - Each task gives its result on the recorded candidate.
