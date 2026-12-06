@@ -221,6 +221,9 @@ message PanelSummary {
   // Empty when the home does not know them. Display only: a model change still goes through SetAgentModel.
   string agent_model = 27;
   string agent_effort = 28;
+  string brief_goal = 29;
+  string brief_now = 30;
+  string brief_result = 31;
 }
 
 // Compact summary of a live tmux session watched on a registered machine.

@@ -703,6 +703,18 @@ impl HorizonApp {
                         &mut outcome,
                     );
                 }
+                let drag_response = if !snapshot.is_renaming
+                    && drag_response.hovered()
+                    && let Some(tooltip) = self
+                        .board
+                        .panel(panel_id)
+                        .and_then(|panel| self.panel_brief(panel))
+                        .and_then(super::sidebar::format_brief_tooltip)
+                {
+                    drag_response.on_hover_text(tooltip)
+                } else {
+                    drag_response
+                };
 
                 // Update the grip layer before raw body events use topmost-layer routing.
                 let resize_response =

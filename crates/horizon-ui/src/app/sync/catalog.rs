@@ -3,6 +3,9 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::time::{Duration, Instant};
+
+use horizon_core::agent_work::AgentBrief;
 
 use horizon_core::browser::manifest::live_host;
 use horizon_core::sync::{
@@ -20,10 +23,39 @@ fn f32_hash_bits(val: f32) -> u32 {
     }
 }
 
+/// Minimum interval between brief-only catalog republishes for a single panel.
+pub(super) const BRIEF_REPUBLISH_INTERVAL: Duration = Duration::from_secs(2);
+
 struct PlannedWorkspace {
     id: WorkspaceId,
     sort_order: u32,
     panels: Vec<(PanelId, u32, Option<PanelId>)>,
+}
+
+fn effective_brief_for_publish(
+    current: Option<&AgentBrief>,
+    last: Option<&(AgentBrief, Instant)>,
+    now: Instant,
+) -> Option<AgentBrief> {
+    let current = current.filter(|brief| !brief.is_empty());
+    match (current, last) {
+        (Some(cur), Some((prev, published_at))) => {
+            if prev == cur || now.saturating_duration_since(*published_at) >= BRIEF_REPUBLISH_INTERVAL {
+                Some(cur.clone())
+            } else {
+                Some(prev.clone())
+            }
+        }
+        (Some(cur), None) => Some(cur.clone()),
+        (None, Some((prev, published_at))) => {
+            if !prev.is_empty() && now.saturating_duration_since(*published_at) < BRIEF_REPUBLISH_INTERVAL {
+                Some(prev.clone())
+            } else {
+                None
+            }
+        }
+        (None, None) => None,
+    }
 }
 
 fn agent_matches_actor(local_id: &str, actor: &str) -> bool {
@@ -57,6 +89,24 @@ fn ordered_publishable_panels<'a>(
         out.push(panel);
     }
     out
+}
+
+fn hash_sync_machines(machines: &[SyncMachineSummary], h: &mut DefaultHasher) {
+    for mc in machines {
+        (
+            &mc.name,
+            &mc.provider,
+            &mc.size,
+            &mc.place,
+            &mc.price_per_hour,
+            &mc.folder,
+            &mc.status,
+        )
+            .hash(h);
+        for sess in &mc.sessions {
+            (&sess.session, sess.attention, sess.agent_kind).hash(h);
+        }
+    }
 }
 
 impl HorizonApp {
@@ -99,7 +149,7 @@ impl HorizonApp {
         Some((owner.id, owner.local_id.as_str()))
     }
 
-    fn plan_sync_catalog(&self, machines: &[SyncMachineSummary]) -> (u64, Vec<PlannedWorkspace>) {
+    fn plan_sync_catalog(&self, machines: &[SyncMachineSummary], now: Instant) -> (u64, Vec<PlannedWorkspace>) {
         let b = &self.board;
         let panel_by_id: HashMap<PanelId, &Panel> = b
             .panels
@@ -113,21 +163,7 @@ impl HorizonApp {
         let mut h = DefaultHasher::new();
         self.attention.version().hash(&mut h);
         self.machine_watch.snapshot.version.hash(&mut h);
-        for mc in machines {
-            (
-                &mc.name,
-                &mc.provider,
-                &mc.size,
-                &mc.place,
-                &mc.price_per_hour,
-                &mc.folder,
-                &mc.status,
-            )
-                .hash(&mut h);
-            for sess in &mc.sessions {
-                (&sess.session, sess.attention, sess.agent_kind).hash(&mut h);
-            }
-        }
+        hash_sync_machines(machines, &mut h);
 
         for ws in &b.workspaces {
             let ws_panels = ordered_publishable_panels(ws, b, &panel_by_id);
@@ -190,6 +226,12 @@ impl HorizonApp {
                 self.hash_device_panel_meta(p, &mut h);
                 let owner = self.resolve_sync_owner_panel(p, &panel_by_id, &live_ws_ids);
                 owner.map(|(_, local_id)| local_id).hash(&mut h);
+                let brief = effective_brief_for_publish(
+                    self.attention.brief(&p.local_id),
+                    self.sync.published_briefs.get(&p.local_id),
+                    now,
+                );
+                brief.hash(&mut h);
                 panel_slots.push((p.id, p_sort, owner.map(|(oid, _)| oid)));
             }
             planned.push(PlannedWorkspace {
@@ -221,8 +263,12 @@ impl HorizonApp {
     }
 
     pub(in crate::app) fn next_sync_catalog(&mut self) -> Option<SyncNodeCatalog> {
+        self.next_sync_catalog_at(Instant::now())
+    }
+
+    pub(in crate::app) fn next_sync_catalog_at(&mut self, now: Instant) -> Option<SyncNodeCatalog> {
         let machines = self.collect_sync_machines();
-        let (fp, planned) = self.plan_sync_catalog(&machines);
+        let (fp, planned) = self.plan_sync_catalog(&machines, now);
         if self.sync.cursors.1 == Some(fp) {
             return None;
         }
@@ -270,6 +316,7 @@ impl HorizonApp {
             .collect();
         let now_ms = u64::try_from(horizon_core::current_unix_millis()).unwrap_or(0);
         let mut next_published_owners: HashMap<PanelId, (String, u64)> = HashMap::new();
+        let mut next_published_briefs: HashMap<String, (AgentBrief, Instant)> = HashMap::new();
         let total_panels: usize = planned.iter().map(|w| w.panels.len()).sum();
         let mut panels = Vec::with_capacity(total_panels);
 
@@ -290,20 +337,33 @@ impl HorizonApp {
                     (owner_id.as_str(), updated_at_ms)
                 });
                 let device_ui = self.panel_render_caches.device_ui_state.get(&pid);
+                let local_id = self.board.panels[idx].local_id.clone();
                 let model_in_use = self
                     .attention
-                    .git_facts(&self.board.panels[idx].local_id)
-                    .and_then(|facts| facts.model_in_use.as_ref());
+                    .git_facts(&local_id)
+                    .and_then(|facts| facts.model_in_use.as_ref())
+                    .cloned();
+                let prev_brief = self.sync.published_briefs.get(&local_id);
+                let brief = effective_brief_for_publish(self.attention.brief(&local_id), prev_brief, now);
+                if let Some(ref b) = brief {
+                    let published_at = match prev_brief {
+                        Some((prev, ts)) if prev == b => *ts,
+                        _ => now,
+                    };
+                    next_published_briefs.insert(local_id, (b.clone(), published_at));
+                }
                 let p = &mut self.board.panels[idx];
-                let mut reg = build_sync_panel_registration(p, ws_id, sort_order, att_info, owner, device_ui);
+                let mut reg =
+                    build_sync_panel_registration(p, ws_id, sort_order, att_info, owner, device_ui, brief.as_ref());
                 if let Some(in_use) = model_in_use {
-                    in_use.model.clone_into(&mut reg.summary.agent_model);
-                    in_use.effort.clone_into(&mut reg.summary.agent_effort);
+                    reg.summary.agent_model = in_use.model;
+                    reg.summary.agent_effort = in_use.effort;
                 }
                 panels.push(reg);
             }
         }
         self.sync.published_owners = next_published_owners;
+        self.sync.published_briefs = next_published_briefs;
 
         Some(SyncNodeCatalog {
             workspaces,
@@ -324,6 +384,7 @@ fn build_sync_panel_registration(
     ),
     owner: Option<(&str, u64)>,
     device_ui: Option<&crate::device_widget::DeviceUiState>,
+    brief: Option<&AgentBrief>,
 ) -> SyncPanelRegistration {
     let title = p.display_title().into_owned();
     let exited = p.child_exited();
@@ -358,6 +419,11 @@ fn build_sync_panel_registration(
     if let Some((owner_id, updated_at_ms)) = owner {
         owner_id.clone_into(&mut reg.summary.owner_panel_id);
         reg.summary.owner_updated_at_ms = updated_at_ms;
+    }
+    if let Some(brief) = brief {
+        brief.goal.clone_into(&mut reg.summary.brief_goal);
+        brief.now.clone_into(&mut reg.summary.brief_now);
+        brief.result.clone_into(&mut reg.summary.brief_result);
     }
     reg.summary.attention = Config::to_sync_attention(exited, att) as i32;
     reg.summary.attention_updated_at_ms = att_ms;

@@ -9,9 +9,10 @@ use crate::panel::current_unix_millis;
 use crate::runtime_state::{AgentSessionCatalog, LiveClaudePanelProbe};
 use crate::{Board, PanelId, PanelKind};
 
+use super::brief::AgentBrief;
 use super::repository::{
     JsonlGitScanState, RawSessionGitFacts, ThreadGitFacts, read_folder_branch, resolve_thread_git_facts,
-    scan_jsonl_git_facts,
+    scan_jsonl_facts_and_brief,
 };
 use super::{
     ResumePolicy, SuspendRecord, TranscriptSnapshot, TurnLedger, TurnState, WORK_EXECUTABLE_ENV, WORK_KIND_ENV,
@@ -56,6 +57,13 @@ enum CachedTranscriptPath {
     Missing(Instant),
 }
 
+/// Worker-resolved Git facts and in-memory agent briefs per panel `local_id`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResolvedSessionFacts {
+    pub git_facts: HashMap<String, ThreadGitFacts>,
+    pub briefs: HashMap<String, AgentBrief>,
+}
+
 /// Worker-side cache of transcript and session-store Git metadata keyed by file
 /// modification stamps and byte offsets so unchanged stores are not re-parsed
 /// and growing transcripts scan only newly appended bytes.
@@ -69,9 +77,9 @@ pub struct SessionFactsCache {
 }
 
 impl SessionFactsCache {
-    fn read_cached_jsonl(&mut self, path: &Path) -> Option<RawSessionGitFacts> {
+    fn read_cached_jsonl(&mut self, path: &Path) -> Option<(RawSessionGitFacts, AgentBrief)> {
         if let Some(state) = self.jsonl_facts.get_mut(path) {
-            let result = scan_jsonl_git_facts(path, state);
+            let result = scan_jsonl_facts_and_brief(path, state);
             if result.is_none() {
                 self.jsonl_facts.remove(path);
             }
@@ -83,26 +91,26 @@ impl SessionFactsCache {
             self.jsonl_facts.remove(&evict);
         }
         let mut state = JsonlGitScanState::default();
-        let result = scan_jsonl_git_facts(path, &mut state)?;
+        let result = scan_jsonl_facts_and_brief(path, &mut state)?;
         self.jsonl_facts.insert(path.to_path_buf(), state);
         Some(result)
     }
 
-    fn read_store_facts(&mut self, home: &Path, kind: PanelKind, session_id: &str) -> RawSessionGitFacts {
+    fn read_store_facts(&mut self, home: &Path, kind: PanelKind, session_id: &str) -> (RawSessionGitFacts, AgentBrief) {
         match kind {
             PanelKind::Claude | PanelKind::Pi => {
                 let key = (kind, session_id.to_owned());
                 match self.session_paths.get(&key).cloned() {
                     Some(CachedTranscriptPath::Found(cached_path)) => {
-                        if let Some(facts) = self.read_cached_jsonl(&cached_path) {
-                            return facts;
+                        if let Some(result) = self.read_cached_jsonl(&cached_path) {
+                            return result;
                         }
                         self.session_paths.remove(&key);
                     }
                     Some(CachedTranscriptPath::Missing(checked_at))
                         if checked_at.elapsed() < MISSING_TRANSCRIPT_COOLDOWN =>
                     {
-                        return RawSessionGitFacts::default();
+                        return (RawSessionGitFacts::default(), AgentBrief::default());
                     }
                     Some(CachedTranscriptPath::Missing(_)) | None => {}
                 }
@@ -112,18 +120,19 @@ impl SessionFactsCache {
                 let Some(found) = AgentSessionCatalog::find_session_transcript_in_home(home, kind, session_id) else {
                     self.session_paths
                         .insert(key, CachedTranscriptPath::Missing(Instant::now()));
-                    return RawSessionGitFacts::default();
+                    return (RawSessionGitFacts::default(), AgentBrief::default());
                 };
-                let facts = self.read_cached_jsonl(&found).unwrap_or_default();
+                let result = self.read_cached_jsonl(&found).unwrap_or_default();
                 self.session_paths.insert(key, CachedTranscriptPath::Found(found));
-                facts
+                result
             }
             PanelKind::Codex => {
                 let Some((mut facts, rollout_path)) = self.codex_entries.get(session_id).cloned() else {
-                    return RawSessionGitFacts::default();
+                    return (RawSessionGitFacts::default(), AgentBrief::default());
                 };
+                let mut brief = AgentBrief::default();
                 if let Some(rollout) = rollout_path.as_deref()
-                    && let Some(rollout_facts) = self.read_cached_jsonl(rollout)
+                    && let Some((rollout_facts, rollout_brief)) = self.read_cached_jsonl(rollout)
                 {
                     facts.model_in_use = rollout_facts.model_in_use;
                     if facts.branch.is_none() {
@@ -133,10 +142,11 @@ impl SessionFactsCache {
                         let branch = facts.branch.clone();
                         facts.pull_request = rollout_facts.pull_request.map(|(n, b)| (n, b.or(branch)));
                     }
+                    brief = rollout_brief;
                 }
-                facts
+                (facts, brief)
             }
-            _ => RawSessionGitFacts::default(),
+            _ => (RawSessionGitFacts::default(), AgentBrief::default()),
         }
     }
 
@@ -220,8 +230,21 @@ impl SessionFactsCache {
         targets: &[WatchedPanelGitTarget],
         poll: &WatchedAgentPoll,
     ) -> HashMap<String, ThreadGitFacts> {
+        self.resolve_with_briefs(store, user_home, targets, poll).git_facts
+    }
+
+    /// Resolves both Git facts and in-memory [`AgentBrief`]s for `targets` off
+    /// the UI thread in one transcript pass.
+    #[must_use]
+    pub fn resolve_with_briefs(
+        &mut self,
+        store: &WorkStore,
+        user_home: Option<&Path>,
+        targets: &[WatchedPanelGitTarget],
+        poll: &WatchedAgentPoll,
+    ) -> ResolvedSessionFacts {
         if targets.is_empty() {
-            return HashMap::new();
+            return ResolvedSessionFacts::default();
         }
         let reconciled: HashMap<&str, &str> = poll
             .sessions
@@ -244,7 +267,8 @@ impl SessionFactsCache {
         }
 
         let mut folder_branches: HashMap<PathBuf, Option<String>> = HashMap::new();
-        let mut resolved_map = HashMap::with_capacity(targets.len());
+        let mut git_facts = HashMap::with_capacity(targets.len());
+        let mut briefs = HashMap::with_capacity(targets.len());
         for target in targets {
             let sid = reconciled
                 .get(target.local_id.as_str())
@@ -266,13 +290,16 @@ impl SessionFactsCache {
             let ledger_facts = owned_record
                 .as_ref()
                 .map_or_else(RawSessionGitFacts::default, |r| r.ledger.git_facts());
-            let session_facts = self.resolve_session_facts(user_home, target.kind, sid, owned_record.as_ref());
+            let (session_facts, brief) = self.resolve_session_facts(user_home, target.kind, sid, owned_record.as_ref());
             let facts = resolve_thread_git_facts(folder_branch.as_deref(), &ledger_facts, &session_facts);
             if facts.branch.is_some() || facts.pull_request.is_some() || facts.model_in_use.is_some() {
-                resolved_map.insert(target.local_id.clone(), facts);
+                git_facts.insert(target.local_id.clone(), facts);
+            }
+            if !brief.is_empty() {
+                briefs.insert(target.local_id.clone(), brief);
             }
         }
-        resolved_map
+        ResolvedSessionFacts { git_facts, briefs }
     }
 
     fn resolve_session_facts(
@@ -281,20 +308,21 @@ impl SessionFactsCache {
         kind: PanelKind,
         sid: Option<&str>,
         owned_record: Option<&PolledWorkContext>,
-    ) -> RawSessionGitFacts {
+    ) -> (RawSessionGitFacts, AgentBrief) {
         let direct = owned_record
             .filter(|r| !r.transcript_path.as_os_str().is_empty())
             .and_then(|r| self.read_cached_jsonl(&r.transcript_path));
         let had_direct_transcript = direct.is_some();
-        let mut session_facts = direct.unwrap_or_default();
+        let (mut session_facts, mut brief) = direct.unwrap_or_default();
         let needs_store = kind == PanelKind::Codex || !had_direct_transcript;
         if needs_store
             && (session_facts.branch.is_none()
                 || session_facts.pull_request.is_none()
-                || session_facts.model_in_use.is_none())
+                || session_facts.model_in_use.is_none()
+                || brief.is_empty())
             && let (Some(home), Some(sid)) = (user_home, sid)
         {
-            let from_store = self.read_store_facts(home, kind, sid);
+            let (from_store, store_brief) = self.read_store_facts(home, kind, sid);
             if session_facts.branch.is_none() {
                 session_facts.branch = from_store.branch;
             }
@@ -304,8 +332,11 @@ impl SessionFactsCache {
             if session_facts.model_in_use.is_none() {
                 session_facts.model_in_use = from_store.model_in_use;
             }
+            if brief.is_empty() {
+                brief = store_brief;
+            }
         }
-        session_facts
+        (session_facts, brief)
     }
 }
 

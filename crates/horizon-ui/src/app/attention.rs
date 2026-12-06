@@ -13,8 +13,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use horizon_core::agent_work::{
-    ReconciledPanelSession, TITLE_SETTLE_MILLIS, ThreadGitFacts, TurnLedger, WatchedAgentPanel, WatchedPanelGitTarget,
-    title_reports_state, title_state, watched_panel_git_targets,
+    AgentBrief, ReconciledPanelSession, TITLE_SETTLE_MILLIS, ThreadGitFacts, TurnLedger, WatchedAgentPanel,
+    WatchedPanelGitTarget, title_reports_state, title_state, watched_panel_git_targets,
 };
 use horizon_core::thread_list::ExternalClaudeSession;
 use horizon_core::{Attention, AttentionBoard, AttentionTarget, PanelId, PanelKind, SidebarView, current_unix_millis};
@@ -54,6 +54,7 @@ pub(in crate::app) struct AttentionState {
     watched_panels: Vec<WatchedAgentPanel>,
     git_targets: Vec<WatchedPanelGitTarget>,
     git_facts: HashMap<String, ThreadGitFacts>,
+    briefs: HashMap<String, AgentBrief>,
     external_claude_sessions: Vec<ExternalClaudeSession>,
     watch_external: bool,
     pending_restarts: HashSet<PanelId>,
@@ -89,6 +90,7 @@ impl AttentionState {
         self.watched_panels.clear();
         self.git_targets.clear();
         self.git_facts.clear();
+        self.briefs.clear();
         self.external_claude_sessions.clear();
         self.watch_external = false;
         self.pending_restarts.clear();
@@ -175,6 +177,20 @@ impl AttentionState {
     /// Cached worker-resolved Git branch and pull request for `panel`.
     pub(in crate::app) fn git_facts(&self, panel: &str) -> Option<&ThreadGitFacts> {
         self.git_facts.get(panel)
+    }
+
+    /// Cached worker-resolved in-memory agent brief for `panel`.
+    pub(in crate::app) fn brief(&self, panel: &str) -> Option<&AgentBrief> {
+        self.briefs.get(panel)
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn set_brief_for_test(&mut self, panel: &str, brief: AgentBrief) {
+        if brief.is_empty() {
+            self.briefs.remove(panel);
+        } else {
+            self.briefs.insert(panel.to_owned(), brief);
+        }
     }
 
     /// Cached live Claude Code sessions running outside Horizon.
@@ -350,7 +366,10 @@ impl HorizonApp {
         }
 
         self.notifications.decide(self.board.workspaces.len() > 1, now, ctx);
+        self.sync_attention_worker_targets(ctx);
+    }
 
+    fn sync_attention_worker_targets(&mut self, ctx: &egui::Context) {
         let panels = self.board.watched_agent_panels();
         let git_targets = watched_panel_git_targets(&self.board);
         let watch_external = self.sidebar_visible && self.template_config.features.sidebar_view == SidebarView::Threads;
@@ -364,8 +383,9 @@ impl HorizonApp {
         self.attention.git_targets.clone_from(&git_targets);
         self.attention.watch_external = watch_external;
         let mut cleared = false;
-        if git_targets.is_empty() && !self.attention.git_facts.is_empty() {
+        if git_targets.is_empty() && (!self.attention.git_facts.is_empty() || !self.attention.briefs.is_empty()) {
             self.attention.git_facts.clear();
+            self.attention.briefs.clear();
             cleared = true;
         }
         if !watch_external && !self.attention.external_claude_sessions.is_empty() {
@@ -421,6 +441,7 @@ impl HorizonApp {
                             result.foreign_claude_sessions,
                             result.external_claude_sessions,
                             result.git_facts,
+                            result.briefs,
                         ));
                     }
                 }
@@ -433,7 +454,7 @@ impl HorizonApp {
                 }
             }
         }
-        if let Some((read, sessions, foreign_claude_sessions, external_claude_sessions, git_facts)) = latest {
+        if let Some((read, sessions, foreign_claude_sessions, external_claude_sessions, git_facts, briefs)) = latest {
             if self
                 .board
                 .apply_polled_agent_sessions(&sessions, &foreign_claude_sessions)
@@ -444,6 +465,10 @@ impl HorizonApp {
             if facts_changed {
                 self.attention.git_facts = git_facts;
             }
+            let briefs_changed = self.attention.briefs != briefs;
+            if briefs_changed {
+                self.attention.briefs = briefs;
+            }
             let external_changed = self.attention.external_claude_sessions != external_claude_sessions;
             if external_changed {
                 self.attention.external_claude_sessions = external_claude_sessions;
@@ -451,6 +476,8 @@ impl HorizonApp {
             let attention_changed = self.apply_attention_values(read, ctx);
             if (facts_changed || external_changed) && !attention_changed {
                 self.attention.count_change();
+                ctx.request_repaint();
+            } else if briefs_changed && !attention_changed {
                 ctx.request_repaint();
             }
         }
@@ -659,6 +686,15 @@ impl HorizonApp {
     /// and watched remote agent `tmux` sessions attached via `PanelKind::Ssh`.
     pub(in crate::app) fn panel_attention_of(&self, panel: &horizon_core::Panel) -> Attention {
         self.panel_attention_and_since(panel).0
+    }
+
+    /// Cached in-memory agent brief for `panel`, using synced values for a
+    /// mirrored panel on an away device.
+    pub(in crate::app) fn panel_brief(&self, panel: &horizon_core::Panel) -> Option<&AgentBrief> {
+        if let Some(remote) = self.sync.remote_state(panel.id) {
+            return (!remote.brief.is_empty()).then_some(&remote.brief);
+        }
+        self.attention.brief(&panel.local_id).filter(|brief| !brief.is_empty())
     }
 
     pub(in crate::app) fn panel_attention_and_since(&self, panel: &horizon_core::Panel) -> (Attention, i64) {

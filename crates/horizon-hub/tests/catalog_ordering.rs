@@ -331,3 +331,53 @@ fn hub_relays_agent_model_catalogs_and_replaces_them_on_the_next_publish() {
     });
     assert_eq!(second.agent_models[0].models[0].id, "gemini-4-neon");
 }
+
+#[test]
+fn hub_relays_panel_summary_brief_fields() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_hub(&fast_hub_config(tmp.path().join("hub.sqlite"))).expect("start hub");
+    let (tok_node, tok_view) = hub
+        .with_store(|s| {
+            let now = unix_now_ms();
+            Ok::<_, horizon_hub::HubError>((
+                s.issue_device("dev-home", "Home", DeviceRole::Full, "rig-home", now)?
+                    .bearer_token,
+                s.issue_device("dev-away", "Away", DeviceRole::ViewAndApprove, "", now)?
+                    .bearer_token,
+            ))
+        })
+        .expect("issue");
+    let mut ws_node = connect_peer(hub.local_addr(), &tok_node, "dev-home", DeviceRole::Full, "rig-home");
+    let mut ws_view = connect_peer(hub.local_addr(), &tok_view, "dev-away", DeviceRole::ViewAndApprove, "");
+
+    let mut panel = mk_panel("p-claude", "ws-1", "Claude", 0, [0.0, 0.0], [640.0, 400.0]);
+    panel.kind = PanelKind::Claude as i32;
+    panel.brief_goal = "Add agent brief to Sync".into();
+    panel.brief_now = "Edit catalog.rs".into();
+    panel.brief_result = String::new();
+
+    send_payload(
+        &mut ws_node,
+        EnvelopePayload::NodePublish(NodePublish {
+            node_id: "rig-home".into(),
+            catalog_rev: 1,
+            workspaces: vec![mk_ws("ws-1", "Work", 0, [0.0, 0.0])],
+            panels: vec![panel],
+            ..NodePublish::default()
+        }),
+    );
+
+    let board = recv_board_summary(&mut ws_view, |b| {
+        b.panels
+            .iter()
+            .any(|p| p.panel_id == "p-claude" && !p.brief_goal.is_empty())
+    });
+    let relayed = board
+        .panels
+        .iter()
+        .find(|p| p.panel_id == "p-claude")
+        .expect("relayed panel");
+    assert_eq!(relayed.brief_goal, "Add agent brief to Sync");
+    assert_eq!(relayed.brief_now, "Edit catalog.rs");
+    assert_eq!(relayed.brief_result, "");
+}

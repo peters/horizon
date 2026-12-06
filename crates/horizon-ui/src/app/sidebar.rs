@@ -16,6 +16,7 @@ mod threads;
 mod toolbar;
 
 pub(in crate::app) use list::ListCache;
+pub(in crate::app) use panel_rows::format_brief_tooltip;
 
 /// Per-run state owned by the sidebar chrome (collapsible workspace folds,
 /// cached caption count strings, and the cached `Threads` view).
@@ -30,6 +31,7 @@ pub(in crate::app) struct SidebarChrome {
 use std::collections::HashMap;
 
 use egui::{Color32, Context, CornerRadius, CursorIcon, Id, Order, Pos2, Rect, Sense, Stroke, Vec2};
+use horizon_core::agent_work::AgentBrief;
 use horizon_core::browser::manifest::machine::MachinePanelPreset;
 use horizon_core::{
     Attention, PanelId, PanelKind, SidebarView, WorkspaceDockSide, WorkspaceId, WorkspaceLayout, WorkspacePlace,
@@ -67,6 +69,7 @@ struct SidebarPanelEntry {
     kind: PanelKind,
     is_focused: bool,
     attention: Attention,
+    brief: Option<AgentBrief>,
 }
 
 #[derive(Default)]
@@ -248,12 +251,13 @@ impl HorizonApp {
 
     /// The sidebar entry of `panel`, with its row label when the row `shows`.
     fn sidebar_panel_entry(&self, panel: &horizon_core::Panel, shows: bool) -> SidebarPanelEntry {
-        let (title, label) = if shows {
+        let (title, label, brief) = if shows {
             let title = panel.display_title().into_owned();
             let label = self.sidebar_panel_label(panel, &title);
-            (title, label)
+            let brief = self.panel_brief(panel).cloned();
+            (title, label, brief)
         } else {
-            (String::new(), String::new())
+            (String::new(), String::new(), None)
         };
         SidebarPanelEntry {
             id: panel.id,
@@ -262,6 +266,7 @@ impl HorizonApp {
             kind: panel.kind,
             is_focused: self.board.focused == Some(panel.id),
             attention: self.panel_attention_of(panel),
+            brief,
         }
     }
 
@@ -643,12 +648,10 @@ impl HorizonApp {
             egui::WidgetInfo::labeled(egui::Role::Button, true, spoken)
         });
         let row_response = if row_response.hovered() {
-            let state_sentence = panel.attention.word().map(|_| panel.attention.sentence());
-            match (title_elided || *label != panel.title, state_sentence) {
-                (true, Some(sentence)) => row_response.on_hover_text(format!("{}\n{sentence}", panel.title)),
-                (true, None) => row_response.on_hover_text(&panel.title),
-                (false, Some(sentence)) => row_response.on_hover_text(sentence),
-                (false, None) => row_response,
+            if let Some(tooltip) = panel_rows::panel_row_tooltip(panel, title_elided || *label != panel.title) {
+                row_response.on_hover_text(tooltip)
+            } else {
+                row_response
             }
         } else {
             row_response

@@ -4,6 +4,7 @@
 
 use egui::{Rect, Stroke, Vec2, pos2};
 use horizon_core::Attention;
+use horizon_core::agent_work::AgentBrief;
 
 use crate::app::panels::panel_kind_icon;
 use crate::theme;
@@ -44,6 +45,53 @@ fn title_and_state(right: f32, title_left: f32, state_width: f32) -> Option<(f32
     let width = state_width.min(room * STATE_SHARE);
     let state_left = right - width;
     Some(((state_left - STATE_GAP).max(title_left), state_left, width))
+}
+
+/// Secondary text shown on the sidebar panel row: `now` (or `result` for
+/// `Done`) when present, otherwise the generic attention state word.
+pub(super) fn secondary_text(panel: &SidebarPanelEntry) -> Option<&str> {
+    if let Some(brief) = panel.brief.as_ref() {
+        let primary = if panel.attention == Attention::Done {
+            &brief.result
+        } else {
+            &brief.now
+        };
+        if !primary.is_empty() {
+            return Some(primary.as_str());
+        }
+    }
+    panel.attention.word()
+}
+
+/// Plain-text `Goal` / `Now` / `Result` lines for hover tooltips.
+pub(in crate::app) fn format_brief_tooltip(brief: &AgentBrief) -> Option<String> {
+    let mut lines = Vec::new();
+    if !brief.goal.is_empty() {
+        lines.push(format!("Goal: {}", brief.goal));
+    }
+    if !brief.now.is_empty() {
+        lines.push(format!("Now: {}", brief.now));
+    }
+    if !brief.result.is_empty() {
+        lines.push(format!("Result: {}", brief.result));
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// Hover tooltip for a sidebar panel row combining the full title (when cut or
+/// replaced), the attention sentence, and any `Goal` / `Now` / `Result` lines.
+pub(super) fn panel_row_tooltip(panel: &SidebarPanelEntry, show_full_title: bool) -> Option<String> {
+    let mut parts = Vec::new();
+    if show_full_title && !panel.title.is_empty() {
+        parts.push(panel.title.clone());
+    }
+    if panel.attention.word().is_some() {
+        parts.push(panel.attention.sentence().to_owned());
+    }
+    if let Some(brief) = panel.brief.as_ref().and_then(format_brief_tooltip) {
+        parts.push(brief);
+    }
+    (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
 /// Paints a panel row. Returns whether the title was cut to fit.
@@ -87,7 +135,7 @@ pub(super) fn paint_panel_row(
         theme::FG_SOFT()
     };
     let state_style = state_marks::style(panel.attention);
-    let word = state_style.word;
+    let word = secondary_text(panel);
     let word_color = state_style.word_color;
     let state_width = word.map_or(0.0, |text_word| {
         text::line(ui, text_word, STATE_SIZE, text::REGULAR, word_color, STATE_WIDTH)
@@ -118,4 +166,67 @@ pub(super) fn paint_panel_row(
         state_marks::paint_mark(ui, mark, state_marks::PANEL_MARK_BOX, panel.attention);
     }
     title_elided
+}
+
+#[cfg(test)]
+mod tests {
+    use horizon_core::agent_work::AgentBrief;
+    use horizon_core::{Attention, PanelId, PanelKind};
+
+    use super::{panel_row_tooltip, secondary_text};
+    use crate::app::sidebar::SidebarPanelEntry;
+
+    fn entry(attention: Attention, brief: Option<AgentBrief>) -> SidebarPanelEntry {
+        SidebarPanelEntry {
+            id: PanelId(1),
+            title: "Claude".into(),
+            label: "Claude".into(),
+            kind: PanelKind::Claude,
+            is_focused: false,
+            attention,
+            brief,
+        }
+    }
+
+    #[test]
+    fn secondary_text_uses_now_while_working_and_result_when_done() {
+        let working = entry(
+            Attention::Working,
+            Some(AgentBrief {
+                goal: "Add brief".into(),
+                now: "Edit catalog.rs".into(),
+                result: String::new(),
+            }),
+        );
+        assert_eq!(secondary_text(&working), Some("Edit catalog.rs"));
+
+        let done = entry(
+            Attention::Done,
+            Some(AgentBrief {
+                goal: "Add brief".into(),
+                now: String::new(),
+                result: "All checks passed.".into(),
+            }),
+        );
+        assert_eq!(secondary_text(&done), Some("All checks passed."));
+
+        let fallback = entry(Attention::Working, None);
+        assert_eq!(secondary_text(&fallback), Attention::Working.word());
+    }
+
+    #[test]
+    fn tooltip_includes_goal_now_and_result_lines() {
+        let row = entry(
+            Attention::Working,
+            Some(AgentBrief {
+                goal: "Add brief".into(),
+                now: "Edit catalog.rs".into(),
+                result: String::new(),
+            }),
+        );
+        let tip = panel_row_tooltip(&row, false).expect("tooltip");
+        assert!(tip.contains("Goal: Add brief"));
+        assert!(tip.contains("Now: Edit catalog.rs"));
+        assert!(!tip.contains("Result:"));
+    }
 }
