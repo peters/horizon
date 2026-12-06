@@ -432,11 +432,17 @@ Prove these results:
    > **CAUTION:** THE NEXT STEP CHANGES THE AGY USER HOOKS FILE OF THE TEST
    > COMPUTER.
 
-3. Start the home without a service:
+3. Start the home as a user service:
 
    ```bash
-   <candidate> --config "$HZ/horizon.yaml" home --no-service --port 0
+   <candidate> --config "$HZ/horizon.yaml" home --port 0
    ```
+
+   On macOS, Agy keeps its sign-in in the login keychain, and a program that
+   an SSH session starts cannot read that keychain: `agy usage` then answers
+   `Please sign in`. The user service runs in the desktop session, where Agy
+   can read it. In a terminal of the desktop session, `--no-service` also
+   works.
 
    Result: The Agy panel runs `sleep 15; date`. The hooks file has a `horizon`
    member, and every other member is as before:
@@ -470,12 +476,21 @@ Prove these results:
 
    Result: Agy writes the text `Horizon restarts in 3 min (agy test). Finish
    the current step, commit and push, do not start long jobs.` (or `2 min`)
-   one time, then stops. The log line shows `cause=Drained`, about 5 seconds
+   one time, then stops. The transcript of the conversation
+   (`~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript_full.jsonl`)
+   shows the text one time as a system message from a `PreInvocation` hook. The log line shows `cause=Drained`, about 5 seconds
    after the Agy turn ended, not at the deadline. The restart folder holds one
    `delivered-*` file until the home restarts.
 
-6. Stop the home with `<candidate> home stop`. Compare the hooks file with the
-   copy:
+6. Stop the home with `<candidate> home stop`. Wait until no process of the
+   home runs, because the home removes the `horizon` member only when it
+   exits, which can take 20 seconds:
+
+   ```bash
+   while pgrep -f "$HZ/horizon.yaml" >/dev/null; do sleep 1; done
+   ```
+
+   Compare the hooks file with the copy:
 
    ```bash
    if [ -f "$HZ/hooks.before" ]; then cmp "$HZ/hooks.before" ~/.gemini/config/hooks.json && echo same; else test ! -e ~/.gemini/config/hooks.json && echo removed; fi
