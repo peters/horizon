@@ -300,8 +300,9 @@ This task needs Linux and a signed-in `claude` command, as DRAIN-03.
    [the agent kept through restart procedure](agent-kept-through-restart.md)
    tells. Use a small model.
 
-2. Turn on **Continue work after restart** for the agent panel, from an away
-   device or in the saved session (`work_resume.enabled: true`).
+2. Before the start of step 1, set `work_resume.enabled` to `true` for the
+   agent panel in the saved session. This is the value of **Continue work
+   after restart** in the panel menu of a Horizon window.
 
 3. In the agent panel, ask for a task that runs about five short shell
    commands with a pause of 10 seconds between them.
@@ -321,7 +322,8 @@ This task needs Linux and a signed-in `claude` command, as DRAIN-03.
    Continue the task that you worked on before the restart notice.` one time,
    and the agent starts a new turn. Nothing typed the prompt into the panel.
 
-6. Turn off **Continue work after restart**, and do steps 3 and 4 again.
+6. Stop the home, set `work_resume.enabled` to `false` in the saved session,
+   start the home again, and do steps 3 and 4 again.
 
    Result: The home starts the agent again, and the session gets no wake
    prompt.
