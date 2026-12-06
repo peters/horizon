@@ -19,8 +19,7 @@ pub(super) fn show_advanced_sync_popover(app: &mut HorizonApp, ctx: &Context) {
     let guided = app.template_config.sync.effective_guided_setup();
     let width = if guided { GUIDED_POPOVER_WIDTH } else { POPOVER_WIDTH };
     let vp = util::viewport_local_rect(ctx);
-    let anchor_x = (vp.max.x - width - 14.0).max(vp.min.x + 12.0);
-    let anchor = Pos2::new(anchor_x, vp.min.y + TOOLBAR_HEIGHT + 6.0);
+    let anchor = Pos2::new(super::popover_anchor_x(ctx, width), vp.min.y + TOOLBAR_HEIGHT + 6.0);
     let (local_nid, _, _) = app.template_config.sync.effective_identity();
     let rows = Config::sync_node_rows(app.sync.cached_summary.as_ref(), &local_nid);
     let dismissed_rows = app.sync.dismissed_mirror_rows();
@@ -28,6 +27,7 @@ pub(super) fn show_advanced_sync_popover(app: &mut HorizonApp, ctx: &Context) {
     let (mut do_connect, mut do_unpair, mut do_retry) = (false, false, false);
     let mut reopen_one: Option<(String, String)> = None;
     let mut reopen_all = false;
+    let mut chosen_board = None;
 
     egui::Area::new(Id::unique("sync_popover_area"))
         .order(Order::Tooltip)
@@ -65,6 +65,7 @@ pub(super) fn show_advanced_sync_popover(app: &mut HorizonApp, ctx: &Context) {
                         if let Some(history) = &history {
                             latency::show(ui, history);
                         }
+                        chosen_board = super::board_rows::node_board_rows(app, ui);
                         render_node_list(ui, &rows);
                         if !dismissed_rows.is_empty() {
                             ui.separator();
@@ -91,6 +92,9 @@ pub(super) fn show_advanced_sync_popover(app: &mut HorizonApp, ctx: &Context) {
 
     if do_retry {
         app.retry_sync_connection(ctx);
+    }
+    if let Some(mode) = chosen_board {
+        app.switch_board_view_mode(ctx, mode);
     }
     if reopen_all {
         app.reopen_all_dismissed_mirrors(ctx);
@@ -297,6 +301,14 @@ pub(super) fn render_dismissed_mirrors_section(
             }
         });
     });
+    render_dismissed_mirror_rows(ui, rows, reopen_one);
+}
+
+pub(super) fn render_dismissed_mirror_rows(
+    ui: &mut Ui,
+    rows: &[DismissedMirrorRow],
+    reopen_one: &mut Option<(String, String)>,
+) {
     for row in rows {
         let stroke = Stroke::new(1.0, theme::BORDER_SUBTLE());
         let card = Frame::new()

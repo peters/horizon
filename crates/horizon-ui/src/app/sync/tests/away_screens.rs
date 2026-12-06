@@ -382,10 +382,7 @@ fn verify_second_home_switch_board_toggle_and_unpair(
     app.sync.flags[3] = true;
     app.sync.draft.popover_view = SyncPopoverView::Auto;
     let a3_beta = render_sync_frame(ctx, app).join("\n");
-    assert!(
-        a3_beta.contains("Connected · 1 workspace · 1 panel"),
-        "A3 text:\n{a3_beta}"
-    );
+    assert!(a3_beta.contains("Home · 1 workspace · 1 panel"), "A3 text:\n{a3_beta}");
     assert!(a3_beta.contains("View & approve"), "A3 text:\n{a3_beta}");
     assert!(a3_beta.contains("home-alpha") && a3_beta.contains("home-beta"));
 
@@ -397,15 +394,27 @@ fn verify_second_home_switch_board_toggle_and_unpair(
     });
     let a3_alpha = render_sync_frame(ctx, app).join("\n");
     assert!(
-        a3_alpha.contains("Connected · 2 workspaces · 3 panels"),
+        a3_alpha.contains("Home · 2 workspaces · 3 panels"),
         "A3 text:\n{a3_alpha}"
     );
-    assert!(a3_alpha.contains("Full access") && a3_alpha.contains("Show Local board"));
+    assert!(a3_alpha.contains("Full access") && a3_alpha.contains("SHOW IN THIS WINDOW"));
+    assert!(!a3_alpha.contains("Show Local board"), "A3 text:\n{a3_alpha}");
+    assert_eq!(app.sync_toolbar_chip(&app.sync_control_state().0).title, "home-alpha");
 
+    // The Local row and the home row switch the board of the window. The chip names it.
+    click_button_by_text(ctx, app, "Local");
+    assert_eq!(app.board_view_mode(), &BoardViewMode::Local);
+    let local_chip = app.sync_toolbar_chip(&app.sync_control_state().0);
+    assert_eq!(local_chip.title, "Local");
+    assert_eq!(
+        local_chip.status.map(|status| status.text).as_deref(),
+        Some("home-alpha")
+    );
+
+    click_button_by_text(ctx, app, "Home · 2 workspaces · 3 panels");
+    assert!(matches!(app.board_view_mode(), BoardViewMode::RemoteNode(_)));
+    assert_eq!(app.sync_toolbar_chip(&app.sync_control_state().0).title, "home-alpha");
     app.switch_board_view_mode(ctx, BoardViewMode::Local);
-    let a3_local = render_sync_frame(ctx, app).join("\n");
-    assert!(a3_local.contains("This window shows the Local board."));
-    assert!(a3_local.contains("Show home-alpha board"));
 
     app.unpair_saved_sync_home(alpha_id, ctx);
     assert!(!app.sync.had_live_remote_session);
@@ -569,7 +578,7 @@ fn a3_connected_away_lists_and_reopens_dismissed_mirrors() {
     app.sync.draft.popover_view = SyncPopoverView::Auto;
     let initial_a3 = render_sync_frame(&ctx, &mut app).join("\n");
     assert!(
-        !initial_a3.contains("Dismissed Mirrors"),
+        !initial_a3.contains("Dismissed mirrors"),
         "A3 hides dismissed mirrors when empty:\n{initial_a3}"
     );
 
@@ -580,9 +589,15 @@ fn a3_connected_away_lists_and_reopens_dismissed_mirrors() {
     let _ = app.reap_closed_sync_mirrors();
     assert_eq!(app.sync.dismissed_mirror_rows().len(), 2);
 
+    let folded_a3 = render_sync_frame(&ctx, &mut app).join("\n");
+    assert!(
+        folded_a3.contains("Dismissed mirrors (2)") && !folded_a3.contains("alpha-shell"),
+        "A3 keeps the dismissed mirrors in one row until a click:\n{folded_a3}"
+    );
+    click_button_by_text(&ctx, &mut app, "Dismissed mirrors (2)");
     let dismissed_a3 = render_sync_frame(&ctx, &mut app).join("\n");
     assert!(
-        dismissed_a3.contains("Dismissed Mirrors (2)")
+        dismissed_a3.contains("Dismissed mirrors (2)")
             && dismissed_a3.contains("alpha-shell")
             && dismissed_a3.contains("beta-shell")
             && dismissed_a3.contains("Reopen all"),
@@ -601,7 +616,7 @@ fn a3_connected_away_lists_and_reopens_dismissed_mirrors() {
 
     let clean_a3 = render_sync_frame(&ctx, &mut app).join("\n");
     assert!(
-        !clean_a3.contains("Dismissed Mirrors"),
+        !clean_a3.contains("Dismissed mirrors"),
         "A3 hides dismissed mirrors after reopening all:\n{clean_a3}"
     );
 

@@ -407,7 +407,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   - `persistence`: runtime/config save glue
   - `sync`: Sync v2 controller (zero worker threads or sync disk I/O while
     `hub_url` is empty) and `horizon-sync-ctrl` background worker in `sync.rs`,
-    Home-vs-Local `BoardViewMode` isolation, toolbar board switcher, restart
+    Home-vs-Local `BoardViewMode` isolation, restart
     camera/workspace continuity, and dismissed-mirror reopen actions in
     `sync/board_mode.rs`, local catalog planning and fingerprinting in
     `sync/catalog.rs`, transient mirror workspace and panel reconciliation
@@ -428,8 +428,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `SyncControlState` variants, `SyncBannerKind` classification, and dynamic
     toolbar button width. `sync/ui/banners.rs` owns the reusable popover header
     status pill and the three status banners with the **Retry** action.
-    `sync/ui/toolbar.rs` owns dynamic `<home>` and `Home` / `Home · N` toolbar
-    slot sizing, the **Sync** button, and the `<Home> | Local` board switcher.
+    `sync/ui/toolbar.rs` owns the toolbar slot and the click of the Device Sync
+    control. `sync/ui/chip.rs` owns what the control shows: the board of the
+    window (`<home>`, **Local**, `Home`) and the state of the connection.
+    `sync/ui/popover/board_rows.rs` owns the list **Show in this window**.
     `sync/home_ctrl.rs` and `sync/home_ctrl/state.rs` run `SyncHomeService`
     startup, pairing-code creation, snapshot refresh, revocation, and stop
     actions on `horizon-sync-ctrl` off the UI thread. `sync/ui/popover.rs`

@@ -99,9 +99,10 @@ use **Advanced setup** with [the self-hosted sync hub guide](sync-hub.md).
 
 ### Step 3: Work on the home board
 
-The toolbar shows the board switch (`<home>` and **Local**, for example
-`cloud-node` and **Local**) and the connected home control (`<home>`). Each
-mirror panel shows `On <home>` in its header.
+The toolbar shows one Device Sync control. Its left part names the board that
+the window shows (`<home>`, for example `cloud-node`, or **Local**). Its right
+part shows the state of the connection. Each mirror panel shows `On <home>` in
+its header.
 
 A mirror panel scales the full source terminal screen to fit the panel without
 a size change on the source terminal. That rule keeps agent panels on the home
@@ -121,7 +122,7 @@ from a full redraw when you view them on a smaller display.
 
 ### Read the hub latency graph
 
-On a connected away device, the toolbar shows the round-trip time to the hub in milliseconds. Click the home name to open **Hub latency**.
+On a connected away device, the Device Sync control in the toolbar shows the round-trip time to the hub in milliseconds while the window shows the home board. Click the control to open **Hub latency**.
 Select **2m** for recent pings or **15m** for a longer view. Point at a dot to read its time and latency.
 A cross marks an unanswered ping. A hatched band shows when the hub connection was offline.
 The count below the graph includes completed pings. TCP can retransmit a packet before the hub replies.
@@ -131,10 +132,17 @@ An automatic reconnect or **Retry** keeps the history. Switching homes or restar
 
 ### Switch between the home board and the local board
 
-Click **Local** in the toolbar (or open **Device Sync** and click **Show Local
-board**) to view the local workspaces of the away device. Click `<home>` in the
-toolbar (or open **Device Sync** and click **Show `<home>` board**) to return to
-the home board.
+1. Click the Device Sync control in the toolbar.
+
+   Result: The list **Show in this window** shows one row for each saved home
+   and one row for **Local**. A mark shows the row of the board on screen.
+
+2. Click **Local** to view the local workspaces of the away device.
+
+   Result: The control shows **Local**, then the name of the home with the
+   state of its connection.
+
+3. Click the row of the home to return to the home board.
 
 ### Move or resize a home panel
 
@@ -161,7 +169,9 @@ depend on the screen resolution of the device.
 
 - To hide a mirror panel on this away device only, click the close button of
   the mirror panel. To show a dismissed mirror panel again, open **Device Sync**
-  and click **Reopen** (or **Reopen all**) under **Dismissed Mirrors**.
+  and click **Reopen all** in the row **Dismissed mirrors**. To show one
+  mirror panel, click **Dismissed mirrors** to open the list, then click
+  **Reopen**.
 - To stop and close a panel on the home (**Full access** only), open the menu
   of the mirror panel and select **Close on home**.
 
@@ -177,13 +187,15 @@ active prompt, you can approve or reject that prompt from its mirror panel.
 
 ### Switch homes, add a home, or unpair a home
 
-Open **Device Sync** on a connected away device to manage **Homes**:
+Open **Device Sync** on a connected away device. The list **Show in this
+window** shows the saved homes:
 
-- The connected home shows `Connected · N workspaces · N panels`. Each other
-  home shows `Ready · last used <time>` or `Not reachable · last used <time>`.
-- Select another home card to disconnect from the current home and connect to
-  the selected home.
-- Click **+ Add a home** to pair an additional home.
+- The connected home shows `Home · N workspaces · N panels` and the hub
+  latency. Each other home shows `Ready · last used <time>` or
+  `Not reachable · last used <time>`.
+- Click the row of another home to disconnect from the current home and
+  connect to that home.
+- Click **Add a home** below the list to pair an additional home.
 
 > **CAUTION:** UNPAIR A HOME ONLY WHEN THIS DEVICE NO LONGER NEEDS IT.
 > **Unpair** deletes the saved token for that home on this away device.
@@ -192,7 +204,7 @@ Open **Device Sync** on a connected away device to manage **Homes**:
 2. Click **Unpair `<home>`** (for example **Unpair cloud-node**).
 
    Result: Horizon deletes the local token file for that home and removes the
-   home from **Homes**.
+   home from the list.
 
 ## Manage the home
 

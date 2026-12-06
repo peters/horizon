@@ -9,7 +9,7 @@ use crate::app::sync::board_mode::BoardViewMode;
 
 pub(in crate::app::sync) const MIN_TOOLBAR_SYNC_WIDTH: f32 = 86.0;
 pub(in crate::app::sync) const MAX_TOOLBAR_SYNC_WIDTH: f32 = 220.0;
-const TOOLBAR_SYNC_CHROME_PAD: f32 = 34.0;
+pub(in crate::app::sync) const TOOLBAR_SYNC_CHROME_PAD: f32 = 34.0;
 #[cfg(test)]
 const TOOLBAR_CHAR_ESTIMATE_PX: f32 = 6.8;
 

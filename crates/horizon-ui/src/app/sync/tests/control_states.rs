@@ -226,18 +226,18 @@ fn toolbar_sync_width_scales_with_home_name_and_clamps_bounds() {
 
     let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1440.0, 900.0));
     let mut layout = root_toolbar_layout(viewport);
-    let slots = reserve_toolbar_sync_slots_with_width(viewport, &mut layout, false, w_offline);
+    let slots = reserve_toolbar_sync_slots_with_width(viewport, &mut layout, w_offline);
     assert!((slots.sync_rect.width() - w_offline).abs() <= f32::EPSILON);
     assert!(layout.search_rect.max.x < slots.sync_rect.min.x);
 }
 
 #[test]
-fn narrow_toolbar_hides_the_tagline_and_then_the_frame_rate_for_the_sync_slots() {
+fn narrow_toolbar_hides_the_tagline_and_then_the_frame_rate_for_the_sync_chip() {
     let reserve = |width: f32| {
         let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(width, 900.0));
         let mut layout = root_toolbar_layout(viewport);
-        let slots = reserve_toolbar_sync_slots_with_width(viewport, &mut layout, true, MAX_TOOLBAR_SYNC_WIDTH);
-        let left = slots.board_switch_rect.map_or(slots.sync_rect.min.x, |rect| rect.min.x);
+        let slots = reserve_toolbar_sync_slots_with_width(viewport, &mut layout, MAX_TOOLBAR_SYNC_WIDTH);
+        let left = slots.sync_rect.min.x;
         assert!(layout.brand_rect.max.x <= layout.search_rect.min.x, "width={width}");
         assert!(layout.search_rect.max.x <= left, "width={width}");
         (layout.show_tagline, layout.show_fps)
@@ -246,7 +246,8 @@ fn narrow_toolbar_hides_the_tagline_and_then_the_frame_rate_for_the_sync_slots()
     assert_eq!(reserve(1600.0), (true, true));
     let mut seen = Vec::new();
     let mut width = 1600.0;
-    while width >= 800.0 {
+    // The window stops at 800 pixels. The layout must also hold below that width.
+    while width >= 640.0 {
         let parts = reserve(width);
         if seen.last() != Some(&parts) {
             seen.push(parts);
@@ -531,7 +532,7 @@ fn popover_and_toolbar_render_error_and_unpaired_states_for_both_guided_modes() 
         let mut texts = Vec::new();
         out.shapes.iter().for_each(|s| collect(&s.shape, &mut texts));
         let has = |needle| texts.iter().any(|t| t.contains(needle));
-        assert!(has("Sync · Error"), "guided={guided} {texts:?}");
+        assert!(texts.contains(&"Sync"), "guided={guided} {texts:?}");
         assert!(texts.contains(&"Error"), "guided={guided} {texts:?}");
         assert!(has("invalid hub url"), "guided={guided} {texts:?}");
     }

@@ -52,6 +52,7 @@ pub(super) fn show_home_popover(app: &mut HorizonApp, ctx: &Context) {
     };
     let fallback_name = app.template_config.sync.effective_identity().2;
     let mut actions = HomePopoverActions::default();
+    let mut chosen_board = None;
 
     show_guided_popover_frame(ctx, "sync_popover_home", |ui| {
         ui.spacing_mut().item_spacing.y = 10.0;
@@ -68,6 +69,7 @@ pub(super) fn show_home_popover(app: &mut HorizonApp, ctx: &Context) {
             );
         }
         render_home_identity_card(ui, app.sync.home.snapshot.as_ref(), &fallback_name);
+        chosen_board = super::board_rows::node_board_rows(app, ui);
 
         let has_devices = app.sync.home.snapshot.as_ref().is_some_and(|s| !s.devices.is_empty());
         let show_add = app.sync.home.show_add_device() || (!has_devices && app.sync.home.is_starting());
@@ -81,6 +83,9 @@ pub(super) fn show_home_popover(app: &mut HorizonApp, ctx: &Context) {
     });
 
     apply_home_popover_actions(app, ctx, actions, now);
+    if let Some(mode) = chosen_board {
+        app.switch_board_view_mode(ctx, mode);
+    }
 }
 
 fn apply_home_popover_actions(app: &mut HorizonApp, ctx: &Context, actions: HomePopoverActions, now: Instant) {

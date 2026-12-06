@@ -1,6 +1,7 @@
 //! Device Sync popover route selection, guided frame chrome, and view dispatcher.
 
 mod advanced;
+mod board_rows;
 mod choose_role;
 mod connect_home;
 mod connected_away;
@@ -20,6 +21,7 @@ pub(in crate::app::sync) use horizon_core::sync::friendly_away_error;
 
 #[cfg(test)]
 use super::SyncStatusInput;
+use super::toolbar::chip_anchor_id;
 use super::{SyncVisualState, sync_state_color};
 use crate::app::{HorizonApp, TOOLBAR_HEIGHT, util};
 use crate::theme;
@@ -146,6 +148,17 @@ pub(super) fn show_sync_popover(app: &mut HorizonApp, ctx: &Context) {
     }
 }
 
+/// The left edge of a popover of `width`. Its right edge stands below the right edge
+/// of the toolbar chip, and it stays in the window.
+pub(in crate::app::sync) fn popover_anchor_x(ctx: &Context, width: f32) -> f32 {
+    let vp = util::viewport_local_rect(ctx);
+    let limit = vp.max.x - 14.0;
+    let right = ctx
+        .data(|data| data.get_temp::<f32>(chip_anchor_id()))
+        .map_or(limit, |chip_right| chip_right.min(limit));
+    (right - width).max(vp.min.x + 12.0)
+}
+
 pub(in crate::app::sync) fn close_guided_popover(app: &mut HorizonApp) {
     app.sync.flags[3] = false;
     app.sync.draft.popover_view = SyncPopoverView::Auto;
@@ -155,8 +168,10 @@ pub(in crate::app::sync) fn close_guided_popover(app: &mut HorizonApp) {
 
 pub(in crate::app::sync) fn show_guided_popover_frame(ctx: &Context, add_contents: impl FnOnce(&mut Ui)) {
     let vp = util::viewport_local_rect(ctx);
-    let anchor_x = (vp.max.x - GUIDED_POPOVER_WIDTH - 14.0).max(vp.min.x + 12.0);
-    let anchor = Pos2::new(anchor_x, vp.min.y + TOOLBAR_HEIGHT + 8.0);
+    let anchor = Pos2::new(
+        popover_anchor_x(ctx, GUIDED_POPOVER_WIDTH),
+        vp.min.y + TOOLBAR_HEIGHT + 8.0,
+    );
     egui::Area::new(Id::unique("sync_popover_area"))
         .order(Order::Tooltip)
         .fixed_pos(anchor)
