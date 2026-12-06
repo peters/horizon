@@ -169,7 +169,14 @@ untrusted input.
   or after 15 seconds for other agent kinds. A kept panel that the list names
   in `still_working` (it worked when the deadline ended the drain) or that
   works gets no prompt, and a program that Horizon started again gets no typed
-  prompt. `still_working` must be a part of `panels`, and a list of an earlier
+  prompt. A relaunched Claude Code panel of the list gets the same fixed
+  prompt only as the seed of its resumed session
+  (`WorkLaunch::start_after_restart` in
+  `crates/horizon-core/src/agent_work/startup.rs`), with every rule of a
+  resume brief (per-panel opt-in, Linux, default command, attached hooks,
+  session ID, restore budget) and only when no brief or question applies.
+  `HorizonApp::takes_restart_seed_wake` gives each panel of the list one seed
+  in the first 180 seconds. `still_working` must be a part of `panels`, and a list of an earlier
   build without it reads as empty. The
   home gives up after 180 seconds.
 - **No UI-thread file I/O.** `AttentionWorker` in
