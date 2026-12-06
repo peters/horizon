@@ -114,6 +114,7 @@ fn build_home_catalog(ws_names: &[&str], panels: &[(&str, &str, &str)]) -> (Vec<
             workspaces,
             panels: regs,
             machines: Vec::new(),
+            pending_restart: None,
         },
     )
 }
@@ -697,4 +698,71 @@ fn full_device_closes_a_mirror_on_its_online_home_and_falls_back_when_it_goes_aw
         "SYNC-33: an offline home leaves the close to this device"
     );
     app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+}
+
+#[test]
+fn an_away_device_shows_the_pending_restart_of_its_online_home() {
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    let away_root = tmp.path().join("away-horizon");
+    (app.sync.cfg_gen.0, app.sync.flags[4]) = (away_root, true);
+    app.template_config.sync.guided_setup = true;
+
+    let mut home = start_fast_home(&tmp.path().join("studio-root"), "home-studio", "studio");
+    let (_terms, catalog) = build_home_catalog(&["horizon"], &[("ps-1", "ws-0", "claude")]);
+    home.set_catalog(catalog);
+    let addr = home.tailnet_state().listen_addrs[0];
+    app.sync.away.set_discovered_homes_for_test(Some(vec![mk_discovered(
+        "studio",
+        "studio.example.ts.net",
+        addr.port(),
+        &addr.to_string(),
+    )]));
+    app.open_connect_home_view(SyncPopoverView::ChooseRole);
+    app.sync.away.draft.device_name = "work-laptop".into();
+    let code = home.create_code(SyncDeviceRole::Full).expect("code");
+    app.sync.away.draft.pairing_input = Zeroizing::new(code.code().to_string());
+    app.submit_away_pair(&ctx);
+    pump_until(&ctx, &mut app, "paired with the home", |a| {
+        a.template_config.sync.mode == SyncMode::Away && a.sync.panels.len() == 1
+    });
+    app.switch_board_view_mode(&ctx, BoardViewMode::RemoteNode("home-studio".into()));
+    let chip_text = |app: &HorizonApp| {
+        app.sync_toolbar_chip(&app.sync_control_state().0)
+            .status
+            .map(|status| status.text)
+            .unwrap_or_default()
+    };
+    assert!(app.away_home_restart().is_none());
+    assert!(!chip_text(&app).starts_with("Restart"), "{}", chip_text(&app));
+
+    let deadline_ms = super::super::away_ctrl::now_unix_ms() + 150_000;
+    let (_terms, mut catalog) = build_home_catalog(&["horizon"], &[("ps-1", "ws-0", "claude")]);
+    catalog.pending_restart = Some(horizon_core::sync::SyncPendingRestart {
+        deadline_ms,
+        reason: "deploy".into(),
+    });
+    home.set_catalog(catalog);
+    pump_until(&ctx, &mut app, "the pending restart reaches the away device", |a| {
+        a.away_home_restart().is_some()
+    });
+    assert_eq!(chip_text(&app), "Restarts in 3 min");
+    app.sync.flags[3] = true;
+    app.sync.draft.popover_view = SyncPopoverView::Auto;
+    let texts = render_sync_frame(&ctx, &mut app).join("\n");
+    assert!(
+        texts.contains("studio restarts in 3 min (deploy), or earlier when no agent works."),
+        "popover text:\n{texts}"
+    );
+
+    let (_terms, catalog) = build_home_catalog(&["horizon"], &[("ps-1", "ws-0", "claude")]);
+    home.set_catalog(catalog);
+    pump_until(&ctx, &mut app, "the cancelled restart leaves the away device", |a| {
+        a.away_home_restart().is_none()
+    });
+    let texts = render_sync_frame(&ctx, &mut app).join("\n");
+    assert!(!texts.contains("restarts in"), "popover text:\n{texts}");
+
+    app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+    home.stop(Duration::from_millis(1_500));
 }

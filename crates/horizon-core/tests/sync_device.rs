@@ -181,6 +181,7 @@ fn setup_device_sync_fixture() -> DeviceSyncFixture {
         workspaces: vec![ws],
         panels: vec![rw, ro],
         machines: Vec::new(),
+        pending_restart: None,
     });
 
     let sub_full = start_sub(

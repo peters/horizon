@@ -6,6 +6,7 @@ mod board_mode;
 mod catalog;
 pub(super) mod geometry_hold;
 pub(super) mod home_ctrl;
+pub(super) mod pending_restart;
 pub(super) mod prompt;
 mod reconcile;
 pub(super) mod ui;

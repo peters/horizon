@@ -90,8 +90,8 @@ pub use horizon_sync_protocol::{
     OpenMachinePanelAction as SyncOpenMachinePanelAction, PAIRING_CODE_ALPHABET, PanelFileChunk as SyncPanelFileChunk,
     PanelFileChunkAck as SyncPanelFileChunkAck, PanelFileOutcome as SyncPanelFileOutcome,
     PanelFileRequest as SyncPanelFileRequest, PanelKind as SyncPanelKind, PanelMirrorState as SyncPanelMirrorState,
-    PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary, PromptAction as SyncPromptAction,
-    PromptDecision as SyncPromptDecision, RenamePanelAction as SyncRenamePanelAction,
+    PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary, PendingRestart as SyncPendingRestart,
+    PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision, RenamePanelAction as SyncRenamePanelAction,
     RenameWorkspaceAction as SyncRenameWorkspaceAction, RetentionPolicy as SyncRetentionPolicy,
     SHORT_PAIRING_CODE_CHARS, ScrollbackPageResponse as SyncScrollbackPage,
     SetAgentModelAction as SyncSetAgentModelAction, WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset,
@@ -460,6 +460,8 @@ pub struct SyncNodeCatalog {
     pub workspaces: Vec<SyncWorkspaceSummary>,
     pub panels: Vec<SyncPanelRegistration>,
     pub machines: Vec<SyncMachineSummary>,
+    /// The planned restart that this home announced, for its away devices.
+    pub pending_restart: Option<SyncPendingRestart>,
 }
 
 /// Validated inbound [`SyncBoardAction`] queued for the home workstation UI to execute.

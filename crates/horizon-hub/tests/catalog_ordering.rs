@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use horizon_hub::{HubConfig, HubStore, build_bearer_ws_request, start_hub, unix_now_ms, ws_transport_config};
 use horizon_sync_protocol::{
     AgentModelCatalog, AgentModelOption, BoardSummary, DeviceRole, EnvelopePayload, Hello, NodePublish,
-    PROTOCOL_VERSION, PanelKind, PanelSummary, Pong, RetentionPolicy, SyncEnvelope, WorkspaceSummary,
+    PROTOCOL_VERSION, PanelKind, PanelSummary, PendingRestart, Pong, RetentionPolicy, SyncEnvelope, WorkspaceSummary,
     decode_and_sanitize_envelope, encode_envelope,
 };
 use prost::Message as _;
@@ -166,6 +166,7 @@ fn hub_preserves_workspace_and_panel_sort_order_and_empty_workspaces() {
         ],
         machines: Vec::new(),
         agent_models: Vec::new(),
+        pending_restart: None,
     };
     send_payload(&mut ws_node, EnvelopePayload::NodePublish(publish1));
 
@@ -202,6 +203,7 @@ fn hub_preserves_workspace_and_panel_sort_order_and_empty_workspaces() {
         ],
         machines: Vec::new(),
         agent_models: Vec::new(),
+        pending_restart: None,
     };
     send_payload(&mut ws_node, EnvelopePayload::NodePublish(publish2));
 
@@ -380,4 +382,69 @@ fn hub_relays_panel_summary_brief_fields() {
     assert_eq!(relayed.brief_goal, "Add agent brief to Sync");
     assert_eq!(relayed.brief_now, "Edit catalog.rs");
     assert_eq!(relayed.brief_result, "");
+}
+
+#[test]
+fn hub_relays_the_pending_restart_of_a_node_and_clears_it_on_a_new_session_or_publish() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_hub(&fast_hub_config(tmp.path().join("hub.sqlite"))).expect("start hub");
+    let (tok_node, tok_view) = hub
+        .with_store(|s| {
+            let now = unix_now_ms();
+            Ok::<_, horizon_hub::HubError>((
+                s.issue_device("dev-home", "Home", DeviceRole::Full, "rig-home", now)?
+                    .bearer_token,
+                s.issue_device("dev-away", "Away", DeviceRole::Full, "", now)?
+                    .bearer_token,
+            ))
+        })
+        .expect("issue");
+    let mut ws_node = connect_peer(hub.local_addr(), &tok_node, "dev-home", DeviceRole::Full, "rig-home");
+    let mut ws_view = connect_peer(hub.local_addr(), &tok_view, "dev-away", DeviceRole::Full, "");
+    let restart_of = |summary: &BoardSummary| {
+        summary
+            .nodes
+            .iter()
+            .find(|node| node.node_id == "rig-home")
+            .and_then(|node| node.pending_restart.clone())
+    };
+
+    send_payload(
+        &mut ws_node,
+        EnvelopePayload::NodePublish(NodePublish {
+            node_id: "rig-home".into(),
+            catalog_rev: 1,
+            pending_restart: Some(PendingRestart {
+                deadline_ms: 1_900_000_000_000,
+                reason: format!("deploy\u{1b}[31m {}", "x".repeat(300)),
+            }),
+            ..NodePublish::default()
+        }),
+    );
+    let first = recv_board_summary(&mut ws_view, |b| restart_of(b).is_some());
+    let restart = restart_of(&first).expect("pending restart");
+    assert_eq!(restart.deadline_ms, 1_900_000_000_000);
+    assert!(restart.reason.starts_with("deploy"));
+    assert!(!restart.reason.contains('\u{1b}'), "the reason is one plain line");
+    assert!(restart.reason.chars().count() <= 200);
+
+    // A node that registers again starts without the restart of its earlier session.
+    drop(ws_node);
+    let mut ws_node = connect_peer(hub.local_addr(), &tok_node, "dev-home", DeviceRole::Full, "rig-home");
+    recv_board_summary(&mut ws_view, |b| {
+        b.nodes.iter().any(|node| node.node_id == "rig-home" && node.online) && restart_of(b).is_none()
+    });
+
+    send_payload(
+        &mut ws_node,
+        EnvelopePayload::NodePublish(NodePublish {
+            node_id: "rig-home".into(),
+            catalog_rev: 2,
+            ..NodePublish::default()
+        }),
+    );
+    let second = recv_board_summary(&mut ws_view, |b| {
+        b.nodes.iter().any(|node| node.node_id == "rig-home") && restart_of(b).is_none()
+    });
+    assert!(restart_of(&second).is_none(), "a publish without a restart clears it");
 }

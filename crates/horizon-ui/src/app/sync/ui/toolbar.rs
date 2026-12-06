@@ -12,6 +12,8 @@ use super::state::{
 };
 use super::{SyncDraft, SyncPopoverView, SyncVisualState};
 use crate::app::root_chrome::{ROOT_TOOLBAR_BUTTON_GAP, ROOT_TOOLBAR_BUTTON_HEIGHT, RootToolbarLayout};
+use crate::app::sync::away_ctrl::now_unix_ms;
+use crate::app::sync::pending_restart::RESTART_REDRAW;
 use crate::app::{HorizonApp, TOOLBAR_HEIGHT};
 
 const CLUSTER_GAP: f32 = 12.0;
@@ -104,11 +106,16 @@ impl HorizonApp {
     }
 
     pub(in crate::app::sync) fn sync_toolbar_chip(&self, state: &SyncControlState) -> SyncChip {
+        let restart = matches!(state, SyncControlState::ConnectedHome { .. })
+            .then(|| self.away_home_restart())
+            .flatten()
+            .map(|pending| pending.chip_text(now_unix_ms()));
         sync_chip(SyncChipInput {
             state,
             local_board: self.sync.is_local_board_mode(),
             active_home_name: self.template_config.sync.active_home().map(|home| home.name.as_str()),
             latency: self.sync_toolbar_latency(state),
+            restart: restart.as_deref(),
         })
     }
 
@@ -118,6 +125,9 @@ impl HorizonApp {
         let chip = self.sync_toolbar_chip(&control_state);
         ui.ctx()
             .data_mut(|data| data.insert_temp(chip_anchor_id(), rect.right()));
+        if self.away_home_restart().is_some() {
+            ui.ctx().request_repaint_after(RESTART_REDRAW);
+        }
 
         let resp = ui.interact(rect, Id::unique("toolbar_sync_btn"), Sense::click());
         let mut response = resp.on_hover_cursor(CursorIcon::PointingHand);

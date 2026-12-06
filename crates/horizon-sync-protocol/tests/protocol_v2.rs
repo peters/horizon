@@ -3,10 +3,10 @@ use prost::Message;
 use horizon_sync_protocol::{
     Attention, BoardSummary, ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS, DeviceRole, EnvelopePayload, Hello,
     InputAck, InputOutbox, InputOutcome, InputStatus, MAX_FRAME_BYTES, MAX_HELLO_BYTES, MAX_SYNC_LINE_BYTES,
-    MAX_SYNC_SCROLLBACK_LINES, NodePublish, PROTOCOL_VERSION, PROTOCOL_VERSION_V2, PanelKind, PanelMirrorState,
-    PanelPublisherState, PanelSummary, PromptAction, RedactedToken, RetentionPolicy, ScrollbackPageRequest,
-    SyncEnvelope, Welcome, WireCodecError, WorkspaceSummary, decode_and_sanitize_envelope, decode_envelope,
-    decode_hello_frame, encode_envelope, evaluate_node_input, sanitize_ansi_sgr_line, token_matches,
+    MAX_SYNC_SCROLLBACK_LINES, NodePublish, NodeSummary, PROTOCOL_VERSION, PROTOCOL_VERSION_V2, PanelKind,
+    PanelMirrorState, PanelPublisherState, PanelSummary, PendingRestart, PromptAction, RedactedToken, RetentionPolicy,
+    ScrollbackPageRequest, SyncEnvelope, Welcome, WireCodecError, WorkspaceSummary, decode_and_sanitize_envelope,
+    decode_envelope, decode_hello_frame, encode_envelope, evaluate_node_input, sanitize_ansi_sgr_line, token_matches,
 };
 
 struct Rng(u64);
@@ -370,6 +370,7 @@ fn sort_order_roundtrips_through_sanitization_and_unknown_fields() {
         panels: vec![panel_a.clone(), panel_dev.clone()],
         machines: Vec::new(),
         agent_models: Vec::new(),
+        pending_restart: None,
     };
     let EnvelopePayload::NodePublish(clean_pub) = roundtrip_wire(EnvelopePayload::NodePublish(pub_msg)) else {
         panic!("expected node publish");
@@ -532,6 +533,7 @@ fn panel_summary_owner_fields_roundtrip_and_normalize_empty_timestamp() {
         panels: vec![owned.clone(), unowned_stale_ts.clone()],
         machines: Vec::new(),
         agent_models: Vec::new(),
+        pending_restart: None,
     };
     let EnvelopePayload::NodePublish(clean_pub) = roundtrip_wire(EnvelopePayload::NodePublish(pub_msg)) else {
         panic!("expected NodePublish");
@@ -727,4 +729,40 @@ fn panel_summary_brief_fields_roundtrip_and_old_peer_ignores_fields_29_to_31() {
         ),
         ("", "", "")
     );
+}
+
+#[test]
+fn pending_restart_is_bounded_and_dropped_without_a_deadline() {
+    let publish = |deadline_ms: u64, reason: &str| NodePublish {
+        node_id: "n1".into(),
+        pending_restart: Some(PendingRestart {
+            deadline_ms,
+            reason: reason.into(),
+        }),
+        ..Default::default()
+    };
+    let clean = |payload| match roundtrip_wire(payload) {
+        EnvelopePayload::NodePublish(m) => m.pending_restart,
+        EnvelopePayload::BoardSummary(b) => b.nodes[0].pending_restart.clone(),
+        _ => panic!("unexpected payload"),
+    };
+    let long = format!("move\nto\u{7}the {}", "x".repeat(400));
+    let restart = clean(EnvelopePayload::NodePublish(publish(42, &long))).expect("kept");
+    assert_eq!(restart.deadline_ms, 42);
+    assert!(restart.reason.starts_with("move to"), "{:?}", restart.reason);
+    assert!(restart.reason.chars().count() <= 200 && !restart.reason.contains(['\n', '\u{7}']));
+    assert_eq!(clean(EnvelopePayload::NodePublish(publish(0, "none"))), None);
+    let board = BoardSummary {
+        store_id: "s1".into(),
+        nodes: vec![NodeSummary {
+            node_id: "n1".into(),
+            pending_restart: Some(PendingRestart {
+                deadline_ms: 0,
+                reason: "stale".into(),
+            }),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    assert_eq!(clean(EnvelopePayload::BoardSummary(board)), None);
 }

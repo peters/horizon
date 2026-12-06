@@ -9,10 +9,10 @@ use horizon_sync_protocol::{
     Attention, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputOutcome, InputStatus,
     MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES,
     MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary,
-    NodePublish, PanelFileChunk, PanelFileChunkAck, PanelFileRequest, PanelKind, PanelSummary, PanelSyncCursor, Ping,
-    Pong, PromptDecision, Welcome, WorkspaceSummary, decode_and_sanitize_envelope, effective_client_input_ttl_ms,
-    evaluate_node_input, sanitize_brief_field, sanitize_label, sanitize_path_display, validate_machine_name,
-    validate_machine_session, validate_sync_id,
+    NodePublish, PanelFileChunk, PanelFileChunkAck, PanelFileRequest, PanelKind, PanelSummary, PanelSyncCursor,
+    PendingRestart, Ping, Pong, PromptDecision, Welcome, WorkspaceSummary, decode_and_sanitize_envelope,
+    effective_client_input_ttl_ms, evaluate_node_input, sanitize_brief_field, sanitize_label, sanitize_path_display,
+    validate_machine_name, validate_machine_session, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
@@ -48,7 +48,13 @@ struct PanelTrack {
 }
 
 /// What the last summary publish held: workspaces, panels, machines and the agent model catalog generation.
-type PublishSignature = (Vec<WorkspaceSummary>, Vec<PanelSummary>, Vec<MachineSummary>, u64);
+type PublishSignature = (
+    Vec<WorkspaceSummary>,
+    Vec<PanelSummary>,
+    Vec<MachineSummary>,
+    u64,
+    Option<PendingRestart>,
+);
 
 #[derive(Default)]
 struct PublisherRuntime {
@@ -294,12 +300,19 @@ impl SessionCtx<'_> {
             .as_ref()
             .map(AgentModelCache::snapshot)
             .unwrap_or_default();
-        let next_sig = (workspaces.clone(), sig_panels, machines.clone(), models.generation);
+        let next_sig = (
+            workspaces.clone(),
+            sig_panels,
+            machines.clone(),
+            models.generation,
+            cat.pending_restart.clone(),
+        );
         if self.rt.last_sig.as_ref() != Some(&next_sig) {
             let mut msg = NodePublish::default();
             (msg.node_id, msg.catalog_rev) = (self.cfg.node_id.clone(), self.rt.catalog_rev.unwrap_or(0));
             (msg.workspaces, msg.panels, msg.machines) = (workspaces, panel_summaries, machines);
             msg.agent_models = models.catalogs.to_vec();
+            msg.pending_restart.clone_from(&cat.pending_restart);
             for catalog in &mut msg.agent_models {
                 catalog.node_id.clone_from(&self.cfg.node_id);
             }
@@ -797,6 +810,7 @@ mod tests {
             workspaces: vec![ws],
             panels: vec![reg],
             machines: Vec::new(),
+            pending_restart: None,
         }
     }
 
