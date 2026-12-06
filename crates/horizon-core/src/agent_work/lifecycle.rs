@@ -125,6 +125,7 @@ impl SessionFactsCache {
                 if let Some(rollout) = rollout_path.as_deref()
                     && let Some(rollout_facts) = self.read_cached_jsonl(rollout)
                 {
+                    facts.model_in_use = rollout_facts.model_in_use;
                     if facts.branch.is_none() {
                         facts.branch = rollout_facts.branch;
                     }
@@ -267,7 +268,7 @@ impl SessionFactsCache {
                 .map_or_else(RawSessionGitFacts::default, |r| r.ledger.git_facts());
             let session_facts = self.resolve_session_facts(user_home, target.kind, sid, owned_record.as_ref());
             let facts = resolve_thread_git_facts(folder_branch.as_deref(), &ledger_facts, &session_facts);
-            if facts.branch.is_some() || facts.pull_request.is_some() {
+            if facts.branch.is_some() || facts.pull_request.is_some() || facts.model_in_use.is_some() {
                 resolved_map.insert(target.local_id.clone(), facts);
             }
         }
@@ -288,7 +289,9 @@ impl SessionFactsCache {
         let mut session_facts = direct.unwrap_or_default();
         let needs_store = kind == PanelKind::Codex || !had_direct_transcript;
         if needs_store
-            && (session_facts.branch.is_none() || session_facts.pull_request.is_none())
+            && (session_facts.branch.is_none()
+                || session_facts.pull_request.is_none()
+                || session_facts.model_in_use.is_none())
             && let (Some(home), Some(sid)) = (user_home, sid)
         {
             let from_store = self.read_store_facts(home, kind, sid);
@@ -297,6 +300,9 @@ impl SessionFactsCache {
             }
             if session_facts.pull_request.is_none() {
                 session_facts.pull_request = from_store.pull_request;
+            }
+            if session_facts.model_in_use.is_none() {
+                session_facts.model_in_use = from_store.model_in_use;
             }
         }
         session_facts
@@ -988,6 +994,7 @@ mod tests {
         let mk_facts = |branch: &str, pr: Option<&str>| ThreadGitFacts {
             branch: Some(branch.into()),
             pull_request: pr.map(str::to_owned),
+            model_in_use: None,
         };
         let targets = vec![
             mk_target("p-claude", PanelKind::Claude, Some(repo_dir.clone()), claude_sid),

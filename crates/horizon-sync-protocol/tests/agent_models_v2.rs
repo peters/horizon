@@ -1,7 +1,8 @@
 use horizon_sync_protocol::{
     AgentEffortOption, AgentModelCatalog, AgentModelOption, BoardSummary, EnvelopePayload, MAX_AGENT_BADGE_CHARS,
-    MAX_AGENT_MODELS, MAX_AGENT_NOTICE_CHARS, NodePublish, PanelKind, ProtocolValidationError, SyncEnvelope,
-    WireCodecError, decode_and_sanitize_envelope, encode_envelope, is_valid_agent_effort, is_valid_agent_model_id,
+    MAX_AGENT_MODELS, MAX_AGENT_NOTICE_CHARS, NodePublish, PanelKind, PanelSummary, ProtocolValidationError,
+    SyncEnvelope, WireCodecError, decode_and_sanitize_envelope, encode_envelope, is_valid_agent_effort,
+    is_valid_agent_model_id,
 };
 
 fn roundtrip(payload: EnvelopePayload) -> Result<EnvelopePayload, WireCodecError> {
@@ -247,5 +248,42 @@ fn agent_model_picker_fields_are_capped_and_levels_follow_the_listed_efforts() {
         clean.effort_options,
         [effort("low", "low", "", false), effort("max", "Max", "3x usage", true)],
         "levels follow `efforts`, an unlisted level goes, an empty label takes the ID and a warning needs a tag"
+    );
+}
+
+#[test]
+fn panel_summary_keeps_a_valid_model_in_use_and_clears_an_unsafe_one() {
+    let panel = |id: &str, model: &str, effort: &str| PanelSummary {
+        node_id: "home-node".into(),
+        panel_id: id.into(),
+        workspace_id: "ws-1".into(),
+        name: "Agent".into(),
+        kind: PanelKind::Claude as i32,
+        agent_model: model.into(),
+        agent_effort: effort.into(),
+        ..PanelSummary::default()
+    };
+    let EnvelopePayload::NodePublish(clean) = roundtrip(EnvelopePayload::NodePublish(NodePublish {
+        node_id: "home-node".into(),
+        catalog_rev: 1,
+        panels: vec![
+            panel("p1", "claude-opus-5-5", "high"),
+            panel("p2", "--model x", "high"),
+            panel("p3", "gpt-6.2-astra", "Very High"),
+            panel("p4", "", "max"),
+        ],
+        ..NodePublish::default()
+    }))
+    .expect("publish") else {
+        panic!("expected NodePublish");
+    };
+    let shown: Vec<(&str, &str)> = clean
+        .panels
+        .iter()
+        .map(|p| (p.agent_model.as_str(), p.agent_effort.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [("claude-opus-5-5", "high"), ("", ""), ("gpt-6.2-astra", ""), ("", "")]
     );
 }

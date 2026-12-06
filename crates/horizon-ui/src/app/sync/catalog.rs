@@ -172,6 +172,11 @@ impl HorizonApp {
                 let (att, since_ms) = self.panel_attention_and_since(p);
                 let cause = self.attention.board().needs_you_cause(&p.local_id);
                 (std::mem::discriminant(&att), since_ms, cause).hash(&mut h);
+                self.attention
+                    .git_facts(&p.local_id)
+                    .and_then(|facts| facts.model_in_use.as_ref())
+                    .map(|m| (m.model.as_str(), m.effort.as_str()))
+                    .hash(&mut h);
                 if let Some(br) = p.browser() {
                     (
                         br.display_url(),
@@ -285,10 +290,17 @@ impl HorizonApp {
                     (owner_id.as_str(), updated_at_ms)
                 });
                 let device_ui = self.panel_render_caches.device_ui_state.get(&pid);
+                let model_in_use = self
+                    .attention
+                    .git_facts(&self.board.panels[idx].local_id)
+                    .and_then(|facts| facts.model_in_use.as_ref());
                 let p = &mut self.board.panels[idx];
-                panels.push(build_sync_panel_registration(
-                    p, ws_id, sort_order, att_info, owner, device_ui,
-                ));
+                let mut reg = build_sync_panel_registration(p, ws_id, sort_order, att_info, owner, device_ui);
+                if let Some(in_use) = model_in_use {
+                    in_use.model.clone_into(&mut reg.summary.agent_model);
+                    in_use.effort.clone_into(&mut reg.summary.agent_effort);
+                }
+                panels.push(reg);
             }
         }
         self.sync.published_owners = next_published_owners;

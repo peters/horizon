@@ -5,6 +5,7 @@ mod command;
 mod discovery;
 mod ledger;
 mod lifecycle;
+mod model_in_use;
 mod policy;
 mod repository;
 mod startup;
@@ -23,6 +24,7 @@ pub use lifecycle::{
 pub(crate) use lifecycle::{WorkLaunch, WorkOwner, valid_observed_session_id};
 
 pub use ledger::{BlockedCause, HookEvent, TurnLedger};
+pub use model_in_use::AgentModelInUse;
 pub use policy::{AskReason, RestartDecision, RestartEvidence, ResumePolicy, SuspendRecord};
 pub use repository::{
     MAX_BRANCH_CHARS, MAX_JSONL_LINE_BYTES, MAX_JSONL_SCAN_BYTES, MAX_PULL_REQUEST_NUMBER, RawSessionGitFacts,

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
 
-use crate::agent_model::sanitize_agent_model_catalogs;
+use crate::agent_model::{is_valid_agent_effort, is_valid_agent_model_id, sanitize_agent_model_catalogs};
 use crate::board_action_rules::{sanitize_board_action, sanitize_machines};
 use crate::browser::{
     sanitize_browser_action, sanitize_browser_frame, sanitize_browser_frame_ack, sanitize_browser_panel_meta,
@@ -395,6 +395,12 @@ fn sanitize_panel_summary(
     }
     if let Some(meta) = p.device_meta.take() {
         p.device_meta = Some(sanitize_device_panel_meta(meta));
+    }
+    if !is_valid_agent_model_id(&p.agent_model) {
+        p.agent_model.clear();
+    }
+    if p.agent_model.is_empty() || !is_valid_agent_effort(&p.agent_effort) {
+        p.agent_effort.clear();
     }
     clamp_coords(&mut [&mut p.position_x, &mut p.position_y, &mut p.width, &mut p.height])
 }

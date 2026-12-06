@@ -217,6 +217,10 @@ message PanelSummary {
   string owner_panel_id = 24;
   uint64 owner_updated_at_ms = 25;
   DevicePanelMeta device_meta = 26;
+  // The model ID and the effort level of the agent's last request, as the agent wrote them in its own transcript.
+  // Empty when the home does not know them. Display only: a model change still goes through SetAgentModel.
+  string agent_model = 27;
+  string agent_effort = 28;
 }
 
 // Compact summary of a live tmux session watched on a registered machine.

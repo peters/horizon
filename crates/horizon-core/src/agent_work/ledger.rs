@@ -168,6 +168,7 @@ impl TurnLedger {
         RawSessionGitFacts {
             branch: self.branch.clone(),
             pull_request: self.pull_request.map(|num| (num, self.pull_request_branch.clone())),
+            model_in_use: None,
         }
     }
 

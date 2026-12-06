@@ -333,7 +333,11 @@ impl HorizonApp {
         let mut inputs =
             open_thread_inputs_from_board(&self.board, self.attention.board(), &self.template_config.presets);
         for input in &mut inputs {
-            if let Some(facts) = self.attention.git_facts(&input.panel.local_id) {
+            if let Some(facts) = self
+                .attention
+                .git_facts(&input.panel.local_id)
+                .filter(|facts| facts.branch.is_some() || facts.pull_request.is_some())
+            {
                 input.branch.clone_from(&facts.branch);
                 input.pull_request.clone_from(&facts.pull_request);
             }

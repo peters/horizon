@@ -192,6 +192,30 @@ change with an update.
   person. The catalog is what the agent command printed or what Claude Code
   wrote in its cache.
 
+## Model in use of an agent panel
+
+The attention worker reads the transcript of each local agent panel to find
+its Git branch (`crates/horizon-core/src/agent_work/repository.rs`). The same
+scan now also reads the model and the effort level of the agent's last request
+(`crates/horizon-core/src/agent_work/model_in_use.rs`), and the publisher puts
+them in `PanelSummary.agent_model` and `agent_effort`. The transcript is
+untrusted text: the agent writes it, and its format can change with an update.
+
+- **No new file read.** The scan reads only the transcript paths that it
+  already reads for the branch, from the same offset, with the same limits
+  (64 KiB for each line, 16 MiB for each poll), off the UI thread.
+- **Only fixed records count.** A Claude Code `api-request` record with
+  `querySource` `repl_main_thread` and a Codex `turn_context` record give the
+  value. A record with `isSidechain` or another record type gives nothing.
+- **The values are checked twice.** The model ID must pass
+  `is_valid_agent_model_id` and the level `is_valid_agent_effort`, in the
+  scan and again in protocol validation. A value that fails is dropped.
+- **Display only.** The home never types these values. A model change still
+  goes through `SetAgentModel` and the catalog.
+- **Not guaranteed:** that the value is the model of the next request. A
+  `/model` command typed in the terminal shows only after the agent sends its
+  next request.
+
 ## What the guarantees do not cover
 
 - **TLS encryption requires an external tunnel or reverse proxy.**
