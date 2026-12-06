@@ -7,12 +7,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use horizon_core::Config;
 use horizon_core::sync::{
-    DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HomePairedDevice, HomePairingCode, PairingQrMatrix,
-    SHORT_PAIRING_CODE_CHARS, SyncDeviceRole, SyncHomeService, SyncInputOutcome, SyncNodeCatalog, format_pairing_link,
-    normalize_pairing_code,
+    DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HomePairedDevice, HomePairingCode, HomeTailnetDiscovery,
+    HomeTailscaleStatus, PairingQrMatrix, SHORT_PAIRING_CODE_CHARS, SyncDeviceRole, SyncHomeService, SyncInputOutcome,
+    SyncNodeCatalog, TailscaleRecoveryAction, TailscaleRecoveryOutcome, format_pairing_link, normalize_pairing_code,
 };
+use horizon_core::{Config, SyncMode};
 use zeroize::Zeroizing;
 
 use crate::app::sync::OldPair;
@@ -34,6 +34,7 @@ pub(in crate::app::sync) struct HomeStartOverrides {
     pub tailnet_ips: Option<Vec<IpAddr>>,
     pub device_name: Option<String>,
     pub dns_name: Option<String>,
+    pub tailscale_status_override: Option<HomeTailscaleStatus>,
 }
 
 impl Default for HomeStartOverrides {
@@ -43,8 +44,16 @@ impl Default for HomeStartOverrides {
             tailnet_ips: None,
             device_name: None,
             dns_name: None,
+            tailscale_status_override: None,
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app::sync) struct PreviousAwayBoardSnapshot {
+    pub enabled: bool,
+    pub mode: SyncMode,
+    pub active_home_id: Option<String>,
 }
 
 #[derive(Clone)]
@@ -143,12 +152,26 @@ pub(in crate::app::sync) struct HomeUiState {
     pub pairing_qr: PairingQrCache,
     pub copied_until: Option<Instant>,
     pub revoking_ids: HashSet<String>,
+    pub tailscale_probing: bool,
+    pub tailscale_last_probe: Option<Instant>,
+    pub tailscale_recovering: bool,
+    #[allow(dead_code)]
+    pub tailscale_manual_hint: Option<(String, String)>,
+    #[allow(dead_code)]
+    pub tailscale_pending_open_url: Option<String>,
+    pub prev_away_config: Option<PreviousAwayBoardSnapshot>,
+    pub(super) probed_tailscale_status: Option<HomeTailscaleStatus>,
+    pub(super) last_rebind_ips: Option<Vec<IpAddr>>,
+    pub(super) pending_tailnet_rebind: bool,
+    pub(super) pending_away_rollback: bool,
     pub(super) last_refresh: Option<Instant>,
     pub(super) last_service_error: Option<String>,
     pub(super) pending_catalog: Option<SyncNodeCatalog>,
     pub(super) start_gen: Option<u64>,
     pub(super) code_gen: Option<u64>,
     pub(super) refresh_gen: Option<u64>,
+    pub(super) probe_gen: Option<u64>,
+    pub(super) recover_gen: Option<u64>,
     pub start_overrides: HomeStartOverrides,
 }
 
@@ -211,6 +234,81 @@ impl HomeUiState {
             .map_or(0, |s| s.devices.iter().filter(|d| d.online).count())
     }
 
+    #[allow(dead_code)]
+    #[must_use]
+    pub(in crate::app::sync) fn invitation_ready(&self) -> bool {
+        self.snapshot.as_ref().is_some_and(|s| s.tailnet_reachable)
+    }
+
+    #[allow(dead_code)]
+    #[must_use]
+    pub(in crate::app::sync) fn tailscale_status(&self) -> Option<&HomeTailscaleStatus> {
+        self.snapshot.as_ref().map(|s| &s.tailscale_status)
+    }
+
+    #[allow(dead_code)]
+    pub(in crate::app::sync) fn take_pending_open_url(&mut self) -> Option<String> {
+        self.tailscale_pending_open_url.take()
+    }
+
+    #[must_use]
+    pub(super) const fn tailscale_probe_disabled(&self) -> bool {
+        self.start_overrides.tailscale_status_override.is_some() || self.start_overrides.tailnet_ips.is_some()
+    }
+
+    pub(super) fn preserve_probed_status(&self, status: &mut HomeStatusView) {
+        if !status.tailnet_reachable
+            && let Some(probed) = &self.probed_tailscale_status
+        {
+            status.tailscale_status = probed.clone();
+        }
+    }
+
+    pub(super) fn apply_tailscale_probe(&mut self, discovery: HomeTailnetDiscovery) {
+        self.tailscale_last_probe = Some(Instant::now());
+        let needs_rebind = self.snapshot.as_ref().is_some_and(|s| !s.tailnet_reachable);
+        if needs_rebind && discovery.tailscale_status.is_ready() && !discovery.tailnet_ips.is_empty() {
+            if self.last_rebind_ips.as_deref() != Some(discovery.tailnet_ips.as_slice()) {
+                self.last_rebind_ips = Some(discovery.tailnet_ips);
+                self.pending_tailnet_rebind = true;
+                self.probed_tailscale_status = None;
+                self.tailscale_manual_hint = None;
+                self.tailscale_pending_open_url = None;
+            }
+            return;
+        }
+        if needs_rebind {
+            self.last_rebind_ips = None;
+            self.probed_tailscale_status = Some(discovery.tailscale_status.clone());
+            if let Some(snap) = &mut self.snapshot {
+                snap.tailscale_status = discovery.tailscale_status;
+                snap.tailscale_online = discovery.tailscale_online;
+                if discovery.dns_name.is_some() {
+                    snap.dns_name = discovery.dns_name;
+                }
+            }
+        }
+    }
+
+    pub(super) fn apply_tailscale_recovery(&mut self, outcome: TailscaleRecoveryOutcome) {
+        match outcome {
+            TailscaleRecoveryOutcome::Launched => {
+                self.tailscale_manual_hint = None;
+                self.tailscale_pending_open_url = None;
+                self.tailscale_last_probe = None;
+            }
+            TailscaleRecoveryOutcome::OpenUrl(url) => {
+                self.tailscale_manual_hint = None;
+                self.tailscale_pending_open_url = Some(url);
+                self.tailscale_last_probe = None;
+            }
+            TailscaleRecoveryOutcome::ManualCommand { command, reason } => {
+                self.tailscale_manual_hint = Some((command, reason));
+                self.tailscale_pending_open_url = None;
+            }
+        }
+    }
+
     pub(super) fn sync_selected_role_to_active_code(&mut self) {
         self.selected_role = self.active_code.as_ref().map_or(SyncDeviceRole::Full, |c| c.role);
     }
@@ -258,7 +356,8 @@ impl HomeUiState {
         };
     }
 
-    pub(super) fn apply_snapshot(&mut self, status: HomeStatusView) {
+    pub(super) fn apply_snapshot(&mut self, mut status: HomeStatusView) {
+        self.preserve_probed_status(&mut status);
         if self
             .active_code
             .as_ref()
@@ -279,6 +378,11 @@ impl HomeUiState {
         self.start_gen = None;
         self.code_gen = None;
         self.refresh_gen = None;
+        self.probe_gen = None;
+        self.recover_gen = None;
+        self.tailscale_probing = false;
+        self.tailscale_recovering = false;
+        self.pending_tailnet_rebind = false;
         self.revoking_ids.clear();
         self.set(FLAG_STARTING | FLAG_CREATING_CODE | FLAG_REFRESHING, false);
     }
@@ -318,6 +422,14 @@ pub(in crate::app::sync) enum HomeWorkerOp {
         outcome: SyncInputOutcome,
         detail: String,
     },
+    ProbeTailscale {
+        generation: u64,
+    },
+    #[allow(dead_code)]
+    RecoverTailscale {
+        generation: u64,
+        action: TailscaleRecoveryAction,
+    },
 }
 
 pub(in crate::app::sync) type HomeStartedPayload =
@@ -326,20 +438,28 @@ pub(in crate::app::sync) type HomeStartedPayload =
 pub(in crate::app::sync) enum HomeWorkerEvent {
     Started {
         generation: u64,
-        result: Result<HomeStartedPayload, String>,
+        result: Result<Box<HomeStartedPayload>, String>,
     },
     CodeCreated {
         generation: u64,
-        result: Result<(HomeStatusView, ActiveHomeCode), String>,
+        result: Result<Box<(HomeStatusView, ActiveHomeCode)>, String>,
     },
     Refreshed {
         generation: u64,
-        result: Result<HomeStatusView, String>,
+        result: Result<Box<HomeStatusView>, String>,
     },
     Revoked {
         generation: u64,
         device_id: String,
-        result: Result<HomeStatusView, String>,
+        result: Result<Box<HomeStatusView>, String>,
+    },
+    TailscaleProbed {
+        generation: u64,
+        discovery: HomeTailnetDiscovery,
+    },
+    TailscaleRecovered {
+        generation: u64,
+        outcome: TailscaleRecoveryOutcome,
     },
 }
 
