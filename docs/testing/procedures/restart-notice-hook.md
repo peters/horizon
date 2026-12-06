@@ -330,7 +330,8 @@ Prove these results:
    install -d -m 700 "$HZ" "$HZ/home" "$HZ/user" "$HZ/codex" /var/tmp/hz-notice-codex-work
    ln -s "$HOME/.codex/auth.json" "$HZ/codex/auth.json"
    printf '%s\n' '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "true"}]}]}}' > "$HZ/codex/hooks.json"
-   printf 'model_reasoning_effort = "low"\n' > "$HZ/codex/config.toml"
+   REAL=$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$HZ/codex")
+   printf 'model_reasoning_effort = "low"\n\n[hooks.state."%s/hooks.json:stop:0:0"]\ntrusted_hash = "sha256:2ba34c7a02841fada06b868a093d041fd3d9de81883c789a321916b0aa118851"\n' "$REAL" > "$HZ/codex/config.toml"
    cp -p "$HZ/codex/hooks.json" "$HZ/hooks.before"; cp -p "$HZ/codex/config.toml" "$HZ/config.before"
    export HORIZON_HOME="$HZ/home" HORIZON_HOME_SERVICE_DIR="$HZ/units" CODEX_HOME="$HZ/codex"
    W=/var/tmp/hz-notice-codex-work
@@ -343,7 +344,9 @@ Prove these results:
    EOF
    ```
 
-   On macOS, also trust `/private$W`, the real path of the folder.
+   The `[hooks.state]` entry trusts the `Stop` group of the other tool, so
+   Codex starts without its hook review dialog. On macOS, also trust
+   `/private$W`, the real path of the folder.
 
 2. Start the home without a service, with the private home folder:
 
@@ -353,8 +356,9 @@ Prove these results:
 
    Result: The Codex panel runs `sleep 15; date`. The hooks file has the
    `Stop` group of the other tool first, and one Horizon group in each of the
-   eight events. `config.toml` has eight `[hooks.state."$HZ/codex/hooks.json:..."]`
-   entries, and its first line is as before.
+   eight events. `config.toml` has nine `[hooks.state."$REAL/hooks.json:..."]`
+   entries, and its first line is as before. Codex does not show its hook
+   review dialog.
 
 3. Request a planned restart while Codex works, and read the status:
 
@@ -381,10 +385,12 @@ Prove these results:
    the copies:
 
    ```bash
-   cmp "$HZ/hooks.before" "$HZ/codex/hooks.json" && cmp "$HZ/config.before" "$HZ/codex/config.toml" && echo same
+   cmp "$HZ/hooks.before" "$HZ/codex/hooks.json" && echo same
+   diff "$HZ/config.before" "$HZ/codex/config.toml"
    ```
 
-   Result: The command prints `same`.
+   Result: The command prints `same`. The only difference in `config.toml`
+   is the `[tui]` table that Codex writes at its first start.
 
 ## 7. Pass criteria
 

@@ -128,7 +128,8 @@ work ledger of kind Codex. The handler is:
   trust entries of the removed groups, unless a holder keeps agent programs of
   that Horizon running. A Horizon group that another group follows stays with
   its trust, because its removal would move the trust keys of the groups
-  after it. The next Horizon uses that group again.
+  after it. The next Horizon uses that group again. A file that holds only
+  an empty object or nothing after the removal is deleted.
   `HORIZON_AGENT_INTEGRATIONS=off` writes and removes nothing.
 
 ### 3. The drain state
