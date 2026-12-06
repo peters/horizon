@@ -1,6 +1,7 @@
 //! Display metadata, uptime/accrued-cost formatting, and wall-clock helpers
 //! for registered machines in `<horizon_home>/machines.json`.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Display metadata carried by a registered machine from `machines.json`.
@@ -169,48 +170,73 @@ pub struct MachineCostInput<'a> {
     pub started_at_millis: Option<i64>,
 }
 
-/// Aggregated hourly rate and today's accrued cost across machines with a
-/// parsable hourly rate.
+/// Aggregated hourly rate and today's accrued cost for one currency prefix.
 #[derive(Clone, Debug, PartialEq)]
-pub struct MachinesCostSummary {
+pub struct CurrencyCostGroup {
     pub currency_prefix: String,
+    pub machine_count: usize,
     pub hourly_rate: f64,
     pub today_cost: Option<f64>,
 }
 
+/// Aggregated hourly rates and today's accrued costs across machines with a
+/// parsable hourly rate, grouped by currency prefix.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MachinesCostSummary {
+    pub groups: Vec<CurrencyCostGroup>,
+}
+
 impl MachinesCostSummary {
+    /// Whether at least one currency group has an accrued cost for today.
+    #[must_use]
+    pub fn has_today_cost(&self) -> bool {
+        self.groups.iter().any(|group| group.today_cost.is_some())
+    }
+
     /// Format the summary for the sidebar Machines footer header, such as
-    /// `"$0.78/h · $1.77 today"` or `"$0.78/h"`.
+    /// `"$0.78/h · $1.77 today"`, `"$0.69/h + €0.42/h · $1.50 + €0.80 today"`,
+    /// or `"$0.78/h"`.
     #[must_use]
     pub fn format_label(&self) -> String {
-        match self.today_cost {
-            Some(today) => format!(
-                "{}{:.2}/h \u{00b7} {}{:.2} today",
-                self.currency_prefix, self.hourly_rate, self.currency_prefix, today
-            ),
-            None => format!("{}{:.2}/h", self.currency_prefix, self.hourly_rate),
+        let hourly = self
+            .groups
+            .iter()
+            .map(|group| format!("{}{:.2}/h", group.currency_prefix, group.hourly_rate))
+            .collect::<Vec<_>>()
+            .join(" + ");
+        let today_parts: Vec<String> = self
+            .groups
+            .iter()
+            .filter_map(|group| {
+                group
+                    .today_cost
+                    .map(|today| format!("{}{:.2}", group.currency_prefix, today))
+            })
+            .collect();
+        if today_parts.is_empty() {
+            hourly
+        } else {
+            format!("{hourly} \u{00b7} {} today", today_parts.join(" + "))
         }
     }
 }
 
 /// Sum hourly rates and today's accrued cost across machines with a parsable
-/// hourly rate.
+/// hourly rate, grouped by currency prefix.
 ///
 /// Only machines with a parsable `price_per_hour` contribute to `hourly_rate`.
 /// Only priced machines with a `started_at_millis` contribute to `today_cost`,
 /// accruing from `started_at_millis.max(midnight_millis)` up to `now_millis`.
+/// An empty currency prefix joins the sole non-empty prefix when exactly one
+/// exists; otherwise it forms its own unprefixed group. Groups are ordered by
+/// descending machine count, then ascending currency prefix text.
 #[must_use]
 pub fn summarize_machines_cost(
     machines: &[MachineCostInput<'_>],
     now_millis: i64,
     midnight_millis: i64,
 ) -> Option<MachinesCostSummary> {
-    let mut total_hourly = 0.0_f64;
-    let mut any_rate = false;
-    let mut currency_prefix: Option<&str> = None;
-    let mut total_today = 0.0_f64;
-    let mut any_today = false;
-
+    let mut parsed: Vec<(&str, f64, Option<f64>)> = Vec::new();
     for machine in machines {
         let Some(price) = machine.price_per_hour else {
             continue;
@@ -218,28 +244,56 @@ pub fn summarize_machines_cost(
         let Some((prefix, rate)) = parse_hourly_rate(price) else {
             continue;
         };
-        any_rate = true;
-        total_hourly += rate;
-        if currency_prefix.is_none() && !prefix.is_empty() {
-            currency_prefix = Some(prefix);
-        }
-        if let Some(started) = machine.started_at_millis {
+        let today = machine.started_at_millis.map(|started| {
             let effective_start = started.max(midnight_millis);
             let elapsed_ms = now_millis.saturating_sub(effective_start).max(0);
-            total_today += accrued_cost(rate, elapsed_ms);
-            any_today = true;
-        }
+            accrued_cost(rate, elapsed_ms)
+        });
+        parsed.push((prefix, rate, today));
     }
 
-    if !any_rate {
+    if parsed.is_empty() {
         return None;
     }
 
-    Some(MachinesCostSummary {
-        currency_prefix: currency_prefix.unwrap_or("$").to_owned(),
-        hourly_rate: total_hourly,
-        today_cost: any_today.then_some(total_today),
-    })
+    let mut non_empty_prefixes = BTreeSet::new();
+    for &(prefix, _, _) in &parsed {
+        if !prefix.is_empty() {
+            non_empty_prefixes.insert(prefix);
+        }
+    }
+    let sole_non_empty = (non_empty_prefixes.len() == 1)
+        .then(|| non_empty_prefixes.into_iter().next())
+        .flatten();
+
+    let mut by_prefix: BTreeMap<&str, CurrencyCostGroup> = BTreeMap::new();
+    for (prefix, rate, today) in parsed {
+        let key = if prefix.is_empty() {
+            sole_non_empty.unwrap_or("")
+        } else {
+            prefix
+        };
+        let entry = by_prefix.entry(key).or_insert_with(|| CurrencyCostGroup {
+            currency_prefix: key.to_owned(),
+            machine_count: 0,
+            hourly_rate: 0.0,
+            today_cost: None,
+        });
+        entry.machine_count += 1;
+        entry.hourly_rate += rate;
+        if let Some(today_delta) = today {
+            entry.today_cost = Some(entry.today_cost.unwrap_or(0.0) + today_delta);
+        }
+    }
+
+    let mut groups: Vec<CurrencyCostGroup> = by_prefix.into_values().collect();
+    groups.sort_by(|a, b| {
+        b.machine_count
+            .cmp(&a.machine_count)
+            .then_with(|| a.currency_prefix.cmp(&b.currency_prefix))
+    });
+
+    Some(MachinesCostSummary { groups })
 }
 
 /// Unix epoch milliseconds of local midnight (`00:00:00` local time) for the

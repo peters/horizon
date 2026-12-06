@@ -547,10 +547,13 @@ fn summarizes_total_hourly_rate_and_today_cost_across_rates_and_midnight() {
     ];
 
     let summary = summarize_machines_cost(&inputs, now, midnight).expect("summary");
-    assert_eq!(summary.currency_prefix, "$");
-    assert!((summary.hourly_rate - 0.78).abs() < 1e-9);
-    let today = summary.today_cost.expect("today cost");
+    assert_eq!(summary.groups.len(), 1);
+    assert_eq!(summary.groups[0].currency_prefix, "$");
+    assert_eq!(summary.groups[0].machine_count, 2);
+    assert!((summary.groups[0].hourly_rate - 0.78).abs() < 1e-9);
+    let today = summary.groups[0].today_cost.expect("today cost");
     assert!((today - 0.96).abs() < 1e-9);
+    assert!(summary.has_today_cost());
     assert_eq!(summary.format_label(), "$0.78/h \u{00b7} $0.96 today");
 
     // When no priced machine has a start time, omit the today part.
@@ -565,7 +568,8 @@ fn summarizes_total_hourly_rate_and_today_cost_across_rates_and_midnight() {
         },
     ];
     let rate_only = summarize_machines_cost(&no_start, now, midnight).expect("rate only");
-    assert_eq!(rate_only.today_cost, None);
+    assert!(!rate_only.has_today_cost());
+    assert_eq!(rate_only.groups[0].today_cost, None);
     assert_eq!(rate_only.format_label(), "$0.78/h");
 
     // When no machine has a parsable rate, return None.
@@ -580,6 +584,117 @@ fn summarizes_total_hourly_rate_and_today_cost_across_rates_and_midnight() {
         },
     ];
     assert_eq!(summarize_machines_cost(&unpriced, now, midnight), None);
+}
+
+#[test]
+fn summarizes_mixed_currencies_and_empty_prefix_grouping() {
+    const HOUR_MS: i64 = 3_600_000;
+    let midnight = 1_764_979_200_000_i64;
+    let now = midnight + 2 * HOUR_MS;
+
+    // Mixed prefixes (€0.42/hr + $0.69/h): separate groups, ordered by count then prefix text.
+    let mixed = [
+        MachineCostInput {
+            price_per_hour: Some("\u{20ac}0.42/hr"),
+            started_at_millis: Some(midnight),
+        },
+        MachineCostInput {
+            price_per_hour: Some("$0.69/h"),
+            started_at_millis: Some(midnight),
+        },
+    ];
+    let mixed_summary = summarize_machines_cost(&mixed, now, midnight).expect("mixed summary");
+    assert_eq!(mixed_summary.groups.len(), 2);
+    assert_eq!(mixed_summary.groups[0].currency_prefix, "$");
+    assert_eq!(mixed_summary.groups[1].currency_prefix, "\u{20ac}");
+    assert_eq!(
+        mixed_summary.format_label(),
+        "$0.69/h + \u{20ac}0.42/h \u{00b7} $1.38 + \u{20ac}0.84 today"
+    );
+
+    // Most machines first: two € machines come before one $ machine.
+    let euro_majority = [
+        MachineCostInput {
+            price_per_hour: Some("$0.69/h"),
+            started_at_millis: Some(midnight + HOUR_MS),
+        },
+        MachineCostInput {
+            price_per_hour: Some("\u{20ac}0.42/hr"),
+            started_at_millis: Some(midnight + HOUR_MS),
+        },
+        MachineCostInput {
+            price_per_hour: Some("\u{20ac}0.18/h"),
+            started_at_millis: Some(midnight + HOUR_MS),
+        },
+    ];
+    let majority_summary = summarize_machines_cost(&euro_majority, now, midnight).expect("majority summary");
+    assert_eq!(majority_summary.groups.len(), 2);
+    assert_eq!(majority_summary.groups[0].currency_prefix, "\u{20ac}");
+    assert_eq!(majority_summary.groups[0].machine_count, 2);
+    assert_eq!(majority_summary.groups[1].currency_prefix, "$");
+    assert_eq!(majority_summary.groups[1].machine_count, 1);
+    assert_eq!(
+        majority_summary.format_label(),
+        "\u{20ac}0.60/h + $0.69/h \u{00b7} \u{20ac}0.60 + $0.69 today"
+    );
+
+    // Empty prefix with one other prefix joins that prefix's group.
+    let empty_with_one = [
+        MachineCostInput {
+            price_per_hour: Some("\u{20ac}0.42/hr"),
+            started_at_millis: Some(midnight + HOUR_MS),
+        },
+        MachineCostInput {
+            price_per_hour: Some("0.08/h"),
+            started_at_millis: Some(midnight + HOUR_MS),
+        },
+    ];
+    let joined = summarize_machines_cost(&empty_with_one, now, midnight).expect("joined summary");
+    assert_eq!(joined.groups.len(), 1);
+    assert_eq!(joined.groups[0].currency_prefix, "\u{20ac}");
+    assert_eq!(joined.groups[0].machine_count, 2);
+    assert_eq!(joined.format_label(), "\u{20ac}0.50/h \u{00b7} \u{20ac}0.50 today");
+
+    // Empty prefix with two other prefixes forms its own unprefixed group.
+    let empty_with_two = [
+        MachineCostInput {
+            price_per_hour: Some("\u{20ac}0.42/hr"),
+            started_at_millis: Some(midnight + HOUR_MS),
+        },
+        MachineCostInput {
+            price_per_hour: Some("$0.69/h"),
+            started_at_millis: Some(midnight + HOUR_MS),
+        },
+        MachineCostInput {
+            price_per_hour: Some("0.10"),
+            started_at_millis: Some(midnight + HOUR_MS),
+        },
+    ];
+    let three_groups = summarize_machines_cost(&empty_with_two, now, midnight).expect("three groups");
+    assert_eq!(three_groups.groups.len(), 3);
+    assert_eq!(three_groups.groups[0].currency_prefix, "");
+    assert_eq!(three_groups.groups[1].currency_prefix, "$");
+    assert_eq!(three_groups.groups[2].currency_prefix, "\u{20ac}");
+    assert_eq!(
+        three_groups.format_label(),
+        "0.10/h + $0.69/h + \u{20ac}0.42/h \u{00b7} 0.10 + $0.69 + \u{20ac}0.42 today"
+    );
+
+    // Only empty prefixes also stay unprefixed.
+    let only_empty = [
+        MachineCostInput {
+            price_per_hour: Some("0.50"),
+            started_at_millis: None,
+        },
+        MachineCostInput {
+            price_per_hour: Some("0.25/h"),
+            started_at_millis: None,
+        },
+    ];
+    let unprefixed = summarize_machines_cost(&only_empty, now, midnight).expect("unprefixed");
+    assert_eq!(unprefixed.groups.len(), 1);
+    assert_eq!(unprefixed.groups[0].currency_prefix, "");
+    assert_eq!(unprefixed.format_label(), "0.75/h");
 }
 
 #[test]

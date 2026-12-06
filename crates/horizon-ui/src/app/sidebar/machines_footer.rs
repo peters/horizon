@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use egui::{CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, Vec2, WidgetInfo, pos2};
 use horizon_core::machine_watch::{MachineWatchLink, MachineWatchState, WatchedAgentState};
 use horizon_core::machines_file::{
-    MachineCostInput, format_idle_millis, local_midnight_millis, local_utc_offset_seconds, summarize_machines_cost,
+    MachineCostInput, MachinesCostSummary, format_idle_millis, local_midnight_millis, local_utc_offset_seconds,
+    summarize_machines_cost,
 };
 use horizon_core::sync::SyncMachineSummary;
 
@@ -75,7 +76,7 @@ impl MachinesFooterState {
                 })
                 .collect();
             let summary = summarize_machines_cost(&inputs, now_millis, midnight);
-            self.cost_has_today = summary.as_ref().is_some_and(|s| s.today_cost.is_some());
+            self.cost_has_today = summary.as_ref().is_some_and(MachinesCostSummary::has_today_cost);
             self.cost_label = summary.map(|s| s.format_label());
             self.cost_fingerprint = fingerprint;
             self.cost_computed_at = Some(now_instant);
@@ -149,12 +150,13 @@ pub(super) fn machine_idle_label(input: MachineIdleInput<'_>, now_millis: i64) -
     if has_active_session {
         return None;
     }
-    let since_millis = input
-        .latest_activity_millis
-        .or(input.started_at_millis)
-        .unwrap_or(now_millis);
-    let elapsed_ms = now_millis.saturating_sub(since_millis).max(0);
-    Some(format_idle_millis(elapsed_ms))
+    match input.latest_activity_millis.or(input.started_at_millis) {
+        Some(since_millis) => {
+            let elapsed_ms = now_millis.saturating_sub(since_millis).max(0);
+            Some(format_idle_millis(elapsed_ms))
+        }
+        None => Some("Idle".to_owned()),
+    }
 }
 
 /// Vertical height of the watched `tmux` session or status sub-rows beneath one
@@ -535,6 +537,20 @@ mod tests {
             now,
         );
         assert_eq!(idle_from_start.as_deref(), Some("Idle 45 m"));
+
+        // Without real activity or start time, show plain "Idle" with no duration.
+        let idle_unknown = machine_idle_label(
+            MachineIdleInput {
+                is_rented: true,
+                is_connected: true,
+                is_remote_synced: false,
+                watch_state: Some(&idle_watch),
+                latest_activity_millis: None,
+                started_at_millis: None,
+            },
+            now,
+        );
+        assert_eq!(idle_unknown.as_deref(), Some("Idle"));
     }
 
     #[test]

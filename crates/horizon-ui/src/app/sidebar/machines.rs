@@ -1048,4 +1048,95 @@ mod tests {
         );
         assert!(!folded_texts.iter().any(|t| t == "gpu-box"), "{folded_texts:?}");
     }
+
+    #[test]
+    fn idle_label_ignores_first_observation_until_real_transition_and_falls_back_to_start_or_plain_idle() {
+        use std::sync::Arc;
+
+        use horizon_core::machine_watch::{
+            MachineWatchLink, MachineWatchSnapshot, MachineWatchState, WatchedAgent, WatchedAgentState, WatchedSession,
+        };
+
+        const HOUR_MS: i64 = 3_600_000;
+        let (_temp, mut app) = test_app();
+        let now_millis = 1_765_000_000_000_i64;
+
+        let mut with_start = registered_host("gpu-box", Some("NVIDIA A40"), Some("EU-SE-1"), Some("$0.69/h"));
+        with_start.machine_facts.as_mut().expect("facts").started_at_millis = Some(now_millis - 5 * HOUR_MS);
+        let no_start = registered_host("cpu-box", Some("cx22"), Some("fsn1"), Some("$0.09/h"));
+        app.remote_hosts_catalog = RemoteHostCatalog {
+            hosts: vec![with_start, no_start],
+            refreshed_at: None,
+        };
+
+        let make_snapshot = |version: u64, gpu_state: WatchedAgentState| {
+            Arc::new(MachineWatchSnapshot {
+                version,
+                machines: vec![
+                    MachineWatchState {
+                        machine: "gpu-box".to_owned(),
+                        link: MachineWatchLink::Connected,
+                        sessions: vec![WatchedSession {
+                            name: "agent-1".to_owned(),
+                            agent: Some(WatchedAgent {
+                                kind: PanelKind::Claude,
+                                state: gpu_state,
+                                label: "app".to_owned(),
+                            }),
+                            folder: None,
+                            command: None,
+                        }],
+                    },
+                    MachineWatchState {
+                        machine: "cpu-box".to_owned(),
+                        link: MachineWatchLink::Connected,
+                        sessions: vec![WatchedSession {
+                            name: "agent-2".to_owned(),
+                            agent: Some(WatchedAgent {
+                                kind: PanelKind::Claude,
+                                state: WatchedAgentState::Idle,
+                                label: "app".to_owned(),
+                            }),
+                            folder: None,
+                            command: None,
+                        }],
+                    },
+                ],
+                needs_you: 0,
+                done: 0,
+            })
+        };
+
+        // 1. Restart case: first observation sees both sessions Idle at `now_millis`.
+        //    gpu-box falls back to started_at_millis (5 h ago -> "Idle 5 h"),
+        //    cpu-box has no start time -> plain "Idle".
+        let first_snap = make_snapshot(1, WatchedAgentState::Idle);
+        app.observe_machine_watch_snapshot_at(first_snap, now_millis);
+
+        let rows = app.sidebar_machine_rows_at(now_millis);
+        assert_eq!(rows[0].idle_label.as_deref(), Some("Idle 5 h"));
+        assert_eq!(rows[1].idle_label.as_deref(), Some("Idle"));
+
+        // 2. Repeated poll still Idle does not turn first observation into a real transition.
+        let still_idle = make_snapshot(2, WatchedAgentState::Idle);
+        app.observe_machine_watch_snapshot_at(still_idle, now_millis + 5 * 60_000);
+
+        let rows_later = app.sidebar_machine_rows_at(now_millis + 5 * 60_000);
+        assert_eq!(rows_later[0].idle_label.as_deref(), Some("Idle 5 h"));
+        assert_eq!(rows_later[1].idle_label.as_deref(), Some("Idle"));
+
+        // 3. Real transition Working -> Idle uses the transition time.
+        let working_at = now_millis + 10 * 60_000;
+        let working_snap = make_snapshot(3, WatchedAgentState::Working);
+        app.observe_machine_watch_snapshot_at(working_snap, working_at);
+        assert_eq!(app.sidebar_machine_rows_at(working_at)[0].idle_label, None);
+
+        let idle_again_at = now_millis + 20 * 60_000;
+        let idle_again_snap = make_snapshot(4, WatchedAgentState::Idle);
+        app.observe_machine_watch_snapshot_at(idle_again_snap, idle_again_at);
+
+        let check_at = idle_again_at + 2 * HOUR_MS;
+        let rows_after_transition = app.sidebar_machine_rows_at(check_at);
+        assert_eq!(rows_after_transition[0].idle_label.as_deref(), Some("Idle 2 h"));
+    }
 }

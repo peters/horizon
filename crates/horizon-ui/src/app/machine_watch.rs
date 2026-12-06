@@ -37,6 +37,7 @@ const WORKER_JOIN_POLL: Duration = Duration::from_millis(10);
 struct ObservedRemoteAgent {
     state: WatchedAgentState,
     since_millis: i64,
+    first_observation: bool,
 }
 
 #[derive(Default)]
@@ -237,11 +238,15 @@ impl MachineWatchController {
             .map_or(0, |held| held.since_millis)
     }
 
-    /// Newest agent state-change timestamp observed on `machine`, if any.
+    /// Newest real agent state-transition timestamp observed on `machine`, if any.
+    ///
+    /// First observations (for example right after connecting or restarting) are
+    /// excluded because the session may already have been in that state for an
+    /// unknown duration.
     pub(in crate::app) fn latest_agent_activity_millis(&self, machine: &str) -> Option<i64> {
         self.last_agent_states
             .iter()
-            .filter(|((name, _), _)| name.eq_ignore_ascii_case(machine))
+            .filter(|((name, _), observed)| name.eq_ignore_ascii_case(machine) && !observed.first_observation)
             .map(|(_, observed)| observed.since_millis)
             .filter(|millis| *millis > 0)
             .max()
@@ -257,7 +262,11 @@ impl MachineWatchController {
     ) {
         self.last_agent_states.insert(
             (machine.to_owned(), session.to_owned()),
-            ObservedRemoteAgent { state, since_millis },
+            ObservedRemoteAgent {
+                state,
+                since_millis,
+                first_observation: false,
+            },
         );
     }
 }
@@ -550,8 +559,21 @@ impl HorizonApp {
         panel_attached_machine_session(panel, &self.remote_hosts_catalog)
     }
 
+    #[cfg(test)]
+    pub(in crate::app) fn observe_machine_watch_snapshot_at(
+        &mut self,
+        next: Arc<MachineWatchSnapshot>,
+        now_millis: i64,
+    ) {
+        let _ = self.machine_agent_transitions_at(&next, now_millis);
+        self.machine_watch.snapshot = next;
+    }
+
     fn machine_agent_transitions(&mut self, next: &MachineWatchSnapshot) -> RemoteAgentTransitions {
-        let now_millis = current_unix_millis();
+        self.machine_agent_transitions_at(next, current_unix_millis())
+    }
+
+    fn machine_agent_transitions_at(&mut self, next: &MachineWatchSnapshot, now_millis: i64) -> RemoteAgentTransitions {
         let active_machines: BTreeSet<&str> = next.machines.iter().map(|m| m.machine.as_str()).collect();
         self.machine_watch
             .last_agent_states
@@ -580,15 +602,17 @@ impl HorizonApp {
                 };
                 let key = (machine.machine.clone(), session.name.clone());
                 let prev = self.machine_watch.last_agent_states.get(&key).copied();
-                let since_millis = match prev {
-                    Some(held) if held.state == agent.state => held.since_millis,
-                    _ => now_millis,
+                let (since_millis, first_observation) = match prev {
+                    Some(held) if held.state == agent.state => (held.since_millis, held.first_observation),
+                    Some(_) => (now_millis, false),
+                    None => (now_millis, true),
                 };
                 self.machine_watch.last_agent_states.insert(
                     key,
                     ObservedRemoteAgent {
                         state: agent.state,
                         since_millis,
+                        first_observation,
                     },
                 );
                 let attention = agent.state.attention();

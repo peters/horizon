@@ -21,7 +21,7 @@ use crate::error::{Error, Result};
 use crate::ssh::SshConnection;
 
 pub use self::facts::{
-    MachineCostInput, MachineFacts, MachinesCostSummary, current_unix_millis, format_idle_millis,
+    CurrencyCostGroup, MachineCostInput, MachineFacts, MachinesCostSummary, current_unix_millis, format_idle_millis,
     format_price_per_hour, format_uptime_millis, local_midnight_millis, local_utc_offset_seconds, parse_hourly_rate,
     summarize_machines_cost,
 };
