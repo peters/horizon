@@ -93,6 +93,7 @@ pub(super) struct SyncController {
     owner_links_dirty: bool,
     published_owners: HashMap<PanelId, (String, u64)>,
     published_briefs: HashMap<String, (horizon_core::agent_work::AgentBrief, Instant)>,
+    published_prompt_details: HashMap<String, (horizon_core::agent_work::PromptDetail, Instant)>,
     available_browser_engines: Option<Vec<i32>>,
     remote_attention_version: u64,
     prompt_replies: HashMap<PanelId, String>,

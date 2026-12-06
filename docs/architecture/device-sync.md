@@ -380,6 +380,55 @@ entries with `.git` detection and opt-in hidden folders), and includes up to 12
 deduplicated existing `recent` project folders inside the home folder on the
 first empty-path request.
 
+### 16. Prompt detail for waiting agents
+
+When a local agent panel waits in `Attention::NeedsYou` with an active prompt,
+the home reads an in-memory `PromptDetail` (`detail`, `tool`, `harmless`) from
+its `.jsonl` transcript on `AttentionWorker`. It writes no new file to disk.
+The home tracks pending tool calls by ID across parallel calls
+(`tool_use`/`tool_result`, `toolCall`/`toolResult`, and Codex `call_id`). It
+removes each call only on its own result and clears all pending calls at turn
+end. When more than one call is pending, the home sets `prompt_harmless` to
+`false` and publishes the first non-harmless call (or the first call when all
+are harmless). When the work ledger names one blocked tool call ID, the home
+selects that pending call and publishes nothing if it is absent. For a
+transcript line over 64 KiB, the home inspects the first 4 KiB to complete a
+matching result ID. If an oversized line is a tool call or has no result ID in
+that prefix, the home clears pending calls and marks the state unknown. In the
+unknown state, or before a scan reaches the end of the transcript, the home
+publishes nothing until the next tool call or turn boundary.
+
+The home classifies `harmless` against the raw untruncated tool call before
+sanitization. It uses a fixed allow-list of read-only tools and single read,
+test, or build shell commands. It rejects chaining, pipes, subshells, control
+characters, non-space whitespace, redirection, environment-variable prefixes,
+quoting, backslash escapes, expansion, comments, and globs (`'`, `"`, `\`, `$`,
+`*`, `?`, `[`, `{`, `~`, `#`, `!`, `(`, `)`) so whitespace tokens are the real
+arguments. After the command name (and subcommand, where present), a flag is
+accepted only when it is in the fixed list of its command; each other flag,
+unknown attached value, cluster with a disallowed letter, flag before a `git`
+subcommand, or bare `--` makes the command not harmless. No command accepts a
+token that starts with `@`, and `npm`, `pnpm`, `yarn`, and `make` accept no
+extra arguments. For `cargo`, `go`, `dotnet`, and `pytest`, each positional and
+flag value uses `[A-Za-z0-9._/-]` with no leading `/` or `..` segment (`,` only
+in `--features`). A build or test tool still reads its own configuration files
+and code from the repository, such as `.rsp`, `conftest.py`, `pytest.ini`, or
+`Cargo.toml`. The `prompt_harmless` flag does not cover repository contents.
+Questions and all other actions are `false`. An unknown flag only costs the
+quick button: the person answers on the answer page.
+
+`PanelSummary` carries `prompt_detail` (field `32`), `prompt_tool` (field `33`),
+and `prompt_harmless` (field `34`). Both the publisher and protocol validation
+clear all three fields when `active_prompt_id` is empty, and otherwise sanitize
+`prompt_detail` (ANSI and control characters removed, at most `4` lines, `300`
+characters, and `512` UTF-8 bytes) and `prompt_tool` (one line of at most `40`
+characters). The home publishes prompt start and prompt end at once, throttles
+detail-only updates on an active prompt to at most once every 2 seconds per
+panel, and does not redact secrets in command or question text. `prompt_harmless`
+is a home-side display classification only and is never trusted from the wire
+for authorization or execution. Older peers ignore fields `32` to `34`
+(`SYNC-86`).
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the

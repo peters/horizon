@@ -40,6 +40,9 @@ pub(in crate::app) struct RemoteMirrorState {
     pub(in crate::app) attention_updated_at_ms: i64,
     pub(in crate::app) active_prompt_id: String,
     pub(in crate::app) active_prompt_label: String,
+    pub(in crate::app) prompt_detail: String,
+    pub(in crate::app) prompt_tool: String,
+    pub(in crate::app) prompt_harmless: bool,
     pub(in crate::app) owner_panel_id: Option<String>,
     pub(in crate::app) owner_updated_at_ms: u64,
     pub(in crate::app) brief: AgentBrief,
@@ -62,6 +65,7 @@ impl RemoteMirrorState {
         } else {
             Config::from_sync_panel_kind(ps.kind).display_name().to_owned()
         };
+        let has_prompt = !ps.active_prompt_id.is_empty();
         Self {
             node_id: ps.node_id.clone(),
             remote_panel_id: ps.panel_id.clone(),
@@ -72,6 +76,17 @@ impl RemoteMirrorState {
             attention_updated_at_ms: i64::try_from(ps.attention_updated_at_ms).unwrap_or(0),
             active_prompt_id: ps.active_prompt_id.clone(),
             active_prompt_label: ps.active_prompt_label.clone(),
+            prompt_detail: if has_prompt {
+                ps.prompt_detail.clone()
+            } else {
+                String::new()
+            },
+            prompt_tool: if has_prompt {
+                ps.prompt_tool.clone()
+            } else {
+                String::new()
+            },
+            prompt_harmless: has_prompt && ps.prompt_harmless,
             owner_panel_id,
             owner_updated_at_ms,
             brief: AgentBrief {
@@ -513,6 +528,8 @@ impl HorizonApp {
         } else {
             remote.active_prompt_label.clone()
         };
+        let prompt_detail = remote.prompt_detail.clone();
+        let prompt_tool = remote.prompt_tool.clone();
         let allow_approve_reject = remote.blocked_cause() == Some(BlockedCause::Permission);
         let view_only = self.sync.is_mirror_input_blocked(id);
         let mut pending_action: Option<SyncPromptAction> = None;
@@ -528,7 +545,7 @@ impl HorizonApp {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
-                render_prompt_bar_header(ui, &prompt_label, view_only);
+                render_prompt_bar_header(ui, &prompt_label, &prompt_tool, &prompt_detail, view_only);
                 let reply_draft = self.sync.prompt_replies.entry(id).or_default();
                 let (action, bar_outcome) =
                     render_prompt_bar_controls(ui, id, &prompt_id, allow_approve_reject, interactive, reply_draft);
@@ -567,12 +584,26 @@ impl HorizonApp {
     }
 }
 
-fn render_prompt_bar_header(ui: &mut Ui, prompt_label: &str, view_only: bool) {
+pub(super) fn format_prompt_detail_tooltip(tool: &str, detail: &str) -> Option<String> {
+    let tool = tool.trim();
+    let detail = detail.trim();
+    match (tool.is_empty(), detail.is_empty()) {
+        (true, true) => None,
+        (true, false) => Some(detail.to_owned()),
+        (false, true) => Some(tool.to_owned()),
+        (false, false) => Some(format!("{tool}: {detail}")),
+    }
+}
+
+fn render_prompt_bar_header(ui: &mut Ui, prompt_label: &str, prompt_tool: &str, prompt_detail: &str, view_only: bool) {
     ui.horizontal(|ui| {
         let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(7.0), egui::Sense::hover());
         ui.painter()
             .circle_filled(dot_rect.center(), 3.2, theme::PALETTE_YELLOW());
-        ui.label(RichText::new(prompt_label).size(11.5).strong().color(theme::FG()));
+        let label_resp = ui.label(RichText::new(prompt_label).size(11.5).strong().color(theme::FG()));
+        if let Some(tip) = format_prompt_detail_tooltip(prompt_tool, prompt_detail) {
+            label_resp.on_hover_text(tip);
+        }
         if view_only {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(RichText::new("View & approve").size(10.0).color(theme::FG_DIM()));

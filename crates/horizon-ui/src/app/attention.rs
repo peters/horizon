@@ -13,8 +13,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use horizon_core::agent_work::{
-    AgentBrief, ReconciledPanelSession, TITLE_SETTLE_MILLIS, ThreadGitFacts, TurnLedger, WatchedAgentPanel,
-    WatchedPanelGitTarget, title_reports_state, title_state, watched_panel_git_targets,
+    AgentBrief, PromptDetail, ReconciledPanelSession, TITLE_SETTLE_MILLIS, ThreadGitFacts, TurnLedger,
+    WatchedAgentPanel, WatchedPanelGitTarget, title_reports_state, title_state, watched_panel_git_targets,
 };
 use horizon_core::thread_list::ExternalClaudeSession;
 use horizon_core::{Attention, AttentionBoard, AttentionTarget, PanelId, PanelKind, SidebarView, current_unix_millis};
@@ -55,6 +55,7 @@ pub(in crate::app) struct AttentionState {
     git_targets: Vec<WatchedPanelGitTarget>,
     git_facts: HashMap<String, ThreadGitFacts>,
     briefs: HashMap<String, AgentBrief>,
+    prompt_details: HashMap<String, PromptDetail>,
     external_claude_sessions: Vec<ExternalClaudeSession>,
     watch_external: bool,
     pending_restarts: HashSet<PanelId>,
@@ -91,6 +92,7 @@ impl AttentionState {
         self.git_targets.clear();
         self.git_facts.clear();
         self.briefs.clear();
+        self.prompt_details.clear();
         self.external_claude_sessions.clear();
         self.watch_external = false;
         self.pending_restarts.clear();
@@ -184,12 +186,26 @@ impl AttentionState {
         self.briefs.get(panel)
     }
 
+    /// Cached worker-resolved in-memory prompt detail for `panel`.
+    pub(in crate::app) fn prompt_detail(&self, panel: &str) -> Option<&PromptDetail> {
+        self.prompt_details.get(panel)
+    }
+
     #[cfg(test)]
     pub(in crate::app) fn set_brief_for_test(&mut self, panel: &str, brief: AgentBrief) {
         if brief.is_empty() {
             self.briefs.remove(panel);
         } else {
             self.briefs.insert(panel.to_owned(), brief);
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn set_prompt_detail_for_test(&mut self, panel: &str, detail: PromptDetail) {
+        if detail.is_empty() {
+            self.prompt_details.remove(panel);
+        } else {
+            self.prompt_details.insert(panel.to_owned(), detail);
         }
     }
 
@@ -383,9 +399,14 @@ impl HorizonApp {
         self.attention.git_targets.clone_from(&git_targets);
         self.attention.watch_external = watch_external;
         let mut cleared = false;
-        if git_targets.is_empty() && (!self.attention.git_facts.is_empty() || !self.attention.briefs.is_empty()) {
+        if git_targets.is_empty()
+            && (!self.attention.git_facts.is_empty()
+                || !self.attention.briefs.is_empty()
+                || !self.attention.prompt_details.is_empty())
+        {
             self.attention.git_facts.clear();
             self.attention.briefs.clear();
+            self.attention.prompt_details.clear();
             cleared = true;
         }
         if !watch_external && !self.attention.external_claude_sessions.is_empty() {
@@ -442,6 +463,7 @@ impl HorizonApp {
                             result.external_claude_sessions,
                             result.git_facts,
                             result.briefs,
+                            result.prompt_details,
                         ));
                     }
                 }
@@ -454,7 +476,16 @@ impl HorizonApp {
                 }
             }
         }
-        if let Some((read, sessions, foreign_claude_sessions, external_claude_sessions, git_facts, briefs)) = latest {
+        if let Some((
+            read,
+            sessions,
+            foreign_claude_sessions,
+            external_claude_sessions,
+            git_facts,
+            briefs,
+            prompt_details,
+        )) = latest
+        {
             if self
                 .board
                 .apply_polled_agent_sessions(&sessions, &foreign_claude_sessions)
@@ -469,6 +500,10 @@ impl HorizonApp {
             if briefs_changed {
                 self.attention.briefs = briefs;
             }
+            let prompt_details_changed = self.attention.prompt_details != prompt_details;
+            if prompt_details_changed {
+                self.attention.prompt_details = prompt_details;
+            }
             let external_changed = self.attention.external_claude_sessions != external_claude_sessions;
             if external_changed {
                 self.attention.external_claude_sessions = external_claude_sessions;
@@ -477,7 +512,7 @@ impl HorizonApp {
             if (facts_changed || external_changed) && !attention_changed {
                 self.attention.count_change();
                 ctx.request_repaint();
-            } else if briefs_changed && !attention_changed {
+            } else if (briefs_changed || prompt_details_changed) && !attention_changed {
                 ctx.request_repaint();
             }
         }

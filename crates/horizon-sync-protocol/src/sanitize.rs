@@ -16,6 +16,7 @@ use crate::device::{
 use crate::folder_list::{sanitize_folder_list_reply, sanitize_folder_list_request};
 use crate::osc8;
 use crate::panel_file::{sanitize_panel_file_chunk, sanitize_panel_file_chunk_ack, sanitize_panel_file_request};
+use crate::prompt_detail::{sanitize_prompt_detail, sanitize_prompt_tool};
 use crate::{
     Attention, BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello, INPUT_MODES_KNOWN,
     InputOutcome, MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES, MAX_CAPABILITIES, MAX_COORDINATE_MAGNITUDE, MAX_ID_BYTES,
@@ -401,6 +402,14 @@ fn sanitize_panel_summary(
     p.brief_goal = sanitize_brief_field(&p.brief_goal);
     p.brief_now = sanitize_brief_field(&p.brief_now);
     p.brief_result = sanitize_brief_field(&p.brief_result);
+    if p.active_prompt_id.is_empty() {
+        p.prompt_detail.clear();
+        p.prompt_tool.clear();
+        p.prompt_harmless = false;
+    } else {
+        p.prompt_detail = sanitize_prompt_detail(&p.prompt_detail);
+        p.prompt_tool = sanitize_prompt_tool(&p.prompt_tool);
+    }
     (p.rows, p.cols) = (p.rows.min(MAX_TERMINAL_ROWS), p.cols.min(MAX_TERMINAL_COLS));
     let max_sb = u32::try_from(MAX_SYNC_SCROLLBACK_LINES).unwrap_or(u32::MAX);
     p.scrollback_limit = p.scrollback_limit.min(max_sb);

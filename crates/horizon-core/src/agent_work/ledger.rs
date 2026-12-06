@@ -186,6 +186,19 @@ impl TurnLedger {
         }
     }
 
+    /// The single blocked tool call ID when this turn waits in
+    /// [`TurnState::Blocked`] on one identified tool call.
+    #[must_use]
+    pub(super) fn blocked_tool_use_id(&self) -> Option<&str> {
+        if self.state != TurnState::Blocked || self.pending_questions.len() != 1 {
+            return None;
+        }
+        self.pending_questions
+            .first()
+            .map(String::as_str)
+            .filter(|id| !id.is_empty())
+    }
+
     /// Whether `event` belongs to this ledger's current session or legitimately
     /// starts a replacement session inside the same authenticated panel launch.
     #[must_use]
@@ -880,5 +893,32 @@ mod tests {
         clear.source = Some("clear".into());
         ledger.apply(&clear, 300);
         assert_eq!(ledger.git_facts(), RawSessionGitFacts::default());
+    }
+
+    #[test]
+    fn blocked_tool_use_id_returns_single_identified_blocker_only() {
+        let mut ledger = TurnLedger::default();
+        ledger.apply(&event("UserPromptSubmit", Some("p")), 1);
+        assert_eq!(ledger.blocked_tool_use_id(), None);
+
+        let mut req1 = event("PermissionRequest", Some("p"));
+        req1.tool_use_id = Some("tu-1".into());
+        ledger.apply(&req1, 2);
+        assert_eq!(ledger.blocked_tool_use_id(), Some("tu-1"));
+
+        let mut req2 = event("PermissionRequest", Some("p"));
+        req2.tool_use_id = Some("tu-2".into());
+        ledger.apply(&req2, 3);
+        assert_eq!(ledger.blocked_tool_use_id(), None);
+
+        let mut post1 = event("PostToolUse", Some("p"));
+        post1.tool_use_id = Some("tu-1".into());
+        ledger.apply(&post1, 4);
+        assert_eq!(ledger.blocked_tool_use_id(), Some("tu-2"));
+
+        let mut post2 = event("PostToolUse", Some("p"));
+        post2.tool_use_id = Some("tu-2".into());
+        ledger.apply(&post2, 5);
+        assert_eq!(ledger.blocked_tool_use_id(), None);
     }
 }

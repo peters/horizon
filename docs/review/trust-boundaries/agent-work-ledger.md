@@ -118,7 +118,37 @@ untrusted input.
   (cut at a word with `…`). Tool calls record only `<ToolName> <short target>`
   (a file basename or the first 40 characters of a command), never full tool
   inputs or file contents. Horizon draws brief fields in egui only and never
-  passes them to a shell or child command.
+  passes them to a shell or child command. In the same bounded transcript scan,
+  `SessionFactsCache` also tracks pending in-memory `PromptDetail` (`detail`,
+  `tool`, `harmless`) entries by tool call ID (`PendingPromptCalls`, capped at
+  `64` identified entries plus one legacy id-less slot). It removes each call
+  only on its own result and clears all entries at turn end. When more than one
+  call is pending, it sets `harmless` to `false` and publishes the first
+  non-harmless call (or the first call when all are harmless). When the work
+  ledger names one blocked tool call ID, it selects that pending call and
+  publishes nothing if it is absent. For a line over 64 KiB, it inspects at
+  most the first 4 KiB without full-line allocation to complete a matching
+  result ID. If an oversized line is a tool call or has no result ID in those
+  4 KiB, it clears pending calls and marks the state unknown. In the unknown
+  state, or before a scan reaches the end of the file, it publishes nothing
+  until the next tool call or turn boundary. It never writes
+  that detail to `WorkStore` or any new file on disk. It classifies `harmless`
+  on the home against the raw tool call before sanitization, and bounds `detail`
+  to 4 lines, 300 characters, and 512 UTF-8 bytes and `tool` to 40 characters.
+  Only read-only tools and single allow-listed read, test, or build shell
+  commands without chaining, pipes, subshells, control characters, non-space
+  whitespace, redirection, environment-variable prefixes, quoting, backslash
+  escapes, expansion, comments, or globs (`'`, `"`, `\`, `$`, `*`, `?`, `[`,
+  `{`, `~`, `#`, `!`, `(`, `)`) are harmless. After the command name (and
+  subcommand, where present), a flag is accepted only when it is in the fixed
+  list of its command (`crates/horizon-core/src/agent_work/prompt_harmless.rs`);
+  each other flag, unknown attached value, cluster with a disallowed letter,
+  flag before a `git` subcommand, or bare `--` makes the command not harmless.
+  No command accepts a token that starts with `@`, and `npm`, `pnpm`, `yarn`,
+  and `make` accept no extra arguments. For `cargo`, `go`, `dotnet`, and
+  `pytest`, each positional and flag value uses `[A-Za-z0-9._/-]` with no
+  leading `/` or `..` segment (`,` only in `--features`). An unknown flag only
+  costs the quick button: the person answers on the answer page.
 - **Branch and pull-request facts stay sanitized and off the UI thread.**
   `read_folder_branch` (`crates/horizon-core/src/agent_work/repository.rs`) reads
   only Git `HEAD` metadata of local workspaces on `AttentionWorker`, and skips
@@ -280,7 +310,12 @@ untrusted input.
 - **Manual shells do not register hooks.** When a user starts an agent binary
   inside a `Shell` panel, Horizon uses neither `WorkLaunch` nor
   `title_reports_state`.
-- **No secret redaction in agent briefs.** Transcript text is untrusted agent
-  output and user prompts that can hold secrets the person typed. Horizon bounds
-  and sanitizes brief fields for display, but it does not redact secrets that
-  the person typed into a prompt or that an agent printed as assistant text.
+- **No secret redaction in agent briefs or prompt details.** Transcript text is
+  untrusted agent output and user prompts that can hold secrets the person
+  typed. Horizon bounds and sanitizes brief fields and prompt detail fields for
+  display, but it does not redact secrets in user prompts, assistant text,
+  command lines, or question text.
+- **Repository contents are outside `prompt_harmless`.** A build or test tool
+  still reads its own configuration files and code from the repository, such as
+  `.rsp`, `conftest.py`, `pytest.ini`, or `Cargo.toml`. The `prompt_harmless`
+  flag does not cover repository contents.

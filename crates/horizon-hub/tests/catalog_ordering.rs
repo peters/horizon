@@ -385,6 +385,86 @@ fn hub_relays_panel_summary_brief_fields() {
 }
 
 #[test]
+fn hub_relays_panel_summary_prompt_detail_fields() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_hub(&fast_hub_config(tmp.path().join("hub.sqlite"))).expect("start hub");
+    let (tok_node, tok_view) = hub
+        .with_store(|s| {
+            let now = unix_now_ms();
+            Ok::<_, horizon_hub::HubError>((
+                s.issue_device("dev-home", "Home", DeviceRole::Full, "rig-home", now)?
+                    .bearer_token,
+                s.issue_device("dev-away", "Away", DeviceRole::ViewAndApprove, "", now)?
+                    .bearer_token,
+            ))
+        })
+        .expect("issue");
+    let mut ws_node = connect_peer(hub.local_addr(), &tok_node, "dev-home", DeviceRole::Full, "rig-home");
+    let mut ws_view = connect_peer(hub.local_addr(), &tok_view, "dev-away", DeviceRole::ViewAndApprove, "");
+
+    let mut panel = mk_panel("p-claude", "ws-1", "Claude", 0, [0.0, 0.0], [640.0, 400.0]);
+    panel.kind = PanelKind::Claude as i32;
+    panel.active_prompt_id = "prompt:p-claude:1".into();
+    panel.active_prompt_label = "Approve agent action?".into();
+    panel.prompt_detail = "cargo test -p horizon-core".into();
+    panel.prompt_tool = "Bash".into();
+    panel.prompt_harmless = true;
+
+    send_payload(
+        &mut ws_node,
+        EnvelopePayload::NodePublish(NodePublish {
+            node_id: "rig-home".into(),
+            catalog_rev: 1,
+            workspaces: vec![mk_ws("ws-1", "Work", 0, [0.0, 0.0])],
+            panels: vec![panel.clone()],
+            ..NodePublish::default()
+        }),
+    );
+
+    let board = recv_board_summary(&mut ws_view, |b| {
+        b.panels
+            .iter()
+            .any(|p| p.panel_id == "p-claude" && !p.prompt_detail.is_empty())
+    });
+    let relayed = board
+        .panels
+        .iter()
+        .find(|p| p.panel_id == "p-claude")
+        .expect("relayed panel");
+    assert_eq!(relayed.prompt_detail, "cargo test -p horizon-core");
+    assert_eq!(relayed.prompt_tool, "Bash");
+    assert!(relayed.prompt_harmless);
+
+    // Clearing active_prompt_id on the next publish clears the relayed prompt detail fields.
+    panel.active_prompt_id.clear();
+    panel.active_prompt_label.clear();
+    send_payload(
+        &mut ws_node,
+        EnvelopePayload::NodePublish(NodePublish {
+            node_id: "rig-home".into(),
+            catalog_rev: 2,
+            workspaces: vec![mk_ws("ws-1", "Work", 0, [0.0, 0.0])],
+            panels: vec![panel],
+            ..NodePublish::default()
+        }),
+    );
+
+    let cleared_board = recv_board_summary(&mut ws_view, |b| {
+        b.panels
+            .iter()
+            .any(|p| p.panel_id == "p-claude" && p.active_prompt_id.is_empty())
+    });
+    let cleared = cleared_board
+        .panels
+        .iter()
+        .find(|p| p.panel_id == "p-claude")
+        .expect("cleared panel");
+    assert_eq!(cleared.prompt_detail, "");
+    assert_eq!(cleared.prompt_tool, "");
+    assert!(!cleared.prompt_harmless);
+}
+
+#[test]
 fn hub_relays_the_pending_restart_of_a_node_and_clears_it_on_a_new_session_or_publish() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let hub = start_hub(&fast_hub_config(tmp.path().join("hub.sqlite"))).expect("start hub");

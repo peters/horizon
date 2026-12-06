@@ -256,6 +256,9 @@ message PanelSummary {
   string brief_goal = 29;
   string brief_now = 30;
   string brief_result = 31;
+  string prompt_detail = 32;
+  string prompt_tool = 33;
+  bool prompt_harmless = 34;
 }
 
 // Compact summary of a live tmux session watched on a registered machine.
