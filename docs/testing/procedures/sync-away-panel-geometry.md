@@ -14,12 +14,12 @@ owner: peters
 
 This procedure proves that a person on an away device can drag and resize a
 home panel, that the home keeps the new layout, and that a headless home gives
-the terminal the rows and columns of the new panel size (`SYNC-71`,
-`SYNC-72`).
+the terminal the rows and columns of the new panel size (`SYNC-74`,
+`SYNC-75`).
 
 ## 2. Applicability
 
-- Candidate: a Horizon build that has `SYNC-71` and `SYNC-72`.
+- Candidate: a Horizon build that has `SYNC-74` and `SYNC-75`.
 - Platforms: Linux. Do GEOM-03 on macOS as the away device when the change
   touches screen scaling.
 - This procedure does not test: **Fit to this device** (see

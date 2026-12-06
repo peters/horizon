@@ -373,9 +373,9 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   size only). A headless home fits the terminal grid to that size, but it bounds
   the grid to the Sync screen limits of 500 rows and 1000 columns
   (`bounded_terminal_grid`), so a large size cannot make a large PTY
-  (`SYNC-72`); an away device sends a mirror panel's size or position only on
+  (`SYNC-75`); an away device sends a mirror panel's size or position only on
   pointer release and holds its local layout against board summaries for at
-  most 3 seconds after the release (`SYNC-71`); home-side
+  most 3 seconds after the release (`SYNC-74`); home-side
   `CreatePanel` matches a home preset only by exact `(name, kind)`, clears
   preset `args` when a different custom `command` is supplied, and returns
   `TargetMissing` for unmatched `Ssh` presets without borrowing another
