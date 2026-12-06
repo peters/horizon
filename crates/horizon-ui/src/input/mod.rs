@@ -535,16 +535,8 @@ mod tests {
                 true,
                 b"\x1b[27u",
             ),
-            (
-                "Enter",
-                id(Key::Enter, None),
-                Modifiers::NONE,
-                none,
-                dis,
-                true,
-                b"\x1b[13u",
-            ),
-            ("Tab", id(Key::Tab, None), Modifiers::NONE, none, dis, true, b"\x1b[9u"),
+            ("Enter", id(Key::Enter, None), Modifiers::NONE, none, dis, true, b"\r"),
+            ("Tab", id(Key::Tab, None), Modifiers::NONE, none, dis, true, b"\t"),
             (
                 "Shift+Tab",
                 id(Key::Tab, None),
@@ -561,7 +553,7 @@ mod tests {
                 none,
                 dis,
                 true,
-                b"\x1b[127u",
+                b"\x7f",
             ),
             (
                 "Ctrl+C",
@@ -609,6 +601,135 @@ mod tests {
                 b"\x1b[97;256u",
             ),
         ]);
+    }
+
+    #[test]
+    fn kitty_enter_tab_and_backspace_keep_legacy_bytes_until_all_keys_are_reported() {
+        let dis = TermMode::DISAMBIGUATE_ESC_CODES;
+        let events = dis | TermMode::REPORT_EVENT_TYPES;
+        let none = super::ExtraModifiers::default();
+        let locks = super::ExtraModifiers {
+            caps_lock: true,
+            num_lock: true,
+            ..none
+        };
+        let sup = super::ExtraModifiers {
+            super_key: true,
+            ..none
+        };
+        let id = |key| super::KeyIdentity::new(key, Some(key), None);
+
+        assert_kitty_conformance(&[
+            (
+                "Enter with lock keys",
+                id(Key::Enter),
+                Modifiers::NONE,
+                locks,
+                dis,
+                true,
+                b"\r",
+            ),
+            (
+                "Enter with event types",
+                id(Key::Enter),
+                Modifiers::NONE,
+                none,
+                events,
+                true,
+                b"\r",
+            ),
+            (
+                "Ctrl+Enter",
+                id(Key::Enter),
+                Modifiers::CTRL,
+                none,
+                dis,
+                true,
+                b"\x1b[13;5u",
+            ),
+            (
+                "Shift+Enter",
+                id(Key::Enter),
+                Modifiers::SHIFT,
+                none,
+                dis,
+                true,
+                b"\x1b[13;2u",
+            ),
+            (
+                "Alt+Backspace",
+                id(Key::Backspace),
+                Modifiers::ALT,
+                none,
+                dis,
+                true,
+                b"\x1b[127;3u",
+            ),
+            ("Super+Tab", id(Key::Tab), Modifiers::NONE, sup, dis, true, b"\x1b[9;9u"),
+        ]);
+    }
+
+    #[test]
+    fn kitty_report_all_keys_sends_enter_tab_and_backspace_as_csi_u() {
+        let all = TermMode::DISAMBIGUATE_ESC_CODES | TermMode::REPORT_ALL_KEYS_AS_ESC;
+        let none = super::ExtraModifiers::default();
+        let id = |key| super::KeyIdentity::new(key, Some(key), None);
+
+        assert_kitty_conformance(&[
+            (
+                "Enter, all keys",
+                id(Key::Enter),
+                Modifiers::NONE,
+                none,
+                all,
+                true,
+                b"\x1b[13u",
+            ),
+            (
+                "Tab, all keys",
+                id(Key::Tab),
+                Modifiers::NONE,
+                none,
+                all,
+                true,
+                b"\x1b[9u",
+            ),
+            (
+                "Backspace, all keys",
+                id(Key::Backspace),
+                Modifiers::NONE,
+                none,
+                all,
+                true,
+                b"\x1b[127u",
+            ),
+            (
+                "Enter release, all keys",
+                id(Key::Enter),
+                Modifiers::NONE,
+                none,
+                all | TermMode::REPORT_EVENT_TYPES,
+                false,
+                b"\x1b[13;1:3u",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn kitty_reports_no_release_of_enter_tab_or_backspace_without_report_all_keys() {
+        let events = TermMode::DISAMBIGUATE_ESC_CODES | TermMode::REPORT_EVENT_TYPES;
+        for key in [Key::Enter, Key::Tab, Key::Backspace] {
+            for modifiers in [Modifiers::NONE, Modifiers::CTRL] {
+                let release = translate_key_event_with_physical(
+                    super::KeyIdentity::new(key, Some(key), None),
+                    super::KeyEventContext::new(false, false, modifiers, events),
+                );
+                assert!(
+                    release.is_none(),
+                    "{key:?} release with {modifiers:?} must not be reported"
+                );
+            }
+        }
     }
 
     #[test]

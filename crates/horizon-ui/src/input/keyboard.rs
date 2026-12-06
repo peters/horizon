@@ -103,7 +103,8 @@ pub fn translate_key_event_with_physical(
         })
         .or_else(|| printable_text(key_identity.key, context.modifiers));
     let control = control_modifier(context.modifiers);
-    let kitty = context.mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL);
+    let kitty = context.mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL)
+        && !keeps_legacy_kitty_bytes(key_identity.key, &context);
 
     if kitty {
         let bytes = build_sequence(SequenceRequest {
@@ -246,6 +247,22 @@ pub fn paste_bytes(text: &str, mode: TermMode, bracketed: bool) -> Vec<u8> {
     }
 
     text.as_bytes().to_vec()
+}
+
+/// The Kitty keyboard protocol keeps the legacy bytes of an unmodified Enter,
+/// Tab and Backspace press, and reports no release of these keys, unless the
+/// application asked for every key as an escape code. A shell prompt then
+/// still accepts `reset` after a program exits without restoring the mode.
+fn keeps_legacy_kitty_bytes(key: Key, context: &KeyEventContext) -> bool {
+    if !matches!(key, Key::Enter | Key::Tab | Key::Backspace) || context.mode.contains(TermMode::REPORT_ALL_KEYS_AS_ESC)
+    {
+        return false;
+    }
+    let modifiers = context.modifiers;
+    let extra = context.extra_modifiers;
+    let unmodified = !(modifiers.shift || modifiers.alt || modifiers.ctrl || modifiers.mac_cmd || modifiers.command)
+        && !(extra.super_key || extra.hyper || extra.meta);
+    !context.pressed || unmodified
 }
 
 pub(super) fn should_suppress_text_for_key(key: Key, modifiers: Modifiers, mode: TermMode) -> bool {
