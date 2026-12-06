@@ -1,6 +1,6 @@
 ---
 procedure: remote-machine-panels
-feature: Workspace machine placement, per-workspace remote folders, one-click remote tmux panels, the remote TERM fallback, and auto-reconnect
+feature: Workspace machine placement, per-workspace remote folders, one-click remote tmux panels, remote terminfo setup, and auto-reconnect
 platforms: [linux, macos]
 cost: none
 destructive: no
@@ -16,8 +16,8 @@ This procedure makes sure that `<home>/machines.json` registers remote machines
 and that the **Place** menu places workspaces on a machine. It also checks
 per-workspace remote folders across a restart, remote `tmux` panel launch
 without a local folder prompt, reconnect, and session cleanup. It also checks
-that a remote `tmux` panel opens on a host without the `alacritty` terminfo
-entry.
+that a remote `tmux` panel installs the `alacritty` terminfo entry on a host
+without it, and uses `xterm-256color` when the host cannot compile it.
 
 ## 2. Applicability
 
@@ -48,13 +48,14 @@ entry.
     terminfo folders to the private folder `/opt/local-terminfo/a/`.
   - The candidate starts with `TERMINFO=/opt/local-terminfo`, so its panels
     set `TERM=alacritty`.
-  - The `sshd` configuration has `Match User <gpu-box-user>` with
-    `SetEnv TERMINFO=/opt/local-terminfo`. Thus `gpu-box` has the entry.
-  - A second account `<bare-user>` has no `TERMINFO` and no `alacritty`
-    entry, like a stock host. `machines.json` names it as `bare-box`.
-
-  `SetEnv TERMINFO` alone does not hide the system entry, because ncurses
-  also reads the system folders.
+  - Three accounts on the loopback `sshd`, each with a `machines.json` entry:
+    - `with-entry`: the account has a copy of the entry in
+      `~/.terminfo/a/alacritty`.
+    - `no-entry`: the account has no `~/.terminfo` folder, like a stock host.
+    - `no-tic`: the account has no `~/.terminfo` folder, and the `sshd`
+      configuration has `Match User <no-tic-user>` with
+      `SetEnv PATH=<folder>`. That folder holds links to the programs in
+      `/usr/bin`, except `tic`.
 
 ## 5. Setup
 
@@ -239,7 +240,7 @@ entry.
    Result: Session `hz-...-1` still runs on `gpu-box` so a saved session can
    reattach on the next start.
 
-### 6.8 TERMINFO — Open a panel on a host without the `alacritty` entry
+### 6.8 TERMINFO — Remote hosts with and without the `alacritty` entry
 
 > **CAUTION:** TASK 6.8 CHANGES THE SYSTEM TERMINFO FOLDERS. DO THIS
 > TASK ONLY ON A DISPOSABLE MACHINE, NEVER ON A WORKSTATION.
@@ -247,44 +248,51 @@ entry.
 1. Run the command below on the isolated desktop:
 
    ```sh
-   ssh -t -p <port> -i <key> <bare-user>@127.0.0.1 'infocmp alacritty; tmux -V'
-   ```
-
-   Result: `infocmp` prints `no match in terminfo database` for `alacritty`,
-   and `tmux -V` prints the `tmux` version.
-
-2. Run the command below on the isolated desktop:
-
-   ```sh
-   TERM=alacritty ssh -t -p <port> -i <key> <bare-user>@127.0.0.1 'tmux -u new-session -A -s bare-check'
+   TERM=alacritty ssh -t -p <port> -i <key> <no-entry-user>@127.0.0.1 'tmux -u new-session -A -s bare-check'
    ```
 
    Result: `tmux` stops with `missing or unsuitable terminal: alacritty`. This
-   result shows that the host does not have the entry.
+   result shows that the account does not have the entry.
 
-3. Open the sidebar **MACHINES** section, right-click `bare-box`, and click
-   **Open tmux Shell**.
-
-   Result: An SSH panel opens on `bare-box` and shows the `Connected` badge.
-   The panel does not show `missing or unsuitable terminal`.
-
-4. Type the command below in the panel and press `Enter`:
+2. Open the sidebar **MACHINES** section, right-click `with-entry`, and click
+   **Open tmux Shell**. Type the command below in the panel and press `Enter`:
 
    ```sh
    tmux display-message -p '#{client_termname}'
    ```
 
-   Result: The panel prints `xterm-256color`.
+   Result: The panel opens and prints `alacritty`.
 
-5. Type the same command in the first panel on `gpu-box` and press `Enter`.
+3. Right-click `no-entry` and click **Open tmux Shell**. Type the same command
+   in the panel and press `Enter`.
 
-   Result: The panel prints `alacritty`. A host with the entry keeps
-   `TERM=alacritty`.
+   Result: The panel opens and prints `alacritty`. The file
+   `~/.terminfo/a/alacritty` of `<no-entry-user>` exists.
 
-6. Set the login shell of `<bare-user>` to `bash`, `zsh`, `dash`, `fish` and
-   `tcsh` in turn (`usermod -s`). Do step 3 again for each shell.
+4. Write down the modification time of `~/.terminfo/a/alacritty` of
+   `<no-entry-user>`. Open a second panel on `no-entry`.
 
-   Result: The panel opens for each login shell.
+   Result: The second panel prints `alacritty` for the same command. The
+   modification time does not change, so Horizon did not install the entry
+   again.
+
+5. Right-click `no-tic` and click **Open tmux Shell**. Type the same command in
+   the panel and press `Enter`.
+
+   Result: The panel opens and prints `xterm-256color`. `<no-tic-user>` has no
+   `~/.terminfo` folder.
+
+6. Remove `~/.terminfo` of `<no-entry-user>`. Set its login shell to `bash`,
+   `zsh`, `dash`, `fish` and `tcsh` in turn (`usermod -s`). Do step 3 again for
+   each shell, and remove `~/.terminfo` after each shell.
+
+   Result: For each login shell, the panel opens and prints `alacritty`.
+
+7. Run `find ~ -newer ~/.ssh/authorized_keys` for each account.
+
+   Result: Apart from the files of the login shell itself (for example the
+   `fish` configuration), only `~/.terminfo` is new. Horizon did not use
+   `sudo`.
 
 ## 7. Pass criteria
 
@@ -302,8 +310,9 @@ entry.
   session.
 - 6.7 removes the `tmux` session of an explicitly closed panel and keeps the
   `tmux` session of an open panel when Horizon exits.
-- 6.8 opens a `tmux` panel on `bare-box` with `xterm-256color` and keeps
-  `alacritty` on `gpu-box`.
+- 6.8 keeps `alacritty` on `with-entry`, installs the entry once and uses
+  `alacritty` on `no-entry` for each login shell, and uses `xterm-256color` on
+  `no-tic`.
 
 ## 8. Cleanup
 

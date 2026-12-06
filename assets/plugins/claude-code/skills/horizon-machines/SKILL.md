@@ -94,11 +94,14 @@ that host without a local folder prompt.
   POSIX path starting with `/`, `1..=512` characters, and zero control
   characters or NUL bytes (`validate_remote_folder`), single-quoted via
   `posix_quote` before `tmux new-session -c`.
-- **Terminal type fallback:** Horizon starts each remote `tmux` panel through
-  `sh -c`. It keeps the forwarded `TERM=alacritty` when the remote host has
-  that terminfo entry and uses `TERM=xterm-256color` when it does not. Thus
-  the panel also opens on a host without the `alacritty` entry. Do not install
-  terminfo on the remote host for Horizon.
+- **Terminal type setup:** Horizon starts each remote `tmux` panel through a
+  `sh -c` launcher that keeps the forwarded `TERM=alacritty`. When the remote
+  host does not have the `alacritty` terminfo entry, the launcher compiles the
+  entry that Horizon bundles with `tic -x` into the remote user's
+  `~/.terminfo` (no `sudo`, nothing outside `~/.terminfo`). Later panels on that
+  account find the entry and skip this step. When the remote host has no `tic`
+  or `tic` fails, that panel uses `TERM=xterm-256color`, so it always starts.
+  Do not install terminfo on the remote host by hand for Horizon.
 - **Lifecycle across placement changes:** Re-placing a workspace onto the same
   machine (from **Place**, **Remote Hosts**, the sidebar **Machines** menu, or
   `machine` `open` with `place_workspace: true`) preserves its **Remote folder**
