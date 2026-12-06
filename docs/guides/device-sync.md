@@ -173,6 +173,9 @@ depend on the screen resolution of the device.
   a mirror workspace. The home stops the terminal or agent session, and the
   panel goes away on the home and on every device. The home and the devices
   thus keep the same panels.
+- When the home is offline, the close button on a **Full access** device hides
+  the mirror panel on this device only. It shows under **Dismissed mirrors**,
+  and the panel continues to run on the home.
 - On a **View & approve** device, the close button hides the mirror panel on
   this device only. To show a dismissed mirror panel again, open **Device
   Sync** and click **Reopen all** in the row **Dismissed mirrors**. To show one

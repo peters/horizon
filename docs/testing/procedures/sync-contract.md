@@ -654,6 +654,14 @@ Use the away candidate with the **Full access** role (`--blank`).
    Result: The mirror that the older build hid shows again, and **Device
    Sync** shows no row **Dismissed mirrors**.
 
+5. Stop the home candidate. Wait until the away candidate shows the home as
+   offline. On the away candidate, click the close control in the title bar
+   of a mirror.
+
+   Result: The mirror goes away on the away candidate, and **Device Sync**
+   shows it under **Dismissed mirrors**. Start the home candidate again. The
+   panel still runs on the home.
+
 ## 7. Pass criteria
 
 - Each task gives its result on the recorded candidate.

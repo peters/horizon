@@ -382,7 +382,10 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   preset's `args` or `ssh_connection`; on a
   `DeviceRole::Full` device every user close of a mirror panel, the `×`
   included, goes through `close_mirror_panel_on_home_instead` and sends
-  `ClosePanel` to the home without a local dismiss (`SYNC-78`); a view-only
+  `ClosePanel` to the home without a local dismiss (`SYNC-78`) when the
+  subscriber is online, the last summary shows the home online and the close
+  is queued; otherwise the close falls back to a local dismiss, so an offline
+  mirror can still be closed; a view-only
   device still dismisses locally, and **Close on home** / **Close Workspace on
   Home** are shown only on `DeviceRole::Full` devices), and local
   or hub input rejections (`Expired`, `PromptStale`, `RoleDenied`,

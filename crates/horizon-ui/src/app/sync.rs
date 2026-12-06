@@ -141,6 +141,16 @@ impl SyncController {
             .find_map(|(key, &(pid, _, _))| (pid == panel_id).then(|| key.clone()))
     }
 
+    /// Whether this device is connected and the last board summary shows the
+    /// home `node_id` online, so a board action can reach it now.
+    pub(in crate::app) fn home_node_reachable(&self, node_id: &str) -> bool {
+        self.pub_sub.1.as_ref().is_some_and(SyncSubscriber::is_online)
+            && self
+                .cached_summary
+                .as_ref()
+                .is_some_and(|summary| summary.nodes.iter().any(|node| node.node_id == node_id && node.online))
+    }
+
     pub(in crate::app) fn is_mirror_workspace(&self, ws_id: WorkspaceId) -> bool {
         self.ws_map.values().any(|&id| id == ws_id)
     }

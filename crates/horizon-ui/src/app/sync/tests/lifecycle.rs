@@ -236,16 +236,22 @@ fn dismissed_mirrors_persist_across_restart_and_reopen_from_ui() {
 }
 
 #[test]
-fn sidebar_close_of_a_mirror_on_a_full_device_closes_it_on_the_home() {
+fn sidebar_close_of_a_mirror_on_a_full_device_without_its_home_hides_it_here() {
+    // The stub subscriber never connects, so the home cannot get a close now.
     let (app, tmp) = click_sidebar_close_on_mirror(SyncDeviceRole::Full);
 
-    assert_eq!(app.board.panels.len(), 2, "SYNC-78: the home closes the panel");
-    assert!(app.sync.dismissed.is_empty(), "SYNC-78: a full device hides nothing");
+    assert_eq!(
+        app.board.panels.len(),
+        1,
+        "SYNC-33: the close works while the home is away"
+    );
+    assert!(app.sync.dismissed.contains(&("rig-home".into(), "p-ticker".into())));
     let sub = app.sync.pub_sub.1.as_ref().expect("sub");
-    assert!(sub.dismissed_panels().is_empty());
-    let records = sub.input_records();
-    assert_eq!(records.len(), 1, "SYNC-78: one close goes to the home");
-    assert_eq!(records[0].target_node_id, "rig-home");
+    assert_eq!(sub.dismissed_panels(), vec![("rig-home".into(), "p-ticker".into())]);
+    assert!(
+        sub.input_records().is_empty(),
+        "SYNC-78: no close waits for an offline home"
+    );
     drop(tmp);
 }
 
