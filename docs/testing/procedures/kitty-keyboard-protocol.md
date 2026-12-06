@@ -12,7 +12,7 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure proves that Horizon encodes Kitty keyboard protocol sequences correctly for functional keys, modifier bits, macOS Command and Linux Super chords, keypad keys, and remapped functional keys, and that a panel stays alive after 8200 keyboard mode pushes.
+This procedure proves that Horizon encodes Kitty keyboard protocol sequences correctly for functional keys, the legacy bytes of unmodified Enter, Tab and Backspace, modifier bits, macOS Command and Linux Super chords, keypad keys, and remapped functional keys, and that a panel stays alive after 8200 keyboard mode pushes.
 
 ## 2. Applicability
 
@@ -57,7 +57,38 @@ This procedure proves that Horizon encodes Kitty keyboard protocol sequences cor
 
    Result: The hex dump shows `1b 5b 32 37 75` (`\x1b[27u`), `1b 5b 39 39 3b 35 75` (`\x1b[99;5u`), `1b 5b 39 37 3b 39 75` (`\x1b[97;9u`), and `1b 5b 35 37 33 39 39 75` (`\x1b[57399u`).
 
-### 5.3 KKP-3 — Verify conformance table and agent defaults
+### 5.3 KKP-4 — Verify that Enter, Tab and Backspace keep their legacy bytes
+
+1. Inside the Shell panel, enable Kitty keyboard disambiguation and read 3 raw bytes:
+
+   ```bash
+   printf '\033[>1u'; stty raw -echo; head -c 3 | od -An -tx1; stty sane; printf '\033[<u\n'
+   ```
+
+   Result: The terminal waits for raw key input.
+
+2. Push `Enter`, `Tab` and `Backspace`.
+
+   Result: The hex dump shows `0d 09 7f`. These keys do not send `CSI u`
+   without a modifier.
+
+3. Enable disambiguation and the report of all keys, then read 15 raw bytes:
+
+   ```bash
+   printf '\033[>9u'; stty raw -echo; head -c 15 | od -An -tx1; stty sane; printf '\033[<u\n'
+   ```
+
+4. Push `Enter`, `Tab` and `Backspace`.
+
+   Result: The hex dump shows `1b 5b 31 33 75 1b 5b 39 75 1b 5b 31 32 37 75`
+   (`\x1b[13u`, `\x1b[9u`, `\x1b[127u`).
+
+5. Do step 1 again with `head -c 14`. Push `Ctrl+Enter` and `Shift+Enter`.
+
+   Result: The hex dump shows `1b 5b 31 33 3b 35 75 1b 5b 31 33 3b 32 75`
+   (`\x1b[13;5u`, `\x1b[13;2u`).
+
+### 5.4 KKP-3 — Verify conformance table and agent defaults
 
 1. Run the encoder conformance tests and agent capability tests:
 
@@ -66,11 +97,11 @@ This procedure proves that Horizon encodes Kitty keyboard protocol sequences cor
    cargo test -p horizon-core --lib agents::tests
    ```
 
-   Result: `kitty_keyboard_protocol_conformance_table`, `standalone_media_and_modifier_functional_keys_follow_kitty_mode_rules`, and `all_builtin_agents_enable_kitty_keyboard_protocol` pass.
+   Result: `kitty_keyboard_protocol_conformance_table`, `kitty_enter_tab_and_backspace_keep_legacy_bytes_until_all_keys_are_reported`, `kitty_report_all_keys_sends_enter_tab_and_backspace_as_csi_u`, `kitty_reports_no_release_of_enter_tab_or_backspace_without_report_all_keys`, `standalone_media_and_modifier_functional_keys_follow_kitty_mode_rules`, and `all_builtin_agents_enable_kitty_keyboard_protocol` pass.
 
 ## 6. Pass criteria
 
-- All tasks 5.1, 5.2, and 5.3 produce the stated results with zero failures.
+- All tasks 5.1, 5.2, 5.3 and 5.4 produce the stated results with zero failures.
 
 ## 7. Cleanup
 
