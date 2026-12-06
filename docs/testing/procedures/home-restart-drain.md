@@ -1,6 +1,6 @@
 ---
 procedure: home-restart-drain
-feature: Planned restart of a Horizon home with a drain (SYNC-72, SYNC-76, SYNC-81)
+feature: Planned restart of a Horizon home with a drain (SYNC-72, SYNC-76, SYNC-77, SYNC-81)
 platforms: [linux, macos]
 cost: rents compute
 destructive: no
@@ -21,7 +21,9 @@ Prove these results:
 3. A real Claude Code agent in a panel of the home gets the notice text one
    time, at its next tool call or prompt.
 4. A working agent holds the restart until the deadline.
-5. An away device shows the pending restart of its home, and clears it after
+5. After the restart, the home wakes each agent that worked during the drain
+   and whose program ran on in its holder.
+6. An away device shows the pending restart of its home, and clears it after
    a cancel and after the restart.
 
 ## 2. Applicability
@@ -216,7 +218,78 @@ Prove these results:
    About 30 seconds after the request, the home restarts while the agent still
    works, and the status prints `No restart is pending.`
 
-### 6.5 DRAIN-07 — An away device shows the pending restart
+### 6.5 DRAIN-05 — The home wakes a kept agent after the restart
+
+1. Write a configuration file with the setting that keeps agent programs
+   through a restart, and one agent panel. Use `claude` with a small model, or
+   `codex`:
+
+   ```bash
+   cat > /var/tmp/hz-drain/horizon.yaml <<'EOF'
+   {"version": 11,
+    "features": {"keep_agents_through_restart": true},
+    "workspaces": [{"name": "Kept",
+      "terminals": [{"name": "Kept Agent", "kind": "codex"}]}]}
+   EOF
+   ```
+
+2. Start the home with that file, and find the holder of the agent:
+
+   ```bash
+   horizon --config /var/tmp/hz-drain/horizon.yaml home --no-service --port 0 &
+   pgrep -u "$(id -u)" -f -- '--panel-holder'
+   ```
+
+   Result: One holder process runs. Write down its process ID.
+
+3. In the agent panel, ask for a task that runs about five short shell
+   commands with a pause of 10 seconds between them.
+
+4. While the agent works, ask for a restart:
+
+   ```bash
+   horizon home restart --drain 3m --reason "wake test"
+   ```
+
+   Result: A Claude Code agent gets the notice and ends its step. A Codex
+   agent ends its task. Five seconds after the turn ends, the home restarts.
+
+5. Look at the agent panel from an away device, or read the transcript of the
+   session.
+
+   Result: Some seconds after the start, the panel shows the prompt `Horizon
+   restarted. Continue the task that you worked on before the restart notice.`
+   one time, and the agent starts a new turn. The holder has the same process
+   ID as in step 2.
+
+6. In the agent panel, ask for a task that runs `sleep 120` in one shell
+   command. While it works, ask for a restart with a short drain:
+
+   ```bash
+   horizon home restart --drain 30s --reason "kept working"
+   ```
+
+   Result: The home restarts at the deadline while the agent works. The agent
+   continues its command, and the panel does not get the wake prompt.
+
+7. Ask for a restart again while no agent works:
+
+   ```bash
+   horizon home restart --drain 1m
+   ```
+
+   Result: The home restarts after about 5 seconds, and the panel does not get
+   the wake prompt.
+
+8. Stop the home with `horizon home stop`. Then stop the holder with the
+   process ID of step 2. Do not stop other holders: they can belong to another
+   Horizon of the same user.
+
+   ```bash
+   kill <holder process ID>
+   ```
+
+### 6.6 DRAIN-07 — An away device shows the pending restart
 
 Do this task on [the isolated desktop fixture](../../../scripts/device-smoke/README.md#isolated-desktop-fixture).
 Use generic names only, because this task gives the PR GIF.
@@ -268,12 +341,13 @@ Use generic names only, because this task gives the PR GIF.
 
 - DRAIN-01, DRAIN-02 and DRAIN-04 give the results above for `SYNC-72`.
 - DRAIN-03 gives the results above for `SYNC-76`.
+- DRAIN-05 gives the results above for `SYNC-77`.
 - DRAIN-07 gives the results above for `SYNC-81`.
-- The automated tests of `SYNC-72` and `SYNC-76` pass:
+- The automated tests of `SYNC-72`, `SYNC-76` and `SYNC-77` pass:
 
   ```bash
   cargo nextest run -p horizon-core restart_drain
-  cargo nextest run -p horizon-ui -- restart_drain home_cli agent_work_hook pending_restart
+  cargo nextest run -p horizon-ui -- restart_drain restart_wake home_cli agent_work_hook pending_restart
   cargo nextest run -p horizon-sync-protocol -p horizon-hub -- pending_restart
   cargo test --locked -p horizon-ui --test home_cli
   ```

@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-core/src/restart_drain.rs,crates/horizon-core/src/restart_drain/**,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/app/restart_drain.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs"
+applyTo: "crates/horizon-core/src/agent_work/**,crates/horizon-core/src/attention.rs,crates/horizon-core/src/attention/**,crates/horizon-core/src/panel/lifecycle.rs,crates/horizon-core/src/board.rs,crates/horizon-core/src/board/shutdown.rs,crates/horizon-core/src/terminal/lifecycle.rs,crates/horizon-core/src/runtime_state/binding_bootstrap.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-core/src/restart_drain.rs,crates/horizon-core/src/restart_drain/**,crates/horizon-ui/src/agent_work_hook.rs,crates/horizon-ui/src/app/restart_drain.rs,crates/horizon-ui/src/app/restart_wake.rs,crates/horizon-ui/src/plugin_install/work_hooks.rs,crates/horizon-ui/src/app/attention.rs,crates/horizon-ui/src/app/attention/**,crates/horizon-ui/src/app/lifecycle.rs,crates/horizon-ui/src/app/lifecycle/shutdown.rs,crates/horizon-ui/src/app/session.rs,crates/horizon-ui/src/app/session_manager.rs,crates/horizon-ui/src/app/sidebar/list.rs,crates/horizon-ui/src/app/sidebar/rows.rs,crates/horizon-ui/src/app/sidebar/panel_rows.rs"
 ---
 
 # Trust boundary of the agent work ledger and of the attention state
@@ -154,6 +154,21 @@ untrusted input.
   work ledger or the health markers. The windowless loop reads only the
   attention states in memory to count its working agent panels
   (`crates/horizon-ui/src/app/restart_drain.rs`).
+- **The wake after a planned restart types only a fixed prompt.** Before the
+  restart, `horizon home run` writes the IDs of the agent panels that worked
+  during the drain to `<horizon_root>/restart-drain/wake.json` with
+  `NoticeStore::write_wake`. The next start takes the list one time with
+  `NoticeStore::take_wake`, with the file rules of the notice, and refuses a
+  list that has an invalid panel ID, more than `MAX_WAKE_PANELS` (`256`)
+  panels, or an age of more than `WAKE_MAX_AGE` (30 minutes).
+  `HorizonApp::poll_restart_wake` (`crates/horizon-ui/src/app/restart_wake.rs`)
+  types the fixed `WAKE_PROMPT` and Enter only into a local agent panel of the
+  list that attached again to the program that its holder kept through the
+  restart (`Terminal::kept_through_restart`), whose program runs, whose
+  attention state is `Idle` or `Done`, and whose hook or title state answered,
+  or after 15 seconds for other agent kinds. A kept panel that works gets no
+  prompt, and a program that Horizon started again gets no typed prompt. The
+  home gives up after 180 seconds.
 - **No UI-thread file I/O.** `AttentionWorker` in
   `crates/horizon-ui/src/app/attention.rs` runs `poll_watched_agent_panels` at
   most every `500` ms, runs pre-restart session checks, and runs

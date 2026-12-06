@@ -377,7 +377,7 @@ fn attach_restored_holder(
     let rows = request.rows;
     let cols = request.cols;
     let spawn_options = build_spawn_options(request, program, Vec::new(), Vec::new(), env);
-    spawn_prepared_terminal(
+    let mut start = spawn_prepared_terminal(
         id,
         kind,
         rows,
@@ -388,7 +388,13 @@ fn attach_restored_holder(
         session_binding,
         (None, crate::agent_work::WorkContinuation::default()),
         cancelled,
-    )
+    );
+    if start.error.is_none()
+        && let Some(terminal) = start.terminal.as_mut()
+    {
+        terminal.mark_kept_through_restart();
+    }
+    start
 }
 
 fn disconnected_ssh_snapshot_start(
