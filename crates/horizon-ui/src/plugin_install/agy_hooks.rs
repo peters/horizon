@@ -10,18 +10,17 @@
 //! this user exits while no holder keeps its panels.
 
 use std::ffi::OsStr;
-use std::fs::{File, TryLockError};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::Value;
 
 use super::config_file::ConfigFile;
-use super::{agy_mcp, json_member, open_lock_file, user_skills};
+use super::hook_lease::HookLease;
+use super::{agy_mcp, json_member};
 
 const HOOKS_FILE: &str = "hooks.json";
 const HOOK_SET: &str = "horizon";
-const LEASES_DIR: &str = ".horizon-leases";
 const LIVE_DIR: &str = "agy-hooks";
 const HOOK_TIMEOUT_SECONDS: u64 = 10;
 
@@ -30,76 +29,19 @@ const HOOK_TIMEOUT_SECONDS: u64 = 10;
 const HOOK_COMMAND: &str = "[ \"${HORIZON_WORK_KIND:-}\" = agy ] && [ -x \"${HORIZON_WORK_EXECUTABLE:-}\" ] && exec \"$HORIZON_WORK_EXECUTABLE\" --agent-work-hook; cat >/dev/null; echo '{}'";
 
 /// This Horizon's claim on the `horizon` hook set.
-pub(super) struct AgyHooksLease {
-    config_dir: PathBuf,
-    live_path: PathBuf,
-    live_lock: Option<File>,
-}
+pub(super) struct AgyHooksLease(HookLease);
 
 /// Writes the `horizon` hook set and takes the lease of this Horizon on it.
 pub(super) fn bind(config_dir: &Path, host_id: &OsStr) -> io::Result<AgyHooksLease> {
     agy_mcp::ensure_real_directory(config_dir, "Agy configuration directory")?;
-    let leases_dir = config_dir.join(LEASES_DIR);
-    let live_dir = leases_dir.join(LIVE_DIR);
-    std::fs::create_dir_all(&live_dir)?;
-    let coord = user_skills::lock_coord(&leases_dir)?;
-    let mut name = host_id.to_os_string();
-    name.push(".live");
-    let live_path = live_dir.join(name);
-    let live_lock = open_lock_file(&live_path)?;
-    match live_lock.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => {
-            return Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "Agy hooks are already leased",
-            ));
-        }
-        Err(TryLockError::Error(error)) => return Err(error),
-    }
-    let lease = AgyHooksLease {
-        config_dir: config_dir.to_path_buf(),
-        live_path,
-        live_lock: Some(live_lock),
-    };
-    write(config_dir)?;
-    drop(coord);
-    Ok(lease)
+    HookLease::take(config_dir, LIVE_DIR, host_id, |root| write(root).map(drop)).map(AgyHooksLease)
 }
 
 impl AgyHooksLease {
     /// Gives up the lease. The last Horizon removes the hook set, unless a
     /// holder keeps agent programs of this Horizon running.
-    pub(super) fn release(mut self, kept_by_a_holder: bool) {
-        let leases_dir = self.config_dir.join(LEASES_DIR);
-        let coord = match user_skills::lock_coord(&leases_dir) {
-            Ok(coord) => coord,
-            Err(error) => {
-                tracing::warn!(path = %leases_dir.display(), %error, "failed to lock Agy hooks cleanup");
-                return;
-            }
-        };
-        drop(self.live_lock.take());
-        let _ = std::fs::remove_file(&self.live_path);
-        let live_dir = leases_dir.join(LIVE_DIR);
-        match user_skills::another_live_host(&live_dir, &self.live_path) {
-            Ok(false) if !kept_by_a_holder => {
-                if let Err(error) = remove(&self.config_dir) {
-                    tracing::warn!(%error, "Agy hooks left in place");
-                }
-            }
-            Ok(_) => {}
-            Err(error) => tracing::warn!(path = %live_dir.display(), %error, "failed to inspect Agy hooks leases"),
-        }
-        drop(coord);
-    }
-}
-
-impl Drop for AgyHooksLease {
-    fn drop(&mut self) {
-        if self.live_lock.take().is_some() {
-            let _ = std::fs::remove_file(&self.live_path);
-        }
+    pub(super) fn release(self, kept_by_a_holder: bool) {
+        self.0.release(kept_by_a_holder, |root| remove(root).map(drop));
     }
 }
 

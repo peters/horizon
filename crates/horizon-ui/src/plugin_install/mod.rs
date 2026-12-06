@@ -15,6 +15,7 @@ mod codex_hooks;
 mod codex_trust;
 mod config_file;
 mod grok_mcp;
+mod hook_lease;
 mod json_member;
 mod mcp_skills;
 mod user_skills;
@@ -312,8 +313,7 @@ pub(crate) struct AgentPluginHostLease {
     lock_file: Option<std::fs::File>,
     skill_roots: Vec<SkillRootLease>,
     agy_mcp_owner: Option<std::fs::File>,
-    codex_hooks: Option<codex_hooks::CodexHooksLease>,
-    agy_hooks: Option<agy_hooks::AgyHooksLease>,
+    agent_hooks: hook_lease::AgentHooks,
 }
 
 impl AgentPluginHostLease {
@@ -347,8 +347,7 @@ impl AgentPluginHostLease {
             lock_file: Some(lock_file),
             skill_roots: Vec::new(),
             agy_mcp_owner: None,
-            codex_hooks: None,
-            agy_hooks: None,
+            agent_hooks: hook_lease::AgentHooks::default(),
         })
     }
 
@@ -482,20 +481,7 @@ impl AgentPluginHostLease {
         };
         agy_mcp::bind_skills(&mut self.skill_roots, agy_root, &host_id, mcp_bound);
         if cfg!(unix) {
-            match agy_hooks::bind(agy_root, &host_id) {
-                Ok(hooks) => self.agy_hooks = Some(hooks),
-                Err(error) => tracing::warn!(%error, "Agy work hooks unavailable; preserving existing hooks"),
-            }
-        }
-    }
-
-    fn bind_codex_hooks(&mut self, codex_home: &Path) {
-        let Some(host_id) = self.host_dir.file_name() else {
-            return;
-        };
-        match codex_hooks::bind(codex_home, host_id) {
-            Ok(hooks) => self.codex_hooks = Some(hooks),
-            Err(error) => tracing::warn!(%error, "Codex work hooks unavailable; preserving existing hooks"),
+            self.agent_hooks.bind_agy(agy_root, &host_id);
         }
     }
 
@@ -513,12 +499,7 @@ impl Drop for AgentPluginHostLease {
         drop(self.agy_mcp_owner.take());
         release_skill_roots(&mut self.skill_roots);
         let held = held_by_a_holder(&self.lock_path);
-        if let Some(hooks) = self.codex_hooks.take() {
-            hooks.release(held);
-        }
-        if let Some(hooks) = self.agy_hooks.take() {
-            hooks.release(held);
-        }
+        self.agent_hooks.release(held);
         // A program of this Horizon that runs on in a holder reads this folder, so
         // the folder and its lease stay for the next Horizon of this home.
         if held {
@@ -653,8 +634,9 @@ fn install_agent_plugins_for(
     }
     if cfg!(unix)
         && let Some(root) = provider_home(homes.codex, homes.user, ".codex")
+        && let Some(host_id) = lease.host_dir.file_name()
     {
-        lease.bind_codex_hooks(&root);
+        lease.agent_hooks.bind_codex(&root, host_id);
     }
     sync_leased_user_skills(&lease, horizon_home, &claude_plugin_dir, homes, entry);
 
