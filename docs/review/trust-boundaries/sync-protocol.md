@@ -223,7 +223,12 @@ characters from `[A-Za-z0-9._:/-]`, must not start with `-` and must not hold
 `--`. An effort must have 1 to 24 characters from `[a-z0-9_-]` and must not
 start with `-`. Labels and descriptions go through `sanitize_label`. An empty
 label becomes the model ID, and a default level that the model does not offer
-becomes empty.
+becomes empty. The tags of a model and of a level are cut to
+`MAX_AGENT_BADGE_CHARS` (`48`) characters, and the note and the level
+description to `MAX_AGENT_NOTICE_CHARS` (`240`). A warning mark without a tag
+is cleared. `effort_options` keeps one entry for each level in `efforts`, in
+that order, and drops an entry for any other level; an empty level name becomes
+the level ID. These fields are display text only.
 
 ## Panel file transfer
 

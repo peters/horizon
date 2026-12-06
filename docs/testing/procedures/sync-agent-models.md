@@ -80,6 +80,27 @@ account.
 
    Result: after 10 seconds, the query of step 1 gives two rows, `3` and `4`.
 
+3. Write a model list for Claude Code in the private home folder, as Claude
+   Code writes it for its own picker:
+
+   ```sh
+   mkdir -p "$T/home/.claude/cache/model-catalog"
+   printf '%s' '{"catalog":{"config":{"models":[{"id":"claude-test-9-1","name":"Test 9.1","description":"Test model","section":"main","thinking":{"type":"effort","effort_options":[{"id":"low","name":"Low"},{"id":"medium","name":"Medium","badge":{"message":"Recommended","variant":"neutral"}}]},"runtime":{"default_effort":"medium"}},{"id":"claude-old-8","name":"Old 8","section":"overflow","badge":{"message":"Available until March 3","variant":"neutral"}}]}}}' \
+     > "$T/home/.claude/cache/model-catalog/test-cc.json"
+   ```
+
+   Result: the file is in `$T/home/.claude/cache/model-catalog`.
+
+4. Wait 70 seconds. Then read the Claude Code catalog row:
+
+   ```sh
+   sqlite3 "$T/home/.horizon/sync-home.sqlite" \
+     "SELECT hex(proto) LIKE '%' || hex('Test 9.1') || '%', hex(proto) LIKE '%' || hex('Available until March 3') || '%', hex(proto) LIKE '%' || hex('opus') || '%' FROM agent_models WHERE kind = 4"
+   ```
+
+   Result: `1|1|0`. The home publishes the names, the tag and the further
+   model from the file, without a restart, and no longer the fixed names.
+
 ### 6.2 MODEL-02 — An away device changes the model of a home agent
 
 > **CAUTION:** USE A NEW TEST PANEL FOR EACH AGENT. The home types Ctrl-U in the
@@ -126,7 +147,14 @@ account.
    accepts it, and the action completes with `Delivered`. The panel shows
    `Set model to …`, not `Kept model as …`.
 
-7. Run the automatic checks:
+7. From the away client, send `SetAgentModelAction` for the Claude Code panel
+   with a further model, with its full ID, for example `claude-opus-4-6`.
+
+   Result: the action completes with `Delivered`. The panel shows
+   `Set model to` and the name of that model from the catalog, for example
+   `Opus 4.6`.
+
+8. Run the automatic checks:
 
    ```sh
    cargo nextest run -p horizon-sync-protocol -p horizon-core -p horizon-ui -- agent_model model_switch
@@ -138,6 +166,7 @@ account.
 
 - MODEL-01 step 1 gives the three kinds.
 - MODEL-01 step 2 gives no row for a kind whose command is missing.
+- MODEL-01 step 4 gives `1|1|0`.
 - MODEL-02 gives `Delivered` with the new model on each agent, unchanged
   settings files, and `Refused` for the two refused actions.
 

@@ -269,6 +269,25 @@ message AgentModelOption {
   string description = 3;
   repeated string efforts = 4;
   string default_effort = 5;
+  // True when the agent lists the model under its further models, not in its main list.
+  bool more = 6;
+  // A short tag beside the label, for example the date until which the model stays available.
+  string badge = 7;
+  bool badge_warning = 8;
+  // A longer note about the model, for example why to choose another one.
+  string notice = 9;
+  // The names and tags of the levels in `efforts`. A level that is not in `efforts` is not valid.
+  repeated AgentEffortOption effort_options = 10;
+  // One sentence about the levels of this model.
+  string effort_description = 11;
+}
+
+// The name and the tag that the agent shows for one effort level.
+message AgentEffortOption {
+  string id = 1;
+  string label = 2;
+  string badge = 3;
+  bool badge_warning = 4;
 }
 
 // The models that one agent kind offers on the home `node_id`. The home reads the list from the agent's own command

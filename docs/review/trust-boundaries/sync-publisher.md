@@ -156,6 +156,24 @@ agents (`claude --version`, `codex debug models` and `agy models`) in
 untrusted text: an agent update can change its format, and the shell startup
 files of the person can write text before it.
 
+For Claude Code, the home first reads the model list that Claude Code keeps for
+its own model picker, in `cache/model-catalog/*-cc.json` under
+`CLAUDE_CONFIG_DIR` or `~/.claude`
+(`crates/horizon-core/src/sync/agent_models/claude_catalog.rs`). This file is
+also untrusted: Claude Code writes it from its service, and its format can
+change with an update.
+
+- **The file read is bounded and read-only.** The worker opens only the newest
+  regular file with that name ending, reads at most 1 MiB and never writes the
+  folder. It checks the change time of the file once a minute and reads the
+  file again only when it changed. A file that is missing, too large or does
+  not parse gives the fixed model names, as before.
+- **Entries that do not parse are dropped one by one.** A model without a valid
+  ID, a duplicate model, a level that fails `is_valid_agent_effort` and a
+  duplicate level are left out; the other models stay. Names, tags, notes and
+  level descriptions are display text only. The home types only the model ID
+  and the level, never this text.
+
 - **The commands are fixed.** The home builds each command from a constant. No
   peer, hub frame or catalog value goes into a command line. The command runs
   through the interactive shell of the person, as an agent panel does, so it
@@ -171,7 +189,8 @@ files of the person can write text before it.
   `is_valid_agent_effort`, so an ID cannot start with `-` or hold a space or a
   control character. The publisher sets `node_id` on each catalog.
 - **Not guaranteed:** that a published model works for the account of the
-  person. The catalog is what the agent command printed.
+  person. The catalog is what the agent command printed or what Claude Code
+  wrote in its cache.
 
 ## What the guarantees do not cover
 
