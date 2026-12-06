@@ -230,6 +230,11 @@ is cleared. `effort_options` keeps one entry for each level in `efforts`, in
 that order, and drops an entry for any other level; an empty level name becomes
 the level ID. These fields are display text only.
 
+`PanelSummary.agent_model` and `agent_effort` name the model and the level of
+the last request of an agent panel. `sanitize_panel_summary` clears a model ID
+that fails the model ID rule above, and clears the level when it fails the
+effort rule or when the model ID is empty. These fields are display text only.
+
 ## Panel file transfer
 
 The capability `panel-file-transfer-v1` adds an upload chunk, its reply and a panel folder preview request. Each message identifies one node, panel and request. The decoder bounds each chunk at 256 KiB. The home verifies the total length, the sequence and the media signature. A successful final upload reply carries the saved path. Error replies carry an outcome and an empty path.

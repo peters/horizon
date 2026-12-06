@@ -8,6 +8,7 @@ use git2::{Repository, RepositoryState, StatusOptions};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::model_in_use::{AgentModelInUse, line_may_name_model, model_record};
 use crate::util::truncate_chars;
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -17,17 +18,21 @@ pub const MAX_PULL_REQUEST_NUMBER: u64 = 999_999_999;
 /// Unresolved branch and pull-request metadata from one structured source
 /// (`TurnLedger` or an agent session store), keeping the branch on which a pull
 /// request was recorded so branch switches do not show stale pull requests.
+/// A transcript also gives the model of the agent's last request.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RawSessionGitFacts {
     pub branch: Option<String>,
     pub pull_request: Option<(u64, Option<String>)>,
+    pub model_in_use: Option<AgentModelInUse>,
 }
 
-/// Sanitized Git branch and pull-request label (`PR #<n>`) for a thread row.
+/// Sanitized Git branch and pull-request label (`PR #<n>`) for a thread row,
+/// and the model of the agent's last request when its transcript names one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadGitFacts {
     pub branch: Option<String>,
     pub pull_request: Option<String>,
+    pub model_in_use: Option<AgentModelInUse>,
 }
 
 /// Cleans a Git branch name into a single-line display token without control
@@ -156,7 +161,11 @@ pub fn resolve_thread_git_facts(
         .and_then(accept_pr)
         .or_else(|| session.pull_request.as_ref().and_then(accept_pr))
         .and_then(format_pull_request);
-    ThreadGitFacts { branch, pull_request }
+    ThreadGitFacts {
+        branch,
+        pull_request,
+        model_in_use: session.model_in_use.clone(),
+    }
 }
 
 pub const MAX_JSONL_LINE_BYTES: usize = 64 * 1024;
@@ -294,10 +303,25 @@ fn scan_jsonl_from_offset(
 
 fn inspect_jsonl_bytes(facts: &mut RawSessionGitFacts, raw: &[u8]) {
     let trimmed = raw.strip_suffix(b"\r").unwrap_or(raw);
-    if !line_may_contain_git_facts(trimmed) {
+    let git = line_may_contain_git_facts(trimmed);
+    let model = line_may_name_model(trimmed);
+    if !git && !model {
         return;
     }
-    apply_jsonl_git_line(facts, &String::from_utf8_lossy(trimmed));
+    let Ok(val) = serde_json::from_str::<Value>(&String::from_utf8_lossy(trimmed)) else {
+        return;
+    };
+    if val.get("isSidechain").and_then(Value::as_bool) == Some(true)
+        || val.get("recordType").is_some_and(Value::is_string)
+    {
+        return;
+    }
+    if git {
+        apply_jsonl_git_line(facts, &val);
+    }
+    if model && let Some(in_use) = model_record(&val) {
+        facts.model_in_use = Some(in_use);
+    }
 }
 
 fn line_may_contain_git_facts(bytes: &[u8]) -> bool {
@@ -306,32 +330,21 @@ fn line_may_contain_git_facts(bytes: &[u8]) -> bool {
         .any(|needle| bytes.windows(needle.len()).any(|w| w == *needle))
 }
 
-fn apply_jsonl_git_line(facts: &mut RawSessionGitFacts, line: &str) {
-    if line.trim().is_empty() {
-        return;
-    }
-    let Ok(val) = serde_json::from_str::<Value>(line) else {
-        return;
-    };
-    if val.get("isSidechain").and_then(Value::as_bool) == Some(true)
-        || val.get("recordType").is_some_and(Value::is_string)
-    {
-        return;
-    }
+fn apply_jsonl_git_line(facts: &mut RawSessionGitFacts, val: &Value) {
     let branch_keys = ["gitBranch", "git_branch", "headBranch", "headRefName"];
-    let line_branch = json_str(&val, &branch_keys)
-        .or_else(|| json_nested_str(&val, "git", &["branch", "gitBranch", "git_branch"]))
+    let line_branch = json_str(val, &branch_keys)
+        .or_else(|| json_nested_str(val, "git", &["branch", "gitBranch", "git_branch"]))
         .or_else(|| val.pointer("/payload/git/branch").and_then(Value::as_str))
         .or_else(|| {
             ["payload", "session", "metadata", "context"]
                 .iter()
-                .find_map(|scope| json_nested_str(&val, scope, &branch_keys))
+                .find_map(|scope| json_nested_str(val, scope, &branch_keys))
         })
         .and_then(clean_branch_name);
     if let Some(branch) = &line_branch {
         facts.branch = Some(branch.clone());
     }
-    if let Some(pr) = extract_structured_pr(&val) {
+    if let Some(pr) = extract_structured_pr(val) {
         facts.pull_request = Some((pr, line_branch.or_else(|| facts.branch.clone())));
     }
 }
@@ -582,10 +595,12 @@ mod tests {
         let ledger = RawSessionGitFacts {
             branch: Some("feat/old".into()),
             pull_request: Some((142, Some("feat/old".into()))),
+            model_in_use: None,
         };
         let session = RawSessionGitFacts {
             branch: Some("feat/new".into()),
             pull_request: Some((199, Some("feat/new".into()))),
+            model_in_use: None,
         };
         for (active, expected_pr) in [
             ("feat/old", Some("PR #142")),
@@ -598,6 +613,43 @@ mod tests {
                 (Some(active), expected_pr)
             );
         }
+    }
+
+    #[test]
+    fn scan_jsonl_git_facts_follows_the_model_of_the_last_main_request_as_the_transcript_grows() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let tx = dir.path().join("session.jsonl");
+        let request = |model: &str, effort: &str, source: &str| {
+            format!(
+                "{{\"type\":\"api-request\",\"querySource\":\"{source}\",\"params\":{{\"model\":\"{model}\",\"output_config\":{{\"effort\":\"{effort}\"}}}}}}\n"
+            )
+        };
+        let in_use = |model: &str, effort: &str| {
+            Some(AgentModelInUse {
+                model: model.into(),
+                effort: effort.into(),
+            })
+        };
+        let mut content = String::from("{\"type\":\"user\",\"gitBranch\":\"feat/x\"}\n");
+        content.push_str(&request("claude-opus-5-5", "high", "repl_main_thread"));
+        content.push_str(&request("claude-haiku-4-5", "low", "agent_title"));
+        content.push_str("{\"type\":\"api-request\",\"isSidechain\":true,\"querySource\":\"repl_main_thread\",\"params\":{\"model\":\"claude-sonnet-5-5\"}}\n");
+        fs::write(&tx, &content).expect("initial write");
+
+        let mut state = JsonlGitScanState::default();
+        let facts = scan_jsonl_git_facts(&tx, &mut state).expect("facts");
+        assert_eq!(facts.model_in_use, in_use("claude-opus-5-5", "high"));
+        assert_eq!(facts.branch.as_deref(), Some("feat/x"));
+
+        let mut file = fs::OpenOptions::new().append(true).open(&tx).expect("append");
+        std::io::Write::write_all(
+            &mut file,
+            request("claude-fable-5-2", "medium", "repl_main_thread").as_bytes(),
+        )
+        .expect("append write");
+        let facts = scan_jsonl_git_facts(&tx, &mut state).expect("facts");
+        assert_eq!(facts.model_in_use, in_use("claude-fable-5-2", "medium"));
+        assert_eq!(facts.branch.as_deref(), Some("feat/x"));
     }
 
     #[test]
@@ -616,6 +668,7 @@ mod tests {
         let expected = RawSessionGitFacts {
             branch: Some("feat/x".into()),
             pull_request: Some((142, Some("feat/x".into()))),
+            model_in_use: None,
         };
         assert_eq!(scan_jsonl_git_facts(&tx, &mut state), Some(expected.clone()));
         assert_eq!((state.offset, state.last_scanned_bytes), (initial_len, initial_len));

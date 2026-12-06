@@ -157,10 +157,42 @@ account.
 8. Run the automatic checks:
 
    ```sh
-   cargo nextest run -p horizon-sync-protocol -p horizon-core -p horizon-ui -- agent_model model_switch
+   cargo nextest run -p horizon-sync-protocol -p horizon-core -p horizon-ui -- agent_model model_switch model_in_use
    ```
 
    Result: all tests pass.
+
+### 6.3 MODEL-03 — The home publishes the model in use of each agent
+
+This task needs a home where Claude Code and Codex are signed in, for example
+the home of MODEL-02.
+
+1. On the home, open a new Claude Code panel and a new Codex panel. Do not
+   send a prompt.
+
+2. Read the panel rows of the hub:
+
+   ```sh
+   sqlite3 ~/.horizon/sync-home.sqlite \
+     "SELECT panel_id, hex(proto) LIKE '%' || hex('claude-') || '%', hex(proto) LIKE '%' || hex('gpt-') || '%' FROM panels"
+   ```
+
+   Result: the rows of the two new panels give `0|0`. The home does not know
+   a model before the first request.
+
+3. Send one short prompt to each agent and wait for the answers. Wait 2
+   seconds, then do step 2 again.
+
+   Result: the Claude Code row gives `1|0` and the Codex row gives `0|1`. An
+   away device shows the model name and the level of each agent in the
+   conversation header and on the model button, without a model line on the
+   screen of the agent.
+
+4. From the away client, change the model of the Claude Code panel as in
+   MODEL-02 step 3. Send one more short prompt and wait for the answer.
+
+   Result: the away device shows the new model and level. The Claude Code
+   transcript has an `api-request` record with the new `params.model`.
 
 ## 7. Pass criteria
 
@@ -169,6 +201,8 @@ account.
 - MODEL-01 step 4 gives `1|1|0`.
 - MODEL-02 gives `Delivered` with the new model on each agent, unchanged
   settings files, and `Refused` for the two refused actions.
+- MODEL-03 gives `0|0` before the first prompt, then `1|0` for Claude Code and
+  `0|1` for Codex, and the new model after the change.
 
 ## 8. Cleanup
 

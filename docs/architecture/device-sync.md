@@ -237,6 +237,18 @@ only as a whole name: `Opus 4` does not take the line for `Opus 4.6`. Claude Cod
 as the default for new sessions, so the home puts their settings back after
 the change. The change applies to the running session only (`SYNC-70`).
 
+Each `PanelSummary` of a Claude Code or Codex panel also carries the model ID
+and the effort level of the agent's last request: `agent_model` (field `27`)
+and `agent_effort` (field `28`). The attention worker reads them from the
+agent's own transcript, in the same incremental scan that finds the Git branch
+of the thread. Claude Code writes an `api-request` record for each request of
+the main conversation (`params.model`, `params.output_config.effort`), and
+Codex writes a `turn_context` record for each turn (`model`, `effort`). Only
+these records count, so a side query or a subagent does not change the value.
+An away device shows the model and level of each agent from these fields,
+without waiting for the agent to print them on its screen. The fields are
+empty before the first request and for the other agent kinds (`SYNC-77`).
+
 ### 12. Planned restart of a home with a drain
 
 A restart of a home ends the turn of each agent that works, unless the agent

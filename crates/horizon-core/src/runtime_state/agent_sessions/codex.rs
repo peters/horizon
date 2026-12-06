@@ -578,6 +578,7 @@ fn query_codex_thread_row(stmt: &mut rusqlite::Statement<'_>, session_id: &str) 
         db_facts: crate::agent_work::RawSessionGitFacts {
             branch,
             pull_request: pr,
+            model_in_use: None,
         },
         rollout_path,
     })
