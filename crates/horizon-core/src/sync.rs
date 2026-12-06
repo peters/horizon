@@ -25,7 +25,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 pub use self::agent_model_switch::{
-    AgentSettingsFile, Confirmation, ModelSwitchPlan, SavedSettings, SwitchRefusal, SwitchStep, plan_model_switch,
+    AgentQuestion, AgentSettingsFile, Confirmation, ModelSwitchPlan, Rejection, SavedSettings, ScreenTally,
+    SwitchRefusal, SwitchStep, plan_model_switch,
 };
 pub use self::agent_models::MODEL_SWITCH_KINDS;
 pub use self::away_pair::{

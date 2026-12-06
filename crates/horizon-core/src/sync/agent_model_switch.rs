@@ -5,6 +5,10 @@
 //! `/effort <level>`, Codex `/model <id> --reasoning=<level>`, and Agy `/model <id>-<level>`. Claude Code and Agy
 //! also save the choice as the default for new sessions, so the home puts their settings back after the agent
 //! confirms. The running session keeps the new model.
+//!
+//! In a conversation that has a prompt cache, Claude Code asks `Switch model?` before it changes the model. The
+//! home accepts that question only when its first choice names the requested model, and it treats
+//! `Kept model as` as a refusal.
 
 use std::fs;
 use std::io::{self, Write as _};
@@ -23,6 +27,16 @@ const CODEX_ENTER_DELAY: Duration = Duration::from_millis(1_000);
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(8);
 const CLAUDE_SETTINGS_KEYS: &[&str] = &["model", "modelSettings", "effortLevel"];
 const AGY_SETTINGS_KEYS: &[&str] = &["model"];
+/// Claude Code 2.1 asks this in a conversation that has a prompt cache; its first choice is selected.
+const CLAUDE_SWITCH_QUESTION: AgentQuestion = AgentQuestion {
+    title: "Switch model?",
+    accept: "Yes, switch to",
+    keys: &[ENTER],
+};
+const CLAUDE_KEPT_MODEL: Rejection = Rejection {
+    marker: "Kept model as",
+    detail: "Claude Code kept the current model",
+};
 
 /// One step of a model change.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +52,32 @@ pub struct Confirmation {
     pub marker: &'static str,
     pub value: String,
     pub timeout: Duration,
+    /// A question that the agent can ask before it makes the change, and the keys that accept it.
+    pub question: Option<AgentQuestion>,
+    /// A line that the agent prints when it does not make the change.
+    pub rejection: Option<Rejection>,
+}
+
+/// A question on the agent screen: its `title` line, and the `accept` choice that must also hold the value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AgentQuestion {
+    pub title: &'static str,
+    pub accept: &'static str,
+    pub keys: &'static [u8],
+}
+
+/// A line that says that the agent kept its old value, and the detail that the away device shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rejection {
+    pub marker: &'static str,
+    pub detail: &'static str,
+}
+
+/// The confirmation and rejection lines of one change on a screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScreenTally {
+    pub confirmed: usize,
+    pub rejected: usize,
 }
 
 impl Confirmation {
@@ -45,11 +85,34 @@ impl Confirmation {
     /// after the command, so an older confirmation on the screen does not count.
     #[must_use]
     pub fn count(&self, screen: &str) -> usize {
+        self.tally(screen).confirmed
+    }
+
+    /// The confirmation and rejection lines of `screen`. Compare two tallies: an older line does not count.
+    #[must_use]
+    pub fn tally(&self, screen: &str) -> ScreenTally {
         let value = self.value.to_ascii_lowercase();
-        screen
+        let mut tally = ScreenTally::default();
+        for line in screen.lines() {
+            if line.contains(self.marker) && line.to_ascii_lowercase().contains(&value) {
+                tally.confirmed += 1;
+            } else if self.rejection.is_some_and(|r| line.contains(r.marker)) {
+                tally.rejected += 1;
+            }
+        }
+        tally
+    }
+
+    /// The keys that accept the question on `screen`, when the agent asks it and its accept choice names the value.
+    #[must_use]
+    pub fn question_keys(&self, screen: &str) -> Option<&'static [u8]> {
+        let question = self.question?;
+        let value = self.value.to_ascii_lowercase();
+        let asked = screen.lines().any(|line| line.trim() == question.title);
+        let names_value = screen
             .lines()
-            .filter(|line| line.contains(self.marker) && line.to_ascii_lowercase().contains(&value))
-            .count()
+            .any(|line| line.contains(question.accept) && line.to_ascii_lowercase().contains(&value));
+        (asked && names_value).then_some(question.keys)
     }
 }
 
@@ -104,7 +167,11 @@ pub fn plan_model_switch(
     let plan = match kind {
         SyncPanelKind::Claude => {
             let mut steps = command_steps(&format!("/model {model_id}"));
-            steps.push(confirm("Set model to", model_id));
+            steps.push(SwitchStep::Confirm(Confirmation {
+                question: Some(CLAUDE_SWITCH_QUESTION),
+                rejection: Some(CLAUDE_KEPT_MODEL),
+                ..confirmation("Set model to", model_id)
+            }));
             if !effort.is_empty() {
                 steps.extend(command_steps(&format!("/effort {effort}")));
                 steps.push(confirm("Set effort level to", effort));
@@ -171,11 +238,17 @@ fn command_steps(command: &str) -> Vec<SwitchStep> {
 }
 
 fn confirm(marker: &'static str, value: &str) -> SwitchStep {
-    SwitchStep::Confirm(Confirmation {
+    SwitchStep::Confirm(confirmation(marker, value))
+}
+
+fn confirmation(marker: &'static str, value: &str) -> Confirmation {
+    Confirmation {
         marker,
         value: value.to_string(),
         timeout: CONFIRM_TIMEOUT,
-    })
+        question: None,
+        rejection: None,
+    }
 }
 
 fn home_dir() -> Option<PathBuf> {

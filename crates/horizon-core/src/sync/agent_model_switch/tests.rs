@@ -125,16 +125,82 @@ fn a_model_or_level_outside_the_catalog_and_other_agents_are_refused() {
 
 #[test]
 fn only_a_new_confirmation_line_counts() {
-    let confirmation = Confirmation {
-        marker: "Set model to",
-        value: "sonnet".into(),
-        timeout: CONFIRM_TIMEOUT,
-    };
+    let confirmation = confirmation("Set model to", "sonnet");
     let before = "  ⎿  Set model to Sonnet 5.5 and saved\n❯ /model sonnet\n";
     let after = format!("{before}  ⎿  Set model to Sonnet 5.5 and saved\n");
     assert_eq!(confirmation.count(before), 1);
     assert_eq!(confirmation.count(&after), 2);
     assert_eq!(confirmation.count("❯ Set model to haiku please"), 0);
+}
+
+/// The screen of Claude Code 2.1.337 in a conversation with a prompt cache, after `/model sonnet` and Enter.
+const CLAUDE_SWITCH_SCREEN: &str = "❯ /model sonnet\n\
+─────────────────────────────────────────\n\
+  Switch model?\n\
+  Your next response will be slower and use more tokens\n\
+  This conversation is cached for the current model. Switching to Sonnet 5.5 means the full history gets re-read.\n\
+  ❯ 1. Yes, switch to Sonnet 5.5\n\
+    2. No, go back\n\
+  Enter to confirm · Esc to cancel\n";
+
+fn claude_model_confirmation(model: &str) -> Confirmation {
+    let cat = catalog(
+        SyncPanelKind::Claude,
+        &[("sonnet", "Sonnet", &[]), ("opus", "Opus", &[])],
+    );
+    let plan = plan_model_switch(SyncPanelKind::Claude, Some(&cat), model, "").expect("plan");
+    plan.steps
+        .into_iter()
+        .find_map(|step| match step {
+            SwitchStep::Confirm(confirmation) => Some(confirmation),
+            _ => None,
+        })
+        .expect("a confirmation")
+}
+
+#[test]
+fn claude_switch_question_is_accepted_only_for_the_requested_model() {
+    assert_eq!(
+        claude_model_confirmation("sonnet").question_keys(CLAUDE_SWITCH_SCREEN),
+        Some(&b"\r"[..])
+    );
+    assert_eq!(
+        claude_model_confirmation("opus").question_keys(CLAUDE_SWITCH_SCREEN),
+        None
+    );
+    assert_eq!(
+        claude_model_confirmation("sonnet").question_keys("❯ /model sonnet\n  ⎿  Set model to Sonnet 5.5\n"),
+        None
+    );
+}
+
+#[test]
+fn claude_kept_model_line_counts_as_a_new_rejection() {
+    let confirmation = claude_model_confirmation("sonnet");
+    let before = "❯ /model opus\n  ⎿  Kept model as Fable 5.2\n";
+    let after = format!("{before}❯ /model sonnet\n  ⎿  Kept model as Fable 5.2\n");
+    assert_eq!(
+        confirmation.tally(before),
+        ScreenTally {
+            confirmed: 0,
+            rejected: 1
+        }
+    );
+    assert_eq!(
+        confirmation.tally(&after),
+        ScreenTally {
+            confirmed: 0,
+            rejected: 2
+        }
+    );
+    let accepted = format!("{after}❯ /model sonnet\n  ⎿  Set model to Sonnet 5.5 and saved as your default\n");
+    assert_eq!(
+        confirmation.tally(&accepted),
+        ScreenTally {
+            confirmed: 1,
+            rejected: 2
+        }
+    );
 }
 
 #[test]
