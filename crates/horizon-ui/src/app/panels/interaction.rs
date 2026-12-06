@@ -77,7 +77,7 @@ impl HorizonApp {
         }
     }
 
-    fn panel_is_arranged(&self, panel_id: PanelId, workspace_id: WorkspaceId) -> bool {
+    pub(super) fn panel_is_arranged(&self, panel_id: PanelId, workspace_id: WorkspaceId) -> bool {
         if !self
             .board
             .panel(panel_id)
@@ -376,14 +376,6 @@ impl HorizonApp {
             snapshot.canvas_position,
             outcome,
         );
-        if outcome.drag.stopped
-            && self.sync.is_mirror_panel(panel_id)
-            && let Some(pos) = arranged_drop_position
-                .or_else(|| released_arranged_preview.map(|p| [p.x, p.y]))
-                .or_else(|| self.board.panel(panel_id).map(|p| p.layout.position))
-        {
-            let _ = self.try_remote_move_panel(panel_id, None, pos, [0.0, 0.0]);
-        }
         if !self.canvas_pan_input_claimed && outcome.resize_delta != Vec2::ZERO {
             let new_size = clamp_panel_size(snapshot.canvas_size + outcome.resize_delta);
             self.resize_panel_in_environment(panel_id, [new_size.x, new_size.y], workspace_collision_ids);
@@ -392,6 +384,10 @@ impl HorizonApp {
         if outcome.commit_terminal_resize {
             self.commit_panel_terminal_resize(ctx, panel_id, snapshot, outcome);
         }
+        let drop_position = arranged_drop_position
+            .or_else(|| released_arranged_preview.map(|p| [p.x, p.y]))
+            .or_else(|| self.board.panel(panel_id).map(|p| p.layout.position));
+        self.sync_mirror_panel_geometry(panel_id, snapshot.current_workspace_id, outcome, drop_position);
         match outcome.focus {
             PanelFocusRequest::Focus => {
                 self.board.focus(panel_id);

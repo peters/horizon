@@ -66,8 +66,15 @@ escape passthrough (such as clipboard writes or terminal queries), while
 preserving SGR attributes (bold, dim, italic, underline, inverse, strikeout),
 16-color, 256-color, 24-bit truecolor RGB, Unicode, box drawing, and
 full-screen programs (`SYNC-10`–`SYNC-18`). Mirrors scale the full source
-screen to fit the panel without resizing the home terminal unless the person
-activates an explicit **Fit to this device** lease (`SYNC-20`).
+screen to fit the panel. A mirror panel has the position and size of the home
+panel. When the person moves or resizes a mirror panel, the away device sends
+the new layout to the home on release and keeps the panel in place until the
+home publishes it (`SYNC-71`). The home terminal then gets the grid of its new
+panel size. A home window does this in the terminal widget. A headless home
+does it in its run loop (`SYNC-72`). The grid is in canvas points, so a 5K
+screen and a 1080p screen show the same rows and columns. A **Fit to this
+device** lease gives one terminal the size of one away device and keeps it
+until release (`SYNC-20`).
 
 Each screen snapshot also carries the keyboard and paste modes of the home
 terminal (`ScreenSnapshot.input_modes`). The mirror sets them on its own

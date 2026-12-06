@@ -342,6 +342,7 @@ Switching homes or restarting Horizon starts a new history.
 | Existing separate `horizon-hub` setup | Pre-existing `sync.hub_url` stays active on upgrade | Manage it under **Device Sync → Advanced setup** without resetting its tokens. |
 | `sync input outbox is full` | The away device has 64 inputs without a final result. | Reconnect to the same home to recover retained results. If an old input shows an unknown outcome, check the home terminal before repeating it. |
 | Ctrl+Enter or Shift+Enter in an agent on a home panel works as Enter from an away device | The home, the away device or a separate `horizon-hub` is older than `SYNC-73`, so the mirror does not get the keyboard modes of the home program | Update Horizon on the home and on each away device, and update a separate `horizon-hub` if one is used. An older home sends no modes, an older hub drops them, and an older away device ignores them. |
+| A home panel jumps back while it is dragged or resized on an away device, or its text is small after a resize | The home or the away device is older than `SYNC-71` and `SYNC-72` | Update Horizon on the home and on each away device. A headless home then fits the terminal grid to the new panel size, in canvas points, so the rows and columns are the same on each screen resolution. |
 
 ## Safety and limits
 

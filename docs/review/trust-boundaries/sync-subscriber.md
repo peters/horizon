@@ -368,7 +368,11 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   workspaces show the home's published `WorkspaceSummary.layout` preset and
   disable arrange controls on `DeviceRole::ViewAndApprove`; home-side
   `MovePanel` preserves arranged workspace presets by swapping slots and
-  resizing per preset rules; home-side
+  resizing per preset rules, and clamps a `MovePanel` size from an away device
+  with `clamp_panel_size` before a headless home fits the terminal grid to it
+  (`SYNC-72`); an away device sends a mirror panel's size or position only on
+  pointer release and holds its local layout against board summaries for at
+  most 3 seconds after the release (`SYNC-71`); home-side
   `CreatePanel` matches a home preset only by exact `(name, kind)`, clears
   preset `args` when a different custom `command` is supplied, and returns
   `TargetMissing` for unmatched `Ssh` presets without borrowing another

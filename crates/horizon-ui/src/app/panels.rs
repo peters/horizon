@@ -20,6 +20,7 @@ use super::{HorizonApp, PANEL_PADDING, PANEL_TITLEBAR_HEIGHT, RenameEditAction};
 mod resize;
 
 mod interaction;
+mod mirror_geometry;
 pub(super) use interaction::ArrangedPanelDrag;
 mod session_deletion;
 pub(super) use session_deletion::SavedSessionDeletionState;

@@ -136,6 +136,14 @@ board**) to view the local workspaces of the away device. Click `<home>` in the
 toolbar (or open **Device Sync** and click **Show `<home>` board**) to return to
 the home board.
 
+### Move or resize a home panel
+
+With **Full access**, drag a mirror panel or its resize corner as you do with a
+local panel. When you release the pointer, the home panel gets the same
+position and size, and the home terminal gets the rows and columns of the new
+size. All away devices then show the new layout. The terminal grid does not
+depend on the screen resolution of the device.
+
 ### Fit one terminal to the away device
 
 1. Click **Fit** in the mirror panel header (or open the menu of the mirror
