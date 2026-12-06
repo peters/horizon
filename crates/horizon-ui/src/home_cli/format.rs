@@ -5,8 +5,8 @@ use std::net::{IpAddr, SocketAddr};
 
 use horizon_core::current_unix_millis;
 use horizon_core::sync::{
-    DEFAULT_HUB_PORT, HomePairedDevice, HomePairingCode, PairingLink, PairingQrMatrix, SyncDeviceRole, SyncHomeService,
-    format_pairing_link,
+    DEFAULT_HUB_PORT, HomePairedDevice, HomePairingCode, HomeTailscaleStatus, PairingLink, PairingQrMatrix,
+    SyncDeviceRole, SyncHomeService, format_pairing_link,
 };
 
 /// Snapshot of a running home service used to render `H4` CLI summaries and pairing links.
@@ -16,6 +16,8 @@ pub(crate) struct HomeStatusView {
     pub node_id: String,
     pub listen_port: u16,
     pub tailscale_online: bool,
+    pub tailscale_status: HomeTailscaleStatus,
+    pub tailnet_reachable: bool,
     pub dns_name: Option<String>,
     pub tailnet_ips: Vec<IpAddr>,
     pub devices: Vec<HomePairedDevice>,
@@ -38,6 +40,8 @@ impl HomeStatusView {
             node_id: service.node_id().to_owned(),
             listen_port,
             tailscale_online: tailnet.tailscale_online,
+            tailscale_status: tailnet.tailscale_status.clone(),
+            tailnet_reachable: service.tailnet_reachable(),
             dns_name: tailnet.dns_name.clone(),
             tailnet_ips: tailnet.tailnet_ips.clone(),
             devices,

@@ -259,6 +259,19 @@ code candidate on the home listeners is untrusted input.
   cancels earlier unredeemed codes when it makes a new code, `SyncHomeService::devices`
   omits `HOME_LOCAL_DEVICE_ID`, and `SyncHomeService::revoke` refuses
   `HOME_LOCAL_DEVICE_ID` and disconnects revoked away devices at once.
+- **Tailscale status parsing and recovery stay bounded and never run a shell.**
+  `discover_home_tailnet` and `parse_home_tailnet_status` in
+  `crates/horizon-core/src/sync/home/tailnet.rs` read at most
+  `MAX_TAILSCALE_STATUS_BYTES` within `TAILSCALE_STATUS_TIMEOUT` from fixed
+  `tailscale` executable candidates with no shell. They accept an `AuthURL`
+  only when it starts with `https://`, stays within
+  `MAX_TAILSCALE_AUTH_URL_LEN`, and contains no control or whitespace
+  characters. They reject every other scheme. `run_tailscale_recovery` in
+  `crates/horizon-core/src/sync/home/tailnet/recovery.rs` runs only fixed
+  arguments on fixed executable paths (`tailscale up --timeout=2s` or
+  `open -a Tailscale` on macOS), with no shell and no user-controlled
+  arguments. When local privilege is required or the command fails, it returns
+  a manual command instead of escalating privileges.
 - **A short pairing code uses a SHA-256 digest and a failed-attempt limit.** A
   pairing code has eight characters from an alphabet of 32 characters (40 bits).
   The hub accepts the code with or without a hyphen, in upper case or lower
@@ -358,3 +371,8 @@ The hub confirms its transfer capability when an away device connects. For each 
 - **Same-user local processes share OS privileges.** Another process of the same
   operating-system user can read the `0600` SQLite file or connect to a loopback
   listener if it holds a valid token.
+- **Tailscale recovery trusts the local Tailscale installation and platform URL handler.**
+  Horizon runs the local `tailscale` executable from fixed candidate paths and
+  passes a validated `https://` sign-in URL to the platform browser handler.
+  Horizon does not verify the Tailscale package signature or run privileged
+  commands to install or start Tailscale.

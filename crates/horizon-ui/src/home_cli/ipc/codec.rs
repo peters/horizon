@@ -3,7 +3,9 @@
 use std::net::IpAddr;
 
 use horizon_core::restart_drain::{MAX_DRAIN, MAX_REASON_CHARS, RestartNotice};
-use horizon_core::sync::{HomePairedDevice, HomePairingCode, SyncDeviceRole};
+use horizon_core::sync::{
+    HomePairedDevice, HomePairingCode, HomeTailscaleStatus, SyncDeviceRole, sanitize_tailscale_auth_url,
+};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -239,11 +241,58 @@ fn encode_status(status: &HomeStatusView) -> Value {
         "node_id": status.node_id,
         "listen_port": status.listen_port,
         "tailscale_online": status.tailscale_online,
+        "tailscale_status": encode_tailscale_status(&status.tailscale_status),
+        "tailnet_reachable": status.tailnet_reachable,
         "dns_name": status.dns_name,
         "tailnet_ips": status.tailnet_ips.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "devices": status.devices.iter().map(encode_device).collect::<Vec<_>>(),
         "now_ms": status.now_ms,
     })
+}
+
+fn encode_tailscale_status(status: &HomeTailscaleStatus) -> Value {
+    match status {
+        HomeTailscaleStatus::Ready => json!({ "state": "ready" }),
+        HomeTailscaleStatus::Missing => json!({ "state": "missing" }),
+        HomeTailscaleStatus::Stopped => json!({ "state": "stopped" }),
+        HomeTailscaleStatus::SignedOut { auth_url } => json!({
+            "state": "signed_out",
+            "auth_url": auth_url,
+        }),
+        HomeTailscaleStatus::LoopbackOnly => json!({ "state": "loopback_only" }),
+    }
+}
+
+fn decode_tailscale_status(
+    value: Option<&Value>,
+    tailscale_online: bool,
+    tailnet_reachable: bool,
+) -> Result<HomeTailscaleStatus, ControlIpcError> {
+    let Some(val) = value else {
+        return Ok(if tailnet_reachable {
+            HomeTailscaleStatus::Ready
+        } else if tailscale_online {
+            HomeTailscaleStatus::LoopbackOnly
+        } else {
+            HomeTailscaleStatus::Stopped
+        });
+    };
+    let obj = val
+        .as_object()
+        .ok_or_else(|| ControlIpcError::Transport("tailscale_status must be an object".into()))?;
+    match obj.get("state").and_then(Value::as_str) {
+        Some("ready") => Ok(HomeTailscaleStatus::Ready),
+        Some("missing") => Ok(HomeTailscaleStatus::Missing),
+        Some("stopped") => Ok(HomeTailscaleStatus::Stopped),
+        Some("signed_out") => Ok(HomeTailscaleStatus::SignedOut {
+            auth_url: obj
+                .get("auth_url")
+                .and_then(Value::as_str)
+                .and_then(sanitize_tailscale_auth_url),
+        }),
+        Some("loopback_only") => Ok(HomeTailscaleStatus::LoopbackOnly),
+        _ => Err(ControlIpcError::Transport("invalid tailscale_status state".into())),
+    }
 }
 
 fn decode_status(value: &Value) -> Result<HomeStatusView, ControlIpcError> {
@@ -268,11 +317,18 @@ fn decode_status(value: &Value) -> Result<HomeStatusView, ControlIpcError> {
             tailnet_ips.push(ip);
         }
     }
+    let tailnet_reachable = obj
+        .get("tailnet_reachable")
+        .and_then(Value::as_bool)
+        .unwrap_or(tailscale_online && !tailnet_ips.is_empty());
+    let tailscale_status = decode_tailscale_status(obj.get("tailscale_status"), tailscale_online, tailnet_reachable)?;
     Ok(HomeStatusView {
         home_name: req_str(obj, "home_name")?,
         node_id: req_str(obj, "node_id")?,
         listen_port,
         tailscale_online,
+        tailscale_status,
+        tailnet_reachable,
         dns_name,
         tailnet_ips,
         devices: decode_devices(obj.get("devices"))?,
