@@ -217,6 +217,18 @@ impl Terminal {
         }
     }
 
+    /// Whether the program of this terminal ran on in its holder through a
+    /// restart of Horizon, so that this terminal attached to it again instead
+    /// of a new start.
+    #[must_use]
+    pub fn kept_through_restart(&self) -> bool {
+        self.kept_through_restart
+    }
+
+    pub(crate) fn mark_kept_through_restart(&mut self) {
+        self.kept_through_restart = true;
+    }
+
     #[must_use]
     pub fn child_exited(&self) -> bool {
         self.child_exited

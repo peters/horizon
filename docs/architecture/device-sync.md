@@ -287,6 +287,18 @@ shared logic is in `crates/horizon-core/src/restart_drain.rs`.
   field.
 - A desktop window that is a home has no control socket, so the command does
   not reach it (`SYNC-72`).
+- Before the restart, the home writes the IDs of the agent panels that worked
+  at some pass of the drain to `<horizon_root>/restart-drain/wake.json`. The
+  next start takes the list one time. It types `Horizon restarted. Continue the
+  task that you worked on before the restart notice. First check the working
+  tree and each job that the restart can have stopped.` and Enter into each of
+  those panels whose program ran on in its holder
+  (`features.keep_agents_through_restart`), when the panel is back and its
+  agent is idle or done: its hook or title state answered and it does not work
+  or wait for the person. A kept panel that still worked when the deadline
+  ended the drain, or that works again on its own, gets no prompt. A program that the restart ended and Horizon started
+  again gets no typed prompt. A list older than 30 minutes is not used
+  (`SYNC-79`).
 
 ### 13. Agent brief (Goal, Now, Result)
 

@@ -129,13 +129,19 @@ pub fn when_text(remaining: Duration) -> String {
 pub struct WakeList {
     pub restarted_at_ms: u64,
     pub panels: Vec<String>,
+    /// The panels of `panels` that still worked when the deadline ended the
+    /// drain. A program that runs on in its holder continues that work itself.
+    #[serde(default)]
+    pub still_working: Vec<String>,
 }
 
 impl WakeList {
     /// Whether a list read from disk has a valid shape.
     #[must_use]
     pub fn is_valid(&self) -> bool {
-        self.panels.len() <= MAX_WAKE_PANELS && self.panels.iter().all(|panel| valid_panel_id(panel))
+        self.panels.len() <= MAX_WAKE_PANELS
+            && self.panels.iter().all(|panel| valid_panel_id(panel))
+            && self.still_working.iter().all(|panel| self.panels.contains(panel))
     }
 
     /// Whether the restart ended recently enough for the agents to continue.
@@ -257,6 +263,7 @@ struct DrainState {
     idle_since_ms: Option<u64>,
     working_agents: usize,
     workers: BTreeSet<String>,
+    still_working: BTreeSet<String>,
     cause: Option<RestartCause>,
 }
 
@@ -290,6 +297,7 @@ impl RestartDrain {
         state.notice = Some(notice);
         state.idle_since_ms = None;
         state.workers.clear();
+        state.still_working.clear();
         Ok(())
     }
 
@@ -316,6 +324,7 @@ impl RestartDrain {
         }
         state.idle_since_ms = None;
         state.workers.clear();
+        state.still_working.clear();
         state.notice.take().ok_or(DrainError::NothingPending)
     }
 
@@ -359,6 +368,14 @@ impl RestartDrain {
             state.idle_since_ms = None;
             (now_ms >= deadline_ms).then_some(RestartCause::DeadlinePassed)
         };
+        if cause == Some(RestartCause::DeadlinePassed) {
+            let still_working = working
+                .iter()
+                .filter(|panel| state.workers.contains(*panel))
+                .cloned()
+                .collect();
+            state.still_working = still_working;
+        }
         state.cause = cause;
         cause
     }
@@ -367,6 +384,12 @@ impl RestartDrain {
     #[must_use]
     pub fn workers(&self) -> Vec<String> {
         self.lock().workers.iter().cloned().collect()
+    }
+
+    /// The agent panels that still worked when the deadline ended the drain.
+    #[must_use]
+    pub fn still_working(&self) -> Vec<String> {
+        self.lock().still_working.iter().cloned().collect()
     }
 
     /// The cause of the restart, once the restart started.

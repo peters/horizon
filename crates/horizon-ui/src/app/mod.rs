@@ -58,6 +58,7 @@ mod press_frame;
 mod reconnect;
 mod remote_hosts;
 mod restart_drain;
+mod restart_wake;
 mod root_chrome;
 mod root_viewport;
 mod session;
@@ -373,6 +374,8 @@ pub struct HorizonApp {
     pending_close_workspace_panels: Option<WorkspaceId>,
     /// The planned restart of a windowless home, when `horizon home run` hosts this app.
     restart_drain: Option<restart_drain::RestartDrainLink>,
+    /// The agent panels that a windowless home wakes after a planned restart.
+    restart_wake: Option<restart_wake::RestartWake>,
 }
 
 fn resolve_shortcuts(config: &Config) -> AppShortcuts {

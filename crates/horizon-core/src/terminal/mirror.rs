@@ -236,6 +236,7 @@ impl Terminal {
             child_pid: None,
             child_start_time: Arc::new(std::sync::OnceLock::new()),
             holder: None,
+            kept_through_restart: false,
             rows,
             cols,
             cell_width: 8,

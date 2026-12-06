@@ -231,6 +231,14 @@ Notes:
   It restarts in place: the process ID stays, so a `systemd --user` unit or a
   `LaunchAgent` keeps it, and a new build at the same path starts. A drain
   can be at most `24h`. A new request replaces the pending one.
+- With **Keep agent programs running when Horizon restarts** on
+  (`features.keep_agents_through_restart`), the agent programs run on through
+  the restart. After it, the home types a wake prompt (`Horizon restarted.
+  Continue the task that you worked on before the restart notice. ...`) into
+  each of those agent panels that worked during the drain, once the agent is
+  idle or done. An agent that still worked at the end of the drain time
+  continues by itself and gets no prompt. With the setting
+  off, the restart ends the agent programs, and the home types no prompt.
 - Away devices that show the board of the home see the pending restart:
   `Restarts in N min` in the Device Sync chip, and the deadline and reason in
   the Device Sync window. It clears when the home restarts or the request is

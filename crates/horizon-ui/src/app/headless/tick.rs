@@ -107,6 +107,7 @@ impl HorizonApp {
         self.poll_machine_watch(ctx);
         self.refresh_attention(ctx);
         self.poll_restart_drain(ctx);
+        self.poll_restart_wake(ctx);
 
         let follows = self.attention.reads() && !self.undrawn.follows_read();
         self.undrawn.set_follows_read(follows);

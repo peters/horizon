@@ -71,7 +71,16 @@ them as a `WakeList` to `<horizon_root>/restart-drain/wake.json`, with the same
 file rules as the notice. `NoticeStore::take_wake` reads the list and removes
 it, so only one start uses it. A list that is older than `WAKE_MAX_AGE`
 (30 minutes) is not used. The start then types `WAKE_PROMPT` into each of
-those panels, so the agents continue their task without a person.
+those panels whose program ran on in its holder through the restart
+(`features.keep_agents_through_restart`), when its agent is idle or done, so
+the agent continues its task without a person. `Terminal::kept_through_restart`
+tells that a restored panel attached to its holder again. When the deadline
+ends the drain, the list also names the panels that still work
+(`still_working`). Their kept programs continue that work, so they get no
+prompt. The state of a kept program is not known again until its agent
+reports it, so this list, and not the state after the start, makes the
+decision. A kept panel that works, or works again on its own, gets no prompt. A program that the
+restart ended and Horizon started again gets no typed prompt.
 
 ### 5. Away devices see the pending restart
 

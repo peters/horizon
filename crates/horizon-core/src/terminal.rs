@@ -226,6 +226,9 @@ pub struct Terminal {
     child_pid: Option<u32>,
     child_start_time: Arc<std::sync::OnceLock<Option<String>>>,
     holder: Option<horizon_pty_tap::HolderClose>,
+    /// The program ran on in its holder through a restart of Horizon, and this
+    /// terminal attached to it again.
+    kept_through_restart: bool,
     rows: u16,
     cols: u16,
     cell_width: u16,
