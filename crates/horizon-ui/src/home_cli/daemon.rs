@@ -91,7 +91,16 @@ fn start_and_drive_home_daemon(
 
     let allow_files = config.sync.allow_panel_file_fetch;
     let session_store = SessionStore::new(horizon_home.clone(), config_path.clone());
-    let mut runner = HeadlessHomeRunner::bootstrap(config, config_path, session_store, HeadlessHomeOptions::default())
+    // This start fulfils a restart that an earlier process of this home announced.
+    // The restore can start the relaunched panels inside the bootstrap, so the
+    // seed wake gets the list before it.
+    let notices = NoticeStore::new(horizon_home.root());
+    let wake = take_fresh_wake(&notices);
+    let runner_options = HeadlessHomeOptions {
+        restart_seed_panels: wake.as_ref().map(|wake| wake.panels.clone()).unwrap_or_default(),
+        ..HeadlessHomeOptions::default()
+    };
+    let mut runner = HeadlessHomeRunner::bootstrap(config, config_path, session_store, runner_options)
         .map_err(|error| error.to_string())?;
 
     let mut home_cfg = SyncHomeConfig::new(horizon_home.root().to_path_buf(), node_id, display_name)
@@ -120,9 +129,6 @@ fn start_and_drive_home_daemon(
         drain.clone(),
     )
     .map_err(|e| e.to_string())?;
-    // This start fulfils a restart that an earlier process of this home announced.
-    let notices = NoticeStore::new(horizon_home.root());
-    let wake = take_fresh_wake(&notices);
     if let Err(error) = notices.clear() {
         tracing::warn!(%error, "could not remove an earlier restart notice");
     }

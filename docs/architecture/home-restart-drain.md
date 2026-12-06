@@ -91,7 +91,8 @@ applies only when no resume brief and no question to the person apply, so the
 brief of an interrupted turn wins. A panel in `still_working` can get the seed,
 because the restart ended its program. Without the opt-in, a relaunched panel
 gets no wake. Each panel of the list can take the seed one time, in the first
-180 seconds after the start.
+180 seconds after the start. The home takes the wake list before it restores
+the session, because the restore can start the relaunched panels at once.
 
 ### 5. Away devices see the pending restart
 

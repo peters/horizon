@@ -33,6 +33,16 @@ pub(crate) struct SeedWake {
     panels: BTreeSet<String>,
 }
 
+impl SeedWake {
+    /// The seed wake of `panels`, from now on, or `None` without panels.
+    pub(crate) fn armed(panels: Vec<String>) -> Option<Self> {
+        (!panels.is_empty()).then(|| Self {
+            since: Instant::now(),
+            panels: panels.into_iter().collect(),
+        })
+    }
+}
+
 struct WakeTarget {
     local_id: String,
     enter_at: Option<Instant>,
@@ -49,10 +59,6 @@ impl HorizonApp {
         let Some(wake) = wake else {
             return;
         };
-        self.restart_seed_wake = Some(SeedWake {
-            since: Instant::now(),
-            panels: wake.panels.iter().cloned().collect(),
-        });
         let panels: Vec<String> = wake
             .panels
             .into_iter()
@@ -78,7 +84,8 @@ impl HorizonApp {
     }
 
     /// Whether the start of the restored panel `local_id` may seed the wake
-    /// prompt. Gives `true` one time for each panel of the wake list.
+    /// prompt. Gives `true` one time for each panel of the wake list that the
+    /// home armed at its start ([`Self::new_after_restart`]).
     pub(super) fn takes_restart_seed_wake(&mut self, local_id: &str) -> bool {
         self.restart_seed_wake
             .as_mut()
@@ -173,10 +180,9 @@ impl RestartWake {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use horizon_core::restart_drain::WakeList;
     use horizon_core::{Panel, PanelKind, PanelOptions};
 
-    use super::{RestartWake, WAKE_TIMEOUT, WakeTarget};
+    use super::{RestartWake, SeedWake, WAKE_TIMEOUT, WakeTarget};
     use crate::app::test_support::{end_board_programs, test_app};
 
     #[test]
@@ -234,11 +240,7 @@ mod tests {
     fn a_relaunched_panel_of_the_wake_list_takes_the_seed_one_time() {
         let (_temp, mut app) = test_app();
         assert!(!app.takes_restart_seed_wake("a"), "no wake list, no seed");
-        app.schedule_restart_wake(Some(WakeList {
-            restarted_at_ms: 0,
-            panels: vec!["a".into(), "b".into()],
-            still_working: vec!["b".into()],
-        }));
+        app.restart_seed_wake = SeedWake::armed(vec!["a".into(), "b".into()]);
         assert!(
             app.takes_restart_seed_wake("b"),
             "a relaunched program that still worked lost its turn and gets the seed"
