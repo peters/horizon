@@ -1,11 +1,15 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use horizon_sync_protocol::{
     ArrangeWorkspaceAction, Attention, BoardAction, BoardActionKind, BoardSummary, ClientInput, ClientInputPayload,
     ClosePanelAction, CloseWorkspaceAction, CreatePanelAction, CreateWorkspaceAction, DeviceRole, EnvelopePayload,
-    FitPanelAction, InputOutcome, MAX_BOARD_ACTION_COMMAND_BYTES, MAX_COORDINATE_MAGNITUDE, MAX_SYNC_MACHINE_SESSIONS,
-    MAX_SYNC_MACHINES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MachineSessionSummary, MachineSummary, MovePanelAction,
-    MoveWorkspaceAction, NodePublish, OpenMachinePanelAction, PanelKind, ProtocolValidationError, RenamePanelAction,
-    RenameWorkspaceAction, SetAgentModelAction, SyncEnvelope, WireCodecError, WorkspaceLayoutPreset, WorkspaceSummary,
-    authorize_input_for_role, decode_and_sanitize_envelope, encode_envelope, evaluate_node_input,
+    FitPanelAction, InputOutcome, MAX_BOARD_ACTION_COMMAND_BYTES, MAX_COORDINATE_MAGNITUDE,
+    MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES, MAX_TERMINAL_COLS,
+    MAX_TERMINAL_ROWS, MachineSessionSummary, MachineSummary, MovePanelAction, MoveWorkspaceAction, NodePublish,
+    OpenMachinePanelAction, PanelKind, ProtocolValidationError, RenamePanelAction, RenameWorkspaceAction,
+    SetAgentModelAction, SyncEnvelope, WireCodecError, WorkspaceLayoutPreset, WorkspaceSummary,
+    authorize_input_for_role, clamp_machine_timestamp_ms, decode_and_sanitize_envelope, encode_envelope,
+    evaluate_node_input,
 };
 use prost::Message as _;
 
@@ -48,6 +52,8 @@ fn machine_summary_has_no_ssh_secret_fields_and_roundtrips_with_sanitization() {
                 attention: Attention::NeedsYou as i32,
                 agent_kind: PanelKind::Codex as i32,
             }],
+            started_at_ms: 1_700_000_000_000,
+            last_agent_activity_ms: 1_700_000_060_000,
         }],
         agent_models: Vec::new(),
         pending_restart: None,
@@ -65,6 +71,8 @@ fn machine_summary_has_no_ssh_secret_fields_and_roundtrips_with_sanitization() {
     assert_eq!(m.sessions[0].session, "build_1");
     assert_eq!(m.sessions[0].attention, Attention::NeedsYou as i32);
     assert_eq!(m.sessions[0].agent_kind, PanelKind::Codex as i32);
+    assert_eq!(m.started_at_ms, 1_700_000_000_000);
+    assert_eq!(m.last_agent_activity_ms, 1_700_000_060_000);
 
     // Verify proto schema itself contains no SSH secret/target fields in MachineSummary.
     let proto_src = include_str!("../proto/horizon_sync_v2.proto");
@@ -588,4 +596,132 @@ fn arrange_workspace_action_golden_wire_validation_and_unknown_oneof_rejection()
         err,
         WireCodecError::Validation(ProtocolValidationError::InvalidPayload("board_action"))
     ));
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+struct LegacyMachineSummary {
+    #[prost(string, tag = "1")]
+    node_id: String,
+    #[prost(string, tag = "2")]
+    name: String,
+    #[prost(string, tag = "3")]
+    provider: String,
+    #[prost(string, tag = "4")]
+    size: String,
+    #[prost(string, tag = "5")]
+    place: String,
+    #[prost(string, tag = "6")]
+    price_per_hour: String,
+    #[prost(string, tag = "7")]
+    folder: String,
+    #[prost(string, tag = "8")]
+    status: String,
+    #[prost(message, repeated, tag = "9")]
+    sessions: Vec<MachineSessionSummary>,
+}
+
+#[test]
+fn machine_summary_activity_timestamps_roundtrip_clamp_future_and_old_peer_compat() {
+    let now_ms = u64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_millis(),
+    )
+    .expect("u64 ms");
+
+    // Deterministic clamp boundary checks.
+    assert_eq!(clamp_machine_timestamp_ms(0, now_ms), 0);
+    assert_eq!(clamp_machine_timestamp_ms(now_ms, now_ms), now_ms);
+    let max_allowed = now_ms.saturating_add(MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS);
+    assert_eq!(clamp_machine_timestamp_ms(max_allowed, now_ms), max_allowed);
+    assert_eq!(clamp_machine_timestamp_ms(max_allowed.saturating_add(1), now_ms), 0);
+    assert_eq!(clamp_machine_timestamp_ms(u64::MAX, now_ms), 0);
+
+    // Golden wire tags: field 10 varint = 0x50, field 11 varint = 0x58; omitted when 0.
+    let zero_machine = MachineSummary {
+        node_id: "home-node".into(),
+        name: "gpu-zero".into(),
+        ..Default::default()
+    };
+    let zero_bytes = zero_machine.encode_to_vec();
+    assert!(!zero_bytes.contains(&0x50));
+    assert!(!zero_bytes.contains(&0x58));
+
+    let started = now_ms.saturating_sub(3_600_000);
+    let active = now_ms.saturating_sub(60_000);
+    let populated = MachineSummary {
+        node_id: "home-node".into(),
+        name: "gpu-live".into(),
+        provider: "RunPod".into(),
+        started_at_ms: started,
+        last_agent_activity_ms: active,
+        ..Default::default()
+    };
+    let populated_bytes = populated.encode_to_vec();
+    assert!(populated_bytes.contains(&0x50), "expected field-10 tag 0x50");
+    assert!(populated_bytes.contains(&0x58), "expected field-11 tag 0x58");
+
+    // Old peer receiver ignores fields 10 and 11 cleanly.
+    let legacy_decoded = LegacyMachineSummary::decode(populated_bytes.as_slice()).expect("old peer decode");
+    assert_eq!(legacy_decoded.name, "gpu-live");
+    assert_eq!(legacy_decoded.provider, "RunPod");
+
+    // Old peer sender (without fields 10 and 11) decodes with 0 on new receiver.
+    let legacy_bytes = legacy_decoded.encode_to_vec();
+    let new_decoded = MachineSummary::decode(legacy_bytes.as_slice()).expect("new peer decode");
+    assert_eq!(new_decoded.started_at_ms, 0);
+    assert_eq!(new_decoded.last_agent_activity_ms, 0);
+
+    // Receiver-side sanitize clamps future timestamps beyond skew to 0 on both NodePublish and BoardSummary.
+    let future_ts = now_ms.saturating_add(MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS + 60_000);
+    let machines = vec![
+        populated,
+        MachineSummary {
+            node_id: "home-node".into(),
+            name: "gpu-future".into(),
+            started_at_ms: future_ts,
+            last_agent_activity_ms: u64::MAX,
+            ..Default::default()
+        },
+        MachineSummary {
+            node_id: "home-node".into(),
+            name: "gpu-unknown".into(),
+            started_at_ms: 0,
+            last_agent_activity_ms: 0,
+            ..Default::default()
+        },
+    ];
+    let EnvelopePayload::NodePublish(clean_pub) = roundtrip(EnvelopePayload::NodePublish(NodePublish {
+        node_id: "home-node".into(),
+        catalog_rev: 1,
+        workspaces: Vec::new(),
+        panels: Vec::new(),
+        machines: machines.clone(),
+        agent_models: Vec::new(),
+        pending_restart: None,
+    }))
+    .expect("node publish") else {
+        panic!("expected NodePublish");
+    };
+    assert_eq!(clean_pub.machines[0].started_at_ms, started);
+    assert_eq!(clean_pub.machines[0].last_agent_activity_ms, active);
+    assert_eq!(clean_pub.machines[1].started_at_ms, 0);
+    assert_eq!(clean_pub.machines[1].last_agent_activity_ms, 0);
+    assert_eq!(clean_pub.machines[2].started_at_ms, 0);
+    assert_eq!(clean_pub.machines[2].last_agent_activity_ms, 0);
+
+    let EnvelopePayload::BoardSummary(clean_board) = roundtrip(EnvelopePayload::BoardSummary(BoardSummary {
+        store_id: "store-1".into(),
+        board_rev: 2,
+        machines,
+        ..Default::default()
+    }))
+    .expect("board summary") else {
+        panic!("expected BoardSummary");
+    };
+    assert_eq!(clean_board.machines[0].started_at_ms, started);
+    assert_eq!(clean_board.machines[0].last_agent_activity_ms, active);
+    assert_eq!(clean_board.machines[1].started_at_ms, 0);
+    assert_eq!(clean_board.machines[1].last_agent_activity_ms, 0);
 }

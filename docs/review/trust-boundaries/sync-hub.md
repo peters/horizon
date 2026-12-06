@@ -151,7 +151,9 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `(node_id, workspace_id, sort_order, panel_id)`, updating `history_lines` from
   `panel_logs` (`tail_line_no - base_line_no`) within `scrollback_limit` or
   `MAX_SYNC_SCROLLBACK_LINES` (`24_000`), and returns only stored non-secret
-  `MachineSummary` records.
+  `MachineSummary` records (storing and relaying fields `10` `started_at_ms`
+  and `11` `last_agent_activity_ms` after protocol sanitization as home-side
+  display hints without computing billing).
 - **Browser and device frames stay RAM-only with bounded LRU storage, demand aggregation, and lower outbound priority.**
   `BrowserFrameCache` and `DeviceFrameCache` keep at most one latest frame per
   `(node_id, panel_id)` in memory under global `32 MiB` LRU caps

@@ -106,6 +106,8 @@ fn sample_node_publish_with_machine() -> NodePublish {
                 attention: Attention::Working as i32,
                 agent_kind: PanelKind::Claude as i32,
             }],
+            started_at_ms: 1_700_000_000_000,
+            last_agent_activity_ms: 1_700_000_120_000,
         }],
         agent_models: Vec::new(),
         pending_restart: None,
@@ -155,6 +157,8 @@ fn hub_stores_node_machines_and_routes_board_actions_with_role_enforcement() {
     assert_eq!(summary.machines[0].name, "gpu-box");
     assert_eq!(summary.machines[0].sessions.len(), 1);
     assert_eq!(summary.machines[0].sessions[0].session, "train_1");
+    assert_eq!(summary.machines[0].started_at_ms, 1_700_000_000_000);
+    assert_eq!(summary.machines[0].last_agent_activity_ms, 1_700_000_120_000);
 
     // ViewAndApprove cannot send BoardAction -> immediately rejected with RoleDenied.
     send_board_action(
@@ -217,4 +221,108 @@ fn hub_stores_node_machines_and_routes_board_actions_with_role_enforcement() {
         _ => None,
     });
     assert_eq!(delivered.outcome, InputOutcome::Delivered as i32);
+}
+
+fn machine_with_times(name: &str, started_at_ms: u64, last_agent_activity_ms: u64) -> MachineSummary {
+    MachineSummary {
+        node_id: "node-home".into(),
+        name: name.into(),
+        status: "connected".into(),
+        started_at_ms,
+        last_agent_activity_ms,
+        ..Default::default()
+    }
+}
+
+fn publish_machines(ws_home: &mut ClientWs, catalog_rev: u64, machines: Vec<MachineSummary>) {
+    send_payload(
+        ws_home,
+        EnvelopePayload::NodePublish(NodePublish {
+            node_id: "node-home".into(),
+            catalog_rev,
+            workspaces: Vec::new(),
+            panels: Vec::new(),
+            machines,
+            agent_models: Vec::new(),
+            pending_restart: None,
+        }),
+    );
+}
+
+#[test]
+fn hub_relays_machine_activity_timestamps_and_clamps_future_values() {
+    let tmp = TempDir::new().expect("tmp");
+    let mut cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), tmp.path().join("hub.sqlite"));
+    cfg.flush_interval = Duration::from_millis(25);
+    let hub = start_hub(&cfg).expect("start hub");
+    let now = unix_now_ms();
+
+    let node_tok = hub
+        .with_store(|s| s.issue_device("dev-home", "Home", DeviceRole::Full, "node-home", now))
+        .expect("issue node")
+        .bearer_token
+        .to_string();
+    let away_tok = hub
+        .with_store(|s| s.issue_device("dev-away", "Away", DeviceRole::Full, "", now))
+        .expect("issue away")
+        .bearer_token
+        .to_string();
+
+    let mut ws_home = connect_ws(hub.local_addr(), &node_tok);
+    send_hello(&mut ws_home, "dev-home", "node-home", DeviceRole::Full);
+    let mut ws_away = connect_ws(hub.local_addr(), &away_tok);
+    send_hello(&mut ws_away, "dev-away", "", DeviceRole::Full);
+
+    let started = now.saturating_sub(3_600_000);
+    let activity = now.saturating_sub(120_000);
+    let far_future = now.saturating_add(3_600_000);
+
+    publish_machines(
+        &mut ws_home,
+        1,
+        vec![
+            machine_with_times("gpu-active", started, activity),
+            machine_with_times("gpu-future", far_future, far_future),
+            machine_with_times("gpu-unknown", 0, 0),
+        ],
+    );
+
+    let summary = recv_matching(&mut ws_away, |p| match p {
+        EnvelopePayload::BoardSummary(b) if b.machines.len() == 3 => Some(b),
+        _ => None,
+    });
+    let find_machine = |name: &str| {
+        summary
+            .machines
+            .iter()
+            .find(|m| m.name == name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    let active = find_machine("gpu-active");
+    assert_eq!(
+        (active.started_at_ms, active.last_agent_activity_ms),
+        (started, activity)
+    );
+    let future = find_machine("gpu-future");
+    assert_eq!((future.started_at_ms, future.last_agent_activity_ms), (0, 0));
+    let unknown = find_machine("gpu-unknown");
+    assert_eq!((unknown.started_at_ms, unknown.last_agent_activity_ms), (0, 0));
+
+    // Updated activity timestamp relays on the next catalog publish.
+    let newer_activity = now.saturating_sub(30_000);
+    publish_machines(
+        &mut ws_home,
+        2,
+        vec![machine_with_times("gpu-active", started, newer_activity)],
+    );
+    let updated = recv_matching(&mut ws_away, |p| match p {
+        EnvelopePayload::BoardSummary(b)
+            if b.machines.len() == 1 && b.machines[0].last_agent_activity_ms == newer_activity =>
+        {
+            Some(b)
+        }
+        _ => None,
+    });
+    assert_eq!(updated.machines[0].started_at_ms, started);
+    assert_eq!(updated.machines[0].last_agent_activity_ms, newer_activity);
 }

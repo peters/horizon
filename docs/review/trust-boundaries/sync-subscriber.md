@@ -346,7 +346,10 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   the active view mode. Transient workspaces and
   mirrors are also excluded from local `SyncNodeCatalog` publication and agent
   thread continuation, remote machines from `BoardSummary.machines` render
-  read-only metadata in the sidebar and open sessions only through
+  read-only metadata in the sidebar (treating `started_at_ms` and
+  `last_agent_activity_ms` as home-side display hints, clamping future times
+  beyond `MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS` to `0`, and never computing
+  billing from them) and open sessions only through
   `BoardAction::OpenMachinePanel` on the owning home node (never opening direct
   SSH from the away device), `FitPanel` leases enforce a single active holder
   per home panel (rejecting another device with `TargetMissing` `"fitted by

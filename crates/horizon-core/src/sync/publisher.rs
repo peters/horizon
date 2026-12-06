@@ -10,9 +10,9 @@ use horizon_sync_protocol::{
     MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES,
     MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary,
     NodePublish, PanelFileChunk, PanelFileChunkAck, PanelFileRequest, PanelKind, PanelSummary, PanelSyncCursor,
-    PendingRestart, Ping, Pong, PromptDecision, Welcome, WorkspaceSummary, decode_and_sanitize_envelope,
-    effective_client_input_ttl_ms, evaluate_node_input, sanitize_brief_field, sanitize_label, sanitize_path_display,
-    validate_machine_name, validate_machine_session, validate_sync_id,
+    PendingRestart, Ping, Pong, PromptDecision, Welcome, WorkspaceSummary, clamp_machine_timestamp_ms,
+    decode_and_sanitize_envelope, effective_client_input_ttl_ms, evaluate_node_input, sanitize_brief_field,
+    sanitize_label, sanitize_path_display, validate_machine_name, validate_machine_session, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
@@ -727,6 +727,7 @@ fn build_panel_summaries(
 }
 
 fn build_machine_summaries(node_id: &str, machines: &[MachineSummary]) -> Vec<MachineSummary> {
+    let now = now_ms();
     let mut seen = HashSet::new();
     machines
         .iter()
@@ -758,6 +759,8 @@ fn build_machine_summaries(node_id: &str, machines: &[MachineSummary]) -> Vec<Ma
                 folder: sanitize_path_display(&raw.folder),
                 status: sanitize_label(&raw.status, MAX_LABEL_CHARS),
                 sessions,
+                started_at_ms: clamp_machine_timestamp_ms(raw.started_at_ms, now),
+                last_agent_activity_ms: clamp_machine_timestamp_ms(raw.last_agent_activity_ms, now),
             }
         })
         .collect()

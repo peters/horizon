@@ -129,14 +129,22 @@ input.
   See `docs/review/trust-boundaries/sync-device.md`.
 - **Machine summaries carry non-secret display metadata only, and board actions stay bounded.**
   `MachineSummary` includes only non-secret display fields (`node_id`, `name`,
-  `provider`, `size`, `place`, `price_per_hour`, `folder`, `status`, and
-  `sessions`) and never includes SSH host, port, user, identity file,
-  known-hosts file, or proxy-jump data. `sanitize_machines` caps machines at
-  `MAX_SYNC_MACHINES` (`32`), deduplicates `(node_id, name)` case-insensitively,
-  caps sessions per machine at `MAX_SYNC_MACHINE_SESSIONS` (`32`), checks
-  machine names (`validate_machine_name`, `1..=64` ASCII `[A-Za-z0-9._-]` with
-  no leading `-` or `.`) and session names (`validate_machine_session`, `1..=64`
-  ASCII `[A-Za-z0-9._-]` with no leading `-`), and cleans display fields.
+  `provider`, `size`, `place`, `price_per_hour`, `folder`, `status`,
+  `sessions`, `started_at_ms` (field `10`), and `last_agent_activity_ms`
+  (field `11`)) and never includes SSH host, port, user, identity file,
+  known-hosts file, or proxy-jump data. `started_at_ms` and
+  `last_agent_activity_ms` are home-side Unix epoch millisecond timestamps (`0`
+  when unknown). Both values are display hints only: an away device must clamp
+  future times and must never compute billing from them. `sanitize_machines`
+  caps machines at `MAX_SYNC_MACHINES` (`32`), deduplicates `(node_id, name)`
+  case-insensitively, caps sessions per machine at `MAX_SYNC_MACHINE_SESSIONS`
+  (`32`), checks machine names (`validate_machine_name`, `1..=64` ASCII
+  `[A-Za-z0-9._-]` with no leading `-` or `.`) and session names
+  (`validate_machine_session`, `1..=64` ASCII `[A-Za-z0-9._-]` with no leading
+  `-`), cleans display fields, and clamps `started_at_ms` and
+  `last_agent_activity_ms` to `0` when a value exceeds the receiver's current
+  clock by more than `MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS` (`300_000` ms).
+  Older peers ignore fields `10` and `11` cleanly.
   `sanitize_board_action` validates every `BoardAction` variant: identifiers use
   `validate_sync_id`, coordinates stay finite within `MAX_COORDINATE_MAGNITUDE`
   with non-negative panel sizes, `CreatePanel.command` stays within

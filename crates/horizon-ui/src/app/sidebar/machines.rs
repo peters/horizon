@@ -941,6 +941,8 @@ mod tests {
                     attention: SyncAttention::NeedsYou as i32,
                     agent_kind: SyncPanelKind::Claude as i32,
                 }],
+                started_at_ms: 0,
+                last_agent_activity_ms: 0,
             }],
             agent_models: Vec::new(),
         });
