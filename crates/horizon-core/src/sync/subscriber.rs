@@ -1,7 +1,9 @@
+mod browser_video;
 mod connection;
 mod dead_link;
 mod panel_files;
 
+pub(crate) use self::browser_video::subscriber_hello_capabilities;
 pub use self::dead_link::{
     DEAD_LINK_PROBE_RTT_MULTIPLIER, DEAD_LINK_REASON_MESSAGE, DeadLinkReason, MAX_ACK_PROBE_AFTER, MIN_ACK_PROBE_AFTER,
 };
@@ -14,8 +16,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    Attention, BROWSER_ACTION_MAX_TTL_MS, BoardSummary, BrowserFrame, BrowserFrameAck, BrowserWatch,
-    BrowserWatchTarget, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, ClientInput, ClientInputPayload,
+    Attention, BROWSER_ACTION_MAX_TTL_MS, BoardSummary, BrowserWatchTarget, ClientInput, ClientInputPayload,
     DEFAULT_DEVICE_ACTION_TTL_MS, DEFAULT_INPUT_TTL_MS, DeviceAction, DeviceFrame, DeviceRole, DeviceWatch,
     DeviceWatchTarget, EnvelopePayload, InputOutcome, MAX_BROWSER_FPS, MAX_BROWSER_QUALITY,
     MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MAX_PENDING_INPUTS_PER_DEVICE,
@@ -27,7 +28,7 @@ use horizon_sync_protocol::{
 use tungstenite::WebSocket;
 use zeroize::Zeroizing;
 
-use super::browser::{SyncBrowserMirrorHandle, WeakBrowserMirrorHandle, decode_browser_frame_rgb};
+use super::browser::{SyncBrowserMirrorHandle, WeakBrowserMirrorHandle};
 use super::cache::{DismissedOp, MAX_DISMISSED_PANELS, prepare_input};
 use super::device::{
     clamp_device_watch_targets, collect_device_meta_updates, deliver_decoded_device_frame, live_device_handles,
@@ -92,6 +93,9 @@ impl SharedSub {
     }
     fn wake(&self, guard: MutexGuard<'_, SubscriberMem>) {
         drop(guard);
+        self.wake_io();
+    }
+    fn wake_io(&self) {
         self.3.notify_all();
         self.4.wake();
     }
@@ -124,8 +128,13 @@ impl SyncSubscriber {
             WsWakeSlot::default(),
         ));
         let bg = Arc::clone(&shared);
+        let video_rt = browser_video::BrowserVideoRuntime::for_subscriber(
+            &shared,
+            config.horizon_root.clone(),
+            config.allow_browser_video_h264,
+        );
         let b = std::thread::Builder::new().name("horizon-sync-sub".into());
-        let spawn = move || run_subscriber_worker(config, cache, &bg);
+        let spawn = move || run_subscriber_worker(config, cache, &bg, &video_rt);
         Ok(Self(shared, Some(b.spawn(spawn)?)))
     }
 
@@ -565,74 +574,33 @@ fn live_handles(slot: &mut Vec<WeakMirrorHandle>) -> Vec<SyncMirrorHandle> {
     out
 }
 
-fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscriberCache, shared: &SharedSub) {
+fn run_subscriber_worker(
+    mut cfg: SyncSubscriberConfig,
+    mut cache: SyncSubscriberCache,
+    shared: &SharedSub,
+    video_rt: &browser_video::BrowserVideoRuntime,
+) {
     let fold = cfg.device_id.bytes().fold(0u64, |a, b| a.rotate_left(5) ^ u64::from(b));
     let (mut delay, mut rng) = (cfg.reconnect_min, (now_ms() ^ fold) | 1);
     while !shared.2.load(Ordering::Acquire) {
         let _ = flush_staged(&mut cache, shared, false);
         let (known, mut redeemed) = (shared.lock().core.1.clone().unwrap_or_default(), None);
         let was_pairing = matches!(cfg.auth, SyncSubscriberAuth::PairingCode(_));
-        let conn_res = connect_sub_ws(&mut cfg, &known, &mut redeemed);
+        let advertised_browser_video = video_rt.can_advertise();
+        let conn_res = connect_sub_ws(&mut cfg, &known, advertised_browser_video, &mut redeemed);
         let _ = redeemed.as_ref().map(|t| shared.lock().core.2 = Some(t.clone()));
         match conn_res {
             Ok((mut ws, welcome)) => {
                 let connected_at = Instant::now();
                 let _ = flush_staged(&mut cache, shared, false);
-                let mut session_end = connection::SessionEnd::Closed;
-                match cache.apply_welcome(&welcome) {
-                    Ok(changed) => {
-                        let caps = &welcome.capabilities;
-                        let reconcile = known == welcome.store_id
-                            && caps
-                                .iter()
-                                .any(|c| c == horizon_sync_protocol::CAPABILITY_INPUT_STATUS_RECONCILE_V1);
-                        let has_pub = caps.iter().any(|c| c == CAPABILITY_NODE_PUBLISH_GRANT_V1);
-                        let has_dev = caps.iter().any(|c| c == CAPABILITY_DEVICE_FRAMES_V1);
-                        let granted_role = DeviceRole::try_from(welcome.role)
-                            .ok()
-                            .filter(|&r| r != DeviceRole::Unspecified);
-                        let hs = {
-                            let mut m = shared.lock();
-                            m.hub_pings.connected(connected_at, cfg.ping_interval, changed);
-                            m.input_latency.connected(connected_at, changed);
-                            (m.granted_role, m.hub_device_frames, m.retry_requested) = (granted_role, has_dev, false);
-                            m.panel_files.connected(caps);
-                            m.device_watches_dirty = has_dev && !m.device_watches.is_empty();
-                            (
-                                m.core.0,
-                                m.core.1,
-                                m.dirty,
-                                m.last_error,
-                                m.last_failure,
-                                m.node_publish_grant,
-                            ) = (
-                                true,
-                                Some(welcome.store_id),
-                                (true, true, true),
-                                None,
-                                None,
-                                Some(has_pub),
-                            );
-                            changed.then(|| {
-                                (m.core.3, m.pages.1, m.outbox.0) = (None, VecDeque::new(), 1);
-                                (m.mirrors, m.outbox.1, m.dismissed, m.dismissed_ops) = Default::default();
-                                m.attached.values_mut().flat_map(live_handles).collect::<Vec<_>>()
-                            })
-                        };
-                        if sync_view(&cache, shared) {
-                            let empty = PanelMirrorState::default();
-                            for h in hs.into_iter().flatten() {
-                                let _ = h.apply_mirror_state(&empty);
-                            }
-                            session_end = connection::run(&mut ws, &mut cache, shared, &cfg, reconcile);
-                        }
-                    }
-                    Err(err) => {
-                        let mut m = shared.lock();
-                        m.last_failure = Some(SyncConnectionFailure::Other(err.to_string()));
-                        m.last_error = Some(err.to_string());
-                    }
-                }
+                let args = connection::ConnectedSessionArgs {
+                    cfg: &cfg,
+                    video_rt,
+                    known: &known,
+                    connected_at,
+                    advertised_browser_video,
+                };
+                let session_end = connection::run_connected(&mut ws, welcome, &mut cache, shared, &args);
                 {
                     let mut m = shared.lock();
                     if m.core.0 {
@@ -650,6 +618,10 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                     continue;
                 }
                 let _ = ws.close(None);
+                if matches!(session_end, connection::SessionEnd::ReconnectNow) && !shared.2.load(Ordering::Acquire) {
+                    delay = cfg.reconnect_min;
+                    continue;
+                }
                 if !shared.2.load(Ordering::Acquire) && connected_at.elapsed() >= cfg.reconnect_min {
                     delay = cfg.reconnect_min;
                 }
@@ -710,13 +682,16 @@ fn wait_reconnect(
     }
 }
 
-fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> (bool, bool) {
-    let (sub_opt, br_watch_opt, dev_watch_opt, due, pages, file_out) = {
+fn flush_outbound(
+    ctx: &mut SubRun<'_>,
+    video_rt: &browser_video::BrowserVideoRuntime,
+    sw: &mut Instant,
+) -> (bool, bool) {
+    let (sub_opt, br_targets_opt, dev_watch_opt, due, pages, file_out) = {
         let mut m = ctx.2.lock();
         let sub = std::mem::take(&mut m.dirty.0).then(|| build_subscription(&m, ctx.3.catchup_lines));
-        let br_watch = std::mem::take(&mut m.dirty.2).then(|| BrowserWatch {
-            targets: m.browser_watches.clone(),
-        });
+        let need_br = std::mem::take(&mut m.dirty.2) || ctx.3.browser_video.take_watch_dirty();
+        let br_targets = need_br.then(|| m.browser_watches.clone());
         let dev_watch = (m.hub_device_frames && std::mem::take(&mut m.device_watches_dirty)).then(|| DeviceWatch {
             targets: m.device_watches.clone(),
         });
@@ -725,13 +700,14 @@ fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> (bool, bool) {
         let file_out = m.panel_files.take_outbound(Instant::now());
         (
             sub,
-            br_watch,
+            br_targets,
             dev_watch,
             due,
             m.pages.1.drain(..).collect::<Vec<_>>(),
             file_out,
         )
     };
+    let br_watch_opt = br_targets_opt.map(|targets| ctx.3.browser_video.prepare_browser_watch(video_rt, &targets));
     let Ok(persisted) = flush_staged(ctx.1, ctx.2, false) else {
         return (false, false);
     };
@@ -867,50 +843,6 @@ fn panel_history_meta(b: &BoardSummary, nid: &str, pid: &str) -> Option<(u64, u6
         .map(|p| (p.epoch, p.history_lines, p.scrollback_limit))
 }
 
-fn apply_browser_frame(ctx: &mut SubRun<'_>, frame: &BrowserFrame) -> bool {
-    let key = (frame.node_id.clone(), frame.panel_id.clone());
-    let (handles, log_snap) = {
-        let mut m = ctx.2.lock();
-        let log_snap = m.input_latency.record_browser_frame(&key, Instant::now());
-        let hs = m
-            .browser_mirrors
-            .get_mut(&key)
-            .map_or_else(Vec::new, live_browser_handles);
-        (hs, log_snap)
-    };
-    if let Some(snap) = log_snap {
-        super::latency::log_latency_snapshot(&snap);
-    }
-    if !handles.is_empty() {
-        let existing_arc = handles[0].frame_slot().latest();
-        let existing = existing_arc.as_deref().map(|f| (f.width, f.height, f.rgb.as_slice()));
-        if let Some((w, h, rgb)) = decode_browser_frame_rgb(frame, existing) {
-            for (idx, handle) in handles.iter().enumerate() {
-                if idx + 1 == handles.len() {
-                    handle.apply_decoded_rgb(w, h, rgb);
-                    break;
-                }
-                handle.apply_decoded_rgb(w, h, rgb.clone());
-            }
-        }
-    }
-    send_payload(
-        ctx.0,
-        EnvelopePayload::BrowserFrameAck(BrowserFrameAck {
-            node_id: frame.node_id.clone(),
-            panel_id: frame.panel_id.clone(),
-            frame_rev: frame.frame_rev,
-        }),
-    )
-    .is_ok()
-}
-
-fn live_browser_handles(slot: &mut Vec<WeakBrowserMirrorHandle>) -> Vec<SyncBrowserMirrorHandle> {
-    let mut out = Vec::with_capacity(slot.len());
-    slot.retain(|w| SyncBrowserMirrorHandle::from_weak(w).map(|h| out.push(h)).is_some());
-    out
-}
-
 fn apply_device_frame(ctx: &mut SubRun<'_>, frame: &DeviceFrame) -> bool {
     let key = (frame.node_id.clone(), frame.panel_id.clone());
     let handles = ctx
@@ -968,9 +900,13 @@ fn apply_board_summary(cache: &mut SyncSubscriberCache, sh: &SharedSub, summary:
                 .find(|p| p.node_id == *nid && p.panel_id == *pid)
                 .and_then(|p| p.browser_meta.clone());
             if let Some(m) = meta {
-                browser_meta_updates.extend(live_browser_handles(hs).into_iter().map(|h| (h, m.clone())));
+                browser_meta_updates.extend(
+                    browser_video::live_browser_handles(hs)
+                        .into_iter()
+                        .map(|h| (h, m.clone())),
+                );
             } else {
-                let _ = live_browser_handles(hs);
+                let _ = browser_video::live_browser_handles(hs);
             }
         }
         st.browser_mirrors.retain(|_, hs| !hs.is_empty());

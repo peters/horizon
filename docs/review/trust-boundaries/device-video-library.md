@@ -4,7 +4,7 @@ applyTo: "crates/horizon-core/src/sync/device_video/library.rs,crates/horizon-co
 
 # Trust boundary of the runtime H.264 codec library loader
 
-A home loads the vendor prebuilt OpenH264 shared library at run time through `crates/horizon-core/src/sync/device_video/library.rs`. Horizon does not compile OpenH264 from source.
+A home or an away desktop loads the vendor prebuilt OpenH264 shared library at run time through `crates/horizon-core/src/sync/device_video/library.rs`. Horizon does not compile OpenH264 from source. On an away desktop, the subscriber requests the library only when `BROWSER_VIDEO_ADVERTISED` is on, `browser_video_codec_allows_h264` permits H.264, and a browser panel is watched, always off the UI thread.
 
 ## Untrusted: network transport, vendor host, and cached disk file
 
@@ -19,7 +19,7 @@ All bytes from the network, from `ciscobinary.openh264.org`, and from the local 
 
 ## Untrusted: H.264 access units given to the decoder
 
-`crates/horizon-core/src/sync/device_video/decoder.rs` decodes Annex B H.264 access units into RGB8 pictures. The bytes come from a paired home through the hub and are untrusted input. No production code path calls the decoder yet.
+`crates/horizon-core/src/sync/device_video/decoder.rs` decodes Annex B H.264 access units into RGB8 pictures. The bytes come from a paired home through the hub and are untrusted input. The subscriber of an away desktop calls it for browser panels; `docs/review/trust-boundaries/sync-subscriber.md` states that boundary.
 
 - **Input checks before the library.** `OpenH264DeviceDecoder::decode` refuses an empty access unit, an access unit that does not start with an Annex B start code, and a length that does not fit in `i32`. It returns `DeviceVideoError::InvalidBitstream`.
 - **Bounded picture size before allocation.** `checked_rgb_len` accepts a decoded picture only when its width and height are in `1..=MAX_BROWSER_VIEWPORT_WIDTH` and `1..=MAX_BROWSER_VIEWPORT_HEIGHT`. The decoder allocates one RGB8 buffer of `width * height * 3` bytes only after this check.
