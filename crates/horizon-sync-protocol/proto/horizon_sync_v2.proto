@@ -203,6 +203,19 @@ message BrowserPanelMeta {
   BrowserHostRef browser_host_ref = 8;
   BrowserEngine engine = 9;
   repeated BrowserEngine available_engines = 10;
+  // What a `BrowserViewportResize` does on the home. A home that sets this
+  // field republishes `viewport_width` and `viewport_height` when they change.
+  BrowserViewportControl viewport_control = 11;
+}
+
+// What a viewport resize from an away device does on the home of a browser panel.
+enum BrowserViewportControl {
+  // An older home: it takes a resize, and the published viewport can be old.
+  BROWSER_VIEWPORT_CONTROL_UNSPECIFIED = 0;
+  // The home applies a resize and publishes the new viewport.
+  BROWSER_VIEWPORT_CONTROL_RESIZABLE = 1;
+  // The home keeps the viewport of this panel: a resize changes nothing.
+  BROWSER_VIEWPORT_CONTROL_FIXED = 2;
 }
 
 // Encoded pixel format carried inside a `DeviceFrame`.

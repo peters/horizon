@@ -1,13 +1,14 @@
-//! View menu of a mirrored browser panel: the browser engine on the home and
-//! the picture quality of the mirror on this device.
+//! View menu of a mirrored browser panel: the browser engine on the home, the
+//! page size, and the picture quality of the mirror on this device.
 //!
 //! The menu only collects choices. The app sends an engine choice to the home
 //! as a board action and reads the picture quality when it builds the browser
-//! watch targets, so this module does no Sync I/O.
+//! watch targets, so this module does no Sync I/O. The page size section is in
+//! [`super::mirror_page_size`].
 
 use std::time::{Duration, Instant};
 
-use egui::{Align, Layout, Popup, PopupCloseBehavior, RichText, Role, Stroke, Ui, WidgetInfo, vec2};
+use egui::{Align, Layout, Popup, PopupCloseBehavior, PopupKind, RichText, Role, Stroke, Ui, WidgetInfo, vec2};
 use horizon_core::browser::{BackendKind, BrowserPanelState, MirrorEngineOffer};
 use horizon_core::sync::{MirrorPictureQuality, SyncDeviceRole, SyncInputOutcome};
 
@@ -16,7 +17,7 @@ use crate::theme;
 const MENU_WIDTH: f32 = 300.0;
 const MENU_PADDING: i8 = 6;
 const CHOICE_HEIGHT: f32 = 28.0;
-const CHOICE_GAP: f32 = 6.0;
+pub(super) const CHOICE_GAP: f32 = 6.0;
 /// After the home confirmed a switch, the menu waits this long for the panel
 /// meta that names the new engine before it shows the published engine again.
 const CONFIRMED_SWITCH_GRACE: Duration = Duration::from_secs(15);
@@ -49,6 +50,7 @@ pub(crate) struct MirrorViewState {
     engine_request: Option<BackendKind>,
     engine_switch: Option<EngineSwitch>,
     engine_error: Option<String>,
+    pub(super) page: super::mirror_page_size::MirrorPageView,
 }
 
 impl MirrorViewState {
@@ -224,11 +226,15 @@ pub(super) fn show(
         .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE())),
     );
     let enabled = button.enabled();
-    button.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, "Browser engine and picture quality"));
-    let button = button.on_hover_text_at_pointer("Browser engine on the home and picture quality of this mirror");
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, "Browser engine, page size and picture quality"));
+    let button =
+        button.on_hover_text_at_pointer("Browser engine and page size on the home, and picture quality of this mirror");
     let mut clicked = button.clicked();
     let section = engine_section(offer, browser.sync_mirror_role());
+    // The workspace toolbar is an area of the tooltip order. A menu of the
+    // default order opens below it, and the toolbar then hides its rows.
     Popup::menu(&button)
+        .kind(PopupKind::Tooltip)
         .id(menu_id(panel_id))
         .width(MENU_WIDTH)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
@@ -239,9 +245,9 @@ pub(super) fn show(
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     clicked |= engine_rows(ui, view, section);
-                    ui.add_space(2.0);
-                    ui.separator();
-                    ui.add_space(2.0);
+                    section_gap(ui);
+                    clicked |= super::mirror_page_size::rows(ui, &mut view.page);
+                    section_gap(ui);
                     clicked |= quality_rows(ui, view);
                 });
             });
@@ -334,23 +340,29 @@ fn quality_rows(ui: &mut Ui, view: &mut MirrorViewState) -> bool {
     clicked
 }
 
-fn caption(ui: &mut Ui, text: &str) {
+fn section_gap(ui: &mut Ui) {
+    ui.add_space(2.0);
+    ui.separator();
+    ui.add_space(2.0);
+}
+
+pub(super) fn caption(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).size(10.5).strong().color(theme::FG_DIM()));
 }
 
-fn hint(ui: &mut Ui, text: &str) {
+pub(super) fn hint(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).size(11.0).color(theme::FG_SOFT())).wrap());
 }
 
 /// The width that gives `count` choices equal shares of one row.
-fn choice_width(ui: &Ui, count: usize) -> f32 {
+pub(super) fn choice_width(ui: &Ui, count: usize) -> f32 {
     let count = u16::try_from(count.max(1)).map_or(1.0, f32::from);
     ((ui.available_width() - CHOICE_GAP * (count - 1.0)) / count).floor()
 }
 
 /// One plain choice in a row. The selected choice is the current state, so a
 /// click on it does nothing.
-fn choice_button(ui: &mut Ui, label: &str, width: f32, selected: bool, enabled: bool) -> bool {
+pub(super) fn choice_button(ui: &mut Ui, label: &str, width: f32, selected: bool, enabled: bool) -> bool {
     let (text, fill, stroke) = if selected {
         (
             theme::FG(),
@@ -374,4 +386,4 @@ fn choice_button(ui: &mut Ui, label: &str, width: f32, selected: bool, enabled: 
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

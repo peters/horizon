@@ -6,10 +6,10 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use browserctl_core::{BackendAvailability, BackendCapabilities, BackendKind, BrowserCommand, BrowserEventWaker};
-use horizon_sync_protocol::{BrowserEngine, BrowserHostRef, BrowserPanelMeta, DeviceRole};
+use horizon_sync_protocol::{BrowserEngine, BrowserHostRef, BrowserPanelMeta, BrowserViewportControl, DeviceRole};
 
 use super::{BrowserDrainOutput, BrowserPanelState, BrowserStatus, DEFAULT_VIEWPORT};
-use crate::sync::{SyncBrowserHandle, SyncBrowserMirrorHandle, browser_action_to_commands};
+use crate::sync::{HomePageSize, SyncBrowserHandle, SyncBrowserMirrorHandle, browser_action_to_commands};
 
 /// Map a local [`BackendKind`] to the Sync v2 [`BrowserEngine`] wire enum.
 #[must_use]
@@ -196,6 +196,15 @@ impl BrowserPanelState {
             .map(|handle| handle.with_meta(MirrorEngineOffer::from_meta))
     }
 
+    /// The page size that the home published for this mirrored panel. `None` on
+    /// a panel that is not a mirror.
+    #[must_use]
+    pub fn sync_mirror_home_page_size(&self) -> Option<HomePageSize> {
+        self.sync_mirror
+            .as_ref()
+            .map(|handle| handle.with_meta(HomePageSize::from_meta))
+    }
+
     /// Build a compact [`BrowserPanelMeta`] snapshot for `NodePublish`.
     #[must_use]
     pub fn sync_browser_meta(&self) -> BrowserPanelMeta {
@@ -206,7 +215,7 @@ impl BrowserPanelState {
     /// precomputed list of available engines to avoid repeated availability checks.
     #[must_use]
     pub fn sync_browser_meta_with_available(&self, available_engines: &[i32]) -> BrowserPanelMeta {
-        let (viewport_width, viewport_height) = self.frame_slot.latest().map_or((0, 0), |f| (f.width, f.height));
+        let (viewport_width, viewport_height) = self.sync_viewport_size();
         BrowserPanelMeta {
             url: self.display_url().to_string(),
             page_title: self.title.clone(),
@@ -218,7 +227,27 @@ impl BrowserPanelState {
             browser_host_ref: self.remote_host_ref(),
             engine: sync_browser_engine_from_backend(self.backend()) as i32,
             available_engines: available_engines.to_vec(),
+            viewport_control: self.sync_viewport_control() as i32,
         }
+    }
+
+    /// What a resize from an away device does on this home. It changes nothing
+    /// when the session has a fixed viewport or `browser_resize` holds a size here.
+    #[must_use]
+    pub fn sync_viewport_control(&self) -> BrowserViewportControl {
+        let fixed = !self.backend_capabilities().viewport
+            || (!self.is_remote_host() && self.frame_slot.has_explicit_viewport());
+        if fixed {
+            BrowserViewportControl::Fixed
+        } else {
+            BrowserViewportControl::Resizable
+        }
+    }
+
+    /// The size of the newest frame of the page, which is the published viewport.
+    #[must_use]
+    pub fn sync_viewport_size(&self) -> (u32, u32) {
+        self.frame_slot.latest().map_or((0, 0), |f| (f.width, f.height))
     }
 
     /// Non-secret remote `browser-host` hint when this panel is backed by a `remote_host` channel.
@@ -345,12 +374,13 @@ impl BrowserPanelState {
 mod tests {
     use browserctl_core::{BackendKind, DEFAULT_VIEWPORT};
     use horizon_sync_protocol::{
-        BrowserAction, BrowserActionKind, BrowserEngine, BrowserHostRef, BrowserPanelMeta, BrowserViewportResize,
-        DeviceRole, MIN_BROWSER_VIEWPORT_WIDTH,
+        BrowserAction, BrowserActionKind, BrowserEngine, BrowserHostRef, BrowserPanelMeta, BrowserViewportControl,
+        BrowserViewportResize, DeviceRole, MIN_BROWSER_VIEWPORT_WIDTH,
     };
 
     use super::MirrorEngineOffer;
     use crate::browser::BrowserPanelState;
+    use crate::sync::HomePageControl;
 
     fn meta(engine: BrowserEngine, available: &[BrowserEngine]) -> BrowserPanelMeta {
         BrowserPanelMeta {
@@ -416,6 +446,40 @@ mod tests {
         let offer = MirrorEngineOffer::from_meta(Some(&hosted));
         assert_eq!(offer, MirrorEngineOffer::FixedByBrowserHost);
         assert!(!offer.has_alternative());
+    }
+
+    #[test]
+    fn a_home_publishes_whether_a_resize_changes_the_page() {
+        let local = BrowserPanelState::inert();
+        assert_eq!(
+            local.sync_browser_meta_with_available(&[]).viewport_control,
+            BrowserViewportControl::Resizable as i32,
+            "a local page follows a resize"
+        );
+        let (mirror, _handle) = BrowserPanelState::synced_mirror("mirror-1", None, DeviceRole::Full);
+        assert_eq!(
+            mirror.sync_browser_meta_with_available(&[]).viewport_control,
+            BrowserViewportControl::Fixed as i32,
+            "a session without a viewport of its own keeps its size"
+        );
+    }
+
+    #[test]
+    fn a_mirrored_panel_reads_the_home_page_size_from_the_latest_meta() {
+        assert_eq!(BrowserPanelState::inert().sync_mirror_home_page_size(), None);
+        let (panel, handle) = BrowserPanelState::synced_mirror("mirror-1", None, DeviceRole::Full);
+        assert_eq!(panel.sync_mirror_home_page_size().and_then(|home| home.size), None);
+        handle.apply_meta(BrowserPanelMeta {
+            viewport_width: 390,
+            viewport_height: 844,
+            viewport_control: BrowserViewportControl::Resizable as i32,
+            ..BrowserPanelMeta::default()
+        });
+        let home = panel.sync_mirror_home_page_size().expect("a mirrored panel has a home");
+        assert_eq!(
+            (home.size, home.control),
+            (Some((390, 844)), HomePageControl::Resizable)
+        );
     }
 
     #[test]

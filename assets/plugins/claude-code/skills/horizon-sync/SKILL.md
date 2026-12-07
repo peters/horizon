@@ -250,7 +250,18 @@ Notes:
   clicks one to reopen the page in that browser on the home. A home that is
   older than the engine choice, a page of a browser host and a **View &
   approve** device get a note in place of the choice. A refusal shows the
-  reason of the home in the menu. **Picture quality** (**Data saver**,
+  reason of the home in the menu. **Page size** sets the size of the page on
+  the home, which is one size for all devices: the device in use sets it.
+  With **Fit this panel** (the default), a **Full access** device asks the home
+  for the size of its panel when the person gives the panel focus or clicks in
+  the page; **Phone** (390 by 844) and **Desktop** (1280 by 800) ask for a
+  fixed size. When another device sets a different size, this device does not
+  take it back: the menu names that size, and a line below the toolbar has a
+  **Fit this panel** button. A **View & approve** device, a device session with
+  a fixed size and a size that an agent set with `browser_resize` on the home
+  get a note in place of the choice. A home that is older than the page size
+  section still takes the size, but the menu cannot show the size of the page:
+  update Horizon on the home. **Picture quality** (**Data saver**,
   **Balanced**, **Sharp**) sets the frame rate and the JPEG quality that this
   device requests for that panel; it is not stored, and a lower quality starts
   when the page changes next.

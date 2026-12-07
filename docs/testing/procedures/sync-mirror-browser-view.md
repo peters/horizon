@@ -14,13 +14,14 @@ owner: peters
 
 This procedure proves that the toolbar of a mirrored browser panel on an away
 desktop changes the browser engine of the home panel and the picture quality
-of the mirror (`SYNC-92`). It also proves that the toolbar shows each control
-in words or with a painted mark.
+of the mirror (`SYNC-92`), and that the device in use sets the size of the
+page on the home (`SYNC-96`). It also proves that the toolbar shows each
+control in words or with a painted mark.
 
 ## 2. Applicability
 
-- Candidate: a Horizon build that has `SYNC-92` on the away device and
-  `SYNC-90` and `SYNC-91` on the home. `horizon home run` has the hub in the
+- Candidate: a Horizon build that has `SYNC-92` and `SYNC-96` on the away
+  device and `SYNC-90` and `SYNC-91` on the home. `horizon home run` has the hub in the
   same process.
 - Platforms: Linux. The menu is the same on macOS.
 - This procedure does not test: the engine choice for a new browser panel, the
@@ -139,8 +140,8 @@ in the browser panel.
 
 1. Click the `Chromium · Balanced` button.
 
-   Result: A menu opens with the sections **BROWSER ENGINE** and **PICTURE
-   QUALITY**. The engine section shows the buttons `Chromium` and `Firefox`.
+   Result: A menu opens with the sections **BROWSER ENGINE**, **PAGE SIZE**
+   and **PICTURE QUALITY**. The engine section shows the buttons `Chromium` and `Firefox`.
    `Chromium` is selected. A hint below the buttons says that a switch reopens
    the page in the other browser on the home.
 
@@ -223,11 +224,124 @@ in the browser panel.
 
    Result: The button shows `Balanced`. The choice is not stored.
 
+### 6.5 VIEW-05 — The device in use sets the page size
+
+1. Click the mirrored browser panel `Docs`. Open its menu and look at the
+   section **PAGE SIZE**.
+
+   Result: The section shows the buttons `Fit this panel`, `Phone` and
+   `Desktop`. `Fit this panel` is selected. The page fills the panel: it has
+   no empty bands at its sides. The toolbar of the workspace does not hide a
+   row of the menu.
+
+2. Click `Phone`.
+
+   Result: For a short time the section shows `Asking the home for 390 ×
+   844…`. Then `Phone` is selected and the panel shows a narrow page in its
+   center, with empty bands at the two sides.
+
+3. Close the menu with Escape. Stop the away window with its close button and
+   start it again as in Setup step 4. Show the board of `demo-home` and the
+   workspace `Web` as in Setup step 5. Do not click the browser panel.
+
+   Result: The panel shows the narrow page. One line below the toolbar says
+   `Phone size (390 × 844), set on another device` and has the button `Fit
+   this panel`. This window did not set the size, so it does not change it.
+
+4. Open the menu of the panel.
+
+   Result: The section **PAGE SIZE** shows the same sentence. No button of
+   the section is selected.
+
+5. Close the menu with Escape. Click the button `Fit this panel` in the line
+   below the toolbar.
+
+   Result: In less than 2 seconds the page fills the panel and the line goes
+   away. In the menu, `Fit this panel` is selected.
+
+6. Pull the resize handle of the panel to make the panel 200 px wider, and
+   release it.
+
+   Result: During the pull, the picture of the page is scaled. Less than 1
+   second after the release, the page has the new width of the panel. The
+   page changes its layout one time, not one time for each step of the pull.
+
+7. In the menu, click `Desktop`. Then pull the resize handle until the panel
+   is 600 px wide.
+
+   Result: `Desktop` is selected. The page keeps its wide layout and the
+   picture is smaller. The size of the panel does not change the page.
+
+8. Click `Fit this panel` in the menu.
+
+   Result: The page gets the layout for the width of the panel.
+
+### 6.6 VIEW-06 — Two devices do not take the size from each other
+
+1. Make a second away folder with the **Full access** role and start its
+   window beside the first window:
+
+   ```sh
+   mkdir -p -m 700 "$T/away3"
+   HORIZON_SYNC_NODE_ID=demo-home HORIZON_HOME="$T/home" "$CANDIDATE" home code
+   HORIZON_SYNC_NODE_ID=demo-away2 HORIZON_HOME="$T/away3" \
+     "$CANDIDATE" home join --home 127.0.0.1:18797 --code <code> --name away-second
+   HORIZON_SYNC_NODE_ID=demo-away2 HORIZON_HOME="$T/away3" "$CANDIDATE" > "$T/away3.log" 2>&1 &
+   ```
+
+   Show the board of `demo-home` and the workspace `Web` in the second window
+   as in Setup step 5.
+
+   Result: The two windows show the same page.
+
+2. In the second window, open the menu of the panel and click `Phone`.
+
+   Result: The two windows show the narrow page. The first window shows the
+   line `Phone size (390 × 844), set on another device`.
+
+3. Do not touch the first window for 30 seconds. Look at the two windows.
+
+   Result: The page stays narrow in the two windows. The first window does
+   not take the size back.
+
+4. Click in the page of the first window.
+
+   Result: The page fills the panel of the first window. The second window
+   shows the same wide page in a narrow picture and, when that picture does
+   not fit its panel, a line that names the size from another device. The
+   second window does not take the size back.
+
+5. Stop the second window with its close button.
+
+   Result: The second away process exits.
+
+### 6.7 VIEW-07 — A read-only device and a fixed page
+
+1. Do VIEW-03 step 1 and look at the section **PAGE SIZE** of the menu.
+
+   Result: The three buttons are disabled. The section gives the size of the
+   page in numbers and says that the device has read-only access, so it
+   cannot change the page size. Stop this window and start the first away
+   window again.
+
+2. Run the tests of the paths that have no manual task:
+
+   ```sh
+   cargo test -p horizon-core --lib -- mirror_page_size sync_mirror
+   cargo test -p horizon-ui --bins -- mirror_page_size
+   ```
+
+   Result: All tests pass. They include a home that keeps the size of a
+   panel (`viewport_control` is `FIXED`), which gets a note and no buttons, a
+   home that does not answer a request, a home that does not report its page
+   size, and a request that does not leave this device.
+
 ## 7. Pass criteria
 
-- VIEW-01 through VIEW-04 give the results above.
-- `cargo test -p horizon-core --lib -- mirror_quality sync_mirror` passes.
-- `cargo test -p horizon-ui --bins -- mirror_engine mirror_menu browser_widget::chrome`
+- VIEW-01 through VIEW-07 give the results above.
+- `cargo test -p horizon-core --lib -- mirror_quality mirror_page_size sync_mirror`
+  passes.
+- `cargo test -p horizon-ui --bins -- mirror_engine mirror_menu mirror_page_size browser_widget::chrome`
   passes.
 
 ## 8. Cleanup

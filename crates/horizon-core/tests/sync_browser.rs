@@ -72,6 +72,7 @@ fn browser_catalog(slot: Arc<FrameSlot>, received: Arc<Mutex<Vec<SyncBrowserActi
         browser_host_ref: None,
         engine: 0,
         available_engines: Vec::new(),
+        viewport_control: 0,
     };
     let ws = SyncWorkspaceSummary {
         workspace_id: "ws-1".into(),

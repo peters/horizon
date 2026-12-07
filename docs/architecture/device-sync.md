@@ -230,7 +230,7 @@ home's capabilities at dispatch time: when a connected home did not advertise
 instead of forwarding them, while `Unspecified` still reaches the home.
 
 The away desktop is one sender of `SetBrowserEngineAction` (`SYNC-92`). The
-toolbar of a mirrored browser panel has a view menu with two sections. The
+toolbar of a mirrored browser panel has a view menu with three sections. The
 **Browser engine** section reads `engine` and `available_engines` from the
 `BrowserPanelMeta` of the panel. These fields are the sign that the home
 supports the engine choice, because `Welcome` tells only what the hub supports.
@@ -243,6 +243,33 @@ home applies. The hub sends the highest request of all watchers to the home, so
 a second device with a higher preset raises the picture for both. The home
 sends a picture again at once only when a request grows; a lower quality starts
 with the next change of the page. The choice is not stored.
+
+The **Page size** section sets the size of the page on the home (`SYNC-96`).
+The page has one size for all devices, because the home has one browser
+session for the panel. The decision is that the device in use sets the size:
+a focus of the panel that the person gives with a click, a click in the page
+or a choice in the section claims it. A focus that a start or a reconnect
+restores is not a use of the device, so it claims nothing. The away desktop then sends the existing `BrowserViewportResize` action
+with the size of its panel content area in CSS pixels, or the fixed size of
+the **Phone** or **Desktop** choice. The protocol has no field that names the
+device that set a size. The away desktop does not need one: it knows the size
+that it requested and reads the size on the home from `viewport_width` and
+`viewport_height` of the `BrowserPanelMeta`. A size on the home that is not
+the requested size is a size from another device. The away desktop then
+releases its claim and waits for the next focus, click or choice, so two
+devices do not send resize requests in turn. A home with a window that draws
+the panel is such a device: its own panel sets the size again.
+
+Before `SYNC-96`, a home published the viewport only together with a different
+change of the catalog, so the published size was frequently an old size. The
+new field `BrowserPanelMeta.viewport_control` tells the away desktop what it
+can rely on. A home that sets it publishes a new catalog when the size of the
+page changes. `RESIZABLE` says that the home applies a resize. `FIXED` says
+that a resize changes nothing: the session has no viewport of its own, or
+`browser_resize` holds a size on the home. An older home and an older hub do
+not send the field. For them the away desktop does not show a size and does
+not wait for an answer: it sends one resize for each use of the panel and for
+each new panel size.
 
 ### 11. Model catalogs of the agents on a home
 

@@ -20,6 +20,7 @@ mod file_chooser;
 mod ime;
 mod input;
 pub(crate) mod mirror_menu;
+mod mirror_page_size;
 mod orientation;
 mod render;
 mod review;
@@ -314,6 +315,7 @@ impl<'a> BrowserView<'a> {
             render::route_zoom(ui, browser, state, &body, self.fullscreen_active);
         }
         let window_focused = !chooser_open && ui.input(|input| input.viewport().focused.unwrap_or(true));
+        mirror_page_size::drive_panel(ui, self.panel, state, &body, window_focused && is_focused, interactive);
         let other_widget_has_focus = ui
             .memory(egui::Memory::focused)
             .is_some_and(|focused| body.keyboard_focus_id != Some(focused));
