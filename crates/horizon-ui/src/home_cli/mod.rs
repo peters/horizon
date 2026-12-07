@@ -4,6 +4,7 @@ pub(crate) mod daemon;
 pub(crate) mod format;
 pub(crate) mod ipc;
 pub(crate) mod join;
+pub(crate) mod network;
 pub(crate) mod restart;
 pub(crate) mod service;
 
@@ -25,6 +26,7 @@ use self::ipc::{
     ControlIpcError, ControlRequest, ControlResponse, send_control_request, socket_exists_live_or_present,
 };
 use self::join::{JoinArgs, JoinParse, PairingSecret, execute_join};
+use self::network::{NetworkArgs, execute_network};
 use self::restart::{RestartArgs, RestartParse, execute_restart};
 use self::service::{ServiceActivation, ServiceSpec, activate_user_service, stop_installed_user_service};
 
@@ -38,13 +40,19 @@ usage: horizon [--config <path>] home [--no-service] [--port <port>]
        horizon [--config <path>] home code [--view-and-approve]
        horizon [--config <path>] home devices
        horizon [--config <path>] home revoke <device>
+       horizon [--config <path>] home network
+       horizon [--config <path>] home network stop
        horizon [--config <path>] home stop
        horizon [--config <path>] home restart --drain <duration> [--reason <text>]
        horizon [--config <path>] home restart --cancel
        horizon [--config <path>] home restart --status
        horizon [--config <path>] home join <horizon://pair link> [--name <device-name>] [--replace]
        horizon [--config <path>] home join --home <host[:port]> --code <code> [--name <device-name>] [--replace]
-       horizon [--config <path>] home run [--port <port>]";
+       horizon [--config <path>] home run [--port <port>]
+
+Network share proxy examples (default 127.0.0.1:8789):
+       curl --socks5-hostname 127.0.0.1:8789 http://192.168.10.20/
+       ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:8789 %h %p' user@192.168.10.20";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum HomeCommand {
@@ -65,6 +73,7 @@ pub(crate) enum HomeCommand {
     Revoke {
         target: String,
     },
+    Network(NetworkArgs),
     Stop,
     Restart(RestartArgs),
     Join(JoinArgs),
@@ -96,6 +105,7 @@ where
     let mut device_name: Option<String> = None;
     let mut dns_name: Option<String> = None;
     let mut revoke_target: Option<String> = None;
+    let mut network_stop = false;
     let mut join = JoinParse::default();
     let mut restart = RestartParse::default();
 
@@ -107,8 +117,11 @@ where
                 let value = next_non_flag_value(args, &arg)?;
                 *config_path = Some(PathBuf::from(value));
             }
-            "run" | "code" | "devices" | "revoke" | "stop" | "restart" | "join" if subcommand.is_none() => {
+            "run" | "code" | "devices" | "revoke" | "network" | "stop" | "restart" | "join" if subcommand.is_none() => {
                 subcommand = Some(arg);
+            }
+            "stop" if subcommand.as_deref() == Some("network") && !network_stop => {
+                network_stop = true;
             }
             "--no-service" if subcommand.is_none() => {
                 no_service = true;
@@ -168,6 +181,11 @@ where
             let target = revoke_target.ok_or_else(|| "horizon home revoke requires <device>".to_owned())?;
             Ok(HomeCommand::Revoke { target })
         }
+        Some("network") => Ok(HomeCommand::Network(if network_stop {
+            NetworkArgs::Stop
+        } else {
+            NetworkArgs::Status
+        })),
         Some("stop") => Ok(HomeCommand::Stop),
         Some("restart") => restart.finish().map(HomeCommand::Restart),
         Some("join") => join.finish().map(HomeCommand::Join),
@@ -205,6 +223,7 @@ pub(crate) fn run_home_command(command: &HomeCommand, horizon_home: &HorizonHome
         HomeCommand::Code { view_and_approve } => execute_code(horizon_home, *view_and_approve),
         HomeCommand::Devices => execute_devices(horizon_home),
         HomeCommand::Revoke { target } => execute_revoke(horizon_home, target),
+        HomeCommand::Network(args) => execute_network(horizon_home, *args),
         HomeCommand::Stop => execute_stop(horizon_home, config_path),
         HomeCommand::Restart(args) => execute_restart(horizon_home, args),
         HomeCommand::Join(join) => execute_join(horizon_home, config_path, join),

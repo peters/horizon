@@ -14,6 +14,7 @@ mod logical_line;
 mod search;
 #[cfg(test)]
 mod test_size;
+pub mod wrapped_path;
 
 use alacritty_terminal::index::Point;
 use alacritty_terminal::term::Term;
@@ -69,8 +70,9 @@ pub fn target_at<T>(term: &Term<T>, point: Point) -> Option<Target> {
 /// The file path under the cell at `point` in a grid that does not record soft wraps, such as the
 /// copy of a terminal on a different computer. A row with text in its last column continues on the
 /// row below it, for at most 64 rows in each direction. A program that fills a row to its last
-/// column and starts new text on the next row gives a path that is too long. Text that the join
-/// makes part of a URL is not a path.
+/// column and starts new text on the next row gives a path that is too long. A path that a program
+/// wrapped itself also continues on the row below it, without the indentation of that row, see
+/// [`wrapped_path`]. Text that the join makes part of a URL is not a path.
 #[must_use]
 pub fn path_at_joining_full_rows<T>(term: &Term<T>, point: Point) -> Option<String> {
     let line = logical_line_at(term, point, RowJoin::FullRows)?;

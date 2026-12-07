@@ -195,6 +195,8 @@ Run these commands on the home machine (or over SSH to a headless home):
 | Create a new **Full access** pairing code (with link and terminal QR blocks) | `horizon home code` |
 | Create a **View & approve** pairing code (with link and terminal QR blocks) | `horizon home code --view-and-approve` |
 | List paired devices, roles, and online state | `horizon home devices` |
+| Show active away-device network share and SOCKS5 proxy status | `horizon home network` |
+| Stop the active away-device network share from the home | `horizon home network stop` |
 | Disconnect and remove one paired device at once | `horizon home revoke <device>` (confirm first) |
 | Stop the home, end the agent programs it kept through restarts, and remove its installed user service | `horizon home stop` (confirm first) |
 | Restart the home when its agent panels finish their current step, at the latest after the drain time | `horizon home restart --drain <duration> [--reason <text>]` (confirm first; for example `--drain 3m`) |
@@ -298,6 +300,37 @@ Notes:
 - The command works only for a home that `horizon home run` hosts (the user
   service or `--no-service`). A desktop window that is a home has no control
   socket and does not restart.
+
+### Share a local network from an away device
+
+An away device with **Full access** can share the local private network that it
+is on with the home. The home listens on a loopback-only SOCKS5 proxy at
+`127.0.0.1:8789` by default (`sync.network_proxy_port`; set to `0` to disable
+the proxy). Horizon does not set `ALL_PROXY` or similar environment variables
+automatically for panels; select the proxy for each command.
+
+- Check the share state, ranges, traffic counters, and proxy address:
+  `horizon home network`
+- Stop the active share from the home:
+  `horizon home network stop`
+- Proxy usage examples (use `--socks5-hostname` or `nc -X 5` so DNS names
+  resolve on the away device's local network):
+
+  ```bash
+  curl --socks5-hostname 127.0.0.1:8789 http://192.168.10.20/
+  ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:8789 %h %p' user@192.168.10.20
+  ```
+
+- Limits: TCP only (no UDP or `BIND`), private ranges only (no public ranges,
+  loopback, or `100.64.0.0/10`), one sharing device at a time (a new offer
+  replaces the earlier share), at most 16 concurrent streams, and the share
+  ends when the away device leaves that network or its app is closed. Each
+  local OS user and each local process of the home computer can use the proxy
+  while a share is active (without authentication, within the ranges that the
+  away device offered); on a computer with more than one user, set
+  `sync.network_proxy_port` to `0` or stop the share (`horizon home network stop`)
+  if that is not acceptable; a restriction to the home user is a follow-up
+  candidate.
 - A Pi panel gets the notice through the Horizon Pi extension, which Horizon
   loads with `pi -e` only when the panel uses its own `pi` command. The
   extension also reports when Pi works, so the drain waits for it. A Pi panel
@@ -558,10 +591,20 @@ when no terminal is attached. The script stops each version command after
 
 ### Move the agent panels to the new programs
 
-When `--status` shows agents on an older program, tell the person. With
-their approval, restart the home when its agents are idle:
-`horizon home restart --drain 3m --reason "agent update"` (see
-[Restart a home](#restart-a-home)). Do not restart the home from the timer.
+A home on Linux can move each agent panel alone: in Settings > General,
+set "Restart agent panels after an agent update"
+(`features.restart_updated_agents`, off by default). Then each minute Horizon
+looks for agent panels that run an older program. It restarts such a panel
+after the panel was idle for two minutes, and the panel continues the same
+conversation. It does not restart a panel whose agent works or asks a
+question, or, in a window, the focused panel. Ask the person before you set
+it.
+
+When the setting is off, or on macOS, and `--status` shows agents on an older
+program, tell the person. With their approval, restart the home when its
+agents are idle: `horizon home restart --drain 3m --reason "agent update"`
+(see [Restart a home](#restart-a-home)). Do not restart the home from the
+timer.
 
 To remove the update: on Linux, run
 `systemctl --user disable --now horizon-update-agents.timer` and remove the two
@@ -713,7 +756,7 @@ An away device with Full access and the `panel-file-transfer-v1` capability can 
 
 On an away desktop, drop an image or a PDF on a mirrored terminal or agent panel, or paste an image into it. Horizon sends the file to the home and types the saved path on the home into the panel. It never types the path of the away desktop. One drop holds at most 8 files. If a file is not an image or a PDF, is larger than 20 MiB, or the home has panel files off, Horizon types nothing and shows the cause on a card in the panel. While the files go to the home, the card shows each file and the title bar of the panel shows the progress. A mirrored browser panel accepts no file drop.
 
-On an away desktop, hold Ctrl (Cmd on macOS) and click a file path in a mirrored terminal or agent panel to open a preview of the file. Horizon gets the file from the home and shows a picture in a window; for a PDF the window shows a card without a preview. The buttons of the window save a copy to the Downloads folder, open the file with the program of the away desktop for that type, and copy the home path. The home sends a file only when panel files are on, the device has Full access, the panel shows the full path (absolute or with `~/`), the file is a PNG, JPEG, GIF, WebP or PDF of up to 20 MiB, and the file is in the home folder of the user or in the temporary folder. The home sends a file in a hidden folder, for example `~/.config/app` or the folder of a coding agent such as `~/.claude`, and an upload of the same panel. It refuses the folders of keys and passwords (for example `~/.ssh`), cloud accounts (for example `~/.aws`), browser and mail profiles, the state of Horizon and the trash, and the uploads of a different panel. The window shows the progress, or the cause when the home sends no file.
+On an away desktop, hold Ctrl (Cmd on macOS) and click a file path in a mirrored terminal or agent panel to open a preview of the file. Horizon gets the file from the home and shows a picture in a window; for a PDF the window shows a card without a preview. The buttons of the window save a copy to the Downloads folder, open the file with the program of the away desktop for that type, and copy the home path. The home sends a file only when panel files are on, the device has Full access, the panel shows the full path (absolute or with `~/`; a long path that an agent wrapped on 2 to 8 rows of its text also counts), the file is a PNG, JPEG, GIF, WebP or PDF of up to 20 MiB, and the file is in the home folder of the user or in the temporary folder. The home sends a file in a hidden folder, for example `~/.config/app` or the folder of a coding agent such as `~/.claude`, and an upload of the same panel. It refuses the folders of keys and passwords (for example `~/.ssh`), cloud accounts (for example `~/.aws`), browser and mail profiles, the state of Horizon and the trash, and the uploads of a different panel. The window shows the progress, or the cause when the home sends no file.
 
 ## Agent models
 

@@ -81,8 +81,11 @@ fn main() -> eframe::Result {
             plugin_install::exit_after_releasing_plugins(2);
         }
     };
-    if cli_args.command.is_none() {
-        horizon_core::SyncConfig::warm_machine_id_cache_async();
+    let runs_home = matches!(&cli_args.command, Some(Command::Home(home)) if home.needs_agent_plugins());
+    if cli_args.command.is_none() || runs_home {
+        if !runs_home {
+            horizon_core::SyncConfig::warm_machine_id_cache_async();
+        }
         desktop_profile::start(
             checkpoint,
             horizon_home.root(),

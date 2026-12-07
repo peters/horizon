@@ -3,11 +3,12 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use horizon_sync_protocol::{
-    CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole,
-    EnvelopePayload, MAX_PANEL_FILE_BYTES, PanelFileChunk, PanelFileChunkAck, PanelFileDiscard,
-    PanelFileDiscardOutcome, PanelFileDiscardReply, PanelFileOutcome, PanelFileRequest, PanelFileUploadReply,
-    PanelUploadProgress, detect_allowed_panel_file_media_type, discard_reply, is_allowed_panel_file_media_type,
-    panel_file_terminal_chunk, upload_reply,
+    CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
+    CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, DeviceRole, EnvelopePayload, MAX_PANEL_FILE_BYTES,
+    PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk, PanelFileChunkAck, PanelFileDiscard, PanelFileDiscardOutcome,
+    PanelFileDiscardReply, PanelFileOutcome, PanelFileRequest, PanelFileUploadReply, PanelUploadProgress,
+    detect_allowed_panel_file_media_type, discard_reply, is_allowed_panel_file_media_type, panel_file_terminal_chunk,
+    upload_reply,
 };
 
 use crate::MAX_REGISTERED_DEVICES;
@@ -33,6 +34,11 @@ struct ActivePanelFileRelay {
     panel_id: String,
     expected_seq: u32,
     awaiting_ack: bool,
+    upload_window: usize,
+    node_upload_window: usize,
+    upload_acked_seq: u32,
+    upload_in_flight_to_node: usize,
+    upload_queued_for_node: VecDeque<PanelFileChunk>,
     bytes_relayed: u64,
     declared_total_size: Option<u64>,
     declared_media_type: Option<String>,
@@ -80,7 +86,7 @@ impl PanelFileRelayState {
         match payload {
             Some(EnvelopePayload::PanelFileUpload(c)) => self.by_relay_id.get(&c.request_id).is_some_and(|r| {
                 r.operation == FileOperation::Upload
-                    && r.awaiting_ack
+                    && r.upload_in_flight_to_node > 0
                     && r.node_id == c.node_id
                     && r.panel_id == c.panel_id
             }),
@@ -155,6 +161,8 @@ fn begin_transfer(
         }
         CAPABILITY_PANEL_FILE_TRANSFER_V1
     };
+    let client_has_window =
+        operation == FileOperation::Upload && peer.capabilities.contains(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1);
     let dev_id = peer.device_id.as_str();
     if st.panel_files.by_device.contains_key(dev_id)
         || !PanelFileRelayState::check_and_record_rate(
@@ -171,13 +179,15 @@ fn begin_transfer(
         .active_node_conn
         .get(&req.node_id)
         .ok_or(PanelFileOutcome::Unavailable)?;
-    if !st
+    let owner_session = st
         .sessions
         .get(&owner_cid)
-        .is_some_and(|s| !s.disconnect.load(Ordering::Acquire) && s.capabilities.contains(capability))
-    {
-        return Err(PanelFileOutcome::Unavailable);
-    }
+        .filter(|s| !s.disconnect.load(Ordering::Acquire) && s.capabilities.contains(capability))
+        .ok_or(PanelFileOutcome::Unavailable)?;
+    let node_has_window = operation == FileOperation::Upload
+        && owner_session
+            .capabilities
+            .contains(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1);
     let relay_id = st.panel_files.alloc_relay_id();
     let relay = ActivePanelFileRelay {
         operation,
@@ -190,6 +200,11 @@ fn begin_transfer(
         panel_id: req.panel_id.clone(),
         expected_seq: 0,
         awaiting_ack: false,
+        upload_window: if client_has_window { PANEL_FILE_UPLOAD_WINDOW } else { 1 },
+        node_upload_window: if node_has_window { PANEL_FILE_UPLOAD_WINDOW } else { 1 },
+        upload_acked_seq: 0,
+        upload_in_flight_to_node: 0,
+        upload_queued_for_node: VecDeque::new(),
         bytes_relayed: 0,
         declared_total_size: None,
         declared_media_type: None,
@@ -261,21 +276,30 @@ pub(crate) fn handle_upload(
         {
             return Err(PanelFileOutcome::Refused);
         }
-        if relay.awaiting_ack || relay.upload.accept(&chunk).is_err() {
+        let unacked =
+            usize::try_from(relay.upload.next_seq.saturating_sub(relay.upload_acked_seq)).unwrap_or(usize::MAX);
+        if unacked >= relay.upload_window || relay.upload.accept(&chunk).is_err() {
             st.panel_files.remove_relay(id);
             return Err(PanelFileOutcome::Refused);
         }
-        relay.awaiting_ack = true;
         relay.last_activity = now;
-        Ok((id, owner))
+        chunk.request_id = id;
+        let forward = if relay.upload_in_flight_to_node < relay.node_upload_window {
+            relay.upload_in_flight_to_node = relay.upload_in_flight_to_node.saturating_add(1);
+            Some(chunk.clone())
+        } else {
+            relay.upload_queued_for_node.push_back(chunk.clone());
+            None
+        };
+        Ok((owner, forward))
     });
     match result {
-        Ok((id, owner)) => {
+        Ok((owner, Some(forwarded))) => {
             if let Some(slot) = st.sessions.get_mut(&owner) {
-                chunk.request_id = id;
-                slot.push_control(EnvelopePayload::PanelFileUpload(chunk));
+                slot.push_control(EnvelopePayload::PanelFileUpload(forwarded));
             }
         }
+        Ok((_, None)) => {}
         Err(outcome) => {
             if let Some(slot) = st.sessions.get_mut(&cid) {
                 slot.push_control(EnvelopePayload::PanelFileUploadReply(upload_reply(
@@ -300,22 +324,41 @@ pub(crate) fn handle_upload_reply(st: &mut HubState, cid: u64, mut reply: PanelF
     if relay.operation != FileOperation::Upload
         || relay.node_id != reply.node_id
         || relay.panel_id != reply.panel_id
-        || !relay.awaiting_ack
-        || reply.seq.checked_add(1) != Some(relay.upload.next_seq)
+        || relay.upload_in_flight_to_node == 0
+        || reply.seq != relay.upload_acked_seq
     {
         return true;
     }
-    let complete = relay.upload.total == relay.upload.received;
+    let complete =
+        reply.seq.checked_add(1) == Some(relay.upload.next_seq) && relay.upload.total == relay.upload.received;
     if reply.outcome == PanelFileOutcome::Ok as i32 && complete == reply.saved_path.is_empty() {
         reply.outcome = PanelFileOutcome::Unavailable as i32;
         reply.saved_path.clear();
     }
     let client = relay.client_conn_id;
     reply.request_id = relay.client_request_id;
-    relay.awaiting_ack = false;
+    relay.upload_acked_seq = relay.upload_acked_seq.saturating_add(1);
+    relay.upload_in_flight_to_node = relay.upload_in_flight_to_node.saturating_sub(1);
     relay.last_activity = now;
-    if complete || reply.outcome != PanelFileOutcome::Ok as i32 {
+    let mut next_for_node = Vec::new();
+    let done = complete || reply.outcome != PanelFileOutcome::Ok as i32;
+    if done {
         st.panel_files.remove_relay(id);
+    } else {
+        while relay.upload_in_flight_to_node < relay.node_upload_window {
+            let Some(queued) = relay.upload_queued_for_node.pop_front() else {
+                break;
+            };
+            relay.upload_in_flight_to_node = relay.upload_in_flight_to_node.saturating_add(1);
+            next_for_node.push(queued);
+        }
+    }
+    if !next_for_node.is_empty()
+        && let Some(slot) = st.sessions.get_mut(&cid)
+    {
+        for queued in next_for_node {
+            slot.push_control(EnvelopePayload::PanelFileUpload(queued));
+        }
     }
     if let Some(slot) = st.sessions.get_mut(&client) {
         slot.push_control(EnvelopePayload::PanelFileUploadReply(reply));
@@ -541,6 +584,7 @@ pub(crate) fn handle_panel_file_chunk(
     if let Some(client_slot) = st.sessions.get_mut(&client_cid) {
         if is_ok {
             client_slot.pending_file_chunk = Some(chunk);
+            client_slot.wake();
         } else {
             client_slot.pending_file_chunk = None;
             client_slot.push_control(EnvelopePayload::PanelFileChunk(chunk));
@@ -773,6 +817,11 @@ mod tests {
             panel_id: "panel".into(),
             expected_seq: 0,
             awaiting_ack: true,
+            upload_window: 1,
+            node_upload_window: 1,
+            upload_acked_seq: 0,
+            upload_in_flight_to_node: 1,
+            upload_queued_for_node: VecDeque::new(),
             bytes_relayed: 0,
             declared_total_size: None,
             declared_media_type: None,

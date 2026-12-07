@@ -4,6 +4,7 @@ mod away_pair;
 mod browser;
 mod cache;
 mod device;
+pub mod device_video;
 mod discover;
 mod folder_list;
 mod home;
@@ -46,6 +47,10 @@ pub use self::browser::{
 };
 pub use self::cache::{SyncInputRecord, SyncSubscriberCache};
 pub use self::device::{DeviceFrameDecodeError, SyncDeviceHandle, decode_device_frame_rgb, dispatch_device_action};
+pub use self::device_video::{
+    DeviceVideoLibraryState, OPENH264_LIBRARY_VERSION, OPENH264_VENDOR_HOST, OpenH264LibraryError, PINNED_LIBRARIES,
+    PinnedOpenH264Library,
+};
 pub use self::discover::{
     DEFAULT_PROBE_TIMEOUT, DEFAULT_SYNC_DISCOVERY_PORT, DEFAULT_TAILSCALE_CMD_TIMEOUT, DiscoveredHome, DiscoveryReport,
     MAX_DISCOVERY_CONCURRENCY, MAX_DISCOVERY_PEERS, MAX_PROBE_RESPONSE_BYTES, SYNC_PROBE_PATH, SYNC_PROBE_VERSION,
@@ -54,11 +59,13 @@ pub use self::discover::{
 };
 pub use self::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, list_home_folder};
 pub use self::home::{
-    DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HOME_DB_FILENAME, HOME_LOCAL_DEVICE_ID, HOME_LOCAL_TOKEN_FILENAME,
-    HomePairedDevice, HomePairingCode, HomeTailnetDiscovery, HomeTailnetState, HomeTailscaleStatus,
-    MAX_TAILSCALE_STATUS_BYTES, SyncHomeConfig, SyncHomeService, TAILSCALE_STATUS_TIMEOUT, TailscaleRecoveryAction,
-    TailscaleRecoveryOutcome, discover_home_tailnet, extract_tailscale_auth_url, parse_home_tailnet_status,
-    resolve_home_listen_addrs, run_tailscale_recovery, sanitize_tailscale_auth_url,
+    DEFAULT_HUB_PORT, DEFAULT_NETWORK_PROXY_PORT, DEFAULT_PAIRING_TTL_MS, HALF_CLOSE_IDLE_TIMEOUT, HOME_DB_FILENAME,
+    HOME_LOCAL_DEVICE_ID, HOME_LOCAL_TOKEN_FILENAME, HomePairedDevice, HomePairingCode, HomeTailnetDiscovery,
+    HomeTailnetState, HomeTailscaleStatus, MAX_TAILSCALE_STATUS_BYTES, NetworkProxy, NetworkProxyStatus,
+    NetworkShareStatus, Socks5HandshakeError, Socks5Reply, Socks5Target, SyncHomeConfig, SyncHomeService,
+    TAILSCALE_STATUS_TIMEOUT, TailscaleRecoveryAction, TailscaleRecoveryOutcome, discover_home_tailnet, encode_reply,
+    extract_tailscale_auth_url, map_open_error, map_stream_outcome, parse_connect_request, parse_greeting,
+    parse_home_tailnet_status, resolve_home_listen_addrs, run_tailscale_recovery, sanitize_tailscale_auth_url,
 };
 pub use self::latency::{HUB_LATENCY_WINDOW, HubLatencyEvent, HubLatencyHistory, HubLatencySample};
 pub use self::mirror_page_size::{
@@ -89,7 +96,7 @@ pub use horizon_sync_protocol::{
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
     CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1,
     CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
-    CAPABILITY_PANEL_FILE_TRANSFER_V1, ClosePanelAction as SyncClosePanelAction,
+    CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, ClosePanelAction as SyncClosePanelAction,
     CloseWorkspaceAction as SyncCloseWorkspaceAction, CreatePanelAction as SyncCreatePanelAction,
     CreateWorkspaceAction as SyncCreateWorkspaceAction, DEFAULT_DEVICE_ACTION_TTL_MS, DeviceAction as SyncDeviceAction,
     DeviceActionKind as SyncDeviceActionKind, DeviceFrame as SyncDeviceFrame, DeviceFrameAck as SyncDeviceFrameAck,
@@ -105,7 +112,7 @@ pub use horizon_sync_protocol::{
     MachineSessionSummary as SyncMachineSessionSummary, MachineSummary as SyncMachineSummary,
     MovePanelAction as SyncMovePanelAction, MoveWorkspaceAction as SyncMoveWorkspaceAction,
     NodeSummary as SyncNodeSummary, OpenMachinePanelAction as SyncOpenMachinePanelAction, PAIRING_CODE_ALPHABET,
-    PanelFileChunk as SyncPanelFileChunk, PanelFileChunkAck as SyncPanelFileChunkAck,
+    PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk as SyncPanelFileChunk, PanelFileChunkAck as SyncPanelFileChunkAck,
     PanelFileDiscard as SyncPanelFileDiscard, PanelFileDiscardOutcome as SyncPanelFileDiscardOutcome,
     PanelFileDiscardReply as SyncPanelFileDiscardReply, PanelFileOutcome as SyncPanelFileOutcome,
     PanelFileRequest as SyncPanelFileRequest, PanelKind as SyncPanelKind, PanelMirrorState as SyncPanelMirrorState,
@@ -775,6 +782,7 @@ pub(crate) fn connect_node_ws(cfg: &SyncPublisherConfig, known: &str) -> PubResu
         CAPABILITY_PANEL_FILE_DISCARD_V1.into(),
         CAPABILITY_PANEL_FILE_FETCH_V1.into(),
         CAPABILITY_PANEL_FILE_TRANSFER_V1.into(),
+        CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1.into(),
     ];
     send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;

@@ -12,6 +12,7 @@ use horizon_core::{
     AgentSessionCatalog, AppShortcuts, Board, CanvasViewState, Config, RemoteHostCatalog, SessionStore, StartupDecision,
 };
 
+use super::agent_updates::AgentUpdateRestarts;
 use super::{
     BrowserCreateHostState, CanvasGridCache, CanvasPanSpaceKeyState, FrameStats, HorizonApp, PanelRenderCaches,
     StartupChooserState, resolve_shortcuts, util,
@@ -249,7 +250,7 @@ impl HorizonApp {
             transcript_deletes: super::transcript_deletes::PendingTranscriptDeletes::default(),
             keep_running: super::keep_running::KeepRunning::default(),
             window_wake: super::keep_running::WindowWakeWorker::default(),
-            pending_close_workspace_panels: None, restart_drain: None, restart_wake: None, restart_seed_wake: None,
+            pending_close_workspace_panels: None, restart_drain: None, restart_wake: None, restart_seed_wake: None, agent_updates: AgentUpdateRestarts::default(),
         }
     }
 }

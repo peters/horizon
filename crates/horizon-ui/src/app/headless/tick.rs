@@ -9,6 +9,7 @@ use super::{DEFAULT_ACTIVE_TICK_INTERVAL, HeadlessTickOutcome, HeadlessTickPhase
 use crate::app::HorizonApp;
 use crate::app::session::{StartupBootstrapFailure, StartupBootstrapFailureAction};
 use crate::app::undrawn::{HOOK_TAKES, READ_TAKES};
+use crate::desktop_profile::HomePhase;
 
 const SESSION_LEASE_WAKE_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -27,6 +28,7 @@ impl HorizonApp {
         check_window_wake: bool,
         baseline_counts: Option<(usize, usize)>,
     ) -> HeadlessTickOutcome {
+        let mut timing = crate::desktop_profile::home_tick();
         self.undrawn.arm_headless();
         self.board.attach_output_wake(&self.output_wake);
         self.browser_create_host.io.wake_with(ctx);
@@ -76,6 +78,7 @@ impl HorizonApp {
             baseline_counts.unwrap_or((self.board.workspaces.len(), self.board.panels.len()));
 
         let now = Instant::now();
+        timing.lap(HomePhase::Prepare);
         self.poll_saved_session_deletion(ctx);
         self.apply_attention_reads(ctx);
 
@@ -90,6 +93,7 @@ impl HorizonApp {
             ctx.request_repaint_after(horizon_core::WORKING_STALE_AFTER);
         }
 
+        timing.lap(HomePhase::Output);
         let host_activity = self.poll_headless_host_queues(ctx, manifest_root);
         self.maybe_refresh_session_catalog(ctx);
         let pickup_activity = self.poll_session_pickup(ctx);
@@ -98,26 +102,16 @@ impl HorizonApp {
         self.poll_ssh_upload_flow();
         self.poll_config_reload();
 
+        timing.lap(HomePhase::Host);
         let sync_activity = self.poll_sync(ctx, had_panel_output);
-        self.apply_panel_transitions(ctx);
-        self.queue_panel_starts();
-        self.normalize_workspace_state(ctx);
-        self.apply_pending_workspace_changes();
-        let grids_fitted = self.fit_headless_terminal_grids();
-        self.poll_machine_watch(ctx);
-        self.refresh_attention(ctx);
-        self.poll_restart_drain(ctx);
-        self.poll_restart_wake(ctx);
-
-        let follows = self.attention.reads() && !self.undrawn.follows_read();
-        self.undrawn.set_follows_read(follows);
-        if follows {
-            ctx.request_repaint_after(READ_TAKES);
-        }
-
+        timing.lap(HomePhase::Sync);
+        let grids_fitted = self.settle_headless_board(ctx);
+        timing.lap(HomePhase::Panels);
         let reaped_mirrors = self.sync.reap_closed(&mut self.board);
         self.finalize_headless_persistence(ctx, now, workspace_count_before, panel_count_before);
         let _ = self.restamp_browser_manifests_for_placement();
+        timing.lap(HomePhase::Persist);
+        timing.finish(self.board.panels.len());
 
         let active = had_panel_output
             || sync_activity
@@ -140,6 +134,33 @@ impl HorizonApp {
             sync_activity,
             active,
         }
+    }
+
+    /// The planned restart of the home, the wake after it, and the restarts of
+    /// agent panels whose program was updated.
+    fn poll_restarts(&mut self, ctx: &Context) {
+        self.poll_restart_drain(ctx);
+        self.poll_restart_wake(ctx);
+        self.poll_agent_updates(ctx, super::super::agent_updates::UpdateHost::Windowless);
+    }
+
+    /// Applies panel and workspace changes after Sync. Returns whether a terminal grid changed.
+    fn settle_headless_board(&mut self, ctx: &Context) -> bool {
+        self.apply_panel_transitions(ctx);
+        self.queue_panel_starts();
+        self.normalize_workspace_state(ctx);
+        self.apply_pending_workspace_changes();
+        let grids_fitted = self.fit_headless_terminal_grids();
+        self.poll_machine_watch(ctx);
+        self.refresh_attention(ctx);
+        self.poll_restarts(ctx);
+
+        let follows = self.attention.reads() && !self.undrawn.follows_read();
+        self.undrawn.set_follows_read(follows);
+        if follows {
+            ctx.request_repaint_after(READ_TAKES);
+        }
+        grids_fitted
     }
 
     fn complete_headless_startup(&mut self, ctx: &Context) -> bool {

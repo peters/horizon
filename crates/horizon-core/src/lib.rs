@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod agent_auto_mode;
+pub mod agent_update;
 pub mod agent_work;
 mod agents;
 mod attention;

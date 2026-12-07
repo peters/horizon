@@ -43,6 +43,7 @@ documents that are not yet STE.
 | [headless-home-loop](procedures/headless-home-loop.md) | Windowless `HeadlessHomeRunner` loop, PTY draining, agent attention, and persistence (`SYNC-51`) | none |
 | [home-agent-updates](procedures/home-agent-updates.md) | Nightly update of the agent programs on a home, and the count of agents on an older program (`AU-1` to `AU-4`) | none |
 | [home-recovery](procedures/home-recovery.md) | Recovery of a cloud home: restart, unlock partners, restore drill, takeover, update and rollback, away devices (`REC-01` to `REC-32`) | rents compute |
+| [restart-updated-agents](procedures/restart-updated-agents.md) | Restart of an idle agent panel after an update of its agent program, with the same conversation (`RUA-1` to `RUA-5`) | none |
 | [horizon-mcp-skills](procedures/horizon-mcp-skills.md) | Horizon MCP skill coverage and installation | none |
 | [network-share](procedures/network-share.md) | Relay of TCP streams through an away device that shares its local network (`SYNC-97`, `NETSHARE-01` to `NETSHARE-04`) | none |
 | [keep-running-when-closed](procedures/keep-running-when-closed.md) | Main-window close modal, hidden keep-running mode, and second-start wake | none |

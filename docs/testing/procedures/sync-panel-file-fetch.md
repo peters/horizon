@@ -60,7 +60,10 @@ hub refuse all disallowed requests.
    under the home folder or the user temporary folder succeed when their exact
    path occurs as a whole path token in panel output. A path that occurs only
    as the end part of a longer path or as the start of a longer file name is
-   refused. When the home setting is off, the node returns
+   refused. A path that a program wrapped on 2 to 8 rows succeeds in the
+   measured shapes of two coding agents; a folder at the end of a row with a
+   file name on the next row, a continuation without indentation or with
+   more than 16 columns of it, and a path on 9 rows are refused. When the home setting is off, the node returns
    `PanelFileOutcome::Disabled` with an empty detail string and inspects no
    file. A file in a dot folder that the refuse list does not name succeeds.
    Disallowed paths, the folders of the refuse list, escaping symbolic links, FIFOs and other
@@ -116,7 +119,19 @@ CAUTION: Enabling panel files gives an away device with Full access permission t
 
 Enable `sync.allow_panel_file_fetch` in the home settings and restart the test home. Repeat the upload and preview with a file larger than 256 KiB. Record the outcome and the byte count. Keep paths and file contents private.
 
-### 5.8 `PFILE-09`: Upload discard and in-progress cancellation
+### 5.8 `PFILE-08`: Pipelined upload window, hub wake, and loopback latency
+
+1. Run the upload window, session wake, and latency tests:
+
+   ```bash
+   cargo nextest run -p horizon-core --lib sync_upload_client_pipelines_up_to_window_and_refills_in_order
+   cargo nextest run -p horizon-core --test sync_panel_file_window
+   cargo test -p horizon-core --test sync_panel_file_window sync_upload_latency_measurement -- --nocapture
+   ```
+
+   Result: All tests pass. A device with `panel-file-upload-window-v1` pipelines up to 8 chunks in order, a 9th unacknowledged chunk or out-of-order chunk is refused, a legacy device without the capability is limited to 1 chunk in flight, and a legacy home node without the capability receives chunks paced 1-in-flight. The hub session loop drains frames already buffered in `tungstenite` without waiting for a new readiness event, handles a waker and a readable socket in the same turn, and notices peer close promptly. The measurement prints loopback timing for 4 MiB and 16 MiB uploads.
+
+### 5.9 `PFILE-09`: Upload discard and in-progress cancellation
 
 1. Run the discard unit and end-to-end tests:
 
@@ -131,7 +146,7 @@ Enable `sync.allow_panel_file_fetch` in the home settings and restart the test h
 ## 6. Pass criteria
 
 - Every command in Section 5 exits with status `0`.
-- Requirements `SYNC-54`, `SYNC-56`, `SYNC-57`, `SYNC-59`, `SYNC-60`, `SYNC-99` and `SYNC-103` pass.
+- Requirements `SYNC-54`, `SYNC-56`, `SYNC-57`, `SYNC-59`, `SYNC-60`, `SYNC-99`, `SYNC-102` and `SYNC-103` pass.
 
 ## 7. Cleanup
 

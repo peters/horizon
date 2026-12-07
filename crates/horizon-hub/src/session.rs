@@ -12,10 +12,10 @@ use horizon_sync_protocol::{
     CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_SELF_REVOKE_V1,
     CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1,
     CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1,
-    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole, EnvelopePayload, Hello, InputAck,
-    MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest,
-    Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame,
-    encode_envelope,
+    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
+    DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL,
+    PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome,
+    decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
 };
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Message, WebSocket};
@@ -54,6 +54,8 @@ use crate::{DeviceInfo, Result, unix_now_ms, ws_transport_config};
 const MAX_CONTROL_QUEUE: usize = 512;
 pub(crate) const MAX_NETWORK_CONTROL_QUEUE: usize = 256;
 const POLL_READ_TIMEOUT: Duration = Duration::from_millis(15);
+const CONN_SOCK_TOKEN: mio::Token = mio::Token(0);
+const CONN_WAKE_TOKEN: mio::Token = mio::Token(1);
 
 const fn env_of(payload: EnvelopePayload) -> SyncEnvelope {
     SyncEnvelope { payload: Some(payload) }
@@ -78,6 +80,7 @@ pub(crate) struct SessionSlot {
     pub(crate) browser: BrowserSlotState,
     pub(crate) device: DeviceSlotState,
     pub(crate) pending_file_chunk: Option<PanelFileChunk>,
+    waker: Arc<mio::Waker>,
 }
 
 impl SessionSlot {
@@ -87,6 +90,7 @@ impl SessionSlot {
         node_id: Option<String>,
         capabilities: HashSet<String>,
         disconnect: Arc<AtomicBool>,
+        waker: Arc<mio::Waker>,
     ) -> Self {
         Self {
             device_id: auth.info.device_id.clone(),
@@ -107,12 +111,18 @@ impl SessionSlot {
             browser: BrowserSlotState::default(),
             device: DeviceSlotState::default(),
             pending_file_chunk: None,
+            waker,
         }
+    }
+
+    pub(crate) fn wake(&self) {
+        let _ = self.waker.wake();
     }
 
     pub(crate) fn push_control(&mut self, payload: EnvelopePayload) {
         if self.control_queue.len() < MAX_CONTROL_QUEUE {
             self.control_queue.push_back(env_of(payload));
+            self.wake();
         }
     }
 
@@ -120,6 +130,7 @@ impl SessionSlot {
     pub(crate) fn push_network_control(&mut self, payload: EnvelopePayload) -> bool {
         if self.network_control.len() < MAX_NETWORK_CONTROL_QUEUE {
             self.network_control.push_back(payload);
+            self.wake();
             true
         } else {
             false
@@ -128,11 +139,14 @@ impl SessionSlot {
 
     pub(crate) fn offer_input_status(&mut self, seq: u64) {
         self.input_status.offer(seq);
+        self.wake();
     }
 }
 
 struct ConnCtx<'a> {
     ws: WebSocket<TcpStream>,
+    poll: mio::Poll,
+    _mio_stream: mio::net::TcpStream,
     shared: &'a Arc<SharedHub>,
     conn_id: u64,
     disconnect: Arc<AtomicBool>,
@@ -150,6 +164,7 @@ pub(crate) fn run_socket(mut stream: TcpStream, shared: &Arc<SharedHub>, stop: &
             st.config.silence_timeout,
         )
     };
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(hello_to));
     let _ = stream.set_write_timeout(Some(hello_to));
@@ -177,8 +192,24 @@ pub(crate) fn run_socket(mut stream: TcpStream, shared: &Arc<SharedHub>, stop: &
         return;
     };
 
+    let Ok(poll) = mio::Poll::new() else { return };
+    let Ok(waker) = mio::Waker::new(poll.registry(), CONN_WAKE_TOKEN).map(Arc::new) else {
+        return;
+    };
+    let Ok(cloned_sock) = ws.get_ref().try_clone() else {
+        return;
+    };
+    let mut mio_stream = mio::net::TcpStream::from_std(cloned_sock);
+    if poll
+        .registry()
+        .register(&mut mio_stream, CONN_SOCK_TOKEN, mio::Interest::READABLE)
+        .is_err()
+    {
+        return;
+    }
+
     let disconnect = Arc::new(AtomicBool::new(false));
-    let Some(conn_id) = register_session(shared, &auth, &hello, Arc::clone(&disconnect), &mut ws) else {
+    let Some(conn_id) = register_session(shared, &auth, &hello, Arc::clone(&disconnect), waker, &mut ws) else {
         return;
     };
     let _ = ws.get_ref().set_read_timeout(Some(POLL_READ_TIMEOUT));
@@ -188,6 +219,8 @@ pub(crate) fn run_socket(mut stream: TcpStream, shared: &Arc<SharedHub>, stop: &
 
     let mut ctx = ConnCtx {
         ws,
+        poll,
+        _mio_stream: mio_stream,
         shared,
         conn_id,
         disconnect,
@@ -196,6 +229,7 @@ pub(crate) fn run_socket(mut stream: TcpStream, shared: &Arc<SharedHub>, stop: &
         silence_to,
     };
     ctx.io_loop();
+    let _ = ctx.ws.get_ref().set_nonblocking(false);
     unregister_session(shared, conn_id);
     let _ = ctx.ws.close(None);
     let _ = ctx.ws.flush();
@@ -258,6 +292,9 @@ fn negotiate_capabilities(
     }
     if peer_caps.contains(CAPABILITY_PANEL_FILE_TRANSFER_V1) {
         caps.push(CAPABILITY_PANEL_FILE_TRANSFER_V1.into());
+        if peer_caps.contains(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1) {
+            caps.push(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1.into());
+        }
     }
     if peer_caps.contains(CAPABILITY_PANEL_FILE_DISCARD_V1) {
         caps.push(CAPABILITY_PANEL_FILE_DISCARD_V1.into());
@@ -270,6 +307,7 @@ fn register_session(
     auth: &AuthenticatedDevice,
     hello: &Hello,
     disconnect: Arc<AtomicBool>,
+    waker: Arc<mio::Waker>,
     ws: &mut WebSocket<TcpStream>,
 ) -> Option<u64> {
     let dev = &auth.info;
@@ -300,6 +338,7 @@ fn register_session(
     {
         if let Some(prev) = st.sessions.get(&prev_id) {
             prev.disconnect.store(true, Ordering::Release);
+            prev.wake();
         }
         true
     } else {
@@ -313,7 +352,7 @@ fn register_session(
     } else {
         dev.display_name.clone()
     };
-    let mut slot = SessionSlot::new(auth, display_name, node_opt.clone(), peer_caps, disconnect);
+    let mut slot = SessionSlot::new(auth, display_name, node_opt.clone(), peer_caps, disconnect, waker);
     slot.push_control(EnvelopePayload::Welcome(Welcome {
         protocol_version: PROTOCOL_VERSION,
         store_id: st.store.store_id().into(),
@@ -351,6 +390,7 @@ fn register_session(
 impl ConnCtx<'_> {
     fn io_loop(&mut self) {
         let (mut last_rx, mut last_ping, mut ping_seq) = (Instant::now(), Instant::now(), 0u64);
+        let mut events = mio::Events::with_capacity(8);
         while !self.stop.load(Ordering::Acquire) && !self.disconnect.load(Ordering::Acquire) {
             if last_rx.elapsed() >= self.silence_to {
                 break;
@@ -372,43 +412,71 @@ impl ConnCtx<'_> {
             let Ok(out) = collect_outbound_step(self.shared, self.conn_id) else {
                 break;
             };
-            for env in out {
-                let Ok(bytes) = encode_envelope(&env) else { return };
-                if self.ws.send(Message::Binary(bytes.into())).is_err() {
-                    return;
-                }
-            }
-            match self.ws.read() {
-                Ok(Message::Binary(b)) => {
-                    last_rx = Instant::now();
-                    if !handle_inbound_binary(&mut self.ws, self.shared, self.conn_id, &b) {
-                        break;
+            let sent_any = !out.is_empty();
+            if sent_any {
+                let _ = self.ws.get_ref().set_nonblocking(false);
+                for env in out {
+                    let Ok(bytes) = encode_envelope(&env) else { return };
+                    if self.ws.send(Message::Binary(bytes.into())).is_err() {
+                        return;
                     }
                 }
-                Ok(Message::Ping(_)) => {
-                    last_rx = Instant::now();
-                    touch_session_device(self.shared, self.conn_id);
-                    let _ = self.ws.flush();
+            }
+            let _ = self.ws.get_ref().set_nonblocking(true);
+            let mut hit_would_block = false;
+            for _ in 0..16 {
+                match self.ws.read() {
+                    Ok(Message::Binary(b)) => {
+                        last_rx = Instant::now();
+                        if !handle_inbound_binary(&mut self.ws, self.shared, self.conn_id, &b) {
+                            return;
+                        }
+                        let _ = self.ws.get_ref().set_nonblocking(true);
+                    }
+                    Ok(Message::Ping(_)) => {
+                        last_rx = Instant::now();
+                        touch_session_device(self.shared, self.conn_id);
+                        let _ = self.ws.get_ref().set_nonblocking(false);
+                        let _ = self.ws.flush();
+                        let _ = self.ws.get_ref().set_nonblocking(true);
+                    }
+                    Ok(Message::Pong(_)) => {
+                        last_rx = Instant::now();
+                        touch_session_device(self.shared, self.conn_id);
+                    }
+                    Ok(Message::Text(_)) => {
+                        send_fatal_error(
+                            &mut self.ws,
+                            "binary_required",
+                            "text WebSocket frames are not permitted",
+                        );
+                        return;
+                    }
+                    Ok(Message::Frame(_)) => {}
+                    Err(tungstenite::Error::Io(ref e))
+                        if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+                    {
+                        hit_would_block = true;
+                        break;
+                    }
+                    Ok(Message::Close(_)) | Err(_) => return,
                 }
-                Ok(Message::Pong(_)) => {
-                    last_rx = Instant::now();
-                    touch_session_device(self.shared, self.conn_id);
-                }
-                Ok(Message::Text(_)) => {
-                    send_fatal_error(
-                        &mut self.ws,
-                        "binary_required",
-                        "text WebSocket frames are not permitted",
-                    );
-                    break;
-                }
-                Ok(Message::Frame(_)) => {}
-                Err(tungstenite::Error::Io(ref e))
-                    if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-                Ok(Message::Close(_)) | Err(_) => break,
+            }
+            if hit_would_block && !sent_any && !has_outbound_pending(self.shared, self.conn_id) {
+                let _ = self.poll.poll(&mut events, Some(POLL_READ_TIMEOUT));
             }
         }
     }
+}
+
+fn has_outbound_pending(shared: &Arc<SharedHub>, conn_id: u64) -> bool {
+    let st = shared.lock();
+    st.sessions.get(&conn_id).is_some_and(|slot| {
+        !slot.control_queue.is_empty()
+            || !slot.network_control.is_empty()
+            || slot.pending_file_chunk.is_some()
+            || !slot.coalesced_screens.is_empty()
+    })
 }
 
 pub(crate) fn ensure_cursor<'a>(
@@ -785,12 +853,14 @@ fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64) {
 }
 
 pub(crate) fn send_envelope(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayload) -> Result {
+    let _ = ws.get_ref().set_nonblocking(false);
     let bytes = encode_envelope(&env_of(payload))?;
     ws.send(Message::Binary(bytes.into())).map_err(Box::new)?;
     Ok(())
 }
 
 pub(crate) fn send_fatal_error(ws: &mut WebSocket<TcpStream>, code: &str, msg: &str) {
+    let _ = ws.get_ref().set_nonblocking(false);
     let _ = send_envelope(
         ws,
         EnvelopePayload::Error(ProtocolError {

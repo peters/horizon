@@ -138,6 +138,32 @@ input.
      `;`, or one `.`, `!` or `?` that the line end or whitespace follows. So a
      request cannot name the end part of a longer printed path or the start of a
      longer printed file name.
+     A program can wrap a long path itself: the text view of a coding agent
+     ends the row in the path and continues on the next row after its own
+     indentation, and the terminal records no soft wrap. The check also
+     accepts a path that the panel shows on 2 to 8 rows in sequence
+     (`ansi_export/wrapped_path.rs`), when all of these conditions are true:
+     - The first part starts at a boundary as above and ends at the end of
+       the text of its row. The last part ends at a boundary as above. A part
+       between them is the full text of its row.
+     - Each part after the first starts after 1 to 16 blank columns. There
+       is no other text between two parts. A row that starts at the first
+       column is not a continuation: the output of a command starts there.
+     - At each row end the program had to wrap: the start of the next part,
+       up to its first `/` or `-` or to its end, is longer than the blank
+       columns at the end of the row minus a margin of 2 columns. So a
+       folder at the end of one row and a file name at the start of the
+       next row (the output of `ls` below its command) are not one path.
+     - A part before the last does not end with `.png`, `.jpg`, `.jpeg`,
+       `.gif`, `.webp` or `.pdf`. So a path at the end of a row and the first
+       word of the next row are not one path.
+     - No row of the path, apart from the last, is soft-wrapped.
+
+     The rule does not prove that a program wrapped the text. Output that has
+     this shape by accident, or that a program in the panel prints with this
+     shape, names the joined path. A program in the panel can also print a
+     path on one row, so the rule gives it no new path. Checks 2 to 6 apply to
+     a joined path without change.
   2. After `canonicalize`, the path is under the user temporary folder, or
      under the user home folder and not in the refuse list, or it is a
      complete upload of that panel (see [Panel file transfer](#panel-file-transfer)).

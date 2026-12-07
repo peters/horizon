@@ -377,6 +377,7 @@ impl HeadlessHomeRunner {
             return;
         }
         self.shut_down = true;
+        crate::desktop_profile::finish();
         self.stop_handle.stop();
         if let Some(mut lease) = self.live_host_lease.take() {
             lease.release();

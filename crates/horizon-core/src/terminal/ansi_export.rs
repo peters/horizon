@@ -16,6 +16,7 @@ use horizon_sync_protocol::{
 };
 
 mod row;
+mod wrapped_path;
 
 use super::input_modes::input_modes_from_term_mode;
 use super::{OutputWakeState, Terminal, TerminalEventProxy};
@@ -158,13 +159,15 @@ impl SyncTerminalHandle {
     ///
     /// Soft-wrapped terminal rows (`WRAPLINE`) are joined into logical lines so long paths in narrow
     /// terminals still match. Concealed cells are skipped.
+    /// A path that a program wrapped itself, for example the text view of a coding agent, also
+    /// matches when the grid shows its parts on 2 to 8 rows in sequence, see `ansi_export/wrapped_path.rs`.
     #[must_use]
     pub fn contains_output_text(&self, needle: &str) -> bool {
         if needle.is_empty() || needle.len() > horizon_sync_protocol::MAX_PANEL_FILE_PATH_BYTES {
             return false;
         }
         let term = self.term.lock();
-        grid_contains_plain_text(term.grid(), needle)
+        grid_contains_plain_text(term.grid(), needle) || wrapped_path::grid_contains_wrapped_path(term.grid(), needle)
     }
 
     #[cfg(test)]
