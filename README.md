@@ -261,7 +261,7 @@ git lfs pull
 ./horizon
 ```
 
-> Requires **Git LFS** for bundled assets and **Rust 1.95+**. AV1 recording builds on x86_64 also need **NASM 2.15+** on `PATH`; ARM64 uses the platform C compiler's assembler. Linux needs system headers for GPU rendering — see [AGENTS.md](AGENTS.md#prerequisites) for installation commands.
+> Requires **Git LFS** for bundled assets, **Rust 1.95+**, and **CMake** (`brew install cmake` on macOS). Every x86_64 build also needs **NASM 2.15+** on `PATH` (`brew install nasm` on Intel macOS); ARM64 uses the C compiler's assembler. Linux needs system headers for GPU rendering; see [AGENTS.md](AGENTS.md#prerequisites) for installation commands.
 
 The build checks required embedded fonts and stops if one is missing or still a Git LFS pointer. Run `git lfs install` and `git lfs pull` from the repository root, then rebuild. If a font is still missing, restore it from a complete checkout with LFS assets; source archives must also contain the hydrated fonts.
 
@@ -779,5 +779,5 @@ cargo clippy --all-targets --features trace-profiling -- -D warnings
 ---
 
 <p align="center">
-  <sub>MIT License</sub>
+  <sub>MIT License · <a href="THIRD_PARTY_NOTICES.md">Third-party notices</a></sub>
 </p>

@@ -139,10 +139,10 @@ Start Horizon from the new installation to make sure you use the new executable.
 ## Build from source
 
 1. Install the tools for your platform:
-   - All platforms: Git, Git LFS and Rust 1.95 or later from [rustup](https://rustup.rs).
-   - Linux: the system headers in [AGENTS.md](../AGENTS.md#prerequisites).
-   - macOS: the Xcode Command Line Tools.
-   - x86_64: NASM 2.15 or later on `PATH`.
+   - All platforms: Git, Git LFS, CMake and Rust 1.95 or later from [rustup](https://rustup.rs).
+   - Linux: the system headers and build tools in [AGENTS.md](../AGENTS.md#prerequisites).
+   - macOS: the Xcode Command Line Tools and CMake (`brew install cmake`).
+   - x86_64 (Linux and Intel macOS): NASM 2.15 or later on `PATH` (for example `brew install nasm` on Intel macOS). ARM64 uses the assembler of the C compiler.
 2. If you use macOS, install the Xcode Command Line Tools:
 
    ```bash
