@@ -215,31 +215,52 @@ fn sync_typing_echo_and_delivery_reflect_injected_round_trip_delay() {
         );
     }
 
+    // Type a fast burst of individual keystrokes faster than the round trip.
+    for byte in b"burst0123\n" {
+        mirror_term.write_input(&[*byte]);
+        sleep(ms(10));
+    }
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            sub.panel_mirror("home-a", "p-1").is_some_and(|m| {
+                m.screen()
+                    .is_some_and(|s| s.lines.iter().any(|l| l.contains("ECHO:burst0123")))
+            })
+        }),
+        "timed out waiting for ECHO:burst0123"
+    );
+
     assert!(
         wait_until(Duration::from_secs(3), || {
             let snap = sub.input_latency();
-            snap.typing_echo.is_some_and(|e| e.count >= 3) && snap.typing_delivery.is_some_and(|d| d.count >= 3)
+            snap.typing_echo.is_some_and(|e| e.count >= 4) && snap.typing_delivery.is_some_and(|d| d.count >= 13)
         }),
-        "expected >= 3 typing echo and delivery samples, got {:?}",
+        "expected >= 4 typing echo and >= 13 delivery samples, got {:?}",
         sub.input_latency()
     );
 
     let snap = sub.input_latency();
     let echo = snap.typing_echo.expect("typing echo");
     let delivery = snap.typing_delivery.expect("typing delivery");
-    let min_expected = injected_rtt.saturating_sub(ms(10));
+    let max_expected = injected_rtt + Duration::from_secs(1);
     assert!(
-        echo.p50 >= min_expected,
+        echo.p50 >= injected_rtt,
         "typing echo p50 {:?} was below injected round trip {:?}",
         echo.p50,
         injected_rtt
+    );
+    assert!(
+        echo.p50 < max_expected,
+        "typing echo p50 {:?} exceeded injected round trip + 1s {:?}",
+        echo.p50,
+        max_expected
     );
     assert!(
         echo.p95 >= echo.p50 && echo.max >= echo.p95,
         "invalid echo percentile ordering: {echo:?}"
     );
     assert!(
-        delivery.p50 >= min_expected,
+        delivery.p50 >= injected_rtt,
         "typing delivery p50 {:?} was below injected round trip {:?}",
         delivery.p50,
         injected_rtt

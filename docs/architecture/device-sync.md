@@ -28,12 +28,16 @@ homes (`sync.homes`) and switches between them or toggles its **Local** board
 without deleting local workspaces (`SYNC-01`–`SYNC-09`, `SYNC-49`).
 
 On an away device, the subscriber also measures local input latency on its own
-monotonic clock (`SYNC-101`, `SYNC-102`). It records typing echo (from queued
-terminal input to the first mirror change), hub delivery time from `InputStatus`,
-browser response (from click, key, text insert or wheel to the next browser
-frame), and watched browser frame rate. The subscriber keeps a rolling window of
-60 seconds and 200 samples with p50, p95, max and count, caps pending inputs at
-32 per panel, resets pending inputs on disconnect and reconnect, and writes at
+monotonic clock (`SYNC-101`, `SYNC-102`). Typing echo measures the time from a
+keystroke to the first screen change of that panel, sampled for one keystroke at
+a time; under fast typing this gives about one sample per round trip, and
+unrelated output that changes the screen first can shorten a sample. Browser
+response uses the same one-probe-in-flight rule per browser panel (from click,
+key, text insert or wheel to the next browser frame), alongside watched browser
+frame rate and per-input hub delivery time from `InputStatus`. The subscriber
+keeps a rolling window of 60 seconds and 200 samples with p50, p95, max and
+count, keeps at most one pending echo or browser probe per panel and a bounded
+delivery queue, resets pending probes on disconnect and reconnect, and writes at
 most one `horizon::sync::latency` info log line each 30 seconds while samples
 arrive. The Sync popover shows **Typing echo** and **Browser response** rows
 next to the hub round-trip reading and hides each row while it has no samples.

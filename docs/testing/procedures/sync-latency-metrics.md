@@ -12,7 +12,7 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure checks that an away device measures typing echo, hub delivery time, browser response, and watched browser frame rate on its local monotonic clock (`SYNC-101`, `SYNC-102`). It checks the empty baseline, both UI rows, the structured log line, reconnect reset, and visual layout on an isolated desktop.
+This procedure checks that an away device measures typing echo, hub delivery time, browser response, and watched browser frame rate on its local monotonic clock (`SYNC-101`, `SYNC-102`). Typing echo is the time from a keystroke to the first screen change of that panel, sampled for one keystroke at a time; under fast typing this produces about one sample per round trip, and unrelated output that changes the screen first can shorten a sample. Browser response uses the same one-probe-in-flight rule per browser panel. The procedure checks the empty baseline, both UI rows, the structured log line, reconnect reset, and visual layout on an isolated desktop.
 
 ## 2. Applicability
 
@@ -105,7 +105,7 @@ This procedure checks that an away device measures typing echo, hub delivery tim
    cargo nextest run -p horizon-core -p horizon-ui -- sync_input_latency latency
    ```
 
-   Result: All tests pass. They prove FIFO matching per panel, expiry and rejection handling, the 32-entry pending cap, pending reset on disconnect and reconnect, the 60-second and 200-sample rolling window, percentile calculation, watched browser frame rate pruning, 30-second log rate limits, and real delaying-relay typing echo measurement.
+   Result: All tests pass. They prove one-probe-in-flight matching for typing echo and browser response (so a burst of keystrokes or browser actions produces one sample without queueing inflation), per-input delivery tracking, expiry and rejection handling, pending reset on disconnect and reconnect, the 60-second and 200-sample rolling window, percentile calculation, watched browser frame rate pruning, 30-second log rate limits, and real delaying-relay typing echo measurement for both single keystrokes and fast bursts.
 
 ### 6.6 LAT-06: Visual check
 

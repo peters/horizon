@@ -12,8 +12,7 @@ use horizon_sync_protocol::Pong;
 pub(crate) use self::input::InputLatencyTracker;
 pub use self::input::{
     BROWSER_FPS_WINDOW, BrowserPanelFps, INPUT_LATENCY_WINDOW, InputLatencySnapshot, LATENCY_LOG_INTERVAL,
-    LatencyPercentiles, MAX_INPUT_LATENCY_SAMPLES, MAX_PENDING_INPUTS_PER_PANEL, is_tracked_browser_action,
-    log_latency_snapshot,
+    LatencyPercentiles, MAX_INPUT_LATENCY_SAMPLES, is_tracked_browser_action, log_latency_snapshot,
 };
 
 pub const HUB_LATENCY_WINDOW: Duration = Duration::from_mins(15);

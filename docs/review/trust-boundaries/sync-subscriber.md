@@ -76,10 +76,11 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   over connection timeouts, retry policy or device permissions.
 - Input latency tracking (`crates/horizon-core/src/sync/latency/input.rs`) reads only
   local monotonic `Instant` timestamps on the away device and never trusts peer
-  clocks. It caps pending inputs at 32 per panel, caps rolling samples at 200 per
-  metric over 60 seconds, drops expired or rejected inputs, and clears pending
-  entries on disconnect and reconnect. It performs no disk I/O and has no control
-  over protocol timeouts, retry policy, or device permissions.
+  clocks. It keeps at most one pending echo or browser probe in flight per panel,
+  caps pending delivery entries at 64, caps rolling samples at 200 per metric
+  over 60 seconds, drops expired or rejected probes, and clears pending entries
+  on disconnect and reconnect. It performs no disk I/O and has no control over
+  protocol timeouts, retry policy, or device permissions.
 - **Configuration, credential handling, and transport bounds run before traffic.**
   `SyncSubscriberConfig::validate` checks the `ws://` hub URL, refuses
   `DeviceRole::Unspecified`, empty `cache_path`, invalid `device_id`

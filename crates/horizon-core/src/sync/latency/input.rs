@@ -1,4 +1,11 @@
 //! Away-device input latency measurements (typing echo, delivery, and browser response).
+//!
+//! Typing echo measures the time from a keystroke to the first screen change of
+//! that panel, sampled for one keystroke at a time per panel (one probe in
+//! flight). Under fast typing this produces about one sample per round trip;
+//! unrelated output that changes the screen first can shorten a sample.
+//! Browser response uses the same one-probe-in-flight rule per browser panel.
+//! Hub delivery time from `InputStatus` is recorded per delivered input.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -10,8 +17,6 @@ use horizon_sync_protocol::{BrowserAction, BrowserActionKind, BrowserWatchTarget
 pub const INPUT_LATENCY_WINDOW: Duration = Duration::from_secs(60);
 /// Maximum number of samples kept per metric inside the rolling window.
 pub const MAX_INPUT_LATENCY_SAMPLES: usize = 200;
-/// Maximum number of unmatched pending inputs tracked per panel.
-pub const MAX_PENDING_INPUTS_PER_PANEL: usize = 32;
 /// Rolling time window used to compute received browser frame rate.
 pub const BROWSER_FPS_WINDOW: Duration = Duration::from_secs(5);
 /// Minimum interval between `horizon::sync::latency` info log summaries.
@@ -186,9 +191,9 @@ impl RollingMetric {
 /// Subscriber-owned tracker for typing echo, typing delivery, and browser response metrics.
 #[derive(Default)]
 pub(crate) struct InputLatencyTracker {
-    pending_typing_echo: HashMap<PanelKey, VecDeque<PendingInput>>,
+    pending_typing_echo: HashMap<PanelKey, PendingInput>,
     pending_typing_delivery: VecDeque<PendingInput>,
-    pending_browser: HashMap<PanelKey, VecDeque<PendingInput>>,
+    pending_browser: HashMap<PanelKey, PendingInput>,
     watched_browsers: HashSet<PanelKey>,
     browser_frame_times: HashMap<PanelKey, VecDeque<Instant>>,
     typing_echo: RollingMetric,
@@ -244,12 +249,7 @@ impl InputLatencyTracker {
             queued_at: now,
             expires_at: now + Duration::from_millis(u64::from(ttl_ms)),
         };
-        push_pending(
-            self.pending_typing_echo.entry(panel).or_default(),
-            entry,
-            MAX_PENDING_INPUTS_PER_PANEL,
-            now,
-        );
+        set_probe_if_absent(&mut self.pending_typing_echo, panel, entry, now);
         push_pending(&mut self.pending_typing_delivery, entry, MAX_PENDING_DELIVERY, now);
     }
 
@@ -259,12 +259,7 @@ impl InputLatencyTracker {
             queued_at: now,
             expires_at: now + Duration::from_millis(u64::from(ttl_ms)),
         };
-        push_pending(
-            self.pending_browser.entry(panel).or_default(),
-            entry,
-            MAX_PENDING_INPUTS_PER_PANEL,
-            now,
-        );
+        set_probe_if_absent(&mut self.pending_browser, panel, entry, now);
     }
 
     /// Record a hub `InputStatus` outcome. Returns a snapshot when a periodic log line is due.
@@ -286,8 +281,8 @@ impl InputLatencyTracker {
             return None;
         }
         let _ = take_matching_seq(&mut self.pending_typing_delivery, input_seq);
-        remove_seq_from_map(&mut self.pending_typing_echo, input_seq);
-        remove_seq_from_map(&mut self.pending_browser, input_seq);
+        remove_seq_from_probes(&mut self.pending_typing_echo, input_seq);
+        remove_seq_from_probes(&mut self.pending_browser, input_seq);
         None
     }
 
@@ -297,7 +292,7 @@ impl InputLatencyTracker {
         panel: &PanelKey,
         now: Instant,
     ) -> Option<Arc<InputLatencySnapshot>> {
-        let pending = pop_oldest_valid(&mut self.pending_typing_echo, panel, now)?;
+        let pending = take_valid_probe(&mut self.pending_typing_echo, panel, now)?;
         let elapsed = now.saturating_duration_since(pending.queued_at);
         self.typing_echo.push(now, elapsed);
         self.dirty_for_log = true;
@@ -308,7 +303,7 @@ impl InputLatencyTracker {
     /// Record a received browser frame. Returns a snapshot when a periodic log line is due.
     pub(crate) fn record_browser_frame(&mut self, panel: &PanelKey, now: Instant) -> Option<Arc<InputLatencySnapshot>> {
         let mut recorded_sample = false;
-        if let Some(pending) = pop_oldest_valid(&mut self.pending_browser, panel, now) {
+        if let Some(pending) = take_valid_probe(&mut self.pending_browser, panel, now) {
             let elapsed = now.saturating_duration_since(pending.queued_at);
             self.browser_response.push(now, elapsed);
             self.dirty_for_log = true;
@@ -339,9 +334,9 @@ impl InputLatencyTracker {
         changed |= self.typing_echo.prune(now);
         changed |= self.typing_delivery.prune(now);
         changed |= self.browser_response.prune(now);
-        prune_pending_map(&mut self.pending_typing_echo, now);
+        prune_probes(&mut self.pending_typing_echo, now);
         prune_pending_deque(&mut self.pending_typing_delivery, now);
-        prune_pending_map(&mut self.pending_browser, now);
+        prune_probes(&mut self.pending_browser, now);
         self.browser_frame_times.retain(|_, times| {
             let before = times.len();
             prune_frame_times(times, now);
@@ -436,37 +431,29 @@ fn prune_pending_deque(deque: &mut VecDeque<PendingInput>, now: Instant) {
     deque.retain(|entry| now < entry.expires_at);
 }
 
-fn prune_pending_map(map: &mut HashMap<PanelKey, VecDeque<PendingInput>>, now: Instant) {
-    map.retain(|_, deque| {
-        prune_pending_deque(deque, now);
-        !deque.is_empty()
-    });
+fn set_probe_if_absent(map: &mut HashMap<PanelKey, PendingInput>, panel: PanelKey, entry: PendingInput, now: Instant) {
+    if map.get(&panel).is_some_and(|existing| now < existing.expires_at) {
+        return;
+    }
+    map.insert(panel, entry);
+}
+
+fn prune_probes(map: &mut HashMap<PanelKey, PendingInput>, now: Instant) {
+    map.retain(|_, entry| now < entry.expires_at);
+}
+
+fn remove_seq_from_probes(map: &mut HashMap<PanelKey, PendingInput>, input_seq: u64) {
+    map.retain(|_, entry| entry.input_seq != input_seq);
+}
+
+fn take_valid_probe(map: &mut HashMap<PanelKey, PendingInput>, panel: &PanelKey, now: Instant) -> Option<PendingInput> {
+    let entry = map.remove(panel)?;
+    (now < entry.expires_at).then_some(entry)
 }
 
 fn take_matching_seq(deque: &mut VecDeque<PendingInput>, input_seq: u64) -> Option<PendingInput> {
     let pos = deque.iter().position(|entry| entry.input_seq == input_seq)?;
     deque.remove(pos)
-}
-
-fn remove_seq_from_map(map: &mut HashMap<PanelKey, VecDeque<PendingInput>>, input_seq: u64) {
-    map.retain(|_, deque| {
-        deque.retain(|entry| entry.input_seq != input_seq);
-        !deque.is_empty()
-    });
-}
-
-fn pop_oldest_valid(
-    map: &mut HashMap<PanelKey, VecDeque<PendingInput>>,
-    panel: &PanelKey,
-    now: Instant,
-) -> Option<PendingInput> {
-    let deque = map.get_mut(panel)?;
-    prune_pending_deque(deque, now);
-    let popped = deque.pop_front();
-    if deque.is_empty() {
-        map.remove(panel);
-    }
-    popped
 }
 
 fn prune_frame_times(times: &mut VecDeque<Instant>, now: Instant) {
@@ -509,76 +496,112 @@ mod tests {
     }
 
     #[test]
-    fn typing_echo_matches_oldest_unmatched_per_panel_and_records_delivery() {
+    fn typing_echo_uses_one_probe_in_flight_per_panel_while_delivery_tracks_every_input() {
         let t0 = Instant::now();
         let mut tracker = InputLatencyTracker::default();
-        tracker.record_typing_queued(key("p1"), 1, 5_000, t0);
-        tracker.record_typing_queued(key("p1"), 2, 5_000, t0 + ms(20));
-        tracker.record_typing_queued(key("p2"), 3, 5_000, t0 + ms(30));
 
-        // Delivery status arrives for seq 1 before echo.
-        let _ = tracker.record_input_status(1, InputOutcome::Delivered as i32, t0 + ms(50));
-        // Mirror change for p1 matches oldest pending input (seq 1, queued at t0).
-        let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(120));
-        // Second mirror change for p1 matches seq 2 (queued at t0 + 20ms -> 140ms).
-        let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(160));
-        // Extra mirror change with no pending input is ignored.
-        let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(200));
-        // Delivery for seq 2 arrives after echo and is still recorded in typing_delivery.
-        let _ = tracker.record_input_status(2, InputOutcome::Delivered as i32, t0 + ms(180));
-        // Mirror change for p2 matches seq 3 (queued at t0 + 30ms -> 70ms).
+        // Queue a burst of 10 keystrokes on p1 spaced 20ms apart.
+        for seq in 1..=10u64 {
+            tracker.record_typing_queued(key("p1"), seq, 5_000, t0 + ms((seq - 1) * 20));
+        }
+        // Independent panel p2 gets its own probe while p1's probe is in flight.
+        tracker.record_typing_queued(key("p2"), 11, 5_000, t0 + ms(30));
+
+        // One mirror change for p1 resolves the probe from the FIRST keystroke (seq 1 at t0 -> 250ms).
+        let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(250));
+        // Later mirror changes without a new keystroke produce no inflated samples from the burst.
+        let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(300));
+        let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(350));
+
+        // After p1's probe resolves, the next keystroke becomes a new probe.
+        tracker.record_typing_queued(key("p1"), 12, 5_000, t0 + ms(400));
+        let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(520));
+
+        // Mirror change for p2 resolves p2's probe (queued at t0 + 30ms -> 70ms).
         let _ = tracker.record_terminal_mirror_change(&key("p2"), t0 + ms(100));
+
+        // Delivery status arrives for every input in the burst plus seq 12.
+        for seq in 1..=10u64 {
+            let queued_at = t0 + ms((seq - 1) * 20);
+            let _ = tracker.record_input_status(seq, InputOutcome::Delivered as i32, queued_at + ms(80));
+        }
+        let _ = tracker.record_input_status(12, InputOutcome::Delivered as i32, t0 + ms(490));
 
         let snap = tracker.snapshot_arc();
         let echo = snap.typing_echo.expect("typing echo");
         assert_eq!(echo.count, 3);
-        // Sorted echo durations: [70ms, 120ms, 140ms]
+        // Sorted echo durations: [70ms (p2), 120ms (p1 follow-up), 250ms (p1 burst)]
         assert_eq!(echo.p50, ms(120));
-        assert_eq!(echo.p95, ms(140));
-        assert_eq!(echo.max, ms(140));
+        assert_eq!(echo.p95, ms(250));
+        assert_eq!(echo.max, ms(250));
 
         let delivery = snap.typing_delivery.expect("typing delivery");
-        assert_eq!(delivery.count, 2);
-        // Sorted delivery durations: [50ms, 160ms]
-        assert_eq!(delivery.p50, ms(50));
-        assert_eq!(delivery.p95, ms(160));
-        assert_eq!(delivery.max, ms(160));
+        assert_eq!(delivery.count, 11);
+        assert_eq!(delivery.p50, ms(80));
+        assert_eq!(delivery.max, ms(90));
     }
 
     #[test]
     fn expired_and_rejected_inputs_are_ignored() {
         let t0 = Instant::now();
         let mut tracker = InputLatencyTracker::default();
-        // seq 1 expires after 100ms.
-        tracker.record_typing_queued(key("p1"), 1, 100, t0);
-        // seq 2 is rejected by hub.
-        tracker.record_typing_queued(key("p1"), 2, 5_000, t0 + ms(10));
-        // seq 3 is valid.
-        tracker.record_typing_queued(key("p1"), 3, 5_000, t0 + ms(50));
 
-        let _ = tracker.record_input_status(2, InputOutcome::RoleDenied as i32, t0 + ms(60));
-        // At t0 + 150ms, seq 1 is expired, seq 2 was removed, so seq 3 matches (100ms).
+        // seq 1 expires after 100ms; mirror change at 150ms must ignore it.
+        tracker.record_typing_queued(key("p1"), 1, 100, t0);
         let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(150));
+        assert!(tracker.snapshot_arc().typing_echo.is_none());
+
+        // seq 2 is rejected by hub; mirror change must ignore it.
+        tracker.record_typing_queued(key("p1"), 2, 5_000, t0 + ms(200));
+        let _ = tracker.record_input_status(2, InputOutcome::RoleDenied as i32, t0 + ms(220));
+        let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(260));
+        assert!(tracker.snapshot_arc().typing_echo.is_none());
+        assert!(tracker.snapshot_arc().typing_delivery.is_none());
+
+        // seq 3 expires before seq 4 is queued; seq 4 replaces the expired probe and resolves.
+        tracker.record_typing_queued(key("p1"), 3, 50, t0 + ms(300));
+        tracker.record_typing_queued(key("p1"), 4, 5_000, t0 + ms(400));
+        let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(500));
 
         let snap = tracker.snapshot_arc();
-        let echo = snap.typing_echo.expect("only seq 3 matched");
+        let echo = snap.typing_echo.expect("seq 4 matched");
         assert_eq!(echo.count, 1);
         assert_eq!(echo.p50, ms(100));
         assert!(snap.typing_delivery.is_none());
     }
 
     #[test]
-    fn per_panel_pending_list_is_capped_and_drops_oldest() {
+    fn browser_response_uses_one_probe_in_flight_per_panel() {
         let t0 = Instant::now();
         let mut tracker = InputLatencyTracker::default();
-        for seq in 1..=(MAX_PENDING_INPUTS_PER_PANEL as u64 + 5) {
-            tracker.record_typing_queued(key("p1"), seq, 10_000, t0 + ms(seq * 10));
+
+        // Queue a burst of 10 browser actions on b1 spaced 15ms apart.
+        for seq in 1..=10u64 {
+            tracker.record_browser_action_queued(key("b1"), seq, 5_000, t0 + ms((seq - 1) * 15));
         }
-        // Oldest surviving entry is seq 6, queued at t0 + 60ms.
-        let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(1_000));
-        let echo = tracker.snapshot_arc().typing_echo.expect("echo");
-        assert_eq!(echo.count, 1);
-        assert_eq!(echo.p50, ms(940));
+        // Independent browser panel b2 gets its own probe.
+        tracker.record_browser_action_queued(key("b2"), 11, 5_000, t0 + ms(40));
+
+        // First frame for b1 resolves the probe from the FIRST action (seq 1 at t0 -> 200ms).
+        let _ = tracker.record_browser_frame(&key("b1"), t0 + ms(200));
+        // Subsequent frames without a new action do not create inflated samples.
+        let _ = tracker.record_browser_frame(&key("b1"), t0 + ms(250));
+        let _ = tracker.record_browser_frame(&key("b1"), t0 + ms(300));
+
+        // Next action after probe resolution becomes a new probe (queued at 350ms -> 110ms).
+        tracker.record_browser_action_queued(key("b1"), 12, 5_000, t0 + ms(350));
+        let _ = tracker.record_browser_frame(&key("b1"), t0 + ms(460));
+
+        // Frame for b2 resolves b2's probe (queued at 40ms -> 90ms).
+        let _ = tracker.record_browser_frame(&key("b2"), t0 + ms(130));
+
+        let snap = tracker.snapshot_arc();
+        let resp = snap.browser_response.expect("browser response");
+        assert_eq!(resp.count, 3);
+        // Sorted durations: [90ms (b2), 110ms (b1 follow-up), 200ms (b1 burst)]
+        assert_eq!(resp.p50, ms(110));
+        assert_eq!(resp.p95, ms(200));
+        assert_eq!(resp.max, ms(200));
     }
 
     #[test]

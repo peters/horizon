@@ -68,7 +68,6 @@ pub use self::home::{
 pub use self::latency::{
     BROWSER_FPS_WINDOW, BrowserPanelFps, HUB_LATENCY_WINDOW, HubLatencyEvent, HubLatencyHistory, HubLatencySample,
     INPUT_LATENCY_WINDOW, InputLatencySnapshot, LATENCY_LOG_INTERVAL, LatencyPercentiles, MAX_INPUT_LATENCY_SAMPLES,
-    MAX_PENDING_INPUTS_PER_PANEL,
 };
 pub use self::mirror_page_size::{
     DESKTOP_PAGE_SIZE, HomePageControl, HomePageSize, MirrorPageSize, MirrorPageSizeState, MirrorPageSizeStatus,
