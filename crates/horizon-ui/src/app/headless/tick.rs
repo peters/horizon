@@ -151,6 +151,9 @@ impl HorizonApp {
         self.normalize_workspace_state(ctx);
         self.apply_pending_workspace_changes();
         let grids_fitted = self.fit_headless_terminal_grids();
+        for state in self.panel_render_caches.device_ui_state.values_mut() {
+            state.sync_demanded_source_rate();
+        }
         self.poll_machine_watch(ctx);
         self.refresh_attention(ctx);
         self.poll_restarts(ctx);

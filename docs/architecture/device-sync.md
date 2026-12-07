@@ -311,7 +311,14 @@ that is less than one interval late keeps its scheduled time. While an H.264
 stream is active, the publisher waits for inbound data only until the exporter
 must look at the panel again, so the stream keeps the asked frame rate. That
 time counts from the last look: a screen that does not change keeps the usual
-wait. The away-device H.264 decoder and settings
+wait. While one or more away devices watch a device panel, the exporter publishes
+the budget-adjusted demanded rate through `DeviceSessionBridge` as one atomic
+value (`0` when no watcher is active), and clears it when the last watcher
+leaves, when the publisher session ends, or when the panel closes. The device
+widget applies `max(panel fps option, demanded rate)` up to `30` fps to the VNC
+session (also when the panel is not drawn, when the window is hidden, and on a
+headless home) without changing the stored option, and restores the panel's own
+option when no watcher remains. The away-device H.264 decoder and settings
 UI / CLI status controls follow in later changes.
 
 ### 10. Workspace layout presets for away devices

@@ -264,6 +264,7 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &PublisherSl
                 slot.set_status(true, None);
                 rt.on_welcome(&welcome);
                 let reconnect_now = run_session(&mut ws, cfg, slot, &mut rt, advertise_device_video);
+                rt.device_exporter.reset();
                 slot.set_online(false);
                 let _ = ws.close(None);
                 if slot.is_stopped() {

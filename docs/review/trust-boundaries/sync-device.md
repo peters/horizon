@@ -87,6 +87,12 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
   `crates/horizon-core/src/sync/device_video/budget.rs` measures moving-average
   encode time per panel and scales all watched panels down equally (never below
   `5` fps) when total load exceeds `sync.device_mirror.encode_budget_percent`.
+  `DeviceFrameExporter` publishes each watched panel's budget-adjusted demanded
+  rate through an atomic value on `DeviceSessionBridge` (`0` when unwatched) and
+  clears it when the last watcher leaves, the publisher session ends, or the
+  panel closes. The device widget clamps the effective VNC source rate to `30`
+  fps (`appctl_vnc::ViewOptions.max_fps`), never writes the raised rate into the
+  panel's stored option, and restores the panel's own option when demand clears.
   The home node decodes no new untrusted wire data on this path; the runtime
   library loader boundary lives in `docs/review/trust-boundaries/device-video-library.md`.
   On `horizon-sync-sub`,
