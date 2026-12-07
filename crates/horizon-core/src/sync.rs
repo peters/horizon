@@ -7,6 +7,7 @@ mod device;
 pub mod device_video;
 mod discover;
 mod folder_list;
+mod frame_pacing;
 mod home;
 mod latency;
 mod mirror_page_size;
@@ -791,10 +792,9 @@ pub(crate) fn connect_node_ws(cfg: &SyncPublisherConfig, known: &str) -> PubResu
     send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;
 
-    let (min_r, max_r) = (Duration::from_millis(5), Duration::from_millis(25));
     let (min_w, max_w) = (Duration::from_millis(50), Duration::from_secs(2));
     let sock = ws.get_ref();
-    let _ = sock.set_read_timeout(Some(cfg.poll_interval.clamp(min_r, max_r)));
+    let _ = sock.set_read_timeout(Some(frame_pacing::publisher_read_poll(cfg.poll_interval)));
     let _ = sock.set_write_timeout(Some(cfg.silence_timeout.clamp(min_w, max_w)));
     Ok((ws, welcome))
 }

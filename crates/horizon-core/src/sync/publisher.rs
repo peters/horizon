@@ -22,6 +22,7 @@ use super::agent_models::AgentModelCache;
 use super::browser::BrowserFrameExporter;
 use super::device::{DeviceFrameExporter, dispatch_device_action};
 use super::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, FolderListNodeService};
+use super::frame_pacing::{publisher_read_poll, read_wait};
 use super::panel_file::PanelFileNodeService;
 use super::{
     MAX_INBOUND_BOARD_ACTIONS, PROMPT_SUBMIT_ENTER_DELAY, PublisherSlot, SyncActivePrompt, SyncInboundBoardAction,
@@ -305,6 +306,8 @@ struct SessionCtx<'a> {
 
 fn run_session(ws: &mut Ws, cfg: &SyncPublisherConfig, slot: &PublisherSlot, rt: &mut PublisherRuntime) {
     let mut ctx = SessionCtx { ws, cfg, slot, rt };
+    let poll = publisher_read_poll(cfg.poll_interval);
+    let mut read_timeout = poll;
     let (mut last_rx, mut last_ping, mut seq) = (Instant::now(), Instant::now(), 0u64);
     let grace = Instant::now() + cfg.hello_timeout.min(Duration::from_millis(250));
     while !slot.is_stopped() && last_rx.elapsed() < cfg.silence_timeout {
@@ -315,6 +318,10 @@ fn run_session(ws: &mut Ws, cfg: &SyncPublisherConfig, slot: &PublisherSlot, rt:
             if send_payload(ctx.ws, EnvelopePayload::Ping(ping)).is_err() {
                 return;
             }
+        }
+        let wait = read_wait(poll, ctx.rt.browser_exporter.next_frame_wait(Instant::now()));
+        if wait != read_timeout && ctx.ws.get_ref().set_read_timeout(Some(wait)).is_ok() {
+            read_timeout = wait;
         }
         if !ctx.read_inbound_step(&mut last_rx) {
             return;

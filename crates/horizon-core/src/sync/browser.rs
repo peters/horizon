@@ -10,13 +10,14 @@ use browserctl_core::{
 use horizon_sync_protocol::{
     BrowserAction, BrowserActionKind, BrowserFrame, BrowserFrameFormat, BrowserHostRef, BrowserKeyEvent,
     BrowserPanelMeta, BrowserPointerEvent, BrowserViewportResize, BrowserWatchDemand, BrowserWheelEvent, DeviceRole,
-    MAX_BROWSER_FPS, MAX_BROWSER_FRAME_BYTES, MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MIN_BROWSER_FPS,
-    MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, validate_browser_navigation_url,
+    MAX_BROWSER_FRAME_BYTES, MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MIN_BROWSER_QUALITY,
+    MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, validate_browser_navigation_url,
 };
 use image::codecs::jpeg::JpegEncoder;
 use image::{ColorType, ImageFormat, ImageReader};
 
 use super::SyncPanelRegistration;
+use super::frame_pacing::{due_slot, export_interval, frame_wait};
 use crate::browser::RemoteHostBackend;
 use crate::config::BrowserHostConfig;
 use crate::current_unix_millis;
@@ -216,20 +217,13 @@ pub fn match_local_browser_host_ref(
     RemoteHostBackend::new(local_target, cfg.profile().map(str::to_string)).ok()
 }
 
-/// The shortest time between two exported frames of one panel for a requested
-/// frame rate. A request outside the protocol bounds gets the nearest bound.
-fn export_interval(max_fps: u32) -> Duration {
-    let fps = max_fps.clamp(MIN_BROWSER_FPS, MAX_BROWSER_FPS);
-    Duration::from_millis(1_000 / u64::from(fps))
-}
-
 #[derive(Default)]
 struct PanelExportState {
     demand: Option<BrowserWatchDemand>,
     last_frame_seq: u64,
     last_content_hash: u64,
     next_rev: u64,
-    last_sent_at: Option<Instant>,
+    last_slot: Option<Instant>,
 }
 
 /// Off-UI-thread demand-driven browser frame exporter owned by `SyncPublisher`.
@@ -244,7 +238,7 @@ impl BrowserFrameExporter {
     pub(crate) fn reset(&mut self) {
         for state in self.panels.values_mut() {
             state.demand = None;
-            state.last_sent_at = None;
+            state.last_slot = None;
         }
     }
 
@@ -252,7 +246,7 @@ impl BrowserFrameExporter {
         let entry = self.panels.entry(demand.panel_id.clone()).or_default();
         if demand.active_watchers == 0 {
             entry.demand = None;
-            entry.last_sent_at = None;
+            entry.last_slot = None;
             return;
         }
         let bounds_grew = entry.demand.as_ref().is_none_or(|prev| {
@@ -261,13 +255,23 @@ impl BrowserFrameExporter {
         if bounds_grew {
             entry.last_frame_seq = 0;
             entry.last_content_hash = 0;
-            entry.last_sent_at = None;
+            entry.last_slot = None;
         }
         entry.demand = Some(demand);
     }
 
     pub(crate) fn prune_missing(&mut self, live: &HashSet<&str>) {
         self.panels.retain(|id, _| live.contains(id.as_str()));
+    }
+
+    pub(crate) fn next_frame_wait(&self, now: Instant) -> Option<Duration> {
+        self.panels
+            .values()
+            .filter_map(|state| {
+                let demand = state.demand.as_ref().filter(|d| d.active_watchers > 0)?;
+                frame_wait(state.last_slot, now, export_interval(demand.max_fps))
+            })
+            .min()
     }
 
     pub(crate) fn export_due_frames(
@@ -286,12 +290,9 @@ impl BrowserFrameExporter {
                 continue;
             };
             let min_interval = export_interval(demand.max_fps);
-            if state
-                .last_sent_at
-                .is_some_and(|prev| now.saturating_duration_since(prev) < min_interval)
-            {
+            let Some(slot) = due_slot(state.last_slot, now, min_interval) else {
                 continue;
-            }
+            };
             let Some(frame_data) = browser.frame_slot.latest() else {
                 continue;
             };
@@ -321,7 +322,7 @@ impl BrowserFrameExporter {
                 continue;
             };
             state.last_content_hash = hash;
-            state.last_sent_at = Some(now);
+            state.last_slot = Some(slot);
             state.next_rev = state.next_rev.saturating_add(1);
             out.push(BrowserFrame {
                 node_id: node_id.to_string(),
@@ -781,16 +782,206 @@ fn encode_bounded_jpeg(width: u32, height: u32, rgb: &[u8], initial_quality: u8)
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
-    use super::export_interval;
+    use browserctl_core::FrameSlot;
+    use horizon_sync_protocol::{BrowserFrameFormat, BrowserPanelMeta, BrowserWatchDemand};
+
+    use super::{BrowserFrameExporter, SyncBrowserHandle};
+    use crate::sync::SyncPanelRegistration;
+    use crate::sync::frame_pacing::{FRAME_LOOK_INTERVAL, FRAME_LOOK_WINDOW};
+
+    fn solid_rgb(width: u32, height: u32, color: [u8; 3]) -> Vec<u8> {
+        let pixels = (width as usize) * (height as usize);
+        let mut rgb = Vec::with_capacity(pixels * 3);
+        for _ in 0..pixels {
+            rgb.extend_from_slice(&color);
+        }
+        rgb
+    }
+
+    fn test_panel(slot: Arc<FrameSlot>) -> SyncPanelRegistration {
+        let handle = SyncBrowserHandle::new(slot, Arc::new(|| true), Arc::new(|_| true));
+        let meta = BrowserPanelMeta {
+            url: "https://example.com".into(),
+            page_title: "Example".into(),
+            loading: false,
+            viewport_width: 160,
+            viewport_height: 120,
+            can_go_back: false,
+            can_go_forward: false,
+            browser_host_ref: None,
+            engine: 0,
+            available_engines: Vec::new(),
+            viewport_control: 0,
+        };
+        SyncPanelRegistration::new_browser("br-1", "ws-1", "Browser", meta, handle)
+    }
+
+    fn watch_demand(active_watchers: u32, max_fps: u32) -> BrowserWatchDemand {
+        BrowserWatchDemand {
+            node_id: "node-a".into(),
+            panel_id: "br-1".into(),
+            active_watchers,
+            max_width: 160,
+            max_height: 120,
+            max_fps,
+            quality: 70,
+            format: BrowserFrameFormat::Jpeg as i32,
+        }
+    }
 
     #[test]
-    fn the_export_interval_follows_the_request_up_to_twenty_frames_each_second() {
-        assert_eq!(export_interval(4), Duration::from_millis(250));
-        assert_eq!(export_interval(10), Duration::from_millis(100));
-        assert_eq!(export_interval(20), Duration::from_millis(50));
-        assert_eq!(export_interval(60), Duration::from_millis(50), "more than the cap");
-        assert_eq!(export_interval(0), Duration::from_secs(1), "less than the minimum");
+    fn late_frame_keeps_schedule_phase_for_next_export() {
+        let slot = Arc::new(FrameSlot::new());
+        let reg = test_panel(Arc::clone(&slot));
+        let panels = [&reg];
+        let mut exporter = BrowserFrameExporter::default();
+        exporter.apply_demand(watch_demand(1, 20));
+        let base = Instant::now();
+
+        let _ = slot.store_rgb(160, 120, solid_rgb(160, 120, [200, 30, 30]));
+        assert_eq!(exporter.export_due_frames("node-a", &panels, base).len(), 1);
+
+        // 3 ms late at base + 53 ms: exports and keeps slot at base + 50 ms.
+        let _ = slot.store_rgb(160, 120, solid_rgb(160, 120, [30, 200, 30]));
+        assert_eq!(
+            exporter
+                .export_due_frames("node-a", &panels, base + Duration::from_millis(53))
+                .len(),
+            1
+        );
+
+        // Next export is due at base + 100 ms (not base + 103 ms).
+        let _ = slot.store_rgb(160, 120, solid_rgb(160, 120, [30, 30, 200]));
+        assert_eq!(
+            exporter
+                .export_due_frames("node-a", &panels, base + Duration::from_millis(99))
+                .len(),
+            0
+        );
+        assert_eq!(
+            exporter
+                .export_due_frames("node-a", &panels, base + Duration::from_millis(100))
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn no_frame_goes_out_before_the_due_time() {
+        let slot = Arc::new(FrameSlot::new());
+        let reg = test_panel(Arc::clone(&slot));
+        let panels = [&reg];
+        let mut exporter = BrowserFrameExporter::default();
+        exporter.apply_demand(watch_demand(1, 10));
+        let base = Instant::now();
+
+        let _ = slot.store_rgb(160, 120, solid_rgb(160, 120, [10, 20, 30]));
+        assert_eq!(exporter.export_due_frames("node-a", &panels, base).len(), 1);
+
+        let _ = slot.store_rgb(160, 120, solid_rgb(160, 120, [40, 50, 60]));
+        assert_eq!(
+            exporter
+                .export_due_frames("node-a", &panels, base + Duration::from_millis(99))
+                .len(),
+            0
+        );
+        assert_eq!(
+            exporter
+                .export_due_frames("node-a", &panels, base + Duration::from_millis(100))
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn next_frame_wait_tracks_demand_due_time_look_window_and_still_page() {
+        let slot = Arc::new(FrameSlot::new());
+        let reg = test_panel(Arc::clone(&slot));
+        let panels = [&reg];
+        let mut exporter = BrowserFrameExporter::default();
+        let base = Instant::now();
+
+        // No demand: None.
+        assert_eq!(exporter.next_frame_wait(base), None);
+
+        // Zero active watchers: None.
+        exporter.apply_demand(watch_demand(0, 20));
+        assert_eq!(exporter.next_frame_wait(base), None);
+
+        // Active watcher before first frame: None (normal poll finds first frame).
+        exporter.apply_demand(watch_demand(1, 20));
+        assert_eq!(exporter.next_frame_wait(base), None);
+
+        // Export at base (interval 50 ms, next due at base + 50 ms).
+        let _ = slot.store_rgb(160, 120, solid_rgb(160, 120, [100, 150, 200]));
+        assert_eq!(exporter.export_due_frames("node-a", &panels, base).len(), 1);
+
+        // Before due: time to due.
+        assert_eq!(
+            exporter.next_frame_wait(base + Duration::from_millis(32)),
+            Some(Duration::from_millis(18))
+        );
+
+        // Inside look window: FRAME_LOOK_INTERVAL.
+        assert_eq!(
+            exporter.next_frame_wait(base + Duration::from_millis(50)),
+            Some(FRAME_LOOK_INTERVAL)
+        );
+        assert_eq!(
+            exporter.next_frame_wait(
+                base + Duration::from_millis(50) + FRAME_LOOK_WINDOW.saturating_sub(Duration::from_millis(1))
+            ),
+            Some(FRAME_LOOK_INTERVAL)
+        );
+
+        // After look window: None.
+        assert_eq!(
+            exporter.next_frame_wait(base + Duration::from_millis(50) + FRAME_LOOK_WINDOW),
+            None
+        );
+
+        // Removing watchers returns None even right after export.
+        exporter.apply_demand(watch_demand(0, 20));
+        assert_eq!(exporter.next_frame_wait(base + Duration::from_millis(10)), None);
+    }
+
+    #[test]
+    fn unchanged_frame_at_due_time_sends_nothing_and_does_not_move_slot() {
+        let slot = Arc::new(FrameSlot::new());
+        let reg = test_panel(Arc::clone(&slot));
+        let panels = [&reg];
+        let mut exporter = BrowserFrameExporter::default();
+        exporter.apply_demand(watch_demand(1, 20));
+        let base = Instant::now();
+
+        let _ = slot.store_rgb(160, 120, solid_rgb(160, 120, [90, 90, 90]));
+        assert_eq!(exporter.export_due_frames("node-a", &panels, base).len(), 1);
+
+        // Identical pixels at due time (base + 50 ms): nothing sent, slot stays at base.
+        let _ = slot.store_rgb(160, 120, solid_rgb(160, 120, [90, 90, 90]));
+        assert_eq!(
+            exporter
+                .export_due_frames("node-a", &panels, base + Duration::from_millis(50))
+                .len(),
+            0
+        );
+        // Because slot did not move to base + 50 ms, we are still in the look window of base + 50 ms.
+        assert_eq!(
+            exporter.next_frame_wait(base + Duration::from_millis(55)),
+            Some(FRAME_LOOK_INTERVAL)
+        );
+
+        // When a changed frame arrives 5 ms later (still within interval / 4 = 12 ms),
+        // it exports immediately without waiting another 50 ms.
+        let _ = slot.store_rgb(160, 120, solid_rgb(160, 120, [180, 90, 90]));
+        assert_eq!(
+            exporter
+                .export_due_frames("node-a", &panels, base + Duration::from_millis(55))
+                .len(),
+            1
+        );
     }
 }
