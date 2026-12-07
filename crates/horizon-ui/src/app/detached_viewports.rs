@@ -279,6 +279,7 @@ impl HorizonApp {
         self.render_ssh_upload_flow(ctx);
         self.render_browser_file_chooser(ctx, Some(workspace_id));
         self.render_sync_notice(ctx);
+        self.render_home_file_preview(ctx);
         if self.pan_target.is_some() {
             ctx.request_repaint();
         }

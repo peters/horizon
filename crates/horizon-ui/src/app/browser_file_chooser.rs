@@ -40,6 +40,7 @@ impl HorizonApp {
             || self.browser_file_chooser_open()
             || self.keep_running.ask.is_some()
             || self.pending_close_workspace_panels.is_some()
+            || self.home_file_preview_open()
     }
 
     pub(super) fn render_browser_file_chooser(&mut self, ctx: &egui::Context, workspace: Option<WorkspaceId>) {

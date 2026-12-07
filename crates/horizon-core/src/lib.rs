@@ -25,6 +25,7 @@ mod opencode_paths;
 mod panel;
 pub mod panel_holder;
 mod panel_shutdown;
+pub mod picture;
 pub mod place;
 mod process;
 pub mod remote_browser_credential;
