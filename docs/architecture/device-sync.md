@@ -29,9 +29,11 @@ without deleting local workspaces (`SYNC-01`–`SYNC-09`, `SYNC-49`).
 
 On an away device, the subscriber also measures local input latency on its own
 monotonic clock (`SYNC-101`, `SYNC-102`). Typing echo measures the time from a
-keystroke to the first screen change of that panel, sampled for one keystroke at
-a time; under fast typing this gives about one sample per round trip, and
-unrelated output that changes the screen first can shorten a sample. Browser
+keystroke to the first screen change of that panel. A keystroke starts a sample
+only when no sample is pending for that panel and the panel had no keystroke for
+at least the current median echo time, so fast typing gives samples only from
+the first keystroke after a pause. Unrelated output that changes the screen
+first can shorten a sample. Browser
 response uses the same one-probe-in-flight rule per browser panel (from click,
 key, text insert or wheel to the next browser frame), alongside watched browser
 frame rate and per-input hub delivery time from `InputStatus`. The subscriber

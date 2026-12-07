@@ -1,9 +1,10 @@
 //! Away-device input latency measurements (typing echo, delivery, and browser response).
 //!
 //! Typing echo measures the time from a keystroke to the first screen change of
-//! that panel, sampled for one keystroke at a time per panel (one probe in
-//! flight). Under fast typing this produces about one sample per round trip;
-//! unrelated output that changes the screen first can shorten a sample.
+//! that panel. A keystroke starts a probe only when no probe is pending for that
+//! panel and the panel had no keystroke for at least the current median echo
+//! time, so fast typing gives samples only from the first keystroke after a
+//! pause. Unrelated output that changes the screen first can shorten a sample.
 //! Browser response uses the same one-probe-in-flight rule per browser panel.
 //! Hub delivery time from `InputStatus` is recorded per delivered input.
 
@@ -192,6 +193,7 @@ impl RollingMetric {
 #[derive(Default)]
 pub(crate) struct InputLatencyTracker {
     pending_typing_echo: HashMap<PanelKey, PendingInput>,
+    last_typing_at: HashMap<PanelKey, Instant>,
     pending_typing_delivery: VecDeque<PendingInput>,
     pending_browser: HashMap<PanelKey, PendingInput>,
     watched_browsers: HashSet<PanelKey>,
@@ -249,7 +251,18 @@ impl InputLatencyTracker {
             queued_at: now,
             expires_at: now + Duration::from_millis(u64::from(ttl_ms)),
         };
-        set_probe_if_absent(&mut self.pending_typing_echo, panel, entry, now);
+        // A keystroke that follows the previous one faster than a typical echo can see
+        // the echo of that earlier keystroke as its own first screen change, which would
+        // shorten the sample. Start a probe only after the panel was quiet for about one
+        // echo time.
+        let quiet_for = self
+            .last_typing_at
+            .insert(panel.clone(), now)
+            .map(|prev| now.saturating_duration_since(prev));
+        let echo_time = self.snapshot.typing_echo.map(|echo| echo.p50);
+        if quiet_for.zip(echo_time).is_none_or(|(quiet, echo)| quiet >= echo) {
+            set_probe_if_absent(&mut self.pending_typing_echo, panel, entry, now);
+        }
         push_pending(&mut self.pending_typing_delivery, entry, MAX_PENDING_DELIVERY, now);
     }
 
@@ -364,6 +377,7 @@ impl InputLatencyTracker {
 
     fn clear_pending(&mut self) {
         self.pending_typing_echo.clear();
+        self.last_typing_at.clear();
         self.pending_typing_delivery.clear();
         self.pending_browser.clear();
         self.browser_frame_times.clear();
@@ -496,6 +510,30 @@ mod tests {
     }
 
     #[test]
+    fn fast_typing_waits_for_a_quiet_gap_before_the_next_probe() {
+        let t0 = Instant::now();
+        let mut tracker = InputLatencyTracker::default();
+        // First keystroke probes; its echo arrives after 200 ms.
+        tracker.record_typing_queued(key("p1"), 1, 5_000, t0);
+        let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(200));
+        // Continuous typing each 80 ms: each screen change is the echo of an earlier
+        // keystroke, so none of these keystrokes may start a probe.
+        for seq in 2..=10u64 {
+            let at = t0 + ms(seq * 80);
+            tracker.record_typing_queued(key("p1"), seq, 5_000, at);
+            let _ = tracker.record_terminal_mirror_change(&key("p1"), at + ms(20));
+        }
+        assert_eq!(tracker.snapshot_arc().typing_echo.expect("echo").count, 1);
+        // After a pause longer than the echo time, the next keystroke probes again.
+        let at = t0 + ms(800 + 300);
+        tracker.record_typing_queued(key("p1"), 11, 5_000, at);
+        let _ = tracker.record_terminal_mirror_change(&key("p1"), at + ms(210));
+        let echo = tracker.snapshot_arc().typing_echo.expect("echo");
+        assert_eq!(echo.count, 2);
+        assert_eq!(echo.max, ms(210));
+    }
+
+    #[test]
     fn typing_echo_uses_one_probe_in_flight_per_panel_while_delivery_tracks_every_input() {
         let t0 = Instant::now();
         let mut tracker = InputLatencyTracker::default();
@@ -514,8 +552,8 @@ mod tests {
         let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(350));
 
         // After p1's probe resolves, the next keystroke becomes a new probe.
-        tracker.record_typing_queued(key("p1"), 12, 5_000, t0 + ms(400));
-        let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(520));
+        tracker.record_typing_queued(key("p1"), 12, 5_000, t0 + ms(500));
+        let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(620));
 
         // Mirror change for p2 resolves p2's probe (queued at t0 + 30ms -> 70ms).
         let _ = tracker.record_terminal_mirror_change(&key("p2"), t0 + ms(100));
@@ -525,7 +563,7 @@ mod tests {
             let queued_at = t0 + ms((seq - 1) * 20);
             let _ = tracker.record_input_status(seq, InputOutcome::Delivered as i32, queued_at + ms(80));
         }
-        let _ = tracker.record_input_status(12, InputOutcome::Delivered as i32, t0 + ms(490));
+        let _ = tracker.record_input_status(12, InputOutcome::Delivered as i32, t0 + ms(590));
 
         let snap = tracker.snapshot_arc();
         let echo = snap.typing_echo.expect("typing echo");
