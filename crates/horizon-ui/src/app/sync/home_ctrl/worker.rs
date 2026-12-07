@@ -112,6 +112,7 @@ fn start_home_on_worker(
     let mut home_cfg = SyncHomeConfig::new(root.to_path_buf(), node_id, display_name)
         .with_port(overrides.port)
         .with_allow_panel_file_fetch(cfg.sync.allow_panel_file_fetch)
+        .with_network_proxy_port(cfg.sync.network_proxy_port)
         .with_agent_models(true);
     (home_cfg.poll_interval, home_cfg.reconnect_min, home_cfg.reconnect_max) = (POLL_STEP, RECONN_MIN, RECONN_MAX);
     if let Some(ips) = &overrides.tailnet_ips {

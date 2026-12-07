@@ -18,10 +18,11 @@ production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/session/input_status.rs`,
 `deploy/horizon-hub/horizon-hub.service`,
 `deploy/horizon-hub/Caddyfile`, `deploy/horizon-hub/install-hub.sh`, and
-`deploy/horizon-hub/provision-hetzner.sh`. In
-`crates/horizon-core/src/sync/home.rs` and
+`deploy/horizon-hub/provision-hetzner.sh`. In `crates/horizon-core/src/sync/home.rs`,
+`crates/horizon-core/src/sync/home/network_proxy.rs`, and
 `crates/horizon-core/src/sync/home/tailnet.rs`, `SyncHomeService` embeds this
-hub and a local publisher inside Horizon. The module boundary notes are in
+hub, the loopback SOCKS5 network-share proxy, and a local publisher inside
+Horizon. The module boundary notes are in
 `docs/architecture/maintainability.md`.
 
 ## Untrusted: HTTP upgrade requests, tokens, pairing codes, and peer sockets
@@ -387,6 +388,7 @@ Every network-share frame from an away device, every byte from the remote networ
 - **A stream ID is not used again.** The hub keeps one counter of stream IDs for its lifetime. A new share, also from the same session, continues from that counter, so a late `NetworkStreamData` or `NetworkStreamClose` for a stream of an earlier share matches no stream of the new share.
 - **Scope, concurrency, and flow control stay bounded in RAM.** The hub keeps at most one active share per home; a new active offer replaces the earlier share and closes its streams. Active offers accept only private CIDR ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, or `fc00::/7`, with prefix `/16`+ for IPv4 and `/48`+ for IPv6; `100.64.0.0/10` is refused). `open_network_stream` checks IP literals against the offered ranges before sending `NetworkStreamOpen`, forwards DNS names to the sharing device, and enforces at most `MAX_NETWORK_SHARE_STREAMS` (`16`) concurrent streams and a `10 s` connect timeout. Each stream starts with a `262_144`-byte window in each direction and bounded per-stream queues (`StreamRx` and `StreamTx` in `crates/horizon-hub/src/network_share/stream.rs`), never holds the hub lock across slow local reads or writes, and closes any stream whose peer exceeds its window. Each session bounds outbound network-share control frames at `MAX_NETWORK_CONTROL_QUEUE` (`256`) entries; an overflow never drops a control frame silently—it ends the active share of that session with reason `control_overflow`, closes all local stream handles, logs a warning, and sets that session's disconnect flag without affecting other sessions. Payload bytes are never written to SQLite and never logged.
 - **The share ends with the session, revocation, overflow, or stop.** The active share and all its streams close immediately when the sharing device sends `active = false`, its session disconnects (`on_client_disconnect`), its outbound network control queue overflows (`control_overflow`), the device is revoked (`on_device_revoked`), a second device replaces the share, `HubHandle::stop_network_share` runs, or the hub stops. On home stop, replacement by another device, hub stop, or control overflow (if the session still lives), the hub sends `NetworkShareOffer { active: false }` with an empty label and no ranges to the sharing device after `NetworkStreamClose` for its streams; it does not send this message when the device itself sent `active = false`, when its session closed, or when the device was revoked (its sessions close).
+- **The home SOCKS5 proxy binds to loopback only and stays bounded.** `NetworkProxy` in `crates/horizon-core/src/sync/home/network_proxy.rs` binds only to `127.0.0.1:<port>` (default `8789` from `sync.network_proxy_port`; `0` disables the proxy). If the port is busy, the home logs a warning and starts without the proxy. The proxy accepts SOCKS5 with no authentication (`0x00`) and `CONNECT` (`0x01`) for IPv4, IPv6, and domain names, refuses `BIND` and `UDP ASSOCIATE` with `0x07`, enforces a 10-second handshake deadline, caps concurrent connections at `MAX_NETWORK_SHARE_STREAMS` (`16`), closes both sides when one side ends, and never inspects or logs stream bytes. It grants access only to the ranges that the away device offered, and Horizon never sets `ALL_PROXY` automatically for panels. `horizon home network` and `horizon home network stop` travel only over the private `0600` control socket.
 
 ## What the guarantees do not cover
 
@@ -423,9 +425,10 @@ Every network-share frame from an away device, every byte from the remote networ
   keeps the device active.
 - **Same-user local processes share OS privileges.** Another process of the same
   operating-system user can read the `0600` SQLite file or connect to a loopback
-  listener if it holds a valid token. When the loopback network-share proxy is
-  added on the home, any local process of the same user can use that loopback
-  proxy.
+  listener if it holds a valid token. While a network share is active, any local
+  process of the home user can connect to the loopback SOCKS5 proxy without
+  authentication. The proxy grants access only to the ranges that the away
+  device offered.
 - **The sharing away device controls its remote network and stream bytes are opaque.**
   The sharing away device decides what services exist on its local network and
   resolves DNS names on its side. The hub relays stream bytes without inspecting

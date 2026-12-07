@@ -13,16 +13,17 @@ owner: peters
 ## 1. Purpose
 
 This procedure shows that the hub relays TCP streams through an away device
-that shares its local network, and that the hub obeys the rules of
-requirement `SYNC-97`.
+that shares its local network (`SYNC-97`), and that the home loopback SOCKS5
+proxy and `horizon home network` commands obey requirement `SYNC-98`.
 
 ## 2. Applicability
 
-- Candidate: a Horizon build that has `SYNC-97`.
+- Candidate: a Horizon build that has `SYNC-97` and `SYNC-98`.
 - Platforms: Linux and macOS.
-- This procedure does not test: the SOCKS5 proxy of the home and the
-  `horizon home network` commands (`SYNC-98`, not built), a real away device
-  on a real local network, or UDP.
+- Automated tasks `NETSHARE-01` through `NETSHARE-07` run without a real away
+  device. Task `NETSHARE-08` is a manual task that needs a real away device
+  that can share its network.
+- This procedure does not test UDP.
 
 ## 3. Safety
 
@@ -117,9 +118,112 @@ tests use temporary stores and the loopback address only.
    - A device that does not read fills the queue of 256 control messages.
      The hub then ends the share and disconnects only that session.
 
+### 6.5 NETSHARE-05 — SOCKS5 protocol parsing and reply mapping
+
+1. Run the proxy unit tests:
+
+   ```bash
+   cargo nextest run -p horizon-core -- sync_network_proxy_parses sync_network_proxy_maps
+   ```
+
+   Result: All tests pass. The tests show that:
+
+   - The greeting parser accepts method `0x00` (no authentication) and refuses
+     requests without method `0x00` or with a wrong SOCKS version.
+   - The request parser accepts `CONNECT` for IPv4, IPv6, and domain names,
+     refuses `BIND` and `UDP ASSOCIATE` with reply `0x07`, refuses unknown
+     address types with `0x08`, and refuses malformed reserved or domain bytes
+     with `0x01`.
+   - Each `NetworkStreamOpenError` and `NetworkStreamOutcome` maps to its exact
+     SOCKS5 reply code (`0x02` for no share or scope refusal, `0x04` for
+     unreachable, `0x06` for timeout, `0x01` for limit or other failure).
+
+### 6.6 NETSHARE-06 — Home SOCKS5 proxy relay, refusals, limits, and startup
+
+1. Run the proxy integration tests:
+
+   ```bash
+   cargo nextest run -p horizon-core --test sync_network_proxy
+   ```
+
+   Result: All tests pass. The tests show that:
+
+   - `sync.network_proxy_port` defaults to `8789` and round-trips `0` and
+     custom ports.
+   - Port `0` disables the proxy. A busy port logs a warning, reports the bind
+     failure, and does not stop the home from starting.
+   - `CONNECT` by IPv4 and by domain name echoes bytes in both directions.
+   - `CONNECT` returns `0x02` with no active share and outside the offered
+     ranges, `0x04` on unreachable, and `0x06` on timeout.
+   - `BIND` and `UDP ASSOCIATE` return `0x07`.
+   - The 17th concurrent connection is refused at once while 16 streams are
+     open.
+
+### 6.7 NETSHARE-07 — `horizon home network` commands and IPC
+
+1. Run the CLI and IPC tests:
+
+   ```bash
+   cargo nextest run -p horizon-ui -- sync_network_cli
+   ```
+
+   Result: All tests pass. The tests show that:
+
+   - `horizon home network` and `horizon home network stop` parse cleanly and
+     reject unexpected arguments.
+   - Output formatting shows active share details (device, network, ranges,
+     open streams, bytes in each direction, proxy address, and examples),
+     inactive state, disabled proxy, and bind-failed proxy.
+   - The control socket serves `network_status` and `network_stop` and reports
+     when no share is active.
+
+### 6.8 NETSHARE-08 — Live check with a real away device (manual)
+
+This manual task needs a real away device that can share its network, paired
+with the home with **Full access**.
+
+> **CAUTION:** SHARE ONLY A LOCAL NETWORK THAT YOU HAVE PERMISSION TO USE.
+> Every local process of the home user can reach the offered ranges through the
+> loopback proxy while the share is active.
+
+1. Start the home (`horizon home`) and pair an away device that can share its
+   network.
+
+   Result: `horizon home network` shows `Network share: inactive` and
+   `Proxy         socks5h://127.0.0.1:8789`.
+
+2. On the away device, start sharing its local private network (for example
+   `192.168.10.0/24`).
+
+   Result: `horizon home network` shows `Network share: active`, the device
+   label, the network label, the offered ranges, `Open streams`, `Traffic`, and
+   the proxy address.
+
+3. From a shell on the home, connect to a TCP service on the shared network
+   through the loopback proxy:
+
+   ```bash
+   curl --socks5-hostname 127.0.0.1:8789 http://192.168.10.20/
+   ```
+
+   Result: The command receives the reply from the remote service.
+   `horizon home network` shows non-zero bytes sent and received.
+
+4. Stop the share from the home:
+
+   ```bash
+   horizon home network stop
+   ```
+
+   Result: The command prints `Stopped the active network share.` A second
+   `horizon home network stop` prints `No network share is active.`, and the
+   same `curl` command fails because the proxy replies `0x02`.
+
 ## 7. Pass criteria
 
-- Tasks `6.1` through `6.4` pass with zero failed tests.
+- Tasks `6.1` through `6.7` pass with zero failed tests.
+- Task `6.8` passes when a real away device that can share its network is
+  available.
 - `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync`
   passes, so the other sync requirements have no regression.
 

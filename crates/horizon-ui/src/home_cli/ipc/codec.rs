@@ -1,16 +1,18 @@
 //! Bounded JSON wire codec for `horizon home` local Unix socket IPC.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use horizon_core::restart_drain::{MAX_DRAIN, MAX_REASON_CHARS, RestartNotice};
 use horizon_core::sync::{
-    HomePairedDevice, HomePairingCode, HomeTailscaleStatus, SyncDeviceRole, sanitize_tailscale_auth_url,
+    HomePairedDevice, HomePairingCode, HomeTailscaleStatus, NetworkProxyStatus, NetworkShareStatus, SyncDeviceRole,
+    sanitize_tailscale_auth_url,
 };
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::{ControlIpcError, ControlRequest, ControlResponse, MAX_TARGET_CHARS};
 use crate::home_cli::format::HomeStatusView;
+use crate::home_cli::network::NetworkStatusView;
 use crate::home_cli::restart::RestartView;
 
 pub(super) fn encode_request(request: &ControlRequest) -> Value {
@@ -36,6 +38,8 @@ pub(super) fn encode_request(request: &ControlRequest) -> Value {
         }),
         ControlRequest::RestartCancel => json!({ "v": 1, "op": "restart_cancel" }),
         ControlRequest::RestartStatus => json!({ "v": 1, "op": "restart_status" }),
+        ControlRequest::NetworkStatus => json!({ "v": 1, "op": "network_status" }),
+        ControlRequest::NetworkStop => json!({ "v": 1, "op": "network_stop" }),
     }
 }
 
@@ -54,6 +58,8 @@ pub(super) fn decode_request(raw_line: &str) -> Result<ControlRequest, String> {
         Some("stop") if obj.len() == 2 => Ok(ControlRequest::Stop),
         Some("restart_cancel") if obj.len() == 2 => Ok(ControlRequest::RestartCancel),
         Some("restart_status") if obj.len() == 2 => Ok(ControlRequest::RestartStatus),
+        Some("network_status") if obj.len() == 2 => Ok(ControlRequest::NetworkStatus),
+        Some("network_stop") if obj.len() == 2 => Ok(ControlRequest::NetworkStop),
         Some("restart_drain") if obj.len() == 4 => {
             let max_drain_ms = u64::try_from(MAX_DRAIN.as_millis()).unwrap_or(u64::MAX);
             let drain_ms = obj
@@ -146,6 +152,17 @@ pub(super) fn encode_response(response: &ControlResponse) -> Zeroizing<String> {
             "kind": "restart_cancelled",
             "notice": notice,
         }),
+        ControlResponse::NetworkStatus(view) => json!({
+            "ok": true,
+            "kind": "network_status",
+            "proxy": encode_network_proxy_status(&view.proxy),
+            "share": view.share.as_ref().map(encode_network_share_status),
+        }),
+        ControlResponse::NetworkStopped { stopped } => json!({
+            "ok": true,
+            "kind": "network_stopped",
+            "stopped": stopped,
+        }),
     };
     Zeroizing::new(value.to_string())
 }
@@ -224,6 +241,23 @@ pub(super) fn decode_response(raw_line: &str) -> Result<ControlResponse, Control
             obj.get("notice")
                 .ok_or_else(|| ControlIpcError::Transport("missing notice".into()))?,
         )?)),
+        Some("network_status") => {
+            let proxy = decode_network_proxy_status(
+                obj.get("proxy")
+                    .ok_or_else(|| ControlIpcError::Transport("missing proxy".into()))?,
+            )?;
+            let share = match obj.get("share") {
+                Some(Value::Null) | None => None,
+                Some(value) => Some(decode_network_share_status(value)?),
+            };
+            Ok(ControlResponse::NetworkStatus(NetworkStatusView { proxy, share }))
+        }
+        Some("network_stopped") => Ok(ControlResponse::NetworkStopped {
+            stopped: obj
+                .get("stopped")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| ControlIpcError::Transport("missing stopped bool".into()))?,
+        }),
         _ => Err(ControlIpcError::Transport("unknown control response kind".into())),
     }
 }
@@ -384,6 +418,86 @@ fn decode_role(raw: &str) -> Result<SyncDeviceRole, String> {
         "view_and_approve" => Ok(SyncDeviceRole::ViewAndApprove),
         other => Err(format!("invalid role '{other}'")),
     }
+}
+
+fn encode_network_proxy_status(status: &NetworkProxyStatus) -> Value {
+    match status {
+        NetworkProxyStatus::Listening(addr) => json!({
+            "state": "listening",
+            "address": addr.to_string(),
+        }),
+        NetworkProxyStatus::Disabled => json!({ "state": "disabled" }),
+        NetworkProxyStatus::BindFailed { port, error } => json!({
+            "state": "bind_failed",
+            "port": port,
+            "error": error,
+        }),
+    }
+}
+
+fn decode_network_proxy_status(value: &Value) -> Result<NetworkProxyStatus, ControlIpcError> {
+    let obj = value
+        .as_object()
+        .ok_or_else(|| ControlIpcError::Transport("proxy must be an object".into()))?;
+    match obj.get("state").and_then(Value::as_str) {
+        Some("listening") => {
+            let raw = req_str(obj, "address")?;
+            let addr: SocketAddr = raw
+                .parse()
+                .map_err(|_| ControlIpcError::Transport("invalid proxy address".into()))?;
+            Ok(NetworkProxyStatus::Listening(addr))
+        }
+        Some("disabled") => Ok(NetworkProxyStatus::Disabled),
+        Some("bind_failed") => {
+            let port = u16::try_from(req_u64(obj, "port")?)
+                .map_err(|_| ControlIpcError::Transport("invalid proxy port".into()))?;
+            Ok(NetworkProxyStatus::BindFailed {
+                port,
+                error: req_str(obj, "error")?,
+            })
+        }
+        _ => Err(ControlIpcError::Transport("invalid proxy state".into())),
+    }
+}
+
+fn encode_network_share_status(share: &NetworkShareStatus) -> Value {
+    json!({
+        "device_id": share.device_id,
+        "device_label": share.device_label,
+        "network_label": share.network_label,
+        "cidrs": share.cidrs,
+        "open_streams": share.open_streams,
+        "bytes_to_device": share.bytes_to_device,
+        "bytes_from_device": share.bytes_from_device,
+    })
+}
+
+fn decode_network_share_status(value: &Value) -> Result<NetworkShareStatus, ControlIpcError> {
+    let obj = value
+        .as_object()
+        .ok_or_else(|| ControlIpcError::Transport("share must be an object".into()))?;
+    let cidrs_val = obj
+        .get("cidrs")
+        .and_then(Value::as_array)
+        .ok_or_else(|| ControlIpcError::Transport("missing share cidrs".into()))?;
+    let mut cidrs = Vec::with_capacity(cidrs_val.len());
+    for entry in cidrs_val {
+        let cidr = entry
+            .as_str()
+            .ok_or_else(|| ControlIpcError::Transport("invalid share cidr".into()))?;
+        cidrs.push(cidr.to_owned());
+    }
+    let open_streams = usize::try_from(req_u64(obj, "open_streams")?)
+        .map_err(|_| ControlIpcError::Transport("invalid open_streams".into()))?;
+    Ok(NetworkShareStatus {
+        device_id: req_str(obj, "device_id")?,
+        device_label: req_str(obj, "device_label")?,
+        network_label: req_str(obj, "network_label")?,
+        cidrs,
+        open_streams,
+        bytes_to_device: req_u64(obj, "bytes_to_device")?,
+        bytes_from_device: req_u64(obj, "bytes_from_device")?,
+    })
 }
 
 fn req_str(obj: &serde_json::Map<String, Value>, key: &str) -> Result<String, ControlIpcError> {
