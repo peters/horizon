@@ -161,6 +161,9 @@ home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
      `A3`, **Reopen** and **Reopen all** restore them live, and revoking the
      away device switches `A3` to the **Error** pill and **Device removed**
      status without an inapplicable **Retry** button;
+   - On a **Full access** device with a saved home, each start through
+     `start_away_configured_pair` shows the mirrors again that were hidden on
+     that device (`SYNC-78`). A **View & approve** device keeps them hidden;
    - Dynamic toolbar sizing clamps cleanly across short, medium, and long home
      names, and relative time labels format deterministically;
    - **Use this computer as a home** in `A3` **Homes** asks inline about the

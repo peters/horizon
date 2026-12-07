@@ -653,3 +653,58 @@ fn synced_device_panel_reconciles_upgrades_placeholder_and_watches_by_visibility
     app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
     home.stop(Duration::from_secs(2));
 }
+
+#[test]
+fn a_saved_home_start_reopens_hidden_mirrors_on_a_full_device_only() {
+    use horizon_core::sync::{SavedHome, SyncRole};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    let mut cfg = Config::default();
+    cfg.sync.enabled = true;
+    cfg.sync
+        .upsert_home(SavedHome {
+            id: "studio-home".into(),
+            name: "Studio".into(),
+            address: "127.0.0.1:9".into(),
+            role: SyncRole::ViewAndApprove,
+            paired_at_ms: 1_000,
+            last_used_ms: 2_000,
+        })
+        .expect("save the home");
+    assert!(cfg.sync.select_active_home("studio-home", 3_000));
+    cfg.sync.mode = SyncMode::Away;
+    Config::write_home_sync_token(root, "studio-home", "tok_studio_0123456789abcdef0123456789abc").expect("token");
+
+    let start = |cfg: &Config| {
+        let ((_, sub), _, err, _) = away_ctrl::start_away_configured_pair(root, cfg);
+        assert_eq!(err, None);
+        sub.expect("subscriber")
+    };
+    let hidden = vec![("studio".to_string(), "p-1".to_string())];
+    let stop = Duration::from_secs(2);
+
+    let mut view = start(&cfg);
+    assert!(view.dismiss_panel("studio", "p-1"));
+    assert!(view.shutdown(stop));
+    let mut view = start(&cfg);
+    assert_eq!(
+        view.dismissed_panels(),
+        hidden,
+        "SYNC-33: a view-only device keeps the mirror hidden"
+    );
+    assert!(view.shutdown(stop));
+
+    cfg.sync.active_home_mut().expect("active home").role = SyncRole::Full;
+    let mut full = start(&cfg);
+    assert!(
+        full.dismissed_panels().is_empty(),
+        "SYNC-78: a full access device with a saved home shows the hidden mirror again"
+    );
+    assert!(full.shutdown(stop));
+
+    cfg.sync.active_home_mut().expect("active home").role = SyncRole::ViewAndApprove;
+    let mut view = start(&cfg);
+    assert!(view.dismissed_panels().is_empty(), "the reopen is saved in the cache");
+    assert!(view.shutdown(stop));
+}
