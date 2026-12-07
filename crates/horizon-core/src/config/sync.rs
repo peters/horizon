@@ -8,7 +8,10 @@ use std::hash::{Hash, Hasher};
 
 pub use self::homes::{MAX_SAVED_HOMES, SavedHome, SyncMode, normalize_home_ws_url};
 pub use self::view::{SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION};
-use horizon_sync_protocol::{DeviceRole, MAX_LABEL_CHARS, validate_sync_id};
+use horizon_sync_protocol::{
+    DeviceRole, MAX_DEVICE_FRAMEBUFFER_HEIGHT, MAX_DEVICE_H264_FPS, MAX_LABEL_CHARS, MIN_DEVICE_FPS,
+    MIN_DEVICE_FRAMEBUFFER_HEIGHT, validate_sync_id,
+};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -44,6 +47,92 @@ impl SyncRole {
     }
 }
 
+/// Default target frame rate cap for mirrored device panels on a home (H.264; JPEG stays capped at 15).
+pub const DEFAULT_DEVICE_MIRROR_MAX_FPS: u32 = 30;
+/// Minimum allowed `sync.device_mirror.max_fps`.
+pub const MIN_DEVICE_MIRROR_MAX_FPS: u32 = MIN_DEVICE_FPS;
+/// Maximum allowed `sync.device_mirror.max_fps`.
+pub const MAX_DEVICE_MIRROR_MAX_FPS: u32 = MAX_DEVICE_H264_FPS;
+/// Default maximum encoded height for mirrored device panels on a home.
+pub const DEFAULT_DEVICE_MIRROR_MAX_HEIGHT: u32 = 1_080;
+/// Minimum allowed `sync.device_mirror.max_height`.
+pub const MIN_DEVICE_MIRROR_MAX_HEIGHT: u32 = MIN_DEVICE_FRAMEBUFFER_HEIGHT;
+/// Maximum allowed `sync.device_mirror.max_height`.
+pub const MAX_DEVICE_MIRROR_MAX_HEIGHT: u32 = MAX_DEVICE_FRAMEBUFFER_HEIGHT;
+/// Default share of one CPU core (percent) for all device encoders of this home together.
+pub const DEFAULT_DEVICE_MIRROR_ENCODE_BUDGET_PERCENT: u32 = 50;
+/// Minimum allowed `sync.device_mirror.encode_budget_percent`.
+pub const MIN_DEVICE_MIRROR_ENCODE_BUDGET_PERCENT: u32 = 25;
+/// Maximum allowed `sync.device_mirror.encode_budget_percent`.
+pub const MAX_DEVICE_MIRROR_ENCODE_BUDGET_PERCENT: u32 = 400;
+
+/// Codec policy for home-side VNC device panel mirroring (`sync.device_mirror.video_codec`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceMirrorVideoCodec {
+    #[default]
+    Auto,
+    Jpeg,
+}
+
+impl DeviceMirrorVideoCodec {
+    #[must_use]
+    pub const fn allows_h264(self) -> bool {
+        matches!(self, Self::Auto)
+    }
+}
+
+/// Home-side VNC device mirroring limits and codec selection (`sync.device_mirror`).
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(default)]
+pub struct DeviceMirrorConfig {
+    pub video_codec: DeviceMirrorVideoCodec,
+    pub max_fps: u32,
+    pub max_height: u32,
+    pub encode_budget_percent: u32,
+}
+
+impl Default for DeviceMirrorConfig {
+    fn default() -> Self {
+        Self {
+            video_codec: DeviceMirrorVideoCodec::Auto,
+            max_fps: DEFAULT_DEVICE_MIRROR_MAX_FPS,
+            max_height: DEFAULT_DEVICE_MIRROR_MAX_HEIGHT,
+            encode_budget_percent: DEFAULT_DEVICE_MIRROR_ENCODE_BUDGET_PERCENT,
+        }
+    }
+}
+
+impl DeviceMirrorConfig {
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// # Errors
+    /// Returns [`Error::Config`] when any device mirror bound is outside its allowed range.
+    pub fn validate(&self) -> Result<()> {
+        if !(MIN_DEVICE_MIRROR_MAX_FPS..=MAX_DEVICE_MIRROR_MAX_FPS).contains(&self.max_fps) {
+            return Err(Error::Config(format!(
+                "sync.device_mirror.max_fps must be between {MIN_DEVICE_MIRROR_MAX_FPS} and {MAX_DEVICE_MIRROR_MAX_FPS}"
+            )));
+        }
+        if !(MIN_DEVICE_MIRROR_MAX_HEIGHT..=MAX_DEVICE_MIRROR_MAX_HEIGHT).contains(&self.max_height) {
+            return Err(Error::Config(format!(
+                "sync.device_mirror.max_height must be between {MIN_DEVICE_MIRROR_MAX_HEIGHT} and {MAX_DEVICE_MIRROR_MAX_HEIGHT}"
+            )));
+        }
+        if !(MIN_DEVICE_MIRROR_ENCODE_BUDGET_PERCENT..=MAX_DEVICE_MIRROR_ENCODE_BUDGET_PERCENT)
+            .contains(&self.encode_budget_percent)
+        {
+            return Err(Error::Config(format!(
+                "sync.device_mirror.encode_budget_percent must be between {MIN_DEVICE_MIRROR_ENCODE_BUDGET_PERCENT} and {MAX_DEVICE_MIRROR_ENCODE_BUDGET_PERCENT}"
+            )));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(default)]
 pub struct SyncConfig {
@@ -72,6 +161,8 @@ pub struct SyncConfig {
         skip_serializing_if = "is_default_network_proxy_port"
     )]
     pub network_proxy_port: u16,
+    #[serde(default, skip_serializing_if = "DeviceMirrorConfig::is_default")]
+    pub device_mirror: DeviceMirrorConfig,
 }
 
 impl Default for SyncConfig {
@@ -93,6 +184,7 @@ impl Default for SyncConfig {
             active_home_id: None,
             allow_panel_file_fetch: false,
             network_proxy_port: DEFAULT_NETWORK_PROXY_PORT,
+            device_mirror: DeviceMirrorConfig::default(),
         }
     }
 }
@@ -169,6 +261,7 @@ impl SyncConfig {
         if self.display_name.chars().count() > MAX_LABEL_CHARS {
             return Err(Error::Config(format!("sync.display_name exceeds {MAX_LABEL_CHARS}")));
         }
+        self.device_mirror.validate()?;
         self.validate_homes()
     }
 }

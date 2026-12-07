@@ -30,8 +30,8 @@ use horizon_sync_protocol::{
 use zeroize::Zeroizing;
 
 use super::{
-    SyncAgentModelCatalog, SyncError, SyncInboundBoardAction, SyncInputOutcome, SyncNodeCatalog, SyncPanelKind,
-    SyncPublisher, SyncPublisherConfig, SyncRetentionPolicy,
+    DeviceMirrorConfig, DeviceVideoLibraryState, SyncAgentModelCatalog, SyncError, SyncInboundBoardAction,
+    SyncInputOutcome, SyncNodeCatalog, SyncPanelKind, SyncPublisher, SyncPublisherConfig, SyncRetentionPolicy,
 };
 use crate::{Config, Error as CoreError};
 
@@ -97,6 +97,7 @@ pub struct SyncHomeConfig {
     pub read_agent_models: bool,
     pub network_proxy_port: Option<u16>,
     pub network_proxy_half_close_idle_timeout: Duration,
+    pub device_mirror: DeviceMirrorConfig,
 }
 
 impl SyncHomeConfig {
@@ -124,6 +125,7 @@ impl SyncHomeConfig {
             read_agent_models: false,
             network_proxy_port: None,
             network_proxy_half_close_idle_timeout: HALF_CLOSE_IDLE_TIMEOUT,
+            device_mirror: DeviceMirrorConfig::default(),
         }
     }
 
@@ -138,6 +140,12 @@ impl SyncHomeConfig {
     #[must_use]
     pub const fn with_ephemeral_network_proxy(mut self) -> Self {
         self.network_proxy_port = Some(0);
+        self
+    }
+
+    #[must_use]
+    pub const fn with_device_mirror(mut self, device_mirror: DeviceMirrorConfig) -> Self {
+        self.device_mirror = device_mirror;
         self
     }
 
@@ -203,6 +211,9 @@ impl SyncHomeConfig {
         if let Some(ips) = &self.tailnet_ips {
             let _ = resolve_home_listen_addrs(self.port, ips)?;
         }
+        self.device_mirror
+            .validate()
+            .map_err(|e| SyncError::HomeConfig(e.to_string()))?;
         Ok(())
     }
 }
@@ -249,6 +260,8 @@ impl SyncHomeService {
         pub_cfg.stop_on_identity_mismatch = true;
         pub_cfg.allow_panel_file_fetch = cfg.allow_panel_file_fetch;
         pub_cfg.read_agent_models = cfg.read_agent_models;
+        pub_cfg.device_mirror = cfg.device_mirror;
+        pub_cfg.horizon_root = Some(cfg.horizon_root.clone());
         let publisher = SyncPublisher::start(pub_cfg)?;
         let network_proxy = NetworkProxy::start_with_half_close_idle_timeout(
             cfg.network_proxy_port,
@@ -286,6 +299,11 @@ impl SyncHomeService {
         } else {
             self.publisher.agent_model_catalog(kind)
         }
+    }
+
+    #[must_use]
+    pub fn device_video_library_state(&self) -> DeviceVideoLibraryState {
+        self.publisher.device_video_library_state()
     }
 
     #[must_use]

@@ -158,6 +158,8 @@ pub const MIN_DEVICE_FRAMEBUFFER_HEIGHT: u32 = 120;
 pub const MAX_DEVICE_FRAMEBUFFER_HEIGHT: u32 = 2_160;
 pub const MIN_DEVICE_FPS: u32 = 1;
 pub const MAX_DEVICE_FPS: u32 = 15;
+/// Maximum requested or demanded frame rate for H.264 device streams; JPEG stays capped at [`MAX_DEVICE_FPS`].
+pub const MAX_DEVICE_H264_FPS: u32 = 60;
 pub const MIN_DEVICE_QUALITY: u32 = 30;
 pub const MAX_DEVICE_QUALITY: u32 = 90;
 pub const DEFAULT_DEVICE_QUALITY: u32 = 70;
