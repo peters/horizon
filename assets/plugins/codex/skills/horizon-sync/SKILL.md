@@ -180,6 +180,11 @@ select **Create workspace**. Leave the field empty to use the default folder.
 If the home cannot use the path, Horizon shows the reason and uses the default
 folder. Add a **Shell** panel to the workspace to work in that folder.
 
+On the home board, **Ctrl+Shift+A** arranges the panels in each attached
+workspace and puts the workspace frames in one row with an even gap. This
+requires **Full access**. The home publishes the positions to its devices.
+The shortcut on the local board arranges the local workspaces.
+
 ## Manage a running home
 
 Run these commands on the home machine (or over SSH to a headless home):

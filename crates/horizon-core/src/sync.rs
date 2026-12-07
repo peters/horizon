@@ -115,6 +115,7 @@ use horizon_sync_protocol::{
     PROTOCOL_VERSION, ProtocolValidationError, SILENCE_TIMEOUT_MS, SyncEnvelope, Welcome, WireCodecError,
     decode_and_sanitize_envelope, encode_envelope, validate_token_format,
 };
+pub use horizon_sync_protocol::{MAX_COORDINATE_MAGNITUDE, MAX_PENDING_INPUTS_PER_DEVICE};
 use socket2::{SockRef, TcpKeepalive};
 use thiserror::Error;
 use tungstenite::client::{IntoClientRequest as _, client_with_config};

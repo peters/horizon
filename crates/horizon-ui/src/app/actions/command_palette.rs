@@ -117,8 +117,10 @@ impl HorizonApp {
                 // The shared action settles the view on the row head; the
                 // interactive shortcut re-frames the workspace that was
                 // active before the alignment instead.
-                let _ = self.tidy_attached_workspaces(ctx, super::tidy::TidyScope::LocalAndMirrors);
-                self.reframe_active_workspace_after_alignment(ctx);
+                let _ = self.tidy_attached_workspaces(ctx, super::tidy::TidyScope::ActiveBoard);
+                if self.sync.is_local_board_mode() {
+                    self.reframe_active_workspace_after_alignment(ctx);
+                }
             }
             CommandId::NewPanel => {
                 let workspace_id = self.ensure_workspace_visible(ctx);

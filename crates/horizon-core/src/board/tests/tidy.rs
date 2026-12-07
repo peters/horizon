@@ -166,3 +166,57 @@ fn tidy_with_non_finite_geometry_changes_nothing() {
         .collect();
     assert_eq!(after, first_panels);
 }
+
+#[test]
+fn projected_tidy_matches_the_home_for_manual_presets_and_empty_frames() {
+    let mut board = Board::new();
+    let empty = board.create_workspace_at("anchor", [-400.0, 500.0]);
+    let mut ids = vec![empty];
+    for (i, preset) in [
+        None,
+        Some(WorkspaceLayout::Rows),
+        Some(WorkspaceLayout::Columns),
+        Some(WorkspaceLayout::Grid),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ws = board.create_workspace_at("workspace", [7400.0, -900.0]);
+        ids.push(ws);
+        let panels = spawn_panels(&mut board, ws, i + 2);
+        if let Some(preset) = preset {
+            board.arrange_workspace(ws, preset);
+        } else {
+            board.clear_workspace_layout(ws);
+        }
+        let panel = board.panel_mut(panels[1]).expect("second panel");
+        panel.layout.position = [8600.0, 640.0];
+        panel.layout.size = [777.0, 389.0];
+    }
+    let snapshot = |board: &Board| {
+        ids.iter()
+            .map(|&id| {
+                let ws = board.workspace(id).expect("workspace");
+                WorkspaceTidyGeometry {
+                    origin: ws.position,
+                    preset: ws.layout,
+                    panels: ws
+                        .panels
+                        .iter()
+                        .map(|&pid| board.panel(pid).expect("panel").layout)
+                        .collect(),
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let planned = plan_workspace_tidy_row(&snapshot(&board)).expect("finite row");
+    assert!(!planned[0].arrange);
+    assert!(planned[1..].iter().all(|p| p.arrange));
+    board.tidy_workspaces(&ids, &ids);
+    for (&id, planned) in ids.iter().zip(planned) {
+        assert_eq!(planned.origin, board.workspace(id).expect("workspace").position);
+        assert_eq!(planned.frame, board.workspace_frame_rect(id).expect("frame"));
+    }
+    let second = plan_workspace_tidy_row(&snapshot(&board)).expect("tidied row");
+    assert!(second.iter().all(|p| !p.arrange));
+}

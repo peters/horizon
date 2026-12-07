@@ -462,6 +462,11 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   or hub input rejections (`Expired`, `PromptStale`, `RoleDenied`,
   `TargetMissing`, outbox full) surface as explicit dismissible notices.
 
+- A shortcut that tidies a remote row uses the selected node's published
+  workspace origins and panel rectangles. It checks the granted role, the
+  active connection and the store identity. It queues existing arrange and
+  absolute move actions for the attached workspaces within the reliable
+  input limit. Each device renders the resulting home summary.
 - **The home sets the initial size of a new terminal.**
   `CreatePanel` uses the panel rectangle after the home applies its workspace
   layout. The home calculates the columns and rows before it starts the PTY.

@@ -1,6 +1,5 @@
 use crate::layout::{
-    TILE_GAP, WS_COLLISION_GAP, WS_EMPTY_FRAME_SIZE, WS_FRAME_PAD, WS_FRAME_TOP_EXTRA, WS_INNER_PAD, ceil_sqrt_usize,
-    tiled_panel_position, usize_to_f32, workspace_slot_width,
+    TILE_GAP, WS_COLLISION_GAP, WS_INNER_PAD, ceil_sqrt_usize, tiled_panel_position, usize_to_f32, workspace_slot_width,
 };
 use crate::panel::{DEFAULT_PANEL_SIZE, PanelId};
 use crate::workspace::{Workspace, WorkspaceId};
@@ -12,10 +11,12 @@ mod panel_collisions;
 mod reordering;
 mod slots;
 mod tidy;
+mod tidy_plan;
 
 pub use alignment::WorkspaceAlignment;
 pub(crate) use slots::Slot;
 pub use tidy::WorkspaceTidy;
+pub use tidy_plan::{WorkspaceTidyGeometry, WorkspaceTidyPlacement, plan_workspace_tidy_row};
 
 impl Board {
     /// After the workspace `source` was moved, push every overlapping
@@ -379,71 +380,19 @@ impl Board {
             self.set_workspace_layout(id, None);
             return;
         }
-        if self.workspace(id).is_none() {
-            return;
-        }
-        let count = self.arranged_slots(id).len();
-        if count == 0 {
+        let Some(workspace) = self.workspace(id) else { return };
+        let panels: Vec<_> = workspace
+            .panels
+            .iter()
+            .filter_map(|id| self.panel(*id))
+            .filter(|panel| panel.visible)
+            .map(|panel| panel.layout)
+            .collect();
+        let Some(size) = tidy_plan::preset_cell_size(workspace.position, workspace.layout, layout, &panels) else {
             self.set_workspace_layout(id, Some(layout));
             return;
-        }
-
-        let current_layout = self.workspace_layout_value(id);
-        let panel_size = if current_layout == Some(layout) {
-            self.workspace_layout_panel_size(id)
-                .or_else(|| layout_panel_size_from_content(layout, count, self.workspace_content_size(id)))
-                .unwrap_or(DEFAULT_PANEL_SIZE)
-        } else {
-            layout_panel_size_from_content(layout, count, self.workspace_content_size(id))
-                .or_else(|| self.workspace_layout_panel_size(id))
-                .unwrap_or(DEFAULT_PANEL_SIZE)
         };
-
-        self.apply_workspace_layout_with_panel_size(id, layout, panel_size);
-    }
-
-    /// Compute the content area of a workspace from its current panel layout
-    /// bounds (excluding chrome decoration).
-    ///
-    /// A selected preset may have been translated away from the origin to
-    /// clear a cloud. Measure that arrangement's own span so the next preset
-    /// does not treat the clearance gap as panel size. Freeform layouts still
-    /// measure from the inner-padding edge to the farthest panel edge.
-    fn workspace_content_size(&self, id: WorkspaceId) -> Option<[f32; 2]> {
-        let workspace = self.workspace(id)?;
-        let origin = workspace.position;
-        let mut min = [f32::MAX, f32::MAX];
-        let mut max = [f32::MIN, f32::MIN];
-        let mut any = false;
-        for slot in self.arranged_slots(id) {
-            if let Some((position, size)) = self.slot_rect(slot) {
-                any = true;
-                min[0] = min[0].min(position[0]);
-                min[1] = min[1].min(position[1]);
-                max[0] = max[0].max(position[0] + size[0]);
-                max[1] = max[1].max(position[1] + size[1]);
-            }
-        }
-        if !any {
-            return None;
-        }
-        if workspace.layout.is_some() {
-            return Some([(max[0] - min[0]).max(0.0), (max[1] - min[1]).max(0.0)]);
-        }
-        let min_x = origin[0] + WS_INNER_PAD;
-        let min_y = origin[1] + WS_INNER_PAD;
-        Some([(max[0] - min_x).max(0.0), (max[1] - min_y).max(0.0)])
-    }
-
-    /// The slot size of the current arrangement: an ordinary panel's, else a cloud's.
-    fn workspace_layout_panel_size(&self, id: WorkspaceId) -> Option<[f32; 2]> {
-        let slots = self.arranged_slots(id);
-        slots
-            .iter()
-            .find(|slot| matches!(slot, Slot::Panel(_)))
-            .or_else(|| slots.first())
-            .and_then(|slot| self.slot_rect(*slot))
-            .map(|(_, size)| size)
+        self.apply_workspace_layout_with_panel_size(id, layout, size);
     }
 
     pub(crate) fn apply_workspace_layout_with_panel_size(
@@ -493,17 +442,10 @@ impl Board {
     #[must_use]
     pub fn workspace_frame_rect(&self, id: WorkspaceId) -> Option<[f32; 4]> {
         let workspace = self.workspace(id)?;
-        if let Some((min, max)) = self.workspace_collision_bounds(id) {
-            Some([
-                min[0] - WS_FRAME_PAD,
-                min[1] - WS_FRAME_PAD - WS_FRAME_TOP_EXTRA,
-                max[0] + WS_FRAME_PAD,
-                max[1] + WS_FRAME_PAD,
-            ])
-        } else {
-            let p = workspace.position;
-            Some([p[0], p[1], p[0] + WS_EMPTY_FRAME_SIZE[0], p[1] + WS_EMPTY_FRAME_SIZE[1]])
-        }
+        Some(super::geometry::frame_from_bounds(
+            workspace.position,
+            self.workspace_collision_bounds(id),
+        ))
     }
 }
 
