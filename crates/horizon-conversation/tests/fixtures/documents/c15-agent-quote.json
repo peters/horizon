@@ -1,0 +1,151 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Skriv et kort brev.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "I'll write a short Norwegian letter as requested.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Quote": [
+              {
+                "Paragraph": [
+                  {
+                    "text": "Hei,",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              },
+              {
+                "Paragraph": [
+                  {
+                    "text": "Takk for den gode samtalen forrige uke. Jeg skriver for å bekrefte to datoer for prosjektmøtene vi snakket om.",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              },
+              {
+                "List": {
+                  "ordered": false,
+                  "start": 1,
+                  "items": [
+                    {
+                      "task": null,
+                      "nodes": [
+                        {
+                          "Paragraph": [
+                            {
+                              "text": "d. november: oppstartsmøte for prosjektet",
+                              "style": 0,
+                              "link": null
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "task": null,
+                      "nodes": [
+                        {
+                          "Paragraph": [
+                            {
+                              "text": "b. desember: gjennomgang av resultatene",
+                              "style": 0,
+                              "link": null
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "List": {
+                  "ordered": true,
+                  "start": 1,
+                  "items": [
+                    {
+                      "task": null,
+                      "nodes": [
+                        {
+                          "Paragraph": [
+                            {
+                              "text": "Kan du sende over budsjettet før oppstartsmøtet?",
+                              "style": 0,
+                              "link": null
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "task": null,
+                      "nodes": [
+                        {
+                          "Paragraph": [
+                            {
+                              "text": "Er det noen i teamet som må delta på begge møtene?",
+                              "style": 0,
+                              "link": null
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "Paragraph": [
+                  {
+                    "text": "Vennlig hilsen\nOla Nordmann\nPå vegne av styret",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "Let me know if you'd like a different tone or more details.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

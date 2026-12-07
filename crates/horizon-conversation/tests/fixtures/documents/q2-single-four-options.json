@@ -1,0 +1,74 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Set up the sync retry policy for the desktop client.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Before updating the session engine, choose the retry strategy you want when the home stops answering.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "body": {
+        "Question": {
+          "title": "How should the client retry after the home drops the socket?",
+          "prompt": null,
+          "options": [
+            {
+              "label": "Exponential backoff (Recommended)",
+              "description": "Start at 400 ms and double up to 10 seconds with jitter.",
+              "selected": false
+            },
+            {
+              "label": "Fixed interval",
+              "description": "Retry every 3 seconds until the socket opens again.",
+              "selected": true
+            },
+            {
+              "label": "Manual retry only",
+              "description": "Show the offline banner and wait for the user to tap Retry.",
+              "selected": false
+            },
+            {
+              "label": "Fast burst then pause",
+              "description": "Try three times in 2 seconds, then wait 30 seconds.",
+              "selected": false
+            }
+          ],
+          "multi_select": false,
+          "tabs": [],
+          "review": [],
+          "allow_free_text": true
+        }
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

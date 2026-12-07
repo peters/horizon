@@ -1,0 +1,237 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "words about tide pools, a bullet list of three items, a numbered list of two items, a table with two columns and three rows, a two-line blockquote, and a code block of three lines of Python. Do not edit any file.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "notes.txt",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Tide pools are small, temporary worlds carved into rocky shorelines, where seawater lingers between tides and shelters a surprising variety of life. Anemones unfurl their tentacles, hermit crabs shuffle between borrowed shells, and barnacles filter tiny particles from each returning wave. Because the pools warm and cool with the sun, and their saltiness shifts as freshwater drips in, the creatures living there must endure harsh, rapidly changing conditions. These pockets also function as natural nurseries for juvenile fish, crabs, and mollusks before they move into the open ocean. Exploring a tide pool rewards patience and careful observation, revealing delicate balances between exposure, tide, and the resilience of intertidal organisms.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Anemones sway gently in the calm water",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Hermit crabs trade shells as they grow",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Barnacles filter food whenever the tide returns",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Observe quietly to avoid disturbing the inhabitants.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Return creatures and rocks to their original places.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Zone",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Common Life",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "High tide line",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Barnacles, limpets",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Mid intertidal",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Crabs, mussels",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Low tide pools",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Anemones, small fish",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "Quote": [
+              {
+                "Paragraph": [
+                  {
+                    "text": "The tide pulls back and reveals a hidden world among the rocks.",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": "\n",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "Each pool holds a quiet, self-contained ecosystem waiting to be noticed.",
+                    "style": 2,
+                    "link": null
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "for creature in [\"anemone\", \"crab\", \"barnacle\"]:\n    print(f\"Found a {creature} in the pool\")",
+              "tokens": []
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

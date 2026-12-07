@@ -1,0 +1,41 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Question": {
+          "title": "Which shore?",
+          "prompt": null,
+          "options": [
+            {
+              "label": "North",
+              "description": "North shore.",
+              "selected": true
+            },
+            {
+              "label": "South",
+              "description": "South shore.",
+              "selected": false
+            }
+          ],
+          "multi_select": false,
+          "tabs": [
+            {
+              "title": "Shore",
+              "answered": false
+            },
+            {
+              "title": "Colors",
+              "answered": false
+            }
+          ],
+          "review": [],
+          "allow_free_text": true
+        }
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

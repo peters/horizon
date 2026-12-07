@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -44,6 +44,21 @@ input.
   sessions skip history backlog polling until returning to the primary screen, and
   `Welcome.store_id` changes reset cached hub watermarks so full state republishes
   to a new store.
+- **Event-driven wakeups and per-panel output coalescing stay bounded (`SYNC-109`).**
+  `horizon-sync-pub` polls its WebSocket and a per-session `mio::Waker` through
+  `crates/horizon-core/src/sync/ws_poll.rs` and `crates/horizon-core/src/sync/publisher/session.rs`.
+  The wakeup reads only local atomic flags (`OutputWakeState::generation` and
+  `sync_dirty` in `crates/horizon-core/src/terminal/wake.rs`) and local queue
+  state; no peer field sets a wakeup interval. `OutputCoalescer`
+  (`crates/horizon-core/src/sync/output_coalesce.rs`) exports the first change
+  after a quiet period of at least `poll_interval` immediately and defers
+  further changes for that panel until `last_export + poll_interval`, keeping
+  `sync_dirty` set while deferred so a fast-scrolling PTY or peer input flood
+  cannot make the home wake or export faster than the per-panel cadence bound.
+  When a partial export leaves pending scrollback, a pending screen snapshot,
+  or an epoch change after updating `sent`, the publisher wakes immediately so
+  `OutputCoalescer` schedules the next chunk at `last_export + poll_interval`
+  rather than waiting for the 1-second idle cap.
 - **The home constructs OSC 8 links from cells in its terminal grid.** The
   URI in a cell comes from untrusted terminal output. The exporter removes
   control characters and requires an absolute URI of at most 2,048 input bytes.

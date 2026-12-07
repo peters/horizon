@@ -1,0 +1,46 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Show a loop.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Print each item:",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "for creature in [\"anemone\", \"crab\", \"barnacle\"]:\n    print(\"Found\")",
+              "tokens": []
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

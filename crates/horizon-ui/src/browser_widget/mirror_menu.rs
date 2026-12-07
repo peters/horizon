@@ -25,6 +25,14 @@ const CONFIRMED_SWITCH_GRACE: Duration = Duration::from_secs(15);
 /// longer than the life of a board action in the outbox, so an outcome that
 /// comes later is not possible.
 const UNANSWERED_SWITCH_LIMIT: Duration = Duration::from_secs(45);
+/// After the home publishes the target engine, the menu watches this long for
+/// the home to put the panel back on its previous engine. This must be longer
+/// than the time in which a home gives up on an engine start (driver start
+/// timeout plus teardown of the old engine).
+const ROLLBACK_WATCH: Duration = Duration::from_secs(40);
+/// How long a taken-back or unchanged engine notice stays visible before it
+/// goes away by itself.
+const TAKEN_BACK_NOTICE_TIME: Duration = Duration::from_secs(60);
 const NO_ANSWER: &str = "the home did not answer in time";
 
 const ENGINE_SWITCH_HINT: &str =
@@ -36,10 +44,19 @@ const ENGINE_READ_ONLY: &str = "This device has read-only access, so it cannot c
 const QUALITY_SCOPE_HINT: &str = "For this panel on this device. A lower quality starts when the page changes next.";
 
 struct EngineSwitch {
+    previous: BackendKind,
     target: BackendKind,
     input_seq: u64,
     sent_at: Instant,
     confirmed_at: Option<Instant>,
+    reached_at: Option<Instant>,
+}
+
+struct EngineMessage {
+    text: String,
+    /// When set, the message is a taken-back or unchanged notice that also
+    /// appears under the panel toolbar and goes away by itself at this instant.
+    expires_at: Option<Instant>,
 }
 
 /// View choices of one mirrored browser panel. They last as long as the panel
@@ -49,7 +66,7 @@ pub(crate) struct MirrorViewState {
     quality: MirrorPictureQuality,
     engine_request: Option<BackendKind>,
     engine_switch: Option<EngineSwitch>,
-    engine_error: Option<String>,
+    engine_message: Option<EngineMessage>,
     pub(super) page: super::mirror_page_size::MirrorPageView,
 }
 
@@ -64,18 +81,34 @@ impl MirrorViewState {
 
     /// Record the engine that the user chose. The app sends it on its next Sync poll.
     pub(crate) fn request_engine(&mut self, engine: BackendKind) {
-        self.engine_error = None;
+        self.engine_message = None;
+        if self
+            .engine_switch
+            .as_ref()
+            .is_some_and(|switch| switch.reached_at.is_some())
+        {
+            self.engine_switch = None;
+        }
         self.engine_request = Some(engine);
     }
 
     /// Why the last engine choice did not become the engine of the panel.
     pub(crate) fn engine_error(&self) -> Option<&str> {
-        self.engine_error.as_deref()
+        self.engine_message.as_ref().map(|message| message.text.as_str())
+    }
+
+    /// Notice shown under the toolbar when the home rolled back or did not
+    /// change the engine. Other engine errors stay in the menu only.
+    pub(crate) fn taken_back_notice(&self) -> Option<&str> {
+        self.engine_message
+            .as_ref()
+            .filter(|message| message.expires_at.is_some())
+            .map(|message| message.text.as_str())
     }
 
     /// Whether the app has an engine choice to send or an answer to wait for.
     pub(crate) fn has_engine_work(&self) -> bool {
-        self.engine_request.is_some() || self.engine_switch.is_some()
+        self.engine_request.is_some() || self.unsettled_engine_seq().is_some()
     }
 
     /// The engine that the user chose and that the app did not send yet.
@@ -83,35 +116,50 @@ impl MirrorViewState {
         self.engine_request.take()
     }
 
-    pub(crate) fn engine_request_sent(&mut self, target: BackendKind, input_seq: u64, now: Instant) {
-        self.engine_error = None;
+    pub(crate) fn engine_request_sent(
+        &mut self,
+        previous: BackendKind,
+        target: BackendKind,
+        input_seq: u64,
+        now: Instant,
+    ) {
+        self.engine_message = None;
         self.engine_switch = Some(EngineSwitch {
+            previous,
             target,
             input_seq,
             sent_at: now,
             confirmed_at: None,
+            reached_at: None,
         });
     }
 
     /// Show why `target` did not become the engine and end the wait for it.
     pub(crate) fn engine_request_failed(&mut self, target: BackendKind, why: &str) {
         self.engine_switch = None;
-        self.engine_error = Some(format!("No switch to {}: {why}", target.display_name()));
+        self.engine_message = Some(EngineMessage {
+            text: format!("No switch to {}: {why}", target.display_name()),
+            expires_at: None,
+        });
     }
 
     /// The sequence number of the engine switch that waits for its outcome.
     pub(crate) fn unsettled_engine_seq(&self) -> Option<u64> {
         self.engine_switch
             .as_ref()
-            .filter(|switch| switch.confirmed_at.is_none())
+            .filter(|switch| switch.confirmed_at.is_none() && switch.reached_at.is_none())
             .map(|switch| switch.input_seq)
     }
 
     /// Record the outcome that the home or the hub gave for the pending switch.
+    /// Once the home has published the target engine, later outcomes are ignored.
     pub(crate) fn settle_engine_switch(&mut self, outcome: SyncInputOutcome, detail: &str, now: Instant) {
         let Some(switch) = self.engine_switch.as_mut() else {
             return;
         };
+        if switch.reached_at.is_some() {
+            return;
+        }
         if outcome == SyncInputOutcome::Delivered {
             switch.confirmed_at = Some(now);
             return;
@@ -131,14 +179,56 @@ impl MirrorViewState {
         self.engine_request_failed(target, why);
     }
 
-    /// End the wait for a switch when the home published the new engine, when a
-    /// confirmed switch did not show in the grace time, or when no outcome came.
-    /// Returns the time until the next check while a switch still waits.
-    pub(crate) fn expire_engine_switch(&mut self, current: Option<BackendKind>, now: Instant) -> Option<Duration> {
-        let switch = self.engine_switch.as_ref()?;
-        if current == Some(switch.target) {
+    /// Advance the active engine switch, rollback watch, and timed notice
+    /// against `current` and `now`. Returns the shortest time until the next
+    /// needed check.
+    pub(crate) fn advance_engine_state(&mut self, current: Option<BackendKind>, now: Instant) -> Option<Duration> {
+        if let Some(expires_at) = self.engine_message.as_ref().and_then(|message| message.expires_at)
+            && now >= expires_at
+        {
+            self.engine_message = None;
+        }
+        let switch_recheck = self.advance_switch(current, now);
+        let notice_recheck = self
+            .engine_message
+            .as_ref()
+            .and_then(|message| message.expires_at)
+            .map(|expires_at| expires_at.saturating_duration_since(now));
+        match (switch_recheck, notice_recheck) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        }
+    }
+
+    fn advance_switch(&mut self, current: Option<BackendKind>, now: Instant) -> Option<Duration> {
+        let switch = self.engine_switch.as_mut()?;
+        if let Some(reached_at) = switch.reached_at {
+            let watched = now.saturating_duration_since(reached_at);
+            if watched >= ROLLBACK_WATCH {
+                self.engine_switch = None;
+                return None;
+            }
+            if current == Some(switch.target) {
+                return Some(ROLLBACK_WATCH.saturating_sub(watched));
+            }
+            let (previous, target) = (switch.previous, switch.target);
             self.engine_switch = None;
+            if current == Some(previous) {
+                self.set_taken_back_notice(
+                    format!(
+                        "{} could not start on the home. This page is on {} again.",
+                        target.display_name(),
+                        previous.display_name()
+                    ),
+                    now,
+                );
+            }
             return None;
+        }
+        if current == Some(switch.target) {
+            switch.reached_at = Some(now);
+            return Some(ROLLBACK_WATCH);
         }
         let (since, limit) = match switch.confirmed_at {
             Some(confirmed_at) => (confirmed_at, CONFIRMED_SWITCH_GRACE),
@@ -148,17 +238,38 @@ impl MirrorViewState {
         if waited < limit {
             return Some(limit.saturating_sub(waited));
         }
-        if switch.confirmed_at.is_some() {
+        let (previous, target, confirmed) = (switch.previous, switch.target, switch.confirmed_at.is_some());
+        if confirmed {
             self.engine_switch = None;
+            if current == Some(previous) {
+                self.set_taken_back_notice(
+                    format!(
+                        "The home did not change to {}. This page is on {}.",
+                        target.display_name(),
+                        previous.display_name()
+                    ),
+                    now,
+                );
+            }
         } else {
-            self.engine_request_failed(switch.target, NO_ANSWER);
+            self.engine_request_failed(target, NO_ANSWER);
         }
         None
     }
 
+    fn set_taken_back_notice(&mut self, text: String, now: Instant) {
+        self.engine_message = Some(EngineMessage {
+            text,
+            expires_at: Some(now + TAKEN_BACK_NOTICE_TIME),
+        });
+    }
+
     /// The engine that a sent choice waits for.
     pub(crate) fn switching_to(&self) -> Option<BackendKind> {
-        self.engine_switch.as_ref().map(|switch| switch.target)
+        self.engine_switch
+            .as_ref()
+            .filter(|switch| switch.reached_at.is_none())
+            .map(|switch| switch.target)
     }
 }
 
@@ -210,7 +321,7 @@ pub(super) fn show(
     let Some(offer) = browser.sync_mirror_engine_offer() else {
         return false;
     };
-    if let Some(recheck) = view.expire_engine_switch(offer.current(), Instant::now()) {
+    if let Some(recheck) = view.advance_engine_state(offer.current(), Instant::now()) {
         ui.ctx().request_repaint_after(recheck);
     }
     let button = ui.add_enabled(
@@ -257,6 +368,23 @@ pub(super) fn show(
         ui.ctx().request_repaint();
     }
     clicked
+}
+
+/// Draw the taken-back or unchanged engine notice as one line under the
+/// toolbar when present, and record its height for page-size fitting.
+pub(super) fn engine_notice_line(ui: &mut Ui, view: &mut MirrorViewState) {
+    let Some(notice) = view.taken_back_notice() else {
+        view.page.set_notice_line_height(0.0);
+        return;
+    };
+    let response = ui.add(
+        egui::Label::new(RichText::new(notice).size(10.5).color(theme::PALETTE_RED()))
+            .wrap()
+            .sense(egui::Sense::hover()),
+    );
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, notice));
+    view.page
+        .set_notice_line_height(response.rect.height() + ui.spacing().item_spacing.y);
 }
 
 fn menu_id(panel_id: horizon_core::PanelId) -> egui::Id {

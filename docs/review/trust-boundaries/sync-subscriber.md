@@ -26,8 +26,9 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/panel_file_client.rs`,
 `crates/horizon-core/src/sync/panel_upload_client.rs`,
 `crates/horizon-core/src/sync/subscriber.rs`,
-`crates/horizon-core/src/sync/subscriber/connection.rs`, and
-`crates/horizon-core/src/sync/subscriber/panel_files.rs`),
+`crates/horizon-core/src/sync/subscriber/connection.rs`,
+`crates/horizon-core/src/sync/subscriber/panel_files.rs`, and
+`crates/horizon-core/src/sync/ws_poll.rs`),
 `crates/horizon-core/src/terminal/mirror.rs`, and the Sync v2 UI
 controller (`crates/horizon-ui/src/app/sync.rs`,
 `crates/horizon-ui/src/app/sync/away_ctrl.rs`,
@@ -81,6 +82,15 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   over 60 seconds, drops expired or rejected probes, and clears pending entries
   on disconnect and reconnect. It performs no disk I/O and has no control over
   protocol timeouts, retry policy, or device permissions.
+- **Event-driven wakeups read local queue state only and preserve all bounds (`SYNC-109`).**
+  `horizon-sync-sub` polls its WebSocket and a per-session `mio::Waker` through
+  `crates/horizon-core/src/sync/ws_poll.rs` and `crates/horizon-core/src/sync/subscriber/connection.rs`.
+  The wakeup reads only local in-memory dirty flags, staged queue lengths, and
+  monotonic timer deadlines. A peer cannot make the away device wake faster than
+  the inbound frame stream or bypass outbox capacity, role checks, or frame size
+  bounds. `update_panel` applies received terminal deltas to attached in-memory
+  `SyncMirrorHandle`s before it writes `SyncSubscriberCache` so cache disk I/O
+  does not delay typing echo.
 - **Configuration, credential handling, and transport bounds run before traffic.**
   `SyncSubscriberConfig::validate` checks the `ws://` hub URL, refuses
   `DeviceRole::Unspecified`, empty `cache_path`, invalid `device_id`
@@ -197,7 +207,10 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   one choice through `SyncSubscriber::send_board_action`. The home and the hub
   make the decision: this device shows their `InputStatus` outcome, and the
   detail, which protocol validation limits to `MAX_LABEL_CHARS`, as a text
-  label. A switch without an outcome is shown as failed after 45 seconds. The
+  label. A switch without an outcome is shown as failed after 45 seconds. When
+  the away desktop infers a failed or unchanged engine switch from
+  `BrowserPanelMeta.engine`, it builds the notice text locally from two local
+  `BackendKind` names and includes no text from the home. The
   picture quality presets (`sync/mirror_quality.rs`) set `max_fps` and
   `quality` of the `BrowserWatchTarget` to fixed values inside the protocol
   bounds; no value from the hub goes into a watch request. The choices stay in

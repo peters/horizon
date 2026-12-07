@@ -53,27 +53,31 @@ impl HorizonApp {
         changed
     }
 
-    /// Why this device does not send `target` for the mirrored panel, from the
-    /// same facts that the view menu shows.
-    fn mirror_engine_refusal(&self, panel_id: PanelId, target: BackendKind) -> Option<&'static str> {
+    /// The engine that the home currently publishes for `panel_id`, or why this
+    /// device does not send `target`, from the same facts that the view menu shows.
+    fn mirror_engine_previous(&self, panel_id: PanelId, target: BackendKind) -> Result<BackendKind, &'static str> {
         let Some(browser) = self.board.panel(panel_id).and_then(horizon_core::Panel::browser) else {
-            return Some(NOT_OFFERED);
+            return Err(NOT_OFFERED);
         };
         if browser.sync_mirror_role() != Some(SyncDeviceRole::Full) {
-            return Some(READ_ONLY);
+            return Err(READ_ONLY);
         }
-        let offered = browser
-            .sync_mirror_engine_offer()
-            .is_some_and(|offer| offer.lists(target));
-        (!offered).then_some(NOT_OFFERED)
+        let Some(offer) = browser.sync_mirror_engine_offer() else {
+            return Err(NOT_OFFERED);
+        };
+        if !offer.lists(target) {
+            return Err(NOT_OFFERED);
+        }
+        offer.current().ok_or(NOT_OFFERED)
     }
 
     fn send_mirror_engine_choice(&mut self, panel_id: PanelId, target: BackendKind, now: Instant) {
-        let refusal = self.mirror_engine_refusal(panel_id, target);
-        let sent = if refusal.is_none()
+        let previous = self.mirror_engine_previous(panel_id, target);
+        let sent = if let Ok(previous) = previous
             && let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel_id)
         {
             self.send_sync_board_action_seq(&node_id, set_engine_action(remote_panel_id, target))
+                .map(|input_seq| (previous, input_seq))
         } else {
             None
         };
@@ -81,8 +85,10 @@ impl HorizonApp {
             return;
         };
         match sent {
-            Some(input_seq) => state.mirror.engine_request_sent(target, input_seq, now),
-            None => state.mirror.engine_request_failed(target, refusal.unwrap_or(NOT_SENT)),
+            Some((previous, input_seq)) => state.mirror.engine_request_sent(previous, target, input_seq, now),
+            None => state
+                .mirror
+                .engine_request_failed(target, previous.err().unwrap_or(NOT_SENT)),
         }
     }
 }

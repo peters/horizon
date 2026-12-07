@@ -1,0 +1,48 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "How do I show the items?",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use a list:",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "List(items) { item in Text(item.name) }",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

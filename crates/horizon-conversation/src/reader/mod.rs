@@ -1,9 +1,12 @@
 //! Terminal conversation readers and shared layout passes.
 
+pub(crate) mod agent_common;
+pub mod boxed;
 pub mod claude;
 pub(crate) mod common;
 pub mod input;
 pub mod layout;
+pub mod line_format;
 pub mod raw;
 
 use crate::AgentKind;
@@ -16,17 +19,11 @@ pub use raw::{
 };
 
 /// Read terminal lines for `kind` into a [`RawDocument`].
-///
-/// Agent formats not yet implemented return [`RawDocument::no_conversation_form`].
 #[must_use]
 pub fn read(kind: AgentKind, input: &TerminalLines) -> RawDocument {
     match kind {
         AgentKind::Claude => claude::read(input),
-        AgentKind::Codex
-        | AgentKind::OpenCode
-        | AgentKind::Agy
-        | AgentKind::KiloCode
-        | AgentKind::Pi
-        | AgentKind::Grok => RawDocument::no_conversation_form(),
+        AgentKind::Codex | AgentKind::Agy | AgentKind::Grok => line_format::read(kind, input),
+        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => boxed::read(kind, input),
     }
 }

@@ -1,0 +1,161 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Please reply about a fictional tide pool. Do not use tools. Write a sentence with North cove in bold, low tide in italics, and reef_map in inline code. Then write two bullet items and two numbered steps, each with a bold lead word and some prose. Do not put the answer inside a code fence.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "At ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "North cove",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": ", the pools fill with anemones and hermit crabs at ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "low tide",
+                "style": 2,
+                "link": null
+              },
+              {
+                "text": ", and the old ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "reef_map",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " marks every hiding spot.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Anemones",
+                          "style": 1,
+                          "link": null
+                        },
+                        {
+                          "text": " cling to the rocks in green and violet clusters and close up when a shadow passes over.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Crabs",
+                          "style": 1,
+                          "link": null
+                        },
+                        {
+                          "text": " hurry between empty shells and argue over the best ones in the shallow corners.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Arrive",
+                          "style": 1,
+                          "link": null
+                        },
+                        {
+                          "text": " an hour before the lowest water so you have time to find the deepest pools before the tide turns.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Observe",
+                          "style": 1,
+                          "link": null
+                        },
+                        {
+                          "text": " quietly from the rocks and leave every creature where you found it so the cove stays the way it was.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

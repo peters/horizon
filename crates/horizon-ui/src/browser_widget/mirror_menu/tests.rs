@@ -7,8 +7,8 @@ use horizon_core::sync::{
 };
 
 use super::{
-    CONFIRMED_SWITCH_GRACE, ENGINE_BROWSER_HOST, ENGINE_NOT_PUBLISHED, EngineSection, MirrorViewState,
-    UNANSWERED_SWITCH_LIMIT, button_text, engine_rows, engine_section, menu_id, quality_rows,
+    CONFIRMED_SWITCH_GRACE, ENGINE_BROWSER_HOST, ENGINE_NOT_PUBLISHED, EngineSection, MirrorViewState, ROLLBACK_WATCH,
+    TAKEN_BACK_NOTICE_TIME, UNANSWERED_SWITCH_LIMIT, button_text, engine_rows, engine_section, menu_id, quality_rows,
 };
 use crate::browser_widget::BrowserUiState;
 use crate::test_egui::DiscardTextures;
@@ -114,7 +114,7 @@ fn the_toolbar_button_names_the_engine_and_the_quality_in_words() {
         "Sharp  \u{25be}",
         "a home without an engine choice shows only the quality"
     );
-    view.engine_request_sent(BackendKind::FirefoxBidi, 7, Instant::now());
+    view.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 7, Instant::now());
     assert_eq!(button_text(&view, BOTH), "Switching to Firefox\u{2026}  \u{25be}");
 }
 
@@ -171,7 +171,7 @@ fn a_read_only_device_and_a_switch_in_flight_do_not_take_an_engine_click() {
     assert!(!read_only.has_engine_work());
 
     let mut waiting = MirrorViewState::default();
-    waiting.engine_request_sent(BackendKind::FirefoxBidi, 3, Instant::now());
+    waiting.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 3, Instant::now());
     assert!(!click_choice("Chromium", |ui| engine_rows(
         ui,
         &mut waiting,
@@ -230,41 +230,61 @@ fn a_click_on_a_quality_preset_selects_it() {
 fn a_confirmed_switch_waits_for_the_published_engine_and_then_ends() {
     let start = Instant::now();
     let mut view = MirrorViewState::default();
-    view.engine_request_sent(BackendKind::FirefoxBidi, 11, start);
+    view.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 11, start);
     assert_eq!(view.unsettled_engine_seq(), Some(11));
 
     view.settle_engine_switch(SyncInputOutcome::Delivered, "", start);
     assert_eq!(view.unsettled_engine_seq(), None, "a confirmed switch needs no outcome");
     assert_eq!(view.switching_to(), Some(BackendKind::FirefoxBidi));
     assert!(
-        view.expire_engine_switch(Some(BackendKind::ChromiumCdp), start + Duration::from_secs(1))
+        view.advance_engine_state(Some(BackendKind::ChromiumCdp), start + Duration::from_secs(1))
             .is_some(),
         "the home did not publish the new engine yet"
     );
 
-    assert_eq!(view.expire_engine_switch(Some(BackendKind::FirefoxBidi), start), None);
+    let reached = start + Duration::from_secs(2);
+    assert_eq!(
+        view.advance_engine_state(Some(BackendKind::FirefoxBidi), reached),
+        Some(ROLLBACK_WATCH)
+    );
     assert_eq!(view.switching_to(), None);
     assert_eq!(view.engine_error(), None);
     assert!(!view.has_engine_work());
+
+    assert_eq!(
+        view.advance_engine_state(Some(BackendKind::FirefoxBidi), reached + ROLLBACK_WATCH),
+        None
+    );
+    assert_eq!(view.engine_error(), None);
 }
 
 #[test]
-fn an_engine_that_the_home_takes_back_leaves_the_menu_on_the_published_engine() {
+fn an_engine_that_the_home_takes_back_shows_the_rollback_notice_and_allows_retry() {
     // The home starts the new engine, cannot keep it, and goes back to the
     // engine that the panel had.
     let start = Instant::now();
     let mut view = MirrorViewState::default();
-    view.engine_request_sent(BackendKind::FirefoxBidi, 11, start);
+    view.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 11, start);
     view.settle_engine_switch(SyncInputOutcome::Delivered, "", start);
 
-    assert_eq!(view.expire_engine_switch(Some(BackendKind::FirefoxBidi), start), None);
+    assert_eq!(
+        view.advance_engine_state(Some(BackendKind::FirefoxBidi), start),
+        Some(ROLLBACK_WATCH)
+    );
     let back = start + Duration::from_secs(2);
-    assert_eq!(view.expire_engine_switch(Some(BackendKind::ChromiumCdp), back), None);
+    assert_eq!(
+        view.advance_engine_state(Some(BackendKind::ChromiumCdp), back),
+        Some(TAKEN_BACK_NOTICE_TIME)
+    );
+    let expected = "Firefox could not start on the home. This page is on Chromium again.";
     assert_eq!(view.switching_to(), None, "the menu waits for no engine");
-    assert_eq!(view.engine_error(), None);
+    assert_eq!(view.engine_error(), Some(expected));
+    assert_eq!(view.taken_back_notice(), Some(expected));
     assert!(!view.has_engine_work());
 
     view.request_engine(BackendKind::FirefoxBidi);
+    assert_eq!(view.engine_error(), None, "a new choice clears the notice");
+    assert_eq!(view.taken_back_notice(), None);
     assert_eq!(
         view.take_engine_request(),
         Some(BackendKind::FirefoxBidi),
@@ -273,24 +293,184 @@ fn an_engine_that_the_home_takes_back_leaves_the_menu_on_the_published_engine() 
 }
 
 #[test]
-fn a_confirmed_switch_that_the_home_never_publishes_ends_after_the_grace_time() {
+fn a_target_that_stays_published_ends_the_watch_with_no_message() {
     let start = Instant::now();
     let mut view = MirrorViewState::default();
-    view.engine_request_sent(BackendKind::FirefoxBidi, 11, start);
+    view.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 11, start);
     view.settle_engine_switch(SyncInputOutcome::Delivered, "", start);
+
     assert_eq!(
-        view.expire_engine_switch(Some(BackendKind::ChromiumCdp), start + CONFIRMED_SWITCH_GRACE),
+        view.advance_engine_state(Some(BackendKind::FirefoxBidi), start),
+        Some(ROLLBACK_WATCH)
+    );
+    assert_eq!(
+        view.advance_engine_state(Some(BackendKind::FirefoxBidi), start + Duration::from_secs(10)),
+        Some(ROLLBACK_WATCH.saturating_sub(Duration::from_secs(10)))
+    );
+    assert_eq!(
+        view.advance_engine_state(Some(BackendKind::FirefoxBidi), start + ROLLBACK_WATCH),
         None
     );
     assert_eq!(view.switching_to(), None);
     assert_eq!(view.engine_error(), None);
+    assert_eq!(view.taken_back_notice(), None);
+    assert!(!view.has_engine_work());
+    assert_eq!(
+        view.advance_engine_state(
+            Some(BackendKind::FirefoxBidi),
+            start + ROLLBACK_WATCH + Duration::from_secs(1)
+        ),
+        None
+    );
+}
+
+#[test]
+fn a_third_published_engine_or_none_ends_the_watch_without_a_message() {
+    let start = Instant::now();
+    for other in [None, Some(BackendKind::SafariWebDriver)] {
+        let mut view = MirrorViewState::default();
+        view.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 11, start);
+        view.settle_engine_switch(SyncInputOutcome::Delivered, "", start);
+        assert_eq!(
+            view.advance_engine_state(Some(BackendKind::FirefoxBidi), start),
+            Some(ROLLBACK_WATCH)
+        );
+        assert_eq!(
+            view.advance_engine_state(other, start + Duration::from_secs(2)),
+            None,
+            "an unrelated state {other:?} ends the watch quietly"
+        );
+        assert_eq!(view.engine_error(), None);
+        assert_eq!(view.taken_back_notice(), None);
+    }
+}
+
+#[test]
+fn a_previous_engine_after_the_watch_ends_shows_no_message() {
+    let start = Instant::now();
+    let mut view = MirrorViewState::default();
+    view.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 11, start);
+    view.settle_engine_switch(SyncInputOutcome::Delivered, "", start);
+    assert_eq!(
+        view.advance_engine_state(Some(BackendKind::FirefoxBidi), start),
+        Some(ROLLBACK_WATCH)
+    );
+    // Even without an intervening tick at the boundary, previous after the
+    // watch ends is treated as a later change rather than a failed start.
+    assert_eq!(
+        view.advance_engine_state(Some(BackendKind::ChromiumCdp), start + ROLLBACK_WATCH),
+        None
+    );
+    assert_eq!(view.engine_error(), None);
+    assert_eq!(view.taken_back_notice(), None);
+}
+
+#[test]
+fn a_confirmed_switch_that_the_home_never_publishes_ends_after_the_grace_time() {
+    let start = Instant::now();
+    let mut view = MirrorViewState::default();
+    view.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 11, start);
+    view.settle_engine_switch(SyncInputOutcome::Delivered, "", start);
+    assert_eq!(
+        view.advance_engine_state(Some(BackendKind::ChromiumCdp), start + CONFIRMED_SWITCH_GRACE),
+        Some(TAKEN_BACK_NOTICE_TIME)
+    );
+    let expected = "The home did not change to Firefox. This page is on Chromium.";
+    assert_eq!(view.switching_to(), None);
+    assert_eq!(view.engine_error(), Some(expected));
+    assert_eq!(view.taken_back_notice(), Some(expected));
+
+    let mut unpublished = MirrorViewState::default();
+    unpublished.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 12, start);
+    unpublished.settle_engine_switch(SyncInputOutcome::Delivered, "", start);
+    assert_eq!(
+        unpublished.advance_engine_state(None, start + CONFIRMED_SWITCH_GRACE),
+        None
+    );
+    assert_eq!(unpublished.switching_to(), None);
+    assert_eq!(unpublished.engine_error(), None);
+    assert_eq!(unpublished.taken_back_notice(), None);
+}
+
+#[test]
+fn a_taken_back_notice_expires_by_itself_while_a_refusal_stays() {
+    let start = Instant::now();
+    let mut view = MirrorViewState::default();
+    view.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 11, start);
+    view.settle_engine_switch(SyncInputOutcome::Delivered, "", start);
+    let _ = view.advance_engine_state(Some(BackendKind::FirefoxBidi), start);
+    let appeared = start + Duration::from_secs(3);
+    assert_eq!(
+        view.advance_engine_state(Some(BackendKind::ChromiumCdp), appeared),
+        Some(TAKEN_BACK_NOTICE_TIME)
+    );
+    assert_eq!(
+        view.advance_engine_state(Some(BackendKind::ChromiumCdp), appeared + Duration::from_secs(15)),
+        Some(TAKEN_BACK_NOTICE_TIME.saturating_sub(Duration::from_secs(15)))
+    );
+    assert!(view.taken_back_notice().is_some());
+    assert_eq!(
+        view.advance_engine_state(Some(BackendKind::ChromiumCdp), appeared + TAKEN_BACK_NOTICE_TIME),
+        None
+    );
+    assert_eq!(view.engine_error(), None);
+    assert_eq!(view.taken_back_notice(), None);
+
+    let mut refused = MirrorViewState::default();
+    refused.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 12, start);
+    refused.settle_engine_switch(SyncInputOutcome::Refused, "busy", start);
+    assert_eq!(refused.taken_back_notice(), None);
+    assert_eq!(refused.engine_error(), Some("No switch to Firefox: busy"));
+    assert_eq!(
+        refused.advance_engine_state(
+            Some(BackendKind::ChromiumCdp),
+            start + TAKEN_BACK_NOTICE_TIME + Duration::from_secs(3_600)
+        ),
+        None
+    );
+    assert_eq!(refused.engine_error(), Some("No switch to Firefox: busy"));
+}
+
+#[test]
+fn a_published_target_before_the_outcome_ignores_a_later_outcome() {
+    let start = Instant::now();
+    let mut view = MirrorViewState::default();
+    view.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 11, start);
+    assert_eq!(view.unsettled_engine_seq(), Some(11));
+
+    let reached = start + Duration::from_secs(1);
+    assert_eq!(
+        view.advance_engine_state(Some(BackendKind::FirefoxBidi), reached),
+        Some(ROLLBACK_WATCH)
+    );
+    assert_eq!(view.switching_to(), None);
+    assert_eq!(view.unsettled_engine_seq(), None);
+    assert!(!view.has_engine_work());
+
+    // After the target is published, any late outcome is ignored and does not
+    // disturb the rollback watch.
+    view.settle_engine_switch(SyncInputOutcome::Delivered, "", reached + Duration::from_secs(1));
+    view.settle_engine_switch(
+        SyncInputOutcome::Refused,
+        "late refusal",
+        reached + Duration::from_secs(1),
+    );
+    assert_eq!(view.engine_error(), None);
+    assert_eq!(
+        view.advance_engine_state(Some(BackendKind::ChromiumCdp), reached + Duration::from_secs(2)),
+        Some(TAKEN_BACK_NOTICE_TIME)
+    );
+    assert_eq!(
+        view.taken_back_notice(),
+        Some("Firefox could not start on the home. This page is on Chromium again.")
+    );
 }
 
 #[test]
 fn a_refused_switch_shows_the_detail_of_the_home() {
     let now = Instant::now();
     let mut view = MirrorViewState::default();
-    view.engine_request_sent(BackendKind::FirefoxBidi, 4, now);
+    view.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 4, now);
     view.settle_engine_switch(
         SyncInputOutcome::Refused,
         " Firefox browser engine is not available on this home ",
@@ -302,7 +482,7 @@ fn a_refused_switch_shows_the_detail_of_the_home() {
         Some("No switch to Firefox: Firefox browser engine is not available on this home")
     );
 
-    view.engine_request_sent(BackendKind::FirefoxBidi, 5, now);
+    view.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 5, now);
     assert_eq!(view.engine_error(), None, "a new request clears the old reason");
     view.settle_engine_switch(SyncInputOutcome::TargetMissing, "", now);
     assert_eq!(
@@ -315,14 +495,14 @@ fn a_refused_switch_shows_the_detail_of_the_home() {
 fn a_switch_without_an_outcome_fails_after_the_limit() {
     let start = Instant::now();
     let mut view = MirrorViewState::default();
-    view.engine_request_sent(BackendKind::FirefoxBidi, 9, start);
+    view.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 9, start);
     let wait = view
-        .expire_engine_switch(Some(BackendKind::ChromiumCdp), start + Duration::from_secs(5))
+        .advance_engine_state(Some(BackendKind::ChromiumCdp), start + Duration::from_secs(5))
         .expect("the switch still waits");
     assert_eq!(wait, UNANSWERED_SWITCH_LIMIT.saturating_sub(Duration::from_secs(5)));
 
     assert_eq!(
-        view.expire_engine_switch(Some(BackendKind::ChromiumCdp), start + UNANSWERED_SWITCH_LIMIT),
+        view.advance_engine_state(Some(BackendKind::ChromiumCdp), start + UNANSWERED_SWITCH_LIMIT),
         None
     );
     assert_eq!(view.switching_to(), None);
@@ -338,7 +518,7 @@ fn the_view_choices_stay_when_the_engine_of_the_panel_changes() {
     state.mirror.set_picture_quality(MirrorPictureQuality::Sharp);
     state
         .mirror
-        .engine_request_sent(BackendKind::FirefoxBidi, 2, Instant::now());
+        .engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 2, Instant::now());
 
     assert!(state.synchronize_backend(BackendKind::ChromiumCdp));
     assert!(state.synchronize_backend(BackendKind::FirefoxBidi));
@@ -441,4 +621,114 @@ fn the_open_menu_shows_its_sections_with_their_hints() {
             "missing {expected:?} in {texts:?}"
         );
     }
+}
+
+fn chrome_label_values(browser: &mut BrowserPanelState, state: &mut BrowserUiState) -> Vec<String> {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let output = ctx
+        .run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(720.0, 160.0))),
+                ..egui::RawInput::default()
+            },
+            |ui| {
+                crate::browser_widget::chrome::show(
+                    ui,
+                    horizon_core::PanelId(1),
+                    browser,
+                    state,
+                    &horizon_core::browser::route::BrowserRoutes::default(),
+                    true,
+                );
+            },
+        )
+        .discard_textures();
+    let update = output.platform_output.accesskit_update.expect("accesskit tree");
+    update
+        .nodes
+        .into_iter()
+        .filter(|(_, node)| node.role() == egui::Role::Label)
+        .filter_map(|(_, node)| node.value().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn a_taken_back_notice_appears_under_the_toolbar_and_in_the_menu_on_a_mirror_only() {
+    let notice = "Firefox could not start on the home. This page is on Chromium again.";
+    let now = Instant::now();
+    let make_notice = |view: &mut MirrorViewState| {
+        view.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 1, now);
+        view.settle_engine_switch(SyncInputOutcome::Delivered, "", now);
+        let _ = view.advance_engine_state(Some(BackendKind::FirefoxBidi), now);
+        let _ = view.advance_engine_state(Some(BackendKind::ChromiumCdp), now + Duration::from_secs(1));
+    };
+
+    // Mirrored panel with notice, menu closed: chrome shows the notice label.
+    let mut mirrored = mirror(SyncDeviceRole::Full);
+    let mut state = BrowserUiState::default();
+    make_notice(&mut state.mirror);
+    let labels = chrome_label_values(&mut mirrored, &mut state);
+    assert!(
+        labels.iter().any(|label| label == notice),
+        "expected taken-back notice under toolbar: {labels:?}"
+    );
+
+    // Mirrored panel with notice, menu open: menu also shows the notice.
+    let panel_id = horizon_core::PanelId(1);
+    let ctx = egui::Context::default();
+    let mut menu_texts = Vec::new();
+    for _ in 0..4 {
+        let output = ctx
+            .run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen()),
+                    ..egui::RawInput::default()
+                },
+                |ui| {
+                    Popup::open_id(ui.ctx(), menu_id(panel_id));
+                    super::show(ui, panel_id, &mirrored, &mut state.mirror, true);
+                },
+            )
+            .discard_textures();
+        menu_texts = painted_texts(&output);
+    }
+    assert!(
+        menu_texts.iter().any(|text| text == notice),
+        "expected taken-back notice in open menu: {menu_texts:?}"
+    );
+
+    // Mirrored panel without notice: chrome shows no notice line.
+    let mut clean_state = BrowserUiState::default();
+    let clean_labels = chrome_label_values(&mut mirrored, &mut clean_state);
+    assert!(
+        !clean_labels.iter().any(|label| label == notice),
+        "unexpected notice on clean mirror: {clean_labels:?}"
+    );
+
+    // Mirrored panel with a refusal error (not a taken-back notice): chrome shows no line.
+    let mut refused_state = BrowserUiState::default();
+    refused_state
+        .mirror
+        .engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 2, now);
+    refused_state
+        .mirror
+        .settle_engine_switch(SyncInputOutcome::Refused, "busy", now);
+    let refused_labels = chrome_label_values(&mut mirrored, &mut refused_state);
+    assert!(
+        !refused_labels
+            .iter()
+            .any(|label| label.contains("No switch to Firefox")),
+        "a refusal stays in the menu only: {refused_labels:?}"
+    );
+
+    // Local panel: never shows the notice line even if mirror state has one.
+    let mut local = BrowserPanelState::inert();
+    let mut local_state = BrowserUiState::default();
+    make_notice(&mut local_state.mirror);
+    let local_labels = chrome_label_values(&mut local, &mut local_state);
+    assert!(
+        !local_labels.iter().any(|label| label == notice),
+        "a local panel must never show a mirror notice: {local_labels:?}"
+    );
 }

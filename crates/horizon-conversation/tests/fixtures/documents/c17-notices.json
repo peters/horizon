@@ -1,0 +1,122 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Any news?",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Task \"Run the nightly check\" still running in background",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "",
+            "argument": "",
+            "preview": [
+              "Skills restored (horizon:horizon-browser)"
+            ]
+          },
+          {
+            "name": "Bash",
+            "argument": "git fetch -q origin",
+            "preview": [
+              "(No output)"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Nothing new. The lab board stays off until 19:03.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Running scheduled task (Dec 4 5:48pm)",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 12,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Bash",
+            "argument": "/var/tmp/watch.sh > /var/tmp/watch.log",
+            "preview": [
+              "ok"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 15,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Nothing new: the pilot is healthy.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

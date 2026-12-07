@@ -59,6 +59,10 @@ impl FolderListNodeService {
         self.in_flight.clear();
     }
 
+    pub(crate) fn has_in_flight(&self) -> bool {
+        !self.in_flight.is_empty()
+    }
+
     /// Submit a listing request to a worker thread so a slow disk cannot stall sync.
     /// Returns an immediate error reply if the node is already at its concurrency limit.
     pub(crate) fn submit(

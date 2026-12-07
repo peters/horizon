@@ -14,15 +14,16 @@ owner: peters
 
 This procedure proves that the toolbar of a mirrored browser panel on an away
 desktop changes the browser engine of the home panel and the picture quality
-of the mirror (`SYNC-92`), and that the device in use sets the size of the
-page on the home (`SYNC-96`). It also proves that the toolbar shows each
-control in words or with a painted mark.
+of the mirror (`SYNC-92`), shows a notice when the home cannot start the chosen
+engine (`SYNC-111`), and sets the size of the page on the home from the device
+in use (`SYNC-96`). It also proves that the toolbar shows each control in words
+or with a painted mark.
 
 ## 2. Applicability
 
-- Candidate: a Horizon build that has `SYNC-92` and `SYNC-96` on the away
-  device and `SYNC-90` and `SYNC-91` on the home. `horizon home run` has the hub in the
-  same process.
+- Candidate: a Horizon build that has `SYNC-92`, `SYNC-96`, and `SYNC-111` on
+  the away device and `SYNC-90` and `SYNC-91` on the home. `horizon home run`
+  has the hub in the same process.
 - Platforms: Linux. The menu is the same on macOS.
 - This procedure does not test: the engine choice for a new browser panel, the
   home side of `SetBrowserEngineAction` (see
@@ -348,9 +349,81 @@ in the browser panel.
    `requested=20 delivered=<x.x>`. The rate for `10` is `9.5` to `11`, the rate
    for `20` is `19` to `21`, and the still phase receives no frame.
 
+### 6.9 VIEW-09 - An engine that cannot start on the home
+
+1. Make a small shell script that exits with status 1:
+
+   ```sh
+   cat > "$T/fail-geckodriver.sh" <<'SH'
+   #!/bin/sh
+   echo "synthetic geckodriver failure" >&2
+   exit 1
+   SH
+   chmod +x "$T/fail-geckodriver.sh"
+   ```
+
+   Result: `$T/fail-geckodriver.sh` exists and is executable.
+
+2. Stop the home process, write a home config that uses that script as
+   `geckodriver_command`, and start the home again. Firefox is still offered on
+   the home, but it cannot start.
+
+   ```sh
+   kill "$HOME_PID"
+   wait "$HOME_PID" 2>/dev/null || true
+   cat > "$T/home/config-fail-firefox.yaml" <<YAML
+   version: 11
+   browser:
+     geckodriver_command: $T/fail-geckodriver.sh
+   workspaces:
+     - name: Web
+       terminals:
+         - name: Docs
+           kind: browser
+           command: http://127.0.0.1:18731/browser-keyboard.html
+   YAML
+   HORIZON_SYNC_NODE_ID=demo-home HORIZON_HOME="$T/home" SHELL=/bin/bash \
+     "$CANDIDATE" --config "$T/home/config-fail-firefox.yaml" home run --port 18797 > "$T/home.log" 2>&1 &
+   HOME_PID=$!
+   ```
+
+   If Chromium needs `--no-sandbox` on the test computer, keep
+   `extra_args: ["--no-sandbox"]` under `browser:`.
+
+   Result: The away desktop reconnects to `demo-home` and shows the fixture page
+   in `Docs` with `Chromium · Balanced` on the toolbar button.
+
+3. Open the view menu of `Docs` and click `Firefox`.
+
+   Result: The toolbar button shows `Switching to Firefox…`. It can show
+   `Firefox · Balanced` for a short time. In less than 40 seconds it shows
+   `Chromium · Balanced` again. A red line under the toolbar and in the menu
+   says `Firefox could not start on the home. This page is on Chromium again.`.
+   The fixture page shows again.
+
+4. Wait 60 seconds without a new engine choice.
+
+   Result: The red line goes away from under the toolbar and from the menu.
+
+5. Stop the home and start it again with the normal `$T/home/config.yaml`:
+
+   ```sh
+   kill "$HOME_PID"
+   wait "$HOME_PID" 2>/dev/null || true
+   HORIZON_SYNC_NODE_ID=demo-home HORIZON_HOME="$T/home" SHELL=/bin/bash \
+     "$CANDIDATE" --config "$T/home/config.yaml" home run --port 18797 > "$T/home.log" 2>&1 &
+   HOME_PID=$!
+   ```
+
+   After the away desktop reconnects, open the view menu of `Docs` and click
+   `Firefox`.
+
+   Result: The toolbar button shows `Firefox · Balanced`, the fixture page shows
+   in Firefox, and no red notice line appears.
+
 ## 7. Pass criteria
 
-- VIEW-01 through VIEW-08 give the results above.
+- VIEW-01 through VIEW-09 give the results above.
 - `cargo test -p horizon-core --lib -- mirror_quality mirror_page_size sync_mirror`
   passes.
 - `cargo test -p horizon-core --lib -- sync::browser::tests sync::frame_pacing::tests` and

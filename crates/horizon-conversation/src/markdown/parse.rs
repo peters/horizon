@@ -647,7 +647,7 @@ fn parse_code_language(info: &str) -> Option<String> {
     }
 }
 
-fn allowed_https_link(dest: &str) -> Option<&str> {
+pub(crate) fn allowed_https_link(dest: &str) -> Option<&str> {
     let trimmed = dest.trim();
     crate::links::is_allowed_link_target(trimmed).then_some(trimmed)
 }
@@ -682,7 +682,7 @@ fn append_capped(buf: &mut String, text: &str, max_bytes: usize) {
     buf.push_str(truncate_utf8(text, remaining));
 }
 
-fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
+pub(crate) fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
     if text.len() <= max_bytes {
         return text;
     }

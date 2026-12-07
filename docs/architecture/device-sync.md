@@ -112,6 +112,15 @@ The home exports text, SGR attributes and OSC 8 hyperlinks from the parsed
 sends screen snapshots (`ScreenSnapshot`) and scrollback batches (`LineLogBatch`).
 The away device renders them in a PTY-less terminal in `crates/horizon-core/src/terminal/mirror.rs`.
 
+To keep keystroke echo responsive without polling (`SYNC-109`), both `horizon-sync-sub` and
+`horizon-sync-pub` use `mio::Poll` with a per-session `mio::Waker` (`crates/horizon-core/src/sync/ws_poll.rs`).
+Queued inputs, catalog updates, PTY output, and pending scrollback after a partial export wake the session immediately, while idle sessions
+sleep up to 1 second between periodic checks. On the home, `OutputWakeState` signals the publisher
+once per dirty transition per panel, and `OutputCoalescer` (`crates/horizon-core/src/sync/output_coalesce.rs`)
+exports the first change after a quiet period of at least `poll_interval` immediately (`FIRST_OUTPUT_COALESCE`)
+while batching further output within `poll_interval` under the existing upper rate bound. On the away device,
+`update_panel` applies each received terminal delta to attached mirror handles before it writes the SQLite cache.
+
 This choice avoids raw PTY desynchronization after reconnects and blocks unsafe
 escape passthrough (such as clipboard writes or terminal queries), while
 preserving SGR attributes (bold, dim, italic, underline, inverse, strikeout),
@@ -377,6 +386,17 @@ rates. The hub sends the highest request of all watchers to the home, so
 a second device with a higher preset raises the picture for both. The home
 sends a picture again at once only when a request grows; a lower quality starts
 with the next change of the page. The choice is not stored.
+
+When a home cannot start the chosen engine, it puts the panel back on its
+previous engine without a protocol change (`SYNC-91`, `SYNC-111`). The away
+desktop records the previous engine when it sends `SetBrowserEngineAction`.
+After the home publishes the target engine, the away desktop watches
+`BrowserPanelMeta.engine` for 40 seconds. If the published engine returns to the
+previous engine during the watch, or stays on the previous engine after the
+15-second grace time of a `Delivered` switch, the away desktop shows a short red
+notice in the view menu and under the toolbar for 60 seconds (or until the next
+choice). The notice line height is added back to the `SYNC-96` fit size so the
+page does not resize.
 
 The **Page size** section sets the size of the page on the home (`SYNC-96`).
 The page has one size for all devices, because the home has one browser

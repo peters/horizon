@@ -1,0 +1,53 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Add local caching for the panel mirror so reconnects stay fast.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "I checked the storage layer and found two clean ways to keep cached mirror snapshots on disk before I write the code.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "body": {
+        "Question": {
+          "title": "Question",
+          "prompt": "┌──────────────────────────────────────────────────────────────────────────┐\n│ Which storage backend should we use for the local mirror cache?          │\n└──────────────────────────────────────────────────────────────────────────┘\n❯ 1. SQLite (Recommended)\n     Embedded database with fast indexed reads and atomic writes.\n  2. JSON file store\n     Plain files on disk, easy to inspect by hand",
+          "options": [],
+          "multi_select": false,
+          "tabs": [],
+          "review": [],
+          "allow_free_text": false
+        }
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

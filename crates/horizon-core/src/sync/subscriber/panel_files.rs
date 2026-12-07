@@ -58,6 +58,10 @@ impl PanelFileTransfers {
         );
         out
     }
+
+    pub(super) fn has_active(&self) -> bool {
+        self.fetch.has_in_flight() || self.upload.has_in_flight()
+    }
 }
 
 impl SyncSubscriber {

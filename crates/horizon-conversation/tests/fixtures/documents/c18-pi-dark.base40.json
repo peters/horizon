@@ -1,0 +1,62 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 41,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Please describe the sample parcel.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 44,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "The sample parcel is ready.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Quote": [
+              {
+                "Paragraph": [
+                  {
+                    "text": "Handle with care.",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": "\n",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "Keep it dry.",
+                    "style": 2,
+                    "link": null
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

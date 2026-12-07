@@ -33,14 +33,25 @@ pub(crate) struct MirrorPageView {
     inputs: Option<PageSizeInputs>,
     /// Whether the panel and its window had focus in the last frame.
     focused: bool,
-    /// The height that the line under the toolbar took in this frame. The body
-    /// gets it back when the line goes away, so the fit size includes it.
+    /// The height that the takeover line under the toolbar took in this frame.
+    /// The body gets it back when the line goes away, so the fit size includes it.
     line_height: f32,
+    /// The height that the engine notice line under the toolbar took in this
+    /// frame. Added to the fit size in the same way as `line_height`.
+    notice_line_height: f32,
     /// The words of the line and the state that they describe.
     line_text: Option<(MirrorPageSizeStatus, String)>,
 }
 
 impl MirrorPageView {
+    pub(super) fn set_notice_line_height(&mut self, height: f32) {
+        self.notice_line_height = height;
+    }
+
+    fn extra_line_height(&self) -> f32 {
+        self.line_height + self.notice_line_height
+    }
+
     fn status(&self) -> Option<MirrorPageSizeStatus> {
         self.inputs.map(|inputs| self.state.status(inputs))
     }
@@ -102,7 +113,8 @@ fn drive(
         return;
     };
     let inputs = PageSizeInputs {
-        panel: body_size.map(|(width, height)| (width, height.saturating_add(rounded_height(view.line_height)))),
+        panel: body_size
+            .map(|(width, height)| (width, height.saturating_add(rounded_height(view.extra_line_height())))),
         home,
         can_resize: browser.sync_mirror_role() == Some(SyncDeviceRole::Full),
     };

@@ -1,0 +1,45 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Check the parser stability and run the test suite.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "crates/tide-core/src/table.rs",
+            "preview": [
+              "Read 92 lines (lines 1 to 92)",
+              " 18  static func parse(lines: [String], baseLineNo: UInt64 = 0) -> ConversationDocument {"
+            ]
+          },
+          {
+            "name": "Bash",
+            "argument": "scripts/checks.sh logic",
+            "preview": []
+          }
+        ]
+      }
+    }
+  ],
+  "status": {
+    "text": "Working… (3s)"
+  },
+  "revision": 1
+}
