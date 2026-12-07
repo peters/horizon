@@ -301,7 +301,7 @@ second. A device can request up to that bound, for example while the person
 scrolls. A hub or a home from before this bound clamps the request to 10, so a
 new device with an older home gets the older rate. To deliver the requested
 rate, the publisher caps its socket read wait to the time until the next due
-frame of a watched panel (`SYNC-105`). A frame that is at most a quarter
+frame of a watched panel (`SYNC-109`). A frame that is at most a quarter
 interval late keeps its schedule slot, so wake lateness does not lower the
 rate. When a due panel has no new frame, the publisher checks each 5 ms for
 50 ms and then returns to the poll interval. The presets keep their
