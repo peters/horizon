@@ -166,15 +166,24 @@ impl HorizonApp {
         let Some(plan) = pending.resolve(self.canvas_view, &frames, [viewport.x, viewport.y], None) else {
             return;
         };
-        if let ViewRestore::View(view) = plan.restore
-            && view != self.canvas_view
-        {
+        let ViewRestore::View(view) = plan.restore else {
+            return;
+        };
+        let moved = view != self.canvas_view;
+        if moved {
             self.canvas_view = view;
             self.pan_target = None;
-            if let Some(workspace) = plan.workspace.and_then(|index| ids.get(index).copied()) {
-                self.select_restored_workspace(workspace);
-            }
             self.mark_runtime_dirty();
+        }
+        // The selection can be a workspace that the live board does not have,
+        // or one that is not in view: then the workspace of the restore gets it.
+        if let Some(workspace) = plan.workspace.and_then(|index| ids.get(index).copied())
+            && (moved
+                || self.board.active_workspace.is_none_or(|active| {
+                    !self.is_workspace_visible_in_board_mode(active) || !self.workspace_intersects_viewport(ctx, active)
+                }))
+        {
+            self.select_restored_workspace(workspace);
         }
     }
 

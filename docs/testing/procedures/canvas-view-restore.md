@@ -14,7 +14,7 @@ owner: peters
 
 This procedure proves that the main window opens on the part of the board
 that the person left, for a local board and for the board of a home on an away
-device (`SYNC-111`). It also proves that the window does not open on an empty
+device (`SYNC-114`). It also proves that the window does not open on an empty
 area when the workspace that the person left is gone.
 
 ## 2. Applicability

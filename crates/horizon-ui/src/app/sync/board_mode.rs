@@ -426,12 +426,14 @@ impl HorizonApp {
             return;
         }
         let needs_restore = self.sync.board_mode.pending_remote_restore.as_deref() == Some(node_id.as_str());
-        let active_valid = self.board.active_workspace.is_some_and(|ws_id| {
-            self.board.workspace(ws_id).is_some() && self.is_workspace_visible_in_board_mode(ws_id)
-        });
+        // Before the check of the selection: the settle can select the
+        // workspace of its view, and the fallback below must not replace it.
         if sum.nodes.iter().any(|node| node.node_id == node_id && node.online) {
             self.settle_home_view_restore(ctx, &node_id);
         }
+        let active_valid = self.board.active_workspace.is_some_and(|ws_id| {
+            self.board.workspace(ws_id).is_some() && self.is_workspace_visible_in_board_mode(ws_id)
+        });
         if needs_restore || !active_valid {
             self.sync.board_mode.pending_remote_restore = None;
             self.restore_remote_board_view(ctx, &node_id, false);

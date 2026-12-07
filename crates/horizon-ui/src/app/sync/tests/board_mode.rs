@@ -434,3 +434,89 @@ fn a_pan_on_the_cached_board_keeps_the_view_when_the_live_board_comes() {
 
     assert_eq!(app.canvas_view, panned);
 }
+
+fn three_workspace_home(online: bool, with_gamma: bool) -> SyncBoardSummary {
+    let places = [
+        ("alpha", [0.0, 0.0]),
+        ("beta", [3000.0, 0.0]),
+        ("gamma", [6000.0, 2000.0]),
+    ];
+    let kept = &places[..if with_gamma { 3 } else { 2 }];
+    let mut board = two_workspace_home(1, ["w-alpha", "w-beta"], [3000.0, 0.0]);
+    board.nodes[0].online = online;
+    board.workspaces = (0u32..)
+        .zip(kept)
+        .map(|(order, (name, position))| mk_ws("rig-home", &format!("w-{name}"), name, order, *position, order))
+        .collect();
+    board.panels = kept
+        .iter()
+        .map(|(name, [x, y])| {
+            mk_panel(
+                ("rig-home", &format!("w-{name}"), &format!("p-{name}")),
+                name,
+                SyncPanelKind::Shell,
+                0,
+                ([x + 20.0, y + 60.0], [520.0, 340.0]),
+            )
+        })
+        .collect();
+    board
+}
+
+#[test]
+fn live_board_without_the_cached_workspace_selects_the_nearest_one_not_the_first() {
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    attach_stub_subscriber(&mut app, &tmp, "nearest-1");
+    show_home_board(&mut app, &ctx, &three_workspace_home(true, true));
+    let canvas_rect = app.canvas_rect(&ctx);
+    let center = canvas_rect.center();
+    app.canvas_view.align_canvas_point_to_screen(
+        [canvas_rect.min.x, canvas_rect.min.y],
+        [6300.0, 2200.0],
+        [center.x, center.y],
+    );
+    let gamma_panel = app.sync.panels[&("rig-home".to_string(), "p-gamma".to_string())].0;
+    app.board.focus(gamma_panel);
+    app.note_canvas_viewport(&ctx);
+    let views = app.board_views_for_save();
+
+    let (tmp, mut app) = test_app();
+    let local_ws = app.board.create_workspace("Local Notes");
+    app.arm_view_restore(&RuntimeState {
+        board_views: views,
+        ..RuntimeState::default()
+    });
+    attach_stub_subscriber(&mut app, &tmp, "nearest-2");
+    show_home_board(&mut app, &ctx, &three_workspace_home(false, true));
+    let gamma_ws = app.sync.ws_map[&("rig-home".to_string(), "w-gamma".to_string())];
+    assert_eq!(app.board.active_workspace, Some(gamma_ws));
+
+    // The newest panel of the board is a local one. When the home workspace
+    // of the selection goes, the selection thus falls back to a workspace
+    // that is not of the home.
+    app.board
+        .create_panel(
+            horizon_core::PanelOptions {
+                name: Some("local-dev".into()),
+                kind: PanelKind::Device,
+                command: Some("127.0.0.1:5900".into()),
+                ..horizon_core::PanelOptions::default()
+            },
+            local_ws,
+        )
+        .expect("local panel");
+    let gamma_panel = app.sync.panels[&("rig-home".to_string(), "p-gamma".to_string())].0;
+    app.board.focus(gamma_panel);
+    assert_eq!(app.board.active_workspace, Some(gamma_ws));
+
+    show_home_board(&mut app, &ctx, &three_workspace_home(true, false));
+
+    let beta_ws = app.sync.ws_map[&("rig-home".to_string(), "w-beta".to_string())];
+    let alpha_ws = app.sync.ws_map[&("rig-home".to_string(), "w-alpha".to_string())];
+    assert_eq!(app.board.active_workspace, Some(beta_ws), "the nearest workspace");
+    assert!(app.workspace_intersects_viewport(&ctx, beta_ws));
+    assert!(!app.workspace_intersects_viewport(&ctx, alpha_ws));
+    let beta_panel = app.sync.panels[&("rig-home".to_string(), "p-beta".to_string())].0;
+    assert_eq!(app.board.focused, Some(beta_panel));
+}

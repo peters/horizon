@@ -72,7 +72,7 @@ workspace nearest the centre. A mirror workspace is not in the session file,
 and its position comes from the home, so a raw pan offset can point at an
 empty area on the next start. The first board of a home in a run thus opens
 relative to the saved workspace, found by its home ID or by its name, with the
-fallbacks of `horizon_core::plan_view_restore` (`SYNC-111`). That one-time
+fallbacks of `horizon_core::plan_view_restore` (`SYNC-114`). That one-time
 restore replaces the view only when the board of the home replaces the board
 on screen; a later board summary does not move the view. There is one
 exception. When the board opens from the offline cache, the restore runs one
