@@ -49,7 +49,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 - `markdown/` owns plain-text escaping (`markdown/mod.rs`), structured Markdown
   writers (`markdown/write.rs`), and the bounded `pulldown-cmark` parser
   (`markdown/parse.rs`) that enforces `DocumentLimits` and trust-boundary rules
-  for HTML, `https` links, and `asset:` embeds.
+  for HTML, `https` links, and embeds.
 - `document/` owns the pure worker-thread pipeline from `TerminalLines` or
   `RawDocument` to a validated `ConversationDocument` (`document/mod.rs` for
   orchestration, tool-run grouping, stable IDs, and revision tracking;
@@ -57,6 +57,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `document/table.rs` for pipe-table conversion with OSC 8 links; and
   `document/question.rs` for bounded `Question`, `QuestionTab`, and
   `QuestionReviewAnswer` conversion).
+- `embeds.rs` owns the single extension-to-`EmbedKind` table
+  (`SUPPORTED_IMAGE_EXTENSIONS`), pure embed path syntax checks, and structured
+  embed discovery for attached file markers, tool calls/results, and Markdown
+  images.
 - `highlight/` owns the single-pass syntax and diff tokenizers
   (`highlight/mod.rs` for dispatch and `diff`, `highlight/clike.rs` for Rust,
   TypeScript/JavaScript, Python, Go, shell, C/C++, and C#, and
@@ -202,7 +206,13 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 - Large board test surfaces should live in `board/tests/` topic files so
   `board.rs` can stay focused on production orchestration.
 - `panel.rs` owns panel models and content access; explicit restart logic lives
-  in `panel/lifecycle.rs`. `panel/spawn.rs` keeps content selection and command
+  in `panel/lifecycle.rs`. `panel/conversation/` (`mod.rs`, `extract.rs`,
+  `grid_copy.rs`, `scroll_tracker.rs`, `anchors.rs`, `worker.rs`, and `tests/`)
+  owns `ConversationSource`,
+  `ConversationFallback`, `ConversationScrollTracker`, bounded cell snapshotting
+  reusing `terminal/ansi_export.rs` color and attribute mapping, and the single
+  `horizon-conversation` background worker with per-panel coalescing and
+  non-blocking drop. `panel/spawn.rs` keeps content selection and command
   resolution, while `panel/spawn/terminal.rs` owns terminal construction,
   transcript restoration and disconnected/failure snapshots. Remote client views
   retain an execution reference independently of visual workspace membership;

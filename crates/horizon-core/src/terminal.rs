@@ -30,8 +30,10 @@ use alacritty_terminal::vte::ansi::Rgb;
 
 use crate::error::{Error, Result};
 
-pub(crate) use self::ansi_export::GridScrollTracker;
 pub use self::ansi_export::SyncTerminalHandle;
+pub(crate) use self::ansi_export::{
+    GridScrollTracker, is_trailing_blank_cell, map_cell_attributes, map_cell_color, row_ptr_token,
+};
 use self::events::PendingClipboard;
 pub use self::events::{ClipboardTarget, ClipboardWrite};
 pub(crate) use self::mirror::WeakMirrorHandle;
@@ -129,7 +131,7 @@ impl RuntimeTitle {
 }
 
 #[derive(Clone)]
-struct TerminalEventProxy {
+pub(crate) struct TerminalEventProxy {
     event_tx: mpsc::Sender<Event>,
     output_wake: Arc<OutputWakeState>,
     /// Forwards only `Event::Exit`, for a scratch grid whose other events describe
@@ -242,6 +244,30 @@ pub struct Terminal {
     child_exited: bool,
     child_exit_status: Option<std::process::ExitStatus>,
     answered_query: bool,
+}
+
+impl Terminal {
+    /// Monotonic counter incremented whenever terminal output, events, or grid resizes occur.
+    #[must_use]
+    pub fn content_generation(&self) -> u64 {
+        self.output_wake.generation()
+    }
+
+    pub(crate) fn with_term_lock<R>(&self, f: impl FnOnce(&Term<TerminalEventProxy>) -> R) -> R {
+        let term = self.term.lock();
+        f(&term)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn feed_test_bytes(&self, bytes: &[u8]) {
+        let mut parser =
+            alacritty_terminal::vte::ansi::Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::default();
+        {
+            let mut term = self.term.lock();
+            parser.advance(&mut *term, bytes);
+        }
+        self.output_wake.bump_generation();
+    }
 }
 
 #[cfg(test)]

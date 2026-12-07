@@ -1248,6 +1248,17 @@
     ]
   },
   {
+    "file": "claude-sent-images.txt",
+    "expected": "claude-sent-images.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-32"
+    ]
+  },
+  {
     "file": "status-and-premarker.txt",
     "expected": "status-and-premarker.json",
     "agent_kind": "claude",

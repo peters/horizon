@@ -386,7 +386,7 @@ fn floor_char_boundary(text: &str, mut index: usize) -> usize {
     index
 }
 
-fn row_ptr_token(row: &Row<Cell>, cols: usize) -> usize {
+pub(crate) fn row_ptr_token(row: &Row<Cell>, cols: usize) -> usize {
     cols.checked_sub(1)
         .map_or(0, |_| std::ptr::from_ref(&row[Column(0)]) as usize)
 }
@@ -546,21 +546,109 @@ fn emit_sgr(out: &mut String, style: CellStyle) {
     out.push('m');
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NamedColorClass {
+    Standard(u8),
+    Bright(u8),
+    Dim(u8),
+    DimForeground,
+    Default,
+}
+
+fn classify_named_color(named: N) -> NamedColorClass {
+    if named == N::DimForeground {
+        return NamedColorClass::DimForeground;
+    }
+    if let Some(i) = STD_A.into_iter().chain(STD_B).position(|c| c == named) {
+        return NamedColorClass::Standard(u8::try_from(i).unwrap_or(0));
+    }
+    if let Some(i) = BRT_A.into_iter().chain(BRT_B).position(|c| c == named) {
+        return NamedColorClass::Bright(u8::try_from(i).unwrap_or(0));
+    }
+    if let Some(i) = DIM_A.into_iter().chain(DIM_B).position(|c| c == named) {
+        return NamedColorClass::Dim(u8::try_from(i).unwrap_or(0));
+    }
+    NamedColorClass::Default
+}
+
+/// Map `alacritty_terminal` cell flags to [`horizon_conversation::reader::CellAttributes`]
+/// using the same `STYLE_MASK` set as ANSI sync export.
+pub(crate) fn map_cell_attributes(flags: F) -> horizon_conversation::reader::CellAttributes {
+    use horizon_conversation::reader::CellAttributes;
+    let masked = flags & STYLE_MASK;
+    let mut attrs = CellAttributes::NONE;
+    if masked.contains(F::BOLD) {
+        attrs.insert(CellAttributes::BOLD);
+    }
+    if masked.contains(F::DIM) {
+        attrs.insert(CellAttributes::DIM);
+    }
+    if masked.contains(F::ITALIC) {
+        attrs.insert(CellAttributes::ITALIC);
+    }
+    if masked.contains(F::UNDERLINE) {
+        attrs.insert(CellAttributes::UNDERLINE);
+    }
+    if masked.contains(F::INVERSE) {
+        attrs.insert(CellAttributes::INVERSE);
+    }
+    if masked.contains(F::STRIKEOUT) {
+        attrs.insert(CellAttributes::STRIKETHROUGH);
+    }
+    attrs
+}
+
+/// Map an `alacritty_terminal` color to [`horizon_conversation::reader::TerminalColor`],
+/// returning `(color, sets_dim)` using the same palette rules as ANSI sync export.
+pub(crate) fn map_cell_color(color: Color, is_fg: bool) -> (horizon_conversation::reader::TerminalColor, bool) {
+    use horizon_conversation::reader::TerminalColor;
+    let default_color = if is_fg {
+        TerminalColor::DefaultForeground
+    } else {
+        TerminalColor::DefaultBackground
+    };
+    match color {
+        Color::Spec(rgb) => (TerminalColor::Rgb(rgb.r, rgb.g, rgb.b), false),
+        Color::Indexed(idx) => (TerminalColor::Ansi(idx), false),
+        Color::Named(named) => match classify_named_color(named) {
+            NamedColorClass::Standard(i) => (TerminalColor::Ansi(i), false),
+            NamedColorClass::Bright(i) => (TerminalColor::Ansi(i + 8), false),
+            NamedColorClass::Dim(i) => (TerminalColor::Ansi(i), is_fg),
+            NamedColorClass::DimForeground => (default_color, is_fg),
+            NamedColorClass::Default => (default_color, false),
+        },
+    }
+}
+
+/// Whether `cell` is an unstyled trailing space that carries no visible text,
+/// background, underline/inverse/strikeout style, or hyperlink.
+pub(crate) fn is_trailing_blank_cell(cell: &Cell) -> bool {
+    let styled = cell.flags.intersects(F::INVERSE | F::UNDERLINE | F::STRIKEOUT);
+    cell.c == ' '
+        && cell.zerowidth().is_none_or(<[char]>::is_empty)
+        && cell.bg == Color::Named(N::Background)
+        && !styled
+        && (cell.flags.contains(F::HIDDEN) || cell.hyperlink().is_none())
+}
+
 fn emit_color(out: &mut String, color: Color, is_fg: bool) {
     let (pfx, base_code, bright_code) = if is_fg { (38, 30, 90) } else { (48, 40, 100) };
     match color {
         Color::Spec(rgb) => _ = write!(out, ";{pfx};2;{};{};{}", rgb.r, rgb.g, rgb.b),
         Color::Indexed(idx) => _ = write!(out, ";{pfx};5;{idx}"),
-        Color::Named(N::DimForeground) if is_fg => out.push_str(";2;39"),
-        Color::Named(named) => {
-            if let Some(i) = STD_A.into_iter().chain(STD_B).position(|c| c == named) {
-                let _ = write!(out, ";{}", base_code + i);
-            } else if let Some(i) = BRT_A.into_iter().chain(BRT_B).position(|c| c == named) {
-                let _ = write!(out, ";{}", bright_code + i);
-            } else if let Some(i) = DIM_A.into_iter().chain(DIM_B).position(|c| c == named) {
-                let _ = write!(out, "{};{}", if is_fg { ";2" } else { "" }, base_code + i);
+        Color::Named(named) => match classify_named_color(named) {
+            NamedColorClass::DimForeground if is_fg => out.push_str(";2;39"),
+            NamedColorClass::Standard(i) => {
+                let _ = write!(out, ";{}", base_code + usize::from(i));
             }
-        }
+            NamedColorClass::Bright(i) => {
+                let _ = write!(out, ";{}", bright_code + usize::from(i));
+            }
+            NamedColorClass::Dim(i) => {
+                let _ = write!(out, "{};{}", if is_fg { ";2" } else { "" }, base_code + usize::from(i));
+            }
+            NamedColorClass::DimForeground | NamedColorClass::Default => {}
+        },
     }
 }
 

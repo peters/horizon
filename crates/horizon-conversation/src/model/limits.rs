@@ -46,6 +46,10 @@ impl DocumentLimits {
     pub const MAX_STATUS_BYTES: usize = 1_024;
     /// Maximum byte length of an [`super::AssetRef`] or unknown embed kind name.
     pub const MAX_ASSET_REF_BYTES: usize = 512;
+    /// Maximum number of [`Embed`] nodes inside a single [`Block`].
+    pub const MAX_EMBEDS_PER_BLOCK: usize = 16;
+    /// Maximum total number of [`Embed`] nodes across a single [`ConversationDocument`].
+    pub const MAX_EMBEDS_PER_DOCUMENT: usize = 512;
     /// Minimum valid Markdown heading level.
     pub const MIN_HEADING_LEVEL: u8 = 1;
     /// Maximum valid Markdown heading level.
@@ -94,6 +98,10 @@ pub enum DocumentError {
     InvalidHeadingLevel { level: u8 },
     #[error("inline link target is not an allowed https URL")]
     InvalidLinkTarget,
+    #[error("block has {count} embeds, exceeding limit of {max}")]
+    TooManyEmbedsInBlock { count: usize, max: usize },
+    #[error("document has {count} embeds, exceeding limit of {max}")]
+    TooManyEmbedsInDocument { count: usize, max: usize },
 }
 
 /// Validated builder for [`ConversationDocument`].
@@ -102,6 +110,7 @@ pub struct ConversationDocumentBuilder {
     has_conversation_form: bool,
     blocks: Vec<Block>,
     seen_ids: HashSet<BlockId>,
+    total_embeds: usize,
     status: Option<StatusLine>,
     revision: u64,
 }
@@ -153,8 +162,16 @@ impl ConversationDocumentBuilder {
         if self.seen_ids.contains(&block.id) {
             return Err(DocumentError::DuplicateBlockId { id: block.id });
         }
-        validate_block(&block)?;
+        let block_embeds = validate_block(&block)?;
+        let next_embeds = self.total_embeds.saturating_add(block_embeds);
+        if next_embeds > DocumentLimits::MAX_EMBEDS_PER_DOCUMENT {
+            return Err(DocumentError::TooManyEmbedsInDocument {
+                count: next_embeds,
+                max: DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+            });
+        }
         self.seen_ids.insert(block.id);
+        self.total_embeds = next_embeds;
         self.blocks.push(block);
         Ok(self)
     }
@@ -194,11 +211,19 @@ pub(super) fn validate_document(document: &ConversationDocument) -> Result<(), D
         validate_status(status)?;
     }
     let mut seen_ids = HashSet::with_capacity(document.blocks.len());
+    let mut total_embeds = 0usize;
     for block in &document.blocks {
         if !seen_ids.insert(block.id) {
             return Err(DocumentError::DuplicateBlockId { id: block.id });
         }
-        validate_block(block)?;
+        let block_embeds = validate_block(block)?;
+        total_embeds = total_embeds.saturating_add(block_embeds);
+        if total_embeds > DocumentLimits::MAX_EMBEDS_PER_DOCUMENT {
+            return Err(DocumentError::TooManyEmbedsInDocument {
+                count: total_embeds,
+                max: DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+            });
+        }
     }
     Ok(())
 }
@@ -207,11 +232,21 @@ fn validate_status(status: &StatusLine) -> Result<(), DocumentError> {
     check_text_len("status.text", &status.text, DocumentLimits::MAX_STATUS_BYTES)
 }
 
-fn validate_block(block: &Block) -> Result<(), DocumentError> {
+fn validate_block(block: &Block) -> Result<usize, DocumentError> {
     match &block.body {
-        BlockBody::Person(nodes) | BlockBody::Agent(nodes) => validate_nodes(nodes, 0),
-        BlockBody::ToolRun(calls) => validate_tool_run(calls),
-        BlockBody::Question(question) => validate_question(question),
+        BlockBody::Person(nodes) | BlockBody::Agent(nodes) => {
+            let mut block_embeds = 0usize;
+            validate_nodes(nodes, 0, &mut block_embeds)?;
+            Ok(block_embeds)
+        }
+        BlockBody::ToolRun(calls) => {
+            validate_tool_run(calls)?;
+            Ok(0)
+        }
+        BlockBody::Question(question) => {
+            validate_question(question)?;
+            Ok(0)
+        }
     }
 }
 
@@ -285,7 +320,7 @@ fn validate_question(question: &Question) -> Result<(), DocumentError> {
     Ok(())
 }
 
-fn validate_nodes(nodes: &[Node], depth: usize) -> Result<(), DocumentError> {
+fn validate_nodes(nodes: &[Node], depth: usize, block_embeds: &mut usize) -> Result<(), DocumentError> {
     if depth > DocumentLimits::MAX_NESTING_DEPTH {
         return Err(DocumentError::NestingTooDeep {
             depth,
@@ -299,12 +334,12 @@ fn validate_nodes(nodes: &[Node], depth: usize) -> Result<(), DocumentError> {
         });
     }
     for node in nodes {
-        validate_node(node, depth)?;
+        validate_node(node, depth, block_embeds)?;
     }
     Ok(())
 }
 
-fn validate_node(node: &Node, depth: usize) -> Result<(), DocumentError> {
+fn validate_node(node: &Node, depth: usize, block_embeds: &mut usize) -> Result<(), DocumentError> {
     match node {
         Node::Paragraph(inlines) => validate_inlines(inlines),
         Node::Heading { level, text } => {
@@ -313,15 +348,24 @@ fn validate_node(node: &Node, depth: usize) -> Result<(), DocumentError> {
             }
             validate_inlines(text)
         }
-        Node::List { items, .. } => validate_list_items(items, depth),
-        Node::Quote(children) => validate_nodes(children, depth + 1),
+        Node::List { items, .. } => validate_list_items(items, depth, block_embeds),
+        Node::Quote(children) => validate_nodes(children, depth + 1, block_embeds),
         Node::Code { language, text, tokens } => validate_code(language.as_deref(), text, tokens),
         Node::Table { head, rows } => validate_table(head, rows),
-        Node::Embed(embed) => validate_embed(embed),
+        Node::Embed(embed) => {
+            *block_embeds = block_embeds.saturating_add(1);
+            if *block_embeds > DocumentLimits::MAX_EMBEDS_PER_BLOCK {
+                return Err(DocumentError::TooManyEmbedsInBlock {
+                    count: *block_embeds,
+                    max: DocumentLimits::MAX_EMBEDS_PER_BLOCK,
+                });
+            }
+            validate_embed(embed)
+        }
     }
 }
 
-fn validate_list_items(items: &[ListItem], depth: usize) -> Result<(), DocumentError> {
+fn validate_list_items(items: &[ListItem], depth: usize, block_embeds: &mut usize) -> Result<(), DocumentError> {
     if items.len() > DocumentLimits::MAX_NODES_PER_CONTAINER {
         return Err(DocumentError::TooManyNodes {
             count: items.len(),
@@ -329,7 +373,7 @@ fn validate_list_items(items: &[ListItem], depth: usize) -> Result<(), DocumentE
         });
     }
     for item in items {
-        validate_nodes(&item.nodes, depth + 1)?;
+        validate_nodes(&item.nodes, depth + 1, block_embeds)?;
     }
     Ok(())
 }
@@ -690,5 +734,113 @@ mod tests {
                 "bad link {bad:?} must fail builder"
             );
         }
+    }
+
+    #[test]
+    fn builder_and_validate_enforce_embed_per_block_limit() {
+        let make_embed = |idx: usize| {
+            Node::Embed(Embed {
+                kind: EmbedKind::Image,
+                asset: AssetRef::new(format!("out/img-{idx}.png")),
+                width: 100,
+                height: 80,
+                fallback: format!("img-{idx}.png"),
+            })
+        };
+
+        let ok_nodes: Vec<Node> = (0..DocumentLimits::MAX_EMBEDS_PER_BLOCK).map(make_embed).collect();
+        let mut builder = ConversationDocumentBuilder::new(1);
+        builder
+            .push_block(Block {
+                id: BlockId::new(1),
+                body: BlockBody::Agent(ok_nodes),
+            })
+            .expect("block at embed limit fits");
+
+        let too_many_nodes: Vec<Node> = (0..=DocumentLimits::MAX_EMBEDS_PER_BLOCK).map(make_embed).collect();
+        let overflow_block = Block {
+            id: BlockId::new(2),
+            body: BlockBody::Agent(too_many_nodes),
+        };
+        let err = builder
+            .push_block(overflow_block.clone())
+            .expect_err("must reject block over embed limit");
+        assert_eq!(
+            err,
+            DocumentError::TooManyEmbedsInBlock {
+                count: DocumentLimits::MAX_EMBEDS_PER_BLOCK + 1,
+                max: DocumentLimits::MAX_EMBEDS_PER_BLOCK,
+            }
+        );
+
+        let invalid_doc = ConversationDocument {
+            has_conversation_form: true,
+            blocks: vec![overflow_block],
+            status: None,
+            revision: 1,
+        };
+        assert_eq!(
+            invalid_doc.validate(),
+            Err(DocumentError::TooManyEmbedsInBlock {
+                count: DocumentLimits::MAX_EMBEDS_PER_BLOCK + 1,
+                max: DocumentLimits::MAX_EMBEDS_PER_BLOCK,
+            })
+        );
+    }
+
+    #[test]
+    fn builder_and_validate_enforce_embed_per_document_limit() {
+        let mut builder = ConversationDocumentBuilder::new(1);
+        let mut blocks = Vec::new();
+        for i in 0..DocumentLimits::MAX_EMBEDS_PER_DOCUMENT {
+            let block = Block {
+                id: BlockId::new(u64::try_from(i).expect("usize fits u64")),
+                body: BlockBody::Agent(vec![Node::Embed(Embed {
+                    kind: EmbedKind::Image,
+                    asset: AssetRef::new(format!("out/doc-{i}.png")),
+                    width: 64,
+                    height: 64,
+                    fallback: format!("doc-{i}.png"),
+                })]),
+            };
+            builder.push_block(block.clone()).expect("within document embed limit");
+            blocks.push(block);
+        }
+
+        let extra_block = Block {
+            id: BlockId::new(99_999),
+            body: BlockBody::Agent(vec![Node::Embed(Embed {
+                kind: EmbedKind::Image,
+                asset: AssetRef::new("out/overflow.png"),
+                width: 64,
+                height: 64,
+                fallback: "overflow.png".to_owned(),
+            })]),
+        };
+        let err = builder
+            .push_block(extra_block.clone())
+            .expect_err("must reject document over embed limit");
+        assert_eq!(
+            err,
+            DocumentError::TooManyEmbedsInDocument {
+                count: DocumentLimits::MAX_EMBEDS_PER_DOCUMENT + 1,
+                max: DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+            }
+        );
+
+        blocks.push(extra_block);
+        let invalid_doc = ConversationDocument {
+            has_conversation_form: true,
+            blocks,
+            status: None,
+            revision: 1,
+        };
+        assert_eq!(
+            invalid_doc.validate(),
+            Err(DocumentError::TooManyEmbedsInDocument {
+                count: DocumentLimits::MAX_EMBEDS_PER_DOCUMENT + 1,
+                max: DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+            })
+        );
     }
 }

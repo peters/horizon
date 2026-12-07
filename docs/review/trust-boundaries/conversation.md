@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-ui/src/conversation_view/**"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-ui/src/conversation_view/**"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -24,6 +24,27 @@ workstation. The receiver examines the block again.
 - **Fixed limits.** The crate has one place for its limits: the lines of one
   reader pass, the blocks of one document, the bytes of one text node, the
   rows and columns of one table, the items of one list and the nesting depth.
+  The panel extraction layer in `horizon-core` reads at most
+  `CONVERSATION_MAX_SNAPSHOT_ROWS` (2,048) grid rows and at most
+  `CONVERSATION_MAX_LOCK_CELLS` (100,000) grid cells (`conversation_lock_row_budget`)
+  under the terminal lock on each update, regardless of scrollback history size,
+  and drops the lock before hashing anchors, matching column-resize reflows, or
+  joining `WRAPLINE`-connected rows into logical lines. It enforces the same
+  logical-line window (`CONVERSATION_PARSE_WINDOW`, 2,000 lines), cell,
+  combining-mark, and link-byte limits plus a snapshot link-table cap, a
+  bounded scrollback row cache (`CONVERSATION_MAX_SNAPSHOT_ROWS`), and a
+  bounded worker queue before text reaches the reader. Row growth pulls up to
+  the added row count from history onto the screen without restarting IDs, even
+  when history holds fewer rows than the growth. After a column resize, a
+  simultaneous row and column resize, a row shrink past a small history limit,
+  or a round-trip resize while in alternate screen, anchor matching searches
+  near the expected position newest-first and falls back only inside the copied
+  parse window; if no anchor matches inside that bound (or when scrollback is
+  cleared or reset while history is non-empty), tracking starts a new monotonic
+  base instead of scanning older history. A logical line above the cell cap is cut once and its remaining
+  wrapped rows are skipped without starting a new line; partially evicted
+  wrapped rows at the top of scrollback are dropped so every logical line
+  starts at a non-continuation row.
   Input above a limit is cut. The reader does not panic, does not loop without
   an end and does not allocate in proportion to input above a limit.
 - **No I/O.** The crate opens no file, starts no process and makes no network
@@ -35,7 +56,17 @@ workstation. The receiver examines the block again.
   turn literal `**bold**` and `` `code` `` into inline styles; person messages
   and tool output always stay plain text.
 - **An embed names only a panel file.** An asset reference is an opaque value
-  for the panel file path. It is never a URL. A surface gets the content
+  for the panel file path. It is never a URL. Embed discovery in
+  `horizon_conversation::embeds` runs only on structured sources (attached file
+  markers, explicit sent-file markers of the exact form `(chevron '›' or line
+  start) [letters] <path> (<size>)` in non-code, non-quote agent or person
+  prose, tool call arguments and preview lines naming image files, and Markdown
+  images with `asset:` or valid local file paths) and never scans bare paths in
+  free prose. One shared extension table (`SUPPORTED_IMAGE_EXTENSIONS`: `png`,
+  `jpg`, `jpeg`, `gif`, `webp`, `bmp`) classifies raster images; `svg` and all
+  other extensions map to `EmbedKind::Other` regardless of the bracket word.
+  Counts are bounded at `DocumentLimits::MAX_EMBEDS_PER_BLOCK` (16) and
+  `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT` (512). A surface gets the content
   through the panel file path, which has its own boundary and its own limits.
 - **Links.** One shared rule in `horizon_conversation::links::is_allowed_link_target`
   checks every link target. A target passes only when it uses the `https`
