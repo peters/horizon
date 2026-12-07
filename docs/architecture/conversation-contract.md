@@ -81,10 +81,10 @@ update its status here.
 
 | ID | Requirement | Check | Status |
 |---|---|---|---|
-| CONV-32 | An image that the agent makes or that the person attaches shows in the conversation at the correct aspect ratio. The space is reserved before the image is there. | `CV-40` | Not built |
+| CONV-32 | An image that the agent makes or that the person attaches shows in the conversation at the correct aspect ratio. The space is reserved before the image is there. | `CV-40`, `horizon_conversation::embeds::tests::finds_embeds_from_attached_markers_across_agent_kinds_and_bounds_count`, `horizon_conversation::embeds::tests::finds_only_image_embeds_in_tool_calls_and_results_and_bounds_count`, `horizon_conversation::embeds::tests::sent_file_markers_parse_each_part_multiple_in_line_and_keep_surrounding_prose` | Not built |
 | CONV-33 | An image is decoded off the UI thread and only when its block is in view. The texture memory stays below the budget. | `CV-41`, unit tests | Not built |
 | CONV-34 | An embed of an unknown kind shows the file name and **Open**. | unit tests, `CV-42` | Not built |
-| CONV-35 | Horizon makes no network request because of the content of a conversation. | `CV-43` | Not built |
+| CONV-35 | Horizon makes no network request because of the content of a conversation. | `CV-43`, `horizon_conversation::embeds::tests::syntax_validation_rejects_urls_network_paths_and_control_or_bidi_chars`, `horizon_conversation::markdown::trust_remote_and_file_images_become_plain_text_never_embed` | Not built |
 
 ### Performance
 

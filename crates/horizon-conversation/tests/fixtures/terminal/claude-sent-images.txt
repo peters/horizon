@@ -1,0 +1,17 @@
+╭──────────────────────────────────────────────────────────────────────────╮
+│ ✻ Welcome to Claude Code!                                                │
+│   /help for help, /status for your current setup                         │
+│   cwd: /home/demo/tide-pool                                              │
+╰──────────────────────────────────────────────────────────────────────────╯
+
+❯ Render the wide and day conversation views and send both pictures.
+
+● Here are the two renders:
+  › [image] ~/work/out/wide-and-narrow.png (291KB) › [image] ~/work/out/day-conversation.png (298.3KB)
+
+  Both snapshots were saved with default dimensions.
+
+────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts · Opus 4 · 12% context

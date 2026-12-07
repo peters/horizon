@@ -1,0 +1,64 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 6,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Render the wide and day conversation views and send both pictures.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Render the wide and day conversation views and send both pictures.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "Here are the two renders: › [image] ~/work/out/wide-and-narrow.png (291KB) › [image] ~/work/out/day-conversation.png (298.3KB)",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Here are the two renders: › [image] ~/work/out/wide-and-narrow.png (291KB) › [image] ~/work/out/day-conversation.png (298.3KB)",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "Both snapshots were saved with default dimensions.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Both snapshots were saved with default dimensions.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -49,7 +49,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 - `markdown/` owns plain-text escaping (`markdown/mod.rs`), structured Markdown
   writers (`markdown/write.rs`), and the bounded `pulldown-cmark` parser
   (`markdown/parse.rs`) that enforces `DocumentLimits` and trust-boundary rules
-  for HTML, `https` links, and `asset:` embeds.
+  for HTML, `https` links, and embeds.
 - `document/` owns the pure worker-thread pipeline from `TerminalLines` or
   `RawDocument` to a validated `ConversationDocument` (`document/mod.rs` for
   orchestration, tool-run grouping, stable IDs, and revision tracking;
@@ -57,6 +57,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `document/table.rs` for pipe-table conversion with OSC 8 links; and
   `document/question.rs` for bounded `Question`, `QuestionTab`, and
   `QuestionReviewAnswer` conversion).
+- `embeds.rs` owns the single extension-to-`EmbedKind` table
+  (`SUPPORTED_IMAGE_EXTENSIONS`), pure embed path syntax checks, and structured
+  embed discovery for attached file markers, tool calls/results, and Markdown
+  images.
 - `highlight/` owns the single-pass syntax and diff tokenizers
   (`highlight/mod.rs` for dispatch and `diff`, `highlight/clike.rs` for Rust,
   TypeScript/JavaScript, Python, Go, shell, C/C++, and C#, and

@@ -10,10 +10,11 @@ mod table;
 
 use std::collections::HashSet;
 
+use crate::embeds;
 use crate::markdown::parse::truncate_utf8;
 use crate::model::{
-    AgentKind, Block, BlockBody, BlockId, ConversationDocument, ConversationDocumentBuilder, DocumentLimits,
-    StatusLine, ToolCall,
+    AgentKind, Block, BlockBody, BlockId, ConversationDocument, ConversationDocumentBuilder, DocumentLimits, Embed,
+    Node, StatusLine, ToolCall,
 };
 use crate::reader::layout::CODE_MARK;
 use crate::reader::{RawBlockContent, RawDocument, TerminalLines, read};
@@ -28,7 +29,7 @@ use crate::reader::{RawBlockContent, RawDocument, TerminalLines, read};
 #[must_use]
 pub fn build(kind: AgentKind, input: &TerminalLines, previous: Option<&ConversationDocument>) -> ConversationDocument {
     let raw = read(kind, input);
-    build_from_raw(&raw, previous)
+    build_from_raw_with_kind(kind, &raw, previous)
 }
 
 /// Convert a reader [`RawDocument`] into a validated [`ConversationDocument`].
@@ -37,6 +38,14 @@ pub fn build(kind: AgentKind, input: &TerminalLines, previous: Option<&Conversat
 /// never fails and this function never panics.
 #[must_use]
 pub fn build_from_raw(raw: &RawDocument, previous: Option<&ConversationDocument>) -> ConversationDocument {
+    build_from_raw_with_kind(AgentKind::Claude, raw, previous)
+}
+
+fn build_from_raw_with_kind(
+    kind: AgentKind,
+    raw: &RawDocument,
+    previous: Option<&ConversationDocument>,
+) -> ConversationDocument {
     if !raw.has_conversation_form {
         let revision = next_revision(previous, false, &[], None);
         return ConversationDocumentBuilder::new(revision)
@@ -44,7 +53,7 @@ pub fn build_from_raw(raw: &RawDocument, previous: Option<&ConversationDocument>
             .build();
     }
 
-    let blocks = convert_blocks(raw);
+    let blocks = convert_blocks(kind, raw);
     let status = raw.status.as_ref().and_then(|st| {
         let trimmed = st.text.trim();
         if trimmed.is_empty() {
@@ -123,17 +132,19 @@ fn push_unique_block(
     blocks.push(Block { id, body });
 }
 
-fn convert_blocks(raw: &RawDocument) -> Vec<Block> {
+fn convert_blocks(kind: AgentKind, raw: &RawDocument) -> Vec<Block> {
     let mut blocks: Vec<Block> = Vec::with_capacity(raw.blocks.len().min(DocumentLimits::MAX_BLOCKS));
     let mut seen_ids: HashSet<BlockId> = HashSet::with_capacity(raw.blocks.len().min(DocumentLimits::MAX_BLOCKS));
     let mut max_seen_id: u64 = 0;
+    let mut remaining_doc_embeds: usize = DocumentLimits::MAX_EMBEDS_PER_DOCUMENT;
 
     let mut idx = 0usize;
     while idx < raw.blocks.len() && blocks.len() < DocumentLimits::MAX_BLOCKS {
         let raw_block = &raw.blocks[idx];
         match &raw_block.content {
             RawBlockContent::Person { paragraphs } => {
-                let nodes = prose::person_nodes(paragraphs);
+                let mut nodes = prose::person_nodes(kind, paragraphs, remaining_doc_embeds);
+                trim_embeds_to_budget(&mut nodes, &mut remaining_doc_embeds);
                 if !nodes.is_empty() {
                     push_unique_block(
                         &mut blocks,
@@ -149,7 +160,8 @@ fn convert_blocks(raw: &RawDocument) -> Vec<Block> {
                 paragraphs,
                 is_monospace,
             } => {
-                let nodes = prose::agent_nodes(paragraphs, *is_monospace);
+                let mut nodes = prose::agent_nodes(paragraphs, *is_monospace);
+                trim_embeds_to_budget(&mut nodes, &mut remaining_doc_embeds);
                 if !nodes.is_empty() {
                     push_unique_block(
                         &mut blocks,
@@ -163,36 +175,9 @@ fn convert_blocks(raw: &RawDocument) -> Vec<Block> {
             }
             RawBlockContent::Tool { .. } | RawBlockContent::Result { .. } => {
                 let first_id = raw_block.id;
-                let mut calls: Vec<ToolCall> = Vec::new();
-                while idx < raw.blocks.len() {
-                    match &raw.blocks[idx].content {
-                        RawBlockContent::Tool { name, argument, .. } => {
-                            if calls.len() < DocumentLimits::MAX_TOOL_CALLS_PER_RUN {
-                                calls.push(ToolCall {
-                                    name: truncate_utf8(name, DocumentLimits::MAX_TEXT_BYTES).to_owned(),
-                                    argument: truncate_utf8(argument, DocumentLimits::MAX_TEXT_BYTES).to_owned(),
-                                    preview: Vec::new(),
-                                });
-                            }
-                            idx += 1;
-                        }
-                        RawBlockContent::Result { plain_lines, .. } => {
-                            if calls.is_empty() && calls.len() < DocumentLimits::MAX_TOOL_CALLS_PER_RUN {
-                                calls.push(ToolCall {
-                                    name: String::new(),
-                                    argument: String::new(),
-                                    preview: Vec::new(),
-                                });
-                            }
-                            if let Some(last_call) = calls.last_mut() {
-                                append_preview_lines(&mut last_call.preview, plain_lines);
-                            }
-                            idx += 1;
-                        }
-                        _ => break,
-                    }
-                }
+                let (calls, last_tool_id) = collect_tool_run(&raw.blocks, &mut idx);
                 if !calls.is_empty() {
+                    let tool_embeds = collect_tool_run_embeds(&calls, &mut remaining_doc_embeds);
                     push_unique_block(
                         &mut blocks,
                         &mut seen_ids,
@@ -200,6 +185,16 @@ fn convert_blocks(raw: &RawDocument) -> Vec<Block> {
                         first_id,
                         BlockBody::ToolRun(calls),
                     );
+                    if !tool_embeds.is_empty() {
+                        let embed_nodes = tool_embeds.into_iter().map(Node::Embed).collect();
+                        push_unique_block(
+                            &mut blocks,
+                            &mut seen_ids,
+                            &mut max_seen_id,
+                            last_tool_id,
+                            BlockBody::Agent(embed_nodes),
+                        );
+                    }
                 }
             }
             RawBlockContent::Question(state) => {
@@ -219,6 +214,42 @@ fn convert_blocks(raw: &RawDocument) -> Vec<Block> {
     blocks
 }
 
+fn collect_tool_run(raw_blocks: &[crate::reader::RawBlock], idx: &mut usize) -> (Vec<ToolCall>, u64) {
+    let mut last_tool_id = raw_blocks[*idx].id;
+    let mut calls: Vec<ToolCall> = Vec::new();
+    while *idx < raw_blocks.len() {
+        match &raw_blocks[*idx].content {
+            RawBlockContent::Tool { name, argument, .. } => {
+                last_tool_id = raw_blocks[*idx].id;
+                if calls.len() < DocumentLimits::MAX_TOOL_CALLS_PER_RUN {
+                    calls.push(ToolCall {
+                        name: truncate_utf8(name, DocumentLimits::MAX_TEXT_BYTES).to_owned(),
+                        argument: truncate_utf8(argument, DocumentLimits::MAX_TEXT_BYTES).to_owned(),
+                        preview: Vec::new(),
+                    });
+                }
+                *idx += 1;
+            }
+            RawBlockContent::Result { plain_lines, .. } => {
+                last_tool_id = raw_blocks[*idx].id;
+                if calls.is_empty() && calls.len() < DocumentLimits::MAX_TOOL_CALLS_PER_RUN {
+                    calls.push(ToolCall {
+                        name: String::new(),
+                        argument: String::new(),
+                        preview: Vec::new(),
+                    });
+                }
+                if let Some(last_call) = calls.last_mut() {
+                    append_preview_lines(&mut last_call.preview, plain_lines);
+                }
+                *idx += 1;
+            }
+            _ => break,
+        }
+    }
+    (calls, last_tool_id)
+}
+
 fn append_preview_lines(preview: &mut Vec<String>, plain_lines: &[String]) {
     for line in plain_lines {
         if preview.len() >= DocumentLimits::MAX_TOOL_PREVIEW_LINES {
@@ -234,4 +265,58 @@ fn strip_code_mark(line: &str) -> String {
         return line.to_owned();
     }
     line.chars().filter(|&ch| ch != CODE_MARK).collect()
+}
+
+fn collect_tool_run_embeds(calls: &[ToolCall], remaining_doc_embeds: &mut usize) -> Vec<Embed> {
+    let block_budget = (*remaining_doc_embeds).min(DocumentLimits::MAX_EMBEDS_PER_BLOCK);
+    if block_budget == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for call in calls {
+        if out.len() >= block_budget {
+            break;
+        }
+        for embed in embeds::find_embeds_in_tool_call(call, block_budget - out.len()) {
+            if seen.insert(embed.asset.as_str().to_owned()) {
+                out.push(embed);
+                if out.len() >= block_budget {
+                    break;
+                }
+            }
+        }
+    }
+    *remaining_doc_embeds = remaining_doc_embeds.saturating_sub(out.len());
+    out
+}
+
+fn trim_embeds_to_budget(nodes: &mut Vec<Node>, remaining_doc_embeds: &mut usize) {
+    let mut block_remaining = (*remaining_doc_embeds).min(DocumentLimits::MAX_EMBEDS_PER_BLOCK);
+    trim_embeds_recursive(nodes, &mut block_remaining, remaining_doc_embeds);
+}
+
+fn trim_embeds_recursive(nodes: &mut Vec<Node>, block_remaining: &mut usize, doc_remaining: &mut usize) {
+    nodes.retain_mut(|node| match node {
+        Node::Embed(_) => {
+            if *block_remaining > 0 && *doc_remaining > 0 {
+                *block_remaining -= 1;
+                *doc_remaining -= 1;
+                true
+            } else {
+                false
+            }
+        }
+        Node::Quote(children) => {
+            trim_embeds_recursive(children, block_remaining, doc_remaining);
+            true
+        }
+        Node::List { items, .. } => {
+            for item in items {
+                trim_embeds_recursive(&mut item.nodes, block_remaining, doc_remaining);
+            }
+            true
+        }
+        Node::Paragraph(_) | Node::Heading { .. } | Node::Code { .. } | Node::Table { .. } => true,
+    });
 }

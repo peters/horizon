@@ -101,13 +101,13 @@ that names the design.
 
 - **CV-17** In the checkout, run
   `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial`.
-  Result: the run passes. The output of `--no-capture` shows that all 107
+  Result: the run passes. The output of `--no-capture` shows that all 108
   recorded terminal captures match the recorded result with zero skipped, and
   that the adversarial marker and plain-versus-raw checks pass for every reader
   family.
 - **CV-18** In the checkout, run
   `cargo nextest run -p horizon-conversation --test document`. Result:
-  the run passes. All 107 fixtures match their snapshots under
+  the run passes. All 108 fixtures match their snapshots under
   `tests/fixtures/documents/`, and every property, limit, delta, and timing
   check passes for every reader family.
 - **CV-19** In the checkout, run

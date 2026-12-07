@@ -2,8 +2,9 @@
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
+use crate::embeds;
 use crate::highlight;
-use crate::model::{AssetRef, DocumentLimits, Embed, EmbedKind, Inline, InlineStyle, ListItem, Node};
+use crate::model::{DocumentLimits, Inline, InlineStyle, ListItem, Node};
 
 /// Parse Markdown into bounded conversation [`Node`]s.
 ///
@@ -204,6 +205,7 @@ struct MarkdownBuilder {
     strike_depth: usize,
     links: Vec<Option<String>>,
     images: Vec<ImageCapture>,
+    embed_count: usize,
 }
 
 impl MarkdownBuilder {
@@ -218,6 +220,7 @@ impl MarkdownBuilder {
             strike_depth: 0,
             links: Vec::new(),
             images: Vec::new(),
+            embed_count: 0,
         }
     }
 
@@ -488,7 +491,9 @@ impl MarkdownBuilder {
     }
 
     fn finish_image(&mut self, capture: &ImageCapture) {
-        if let Some(asset_id) = parse_asset_ref(&capture.dest_url) {
+        if self.embed_count < DocumentLimits::MAX_EMBEDS_PER_BLOCK
+            && let Some(embed) = embeds::embed_from_markdown_image(&capture.dest_url, &capture.alt)
+        {
             let can_emit_block = matches!(self.leaf, Some(ActiveLeaf::Paragraph(_)) | None);
             if can_emit_block {
                 if let Some(ActiveLeaf::Paragraph(buf)) = self.leaf.as_mut()
@@ -499,14 +504,8 @@ impl MarkdownBuilder {
                 } else {
                     self.flush_loose_item_inlines();
                 }
-                let fallback = truncate_utf8(&capture.alt, DocumentLimits::MAX_TEXT_BYTES).to_owned();
-                self.push_node(Node::Embed(Embed {
-                    kind: EmbedKind::Image,
-                    asset: AssetRef::new(asset_id),
-                    width: 0,
-                    height: 0,
-                    fallback,
-                }));
+                self.embed_count += 1;
+                self.push_node(Node::Embed(embed));
                 return;
             }
         }
@@ -652,19 +651,6 @@ pub(crate) fn allowed_https_link(dest: &str) -> Option<&str> {
     crate::links::is_allowed_link_target(trimmed).then_some(trimmed)
 }
 
-fn parse_asset_ref(dest: &str) -> Option<String> {
-    let rest = dest.strip_prefix("asset:")?;
-    if rest.is_empty() || rest.bytes().any(|b| b < 0x20 || b == 0x7f) {
-        return None;
-    }
-    let bounded = truncate_utf8(rest, DocumentLimits::MAX_ASSET_REF_BYTES);
-    if bounded.is_empty() {
-        None
-    } else {
-        Some(bounded.to_owned())
-    }
-}
-
 fn format_non_embed_image(alt: &str, dest_url: &str) -> String {
     match (alt.is_empty(), dest_url.is_empty()) {
         (true, true) => String::new(),
@@ -686,9 +672,5 @@ pub(crate) fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
     if text.len() <= max_bytes {
         return text;
     }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
+    &text[..text.floor_char_boundary(max_bytes)]
 }
