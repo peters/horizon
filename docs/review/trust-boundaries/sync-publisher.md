@@ -59,7 +59,11 @@ input.
   (`524_288` bytes). Inbound `ClientInputPayload::BrowserAction` frames are
   evaluated with `BROWSER_ACTION_MAX_TTL_MS` (`5_000` ms), deduplicated in
   `recent_inputs`, re-validated on URL navigation (`http://` / `https://` only),
-  and dispatched only to live registered browser panels.
+  and dispatched only to live registered browser panels. A browser panel keeps
+  the viewport of the last `Resize` action in memory, after the clamp to the
+  protocol limits (`160` to `1_920` by `120` to `1_200`), and the next session
+  of that panel starts with it, for example after an engine switch. The value
+  is one size for each panel. It is not written to disk.
 - **Device frame export and input dispatch run off the UI thread and on demand.**
   `DeviceFrameExporter` reads `DeviceSessionBridge::latest_frame` only on
   `horizon-sync-pub` while `DeviceWatchDemand.active_watchers > 0`, performing

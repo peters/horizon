@@ -1,5 +1,6 @@
 //! Sync v2 mirrored browser panel integration and local browser publisher hooks.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -7,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use browserctl_core::{BackendAvailability, BackendCapabilities, BackendKind, BrowserCommand, BrowserEventWaker};
 use horizon_sync_protocol::{BrowserEngine, BrowserHostRef, BrowserPanelMeta, DeviceRole};
 
-use super::{BrowserDrainOutput, BrowserPanelState, BrowserStatus};
+use super::{BrowserDrainOutput, BrowserPanelState, BrowserStatus, DEFAULT_VIEWPORT};
 use crate::sync::{SyncBrowserHandle, SyncBrowserMirrorHandle, browser_action_to_commands};
 
 /// Map a local [`BackendKind`] to the Sync v2 [`BrowserEngine`] wire enum.
@@ -122,6 +123,9 @@ pub(super) struct SyncPublisherBridge {
     waker: Arc<Mutex<Option<BrowserEventWaker>>>,
     action_tx: Sender<horizon_sync_protocol::BrowserAction>,
     action_rx: Receiver<horizon_sync_protocol::BrowserAction>,
+    /// The viewport that an away device asked for last. The home has no window
+    /// that sends it again, so a replacement session must start with it.
+    away_viewport: Cell<Option<(u32, u32)>>,
 }
 
 impl SyncPublisherBridge {
@@ -132,6 +136,7 @@ impl SyncPublisherBridge {
             waker: Arc::new(Mutex::new(None)),
             action_tx,
             action_rx,
+            away_viewport: Cell::new(None),
         }
     }
 
@@ -301,11 +306,26 @@ impl BrowserPanelState {
         let mut dispatched = false;
         while let Ok(action) = bridge.action_rx.try_recv() {
             for cmd in browser_action_to_commands(&action, viewport) {
+                // Keep the size also when no session accepts it now: an engine
+                // switch can be in progress, and its session reads the size.
+                if let BrowserCommand::SetViewport { width, height } = &cmd {
+                    bridge.away_viewport.set(Some((*width, *height)));
+                }
                 let _ = self.try_send(cmd);
                 dispatched = true;
             }
         }
         dispatched
+    }
+
+    /// The viewport that a session of this panel starts with. A session that
+    /// replaces another one, for example after an engine switch, keeps the size
+    /// that an away device set. A panel with no such size uses the default.
+    pub(super) fn launch_viewport(&self) -> (u32, u32) {
+        self.sync_publisher
+            .as_ref()
+            .and_then(|bridge| bridge.away_viewport.get())
+            .unwrap_or(DEFAULT_VIEWPORT)
     }
 
     fn apply_sync_browser_meta(&mut self, meta: &BrowserPanelMeta) {
@@ -323,8 +343,11 @@ impl BrowserPanelState {
 
 #[cfg(test)]
 mod tests {
-    use browserctl_core::BackendKind;
-    use horizon_sync_protocol::{BrowserEngine, BrowserHostRef, BrowserPanelMeta, DeviceRole};
+    use browserctl_core::{BackendKind, DEFAULT_VIEWPORT};
+    use horizon_sync_protocol::{
+        BrowserAction, BrowserActionKind, BrowserEngine, BrowserHostRef, BrowserPanelMeta, BrowserViewportResize,
+        DeviceRole, MIN_BROWSER_VIEWPORT_WIDTH,
+    };
 
     use super::MirrorEngineOffer;
     use crate::browser::BrowserPanelState;
@@ -412,5 +435,39 @@ mod tests {
         let offer = panel.sync_mirror_engine_offer().expect("a mirrored panel has an offer");
         assert_eq!(offer.current(), Some(BackendKind::FirefoxBidi));
         assert!(offer.has_alternative());
+    }
+
+    fn resize(width: u32, height: u32) -> BrowserAction {
+        BrowserAction {
+            action: Some(BrowserActionKind::Resize(BrowserViewportResize { width, height })),
+        }
+    }
+
+    #[test]
+    fn a_replacement_session_starts_with_the_viewport_that_an_away_device_set() {
+        let mut panel = BrowserPanelState::inert();
+        assert_eq!(panel.launch_viewport(), DEFAULT_VIEWPORT);
+
+        // The panel has no session here, as during an engine switch: the
+        // command has no receiver, and the size must stay for the next session.
+        let handle = panel.sync_handle();
+        assert_eq!(panel.launch_viewport(), DEFAULT_VIEWPORT);
+        assert!(handle.dispatch_action(&resize(440, 754)));
+        assert!(panel.drain_sync_publisher_actions());
+        assert_eq!(panel.launch_viewport(), (440, 754));
+
+        assert!(handle.dispatch_action(&BrowserAction {
+            action: Some(BrowserActionKind::Reload(true)),
+        }));
+        assert!(panel.drain_sync_publisher_actions());
+        assert_eq!(panel.launch_viewport(), (440, 754), "other actions keep the size");
+
+        assert!(handle.dispatch_action(&resize(1, 800)));
+        assert!(panel.drain_sync_publisher_actions());
+        assert_eq!(
+            panel.launch_viewport(),
+            (MIN_BROWSER_VIEWPORT_WIDTH, 800),
+            "the stored size has the limits of the protocol"
+        );
     }
 }
