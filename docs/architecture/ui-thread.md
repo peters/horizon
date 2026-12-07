@@ -190,9 +190,14 @@ start one thread for each write.
 - `DesktopSink` in
   [`notify/sink.rs`](../../crates/horizon-core/src/notify/sink.rs) resolves and
   starts `notify-send` or `osascript` on its `"desktop-notification"` worker
-  thread with a 5 s timeout, and `AttentionState` in
+  thread with a 5 s timeout, `AttentionState` in
   [`app/attention.rs`](../../crates/horizon-ui/src/app/attention.rs) reads
-  `WorkStore` turn ledgers on its `"agent-attention"` worker thread.
+  `WorkStore` turn ledgers on its `"agent-attention"` worker thread, and
+  `ConversationWorker` in
+  [`panel/conversation/worker.rs`](../../crates/horizon-core/src/panel/conversation/worker.rs)
+  builds `ConversationDocument` snapshots on its `"horizon-conversation"` worker
+  thread with a bounded queue (`CONVERSATION_WORKER_QUEUE_LIMIT`) and per-panel
+  coalescing.
 - `HostIo` in
   [`browser_host_io.rs`](../../crates/horizon-ui/src/app/browser_host_io.rs)
   does the work on the browser coordination files. #1489 added its first jobs.

@@ -1,3 +1,4 @@
+pub mod conversation;
 mod lifecycle;
 mod spawn;
 mod ssh_state;
@@ -382,6 +383,8 @@ pub struct Panel {
     ssh_end: Option<SshConnectionEnd>,
     /// True while a background worker is preparing and spawning this panel's terminal.
     starting: bool,
+    /// Per-panel conversation source updated asynchronously on a background worker.
+    conversation: conversation::ConversationSource,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -608,6 +611,7 @@ impl Panel {
             ssh_exit_recorded: false,
             ssh_end: None,
             starting: false,
+            conversation: conversation::ConversationSource::new(id, kind),
         }
     }
 
@@ -1034,6 +1038,7 @@ mod tests {
             ssh_exit_recorded: false,
             ssh_end: None,
             starting: false,
+            conversation: super::conversation::ConversationSource::new(PanelId(1), PanelKind::Device),
         }
     }
 

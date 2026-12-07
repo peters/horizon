@@ -683,6 +683,7 @@ fn build_terminal_panel(
         ssh_exit_recorded: false,
         ssh_end: None,
         starting: false,
+        conversation: super::super::conversation::ConversationSource::new(id, kind),
     }
 }
 

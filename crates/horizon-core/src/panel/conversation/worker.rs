@@ -1,0 +1,279 @@
+//! Single background worker thread with a bounded, per-panel coalescing queue
+//! for building [`horizon_conversation::ConversationDocument`]s off the UI thread.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use horizon_conversation::reader::TerminalLines;
+use horizon_conversation::{AgentKind, ConversationDocument, document};
+
+use super::extract::GridSnapshot;
+use crate::panel::PanelId;
+
+/// Maximum number of distinct panels waiting in the conversation worker queue.
+pub const CONVERSATION_WORKER_QUEUE_LIMIT: usize = 64;
+
+/// Callback invoked by the worker thread only when a new document arrives for a
+/// panel, so the UI wakes without a continuous repaint loop.
+pub type RepaintHook = Arc<dyn Fn() + Send + Sync>;
+
+type BuildFn =
+    Arc<dyn Fn(AgentKind, &TerminalLines, Option<&ConversationDocument>) -> ConversationDocument + Send + Sync>;
+
+pub(super) struct BuildRequest {
+    pub(super) panel_id: PanelId,
+    pub(super) request_seq: u64,
+    pub(super) agent_kind: AgentKind,
+    pub(super) snapshot: GridSnapshot,
+    pub(super) reply_tx: Sender<BuildOutcome>,
+    pub(super) repaint: Option<RepaintHook>,
+}
+
+pub(super) struct BuildOutcome {
+    pub(super) request_seq: u64,
+    pub(super) document: Arc<ConversationDocument>,
+    pub(super) changed: bool,
+}
+
+#[derive(Default)]
+struct WorkerState {
+    queued: HashMap<PanelId, BuildRequest>,
+    order: VecDeque<PanelId>,
+    clear_cache: HashSet<PanelId>,
+    running: bool,
+    shutdown: bool,
+}
+
+struct WorkerShared {
+    state: Mutex<WorkerState>,
+    changed: Condvar,
+    queue_limit: usize,
+    build_fn: BuildFn,
+}
+
+impl WorkerShared {
+    fn lock(&self) -> MutexGuard<'_, WorkerState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Application-wide single background worker that converts copied terminal
+/// snapshots into validated [`ConversationDocument`]s.
+///
+/// The worker thread starts lazily on the first submitted request, coalesces
+/// queued updates to at most one pending request per panel, and never touches
+/// any [`crate::Terminal`] or its mutex. Dropping the worker signals shutdown
+/// without blocking.
+pub struct ConversationWorker {
+    shared: Arc<WorkerShared>,
+}
+
+impl Default for ConversationWorker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for ConversationWorker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConversationWorker").finish_non_exhaustive()
+    }
+}
+
+impl ConversationWorker {
+    /// Create a conversation worker with the default bounded queue capacity.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_limit_and_builder(CONVERSATION_WORKER_QUEUE_LIMIT, Arc::new(document::build))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_builder(queue_limit: usize, build_fn: BuildFn) -> Self {
+        Self::with_limit_and_builder(queue_limit.max(1), build_fn)
+    }
+
+    fn with_limit_and_builder(queue_limit: usize, build_fn: BuildFn) -> Self {
+        Self {
+            shared: Arc::new(WorkerShared {
+                state: Mutex::new(WorkerState::default()),
+                changed: Condvar::new(),
+                queue_limit,
+                build_fn,
+            }),
+        }
+    }
+
+    /// Submit a build request for `req.panel_id`.
+    ///
+    /// If a request for the same panel is already queued, it is replaced in
+    /// place without growing the queue. Returns `false` if the worker has shut
+    /// down or the bounded queue is full for a new panel.
+    pub(super) fn submit(&self, req: BuildRequest) -> bool {
+        let mut state = self.shared.lock();
+        if state.shutdown {
+            return false;
+        }
+        let panel_id = req.panel_id;
+        if let Some(existing) = state.queued.get_mut(&panel_id) {
+            *existing = req;
+        } else {
+            if state.queued.len() >= self.shared.queue_limit {
+                return false;
+            }
+            state.order.push_back(panel_id);
+            state.queued.insert(panel_id, req);
+        }
+        self.ensure_started(&mut state);
+        drop(state);
+        self.shared.changed.notify_one();
+        true
+    }
+
+    /// Drop any queued build for `panel_id` and clear its cached previous
+    /// document on the worker thread.
+    pub fn cancel_panel(&self, panel_id: PanelId) {
+        let mut state = self.shared.lock();
+        state.queued.remove(&panel_id);
+        state.clear_cache.insert(panel_id);
+        drop(state);
+        self.shared.changed.notify_one();
+    }
+
+    /// Signal the worker thread to exit without waiting for any in-flight build.
+    pub fn shutdown(&self) {
+        let mut state = self.shared.lock();
+        state.shutdown = true;
+        state.queued.clear();
+        state.order.clear();
+        drop(state);
+        self.shared.changed.notify_all();
+    }
+
+    /// Signal shutdown and wait up to `timeout` for the worker thread to exit.
+    /// Returns `true` when no worker thread is running.
+    #[must_use]
+    pub fn shutdown_and_wait(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.shared.lock();
+        state.shutdown = true;
+        state.queued.clear();
+        state.order.clear();
+        self.shared.changed.notify_all();
+
+        while state.running {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return false;
+            };
+            let (next, _) = self
+                .shared
+                .changed
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner);
+            state = next;
+        }
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_running(&self) -> bool {
+        self.shared.lock().running
+    }
+
+    fn ensure_started(&self, state: &mut WorkerState) {
+        if state.running {
+            return;
+        }
+        state.running = true;
+        let shared = Arc::clone(&self.shared);
+        let spawned = thread::Builder::new()
+            .name("horizon-conversation".into())
+            .spawn(move || worker_loop(&shared));
+        if let Err(error) = spawned {
+            state.running = false;
+            tracing::warn!(%error, "conversation worker thread did not start");
+        }
+    }
+}
+
+impl Drop for ConversationWorker {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+struct RunningGuard<'a> {
+    shared: &'a WorkerShared,
+}
+
+impl Drop for RunningGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.shared.lock();
+        state.running = false;
+        drop(state);
+        self.shared.changed.notify_all();
+    }
+}
+
+fn worker_loop(shared: &WorkerShared) {
+    let _guard = RunningGuard { shared };
+    let mut last_docs: HashMap<PanelId, Arc<ConversationDocument>> = HashMap::new();
+
+    loop {
+        let req = {
+            let mut state = shared.lock();
+            loop {
+                if !state.clear_cache.is_empty() {
+                    for panel_id in state.clear_cache.drain() {
+                        last_docs.remove(&panel_id);
+                    }
+                }
+                if state.shutdown {
+                    return;
+                }
+                if let Some(req) = pop_next_request(&mut state) {
+                    break req;
+                }
+                state = shared.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+
+        let lines = req.snapshot.into_terminal_lines();
+        let previous = last_docs.get(&req.panel_id);
+        let built = (shared.build_fn)(req.agent_kind, &lines, previous.map(Arc::as_ref));
+        let changed = match previous {
+            None => true,
+            Some(prev) => built.revision != prev.revision || built.has_conversation_form != prev.has_conversation_form,
+        };
+        let doc = Arc::new(built);
+
+        let delivered = req
+            .reply_tx
+            .send(BuildOutcome {
+                request_seq: req.request_seq,
+                document: Arc::clone(&doc),
+                changed,
+            })
+            .is_ok();
+
+        if delivered {
+            last_docs.insert(req.panel_id, doc);
+            if changed && let Some(repaint) = req.repaint {
+                repaint();
+            }
+        } else {
+            last_docs.remove(&req.panel_id);
+        }
+    }
+}
+
+fn pop_next_request(state: &mut WorkerState) -> Option<BuildRequest> {
+    while let Some(panel_id) = state.order.pop_front() {
+        if let Some(req) = state.queued.remove(&panel_id) {
+            return Some(req);
+        }
+    }
+    None
+}

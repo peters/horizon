@@ -110,6 +110,13 @@ that names the design.
   the run passes. All 107 fixtures match their snapshots under
   `tests/fixtures/documents/`, and every property, limit, delta, and timing
   check passes for every reader family.
+- **CV-19** In the checkout, run
+  `cargo nextest run -p horizon-core -- panel::conversation`. Result:
+  the run passes. All 107 fixtures match through real 200 by 50 and 60 by 50
+  terminals, soft-wrapped rows join into logical lines with `base_line` and
+  block IDs stable across 5,000 lines, partial wrapped-line eviction, and
+  column resizes, the worker coalesces rapid changes and never blocks the
+  caller, and the 2,000 by 200 lock hold stays below 1 ms in a release build.
 
 ### 6.3 Drawing
 

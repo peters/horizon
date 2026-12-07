@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-ui/src/conversation_view/**"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-ui/src/conversation_view/**"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -24,6 +24,14 @@ workstation. The receiver examines the block again.
 - **Fixed limits.** The crate has one place for its limits: the lines of one
   reader pass, the blocks of one document, the bytes of one text node, the
   rows and columns of one table, the items of one list and the nesting depth.
+  The panel extraction layer in `horizon-core` joins `WRAPLINE`-connected grid
+  rows into logical lines, enforces the same logical-line window, cell,
+  combining-mark, and link-byte limits plus a snapshot link-table cap, a
+  bounded scrollback row cache, and a bounded worker queue before text reaches
+  the reader. A logical line above the cell cap is cut once and its remaining
+  wrapped rows are skipped without starting a new line; partially evicted
+  wrapped rows at the top of scrollback are dropped so every logical line
+  starts at a non-continuation row.
   Input above a limit is cut. The reader does not panic, does not loop without
   an end and does not allocate in proportion to input above a limit.
 - **No I/O.** The crate opens no file, starts no process and makes no network
