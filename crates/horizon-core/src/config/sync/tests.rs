@@ -9,8 +9,9 @@ use horizon_sync_protocol::{
 #[cfg(unix)]
 use super::identity::resolve_system_hostname;
 use super::{
-    MAX_SAVED_HOMES, SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION, SavedHome,
-    SyncConfig, SyncMode, SyncRole, normalize_home_ws_url,
+    DEFAULT_DEVICE_MIRROR_ENCODE_BUDGET_PERCENT, DEFAULT_DEVICE_MIRROR_MAX_FPS, DEFAULT_DEVICE_MIRROR_MAX_HEIGHT,
+    DeviceMirrorConfig, DeviceMirrorVideoCodec, MAX_SAVED_HOMES, SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION,
+    SYNC_PROMPT_LABEL_QUESTION, SavedHome, SyncConfig, SyncMode, SyncRole, normalize_home_ws_url,
 };
 use crate::agent_work::BlockedCause;
 use crate::attention::Attention;
@@ -758,4 +759,61 @@ fn legacy_separate_hub_sqlite_store_upgrade_and_saved_homes_round_trip() {
             .map(String::as_str),
         Some(legacy_token)
     );
+}
+
+#[test]
+fn device_mirror_config_defaults_validate_and_roundtrip_in_settings_store() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = ConfigStore::resolve(&dir.path().join("config.yaml"));
+
+    let defaults = Config::default();
+    assert_eq!(defaults.sync.device_mirror.video_codec, DeviceMirrorVideoCodec::Auto);
+    assert_eq!(defaults.sync.device_mirror.max_fps, DEFAULT_DEVICE_MIRROR_MAX_FPS);
+    assert_eq!(defaults.sync.device_mirror.max_height, DEFAULT_DEVICE_MIRROR_MAX_HEIGHT);
+    assert_eq!(
+        defaults.sync.device_mirror.encode_budget_percent,
+        DEFAULT_DEVICE_MIRROR_ENCODE_BUDGET_PERCENT
+    );
+    assert!(defaults.sync.validate().is_ok());
+
+    let mut custom = Config::default();
+    custom.sync.device_mirror = DeviceMirrorConfig {
+        video_codec: DeviceMirrorVideoCodec::Jpeg,
+        max_fps: 60,
+        max_height: 720,
+        encode_budget_percent: 200,
+    };
+    assert!(custom.sync.validate().is_ok());
+    store.save(&custom, None).expect("save custom device_mirror");
+    let loaded = store.load().expect("load store").expect("present").config;
+    assert_eq!(loaded.sync.device_mirror, custom.sync.device_mirror);
+
+    for bad in [
+        DeviceMirrorConfig {
+            max_fps: 0,
+            ..DeviceMirrorConfig::default()
+        },
+        DeviceMirrorConfig {
+            max_fps: 61,
+            ..DeviceMirrorConfig::default()
+        },
+        DeviceMirrorConfig {
+            max_height: 100,
+            ..DeviceMirrorConfig::default()
+        },
+        DeviceMirrorConfig {
+            max_height: 2_200,
+            ..DeviceMirrorConfig::default()
+        },
+        DeviceMirrorConfig {
+            encode_budget_percent: 24,
+            ..DeviceMirrorConfig::default()
+        },
+        DeviceMirrorConfig {
+            encode_budget_percent: 401,
+            ..DeviceMirrorConfig::default()
+        },
+    ] {
+        assert!(bad.validate().is_err(), "expected validation failure for {bad:?}");
+    }
 }

@@ -262,7 +262,7 @@ drops the group and asks the node for a key frame at most once per second. A
 3-second ACK timeout resets that subscriber's cursor to wait for a new key
 frame. A subscriber key frame request rewinds only that subscriber's cursor
 when the hub holds a key frame and reaches the node only when the hub holds
-none. The home encoder and away decoder follow in a later change.
+none.
 
 A home gets its H.264 encoder from the vendor prebuilt OpenH264 `2.7.0` shared
 library, loaded at run time (`SYNC-101`). Horizon does not build the library
@@ -274,8 +274,45 @@ worker uses the stored file in `<horizon_root>/codecs/openh264/`, or downloads
 the pinned archive over HTTPS from `ciscobinary.openh264.org`, checks the two
 digests, and writes the file with mode `0600` in a `0700` folder. Each load
 checks the digest again. The manager reports its state as `Disabled`, `Idle`,
-`Downloading`, `Ready`, `UnsupportedTarget` or `Failed`. No caller uses the
-loader yet.
+`Downloading`, `Ready`, `UnsupportedTarget` or `Failed`.
+
+When `sync.device_mirror.video_codec` is `auto` (the default), the first watched
+device panel asks the manager for the library (`SYNC-102`, `SYNC-103`). While the
+library is not ready, and after a failure, the exporter sends JPEG and the home
+does not advertise `device-video-v1`. When the library is ready, the publisher
+connects again one time, without backoff, so that its `Hello` advertises
+`device-video-v1`.
+
+Each watched H.264 panel runs one single-thread, screen-content real-time, constrained
+baseline encoder (no B-frames) on even downscaled dimensions (no upscaling, bounded by
+`sync.device_mirror.max_height`, default `1080`). Watcher `quality` (`30` to `90`) maps
+piecewise linearly to target bitrate: `30` -> `500` kbit/s, `50` -> `1.0` Mbit/s,
+`55` -> `1.25` Mbit/s, `70` -> `2.0` Mbit/s, `75` -> `2.5` Mbit/s, `90` -> `4.0` Mbit/s.
+The exporter emits a forced key frame on stream start, on a rising `key_frame_epoch`,
+and at least every `90` frames, bumps `stream_id` on restart or encoded size change,
+and retries at lower bitrate or smaller dimensions (or drops the frame) so no frame
+exceeds `512 KiB`. Protocol FPS bounds allow `1` to `60` fps for H.264
+(`MAX_DEVICE_H264_FPS`) while keeping JPEG capped at `15` fps (`MAX_DEVICE_FPS`).
+`sync.device_mirror.max_fps` defaults to `30` (`1` to `60`), and
+`sync.device_mirror.encode_budget_percent` defaults to `50` (`25` to `400`, share of
+one CPU core for all device encoders together). `EncodeBudgetController` measures a
+moving average of encode time per panel, scales all watched panels down equally (never
+below `5` fps) when total load exceeds the budget, and holds the reduced scale steady
+until load falls below `80%` of the budget. The encoders run on the publisher
+thread, which also sends terminal output, so the default leaves half of that
+thread free. The encoder parameters use the frame rate that the watchers asked
+for, not the rate after the budget: a budget change does not start a new stream.
+A stream that had to shrink after an oversized frame stays small until its next
+periodic key frame, then tries the asked size again. After `3` encode failures
+in a row for one panel, the home stops H.264 and sends JPEG until it starts
+again. The publisher then connects again one time without `device-video-v1`,
+so that the hub asks for JPEG. The exporter keeps a frame schedule: a frame
+that is less than one interval late keeps its scheduled time. While an H.264
+stream is active, the publisher waits for inbound data only until the exporter
+must look at the panel again, so the stream keeps the asked frame rate. That
+time counts from the last look: a screen that does not change keeps the usual
+wait. The away-device H.264 decoder and settings
+UI / CLI status controls follow in later changes.
 
 ### 10. Workspace layout presets for away devices
 
