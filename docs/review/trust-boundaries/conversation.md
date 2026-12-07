@@ -33,11 +33,15 @@ workstation. The receiver examines the block again.
   logical-line window (`CONVERSATION_PARSE_WINDOW`, 2,000 lines), cell,
   combining-mark, and link-byte limits plus a snapshot link-table cap, a
   bounded scrollback row cache (`CONVERSATION_MAX_SNAPSHOT_ROWS`), and a
-  bounded worker queue before text reaches the reader. After a column resize,
-  anchor matching searches near the expected position newest-first and falls
-  back only inside the copied parse window; if no anchor matches inside that
-  bound, tracking starts a new monotonic base instead of scanning older
-  history. A logical line above the cell cap is cut once and its remaining
+  bounded worker queue before text reaches the reader. Row growth pulls up to
+  the added row count from history onto the screen without restarting IDs, even
+  when history holds fewer rows than the growth. After a column resize, a
+  simultaneous row and column resize, a row shrink past a small history limit,
+  or a round-trip resize while in alternate screen, anchor matching searches
+  near the expected position newest-first and falls back only inside the copied
+  parse window; if no anchor matches inside that bound (or when scrollback is
+  cleared or reset while history is non-empty), tracking starts a new monotonic
+  base instead of scanning older history. A logical line above the cell cap is cut once and its remaining
   wrapped rows are skipped without starting a new line; partially evicted
   wrapped rows at the top of scrollback are dropped so every logical line
   starts at a non-continuation row.

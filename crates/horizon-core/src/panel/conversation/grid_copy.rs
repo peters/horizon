@@ -144,7 +144,7 @@ impl FlatRowBuffer {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum FullWindowReason {
     Initial,
-    ColumnResize,
+    Reanchor,
     HistoryClearedOrReset,
     BurstEvicted,
 }
@@ -153,9 +153,7 @@ pub(super) enum FullWindowReason {
 pub(super) enum CopyMode {
     AlternateScreen,
     Empty,
-    Scrolled {
-        step: usize,
-    },
+    Scrolled,
     PulledToScreen {
         pulled: usize,
     },
@@ -273,15 +271,17 @@ pub(super) fn copy_bounded_grid_from_term<T>(term: &Term<T>, tracker: &Conversat
     }
 
     if grid_cols != tracker.prev_cols() {
-        return copy_full_window(grid, screen, cols, grid_cols, hist, FullWindowReason::ColumnResize);
+        return copy_full_window(grid, screen, cols, grid_cols, hist, FullWindowReason::Reanchor);
     }
 
     if hist < tracker.prev_history_size() {
         let pulled = tracker.prev_history_size() - hist;
-        let pulled_to_screen = screen > tracker.prev_rows()
-            && hist.saturating_add(screen) == tracker.prev_history_size().saturating_add(tracker.prev_rows());
-        if pulled_to_screen {
-            return copy_pulled_to_screen(grid, screen, cols, grid_cols, hist, pulled);
+        let rows_added = screen.saturating_sub(tracker.prev_rows());
+        if rows_added > 0 && pulled <= rows_added {
+            if pulled <= tracker.cached_history_len() {
+                return copy_pulled_to_screen(grid, screen, cols, grid_cols, hist, pulled);
+            }
+            return copy_full_window(grid, screen, cols, grid_cols, hist, FullWindowReason::Reanchor);
         }
         return copy_full_window(
             grid,
@@ -291,6 +291,10 @@ pub(super) fn copy_bounded_grid_from_term<T>(term: &Term<T>, tracker: &Conversat
             hist,
             FullWindowReason::HistoryClearedOrReset,
         );
+    }
+
+    if hist == 0 && screen < tracker.prev_rows() {
+        return copy_full_window(grid, screen, cols, grid_cols, hist, FullWindowReason::Reanchor);
     }
 
     copy_steady_state(grid, screen, cols, grid_cols, hist, tracker)
@@ -378,7 +382,7 @@ fn copy_steady_state(
 
     if hist == 0 {
         return RawGridCopy {
-            mode: CopyMode::Scrolled { step: 0 },
+            mode: CopyMode::Scrolled,
             rows: screen,
             grid_cols,
             hist: 0,
@@ -439,10 +443,14 @@ fn copy_steady_state(
         dist += 1;
     }
 
-    let mode = if let Some(step) = matched_step {
-        CopyMode::Scrolled { step }
-    } else if prev_anchor.is_none() && dist > hist {
-        CopyMode::Scrolled { step: hist }
+    let mode = if matched_step.is_some() || (prev_anchor.is_none() && dist > hist) {
+        CopyMode::Scrolled
+    } else if screen < tracker.prev_rows() || tracker.was_in_alt_screen() {
+        CopyMode::FullWindow {
+            reason: FullWindowReason::Reanchor,
+            reached_grid_top: dist > hist,
+            leading_partial,
+        }
     } else {
         CopyMode::FullWindow {
             reason: FullWindowReason::BurstEvicted,

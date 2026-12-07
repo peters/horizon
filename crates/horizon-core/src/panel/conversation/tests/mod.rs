@@ -1,4 +1,5 @@
 mod bounded_lock;
+mod transitions;
 mod worker;
 mod wrap_and_scroll;
 

@@ -41,9 +41,37 @@ impl CachedRow {
 /// [`super::extract::conversation_lock_row_budget`] rows; anchor hashing,
 /// reflow matching, and cache maintenance all run after the lock is released
 /// and are bounded by [`CONVERSATION_PARSE_WINDOW`] logical lines.
+///
+/// # Transition table
+///
+/// Every resize and history event handled by `copy_bounded_grid_from_term` and
+/// `finish_snapshot` obeys the table below. "Stable" means `base_line`, every
+/// unchanged logical line's absolute ID, and every unchanged block ID stay
+/// identical. "Restart" means `base_line` advances monotonically past
+/// `max_logical_line_no` so old and new block IDs never collide.
+///
+/// | Event | Terminal grid (`alacritty_terminal`) behavior | Tracker path and conclusion |
+/// |---|---|---|
+/// | Rows grow, more history than growth (`prev_hist > rows_added`, same cols) | `grow_lines` pulls `rows_added` newest rows from history onto the top of the screen (`hist = prev_hist - rows_added > 0`). | `PulledToScreen { pulled = rows_added }` (or `Reanchor` if `pulled > cached_history.len()`). Stable. |
+/// | Rows grow, equal history to growth (`prev_hist == rows_added`, same cols) | `grow_lines` pulls all `prev_hist` rows onto the top of the screen (`hist = 0`). | `PulledToScreen { pulled = prev_hist }` (or `Reanchor` if `pulled > cached_history.len()`). Stable. |
+/// | Rows grow, less history than growth (`0 < prev_hist < rows_added`, same cols) | `grow_lines` pulls all `prev_hist` rows onto the top of the screen (`hist = 0`) and adds `rows_added - prev_hist` blank rows at the bottom. | `PulledToScreen { pulled = prev_hist }` (`pulled <= rows_added`). Stable. |
+/// | Rows grow, empty history (`prev_hist == 0`, same cols) | `grow_lines` adds `rows_added` blank rows at the bottom (`hist = 0`). | `Scrolled { step: 0 }`. Trailing blanks trimmed. Stable. |
+/// | Rows shrink, cursor at top (`cursor_row + 1 <= new_rows`, same cols) | `shrink_lines` trims bottom blank rows without scrolling into history (`hist == prev_hist`). | `Scrolled { step: 0 }` (or `Reanchor` when `hist == 0`). Stable. |
+/// | Rows shrink, cursor in middle (`new_rows < cursor_row + 1 < prev_rows`, same cols) | `shrink_lines` scrolls `(cursor_row + 1) - new_rows` top screen rows into history and trims remaining bottom blanks. | `Scrolled { step }` via `row_anchor` (or `Reanchor` if small scrollback limit evicted `row_anchor`). Stable for all surviving lines. |
+/// | Rows shrink, cursor at bottom (`cursor_row + 1 == prev_rows`, same cols) | `shrink_lines` scrolls `prev_rows - new_rows` top screen rows into history. | `Scrolled { step }` via `row_anchor` (or `Reanchor` if small scrollback limit evicted `row_anchor`). Stable for all surviving lines. |
+/// | Columns change (`cols != prev_cols`, same rows) | `grow_columns` or `shrink_columns` reflows wrapped lines across the primary grid; narrowing at history limit may evict oldest rows. | `FullWindow(Reanchor)`: bounded newest-first anchor match inside `CONVERSATION_PARSE_WINDOW`. Stable when any anchor remains in window; Restart only if all anchors moved outside the bounded window. |
+/// | Rows and columns change together (`rows != prev_rows && cols != prev_cols`) | `grow_lines`/`shrink_lines` runs first, then `grow_columns`/`shrink_columns` reflows the primary grid. | `FullWindow(Reanchor)`: bounded newest-first anchor match. Stable when any anchor remains in window; Restart only if outside the bounded window. |
+/// | History at its limit while resizing | Row grow pulls `min(limit, rows_added)` rows; row shrink pushes top screen rows and evicts oldest history rows (possibly mid-wrapped-line); column shrink reflows and evicts oldest rows. | Row grow: `PulledToScreen` (Stable). Row shrink: `Scrolled` evicts oldest rows and drops any partial wrapped prefix, or `Reanchor` if `row_anchor` was evicted (Stable for surviving lines). Column resize: `Reanchor` (Stable for surviving lines). |
+/// | Clear screen (`CSI 2 J`) | `clear_viewport` scrolls non-blank screen rows into history and clears the screen (`hist >= prev_hist`). | `Scrolled { step }`. Prior lines stay in history with unchanged IDs. Stable. |
+/// | Clear scrollback (`CSI 3 J`) | `clear_history` drops all history (`hist = 0`) while keeping the screen. No-op when `prev_hist == 0`. | When `prev_hist > 0`: `FullWindow(HistoryClearedOrReset)` -> Restart. When `prev_hist == 0`: `Scrolled { step: 0 }` -> Stable. |
+/// | Terminal reset (`ESC c`) | `reset_state` clears history (`hist = 0`) and clears the screen. | When `prev_hist > 0`: `FullWindow(HistoryClearedOrReset)` -> Restart. When `prev_hist == 0`: live screen only, `Scrolled { step: 0 }` (indistinguishable from an in-place screen redraw without a reset hook). |
+/// | Alternate screen enter (`CSI ?1049h`), resize while in it, leave (`CSI ?1049l`) | Primary grid is swapped to `inactive_grid`; resizes in alt screen resize `inactive_grid` with reflow; leaving restores the primary grid. | Enter: `AlternateScreen` (0 rows read, tracker state preserved, `in_alt_screen = true`). Leave: compared against pre-alt state via `PulledToScreen`, `Scrolled`, or `Reanchor` (including round-trip column resizes that reallocate row pointers). Stable. |
+/// | Empty terminal (initial or after resize) | `hist == 0`, all screen rows blank. | `Empty` / `Scrolled { step: 0 }` / `Reanchor` with no anchors. `base_line` stays unchanged (0 on a fresh terminal). Stable. |
+/// | Wrapped lines at any boundary (history/screen split, evicted top of history, reflow across wrap) | `WRAPLINE` links continuation rows across history and screen; eviction can drop the head of a wrapped line. | `into_terminal_lines` joins `WRAPLINE` rows across the history/screen boundary; `dropped_prefix_rows` and `dropping_partial_into_screen` drop partially evicted wrapped tails across scrolls and `PulledToScreen` transitions. Stable. |
 #[derive(Clone, Debug, Default)]
 pub struct ConversationScrollTracker {
     initialized: bool,
+    in_alt_screen: bool,
     base_logical_line_no: u64,
     min_valid_base: u64,
     max_logical_line_no: u64,
@@ -98,14 +126,26 @@ impl ConversationScrollTracker {
         self.row_anchor
     }
 
+    pub(super) const fn was_in_alt_screen(&self) -> bool {
+        self.in_alt_screen
+    }
+
+    pub(super) fn cached_history_len(&self) -> usize {
+        self.cached_history.len()
+    }
+
     /// Apply a [`RawGridCopy`] captured under the terminal lock and build the
     /// final [`GridSnapshot`] completely outside the lock.
     pub(super) fn finish_snapshot(&mut self, raw: RawGridCopy) -> GridSnapshot {
         self.last_lock_rows_read = raw.rows_read;
 
         match raw.mode {
-            CopyMode::AlternateScreen => GridSnapshot::alternate_screen(),
+            CopyMode::AlternateScreen => {
+                self.in_alt_screen = true;
+                GridSnapshot::alternate_screen()
+            }
             CopyMode::Empty => {
+                self.in_alt_screen = false;
                 if !self.initialized {
                     self.initialized = true;
                     self.prev_rows = raw.rows;
@@ -115,6 +155,7 @@ impl ConversationScrollTracker {
                 GridSnapshot::empty(self.base_logical_line_no)
             }
             CopyMode::PulledToScreen { pulled } => {
+                self.in_alt_screen = false;
                 for _ in 0..pulled {
                     if self.cached_history.pop_back().is_none() {
                         break;
@@ -130,7 +171,8 @@ impl ConversationScrollTracker {
                 let screen_rows = raw.screen_rows_rev.into_rows_chronological();
                 self.build_snapshot_and_refresh_anchors(screen_rows, true)
             }
-            CopyMode::Scrolled { step } => {
+            CopyMode::Scrolled => {
+                self.in_alt_screen = false;
                 let new_hist = raw.hist_rows_rev.into_arc_rows_chronological();
                 for row in new_hist {
                     let wrapped = row.wrapped;
@@ -151,15 +193,14 @@ impl ConversationScrollTracker {
                 self.prev_history_size = raw.hist;
                 self.row_anchor = raw.new_row_anchor;
                 let screen_rows = raw.screen_rows_rev.into_rows_chronological();
-                let need_anchors =
-                    step > 0 || excess > 0 || self.oldest_anchor.is_none() || self.newest_window_anchor.is_none();
-                self.build_snapshot_and_refresh_anchors(screen_rows, need_anchors)
+                self.build_snapshot_and_refresh_anchors(screen_rows, true)
             }
             CopyMode::FullWindow {
                 reason,
                 reached_grid_top,
                 leading_partial,
             } => {
+                self.in_alt_screen = false;
                 let new_hist = raw.hist_rows_rev.into_arc_rows_chronological();
                 let screen_rows = raw.screen_rows_rev.into_rows_chronological();
                 let (dropped, into_screen) = if leading_partial {
@@ -186,14 +227,8 @@ impl ConversationScrollTracker {
                     FullWindowReason::HistoryClearedOrReset | FullWindowReason::BurstEvicted => {
                         self.advance_monotonic_state(dropped, into_screen, new_hist);
                     }
-                    FullWindowReason::ColumnResize => {
-                        self.reanchor_after_column_resize(
-                            new_hist,
-                            &screen_rows,
-                            reached_grid_top,
-                            dropped,
-                            into_screen,
-                        );
+                    FullWindowReason::Reanchor => {
+                        self.reanchor_from_anchors(new_hist, &screen_rows, reached_grid_top, dropped, into_screen);
                     }
                 }
 
@@ -245,7 +280,7 @@ impl ConversationScrollTracker {
         }
     }
 
-    fn reanchor_after_column_resize(
+    fn reanchor_from_anchors(
         &mut self,
         new_hist: Vec<Arc<CachedRow>>,
         screen_rows: &[CachedRow],
