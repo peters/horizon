@@ -2,6 +2,7 @@ mod clipboard_paste;
 mod ime;
 mod input;
 mod layout;
+mod open_target;
 mod render;
 mod resize_budget;
 mod scrollbar;
@@ -18,6 +19,9 @@ use self::layout::{
     GridMetrics, mirror_body_size, quantize_mirror_font_size, scaled_grid_metrics, terminal_interaction,
     terminal_layout,
 };
+#[cfg(test)]
+pub(crate) use self::open_target::put_home_file_click_for_test;
+pub(crate) use self::open_target::{is_file_url, take_home_file_click};
 pub(crate) use self::render::TerminalGridCache;
 use self::render::{render_cursor, render_grid};
 use self::resize_budget::resize_within_frame_budget;

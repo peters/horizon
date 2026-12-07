@@ -1,10 +1,11 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    MAX_PANEL_FILE_BYTES, PanelFileChunk, PanelFileChunkAck, PanelFileOutcome, PanelFileRequest,
+    MAX_PANEL_FILE_BYTES, PANEL_FILE_MEDIA_GIF, PANEL_FILE_MEDIA_JPEG, PANEL_FILE_MEDIA_PDF, PANEL_FILE_MEDIA_PNG,
+    PANEL_FILE_MEDIA_WEBP, PanelFileChunk, PanelFileChunkAck, PanelFileOutcome, PanelFileRequest,
     detect_allowed_panel_file_media_type, is_allowed_panel_file_media_type,
 };
 use thiserror::Error;
@@ -19,6 +20,22 @@ pub struct FetchedPanelFile {
     pub path: String,
     pub media_type: String,
     pub bytes: Vec<u8>,
+}
+
+impl FetchedPanelFile {
+    /// The file name suffix of the type, with the dot. The subscriber compared the type with the first bytes of the
+    /// file, so the suffix agrees with the content.
+    #[must_use]
+    pub fn suffix(&self) -> Option<&'static str> {
+        match self.media_type.as_str() {
+            PANEL_FILE_MEDIA_PNG => Some(".png"),
+            PANEL_FILE_MEDIA_JPEG => Some(".jpg"),
+            PANEL_FILE_MEDIA_GIF => Some(".gif"),
+            PANEL_FILE_MEDIA_WEBP => Some(".webp"),
+            PANEL_FILE_MEDIA_PDF => Some(".pdf"),
+            _ => None,
+        }
+    }
 }
 
 /// Typed failure returned when a panel file fetch cannot start or complete.
@@ -53,12 +70,29 @@ pub struct PanelFileFetchHandle {
     request_id: u64,
     rx: Receiver<Result<FetchedPanelFile, PanelFileFetchError>>,
     cancelled: Arc<AtomicBool>,
+    progress: Arc<FetchProgress>,
+}
+
+/// The bytes that the subscriber received, and the size that the home declared.
+#[derive(Default)]
+struct FetchProgress {
+    received: AtomicU64,
+    total: AtomicU64,
 }
 
 impl PanelFileFetchHandle {
     #[must_use]
     pub const fn request_id(&self) -> u64 {
         self.request_id
+    }
+
+    /// The bytes received, and the size of the file. The size is 0 until the first chunk arrives.
+    #[must_use]
+    pub fn progress(&self) -> (u64, u64) {
+        (
+            self.progress.received.load(Ordering::Acquire),
+            self.progress.total.load(Ordering::Acquire),
+        )
     }
 
     /// Non-blocking poll for UI callers; returns `None` while the transfer is still running.
@@ -102,6 +136,7 @@ struct ActiveClientFetch {
     last_activity: Instant,
     timeout: Duration,
     cancelled: Arc<AtomicBool>,
+    progress: Arc<FetchProgress>,
     tx: SyncSender<Result<FetchedPanelFile, PanelFileFetchError>>,
 }
 
@@ -131,6 +166,7 @@ impl SubscriberFileFetchState {
         let request_id = self.next_request_id;
         let (tx, rx) = mpsc::sync_channel(1);
         let cancelled = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(FetchProgress::default());
         let req = PanelFileRequest {
             node_id: node_id.to_string(),
             panel_id: panel_id.to_string(),
@@ -149,6 +185,7 @@ impl SubscriberFileFetchState {
             last_activity: Instant::now(),
             timeout,
             cancelled: Arc::clone(&cancelled),
+            progress: Arc::clone(&progress),
             tx,
         };
         self.queued = Some((req, active));
@@ -156,6 +193,7 @@ impl SubscriberFileFetchState {
             request_id,
             rx,
             cancelled,
+            progress,
         })
     }
 
@@ -209,6 +247,11 @@ impl SubscriberFileFetchState {
             active.bytes.reserve(cap.min(max_cap));
         }
         active.bytes.extend_from_slice(&chunk.data);
+        active.progress.total.store(chunk.total_size, Ordering::Release);
+        active
+            .progress
+            .received
+            .store(active.bytes.len() as u64, Ordering::Release);
         active.expected_seq = active.expected_seq.saturating_add(1);
         active.last_activity = Instant::now();
 
@@ -289,5 +332,46 @@ const fn map_outcome_error(outcome: PanelFileOutcome) -> PanelFileFetchError {
         PanelFileOutcome::Unavailable => PanelFileFetchError::Unavailable,
         PanelFileOutcome::RateLimited => PanelFileFetchError::RateLimited,
         PanelFileOutcome::TimedOut => PanelFileFetchError::TimedOut,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_fetch_handle_reports_the_received_bytes_and_the_file_size() {
+        let mut state = SubscriberFileFetchState::default();
+        let handle = state
+            .start_request("n", "p", "/home/u/a.png", Duration::from_secs(5))
+            .expect("request");
+        let request_id = state.take_outbound_request().expect("outbound").request_id;
+        assert_eq!(handle.progress(), (0, 0));
+
+        let chunk = |seq, data: Vec<u8>, last| PanelFileChunk {
+            node_id: "n".into(),
+            panel_id: "p".into(),
+            request_id,
+            seq,
+            data,
+            last,
+            total_size: 24,
+            media_type: PANEL_FILE_MEDIA_PNG.into(),
+            outcome: PanelFileOutcome::Ok as i32,
+            detail: String::new(),
+        };
+        let mut first = b"\x89PNG\r\n\x1a\n".to_vec();
+        first.resize(16, 0);
+        assert!(state.on_chunk(&chunk(0, first, false)).is_some());
+        assert_eq!(handle.progress(), (16, 24));
+        assert!(state.on_chunk(&chunk(1, vec![0; 8], true)).is_none());
+        assert_eq!(handle.progress(), (24, 24));
+        let file = handle.try_recv().and_then(Result::ok).expect("file");
+        assert_eq!((file.bytes.len(), file.suffix()), (24, Some(".png")));
+        let unknown = FetchedPanelFile {
+            media_type: "text/html".into(),
+            ..file
+        };
+        assert_eq!(unknown.suffix(), None);
     }
 }

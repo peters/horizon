@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/terminal_widget/open_target.rs"
 ---
 
 # Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
@@ -31,6 +31,7 @@ controller (`crates/horizon-ui/src/app/sync.rs`,
 `crates/horizon-ui/src/app/sync/away_ctrl.rs`,
 `crates/horizon-ui/src/app/sync/board_mode.rs`,
 `crates/horizon-ui/src/app/sync/catalog.rs`,
+`crates/horizon-ui/src/app/sync/file_open.rs`,
 `crates/horizon-ui/src/app/sync/file_upload.rs`,
 `crates/horizon-ui/src/app/sync/home_ctrl.rs`,
 `crates/horizon-ui/src/app/sync/home_ctrl/state.rs`,
@@ -206,6 +207,25 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   variant, replies with `PanelFileChunkAck` for 1-in-flight pacing, drops
   buffers when the handle drops or the socket disconnects, and writes zero file
   bytes to `SyncSubscriberCache`.
+- **A click on a file path in a mirrored panel opens only a checked image or PDF from the home, under a local name that the home does not select.**
+  The terminal widget (`crates/horizon-ui/src/terminal_widget/open_target.rs`)
+  gives a Ctrl+click or Cmd+click on a path or a `file://` link in a mirror
+  terminal to the UI job (`crates/horizon-ui/src/app/sync/file_open.rs`) and
+  starts no local program with that text. A `file://` link ends there with a
+  notice. For a path, the job calls `request_panel_file` with the text that
+  the panel shows; one fetch runs at a time. The file is untrusted. The
+  subscriber accepts only an allowed type whose signature agrees with the
+  first bytes, and at most `MAX_PANEL_FILE_BYTES` (`20 MiB`). The worker
+  thread `sync-file-open` writes the bytes to a new file in a private
+  temporary folder (folder mode `0700`, file mode `0600`). The file name
+  has only ASCII letters, digits, `-` and `_` from the name on the home (at
+  most 40 characters), a random part, and the suffix from
+  `FetchedPanelFile::suffix`, which comes from the checked type and not from
+  the name on the home. The job then starts the opener of the desktop
+  (`xdg-open` or `open`) with that absolute local path as one argument. The
+  folder holds the 16 newest files and Horizon removes it at exit. The frame
+  loop only polls the fetch handle and a channel. The name in a notice has no
+  control characters and at most 48 characters.
 - **A file drop on a mirrored panel sends the file, never a local path, and types only a checked path from the home.**
   `SyncSubscriber` declares `CAPABILITY_PANEL_FILE_TRANSFER_V1` in `Hello`
   and records it from `Welcome.capabilities`
@@ -607,6 +627,12 @@ redraws once a second only while a value is present.
   input that it cannot type into its own panel. The home rules for an upload
   (the setting, the panel folder, the limits) are in
   `docs/review/trust-boundaries/sync-publisher.md`.
+- **The program that opens a home file reads content that the home selects.**
+  The away device checks the type and the size of a fetched file, not its
+  content. A home or hub that sends a harmful image or PDF gives it to the
+  viewer of the away desktop after the person clicks a path in that home's
+  panel. The opener of the desktop selects the viewer. Each open needs one
+  click of the person, and the away device opens no file without it.
 - **An authenticated hub controls remote board and terminal content.**
   Within wire and SGR sanitization bounds, the subscriber renders the catalog,
   ownership link hints, and terminal lines published through the configured
