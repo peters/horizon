@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{EnvelopePayload, LineLogBatch, Ping, ScreenSnapshot};
 
-use super::super::frame_pacing::{MIN_READ_WAIT, publisher_read_poll};
+use super::super::frame_pacing::{publisher_read_poll, read_wait};
 use super::super::output_coalesce::CoalesceDecision;
 use super::super::ws_poll::WsPoll;
 use super::{PublisherRuntime, SessionCtx, Ws, now_ms, send_payload};
@@ -92,12 +92,10 @@ fn next_poll_timeout(
         || ctx.rt.device_exporter.has_active_watchers()
         || ctx.rt.folder_lists.has_in_flight()
     {
-        wait = wait.min(publisher_read_poll(ctx.cfg.poll_interval));
-    }
-    // A watched browser panel paces its frames on its own schedule (`frame_pacing`):
-    // wait no longer than the time to its next due frame.
-    if let Some(frame_wait) = ctx.rt.browser_exporter.next_frame_wait(now) {
-        wait = wait.min(frame_wait.max(MIN_READ_WAIT));
+        // A watched browser panel paces its frames on its own schedule (`frame_pacing`):
+        // wait no longer than the time to its next due frame.
+        let frame_wait = ctx.rt.browser_exporter.next_frame_wait(now);
+        wait = wait.min(read_wait(publisher_read_poll(ctx.cfg.poll_interval), frame_wait));
     }
     if !ctx.slot.board_action_results_lock().is_empty() {
         return Duration::ZERO;
