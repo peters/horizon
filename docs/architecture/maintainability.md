@@ -202,7 +202,13 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 - Large board test surfaces should live in `board/tests/` topic files so
   `board.rs` can stay focused on production orchestration.
 - `panel.rs` owns panel models and content access; explicit restart logic lives
-  in `panel/lifecycle.rs`. `panel/spawn.rs` keeps content selection and command
+  in `panel/lifecycle.rs`. `panel/conversation/` (`mod.rs`, `extract.rs`,
+  `grid_copy.rs`, `scroll_tracker.rs`, `anchors.rs`, `worker.rs`, and `tests/`)
+  owns `ConversationSource`,
+  `ConversationFallback`, `ConversationScrollTracker`, bounded cell snapshotting
+  reusing `terminal/ansi_export.rs` color and attribute mapping, and the single
+  `horizon-conversation` background worker with per-panel coalescing and
+  non-blocking drop. `panel/spawn.rs` keeps content selection and command
   resolution, while `panel/spawn/terminal.rs` owns terminal construction,
   transcript restoration and disconnected/failure snapshots. Remote client views
   retain an execution reference independently of visual workspace membership;

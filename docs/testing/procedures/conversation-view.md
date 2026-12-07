@@ -110,6 +110,24 @@ that names the design.
   the run passes. All 107 fixtures match their snapshots under
   `tests/fixtures/documents/`, and every property, limit, delta, and timing
   check passes for every reader family.
+- **CV-19** In the checkout, run
+  `cargo nextest run -p horizon-core -- panel::conversation`. Result:
+  the run passes. All 107 fixtures match through real 200 by 50 and 60 by 50
+  terminals, soft-wrapped rows join into logical lines with `base_line` and
+  block IDs stable across 5,000 lines, partial wrapped-line eviction, and the
+  full scroll-tracker transition table (row growth with less, equal, or more
+  history than the growth; row shrink with the cursor at the top, middle, or
+  bottom; column and simultaneous row-and-column resizes; history-limit
+  resizes; clear screen, clear scrollback, and reset; alternate-screen enter,
+  resize, and leave; empty terminals; and 200-step randomized resize/output
+  sequences verified against a full-grid model), the worker coalesces rapid
+  changes and never blocks the caller, every update at maximum 24,000 by 200
+  wrapped history reads at most `conversation_lock_row_budget(cols)` (capped by
+  `CONVERSATION_MAX_SNAPSHOT_ROWS` and `CONVERSATION_MAX_LOCK_CELLS`) rows
+  under the terminal lock, unmatched reflows outside the bound restart
+  monotonically with a valid document, and both the 2,000 by 200 steady-state
+  and 24,000 by 200 column-resize lock holds stay below 1 ms in a release
+  build.
 
 ### 6.3 Drawing
 

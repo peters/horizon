@@ -85,6 +85,13 @@ pub use local_store::{codex_home_dir, grok_home_dir, user_home_dir};
 pub use machines_file::{MachineFacts, RegisteredMachine};
 pub use notify::{Change, ChangeKind, Notice, NotificationSetting};
 pub use open_files::{OpenFileLimit, raise_limit};
+pub use panel::conversation::{
+    CONVERSATION_MAX_CELLS_PER_LINE, CONVERSATION_MAX_COMBINING_SCALARS, CONVERSATION_MAX_LINK_BYTES,
+    CONVERSATION_MAX_LINKS_PER_SNAPSHOT, CONVERSATION_MAX_LOCK_CELLS, CONVERSATION_MAX_SNAPSHOT_ROWS,
+    CONVERSATION_MIN_BUILD_INTERVAL, CONVERSATION_PARSE_WINDOW, CONVERSATION_WORKER_QUEUE_LIMIT, ConversationFallback,
+    ConversationScrollTracker, ConversationSource, ConversationWorker, GridSnapshot, RepaintHook, agent_kind_for_panel,
+    conversation_lock_row_budget, extract_grid_snapshot, extract_grid_snapshot_from_term, extract_terminal_lines,
+};
 pub use panel::{
     CloudWait, DEFAULT_PANEL_SIZE, NAMED_SECRETS_LATE_LINE, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId,
     PanelKind, PanelLayout, PanelOptions, PanelRestart, PanelResume, PanelStart, RestartRequest,

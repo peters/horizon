@@ -140,6 +140,7 @@ impl StaticPanelSeed {
             ssh_exit_recorded: false,
             ssh_end: None,
             starting: false,
+            conversation: super::conversation::ConversationSource::new(self.id, kind),
         }
     }
 }
