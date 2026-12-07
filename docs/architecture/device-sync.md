@@ -65,6 +65,22 @@ when the cursor is hidden, or when scrolled back. Visible predictions paint in
 the normal foreground with a theme accent underline and move the drawn cursor
 after the last prediction.
 
+The session file of an away desktop keeps the view of each board apart: the
+local board, and the board of each home by its node ID (`board_views`). A view
+is the pan and the zoom, the frames of the workspaces at that time, and the
+workspace nearest the centre. A mirror workspace is not in the session file,
+and its position comes from the home, so a raw pan offset can point at an
+empty area on the next start. The first board of a home in a run thus opens
+relative to the saved workspace, found by its home ID or by its name, with the
+fallbacks of `horizon_core::plan_view_restore` (`SYNC-111`). That one-time
+restore replaces the view only when the board of the home replaces the board
+on screen; a later board summary does not move the view. There is one
+exception. When the board opens from the offline cache, the restore runs one
+more time on the first board that the home sends, because that board can be
+without the workspace of the saved view. It runs only if the person did not
+pan or zoom in between. No timer is necessary: a home that does not connect
+leaves the view on the board of the cache.
+
 ### 2. In-process hub on loopback and tailnet addresses only
 
 On a home, `SyncHomeService` (`crates/horizon-core/src/sync/home.rs`) runs

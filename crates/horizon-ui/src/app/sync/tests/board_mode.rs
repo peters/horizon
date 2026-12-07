@@ -218,3 +218,219 @@ fn creating_local_workspace_in_home_mode_switches_to_local_and_stays_visible() {
     assert_eq!(app.board_view_mode(), &BoardViewMode::Local);
     assert_eq!(app.board.active_workspace, Some(ws2));
 }
+
+fn two_workspace_home(rev: u64, ids: [&str; 2], beta: [f32; 2]) -> SyncBoardSummary {
+    SyncBoardSummary {
+        store_id: "s1".into(),
+        board_rev: rev,
+        nodes: vec![mk_node("rig-home", "Home Studio", true)],
+        workspaces: vec![
+            mk_ws("rig-home", ids[0], "Alpha", 0, [0.0, 0.0], 1),
+            mk_ws("rig-home", ids[1], "Beta", 1, beta, 2),
+        ],
+        panels: vec![
+            mk_panel(
+                ("rig-home", ids[0], "p-alpha"),
+                "alpha",
+                SyncPanelKind::Shell,
+                0,
+                ([20.0, 60.0], [520.0, 340.0]),
+            ),
+            mk_panel(
+                ("rig-home", ids[1], "p-beta"),
+                "beta",
+                SyncPanelKind::Shell,
+                0,
+                ([beta[0] + 20.0, beta[1] + 60.0], [520.0, 340.0]),
+            ),
+        ],
+        machines: Vec::new(),
+        agent_models: Vec::new(),
+    }
+}
+
+fn show_home_board(app: &mut HorizonApp, ctx: &Context, sum: &SyncBoardSummary) {
+    let wake = app.output_wake.clone();
+    let _ = app.sync.reconcile(&app.template_config, sum, &mut app.board, &wake);
+    app.sync.cached_summary = Some(sum.clone());
+    app.sync_board_mode_after_reconcile(ctx, "dev-away", sum);
+}
+
+#[test]
+fn home_board_opens_on_the_saved_view_after_a_restart() {
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    attach_stub_subscriber(&mut app, &tmp, "view-run-1");
+    show_home_board(
+        &mut app,
+        &ctx,
+        &two_workspace_home(1, ["w-alpha", "w-beta"], [6000.0, 2000.0]),
+    );
+    assert_eq!(app.board_view_mode(), &BoardViewMode::RemoteNode("rig-home".into()));
+    let local_view = app.sync.board_mode.local_view.expect("local view").camera;
+
+    // The person pans to the second workspace, far from the first one.
+    let canvas_rect = app.canvas_rect(&ctx);
+    assert!(canvas_rect.is_positive());
+    let center = canvas_rect.center();
+    app.canvas_view.align_canvas_point_to_screen(
+        [canvas_rect.min.x, canvas_rect.min.y],
+        [6300.0, 2200.0],
+        [center.x, center.y],
+    );
+    let beta_panel = app.sync.panels[&("rig-home".to_string(), "p-beta".to_string())].0;
+    app.board.focus(beta_panel);
+    app.note_canvas_viewport(&ctx);
+    let views = app.board_views_for_save();
+    let home = views.home("rig-home").expect("home view");
+    assert_eq!(home.anchor.as_deref(), Some("w-beta"));
+    assert_eq!(home.focused_panel.as_deref(), Some("p-beta"));
+    assert_eq!(
+        app.local_canvas_view_for_save(&views),
+        local_view,
+        "the raw view of the session stays the view of the local board"
+    );
+
+    // The next run: the home restarted, so its workspaces have new ids, and it moved the second one.
+    let (tmp, mut app) = test_app();
+    app.arm_view_restore(&RuntimeState {
+        board_views: views,
+        ..RuntimeState::default()
+    });
+    attach_stub_subscriber(&mut app, &tmp, "view-run-2");
+    let moved = two_workspace_home(1, ["w-alpha-2", "w-beta-2"], [9000.0, 500.0]);
+    show_home_board(&mut app, &ctx, &moved);
+
+    let shown = app.screen_to_canvas(canvas_rect, center);
+    assert!(
+        (shown - egui::pos2(9300.0, 700.0)).length() < 0.5,
+        "the view follows the workspace: {shown:?}"
+    );
+    let beta_ws = app.sync.ws_map[&("rig-home".to_string(), "w-beta-2".to_string())];
+    assert_eq!(app.board.active_workspace, Some(beta_ws));
+    let beta_panel = app.sync.panels[&("rig-home".to_string(), "p-beta".to_string())].0;
+    assert_eq!(app.board.focused, Some(beta_panel));
+
+    // A later snapshot does not move a view that the person changed.
+    let panned = horizon_core::CanvasViewState::new([-120.0, 80.0], 0.75);
+    app.canvas_view = panned;
+    show_home_board(
+        &mut app,
+        &ctx,
+        &two_workspace_home(2, ["w-alpha-2", "w-beta-2"], [9000.0, 500.0]),
+    );
+    assert_eq!(app.canvas_view, panned);
+}
+
+#[test]
+fn home_board_without_the_saved_workspace_never_opens_on_an_empty_area() {
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    attach_stub_subscriber(&mut app, &tmp, "gone-run-1");
+    show_home_board(
+        &mut app,
+        &ctx,
+        &two_workspace_home(1, ["w-alpha", "w-beta"], [6000.0, 2000.0]),
+    );
+    let canvas_rect = app.canvas_rect(&ctx);
+    let center = canvas_rect.center();
+    app.canvas_view.align_canvas_point_to_screen(
+        [canvas_rect.min.x, canvas_rect.min.y],
+        [6300.0, 2200.0],
+        [center.x, center.y],
+    );
+    app.note_canvas_viewport(&ctx);
+    let views = app.board_views_for_save();
+
+    let (tmp, mut app) = test_app();
+    app.arm_view_restore(&RuntimeState {
+        board_views: views,
+        ..RuntimeState::default()
+    });
+    attach_stub_subscriber(&mut app, &tmp, "gone-run-2");
+    let mut without_beta = two_workspace_home(1, ["w-alpha", "w-beta"], [6000.0, 2000.0]);
+    without_beta.workspaces.truncate(1);
+    without_beta.panels.truncate(1);
+    show_home_board(&mut app, &ctx, &without_beta);
+
+    let alpha_ws = app.sync.ws_map[&("rig-home".to_string(), "w-alpha".to_string())];
+    assert!(app.workspace_intersects_viewport(&ctx, alpha_ws));
+    let (pos, size) = app.workspace_focus_frame(alpha_ws).expect("frame");
+    let shown = app.screen_to_canvas(canvas_rect, center);
+    assert!(
+        (shown - (pos + size * 0.5)).length() < 0.5,
+        "the view fits the workspace that is left: {shown:?}"
+    );
+}
+
+/// A run that saved its view on the second workspace, and a next run that
+/// opened the board of the offline cache on that view.
+fn app_on_the_cached_home_board(ctx: &Context, name: &str) -> (tempfile::TempDir, HorizonApp) {
+    let (tmp, mut app) = test_app();
+    attach_stub_subscriber(&mut app, &tmp, &format!("{name}-1"));
+    let board = two_workspace_home(1, ["w-alpha", "w-beta"], [6000.0, 2000.0]);
+    show_home_board(&mut app, ctx, &board);
+    let canvas_rect = app.canvas_rect(ctx);
+    let center = canvas_rect.center();
+    app.canvas_view.align_canvas_point_to_screen(
+        [canvas_rect.min.x, canvas_rect.min.y],
+        [6300.0, 2200.0],
+        [center.x, center.y],
+    );
+    app.note_canvas_viewport(ctx);
+    let views = app.board_views_for_save();
+
+    let (tmp, mut app) = test_app();
+    app.arm_view_restore(&RuntimeState {
+        board_views: views,
+        ..RuntimeState::default()
+    });
+    attach_stub_subscriber(&mut app, &tmp, &format!("{name}-2"));
+    let mut cached = board;
+    cached.nodes[0].online = false;
+    show_home_board(&mut app, ctx, &cached);
+    let beta_ws = app.sync.ws_map[&("rig-home".to_string(), "w-beta".to_string())];
+    assert!(app.workspace_intersects_viewport(ctx, beta_ws));
+    (tmp, app)
+}
+
+fn home_without_beta(rev: u64) -> SyncBoardSummary {
+    let mut board = two_workspace_home(rev, ["w-alpha", "w-beta"], [6000.0, 2000.0]);
+    board.workspaces.truncate(1);
+    board.panels.truncate(1);
+    board
+}
+
+#[test]
+fn live_board_without_the_cached_workspace_moves_the_view_to_a_workspace() {
+    let ctx = Context::default();
+    let (_tmp, mut app) = app_on_the_cached_home_board(&ctx, "late");
+
+    // The home closed the second workspace while this device was off.
+    show_home_board(&mut app, &ctx, &home_without_beta(2));
+
+    let alpha_ws = app.sync.ws_map[&("rig-home".to_string(), "w-alpha".to_string())];
+    assert!(app.workspace_intersects_viewport(&ctx, alpha_ws));
+    assert_eq!(app.board.active_workspace, Some(alpha_ws));
+
+    // The restore is done: a later board keeps the view.
+    let settled = app.canvas_view;
+    show_home_board(
+        &mut app,
+        &ctx,
+        &two_workspace_home(3, ["w-alpha", "w-beta"], [900.0, 4000.0]),
+    );
+    assert_eq!(app.canvas_view, settled);
+}
+
+#[test]
+fn a_pan_on_the_cached_board_keeps_the_view_when_the_live_board_comes() {
+    let ctx = Context::default();
+    let (_tmp, mut app) = app_on_the_cached_home_board(&ctx, "pan");
+
+    let panned = horizon_core::CanvasViewState::new([-4000.0, -900.0], 0.8);
+    app.canvas_view = panned;
+    show_home_board(&mut app, &ctx, &home_without_beta(2));
+
+    assert_eq!(app.canvas_view, panned);
+}

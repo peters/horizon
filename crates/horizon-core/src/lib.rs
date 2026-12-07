@@ -46,6 +46,7 @@ pub mod thread_list;
 mod transcript;
 mod util;
 mod view;
+mod view_restore;
 mod window_close;
 pub mod window_wake;
 mod workspace;
@@ -128,6 +129,10 @@ pub use thread_list::{
 pub use transcript::PanelTranscript;
 pub use util::truncate_chars;
 pub use view::{CanvasViewState, DEFAULT_CANVAS_ZOOM, MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM, clamp_canvas_zoom};
+pub use view_restore::{
+    BoardViewsState, PendingViewRestore, SavedBoardView, SavedHomeBoardView, ViewRestore, ViewRestorePlan,
+    WorkspaceFrame, plan_view_restore,
+};
 pub use window_close::{RunningPrograms, WindowCloseSetting};
 pub use workspace::{WORKSPACE_COLORS, Workspace, WorkspaceId};
 pub use workspace_order::{

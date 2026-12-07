@@ -81,7 +81,7 @@ impl BoardModeState {
 }
 
 impl SyncController {
-    pub(super) fn workspace_owner(&self, ws_id: WorkspaceId) -> Option<(&str, &str)> {
+    pub(in crate::app) fn workspace_owner(&self, ws_id: WorkspaceId) -> Option<(&str, &str)> {
         self.ws_owners
             .get(&ws_id)
             .map(|(node_id, remote_ws_id)| (node_id.as_str(), remote_ws_id.as_str()))
@@ -89,6 +89,20 @@ impl SyncController {
 
     pub(in crate::app) fn is_local_board_mode(&self) -> bool {
         self.board_mode.is_local()
+    }
+
+    /// Whether the last board summary came from the home `node_id`, not from
+    /// the offline cache. A summary of a device that is not connected shows
+    /// each node offline.
+    pub(in crate::app) fn home_board_is_live(&self, node_id: &str) -> bool {
+        self.cached_summary
+            .as_ref()
+            .is_some_and(|summary| summary.nodes.iter().any(|node| node.node_id == node_id && node.online))
+    }
+
+    /// The node id of the home whose board the main window shows.
+    pub(in crate::app) fn shown_home_board(&self) -> Option<&str> {
+        self.board_mode.active_remote_node()
     }
 
     /// Returns `(node_id, display_name, online)` for synced remote nodes (excluding `local_nid`).
@@ -239,6 +253,7 @@ impl HorizonApp {
         self.dir_picker = None;
         self.pending_preset_pick = None;
         self.capture_current_board_mode_view();
+        self.remember_shown_board_view(ctx);
         let remote_target = match &next {
             BoardViewMode::Local => None,
             BoardViewMode::RemoteNode(node_id) => Some(node_id.clone()),
@@ -292,21 +307,37 @@ impl HorizonApp {
         } else if let Some(ws_id) = target_ws {
             let _ = self.align_initial_view_to_workspace(ctx, ws_id);
         }
+        // A home board that showed before the local board was ready left the local restore waiting.
+        self.apply_pending_local_view_restore(ctx, self.canvas_view);
     }
 
     fn restore_remote_board_view(&mut self, ctx: &Context, node_id: &str, restoring_camera: bool) {
         let snap = self.sync.board_mode.remote_views.get(node_id).cloned();
-        let target_ws = self.resolve_remote_workspace_target(node_id, snap.as_ref());
+        // A view that this run has for the home wins. Without one, the first
+        // board of the home in this run opens on the view of the session file.
+        let saved = (restoring_camera && snap.as_ref().and_then(|s| s.camera).is_none())
+            .then(|| self.take_saved_home_view(ctx, node_id, self.sync.home_board_is_live(node_id)))
+            .flatten();
+        let panel_of = |remote_pid: &str| {
+            self.sync
+                .panels
+                .get(&(node_id.to_string(), remote_pid.to_string()))
+                .map(|&(pid, _, _)| pid)
+                .filter(|pid| self.board.panel(*pid).is_some())
+        };
+        let saved_panel = saved
+            .as_ref()
+            .and_then(|s| s.focused_panel.as_deref())
+            .and_then(panel_of);
+        let target_ws = saved_panel
+            .and_then(|pid| self.board.panel_workspace_id(pid))
+            .or_else(|| saved.as_ref().and_then(|s| s.workspace))
+            .or_else(|| self.resolve_remote_workspace_target(node_id, snap.as_ref()));
         let target_panel = snap
             .as_ref()
             .and_then(|s| s.active_panel_id.as_deref())
-            .and_then(|remote_pid| {
-                self.sync
-                    .panels
-                    .get(&(node_id.to_string(), remote_pid.to_string()))
-                    .map(|&(pid, _, _)| pid)
-            })
-            .filter(|pid| self.board.panel(*pid).is_some())
+            .and_then(panel_of)
+            .or(saved_panel)
             .or_else(|| {
                 target_ws
                     .and_then(|ws_id| self.board.workspace(ws_id))
@@ -315,6 +346,10 @@ impl HorizonApp {
 
         self.board.active_workspace = target_ws;
         self.board.focused = target_panel;
+        if let Some(saved) = saved {
+            self.canvas_view = saved.view;
+            return;
+        }
         if restoring_camera && let Some(camera) = snap.as_ref().and_then(|s| s.camera) {
             self.canvas_view = camera;
         }
@@ -356,7 +391,7 @@ impl HorizonApp {
             .map(|ws| ws.id)
     }
 
-    pub(super) fn workspace_intersects_viewport(&self, ctx: &Context, workspace_id: WorkspaceId) -> bool {
+    pub(in crate::app) fn workspace_intersects_viewport(&self, ctx: &Context, workspace_id: WorkspaceId) -> bool {
         let canvas_rect = self.canvas_rect(ctx);
         if !canvas_rect.is_positive() || !canvas_rect.width().is_finite() || !canvas_rect.height().is_finite() {
             return true;
@@ -394,6 +429,9 @@ impl HorizonApp {
         let active_valid = self.board.active_workspace.is_some_and(|ws_id| {
             self.board.workspace(ws_id).is_some() && self.is_workspace_visible_in_board_mode(ws_id)
         });
+        if sum.nodes.iter().any(|node| node.node_id == node_id && node.online) {
+            self.settle_home_view_restore(ctx, &node_id);
+        }
         if needs_restore || !active_valid {
             self.sync.board_mode.pending_remote_restore = None;
             self.restore_remote_board_view(ctx, &node_id, false);

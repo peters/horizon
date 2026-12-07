@@ -550,6 +550,25 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   active connection and the store identity. It queues existing arrange and
   absolute move actions for the attached workspaces within the reliable
   input limit. Each device renders the resulting home summary.
+- **The saved view of a home board keeps bounded catalog values, and uses them only to select a view.**
+  The session file of an away desktop keeps, for each home, the pan and the
+  zoom of the main window, the ID, the name and the frame of each mirror
+  workspace, and the ID of the focused mirror panel
+  (`RuntimeState.board_views`, `crates/horizon-core/src/view_restore.rs`).
+  These values come from a validated board summary. One view keeps at most 256
+  workspace frames and the file keeps the views of at most 8 homes, the newest
+  first. On the next start, `plan_view_restore` compares the saved IDs and
+  names with the live board and does arithmetic on the frames: it ignores a
+  frame or a centre that is not finite, limits the zoom to the normal range,
+  and replaces a view that shows no workspace with a fit of a live workspace.
+  The restore runs one time for each home in a run, and one more time when
+  the first board came from the offline cache; a pan or a zoom of the person
+  in between cancels the second one, so a home cannot move the view again
+  with later summaries.
+  A saved value is never a path, a command or input for a panel, and a home
+  cannot select the view of another home or of the local board. Not
+  guaranteed: that a home which gives a workspace the name of another one
+  does not move the view to that workspace.
 - **The home sets the initial size of a new terminal.**
   `CreatePanel` uses the panel rectangle after the home applies its workspace
   layout. The home calculates the columns and rows before it starts the PTY.

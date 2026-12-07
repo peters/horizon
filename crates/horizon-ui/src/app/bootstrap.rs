@@ -223,7 +223,7 @@ impl HorizonApp {
             runtime_dirty_since: None,
             startup_workspace_organization_pending: false,
             startup_selection_restored: false,
-            initial_pan_done: false,
+            initial_pan_done: false, view_restore: super::view_restore::ViewRestoreState::default(),
             root_viewport_stabilizer: None,
             file_hover_positions: HashMap::new(),
             file_drop_highlight: None,

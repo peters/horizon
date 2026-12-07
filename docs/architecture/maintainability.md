@@ -501,7 +501,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `hub_url` is empty) and `horizon-sync-ctrl` background worker in `sync.rs`,
     Home-vs-Local `BoardViewMode` isolation, restart
     camera/workspace continuity, and dismissed-mirror reopen actions in
-    `sync/board_mode.rs`, local catalog planning and fingerprinting in
+    `sync/board_mode.rs` (the saved view of a board and its selection are in
+    `horizon-core` `view_restore.rs`; `app/view_restore.rs` collects the
+    workspace frames and applies the result), local catalog planning and fingerprinting in
     `sync/catalog.rs`, transient mirror workspace and panel reconciliation
     (including read-only `SyncPlaceholder` panels) in `sync/reconcile.rs`,
     mirrored agent attention state, sidebar Threads entries, titlebar/border
