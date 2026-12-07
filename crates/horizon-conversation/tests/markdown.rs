@@ -161,6 +161,213 @@ fn plain_runs_strategy() -> impl Strategy<Value = Vec<String>> {
     prop::collection::vec(piece, 1..6)
 }
 
+fn styled_text_strategy() -> impl Strategy<Value = String> {
+    prop_oneof![
+        Just("[E0001]".to_owned()),
+        Just("done.".to_owned()),
+        Just("warning".to_owned()),
+        Just("next".to_owned()),
+        Just("error:".to_owned()),
+        Just(" ".to_owned()),
+        Just("  ".to_owned()),
+        Just("\t".to_owned()),
+        Just("\u{00A0}".to_owned()),
+        Just("\u{3000}".to_owned()),
+        Just(".".to_owned()),
+        Just("!!!".to_owned()),
+        Just("*".to_owned()),
+        Just("**".to_owned()),
+        Just("***".to_owned()),
+        Just("_".to_owned()),
+        Just("__".to_owned()),
+        Just("~".to_owned()),
+        Just("~~".to_owned()),
+        Just("[]()".to_owned()),
+        Just("\\".to_owned()),
+        Just("|".to_owned()),
+        Just(" *a_b~c* ".to_owned()),
+        Just("日本語".to_owned()),
+        Just("「テスト」".to_owned()),
+        Just("🦀".to_owned()),
+        Just("🦀!".to_owned()),
+        Just("—".to_owned()),
+        Just("\n".to_owned()),
+        adversarial_line_strategy(),
+        any::<String>(),
+    ]
+}
+
+fn styled_inline_strategy() -> impl Strategy<Value = Inline> {
+    let style = (any::<bool>(), any::<bool>(), any::<bool>()).prop_map(|(bold, italic, strike)| {
+        let mut s = InlineStyle::NONE;
+        if bold {
+            s |= InlineStyle::BOLD;
+        }
+        if italic {
+            s |= InlineStyle::ITALIC;
+        }
+        if strike {
+            s |= InlineStyle::STRIKETHROUGH;
+        }
+        s
+    });
+    let link = prop_oneof![
+        4 => Just(None),
+        1 => Just(Some("https://example.com/a".to_owned())),
+        1 => Just(Some("https://example.com/b".to_owned())),
+    ];
+    (styled_text_strategy(), style, link).prop_map(|(text, style, link)| Inline { text, style, link })
+}
+
+fn styled_runs_strategy() -> impl Strategy<Value = Vec<Inline>> {
+    prop::collection::vec(styled_inline_strategy(), 1..9)
+}
+
+fn is_ascii_line_ws(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '\x0b' | '\x0c')
+}
+
+fn trim_expected_line(line: &mut Vec<Inline>) {
+    let mut start = 0;
+    while let Some(run) = line.get_mut(start) {
+        let trimmed = run.text.trim_start_matches(is_ascii_line_ws);
+        if trimmed.is_empty() {
+            start += 1;
+        } else {
+            if trimmed.len() != run.text.len() {
+                run.text = trimmed.to_owned();
+            }
+            break;
+        }
+    }
+    if start > 0 {
+        line.drain(..start);
+    }
+    while let Some(run) = line.last_mut() {
+        let trimmed = run.text.trim_end_matches(is_ascii_line_ws);
+        if trimmed.is_empty() {
+            line.pop();
+        } else {
+            if trimmed.len() != run.text.len() {
+                run.text.truncate(trimmed.len());
+            }
+            break;
+        }
+    }
+}
+
+fn merge_inlines(inlines: Vec<Inline>) -> Vec<Inline> {
+    let mut merged: Vec<Inline> = Vec::with_capacity(inlines.len());
+    for run in inlines {
+        if run.text.is_empty() {
+            continue;
+        }
+        if let Some(last) = merged.last_mut()
+            && last.style == run.style
+            && last.link == run.link
+        {
+            last.text.push_str(&run.text);
+        } else {
+            merged.push(run);
+        }
+    }
+    merged
+}
+
+fn normalize_single_line_untrimmed(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev_cr = false;
+    for ch in text.chars() {
+        if ch == '\n' {
+            if !prev_cr {
+                out.push(' ');
+            }
+            prev_cr = false;
+        } else if ch == '\r' {
+            out.push(' ');
+            prev_cr = true;
+        } else if ch == '\0' {
+            prev_cr = false;
+            out.push('\u{FFFD}');
+        } else {
+            prev_cr = false;
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn normalize_multi_line_untrimmed(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push('\n');
+            }
+            '\0' => out.push('\u{FFFD}'),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn expected_merged_single(runs: &[Inline]) -> Vec<Inline> {
+    let mut line: Vec<Inline> = runs
+        .iter()
+        .filter(|run| !run.text.is_empty())
+        .map(|run| Inline {
+            text: normalize_single_line_untrimmed(&run.text),
+            style: run.style,
+            link: run.link.clone(),
+        })
+        .collect();
+    trim_expected_line(&mut line);
+    merge_inlines(line)
+}
+
+fn expected_merged_multi(runs: &[Inline]) -> Vec<Inline> {
+    let mut lines: Vec<Vec<Inline>> = vec![Vec::new()];
+    for run in runs {
+        if run.text.is_empty() {
+            continue;
+        }
+        let normalized = normalize_multi_line_untrimmed(&run.text);
+        for (idx, part) in normalized.split('\n').enumerate() {
+            if idx > 0 {
+                lines.push(Vec::new());
+            }
+            if !part.is_empty()
+                && let Some(current) = lines.last_mut()
+            {
+                current.push(Inline {
+                    text: part.to_owned(),
+                    style: run.style,
+                    link: run.link.clone(),
+                });
+            }
+        }
+    }
+    for line in &mut lines {
+        trim_expected_line(line);
+    }
+    let Some(first) = lines.iter().position(|line| !line.is_empty()) else {
+        return Vec::new();
+    };
+    let last = lines.iter().rposition(|line| !line.is_empty()).unwrap_or(first);
+    let mut combined = Vec::new();
+    for (idx, line) in lines[first..=last].iter().enumerate() {
+        if idx > 0 {
+            combined.push(plain("\n"));
+        }
+        combined.extend(line.iter().cloned());
+    }
+    merge_inlines(combined)
+}
+
 fn allowed_asset_ref_strategy() -> impl Strategy<Value = String> {
     let ch = prop_oneof![
         Just(' '),
@@ -190,7 +397,7 @@ fn allowed_asset_ref_strategy() -> impl Strategy<Value = String> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config(ProptestConfig::default())]
 
     #[test]
     fn escape_preserves_random_unicode_as_plain_paragraphs(input in any::<String>()) {
@@ -297,6 +504,98 @@ proptest! {
                 head: vec![expected_single_inlines.clone()],
                 rows: vec![vec![expected_single_inlines]],
             }]
+        );
+        validate_nodes(table_nodes);
+    }
+
+    #[test]
+    fn write_helpers_round_trip_random_styled_inlines(
+        runs in styled_runs_strategy(),
+        level in 1u8..=6,
+    ) {
+        let expected_multi = expected_merged_multi(&runs);
+        let expected_multi_nodes = if expected_multi.is_empty() {
+            Vec::new()
+        } else {
+            vec![Node::Paragraph(expected_multi)]
+        };
+        let expected_single = expected_merged_single(&runs);
+
+        let para_md = write::paragraph(&runs);
+        let para_nodes = markdown::to_nodes(&para_md, &DocumentLimits);
+        prop_assert_eq!(&para_nodes, &expected_multi_nodes, "paragraph md: {:?}", para_md);
+        validate_nodes(para_nodes);
+
+        let heading_md = write::heading(level, &runs);
+        let heading_nodes = markdown::to_nodes(&heading_md, &DocumentLimits);
+        prop_assert_eq!(
+            &heading_nodes,
+            &vec![Node::Heading {
+                level,
+                text: expected_single.clone(),
+            }],
+            "heading md: {:?}",
+            heading_md
+        );
+        validate_nodes(heading_nodes);
+
+        let bullet_md = write::bullet_list(&[para_md.as_str()]);
+        let bullet_nodes = markdown::to_nodes(&bullet_md, &DocumentLimits);
+        prop_assert_eq!(
+            &bullet_nodes,
+            &vec![Node::List {
+                ordered: false,
+                start: 1,
+                items: vec![ListItem {
+                    task: None,
+                    nodes: expected_multi_nodes.clone(),
+                }],
+            }],
+            "bullet md: {:?}",
+            bullet_md
+        );
+        validate_nodes(bullet_nodes);
+
+        let ordered_md = write::ordered_list(3, &[para_md.as_str()]);
+        let ordered_nodes = markdown::to_nodes(&ordered_md, &DocumentLimits);
+        prop_assert_eq!(
+            &ordered_nodes,
+            &vec![Node::List {
+                ordered: true,
+                start: 3,
+                items: vec![ListItem {
+                    task: None,
+                    nodes: expected_multi_nodes.clone(),
+                }],
+            }],
+            "ordered md: {:?}",
+            ordered_md
+        );
+        validate_nodes(ordered_nodes);
+
+        let quote_md = write::quote(&para_md);
+        let quote_nodes = markdown::to_nodes(&quote_md, &DocumentLimits);
+        prop_assert_eq!(
+            &quote_nodes,
+            &vec![Node::Quote(expected_multi_nodes)],
+            "quote md: {:?}",
+            quote_md
+        );
+        validate_nodes(quote_nodes);
+
+        let table_md = write::table(
+            std::slice::from_ref(&runs),
+            &[vec![runs.clone()]],
+        );
+        let table_nodes = markdown::to_nodes(&table_md, &DocumentLimits);
+        prop_assert_eq!(
+            &table_nodes,
+            &vec![Node::Table {
+                head: vec![expected_single.clone()],
+                rows: vec![vec![expected_single]],
+            }],
+            "table md: {:?}",
+            table_md
         );
         validate_nodes(table_nodes);
     }
@@ -642,6 +941,107 @@ fn large_256kib_worst_cases_escape_and_parse_in_bounded_time() {
         assert!(elapsed.as_secs() < 5, "256 KiB case {name} took too long: {elapsed:?}");
         validate_nodes(nodes);
         let _ = normalized;
+    }
+}
+
+#[test]
+fn write_styled_runs_round_trip_edge_punctuation_and_neighbours() {
+    let cases: Vec<(&str, Vec<Inline>)> = vec![
+        (
+            "leading_punct_after_word",
+            vec![plain("warning"), styled("[E0001]", InlineStyle::BOLD)],
+        ),
+        (
+            "trailing_punct_before_word",
+            vec![styled("done.", InlineStyle::BOLD), plain("next")],
+        ),
+        (
+            "punctuation_only_between_words",
+            vec![
+                plain("a"),
+                styled("!!!", InlineStyle::BOLD),
+                plain("b"),
+                styled(":", InlineStyle::ITALIC),
+                plain("c"),
+                styled("~~", InlineStyle::STRIKETHROUGH),
+                plain("d"),
+            ],
+        ),
+        (
+            "whitespace_only_between_words",
+            vec![
+                plain("a"),
+                styled(" ", InlineStyle::BOLD),
+                plain("b"),
+                styled("\u{00A0}", InlineStyle::ITALIC | InlineStyle::STRIKETHROUGH),
+                plain("c"),
+            ],
+        ),
+        (
+            "adjacent_styled_runs",
+            vec![
+                styled("bold", InlineStyle::BOLD),
+                styled("italic", InlineStyle::ITALIC),
+                styled("both", InlineStyle::BOLD | InlineStyle::ITALIC),
+                styled("strike", InlineStyle::STRIKETHROUGH),
+                styled(
+                    "all",
+                    InlineStyle::BOLD | InlineStyle::ITALIC | InlineStyle::STRIKETHROUGH,
+                ),
+            ],
+        ),
+        (
+            "underscores_and_asterisks_inside_run",
+            vec![
+                plain("x"),
+                styled("*a_b*", InlineStyle::BOLD),
+                styled("_c*d_", InlineStyle::ITALIC),
+                plain("y"),
+            ],
+        ),
+        (
+            "cjk_and_emoji_neighbours",
+            vec![
+                plain("日本語"),
+                styled("「テスト」", InlineStyle::BOLD),
+                plain("🦀"),
+                styled("🦀!", InlineStyle::BOLD | InlineStyle::STRIKETHROUGH),
+                plain("終"),
+            ],
+        ),
+        (
+            "styled_inside_links",
+            vec![
+                plain("see"),
+                linked("[E0001]", InlineStyle::BOLD, "https://example.com/err"),
+                linked(" ", InlineStyle::ITALIC, "https://example.com/sp"),
+                linked(
+                    "done.",
+                    InlineStyle::BOLD | InlineStyle::STRIKETHROUGH,
+                    "https://example.com/done",
+                ),
+                plain("next"),
+            ],
+        ),
+        (
+            "adjacent_code_runs",
+            vec![
+                styled("a", InlineStyle::CODE),
+                styled("b", InlineStyle::CODE | InlineStyle::BOLD),
+                linked("c", InlineStyle::CODE, "https://example.com/c"),
+            ],
+        ),
+    ];
+
+    for (name, runs) in cases {
+        let md = write::paragraph(&runs);
+        let nodes = markdown::to_nodes(&md, &DocumentLimits);
+        assert_eq!(
+            nodes,
+            vec![Node::Paragraph(runs.clone())],
+            "case {name} failed (md: {md:?})"
+        );
+        validate_nodes(nodes);
     }
 }
 

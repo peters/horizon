@@ -221,10 +221,9 @@ fn format_inlines(runs: &[Inline], single_line: bool, in_table: bool) -> String 
             }
         }
         trim_line_runs(&mut line_runs);
+        coalesce_line_runs(&mut line_runs);
         let mut out = String::new();
-        for run in &line_runs {
-            format_inline_on_line(&mut out, run, true, in_table);
-        }
+        format_line_runs(&mut out, &line_runs, true, in_table);
         return out;
     }
 
@@ -258,6 +257,7 @@ fn format_inlines(runs: &[Inline], single_line: bool, in_table: bool) -> String 
 
     for line in &mut lines {
         trim_line_runs(line);
+        coalesce_line_runs(line);
     }
 
     let Some(first) = lines.iter().position(|line| !line.is_empty()) else {
@@ -270,9 +270,7 @@ fn format_inlines(runs: &[Inline], single_line: bool, in_table: bool) -> String 
         if idx > 0 {
             out.push_str("\\\n");
         }
-        for run in line_runs {
-            format_inline_on_line(&mut out, run, false, in_table);
-        }
+        format_line_runs(&mut out, line_runs, false, in_table);
     }
     out
 }
@@ -336,69 +334,143 @@ fn normalize_single_line_text(text: &str) -> String {
     out
 }
 
-fn format_inline_on_line(out: &mut String, run: &Inline, single_line: bool, in_table: bool) {
-    if run.text.is_empty() {
+/// Empty inline link used as an inert `CommonMark` delimiter boundary.
+///
+/// Its outer characters (`[` and `)`) are ASCII punctuation, which satisfies
+/// `CommonMark`/GFM left- and right-flanking rules and separates adjacent
+/// delimiter runs without producing any text or link in [`crate::markdown::to_nodes`].
+const INERT_BOUNDARY: &str = "[]()";
+
+fn coalesce_line_runs(line: &mut Vec<Inline>) {
+    if line.len() < 2 {
         return;
     }
+    let mut write_idx = 0;
+    for read_idx in 1..line.len() {
+        if line[write_idx].style == line[read_idx].style && line[write_idx].link == line[read_idx].link {
+            let extra = std::mem::take(&mut line[read_idx].text);
+            line[write_idx].text.push_str(&extra);
+        } else {
+            write_idx += 1;
+            if write_idx != read_idx {
+                line.swap(write_idx, read_idx);
+            }
+        }
+    }
+    line.truncate(write_idx + 1);
+}
 
+fn format_line_runs(out: &mut String, line_runs: &[Inline], single_line: bool, in_table: bool) {
+    for (idx, run) in line_runs.iter().enumerate() {
+        if run.text.is_empty() {
+            continue;
+        }
+        let next = line_runs.get(idx + 1);
+        format_inline_on_line(out, run, next, single_line, in_table);
+    }
+}
+
+fn format_inline_on_line(out: &mut String, run: &Inline, next: Option<&Inline>, single_line: bool, in_table: bool) {
     let style = run.style;
-    let has_emphasis = style.is_bold() || style.is_italic() || style.is_strikethrough();
+    let has_emphasis = has_emphasis_style(style);
+    let is_code = style.is_code();
+    let has_link = run.link.is_some();
+    let is_plain_inner = !is_code && !has_link;
 
-    // CommonMark emphasis delimiters cannot be flanked by whitespace. Move
-    // leading and trailing spaces outside emphasis markers so styled text
-    // always parses with the intended style.
-    let (lead_ws, core, trail_ws) = if has_emphasis && !style.is_code() {
-        split_edge_spaces(&run.text)
-    } else {
-        ("", run.text.as_str(), "")
-    };
+    let first_ch = run.text.chars().next();
+    let last_ch = run.text.chars().next_back();
+    let inner_starts_with_ws = is_plain_inner && first_ch.is_some_and(char::is_whitespace);
+    let inner_ends_with_ws = is_plain_inner && last_ch.is_some_and(char::is_whitespace);
+    let has_nested_delims = style.is_strikethrough() && (style.is_bold() || style.is_italic());
+    let delim_followed_by_alnum =
+        is_plain_inner && !has_nested_delims && first_ch.is_some_and(|ch| ch.is_ascii_alphanumeric());
+    let delim_preceded_by_alnum =
+        is_plain_inner && !has_nested_delims && last_ch.is_some_and(|ch| ch.is_ascii_alphanumeric());
 
-    if core.is_empty() && has_emphasis && !style.is_code() {
-        push_escaped_inline(out, &run.text);
-        return;
+    let prev_ch = out.chars().next_back();
+    if has_emphasis {
+        if let Some(prev) = prev_ch
+            && (matches!(prev, '*' | '~') || (!delim_followed_by_alnum && !is_safe_flank_neighbor(prev)))
+        {
+            out.push_str(INERT_BOUNDARY);
+        }
+    } else if is_code && !has_link && prev_ch == Some('`') {
+        out.push_str(INERT_BOUNDARY);
     }
 
-    let mut inner = String::new();
-    if style.is_code() {
-        push_code_span(&mut inner, &run.text, single_line, in_table);
-    } else {
-        push_escaped_inline(&mut inner, core);
-    }
-
-    let mut styled = String::new();
     if style.is_strikethrough() {
-        styled.push_str("~~");
+        out.push_str("~~");
     }
     if style.is_bold() {
-        styled.push_str("**");
+        out.push_str("**");
     }
     if style.is_italic() {
-        styled.push('*');
+        out.push('*');
     }
-    styled.push_str(&inner);
-    if style.is_italic() {
-        styled.push('*');
-    }
-    if style.is_bold() {
-        styled.push_str("**");
-    }
-    if style.is_strikethrough() {
-        styled.push_str("~~");
+    if has_emphasis && inner_starts_with_ws {
+        out.push_str(INERT_BOUNDARY);
     }
 
     if let Some(link) = &run.link {
-        out.push_str(lead_ws);
         out.push('[');
-        out.push_str(&styled);
+        if is_code {
+            push_code_span(out, &run.text, single_line, in_table);
+        } else {
+            push_escaped_inline(out, &run.text);
+        }
         out.push_str("](");
         push_link_destination(out, link);
         out.push(')');
-        out.push_str(trail_ws);
+    } else if is_code {
+        push_code_span(out, &run.text, single_line, in_table);
     } else {
-        out.push_str(lead_ws);
-        out.push_str(&styled);
-        out.push_str(trail_ws);
+        push_escaped_inline(out, &run.text);
     }
+
+    if has_emphasis && inner_ends_with_ws {
+        out.push_str(INERT_BOUNDARY);
+    }
+    if style.is_italic() {
+        out.push('*');
+    }
+    if style.is_bold() {
+        out.push_str("**");
+    }
+    if style.is_strikethrough() {
+        out.push_str("~~");
+    }
+
+    if has_emphasis
+        && let Some(next_run) = next
+        && needs_right_boundary(next_run, delim_preceded_by_alnum)
+    {
+        out.push_str(INERT_BOUNDARY);
+    }
+}
+
+fn has_emphasis_style(style: crate::model::InlineStyle) -> bool {
+    style.is_bold() || style.is_italic() || style.is_strikethrough()
+}
+
+fn is_safe_flank_neighbor(ch: char) -> bool {
+    matches!(ch, ' ' | '\t') || (ch.is_ascii_punctuation() && !matches!(ch, '*' | '~'))
+}
+
+fn needs_right_boundary(next: &Inline, delim_preceded_by_alnum: bool) -> bool {
+    if has_emphasis_style(next.style) {
+        return true;
+    }
+    if next.link.is_some() || next.style.is_code() {
+        return false;
+    }
+    !delim_preceded_by_alnum && !next_plain_starts_safe(&next.text)
+}
+
+fn next_plain_starts_safe(text: &str) -> bool {
+    let Some(ch) = text.chars().next() else {
+        return true;
+    };
+    matches!(ch, ' ' | '\t') || ch.is_ascii_punctuation()
 }
 
 fn push_single_line_escaped(out: &mut String, text: &str) {
@@ -484,14 +556,6 @@ fn push_link_destination(out: &mut String, dest: &str) {
         }
     }
     out.push('>');
-}
-
-fn split_edge_spaces(text: &str) -> (&str, &str, &str) {
-    let trimmed_start = text.trim_start_matches([' ', '\t']);
-    let lead_len = text.len() - trimmed_start.len();
-    let trimmed = trimmed_start.trim_end_matches([' ', '\t']);
-    let core_end = lead_len + trimmed.len();
-    (&text[..lead_len], &text[lead_len..core_end], &text[core_end..])
 }
 
 fn longest_backtick_run(text: &str) -> usize {
