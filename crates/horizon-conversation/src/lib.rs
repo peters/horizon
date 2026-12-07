@@ -6,6 +6,8 @@
 //! remote sync layers can share one data model.
 
 pub mod diff;
+pub mod highlight;
+pub mod markdown;
 pub mod model;
 
 pub use diff::{BlockDelta, changed_blocks};

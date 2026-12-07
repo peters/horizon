@@ -44,9 +44,9 @@ update its status here.
 | CONV-07 | For each recorded terminal file, the reader gives the expected blocks: kinds, order, IDs and text. | `cargo nextest run -p horizon-conversation` | Not built |
 | CONV-08 | The reader finds the messages of the person, the text of the agent, the tool calls and the status line for each of the seven agent kinds with a real agent. | `CV-10` | Not built |
 | CONV-09 | A block above the first changed line keeps its ID and its content after a new reader pass. | unit tests, `CV-11` | Not built |
-| CONV-10 | Plain text from the terminal keeps each character through the Markdown step, also `*`, `_`, `\|`, `` ` ``, `#`, `<` and `[`. | property test | Not built |
+| CONV-10 | Plain text from the terminal keeps each character through the Markdown step, also `*`, `_`, `\|`, `` ` ``, `#`, `<` and `[`. | `escape_preserves_random_unicode_as_plain_paragraphs`, `escape_neutralizes_markdown_line_starts_and_punctuation` | Pass |
 | CONV-11 | A table, a code block, a list, a task list, a quote and a heading from each agent kind become the matching block. | fixture tests, `CV-12` | Not built |
-| CONV-12 | Input above a limit (lines, blocks, text length, table size, nesting depth) is cut. The reader does not stop and does not use more memory than the limit permits. | limit tests | Not built |
+| CONV-12 | Input above a limit (lines, blocks, text length, table size, nesting depth) is cut. The reader does not stop and does not use more memory than the limit permits. | `trust_table_of_500_columns_is_bounded`, `trust_nesting_depth_200_is_flattened_without_panic`, `trust_one_mib_paragraph_is_cut_to_text_limit`, `trust_unclosed_fence_is_bounded_and_no_panic` (Markdown step) | Pass |
 | CONV-13 | One reader pass of 2,000 lines takes less than 5 ms on the CI machine. | bench test | Not built |
 
 ### Drawing

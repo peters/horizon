@@ -12,5 +12,9 @@ description = "Typed conversation block model and delta helpers for agent panels
 workspace = true
 
 [dependencies]
+pulldown-cmark.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
