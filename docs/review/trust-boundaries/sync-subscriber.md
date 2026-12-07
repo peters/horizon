@@ -275,7 +275,9 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   reads only a regular file of at most `MAX_PANEL_FILE_BYTES` (`20 MiB`) with
   an allowed signature, on the worker thread `sync-file-upload-read`.
   `SubscriberFileUploadState` sends one chunk of at most `256 KiB` for each
-  `PanelFileUploadReply`, and ends the upload on a reply with a wrong
+  `PanelFileUploadReply` (or up to `PANEL_FILE_UPLOAD_WINDOW` = `8` chunks in
+  flight in strict sequence order when `Welcome.capabilities` includes
+  `panel-file-upload-window-v1`), and ends the upload on a reply with a wrong
   sequence, on a path before the last chunk, on a last reply without a path,
   on a refusal, on 45 seconds without a reply, on a disconnect and when the
   handle drops. The reply is untrusted. Protocol validation makes

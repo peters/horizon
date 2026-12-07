@@ -294,6 +294,7 @@ impl HubHandle {
             let mut st = self.shared.lock();
             for slot in st.sessions.values() {
                 slot.disconnect.store(true, Ordering::Release);
+                slot.wake();
             }
             stop_network_share_locked(&mut st, "hub_stopped");
             self.shared.refresh_online_devices(&st);
@@ -596,6 +597,7 @@ fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) ->
     for (&cid, slot) in &st.sessions {
         if is_target(&slot.device_id) {
             slot.disconnect.store(true, Ordering::Release);
+            slot.wake();
             device_ids.push(slot.device_id.clone());
             if let Some(nid) = &slot.node_id
                 && st.active_node_conn.get(nid) == Some(&cid)

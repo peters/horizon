@@ -2,6 +2,7 @@
 //! each reply, and gives back the path that the home saved. The read of the local file blocks, so it runs on a worker
 //! thread; the other calls only take the subscriber lock.
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Read as _;
 use std::path::Path;
@@ -189,11 +190,15 @@ struct ActiveUpload {
     node_id: String,
     panel_id: String,
     file: PanelUploadFile,
+    window: usize,
+    /// The bytes already sent to the hub.
+    send_offset: usize,
+    next_send_seq: u32,
     /// The bytes that the home acknowledged.
-    offset: usize,
-    seq: u32,
-    /// The length of the chunk that waits for its reply.
-    in_flight: Option<usize>,
+    acked_offset: usize,
+    next_ack_seq: u32,
+    /// Lengths of chunks currently in flight awaiting replies, in send order.
+    in_flight: VecDeque<usize>,
     last_activity: Instant,
     timeout: Duration,
     cancelled: Arc<AtomicBool>,
@@ -202,23 +207,32 @@ struct ActiveUpload {
 }
 
 impl ActiveUpload {
-    fn next_chunk(&mut self, now: Instant) -> PanelFileChunk {
+    fn drain_window(&mut self, now: Instant) -> Vec<PanelFileChunk> {
         let total = self.file.bytes.len();
-        let end = self.offset.saturating_add(MAX_PANEL_FILE_CHUNK_BYTES).min(total);
-        self.in_flight = Some(end - self.offset);
-        self.last_activity = now;
-        PanelFileChunk {
-            node_id: self.node_id.clone(),
-            panel_id: self.panel_id.clone(),
-            request_id: self.request_id,
-            seq: self.seq,
-            data: self.file.bytes[self.offset..end].to_vec(),
-            last: end == total,
-            total_size: total as u64,
-            media_type: self.file.media_type.to_string(),
-            outcome: PanelFileOutcome::Ok as i32,
-            ..Default::default()
+        let mut out = Vec::new();
+        while self.in_flight.len() < self.window && self.send_offset < total {
+            let end = self.send_offset.saturating_add(MAX_PANEL_FILE_CHUNK_BYTES).min(total);
+            let len = end - self.send_offset;
+            let seq = self.next_send_seq;
+            let chunk = PanelFileChunk {
+                node_id: self.node_id.clone(),
+                panel_id: self.panel_id.clone(),
+                request_id: self.request_id,
+                seq,
+                data: self.file.bytes[self.send_offset..end].to_vec(),
+                last: end == total,
+                total_size: total as u64,
+                media_type: self.file.media_type.to_string(),
+                outcome: PanelFileOutcome::Ok as i32,
+                ..Default::default()
+            };
+            self.send_offset = end;
+            self.next_send_seq = self.next_send_seq.saturating_add(1);
+            self.in_flight.push_back(len);
+            self.last_activity = now;
+            out.push(chunk);
         }
+        out
     }
 
     fn finish(self, result: Result<String, PanelFileUploadError>) {
@@ -244,6 +258,7 @@ impl SubscriberFileUploadState {
         panel_id: &str,
         file: PanelUploadFile,
         timeout: Duration,
+        window: usize,
     ) -> Result<PanelFileUploadHandle, PanelFileUploadError> {
         if self.active.is_some() {
             return Err(PanelFileUploadError::Busy);
@@ -258,9 +273,12 @@ impl SubscriberFileUploadState {
             node_id: node_id.to_string(),
             panel_id: panel_id.to_string(),
             file,
-            offset: 0,
-            seq: 0,
-            in_flight: None,
+            window: window.max(1),
+            send_offset: 0,
+            next_send_seq: 0,
+            acked_offset: 0,
+            next_ack_seq: 0,
+            in_flight: VecDeque::new(),
             last_activity: Instant::now(),
             timeout,
             cancelled: Arc::clone(&cancelled),
@@ -275,8 +293,8 @@ impl SubscriberFileUploadState {
         })
     }
 
-    /// The first chunk of a new upload. The reply to each chunk gives the next chunk.
-    pub(crate) fn take_outbound_chunk(&mut self, now: Instant) -> Option<PanelFileChunk> {
+    /// Take up to `window` outbound chunks for the active upload.
+    pub(crate) fn take_outbound_chunks(&mut self, now: Instant) -> Vec<PanelFileChunk> {
         if self
             .active
             .as_ref()
@@ -284,47 +302,55 @@ impl SubscriberFileUploadState {
         {
             self.active = None;
         }
-        let active = self.active.as_mut()?;
-        (active.in_flight.is_none() && active.seq == 0).then(|| active.next_chunk(now))
+        let Some(active) = self.active.as_mut() else {
+            return Vec::new();
+        };
+        active.drain_window(now)
     }
 
-    /// Apply the reply to the chunk in flight. Returns the next chunk, if the upload continues.
-    pub(crate) fn on_reply(&mut self, reply: &PanelFileUploadReply, now: Instant) -> Option<PanelFileChunk> {
+    /// Apply the reply to the oldest chunk in flight. Returns any newly eligible chunks in the window.
+    pub(crate) fn on_reply(&mut self, reply: &PanelFileUploadReply, now: Instant) -> Vec<PanelFileChunk> {
         let matches = self.active.as_ref().is_some_and(|a| {
             a.request_id == reply.request_id && a.node_id == reply.node_id && a.panel_id == reply.panel_id
         });
         if !matches {
-            return None;
+            return Vec::new();
         }
-        let mut active = self.active.take()?;
+        let Some(mut active) = self.active.take() else {
+            return Vec::new();
+        };
         if active.cancelled.load(Ordering::Acquire) {
-            return None;
+            return Vec::new();
         }
         let outcome = PanelFileOutcome::try_from(reply.outcome).unwrap_or(PanelFileOutcome::Unspecified);
         if outcome != PanelFileOutcome::Ok {
             active.finish(Err(map_outcome_error(outcome)));
-            return None;
+            return Vec::new();
         }
-        let Some(sent) = active.in_flight.take().filter(|_| reply.seq == active.seq) else {
+        let Some(sent) = (reply.seq == active.next_ack_seq)
+            .then(|| active.in_flight.pop_front())
+            .flatten()
+        else {
             active.finish(Err(PanelFileUploadError::Unavailable));
-            return None;
+            return Vec::new();
         };
-        active.offset += sent;
-        active.seq = active.seq.saturating_add(1);
-        active.acknowledged.store(active.offset as u64, Ordering::Release);
-        let complete = active.offset == active.file.bytes.len();
+        active.acked_offset += sent;
+        active.next_ack_seq = active.next_ack_seq.saturating_add(1);
+        active.acknowledged.store(active.acked_offset as u64, Ordering::Release);
+        active.last_activity = now;
+        let complete = active.acked_offset == active.file.bytes.len();
         // The home gives the path with the last reply only: a path at another time is a protocol error.
         if complete == reply.saved_path.is_empty() {
             active.finish(Err(PanelFileUploadError::Unavailable));
-            return None;
+            return Vec::new();
         }
         if complete {
             active.finish(Ok(reply.saved_path.clone()));
-            return None;
+            return Vec::new();
         }
-        let chunk = active.next_chunk(now);
+        let chunks = active.drain_window(now);
         self.active = Some(active);
-        Some(chunk)
+        chunks
     }
 
     pub(crate) fn sweep_timeout(&mut self, now: Instant) {
@@ -417,31 +443,33 @@ mod tests {
         let mut state = SubscriberFileUploadState::default();
         let now = Instant::now();
         let handle = state
-            .start("home", "panel", png(MAX_PANEL_FILE_CHUNK_BYTES + 10), TIMEOUT)
+            .start("home", "panel", png(MAX_PANEL_FILE_CHUNK_BYTES + 10), TIMEOUT, 1)
             .expect("start");
         assert_eq!(
-            state.start("home", "panel", png(16), TIMEOUT).err(),
+            state.start("home", "panel", png(16), TIMEOUT, 1).err(),
             Some(PanelFileUploadError::Busy)
         );
-        let first = state.take_outbound_chunk(now).expect("first chunk");
+        let mut out = state.take_outbound_chunks(now);
+        assert_eq!(out.len(), 1);
+        let first = out.remove(0);
         assert_eq!(
             (first.seq, first.last, first.data.len()),
             (0, false, MAX_PANEL_FILE_CHUNK_BYTES)
         );
-        assert!(state.take_outbound_chunk(now).is_none(), "one chunk in flight");
+        assert!(state.take_outbound_chunks(now).is_empty(), "one chunk in flight");
         let stray = PanelFileUploadReply {
             request_id: first.request_id + 1,
             ..reply(&first, PanelFileOutcome::Ok, "")
         };
-        assert!(state.on_reply(&stray, now).is_none());
+        assert!(state.on_reply(&stray, now).is_empty());
         assert!(
             handle.try_recv().is_none(),
             "a reply to another request changes nothing"
         );
 
-        let second = state
-            .on_reply(&reply(&first, PanelFileOutcome::Ok, ""), now)
-            .expect("second chunk");
+        let mut next = state.on_reply(&reply(&first, PanelFileOutcome::Ok, ""), now);
+        assert_eq!(next.len(), 1);
+        let second = next.remove(0);
         assert_eq!((second.seq, second.last, second.data.len()), (1, true, 10));
         assert_eq!(handle.progress(), (MAX_PANEL_FILE_CHUNK_BYTES as u64, first.total_size));
         assert!(
@@ -450,7 +478,7 @@ mod tests {
                     &reply(&second, PanelFileOutcome::Ok, "/home/u/.horizon-panel-files/p/a.png"),
                     now
                 )
-                .is_none()
+                .is_empty()
         );
         assert_eq!(
             handle.try_recv(),
@@ -471,47 +499,81 @@ mod tests {
         ];
         for (outcome, error) in outcomes {
             let mut state = SubscriberFileUploadState::default();
-            let handle = state.start("home", "panel", png(32), TIMEOUT).expect("start");
-            let chunk = state.take_outbound_chunk(now).expect("chunk");
-            assert!(state.on_reply(&reply(&chunk, outcome, ""), now).is_none());
+            let handle = state.start("home", "panel", png(32), TIMEOUT, 1).expect("start");
+            let chunk = state.take_outbound_chunks(now).remove(0);
+            assert!(state.on_reply(&reply(&chunk, outcome, ""), now).is_empty());
             assert_eq!(handle.try_recv(), Some(Err(error)));
             assert!(!state.has_in_flight());
         }
 
         // A last reply without a path, and a path before the last chunk, are protocol errors.
         let mut state = SubscriberFileUploadState::default();
-        let handle = state.start("home", "panel", png(32), TIMEOUT).expect("start");
-        let chunk = state.take_outbound_chunk(now).expect("chunk");
-        assert!(state.on_reply(&reply(&chunk, PanelFileOutcome::Ok, ""), now).is_none());
+        let handle = state.start("home", "panel", png(32), TIMEOUT, 1).expect("start");
+        let chunk = state.take_outbound_chunks(now).remove(0);
+        assert!(state.on_reply(&reply(&chunk, PanelFileOutcome::Ok, ""), now).is_empty());
         assert_eq!(handle.try_recv(), Some(Err(PanelFileUploadError::Unavailable)));
         let handle = state
-            .start("home", "panel", png(MAX_PANEL_FILE_CHUNK_BYTES + 1), TIMEOUT)
+            .start("home", "panel", png(MAX_PANEL_FILE_CHUNK_BYTES + 1), TIMEOUT, 1)
             .expect("start");
-        let chunk = state.take_outbound_chunk(now).expect("chunk");
+        let chunk = state.take_outbound_chunks(now).remove(0);
         assert!(
             state
                 .on_reply(&reply(&chunk, PanelFileOutcome::Ok, "/early.png"), now)
-                .is_none()
+                .is_empty()
         );
         assert_eq!(handle.try_recv(), Some(Err(PanelFileUploadError::Unavailable)));
 
-        let handle = state.start("home", "panel", png(32), TIMEOUT).expect("start");
-        let _ = state.take_outbound_chunk(now).expect("chunk");
+        let handle = state.start("home", "panel", png(32), TIMEOUT, 1).expect("start");
+        let _ = state.take_outbound_chunks(now);
         state.sweep_timeout(now + TIMEOUT / 2);
         assert!(handle.try_recv().is_none());
         state.sweep_timeout(now + TIMEOUT);
         assert_eq!(handle.try_recv(), Some(Err(PanelFileUploadError::TimedOut)));
 
-        let handle = state.start("home", "panel", png(32), TIMEOUT).expect("start");
+        let handle = state.start("home", "panel", png(32), TIMEOUT, 1).expect("start");
         drop(handle);
         assert!(
-            state.take_outbound_chunk(now).is_none(),
+            state.take_outbound_chunks(now).is_empty(),
             "a dropped upload sends nothing"
         );
         assert!(!state.has_in_flight());
 
-        let handle = state.start("home", "panel", png(32), TIMEOUT).expect("start");
+        let handle = state.start("home", "panel", png(32), TIMEOUT, 1).expect("start");
         state.fail_all(PanelFileUploadError::Disconnected);
         assert_eq!(handle.try_recv(), Some(Err(PanelFileUploadError::Disconnected)));
+    }
+
+    #[test]
+    fn sync_upload_client_pipelines_up_to_window_and_refills_in_order() {
+        let mut state = SubscriberFileUploadState::default();
+        let now = Instant::now();
+        let handle = state
+            .start("home", "panel", png(3 * MAX_PANEL_FILE_CHUNK_BYTES + 10), TIMEOUT, 3)
+            .expect("start");
+        let burst = state.take_outbound_chunks(now);
+        assert_eq!(burst.len(), 3);
+        assert_eq!((burst[0].seq, burst[1].seq, burst[2].seq), (0, 1, 2));
+        assert!(state.take_outbound_chunks(now).is_empty(), "window is full");
+
+        let refill = state.on_reply(&reply(&burst[0], PanelFileOutcome::Ok, ""), now);
+        assert_eq!(refill.len(), 1);
+        assert_eq!((refill[0].seq, refill[0].last), (3, true));
+        assert!(
+            state
+                .on_reply(&reply(&burst[1], PanelFileOutcome::Ok, ""), now)
+                .is_empty()
+        );
+        assert!(
+            state
+                .on_reply(&reply(&burst[2], PanelFileOutcome::Ok, ""), now)
+                .is_empty()
+        );
+        assert!(
+            state
+                .on_reply(&reply(&refill[0], PanelFileOutcome::Ok, "/home/u/saved.png"), now)
+                .is_empty()
+        );
+        assert_eq!(handle.try_recv(), Some(Ok("/home/u/saved.png".to_string())));
+        assert!(!state.has_in_flight());
     }
 }

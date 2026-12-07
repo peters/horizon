@@ -620,6 +620,7 @@ fn push_network_control_or_overflow(st: &mut HubState, conn_id: u64, payload: En
     }
     let device_id = slot.device_id.clone();
     slot.disconnect.store(true, Ordering::Release);
+    slot.wake();
     tracing::warn!(
         conn_id,
         device_id = %device_id,
