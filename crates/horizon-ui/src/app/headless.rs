@@ -72,6 +72,9 @@ pub(crate) struct HeadlessHomeOptions {
     /// Optional explicit manifest/runtime queue root. `None` resolves
     /// `HORIZON_BROWSER_ROOT` when set, or `session_store.home().root()`.
     pub manifest_root: Option<PathBuf>,
+    /// The wake list panels of a start after a planned restart, armed for the
+    /// seed wake before the restore starts the first panel.
+    pub restart_seed_panels: Vec<String>,
 }
 
 impl Default for HeadlessHomeOptions {
@@ -81,6 +84,7 @@ impl Default for HeadlessHomeOptions {
             idle_tick_interval: DEFAULT_IDLE_TICK_INTERVAL,
             sync_shutdown_timeout: DEFAULT_SYNC_SHUTDOWN_TIMEOUT,
             manifest_root: None,
+            restart_seed_panels: Vec::new(),
         }
     }
 }
@@ -263,13 +267,14 @@ impl HeadlessHomeRunner {
             }
         };
 
-        let app = HorizonApp::new_with_egui_context(
+        let app = HorizonApp::new_after_restart(
             &ctx,
             config,
             config_path,
             session_store,
             resolved_startup,
             ObservedKeyboardInputs::default(),
+            options.restart_seed_panels.clone(),
         );
         app.undrawn.arm_headless();
         let last_observed_counts = (app.board.workspaces.len(), app.board.panels.len());
@@ -1488,6 +1493,64 @@ mod tests {
         for panel_id in kept_ids {
             runner.app_mut().close_panel(panel_id);
         }
+        runner.shutdown();
+    }
+
+    #[test]
+    fn restored_panels_take_the_seed_wake_that_the_bootstrap_arms() {
+        let temp = tempfile::Builder::new()
+            .prefix("hz-seed")
+            .tempdir_in("/tmp")
+            .expect("short tempdir");
+        let (_home, store, config_path) = private_home(&temp);
+        let relaunched = "relaunched-agent";
+        let initial = RuntimeState {
+            workspaces: vec![WorkspaceState {
+                local_id: "ws-seed".to_owned(),
+                name: "Seed".to_owned(),
+                panels: vec![PanelState {
+                    local_id: relaunched.to_owned(),
+                    name: relaunched.to_owned(),
+                    kind: PanelKind::Claude,
+                    command: Some("/bin/sh".to_owned()),
+                    args: vec!["-c".to_owned(), "exec cat".to_owned()],
+                    cwd: Some("/tmp".to_owned()),
+                    resume: PanelResume::Fresh,
+                    ..PanelState::default()
+                }],
+                ..WorkspaceState::default()
+            }],
+            ..RuntimeState::default()
+        };
+        let _session = store.create_session_from_runtime(initial).expect("create session");
+        let mut runner = HeadlessHomeRunner::bootstrap(
+            &Config::default(),
+            config_path,
+            store,
+            HeadlessHomeOptions {
+                manifest_root: Some(temp.path().join("manifest")),
+                restart_seed_panels: vec![relaunched.to_owned(), "not-restored".to_owned()],
+                ..HeadlessHomeOptions::default()
+            },
+        )
+        .expect("bootstrap headless home");
+        wait_until(Duration::from_secs(10), "the restored panel did not start", || {
+            runner.step_tick().is_startup_complete()
+                && runner
+                    .app()
+                    .board
+                    .panels
+                    .iter()
+                    .any(|panel| panel.local_id == relaunched && !panel.is_starting())
+        });
+        assert!(
+            !runner.app_mut().takes_restart_seed_wake(relaunched),
+            "the start of the restored panel took its seed wake"
+        );
+        assert!(
+            runner.app_mut().takes_restart_seed_wake("not-restored"),
+            "a panel of the list without a start keeps its seed wake"
+        );
         runner.shutdown();
     }
 }
