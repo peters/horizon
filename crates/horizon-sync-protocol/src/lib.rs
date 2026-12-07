@@ -69,6 +69,7 @@ pub const CAPABILITY_BROWSER_ENGINE_V1: &str = "browser-engine-v1";
 pub const CAPABILITY_BROWSER_FRAMES_V1: &str = "browser-frames-v1";
 pub const CAPABILITY_BROWSER_HOST_REF_V1: &str = "browser-host-ref-v1";
 pub const CAPABILITY_DEVICE_FRAMES_V1: &str = "device-frames-v1";
+pub const CAPABILITY_DEVICE_VIDEO_V1: &str = "device-video-v1";
 /// The hub lets an authenticated away device revoke its own pairing with `DeviceSelfRevoke`.
 pub const CAPABILITY_DEVICE_SELF_REVOKE_V1: &str = "device-self-revoke-v1";
 pub const CAPABILITY_FOLDER_LIST_V1: &str = "folder-list-v1";

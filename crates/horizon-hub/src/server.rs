@@ -14,7 +14,7 @@ use horizon_sync_protocol::{
 
 use crate::auth::AuthRateLimiter;
 use crate::browser::{BrowserFrameCache, prune_browser_state};
-use crate::device::{DeviceFrameCache, prune_device_state};
+use crate::device::{DeviceFrameCache, PanelKeyFrameState, prune_device_state};
 use crate::folder_list::{
     FolderListRelayState, on_device_revoked as on_folder_list_device_revoked,
     on_node_disconnect as on_folder_list_node_disconnect, sweep_expired_folder_lists,
@@ -52,6 +52,7 @@ pub(crate) struct HubState {
     pub(crate) browser_demands: HashMap<(String, String), BrowserWatchDemand>,
     pub(crate) device_frames: DeviceFrameCache,
     pub(crate) device_demands: HashMap<(String, String), DeviceWatchDemand>,
+    pub(crate) device_key_frames: HashMap<(String, String), PanelKeyFrameState>,
     pub(crate) panel_files: PanelFileRelayState,
     pub(crate) folder_lists: FolderListRelayState,
     pub(crate) network_share: NetworkShareState,
@@ -356,6 +357,7 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
         browser_demands: HashMap::new(),
         device_frames: DeviceFrameCache::default(),
         device_demands: HashMap::new(),
+        device_key_frames: HashMap::new(),
         panel_files: PanelFileRelayState::default(),
         folder_lists: FolderListRelayState::default(),
         network_share: NetworkShareState::default(),

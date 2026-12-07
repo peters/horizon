@@ -4,10 +4,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use horizon_core::sync::{
-    SyncDeviceAction, SyncDeviceActionKind, SyncDeviceFrame, SyncDeviceFrameFormat, SyncDeviceKeyAction,
-    SyncDeviceRole, SyncDeviceWatchTarget, SyncInputOutcome, SyncNodeCatalog, SyncPanelRegistration, SyncPublisher,
-    SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
-    decode_device_frame_rgb,
+    DeviceFrameDecodeError, SyncDeviceAction, SyncDeviceActionKind, SyncDeviceFrame, SyncDeviceFrameFormat,
+    SyncDeviceKeyAction, SyncDeviceRole, SyncDeviceWatchTarget, SyncInputOutcome, SyncNodeCatalog,
+    SyncPanelRegistration, SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth,
+    SyncSubscriberConfig, SyncWorkspaceSummary, decode_device_frame_rgb,
 };
 use horizon_core::{DeviceFrame, DeviceInput, DeviceInputCommand, DevicePanelState, DeviceViewTarget};
 use horizon_hub::{HubConfig, start_hub, unix_now_ms};
@@ -135,6 +135,7 @@ fn watch_target(max_width: u32, max_height: u32, max_fps: u32, quality: u32) -> 
         max_fps,
         quality,
         preferred_format: SyncDeviceFrameFormat::Jpeg as i32,
+        key_frame_epoch: 0,
     }
 }
 
@@ -366,6 +367,8 @@ fn decode_device_frame_rejects_corrupt_oversized_and_mismatched_jpegs() {
         format: SyncDeviceFrameFormat::Jpeg as i32,
         data,
         captured_at_ms: 1,
+        key_frame: false,
+        stream_id: 0,
     };
     assert!(decode_device_frame_rgb(&base(640, 360, vec![0xFF, 0xD8, 0xFF, 0x00])).is_err());
 
@@ -384,4 +387,26 @@ fn decode_device_frame_rejects_corrupt_oversized_and_mismatched_jpegs() {
 
     let (w, h, rgb) = decode_device_frame_rgb(&base(16, 16, small_jpeg)).expect("valid decode");
     assert_eq!((w, h, rgb.len()), (16, 16, 16 * 16 * 3));
+}
+
+#[test]
+fn decode_device_frame_rejects_h264_with_unsupported_format() {
+    let h264 = SyncDeviceFrame {
+        node_id: "node-a".into(),
+        panel_id: "dev-1".into(),
+        frame_rev: 1,
+        framebuffer_width: 640,
+        framebuffer_height: 360,
+        encoded_width: 640,
+        encoded_height: 360,
+        format: SyncDeviceFrameFormat::H264 as i32,
+        data: vec![0x00, 0x00, 0x00, 0x01, 0x65, 0x88],
+        captured_at_ms: 1,
+        key_frame: true,
+        stream_id: 1,
+    };
+    assert_eq!(
+        decode_device_frame_rgb(&h264),
+        Err(DeviceFrameDecodeError::UnsupportedFormat)
+    );
 }

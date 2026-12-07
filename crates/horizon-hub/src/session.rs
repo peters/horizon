@@ -10,11 +10,11 @@ use std::time::{Duration, Instant};
 use horizon_sync_protocol::{
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
     CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_SELF_REVOKE_V1,
-    CAPABILITY_FOLDER_LIST_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_NETWORK_SHARE_V1,
-    CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole,
-    EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk,
-    PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome,
-    decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
+    CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1,
+    CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
+    CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION,
+    PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError,
+    ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
 };
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Message, WebSocket};
@@ -25,8 +25,9 @@ use crate::browser::{
     recompute_browser_demands, sync_node_browser_demands,
 };
 use crate::device::{
-    DeviceSlotState, apply_device_frame_ack, apply_device_watch, ingest_device_frame, on_node_device_disconnect,
-    recompute_device_demands, sync_node_device_demands,
+    DeviceSlotState, apply_device_frame_ack, apply_device_watch, flush_deferred_key_frame_requests,
+    ingest_device_frame, on_node_device_disconnect, recompute_device_demands, request_device_key_frame,
+    sync_node_device_demands,
 };
 use crate::folder_list::{
     handle_folder_list_reply, handle_folder_list_request, on_client_disconnect as on_folder_list_client_disconnect,
@@ -276,6 +277,7 @@ fn register_session(
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
         CAPABILITY_DEVICE_FRAMES_V1.into(),
         CAPABILITY_DEVICE_SELF_REVOKE_V1.into(),
+        CAPABILITY_DEVICE_VIDEO_V1.into(),
         CAPABILITY_FOLDER_LIST_V1.into(),
         CAPABILITY_NETWORK_SHARE_V1.into(),
         CAPABILITY_PANEL_FILE_FETCH_V1.into(),
@@ -471,37 +473,48 @@ fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Result<Vec<Sy
         }
     }
     if out.is_empty() {
-        let now = Instant::now();
-        let (browser_out, device_out, file_chunk) = {
-            let HubState {
-                sessions,
-                browser_frames,
-                device_frames,
-                ..
-            } = &mut *st;
-            sessions.get_mut(&conn_id).map_or_else(
-                || (Vec::new(), Vec::new(), None),
-                |slot| {
-                    (
-                        slot.browser.collect_ready_frames(browser_frames, now, 2),
-                        slot.device.collect_ready_frames(device_frames, now, 2),
-                        slot.pending_file_chunk.take(),
-                    )
-                },
-            )
-        };
-        out.extend(
-            browser_out
-                .into_iter()
-                .map(|f| env_of(EnvelopePayload::BrowserFrame(f))),
-        );
-        out.extend(device_out.into_iter().map(|f| env_of(EnvelopePayload::DeviceFrame(f))));
-        if let Some(chunk) = file_chunk {
-            out.push(env_of(EnvelopePayload::PanelFileChunk(chunk)));
-        }
+        collect_media_lane(st, conn_id, &mut out);
     }
     collect_network_share_outbound(st, conn_id, &mut out);
     Ok(out)
+}
+
+fn collect_media_lane(st: &mut HubState, conn_id: u64, out: &mut Vec<SyncEnvelope>) {
+    let now = Instant::now();
+    let (browser_out, device_out, timed_out_device_keys, file_chunk) = {
+        let HubState {
+            sessions,
+            browser_frames,
+            device_frames,
+            ..
+        } = &mut *st;
+        sessions.get_mut(&conn_id).map_or_else(
+            || (Vec::new(), Vec::new(), Vec::new(), None),
+            |slot| {
+                let supports_video = slot.capabilities.contains(CAPABILITY_DEVICE_VIDEO_V1);
+                let (dev_frames, timed_out) = slot.device.collect_ready_frames(device_frames, supports_video, now, 2);
+                (
+                    slot.browser.collect_ready_frames(browser_frames, now, 2),
+                    dev_frames,
+                    timed_out,
+                    slot.pending_file_chunk.take(),
+                )
+            },
+        )
+    };
+    for key in timed_out_device_keys {
+        request_device_key_frame(st, &key, now);
+    }
+    flush_deferred_key_frame_requests(st, now);
+    out.extend(
+        browser_out
+            .into_iter()
+            .map(|f| env_of(EnvelopePayload::BrowserFrame(f))),
+    );
+    out.extend(device_out.into_iter().map(|f| env_of(EnvelopePayload::DeviceFrame(f))));
+    if let Some(chunk) = file_chunk {
+        out.push(env_of(EnvelopePayload::PanelFileChunk(chunk)));
+    }
 }
 
 fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>, conn_id: u64, bytes: &[u8]) -> bool {
@@ -653,8 +666,8 @@ fn dispatch_payload(
         EnvelopePayload::BrowserWatch(watch) => apply_browser_watch(st, cid, watch),
         EnvelopePayload::BrowserFrame(frame) => return ingest_browser_frame(st, owned, frame),
         EnvelopePayload::BrowserFrameAck(ack) => apply_browser_frame_ack(st, cid, &ack),
-        EnvelopePayload::DeviceWatch(watch) => apply_device_watch(st, cid, watch),
-        EnvelopePayload::DeviceFrame(frame) => return ingest_device_frame(st, owned, frame),
+        EnvelopePayload::DeviceWatch(watch) => apply_device_watch(st, cid, watch, Instant::now()),
+        EnvelopePayload::DeviceFrame(frame) => return ingest_device_frame(st, owned, frame, Instant::now()),
         EnvelopePayload::DeviceFrameAck(ack) => apply_device_frame_ack(st, cid, &ack),
         EnvelopePayload::PanelFileRequest(req) if owned.is_none() => {
             return handle_panel_file_request(st, cid, req, FileOperation::Fetch, Instant::now());

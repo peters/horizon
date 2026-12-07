@@ -201,6 +201,27 @@ panels open in **View only** mode by default; **Interact** is enabled only for a
 pointer, scroll, key and text actions with a 5 s TTL only while **Interact** is
 on.
 
+The capability `device-video-v1` extends the device frame path with an Annex B
+H.264 stream format (`DeviceFrameFormat::H264`, one access unit per
+`DeviceFrame`) for lower bandwidth (`SYNC-99`, `SYNC-100`). `DeviceFrame` adds
+`key_frame` (field `11`) and `stream_id` (field `12`, non-zero for H.264 and
+changed on encoder restart or size change). `DeviceWatchTarget` adds
+`key_frame_epoch` (field `8`) and `DeviceWatchDemand` adds `key_frame_epoch`
+(field `9`) so an away device can ask for a key frame without a new envelope
+variant. A node, hub, or away device without `device-video-v1` keeps the JPEG
+path unchanged. When all watchers of a panel and the owning node declare
+`device-video-v1` and ask for H.264, the hub sends H.264 demand; if watchers
+disagree or lack the capability, the hub sends JPEG demand so the node runs one
+encoder stream per panel. For H.264, the hub keeps one bounded RAM-only group
+per panel (the newest key frame and its ordered delta frames, capped at 120
+frames and 8 MiB per panel inside the 32 MiB global cap) and one ordered cursor
+per subscriber with an 8-frame ACK window. A delta that would exceed the bound
+drops the group and asks the node for a key frame at most once per second. A
+3-second ACK timeout resets that subscriber's cursor to wait for a new key
+frame. A subscriber key frame request rewinds only that subscriber's cursor
+when the hub holds a key frame and reaches the node only when the hub holds
+none. The home encoder and away decoder follow in a later change.
+
 ### 10. Workspace layout presets for away devices
 
 A home workstation publishes each workspace's active layout preset
