@@ -216,9 +216,10 @@ Notes:
   row of a saved home or the **Local** row to change the board, reopen closed
   mirrors under **Dismissed mirrors**, or click **Unpair `<home>`**. The
   popover also includes **Use this computer as a home**. Before Horizon
-  switches to a local home, it identifies the local board and asks for
-  approval. The local home shares only the local board and keeps saved homes
-  available after **Stop being home**.
+  switches to a local home, it identifies the local board. Below the board
+  description, choose **Cancel** to stay connected or **Start local home**
+  to share only the local board. Saved homes stay available after **Stop
+  being home**.
 - The home sets the initial terminal size from its panel layout. Use **Fit to
   this device** to change the source terminal size for a mirror panel.
 - On a **Full access** device, any close of a mirror panel (title bar `×`,
@@ -250,7 +251,10 @@ Notes:
   each of those agent panels that worked during the drain, once the agent is
   idle or done. An agent that still worked at the end of the drain time
   continues by itself and gets no prompt. With the setting
-  off, the restart ends the agent programs, and the home types no prompt.
+  off, the restart ends the agent programs, and the home types no prompt. A
+  Claude Code panel with **Continue work after restart** on then gets the
+  same prompt as the seed of its resumed session (Linux only, default
+  command).
 - Away devices that show the board of the home see the pending restart:
   `Restarts in N min` in the Device Sync chip, and the deadline and reason in
   the Device Sync window. It clears when the home restarts or the request is

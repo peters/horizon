@@ -12,6 +12,7 @@ fn restore_budget_is_bounded_and_resets_on_scope_exit() {
                 owner: None,
                 state: WorkContinuation::default(),
                 seed: Some("brief".into()),
+                wake: false,
             };
             let mut args = vec!["-ic".into(), "agent --resume session".into()];
             plan.seed_if_attached(true, &mut args);
@@ -34,12 +35,81 @@ fn unavailable_hooks_do_not_send_seed_or_consume_capacity() {
         owner: None,
         state: WorkContinuation::default(),
         seed: Some("brief".into()),
+        wake: false,
     };
     let mut args = vec!["-ic".into(), "agent --resume session".into()];
     plan.seed_if_attached(false, &mut args);
     assert_eq!(args[1], "agent --resume session");
     assert_eq!(plan.state.pending(), Some(AskReason::MissingEvidence));
     assert_eq!(REMAINING.get(), 1);
+}
+
+#[test]
+fn a_wake_seed_needs_attached_hooks_and_capacity_and_yields_to_a_brief() {
+    let plan = |seed: Option<&str>| StartupPlan {
+        owner: None,
+        state: WorkContinuation::default(),
+        seed: seed.map(str::to_owned),
+        wake: true,
+    };
+    let _budget = RestoreBudget::new(1);
+    let mut args = vec!["-ic".into(), "claude --resume session".into()];
+    plan(None).seed_if_attached(false, &mut args);
+    assert_eq!(args[1], "claude --resume session", "no hooks, no seed");
+    assert_eq!(REMAINING.get(), 1);
+
+    let mut briefed = plan(Some("brief"));
+    briefed.seed_if_attached(true, &mut args);
+    assert!(args[1].ends_with("'brief'") && !args[1].contains("Horizon restarted"));
+    assert_eq!(REMAINING.get(), 0);
+
+    let mut args = vec!["-ic".into(), "claude --resume session".into()];
+    plan(None).seed_if_attached(true, &mut args);
+    assert_eq!(args[1], "claude --resume session", "an empty budget seeds nothing");
+
+    let _budget = RestoreBudget::new(1);
+    let mut woken = plan(None);
+    woken.seed_if_attached(true, &mut args);
+    assert!(args[1].ends_with(&format!("'{WAKE_PROMPT}'")));
+    assert_eq!(REMAINING.get(), 0);
+    assert_eq!(woken.state.pending(), None, "a wake is no question for the person");
+}
+
+#[test]
+fn only_a_restored_claude_session_under_the_opt_in_wakes() {
+    let enabled = super::super::ResumePolicy {
+        enabled: true,
+        ..Default::default()
+    };
+    let disabled = super::super::ResumePolicy::default();
+    let launch = |policy, kind, session_id| WorkLaunch {
+        panel: "panel",
+        kind,
+        policy,
+        cwd: None,
+        session_id,
+        default_command: true,
+    };
+    assert_eq!(
+        wakes_after_restart(&launch(&enabled, PanelKind::Claude, Some("s")), true),
+        cfg!(target_os = "linux")
+    );
+    assert!(
+        !wakes_after_restart(&launch(&disabled, PanelKind::Claude, Some("s")), true),
+        "the opt-in is off"
+    );
+    assert!(
+        !wakes_after_restart(&launch(&enabled, PanelKind::Codex, Some("s")), true),
+        "not Claude"
+    );
+    assert!(
+        !wakes_after_restart(&launch(&enabled, PanelKind::Claude, None), true),
+        "no session"
+    );
+    assert!(
+        !wakes_after_restart(&launch(&enabled, PanelKind::Claude, Some("s")), false),
+        "not a restore"
+    );
 }
 
 #[test]
@@ -561,6 +631,7 @@ fn shared_restore_budget_consumes_across_background_threads_until_exhausted() {
                 owner: None,
                 state: WorkContinuation::default(),
                 seed,
+                wake: false,
             };
             let mut args = vec!["-ic".into(), "claude --resume session".into()];
             plan.seed_if_attached(true, &mut args);
