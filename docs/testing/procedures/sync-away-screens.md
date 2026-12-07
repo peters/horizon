@@ -237,17 +237,19 @@ home**, per-home `0600` token isolation, **Unpair**, and relaunch persistence.
 
 2. Click **Use this computer as a home**.
 
-   Result: Horizon shows an inline prompt that identifies the local board
-   before it switches modes.
+   Result: The prompt identifies the local board. **Cancel** and **Start local
+   home** appear on one row directly below the description. The connection
+   section follows the prompt.
 
 3. Click **Cancel** on the inline prompt.
 
    Result: Horizon closes the prompt, stays connected to the away home, and
    leaves the previous board untouched.
 
-4. Click **Use this computer as a home** again.
+4. Increase the window height. Click **Use this computer as a home** again.
 
-   Result: Horizon shows the inline local-board prompt again.
+   Result: The prompt has the same height. Both buttons stay directly below
+   the description.
 
 5. Accept the inline prompt to switch to local home mode.
 

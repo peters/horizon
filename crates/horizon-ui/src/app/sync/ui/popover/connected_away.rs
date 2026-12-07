@@ -489,7 +489,8 @@ fn render_start_local_home_confirmation(
                     .color(theme::FG()),
             );
             ui.add(Label::new(RichText::new(body).size(12.0).color(theme::FG_SOFT())).wrap());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let row_size = Vec2::new(ui.available_width(), ui.spacing().interact_size.y);
+            ui.allocate_ui_with_layout(row_size, Layout::right_to_left(Align::Center), |ui| {
                 let start_btn =
                     egui::Button::new(RichText::new("Start local home").size(12.0).strong().color(theme::BG()))
                         .fill(theme::ACCENT())
@@ -577,4 +578,34 @@ fn paint_thin_divider(ui: &mut Ui) {
         [left, right],
         Stroke::new(0.5, theme::alpha(theme::BORDER_SUBTLE(), 180)),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::test_support::raw_input;
+
+    #[test]
+    fn start_local_home_confirmation_height_follows_its_content() {
+        let ctx = Context::default();
+        let card_height = |window_height, board: &str| {
+            let mut height = 0.0;
+            ctx.run_ui(raw_input([800.0, window_height], None), |ui| {
+                height = ui
+                    .scope(|ui| render_start_local_home_confirmation(ui, "Studio", board, &mut None))
+                    .response
+                    .rect
+                    .height();
+            })
+            .drop_without_applying_deltas();
+            height
+        };
+
+        let board = "Local board (empty)";
+        let compact = card_height(600.0, board);
+        let tall = card_height(1_200.0, board);
+        assert!((tall - compact).abs() < 1.0, "card grew from {compact} to {tall} pt");
+        let long_board = format!("Local board (1 workspace: {})", "Design work ".repeat(12));
+        assert!(card_height(1_200.0, &long_board) > compact);
+    }
 }
