@@ -400,11 +400,20 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     and away pairing from a shell (`home_cli/join.rs`).
   - `notify`: desktop-focus observation and grouped desktop notice scheduling
     for `Attention` transitions from `app/attention.rs`
-  - `panel_chrome`: panel titlebar chrome, badges, and rename UI
-  - `panels`: panel-area orchestration and body rendering, with gesture and
-    context-menu handling and outcome application in `panels/interaction.rs`
-    and the screen-sized resize grip (six corner dots on a 32-point hit target), its input sublayer and focused tests in
-    `panels/resize.rs` and `panels/resize/tests.rs`
+  - `panel_chrome`: `panel_chrome.rs` paints the panel frame, border, focus
+    glow, and titlebar background. `panel_chrome/titlebar.rs` paints the title,
+    working indicator, close control, and inline rename editor.
+    `panel_chrome/badges.rs` paints the session badge, SSH status badge, and
+    history meter.
+  - `panels`: `panels.rs` orchestrates panel areas and snapshots.
+    `panels/body.rs` selects and draws the panel body and fullscreen view.
+    `panels/layout.rs` computes panel frames, body insets, screen geometry, and
+    canvas clips. `panels/interaction.rs` collects widget interactions, applies
+    panel outcomes, and commits terminal resizes. `panels/interaction/drag.rs`
+    owns drag state for freeform and arranged panels.
+    `panels/interaction/context_menu.rs` owns the panel context menu.
+    `panels/resize.rs` and `panels/resize/tests.rs` own the screen-sized resize
+    grip (six corner dots on a 32-point hit target) and its input sublayer.
   - `remote_hosts_overlay`: overlay state/input shell with query/filter,
     layout, row/header paint helpers and the SSH/VNC mode plus destination
     workspace controls split into `remote_hosts_overlay/`, plus the per-host
