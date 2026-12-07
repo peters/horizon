@@ -167,6 +167,8 @@ An away device and a home can declare `panel-file-transfer-v1` in protocol versi
 
 The home reads `sync.allow_panel_file_fetch` at startup. It checks the setting and the local panel for every upload chunk and preview request. The publisher accepts at most 16 unfinished uploads and 64 MiB of declared upload data. A panel folder holds up to 32 files. The home generates the file names. A preview uses the panel's working folder or its own private upload folder. See [the transfer checks](../testing/procedures/sync-panel-file-fetch.md).
 
+An away desktop uses the upload when the person drops a file on a mirrored terminal panel, or pastes an image into it (`SYNC-93`). A path of the away desktop names nothing on the home, so the away desktop never types one into a mirrored panel. A worker thread checks each file of the drop (a regular file, 20 MiB or less, an allowed type) before the first send. The subscriber thread then sends the files in order, one chunk for each reply, and the sync notice shows the progress. When the home saved all files, the away desktop types their paths on the home into the panel, with the quotes and the last space of a local drop. If a file fails, the away desktop types nothing and the notice gives the cause: the file, the access role, a home with panel files off, a home or hub without the capability, or a full home. One drop holds at most 8 files. A file that the home saved before a later file failed stays in the panel folder. A mirrored browser panel accepts no file drop, because its page runs on the home.
+
 ### 9. On-demand RAM-only VNC device mirroring with View only default
 
 A home VNC device panel publishes non-secret `DevicePanelMeta`
