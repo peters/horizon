@@ -66,9 +66,11 @@ input.
   is one size for each panel. It is not written to disk. The node publishes
   `BrowserPanelMeta.viewport_control` from its own state (`FIXED` for a session
   without a viewport of its own or a size that `browser_resize` holds, and
-  `RESIZABLE` for the others) and puts the size of the newest frame into the
+  `RESIZABLE` for the others) and puts the published page size into the
   catalog fingerprint in `crates/horizon-ui/src/app/sync/catalog.rs`, so a new
-  page size is one new catalog. The field is a hint for the reader and does not
+  page size is one new catalog. The published page size is the size of the
+  newest frame; a session that has no frame yet publishes the kept `Resize`
+  viewport, because it starts with that size. The field is a hint for the reader and does not
   change how the node handles a `BrowserViewportResize`.
 - **Device frame export and input dispatch run off the UI thread and on demand.**
   `DeviceFrameExporter` reads `DeviceSessionBridge::latest_frame` only on
