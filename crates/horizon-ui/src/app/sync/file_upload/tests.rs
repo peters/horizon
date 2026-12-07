@@ -14,7 +14,7 @@ use crate::app::test_support::{dropped_file, test_app};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nsynthetic image";
 
-fn stub_subscriber(tmp: &tempfile::TempDir, role: SyncDeviceRole) -> SyncSubscriber {
+pub(in crate::app::sync) fn stub_subscriber(tmp: &tempfile::TempDir, role: SyncDeviceRole) -> SyncSubscriber {
     let auth = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
     let db = tmp.path().join("away.sqlite");
     let cfg = SyncSubscriberConfig::new("ws://127.0.0.1:9/sync", auth, db, "dev-away", "Away", role);
@@ -22,7 +22,7 @@ fn stub_subscriber(tmp: &tempfile::TempDir, role: SyncDeviceRole) -> SyncSubscri
 }
 
 /// Mirror one agent panel of the home `node` and return its local panel.
-fn mirror_agent_panel(app: &mut HorizonApp, node: &str) -> PanelId {
+pub(in crate::app::sync) fn mirror_agent_panel(app: &mut HorizonApp, node: &str) -> PanelId {
     let mut home = SyncNodeSummary::default();
     (home.node_id, home.display_name, home.online) = (node.into(), "Home".into(), true);
     let mut workspace = SyncWorkspaceSummary::default();
@@ -42,7 +42,7 @@ fn mirror_agent_panel(app: &mut HorizonApp, node: &str) -> PanelId {
     app.sync.panels.get(&(node.into(), "p-agent".into())).expect("mirror").0
 }
 
-fn notice(app: &HorizonApp) -> Option<&str> {
+pub(in crate::app::sync) fn notice(app: &HorizonApp) -> Option<&str> {
     app.sync.notice.as_ref().map(|(text, _)| text.as_str())
 }
 

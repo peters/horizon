@@ -37,9 +37,10 @@ fn clear_registry(registry: &Mutex<Vec<Weak<Mutex<ExportFiles>>>>) {
     }
 }
 
-/// A private directory of PNG files that Horizon keeps for the session and
-/// removes when it exits. A clipboard image is encoded here on a worker
-/// thread, so the store is shared by [`Clone`] and is `Send + Sync`.
+/// A private directory of files that Horizon keeps for the session and
+/// removes when it exits: PNG images that Horizon encodes, and files that it
+/// gets as bytes. A clipboard image is encoded here on a worker thread, so the
+/// store is shared by [`Clone`] and is `Send + Sync`.
 #[derive(Clone)]
 pub(crate) struct PrivatePngStore {
     files: Arc<Mutex<ExportFiles>>,
@@ -69,12 +70,33 @@ impl PrivatePngStore {
     /// Encode `image` into a new PNG and keep the file until the process exits
     /// or the store holds more than its capacity.
     pub(crate) fn write(&self, image: &ColorImage, file_prefix: &str) -> Result<PathBuf, String> {
+        self.store(|directory| write_png(directory, file_prefix, image))
+    }
+
+    /// Keep `bytes` as a new file under the rules of [`Self::write`]. The caller
+    /// gives a suffix that agrees with the content.
+    pub(crate) fn write_bytes(&self, bytes: &[u8], file_prefix: &str, suffix: &str) -> Result<PathBuf, String> {
+        use std::io::Write as _;
+        self.store(|directory| {
+            let mut file = tempfile::Builder::new()
+                .prefix(file_prefix)
+                .suffix(suffix)
+                .tempfile_in(directory)
+                .map_err(|error| error.to_string())?;
+            file.write_all(bytes)
+                .and_then(|()| file.flush())
+                .map_err(|error| error.to_string())?;
+            Ok(file)
+        })
+    }
+
+    fn store(&self, create: impl FnOnce(&Path) -> Result<tempfile::NamedTempFile, String>) -> Result<PathBuf, String> {
         let mut files = self.files.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if files.directory.is_none() {
             files.directory = Some(private_directory(self.directory_prefix)?);
         }
         let directory = files.directory.as_ref().ok_or("Image directory unavailable")?;
-        let path = write_png(directory.path(), file_prefix, image)?.into_temp_path();
+        let path = create(directory.path())?.into_temp_path();
         let stored = path.to_path_buf();
         files.exports.push_back(path);
         while files.exports.len() > self.capacity {

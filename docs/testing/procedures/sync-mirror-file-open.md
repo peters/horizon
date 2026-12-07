@@ -1,0 +1,276 @@
+---
+procedure: sync-mirror-file-open
+feature: Device Sync open of a home file from a path in a mirrored panel
+platforms: [linux, macos]
+cost: none
+destructive: no
+secrets: none
+owner: peters
+---
+
+# Device Sync mirrored panel file open test procedure
+
+## 1. Purpose
+
+This procedure proves that an away desktop opens a file of the home when the
+person clicks its path in a mirrored terminal panel (`SYNC-94`). The away
+desktop gets the file with the panel file fetch, keeps it in a private folder
+and starts the program of the desktop for its type. The procedure also proves
+that the away desktop shows the cause when the home sends no file.
+
+## 2. Applicability
+
+- Candidate: a Horizon build that has `SYNC-94` on the away desktop. The home
+  and the hub must have the panel file fetch (`SYNC-60`). `horizon home run`
+  has the hub in the same process.
+- Platforms: Linux and macOS. On macOS, use Cmd where a step says Ctrl.
+- This procedure does not test: the rules of the home for a fetch
+  ([the panel file procedure](sync-panel-file-fetch.md) tests them), the file
+  drop on a mirrored panel ([the file drop procedure](sync-mirror-file-drop.md)
+  tests it), and a path that continues on a second row of the panel. The
+  mirror does not record where the terminal of the home wrapped a line, so
+  the away desktop reads a path from one row.
+
+## 3. Safety
+
+The test home and the away desktop use private `HORIZON_HOME` and `HOME`
+folders and a loopback port. They do not touch the Horizon home of the person.
+Do the tasks on an isolated desktop, for example
+[the isolated desktop fixture](../../../scripts/device-smoke/README.md) or a
+Linux machine with Xvfb. Use synthetic files only.
+
+> **CAUTION:** DO NOT TURN ON PANEL FILES ON A HOME THAT IS NOT A TEST HOME.
+> The setting lets each away device with Full access save files on the home
+> and read eligible files of a panel.
+
+## 4. Equipment and preconditions
+
+- A candidate `horizon` binary at `$CANDIDATE`.
+- An X11 display for the away window, a window manager and `xdotool`.
+- `sqlite3` and `sha256sum`.
+- No other process on port `18799`.
+- A stand-in for the desktop opener, so that the test starts no viewer. Step 1
+  of the setup makes it.
+
+## 5. Setup
+
+1. Make the private folders, the synthetic files and the stand-in opener. Do
+   not make `$T` in the temporary folder: the home has a different rule for
+   files there.
+
+   ```sh
+   export T="$HOME/horizon-file-open-test"
+   mkdir -p -m 700 "$T" "$T/home" "$T/home-user/pictures" "$T/home-user/.cache-test" \
+     "$T/away" "$T/away-user" "$T/bin"
+   printf '\211PNG\r\n\032\nsynthetic chart' > "$T/home-user/pictures/chart.png"
+   printf '%%PDF-1.7\nsynthetic report' > "$T/home-user/pictures/report.pdf"
+   printf 'plain text' > "$T/home-user/pictures/notes.txt"
+   printf '\211PNG\r\n\032\nhidden image' > "$T/home-user/.cache-test/hidden.png"
+   { printf '\211PNG\r\n\032\n'; head -c 18000000 /dev/urandom; } > "$T/home-user/pictures/photo.png"
+   printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> "%s/opened.log"\n' "$T" > "$T/bin/xdg-open"
+   cp "$T/bin/xdg-open" "$T/bin/open"
+   chmod +x "$T/bin/xdg-open" "$T/bin/open"
+   ```
+
+   Result: The folder `$T/home-user/pictures` holds four files. The stand-in
+   opener writes each path that it gets to `$T/opened.log`.
+
+2. Start a headless home one time, so that it makes its settings store.
+   Stop it and turn on panel files in the store:
+
+   ```sh
+   home() { HOME="$T/home-user" HORIZON_HOME="$T/home" SHELL=/bin/bash "$CANDIDATE" "$@"; }
+   (cd "$T/home-user" && home home run --port 18799 > "$T/home.log" 2>&1 &)
+   sleep 6; home home stop
+   sqlite3 "$T/home/settings.sqlite" \
+     "UPDATE settings SET data = json_set(data, '$.allow_panel_file_fetch', json('true')) WHERE section = 'sync';"
+   sqlite3 "$T/home/settings.sqlite" "SELECT data FROM settings WHERE section = 'sync';"
+   ```
+
+   Result: The last command prints a row that holds
+   `"allow_panel_file_fetch":true`. If it prints an error, delete
+   `$T/home/settings.sqlite` and do this step again. Do not set
+   `HORIZON_SYNC_NODE_ID` for the home: with it, the home writes no `sync`
+   row.
+
+3. Start the test home as a window on the isolated display and make one
+   shell panel. Then start the home without a window:
+
+   ```sh
+   (cd "$T/home-user" && home > "$T/home-window.log" 2>&1 &)
+   ```
+
+   Push Ctrl+Shift+N in the window and select **Skip (use default)**. Close
+   the window with the close button of the window manager and select
+   **End them and quit**. Then:
+
+   ```sh
+   (cd "$T/home-user" && home home run --port 18799 > "$T/home.log" 2>&1 &)
+   ```
+
+   Result: The window shows one workspace with a shell panel before you
+   close it. After the last command, `home.log` shows
+   `started panel 'Shell'`.
+
+4. Pair the away folder and start the away window on the isolated display
+   with the stand-in opener first in `PATH`. The two processes run on one
+   machine, so give the away window its own node name.
+
+   ```sh
+   away() { HOME="$T/away-user" HORIZON_HOME="$T/away" HORIZON_SYNC_NODE_ID=away-desk PATH="$T/bin:$PATH" "$CANDIDATE" "$@"; }
+   home home code
+   away home join --home 127.0.0.1:18799 --code <code> --name away-test
+   away > "$T/away.log" 2>&1 &
+   ```
+
+   Result: The join command prints `Paired away-test with <home> (Full access).`
+   The away window shows the home board with the shell panel.
+
+5. Click in the home panel in the away window and type this command, then
+   push Enter:
+
+   ```sh
+   clear; printf '~/pictures/%s\n' chart.png photo.png report.pdf notes.txt; echo '~/.cache-test/hidden.png' /tmp/absent.png file:///tmp/chart.png
+   ```
+
+   Result: The panel shows four paths that start with `~/pictures/`, one
+   path on each line. The last line shows the path of `hidden.png`, the path
+   `/tmp/absent.png`, which names no file, and one `file://` link. No path
+   continues on a second line.
+
+## 6. Tasks
+
+### 6.1 FOPEN-01 — Open an image and a PDF
+
+1. Hold Ctrl and move the pointer above the path of `chart.png`.
+
+   Result: The pointer becomes a hand.
+
+2. Hold Ctrl and click the path of `chart.png`.
+
+   Result: A notice shows `Opened chart.png from the home.`
+
+3. Compare the opened file with the file on the home:
+
+   ```sh
+   opened="$(tail -n 1 "$T/opened.log")"; echo "$opened"; ls -ld "$opened" "$(dirname "$opened")"
+   sha256sum "$opened" "$T/home-user/pictures/chart.png"
+   ```
+
+   Result: The opened path is in a folder whose name starts with
+   `horizon-home-files-` in the temporary folder. The file name starts with
+   `chart-` and ends with `.png`. The file has the mode `-rw-------` and the
+   folder has the mode `drwx------`. The two digests are the same.
+
+4. Hold Ctrl and click the path of `photo.png`.
+
+   Result: The notice shows `Getting photo.png from the home:` with a
+   percentage that increases. Then it shows `Opened photo.png from the home.`
+
+5. Hold Ctrl and click the path of `report.pdf`.
+
+   Result: The notice shows `Opened report.pdf from the home.` The last line
+   of `$T/opened.log` ends with `.pdf`.
+
+### 6.2 FOPEN-02 — Files that the home does not send
+
+1. Hold Ctrl and click the path of `notes.txt`.
+
+   Result: The notice says that the home refused `notes.txt` and gives the
+   rules of the home: the file types, 20 MiB and the folders.
+   `$T/opened.log` has no new line.
+
+2. Hold Ctrl and click the path of `hidden.png`.
+
+   Result: The notice says that the home refused `hidden.png`.
+   `$T/opened.log` has no new line.
+
+3. Hold Ctrl and click the path `/tmp/absent.png`.
+
+   Result: The notice says that the home refused `absent.png`.
+
+4. Hold Ctrl and click the `file://` link.
+
+   Result: The notice says that the link names a file on the home and that
+   Horizon opens a home file only from a path that the panel shows as text.
+   `$T/opened.log` has no new line.
+
+### 6.3 FOPEN-03 — Home with panel files off, and offline home
+
+1. Stop the home, set `allow_panel_file_fetch` to `false` with the command
+   of Section 5 and `json('false')`, and start the home again. When the away
+   window shows the home panel again, hold Ctrl and click the path of
+   `chart.png`.
+
+   Result: The notice says that panel files are off on the home and gives
+   the name `sync.allow_panel_file_fetch`. `$T/opened.log` has no new line.
+
+2. Stop the home. Hold Ctrl and click the path of `chart.png` while the away
+   window shows the offline home.
+
+   Result: The notice says that the home is offline. Start the home again
+   with panel files on for the next task.
+
+### 6.4 FOPEN-04 — Exit, View & approve, and a local panel
+
+1. Close the away window with the close button of the window manager and
+   select **End them and quit**. Then look at the folder of the opened
+   files:
+
+   ```sh
+   ls -d "$(dirname "$(head -n 1 "$T/opened.log")")"
+   ```
+
+   Result: The command prints an error: Horizon removed the folder when it
+   exited.
+
+2. Get a code with `home home code --view-and-approve`, pair the away folder
+   again with `away home join` and `--replace`, and start the away window.
+   Hold Ctrl and click the path of `chart.png`.
+
+   Result: The notice says that this device has View & approve access and
+   that only a device with Full access can open a file of the home.
+   `$T/opened.log` has no new line.
+
+3. Close the away window as in step 1 and stop the home with
+   `home home stop`. Start the test home as a window with the stand-in
+   opener:
+
+   ```sh
+   (cd "$T/home-user" && PATH="$T/bin:$PATH" home > "$T/home-window.log" 2>&1 &)
+   ```
+
+   Click in the shell panel of the window, run `echo /etc/hostname`, then
+   hold Ctrl and click the path that the command printed.
+
+   Result: No notice about the home shows. The last line of `$T/opened.log`
+   is `/etc/hostname`: a local panel gives the path itself to the opener of
+   the desktop, as before. Close the window and select **End them and quit**.
+
+## 7. Pass criteria
+
+- FOPEN-01 to FOPEN-04 give the results above.
+- `cargo nextest run -p horizon-core -p horizon-ui -- sync_fetch_handle sync_file_open`
+  passes.
+
+## 8. Cleanup
+
+1. Close each Horizon window of the test with its close button and select
+   **End them and quit**.
+
+   Result: The test processes with a window exit.
+
+2. Stop a home that still runs and delete the private folders:
+
+   ```sh
+   home home stop
+   rm -rf "$T"
+   ```
+
+   Result: No process uses port `18799`.
+
+## 9. Record of results
+
+If the run must be kept, write a report in `docs/testing/reports/` with
+[the report template](../reports/TEMPLATE.md). If not, put the results in the
+pull request. Keep private evidence out of the repository.

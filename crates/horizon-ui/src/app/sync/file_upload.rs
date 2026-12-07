@@ -243,7 +243,7 @@ fn read_files(paths: &[PathBuf], tx: &SyncSender<ReadResult>) {
     }
 }
 
-fn display_name(path: &Path) -> String {
+pub(super) fn display_name(path: &Path) -> String {
     let name = path
         .file_name()
         .map_or_else(|| path.to_string_lossy(), |n| n.to_string_lossy());
@@ -305,4 +305,4 @@ fn failure_message(name: &str, error: &PanelFileUploadError) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
