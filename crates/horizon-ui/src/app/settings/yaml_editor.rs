@@ -98,8 +98,8 @@ pub(super) fn render(
                 scope.setting_row(
                     ui,
                     "Reset all settings to defaults",
-                    "Presets, shortcuts and providers go back to the built-in values. Secrets and credentials are \
-                     kept.",
+                    "Every setting goes back to its built-in value, including presets, shortcuts, browser providers \
+                     and the list of named secrets. Nothing is saved until you click Save.",
                     None,
                     140.0,
                     |ui| {
