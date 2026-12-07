@@ -290,7 +290,7 @@ fn is_predictable_char(ch: char) -> bool {
     if ch.is_ascii() {
         return true;
     }
-    // Exclude combining/zero-width marks and double-width East Asian/emoji ranges
+    // Exclude combining/zero-width marks and double-width CJK/emoji ranges
     // so predicted column offsets always advance by exactly one cell.
     !matches!(
         ch,
