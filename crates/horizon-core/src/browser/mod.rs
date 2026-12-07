@@ -407,14 +407,15 @@ impl BrowserPanelState {
         let home = crate::horizon_home::HorizonHome::resolve();
         let capture_directory = self.capture_directory(&home);
         self.frame_slot.file_chooser().register_consumer();
+        let (width, height) = self.launch_viewport();
         let session_config = session::BrowserSessionConfig {
             browser,
             panel_local_id: self.panel_local_id.clone(),
             // A navigation typed while the driver was absent takes precedence
             // over the queued relaunch target: it is the freshest request.
             initial_url: self.pending_user_navigation.clone().or(initial_url),
-            width: DEFAULT_VIEWPORT.0,
-            height: DEFAULT_VIEWPORT.1,
+            width,
+            height,
             // Reuse the panel's slot across (re)starts: frame sequence
             // numbers stay monotonic, so a retried session's first frame is
             // never mistaken for an unchanged one by the UI's seq check.

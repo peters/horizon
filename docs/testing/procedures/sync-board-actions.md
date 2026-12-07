@@ -53,6 +53,7 @@ before away-device UI controls use them.
    cargo test -p horizon-sync-protocol --test browser_v2 sync_browser_panel_meta_engine_and_available_engines_validation
    cargo test -p horizon-sync-protocol --test board_actions_v2 sync_browser_engine_board_actions_roundtrip_and_validate
    cargo test -p horizon-ui --lib app::sync::actions::tests::browser_engine
+   cargo test -p horizon-core --lib browser::sync_mirror::tests::a_replacement_session_starts_with_the_viewport_that_an_away_device_set
    ```
 
    Result: All tests pass. The protocol validates `BrowserEngine` values on
@@ -63,6 +64,18 @@ before away-device UI controls use them.
    switching an open live local browser panel calls `switch_backend`, the same
    engine is a delivered no-op, ineligible panels are refused with clear
    details, and `BrowserPanelMeta` publishes `engine` and `available_engines`.
+   The home keeps the viewport of the last browser `Resize` action of an away
+   device, also when no session accepts the action at that time, and the next
+   session of the panel starts with that viewport.
+
+5. Do this step on a home with Chromium and Firefox and a **Full access** away
+   device that sets the viewport of the page, for example to 440 by 754. Open a
+   page that shows its viewport size. Change the browser engine of the panel
+   from the away device. Do not close the view of the panel.
+
+   Result: The page opens again in the other engine and shows the same
+   viewport size as before the change. It does not show the default size of
+   1280 by 800.
 
 ## Pass Criteria
 
