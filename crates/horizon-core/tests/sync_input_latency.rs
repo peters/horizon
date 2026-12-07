@@ -114,6 +114,14 @@ fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
     pred()
 }
 
+/// Waits up to 5 s until the mirror of panel `p-1` on `home-a` shows a line with `text`.
+fn mirror_shows(sub: &SyncSubscriber, text: &str) -> bool {
+    wait_until(Duration::from_secs(5), || {
+        sub.panel_mirror("home-a", "p-1")
+            .is_some_and(|m| m.screen().is_some_and(|s| s.lines.iter().any(|l| l.contains(text))))
+    })
+}
+
 fn start_echo_publisher(hub: &horizon_hub::HubHandle) -> (SyncPublisher, Terminal) {
     let shell_cmd = "stty -echo; printf 'READY\\n'; while IFS= read -r line; do printf 'ECHO:%s\\n' \"$line\"; done";
     let pty = Terminal::spawn(TerminalSpawnOptions {
@@ -190,13 +198,7 @@ fn sync_typing_echo_and_delivery_reflect_injected_round_trip_delay() {
         panel_id: "p-1".into(),
     }]);
 
-    assert!(
-        wait_until(Duration::from_secs(5), || {
-            sub.panel_mirror("home-a", "p-1")
-                .is_some_and(|m| m.screen().is_some_and(|s| s.lines.iter().any(|l| l.contains("READY"))))
-        }),
-        "initial mirror screen did not arrive"
-    );
+    assert!(mirror_shows(&sub, "READY"), "initial mirror screen did not arrive");
 
     // Before typing, no typing echo or delivery samples exist.
     assert!(sub.input_latency().typing_echo.is_none());
@@ -204,16 +206,17 @@ fn sync_typing_echo_and_delivery_reflect_injected_round_trip_delay() {
     for token in ["alpha", "beta", "gamma"] {
         let expected = format!("ECHO:{token}");
         mirror_term.write_input(format!("{token}\n").as_bytes());
-        assert!(
-            wait_until(Duration::from_secs(5), || {
-                sub.panel_mirror("home-a", "p-1").is_some_and(|m| {
-                    m.screen()
-                        .is_some_and(|s| s.lines.iter().any(|l| l.contains(&expected)))
-                })
-            }),
-            "timed out waiting for {expected}"
-        );
+        assert!(mirror_shows(&sub, &expected), "timed out waiting for {expected}");
     }
+
+    // The first burst key starts an echo probe only after the panel was quiet for the
+    // current median echo time: wait two median echo times before the burst.
+    sleep(
+        sub.input_latency()
+            .typing_echo
+            .map_or(ms(500), |echo| echo.p50)
+            .saturating_mul(2),
+    );
 
     // Type a fast burst of individual keystrokes faster than the round trip.
     for byte in b"burst0123\n" {
@@ -221,12 +224,7 @@ fn sync_typing_echo_and_delivery_reflect_injected_round_trip_delay() {
         sleep(ms(10));
     }
     assert!(
-        wait_until(Duration::from_secs(5), || {
-            sub.panel_mirror("home-a", "p-1").is_some_and(|m| {
-                m.screen()
-                    .is_some_and(|s| s.lines.iter().any(|l| l.contains("ECHO:burst0123")))
-            })
-        }),
+        mirror_shows(&sub, "ECHO:burst0123"),
         "timed out waiting for ECHO:burst0123"
     );
 
