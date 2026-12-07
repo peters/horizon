@@ -558,10 +558,20 @@ when no terminal is attached. The script stops each version command after
 
 ### Move the agent panels to the new programs
 
-When `--status` shows agents on an older program, tell the person. With
-their approval, restart the home when its agents are idle:
-`horizon home restart --drain 3m --reason "agent update"` (see
-[Restart a home](#restart-a-home)). Do not restart the home from the timer.
+A home on Linux can move each agent panel alone: in Settings > General,
+set "Restart agent panels after an agent update"
+(`features.restart_updated_agents`, off by default). Then each minute Horizon
+looks for agent panels that run an older program. It restarts such a panel
+after the panel was idle for two minutes, and the panel continues the same
+conversation. It does not restart a panel whose agent works or asks a
+question, or, in a window, the focused panel. Ask the person before you set
+it.
+
+When the setting is off, or on macOS, and `--status` shows agents on an older
+program, tell the person. With their approval, restart the home when its
+agents are idle: `horizon home restart --drain 3m --reason "agent update"`
+(see [Restart a home](#restart-a-home)). Do not restart the home from the
+timer.
 
 To remove the update: on Linux, run
 `systemctl --user disable --now horizon-update-agents.timer` and remove the two

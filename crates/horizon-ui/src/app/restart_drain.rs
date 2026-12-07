@@ -54,6 +54,11 @@ impl HorizonApp {
         }
     }
 
+    /// Whether a planned restart of this home waits for its agent panels.
+    pub(super) fn restart_drain_pending(&self) -> bool {
+        self.restart_drain.as_ref().is_some_and(|link| link.drain.is_pending())
+    }
+
     /// The planned restart that this home announces to its away devices.
     pub(super) fn pending_restart_for_sync(&self) -> Option<SyncPendingRestart> {
         let notice = self.restart_drain.as_ref()?.drain.status().notice?;

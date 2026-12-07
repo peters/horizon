@@ -120,6 +120,18 @@ when Horizon exits or restarts and reattach on the next start. Close a panel to
 end its held program. Shell, command, SSH, machine, browser, device, and editor
 panels always run without a holder.
 
+`features.restart_updated_agents` (default `false`) controls whether Horizon
+restarts a local agent panel whose agent program was updated on disk. Each
+minute, a worker thread reads `/proc` for the agent process under each agent
+panel. A process is on an older program when the kernel shows its executable as
+`(deleted)`, or when its launch name now resolves to another native program. A
+launch name that resolves to a script counts only as `(deleted)`. Horizon
+restarts the panel through the normal panel restart, which resumes the same
+conversation, when the agent has been idle or done for two minutes, the panel
+is not focused, and no planned restart of the home waits. A panel restarts
+again only for another older program. The check runs on Linux only, in the
+windowless home and in a window that draws frames.
+
 ## What is not in the store
 
 | Item | Owner |

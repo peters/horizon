@@ -1539,4 +1539,11 @@ presets:
         let parsed = Config::from_yaml("features: {}\n").expect("empty features should parse");
         assert!(!parsed.features.keep_agents_through_restart);
     }
+
+    #[test]
+    fn restart_updated_agents_defaults_disabled() {
+        assert!(!FeaturesConfig::default().restart_updated_agents);
+        let parsed = Config::from_yaml("features: {}\n").expect("empty features should parse");
+        assert!(!parsed.features.restart_updated_agents);
+    }
 }

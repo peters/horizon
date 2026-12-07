@@ -1,0 +1,237 @@
+//! Agent programs that were updated on disk while an agent panel still runs
+//! the old program.
+//!
+//! An update of an agent (`claude update`, `codex update`, `agy update`, or the
+//! nightly `horizon-update-agents` timer of the horizon-sync skill) replaces
+//! the program file. A running agent keeps its old program until its panel
+//! restarts. [`AgentUpdateProbe::of`] names the process of one agent panel and
+//! reads only memory, so the UI thread can call it.
+//! [`AgentUpdateProbe::outdated_program`] reads `/proc` and must run on a
+//! worker thread.
+//!
+//! A process under the panel whose name is the agent command is on an older
+//! program when the kernel shows its executable as `(deleted)` (the file was
+//! replaced in place), or when the file that its launch name resolves to now
+//! is another native program (a new version folder). A launch name that
+//! resolves to a script (`#!`, for example an npm install that runs `node`)
+//! counts only as `(deleted)`, so a probe can miss an update but does not
+//! report one that did not occur. Linux only: other systems report nothing.
+
+use std::path::PathBuf;
+
+use crate::{Panel, PanelId, agent_definition};
+
+/// A local agent panel whose agent process a worker can inspect.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentUpdateProbe {
+    pub panel_id: PanelId,
+    root_pid: u32,
+    root_start_time: Option<u64>,
+    program: &'static str,
+}
+
+/// An agent process that runs an older program than the file of its command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutdatedProgram {
+    pub pid: u32,
+    /// The executable of the process as the kernel shows it.
+    pub executable: PathBuf,
+}
+
+impl AgentUpdateProbe {
+    /// The probe of a local agent panel whose program still runs. Reads only
+    /// memory.
+    #[must_use]
+    pub fn of(panel: &Panel) -> Option<Self> {
+        let definition = agent_definition(panel.kind)?;
+        if panel.child_exited() || panel.remote_workspace().is_some() {
+            return None;
+        }
+        let process = panel.terminal()?.live_process()?;
+        #[cfg(target_os = "linux")]
+        let root_start_time = process.start_time;
+        #[cfg(not(target_os = "linux"))]
+        let root_start_time = None;
+        Some(Self {
+            panel_id: panel.id,
+            root_pid: process.pid,
+            root_start_time,
+            program: definition.default_command,
+        })
+    }
+
+    /// The process that the panel started: the holder's program or the PTY
+    /// child.
+    #[must_use]
+    pub const fn root_pid(&self) -> u32 {
+        self.root_pid
+    }
+
+    /// The agent process under the panel that runs an older program. Reads
+    /// `/proc`: call it on a worker thread.
+    #[must_use]
+    pub fn outdated_program(&self) -> Option<OutdatedProgram> {
+        #[cfg(target_os = "linux")]
+        {
+            linux::outdated_program(self)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    }
+}
+
+/// The kernel keeps at most 15 bytes of a process name.
+#[cfg(any(target_os = "linux", test))]
+fn process_name(program: &str) -> &str {
+    let mut end = program.len().min(15);
+    while !program.is_char_boundary(end) {
+        end -= 1;
+    }
+    &program[..end]
+}
+
+/// The first argument of a NUL-separated command line.
+#[cfg(any(target_os = "linux", test))]
+fn first_argument(cmdline: &[u8]) -> Option<&str> {
+    let first = cmdline.split(|byte| *byte == 0).next()?;
+    std::str::from_utf8(first).ok().filter(|argument| !argument.is_empty())
+}
+
+/// The value of `name` in a NUL-separated environment block.
+#[cfg(any(target_os = "linux", test))]
+fn environment_value<'a>(environ: &'a [u8], name: &str) -> Option<&'a str> {
+    environ.split(|byte| *byte == 0).find_map(|entry| {
+        let entry = std::str::from_utf8(entry).ok()?;
+        entry.strip_prefix(name)?.strip_prefix('=')
+    })
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::collections::VecDeque;
+    use std::fs;
+    use std::io::Read;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+
+    use super::{AgentUpdateProbe, OutdatedProgram, environment_value, first_argument, process_name};
+
+    /// The most processes that one probe reads under the panel process.
+    const MAX_PROCESSES: usize = 64;
+    /// The deepest level under the panel process that one probe reads.
+    const MAX_DEPTH: usize = 6;
+
+    pub(super) fn outdated_program(probe: &AgentUpdateProbe) -> Option<OutdatedProgram> {
+        if let Some(expected) = probe.root_start_time
+            && crate::process::linux_start_time(probe.root_pid) != Some(expected)
+        {
+            return None;
+        }
+        let name = process_name(probe.program);
+        descendants(probe.root_pid)
+            .into_iter()
+            .filter(|pid| process_comm(*pid).as_deref() == Some(name))
+            .find_map(judge)
+    }
+
+    fn judge(pid: u32) -> Option<OutdatedProgram> {
+        let executable = fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+        if executable.to_string_lossy().ends_with(" (deleted)") {
+            return Some(OutdatedProgram { pid, executable });
+        }
+        let current = launch_file(pid)?;
+        if current == executable || is_script(&current) {
+            return None;
+        }
+        Some(OutdatedProgram { pid, executable })
+    }
+
+    /// The file that the launch name of `pid` resolves to now, with the
+    /// `PATH` and the folder of that process.
+    fn launch_file(pid: u32) -> Option<PathBuf> {
+        let cmdline = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        let name = Path::new(first_argument(&cmdline)?);
+        let path = if name.is_absolute() {
+            name.to_path_buf()
+        } else if name.components().count() > 1 {
+            fs::read_link(format!("/proc/{pid}/cwd")).ok()?.join(name)
+        } else {
+            let environ = fs::read(format!("/proc/{pid}/environ")).ok()?;
+            find_in_path(name, environment_value(&environ, "PATH")?)?
+        };
+        fs::canonicalize(path).ok()
+    }
+
+    fn find_in_path(name: &Path, path: &str) -> Option<PathBuf> {
+        path.split(':')
+            .filter(|folder| !folder.is_empty())
+            .map(|folder| Path::new(folder).join(name))
+            .find(|candidate| {
+                fs::metadata(candidate)
+                    .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+            })
+    }
+
+    fn is_script(path: &Path) -> bool {
+        let mut start = [0_u8; 2];
+        fs::File::open(path)
+            .and_then(|mut file| file.read_exact(&mut start))
+            .is_ok_and(|()| start == *b"#!")
+    }
+
+    fn process_comm(pid: u32) -> Option<String> {
+        let comm = fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+        Some(comm.trim_end().to_string())
+    }
+
+    /// `root` and the processes under it, nearest first, within the bounds.
+    fn descendants(root: u32) -> Vec<u32> {
+        let mut found = Vec::new();
+        let mut queue = VecDeque::from([(root, 0)]);
+        while let Some((pid, depth)) = queue.pop_front() {
+            if found.len() >= MAX_PROCESSES {
+                break;
+            }
+            found.push(pid);
+            if depth < MAX_DEPTH {
+                queue.extend(children(pid).into_iter().map(|child| (child, depth + 1)));
+            }
+        }
+        found
+    }
+
+    /// The children of each thread of `pid`: a Node program can start its
+    /// child from a thread that is not the main thread.
+    fn children(pid: u32) -> Vec<u32> {
+        let Ok(tasks) = fs::read_dir(format!("/proc/{pid}/task")) else {
+            return Vec::new();
+        };
+        let mut children: Vec<u32> = tasks
+            .filter_map(Result::ok)
+            .filter_map(|task| fs::read_to_string(task.path().join("children")).ok())
+            .flat_map(|list| {
+                list.split_whitespace()
+                    .filter_map(|token| token.parse().ok())
+                    .collect::<Vec<u32>>()
+            })
+            .collect();
+        children.sort_unstable();
+        children.dedup();
+        children
+    }
+
+    #[cfg(test)]
+    pub(super) fn probe_for(root_pid: u32, program: &'static str) -> AgentUpdateProbe {
+        AgentUpdateProbe {
+            panel_id: crate::PanelId(1),
+            root_pid,
+            root_start_time: crate::process::linux_start_time(root_pid),
+            program,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

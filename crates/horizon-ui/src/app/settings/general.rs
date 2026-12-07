@@ -152,6 +152,20 @@ fn render_features_section(ui: &mut Ui, config: &mut Config, view: GeneralView<'
         );
 
         ui.add_space(10.0);
+        changed |= ui
+            .checkbox(
+                &mut config.features.restart_updated_agents,
+                egui::RichText::new("Restart agent panels after an agent update")
+                    .color(theme::FG())
+                    .size(12.0),
+            )
+            .changed();
+        super::dim_label(
+            ui,
+            "When the program of an agent was updated, Horizon restarts its panel after two idle minutes. The panel continues the same conversation. Linux only.",
+        );
+
+        ui.add_space(10.0);
         changed |= render_window_close_row(ui, config, view.cannot_hide_window);
 
         ui.add_space(10.0);

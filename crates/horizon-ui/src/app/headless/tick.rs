@@ -106,8 +106,7 @@ impl HorizonApp {
         let grids_fitted = self.fit_headless_terminal_grids();
         self.poll_machine_watch(ctx);
         self.refresh_attention(ctx);
-        self.poll_restart_drain(ctx);
-        self.poll_restart_wake(ctx);
+        self.poll_restarts(ctx);
 
         let follows = self.attention.reads() && !self.undrawn.follows_read();
         self.undrawn.set_follows_read(follows);
@@ -140,6 +139,14 @@ impl HorizonApp {
             sync_activity,
             active,
         }
+    }
+
+    /// The planned restart of the home, the wake after it, and the restarts of
+    /// agent panels whose program was updated.
+    fn poll_restarts(&mut self, ctx: &Context) {
+        self.poll_restart_drain(ctx);
+        self.poll_restart_wake(ctx);
+        self.poll_agent_updates(ctx, super::super::agent_updates::UpdateHost::Windowless);
     }
 
     fn complete_headless_startup(&mut self, ctx: &Context) -> bool {
