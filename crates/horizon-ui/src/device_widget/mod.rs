@@ -238,6 +238,43 @@ impl DeviceUiState {
         }
     }
 
+    /// Absorb any pending session status change without converting or uploading
+    /// an image, and detach the sync bridge when the session ends.
+    ///
+    /// Costs one lock and `Option::take` when no status change is waiting, so
+    /// it is safe to call from `logic_pass` and the headless tick loop.
+    pub(crate) fn sync_session_status(&mut self) -> bool {
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        let observation = session.observation();
+        self.image.received_sequence = observation.received_frame_sequence;
+        let Some(status) = observation.status else {
+            if matches!(self.status, Status::Disconnected { .. } | Status::Stopped) {
+                self.detach_bridge();
+            }
+            return false;
+        };
+        let disconnected = matches!(status, Status::Disconnected { .. } | Status::Stopped);
+        let details = session.take_server_details();
+        if let Some(metadata) = details.native_session {
+            self.set_native_metadata(metadata);
+        }
+        if let Some(name) = details.name {
+            self.server.name = Some(name);
+        }
+        if let Some(size) = details.desktop_size {
+            self.desktop = Some(size);
+            self.server.desktop_size = Some(size);
+        }
+        let changed = self.status != status;
+        self.status = status;
+        if disconnected {
+            self.detach_bridge();
+        }
+        changed
+    }
+
     /// Apply any change in the sync watcher's demanded frame rate to the live VNC session.
     ///
     /// Costs one atomic load when unchanged, so it is safe to call from `show`,
@@ -643,6 +680,37 @@ impl DeviceUiState {
             status: Status::Connected,
             session: Some(Session::pending_frame(image.clone(), image, ViewOptions::default())),
             ..Default::default()
+        }
+    }
+
+    /// A viewer in `Connecting` state attached to `device` with a fixture
+    /// session whose pending status is `Connected`.
+    #[cfg(test)]
+    pub(crate) fn connecting_attached_fixture(device: &DevicePanelState) -> Self {
+        let image = ColorImage::filled([4, 4], egui::Color32::GREEN);
+        let mut state = Self {
+            initialized: true,
+            status: Status::Connecting,
+            ..Default::default()
+        };
+        state.attach_session(
+            device,
+            Session::pending_frame(image.clone(), image, ViewOptions::default()),
+        );
+        state
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push_session_disconnected_for_test(&self, message: &str) {
+        if let Some(session) = &self.session {
+            session.push_status_for_test(Status::disconnected(message));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push_session_stopped_for_test(&self) {
+        if let Some(session) = &self.session {
+            session.push_status_for_test(Status::Stopped);
         }
     }
 

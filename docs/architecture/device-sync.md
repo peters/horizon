@@ -230,7 +230,12 @@ An away desktop uses the fetch when the person opens a file path in a mirrored t
 
 A home VNC device panel publishes non-secret `DevicePanelMeta`
 (`framebuffer_width`, `framebuffer_height`, `connected`, `desktop_name`,
-`view_only`) and an off-UI-thread `SyncDeviceHandle` (`SYNC-61`–`SYNC-63`). The
+`view_only`) and an off-UI-thread `SyncDeviceHandle` (`SYNC-61`–`SYNC-63`). When
+the home draws no frame for the panel (on a headless home or in a hidden or
+minimized window), each pass reads the session status without image conversion
+or texture upload, updates `connected` and the server details, detaches the
+bridge when the session disconnects or stops, and publishes the updated catalog
+when the state changes. The
 capability `device-frames-v1` is declared in `Hello` and `Welcome`, so an away
 device falls back to a placeholder on an older hub and upgrades to a live mirror
 when the hub declares `device-frames-v1`. Away devices send quantized

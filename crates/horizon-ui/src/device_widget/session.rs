@@ -48,6 +48,8 @@ pub(super) struct Session {
     viewport: Arc<Mutex<ViewportId>>,
     #[cfg(test)]
     applied_options: Mutex<ViewOptions>,
+    #[cfg(test)]
+    test_status_override: Mutex<Option<Status>>,
 }
 
 /// How the worker reaches the VNC server: directly, or through `ssh -W` on
@@ -103,6 +105,8 @@ impl Session {
             viewport,
             #[cfg(test)]
             applied_options: Mutex::new(options),
+            #[cfg(test)]
+            test_status_override: Mutex::new(None),
         })
     }
 
@@ -231,7 +235,23 @@ impl Session {
     }
 
     pub(super) fn observation(&self) -> Observation {
-        self.inner.observation()
+        #[cfg(not(test))]
+        {
+            self.inner.observation()
+        }
+        #[cfg(test)]
+        {
+            let mut observation = self.inner.observation();
+            if let Some(status) = self
+                .test_status_override
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+            {
+                observation.status = Some(status);
+            }
+            observation
+        }
     }
 
     pub(super) fn stream_evidence(&self) -> (StreamEvidence, bool) {
@@ -260,8 +280,14 @@ impl Session {
             inner: Arc::new(inner),
             viewport: Arc::new(Mutex::new(ViewportId::ROOT)),
             applied_options: Mutex::new(produced_with),
+            test_status_override: Mutex::new(None),
         };
         (session, input)
+    }
+
+    #[cfg(test)]
+    pub(super) fn push_status_for_test(&self, status: Status) {
+        *self.test_status_override.lock().unwrap_or_else(PoisonError::into_inner) = Some(status);
     }
 
     #[cfg(test)]

@@ -337,6 +337,39 @@ impl HorizonApp {
             .hash(h);
     }
 
+    /// Syncs session status and watcher-demanded source rate for all local
+    /// device panels without converting or uploading frames. Returns `true`
+    /// when any panel's connection status changed.
+    pub(in crate::app) fn sync_undrawn_device_sessions(&mut self) -> bool {
+        let mut status_changed = false;
+        for state in self.panel_render_caches.device_ui_state.values_mut() {
+            status_changed |= state.sync_session_status();
+            state.sync_demanded_source_rate();
+        }
+        status_changed
+    }
+
+    /// Publishes an updated sync catalog when a home or publisher is active and
+    /// startup is complete, without blocking the UI thread.
+    pub(in crate::app) fn publish_sync_catalog_if_changed(&mut self) {
+        if self.startup_receiver.is_some() {
+            return;
+        }
+        if let Some(home) = self.sync.home_service.clone() {
+            if let Some(cat) = self.next_sync_catalog() {
+                if let Ok(svc) = home.try_lock() {
+                    svc.set_catalog(cat);
+                } else {
+                    self.sync.home.pending_catalog = Some(cat);
+                }
+            }
+        } else if self.sync.pub_sub.0.is_some()
+            && let (Some(cat), Some(pub_ref)) = (self.next_sync_catalog(), &self.sync.pub_sub.0)
+        {
+            pub_ref.set_catalog(cat);
+        }
+    }
+
     pub(in crate::app) fn next_sync_catalog(&mut self) -> Option<SyncNodeCatalog> {
         self.next_sync_catalog_at(Instant::now())
     }

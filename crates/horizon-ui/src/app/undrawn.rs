@@ -161,8 +161,8 @@ impl HorizonApp {
         // An initial watch read whose ledgers matched the worker cache wakes no
         // pass of its own, so ask once for the pass that drains its reply.
         self.poll_machine_watch(ctx);
-        for state in self.panel_render_caches.device_ui_state.values_mut() {
-            state.sync_demanded_source_rate();
+        if self.sync_undrawn_device_sessions() {
+            self.publish_sync_catalog_if_changed();
         }
         self.refresh_attention(ctx);
         let follows = self.attention.reads() && !self.undrawn.follows;

@@ -4,6 +4,7 @@ use horizon_core::browser::manifest::device::Connection;
 
 mod interact;
 mod presentation;
+mod sync_status;
 mod zoom;
 
 fn fixture_device() -> DevicePanelState {
