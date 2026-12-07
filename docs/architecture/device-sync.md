@@ -222,6 +222,19 @@ frame. A subscriber key frame request rewinds only that subscriber's cursor
 when the hub holds a key frame and reaches the node only when the hub holds
 none. The home encoder and away decoder follow in a later change.
 
+A home gets its H.264 encoder from the vendor prebuilt OpenH264 `2.7.0` shared
+library, loaded at run time (`SYNC-101`). Horizon does not build the library
+from source. `crates/horizon-core/src/sync/device_video/library.rs` holds one
+pinned entry for each supported target, with the SHA-256 of the archive and of
+the library. `DeviceVideoLibraryManager` does no file or network work at start.
+On the first request it starts one worker thread, `horizon-openh264-fetch`. The
+worker uses the stored file in `<horizon_root>/codecs/openh264/`, or downloads
+the pinned archive over HTTPS from `ciscobinary.openh264.org`, checks the two
+digests, and writes the file with mode `0600` in a `0700` folder. Each load
+checks the digest again. The manager reports its state as `Disabled`, `Idle`,
+`Downloading`, `Ready`, `UnsupportedTarget` or `Failed`. No caller uses the
+loader yet.
+
 ### 10. Workspace layout presets for away devices
 
 A home workstation publishes each workspace's active layout preset
