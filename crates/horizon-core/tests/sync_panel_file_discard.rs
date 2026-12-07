@@ -10,9 +10,9 @@ use horizon_core::sync::{
 };
 use horizon_hub::{HubConfig, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
-    CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole, EnvelopePayload, Hello,
-    PROTOCOL_VERSION, PanelFileChunk, PanelFileDiscard, PanelFileDiscardOutcome, PanelFileOutcome, SyncEnvelope,
-    decode_and_sanitize_envelope, encode_envelope,
+    CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
+    DeviceRole, EnvelopePayload, Hello, PROTOCOL_VERSION, PanelFileChunk, PanelFileDiscard, PanelFileDiscardOutcome,
+    PanelFileOutcome, SyncEnvelope, decode_and_sanitize_envelope, encode_envelope, upload_reply,
 };
 use tempfile::TempDir;
 use tungstenite::Message;
@@ -410,4 +410,611 @@ fn sync_discard_cancels_in_progress_disconnect_and_legacy_home() {
     assert_eq!(auto_cancel.upload_request_id, node_chunk2.request_id);
 
     assert_legacy_home_receives_no_discard(&hub, &url, &mut away);
+}
+
+fn png_chunk_seq(node_id: &str, request_id: u64, seq: u32, data: &[u8], total_size: u64, last: bool) -> PanelFileChunk {
+    PanelFileChunk {
+        node_id: node_id.into(),
+        panel_id: "panel-1".into(),
+        request_id,
+        seq,
+        total_size,
+        media_type: "image/png".into(),
+        data: data.to_vec(),
+        last,
+        outcome: PanelFileOutcome::Ok as i32,
+        detail: String::new(),
+    }
+}
+
+fn assert_no_matching_within(
+    socket: &mut TransferSocket,
+    dur: Duration,
+    mut forbidden: impl FnMut(&EnvelopePayload) -> bool,
+) {
+    if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_ref() {
+        stream.set_read_timeout(Some(dur)).expect("timeout");
+    }
+    let deadline = Instant::now() + dur;
+    while Instant::now() < deadline {
+        match socket.read() {
+            Ok(Message::Binary(bytes)) => {
+                let payload = decode_and_sanitize_envelope(&bytes)
+                    .expect("decode")
+                    .payload
+                    .expect("payload");
+                assert!(!forbidden(&payload), "unexpected frame: {payload:?}");
+            }
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(ref e))
+                if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) =>
+            {
+                break;
+            }
+            Err(other) => panic!("unexpected read error: {other:?}"),
+        }
+    }
+    if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_ref() {
+        stream.set_read_timeout(Some(Duration::from_secs(10))).expect("timeout");
+    }
+}
+
+#[test]
+fn sync_discard_final_chunk_race_deletes_saved_file_and_replies_deleted() {
+    let tmp = TempDir::new().expect("tmp");
+    let upload_dir = tmp.path().join("uploads");
+    fs::create_dir_all(&upload_dir).expect("upload dir");
+    let mut cfg = HubConfig::new(
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        tmp.path().join("hub.sqlite"),
+    );
+    cfg.panel_file_max_requests_per_window = 32;
+    let hub = start_hub(&cfg).expect("hub");
+    let url = format!("ws://{}/sync", hub.local_addr());
+
+    let (mut away, _) = connect_ws_with_caps(
+        &hub,
+        &url,
+        "dev-race-away",
+        "",
+        DeviceRole::Full,
+        &[CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_DISCARD_V1],
+    );
+    let (mut node, _) = connect_ws_with_caps(
+        &hub,
+        &url,
+        "dev-race-node",
+        "node-race",
+        DeviceRole::Full,
+        &[CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_DISCARD_V1],
+    );
+
+    // 1. Device sends final chunk; home saves file to disk before replying.
+    let bytes = b"\x89PNG\r\n\x1a\nfinal-race-body";
+    send_frame(
+        &mut away,
+        EnvelopePayload::PanelFileUpload(png_chunk("node-race", 50, bytes, bytes.len() as u64, true)),
+    );
+    let EnvelopePayload::PanelFileUpload(node_chunk) =
+        read_matching(&mut node, |p| matches!(p, EnvelopePayload::PanelFileUpload(_)))
+    else {
+        unreachable!();
+    };
+    let saved_file = upload_dir.join("upload-race-1.png");
+    fs::write(&saved_file, bytes).expect("save file");
+    let saved_path = saved_file.to_string_lossy().into_owned();
+
+    // 2. Device cancels by upload_request_id BEFORE home sends PanelFileUploadReply.
+    send_frame(
+        &mut away,
+        EnvelopePayload::PanelFileDiscard(PanelFileDiscard {
+            node_id: "node-race".into(),
+            panel_id: "panel-1".into(),
+            request_id: 51,
+            saved_path: String::new(),
+            upload_request_id: 50,
+        }),
+    );
+    // Hub keeps the relay in cancel-pending state and does not send an upload_request_id cancel.
+    assert_no_matching_within(&mut node, Duration::from_millis(80), |p| {
+        matches!(p, EnvelopePayload::PanelFileDiscard(_))
+    });
+
+    // 3. Home replies with saved_path; hub turns it into a saved-path PanelFileDiscard.
+    send_frame(
+        &mut node,
+        EnvelopePayload::PanelFileUploadReply(upload_reply(&node_chunk, PanelFileOutcome::Ok, saved_path.clone())),
+    );
+    let EnvelopePayload::PanelFileDiscard(hub_delete) =
+        read_matching(&mut node, |p| matches!(p, EnvelopePayload::PanelFileDiscard(_)))
+    else {
+        unreachable!();
+    };
+    assert_eq!(hub_delete.upload_request_id, 0);
+    assert_eq!(hub_delete.saved_path, saved_path);
+    fs::remove_file(&saved_file).expect("delete saved file");
+    send_frame(
+        &mut node,
+        EnvelopePayload::PanelFileDiscardReply(horizon_sync_protocol::discard_reply(
+            &hub_delete,
+            PanelFileDiscardOutcome::Deleted,
+        )),
+    );
+
+    // 4. Device receives DELETED for its discard request and NO PanelFileUploadReply with saved_path.
+    let EnvelopePayload::PanelFileDiscardReply(reply) = read_matching(&mut away, |p| {
+        assert!(
+            !matches!(p, EnvelopePayload::PanelFileUploadReply(_)),
+            "device must not receive upload reply after cancelling: {p:?}"
+        );
+        matches!(p, EnvelopePayload::PanelFileDiscardReply(_))
+    }) else {
+        unreachable!();
+    };
+    assert_eq!(
+        (reply.request_id, reply.outcome),
+        (51, PanelFileDiscardOutcome::Deleted as i32)
+    );
+    assert!(!saved_file.exists());
+    assert_eq!(fs::read_dir(&upload_dir).expect("dir").count(), 0);
+    assert_final_chunk_race_non_ok_reply(&mut away, &mut node, bytes);
+}
+
+fn assert_final_chunk_race_non_ok_reply(away: &mut TransferSocket, node: &mut TransferSocket, bytes: &[u8]) {
+    send_frame(
+        away,
+        EnvelopePayload::PanelFileUpload(png_chunk("node-race", 60, bytes, bytes.len() as u64, true)),
+    );
+    let EnvelopePayload::PanelFileUpload(node_chunk2) =
+        read_matching(node, |p| matches!(p, EnvelopePayload::PanelFileUpload(_)))
+    else {
+        unreachable!();
+    };
+    send_frame(
+        away,
+        EnvelopePayload::PanelFileDiscard(PanelFileDiscard {
+            node_id: "node-race".into(),
+            panel_id: "panel-1".into(),
+            request_id: 61,
+            saved_path: String::new(),
+            upload_request_id: 60,
+        }),
+    );
+    assert_no_matching_within(node, Duration::from_millis(80), |p| {
+        matches!(p, EnvelopePayload::PanelFileDiscard(_))
+    });
+    send_frame(
+        node,
+        EnvelopePayload::PanelFileUploadReply(upload_reply(&node_chunk2, PanelFileOutcome::Disabled, String::new())),
+    );
+    let EnvelopePayload::PanelFileDiscardReply(reply2) = read_matching(away, |p| {
+        assert!(!matches!(p, EnvelopePayload::PanelFileUploadReply(_)));
+        matches!(p, EnvelopePayload::PanelFileDiscardReply(_))
+    }) else {
+        unreachable!();
+    };
+    assert_eq!(
+        (reply2.request_id, reply2.outcome),
+        (61, PanelFileDiscardOutcome::Disabled as i32)
+    );
+    assert_no_matching_within(node, Duration::from_millis(80), |p| {
+        matches!(p, EnvelopePayload::PanelFileDiscard(_))
+    });
+}
+
+#[test]
+fn sync_discard_final_chunk_disconnect_deletes_saved_file() {
+    let tmp = TempDir::new().expect("tmp");
+    let upload_dir = tmp.path().join("uploads");
+    fs::create_dir_all(&upload_dir).expect("upload dir");
+    let mut cfg = HubConfig::new(
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        tmp.path().join("hub.sqlite"),
+    );
+    cfg.panel_file_max_requests_per_window = 32;
+    let hub = start_hub(&cfg).expect("hub");
+    let url = format!("ws://{}/sync", hub.local_addr());
+
+    let (mut away, _) = connect_ws_with_caps(
+        &hub,
+        &url,
+        "dev-disc-final",
+        "",
+        DeviceRole::Full,
+        &[CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_DISCARD_V1],
+    );
+    let (mut node, _) = connect_ws_with_caps(
+        &hub,
+        &url,
+        "dev-disc-final-node",
+        "node-disc-final",
+        DeviceRole::Full,
+        &[CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_DISCARD_V1],
+    );
+
+    let bytes = b"\x89PNG\r\n\x1a\ndisconnect-final";
+    send_frame(
+        &mut away,
+        EnvelopePayload::PanelFileUpload(png_chunk("node-disc-final", 70, bytes, bytes.len() as u64, true)),
+    );
+    let EnvelopePayload::PanelFileUpload(node_chunk) =
+        read_matching(&mut node, |p| matches!(p, EnvelopePayload::PanelFileUpload(_)))
+    else {
+        unreachable!();
+    };
+    let saved_file = upload_dir.join("upload-disc-final.png");
+    fs::write(&saved_file, bytes).expect("save file");
+    let saved_path = saved_file.to_string_lossy().into_owned();
+
+    // Device disconnects after final chunk was forwarded, before home replies.
+    let _ = away.close(None);
+    drop(away);
+    assert!(wait_until(Duration::from_secs(2), || {
+        hub.online_device_count_excluding("dev-disc-final-node") == 0
+    }));
+
+    // Home replies with saved_path; hub sends a hub-initiated saved-path PanelFileDiscard.
+    send_frame(
+        &mut node,
+        EnvelopePayload::PanelFileUploadReply(upload_reply(&node_chunk, PanelFileOutcome::Ok, saved_path.clone())),
+    );
+    let EnvelopePayload::PanelFileDiscard(hub_delete) =
+        read_matching(&mut node, |p| matches!(p, EnvelopePayload::PanelFileDiscard(_)))
+    else {
+        unreachable!();
+    };
+    assert_eq!(hub_delete.upload_request_id, 0);
+    assert_eq!(hub_delete.saved_path, saved_path);
+    fs::remove_file(&saved_file).expect("delete file");
+    send_frame(
+        &mut node,
+        EnvelopePayload::PanelFileDiscardReply(horizon_sync_protocol::discard_reply(
+            &hub_delete,
+            PanelFileDiscardOutcome::Deleted,
+        )),
+    );
+    assert!(!saved_file.exists());
+    assert_eq!(fs::read_dir(&upload_dir).expect("dir").count(), 0);
+}
+
+#[test]
+fn sync_discard_final_chunk_timeout_and_node_offline() {
+    let tmp = TempDir::new().expect("tmp");
+    let mut cfg = HubConfig::new(
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        tmp.path().join("hub.sqlite"),
+    );
+    cfg.panel_file_timeout = Duration::from_millis(250);
+    cfg.flush_interval = Duration::from_millis(40);
+    cfg.panel_file_max_requests_per_window = 32;
+    let hub = start_hub(&cfg).expect("hub");
+    let url = format!("ws://{}/sync", hub.local_addr());
+
+    let (mut away, _) = connect_ws_with_caps(
+        &hub,
+        &url,
+        "dev-to-away",
+        "",
+        DeviceRole::Full,
+        &[CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_DISCARD_V1],
+    );
+    let (mut node, _) = connect_ws_with_caps(
+        &hub,
+        &url,
+        "dev-to-node",
+        "node-to",
+        DeviceRole::Full,
+        &[CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_DISCARD_V1],
+    );
+
+    // 1. Timeout while waiting for final upload reply in cancel-pending state.
+    let bytes = b"\x89PNG\r\n\x1a\ntimeout-body";
+    send_frame(
+        &mut away,
+        EnvelopePayload::PanelFileUpload(png_chunk("node-to", 80, bytes, bytes.len() as u64, true)),
+    );
+    let _ = read_matching(&mut node, |p| matches!(p, EnvelopePayload::PanelFileUpload(_)));
+    send_frame(
+        &mut away,
+        EnvelopePayload::PanelFileDiscard(PanelFileDiscard {
+            node_id: "node-to".into(),
+            panel_id: "panel-1".into(),
+            request_id: 81,
+            saved_path: String::new(),
+            upload_request_id: 80,
+        }),
+    );
+    let EnvelopePayload::PanelFileDiscardReply(to_reply) = read_matching(&mut away, |p| {
+        assert!(!matches!(p, EnvelopePayload::PanelFileUploadReply(_)));
+        matches!(p, EnvelopePayload::PanelFileDiscardReply(_))
+    }) else {
+        unreachable!();
+    };
+    assert_eq!(
+        (to_reply.request_id, to_reply.outcome),
+        (81, PanelFileDiscardOutcome::TimedOut as i32)
+    );
+
+    // 2. Home goes offline while waiting for final upload reply in cancel-pending state.
+    send_frame(
+        &mut away,
+        EnvelopePayload::PanelFileUpload(png_chunk("node-to", 82, bytes, bytes.len() as u64, true)),
+    );
+    let _ = read_matching(&mut node, |p| matches!(p, EnvelopePayload::PanelFileUpload(_)));
+    send_frame(
+        &mut away,
+        EnvelopePayload::PanelFileDiscard(PanelFileDiscard {
+            node_id: "node-to".into(),
+            panel_id: "panel-1".into(),
+            request_id: 83,
+            saved_path: String::new(),
+            upload_request_id: 82,
+        }),
+    );
+    assert_no_matching_within(&mut node, Duration::from_millis(60), |p| {
+        matches!(p, EnvelopePayload::PanelFileDiscard(_))
+    });
+    let _ = node.close(None);
+    drop(node);
+    let EnvelopePayload::PanelFileDiscardReply(off_reply) = read_matching(&mut away, |p| {
+        assert!(!matches!(p, EnvelopePayload::PanelFileUploadReply(_)));
+        matches!(p, EnvelopePayload::PanelFileDiscardReply(_))
+    }) else {
+        unreachable!();
+    };
+    assert_eq!(
+        (off_reply.request_id, off_reply.outcome),
+        (83, PanelFileDiscardOutcome::Unavailable as i32)
+    );
+}
+
+#[test]
+fn sync_discard_with_upload_window_cancels_in_flight_and_buffered_chunks() {
+    let tmp = TempDir::new().expect("tmp");
+    let upload_dir = tmp.path().join("uploads");
+    fs::create_dir_all(&upload_dir).expect("upload dir");
+    let mut cfg = HubConfig::new(
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        tmp.path().join("hub.sqlite"),
+    );
+    cfg.panel_file_max_requests_per_window = 32;
+    let hub = start_hub(&cfg).expect("hub");
+    let url = format!("ws://{}/sync", hub.local_addr());
+
+    let (mut away, away_caps) = connect_ws_with_caps(
+        &hub,
+        &url,
+        "dev-win-away",
+        "",
+        DeviceRole::Full,
+        &[
+            CAPABILITY_PANEL_FILE_TRANSFER_V1,
+            CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
+            CAPABILITY_PANEL_FILE_DISCARD_V1,
+        ],
+    );
+    assert!(away_caps.iter().any(|c| c == CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1));
+    let (mut node, _) = connect_ws_with_caps(
+        &hub,
+        &url,
+        "dev-win-node",
+        "node-win",
+        DeviceRole::Full,
+        &[
+            CAPABILITY_PANEL_FILE_TRANSFER_V1,
+            CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
+            CAPABILITY_PANEL_FILE_DISCARD_V1,
+        ],
+    );
+
+    assert_window_mid_upload_cancel(&mut away, &mut node);
+    assert_window_final_chunk_race(&mut away, &mut node, &upload_dir);
+    assert_window_buffered_chunks_dropped_for_legacy_home(&hub, &url, &mut away);
+}
+
+fn assert_window_mid_upload_cancel(away: &mut TransferSocket, node: &mut TransferSocket) {
+    let (c0, c1, c2) = (b"\x89PNG\r\n\x1a\n", b"chunk-01", b"chunk-02");
+    let total_4 = (c0.len() + c1.len() + c2.len() + 8) as u64;
+    for (seq, data) in [(0u32, c0.as_slice()), (1, c1.as_slice()), (2, c2.as_slice())] {
+        send_frame(
+            away,
+            EnvelopePayload::PanelFileUpload(png_chunk_seq("node-win", 100, seq, data, total_4, false)),
+        );
+    }
+    let mut node_chunks = Vec::new();
+    for expected_seq in 0..3u32 {
+        let EnvelopePayload::PanelFileUpload(nc) =
+            read_matching(node, |p| matches!(p, EnvelopePayload::PanelFileUpload(_)))
+        else {
+            unreachable!();
+        };
+        assert_eq!(nc.seq, expected_seq);
+        node_chunks.push(nc);
+    }
+    send_frame(
+        away,
+        EnvelopePayload::PanelFileDiscard(PanelFileDiscard {
+            node_id: "node-win".into(),
+            panel_id: "panel-1".into(),
+            request_id: 101,
+            saved_path: String::new(),
+            upload_request_id: 100,
+        }),
+    );
+    let EnvelopePayload::PanelFileDiscard(cancel_mid) =
+        read_matching(node, |p| matches!(p, EnvelopePayload::PanelFileDiscard(_)))
+    else {
+        unreachable!();
+    };
+    assert_eq!(cancel_mid.upload_request_id, node_chunks[0].request_id);
+    send_frame(
+        node,
+        EnvelopePayload::PanelFileUploadReply(upload_reply(&node_chunks[0], PanelFileOutcome::Ok, String::new())),
+    );
+    send_frame(
+        node,
+        EnvelopePayload::PanelFileDiscardReply(horizon_sync_protocol::discard_reply(
+            &cancel_mid,
+            PanelFileDiscardOutcome::Deleted,
+        )),
+    );
+    let EnvelopePayload::PanelFileDiscardReply(mid_reply) = read_matching(away, |p| {
+        assert!(!matches!(p, EnvelopePayload::PanelFileUploadReply(_)));
+        matches!(p, EnvelopePayload::PanelFileDiscardReply(_))
+    }) else {
+        unreachable!();
+    };
+    assert_eq!(
+        (mid_reply.request_id, mid_reply.outcome),
+        (101, PanelFileDiscardOutcome::Deleted as i32)
+    );
+}
+
+fn assert_window_final_chunk_race(away: &mut TransferSocket, node: &mut TransferSocket, upload_dir: &std::path::Path) {
+    let (c0, c1, c2) = (b"\x89PNG\r\n\x1a\n", b"chunk-01", b"chunk-02");
+    let total_3 = (c0.len() + c1.len() + c2.len()) as u64;
+    for (seq, data, last) in [
+        (0u32, c0.as_slice(), false),
+        (1, c1.as_slice(), false),
+        (2, c2.as_slice(), true),
+    ] {
+        send_frame(
+            away,
+            EnvelopePayload::PanelFileUpload(png_chunk_seq("node-win", 110, seq, data, total_3, last)),
+        );
+    }
+    let mut final_chunks = Vec::new();
+    for expected_seq in 0..3u32 {
+        let EnvelopePayload::PanelFileUpload(nc) =
+            read_matching(node, |p| matches!(p, EnvelopePayload::PanelFileUpload(_)))
+        else {
+            unreachable!();
+        };
+        assert_eq!(nc.seq, expected_seq);
+        final_chunks.push(nc);
+    }
+    let saved_file = upload_dir.join("upload-win-final.png");
+    fs::write(&saved_file, [c0.as_slice(), c1.as_slice(), c2.as_slice()].concat()).expect("save");
+    let saved_path = saved_file.to_string_lossy().into_owned();
+
+    send_frame(
+        away,
+        EnvelopePayload::PanelFileDiscard(PanelFileDiscard {
+            node_id: "node-win".into(),
+            panel_id: "panel-1".into(),
+            request_id: 111,
+            saved_path: String::new(),
+            upload_request_id: 110,
+        }),
+    );
+    assert_no_matching_within(node, Duration::from_millis(80), |p| {
+        matches!(p, EnvelopePayload::PanelFileDiscard(_))
+    });
+    send_frame(
+        node,
+        EnvelopePayload::PanelFileUploadReply(upload_reply(&final_chunks[0], PanelFileOutcome::Ok, String::new())),
+    );
+    send_frame(
+        node,
+        EnvelopePayload::PanelFileUploadReply(upload_reply(&final_chunks[1], PanelFileOutcome::Ok, String::new())),
+    );
+    send_frame(
+        node,
+        EnvelopePayload::PanelFileUploadReply(upload_reply(&final_chunks[2], PanelFileOutcome::Ok, saved_path.clone())),
+    );
+    let EnvelopePayload::PanelFileDiscard(win_delete) =
+        read_matching(node, |p| matches!(p, EnvelopePayload::PanelFileDiscard(_)))
+    else {
+        unreachable!();
+    };
+    assert_eq!(win_delete.upload_request_id, 0);
+    assert_eq!(win_delete.saved_path, saved_path);
+    fs::remove_file(&saved_file).expect("delete");
+    send_frame(
+        node,
+        EnvelopePayload::PanelFileDiscardReply(horizon_sync_protocol::discard_reply(
+            &win_delete,
+            PanelFileDiscardOutcome::Deleted,
+        )),
+    );
+    let EnvelopePayload::PanelFileDiscardReply(win_reply) = read_matching(away, |p| {
+        assert!(!matches!(p, EnvelopePayload::PanelFileUploadReply(_)));
+        matches!(p, EnvelopePayload::PanelFileDiscardReply(_))
+    }) else {
+        unreachable!();
+    };
+    assert_eq!(
+        (win_reply.request_id, win_reply.outcome),
+        (111, PanelFileDiscardOutcome::Deleted as i32)
+    );
+    assert!(!saved_file.exists());
+}
+
+fn assert_window_buffered_chunks_dropped_for_legacy_home(
+    hub: &horizon_hub::HubHandle,
+    url: &str,
+    away: &mut TransferSocket,
+) {
+    let (c0, c1, c2) = (b"\x89PNG\r\n\x1a\n", b"chunk-01", b"chunk-02");
+    let total_3 = (c0.len() + c1.len() + c2.len()) as u64;
+    let (mut old_win_node, _) = connect_ws_with_caps(
+        hub,
+        url,
+        "dev-nowin-node",
+        "node-nowin",
+        DeviceRole::Full,
+        &[CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_DISCARD_V1],
+    );
+    for (seq, data, last) in [
+        (0u32, c0.as_slice(), false),
+        (1, c1.as_slice(), false),
+        (2, c2.as_slice(), true),
+    ] {
+        send_frame(
+            away,
+            EnvelopePayload::PanelFileUpload(png_chunk_seq("node-nowin", 120, seq, data, total_3, last)),
+        );
+    }
+    let EnvelopePayload::PanelFileUpload(first_only) =
+        read_matching(&mut old_win_node, |p| matches!(p, EnvelopePayload::PanelFileUpload(_)))
+    else {
+        unreachable!();
+    };
+    assert_eq!(first_only.seq, 0);
+    send_frame(
+        away,
+        EnvelopePayload::PanelFileDiscard(PanelFileDiscard {
+            node_id: "node-nowin".into(),
+            panel_id: "panel-1".into(),
+            request_id: 121,
+            saved_path: String::new(),
+            upload_request_id: 120,
+        }),
+    );
+    let EnvelopePayload::PanelFileDiscard(buffered_cancel) = read_matching(&mut old_win_node, |p| {
+        assert!(
+            !matches!(p, EnvelopePayload::PanelFileUpload(_)),
+            "buffered chunks must be dropped on cancel: {p:?}"
+        );
+        matches!(p, EnvelopePayload::PanelFileDiscard(_))
+    }) else {
+        unreachable!();
+    };
+    assert_eq!(buffered_cancel.upload_request_id, first_only.request_id);
+    send_frame(
+        &mut old_win_node,
+        EnvelopePayload::PanelFileDiscardReply(horizon_sync_protocol::discard_reply(
+            &buffered_cancel,
+            PanelFileDiscardOutcome::Deleted,
+        )),
+    );
+    let EnvelopePayload::PanelFileDiscardReply(buf_reply) =
+        read_matching(away, |p| matches!(p, EnvelopePayload::PanelFileDiscardReply(_)))
+    else {
+        unreachable!();
+    };
+    assert_eq!(
+        (buf_reply.request_id, buf_reply.outcome),
+        (121, PanelFileDiscardOutcome::Deleted as i32)
+    );
 }
