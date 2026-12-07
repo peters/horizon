@@ -10,6 +10,7 @@ pub mod diff;
 pub mod highlight;
 pub mod markdown;
 pub mod model;
+pub mod reader;
 
 pub use composer::{
     AgentState, BRACKETED_PASTE_END, BRACKETED_PASTE_START, ComposerAction, ComposerAttachment, ComposerDraft,

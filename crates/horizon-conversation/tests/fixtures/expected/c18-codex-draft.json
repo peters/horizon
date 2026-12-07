@@ -1,0 +1,49 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Please describe the sample parcel.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Please describe the sample parcel.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "The sample parcel is ready.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "The sample parcel is ready.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

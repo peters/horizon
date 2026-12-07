@@ -1,0 +1,79 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "How do I configure the fixture?",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "How do I configure the fixture?",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "Pass the options like this:",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Pass the options like this:",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "setup(config, retries: 3)",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "setup(config, retries: 3)",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "Then check the logs.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Then check the logs.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

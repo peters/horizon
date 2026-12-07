@@ -1,0 +1,179 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Skriv et kort brev.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Skriv et kort brev.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "I'll write a short Norwegian letter as requested.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "I'll write a short Norwegian letter as requested.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "\u258eHei,",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Hei,",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "\u258eTakk for den gode samtalen forrige uke. Jeg skriver for å bekrefte to datoer for prosjektmøtene vi snakket om.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Takk for den gode samtalen forrige uke. Jeg skriver for å bekrefte to datoer for prosjektmøtene vi snakket om.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "\u258e- d. november: oppstartsmøte for prosjektet\n- b. desember: gjennomgang av resultatene",
+          "rows": [
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "text": "d. november: oppstartsmøte for prosjektet",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "text": "b. desember: gjennomgang av resultatene",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "\u258e1. Kan du sende over budsjettet før oppstartsmøtet?\n2. Er det noen i teamet som må delta på begge møtene?",
+          "rows": [
+            {
+              "marker": "1.",
+              "runs": [
+                {
+                  "text": "Kan du sende over budsjettet før oppstartsmøtet?",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "2.",
+              "runs": [
+                {
+                  "text": "Er det noen i teamet som må delta på begge møtene?",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "\u258eVennlig hilsen\nOla Nordmann\nPå vegne av styret",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Vennlig hilsen",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Ola Nordmann",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "På vegne av styret",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "Let me know if you'd like a different tone or more details.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Let me know if you'd like a different tone or more details.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

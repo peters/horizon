@@ -1,0 +1,52 @@
+{
+  "hasConversationForm": true,
+  "status": {
+    "symbol": "✻",
+    "text": "Crunched for 1s · done 6:18 PM"
+  },
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Reply with only the word ok.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Reply with only the word ok.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "ok",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "ok",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -30,10 +30,18 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   (`ConversationDocument`, `Block`, `BlockId`, `BlockBody`, `Node`, `Inline`,
   `InlineStyle`, `CodeToken`, `Embed`, `AssetRef`, `StatusLine`, and
   `AgentKind`), its finite structural bounds (`DocumentLimits`,
-  `DocumentError`, `ConversationDocumentBuilder`), and the block delta helper
-  (`changed_blocks`, `BlockDelta`). It has no UI, PTY, or I/O dependencies and
-  does not depend on `horizon-core` or `horizon-ui`, so desktop rendering and
-  sync layers can share the same data model.
+  `DocumentError`, `ConversationDocumentBuilder`), the block delta helper
+  (`changed_blocks`, `BlockDelta`), and the terminal reader tree under
+  `src/reader/`. `reader/input/` (`mod.rs`, `sgr.rs`) owns bounded
+  `TerminalLines` input, SGR and OSC 8 parsing, and cell encoding; `reader/raw.rs` owns the pre-Markdown
+  `RawDocument` model and inline span resolution; `reader/layout/` (`mod.rs`,
+  `tables.rs`) owns frame/table normalization, code-block marking, and prose
+  color inference; `reader/common.rs` owns shared block assembly and line
+  classifiers; `reader/claude/` (`mod.rs`, `blank_marker.rs`, `question.rs`)
+  owns the Claude Code reader and trailing question card parser. The crate has
+  no UI, PTY, or I/O dependencies and does not depend on `horizon-core` or
+  `horizon-ui`, so desktop rendering and sync layers can share the same data
+  model and reader.
 - `markdown/` owns plain-text escaping (`markdown/mod.rs`), structured Markdown
   writers (`markdown/write.rs`), and the bounded `pulldown-cmark` parser
   (`markdown/parse.rs`) that enforces `DocumentLimits` and trust-boundary rules

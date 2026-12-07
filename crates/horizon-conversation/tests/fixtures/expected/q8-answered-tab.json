@@ -1,0 +1,64 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Call AskUserQuestion exactly once with two questions. Q1: question \"Which color?\", header \"Color\", multiSelect false, options \"Red\" (description \"Warm\"), \"Blue\" (description \"Cold\"). Q2: question \"Which sizes?\", header \"Size\", multiSelect true, options \"Small\" (description \"S\"), \"Large\" (description \"L\"). Then reply with only the answers.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Call AskUserQuestion exactly once with two questions. Q1: question \"Which color?\", header \"Color\", multiSelect false, options \"Red\" (description \"Warm\"), \"Blue\" (description \"Cold\"). Q2: question \"Which sizes?\", header \"Size\", multiSelect true, options \"Small\" (description \"S\"), \"Large\" (description \"L\"). Then reply with only the answers.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 29,
+      "kind": "question",
+      "questionState": "parsed",
+      "form": {
+        "tabs": [
+          {
+            "title": "Color",
+            "isAnswered": true
+          },
+          {
+            "title": "Size",
+            "isAnswered": false
+          }
+        ],
+        "question": "Which sizes?",
+        "options": [
+          {
+            "number": 1,
+            "label": "Small",
+            "description": "S",
+            "isChecked": false
+          },
+          {
+            "number": 2,
+            "label": "Large",
+            "description": "L",
+            "isChecked": false
+          }
+        ],
+        "otherOptionNumber": 3,
+        "submitOptionNumber": 4,
+        "isMultiSelect": true,
+        "cursorNumber": 1,
+        "review": null
+      }
+    }
+  ]
+}

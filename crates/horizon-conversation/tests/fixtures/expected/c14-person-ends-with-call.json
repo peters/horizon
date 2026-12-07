@@ -1,0 +1,42 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Fix the parser.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Fix the parser.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "foo(bar)",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "foo(bar)",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

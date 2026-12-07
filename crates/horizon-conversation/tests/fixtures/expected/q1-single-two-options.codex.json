@@ -1,0 +1,104 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "agent",
+      "isMonospace": true,
+      "paragraphs": [
+        {
+          "text": "❯ Add local caching for the panel mirror so reconnects stay fast.",
+          "rows": null
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "I checked the storage layer and found two clean ways to keep cached mirror snapshots on disk before I write the code.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "I checked the storage layer and found two clean ways to keep cached mirror snapshots on disk before I write the code.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "Which storage backend should we use for the local mirror cache?",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Which storage backend should we use for the local mirror cache?",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "❯ 1. SQLite (Recommended) Embedded database with fast indexed reads and atomic writes.\n2. JSON file store Plain files on disk, easy to inspect by hand during debugging.\n3. Type something.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "❯ 1. SQLite (Recommended) Embedded database with fast indexed reads and atomic writes.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "2.",
+              "runs": [
+                {
+                  "text": "JSON file store Plain files on disk, easy to inspect by hand during debugging.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "3.",
+              "runs": [
+                {
+                  "text": "Type something.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "Enter to select · ↑/↓ to navigate · Esc to cancel",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Enter to select · ↑/↓ to navigate · Esc to cancel",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

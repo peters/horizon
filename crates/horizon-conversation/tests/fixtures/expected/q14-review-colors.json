@@ -1,0 +1,49 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "question",
+      "questionState": "parsed",
+      "form": {
+        "tabs": [],
+        "question": "Review your answers",
+        "options": [
+          {
+            "number": 1,
+            "label": "Submit answers",
+            "description": "Which shore? → North Which colors? → Blue, Green",
+            "isChecked": false
+          },
+          {
+            "number": 2,
+            "label": "Cancel",
+            "description": "",
+            "isChecked": false
+          }
+        ],
+        "otherOptionNumber": null,
+        "submitOptionNumber": null,
+        "isMultiSelect": false,
+        "cursorNumber": 1,
+        "review": {
+          "tabs": [
+            "Shore",
+            "Colors"
+          ],
+          "answers": [
+            {
+              "question": "Which shore?",
+              "value": "North"
+            },
+            {
+              "question": "Which colors?",
+              "value": "Blue, Green"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
