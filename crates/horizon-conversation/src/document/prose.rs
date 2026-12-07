@@ -269,17 +269,23 @@ fn append_prose_with_sent_file_markers(para: &RawParagraph, nodes: &mut Vec<Node
                         for seg in segments {
                             match seg {
                                 SentFileSegment::Prose(slice) => {
-                                    let offset = slice.as_ptr() as usize - raw_line.as_ptr() as usize;
-                                    let seg_start = start + offset;
-                                    let seg_end = seg_start + slice.len();
-                                    if !runs.is_empty() {
-                                        runs.push(Inline {
-                                            text: String::from("\n"),
-                                            style: InlineStyle::NONE,
-                                            link: None,
-                                        });
+                                    if let Some(offset) =
+                                        (slice.as_ptr() as usize).checked_sub(raw_line.as_ptr() as usize)
+                                        && let Some(seg_start) = start.checked_add(offset)
+                                        && let Some(seg_end) = seg_start.checked_add(slice.len())
+                                        && seg_end <= end
+                                        && para.text.is_char_boundary(seg_start)
+                                        && para.text.is_char_boundary(seg_end)
+                                    {
+                                        if !runs.is_empty() {
+                                            runs.push(Inline {
+                                                text: String::from("\n"),
+                                                style: InlineStyle::NONE,
+                                                link: None,
+                                            });
+                                        }
+                                        runs.extend(convert_runs(para.runs_in(seg_start, seg_end, false)));
                                     }
-                                    runs.extend(convert_runs(para.runs_in(seg_start, seg_end, false)));
                                 }
                                 SentFileSegment::Embed(embed) => {
                                     if !runs.is_empty() {
@@ -726,15 +732,12 @@ fn flush_pending_paragraph(pending: &mut Vec<Inline>, sections: &mut Vec<String>
 }
 
 fn parse_local_markdown_image_at(text: &str, start: usize) -> Option<(usize, String)> {
-    let after_bang = text.get(start + 2..)?;
-    let close_bracket = after_bang.find("](")?;
-    let alt = &after_bang[..close_bracket];
+    let after_bang = text.get(start..)?.strip_prefix("![")?;
+    let (alt, after_open_paren) = after_bang.split_once("](")?;
     if alt.contains(['[', ']', '\n', '\r']) {
         return None;
     }
-    let after_open_paren = &after_bang[close_bracket + 2..];
-    let close_paren = after_open_paren.find(')')?;
-    let dest_raw = &after_open_paren[..close_paren];
+    let (dest_raw, after_close_paren) = after_open_paren.split_once(')')?;
     if dest_raw.contains(['\n', '\r']) {
         return None;
     }
@@ -758,6 +761,6 @@ fn parse_local_markdown_image_at(text: &str, start: usize) -> Option<(usize, Str
     out.push_str("](<");
     out.push_str(dest);
     out.push_str(">)");
-    let end = start + 2 + close_bracket + 2 + close_paren + 1;
+    let end = text.len() - after_close_paren.len();
     Some((end, out))
 }

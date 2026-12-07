@@ -79,7 +79,7 @@ pub fn is_network_or_url_ref(raw: &str) -> bool {
     }
     if let Some((scheme, _rest)) = trimmed.split_once(':')
         && scheme.len() >= 2
-        && scheme.as_bytes()[0].is_ascii_alphabetic()
+        && scheme.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
         && scheme
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
@@ -205,18 +205,17 @@ pub fn find_embeds_in_attached_markers(_agent: AgentKind, person_text: &str, max
         for prefix in ["[file:", "[File:", "[attached:", "[Attached:"] {
             let mut search = trimmed;
             while out.len() < limit {
-                let Some(start) = search.find(prefix) else {
+                let Some((_, after_prefix)) = search.split_once(prefix) else {
                     break;
                 };
-                let after_prefix = &search[start + prefix.len()..];
-                let Some(end) = after_prefix.find(']') else {
+                let Some((inside, rest)) = after_prefix.split_once(']') else {
                     break;
                 };
-                let candidate = strip_matching_quotes(after_prefix[..end].trim());
+                let candidate = strip_matching_quotes(inside.trim());
                 if file_extension(embed_file_name(candidate)).is_some() {
                     push_embed_if_valid(&mut out, &mut seen, candidate, false, limit);
                 }
-                search = &after_prefix[end + 1..];
+                search = rest;
             }
         }
     }
@@ -325,18 +324,17 @@ fn push_embed_if_valid(
 
 fn take_leading_attachment_token(input: &str) -> Option<(&str, &str)> {
     if let Some(after_quote) = input.strip_prefix('\'') {
-        let end = after_quote.find('\'')?;
-        let token = &after_quote[..end];
-        let rest = &after_quote[end + 1..];
+        let (token, rest) = after_quote.split_once('\'')?;
         if looks_like_composer_attachment(token) {
             return Some((token, rest));
         }
         return None;
     }
 
-    let end = input.find(char::is_whitespace).unwrap_or(input.len());
-    let token = &input[..end];
-    let rest = &input[end..];
+    let (token, rest) = match input.find(char::is_whitespace) {
+        Some(end) => input.split_at(end),
+        None => (input, ""),
+    };
     if looks_like_composer_attachment(token) {
         Some((token, rest))
     } else {
@@ -354,14 +352,17 @@ fn looks_like_attached_path(token: &str) -> bool {
 }
 
 fn take_shell_like_token(input: &str) -> (&str, &str) {
-    if let Some(quote) = input.chars().next().filter(|&ch| ch == '\'' || ch == '"') {
-        let after = &input[quote.len_utf8()..];
-        if let Some(end) = after.find(quote) {
-            return (&after[..end], &after[end + quote.len_utf8()..]);
+    for quote in ['\'', '"'] {
+        if let Some(after) = input.strip_prefix(quote)
+            && let Some((token, rest)) = after.split_once(quote)
+        {
+            return (token, rest);
         }
     }
-    let end = input.find(char::is_whitespace).unwrap_or(input.len());
-    (&input[..end], &input[end..])
+    match input.find(char::is_whitespace) {
+        Some(end) => input.split_at(end),
+        None => (input, ""),
+    }
 }
 
 fn strip_matching_quotes(s: &str) -> &str {
@@ -379,12 +380,12 @@ fn trim_token_punctuation(s: &str) -> &str {
 }
 
 fn file_extension(file_name: &str) -> Option<&str> {
-    let dot = file_name.rfind('.')?;
+    let (stem, ext) = file_name.rsplit_once('.')?;
     // Reject dotfiles with no base name (e.g. `.png`) and trailing dots (e.g. `foo.`).
-    if dot == 0 || dot + 1 >= file_name.len() {
+    if stem.is_empty() || ext.is_empty() {
         return None;
     }
-    Some(&file_name[dot + 1..])
+    Some(ext)
 }
 
 /// One segment produced by splitting a logical line around sent-file markers.
@@ -420,7 +421,7 @@ pub fn split_sent_file_markers_in_line(line: &str, max_embeds: usize) -> Vec<Sen
     let mut cursor = 0usize;
     let mut embed_count = 0usize;
 
-    let first_non_ws = line.bytes().take_while(|&b| b == b' ' || b == b'\t').count();
+    let first_non_ws = line.len() - line.trim_start_matches([' ', '\t']).len();
     let mut scan = if let Some((marker_end, embed)) = try_parse_sent_file_marker_at(line, first_non_ws, true) {
         segments.push(SentFileSegment::Embed(embed));
         embed_count += 1;
@@ -435,16 +436,14 @@ pub fn split_sent_file_markers_in_line(line: &str, max_embeds: usize) -> Vec<Sen
             break;
         };
         let chevron_pos = scan + rel;
-        let preceded_by_quote = line[..chevron_pos]
+        let before_chevron = &line[..chevron_pos];
+        let preceded_by_quote = before_chevron
             .trim_end_matches([' ', '\t'])
             .chars()
             .next_back()
             .is_some_and(|ch| matches!(ch, '>' | '│' | '┃' | '▎'));
-        let preceded_by_boundary = !preceded_by_quote
-            && (chevron_pos == cursor
-                || line.as_bytes()[..chevron_pos]
-                    .last()
-                    .is_some_and(|&b| b == b' ' || b == b'\t'));
+        let preceded_by_boundary =
+            !preceded_by_quote && (chevron_pos == cursor || before_chevron.ends_with([' ', '\t']));
         if preceded_by_boundary
             && let Some((marker_end, embed)) = try_parse_sent_file_marker_at(line, chevron_pos, false)
         {
@@ -529,71 +528,74 @@ pub fn collect_agent_sent_files(raw: &RawDocument) -> Vec<AssetRef> {
     out
 }
 
+/// Maximum byte length of the bracketed kind word in a sent-file marker.
+const MAX_SENT_FILE_KIND_BYTES: usize = 32;
+/// Maximum byte window scanned after `'('` for a sent-file size group.
+const MAX_SENT_FILE_SIZE_WINDOW_BYTES: usize = 32;
+/// Extra byte margin beyond [`DocumentLimits::MAX_ASSET_REF_BYTES`] for the size group.
+const MAX_SENT_FILE_WINDOW_EXTRA_BYTES: usize = 64;
+
 fn try_parse_sent_file_marker_at(line: &str, start: usize, allow_without_chevron: bool) -> Option<(usize, Embed)> {
-    let mut pos = start;
-    if line[pos..].starts_with('›') {
-        pos += '›'.len_utf8();
-        let ws = line[pos..].bytes().take_while(|&b| b == b' ' || b == b'\t').count();
-        if ws == 0 {
+    let mut rest = line.get(start..)?;
+    if let Some(after_chevron) = rest.strip_prefix('›') {
+        let trimmed = after_chevron.trim_start_matches([' ', '\t']);
+        if trimmed.len() == after_chevron.len() {
             return None;
         }
-        pos += ws;
+        rest = trimmed;
     } else if !allow_without_chevron {
         return None;
     }
 
-    if !line[pos..].starts_with('[') {
+    rest = rest.strip_prefix('[')?;
+    let after_kind = rest.trim_start_matches(|ch: char| ch.is_ascii_alphabetic());
+    let kind_len = rest.len() - after_kind.len();
+    if kind_len == 0 || kind_len > MAX_SENT_FILE_KIND_BYTES {
         return None;
     }
-    pos += 1;
-    let kind_len = line[pos..].bytes().take_while(u8::is_ascii_alphabetic).count();
-    if kind_len == 0 || kind_len > 32 {
+    rest = after_kind.strip_prefix(']')?;
+    let after_ws = rest.trim_start_matches([' ', '\t']);
+    if after_ws.len() == rest.len() {
         return None;
     }
-    pos += kind_len;
-    if !line[pos..].starts_with(']') {
-        return None;
-    }
-    pos += 1;
-    let ws = line[pos..].bytes().take_while(|&b| b == b' ' || b == b'\t').count();
-    if ws == 0 {
-        return None;
-    }
-    pos += ws;
+    rest = after_ws;
 
-    let path_start = pos;
-    let max_end = line
-        .len()
-        .min(line.floor_char_boundary(path_start.saturating_add(DocumentLimits::MAX_ASSET_REF_BYTES + 64)));
-    let mut window_end = max_end;
-    if let Some(rel) = line[path_start..window_end].find(['›', '\n', '\r']) {
-        window_end = path_start + rel;
-    }
-    let window = &line[path_start..window_end];
+    let path_start = line.len() - rest.len();
+    let bounded_window = truncate_utf8(
+        rest,
+        DocumentLimits::MAX_ASSET_REF_BYTES + MAX_SENT_FILE_WINDOW_EXTRA_BYTES,
+    );
+    let window = match bounded_window.find(['›', '\n', '\r']) {
+        Some(rel) => &bounded_window[..rel],
+        None => bounded_window,
+    };
 
-    let mut search = 0usize;
-    while let Some(rel_open) = window[search..].find('(') {
-        let open_pos = search + rel_open;
-        search = open_pos + 1;
-        if open_pos == 0 || !matches!(window.as_bytes()[open_pos - 1], b' ' | b'\t') {
+    let mut scan_offset = 0usize;
+    while let Some(rel_open) = window[scan_offset..].find('(') {
+        let open_pos = scan_offset + rel_open;
+        let (before_open, from_open) = window.split_at(open_pos);
+        let Some(after_open) = from_open.strip_prefix('(') else {
+            break;
+        };
+        scan_offset = open_pos + '('.len_utf8();
+        if !before_open.ends_with([' ', '\t']) {
             continue;
         }
-        let close_limit = window.len().min(open_pos + 32);
-        let Some(rel_close) = window[open_pos + 1..close_limit].find(')') else {
+        let size_window = truncate_utf8(after_open, MAX_SENT_FILE_SIZE_WINDOW_BYTES);
+        let Some((size_inner, _)) = size_window.split_once(')') else {
             continue;
         };
-        let close_pos = open_pos + 1 + rel_close;
-        let size_inner = &window[open_pos + 1..close_pos];
         if !is_valid_sent_file_size(size_inner) {
             continue;
         }
-        let after_pos = path_start + close_pos + 1;
-        if let Some(next_ch) = line[after_pos..].chars().next()
+        let after_pos = path_start + open_pos + '('.len_utf8() + size_inner.len() + ')'.len_utf8();
+        if let Some(after_marker) = line.get(after_pos..)
+            && let Some(next_ch) = after_marker.chars().next()
             && !is_marker_terminator(next_ch)
         {
             continue;
         }
-        let path = window[..open_pos].trim_end_matches([' ', '\t']);
+        let path = before_open.trim_end_matches([' ', '\t']);
         if !is_valid_embed_path_syntax(path) {
             continue;
         }
@@ -615,24 +617,22 @@ fn try_parse_sent_file_marker_at(line: &str, start: usize, allow_without_chevron
 }
 
 fn is_valid_sent_file_size(raw: &str) -> bool {
-    let bytes = raw.as_bytes();
-    let int_len = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+    let after_int = raw.trim_start_matches(|ch: char| ch.is_ascii_digit());
+    let int_len = raw.len() - after_int.len();
     if int_len == 0 || int_len > 12 {
         return false;
     }
-    let mut pos = int_len;
-    if bytes.get(pos) == Some(&b'.') {
-        pos += 1;
-        let frac_len = bytes[pos..].iter().take_while(|b| b.is_ascii_digit()).count();
+    let rest = if let Some(after_dot) = after_int.strip_prefix('.') {
+        let after_frac = after_dot.trim_start_matches(|ch: char| ch.is_ascii_digit());
+        let frac_len = after_dot.len() - after_frac.len();
         if frac_len == 0 || frac_len > 6 {
             return false;
         }
-        pos += frac_len;
-    }
-    if bytes.get(pos) == Some(&b' ') {
-        pos += 1;
-    }
-    let unit = &raw[pos..];
+        after_frac
+    } else {
+        after_int
+    };
+    let unit = rest.strip_prefix(' ').unwrap_or(rest);
     unit.eq_ignore_ascii_case("B")
         || unit.eq_ignore_ascii_case("KB")
         || unit.eq_ignore_ascii_case("MB")
