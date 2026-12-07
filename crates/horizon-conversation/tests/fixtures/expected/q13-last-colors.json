@@ -1,0 +1,43 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "question",
+      "questionState": "parsed",
+      "form": {
+        "tabs": [
+          {
+            "title": "Shore",
+            "isAnswered": true
+          },
+          {
+            "title": "Colors",
+            "isAnswered": true
+          }
+        ],
+        "question": "Which colors?",
+        "options": [
+          {
+            "number": 1,
+            "label": "Blue",
+            "description": "Blue tones.",
+            "isChecked": true
+          },
+          {
+            "number": 2,
+            "label": "Green",
+            "description": "Green tones.",
+            "isChecked": true
+          }
+        ],
+        "otherOptionNumber": 3,
+        "submitOptionNumber": 4,
+        "isMultiSelect": true,
+        "cursorNumber": 1,
+        "review": null
+      }
+    }
+  ]
+}

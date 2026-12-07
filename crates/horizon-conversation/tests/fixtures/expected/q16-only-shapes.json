@@ -1,0 +1,39 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "question",
+      "questionState": "parsed",
+      "form": {
+        "tabs": [
+          {
+            "title": "Shapes",
+            "isAnswered": true
+          }
+        ],
+        "question": "Which shapes?",
+        "options": [
+          {
+            "number": 1,
+            "label": "Circle",
+            "description": "Round shapes.",
+            "isChecked": true
+          },
+          {
+            "number": 2,
+            "label": "Square",
+            "description": "Square shapes.",
+            "isChecked": false
+          }
+        ],
+        "otherOptionNumber": 3,
+        "submitOptionNumber": 4,
+        "isMultiSelect": true,
+        "cursorNumber": 1,
+        "review": null
+      }
+    }
+  ]
+}

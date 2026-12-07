@@ -1,0 +1,89 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Set up the sync retry policy for the desktop client.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Set up the sync retry policy for the desktop client.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "Before updating the session engine, choose the retry strategy you want when the home stops answering.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Before updating the session engine, choose the retry strategy you want when the home stops answering.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "kind": "question",
+      "questionState": "parsed",
+      "form": {
+        "tabs": [],
+        "question": "How should the client retry after the home drops the socket?",
+        "options": [
+          {
+            "number": 1,
+            "label": "Exponential backoff (Recommended)",
+            "description": "Start at 400 ms and double up to 10 seconds with jitter.",
+            "isChecked": false
+          },
+          {
+            "number": 2,
+            "label": "Fixed interval",
+            "description": "Retry every 3 seconds until the socket opens again.",
+            "isChecked": false
+          },
+          {
+            "number": 3,
+            "label": "Manual retry only",
+            "description": "Show the offline banner and wait for the user to tap Retry.",
+            "isChecked": false
+          },
+          {
+            "number": 4,
+            "label": "Fast burst then pause",
+            "description": "Try three times in 2 seconds, then wait 30 seconds.",
+            "isChecked": false
+          }
+        ],
+        "otherOptionNumber": 5,
+        "submitOptionNumber": null,
+        "isMultiSelect": false,
+        "cursorNumber": 2,
+        "review": null
+      }
+    }
+  ]
+}

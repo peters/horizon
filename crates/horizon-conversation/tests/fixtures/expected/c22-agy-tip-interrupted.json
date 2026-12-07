@@ -1,0 +1,44 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 5,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Run the shell command: sleep 30; echo done",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Run the shell command: sleep 30; echo done",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "kind": "tool",
+      "name": "Ran",
+      "argument": "(sleep 30; echo done)",
+      "preview": "(sleep 30; echo done)"
+    },
+    {
+      "id": 11,
+      "kind": "result",
+      "plainLines": [
+        "Interrupted · What should Antigravity CLI do instead?"
+      ],
+      "rawLines": [
+        "Interrupted · What should Antigravity CLI do instead?"
+      ]
+    }
+  ]
+}

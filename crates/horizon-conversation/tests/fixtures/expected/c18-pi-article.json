@@ -1,0 +1,89 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 1,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Please describe the sample parcel.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Please describe the sample parcel.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "The sample parcel is ready.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "The sample parcel is ready.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "\u258eHandle with care.\nKeep it dry.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Handle with care.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Keep it dry.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "That is the last sent answer.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "That is the last sent answer.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

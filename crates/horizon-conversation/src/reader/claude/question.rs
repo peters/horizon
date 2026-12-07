@@ -1,0 +1,563 @@
+//! Interactive trailing question card and answer-review parser for Claude Code.
+
+use super::is_result_hook;
+use crate::reader::common::{STATUS_GLYPHS, is_border, trim_spaces};
+use crate::reader::input::{ReaderLimits, clamp_utf8, push_bounded};
+use crate::reader::raw::{
+    RawQuestionForm, RawQuestionOption, RawQuestionReview, RawQuestionState, RawQuestionTab, RawReviewAnswer,
+};
+
+fn is_box_char(ch: char) -> bool {
+    matches!(ch, '│' | '┌' | '┐' | '└' | '┘' | '╭' | '╮' | '╰' | '╯')
+}
+
+struct ParsedOption {
+    num: usize,
+    cursor: bool,
+    has_box: bool,
+    checked: bool,
+    label: String,
+}
+
+/// Extract a trailing interactive question card from `lines`, returning its
+/// starting line index and parsed (or fallback) state.
+#[must_use]
+pub(crate) fn extract_trailing_question(lines: &[String]) -> Option<(usize, RawQuestionState)> {
+    let last_idx = lines.iter().rposition(|l| !l.is_empty() && !is_border(l))?;
+    let lower_last = lines[last_idx].to_lowercase();
+    if lower_last.contains("? for shortcuts") {
+        return None;
+    }
+
+    let tail_start = question_tail_start(lines, last_idx);
+    if tail_start > last_idx {
+        return None;
+    }
+    let tail = &lines[tail_start..=last_idx];
+
+    let first_box = tail.iter().position(|l| is_box_lead(l));
+    let first_opt = tail.iter().position(|l| parse_option(l).is_some());
+    let opts: Vec<ParsedOption> = tail.iter().filter_map(|l| parse_option(l)).collect();
+    let has_footer = lower_last.contains("esc to cancel")
+        || (lower_last.contains("to select")
+            && (lower_last.contains("to navigate") || lower_last.contains("to confirm")));
+    let unclosed_box = first_box.is_some_and(|i| {
+        let lead = trim_spaces(&tail[i]).chars().next().unwrap_or(' ');
+        matches!(lead, '┌' | '╭')
+            && !tail[i + 1..]
+                .iter()
+                .any(|l| matches!(trim_spaces(l).chars().next().unwrap_or(' '), '└' | '╰'))
+    });
+    let has_other = opts.iter().any(|o| {
+        let lower = o.label.to_lowercase();
+        lower == "type something." || lower == "type something"
+    });
+    let review = if opts.len() == 2 && opts[0].label == "Submit answers" && opts[1].label == "Cancel" {
+        tail.iter().rposition(|l| trim_spaces(l) == "Review your answers")
+    } else {
+        None
+    };
+
+    let looks_like_question = review.is_some()
+        || (first_box.is_some() && (first_opt.is_some() || unclosed_box))
+        || (opts.iter().any(|o| o.cursor) && (has_other || has_footer));
+    if !looks_like_question {
+        return None;
+    }
+
+    let start = question_start_in_tail(tail, first_box, first_opt, review);
+    if let (Some(rev_idx), Some(first_o)) = (review, first_opt)
+        && rev_idx < first_o
+    {
+        return Some((
+            tail_start + start,
+            build_review_state(tail, start, rev_idx, first_o, opts),
+        ));
+    }
+
+    if has_footer && let Some(form) = parse_strict(&tail[start..]) {
+        return Some((tail_start + start, RawQuestionState::Parsed(form)));
+    }
+
+    let mut raw: Vec<String> = tail[start..]
+        .iter()
+        .filter(|l| !is_border(l))
+        .map(|l| clamp_utf8(l, ReaderLimits::MAX_TEXT_BYTES).to_owned())
+        .collect();
+    let leading_empty = raw.iter().take_while(|l| l.is_empty()).count();
+    raw.drain(..leading_empty);
+    while raw.last().is_some_and(String::is_empty) {
+        raw.pop();
+    }
+    raw.truncate(ReaderLimits::MAX_RESULT_LINES);
+    Some((tail_start + start, RawQuestionState::Fallback { raw_lines: raw }))
+}
+
+fn question_tail_start(lines: &[String], last_idx: usize) -> usize {
+    let win = last_idx.saturating_sub(60);
+    (win..=last_idx)
+        .rev()
+        .find(|&i| {
+            let s = &lines[i];
+            let t = trim_spaces(s);
+            s.starts_with("● ")
+                || s.starts_with("⏺ ")
+                || STATUS_GLYPHS
+                    .iter()
+                    .any(|g| s.starts_with(g) && s[g.len()..].starts_with(' '))
+                || is_result_hook(s)
+                || ((t == "❯" || s.starts_with("❯ ")) && parse_option(s).is_none())
+        })
+        .map_or(win, |i| i + 1)
+}
+
+fn question_start_in_tail(
+    tail: &[String],
+    first_box: Option<usize>,
+    first_opt: Option<usize>,
+    review: Option<usize>,
+) -> usize {
+    let question_idx = first_opt.map(|o| {
+        let last_non_empty = (0..o).rev().find(|&i| !tail[i].is_empty());
+        last_non_empty.map_or(o, |e| {
+            let mut cur = e;
+            while cur > 0 {
+                let prev = cur - 1;
+                if !tail[prev].is_empty() && parse_tabs(&tail[prev]).is_none() && !is_border(&tail[prev]) {
+                    cur = prev;
+                } else {
+                    break;
+                }
+            }
+            if !tail[e].is_empty() && parse_tabs(&tail[e]).is_none() && !is_border(&tail[e]) {
+                cur
+            } else {
+                o
+            }
+        })
+    });
+    let anchor = review.unwrap_or_else(|| first_box.unwrap_or(tail.len()).min(question_idx.unwrap_or(tail.len())));
+    let before = (0..anchor)
+        .rev()
+        .find(|&i| !tail[i].is_empty() && parse_tabs(&tail[i]).is_none() && !is_border(&tail[i]))
+        .map_or(0, |i| i + 1);
+    tail[before..]
+        .iter()
+        .position(|l| !l.is_empty())
+        .map_or(before, |rel| before + rel)
+}
+
+fn build_review_state(
+    tail: &[String],
+    start: usize,
+    rev_idx: usize,
+    first_o: usize,
+    opts: Vec<ParsedOption>,
+) -> RawQuestionState {
+    let mut summary = String::new();
+    for line in &tail[(rev_idx + 1)..first_o] {
+        let mut part = trim_spaces(line);
+        if let Some(after) = part.strip_prefix('│') {
+            part = trim_spaces(after.strip_suffix('│').unwrap_or(after));
+        }
+        if let Some(after) = part.strip_prefix('●') {
+            part = trim_spaces(after);
+        }
+        push_bounded(&mut summary, part, " ", ReaderLimits::MAX_TEXT_BYTES);
+    }
+    let options = opts
+        .into_iter()
+        .take(ReaderLimits::MAX_QUESTION_OPTIONS)
+        .map(|o| RawQuestionOption {
+            number: o.num,
+            label: clamp_utf8(&o.label, ReaderLimits::MAX_TEXT_BYTES).to_owned(),
+            description: if o.num == 1 { summary.clone() } else { String::new() },
+            is_checked: false,
+        })
+        .collect();
+    let confirmed = read_question_review(&tail[start..]);
+    RawQuestionState::Parsed(RawQuestionForm {
+        tabs: Vec::new(),
+        question: "Review your answers".to_owned(),
+        options,
+        other_option_number: None,
+        submit_option_number: None,
+        is_multi_select: false,
+        cursor_number: 1,
+        review: confirmed,
+    })
+}
+
+struct RawOptRow {
+    num: usize,
+    cursor: bool,
+    has_box: bool,
+    checked: bool,
+    label: String,
+    desc: String,
+}
+
+fn parse_strict(slice: &[String]) -> Option<RawQuestionForm> {
+    let first_idx = slice
+        .iter()
+        .position(|l| !l.is_empty() && !is_border(l))
+        .unwrap_or(slice.len());
+    let tabs = if first_idx < slice.len() {
+        parse_tabs(&slice[first_idx]).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let box_start = if tabs.is_empty() {
+        first_idx
+    } else {
+        slice
+            .get(first_idx + 1..)
+            .and_then(|rest| rest.iter().position(|l| !l.is_empty()).map(|rel| first_idx + 1 + rel))
+            .unwrap_or(slice.len())
+    };
+    let (question_text, box_next) = parse_box(slice, box_start)?;
+    let footer_idx = slice.iter().rposition(|l| !l.is_empty())?;
+    if footer_idx <= box_next {
+        return None;
+    }
+
+    let mut raw: Vec<RawOptRow> = Vec::new();
+    let mut submit: Option<(usize, bool)> = None;
+    for line in &slice[box_next..footer_idx] {
+        let trimmed = trim_spaces(line);
+        if trimmed.is_empty() {
+            continue;
+        }
+        if is_border(line) {
+            break;
+        }
+        let bare = trimmed.trim_start_matches(['❯', ' ']);
+        if (bare == "Submit" || bare == "Next") && submit.is_none() && !raw.is_empty() {
+            submit = Some((raw.len() + 1, trimmed.starts_with('❯')));
+        } else if let Some(opt) = parse_option(line) {
+            if opt.num != raw.len() + 1
+                || !(1..=9).contains(&opt.num)
+                || raw.len() >= ReaderLimits::MAX_QUESTION_OPTIONS
+                || opt.label.is_empty()
+            {
+                return None;
+            }
+            raw.push(RawOptRow {
+                num: opt.num,
+                cursor: opt.cursor,
+                has_box: opt.has_box,
+                checked: opt.checked,
+                label: opt.label,
+                desc: String::new(),
+            });
+        } else if let Some(last) = raw.last_mut()
+            && line.starts_with("  ")
+            && !trimmed.starts_with('❯')
+            && !trimmed.chars().next().is_some_and(is_box_char)
+        {
+            push_bounded(&mut last.desc, trimmed, " ", ReaderLimits::MAX_TEXT_BYTES);
+        } else {
+            return None;
+        }
+    }
+
+    let cursor_count = raw.iter().filter(|o| o.cursor).count() + usize::from(submit.is_some_and(|(_, c)| c));
+    if raw.len() < 2 || cursor_count != 1 || (submit.is_some() && !raw.iter().any(|o| o.has_box)) {
+        return None;
+    }
+    let cursor = raw
+        .iter()
+        .find(|o| o.cursor)
+        .map(|o| o.num)
+        .or_else(|| submit.map(|(n, _)| n))
+        .unwrap_or(1);
+
+    let other = raw.pop()?;
+    let other_lower = other.label.to_lowercase();
+    if other_lower != "type something." && other_lower != "type something" {
+        return None;
+    }
+    let box_count = raw.iter().filter(|o| o.has_box).count();
+    if raw.len() < 2 || (box_count != 0 && box_count != raw.len()) {
+        return None;
+    }
+    let is_multi_select = box_count == raw.len();
+    let options = raw
+        .into_iter()
+        .map(|o| RawQuestionOption {
+            number: o.num,
+            label: o.label,
+            description: o.desc,
+            is_checked: o.checked,
+        })
+        .collect();
+
+    Some(RawQuestionForm {
+        tabs,
+        question: question_text,
+        options,
+        other_option_number: Some(other.num),
+        submit_option_number: submit.map(|(n, _)| n),
+        is_multi_select,
+        cursor_number: cursor,
+        review: None,
+    })
+}
+
+fn parse_box(slice: &[String], start: usize) -> Option<(String, usize)> {
+    let first = trim_spaces(slice.get(start)?);
+    let (body, next): (Vec<String>, usize) = if first.starts_with('┌') || first.starts_with('╭') {
+        if !(first.ends_with('┐') || first.ends_with('╮')) {
+            return None;
+        }
+        let close = ((start + 1)..slice.len()).find(|&i| {
+            let t = trim_spaces(&slice[i]);
+            t.starts_with('└') || t.starts_with('╰')
+        })?;
+        let close_trimmed = trim_spaces(&slice[close]);
+        if !(close_trimmed.ends_with('┘') || close_trimmed.ends_with('╯')) || close <= start + 1 {
+            return None;
+        }
+        let mut mid = Vec::new();
+        for line in &slice[(start + 1)..close] {
+            let t = trim_spaces(line);
+            let inner = t.strip_prefix('│')?.strip_suffix('│')?;
+            mid.push(trim_spaces(inner).to_owned());
+        }
+        (mid, close + 1)
+    } else {
+        let boxed = first.starts_with('│');
+        let mut body = Vec::new();
+        let mut count = 0usize;
+        for line in &slice[start..] {
+            let t = trim_spaces(line);
+            let keep = if boxed {
+                t.starts_with('│')
+            } else {
+                !t.is_empty() && parse_option(line).is_none()
+            };
+            if !keep {
+                break;
+            }
+            let clean = if boxed {
+                let after_left = t.strip_prefix('│').map_or(t, trim_spaces);
+                after_left.strip_suffix('│').map_or(after_left, trim_spaces)
+            } else {
+                t
+            };
+            body.push(clean.to_owned());
+            count += 1;
+        }
+        (body, start + count)
+    };
+
+    let mut text = String::new();
+    for part in body {
+        if part.is_empty() {
+            continue;
+        }
+        if part.chars().any(is_box_char) {
+            return None;
+        }
+        push_bounded(&mut text, &part, " ", ReaderLimits::MAX_TEXT_BYTES);
+    }
+    if text.is_empty() { None } else { Some((text, next)) }
+}
+
+fn parse_option(line: &str) -> Option<ParsedOption> {
+    const CHECKS: &[(&str, bool)] = &[
+        ("[ ] ", false),
+        ("[x] ", true),
+        ("[X] ", true),
+        ("[✓] ", true),
+        ("[✔] ", true),
+        ("☐ ", false),
+        ("☑ ", true),
+    ];
+    let stripped = line.trim_start_matches(' ');
+    let (cursor, rest) = if let Some(after) = stripped.strip_prefix('❯') {
+        (true, after.trim_start_matches(' '))
+    } else {
+        (false, stripped)
+    };
+    let digits_len = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits_len == 0 {
+        return None;
+    }
+    let num: usize = rest[..digits_len].parse().ok()?;
+    let after_dot = rest[digits_len..].strip_prefix(". ")?;
+    let body = trim_spaces(after_dot);
+    for &(prefix, checked) in CHECKS {
+        if let Some(after) = body.strip_prefix(prefix) {
+            return Some(ParsedOption {
+                num,
+                cursor,
+                has_box: true,
+                checked,
+                label: clamp_utf8(trim_spaces(after), ReaderLimits::MAX_TEXT_BYTES).to_owned(),
+            });
+        }
+    }
+    Some(ParsedOption {
+        num,
+        cursor,
+        has_box: false,
+        checked: false,
+        label: clamp_utf8(body, ReaderLimits::MAX_TEXT_BYTES).to_owned(),
+    })
+}
+
+fn parse_tabs(line: &str) -> Option<Vec<RawQuestionTab>> {
+    let t = trim_spaces(line);
+    if !(t.contains('☐') || t.contains('☑') || t.contains('☒')) || parse_option(line).is_some() || is_box_lead(line)
+    {
+        return None;
+    }
+    let trimmed_arrows = t.trim_matches(['←', '→', ' ']);
+    if !trimmed_arrows
+        .chars()
+        .next()
+        .is_some_and(|ch| matches!(ch, '☐' | '☑' | '☒' | '✓' | '✔'))
+    {
+        return None;
+    }
+    let mut raw: Vec<(String, bool)> = Vec::new();
+    for ch in trimmed_arrows.chars() {
+        if matches!(ch, '☐' | '☑' | '☒' | '✓' | '✔') {
+            if raw.len() > ReaderLimits::MAX_QUESTION_OPTIONS {
+                break;
+            }
+            raw.push((String::new(), ch != '☐'));
+        } else if let Some((title, _)) = raw.last_mut()
+            && title.len() + ch.len_utf8() <= ReaderLimits::MAX_TEXT_BYTES
+        {
+            title.push(ch);
+        }
+    }
+    let items: Vec<RawQuestionTab> = raw
+        .into_iter()
+        .map(|(title, is_answered)| RawQuestionTab {
+            title: clamp_utf8(trim_spaces(&title), ReaderLimits::MAX_TEXT_BYTES).to_owned(),
+            is_answered,
+        })
+        .filter(|tab| !tab.title.is_empty() && !tab.title.eq_ignore_ascii_case("submit"))
+        .take(ReaderLimits::MAX_QUESTION_OPTIONS)
+        .collect();
+    if items.is_empty() { None } else { Some(items) }
+}
+
+fn is_box_lead(line: &str) -> bool {
+    let t = trim_spaces(line);
+    let lower = t.to_lowercase();
+    t.chars().next().is_some_and(|ch| matches!(ch, '│' | '┌' | '╭'))
+        && !lower.contains("welcome to claude")
+        && !lower.contains("/help for help")
+}
+
+fn normalized(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn read_question_review(lines: &[String]) -> Option<RawQuestionReview> {
+    let rows: Vec<&String> = lines
+        .iter()
+        .filter(|l| !normalized(l).is_empty() && !is_border(l))
+        .collect();
+    if rows.len() < 6 {
+        return None;
+    }
+    let header = rows[0];
+    if !trim_spaces(header).starts_with('←') || !normalized(header).ends_with("✔ Submit →") {
+        return None;
+    }
+    let tabs = parse_tabs(header)?;
+    if !tabs.iter().all(|t| t.is_answered) {
+        return None;
+    }
+    if normalized(rows[1]) != "Review your answers"
+        || normalized(rows[rows.len() - 2]) != "❯ 1. Submit answers"
+        || normalized(rows[rows.len() - 1]) != "2. Cancel"
+    {
+        return None;
+    }
+
+    let mut answers: Vec<RawReviewAnswer> = Vec::new();
+    for row in &rows[2..rows.len() - 2] {
+        let text = normalized(row);
+        if !row.starts_with(' ') {
+            return None;
+        }
+        if let Some(q) = text.strip_prefix("● ") {
+            if answers.last().is_some_and(|a| a.value.is_empty()) || answers.len() >= ReaderLimits::MAX_QUESTION_OPTIONS
+            {
+                return None;
+            }
+            answers.push(RawReviewAnswer {
+                question: clamp_utf8(q, ReaderLimits::MAX_TEXT_BYTES).to_owned(),
+                value: String::new(),
+            });
+        } else if let Some(val) = text.strip_prefix("→ ") {
+            let last = answers.last_mut()?;
+            if !last.value.is_empty() {
+                return None;
+            }
+            clamp_utf8(val, ReaderLimits::MAX_TEXT_BYTES).clone_into(&mut last.value);
+        } else {
+            let last = answers.last_mut()?;
+            if !row.starts_with("   ") {
+                return None;
+            }
+            if last.value.is_empty() {
+                push_bounded(&mut last.question, &text, " ", ReaderLimits::MAX_TEXT_BYTES);
+            } else {
+                push_bounded(&mut last.value, &text, " ", ReaderLimits::MAX_TEXT_BYTES);
+            }
+        }
+    }
+
+    if answers.len() == tabs.len() && answers.last().is_some_and(|a| !a.value.is_empty()) {
+        Some(RawQuestionReview {
+            tabs: tabs.into_iter().map(|t| t.title).collect(),
+            answers,
+        })
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_state_and_tabs_cut_at_max_question_options() {
+        use std::fmt::Write as _;
+        let mut header = String::from("← ");
+        for idx in 0..(ReaderLimits::MAX_QUESTION_OPTIONS + 20) {
+            let _ = write!(header, "☐ Tab{idx} ");
+        }
+        header.push('→');
+        let tabs = parse_tabs(&header).expect("tabs must parse");
+        assert_eq!(tabs.len(), ReaderLimits::MAX_QUESTION_OPTIONS);
+
+        let opts: Vec<ParsedOption> = (1..=(ReaderLimits::MAX_QUESTION_OPTIONS + 20))
+            .map(|num| ParsedOption {
+                num,
+                cursor: num == 1,
+                has_box: false,
+                checked: false,
+                label: format!("Option {num}"),
+            })
+            .collect();
+        let tail = vec![
+            "Review your answers".to_owned(),
+            "  ● Q1".to_owned(),
+            "  ❯ 1. Option 1".to_owned(),
+        ];
+        let state = build_review_state(&tail, 0, 0, 2, opts);
+        let RawQuestionState::Parsed(form) = state else {
+            panic!("expected parsed review state");
+        };
+        assert_eq!(form.options.len(), ReaderLimits::MAX_QUESTION_OPTIONS);
+    }
+}

@@ -1,0 +1,596 @@
+//! Claude Code terminal conversation reader.
+
+mod blank_marker;
+mod question;
+
+use crate::reader::common::{
+    ActiveBlock, STATUS_GLYPHS, hide_model_command_echoes, is_border, is_empty_prompt_line, is_hint_line, parse_status,
+    parse_tool_call, skip_leading_banner, strip_left, strip_raw_prefix_matching, trim_right, trim_spaces, update_fence,
+};
+use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
+use crate::reader::layout::tables::clamp_pipe_table_columns;
+use crate::reader::layout::{AnswerLine, LayoutColors, TABLE_RULE, collapsed_tool, mark_layout};
+use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, RawQuestionState, RawStatus};
+
+use blank_marker::{detect_blank_marker, find_blank_marker_index};
+use question::extract_trailing_question;
+
+const MARKER_SEARCH_WINDOW: usize = 200;
+const MAX_RESULT_HOOK_INDENT: usize = 2;
+
+pub(crate) enum ClaudeMarker {
+    Person(String),
+    Agent(String),
+    Tool { name: String, arg: String, closed: bool },
+    Result { plain: String, prefix_len: usize },
+    Status { symbol: String, text: String },
+}
+
+/// Match a Claude Code `⎿` result hook at the start of `plain` (at most
+/// [`MAX_RESULT_HOOK_INDENT`] leading ASCII spaces, followed by a space or EOL),
+/// returning `(body, prefix_byte_len)` where `plain[prefix_byte_len..] == body`.
+#[must_use]
+pub(crate) fn parse_result_hook(plain: &str) -> Option<(&str, usize)> {
+    let indent = plain.bytes().take_while(|&b| b == b' ').count();
+    if indent > MAX_RESULT_HOOK_INDENT {
+        return None;
+    }
+    let after = plain[indent..].strip_prefix('⎿')?;
+    if !after.is_empty() && !after.starts_with(' ') {
+        return None;
+    }
+    let stripped = strip_left(after, 2);
+    let prefix_len = plain.len() - stripped.len();
+    Some((stripped, prefix_len))
+}
+
+#[must_use]
+pub(crate) fn is_result_hook(plain: &str) -> bool {
+    parse_result_hook(plain).is_some()
+}
+
+/// Parse a Claude Code terminal snapshot into a [`RawDocument`].
+#[must_use]
+pub(crate) fn read(input: &TerminalLines) -> RawDocument {
+    if input.lines.is_empty() {
+        return RawDocument::no_conversation_form();
+    }
+    let slice_start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
+    let window_base = input.base_line.saturating_add(slice_start as u64);
+    let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
+    let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
+
+    let trailing_question = extract_trailing_question(&plain_slice);
+    let body_end = if let Some((start_idx, _)) = &trailing_question {
+        (0..*start_idx)
+            .rev()
+            .find(|&i| !plain_slice[i].is_empty() && !is_border(&plain_slice[i]))
+            .map_or(0, |i| i + 1)
+    } else {
+        drop_input_box_end(&plain_slice)
+    };
+
+    if body_end == 0 && trailing_question.is_none() {
+        return RawDocument::no_conversation_form();
+    }
+
+    for line in plain_slice.iter_mut().take(body_end) {
+        if let Some(rest) = line.strip_prefix("● ").or_else(|| line.strip_prefix("⏺ "))
+            && is_background_notice(rest)
+        {
+            line.clear();
+        }
+    }
+    hide_model_command_echoes(&mut plain_slice, body_end);
+
+    for i in 1..body_end.max(1) {
+        if i >= body_end {
+            break;
+        }
+        if plain_slice[i - 1].is_empty()
+            && let Some(rest) = plain_slice[i].strip_prefix("  ")
+            && rest.chars().next().is_some_and(char::is_uppercase)
+        {
+            let wrap = ((i + 1)..body_end)
+                .find(|&j| !plain_slice[j].starts_with("   "))
+                .unwrap_or(body_end);
+            let last = &plain_slice[wrap - 1];
+            let next_raw = if wrap < body_end {
+                plain_slice[wrap].as_str()
+            } else {
+                ""
+            };
+            let next = trim_spaces(next_raw);
+            if parse_tool_call(rest).is_some() && (is_result_hook(next_raw) || (next.is_empty() && last.ends_with(')')))
+            {
+                plain_slice[i] = format!("● {rest}");
+            }
+        }
+    }
+
+    mark_layout(plain_slice, terminal_slice, body_end, |lines, colors, on_answer| {
+        parse_claude_body(
+            terminal_slice,
+            lines,
+            body_end,
+            window_base,
+            trailing_question.as_ref(),
+            colors,
+            on_answer,
+        )
+    })
+}
+
+struct ClaudeParserState {
+    blocks: Vec<RawBlock>,
+    active: Option<ActiveBlock>,
+    active_start_line: u64,
+    latest_status: Option<RawStatus>,
+    saw_marker: bool,
+}
+
+struct ClaudeBodyCtx<'a> {
+    plain_slice: &'a [String],
+    body_end: usize,
+    colors: &'a LayoutColors,
+}
+
+impl ClaudeParserState {
+    fn new(window_base: u64) -> Self {
+        Self {
+            blocks: Vec::new(),
+            active: None,
+            active_start_line: window_base,
+            latest_status: None,
+            saw_marker: false,
+        }
+    }
+
+    fn flush(&mut self) {
+        if let Some(block) = self.active.take()
+            && let Some(content) = block.finish()
+            && self.blocks.len() < ReaderLimits::MAX_BLOCKS
+        {
+            self.blocks.push(RawBlock {
+                id: self.active_start_line,
+                content,
+            });
+        }
+    }
+
+    fn apply_marker(
+        &mut self,
+        marker: ClaudeMarker,
+        idx: usize,
+        line_no: u64,
+        terminal_line: &TerminalLine,
+        ctx: &ClaudeBodyCtx<'_>,
+        on_answer: &mut Option<&mut dyn FnMut(AnswerLine)>,
+    ) {
+        self.saw_marker = true;
+        if let ClaudeMarker::Result {
+            plain: first_plain,
+            prefix_len,
+        } = &marker
+            && self.active.as_ref().is_some_and(ActiveBlock::is_result)
+        {
+            if let Some(block) = self.active.as_mut() {
+                let raw_line = if on_answer.is_none() {
+                    let prefix = &ctx.plain_slice[idx][..*prefix_len];
+                    strip_raw_prefix_matching(terminal_line.raw(), prefix)
+                } else {
+                    String::new()
+                };
+                block.append_result(first_plain, &raw_line);
+            }
+            return;
+        }
+        if let ClaudeMarker::Status { symbol, text } = marker {
+            self.flush();
+            let bounded_text = clamp_utf8(&text, ReaderLimits::MAX_STATUS_BYTES).to_owned();
+            self.latest_status = Some(RawStatus {
+                symbol,
+                text: bounded_text,
+            });
+            return;
+        }
+        self.flush();
+        self.latest_status = None;
+        self.active_start_line = line_no;
+        let line_for_para = if on_answer.is_none() { Some(terminal_line) } else { None };
+        match marker {
+            ClaudeMarker::Person(text) => {
+                self.start_prose(true, &text, idx, line_for_para, ctx);
+            }
+            ClaudeMarker::Agent(text)
+                if text.chars().count() <= 40
+                    && idx + 1 < ctx.body_end
+                    && is_result_hook(&ctx.plain_slice[idx + 1]) =>
+            {
+                self.active = Some(ActiveBlock::Tool {
+                    name: text,
+                    arg: String::new(),
+                    closed: true,
+                });
+            }
+            ClaudeMarker::Agent(text) => {
+                let bounded_text = clamp_pipe_table_columns(&text);
+                if let Some(sink) = on_answer.as_deref_mut()
+                    && !bounded_text.is_empty()
+                    && !bounded_text.starts_with('|')
+                {
+                    sink(AnswerLine {
+                        index: idx,
+                        text: bounded_text.clone().into_owned(),
+                        quoted: false,
+                    });
+                }
+                self.start_prose(false, &bounded_text, idx, line_for_para, ctx);
+            }
+            ClaudeMarker::Tool { name, arg, closed } => {
+                self.active = Some(ActiveBlock::Tool { name, arg, closed });
+            }
+            ClaudeMarker::Result {
+                plain: first_plain,
+                prefix_len,
+            } => {
+                let raw_line = if on_answer.is_none() {
+                    let prefix = &ctx.plain_slice[idx][..prefix_len];
+                    strip_raw_prefix_matching(terminal_line.raw(), prefix)
+                } else {
+                    String::new()
+                };
+                self.active = Some(ActiveBlock::Result {
+                    plain: vec![first_plain],
+                    raw: vec![raw_line],
+                });
+            }
+            ClaudeMarker::Status { .. } => {}
+        }
+    }
+
+    fn start_prose(
+        &mut self,
+        is_person: bool,
+        text: &str,
+        idx: usize,
+        terminal_line: Option<&TerminalLine>,
+        ctx: &ClaudeBodyCtx<'_>,
+    ) {
+        let bounded = clamp_pipe_table_columns(text);
+        let reference = if is_person { None } else { ctx.colors.prose };
+        let paragraph = ctx
+            .colors
+            .linked_tables
+            .get(&idx)
+            .cloned()
+            .unwrap_or_else(|| RawParagraph::new(&bounded, terminal_line, false, reference));
+        let last_table = bounded.starts_with('|');
+        let table_rows = usize::from(last_table && bounded.as_ref() != TABLE_RULE);
+        let last_len = bounded.chars().count();
+        let mut in_fence = None;
+        update_fence(&mut in_fence, bounded.as_ref());
+        self.active = Some(ActiveBlock::Prose {
+            is_person,
+            paragraphs: vec![paragraph],
+            new_para: false,
+            last_table,
+            table_rows,
+            last_len,
+            in_fence,
+        });
+    }
+
+    fn apply_non_marker(
+        &mut self,
+        idx: usize,
+        line_no: u64,
+        plain: &str,
+        terminal_line: &TerminalLine,
+        colors: &LayoutColors,
+        on_answer: &mut Option<&mut dyn FnMut(AnswerLine)>,
+    ) {
+        if !self.active.as_ref().is_some_and(ActiveBlock::is_result)
+            && let Some((name, arg)) = collapsed_tool(plain)
+        {
+            self.flush();
+            self.saw_marker = true;
+            self.active_start_line = line_no;
+            self.active = Some(ActiveBlock::Tool {
+                name,
+                arg,
+                closed: true,
+            });
+            return;
+        }
+
+        if self.saw_marker
+            && let Some(glyph) = STATUS_GLYPHS
+                .iter()
+                .copied()
+                .find(|g| plain.starts_with(g) && plain[g.len()..].starts_with(' '))
+        {
+            let notice = trim_spaces(&plain[glyph.len() + 1..]);
+            self.flush();
+            self.latest_status = None;
+            self.active_start_line = line_no;
+            let line_for_para = if on_answer.is_none() { Some(terminal_line) } else { None };
+            let last_len = notice.chars().count();
+            self.active = Some(ActiveBlock::Prose {
+                is_person: false,
+                paragraphs: vec![RawParagraph::new(notice, line_for_para, false, None)],
+                new_para: false,
+                last_table: false,
+                table_rows: 0,
+                last_len,
+                in_fence: None,
+            });
+            return;
+        }
+
+        if let Some(block) = self.active.as_mut() {
+            if let Some(sink) = on_answer.as_deref_mut() {
+                let mut forward = |text: &str, quoted: bool| {
+                    sink(AnswerLine {
+                        index: idx,
+                        text: text.to_owned(),
+                        quoted,
+                    });
+                };
+                block.append_continuation(plain, terminal_line, colors, idx, Some(&mut forward));
+            } else {
+                block.append_continuation(plain, terminal_line, colors, idx, None);
+            }
+        } else {
+            self.latest_status = None;
+            self.active_start_line = line_no;
+            let line_for_para = if on_answer.is_none() { Some(terminal_line) } else { None };
+            self.active = Some(ActiveBlock::PreMarker(vec![RawParagraph::new(
+                plain,
+                line_for_para,
+                false,
+                None,
+            )]));
+        }
+    }
+}
+
+fn parse_claude_body(
+    terminal_slice: &[TerminalLine],
+    plain_slice: &[String],
+    body_end: usize,
+    window_base: u64,
+    trailing_question: Option<&(usize, RawQuestionState)>,
+    colors: &LayoutColors,
+    mut on_answer: Option<&mut dyn FnMut(AnswerLine)>,
+) -> RawDocument {
+    let search_start = body_end.saturating_sub(MARKER_SEARCH_WINDOW);
+    let found_marker = trailing_question.is_some()
+        || (search_start..body_end).any(|i| {
+            let line = &plain_slice[i];
+            !line.is_empty() && !is_input_box_line(line) && detect_marker(line, true).is_some()
+        });
+    if !found_marker {
+        return RawDocument::no_conversation_form();
+    }
+
+    let body_start = skip_leading_banner(plain_slice, body_end, |line| detect_marker(line, false).is_some());
+    let blank_marker_idx = find_blank_marker_index(plain_slice, body_start, body_end);
+    let ctx = ClaudeBodyCtx {
+        plain_slice,
+        body_end,
+        colors,
+    };
+    let mut state = ClaudeParserState::new(window_base);
+
+    for idx in body_start..body_end {
+        let line_no = window_base.saturating_add(idx as u64);
+        let plain = &plain_slice[idx];
+        let terminal_line = &terminal_slice[idx];
+        if plain.is_empty() {
+            if let Some(block) = state.active.as_mut() {
+                block.append_blank();
+            }
+            continue;
+        }
+        if is_border(plain) || is_empty_prompt_line(plain) {
+            continue;
+        }
+        let allow_result = !state.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
+        let detected = detect_marker(plain, allow_result);
+        if state.active.is_none() && is_hint_line(plain, detected.is_some()) {
+            continue;
+        }
+        if state.latest_status.is_some() && plain.starts_with(' ') {
+            continue;
+        }
+
+        let marker = detected.or_else(|| {
+            if Some(idx) == blank_marker_idx {
+                detect_blank_marker(plain, state.active.as_ref())
+            } else {
+                None
+            }
+        });
+        if let Some(marker) = marker {
+            state.apply_marker(marker, idx, line_no, terminal_line, &ctx, &mut on_answer);
+        } else {
+            state.apply_non_marker(idx, line_no, plain, terminal_line, colors, &mut on_answer);
+        }
+    }
+
+    state.flush();
+    if on_answer.is_none()
+        && let Some((start_idx, q_state)) = trailing_question
+    {
+        state.latest_status = None;
+        if state.blocks.len() < ReaderLimits::MAX_BLOCKS {
+            state.blocks.push(RawBlock {
+                id: window_base.saturating_add(*start_idx as u64),
+                content: RawBlockContent::Question(q_state.clone()),
+            });
+        }
+    }
+
+    if state.blocks.is_empty() && state.latest_status.is_none() {
+        RawDocument::no_conversation_form()
+    } else {
+        RawDocument {
+            has_conversation_form: true,
+            blocks: state.blocks,
+            status: state.latest_status,
+        }
+    }
+}
+
+#[must_use]
+pub(crate) fn detect_marker(plain: &str, allow_result: bool) -> Option<ClaudeMarker> {
+    if let Some(rest) = plain.strip_prefix("❯ ").or_else(|| plain.strip_prefix("❯\u{00A0}")) {
+        let body = trim_spaces(rest);
+        return if body.is_empty() {
+            None
+        } else {
+            Some(ClaudeMarker::Person(body.to_owned()))
+        };
+    }
+    if let Some(rest) = plain.strip_prefix("● ").or_else(|| plain.strip_prefix("⏺ ")) {
+        if let Some((name, arg, closed)) = parse_tool_call(rest) {
+            return Some(ClaudeMarker::Tool { name, arg, closed });
+        }
+        let trimmed = trim_spaces(rest);
+        return if trimmed.is_empty() {
+            None
+        } else {
+            Some(ClaudeMarker::Agent(trimmed.to_owned()))
+        };
+    }
+    if allow_result && let Some((stripped, prefix_len)) = parse_result_hook(plain) {
+        return Some(ClaudeMarker::Result {
+            plain: stripped.to_owned(),
+            prefix_len,
+        });
+    }
+    parse_status(plain).map(|(symbol, text)| ClaudeMarker::Status { symbol, text })
+}
+
+fn is_input_box_line(plain: &str) -> bool {
+    is_border(plain) || is_empty_prompt_line(plain) || is_hint_line(plain, detect_marker(plain, true).is_some())
+}
+
+fn is_background_notice(text: &str) -> bool {
+    const PREFIXES: &[&str] = &["Background command \"", "Agent \"", "Monitor \""];
+    const SUFFIXES: &[&str] = &[" completed", " failed", " was stopped", " exited"];
+    if !PREFIXES.iter().any(|p| text.starts_with(p)) {
+        return false;
+    }
+    let parts: Vec<&str> = text.splitn(3, '"').collect();
+    parts.len() == 3 && SUFFIXES.iter().any(|s| parts[2].starts_with(s))
+}
+
+fn drop_input_box_end(lines: &[String]) -> usize {
+    let mut tail = input_box_start(lines).unwrap_or(lines.len());
+    while tail > 0 && lines[tail - 1].is_empty() {
+        tail -= 1;
+    }
+    if tail == 0 {
+        return 0;
+    }
+    if !is_input_box_line(&lines[tail - 1]) {
+        tail = strip_trailing_footer_after_border(lines, tail);
+    }
+
+    let mut cut = tail;
+    let mut idx = tail;
+    while idx > 0 {
+        idx -= 1;
+        let line = &lines[idx];
+        if line.is_empty() {
+            continue;
+        }
+        if is_input_box_line(line) {
+            cut = idx;
+            continue;
+        }
+        break;
+    }
+    let mut end = cut;
+    while end > 0 && lines[end - 1].is_empty() {
+        end -= 1;
+    }
+    end
+}
+
+fn input_box_start(lines: &[String]) -> Option<usize> {
+    let min_lower = lines.len().saturating_sub(12);
+    let lower = (min_lower..lines.len()).rev().find(|&i| is_border(&lines[i]))?;
+    if lower < 2 {
+        return None;
+    }
+    let min_upper = lower.saturating_sub(12);
+    for upper in (min_upper..=(lower - 2)).rev() {
+        if is_border(&lines[upper]) {
+            let draft = &lines[(upper + 1)..lower];
+            let is_draft = draft.first().is_some_and(|l| l.starts_with('❯'))
+                && draft[1..].iter().all(|l| l.is_empty() || l.starts_with("  "));
+            return if is_draft { Some(upper) } else { None };
+        }
+    }
+    None
+}
+
+fn strip_trailing_footer_after_border(lines: &[String], tail: usize) -> usize {
+    let lower = tail.saturating_sub(4);
+    let mut border_idx = None;
+    for scan in (lower..tail).rev() {
+        if is_border(&lines[scan]) {
+            border_idx = Some(scan);
+            break;
+        }
+        if detect_marker(&lines[scan], true).is_some() {
+            return tail;
+        }
+    }
+    let Some(b) = border_idx else {
+        return tail;
+    };
+    let above_low = b.saturating_sub(6);
+    for scan in (above_low..b).rev() {
+        let line = &lines[scan];
+        if is_border(line) || is_empty_prompt_line(line) {
+            return b + 1;
+        }
+        if detect_marker(line, true).is_some() {
+            return tail;
+        }
+    }
+    tail
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parser_state_cuts_blocks_at_max_blocks() {
+        let mut state = ClaudeParserState::new(0);
+        for idx in 0..(ReaderLimits::MAX_BLOCKS + 10) {
+            state.active_start_line = idx as u64;
+            state.active = Some(ActiveBlock::Prose {
+                is_person: false,
+                paragraphs: vec![RawParagraph::plain("msg")],
+                new_para: false,
+                last_table: false,
+                table_rows: 0,
+                last_len: 3,
+                in_fence: None,
+            });
+            state.flush();
+        }
+        assert_eq!(state.blocks.len(), ReaderLimits::MAX_BLOCKS);
+        assert_eq!(state.blocks[0].id, 0);
+        assert_eq!(
+            state.blocks.last().map(|b| b.id),
+            Some((ReaderLimits::MAX_BLOCKS - 1) as u64)
+        );
+    }
+}

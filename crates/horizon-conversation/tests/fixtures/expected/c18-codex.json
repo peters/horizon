@@ -1,0 +1,126 @@
+{
+  "hasConversationForm": true,
+  "status": {
+    "symbol": "•",
+    "text": "Working (4s • esc to interrupt)"
+  },
+  "blocks": [
+    {
+      "id": 4,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Describe the sample parcel and check styles.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Describe the sample parcel and check styles.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "kind": "tool",
+      "name": "search.find_docs",
+      "argument": "{\"query\":\"ratatui styling\",\"limit\":3}",
+      "preview": "{\"query\":\"ratatui styling\",\"limit\":3}"
+    },
+    {
+      "id": 7,
+      "kind": "result",
+      "plainLines": [
+        "Found styling guidance in styles.md"
+      ],
+      "rawLines": [
+        "\u001b[32mFound styling guidance in styles.md\u001b[0m"
+      ]
+    },
+    {
+      "id": 9,
+      "kind": "tool",
+      "name": "Ran",
+      "argument": "cargo test -p sample-parcel",
+      "preview": "cargo test -p sample-parcel"
+    },
+    {
+      "id": 10,
+      "kind": "result",
+      "plainLines": [
+        "2 passed, 0 failed"
+      ],
+      "rawLines": [
+        "\u001b[32m2 passed\u001b[0m, 0 failed"
+      ]
+    },
+    {
+      "id": 12,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "Ran into one minor formatting note while checking the parcel.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Ran into one minor formatting note while checking the parcel.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "\u258eHandle with care.\nKeep it dry.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Handle with care.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Keep it dry.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "\u258eIndented quote stays in the reply.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Indented quote stays in the reply.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
