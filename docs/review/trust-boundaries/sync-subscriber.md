@@ -225,7 +225,12 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   (`xdg-open` or `open`) with that absolute local path as one argument. The
   folder holds the 16 newest files and Horizon removes it at exit. The frame
   loop only polls the fetch handle and a channel. The name in a notice has no
-  control characters and at most 48 characters.
+  control characters and at most 48 characters. In a mirror terminal,
+  `Terminal::clickable_at_point` continues a path after each row that has
+  text in its last column, for at most 64 rows in each direction, because the
+  mirror grid does not record the soft wraps of the home terminal. The text
+  of the rows is content of the home. A wrong join gives a longer path, which
+  goes only into the fetch request to that same home.
 - **A file drop on a mirrored panel sends the file, never a local path, and types only a checked path from the home.**
   `SyncSubscriber` declares `CAPABILITY_PANEL_FILE_TRANSFER_V1` in `Hello`
   and records it from `Welcome.capabilities`
