@@ -67,7 +67,6 @@ impl HorizonApp {
         if let Some(ended) = &mut uploads.ended
             && let Some(panel) = self.panel_screen_rects.get(&ended.panel_id)
         {
-            ended.drawn = true;
             let view = CardView {
                 panel_id: ended.panel_id,
                 tone: ended.tone,
@@ -77,7 +76,10 @@ impl HorizonApp {
                 rows: ended.rows.iter().map(|(row, state)| (row, *state)).collect(),
                 since: ended.since,
             };
-            close = show_card(ctx, *panel, &view);
+            let clicked = show_card(ctx, *panel, &view);
+            // A panel that is too narrow for the card leaves the cause to the sync notice.
+            ended.drawn |= clicked.is_some();
+            close = clicked == Some(true);
             if ended.since.elapsed().as_secs_f32() < ENTER_SECONDS + SHAKE_SECONDS {
                 ctx.request_repaint_after(FRAME);
             }
@@ -205,11 +207,12 @@ fn rounded_outline(rect: Rect, radius: f32) -> Vec<Pos2> {
     points
 }
 
-/// Draw one card in the lower right corner of `panel`. Returns `true` when the user clicked a card that can close.
-fn show_card(ctx: &Context, panel: Rect, view: &CardView<'_>) -> bool {
+/// Draw one card in the lower right corner of `panel`. Returns `None` when the panel is too narrow for the card,
+/// and `Some(true)` when the user clicked a card that can close.
+fn show_card(ctx: &Context, panel: Rect, view: &CardView<'_>) -> Option<bool> {
     let width = (panel.width() - 2.0 * CARD_MARGIN).min(CARD_WIDTH);
     if width < CARD_MIN_WIDTH {
-        return false;
+        return None;
     }
     let age = view.since.elapsed().as_secs_f32();
     let enter = 1.0 - (1.0 - (age / ENTER_SECONDS).min(1.0)).powi(2);
@@ -232,7 +235,7 @@ fn show_card(ctx: &Context, panel: Rect, view: &CardView<'_>) -> bool {
     };
     let closes = view.tone != Tone::Sending;
     // Each card is a new area, so that egui measures it before it shows it.
-    Area::new(Id::unique(("sync_upload_card", view.panel_id.0, view.since)))
+    let clicked = Area::new(Id::unique(("sync_upload_card", view.panel_id.0, view.since)))
         .order(Order::Foreground)
         .pivot(Align2::RIGHT_BOTTOM)
         .fixed_pos(corner)
@@ -264,7 +267,8 @@ fn show_card(ctx: &Context, panel: Rect, view: &CardView<'_>) -> bool {
             });
             closes && response.on_hover_text("Click to close this note").clicked()
         })
-        .inner
+        .inner;
+    Some(clicked)
 }
 
 fn card_content(ui: &mut Ui, view: &CardView<'_>) {

@@ -68,11 +68,11 @@ fn card_rows(app: &HorizonApp) -> Vec<(&str, RowState)> {
 }
 
 /// Draw the cards in a window that shows `panel`, and return the texts on the screen.
-fn draw_cards(app: &mut HorizonApp, ctx: &Context, panel: PanelId, click: Option<Pos2>) -> Vec<String> {
+fn draw_cards(app: &mut HorizonApp, ctx: &Context, panel: PanelId, width: f32, click: Option<Pos2>) -> Vec<String> {
     let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1_280.0, 820.0));
     app.panel_screen_rects.insert(
         panel,
-        Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::new(700.0, 500.0)),
+        Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::new(width, 500.0)),
     );
     let raw = |events| RawInput {
         screen_rect: Some(screen),
@@ -259,10 +259,7 @@ fn sync_file_drop_reports_the_refusal_of_a_live_home_and_types_nothing() {
         ))
     );
     assert!(card(&app).is_some_and(|(_, text)| text.contains("sync.allow_panel_file_fetch")));
-    assert_eq!(
-        card_rows(&app),
-        [("screenshot.png", RowState::Refused("Refused by the home"))]
-    );
+    assert_eq!(card_rows(&app), [("screenshot.png", RowState::NotSent)]);
     assert_eq!(notice(&app), None);
     assert_eq!(app.sync.test_input_record_count(), 0, "a failed drop types nothing");
     home.stop(Duration::from_secs(2));
@@ -314,7 +311,7 @@ fn sync_file_drop_card_shows_each_file_while_the_drop_goes_to_the_home() {
     assert_eq!(tags, ["PNG", "PDF", "FILE"]);
     app.sync.file_uploads.jobs.push_back(sending);
 
-    let texts = draw_cards(&mut app, &ctx, mirror, None);
+    let texts = draw_cards(&mut app, &ctx, mirror, 700.0, None);
     for part in [
         "Sending to the home",
         "1 of 3",
@@ -347,7 +344,7 @@ fn sync_file_drop_card_says_the_result_and_closes_on_a_click() {
     );
     done.saved = vec!["/a.png".into(), "/b.pdf".into()];
     app.sync.file_uploads.ended = Some(EndedDrop::done(&done));
-    let texts = draw_cards(&mut app, &ctx, mirror, None);
+    let texts = draw_cards(&mut app, &ctx, mirror, 700.0, None);
     for part in ["2 files are on the home", "4.6 MB", PATHS_TYPED] {
         assert!(shows(&texts, part), "{part} is not in {texts:?}");
     }
@@ -375,19 +372,54 @@ fn sync_file_drop_card_says_the_result_and_closes_on_a_click() {
     );
     assert_eq!(
         card_rows(&app),
-        [
-            ("board.png", RowState::Sent),
-            ("invoice.pdf", RowState::Refused("Not sent"))
-        ]
+        [("board.png", RowState::Sent), ("invoice.pdf", RowState::NotSent)]
     );
-    let texts = draw_cards(&mut app, &ctx, mirror, None);
+
+    // A cause that is about the home, not about one file, is the text of the card, and it marks no file.
+    let busy = job(
+        &app,
+        mirror,
+        &[("/tmp/board.png", 1_200_000), ("/tmp/invoice.pdf", 3_400_000)],
+    );
+    app.sync.file_uploads.ended = Some(EndedDrop::stopped(busy, 0, &PanelFileUploadError::Busy));
+    assert_eq!(
+        card(&app),
+        Some((
+            NOTHING_SENT,
+            failure_message("board.png", &PanelFileUploadError::Busy).as_str()
+        ))
+    );
+    assert_eq!(
+        card_rows(&app),
+        [("board.png", RowState::NotSent), ("invoice.pdf", RowState::NotSent)]
+    );
+
+    // A panel that is too narrow for the card draws none, so the notice gives the cause.
+    let texts = draw_cards(&mut app, &ctx, mirror, 240.0, None);
+    assert!(texts.is_empty(), "{texts:?}");
+    std::thread::sleep(CARD_GRACE);
+    app.advance_mirror_file_uploads(&ctx);
+    assert_eq!(card(&app), None);
+    assert_eq!(
+        notice(&app),
+        Some(failure_message("board.png", &PanelFileUploadError::Busy).as_str())
+    );
+    app.sync.notice = None;
+    let mut stopped = job(
+        &app,
+        mirror,
+        &[("/tmp/board.png", 1_200_000), ("/tmp/invoice.pdf", 3_400_000)],
+    );
+    stopped.saved.push("/a.png".into());
+    app.sync.file_uploads.ended = Some(EndedDrop::stopped(stopped, 1, &PanelFileUploadError::Disconnected));
+    let texts = draw_cards(&mut app, &ctx, mirror, 700.0, None);
     assert!(
         shows(&texts, SENDING_STOPPED) && shows(&texts, "invoice.pdf"),
         "{texts:?}"
     );
 
     // The card is in the lower right corner of the panel. A click on it closes it.
-    let texts = draw_cards(&mut app, &ctx, mirror, Some(Pos2::new(700.0, 480.0)));
+    let texts = draw_cards(&mut app, &ctx, mirror, 700.0, Some(Pos2::new(700.0, 480.0)));
     assert_eq!(card(&app), None);
     assert!(texts.is_empty(), "{texts:?}");
 }

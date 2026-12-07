@@ -342,13 +342,14 @@ impl EndedDrop {
         }
     }
 
-    /// The drop stopped at the file `index`. Before the first send, no file went to the home.
+    /// The drop stopped at the file `index`. Only a fault of that file itself marks its row and asks for a drop of
+    /// the other files: a cause that is about the home or the connection is the text of the card.
     fn stopped(job: UploadJob, index: usize, error: &PanelFileUploadError) -> Self {
         let sent = job.saved.len();
         let name = job.rows.get(index).map_or("the file", |row| row.name.as_str());
         let cause = failure_message(name, error);
-        let checked = sent == 0 && job.sending.is_none();
-        let text = if checked && job.rows.len() > 1 {
+        let file_fault = file_fault(error);
+        let text = if file_fault.is_some() && job.rows.len() > 1 {
             ONE_FILE_REFUSED.to_owned()
         } else {
             cause.clone()
@@ -361,8 +362,8 @@ impl EndedDrop {
             .map(|(row, file)| {
                 let state = if row < sent {
                     RowState::Sent
-                } else if row == index {
-                    RowState::Refused(short_cause(error))
+                } else if let Some(fault) = file_fault.filter(|_| row == index) {
+                    RowState::Refused(fault)
                 } else {
                     RowState::NotSent
                 };
@@ -401,16 +402,16 @@ fn megabytes(bytes: u64) -> String {
     format!("{}.{} MB", tenths / 10, tenths % 10)
 }
 
-/// The cause in the row of the file that stopped the drop.
-fn short_cause(error: &PanelFileUploadError) -> &'static str {
+/// The short cause for the row of a file that cannot go to the home because of the file itself. `None` for a
+/// cause that is about the home, the access or the connection.
+fn file_fault(error: &PanelFileUploadError) -> Option<&'static str> {
     use PanelFileUploadError as E;
     match error {
-        E::UnsupportedType => "Only images and PDF",
-        E::TooLarge => "Larger than 20 MB",
-        E::Empty => "Empty file",
-        E::InvalidRequest(_) | E::Unreadable => "Cannot be read",
-        E::Refused | E::Disabled | E::RoleDenied | E::RateLimited => "Refused by the home",
-        _ => "Not sent",
+        E::UnsupportedType => Some("Only images and PDF"),
+        E::TooLarge => Some("Larger than 20 MB"),
+        E::Empty => Some("Empty file"),
+        E::InvalidRequest(_) | E::Unreadable => Some("Cannot be read"),
+        _ => None,
     }
 }
 

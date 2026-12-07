@@ -252,7 +252,9 @@ or a rented Linux machine with Xvfb. Use synthetic files only.
   passes.
   `sync_file_drop_on_a_mirror_never_types_the_local_path` also proves that
   the notice at the top of the window gives the cause when no window shows
-  the panel of the drop.
+  the panel of the drop, and
+  `sync_file_drop_card_says_the_result_and_closes_on_a_click` proves it for
+  a panel that is too narrow for the card.
 
 ## 8. Cleanup
 
