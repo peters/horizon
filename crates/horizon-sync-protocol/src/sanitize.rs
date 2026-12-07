@@ -223,7 +223,10 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
             m.role = DeviceRole::try_from(m.role).map_or(0, |v| v as i32);
             EnvelopePayload::Welcome(m)
         }
-        p @ (EnvelopePayload::Ping(_) | EnvelopePayload::Pong(_)) => p,
+        p @ (EnvelopePayload::Ping(_)
+        | EnvelopePayload::Pong(_)
+        | EnvelopePayload::DeviceSelfRevoke(_)
+        | EnvelopePayload::DeviceSelfRevokeResult(_)) => p,
         EnvelopePayload::Error(mut m) => {
             validate_sync_id(&m.code, "protocol_error.code")?;
             m.message = sanitize_label(&m.message, MAX_LABEL_CHARS);

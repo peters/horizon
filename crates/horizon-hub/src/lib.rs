@@ -18,6 +18,7 @@ mod folder_list;
 mod panel_file;
 mod probe;
 mod queue;
+mod self_revoke;
 mod server;
 mod session;
 mod store;
@@ -37,6 +38,7 @@ use tungstenite::http::{HeaderValue, Request};
 use tungstenite::protocol::WebSocketConfig;
 use zeroize::Zeroizing;
 
+pub use self::self_revoke::{HOME_LOCAL_DEVICE_ID, is_internal_home_publisher};
 pub use self::server::{HubHandle, start_hub};
 pub use self::store::HubStore;
 

@@ -54,6 +54,19 @@ cache (`sync-cache-<device_id>-<home_id>.sqlite`). Before a person chooses a
 role or configures a hub URL, Horizon spawns zero sync threads and writes zero
 sync files (`SYNC-40`).
 
+An authenticated away device can also revoke its own pairing with
+`DeviceSelfRevoke` (field `70`) when `Welcome.capabilities` includes
+`device-self-revoke-v1` (`SYNC-95`). The request holds no device ID. The hub
+revokes only the authenticated session's device ID, sends
+`DeviceSelfRevokeResult` (field `71`), and disconnects each session of that
+device with the same effects as **Revoke**. Both **Full access** and **View &
+approve** away devices can send the request. The hub refuses node publisher
+sessions, devices with a node publish grant, and `HOME_LOCAL_DEVICE_ID` with a
+fatal `ProtocolError` and makes no change. An older home that does not know
+field `70` decodes an empty envelope, sends a fatal `invalid_frame` error, and
+keeps the device active. After self-revoke, the old token fails and the device
+can pair again with a new code (`SYNC-68`).
+
 ### 4. Terminal grid export
 
 The home exports text, SGR attributes and OSC 8 hyperlinks from the parsed

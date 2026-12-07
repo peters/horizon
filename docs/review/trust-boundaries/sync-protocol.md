@@ -310,6 +310,10 @@ deadline only changes the text that it shows.
 
 The capability `panel-file-transfer-v1` adds an upload chunk, its reply and a panel folder preview request. Each message identifies one node, panel and request. The decoder bounds each chunk at 256 KiB. The home verifies the total length, the sequence and the media signature. A successful final upload reply carries the saved path. Error replies carry an outcome and an empty path.
 
+## Device self-revoke
+
+`CAPABILITY_DEVICE_SELF_REVOKE_V1` (`"device-self-revoke-v1"`) declares support for `DeviceSelfRevoke` (field `70`) and `DeviceSelfRevokeResult` (field `71`). `DeviceSelfRevoke` carries no `device_id`, so a peer cannot name another device on the wire. `DeviceSelfRevokeResult` carries one `bool revoked` field. An older peer that does not know field `70` skips the unknown tag, decodes an empty `SyncEnvelope`, and refuses the frame with `WireCodecError::EmptyEnvelope`.
+
 ## What the guarantees do not cover
 
 - **Transport encryption and socket upgrade checks live in the transport crate.**

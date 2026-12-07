@@ -906,3 +906,70 @@ fn panel_summary_prompt_detail_question_options_roundtrip() {
     assert_eq!(clean_question.prompt_tool, "AskUserQuestion");
     assert!(!clean_question.prompt_harmless);
 }
+
+#[test]
+fn device_self_revoke_messages_roundtrip_and_capability_validates() {
+    use horizon_sync_protocol::{CAPABILITY_DEVICE_SELF_REVOKE_V1, DeviceSelfRevoke, DeviceSelfRevokeResult};
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct LegacyEnvelope {
+        #[prost(oneof = "LegacyPayload", tags = "1")]
+        payload: Option<LegacyPayload>,
+    }
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    enum LegacyPayload {
+        #[prost(message, tag = "1")]
+        Hello(Hello),
+    }
+
+    let req = EnvelopePayload::DeviceSelfRevoke(DeviceSelfRevoke {});
+    let req_bytes = encode_envelope(&SyncEnvelope {
+        payload: Some(req.clone()),
+    })
+    .expect("encode DeviceSelfRevoke");
+    // Field 70 length-delimited empty message: tag = (70 << 3) | 2 = 562 = 0xb2 0x04, len = 0x00.
+    assert_eq!(req_bytes, vec![0xb2, 0x04, 0x00]);
+    assert_eq!(
+        decode_and_sanitize_envelope(&req_bytes)
+            .expect("decode DeviceSelfRevoke")
+            .payload,
+        Some(req)
+    );
+
+    for revoked in [true, false] {
+        let reply = EnvelopePayload::DeviceSelfRevokeResult(DeviceSelfRevokeResult { revoked });
+        let reply_bytes = encode_envelope(&SyncEnvelope {
+            payload: Some(reply.clone()),
+        })
+        .expect("encode DeviceSelfRevokeResult");
+        assert_eq!(
+            decode_and_sanitize_envelope(&reply_bytes)
+                .expect("decode DeviceSelfRevokeResult")
+                .payload,
+            Some(reply)
+        );
+    }
+
+    // An older peer that does not know field 70 decodes an empty envelope and rejects it.
+    let old_env = LegacyEnvelope::decode(req_bytes.as_slice()).expect("old peer skips unknown tag");
+    assert!(old_env.payload.is_none());
+
+    // Capability string uses hyphenated wire format and passes Welcome validation.
+    assert_eq!(CAPABILITY_DEVICE_SELF_REVOKE_V1, "device-self-revoke-v1");
+    let welcome = Welcome {
+        protocol_version: PROTOCOL_VERSION,
+        store_id: "store-1".into(),
+        role: DeviceRole::ViewAndApprove as i32,
+        capabilities: vec![CAPABILITY_DEVICE_SELF_REVOKE_V1.into()],
+        server_time_ms: 1,
+        acked_input_seq: 0,
+    };
+    let EnvelopePayload::Welcome(clean_welcome) = roundtrip_wire(EnvelopePayload::Welcome(welcome)) else {
+        panic!("expected Welcome");
+    };
+    assert!(
+        clean_welcome
+            .capabilities
+            .contains(&CAPABILITY_DEVICE_SELF_REVOKE_V1.to_string())
+    );
+}

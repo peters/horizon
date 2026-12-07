@@ -9,11 +9,12 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
-    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_FOLDER_LIST_V1,
-    CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
-    CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION,
-    PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError,
-    ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
+    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_SELF_REVOKE_V1,
+    CAPABILITY_FOLDER_LIST_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
+    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole, EnvelopePayload, Hello, InputAck,
+    MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest,
+    Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame,
+    encode_envelope,
 };
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Message, WebSocket};
@@ -54,6 +55,7 @@ pub(crate) struct SessionSlot {
     pub(crate) device_id: String,
     token_sha256: [u8; 32],
     pub(crate) role: DeviceRole,
+    pub(crate) has_node_grant: bool,
     pub(crate) node_id: Option<String>,
     pub(crate) capabilities: HashSet<String>,
     pub(crate) disconnect: Arc<AtomicBool>,
@@ -79,6 +81,7 @@ impl SessionSlot {
             device_id: auth.info.device_id.clone(),
             token_sha256: auth.token_sha256,
             role: auth.info.role,
+            has_node_grant: !auth.info.node_id.is_empty(),
             node_id,
             capabilities,
             disconnect,
@@ -251,6 +254,7 @@ fn register_session(
         CAPABILITY_BROWSER_FRAMES_V1.into(),
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
         CAPABILITY_DEVICE_FRAMES_V1.into(),
+        CAPABILITY_DEVICE_SELF_REVOKE_V1.into(),
         CAPABILITY_FOLDER_LIST_V1.into(),
         CAPABILITY_PANEL_FILE_FETCH_V1.into(),
     ];
@@ -498,6 +502,9 @@ fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>,
         if closing || !st.store.holds_credential(&dev_id, &token_sha256).unwrap_or(false) {
             return false;
         }
+        if matches!(payload, EnvelopePayload::DeviceSelfRevoke(_)) {
+            return crate::self_revoke::handle_device_self_revoke(ws, shared, st, conn_id, now_ms);
+        }
         if let EnvelopePayload::InputStatus(query) = &payload
             && node_id.is_none()
             && s.capabilities.contains(CAPABILITY_INPUT_STATUS_RECONCILE_V1)
@@ -688,13 +695,13 @@ fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64) {
     }
 }
 
-fn send_envelope(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayload) -> Result {
+pub(crate) fn send_envelope(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayload) -> Result {
     let bytes = encode_envelope(&env_of(payload))?;
     ws.send(Message::Binary(bytes.into())).map_err(Box::new)?;
     Ok(())
 }
 
-fn send_fatal_error(ws: &mut WebSocket<TcpStream>, code: &str, msg: &str) {
+pub(crate) fn send_fatal_error(ws: &mut WebSocket<TcpStream>, code: &str, msg: &str) {
     let _ = send_envelope(
         ws,
         EnvelopePayload::Error(ProtocolError {
