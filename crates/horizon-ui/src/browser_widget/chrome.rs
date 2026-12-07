@@ -122,6 +122,9 @@ pub fn show(
         ui.label(RichText::new(note).size(10.5).color(theme::FG_SOFT()));
     }
     clicked |= super::mirror_page_size::takeover_line(ui, &mut state.mirror.page, interactive);
+    if browser.is_sync_mirror() {
+        super::mirror_menu::engine_notice_line(ui, &mut state.mirror);
+    }
 
     if upload_note_applies(
         matches!(browser.status, horizon_core::browser::BrowserStatus::Ready),

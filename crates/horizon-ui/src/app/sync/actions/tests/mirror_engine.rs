@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use horizon_core::PanelId;
 use horizon_core::browser::BackendKind;
@@ -204,4 +204,42 @@ fn the_picture_quality_of_a_mirror_sets_the_rates_of_its_browser_watch() {
     app.sync_visible_and_paged_mirrors();
     let watch = &app.sync.browser_watches[0];
     assert_eq!((watch.max_fps, watch.quality), (4, 55));
+}
+
+#[test]
+fn a_home_rollback_after_a_switch_names_the_engine_that_the_offer_had() {
+    let (_tmp, mut app, panel_id) = away_with_browser_mirror("mirror-engine-rollback.db", SyncDeviceRole::Full, &BOTH);
+    let start = Instant::now();
+
+    // The app reads the previous engine from the offer of the mirrored panel.
+    view(&mut app, panel_id).request_engine(BackendKind::FirefoxBidi);
+    assert!(app.drive_mirror_engine_switches(&[], start));
+    let mut delivered = records(&app).remove(0);
+    delivered.outcome = Some(SyncInputOutcome::Delivered);
+    assert!(app.drive_mirror_engine_switches(&[delivered], start));
+
+    // The home publishes Firefox and then Chromium again.
+    let reached = start + Duration::from_secs(1);
+    let state = view(&mut app, panel_id);
+    assert!(
+        state
+            .advance_engine_state(Some(BackendKind::FirefoxBidi), reached)
+            .is_some(),
+        "the published target starts the rollback watch"
+    );
+    assert_eq!(state.switching_to(), None);
+    assert_eq!(state.engine_error(), None);
+    assert!(
+        state
+            .advance_engine_state(Some(BackendKind::ChromiumCdp), reached + Duration::from_secs(2))
+            .is_some(),
+        "the notice has an end time"
+    );
+    let expected = "Firefox could not start on the home. This page is on Chromium again.";
+    assert_eq!(state.engine_error(), Some(expected));
+    assert_eq!(state.taken_back_notice(), Some(expected));
+    assert!(
+        !app.drive_mirror_engine_switches(&[], reached),
+        "the notice is no work for the app"
+    );
 }

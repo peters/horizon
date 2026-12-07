@@ -197,7 +197,10 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   one choice through `SyncSubscriber::send_board_action`. The home and the hub
   make the decision: this device shows their `InputStatus` outcome, and the
   detail, which protocol validation limits to `MAX_LABEL_CHARS`, as a text
-  label. A switch without an outcome is shown as failed after 45 seconds. The
+  label. A switch without an outcome is shown as failed after 45 seconds. When
+  the away desktop infers a failed or unchanged engine switch from
+  `BrowserPanelMeta.engine`, it builds the notice text locally from two local
+  `BackendKind` names and includes no text from the home. The
   picture quality presets (`sync/mirror_quality.rs`) set `max_fps` and
   `quality` of the `BrowserWatchTarget` to fixed values inside the protocol
   bounds; no value from the hub goes into a watch request. The choices stay in

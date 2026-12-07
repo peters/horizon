@@ -302,3 +302,88 @@ fn a_panel_that_comes_into_view_with_focus_after_a_click_takes_the_size() {
         "a click on a workspace shows and focuses the panel"
     );
 }
+
+#[test]
+fn the_fit_size_stays_the_same_when_the_engine_notice_appears_and_goes_away() {
+    use std::time::{Duration, Instant};
+
+    use horizon_core::browser::BackendKind;
+    use horizon_core::sync::SyncInputOutcome;
+
+    use crate::browser_widget::mirror_menu::{MirrorViewState, engine_notice_line};
+
+    let (browser, handle, sizes) = mirror(SyncDeviceRole::Full, PHONE_PAGE_SIZE);
+    let mut mirror_view = MirrorViewState::default();
+    let ctx = egui::Context::default();
+    let canvas_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1_400.0, 900.0));
+
+    let run_frame = |view: &mut MirrorViewState, panel_use: PanelUse| -> PageSize {
+        let mut measured_body = (0, 0);
+        let _ = ctx
+            .run_ui(
+                egui::RawInput {
+                    screen_rect: Some(canvas_rect),
+                    ..egui::RawInput::default()
+                },
+                |ui| {
+                    ui.allocate_ui(egui::vec2(1_200.0, 700.0), |ui| {
+                        engine_notice_line(ui, view);
+                        let remaining_h = super::rounded_height(ui.available_height());
+                        measured_body = (BODY.0, remaining_h);
+                        drive(ui, &browser, &mut view.page, Some(measured_body), panel_use);
+                    });
+                },
+            )
+            .discard_textures();
+        measured_body
+    };
+
+    // Initial fit without a notice line.
+    let body_without_notice = run_frame(&mut mirror_view, FOCUSED);
+    assert_eq!(sent(&sizes), [BODY]);
+    handle.apply_meta(home_meta(BODY, RESIZABLE));
+    run_frame(&mut mirror_view, FOCUSED);
+
+    // Show a taken-back notice under the toolbar: body height shrinks, but the
+    // fit size stays identical so the home gets no resize request.
+    let now = Instant::now();
+    mirror_view.engine_request_sent(BackendKind::ChromiumCdp, BackendKind::FirefoxBidi, 1, now);
+    mirror_view.settle_engine_switch(SyncInputOutcome::Delivered, "", now);
+    let _ = mirror_view.advance_engine_state(Some(BackendKind::FirefoxBidi), now);
+    let _ = mirror_view.advance_engine_state(Some(BackendKind::ChromiumCdp), now + Duration::from_secs(1));
+    assert!(mirror_view.taken_back_notice().is_some());
+
+    let body_with_notice = run_frame(&mut mirror_view, FOCUSED);
+    assert!(
+        body_with_notice.1 < body_without_notice.1,
+        "the notice line takes vertical space from the body: {body_with_notice:?} vs {body_without_notice:?}"
+    );
+    assert_eq!(
+        sent(&sizes),
+        [BODY],
+        "showing the notice line does not ask the home to resize"
+    );
+
+    // Even a new click while the notice is visible asks for the same full size.
+    handle.apply_meta(home_meta(PHONE_PAGE_SIZE, RESIZABLE));
+    run_frame(&mut mirror_view, FOCUSED);
+    run_frame(&mut mirror_view, CLICKED);
+    assert_eq!(
+        sent(&sizes),
+        [BODY, BODY],
+        "fit size with the notice line visible matches the full panel size"
+    );
+    handle.apply_meta(home_meta(BODY, RESIZABLE));
+    run_frame(&mut mirror_view, FOCUSED);
+
+    // Clear the notice: body height returns, and the home still gets no resize.
+    mirror_view.request_engine(BackendKind::FirefoxBidi);
+    assert!(mirror_view.taken_back_notice().is_none());
+    let body_after_notice = run_frame(&mut mirror_view, FOCUSED);
+    assert_eq!(body_after_notice, body_without_notice);
+    assert_eq!(
+        sent(&sizes),
+        [BODY, BODY],
+        "hiding the notice line does not ask the home to resize"
+    );
+}

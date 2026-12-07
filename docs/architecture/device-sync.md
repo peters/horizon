@@ -378,6 +378,17 @@ a second device with a higher preset raises the picture for both. The home
 sends a picture again at once only when a request grows; a lower quality starts
 with the next change of the page. The choice is not stored.
 
+When a home cannot start the chosen engine, it puts the panel back on its
+previous engine without a protocol change (`SYNC-91`, `SYNC-111`). The away
+desktop records the previous engine when it sends `SetBrowserEngineAction`.
+After the home publishes the target engine, the away desktop watches
+`BrowserPanelMeta.engine` for 40 seconds. If the published engine returns to the
+previous engine during the watch, or stays on the previous engine after the
+15-second grace time of a `Delivered` switch, the away desktop shows a short red
+notice in the view menu and under the toolbar for 60 seconds (or until the next
+choice). The notice line height is added back to the `SYNC-96` fit size so the
+page does not resize.
+
 The **Page size** section sets the size of the page on the home (`SYNC-96`).
 The page has one size for all devices, because the home has one browser
 session for the panel. The decision is that the device in use sets the size:
