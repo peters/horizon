@@ -78,6 +78,7 @@ subscriber of an away desktop.
 ## 7. Pass criteria
 
 - Every command in Sections 6.1 and 6.2 exits with status `0`.
+- Requirement `SYNC-117` passes.
 
 ## 8. Cleanup
 
