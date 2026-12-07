@@ -216,6 +216,13 @@ pub fn match_local_browser_host_ref(
     RemoteHostBackend::new(local_target, cfg.profile().map(str::to_string)).ok()
 }
 
+/// The shortest time between two exported frames of one panel for a requested
+/// frame rate. A request outside the protocol bounds gets the nearest bound.
+fn export_interval(max_fps: u32) -> Duration {
+    let fps = max_fps.clamp(MIN_BROWSER_FPS, MAX_BROWSER_FPS);
+    Duration::from_millis(1_000 / u64::from(fps))
+}
+
 #[derive(Default)]
 struct PanelExportState {
     demand: Option<BrowserWatchDemand>,
@@ -278,8 +285,7 @@ impl BrowserFrameExporter {
             let Some(demand) = state.demand.as_ref().filter(|d| d.active_watchers > 0) else {
                 continue;
             };
-            let fps = demand.max_fps.clamp(MIN_BROWSER_FPS, MAX_BROWSER_FPS);
-            let min_interval = Duration::from_millis(1_000 / u64::from(fps));
+            let min_interval = export_interval(demand.max_fps);
             if state
                 .last_sent_at
                 .is_some_and(|prev| now.saturating_duration_since(prev) < min_interval)
@@ -771,4 +777,20 @@ fn encode_bounded_jpeg(width: u32, height: u32, rgb: &[u8], initial_quality: u8)
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::export_interval;
+
+    #[test]
+    fn the_export_interval_follows_the_request_up_to_twenty_frames_each_second() {
+        assert_eq!(export_interval(4), Duration::from_millis(250));
+        assert_eq!(export_interval(10), Duration::from_millis(100));
+        assert_eq!(export_interval(20), Duration::from_millis(50));
+        assert_eq!(export_interval(60), Duration::from_millis(50), "more than the cap");
+        assert_eq!(export_interval(0), Duration::from_secs(1), "less than the minimum");
+    }
 }

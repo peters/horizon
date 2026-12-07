@@ -260,7 +260,11 @@ one action for a choice. It shows a note in place of the choice when the home
 published no engine or when the page belongs to a browser host. The **Picture
 quality** section has three presets. A preset sets the `max_fps` and the
 `quality` of the `BrowserWatchTarget` of that panel, which are fields that a
-home applies. The hub sends the highest request of all watchers to the home, so
+home applies. The protocol bound of the frame rate is 20 frames each
+second. A device can request up to that bound, for example while the person
+scrolls. A hub or a home from before this bound clamps the request to 10, so a
+new device with an older home gets the older rate. The presets keep their
+rates. The hub sends the highest request of all watchers to the home, so
 a second device with a higher preset raises the picture for both. The home
 sends a picture again at once only when a request grows; a lower quality starts
 with the next change of the page. The choice is not stored.
