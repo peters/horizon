@@ -1,15 +1,18 @@
 //! Private host coordination for the public native Device panel lifecycle.
 use std::{
+    borrow::Cow,
     io,
     path::{Path, PathBuf},
     time::Duration,
 };
 
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
 use browserctl_control::manifest::{AgentIdentity, now_millis, valid_host_instance};
 use browserctl_control::paths::{BrowserRuntimePaths, safe_local_id};
+
+use super::mcp_input::{deserialize_option_object_or_json_string, flat_tagged_enum_schema};
 
 use super::queue::{
     MAX_PENDING_REQUESTS, ManifestLock, prune_at, queue_lock_path, read_json, request_count, validate_actor,
@@ -28,10 +31,18 @@ pub enum Operation {
         /// from this machine or, with `ssh`, from that SSH host.
         endpoint: String,
         /// Optional labels supplied by the session creator, not verified by VNC.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_option_object_or_json_string"
+        )]
         identity: Option<DeviceIdentity>,
         /// Reach `endpoint` on another machine's loopback through `ssh -W`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_option_object_or_json_string"
+        )]
         ssh: Option<SshRoute>,
     },
     List,
@@ -86,15 +97,28 @@ pub struct VideoRecording {
 }
 
 /// Public native Device input.
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(transparent)]
-#[schemars(extend("type" = "object"))]
 pub struct DevicePanelInput(Operation);
 
 impl DevicePanelInput {
     #[must_use]
     pub fn into_operation(self) -> Operation {
         self.0
+    }
+}
+
+impl JsonSchema for DevicePanelInput {
+    fn schema_name() -> Cow<'static, str> {
+        Cow::Borrowed("DevicePanelInput")
+    }
+
+    fn schema_id() -> Cow<'static, str> {
+        Cow::Borrowed(concat!(module_path!(), "::DevicePanelInput"))
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        flat_tagged_enum_schema::<Operation>(generator, "operation")
     }
 }
 
