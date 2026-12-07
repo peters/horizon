@@ -573,7 +573,13 @@ fn sync_subscriber_uploads_a_multichunk_file_and_reports_each_refusal() {
     let saved = upload.recv_timeout(wait).expect("saved path");
     assert_eq!(upload.progress(), (png.len() as u64, png.len() as u64));
     let saved = std::path::Path::new(&saved);
-    assert!(saved.starts_with(home.join(".horizon-panel-files")));
+    let cache = if cfg!(target_os = "macos") {
+        "Library/Caches"
+    } else {
+        ".cache"
+    };
+    assert!(saved.starts_with(home.join(cache).join("horizon/panel-files")));
+    assert!(!home.join(".horizon-panel-files").exists());
     assert_eq!(saved.extension().and_then(|e| e.to_str()), Some("png"));
     assert_eq!(fs::read(saved).expect("saved file"), png);
 

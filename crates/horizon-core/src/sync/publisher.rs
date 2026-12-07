@@ -345,6 +345,10 @@ impl SessionCtx<'_> {
         let panels = clamp_panels(&cat);
         let live: HashSet<&str> = panels.iter().map(|p| p.summary.panel_id.as_str()).collect();
         self.rt.prune_missing_panels(&live);
+        let all_panels = cat.panels.iter().map(|p| p.summary.panel_id.as_str());
+        self.rt
+            .panel_files
+            .keep_uploads(&self.cfg.node_id, all_panels, Instant::now());
 
         let mut exports = Vec::new();
         for p in &panels {

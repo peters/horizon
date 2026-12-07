@@ -248,8 +248,11 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `sync/away_pair.rs` owns the away pairing steps (request checks, code
   redemption, progress and the settings change) that the Device Sync window and
   `horizon home join` share.
-  `sync/panel_file.rs` reads allowed files for previews. `sync/panel_upload.rs` owns
-  incomplete uploads, private storage for each panel and the working folder checks for previews.
+  `sync/panel_file.rs` reads allowed files for previews, and `sync/panel_file_refuse.rs` holds the
+  one table of folders below the home folder that the home never serves. `sync/panel_upload.rs` owns
+  incomplete uploads, the save of a complete upload and the working folder checks for previews.
+  `sync/panel_upload/store.rs` owns the upload folders in the cache folder of the user and the rules
+  that empty them (age, size, a closed panel, the folder of earlier versions).
   `sync/publisher.rs` owns hub-watermark scrollback export, `store_id`
   rollover resets, and deduplicated `ClientInput` / `PromptAction` routing on the
   `horizon-sync-pub` thread. `sync/discover.rs` and `sync/discover/probe.rs` own

@@ -1,0 +1,590 @@
+//! The folders that hold uploaded panel files, and the rules that empty them.
+//!
+//! An uploaded file is a temporary file. The home deletes only files with the names that it writes itself, through
+//! an open handle of the folder. It never follows a link and never deletes a folder that it did not empty.
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::CStr;
+use std::fmt::Write as _;
+use std::fs::File;
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use horizon_sync_protocol::{PanelFileOutcome, validate_sync_id};
+use rustix::fs::{AtFlags, Dir, Mode, OFlags, fstat, mkdirat, openat, unlinkat};
+use rustix::io::Errno;
+use rustix::process::getuid;
+use sha2::{Digest as _, Sha256};
+use uuid::Uuid;
+
+use super::{DIRECTORY, open_directory};
+
+/// The upload folder of earlier versions, below the home folder. The home writes no new file there.
+pub(in crate::sync) const OLD_UPLOADS: &str = ".horizon-panel-files";
+const CACHE_FOLDERS: [&str; 2] = ["horizon", "panel-files"];
+const FOLDER_PREFIX: &str = "panel-";
+const NODE_PREFIX: &str = "node-";
+const PART_SUFFIX: &str = ".part";
+
+/// The limits of one panel folder. The values are fixed for a home; tests use smaller values.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::sync) struct UploadLimits {
+    /// An upload older than this leaves the folder when a new upload arrives.
+    pub max_age: Duration,
+    /// The bytes of all entries of one panel folder.
+    pub max_bytes: u64,
+    /// The entries of one panel folder. A guard against a flood of small files.
+    pub max_files: usize,
+    /// A folder without a live panel leaves the home after this time.
+    pub orphan_grace: Duration,
+    /// The time between two examinations of the folders.
+    pub check_every: Duration,
+    /// The time between two age passes on all folders.
+    pub age_pass_every: Duration,
+}
+
+impl Default for UploadLimits {
+    fn default() -> Self {
+        Self {
+            max_age: Duration::from_hours(7 * 24),
+            max_bytes: 2 * 1024 * 1024 * 1024,
+            max_files: 1024,
+            orphan_grace: Duration::from_mins(10),
+            check_every: Duration::from_secs(30),
+            age_pass_every: Duration::from_hours(6),
+        }
+    }
+}
+
+/// An unfinished file that no save can still write. A save takes less than one second.
+const STALE_PART_AGE: Duration = Duration::from_hours(1);
+
+/// The cache folder of the user: `XDG_CACHE_HOME` or `~/.cache`, and `~/Library/Caches` on macOS.
+fn user_cache_dir(home: &Path, xdg_cache_home: Option<PathBuf>) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        return home.join("Library").join("Caches");
+    }
+    xdg_cache_home
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join(".cache"))
+}
+
+/// The folder that holds one folder for each panel with uploads.
+pub(in crate::sync) fn upload_root(home: &Path, xdg_cache_home: Option<PathBuf>) -> PathBuf {
+    CACHE_FOLDERS
+        .iter()
+        .fold(user_cache_dir(home, xdg_cache_home), |p, s| p.join(s))
+}
+
+/// The folder name of one panel. The digest keeps case-sensitive wire identities distinct on case-insensitive
+/// filesystems.
+pub(in crate::sync) fn panel_folder(node: &str, panel: &str) -> Result<String, PanelFileOutcome> {
+    validate_sync_id(node, "node")
+        .and_then(|()| validate_sync_id(panel, "panel"))
+        .map_err(|_| PanelFileOutcome::Refused)?;
+    let mut folder = String::from(FOLDER_PREFIX);
+    for byte in Sha256::digest(format!("{node}/{panel}")) {
+        let _ = write!(folder, "{byte:02x}");
+    }
+    Ok(folder)
+}
+
+/// The folder name of one node. Two homes of the same user, for example a desktop and a test home, share the
+/// cache folder, and each home removes panel folders only below its own node folder.
+pub(in crate::sync) fn node_folder(node: &str) -> Result<String, PanelFileOutcome> {
+    validate_sync_id(node, "node").map_err(|_| PanelFileOutcome::Refused)?;
+    let mut folder = String::from(NODE_PREFIX);
+    for byte in &Sha256::digest(node)[..16] {
+        let _ = write!(folder, "{byte:02x}");
+    }
+    Ok(folder)
+}
+
+fn is_node_folder(name: &str) -> bool {
+    name.strip_prefix(NODE_PREFIX)
+        .is_some_and(|hex| hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn is_panel_folder(name: &str) -> bool {
+    name.strip_prefix(FOLDER_PREFIX)
+        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// `true` for the name of a complete upload: an identifier of the home and the suffix of the type.
+pub(in crate::sync) fn is_upload_name(name: &str) -> bool {
+    name.split_once('.').is_some_and(|(id, ext)| {
+        id.len() == 36
+            && Uuid::try_parse(id).is_ok()
+            && !ext.is_empty()
+            && ext.len() <= 8
+            && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
+fn is_part_name(name: &str) -> bool {
+    name.strip_prefix('.')
+        .and_then(|rest| rest.strip_suffix(PART_SUFFIX))
+        .is_some_and(|id| id.len() == 36 && Uuid::try_parse(id).is_ok())
+}
+
+pub(super) fn part_name(id: Uuid) -> String {
+    format!(".{id}{PART_SUFFIX}")
+}
+
+fn owned_directory(dir: &OwnedFd, private: bool) -> Result<(), Errno> {
+    let stat = fstat(dir)?;
+    let open_to_others = if private { 0o077 } else { 0o022 };
+    if stat.st_uid != getuid().as_raw() || stat.st_mode & open_to_others != 0 {
+        return Err(Errno::ACCESS);
+    }
+    Ok(())
+}
+
+fn child(parent: &OwnedFd, name: &str, private: bool) -> Result<OwnedFd, Errno> {
+    match mkdirat(parent, name, Mode::RWXU) {
+        Ok(()) | Err(Errno::EXIST) => {}
+        Err(e) => return Err(e),
+    }
+    let dir = openat(parent, name, DIRECTORY, Mode::empty())?;
+    owned_directory(&dir, private)?;
+    Ok(dir)
+}
+
+/// Open the folder of one panel below `root` and make the missing folders: `folders` gives the node folder and
+/// the panel folder. Returns the folder and its real path.
+///
+/// The `horizon` cache folder can be older than this function and can be open for reading. The `panel-files`
+/// folder and the folders below it permit access only to the home user.
+pub(super) fn open_panel_folder(root: &Path, folders: [&str; 2]) -> Result<(OwnedFd, PathBuf), Errno> {
+    let cache = root
+        .parent()
+        .and_then(Path::parent)
+        .filter(|p| p.is_absolute())
+        .ok_or(Errno::INVAL)?;
+    std::fs::create_dir_all(cache).map_err(|_| Errno::ACCESS)?;
+    let mut path = cache.canonicalize().map_err(|_| Errno::ACCESS)?;
+    let mut dir = open_directory(&path)?;
+    let [node, panel] = folders;
+    for (name, private) in [
+        (CACHE_FOLDERS[0], false),
+        (CACHE_FOLDERS[1], true),
+        (node, true),
+        (panel, true),
+    ] {
+        dir = child(&dir, name, private)?;
+        path.push(name);
+    }
+    Ok((dir, path))
+}
+
+struct Entry {
+    name: String,
+    /// The size, the time of the last change and the kind, for a regular file of the home user.
+    own_file: Option<(u64, SystemTime)>,
+}
+
+fn entries(dir: &OwnedFd) -> Result<Vec<Entry>, Errno> {
+    let mut found = Vec::new();
+    for entry in Dir::read_from(dir)? {
+        let entry = entry?;
+        let raw: &CStr = entry.file_name();
+        if matches!(raw.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        let own_file = openat(
+            dir,
+            raw,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .ok()
+        .and_then(|fd| File::from(fd).metadata().ok())
+        .filter(|m| m.file_type().is_file() && m.uid() == getuid().as_raw())
+        .and_then(|m| Some((m.len(), m.modified().ok()?)));
+        found.push(Entry {
+            name: raw.to_string_lossy().into_owned(),
+            own_file,
+        });
+    }
+    Ok(found)
+}
+
+/// What stays in a folder after a pass.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Usage {
+    pub files: usize,
+    pub bytes: u64,
+}
+
+/// Delete the files of the home in `dir` that `expired` selects by age. An entry that the home did not write stays
+/// and counts.
+fn remove_files(dir: &OwnedFd, now: SystemTime, expired: impl Fn(bool, Duration) -> bool) -> Result<Usage, Errno> {
+    let mut usage = Usage::default();
+    for entry in entries(dir)? {
+        let part = is_part_name(&entry.name);
+        if let Some((bytes, changed)) = entry.own_file
+            && (part || is_upload_name(&entry.name))
+        {
+            let age = now.duration_since(changed).unwrap_or_default();
+            if expired(part, age) && unlinkat(dir, entry.name.as_str(), AtFlags::empty()).is_ok() {
+                continue;
+            }
+            usage.bytes = usage.bytes.saturating_add(bytes);
+        } else if let Some((bytes, _)) = entry.own_file {
+            usage.bytes = usage.bytes.saturating_add(bytes);
+        }
+        usage.files += 1;
+    }
+    Ok(usage)
+}
+
+/// Delete the uploads that are older than the age limit, and the unfinished files that no save can still write.
+pub(super) fn remove_old_uploads(dir: &OwnedFd, now: SystemTime, max_age: Duration) -> Result<Usage, Errno> {
+    remove_files(dir, now, |part, age| age > if part { STALE_PART_AGE } else { max_age })
+}
+
+/// Make the age pass, then say if a new file of `bytes` fits in the folder.
+pub(super) fn make_room(
+    dir: &OwnedFd,
+    bytes: u64,
+    now: SystemTime,
+    limits: &UploadLimits,
+) -> Result<(), PanelFileOutcome> {
+    let usage = remove_old_uploads(dir, now, limits.max_age).map_err(|_| PanelFileOutcome::Unavailable)?;
+    if usage.files >= limits.max_files || usage.bytes.saturating_add(bytes) > limits.max_bytes {
+        return Err(PanelFileOutcome::RateLimited);
+    }
+    Ok(())
+}
+
+/// Open one panel folder of `root` without a link, when the home user owns it.
+fn panel_dir(root: &OwnedFd, name: &str) -> Option<OwnedFd> {
+    let dir = openat(root, name, DIRECTORY, Mode::empty()).ok()?;
+    (fstat(&dir).ok()?.st_uid == getuid().as_raw()).then_some(dir)
+}
+
+fn folders(root: &OwnedFd, is_ours: fn(&str) -> bool) -> Vec<String> {
+    let Ok(dir) = Dir::read_from(root) else {
+        return Vec::new();
+    };
+    dir.filter_map(Result::ok)
+        .filter_map(|e| e.file_name().to_str().ok().map(str::to_owned))
+        .filter(|name| is_ours(name))
+        .collect()
+}
+
+fn panel_folders(root: &OwnedFd) -> Vec<String> {
+    folders(root, is_panel_folder)
+}
+
+/// Remove the folder `name` when it is empty. A folder with an entry stays.
+fn remove_empty(root: &OwnedFd, name: &str) {
+    let _ = unlinkat(root, name, AtFlags::REMOVEDIR);
+}
+
+/// Keeps the upload folders in step with the live panels of the home.
+#[derive(Default)]
+pub(in crate::sync) struct UploadKeeper {
+    orphan_since: HashMap<String, Instant>,
+    checked: Option<Instant>,
+    aged: Option<Instant>,
+}
+
+impl UploadKeeper {
+    /// `true` when the time for the next examination came. The caller then gives the live panel folders to
+    /// [`Self::keep`].
+    pub(in crate::sync) fn is_due(&self, now: Instant, limits: &UploadLimits) -> bool {
+        self.checked
+            .is_none_or(|at| now.saturating_duration_since(at) >= limits.check_every)
+    }
+
+    /// Delete the uploads of each panel that left the home, and from time to time the uploads that are too old.
+    ///
+    /// A folder leaves the home only after its panel was absent from the catalog for the full grace time, so a
+    /// catalog that is not complete for a moment deletes nothing. Only the panel folders below `node` can leave
+    /// in this way: a different home of the same user owns the folders of its node. The age pass is correct for
+    /// each home, so it runs on all node folders.
+    pub(in crate::sync) fn keep(
+        &mut self,
+        root: &Path,
+        node: &str,
+        old_home_root: Option<&Path>,
+        live: &HashSet<String>,
+        now: Instant,
+        limits: &UploadLimits,
+    ) {
+        self.checked = Some(now);
+        let age_pass = self
+            .aged
+            .is_none_or(|at| now.saturating_duration_since(at) >= limits.age_pass_every);
+        if age_pass {
+            self.aged = Some(now);
+        }
+        let wall = SystemTime::now();
+        let mut seen = HashSet::new();
+        let nodes = open_directory(root).ok();
+        for node_name in nodes.iter().flat_map(|root| folders(root, is_node_folder)) {
+            let Some(node_dir) = nodes.as_ref().and_then(|root| panel_dir(root, &node_name)) else {
+                continue;
+            };
+            let own = node_name == node;
+            for name in panel_folders(&node_dir) {
+                let Some(dir) = panel_dir(&node_dir, &name) else {
+                    continue;
+                };
+                if !own || live.contains(&name) {
+                    if age_pass {
+                        let _ = remove_old_uploads(&dir, wall, limits.max_age);
+                    }
+                    continue;
+                }
+                let since = *self.orphan_since.entry(name.clone()).or_insert(now);
+                seen.insert(name.clone());
+                if now.saturating_duration_since(since) >= limits.orphan_grace {
+                    let _ = remove_files(&dir, wall, |_, _| true);
+                    remove_empty(&node_dir, &name);
+                }
+            }
+        }
+        self.orphan_since.retain(|name, _| seen.contains(name));
+        if age_pass && let Some(home) = old_home_root {
+            age_out_old_root(home, wall, limits.max_age);
+        }
+    }
+}
+
+/// The folder of earlier versions gets no new file. Its uploads leave it by age, then the empty folders leave.
+fn age_out_old_root(home: &Path, now: SystemTime, max_age: Duration) {
+    let Ok(home) = open_directory(home) else { return };
+    let Ok(root) = openat(&home, OLD_UPLOADS, DIRECTORY, Mode::empty()) else {
+        return;
+    };
+    if owned_directory(&root, true).is_err() {
+        return;
+    }
+    for name in panel_folders(&root) {
+        if let Some(dir) = panel_dir(&root, &name)
+            && remove_old_uploads(&dir, now, max_age).is_ok_and(|usage| usage.files == 0)
+        {
+            remove_empty(&root, &name);
+        }
+    }
+    remove_empty(&home, OLD_UPLOADS);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    const DAY: Duration = Duration::from_hours(24);
+
+    fn limits() -> UploadLimits {
+        UploadLimits {
+            orphan_grace: Duration::from_mins(10),
+            ..UploadLimits::default()
+        }
+    }
+
+    fn put(dir: &Path, name: &str, bytes: usize, age: Duration) -> PathBuf {
+        let path = dir.join(name);
+        fs::write(&path, vec![7u8; bytes]).expect("file");
+        File::options()
+            .write(true)
+            .open(&path)
+            .expect("open")
+            .set_modified(SystemTime::now() - age)
+            .expect("time");
+        path
+    }
+
+    fn upload(dir: &Path, ext: &str, bytes: usize, age: Duration) -> PathBuf {
+        put(dir, &format!("{}.{ext}", Uuid::new_v4()), bytes, age)
+    }
+
+    #[test]
+    fn sync_upload_store_is_a_private_folder_in_the_cache_of_the_user() {
+        let tmp = tempfile::tempdir().expect("root");
+        let home = tmp.path().canonicalize().expect("home");
+        let root = upload_root(&home, None);
+        if cfg!(target_os = "macos") {
+            assert_eq!(root, home.join("Library/Caches/horizon/panel-files"));
+        } else {
+            assert_eq!(root, home.join(".cache/horizon/panel-files"));
+            assert_eq!(
+                upload_root(&home, Some(home.join("xdg"))),
+                home.join("xdg/horizon/panel-files")
+            );
+            // A relative value is not a cache folder.
+            assert_eq!(upload_root(&home, Some("cache".into())), root);
+        }
+
+        // An older `horizon` cache folder that others can read is accepted. The two folders below it are private.
+        fs::create_dir_all(root.parent().expect("horizon")).expect("cache");
+        fs::set_permissions(root.parent().expect("horizon"), fs::Permissions::from_mode(0o755)).expect("mode");
+        let node = node_folder("node").expect("node");
+        let folder = panel_folder("node", "panel").expect("folder");
+        let (_dir, path) = open_panel_folder(&root, [&node, &folder]).expect("panel folder");
+        assert_eq!(path, root.join(&node).join(&folder));
+        assert!(is_node_folder(&node) && node != node_folder("Node").expect("node"));
+        for private in [&root, &root.join(&node), &path] {
+            assert_eq!(fs::metadata(private).expect("stat").permissions().mode() & 0o777, 0o700);
+        }
+        assert_ne!(folder, panel_folder("node", "Panel").expect("folder"));
+        assert!(is_panel_folder(&folder) && !is_panel_folder("panel-1"));
+
+        // A panel folder that others can enter, or a link in its place, is refused.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("mode");
+        assert!(open_panel_folder(&root, [&node, &folder]).is_err());
+        let other = panel_folder("node", "other").expect("folder");
+        symlink(&home, root.join(&node).join(&other)).expect("link");
+        assert!(open_panel_folder(&root, [&node, &other]).is_err());
+    }
+
+    #[test]
+    fn sync_upload_store_deletes_only_old_files_of_the_home() {
+        let tmp = tempfile::tempdir().expect("root");
+        let dir = tmp.path().canonicalize().expect("dir");
+        let fresh = upload(&dir, "png", 10, DAY);
+        let old = upload(&dir, "pdf", 20, 8 * DAY);
+        let foreign = put(&dir, "notes.png", 30, 30 * DAY);
+        let writing = put(&dir, &part_name(Uuid::new_v4()), 40, Duration::from_secs(5));
+        let stale = put(&dir, &part_name(Uuid::new_v4()), 50, 2 * STALE_PART_AGE);
+        fs::create_dir(dir.join("folder")).expect("folder");
+        let linked = dir.join(format!("{}.png", Uuid::new_v4()));
+        symlink(&fresh, &linked).expect("link");
+
+        let fd = open_directory(&dir).expect("open");
+        let usage = remove_old_uploads(&fd, SystemTime::now(), 7 * DAY).expect("pass");
+        assert!(fresh.exists() && foreign.exists() && writing.exists() && linked.is_symlink());
+        assert!(!old.exists() && !stale.exists());
+        // The entries that stay count: two files of the home, one foreign file, one folder and one link.
+        assert_eq!(usage, Usage { files: 5, bytes: 80 });
+
+        // The size limit and the count limit refuse a new file. They delete no file that is not too old.
+        let now = SystemTime::now();
+        let room = |bytes, max_bytes, max_files| {
+            make_room(
+                &fd,
+                bytes,
+                now,
+                &UploadLimits {
+                    max_bytes,
+                    max_files,
+                    ..limits()
+                },
+            )
+        };
+        assert_eq!(room(20, 100, 6), Ok(()));
+        assert_eq!(room(21, 100, 6), Err(PanelFileOutcome::RateLimited));
+        assert_eq!(room(1, 100, 5), Err(PanelFileOutcome::RateLimited));
+        assert!(fresh.exists() && foreign.exists());
+    }
+
+    #[test]
+    fn sync_upload_store_removes_the_folder_of_a_panel_that_left_the_home() {
+        let tmp = tempfile::tempdir().expect("root");
+        let home = tmp.path().canonicalize().expect("home");
+        let root = upload_root(&home, None);
+        let node = node_folder("node").expect("node");
+        let folder_of = |node_id: &str, panel| {
+            let name = panel_folder(node_id, panel).expect("folder");
+            let node = node_folder(node_id).expect("node");
+            let (_fd, path) = open_panel_folder(&root, [&node, &name]).expect("open");
+            (name, path)
+        };
+        let folder = |panel| folder_of("node", panel);
+        // A different home of the same user keeps its folders: only its old uploads leave.
+        let (_, other_home_dir) = folder_of("other-node", "live");
+        let other_kept = upload(&other_home_dir, "png", 1, DAY);
+        let other_old = upload(&other_home_dir, "png", 1, 8 * DAY);
+        let (live_name, live_dir) = folder("live");
+        let (closed_name, closed_dir) = folder("closed");
+        let (_, mixed_dir) = folder("mixed");
+        let kept = upload(&live_dir, "png", 1, DAY);
+        let old = upload(&live_dir, "png", 1, 8 * DAY);
+        upload(&closed_dir, "png", 1, DAY);
+        put(&closed_dir, &part_name(Uuid::new_v4()), 1, Duration::ZERO);
+        upload(&mixed_dir, "png", 1, DAY);
+        let foreign = put(&mixed_dir, "keep.txt", 1, DAY);
+        let stray = root.join("not-a-panel");
+        fs::create_dir(&stray).expect("stray");
+
+        let live = HashSet::from([live_name]);
+        let limits = limits();
+        let start = Instant::now();
+        let mut keeper = UploadKeeper::default();
+        assert!(keeper.is_due(start, &limits));
+        keeper.keep(&root, &node, None, &live, start, &limits);
+        assert!(!keeper.is_due(start + Duration::from_secs(1), &limits));
+        // The first examination makes the age pass on a live folder and starts the grace time of the others.
+        assert!(kept.exists() && !old.exists() && closed_dir.exists());
+
+        // A panel that comes back in the grace time keeps its folder, and the time starts again.
+        let mut both = live.clone();
+        both.insert(closed_name);
+        keeper.keep(&root, &node, None, &both, start + Duration::from_mins(5), &limits);
+        keeper.keep(&root, &node, None, &live, start + Duration::from_secs(700), &limits);
+        assert_eq!(fs::read_dir(&closed_dir).expect("dir").count(), 2);
+        // A folder with a file that the home did not write stays, without the uploads.
+        assert!(foreign.exists() && fs::read_dir(&mixed_dir).expect("dir").count() == 1);
+
+        keeper.keep(&root, &node, None, &live, start + Duration::from_secs(1400), &limits);
+        assert!(!closed_dir.exists());
+        assert!(foreign.exists() && stray.exists() && kept.exists());
+        assert!(other_kept.exists() && !other_old.exists());
+    }
+
+    #[test]
+    fn sync_upload_store_empties_the_folder_of_earlier_versions_by_age() {
+        let tmp = tempfile::tempdir().expect("root");
+        let home = tmp.path().canonicalize().expect("home");
+        let old_root = home.join(OLD_UPLOADS);
+        let panel = |name: &str| {
+            let dir = old_root.join(panel_folder("node", name).expect("folder"));
+            fs::create_dir_all(&dir).expect("dir");
+            for private in [&old_root, &dir] {
+                fs::set_permissions(private, fs::Permissions::from_mode(0o700)).expect("mode");
+            }
+            dir
+        };
+        let aged = panel("aged");
+        upload(&aged, "png", 1, 9 * DAY);
+        let recent = panel("recent");
+        let young = upload(&recent, "png", 1, DAY);
+        upload(&recent, "pdf", 1, 9 * DAY);
+        let root = upload_root(&home, None);
+
+        let limits = limits();
+        let mut keeper = UploadKeeper::default();
+        let start = Instant::now();
+        keeper.keep(&root, "node-0", Some(&home), &HashSet::new(), start, &limits);
+        // A file that an agent can still name stays for its seven days.
+        assert!(!aged.exists() && young.exists());
+        assert_eq!(fs::read_dir(&recent).expect("dir").count(), 1);
+
+        // The next age pass comes after its interval. The folder leaves the home with its last file.
+        fs::remove_file(&young).expect("remove");
+        keeper.keep(
+            &root,
+            "node-0",
+            Some(&home),
+            &HashSet::new(),
+            start + Duration::from_mins(1),
+            &limits,
+        );
+        assert!(old_root.exists());
+        keeper.keep(
+            &root,
+            "node-0",
+            Some(&home),
+            &HashSet::new(),
+            start + limits.age_pass_every,
+            &limits,
+        );
+        assert!(!old_root.exists());
+    }
+}

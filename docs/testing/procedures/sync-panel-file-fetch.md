@@ -62,7 +62,8 @@ hub refuse all disallowed requests.
    as the end part of a longer path or as the start of a longer file name is
    refused. When the home setting is off, the node returns
    `PanelFileOutcome::Disabled` with an empty detail string and inspects no
-   file. Disallowed paths, dot folders, escaping symbolic links, FIFOs and other
+   file. A file in a dot folder that the refuse list does not name succeeds.
+   Disallowed paths, the folders of the refuse list, escaping symbolic links, FIFOs and other
    special files (refused before open), files not owned by the Horizon user in
    either root, wrong content bytes, files over 20 MiB, and absent paths return
    the same `PanelFileOutcome::Refused` outcome with an empty detail string. A
@@ -101,6 +102,13 @@ hub refuse all disallowed requests.
 2. Run `cargo test -p horizon-core sync_scope_rejects_a_sibling_upload_and_relative_parent`.
 3. Check that the home returns an empty path before the last chunk and the correct file after it. Check the file and folder permissions. A device with View & approve gets a refusal. A disabled home returns Disabled.
 4. Check that the working-folder file and the uploaded file open. A file outside the working folder and the private upload of another panel must give a refusal.
+5. Check that the saved path is below `horizon/panel-files` in the cache folder of the test home user, and that the test home folder has no `.horizon-panel-files` folder.
+
+### 5.7 PFILE-07 Upload folder and refuse list
+
+1. Run `cargo nextest run -p horizon-core -- sync_upload sync_file_refuse_list serves_dot_folders`.
+
+   Result: All tests pass. The upload folder is private and in the cache folder of the user. An upload older than 7 days leaves the folder when the next upload arrives, and a newer file stays. A file that does not fit in the size limit or the entry limit is refused. The folder of a panel that left the home goes away after the grace time, and a folder with a foreign file stays. The folder of earlier versions empties itself by age. Each group of the refuse list refuses its paths, and a different dot folder is served. A request gets a complete upload of its own panel only.
 
 For a cross-machine run, use the candidate home and an away device that declares the transfer capability. Use a test panel and a sample image or PDF.
 
@@ -111,7 +119,7 @@ Enable `sync.allow_panel_file_fetch` in the home settings and restart the test h
 ## 6. Pass criteria
 
 - Every command in Section 5 exits with status `0`.
-- Requirements `SYNC-54`, `SYNC-56`, `SYNC-57`, `SYNC-59` and `SYNC-60` pass.
+- Requirements `SYNC-54`, `SYNC-56`, `SYNC-57`, `SYNC-59`, `SYNC-60` and `SYNC-99` pass.
 
 ## 7. Cleanup
 
