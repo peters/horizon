@@ -559,6 +559,19 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   coordination in `browser_widget/input.rs`, with independent keyboard/IME and
   pointer-capture state machines in `browser_widget/input/keyboard.rs` and
   `browser_widget/input/pointer.rs`.
+- `conversation_view/` owns the virtualized egui renderer for
+  `horizon_conversation::ConversationDocument`. `mod.rs` orchestrates the
+  scroll viewport, pinned status line, jump-to-latest control, and pure-data
+  `ConversationAction` output without mutating domain state. `style.rs` holds
+  the zoom-scaled typography, spacing, radii, and syntax token palette mapping.
+  `cache.rs` owns the bounded per-block `BlockLayoutCache` and FNV-1a content
+  hashing. `virtual_list.rs` owns prefix-sum offsets, visible-range binary
+  search, scroll-stability compensation, and follow-the-tail state. `inline.rs`,
+  `code.rs`, `table.rs`, `blocks.rs`, `tool_run.rs`, `question.rs`, and
+  `embed.rs` render styled spans (`https`-only link filtering), syntax-colored
+  unwrapped code blocks, horizontally scrollable tables, person bubbles, lists,
+  quotes, tool runs, question cards, and embed placeholders via `EmbedPainter`. `examples/conversation_gallery.rs` provides
+  a standalone gallery and 4,096-block benchmark harness.
 
 - `app::settings::remote_browsers` (`remote_browsers/mod.rs`, `providers.rs`,
   `credentials.rs`, and `profile.rs`) renders remote browser allocations,

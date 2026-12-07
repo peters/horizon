@@ -1,0 +1,215 @@
+//! Syntax-highlighted code block renderer with copy action and horizontal scroll.
+
+use egui::scroll_area::ScrollSource;
+use egui::text::{LayoutJob, TextFormat};
+use egui::{Align, Frame, Label, Layout, Margin, ScrollArea, Sense, Stroke, Ui, Vec2, WidgetText, pos2};
+use horizon_conversation::{BlockId, CodeToken, TokenClass};
+
+use crate::theme;
+use crate::typeface::{self, Weight};
+
+use super::inline::GalleyPool;
+use super::style::ConversationMetrics;
+use super::{ConversationAction, exact_clicked, exact_hovered};
+
+/// Render a fenced or indented code block with header, copy button, and horizontal scroll.
+#[allow(clippy::too_many_arguments)]
+pub fn render_code_block(
+    ui: &mut Ui,
+    block_id: BlockId,
+    node_index: usize,
+    language: Option<&str>,
+    text: &str,
+    tokens: &[CodeToken],
+    available_width: f32,
+    metrics: &ConversationMetrics,
+    pool: &mut GalleyPool<'_>,
+    actions: &mut Vec<ConversationAction>,
+) {
+    let inner_width = (available_width - 2.0).max(40.0);
+    let frame = Frame::new()
+        .fill(theme::BG_ELEVATED())
+        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
+        .corner_radius(metrics.block_corner_radius())
+        .inner_margin(Margin::ZERO);
+
+    frame.show(ui, |ui| {
+        ui.set_width(inner_width);
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+
+        // Header bar: uppercase language label on the left, Copy button on the right.
+        let (header_rect, _) =
+            ui.allocate_exact_size(Vec2::new(inner_width, metrics.code_header_height), Sense::hover());
+        ui.painter().line_segment(
+            [
+                pos2(header_rect.min.x, header_rect.max.y),
+                pos2(header_rect.max.x, header_rect.max.y),
+            ],
+            Stroke::new(1.0, theme::BORDER_SUBTLE()),
+        );
+
+        let lang_label = language
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("text")
+            .to_ascii_uppercase();
+
+        let pad_left = 12.0 * metrics.zoom;
+        let pad_right = 6.0 * metrics.zoom;
+        let header_content = egui::Rect::from_min_max(
+            pos2(header_rect.min.x + pad_left, header_rect.min.y),
+            pos2(
+                (header_rect.max.x - pad_right).max(header_rect.min.x + pad_left),
+                header_rect.max.y,
+            ),
+        );
+
+        let mut header_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(header_content)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        header_ui.label(
+            egui::RichText::new(lang_label)
+                .font(egui::FontId::monospace(10.5 * metrics.zoom))
+                .color(theme::FG_DIM()),
+        );
+        header_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if copy_button(ui, metrics) {
+                actions.push(ConversationAction::CopyCode {
+                    block_id,
+                    text: text.to_owned(),
+                });
+            }
+        });
+
+        // Body: never wrap, horizontally scrollable when wider than the column.
+        let cached = pool.next_or_layout(ui, || (build_code_job(text, tokens, metrics), Vec::new()));
+        let pad_x = super::style::scale_i8(12.0, metrics.zoom);
+        let pad_y = super::style::scale_i8(10.0, metrics.zoom);
+        Frame::new()
+            .inner_margin(Margin::symmetric(pad_x, pad_y))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                ScrollArea::horizontal()
+                    .id_salt(("conv_code_scroll", block_id.line(), node_index))
+                    .scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL)
+                    .show(ui, |ui| {
+                        ui.add(Label::new(WidgetText::Galley(std::sync::Arc::clone(&cached.galley))).selectable(true));
+                    });
+            });
+    });
+}
+
+fn copy_button(ui: &mut Ui, metrics: &ConversationMetrics) -> bool {
+    let font = egui::FontId::proportional(11.0 * metrics.zoom);
+    let text_galley = ui.painter().layout_no_wrap("Copy".to_owned(), font, theme::FG_SOFT());
+    let icon_size = 12.0 * metrics.zoom;
+    let gap = 5.0 * metrics.zoom;
+    let pad_x = 8.0 * metrics.zoom;
+    let pad_y = 3.0 * metrics.zoom;
+    let total_size = Vec2::new(
+        pad_x * 2.0 + icon_size + gap + text_galley.size().x,
+        (pad_y * 2.0 + text_galley.size().y.max(icon_size)).min(metrics.code_header_height - 4.0 * metrics.zoom),
+    );
+
+    let (rect, response) = ui.allocate_exact_size(total_size, Sense::click());
+    let hovered = exact_hovered(&response, rect);
+    if hovered {
+        ui.painter().rect_filled(
+            rect,
+            metrics.chip_corner_radius(),
+            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06),
+        );
+    }
+
+    let color = if hovered { theme::FG() } else { theme::FG_SOFT() };
+
+    // Draw two overlapping squares for the copy icon (matching the SVG in the design).
+    let icon_origin = pos2(rect.min.x + pad_x, rect.center().y - icon_size * 0.5);
+    let stroke = Stroke::new((1.2 * metrics.zoom).max(1.0), color);
+    let back_rect = egui::Rect::from_min_size(
+        pos2(icon_origin.x + icon_size * 0.12, icon_origin.y + icon_size * 0.12),
+        Vec2::splat(icon_size * 0.55),
+    );
+    let front_rect = egui::Rect::from_min_size(
+        pos2(icon_origin.x + icon_size * 0.34, icon_origin.y + icon_size * 0.34),
+        Vec2::splat(icon_size * 0.55),
+    );
+    ui.painter()
+        .rect_stroke(back_rect, 1.5, stroke, egui::StrokeKind::Inside);
+    ui.painter().rect_filled(front_rect, 1.5, theme::BG_ELEVATED());
+    ui.painter()
+        .rect_stroke(front_rect, 1.5, stroke, egui::StrokeKind::Inside);
+
+    let text_pos = pos2(
+        icon_origin.x + icon_size + gap,
+        rect.center().y - text_galley.size().y * 0.5,
+    );
+    ui.painter().galley(text_pos, text_galley, color);
+
+    exact_clicked(&response, rect)
+}
+
+/// Build an unwrapped syntax-colored [`LayoutJob`] from `text` and [`CodeToken`]s.
+///
+/// Out-of-bounds, overlapping, or non-char-boundary token ranges are defensively
+/// skipped so untrusted documents never panic.
+#[must_use]
+pub fn build_code_job(text: &str, tokens: &[CodeToken], metrics: &ConversationMetrics) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = f32::INFINITY;
+
+    let base_font = metrics.code_font();
+    let default_fmt = code_format(&base_font, theme::FG(), false, metrics.code_line_height);
+
+    if text.is_empty() {
+        job.append("", 0.0, default_fmt);
+        return job;
+    }
+
+    let mut valid_tokens: Vec<(usize, usize, TokenClass)> = tokens
+        .iter()
+        .filter_map(|token| {
+            let start = usize::try_from(token.range.start).ok()?;
+            let end = usize::try_from(token.range.end).ok()?;
+            if start < end && end <= text.len() && text.is_char_boundary(start) && text.is_char_boundary(end) {
+                Some((start, end, token.class))
+            } else {
+                None
+            }
+        })
+        .collect();
+    valid_tokens.sort_by_key(|(start, end, _)| (*start, *end));
+
+    let mut cursor = 0usize;
+    for (start, end, class) in valid_tokens {
+        if start < cursor {
+            continue;
+        }
+        if start > cursor {
+            job.append(&text[cursor..start], 0.0, default_fmt.clone());
+        }
+        let color = ConversationMetrics::token_color(class, metrics.theme);
+        let italics = class == TokenClass::Comment;
+        job.append(
+            &text[start..end],
+            0.0,
+            code_format(&base_font, color, italics, metrics.code_line_height),
+        );
+        cursor = end;
+    }
+
+    if cursor < text.len() {
+        job.append(&text[cursor..], 0.0, default_fmt);
+    }
+
+    job
+}
+
+fn code_format(font: &egui::FontId, color: egui::Color32, italics: bool, line_height: f32) -> TextFormat {
+    let mut fmt = typeface::format(font, color, Weight::Regular);
+    fmt.line_height = Some(line_height);
+    fmt.italics = italics;
+    fmt
+}

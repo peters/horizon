@@ -1,0 +1,244 @@
+//! Collapsible tool run summary pill and expanded call list renderer.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use egui::{FontId, Frame, Margin, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
+use horizon_conversation::ToolCall;
+
+use crate::theme;
+use crate::typeface::{self, Weight};
+
+use super::blocks::BlockRenderCtx;
+use super::inline::paint_selectable_galley;
+use super::{ConversationAction, exact_clicked, exact_hovered};
+
+/// Render a tool run as a collapsed `"N tool calls"` summary pill, expanding into
+/// a bordered list of calls with arguments and preview lines when toggled open.
+pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx<'_, '_>) {
+    let summary_text = tool_run_summary_names(calls);
+    let count_label = if calls.len() == 1 {
+        "1 tool call".to_owned()
+    } else {
+        format!("{} tool calls", calls.len())
+    };
+
+    ui.vertical(|ui| {
+        ui.set_max_width(ctx.column_width);
+        // Keep item_spacing at zero so the pill hit rect does not bleed into the gap below.
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+
+        // Collapsed/expanded summary pill.
+        let count_galley = ui.painter().layout_no_wrap(
+            count_label,
+            FontId::proportional(12.5 * ctx.metrics.zoom),
+            theme::FG_SOFT(),
+        );
+        let names_galley = if summary_text.is_empty() {
+            None
+        } else {
+            Some(ui.painter().layout_no_wrap(
+                summary_text,
+                FontId::monospace(11.0 * ctx.metrics.zoom),
+                theme::FG_DIM(),
+            ))
+        };
+
+        let icon_w = 14.0 * ctx.metrics.zoom;
+        let gap = 8.0 * ctx.metrics.zoom;
+        let pad_left = 8.0 * ctx.metrics.zoom;
+        let pad_right = 12.0 * ctx.metrics.zoom;
+        let natural_w = pad_left
+            + icon_w
+            + gap
+            + count_galley.size().x
+            + names_galley.as_ref().map_or(0.0, |g| gap + g.size().x)
+            + pad_right;
+        let pill_w = natural_w.min(ctx.column_width);
+        let (pill_rect, pill_response) =
+            ui.allocate_exact_size(Vec2::new(pill_w, ctx.metrics.tool_summary_height), Sense::click());
+
+        let bg = if exact_hovered(&pill_response, pill_rect) {
+            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06)
+        } else {
+            theme::PANEL_BG_ALT()
+        };
+        ui.painter()
+            .rect_filled(pill_rect, ctx.metrics.chip_corner_radius(), bg);
+        ui.painter().rect_stroke(
+            pill_rect,
+            ctx.metrics.chip_corner_radius(),
+            Stroke::new(1.0, theme::BORDER_SUBTLE()),
+            StrokeKind::Inside,
+        );
+
+        // Chevron icon (right when collapsed, down when expanded).
+        let chev_center = pos2(pill_rect.min.x + pad_left + icon_w * 0.5, pill_rect.center().y);
+        paint_chevron(ui, chev_center, ctx.metrics.zoom, ctx.tool_expanded, theme::FG_SOFT());
+
+        let count_x = pill_rect.min.x + pad_left + icon_w + gap;
+        ui.painter().galley(
+            pos2(count_x, pill_rect.center().y - count_galley.size().y * 0.5),
+            count_galley.clone(),
+            theme::FG_SOFT(),
+        );
+
+        if let Some(names_g) = names_galley {
+            let names_x = count_x + count_galley.size().x + gap;
+            let clip = Rect::from_min_max(
+                pos2(names_x, pill_rect.min.y),
+                pos2((pill_rect.max.x - pad_right).max(names_x), pill_rect.max.y),
+            );
+            if clip.width() > 4.0 {
+                ui.painter().with_clip_rect(clip).galley(
+                    pos2(names_x, pill_rect.center().y - names_g.size().y * 0.5),
+                    names_g,
+                    theme::FG_DIM(),
+                );
+            }
+        }
+
+        if exact_clicked(&pill_response, pill_rect) {
+            ctx.actions.push(ConversationAction::ToolRunToggled {
+                block_id: ctx.block_id,
+                expanded: !ctx.tool_expanded,
+            });
+        }
+
+        // Expanded tool call list (subtract 2 px for the 1 px left+right frame stroke).
+        if ctx.tool_expanded && !calls.is_empty() {
+            ui.add_space(6.0 * ctx.metrics.zoom);
+            render_expanded_tool_list(ui, calls, ctx);
+        }
+    });
+}
+
+fn render_expanded_tool_list(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx<'_, '_>) {
+    let inner_width = (ctx.column_width - 2.0).max(40.0);
+    let list_frame = Frame::new()
+        .fill(theme::PANEL_BG())
+        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
+        .corner_radius(ctx.metrics.block_corner_radius())
+        .inner_margin(Margin::ZERO);
+
+    list_frame.show(ui, |ui| {
+        ui.set_width(inner_width);
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        for (i, call) in calls.iter().enumerate() {
+            if i > 0 {
+                let (sep, _) = ui.allocate_exact_size(Vec2::new(inner_width, 1.0), Sense::hover());
+                ui.painter().line_segment(
+                    [pos2(sep.min.x, sep.min.y), pos2(sep.max.x, sep.min.y)],
+                    Stroke::new(1.0, theme::BORDER_SUBTLE()),
+                );
+            }
+            render_tool_call_row(ui, call, ctx);
+        }
+    });
+}
+
+fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'_, '_>) {
+    let pad_x = super::style::scale_i8(12.0, ctx.metrics.zoom);
+    let pad_y = super::style::scale_i8(6.0, ctx.metrics.zoom);
+    Frame::new()
+        .inner_margin(Margin::symmetric(pad_x, pad_y))
+        .show(ui, |ui| {
+            ui.set_min_height((ctx.metrics.tool_row_min_height - f32::from(pad_y) * 2.0).max(16.0));
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(0.0, 3.0 * ctx.metrics.zoom);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(10.0 * ctx.metrics.zoom, 0.0);
+                    let name_font = FontId::proportional(12.5 * ctx.metrics.zoom);
+                    let name_job = egui::text::LayoutJob::single_section(
+                        call.name.clone(),
+                        typeface::format(&name_font, theme::FG(), Weight::Semibold),
+                    );
+                    let name_galley = ui.painter().layout_job(name_job);
+                    let min_name_w = (38.0 * ctx.metrics.zoom).max(name_galley.size().x);
+                    let (name_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(min_name_w, name_galley.size().y), Sense::hover());
+                    ui.painter().galley(name_rect.min, name_galley, theme::FG());
+
+                    if !call.argument.is_empty() {
+                        let arg_w = ui.available_width().max(40.0);
+                        let arg_cached = ctx.pool.next_or_layout(ui, || {
+                            let mut job = egui::text::LayoutJob::single_section(
+                                call.argument.clone(),
+                                typeface::format(
+                                    &FontId::monospace(11.5 * ctx.metrics.zoom),
+                                    theme::FG_DIM(),
+                                    Weight::Regular,
+                                ),
+                            );
+                            job.wrap.max_width = arg_w;
+                            (job, Vec::new())
+                        });
+                        paint_selectable_galley(ui, &arg_cached);
+                    }
+                });
+
+                for line in &call.preview {
+                    let preview_w = (ui.available_width() - 12.0 * ctx.metrics.zoom).max(40.0);
+                    let cached = ctx.pool.next_or_layout(ui, || {
+                        let mut job = egui::text::LayoutJob::single_section(
+                            line.clone(),
+                            typeface::format(
+                                &FontId::monospace(11.0 * ctx.metrics.zoom),
+                                theme::FG_DIM(),
+                                Weight::Regular,
+                            ),
+                        );
+                        job.wrap.max_width = preview_w;
+                        (job, Vec::new())
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add_space(12.0 * ctx.metrics.zoom);
+                        paint_selectable_galley(ui, &cached);
+                    });
+                }
+            });
+        });
+}
+
+fn tool_run_summary_names(calls: &[ToolCall]) -> String {
+    let mut order: Vec<&str> = Vec::new();
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for call in calls {
+        let name = call.name.as_str();
+        if !counts.contains_key(name) {
+            order.push(name);
+        }
+        *counts.entry(name).or_insert(0) += 1;
+    }
+    let mut out = String::new();
+    for (idx, name) in order.into_iter().enumerate() {
+        if idx > 0 {
+            out.push_str(" · ");
+        }
+        out.push_str(name);
+        if let Some(&count) = counts.get(name)
+            && count > 1
+        {
+            let _ = write!(out, " ×{count}");
+        }
+    }
+    out
+}
+
+fn paint_chevron(ui: &Ui, center: egui::Pos2, zoom: f32, expanded: bool, color: egui::Color32) {
+    let stroke = Stroke::new((1.5 * zoom).max(1.0), color);
+    let r = 3.2 * zoom;
+    if expanded {
+        let a = pos2(center.x - r, center.y - r * 0.45);
+        let b = pos2(center.x, center.y + r * 0.55);
+        let c = pos2(center.x + r, center.y - r * 0.45);
+        ui.painter().line_segment([a, b], stroke);
+        ui.painter().line_segment([b, c], stroke);
+    } else {
+        let a = pos2(center.x - r * 0.45, center.y - r);
+        let b = pos2(center.x + r * 0.55, center.y);
+        let c = pos2(center.x - r * 0.45, center.y + r);
+        ui.painter().line_segment([a, b], stroke);
+        ui.painter().line_segment([b, c], stroke);
+    }
+}

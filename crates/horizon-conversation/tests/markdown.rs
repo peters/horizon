@@ -1060,3 +1060,27 @@ fn trust_unclosed_fence_is_bounded_and_no_panic() {
     }
     validate_nodes(nodes);
 }
+
+#[test]
+fn trust_parser_strips_disallowed_link_classes_to_plain_text() {
+    let md = concat!(
+        "[ok](HTTPS://example.com/ok) ",
+        "[c1](<https://example.com/\u{0085}x>) ",
+        "[bidi](<https://example.com/\u{202E}x>) ",
+        "[zwsp](<https://example.com/\u{200B}x>) ",
+        "[bom](<https://example.com/\u{FEFF}x>) ",
+        "[ws](<https://example.com/a b>) ",
+        "[nohost](<https:///etc/passwd>)"
+    );
+    let nodes = markdown::to_nodes(md, &DocumentLimits);
+    assert_eq!(nodes.len(), 1);
+    let Node::Paragraph(inlines) = &nodes[0] else {
+        panic!("expected paragraph");
+    };
+    let linked_targets: Vec<(&str, &str)> = inlines
+        .iter()
+        .filter_map(|inline| inline.link.as_deref().map(|url| (inline.text.as_str(), url)))
+        .collect();
+    assert_eq!(linked_targets, vec![("ok", "HTTPS://example.com/ok")]);
+    validate_nodes(nodes);
+}

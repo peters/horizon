@@ -53,14 +53,14 @@ update its status here.
 
 | ID | Requirement | Check | Status |
 |---|---|---|---|
-| CONV-14 | The conversation agrees with the design in the dark theme and in the light theme: the person bubble, prose, headings, lists, task lists, quotes, code with colors, tables and links. | `CV-20` | Not built |
-| CONV-15 | The text column is at most 720 points wide and in the center of the panel, also in a panel 2,000 points wide. | `CV-21` | Not built |
-| CONV-16 | Text is sharp at each canvas zoom from 50 % to 200 %. | `CV-22` | Not built |
-| CONV-17 | A run of tool calls shows as one row with the number of calls. A click opens and closes the list. The setting shows each call as a row. | `CV-23` | Not built |
-| CONV-18 | The status line stays in one fixed place above the composer and does not move the conversation. | `CV-24` | Not built |
-| CONV-19 | The view follows new output when it is at the end. After a scroll up it stays, and **Jump to live** returns to the end. | `CV-25` | Not built |
-| CONV-20 | A person can select text across blocks and copy it. **Copy** on a code block copies the code only. | `CV-26` | Not built |
-| CONV-21 | A click on an `https` link opens it. A link with another scheme does not open. | `CV-27`, unit tests | Not built |
+| CONV-14 | The conversation agrees with the design in the dark theme and in the light theme: the person bubble, prose, headings, lists, task lists, quotes, code with colors, tables and links. | `CV-20`, `conversation_view::tests::all_block_kinds_render_without_panic_in_dark_and_light`, `conversation_view::tests::all_framed_blocks_match_column_width_exactly` | Not tested |
+| CONV-15 | The text column is at most 720 points wide and in the center of the panel, also in a panel 2,000 points wide. | `CV-21`, `conversation_view::contract_tests::column_width_is_capped_at_720_and_centered_across_widths_and_zooms` | Not tested |
+| CONV-16 | Text is sharp at each canvas zoom from 50 % to 200 %. | `CV-22`, `conversation_view::tests::zoom_levels_from_50_to_200_percent_rekey_cache_cleanly` | Not tested |
+| CONV-17 | A run of tool calls shows as one row with the number of calls. A click opens and closes the list. The setting shows each call as a row. | `CV-23`, `conversation_view::contract_tests::tool_run_click_toggles_open_and_closed_and_respects_default_setting` | Not tested |
+| CONV-18 | The status line stays in one fixed place above the composer and does not move the conversation. | `CV-24`, `conversation_view::contract_tests::status_line_is_single_line_fixed_height_pinned_below_scroll_with_ellipsis` | Not tested |
+| CONV-19 | The view follows new output when it is at the end. After a scroll up it stays, and **Jump to live** returns to the end. | `CV-25`, `conversation_view::contract_tests::tail_follow_scroll_stay_and_jump_to_live_button` | Not tested |
+| CONV-20 | A person can select text across blocks and copy it. **Copy** on a code block copies the code only. | `CV-26`, `conversation_view::tests::drag_selection_and_copy_work_in_prose_and_code` | Not tested |
+| CONV-21 | A click on an `https` link opens it. A link with another scheme does not open. | `CV-27`, `conversation_view::tests::link_filter_accepts_only_clean_https_urls`, `conversation_view::contract_tests::clicking_https_link_emits_action_and_non_https_link_does_not` | Not tested |
 
 ### Composer
 

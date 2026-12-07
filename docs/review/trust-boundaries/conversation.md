@@ -1,13 +1,14 @@
 ---
-applyTo: "crates/horizon-conversation/**"
+applyTo: "crates/horizon-conversation/**,crates/horizon-ui/src/conversation_view/**"
 ---
 
-# Trust boundary of the conversation reader
+# Trust boundary of the conversation reader and renderer
 
 The crate `horizon-conversation` reads the terminal text of an agent panel and
-makes the blocks of the conversation view. The design is in
-`docs/architecture/conversation-view.md`. The requirements are in
-`docs/architecture/conversation-contract.md`.
+makes the blocks of the conversation view. The module tree
+`crates/horizon-ui/src/conversation_view/` draws a `ConversationDocument` in
+the desktop UI. The design is in `docs/architecture/conversation-view.md`. The
+requirements are in `docs/architecture/conversation-contract.md`.
 
 ## Untrusted: the terminal text of an agent
 
@@ -34,8 +35,15 @@ workstation. The receiver examines the block again.
 - **An embed names only a panel file.** An asset reference is an opaque value
   for the panel file path. It is never a URL. A surface gets the content
   through the panel file path, which has its own boundary and its own limits.
-- **Links.** The crate keeps a link target only when its scheme is `https`.
-  Other targets become plain text. A surface opens a link only after a click.
+- **Links.** One shared rule in `horizon_conversation::links::is_allowed_link_target`
+  checks every link target. A target passes only when it uses the `https`
+  scheme (ASCII case-insensitive), has a non-empty host, stays within the model
+  length limit, and contains no control characters (C0 or C1), no whitespace,
+  and no bidi or invisible format characters (`U+200B`..`U+200F`,
+  `U+202A`..`U+202E`, `U+2060`..`U+2069`, `U+FEFF`). Both the Markdown parser
+  and `ConversationDocument::validate` enforce this rule. Other targets become
+  plain text in the parser and fail validation in the model. A surface opens a
+  link only after a click.
 - **Text is never a command.** No block and no field of a block is written to
   a terminal. Only the composer functions make bytes for the terminal, from
   the text that the person typed and from the paths of the files that the
@@ -52,3 +60,43 @@ workstation. The receiver examines the block again.
   the terminal shows.
 - It does not protect the files that the panel file path serves. That is the
   boundary of the panel file path.
+
+## Untrusted: the ConversationDocument input of the renderer
+
+The renderer in `crates/horizon-ui/src/conversation_view/` treats each
+`ConversationDocument` as untrusted input. A document can come from an agent
+terminal or from an away device, and it can fail `ConversationDocument::validate`.
+
+## What the renderer guarantees
+
+- **No panic on invalid documents.** The renderer tolerates any
+  `ConversationDocument`, also a document that fails `validate`. It ignores
+  out-of-bounds, inverted or mid-character token ranges, clamps heading levels
+  and limits nesting depth and table columns.
+- **Bounded work per frame.** The virtual list lays out and draws only the
+  blocks in view and an overscan band. The block layout cache has a fixed
+  entry limit and evicts old entries.
+- **Links open only on click with the shared https rule.** The renderer checks
+  each link target again with `horizon_conversation::links::is_allowed_link_target`
+  before styling it as a link and before it emits `ConversationAction::LinkClicked`.
+  Targets that fail the rule render as plain text and emit no action. The widget
+  emits `ConversationAction::LinkClicked` as pure data only after a click on a
+  glyph of that link, and the application decides how to open the URL.
+- **No file or network access.** The widget opens no file, starts no process
+  and makes no network request. It never mutates domain state or writes to a
+  terminal.
+- **Embeds go through EmbedPainter.** The widget draws embeds only through the
+  `EmbedPainter` trait that the application supplies. The default placeholder
+  paints fallback text and emits `ConversationAction::EmbedOpenRequested` only
+  on click.
+- **Text stays plain text.** The renderer never parses block text as Markdown
+  or HTML. Special characters in `Inline` text stay literal characters.
+
+## What the renderer does not guarantee
+
+- It does not validate the destination of an `https://` link after the
+  application receives `ConversationAction::LinkClicked`.
+- It does not decode or validate image bytes. The `EmbedPainter` of the
+  application owns image decoding and file access.
+- It does not hide secrets or offensive text that a document contains. The
+  renderer shows the text that the document holds.

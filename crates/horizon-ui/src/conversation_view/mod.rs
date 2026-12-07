@@ -1,0 +1,675 @@
+//! Virtualized egui renderer for [`horizon_conversation::ConversationDocument`].
+//!
+//! Renders structured conversation blocks in a centered 720 pt reading column
+//! with per-block layout caching, follow-the-tail scrolling, scroll stability,
+//! text selection, and pure-data interaction outputs (the widget never mutates
+//! domain state).
+
+mod blocks;
+mod cache;
+mod code;
+mod embed;
+mod inline;
+mod question;
+pub mod style;
+mod table;
+mod tool_run;
+mod virtual_list;
+
+#[cfg(test)]
+mod contract_tests;
+#[cfg(test)]
+mod hit_test_tests;
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashSet;
+
+use egui::scroll_area::ScrollSource;
+use egui::{Align, CornerRadius, FontId, Layout, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
+use horizon_conversation::{AssetRef, BlockId, ConversationDocument, Embed, StatusLine};
+
+use crate::theme;
+
+use blocks::{BlockRenderCtx, render_block};
+use cache::{BlockLayoutCache, CachedBlockLayout, LayoutCacheKey};
+use embed::paint_default_embed_placeholder;
+use inline::GalleyPool;
+use style::{ConversationMetrics, quantize_width_key, quantize_zoom_key};
+use virtual_list::VirtualListState;
+
+pub use cache::{DEFAULT_CACHE_CAPACITY, LayoutCacheStats};
+
+/// Configuration passed into [`ConversationView::show`].
+#[derive(Clone, Copy, Debug)]
+pub struct ConversationViewOptions {
+    /// Canvas or panel zoom scale (`1.0` = 100 %).
+    pub zoom: f32,
+    /// Whether tool runs start expanded instead of collapsed to `"N tool calls"`.
+    pub expand_tool_runs_by_default: bool,
+    /// Whether to render the pinned status line at the bottom when present.
+    pub show_status_line: bool,
+}
+
+impl Default for ConversationViewOptions {
+    fn default() -> Self {
+        Self {
+            zoom: 1.0,
+            expand_tool_runs_by_default: false,
+            show_status_line: true,
+        }
+    }
+}
+
+/// User interaction emitted by [`ConversationView::show`] as pure data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConversationAction {
+    /// The person clicked an `https://` hyperlink.
+    LinkClicked(String),
+    /// The person clicked **Copy** on a code block; carries the exact code text.
+    CopyCode { block_id: BlockId, text: String },
+    /// The person toggled a tool run summary row.
+    ToolRunToggled { block_id: BlockId, expanded: bool },
+    /// The person clicked an option inside a question card.
+    QuestionOptionChosen { block_id: BlockId, option_index: usize },
+    /// The person clicked **Open** on an embed placeholder.
+    EmbedOpenRequested { block_id: BlockId, asset: AssetRef },
+}
+
+/// Frame output returned by [`ConversationView::show`].
+#[derive(Clone, Debug, Default)]
+pub struct ConversationViewOutput {
+    /// Ordered user interactions triggered during this frame.
+    pub actions: Vec<ConversationAction>,
+    /// `true` when the view is following the latest output at the bottom.
+    pub is_at_bottom: bool,
+    /// Number of blocks rendered in the visible viewport this frame.
+    pub visible_block_count: usize,
+    /// Total virtualized content height in logical points.
+    pub total_height: f32,
+}
+
+/// Extension point for painting [`Embed`] blocks (for example decoded images).
+pub trait EmbedPainter {
+    /// Paint `embed` inside `ui` with at most `max_width` logical points.
+    fn paint_embed(
+        &mut self,
+        ui: &mut Ui,
+        block_id: BlockId,
+        embed: &Embed,
+        max_width: f32,
+        metrics: &ConversationMetrics,
+    ) -> Option<ConversationAction>;
+}
+
+/// Default embed painter that reserves aspect-correct space and displays fallback text.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PlaceholderEmbedPainter;
+
+impl EmbedPainter for PlaceholderEmbedPainter {
+    fn paint_embed(
+        &mut self,
+        ui: &mut Ui,
+        block_id: BlockId,
+        embed: &Embed,
+        max_width: f32,
+        metrics: &ConversationMetrics,
+    ) -> Option<ConversationAction> {
+        paint_default_embed_placeholder(ui, block_id, embed, max_width, metrics)
+    }
+}
+
+/// Label painted on the floating control that returns to live tail-follow.
+const JUMP_TO_LIVE_LABEL: &str = "Jump to live";
+
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Copy, Debug)]
+struct FrameChromeState {
+    jump_rect: Option<Rect>,
+    painted_status_rect: Option<Rect>,
+    status_rows: usize,
+    status_elided: bool,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LastLayoutSnapshot {
+    pub full_rect: Rect,
+    pub scroll_rect: Rect,
+    pub column_rect: Option<Rect>,
+    pub status_rect: Option<Rect>,
+    pub status_rows: usize,
+    pub status_elided: bool,
+    pub jump_to_live_rect: Option<Rect>,
+    pub jump_to_live_label: Option<&'static str>,
+}
+
+#[cfg(test)]
+impl Default for LastLayoutSnapshot {
+    fn default() -> Self {
+        Self {
+            full_rect: Rect::NOTHING,
+            scroll_rect: Rect::NOTHING,
+            column_rect: None,
+            status_rect: None,
+            status_rows: 0,
+            status_elided: false,
+            jump_to_live_rect: None,
+            jump_to_live_label: None,
+        }
+    }
+}
+
+/// Stateful virtualized conversation renderer for one panel.
+pub struct ConversationView {
+    id_salt: u64,
+    cache: BlockLayoutCache,
+    virtual_list: VirtualListState,
+    toggled_tool_runs: HashSet<BlockId>,
+    frame_counter: u64,
+    #[cfg(test)]
+    last_layout: LastLayoutSnapshot,
+}
+
+impl Default for ConversationView {
+    fn default() -> Self {
+        Self::new(0)
+    }
+}
+
+impl ConversationView {
+    /// Create a conversation view with default layout cache capacity.
+    #[must_use]
+    pub fn new(id_salt: u64) -> Self {
+        Self::with_cache_capacity(id_salt, DEFAULT_CACHE_CAPACITY)
+    }
+
+    /// Create a conversation view with an explicit layout cache entry bound.
+    #[must_use]
+    pub fn with_cache_capacity(id_salt: u64, cache_capacity: usize) -> Self {
+        Self {
+            id_salt,
+            cache: BlockLayoutCache::with_capacity(cache_capacity),
+            virtual_list: VirtualListState::default(),
+            toggled_tool_runs: HashSet::new(),
+            frame_counter: 0,
+            #[cfg(test)]
+            last_layout: LastLayoutSnapshot::default(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) const fn last_layout(&self) -> LastLayoutSnapshot {
+        self.last_layout
+    }
+
+    /// Return cumulative layout cache hit/miss/eviction counters.
+    #[must_use]
+    pub const fn layout_stats(&self) -> LayoutCacheStats {
+        self.cache.stats()
+    }
+
+    /// Reset cumulative layout cache counters without clearing cached entries.
+    pub fn reset_layout_stats(&mut self) {
+        self.cache.reset_stats();
+    }
+
+    /// Number of entries currently stored in the bounded block layout cache.
+    #[must_use]
+    pub fn cached_block_count(&self) -> usize {
+        self.cache.len()
+    }
+
+    /// Whether the view is currently following the bottom of the conversation.
+    #[must_use]
+    pub const fn is_following_tail(&self) -> bool {
+        self.virtual_list.is_following_tail()
+    }
+
+    /// Current vertical scroll offset in logical points.
+    #[must_use]
+    pub const fn scroll_offset_y(&self) -> f32 {
+        self.virtual_list.scroll_offset_y()
+    }
+
+    /// Jump to the latest block and re-enable follow-the-tail scrolling.
+    pub fn jump_to_latest(&mut self) {
+        self.virtual_list.jump_to_latest();
+    }
+
+    /// Programmatically set the vertical scroll offset (for tests or restored state).
+    pub fn set_scroll_offset_y(&mut self, offset: f32) {
+        self.virtual_list.set_scroll_offset_y(offset);
+    }
+
+    /// Return whether a tool run block is currently expanded.
+    #[must_use]
+    pub fn is_tool_run_expanded(&self, block_id: BlockId, default_expanded: bool) -> bool {
+        default_expanded ^ self.toggled_tool_runs.contains(&block_id)
+    }
+
+    /// Render `doc` using the default [`PlaceholderEmbedPainter`].
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        doc: &ConversationDocument,
+        options: ConversationViewOptions,
+    ) -> ConversationViewOutput {
+        let mut painter = PlaceholderEmbedPainter;
+        self.show_with_embed_painter(ui, doc, options, &mut painter)
+    }
+
+    /// Render `doc` with a custom [`EmbedPainter`] extension.
+    pub fn show_with_embed_painter(
+        &mut self,
+        ui: &mut Ui,
+        doc: &ConversationDocument,
+        options: ConversationViewOptions,
+        embed_painter: &mut dyn EmbedPainter,
+    ) -> ConversationViewOutput {
+        self.frame_counter = self.frame_counter.saturating_add(1);
+        let frame = self.frame_counter;
+        let resolved_theme = theme::current_theme();
+        let metrics = ConversationMetrics::for_zoom(options.zoom, resolved_theme);
+        let full_rect = ui.available_rect_before_wrap();
+
+        let status_height = if options.show_status_line && doc.status.is_some() {
+            metrics.status_height
+        } else {
+            0.0
+        };
+        let scroll_rect = Rect::from_min_max(
+            full_rect.min,
+            pos2(full_rect.max.x, (full_rect.max.y - status_height).max(full_rect.min.y)),
+        );
+        let status_rect = Rect::from_min_max(pos2(full_rect.min.x, scroll_rect.max.y), full_rect.max);
+
+        let inner_width = (scroll_rect.width() - metrics.scroll_pad_x * 2.0).max(80.0);
+        let column_width = inner_width.min(metrics.max_column_width);
+        let width_px = quantize_width_key(column_width);
+        let zoom_key = quantize_zoom_key(metrics.zoom);
+
+        self.virtual_list.sync_document(doc, width_px, zoom_key, &metrics);
+
+        let mut actions = Vec::new();
+        let mut visible_block_count = 0usize;
+        let mut above_height_delta = 0.0_f32;
+        let mut first_column_rect: Option<Rect> = None;
+        let viewport_height = scroll_rect.height().max(1.0);
+        let scroll_override = self.virtual_list.take_scroll_override(viewport_height);
+
+        let scroll_out = ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(scroll_rect)
+                .layout(Layout::top_down(Align::Min)),
+            |ui| {
+                ui.set_clip_rect(scroll_rect);
+                let mut scroll = ScrollArea::vertical()
+                    .id_salt(("horizon_conversation_scroll", self.id_salt))
+                    .auto_shrink([false, false])
+                    .scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL);
+                if let Some(offset) = scroll_override {
+                    scroll = scroll.vertical_scroll_offset(offset);
+                }
+
+                scroll.show_viewport(ui, |ui, viewport| {
+                    let (count, delta, col_rect) = self.render_visible_viewport(
+                        ui,
+                        viewport,
+                        scroll_rect.width().max(column_width),
+                        column_width,
+                        width_px,
+                        zoom_key,
+                        frame,
+                        doc,
+                        options,
+                        &metrics,
+                        embed_painter,
+                        &mut actions,
+                    );
+                    visible_block_count = count;
+                    above_height_delta = delta;
+                    first_column_rect = col_rect;
+                })
+            },
+        );
+
+        self.apply_tool_run_toggles(&actions);
+        self.virtual_list.flush_offsets(metrics.block_gap);
+        self.virtual_list.finish_scroll_frame(
+            scroll_out.inner.state.clamped_offset().y,
+            viewport_height,
+            above_height_delta,
+            metrics.tail_threshold,
+        );
+
+        let chrome = self.paint_frame_chrome(ui, scroll_rect, status_rect, viewport_height, doc, options, &metrics);
+        #[cfg(test)]
+        self.record_test_layout(full_rect, scroll_rect, first_column_rect, chrome);
+        #[cfg(not(test))]
+        let _ = (first_column_rect, chrome);
+
+        ConversationViewOutput {
+            actions,
+            is_at_bottom: self.virtual_list.is_following_tail(),
+            visible_block_count,
+            total_height: self.virtual_list.total_height(),
+        }
+    }
+
+    fn apply_tool_run_toggles(&mut self, actions: &[ConversationAction]) {
+        for action in actions {
+            if let ConversationAction::ToolRunToggled { block_id, .. } = action
+                && !self.toggled_tool_runs.remove(block_id)
+            {
+                self.toggled_tool_runs.insert(*block_id);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_frame_chrome(
+        &mut self,
+        ui: &mut Ui,
+        scroll_rect: Rect,
+        status_rect: Rect,
+        viewport_height: f32,
+        doc: &ConversationDocument,
+        options: ConversationViewOptions,
+        metrics: &ConversationMetrics,
+    ) -> FrameChromeState {
+        let can_scroll = self.virtual_list.total_height() > viewport_height + metrics.tail_threshold;
+        let mut jump_rect = None;
+        if can_scroll && !self.virtual_list.is_following_tail() {
+            let (clicked, rect) = paint_jump_to_live(ui, scroll_rect, metrics);
+            jump_rect = Some(rect);
+            if clicked {
+                self.virtual_list.jump_to_latest();
+            }
+        }
+
+        let mut painted_status_rect = None;
+        let mut status_rows = 0usize;
+        let mut status_elided = false;
+        if let Some(status) = &doc.status
+            && options.show_status_line
+            && status_rect.height() >= 1.0
+        {
+            let (rows, elided) = paint_status_line(ui, status_rect, status, metrics);
+            painted_status_rect = Some(status_rect);
+            status_rows = rows;
+            status_elided = elided;
+        }
+
+        FrameChromeState {
+            jump_rect,
+            painted_status_rect,
+            status_rows,
+            status_elided,
+        }
+    }
+
+    #[cfg(test)]
+    fn record_test_layout(
+        &mut self,
+        full_rect: Rect,
+        scroll_rect: Rect,
+        first_column_rect: Option<Rect>,
+        chrome: FrameChromeState,
+    ) {
+        self.last_layout = LastLayoutSnapshot {
+            full_rect,
+            scroll_rect,
+            column_rect: first_column_rect,
+            status_rect: chrome.painted_status_rect,
+            status_rows: chrome.status_rows,
+            status_elided: chrome.status_elided,
+            jump_to_live_rect: chrome.jump_rect,
+            jump_to_live_label: chrome.jump_rect.map(|_| JUMP_TO_LIVE_LABEL),
+        };
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_visible_viewport(
+        &mut self,
+        ui: &mut Ui,
+        viewport: Rect,
+        full_w: f32,
+        column_width: f32,
+        width_px: u32,
+        zoom_key: u32,
+        frame: u64,
+        doc: &ConversationDocument,
+        options: ConversationViewOptions,
+        metrics: &ConversationMetrics,
+        embed_painter: &mut dyn EmbedPainter,
+        actions: &mut Vec<ConversationAction>,
+    ) -> (usize, f32, Option<Rect>) {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        let total_height = self.virtual_list.total_height();
+        ui.allocate_exact_size(Vec2::new(full_w, metrics.scroll_pad_top), Sense::hover());
+
+        let adj_min_y = (viewport.min.y - metrics.scroll_pad_top).max(0.0);
+        let adj_max_y = (viewport.max.y - metrics.scroll_pad_top).max(adj_min_y);
+        let visible = self.virtual_list.visible_range(adj_min_y, adj_max_y, metrics.overscan);
+        let visible_count = visible.len();
+
+        let top_spacer = self
+            .virtual_list
+            .slots()
+            .get(visible.start)
+            .map_or(0.0, |slot| slot.y_start);
+        if top_spacer > 0.0 {
+            ui.allocate_exact_size(Vec2::new(full_w, top_spacer), Sense::hover());
+        }
+
+        let side_margin = ((full_w - column_width) * 0.5).max(metrics.scroll_pad_x);
+        let mut rendered_bottom = top_spacer;
+        let mut above_height_delta = 0.0_f32;
+        let mut first_column_rect: Option<Rect> = None;
+
+        for idx in visible {
+            let Some(block) = doc.blocks.get(idx) else {
+                continue;
+            };
+            let Some(slot) = self.virtual_list.slots().get(idx).copied() else {
+                continue;
+            };
+            if idx > 0 && rendered_bottom > top_spacer {
+                ui.allocate_exact_size(Vec2::new(full_w, metrics.block_gap), Sense::hover());
+            }
+
+            let expanded = self.is_tool_run_expanded(block.id, options.expand_tool_runs_by_default);
+            let cache_key = LayoutCacheKey {
+                block_id: block.id,
+                content_hash: slot.content_hash,
+                width_px,
+                zoom_key,
+                theme: metrics.theme,
+                expanded,
+            };
+
+            let cached_hit = self.cache.get(&cache_key, frame).cloned();
+            let mut pool = match &cached_hit {
+                Some(cached) => GalleyPool::hit(&cached.galleys),
+                None => GalleyPool::miss(),
+            };
+
+            let mut block_col_rect = None;
+            let block_resp = ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                ui.add_space(side_margin);
+                let col_resp = ui.vertical(|ui| {
+                    ui.set_width(column_width);
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    let mut render_ctx = BlockRenderCtx {
+                        block_id: block.id,
+                        column_width,
+                        metrics,
+                        tool_expanded: expanded,
+                        pool: &mut pool,
+                        embed_painter,
+                        actions,
+                    };
+                    render_block(ui, block, &mut render_ctx);
+                });
+                block_col_rect = Some(col_resp.response.rect);
+            });
+            if first_column_rect.is_none() {
+                first_column_rect = block_col_rect;
+            }
+
+            if let Some(galleys) = pool.into_galleys() {
+                self.cache.insert(
+                    cache_key,
+                    CachedBlockLayout {
+                        galleys,
+                        last_used_frame: frame,
+                    },
+                    frame,
+                );
+            }
+
+            let measured_h = block_resp.response.rect.height();
+            above_height_delta += self.virtual_list.record_measured_height(idx, measured_h, adj_min_y);
+            rendered_bottom = slot.y_start + measured_h;
+        }
+
+        let remaining = (total_height - rendered_bottom).max(0.0) + metrics.scroll_pad_bottom;
+        if remaining > 0.0 {
+            ui.allocate_exact_size(Vec2::new(full_w, remaining), Sense::hover());
+        }
+
+        (visible_count, above_height_delta, first_column_rect)
+    }
+}
+
+fn paint_jump_to_live(ui: &mut Ui, scroll_rect: Rect, metrics: &ConversationMetrics) -> (bool, Rect) {
+    let font = FontId::proportional(12.0 * metrics.zoom);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(JUMP_TO_LIVE_LABEL.to_owned(), font, theme::FG());
+    let arrow_w = 12.0 * metrics.zoom;
+    let gap = 6.0 * metrics.zoom;
+    let pad_x = 12.0 * metrics.zoom;
+    let height = 28.0 * metrics.zoom;
+    let width = pad_x * 2.0 + arrow_w + gap + galley.size().x;
+
+    let rect = Rect::from_min_size(
+        pos2(
+            scroll_rect.center().x - width * 0.5,
+            (scroll_rect.max.y - height - 10.0 * metrics.zoom).max(scroll_rect.min.y + 4.0),
+        ),
+        Vec2::new(width, height),
+    );
+
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            ui.interact(rect, ui.scope_id().with("conv_jump_live"), Sense::click())
+        })
+        .inner;
+    let radius = CornerRadius::same(style::scale_u8(height * 0.5, 1.0));
+    let fill = if exact_hovered(&response, rect) {
+        theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.28)
+    } else {
+        ConversationMetrics::jump_button_fill()
+    };
+    ui.painter().rect_filled(rect, radius, fill);
+    ui.painter().rect_stroke(
+        rect,
+        radius,
+        ConversationMetrics::jump_button_border(),
+        StrokeKind::Inside,
+    );
+
+    // Down arrow.
+    let cx = rect.min.x + pad_x + arrow_w * 0.5;
+    let cy = rect.center().y;
+    let r = 3.2 * metrics.zoom;
+    let stroke = Stroke::new((1.5 * metrics.zoom).max(1.0), theme::FG());
+    ui.painter().line_segment([pos2(cx, cy - r), pos2(cx, cy + r)], stroke);
+    ui.painter().line_segment([pos2(cx - r, cy), pos2(cx, cy + r)], stroke);
+    ui.painter().line_segment([pos2(cx + r, cy), pos2(cx, cy + r)], stroke);
+
+    ui.painter().galley(
+        pos2(
+            rect.min.x + pad_x + arrow_w + gap,
+            rect.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        theme::FG(),
+    );
+
+    (exact_clicked(&response, rect), rect)
+}
+
+/// Return `true` only when `response` is hovered with the pointer inside `rect`
+/// (excluding egui's `interact_radius` halo outside the painted control).
+pub(super) fn exact_hovered(response: &egui::Response, rect: Rect) -> bool {
+    response.hovered() && response.hover_pos().is_some_and(|pos| rect.contains(pos))
+}
+
+/// Return `true` only when `response` was clicked inside `rect` (or activated
+/// without a pointer position).
+pub(super) fn exact_clicked(response: &egui::Response, rect: Rect) -> bool {
+    response.clicked() && response.interact_pointer_pos().is_none_or(|pos| rect.contains(pos))
+}
+
+fn paint_status_line(
+    ui: &mut Ui,
+    status_rect: Rect,
+    status: &StatusLine,
+    metrics: &ConversationMetrics,
+) -> (usize, bool) {
+    let max_w = (metrics.max_column_width + metrics.status_pad_x * 2.0).min(status_rect.width());
+    let centered = Rect::from_min_size(
+        pos2(status_rect.center().x - max_w * 0.5, status_rect.min.y),
+        Vec2::new(max_w, status_rect.height()),
+    );
+    let inner = centered.shrink2(Vec2::new(metrics.status_pad_x, 0.0));
+    if inner.width() <= 8.0 {
+        return (0, false);
+    }
+
+    // Static working ring + center dot (no animation loop).
+    let mark_r = 4.5 * metrics.zoom;
+    let mark_center = pos2(inner.min.x + mark_r + 1.0, inner.center().y);
+    ui.painter().circle_stroke(
+        mark_center,
+        mark_r,
+        Stroke::new((1.5 * metrics.zoom).max(1.0), theme::PALETTE_GREEN()),
+    );
+    ui.painter()
+        .circle_filled(mark_center, (1.7 * metrics.zoom).max(1.0), theme::PALETTE_GREEN());
+
+    let text_x = inner.min.x + mark_r * 2.0 + 10.0 * metrics.zoom;
+    let text_clip = Rect::from_min_max(pos2(text_x, inner.min.y), inner.max);
+    if text_clip.width() > 4.0 {
+        let single_line: String = status
+            .text
+            .chars()
+            .map(|ch| if ch == '\n' || ch == '\r' { ' ' } else { ch })
+            .collect();
+        let mut job = egui::text::LayoutJob::single_section(
+            single_line,
+            egui::TextFormat::simple(FontId::proportional(12.5 * metrics.zoom), theme::FG_SOFT()),
+        );
+        job.wrap = egui::text::TextWrapping {
+            max_width: text_clip.width(),
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('…'),
+        };
+        let galley = ui.painter().layout_job(job);
+        let rows = galley.rows.len();
+        let elided = galley.elided;
+        ui.painter().with_clip_rect(text_clip).galley(
+            pos2(text_x, inner.center().y - galley.size().y * 0.5),
+            galley,
+            theme::FG_SOFT(),
+        );
+        return (rows, elided);
+    }
+    (0, false)
+}
