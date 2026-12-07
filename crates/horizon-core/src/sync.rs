@@ -4,6 +4,7 @@ mod away_pair;
 mod browser;
 mod cache;
 mod device;
+pub mod device_video;
 mod discover;
 mod folder_list;
 mod home;
@@ -46,6 +47,10 @@ pub use self::browser::{
 };
 pub use self::cache::{SyncInputRecord, SyncSubscriberCache};
 pub use self::device::{DeviceFrameDecodeError, SyncDeviceHandle, decode_device_frame_rgb, dispatch_device_action};
+pub use self::device_video::{
+    DeviceVideoLibraryState, OPENH264_LIBRARY_VERSION, OPENH264_VENDOR_HOST, OpenH264LibraryError, PINNED_LIBRARIES,
+    PinnedOpenH264Library,
+};
 pub use self::discover::{
     DEFAULT_PROBE_TIMEOUT, DEFAULT_SYNC_DISCOVERY_PORT, DEFAULT_TAILSCALE_CMD_TIMEOUT, DiscoveredHome, DiscoveryReport,
     MAX_DISCOVERY_CONCURRENCY, MAX_DISCOVERY_PEERS, MAX_PROBE_RESPONSE_BYTES, SYNC_PROBE_PATH, SYNC_PROBE_VERSION,

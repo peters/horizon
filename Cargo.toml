@@ -121,6 +121,12 @@ regex = "1.13.1"
 arboard = "3.6.1"
 tokio = { version = "1.53.1", features = ["rt", "macros", "time"] }
 mio = { version = "1.2.2", features = ["net", "os-poll"] }
+# Runtime loader for vendor-published prebuilt OpenH264 shared libraries (no C++ source build).
+openh264 = { version = "0.9.10", default-features = false, features = ["libloading"] }
+# Pure-Rust bzip2 decompressor (via default libbz2-rs-sys) for vendor OpenH264 archives.
+bzip2 = "0.6.1"
+# HTTPS client (reuses the workspace rustls stack) for pinned OpenH264 library downloads.
+ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 
 [profile.release]
 # Thin LTO: fat LTO's whole-program codegen dominated release builds
