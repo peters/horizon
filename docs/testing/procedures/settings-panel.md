@@ -91,16 +91,45 @@ None of the steps deletes data, rents compute, or changes access.
 
    Result: `General` shows `APPEARANCE`, `NOTIFICATIONS`, and `WINDOW` cards in
    a responsive grid. `Workspaces` shows `LAYOUT` and `MINIMAP`. `Agents` shows
-   `LOCAL AGENTS` and `REMOTE MACHINES`. `Advanced` shows `CONFIG FILE` with a
-   `Valid` tag and `RESET` with `Reset defaults`.
+   `LOCAL AGENTS` and `REMOTE MACHINES`. `Shortcuts` shows `GLOBAL`, `VIEW`,
+   and `BUILT IN` (with a `Not editable` tag). `Presets` shows one full-width
+   `PANEL PRESETS` card (max 1100 points) with `New preset` in its heading.
+   `Secrets` shows `NAMED SECRETS` and `ADD A SECRET`. `Advanced` shows
+   `CONFIG FILE` with a `Valid` tag and `RESET` with `Reset defaults`.
 
-2. In `General`, click `Light` in the `Theme` segmented control, then switch
+2. In `Shortcuts`, edit one binding chip to a valid binding and then to a
+   duplicate binding, and check the `BUILT IN` card in both `Dark` and `Light`
+   themes.
+
+   Result: Each editable binding sits on a compact row with a monospace key
+   chip on the right edge. A duplicate or invalid binding shows a red error
+   message. `BUILT IN` shows `Copy Selection`, `Paste`, and `Reconnect SSH
+   Panel` with its availability note.
+
+3. In `Presets`, click `New preset`, rename the new row, change its `Kind`, and
+   click `Delete`.
+
+   Result: Each preset appears as one row inside `PANEL PRESETS` with name,
+   alias, `Kind`, `Resume`, any kind-specific fields (such as `VNC address`),
+   and a red `Delete` button. In the narrow form (800 x 600 pixels), fields
+   wrap under the preset name without horizontal overflow.
+
+4. In `Secrets`, type a synthetic name (for example `EXAMPLE_AGENT_TOKEN`) and
+   a synthetic value in `ADD A SECRET`, click `Store`, then test `Replace
+   value` and `Delete` with `Confirm delete` / `Cancel` in `NAMED SECRETS`.
+
+   Result: The stored row shows its monospace name and masked state (or a
+   yellow `No value on this computer` tag when no value exists), never displays
+   the typed value, and keeps both cards readable in wide and narrow forms and
+   in both themes.
+
+5. In `General`, click `Light` in the `Theme` segmented control, then switch
    back to `Dark`.
 
    Result: Panel surfaces, cards, switches, segmented controls, and inputs all
    switch in one frame with no mixed dark and light widgets.
 
-3. Change a switch in `Workspaces` or `Agents`, then click `Revert` in the
+6. Change a switch in `Workspaces` or `Agents`, then click `Revert` in the
    footer bar.
 
    Result: While unsaved, the footer bar shows a yellow dot with `Unsaved
@@ -108,7 +137,7 @@ None of the steps deletes data, rents compute, or changes access.
    `Save` does not move. After `Revert`, the change resets and the bar shows a
    green dot with `Saved`.
 
-4. Change a setting again and click `Save`.
+7. Change a setting again and click `Save`.
 
    Result: The footer bar shows `Saving` and then a green dot with `Saved`.
 

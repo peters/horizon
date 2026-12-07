@@ -6,7 +6,10 @@
 //! save, revert, close, or drop, and never rendered back to the screen or written to
 //! YAML or session files.
 
-use egui::Ui;
+use egui::{
+    Align, CornerRadius, FontId, Frame, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder,
+    Vec2,
+};
 use horizon_core::Config;
 use horizon_core::named_secrets::{
     MAX_NAME_CHARS, MAX_NAMED_SECRETS, MAX_VALUE_BYTES, NamedSecretError, NamedSecretState, NamedSecretWorkbench,
@@ -14,15 +17,18 @@ use horizon_core::named_secrets::{
 };
 use zeroize::{Zeroize as _, Zeroizing};
 
+use super::widgets::{self, CardScope, TextWellOptions};
 use crate::theme;
 
 const VALUE_CHAR_LIMIT: usize = MAX_VALUE_BYTES;
-const NAME_SIZE: f32 = 12.0;
-const STATE_SIZE: f32 = 11.0;
-const NAME_SHARE: f32 = 0.50;
-const NAME_FIELD_SHARE: f32 = 0.45;
-const MIN_FIELD_WIDTH: f32 = 80.0;
+const NAME_SIZE: f32 = 13.0;
+const STATE_SIZE: f32 = 12.0;
+const MIN_FIELD_WIDTH: f32 = 110.0;
 const PRESENT_MASKED_LABEL: &str = "•••••••• · Stored on this computer";
+const SECRETS_NOTE: &str = "Each named secret becomes an environment variable in every local agent panel that \
+    Horizon starts from now on. Running panels keep the environment from their launch. Plain Shell, Command, SSH, \
+    Browser, Device, and remote machine panels never receive named secrets. Secret values stay in this computer's \
+    private secrets store and are never written to settings or session files.";
 
 /// Transient text buffers for the Secrets tab, zeroized on submit, close, or drop.
 #[derive(Default)]
@@ -82,7 +88,8 @@ impl SecretInputs {
     }
 }
 
-/// Render the Secrets settings tab. Returns `true` when `config.secrets.names` changed.
+/// Render the Secrets settings section as two cards: Named secrets and Add a secret.
+/// Returns `true` when `config.secrets.names` changed.
 pub(super) fn render(
     ui: &mut Ui,
     config: &mut Config,
@@ -90,43 +97,56 @@ pub(super) fn render(
     inputs: &mut SecretInputs,
 ) -> bool {
     let mut changed = false;
-    super::section_heading(ui, "Named secrets");
-    super::section_card(ui, |ui| {
-        super::dim_label(
-            ui,
-            "Each named secret becomes an environment variable in every local agent panel that Horizon starts from \
-             now on. Running panels keep the environment from their launch. Plain Shell, Command, SSH, Browser, \
-             Device, and remote machine panels never receive named secrets. Secret values stay in this computer's \
-             private secrets store and are never written to settings or session files.",
-        );
-        ui.add_space(8.0);
+    let names = inputs.parsed_names(&config.secrets.names);
+    let _ = inputs.count_text(&config.secrets.names);
+    let count_line = std::mem::take(&mut inputs.count_line);
 
-        let names = inputs.parsed_names(&config.secrets.names);
-        changed |= render_names(ui, &names, workbench, inputs, config);
-        inputs.parsed = names;
-        ui.add_space(8.0);
-        let count = inputs.count_text(&config.secrets.names);
-        ui.label(egui::RichText::new(count).color(theme::FG_DIM()).size(11.0));
-        ui.add_space(6.0);
-        changed |= render_add(ui, config, workbench, inputs);
-        if let Some(refusal) = inputs.refusal.as_deref() {
-            ui.add_space(4.0);
-            ui.label(egui::RichText::new(refusal).color(theme::PALETTE_RED()).size(11.0));
+    widgets::cards_grid(ui, 2, |ui, index| match index {
+        0 => {
+            let mut count_tag = |ui: &mut Ui| {
+                widgets::status_tag(ui, &count_line, theme::FG_SOFT());
+            };
+            widgets::card(ui, "NAMED SECRETS", Some(&mut count_tag), |ui, scope| {
+                changed |= render_names(ui, scope, &names, workbench, inputs, config);
+                if let Some(error) = workbench.take_failure() {
+                    scope.body_row(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!("Local secrets store: {error}"))
+                                    .color(theme::PALETTE_RED())
+                                    .size(STATE_SIZE),
+                            )
+                            .wrap(),
+                        );
+                    });
+                }
+            });
         }
-        if let Some(error) = workbench.take_failure() {
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(format!("Local secrets store: {error}"))
-                    .color(theme::PALETTE_RED())
-                    .size(11.0),
-            );
+        _ => {
+            widgets::card(ui, "ADD A SECRET", None, |ui, scope| {
+                scope.body_row(ui, |ui| {
+                    changed |= render_add(ui, config, workbench, inputs);
+                    if let Some(refusal) = inputs.refusal.as_deref() {
+                        ui.add_space(8.0);
+                        ui.add(
+                            egui::Label::new(RichText::new(refusal).color(theme::PALETTE_RED()).size(STATE_SIZE))
+                                .wrap(),
+                        );
+                    }
+                });
+                scope.note_row(ui, SECRETS_NOTE);
+            });
         }
     });
+
+    inputs.count_line = count_line;
+    inputs.parsed = names;
     changed
 }
 
 fn render_names(
     ui: &mut Ui,
+    scope: &mut CardScope,
     names: &[(String, SecretName)],
     workbench: &mut NamedSecretWorkbench,
     inputs: &mut SecretInputs,
@@ -134,45 +154,68 @@ fn render_names(
 ) -> bool {
     let mut changed = false;
     if names.is_empty() {
-        super::dim_label(
+        scope.note_row(
             ui,
-            "No named secrets configured yet. Add one below and start a local agent panel.",
+            "No named secrets configured yet. Add one in the Add a secret card and start a local agent panel.",
         );
         return false;
     }
+
     let mut delete_clicked = None;
     let mut replace_clicked = None;
     for (_, name) in names {
-        ui.horizontal(|ui| {
-            let name_width = (ui.available_width() * NAME_SHARE).max(0.0);
-            ui.scope(|ui| {
-                ui.set_max_width(name_width);
-                cut_label(ui, name.as_str(), NAME_SIZE, theme::FG(), true);
-            });
-            let (text, color) = state_label(workbench.state_of(name.as_str()));
-            cut_label(ui, text, STATE_SIZE, color, false);
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Delete").clicked() {
-                    delete_clicked = Some(name.clone());
+        scope.body_row(ui, |ui| {
+            let inner_width = ui.available_width().max(1.0);
+            let state = workbench.state_of(name.as_str());
+
+            if inner_width >= 440.0 {
+                ui.horizontal(|ui| {
+                    ui.set_width(inner_width);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if widgets::danger_button(ui, "Delete").clicked() {
+                            delete_clicked = Some(name.clone());
+                        }
+                        if widgets::secondary_button(ui, "Replace value").clicked() {
+                            replace_clicked = Some(name.clone());
+                        }
+                        let remaining = ui.available_width().max(1.0);
+                        ui.allocate_ui_with_layout(Vec2::new(remaining, 0.0), Layout::top_down(Align::LEFT), |ui| {
+                            ui.set_width(remaining);
+                            render_secret_identity(ui, name.as_str(), state);
+                        });
+                    });
+                });
+            } else {
+                render_secret_identity(ui, name.as_str(), state);
+                ui.add_space(10.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                    if widgets::secondary_button(ui, "Replace value").clicked() {
+                        replace_clicked = Some(name.clone());
+                    }
+                    if widgets::danger_button(ui, "Delete").clicked() {
+                        delete_clicked = Some(name.clone());
+                    }
+                });
+            }
+
+            if inputs.replacing.as_ref() == Some(name) {
+                ui.add_space(10.0);
+                render_replacement(ui, name, workbench, inputs);
+            }
+            if inputs.confirming.as_ref() == Some(name) {
+                ui.add_space(10.0);
+                if render_delete_question(ui, name, inputs) {
+                    workbench.delete(name.clone());
+                    config.secrets.names.retain(|text| text != name.as_str());
+                    changed = true;
+                    delete_clicked = None;
                 }
-                if ui.button("Replace value").clicked() {
-                    replace_clicked = Some(name.clone());
-                }
-            });
+            }
         });
-        if inputs.replacing.as_ref() == Some(name) {
-            render_replacement(ui, name, workbench, inputs);
-        }
-        if inputs.confirming.as_ref() == Some(name) && render_delete_question(ui, name, inputs) {
-            workbench.delete(name.clone());
-            config.secrets.names.retain(|text| text != name.as_str());
-            changed = true;
-            delete_clicked = None;
-        }
-        ui.add_space(4.0);
     }
+
     if let Some(name) = replace_clicked {
         inputs.replacement.zeroize();
         inputs.replacing = Some(name);
@@ -187,26 +230,67 @@ fn render_names(
     changed
 }
 
+fn render_secret_identity(ui: &mut Ui, name: &str, state: NamedSecretState) {
+    cut_label(ui, name, NAME_SIZE, theme::FG(), true);
+    ui.add_space(4.0);
+    match state {
+        NamedSecretState::Present => {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(PRESENT_MASKED_LABEL)
+                        .color(theme::FG_SOFT())
+                        .size(STATE_SIZE),
+                )
+                .wrap(),
+            );
+        }
+        NamedSecretState::NoValue => {
+            widgets::status_tag(ui, state.text(), theme::PALETTE_YELLOW());
+        }
+        NamedSecretState::Unavailable => {
+            widgets::status_tag(ui, state.text(), theme::PALETTE_RED());
+        }
+        NamedSecretState::Checking => {
+            ui.add(egui::Label::new(RichText::new(state.text()).color(theme::FG_SOFT()).size(STATE_SIZE)).wrap());
+        }
+    }
+}
+
 fn render_replacement(ui: &mut Ui, name: &SecretName, workbench: &mut NamedSecretWorkbench, inputs: &mut SecretInputs) {
     let ready = !inputs.replacement.is_empty();
     let mut store = false;
     let mut cancel = false;
     let mut enter_submitted = false;
-    super::action_row(
-        ui,
-        |ui| {
+    let inner_width = ui.available_width().max(1.0);
+
+    if inner_width >= 360.0 {
+        let field_width = (inner_width - 156.0).max(MIN_FIELD_WIDTH);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
             enter_submitted = value_field(
                 ui,
                 &mut inputs.replacement,
                 ("named-secret-replacement", name.as_str()),
-                ui.available_width(),
+                field_width,
             );
-        },
-        |ui| {
-            store = ui.add_enabled(ready, egui::Button::new("Store")).clicked();
-            cancel = ui.button("Cancel").clicked();
-        },
-    );
+            store = widgets::primary_button(ui, "Store", ready).clicked();
+            cancel = widgets::secondary_button(ui, "Cancel").clicked();
+        });
+    } else {
+        enter_submitted = value_field(
+            ui,
+            &mut inputs.replacement,
+            ("named-secret-replacement", name.as_str()),
+            inner_width,
+        );
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            store = widgets::primary_button(ui, "Store", ready).clicked();
+            cancel = widgets::secondary_button(ui, "Cancel").clicked();
+        });
+    }
+
     if store || (enter_submitted && ready) {
         let value = SecretInputs::take(&mut inputs.replacement);
         if store_value(name.clone(), value, workbench, &mut inputs.refusal) {
@@ -223,7 +307,7 @@ fn render_replacement(ui: &mut Ui, name: &SecretName, workbench: &mut NamedSecre
 fn render_delete_question(ui: &mut Ui, name: &SecretName, inputs: &mut SecretInputs) -> bool {
     ui.add(
         egui::Label::new(
-            egui::RichText::new(format!(
+            RichText::new(format!(
                 "Delete {}? The stored value on this computer will be removed, and local agent panels started \
                  afterward will not receive {}. Already-running panels keep their launch environment.",
                 name.as_str(),
@@ -234,13 +318,13 @@ fn render_delete_question(ui: &mut Ui, name: &SecretName, inputs: &mut SecretInp
         )
         .wrap(),
     );
+    ui.add_space(8.0);
     let mut confirmed = false;
     let mut cancelled = false;
     ui.horizontal_wrapped(|ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            confirmed = ui.button("Confirm delete").clicked();
-            cancelled = ui.button("Cancel").clicked();
-        });
+        ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+        confirmed = widgets::danger_button(ui, "Confirm delete").clicked();
+        cancelled = widgets::secondary_button(ui, "Cancel").clicked();
     });
     if confirmed || cancelled {
         inputs.confirming = None;
@@ -258,25 +342,49 @@ fn render_add(
     let ready = !inputs.name.trim().is_empty() && !inputs.value.is_empty() && !full;
     let mut added = false;
     let mut enter_submitted = false;
-    super::action_row(
-        ui,
-        |ui| {
-            let gap = ui.spacing().item_spacing.x;
-            let fields = (ui.available_width() - gap).max(0.0);
-            let name_width = (fields * NAME_FIELD_SHARE).max(MIN_FIELD_WIDTH);
-            ui.add(
-                egui::TextEdit::singleline(&mut inputs.name)
-                    .hint_text("EXAMPLE_AGENT_TOKEN")
-                    .desired_width(name_width)
-                    .char_limit(MAX_NAME_CHARS)
-                    .id_salt("named-secret-name"),
+    let inner_width = ui.available_width().max(1.0);
+    let name_id = ui.scope_id().with("named-secret-name");
+
+    if inner_width >= 440.0 {
+        let button_allowance = 88.0;
+        let fields_width = (inner_width - button_allowance - 16.0).max(MIN_FIELD_WIDTH * 2.0);
+        let half = (fields_width * 0.5).max(MIN_FIELD_WIDTH);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let _ = widgets::text_well(
+                ui,
+                name_id,
+                &mut inputs.name,
+                TextWellOptions {
+                    hint: "EXAMPLE_AGENT_TOKEN",
+                    width: half,
+                    monospace: true,
+                    invalid: false,
+                    char_limit: Some(MAX_NAME_CHARS),
+                },
             );
-            enter_submitted = value_field(ui, &mut inputs.value, "named-secret-value", ui.available_width());
-        },
-        |ui| {
-            added = ui.add_enabled(ready, egui::Button::new("Add")).clicked();
-        },
-    );
+            enter_submitted = value_field(ui, &mut inputs.value, "named-secret-value", half);
+            added = widgets::primary_button(ui, "Store", ready).clicked();
+        });
+    } else {
+        let _ = widgets::text_well(
+            ui,
+            name_id,
+            &mut inputs.name,
+            TextWellOptions {
+                hint: "EXAMPLE_AGENT_TOKEN",
+                width: inner_width,
+                monospace: true,
+                invalid: false,
+                char_limit: Some(MAX_NAME_CHARS),
+            },
+        );
+        ui.add_space(8.0);
+        enter_submitted = value_field(ui, &mut inputs.value, "named-secret-value", inner_width);
+        ui.add_space(8.0);
+        added = widgets::primary_button(ui, "Store", ready).clicked();
+    }
+
     if added || (enter_submitted && ready) {
         add_secret(config, workbench, inputs)
     } else {
@@ -313,21 +421,65 @@ fn add_secret(config: &mut Config, workbench: &mut NamedSecretWorkbench, inputs:
 }
 
 fn value_field(ui: &mut Ui, buffer: &mut Zeroizing<String>, salt: impl egui::AsIdSalt, width: f32) -> bool {
+    let id = ui.scope_id().with(salt);
+    let width = width.max(MIN_FIELD_WIDTH);
+    let (rect, well) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::CLICK);
+    let _ = well.clone().on_hover_cursor(egui::CursorIcon::Text);
+    let focused = ui.memory(|memory| memory.has_focus(id));
+    let hovered = ui
+        .input(|input| input.pointer.hover_pos())
+        .is_some_and(|pos| rect.contains(pos));
+
+    let stroke_color = if focused {
+        theme::alpha(theme::ACCENT(), 200)
+    } else if hovered {
+        theme::BORDER_STRONG()
+    } else {
+        theme::BORDER_SUBTLE()
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(8),
+        theme::BG(),
+        Stroke::new(1.0, stroke_color),
+        StrokeKind::Inside,
+    );
+
+    let text_rect = Rect::from_min_max(
+        Pos2::new(rect.min.x + 10.0, rect.min.y + 2.0),
+        Pos2::new(rect.max.x - 10.0, rect.max.y - 2.0),
+    );
+    let mut editor = ui.new_child(
+        UiBuilder::new()
+            .max_rect(text_rect)
+            .layout(Layout::left_to_right(Align::Center))
+            .id_salt(id.with("editor")),
+    );
+    editor.visuals_mut().weak_text_color = Some(theme::FG_DIM());
     let mut output = egui::TextEdit::singleline(&mut **buffer)
+        .id(id)
+        .frame(Frame::NONE)
         .password(true)
         .char_limit(VALUE_CHAR_LIMIT)
-        .hint_text("Secret value")
-        .desired_width(width.max(MIN_FIELD_WIDTH))
-        .id_salt(salt)
-        .show(ui);
+        .font(FontId::proportional(13.0))
+        .text_color(theme::FG())
+        .align(egui::Align2::LEFT_CENTER)
+        .margin(Margin::ZERO)
+        .hint_text(RichText::new("Secret value").size(13.0))
+        .desired_width(text_rect.width())
+        .min_size(text_rect.size())
+        .show(&mut editor);
     output.state.clear_undoer();
     let submitted = output.response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
     output.state.store(ui.ctx(), output.response.id);
+    if well.clicked() {
+        output.response.request_focus();
+    }
     submitted
 }
 
 fn cut_label(ui: &mut Ui, text: &str, size: f32, color: egui::Color32, strong: bool) -> egui::Response {
-    let mut rich = egui::RichText::new(text).color(color).size(size);
+    let mut rich = RichText::new(text).color(color).size(size).monospace();
     if strong {
         rich = rich.strong();
     }
@@ -372,15 +524,6 @@ fn refusal_line(error: &NamedSecretError, name: &SecretName) -> String {
             format!("The value of {name} contains a NUL byte or line break, or is not valid UTF-8 text")
         }
         other => other.to_string(),
-    }
-}
-
-fn state_label(state: NamedSecretState) -> (&'static str, egui::Color32) {
-    match state {
-        NamedSecretState::Present => (PRESENT_MASKED_LABEL, theme::PALETTE_GREEN()),
-        NamedSecretState::NoValue => (NamedSecretState::NoValue.text(), theme::PALETTE_YELLOW()),
-        NamedSecretState::Unavailable => (state.text(), theme::PALETTE_RED()),
-        NamedSecretState::Checking => (state.text(), theme::FG_DIM()),
     }
 }
 
@@ -475,7 +618,8 @@ mod tests {
         let texts = collect_painted_strings(&output.shapes);
 
         for expected in [
-            "Named secrets",
+            "NAMED SECRETS",
+            "ADD A SECRET",
             "EXAMPLE_AGENT_TOKEN",
             PRESENT_MASKED_LABEL,
             "MISSING_AGENT_TOKEN",
@@ -483,7 +627,7 @@ mod tests {
             "2 of 64 names",
             "Replace value",
             "Delete",
-            "Add",
+            "Store",
         ] {
             assert!(
                 texts.iter().any(|painted| painted.contains(expected)),

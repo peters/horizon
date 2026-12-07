@@ -52,9 +52,10 @@ pub(super) const SECTIONS: &[SectionMeta] = &[
         group: None,
         label: "Shortcuts",
         lead: "Key bindings use modifier+key syntax, for example Ctrl+Shift+K.",
-        keywords: "keyboard shortcuts keys key bindings command palette new terminal focus fit workspace next agent that needs \
-                   you remote hosts sessions toggle sidebar hud minimap tidy workspaces settings reset zoom in out \
-                   fullscreen panel exit window search terminals copy selection paste reconnect ssh",
+        keywords: "keyboard shortcuts keys key bindings global view built in not editable command palette new terminal \
+                   focus fit workspace next agent that needs you remote hosts sessions toggle sidebar hud minimap \
+                   tidy workspaces settings reset zoom in out fullscreen panel exit window search terminals copy \
+                   selection paste reconnect ssh",
     },
     SectionMeta {
         tab: SettingsTab::Agents,
@@ -69,14 +70,16 @@ pub(super) const SECTIONS: &[SectionMeta] = &[
         group: None,
         label: "Presets",
         lead: "Templates for new panels in the command palette.",
-        keywords: "panel presets templates new preset name kind resume fresh last session shell ssh host vnc address command palette",
+        keywords: "panel presets templates new preset name alias kind resume fresh last session shell ssh host vnc \
+                   address device browser claude codex delete command palette",
     },
     SectionMeta {
         tab: SettingsTab::Secrets,
         group: None,
         label: "Secrets",
         lead: "Named values that local agent panels receive.",
-        keywords: "named secrets secret value token key environment store replace delete",
+        keywords: "named secrets add a secret secret value token key environment store replace delete no value on this \
+                   computer local agent panels",
     },
     SectionMeta {
         tab: SettingsTab::RemoteBrowsers,

@@ -1,6 +1,7 @@
-use egui::{Color32, Ui};
+use egui::{Align, Color32, Layout, RichText, Ui, Vec2};
 use horizon_core::{Config, ShortcutBinding, ShortcutsConfig};
 
+use super::widgets::{self, CardScope};
 use crate::app::shortcut_inventory::{
     copy_selection_shortcut_label, paste_shortcut_label, ssh_reconnect_shortcut_conflicts,
 };
@@ -8,8 +9,8 @@ use crate::app::util;
 use crate::terminal_widget::SSH_RECONNECT_SHORTCUT;
 use crate::theme;
 
-const LABEL_WIDTH: f32 = 168.0;
-const ERROR_INDICATOR_WIDTH: f32 = 20.0;
+const KEY_CHIP_WIDTH: f32 = 152.0;
+const ROW_GAP: f32 = 12.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EditableShortcut {
@@ -35,27 +36,77 @@ enum EditableShortcut {
 }
 
 impl EditableShortcut {
-    const ALL: [Self; 19] = [
+    const GLOBAL: [Self; 10] = [
         Self::CommandPalette,
         Self::NewTerminal,
-        Self::FocusWorkspace,
-        Self::FitWorkspace,
         Self::NextAttention,
+        Self::SearchTerminals,
         Self::RemoteHosts,
         Self::Sessions,
+        Self::FocusWorkspace,
+        Self::FitWorkspace,
+        Self::AlignWorkspaces,
+        Self::ToggleSettings,
+    ];
+
+    const VIEW: [Self; 9] = [
         Self::ToggleSidebar,
         Self::ToggleHud,
         Self::ToggleMinimap,
-        Self::AlignWorkspaces,
-        Self::ToggleSettings,
-        Self::ResetZoom,
         Self::ZoomIn,
         Self::ZoomOut,
+        Self::ResetZoom,
         Self::FullscreenPanel,
         Self::ExitFullscreen,
         Self::FullscreenWindow,
-        Self::SearchTerminals,
     ];
+
+    #[cfg(test)]
+    const ALL: [Self; 19] = [
+        Self::CommandPalette,
+        Self::NewTerminal,
+        Self::NextAttention,
+        Self::SearchTerminals,
+        Self::RemoteHosts,
+        Self::Sessions,
+        Self::FocusWorkspace,
+        Self::FitWorkspace,
+        Self::AlignWorkspaces,
+        Self::ToggleSettings,
+        Self::ToggleSidebar,
+        Self::ToggleHud,
+        Self::ToggleMinimap,
+        Self::ZoomIn,
+        Self::ZoomOut,
+        Self::ResetZoom,
+        Self::FullscreenPanel,
+        Self::ExitFullscreen,
+        Self::FullscreenWindow,
+    ];
+
+    fn id_key(self) -> &'static str {
+        match self {
+            Self::CommandPalette => "command_palette",
+            Self::NewTerminal => "new_terminal",
+            Self::FocusWorkspace => "focus_active_workspace",
+            Self::FitWorkspace => "fit_active_workspace",
+            Self::NextAttention => "next_attention",
+            Self::RemoteHosts => "open_remote_hosts",
+            Self::Sessions => "toggle_sessions",
+            Self::ToggleSidebar => "toggle_sidebar",
+            Self::ToggleHud => "toggle_hud",
+            Self::ToggleMinimap => "toggle_minimap",
+            Self::AlignWorkspaces => "align_workspaces_horizontally",
+            Self::ToggleSettings => "toggle_settings",
+            Self::ResetZoom => "zoom_reset",
+            Self::ZoomIn => "zoom_in",
+            Self::ZoomOut => "zoom_out",
+            Self::FullscreenPanel => "fullscreen_panel",
+            Self::ExitFullscreen => "exit_fullscreen_panel",
+            Self::FullscreenWindow => "fullscreen_window",
+            Self::SearchTerminals => "search",
+        }
+    }
 
     fn label(self) -> &'static str {
         match self {
@@ -78,6 +129,30 @@ impl EditableShortcut {
             Self::ExitFullscreen => "Exit Fullscreen",
             Self::FullscreenWindow => "Fullscreen Window",
             Self::SearchTerminals => "Search Terminals",
+        }
+    }
+
+    fn value(self, shortcuts: &ShortcutsConfig) -> &str {
+        match self {
+            Self::CommandPalette => &shortcuts.command_palette,
+            Self::NewTerminal => &shortcuts.new_terminal,
+            Self::FocusWorkspace => &shortcuts.focus_active_workspace,
+            Self::FitWorkspace => &shortcuts.fit_active_workspace,
+            Self::NextAttention => &shortcuts.next_attention,
+            Self::RemoteHosts => &shortcuts.open_remote_hosts,
+            Self::Sessions => &shortcuts.toggle_sessions,
+            Self::ToggleSidebar => &shortcuts.toggle_sidebar,
+            Self::ToggleHud => &shortcuts.toggle_hud,
+            Self::ToggleMinimap => &shortcuts.toggle_minimap,
+            Self::AlignWorkspaces => &shortcuts.align_workspaces_horizontally,
+            Self::ToggleSettings => &shortcuts.toggle_settings,
+            Self::ResetZoom => &shortcuts.zoom_reset,
+            Self::ZoomIn => &shortcuts.zoom_in,
+            Self::ZoomOut => &shortcuts.zoom_out,
+            Self::FullscreenPanel => &shortcuts.fullscreen_panel,
+            Self::ExitFullscreen => &shortcuts.exit_fullscreen_panel,
+            Self::FullscreenWindow => &shortcuts.fullscreen_window,
+            Self::SearchTerminals => &shortcuts.search,
         }
     }
 
@@ -106,67 +181,129 @@ impl EditableShortcut {
     }
 }
 
-/// Render the Shortcuts settings tab. Each configurable keyboard binding is
-/// shown as an editable text field with inline validation. Returns `true`
-/// when any binding changed.
+/// Render the Shortcuts settings section as responsive cards: Global, View, and Built in.
+/// Returns `true` when any binding changed.
 pub(super) fn render(ui: &mut Ui, config: &mut Config) -> bool {
     let mut changed = false;
-    let mut all_valid = true;
 
-    super::section_heading(ui, "Keyboard Shortcuts");
-    super::section_card(ui, |ui| {
-        super::dim_label(ui, "Key bindings use modifier+key syntax (e.g. Ctrl+K, Ctrl+Shift+A).");
-        ui.add_space(8.0);
+    // Cross-field validation for duplicates/overlaps. Skip if any individual
+    // binding failed to parse (those errors are shown under their own rows).
+    let all_parse = EditableShortcut::GLOBAL
+        .iter()
+        .chain(EditableShortcut::VIEW.iter())
+        .all(|shortcut| ShortcutBinding::parse(shortcut.value(&config.shortcuts)).is_ok());
+    if all_parse && let Err(horizon_core::Error::Config(msg)) = config.shortcuts.resolve() {
+        ui.add(egui::Label::new(RichText::new(msg).color(theme::PALETTE_RED()).size(12.0)).wrap());
+        ui.add_space(10.0);
+    }
 
-        for shortcut in EditableShortcut::ALL {
-            changed |= shortcut_row(
-                ui,
-                shortcut.label(),
-                shortcut.value_mut(&mut config.shortcuts),
-                &mut all_valid,
-            );
+    widgets::cards_grid(ui, 3, |ui, index| match index {
+        0 => {
+            widgets::card(ui, "GLOBAL", None, |ui, scope| {
+                for shortcut in EditableShortcut::GLOBAL {
+                    changed |= editable_shortcut_row(ui, scope, shortcut, &mut config.shortcuts);
+                }
+            });
         }
-
-        // Cross-field validation for duplicates/overlaps. Skip if any
-        // individual binding failed to parse (those errors are shown inline
-        // and resolve() would just repeat them).
-        if all_valid && let Err(error) = config.shortcuts.resolve() {
-            ui.add_space(8.0);
-            if let horizon_core::Error::Config(msg) = &error {
-                ui.label(egui::RichText::new(msg.as_str()).color(theme::PALETTE_RED()).size(11.0));
-            }
+        1 => {
+            widgets::card(ui, "VIEW", None, |ui, scope| {
+                for shortcut in EditableShortcut::VIEW {
+                    changed |= editable_shortcut_row(ui, scope, shortcut, &mut config.shortcuts);
+                }
+            });
+        }
+        _ => {
+            render_built_in_card(ui, config);
         }
     });
-
-    render_contextual_shortcuts(ui, config);
 
     changed
 }
 
-fn render_contextual_shortcuts(ui: &mut Ui, config: &Config) {
+fn editable_shortcut_row(
+    ui: &mut Ui,
+    scope: &mut CardScope,
+    shortcut: EditableShortcut,
+    shortcuts: &mut ShortcutsConfig,
+) -> bool {
+    let value = shortcut.value_mut(shortcuts);
+    let validation = ShortcutBinding::parse(value);
+    let is_valid = validation.is_ok();
+    let mut row_changed = false;
+
+    scope.compact_row(ui, |ui| {
+        let inner_width = ui.available_width().max(1.0);
+        let chip_width = KEY_CHIP_WIDTH.min((inner_width * 0.48).max(96.0));
+        let label_width = (inner_width - chip_width - ROW_GAP).max(1.0);
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.allocate_ui_with_layout(Vec2::new(label_width, 0.0), Layout::top_down(Align::LEFT), |ui| {
+                ui.set_width(label_width);
+                ui.add(egui::Label::new(RichText::new(shortcut.label()).size(13.0).color(theme::FG()).strong()).wrap());
+            });
+            ui.add_space(ROW_GAP);
+            let id = ui.scope_id().with(("shortcut_chip", shortcut.id_key()));
+            row_changed = widgets::key_chip_input(ui, id, value, is_valid, chip_width).changed();
+        });
+
+        if let Err(horizon_core::Error::Config(msg)) = &validation {
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(msg.as_str()).color(theme::PALETTE_RED()).size(12.0)).wrap());
+        }
+    });
+
+    row_changed
+}
+
+fn render_built_in_card(ui: &mut Ui, config: &Config) {
     let primary_label = util::primary_shortcut_label();
     let (reconnect_note, reconnect_note_color) = reconnect_shortcut_note(config);
+    let copy_label = copy_selection_shortcut_label(primary_label);
+    let paste_label = paste_shortcut_label(primary_label);
+    let reconnect_label = SSH_RECONNECT_SHORTCUT.display_label(primary_label);
 
-    super::section_heading(ui, "Built-In Shortcuts");
-    super::section_card(ui, |ui| {
-        super::dim_label(ui, contextual_shortcuts_hint());
-        ui.add_space(8.0);
-
+    let mut tag = |ui: &mut Ui| {
+        widgets::status_tag(ui, "Not editable", theme::FG_SOFT());
+    };
+    widgets::card(ui, "BUILT IN", Some(&mut tag), |ui, scope| {
+        static_shortcut_row(ui, scope, "Copy Selection", &copy_label, None, theme::FG_SOFT());
+        static_shortcut_row(ui, scope, "Paste", &paste_label, None, theme::FG_SOFT());
         static_shortcut_row(
             ui,
-            "Copy Selection",
-            &copy_selection_shortcut_label(primary_label),
-            None,
-            theme::FG(),
-        );
-        static_shortcut_row(ui, "Paste", &paste_shortcut_label(primary_label), None, theme::FG());
-        static_shortcut_row(
-            ui,
+            scope,
             "Reconnect SSH Panel",
-            &SSH_RECONNECT_SHORTCUT.display_label(primary_label),
+            &reconnect_label,
             Some(reconnect_note),
             reconnect_note_color,
         );
+        scope.note_row(ui, contextual_shortcuts_hint());
+    });
+}
+
+fn static_shortcut_row(
+    ui: &mut Ui,
+    scope: &mut CardScope,
+    label: &str,
+    value: &str,
+    note: Option<&str>,
+    note_color: Color32,
+) {
+    scope.compact_row(ui, |ui| {
+        let inner_width = ui.available_width().max(1.0);
+        ui.horizontal(|ui| {
+            ui.set_min_width(inner_width);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(value).color(theme::FG_SOFT()).size(12.0).monospace());
+                ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
+                    ui.add(egui::Label::new(RichText::new(label).size(13.0).color(theme::FG()).strong()).wrap());
+                    if let Some(note) = note {
+                        ui.add_space(2.0);
+                        ui.add(egui::Label::new(RichText::new(note).color(note_color).size(12.0)).wrap());
+                    }
+                });
+            });
+        });
     });
 }
 
@@ -176,7 +313,7 @@ fn reconnect_shortcut_note(config: &Config) -> (&'static str, Color32) {
             "Disabled while another global shortcut uses the same binding.",
             theme::PALETTE_RED(),
         ),
-        Ok(_) => ("Available when a disconnected SSH panel is focused.", theme::FG_DIM()),
+        Ok(_) => ("Available when a disconnected SSH panel is focused.", theme::FG_SOFT()),
         Err(_) => (
             "Fix shortcut validation errors to confirm whether this shortcut is available.",
             theme::PALETTE_RED(),
@@ -190,73 +327,6 @@ fn contextual_shortcuts_hint() -> &'static str {
     } else {
         "These shortcuts are shown here for reference; they are not editable. Plain Ctrl+C still reaches the terminal, so copy uses Ctrl+Shift+C."
     }
-}
-
-fn shortcut_row(ui: &mut Ui, label: &str, value: &mut String, all_valid: &mut bool) -> bool {
-    let validation = ShortcutBinding::parse(value);
-    let text_color = if validation.is_ok() {
-        theme::FG()
-    } else {
-        theme::PALETTE_RED()
-    };
-    let mut row_changed = false;
-
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.y = 3.0;
-
-        let label_response = ui.label(egui::RichText::new(label).color(theme::FG_SOFT()).size(12.0));
-        let used = label_response.rect.width();
-        if used < LABEL_WIDTH {
-            ui.add_space(LABEL_WIDTH - used);
-        }
-
-        let input_width = (ui.available_width() - ERROR_INDICATOR_WIDTH).max(60.0);
-        row_changed = ui
-            .add(
-                egui::TextEdit::singleline(value)
-                    .desired_width(input_width)
-                    .font(egui::FontId::monospace(12.0))
-                    .text_color(text_color),
-            )
-            .changed();
-
-        if let Err(horizon_core::Error::Config(msg)) = &validation {
-            *all_valid = false;
-            let indicator = ui.label(egui::RichText::new("!").color(theme::PALETTE_RED()).size(12.0).strong());
-            indicator.on_hover_text(msg.as_str());
-        } else if validation.is_err() {
-            *all_valid = false;
-        }
-    });
-
-    row_changed
-}
-
-fn static_shortcut_row(ui: &mut Ui, label: &str, value: &str, note: Option<&str>, note_color: Color32) {
-    ui.vertical(|ui| {
-        ui.horizontal(|ui| {
-            let label_response = ui.label(egui::RichText::new(label).color(theme::FG_SOFT()).size(12.0));
-            let used = label_response.rect.width();
-            if used < LABEL_WIDTH {
-                ui.add_space(LABEL_WIDTH - used);
-            }
-
-            ui.label(
-                egui::RichText::new(value)
-                    .color(theme::FG())
-                    .size(12.0)
-                    .family(egui::FontFamily::Monospace),
-            );
-        });
-
-        if let Some(note) = note {
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.add_space(LABEL_WIDTH);
-                ui.label(egui::RichText::new(note).color(note_color).size(11.0));
-            });
-        }
-    });
 }
 
 #[cfg(test)]

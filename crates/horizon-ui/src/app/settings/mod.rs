@@ -16,7 +16,7 @@ mod tests;
 mod widgets;
 mod yaml_editor;
 
-use egui::{Align, Frame, Layout, Margin, Pos2, Rect, RichText, Stroke};
+use egui::{Frame, Margin, Pos2, Rect, RichText, Stroke};
 use horizon_core::{Config, PanelId, ShortcutBinding, ShortcutKey, ShortcutModifiers};
 
 use self::menu::SettingsTab;
@@ -476,13 +476,4 @@ fn section_card<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) 
 
 fn dim_label(ui: &mut egui::Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).color(theme::FG_DIM()).size(11.0)).wrap());
-}
-
-fn action_row(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui), actions: impl FnOnce(&mut egui::Ui)) {
-    ui.horizontal_wrapped(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            actions(ui);
-            ui.with_layout(Layout::left_to_right(Align::Center), content);
-        });
-    });
 }

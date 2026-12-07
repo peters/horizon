@@ -3,6 +3,7 @@ use horizon_core::{Config, RuntimeState, StartupDecision};
 use super::SettingsStatus;
 use crate::app::test_support::test_app_with_startup;
 
+mod cards;
 mod search;
 
 fn ephemeral() -> StartupDecision {

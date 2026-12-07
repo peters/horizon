@@ -38,6 +38,15 @@ fn search_filter_matches_labels_and_keywords_case_insensitively() {
     );
     assert_eq!(matching("Reset all settings to defaults"), vec![SettingsTab::Advanced]);
     assert_eq!(matching("Named secrets"), vec![SettingsTab::Secrets]);
+    assert_eq!(matching("Add a secret"), vec![SettingsTab::Secrets]);
+    assert_eq!(matching("No value on this computer"), vec![SettingsTab::Secrets]);
+    assert_eq!(matching("Panel presets"), vec![SettingsTab::Presets]);
+    assert_eq!(matching("New preset"), vec![SettingsTab::Presets]);
+    assert_eq!(matching("VNC address"), vec![SettingsTab::Presets]);
+    assert_eq!(matching("Built in"), vec![SettingsTab::Shortcuts]);
+    assert_eq!(matching("Not editable"), vec![SettingsTab::Shortcuts]);
+    assert_eq!(matching("Reconnect SSH"), vec![SettingsTab::Shortcuts]);
+    assert_eq!(matching("Tidy Workspaces"), vec![SettingsTab::Shortcuts]);
     assert_eq!(
         matching("Command Palette"),
         vec![SettingsTab::Shortcuts, SettingsTab::Presets]
