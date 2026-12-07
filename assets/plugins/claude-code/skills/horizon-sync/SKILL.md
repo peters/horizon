@@ -348,7 +348,12 @@ The update script does these steps:
 - It writes the version before and after each update to its output (the
   journal on Linux, the log file on macOS).
 - It counts the agent processes that still run an older program and writes
-  the result to `~/.local/state/horizon-agent-updates/last`.
+  the result to `~/.local/state/horizon-agent-updates/last`. A process is on
+  an older program when its executable shows as `(deleted)`, or, for a native
+  agent, when its executable is not the current file of the agent command.
+  When the agent command is a script, for example an npm install that runs
+  `node`, only `(deleted)` counts, so the script can count too few processes
+  but not too many.
 - It does not restart the home or an agent. A running agent keeps its old
   program until its panel restarts.
 
@@ -423,19 +428,27 @@ if [ "$mode" = update ]; then
   done
 fi
 
-# An agent process is stale when its executable is not the file that the
-# agent's command resolves to now (a new version directory, or a replaced file
-# that the kernel shows as "(deleted)").
+# An agent process is stale when the kernel shows its executable as
+# "(deleted)" (the file was replaced in place), or, for a native agent, when
+# its executable is not the file that the agent's command resolves to now (a
+# new version directory). An agent command that is a script (an npm install
+# runs node or a vendored binary) is judged only by "(deleted)".
 summary=""
 for agent in $AGENTS; do
   path=$(command -v "$agent") || continue
   current=$(readlink -f "$path")
+  native=yes
+  [ "$(head -c 2 "$current" 2>/dev/null)" = '#!' ] && native=no
   total=0 stale=0
   for pid in $(pgrep -u "$(id -u)" -x "$agent"); do
     exe=$(executable_of "$pid") || continue
     [ -n "$exe" ] || continue
     total=$((total + 1))
-    [ "$exe" = "$current" ] || stale=$((stale + 1))
+    case "$exe" in
+      *" (deleted)") stale=$((stale + 1)) ;;
+      "$current") ;;
+      *) [ "$native" = yes ] && stale=$((stale + 1)) ;;
+    esac
   done
   line="$agent $(version "$agent"): $total running, $stale on an older program"
   summary+="$line"$'\n'

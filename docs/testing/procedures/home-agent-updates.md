@@ -95,11 +95,19 @@ an older program.
    Result: when they are different, `horizon-update-agents --status` counts
    that process as `on an older program`.
 
+2. If an agent is an npm install (its command is a script), make sure that
+   its running processes are not counted as `on an older program` when no
+   update came.
+
+   Result: the count is `0` for that agent.
+
 ## 7. Pass criteria
 
 - AU-1, AU-2 and AU-3 pass on the applicable platform.
 - No step restarts the home or stops an agent.
-- AU-4 counts each process whose executable differs from the current file.
+- AU-4 counts each process whose executable shows as `(deleted)`, and each
+  process of a native agent whose executable differs from the current file.
+  It does not count a process of a script install that runs the current file.
 
 ## 8. Cleanup
 
