@@ -66,16 +66,16 @@ update its status here.
 
 | ID | Requirement | Check | Status |
 |---|---|---|---|
-| CONV-22 | `Enter` sends and `Shift+Enter` adds a line. The field grows to 8 lines, then scrolls. | `CV-30` | Not built |
-| CONV-23 | A message of one line arrives at the agent as that line. A message of more than one line arrives as one paste with each line. | `CV-31`, unit tests | Not built |
-| CONV-24 | A file from the picker, a file dropped on the panel and an image from the clipboard become tiles. At most 10 files of at most 20 MB each are accepted. | `CV-32` | Not built |
-| CONV-25 | A send with files puts the paths before the text, and the agent reads the files. | `CV-33` | Not built |
+| CONV-22 | `Enter` sends and `Shift+Enter` adds a line. The field grows to 8 lines, then scrolls. | `CV-30`, `conversation_composer::tests::shortcuts::enter_submits_and_shift_enter_inserts_newline_through_widget`, `conversation_composer::tests::field_grows_up_to_eight_lines_then_scrolls` | Not tested |
+| CONV-23 | A message of one line arrives at the agent as that line. A message of more than one line arrives as one paste with each line. | `CV-31`, `horizon_conversation::composer::tests::sanitize_and_plan_submit_bytes_prevent_bracketed_paste_breakout` | Not tested |
+| CONV-24 | A file from the picker, a file dropped on the panel and an image from the clipboard become tiles. At most 10 files of at most 20 MB each are accepted. | `CV-32` (panel integration wires `app/file_drop.rs` to `ComposerWidgetState::offer_dropped_files`, `last_drop_rect`, and `ComposerProps::file_drop_hovered`); supporting checks: `horizon_conversation::composer::tests::size_and_count_limits_are_enforced`, `conversation_composer::tests::drops::host_drop_attaches_without_egui_pointer_and_paste_attaches_when_focused`, `conversation_composer::tests::drops::two_composers_host_offers_drop_to_one_only`, `conversation_composer::tests::drops::host_drop_refusals_over_limits_keep_draft` | Not tested |
+| CONV-25 | A send with files puts the paths before the text, and the agent reads the files. | `CV-33`, `horizon_conversation::composer::tests::plan_submit_bytes_places_attachment_paths_before_text` | Not tested |
 | CONV-26 | `/` opens the command list of the agent, and a choice writes the command into the agent. | `CV-34` | Not built |
 | CONV-27 | The model control shows the model and the effort level and changes them. | `CV-35` | Not built |
-| CONV-28 | While the agent works, the send button is a stop button that interrupts the agent. | `CV-36` | Not built |
-| CONV-29 | With an empty field, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent. With text in the field they edit the field only. | `CV-37` | Not built |
+| CONV-28 | While the agent works, the send button is a stop button that interrupts the agent. | `CV-36`, `conversation_composer::tests::stop_button_only_appears_while_working_and_emits_interrupt` | Not tested |
+| CONV-29 | With an empty field, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent. With text in the field they edit the field only. | `CV-37`, `horizon_conversation::composer::tests::empty_field_forwards_esc_shift_tab_and_ctrl_c_to_agent`, `conversation_composer::tests::shortcuts::empty_field_forwards_esc_shift_tab_and_ctrl_c_and_non_empty_does_not` | Not tested |
 | CONV-30 | A permission prompt shows as a card with the full command. The keys `1`, `2` and `3` and the buttons answer it. | `CV-38` | Not built |
-| CONV-31 | A question of Claude Code shows as a card, and the answer arrives at the agent. | `CV-39` | Not built |
+| CONV-31 | A question of Claude Code shows as a card, and the answer arrives at the agent. | `CV-39`, `conversation_composer::tests::question_card_answers_with_digit_key_when_asking` | Not tested |
 
 ### Images and embeds
 

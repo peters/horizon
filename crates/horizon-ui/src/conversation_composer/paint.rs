@@ -1,0 +1,553 @@
+//! Painting helpers for the conversation composer widget.
+//!
+//! Geometry, radii, spacing, and color recipes follow Horizon's theme tokens
+//! (`crate::theme`) and design guidelines.
+
+use egui::{
+    Align, Color32, CornerRadius, FontId, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2,
+    vec2,
+};
+use horizon_conversation::{AgentState, ComposerAction, ComposerAttachment, Question};
+
+use crate::theme;
+use crate::typeface::{Weight, format as typeface_format};
+
+pub(super) const COMPOSER_RADIUS: u8 = 14;
+pub(super) const COMPOSER_MARGIN: Margin = Margin {
+    left: 14,
+    right: 10,
+    top: 10,
+    bottom: 8,
+};
+pub(super) const SECTION_GAP: f32 = 8.0;
+pub(super) const FIELD_FONT_SIZE: f32 = 14.0;
+pub(super) const FIELD_LINE_HEIGHT: f32 = 21.0;
+pub(super) const MAX_FIELD_HEIGHT: f32 = 8.0 * FIELD_LINE_HEIGHT;
+
+const TILE_SIZE: f32 = 56.0;
+const TILE_RADIUS: u8 = 10;
+const TILE_GAP: f32 = 8.0;
+const CTRL_SIZE: f32 = 28.0;
+const CTRL_RADIUS: u8 = 8;
+const SEND_WIDTH: f32 = 34.0;
+const SEND_RADIUS: u8 = 10;
+const HINT_MIN_WIDTH: f32 = 560.0;
+
+const QUESTION_RADIUS: u8 = 12;
+const QUESTION_OPT_HEIGHT: f32 = 32.0;
+const QUESTION_OPT_RADIUS: u8 = 8;
+
+/// Render the question answer card above the composer when the agent is asking.
+pub(super) fn show_question_card(
+    ui: &mut Ui,
+    question: &Question,
+    selected: &mut Option<usize>,
+    enabled: bool,
+    actions: &mut Vec<ComposerAction>,
+) {
+    let frame = egui::Frame::new()
+        .fill(theme::BG_ELEVATED())
+        .stroke(Stroke::new(1.0, theme::BORDER_STRONG()))
+        .corner_radius(CornerRadius::same(QUESTION_RADIUS))
+        .inner_margin(Margin::same(12));
+
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 8.0;
+
+        let title_job = egui::text::LayoutJob::single_section(
+            question.title.clone(),
+            typeface_format(&FontId::proportional(13.5), theme::FG(), Weight::Bold),
+        );
+        ui.label(title_job);
+
+        if let Some(prompt) = &question.prompt
+            && !prompt.is_empty()
+        {
+            ui.label(RichText::new(prompt).size(12.5).color(theme::FG_SOFT()));
+        }
+
+        for (index, option) in question.options.iter().enumerate() {
+            let is_selected = selected.map_or(option.selected, |sel| sel == index);
+            if show_question_option(ui, index, &option.label, is_selected, enabled) {
+                *selected = Some(index);
+                actions.push(ComposerAction::AnswerQuestion { option: index });
+            }
+        }
+    });
+}
+
+fn show_question_option(ui: &mut Ui, index: usize, label: &str, selected: bool, enabled: bool) -> bool {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(width, QUESTION_OPT_HEIGHT),
+        if enabled { Sense::click() } else { Sense::hover() },
+    );
+
+    if ui.is_rect_visible(rect) {
+        let fill = if selected {
+            theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.14)
+        } else if enabled && response.hovered() {
+            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06)
+        } else {
+            theme::PANEL_BG_ALT()
+        };
+        let border = if selected {
+            theme::ACCENT()
+        } else {
+            theme::BORDER_SUBTLE()
+        };
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            CornerRadius::same(QUESTION_OPT_RADIUS),
+            fill,
+            Stroke::new(1.0, border),
+            StrokeKind::Inside,
+        );
+
+        let radio_center = pos2(rect.left() + 16.5, rect.center().y);
+        if selected {
+            painter.circle_stroke(radio_center, 4.5, Stroke::new(4.0, theme::ACCENT()));
+        } else {
+            painter.circle_stroke(radio_center, 5.75, Stroke::new(1.5, theme::FG_DIM()));
+        }
+
+        let text_color = if enabled { theme::FG() } else { theme::FG_DIM() };
+        let galley = painter.layout_no_wrap(label.to_owned(), FontId::proportional(12.5), text_color);
+        let text_pos = pos2(rect.left() + 32.0, rect.center().y - galley.size().y * 0.5);
+        painter.galley(text_pos, galley, text_color);
+
+        if index < 9 {
+            let key_text = (index + 1).to_string();
+            let key_galley = painter.layout_no_wrap(key_text, FontId::monospace(10.0), theme::FG_SOFT());
+            let chip_w = key_galley.size().x + 10.0;
+            let chip_h = 18.0;
+            let chip_rect = Rect::from_min_size(
+                pos2(rect.right() - chip_w - 10.0, rect.center().y - chip_h * 0.5),
+                vec2(chip_w, chip_h),
+            );
+            painter.rect(
+                chip_rect,
+                CornerRadius::same(4),
+                theme::BG_ELEVATED(),
+                Stroke::new(1.0, theme::BORDER_SUBTLE()),
+                StrokeKind::Inside,
+            );
+            painter.galley(
+                pos2(
+                    chip_rect.center().x - key_galley.size().x * 0.5,
+                    chip_rect.center().y - key_galley.size().y * 0.5,
+                ),
+                key_galley,
+                theme::FG_SOFT(),
+            );
+        }
+    }
+
+    enabled && response.clicked()
+}
+
+/// Render the staged attachment tiles row.
+pub(super) fn show_attachment_tiles(
+    ui: &mut Ui,
+    attachments: &[ComposerAttachment],
+    enabled: bool,
+    actions: &mut Vec<ComposerAction>,
+) {
+    if attachments.is_empty() {
+        return;
+    }
+
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(TILE_GAP, TILE_GAP);
+        for (index, item) in attachments.iter().enumerate() {
+            if show_attachment_tile(ui, index, item, enabled) {
+                actions.push(ComposerAction::RemoveAttachment { index });
+            }
+        }
+    });
+}
+
+fn show_attachment_tile(ui: &mut Ui, index: usize, item: &ComposerAttachment, enabled: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(TILE_SIZE, TILE_SIZE), Sense::hover());
+    let mut removed = false;
+
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let fill = if item.is_image {
+            theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.18)
+        } else {
+            theme::PANEL_BG_ALT()
+        };
+        painter.rect(
+            rect,
+            CornerRadius::same(TILE_RADIUS),
+            fill,
+            Stroke::new(1.0, theme::BORDER_SUBTLE()),
+            StrokeKind::Inside,
+        );
+
+        if item.is_image {
+            paint_image_placeholder(painter, rect);
+        } else {
+            paint_file_tile_label(painter, rect, &item.name);
+        }
+
+        if let Some(percent) = item.upload_percent {
+            let track = Rect::from_min_max(
+                pos2(rect.left() + 5.0, rect.bottom() - 8.0),
+                pos2(rect.right() - 5.0, rect.bottom() - 5.0),
+            );
+            painter.rect_filled(track, CornerRadius::same(2), Color32::from_black_alpha(90));
+            let frac = f32::from(percent.min(100)) / 100.0;
+            let fill_rect = Rect::from_min_size(track.min, vec2(track.width() * frac, track.height()));
+            painter.rect_filled(fill_rect, CornerRadius::same(2), theme::ACCENT());
+        } else if enabled {
+            let rm_rect = Rect::from_min_size(pos2(rect.right() - 18.0, rect.top() + 3.0), vec2(15.0, 15.0));
+            let rm_resp = ui.interact(rm_rect, ui.scope_id().with(("rm", index, &item.name)), Sense::click());
+            let bg = if rm_resp.hovered() {
+                Color32::from_black_alpha(190)
+            } else {
+                Color32::from_black_alpha(140)
+            };
+            painter.circle_filled(rm_rect.center(), 7.5, bg);
+            paint_cross_icon(painter, rm_rect.center(), 3.2, Color32::WHITE);
+            if rm_resp.clicked() {
+                removed = true;
+            }
+            rm_resp.on_hover_text("Remove attachment");
+        }
+    }
+
+    response.on_hover_text(&item.name);
+    removed
+}
+
+fn paint_image_placeholder(painter: &egui::Painter, rect: Rect) {
+    let center = rect.center();
+    let stroke = Stroke::new(1.4, theme::FG_SOFT());
+    let frame = Rect::from_center_size(center, vec2(22.0, 18.0));
+    painter.rect_stroke(frame, CornerRadius::same(3), stroke, StrokeKind::Inside);
+    painter.circle_filled(pos2(frame.left() + 6.5, frame.top() + 5.5), 2.0, theme::FG_SOFT());
+    painter.line_segment(
+        [
+            pos2(frame.left() + 3.0, frame.bottom() - 3.0),
+            pos2(frame.center().x - 1.0, frame.center().y),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            pos2(frame.center().x - 1.0, frame.center().y),
+            pos2(frame.right() - 3.0, frame.bottom() - 3.0),
+        ],
+        stroke,
+    );
+}
+
+fn paint_file_tile_label(painter: &egui::Painter, rect: Rect, name: &str) {
+    let ext = name
+        .rsplit('.')
+        .next()
+        .filter(|e| *e != name && e.len() <= 4)
+        .unwrap_or("FILE")
+        .to_ascii_uppercase();
+    let galley = painter.layout_no_wrap(ext, FontId::proportional(9.5), theme::FG_SOFT());
+    painter.galley(
+        pos2(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        theme::FG_SOFT(),
+    );
+}
+
+/// Outcome of painting the bottom control row.
+pub(super) struct ActionRowResult {
+    pub(super) attach_clicked: bool,
+    pub(super) send_clicked: bool,
+    pub(super) stop_visible: bool,
+    pub(super) primary_button_rect: Option<Rect>,
+}
+
+/// Render the bottom control row inside the composer frame.
+pub(super) fn show_action_row(
+    ui: &mut Ui,
+    agent_state: AgentState,
+    can_submit: bool,
+    enabled: bool,
+    model_label: Option<&str>,
+    actions: &mut Vec<ComposerAction>,
+    insert_slash: &mut bool,
+) -> ActionRowResult {
+    let row_width = ui.available_width();
+    let mut attach_clicked = false;
+    let mut send_clicked = false;
+    let mut stop_visible = false;
+    let mut primary_button_rect = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+
+        if paint_icon_square_button(ui, "Attach file", enabled, |painter, rect, color| {
+            paint_plus_icon(painter, rect.center(), 4.5, color);
+        }) {
+            attach_clicked = true;
+        }
+
+        if paint_icon_square_button(ui, "Commands", enabled, |painter, rect, color| {
+            let galley = painter.layout_no_wrap("/".to_owned(), FontId::monospace(13.0), color);
+            painter.galley(
+                pos2(
+                    rect.center().x - galley.size().x * 0.5,
+                    rect.center().y - galley.size().y * 0.5,
+                ),
+                galley,
+                color,
+            );
+        }) {
+            *insert_slash = true;
+        }
+
+        if let Some(model) = model_label
+            && !model.is_empty()
+        {
+            paint_model_chip(ui, model, enabled);
+        }
+
+        if row_width >= HINT_MIN_WIDTH {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Enter sends · Shift+Enter for a new line")
+                    .size(11.5)
+                    .color(theme::FG_DIM()),
+            );
+        }
+
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if agent_state == AgentState::Working {
+                stop_visible = true;
+                let (clicked, rect) = paint_stop_button(ui, enabled);
+                primary_button_rect = Some(rect);
+                if clicked {
+                    actions.push(ComposerAction::Interrupt);
+                }
+            } else {
+                let (clicked, rect) = paint_send_button(ui, enabled && can_submit);
+                primary_button_rect = Some(rect);
+                if clicked {
+                    send_clicked = true;
+                }
+            }
+        });
+    });
+    ActionRowResult {
+        attach_clicked,
+        send_clicked,
+        stop_visible,
+        primary_button_rect,
+    }
+}
+
+fn paint_icon_square_button(
+    ui: &mut Ui,
+    tooltip: &str,
+    enabled: bool,
+    draw_icon: impl FnOnce(&egui::Painter, Rect, Color32),
+) -> bool {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(vec2(CTRL_SIZE, CTRL_SIZE), sense);
+    if ui.is_rect_visible(rect) {
+        let fill = if enabled && response.hovered() {
+            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06)
+        } else {
+            theme::PANEL_BG_ALT()
+        };
+        let color = if enabled { theme::FG_SOFT() } else { theme::FG_DIM() };
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            CornerRadius::same(CTRL_RADIUS),
+            fill,
+            Stroke::new(1.0, theme::BORDER_SUBTLE()),
+            StrokeKind::Inside,
+        );
+        draw_icon(painter, rect, color);
+    }
+    let clicked = enabled && response.clicked();
+    response.on_hover_text(tooltip);
+    clicked
+}
+
+fn paint_model_chip(ui: &mut Ui, label: &str, enabled: bool) {
+    let color = if enabled { theme::FG_SOFT() } else { theme::FG_DIM() };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), FontId::proportional(12.0), color);
+    let width = galley.size().x + 30.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, CTRL_SIZE), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            CornerRadius::same(CTRL_RADIUS),
+            theme::PANEL_BG_ALT(),
+            Stroke::new(1.0, theme::BORDER_SUBTLE()),
+            StrokeKind::Inside,
+        );
+        painter.galley(
+            pos2(rect.left() + 9.0, rect.center().y - galley.size().y * 0.5),
+            galley,
+            color,
+        );
+        paint_down_chevron(painter, pos2(rect.right() - 12.0, rect.center().y), color);
+    }
+    let _ = response;
+}
+
+fn paint_send_button(ui: &mut Ui, active: bool) -> (bool, Rect) {
+    let sense = if active { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(vec2(SEND_WIDTH, CTRL_SIZE), sense);
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        if active {
+            let fill = if response.hovered() {
+                theme::blend(theme::ACCENT(), theme::FG(), 0.12)
+            } else {
+                theme::ACCENT()
+            };
+            painter.rect_filled(rect, CornerRadius::same(SEND_RADIUS), fill);
+            paint_up_arrow(painter, rect.center(), theme::BG());
+        } else {
+            painter.rect(
+                rect,
+                CornerRadius::same(SEND_RADIUS),
+                theme::PANEL_BG_ALT(),
+                Stroke::new(1.0, theme::BORDER_SUBTLE()),
+                StrokeKind::Inside,
+            );
+            paint_up_arrow(painter, rect.center(), theme::FG_DIM());
+        }
+    }
+    let clicked = active && response.clicked();
+    response.on_hover_text("Send");
+    (clicked, rect)
+}
+
+fn paint_stop_button(ui: &mut Ui, enabled: bool) -> (bool, Rect) {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(vec2(SEND_WIDTH, CTRL_SIZE), sense);
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let fill = if enabled && response.hovered() {
+            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.08)
+        } else {
+            theme::PANEL_BG_ALT()
+        };
+        painter.rect(
+            rect,
+            CornerRadius::same(SEND_RADIUS),
+            fill,
+            Stroke::new(1.0, theme::BORDER_STRONG()),
+            StrokeKind::Inside,
+        );
+        let icon_color = if enabled { theme::FG() } else { theme::FG_DIM() };
+        let square = Rect::from_center_size(rect.center(), vec2(9.0, 9.0));
+        painter.rect_filled(square, CornerRadius::same(2), icon_color);
+    }
+    let clicked = enabled && response.clicked();
+    response.on_hover_text("Stop");
+    (clicked, rect)
+}
+
+fn paint_plus_icon(painter: &egui::Painter, center: Pos2, half: f32, color: Color32) {
+    let stroke = Stroke::new(1.5, color);
+    painter.line_segment(
+        [pos2(center.x - half, center.y), pos2(center.x + half, center.y)],
+        stroke,
+    );
+    painter.line_segment(
+        [pos2(center.x, center.y - half), pos2(center.x, center.y + half)],
+        stroke,
+    );
+}
+
+fn paint_cross_icon(painter: &egui::Painter, center: Pos2, half: f32, color: Color32) {
+    let stroke = Stroke::new(1.4, color);
+    painter.line_segment(
+        [
+            pos2(center.x - half, center.y - half),
+            pos2(center.x + half, center.y + half),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            pos2(center.x + half, center.y - half),
+            pos2(center.x - half, center.y + half),
+        ],
+        stroke,
+    );
+}
+
+fn paint_down_chevron(painter: &egui::Painter, center: Pos2, color: Color32) {
+    let stroke = Stroke::new(1.4, color);
+    painter.line_segment(
+        [pos2(center.x - 3.2, center.y - 1.5), pos2(center.x, center.y + 1.8)],
+        stroke,
+    );
+    painter.line_segment(
+        [pos2(center.x, center.y + 1.8), pos2(center.x + 3.2, center.y - 1.5)],
+        stroke,
+    );
+}
+
+fn paint_up_arrow(painter: &egui::Painter, center: Pos2, color: Color32) {
+    let stroke = Stroke::new(1.7, color);
+    painter.line_segment([pos2(center.x, center.y + 4.5), pos2(center.x, center.y - 4.5)], stroke);
+    painter.line_segment(
+        [pos2(center.x - 3.5, center.y - 1.0), pos2(center.x, center.y - 4.5)],
+        stroke,
+    );
+    painter.line_segment(
+        [pos2(center.x, center.y - 4.5), pos2(center.x + 3.5, center.y - 1.0)],
+        stroke,
+    );
+}
+
+/// Compute the text-box height for `galley_height` clamped to `cap_height`.
+pub(super) fn field_height_for_galley(galley_height: f32, min_height: f32, cap_height: f32) -> (f32, bool) {
+    let natural = galley_height.max(min_height);
+    if natural > cap_height {
+        (cap_height, true)
+    } else {
+        (natural, false)
+    }
+}
+
+/// Return the outer border stroke for the composer container.
+pub(super) fn composer_border_stroke(focused: bool, enabled: bool, file_drop_hovered: bool) -> Stroke {
+    if file_drop_hovered && enabled {
+        Stroke::new(1.5, theme::ACCENT())
+    } else if focused && enabled {
+        Stroke::new(1.0, theme::alpha(theme::ACCENT(), 199))
+    } else {
+        Stroke::new(1.0, theme::BORDER_SUBTLE())
+    }
+}
+
+/// Return the background fill color for the composer container.
+pub(super) fn composer_fill_color(enabled: bool, file_drop_hovered: bool) -> Color32 {
+    if file_drop_hovered && enabled {
+        theme::blend(theme::BG(), theme::ACCENT(), 0.06)
+    } else {
+        theme::BG()
+    }
+}
+
+/// Convenience helper for converting a pixel size to `Vec2` in tests and layouts.
+#[cfg(test)]
+pub(super) const fn tile_size() -> egui::Vec2 {
+    vec2(TILE_SIZE, TILE_SIZE)
+}

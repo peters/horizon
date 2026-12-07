@@ -145,7 +145,8 @@ that names the design.
 - **CV-36** During a long turn, click the stop button. Result: the agent
   stops the turn.
 - **CV-37** With an empty field, press `Shift+Tab`. Result: the agent changes
-  its mode. Type a word and press `Esc`. Result: the agent gets no key.
+  its mode. Type a word and press `Esc`. Result: the agent gets no key. Press
+  `Ctrl+Escape`. Result: the composer gives keyboard focus back to the panel.
 - **CV-38** Ask the agent to run `ls` in a mode that asks for permission.
   Result: a card shows the full command. Press `1`. Result: the command runs.
   Do the task again with **Deny**.

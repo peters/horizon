@@ -443,10 +443,7 @@ fn validate_ws_endpoint_and_timers(
     Ok(())
 }
 
-/// Delay between writing prompt text (such as `y`, `n`, or a reply) and the
-/// trailing Enter (`\r`) so TUI agents with paste-burst detection (such as
-/// Codex) treat the carriage return as a real submit instead of pasted text.
-pub const PROMPT_SUBMIT_ENTER_DELAY: Duration = Duration::from_millis(250);
+pub use horizon_conversation::composer::PROMPT_SUBMIT_ENTER_DELAY;
 
 /// Splits a trailing carriage return (`\r`) off non-empty prompt input bytes
 /// so the body can be written first and Enter can follow after
