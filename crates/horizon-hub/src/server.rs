@@ -239,13 +239,7 @@ impl HubHandle {
     /// Returns [`HubError`] on SQLite failure.
     pub fn revoke_device(&self, device_id: &str) -> Result<bool> {
         let mut st = self.shared.lock();
-        let revoked = st.store.revoke_device(device_id, unix_now_ms())?;
-        if revoked {
-            disconnect_device_slots(&mut st, |id| id == device_id);
-            self.shared.refresh_online_devices(&st);
-            broadcast_board_summary(&mut st);
-        }
-        Ok(revoked)
+        revoke_device_locked(&mut st, &self.shared, device_id, unix_now_ms())
     }
 
     pub fn stop_with_timeout(&self, timeout: Duration) -> bool {
@@ -530,6 +524,22 @@ fn bind_hub_listeners(config: &HubConfig) -> Result<(Vec<TcpListener>, Vec<Socke
         }
     }
     Err(std::io::Error::new(ErrorKind::AddrInUse, "unable to bind matching ephemeral port").into())
+}
+
+/// Revoke `device_id` in SQLite and disconnect all of its live sessions under the hub lock.
+pub(crate) fn revoke_device_locked(
+    st: &mut HubState,
+    shared: &SharedHub,
+    device_id: &str,
+    now_ms: u64,
+) -> Result<bool> {
+    let revoked = st.store.revoke_device(device_id, now_ms)?;
+    if revoked {
+        disconnect_device_slots(st, |id| id == device_id);
+        shared.refresh_online_devices(st);
+        broadcast_board_summary(st);
+    }
+    Ok(revoked)
 }
 
 /// Close the sessions that the earlier token of `device_id` opened, after a pairing code replaced it.

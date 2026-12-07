@@ -13,8 +13,10 @@ pub use self::tailnet::{
     parse_home_tailnet_status, resolve_home_listen_addrs, run_tailscale_recovery, sanitize_tailscale_auth_url,
 };
 use self::tailnet::{non_empty_trimmed, trim_dns_name};
-use horizon_hub::{DEFAULT_FLUSH_INTERVAL_MS, HubConfig, HubError, HubHandle, start_hub, unix_now_ms};
-pub use horizon_hub::{DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS};
+use horizon_hub::{
+    DEFAULT_FLUSH_INTERVAL_MS, HubConfig, HubError, HubHandle, is_internal_home_publisher, start_hub, unix_now_ms,
+};
+pub use horizon_hub::{DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HOME_LOCAL_DEVICE_ID};
 use horizon_sync_protocol::{
     DeviceRole, HELLO_TIMEOUT_MS, MAX_LABEL_CHARS, PING_INTERVAL_MS, SILENCE_TIMEOUT_MS, sanitize_label,
     validate_sync_id,
@@ -29,7 +31,6 @@ use crate::{Config, Error as CoreError};
 
 pub const HOME_DB_FILENAME: &str = "sync-home.sqlite";
 pub const HOME_LOCAL_TOKEN_FILENAME: &str = "sync-home-local-token";
-pub const HOME_LOCAL_DEVICE_ID: &str = "__horizon_home_local__";
 
 #[derive(Clone)]
 pub struct HomePairingCode {
@@ -391,7 +392,7 @@ impl SyncHomeService {
     /// Returns [`SyncError`] if `device_id` names the internal home publisher or SQLite fails.
     pub fn revoke(&self, device_id: &str) -> Result<bool, SyncError> {
         let trimmed = device_id.trim();
-        if trimmed == HOME_LOCAL_DEVICE_ID {
+        if is_internal_home_publisher(trimmed) {
             return Err(SyncError::HomeConfig(
                 "cannot revoke internal home publisher device".into(),
             ));
