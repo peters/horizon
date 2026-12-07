@@ -364,3 +364,188 @@ fn browser_screenshot_pending_check_is_host_bound() {
     .unwrap();
     assert!(screenshot::take_result_at(root.path(), &request).unwrap().is_some());
 }
+
+#[test]
+fn create_accepts_ssh_and_identity_as_objects_or_json_strings() {
+    let as_objects: DevicePanelInput = serde_json::from_value(serde_json::json!({
+        "operation": "create",
+        "endpoint": "127.0.0.1:5900",
+        "ssh": { "host": "lab", "user": "deploy", "port": 2222 },
+        "identity": {
+            "machine_name": "lab-box",
+            "hostname": "lab-host",
+            "ip_addresses": ["192.0.2.1", "2001:db8::1"],
+            "tailscale_name": "lab.example.ts.net"
+        }
+    }))
+    .unwrap();
+
+    let as_strings: DevicePanelInput = serde_json::from_value(serde_json::json!({
+        "operation": "create",
+        "endpoint": "127.0.0.1:5900",
+        "ssh": r#"{"host":"lab","user":"deploy","port":2222}"#,
+        "identity": r#"{"machine_name":"lab-box","hostname":"lab-host","ip_addresses":["192.0.2.1","2001:db8::1"],"tailscale_name":"lab.example.ts.net"}"#
+    }))
+    .unwrap();
+
+    let Operation::Create {
+        endpoint: obj_ep,
+        identity: obj_id,
+        ssh: obj_ssh,
+    } = as_objects.into_operation()
+    else {
+        panic!("expected Create from object inputs");
+    };
+    let Operation::Create {
+        endpoint: str_ep,
+        identity: str_id,
+        ssh: str_ssh,
+    } = as_strings.into_operation()
+    else {
+        panic!("expected Create from JSON-string inputs");
+    };
+    assert_eq!(obj_ep, str_ep);
+    assert_eq!(obj_id, str_id);
+    assert_eq!(obj_ssh, str_ssh);
+
+    let explicit_null: DevicePanelInput = serde_json::from_value(serde_json::json!({
+        "operation": "create",
+        "endpoint": "127.0.0.1:5900",
+        "ssh": null,
+        "identity": null
+    }))
+    .unwrap();
+    assert!(matches!(
+        explicit_null.into_operation(),
+        Operation::Create {
+            ssh: None,
+            identity: None,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn create_refuses_invalid_ssh_and_identity_json_strings() {
+    for bad_string in ["not-json", "123", "true", "null", "[]", r#""{\"host\":\"lab\"}""#] {
+        assert!(
+            serde_json::from_value::<DevicePanelInput>(serde_json::json!({
+                "operation": "create",
+                "endpoint": "127.0.0.1:5900",
+                "ssh": bad_string
+            }))
+            .is_err(),
+            "ssh should reject {bad_string}"
+        );
+        assert!(
+            serde_json::from_value::<DevicePanelInput>(serde_json::json!({
+                "operation": "create",
+                "endpoint": "127.0.0.1:5900",
+                "identity": bad_string
+            }))
+            .is_err(),
+            "identity should reject {bad_string}"
+        );
+    }
+
+    assert!(
+        serde_json::from_value::<DevicePanelInput>(serde_json::json!({
+            "operation": "create",
+            "endpoint": "127.0.0.1:5900",
+            "ssh": r#"{"host":"lab","identity_file":"~/.ssh/id"}"#
+        }))
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<DevicePanelInput>(serde_json::json!({
+            "operation": "create",
+            "endpoint": "127.0.0.1:5900",
+            "identity": r#"{"hostname":"lab","unknown_key":"x"}"#
+        }))
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<DevicePanelInput>(serde_json::json!({
+            "operation": "create",
+            "endpoint": "127.0.0.1:5900",
+            "identity": r#"{"ip_addresses":["not-an-ip"]}"#
+        }))
+        .is_err()
+    );
+
+    let bad_label: DevicePanelInput = serde_json::from_value(serde_json::json!({
+        "operation": "create",
+        "endpoint": "127.0.0.1:5900",
+        "ssh": r#"{"host":"-oProxyCommand=id","user":"deploy"}"#
+    }))
+    .unwrap();
+    let Operation::Create {
+        ssh: Some(mut route), ..
+    } = bad_label.into_operation()
+    else {
+        panic!("expected Create with ssh route");
+    };
+    assert!(route.normalize().is_err());
+}
+
+#[test]
+fn published_device_panel_schema_has_flat_root_properties_and_typed_nested_objects() {
+    let schema = serde_json::to_value(schemars::schema_for!(DevicePanelInput)).unwrap();
+    assert_eq!(schema["type"], "object");
+    assert!(schema.get("$ref").is_none(), "root schema must not be a bare $ref");
+    assert_eq!(schema["required"], serde_json::json!(["operation"]));
+
+    let props = schema["properties"].as_object().expect("root properties object");
+    let op = props["operation"].as_object().expect("operation property");
+    assert_eq!(op["type"], "string");
+    let op_enum = op["enum"].as_array().expect("operation enum");
+    for expected in [
+        "create",
+        "list",
+        "inspect",
+        "screenshot",
+        "video",
+        "visibility",
+        "reveal",
+        "reconnect",
+        "close",
+    ] {
+        assert!(
+            op_enum.iter().any(|v| v.as_str() == Some(expected)),
+            "missing operation {expected}"
+        );
+    }
+
+    for expected_prop in [
+        "endpoint",
+        "identity",
+        "ssh",
+        "panel_id",
+        "copy_to_clipboard",
+        "action",
+        "visible",
+    ] {
+        assert!(
+            props.contains_key(expected_prop),
+            "missing root property {expected_prop}"
+        );
+    }
+
+    let defs = schema["$defs"].as_object().expect("$defs object");
+    for (prop_name, def_name) in [("ssh", "SshRoute"), ("identity", "DeviceIdentity")] {
+        let prop = props[prop_name].as_object().expect("nested object property");
+        let is_direct_object = prop.get("type").and_then(serde_json::Value::as_str) == Some("object");
+        let is_ref_to_object = prop.get("$ref").and_then(serde_json::Value::as_str).is_some_and(|r| {
+            r == format!("#/$defs/{def_name}")
+                && defs
+                    .get(def_name)
+                    .and_then(|d| d.get("type"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("object")
+        });
+        assert!(
+            is_direct_object || is_ref_to_object,
+            "property {prop_name} should be an object or $ref to an object, got: {prop:?}"
+        );
+    }
+}

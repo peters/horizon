@@ -5,8 +5,8 @@ use horizon_core::browser::{
     BackendKind, BrowserPanelState, BrowserShutdownSignal, BrowserStatus, available_sync_browser_engines,
 };
 use horizon_core::sync::{
-    SyncBoardAction, SyncBoardActionKind, SyncBrowserEngine, SyncCreatePanelAction, SyncInputOutcome, SyncPanelKind,
-    SyncSetBrowserEngineAction,
+    SyncBoardAction, SyncBoardActionKind, SyncBrowserEngine, SyncBrowserViewportControl, SyncCreatePanelAction,
+    SyncInputOutcome, SyncPanelKind, SyncSetBrowserEngineAction,
 };
 use horizon_core::{Panel, PanelContent, PanelId, PanelKind, SyncPlaceholderState};
 
@@ -323,4 +323,39 @@ fn home_catalog_publishes_browser_engine_and_available_list_and_republishes_on_s
         .expect("updated browser meta");
     assert_eq!(updated_meta.engine, SyncBrowserEngine::Firefox as i32);
     assert_eq!(updated_meta.available_engines, available_sync_browser_engines());
+}
+
+#[test]
+fn home_catalog_publishes_the_page_size_and_republishes_when_it_changes() {
+    let (_tmp, mut app) = test_app();
+    let ws = app.board.create_workspace("Web");
+    let (state, _hold_tx) = live_local_browser_panel();
+    let panel_local = add_test_browser_panel(&mut app, ws, state);
+    let store_frame = |app: &crate::app::HorizonApp, width: u32, height: u32| {
+        let panel = app.board.panels.iter().find(|p| p.local_id == panel_local);
+        let browser = panel.and_then(Panel::browser).expect("browser panel");
+        let _ = browser
+            .frame_slot
+            .store_rgb(width, height, vec![0; (width * height * 3) as usize]);
+    };
+    let published = |catalog: &horizon_core::sync::SyncNodeCatalog| {
+        let meta = catalog
+            .panels
+            .iter()
+            .find(|p| p.summary.panel_id == panel_local)
+            .and_then(|p| p.summary.browser_meta.as_ref())
+            .expect("browser meta");
+        (meta.viewport_width, meta.viewport_height, meta.viewport_control)
+    };
+    let resizable = SyncBrowserViewportControl::Resizable as i32;
+
+    store_frame(&app, 64, 48);
+    let catalog = app.next_sync_catalog().expect("initial catalog");
+    assert_eq!(published(&catalog), (64, 48, resizable));
+    assert!(app.next_sync_catalog().is_none(), "the same size is the same catalog");
+
+    // An away device resized the page: the next frame has the new size.
+    store_frame(&app, 40, 80);
+    let catalog = app.next_sync_catalog().expect("a new page size is a new catalog");
+    assert_eq!(published(&catalog), (40, 80, resizable));
 }

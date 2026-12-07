@@ -157,6 +157,27 @@ fn hash_sync_machines(machines: &[SyncMachineSummary], h: &mut DefaultHasher) {
     }
 }
 
+/// Hash the facts of a browser panel that its `BrowserPanelMeta` publishes.
+fn hash_browser_panel_meta(panel: &Panel, available_browser_engines: &[i32], h: &mut DefaultHasher) {
+    let Some(br) = panel.browser() else {
+        return;
+    };
+    (
+        br.display_url(),
+        br.title.as_str(),
+        br.loading,
+        horizon_core::browser::sync_browser_engine_from_backend(br.backend()) as i32,
+        available_browser_engines,
+        br.remote_host_target(),
+        br.remote_host_profile(),
+        // An away device compares the published page size with the size that
+        // it requested, so a new size is a new catalog.
+        br.sync_viewport_size(),
+        br.sync_viewport_control() as i32,
+    )
+        .hash(h);
+}
+
 impl HorizonApp {
     fn raw_sync_panel_owner_actor<'a>(&'a self, panel: &'a Panel) -> Option<&'a str> {
         match panel.kind {
@@ -266,18 +287,7 @@ impl HorizonApp {
                     .and_then(|facts| facts.model_in_use.as_ref())
                     .map(|m| (m.model.as_str(), m.effort.as_str()))
                     .hash(&mut h);
-                if let Some(br) = p.browser() {
-                    (
-                        br.display_url(),
-                        br.title.as_str(),
-                        br.loading,
-                        horizon_core::browser::sync_browser_engine_from_backend(br.backend()) as i32,
-                        available_browser_engines,
-                        br.remote_host_target(),
-                        br.remote_host_profile(),
-                    )
-                        .hash(&mut h);
-                }
+                hash_browser_panel_meta(p, available_browser_engines, &mut h);
                 self.hash_device_panel_meta(p, &mut h);
                 let owner = self.resolve_sync_owner_panel(p, &panel_by_id, &live_ws_ids);
                 owner.map(|(_, local_id)| local_id).hash(&mut h);

@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/browser/manifest/device.rs,crates/horizon-core/src/browser/manifest/device/**,crates/horizon-core/src/browser/manifest/live_host.rs,crates/horizon-core/src/device.rs,crates/horizon-core/src/device/**,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/device_widget/**,crates/horizon-ui/src/app/device_requests.rs,crates/horizon-ui/src/app/device_requests/**,crates/horizon-ui/src/app/device_request_pump.rs,crates/horizon-ui/src/app/device_presentation.rs,crates/horizon-ui/src/app/device_reveal_wait.rs,crates/horizon-ui/src/app/headless.rs,crates/horizon-ui/src/app/headless/**"
+applyTo: "crates/horizon-core/src/browser/manifest/device.rs,crates/horizon-core/src/browser/manifest/device/**,crates/horizon-core/src/browser/manifest/mcp_input.rs,crates/horizon-core/src/browser/manifest/live_host.rs,crates/horizon-core/src/device.rs,crates/horizon-core/src/device/**,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/device_widget/**,crates/horizon-ui/src/app/device_requests.rs,crates/horizon-ui/src/app/device_requests/**,crates/horizon-ui/src/app/device_request_pump.rs,crates/horizon-ui/src/app/device_presentation.rs,crates/horizon-ui/src/app/device_reveal_wait.rs,crates/horizon-ui/src/app/headless.rs,crates/horizon-ui/src/app/headless/**"
 ---
 
 # Native VNC Device panel
@@ -33,6 +33,17 @@ All three inputs are untrusted.
   pins `-o StrictHostKeyChecking=yes` before the machine's SSH configuration.
   No MCP operation accepts credentials, key paths or extra SSH options, and no
   operation trusts a host key or writes `known_hosts`.
+- **Nested arguments as objects or JSON strings, with one validation.** Some
+  MCP clients send the `ssh` and `identity` arguments of `create` as a JSON
+  string. `deserialize_option_object_or_json_string` in
+  `crates/horizon-core/src/browser/manifest/mcp_input.rs` accepts a JSON object,
+  or a string that decodes to a JSON object, and refuses all other values
+  (a scalar, an array, a string that is not JSON, a string in a string). The
+  decoded object goes through the same `serde` types as an object argument, so
+  `deny_unknown_fields`, the `SshRoute::normalize` label rules and the numeric
+  `ip_addresses` rule apply to the two forms equally. The string form adds no
+  field and no option. `flat_tagged_enum_schema` changes only the published
+  input schema; it does not change which input the server accepts.
 - **Untrusted host refusal.** When `ssh` refuses an unknown or changed host key,
   the viewer stays disconnected and reports `host_not_trusted` or
   `host_key_changed` with the probed fingerprint when the direct probe repeats

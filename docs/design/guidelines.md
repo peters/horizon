@@ -760,7 +760,8 @@ cannot do those for a page of another machine. The view menu button uses the
 secondary chrome look at 22 px height and radius 6, with an 11.5 `FG_SOFT`
 label that says the current state in words, for example `Chromium · Balanced`,
 and a small down triangle. Its menu is 300 px wide with 6 px padding and has
-one upper-case caption for each section (`BROWSER ENGINE`, `PICTURE QUALITY`),
+one upper-case caption for each section (`BROWSER ENGINE`, `PAGE SIZE`,
+`PICTURE QUALITY`),
 with a separator between the sections. Each section is a row of plain choice
 buttons that share the row width in equal parts with 6 px gaps (28 high,
 radius 8, 12 text, the choice chip fills and outlines, label `FG` for the

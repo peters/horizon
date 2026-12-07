@@ -182,7 +182,7 @@ The home reads `sync.allow_panel_file_fetch` at startup. It checks the setting a
 
 An away desktop uses the upload when the person drops a file on a mirrored terminal panel, or pastes an image into it (`SYNC-93`). A path of the away desktop names nothing on the home, so the away desktop never types one into a mirrored panel. A worker thread checks each file of the drop (a regular file, 20 MiB or less, an allowed type) before the first send. The subscriber thread then sends the files in order, one chunk for each reply, and the sync notice shows the progress. When the home saved all files, the away desktop types their paths on the home into the panel, with the quotes and the last space of a local drop. If a file fails, the away desktop types nothing and the notice gives the cause: the file, the access role, a home with panel files off, a home or hub without the capability, or a full home. One drop holds at most 8 files. A file that the home saved before a later file failed stays in the panel folder. A mirrored browser panel accepts no file drop, because its page runs on the home.
 
-An away desktop uses the fetch when the person opens a file path in a mirrored terminal panel with Ctrl+click or Cmd+click (`SYNC-94`). The path names a file on the home, so the away desktop does not give it to a program of its own. It sends the path that the panel shows to the home. The home applies its rules for a fetch: the setting, the **Full access** role, the full path in the output of that panel, an allowed type, 20 MiB or less, and a place in the home folder of the user or in the temporary folder that is not a hidden folder and not the upload folder. The subscriber thread receives the file and the sync notice shows the progress. A worker thread then keeps the file in a private folder of the away desktop and starts the program that the desktop uses for its type. The local name has only letters, digits, `-` and `_` from the name on the home, and the suffix of the type that the subscriber checked against the first bytes. The folder holds the 16 newest files and goes away when Horizon exits. If the fetch fails, the notice gives the cause. The home gives one answer for each refusal of a path, so the notice lists the rules of the home and cannot name the one that failed. A `file://` link opens nothing, because the home sends only a path that the panel shows as text. The mirror terminal does not record where the terminal of the home soft-wrapped a line. To read a path that the home wrapped, the away desktop continues a path after each row that has text in its last column, for at most 64 rows in each direction. If a program fills a row and starts different text on the next row, the path is too long and the home refuses it.
+An away desktop uses the fetch when the person opens a file path in a mirrored terminal panel with Ctrl+click or Cmd+click (`SYNC-94`). The path names a file on the home, so the away desktop does not give it to a program of its own. It sends the path that the panel shows to the home. The home applies its rules for a fetch: the setting, the **Full access** role, the full path in the output of that panel, an allowed type, 20 MiB or less, and a place in the home folder of the user or in the temporary folder that is not a hidden folder and not the upload folder. The click opens a preview window above the board, and the board under it gets no input. The subscriber thread receives the file and the window shows the progress. A worker thread then keeps the file in a private folder of the away desktop and decodes a picture for the window. The local name has only letters, digits, `-` and `_` from the name on the home, and the suffix of the type that the subscriber checked against the first bytes. The folder holds the 16 newest files and goes away when Horizon exits. The decode (`horizon_core::picture`) accepts a picture of at most 16384 pixels on a side, has a memory limit, and makes the result at most 4096 pixels on a side for the texture; an animated picture shows its first frame. The person can zoom and pan the picture. A PDF, and a picture that does not decode, show as a card without a picture: Horizon has no PDF renderer. The window has three actions, and each runs on a worker thread. **Save to Downloads** writes the file to the Downloads folder of the person (the folder that `user-dirs.dirs` records on Linux, or `Downloads` in the home folder) under the safe name and the checked suffix, with a number in brackets when a file has that name. **Open in the image viewer** or **Open in the PDF viewer** gives the private copy to the program that the desktop uses for its type. **Copy the home path** puts the path on the clipboard. Horizon starts no program for a home file until the person clicks a button of the window. If the fetch fails, the window gives the cause. The home gives one answer for each refusal of a path, so the window lists the rules of the home and cannot name the one that failed. A `file://` link opens nothing, because the home sends only a path that the panel shows as text. The mirror terminal does not record where the terminal of the home soft-wrapped a line. To read a path that the home wrapped, the away desktop continues a path after each row that has text in its last column, for at most 64 rows in each direction. If a program fills a row and starts different text on the next row, the path is too long and the home refuses it.
 
 ### 9. On-demand RAM-only VNC device mirroring with View only default
 
@@ -230,7 +230,7 @@ home's capabilities at dispatch time: when a connected home did not advertise
 instead of forwarding them, while `Unspecified` still reaches the home.
 
 The away desktop is one sender of `SetBrowserEngineAction` (`SYNC-92`). The
-toolbar of a mirrored browser panel has a view menu with two sections. The
+toolbar of a mirrored browser panel has a view menu with three sections. The
 **Browser engine** section reads `engine` and `available_engines` from the
 `BrowserPanelMeta` of the panel. These fields are the sign that the home
 supports the engine choice, because `Welcome` tells only what the hub supports.
@@ -243,6 +243,33 @@ home applies. The hub sends the highest request of all watchers to the home, so
 a second device with a higher preset raises the picture for both. The home
 sends a picture again at once only when a request grows; a lower quality starts
 with the next change of the page. The choice is not stored.
+
+The **Page size** section sets the size of the page on the home (`SYNC-96`).
+The page has one size for all devices, because the home has one browser
+session for the panel. The decision is that the device in use sets the size:
+a focus of the panel that the person gives with a click, a click in the page
+or a choice in the section claims it. A focus that a start or a reconnect
+restores is not a use of the device, so it claims nothing. The away desktop then sends the existing `BrowserViewportResize` action
+with the size of its panel content area in CSS pixels, or the fixed size of
+the **Phone** or **Desktop** choice. The protocol has no field that names the
+device that set a size. The away desktop does not need one: it knows the size
+that it requested and reads the size on the home from `viewport_width` and
+`viewport_height` of the `BrowserPanelMeta`. A size on the home that is not
+the requested size is a size from another device. The away desktop then
+releases its claim and waits for the next focus, click or choice, so two
+devices do not send resize requests in turn. A home with a window that draws
+the panel is such a device: its own panel sets the size again.
+
+Before `SYNC-96`, a home published the viewport only together with a different
+change of the catalog, so the published size was frequently an old size. The
+new field `BrowserPanelMeta.viewport_control` tells the away desktop what it
+can rely on. A home that sets it publishes a new catalog when the size of the
+page changes. `RESIZABLE` says that the home applies a resize. `FIXED` says
+that a resize changes nothing: the session has no viewport of its own, or
+`browser_resize` holds a size on the home. An older home and an older hub do
+not send the field. For them the away desktop does not show a size and does
+not wait for an answer: it sends one resize for each use of the panel and for
+each new panel size.
 
 ### 11. Model catalogs of the agents on a home
 

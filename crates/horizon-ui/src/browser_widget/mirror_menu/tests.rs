@@ -36,8 +36,8 @@ fn mirror(role: SyncDeviceRole) -> BrowserPanelState {
     BrowserPanelState::synced_mirror("mirror-1", Some(&meta), role).0
 }
 
-fn screen() -> egui::Rect {
-    egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(720.0, 420.0))
+pub(in crate::browser_widget) fn screen() -> egui::Rect {
+    egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(720.0, 640.0))
 }
 
 /// The centre of the first painted text that is exactly `text`.
@@ -48,7 +48,7 @@ fn text_center(output: &egui::FullOutput, text: &str) -> Option<Pos2> {
     })
 }
 
-fn painted_texts(output: &egui::FullOutput) -> Vec<String> {
+pub(in crate::browser_widget) fn painted_texts(output: &egui::FullOutput) -> Vec<String> {
     output
         .shapes
         .iter()
@@ -61,7 +61,7 @@ fn painted_texts(output: &egui::FullOutput) -> Vec<String> {
 
 /// Draw `rows` over several passes and click the choice with the label `target`.
 /// Returns whether a pass reported a click.
-fn click_choice(target: &str, mut rows: impl FnMut(&mut egui::Ui) -> bool) -> bool {
+pub(in crate::browser_widget) fn click_choice(target: &str, mut rows: impl FnMut(&mut egui::Ui) -> bool) -> bool {
     let ctx = egui::Context::default();
     let mut position = None;
     let mut clicked = false;
@@ -351,14 +351,14 @@ fn a_mirrored_panel_shows_the_view_menu_in_place_of_record_and_zoom() {
         "Forward",
         "Reload",
         "Copy screenshot",
-        "Browser engine and picture quality",
+        "Browser engine, page size and picture quality",
     ] {
         assert!(names.contains(&expected), "missing {expected} in {names:?}");
     }
     assert!(!names.contains(&"Record"), "a mirror cannot record: {names:?}");
     let menu = labels
         .iter()
-        .find(|(label, _)| label == "Browser engine and picture quality")
+        .find(|(label, _)| label == "Browser engine, page size and picture quality")
         .expect("the view menu button");
     assert!(!menu.1, "the view menu is enabled on a mirror");
 }
@@ -370,11 +370,14 @@ fn a_local_panel_keeps_record_and_has_no_view_menu() {
     let labels = toolbar_labels(&mut browser, &mut state);
     let names: Vec<&str> = labels.iter().map(|(label, _)| label.as_str()).collect();
     assert!(names.contains(&"Record") && names.contains(&"Reload"), "{names:?}");
-    assert!(!names.contains(&"Browser engine and picture quality"), "{names:?}");
+    assert!(
+        !names.contains(&"Browser engine, page size and picture quality"),
+        "{names:?}"
+    );
 }
 
 #[test]
-fn the_open_menu_shows_both_sections_with_their_hints() {
+fn the_open_menu_shows_its_sections_with_their_hints() {
     let panel_id = horizon_core::PanelId(1);
     let browser = mirror(SyncDeviceRole::Full);
     let mut view = MirrorViewState::default();
@@ -401,6 +404,7 @@ fn the_open_menu_shows_both_sections_with_their_hints() {
         "Chromium",
         "Firefox",
         super::ENGINE_SWITCH_HINT,
+        "PAGE SIZE",
         "PICTURE QUALITY",
         "Data saver",
         "Balanced",

@@ -95,7 +95,8 @@ input.
   `MAX_BROWSER_VIEWPORT_HEIGHT` (`1_200`), maps unknown `engine` values to
   `BrowserEngine::Unspecified`, bounds `available_engines` to
   `MAX_BROWSER_AVAILABLE_ENGINES` (`4`) entries (deduplicated, dropping
-  `Unspecified` and unknown values), and validates optional
+  `Unspecified` and unknown values), maps unknown `viewport_control` values to
+  `BrowserViewportControl::Unspecified`, and validates optional
   `BrowserHostRef` hints (`ssh_target` non-empty, `<= 255` bytes, no leading
   `-`, whitespace, or control characters; `profile` empty or `1..=40` lowercase
   alphanumeric or `-`; `page_id` as a sync ID). `BrowserHostRef` is a

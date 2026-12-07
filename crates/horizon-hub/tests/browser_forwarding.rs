@@ -199,6 +199,7 @@ fn browser_publish(node_id: &str, panel_id: &str, url: &str) -> NodePublish {
                 browser_host_ref: None,
                 engine: 0,
                 available_engines: Vec::new(),
+                viewport_control: 0,
             }),
             ..Default::default()
         }],

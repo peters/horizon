@@ -121,6 +121,7 @@ pub fn show(
     if let Some(note) = browser.kept_host_note() {
         ui.label(RichText::new(note).size(10.5).color(theme::FG_SOFT()));
     }
+    clicked |= super::mirror_page_size::takeover_line(ui, &mut state.mirror.page, interactive);
 
     if upload_note_applies(
         matches!(browser.status, horizon_core::browser::BrowserStatus::Ready),

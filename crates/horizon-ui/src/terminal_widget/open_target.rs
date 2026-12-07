@@ -3,18 +3,19 @@
 //! A mirrored panel shows a terminal of the home, so a file that it names is on the home. The click on such a file
 //! goes to the application, which gets the file from the home. Each other target opens on this computer.
 
-use egui::Context;
+use egui::{Context, ViewportId};
 use horizon_core::{Panel, PanelId, Terminal};
 
 const FILE_SCHEME: &str = "file:";
 
 /// A click on a target that names a file of the home, kept until the application takes it.
 #[derive(Clone)]
-struct HomeFileClick(PanelId, String);
+struct HomeFileClick(PanelId, String, ViewportId);
 
 pub(super) fn open_terminal_target(ctx: &Context, panel: &Panel, target: &str) {
     if panel.terminal().is_some_and(Terminal::is_synced_mirror) && names_file(target) {
-        ctx.data_mut(|data| data.insert_temp(click_id(), Some(HomeFileClick(panel.id, target.to_owned()))));
+        let click = HomeFileClick(panel.id, target.to_owned(), ctx.viewport_id());
+        ctx.data_mut(|data| data.insert_temp(click_id(), Some(click)));
         ctx.request_repaint();
         return;
     }
@@ -23,11 +24,11 @@ pub(super) fn open_terminal_target(ctx: &Context, panel: &Panel, target: &str) {
     }
 }
 
-/// The panel and the target of the last click on a file of the home.
-pub(crate) fn take_home_file_click(ctx: &Context) -> Option<(PanelId, String)> {
+/// The panel, the target and the window of the last click on a file of the home.
+pub(crate) fn take_home_file_click(ctx: &Context) -> Option<(PanelId, String, ViewportId)> {
     ctx.data_mut(|data| data.remove_temp::<Option<HomeFileClick>>(click_id()))
         .flatten()
-        .map(|HomeFileClick(panel, target)| (panel, target))
+        .map(|HomeFileClick(panel, target, viewport)| (panel, target, viewport))
 }
 
 /// Whether the target is a URL with the `file` scheme and not a path. A scheme has no fixed case, and the opener
@@ -40,7 +41,8 @@ pub(crate) fn is_file_url(target: &str) -> bool {
 
 #[cfg(test)]
 pub(crate) fn put_home_file_click_for_test(ctx: &Context, panel: PanelId, target: &str) {
-    ctx.data_mut(|data| data.insert_temp(click_id(), Some(HomeFileClick(panel, target.to_owned()))));
+    let click = HomeFileClick(panel, target.to_owned(), ViewportId::ROOT);
+    ctx.data_mut(|data| data.insert_temp(click_id(), Some(click)));
 }
 
 fn names_file(target: &str) -> bool {
@@ -84,7 +86,10 @@ mod tests {
         let ctx = Context::default();
         assert!(take_home_file_click(&ctx).is_none());
         put_home_file_click_for_test(&ctx, PanelId(7), "~/a.png");
-        assert_eq!(take_home_file_click(&ctx), Some((PanelId(7), "~/a.png".to_owned())));
+        assert_eq!(
+            take_home_file_click(&ctx),
+            Some((PanelId(7), "~/a.png".to_owned(), ViewportId::ROOT))
+        );
         assert!(take_home_file_click(&ctx).is_none());
     }
 }

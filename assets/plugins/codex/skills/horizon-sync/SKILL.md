@@ -250,7 +250,18 @@ Notes:
   clicks one to reopen the page in that browser on the home. A home that is
   older than the engine choice, a page of a browser host and a **View &
   approve** device get a note in place of the choice. A refusal shows the
-  reason of the home in the menu. **Picture quality** (**Data saver**,
+  reason of the home in the menu. **Page size** sets the size of the page on
+  the home, which is one size for all devices: the device in use sets it.
+  With **Fit this panel** (the default), a **Full access** device asks the home
+  for the size of its panel when the person gives the panel focus or clicks in
+  the page; **Phone** (390 by 844) and **Desktop** (1280 by 800) ask for a
+  fixed size. When another device sets a different size, this device does not
+  take it back: the menu names that size, and a line below the toolbar has a
+  **Fit this panel** button. A **View & approve** device, a device session with
+  a fixed size and a size that an agent set with `browser_resize` on the home
+  get a note in place of the choice. A home that is older than the page size
+  section still takes the size, but the menu cannot show the size of the page:
+  update Horizon on the home. **Picture quality** (**Data saver**,
   **Balanced**, **Sharp**) sets the frame rate and the JPEG quality that this
   device requests for that panel; it is not stored, and a lower quality starts
   when the page changes next.
@@ -702,7 +713,7 @@ An away device with Full access and the `panel-file-transfer-v1` capability can 
 
 On an away desktop, drop an image or a PDF on a mirrored terminal or agent panel, or paste an image into it. Horizon sends the file to the home and types the saved path on the home into the panel. It never types the path of the away desktop. One drop holds at most 8 files. If a file is not an image or a PDF, is larger than 20 MiB, or the home has panel files off, Horizon types nothing and shows the cause in a notice. A mirrored browser panel accepts no file drop.
 
-On an away desktop, hold Ctrl (Cmd on macOS) and click a file path in a mirrored terminal or agent panel to open the file. Horizon gets the file from the home and opens it with the program of the away desktop for that type. The home sends a file only when panel files are on, the device has Full access, the panel shows the full path (absolute or with `~/`), the file is a PNG, JPEG, GIF, WebP or PDF of up to 20 MiB, and the file is in the home folder of the user or in the temporary folder. The home refuses a file in a hidden folder, for example `~/.config`, and a file in the upload folder `~/.horizon-panel-files`. A notice shows the progress, or the cause when the home sends no file.
+On an away desktop, hold Ctrl (Cmd on macOS) and click a file path in a mirrored terminal or agent panel to open a preview of the file. Horizon gets the file from the home and shows a picture in a window; for a PDF the window shows a card without a preview. The buttons of the window save a copy to the Downloads folder, open the file with the program of the away desktop for that type, and copy the home path. The home sends a file only when panel files are on, the device has Full access, the panel shows the full path (absolute or with `~/`), the file is a PNG, JPEG, GIF, WebP or PDF of up to 20 MiB, and the file is in the home folder of the user or in the temporary folder. The home refuses a file in a hidden folder, for example `~/.config`, and a file in the upload folder `~/.horizon-panel-files`. The window shows the progress, or the cause when the home sends no file.
 
 ## Agent models
 
