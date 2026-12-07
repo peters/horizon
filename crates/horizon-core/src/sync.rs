@@ -65,7 +65,11 @@ pub use self::home::{
     TailscaleRecoveryOutcome, discover_home_tailnet, extract_tailscale_auth_url, parse_home_tailnet_status,
     resolve_home_listen_addrs, run_tailscale_recovery, sanitize_tailscale_auth_url,
 };
-pub use self::latency::{HUB_LATENCY_WINDOW, HubLatencyEvent, HubLatencyHistory, HubLatencySample};
+pub use self::latency::{
+    BROWSER_FPS_WINDOW, BrowserPanelFps, HUB_LATENCY_WINDOW, HubLatencyEvent, HubLatencyHistory, HubLatencySample,
+    INPUT_LATENCY_WINDOW, InputLatencySnapshot, LATENCY_LOG_INTERVAL, LatencyPercentiles, MAX_INPUT_LATENCY_SAMPLES,
+    MAX_PENDING_INPUTS_PER_PANEL,
+};
 pub use self::mirror_page_size::{
     DESKTOP_PAGE_SIZE, HomePageControl, HomePageSize, MirrorPageSize, MirrorPageSizeState, MirrorPageSizeStatus,
     PHONE_PAGE_SIZE, PageSize, PageSizeInputs, PageSizeStep, fit_page_size, page_fits_panel,

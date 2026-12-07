@@ -1,10 +1,20 @@
-//! Round-trip observations from the subscriber's existing hub heartbeat.
+//! Round-trip observations from the subscriber's existing hub heartbeat
+//! and away-device input latency metrics.
+
+mod input;
 
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::Pong;
+
+pub(crate) use self::input::InputLatencyTracker;
+pub use self::input::{
+    BROWSER_FPS_WINDOW, BrowserPanelFps, INPUT_LATENCY_WINDOW, InputLatencySnapshot, LATENCY_LOG_INTERVAL,
+    LatencyPercentiles, MAX_INPUT_LATENCY_SAMPLES, MAX_PENDING_INPUTS_PER_PANEL, is_tracked_browser_action,
+    log_latency_snapshot,
+};
 
 pub const HUB_LATENCY_WINDOW: Duration = Duration::from_mins(15);
 const MAX_SAMPLES: usize = 256;
