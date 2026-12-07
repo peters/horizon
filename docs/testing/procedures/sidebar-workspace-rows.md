@@ -177,7 +177,8 @@ chevron in flat and **Accordion Sidebar** modes.
 2. Examine the workspaces in `NEEDS YOU` and the time groups.
 
    Result: `NEEDS YOU` puts the longest wait first. Each time group puts the
-   newest activity first. Each workspace row with activity shows a short
+   newest activity first. Rows that show `<1m` keep the manual board order.
+   Each workspace row with activity shows a short
    relative time (for example `<1m`, `3m`, `2h`, or `5d`) at the right edge of
    its first line.
 
@@ -209,6 +210,35 @@ chevron in flat and **Accordion Sidebar** modes.
    Result: The control changes back to `By last activity` and restores the
    grouped activity order.
 
+### 6.9 Stable rows during terminal output
+
+1. In `Manual` order, put a workspace named `Alpha` above a workspace named
+   `Beta`. Open a shell panel in each workspace. Select `By last activity`.
+2. Start this counter in each shell.
+
+   ```sh
+   i=0
+   while sleep 0.25
+   do
+       i=$((i + 1))
+       echo "$i"
+   done
+   ```
+
+3. Expand `Alpha`. Observe the sidebar for two seconds while both counters advance.
+
+   Result: Both rows show `<1m`. `Alpha` stays above `Beta`. Its panel row stays in place.
+
+4. Press Ctrl+C in `Alpha`. Keep the counter in `Beta` active until `Alpha` shows `1m`.
+
+   Result: `Beta` moves above `Alpha`.
+
+5. Start the counter again in `Alpha`.
+
+   Result: `Alpha` shows `<1m` and returns above `Beta`. Both rows stay in place as output continues.
+
+6. Press Ctrl+C in each shell to stop the counters.
+
 ## 7. Pass criteria
 
 - 6.1 keeps the sidebar fixed at 210 px with `WORKSPACES`, count, `+`, and
@@ -229,6 +259,8 @@ chevron in flat and **Accordion Sidebar** modes.
   (8 days or more inactive) until clicked, shows short relative times, toggles
   to `Manual` drag order and back, and persists the sort choice in
   `settings.sqlite`.
+- 6.9 keeps active rows in board order while both shells write output. An
+  active row appears above a row whose last output is one minute old.
 
 ## 8. Cleanup
 

@@ -2,7 +2,8 @@
 //!
 //! Workspaces with an agent in `NeedsYou` come first (oldest wait first),
 //! followed by time groups (`Active now`, `Earlier today`, `This week`, `Older`)
-//! ordered newest activity first. Workspaces inactive for 8 days or more belong
+//! ordered newest activity first. Rows showing `<1m` keep board order.
+//! Workspaces inactive for 8 days or more belong
 //! to `Older`, which starts folded in the sidebar.
 
 use std::cmp::Reverse;
@@ -80,6 +81,19 @@ pub struct WorkspaceActivityInput {
     pub last_activity_millis: i64,
 }
 
+impl WorkspaceActivityInput {
+    fn activity_sort_key(&self, now_millis: i64) -> (Reverse<i64>, usize) {
+        let timestamp = self.last_activity_millis;
+        // All rows marked `<1m` share the newest rank while their terminals write.
+        let rank = if timestamp > 0 && now_millis.saturating_sub(timestamp) < MINUTE_MILLIS {
+            i64::MAX
+        } else {
+            timestamp
+        };
+        (Reverse(rank), self.board_index)
+    }
+}
+
 /// One non-empty group of ordered workspaces in the `By last activity` view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceActivityBucket {
@@ -133,16 +147,10 @@ pub fn group_workspaces_by_activity(
                     .oldest_needs_you_since_millis
                     .filter(|&ms| ms > 0)
                     .unwrap_or(i64::MAX);
-                (wait_since, Reverse(item.last_activity_millis), item.board_index)
+                (wait_since, item.activity_sort_key(now_millis))
             });
         } else {
-            items.sort_by_key(|item| {
-                (
-                    item.last_activity_millis <= 0,
-                    Reverse(item.last_activity_millis),
-                    item.board_index,
-                )
-            });
+            items.sort_by_key(|item| item.activity_sort_key(now_millis));
         }
         buckets.push(WorkspaceActivityBucket {
             group,
@@ -322,6 +330,37 @@ mod tests {
                 (WorkspaceActivityGroup::ThisWeek, vec![2]),
                 (WorkspaceActivityGroup::Older, vec![8, 1]),
             ]
+        );
+    }
+
+    #[test]
+    fn alternating_output_keeps_fresh_rows_in_board_order_across_a_clock_minute() {
+        for needs_you_count in [0, 1] {
+            let mut rows = [input(3, 2, NOW - 3), input(1, 0, NOW - 2), input(2, 1, NOW - 1)];
+            for row in &mut rows {
+                row.needs_you_count = needs_you_count;
+                row.oldest_needs_you_since_millis = (needs_you_count > 0).then_some(NOW - HOUR);
+            }
+            for (index, time) in [(0, NOW - 1), (2, NOW), (1, NOW + 250), (2, NOW + 500)] {
+                rows[index].last_activity_millis = time;
+                let groups = group_workspaces_by_activity(&rows, time);
+                assert_eq!(groups[0].workspaces, [WorkspaceId(1), WorkspaceId(2), WorkspaceId(3)]);
+            }
+        }
+    }
+
+    #[test]
+    fn fresh_rows_sort_ahead_of_rows_at_the_one_minute_boundary() {
+        let rows = [
+            input(1, 0, NOW - MINUTE_MILLIS - 1),
+            input(2, 1, NOW - MINUTE_MILLIS),
+            input(3, 2, NOW - MINUTE_MILLIS + 1),
+            input(4, 3, NOW),
+        ];
+        let groups = group_workspaces_by_activity(&rows, NOW);
+        assert_eq!(
+            groups[0].workspaces,
+            [WorkspaceId(3), WorkspaceId(4), WorkspaceId(2), WorkspaceId(1)]
         );
     }
 
