@@ -1,0 +1,59 @@
+#![forbid(unsafe_code)]
+
+//! Userspace TCP link simulator and canonical network impairment profiles.
+//!
+//! This crate provides:
+//! - One profile table (`clean`, `long-haul`, `satellite`, `lossy-mobile`, `blackout`)
+//!   shared between tests, the `horizon-netsim` CLI, and `tc netem` shell scripts.
+//! - A deterministic per-direction shaper that models one-way delay, jitter without
+//!   reordering, RTO-like retransmission stalls for packet loss, token-bucket rate
+//!   limits, and periodic radio-style gaps.
+//! - A userspace TCP proxy ([`LinkProxy`]) that requires no root privileges and binds
+//!   to loopback by default.
+
+pub mod model;
+pub mod profile;
+pub mod proxy;
+
+use std::io;
+
+use thiserror::Error;
+
+pub use model::{ChunkDecision, Clock, DirectionShaper, ScheduleOutcome, SeededRng, SystemClock, TokenBucket};
+pub use profile::{Direction, GapSchedule, NetworkProfile, ProfileName, format_profile_table};
+pub use proxy::{DEFAULT_LISTEN_ADDR, DEFAULT_SEED, LinkProxy, LinkStats, ProxyConfig};
+
+/// Typed errors returned by `horizon-netsim` operations.
+#[derive(Debug, Error)]
+pub enum NetSimError {
+    /// The caller asked for a profile name that is not in the profile table.
+    #[error("unknown network profile '{0}' (expected one of: clean, long-haul, satellite, lossy-mobile, blackout)")]
+    UnknownProfile(String),
+    /// The caller passed an invalid direction name.
+    #[error("unknown direction '{0}' (expected 'up' or 'down')")]
+    UnknownDirection(String),
+    /// The proxy could not bind its local listener socket.
+    #[error("failed to bind listener on {addr}: {source}")]
+    BindListener {
+        /// Requested bind address.
+        addr: String,
+        /// Underlying OS I/O error.
+        #[source]
+        source: io::Error,
+    },
+    /// The proxy could not query its bound local address.
+    #[error("failed to read local listener address: {0}")]
+    LocalAddr(#[source] io::Error),
+    /// The target host:port could not be resolved to any socket address.
+    #[error("failed to resolve target '{target}': {source}")]
+    ResolveTarget {
+        /// Requested target address.
+        target: String,
+        /// Underlying OS I/O error.
+        #[source]
+        source: io::Error,
+    },
+    /// A required CLI option was missing or invalid.
+    #[error("{0}")]
+    InvalidArgument(String),
+}

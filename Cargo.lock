@@ -2129,6 +2129,7 @@ dependencies = [
  "git2",
  "horizon-browser-routines",
  "horizon-hub",
+ "horizon-netsim",
  "horizon-pty-tap",
  "horizon-sync-protocol",
  "horizon-terminal",
@@ -2179,6 +2180,14 @@ dependencies = [
  "tungstenite",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "horizon-netsim"
+version = "0.2.7"
+dependencies = [
+ "signal-hook",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

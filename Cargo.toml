@@ -5,6 +5,7 @@ members = [
     "crates/horizon-conversation",
     "crates/horizon-core",
     "crates/horizon-hub",
+    "crates/horizon-netsim",
     "crates/horizon-pty-tap",
     "crates/horizon-sync-protocol",
     "crates/horizon-terminal",
@@ -44,6 +45,7 @@ polling = "3.11.0"
 signal-hook = "0.4.4"
 horizon-sync-protocol = { path = "crates/horizon-sync-protocol" }
 horizon-hub = { path = "crates/horizon-hub" }
+horizon-netsim = { path = "crates/horizon-netsim" }
 prost = "0.14.6"
 prost-build = "0.14.6"
 protox = "0.10.0"
