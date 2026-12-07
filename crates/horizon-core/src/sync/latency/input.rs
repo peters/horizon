@@ -524,7 +524,7 @@ mod tests {
         let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(160));
         // Extra mirror change with no pending input is ignored.
         let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(200));
-        // Delivery for seq 2 arrives after echo — still recorded in typing_delivery.
+        // Delivery for seq 2 arrives after echo and is still recorded in typing_delivery.
         let _ = tracker.record_input_status(2, InputOutcome::Delivered as i32, t0 + ms(180));
         // Mirror change for p2 matches seq 3 (queued at t0 + 30ms -> 70ms).
         let _ = tracker.record_terminal_mirror_change(&key("p2"), t0 + ms(100));
