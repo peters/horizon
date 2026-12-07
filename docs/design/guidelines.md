@@ -773,7 +773,7 @@ button on every browser panel, because the bundled fonts have no reload glyph.
 
 ### Segmented control / tabs
 
-The settings tab bar and the sidebar view switch (`Workspaces` | `Threads`) use
+The sidebar view switch (`Workspaces` | `Threads`) uses
 the segmented pattern: a row with 4 px gaps of buttons at radius 8, 12 text
 (28 high at the top of the sidebar). Selected: fill
 `blend(PANEL_BG_ALT, ACCENT, 0.20)`, 1 px outline
