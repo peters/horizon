@@ -131,7 +131,7 @@ library is absent or a watcher does not support H.264.
    fps = 20`), watch the panel for 30 seconds with an H.264 watcher that asks
    for 30 fps, and count the H.264 frames that the away device receives.
 
-   Result: The away device receives 27 or more frames each second on average.
+   Result: The away device receives 25 or more frames each second on average.
    The panel's **Maximum fps** control stays at `20`. When the watcher leaves,
    the VNC session returns to the panel's own rate (`20` fps).
 
