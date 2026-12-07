@@ -183,6 +183,24 @@ impl CardScope {
                 content(ui);
             });
     }
+
+    /// Render a compact body block (9 pt vertical padding) inside the card with a divider.
+    pub(super) fn compact_row(&mut self, ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+        self.divider_if_needed(ui);
+        Frame::NONE
+            .inner_margin(Margin::symmetric(self.pad_x, 9))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                content(ui);
+            });
+    }
+
+    /// Render a wrapped secondary note row inside the card with standard padding and divider.
+    pub(super) fn note_row(&mut self, ui: &mut Ui, text: &str) {
+        self.body_row(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(theme::FG_SOFT())).wrap());
+        });
+    }
 }
 
 fn render_row_copy(ui: &mut Ui, name: &str, description: &str, extra_note: Option<&str>) {
@@ -357,16 +375,25 @@ pub(super) fn segmented_choice<T: Copy + PartialEq>(
     changed
 }
 
-/// Small pill tag (e.g., Valid / Invalid in card headings).
+/// Small pill tag (e.g., Valid / Invalid / Not editable in card headings).
+/// Allocates an exact rect so it aligns cleanly in both left-to-right and right-to-left layouts.
 pub(super) fn status_tag(ui: &mut Ui, label: &str, color: Color32) {
-    Frame::NONE
-        .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
-        .corner_radius(CornerRadius::same(255))
-        .inner_margin(Margin::symmetric(8, 2))
-        .show(ui, |ui| {
-            ui.label(RichText::new(label).size(11.0).color(color).strong());
-        });
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), FontId::proportional(11.0), color);
+    let pad = Vec2::new(8.0, 2.0);
+    let size = galley.size() + pad * 2.0;
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    if ui.is_rect_visible(rect) {
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(255),
+            Color32::TRANSPARENT,
+            Stroke::new(1.0, theme::BORDER_SUBTLE()),
+            StrokeKind::Inside,
+        );
+        ui.painter().galley(rect.min + pad, galley, color);
+    }
 }
 
 /// 32 x 32 close button with a painted 14 x 14 X mark.
@@ -425,6 +452,133 @@ pub(super) fn close_button(ui: &mut Ui) -> Response {
 /// Render a styled search well (32 pt high, `BG` fill, radius 8) with a hint label.
 pub(super) fn search_field(ui: &mut Ui, query: &mut String, id: egui::Id) -> Response {
     let width = ui.available_width().max(1.0);
+    text_well_inner(
+        ui,
+        id,
+        query,
+        TextWellOptions {
+            hint: "Search settings",
+            width,
+            monospace: false,
+            invalid: false,
+            char_limit: None,
+        },
+        theme::FG_SOFT(),
+    )
+}
+
+/// Secondary action button matching the settings design (32 pt high, `PANEL_BG_ALT`, radius 8).
+pub(super) fn secondary_button(ui: &mut Ui, label: &str) -> Response {
+    let button = egui::Button::new(RichText::new(label).size(13.0).color(theme::FG()))
+        .fill(theme::PANEL_BG_ALT())
+        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
+        .corner_radius(CornerRadius::same(8))
+        .min_size(Vec2::new(0.0, 32.0));
+    ui.add(button).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Primary action button (32 pt high, solid `ACCENT` fill with `BG` label, radius 8).
+pub(super) fn primary_button(ui: &mut Ui, label: &str, enabled: bool) -> Response {
+    let button = egui::Button::new(RichText::new(label).size(13.0).color(theme::BG()).strong())
+        .fill(theme::ACCENT())
+        .stroke(Stroke::new(1.0, theme::ACCENT()))
+        .corner_radius(CornerRadius::same(8))
+        .min_size(Vec2::new(0.0, 32.0));
+    let response = ui.add_enabled(enabled, button);
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+/// Destructive text button (32 pt high, `PANEL_BG_ALT` fill, `PALETTE_RED` text, radius 8).
+pub(super) fn danger_button(ui: &mut Ui, label: &str) -> Response {
+    let button = egui::Button::new(RichText::new(label).size(13.0).color(theme::PALETTE_RED()))
+        .fill(theme::PANEL_BG_ALT())
+        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
+        .corner_radius(CornerRadius::same(8))
+        .min_size(Vec2::new(0.0, 32.0));
+    ui.add(button).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Monospace 12 pt editable key-binding chip (`BG` fill, 1 px `BORDER_SUBTLE`, radius 7, hover/focus `ACCENT`).
+pub(super) fn key_chip_input(ui: &mut Ui, id: egui::Id, value: &mut String, is_valid: bool, width: f32) -> Response {
+    let width = width.max(60.0);
+    let (rect, well) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::CLICK);
+    let _ = well.clone().on_hover_cursor(egui::CursorIcon::Text);
+    let focused = ui.memory(|memory| memory.has_focus(id));
+    let hovered = ui
+        .input(|input| input.pointer.hover_pos())
+        .is_some_and(|pos| rect.contains(pos));
+
+    let stroke_color = if !is_valid {
+        theme::PALETTE_RED()
+    } else if focused || hovered {
+        theme::ACCENT()
+    } else {
+        theme::BORDER_SUBTLE()
+    };
+    let text_color = if is_valid { theme::FG() } else { theme::PALETTE_RED() };
+
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(7),
+        theme::BG(),
+        Stroke::new(1.0, stroke_color),
+        StrokeKind::Inside,
+    );
+
+    let text_rect = Rect::from_min_max(
+        Pos2::new(rect.min.x + 10.0, rect.min.y + 2.0),
+        Pos2::new(rect.max.x - 10.0, rect.max.y - 2.0),
+    );
+    let mut editor = ui.new_child(
+        UiBuilder::new()
+            .max_rect(text_rect)
+            .layout(Layout::left_to_right(Align::Center))
+            .id_salt(id.with("editor")),
+    );
+    let response = editor.add(
+        egui::TextEdit::singleline(value)
+            .id(id)
+            .frame(Frame::NONE)
+            .desired_width(text_rect.width())
+            .min_size(text_rect.size())
+            .font(FontId::monospace(12.0))
+            .text_color(text_color)
+            .align(egui::Align2::CENTER_CENTER)
+            .margin(Margin::ZERO),
+    );
+    if well.clicked() {
+        response.request_focus();
+    }
+    response
+}
+
+/// Options for [`text_well`].
+#[derive(Clone, Copy)]
+pub(super) struct TextWellOptions<'a> {
+    pub(super) hint: &'a str,
+    pub(super) width: f32,
+    pub(super) monospace: bool,
+    pub(super) invalid: bool,
+    pub(super) char_limit: Option<usize>,
+}
+
+/// Styled 32 pt single-line input well (`BG` fill, 1 px border, radius 8).
+pub(super) fn text_well(ui: &mut Ui, id: egui::Id, value: &mut String, options: TextWellOptions<'_>) -> Response {
+    text_well_inner(ui, id, value, options, theme::FG_DIM())
+}
+
+fn text_well_inner(
+    ui: &mut Ui,
+    id: egui::Id,
+    value: &mut String,
+    options: TextWellOptions<'_>,
+    hint_color: Color32,
+) -> Response {
+    let width = options.width.max(60.0);
     let (rect, well) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::CLICK);
     let _ = well.clone().on_hover_cursor(egui::CursorIcon::Text);
     let focused = ui.memory(|memory| memory.has_focus(id));
@@ -432,12 +586,19 @@ pub(super) fn search_field(ui: &mut Ui, query: &mut String, id: egui::Id) -> Res
         .input(|input| input.pointer.hover_pos())
         .is_some_and(|pos| rect.contains(pos));
 
-    let stroke_color = if focused {
+    let stroke_color = if options.invalid {
+        theme::PALETTE_RED()
+    } else if focused {
         theme::alpha(theme::ACCENT(), 200)
     } else if hovered {
         theme::BORDER_STRONG()
     } else {
         theme::BORDER_SUBTLE()
+    };
+    let text_color = if options.invalid {
+        theme::PALETTE_RED()
+    } else {
+        theme::FG()
     };
     ui.painter().rect(
         rect,
@@ -457,19 +618,26 @@ pub(super) fn search_field(ui: &mut Ui, query: &mut String, id: egui::Id) -> Res
             .layout(Layout::left_to_right(Align::Center))
             .id_salt(id.with("editor")),
     );
-    editor.visuals_mut().weak_text_color = Some(theme::FG_SOFT());
-    let response = editor.add(
-        egui::TextEdit::singleline(query)
-            .id(id)
-            .frame(Frame::NONE)
-            .desired_width(text_rect.width())
-            .min_size(text_rect.size())
-            .font(FontId::proportional(13.0))
-            .text_color(theme::FG())
-            .align(egui::Align2::LEFT_CENTER)
-            .margin(Margin::ZERO)
-            .hint_text(RichText::new("Search settings").size(13.0)),
-    );
+    editor.visuals_mut().weak_text_color = Some(hint_color);
+    let font = if options.monospace {
+        FontId::monospace(12.0)
+    } else {
+        FontId::proportional(13.0)
+    };
+    let mut edit = egui::TextEdit::singleline(value)
+        .id(id)
+        .frame(Frame::NONE)
+        .desired_width(text_rect.width())
+        .min_size(text_rect.size())
+        .font(font)
+        .text_color(text_color)
+        .align(egui::Align2::LEFT_CENTER)
+        .margin(Margin::ZERO)
+        .hint_text(RichText::new(options.hint).size(if options.monospace { 12.0 } else { 13.0 }));
+    if let Some(limit) = options.char_limit {
+        edit = edit.char_limit(limit);
+    }
+    let response = editor.add(edit);
     if well.clicked() {
         response.request_focus();
     }

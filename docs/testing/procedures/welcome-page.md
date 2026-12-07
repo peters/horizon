@@ -320,17 +320,19 @@ Give each result to the report with the task ID.
 
    Result: The **Settings** panel opens.
 
-4. Click the **Presets** tab.
+4. Click **Presets** in the Settings menu.
 
-   Result: **Panel Presets** lists the configured presets, with `Shell` first.
+   Result: **Panel presets** lists the configured presets, with `Shell` first.
 
-5. Click **+ Add Preset** to append a `Shell` preset at the end of the list.
+5. Click **New preset** in the card heading to append a `Shell` preset at the
+   end of the list.
 
-   Result: A new `Shell` preset card appears at the bottom of **Panel Presets**.
+   Result: A new `Shell` preset row appears at the bottom of **Panel presets**.
 
-6. Click **X** on the first `Shell` preset card so an agent preset stands first.
+6. Click **Delete** on the first `Shell` preset row so an agent preset stands
+   first.
 
-   Result: An agent preset stands at the top of **Panel Presets** and a `Shell`
+   Result: An agent preset stands at the top of **Panel presets** and a `Shell`
    preset remains below it.
 
 7. Click **Save**.

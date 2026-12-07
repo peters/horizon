@@ -806,8 +806,22 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   slot. Setting rows use 14 x 18 padding (12 x 14 in narrow mode) with 1 px
   `BORDER_SUBTLE` dividers between rows, 13 pt strong `FG` label and 12 pt
   wrapped `FG_SOFT` description on the left, and the control right-aligned or
-  stacked underneath when narrow. Cards lay out in a responsive grid of columns
-  at least 460 pt wide with 16 pt gaps up to 1680 pt max width.
+  stacked underneath when narrow. Compact rows (used in `Shortcuts`) use 9 pt
+  vertical padding. Note rows render wrapped 12 pt `FG_SOFT` text. Cards lay
+  out in a responsive grid of columns at least 460 pt wide with 16 pt gaps up
+  to 1680 pt max width (or a single full-width card up to 1100 pt for
+  `Presets`).
+- **Key-binding chip** (settings): 28 pt high monospace 12 pt single-line input
+  in a `BG` well with radius 7 and 1 px `BORDER_SUBTLE` stroke. Hover and focus
+  use `ACCENT` stroke; invalid bindings use `PALETTE_RED` stroke and text with
+  the error message below the row.
+- **Settings action buttons and input well**: Settings buttons are 32 pt high
+  with radius 8 (`PANEL_BG_ALT` fill and 1 px `BORDER_SUBTLE` stroke for
+  secondary with `FG` text and danger with `PALETTE_RED` text; solid `ACCENT`
+  fill with strong `BG` text for primary). Settings input wells are 32 pt high
+  with `BG` fill, radius 8, 10 pt horizontal inset, and 1 px stroke
+  (`BORDER_SUBTLE` at rest, `BORDER_STRONG` on hover, `alpha(ACCENT, 200)` on
+  focus, `PALETTE_RED` when invalid).
 - **Toggle switch** (settings): 40 x 24 track, radius 12, 18 pt knob. Off uses
   `PANEL_BG_ALT` fill, 1 px `BORDER_STRONG` stroke, and `FG_SOFT` knob. On uses
   solid `ACCENT` fill and `BG` knob. Keyboard focusable (Space/Enter toggles)
