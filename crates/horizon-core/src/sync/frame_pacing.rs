@@ -256,7 +256,7 @@ mod tests {
             let interval = export_interval(fps);
             let min_gap = interval.saturating_sub(interval / 4);
             let sent = simulate_loop(fps, Duration::from_secs(10), true);
-            assert!(!sent.is_empty());
+            assert!(sent.len() >= 2, "fps={fps}: the simulation sent {} frames", sent.len());
 
             for pair in sent.windows(2) {
                 let gap = pair[1].saturating_duration_since(pair[0]);
