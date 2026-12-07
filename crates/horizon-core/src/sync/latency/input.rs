@@ -5,6 +5,7 @@
 //! panel and the panel had no keystroke for at least the current median echo
 //! time, so fast typing gives samples only from the first keystroke after a
 //! pause. Unrelated output that changes the screen first can shorten a sample.
+//! A probe ends without a sample after [`MAX_PROBE_AGE`].
 //! Browser response uses the same one-probe-in-flight rule per browser panel.
 //! Hub delivery time from `InputStatus` is recorded per delivered input.
 
@@ -22,6 +23,10 @@ pub const MAX_INPUT_LATENCY_SAMPLES: usize = 200;
 pub const BROWSER_FPS_WINDOW: Duration = Duration::from_secs(5);
 /// Minimum interval between `horizon::sync::latency` info log summaries.
 pub const LATENCY_LOG_INTERVAL: Duration = Duration::from_secs(30);
+/// Longest time an echo or browser probe waits for its screen change or frame. A key
+/// that changes nothing on screen (a password character, a no-op key) must not turn
+/// the next unrelated change into a sample of many seconds.
+pub const MAX_PROBE_AGE: Duration = Duration::from_secs(3);
 
 const MAX_PENDING_DELIVERY: usize = 64;
 const MAX_BROWSER_FPS_TIMESTAMPS: usize = 300;
@@ -134,6 +139,15 @@ struct PendingInput {
     input_seq: u64,
     queued_at: Instant,
     expires_at: Instant,
+}
+
+impl PendingInput {
+    fn with_probe_expiry(self) -> Self {
+        Self {
+            expires_at: self.expires_at.min(self.queued_at + MAX_PROBE_AGE),
+            ..self
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -251,6 +265,7 @@ impl InputLatencyTracker {
             queued_at: now,
             expires_at: now + Duration::from_millis(u64::from(ttl_ms)),
         };
+        let probe = entry.with_probe_expiry();
         // A keystroke that follows the previous one faster than a typical echo can see
         // the echo of that earlier keystroke as its own first screen change, which would
         // shorten the sample. Start a probe only after the panel was quiet for about one
@@ -261,7 +276,7 @@ impl InputLatencyTracker {
             .map(|prev| now.saturating_duration_since(prev));
         let echo_time = self.snapshot.typing_echo.map(|echo| echo.p50);
         if quiet_for.zip(echo_time).is_none_or(|(quiet, echo)| quiet >= echo) {
-            set_probe_if_absent(&mut self.pending_typing_echo, panel, entry, now);
+            set_probe_if_absent(&mut self.pending_typing_echo, panel, probe, now);
         }
         push_pending(&mut self.pending_typing_delivery, entry, MAX_PENDING_DELIVERY, now);
     }
@@ -272,7 +287,7 @@ impl InputLatencyTracker {
             queued_at: now,
             expires_at: now + Duration::from_millis(u64::from(ttl_ms)),
         };
-        set_probe_if_absent(&mut self.pending_browser, panel, entry, now);
+        set_probe_if_absent(&mut self.pending_browser, panel, entry.with_probe_expiry(), now);
     }
 
     /// Record a hub `InputStatus` outcome. Returns a snapshot when a periodic log line is due.
@@ -507,6 +522,24 @@ mod tests {
 
     fn ms(v: u64) -> Duration {
         Duration::from_millis(v)
+    }
+
+    #[test]
+    fn a_probe_without_a_screen_change_expires_without_a_long_sample() {
+        let t0 = Instant::now();
+        let mut tracker = InputLatencyTracker::default();
+        // A key that changes nothing on screen, then unrelated output 10 s later.
+        tracker.record_typing_queued(key("p1"), 1, 30_000, t0);
+        let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(10_000));
+        assert!(tracker.snapshot_arc().typing_echo.is_none());
+        // The same rule for a browser action without a new frame.
+        tracker.record_browser_action_queued(key("b1"), 2, 30_000, t0);
+        let _ = tracker.record_browser_frame(&key("b1"), t0 + ms(10_000));
+        assert!(tracker.snapshot_arc().browser_response.is_none());
+        // A keystroke inside the probe age still gives a sample.
+        tracker.record_typing_queued(key("p1"), 3, 30_000, t0 + ms(20_000));
+        let _ = tracker.record_terminal_mirror_change(&key("p1"), t0 + ms(20_250));
+        assert_eq!(tracker.snapshot_arc().typing_echo.expect("echo").max, ms(250));
     }
 
     #[test]

@@ -33,7 +33,9 @@ keystroke to the first screen change of that panel. A keystroke starts a sample
 only when no sample is pending for that panel and the panel had no keystroke for
 at least the current median echo time, so fast typing gives samples only from
 the first keystroke after a pause. Unrelated output that changes the screen
-first can shorten a sample. Browser
+first can shorten a sample. A probe that sees no screen change or frame within
+3 seconds ends without a sample, so a key that changes nothing on screen cannot
+make a long sample. Browser
 response uses the same one-probe-in-flight rule per browser panel (from click,
 key, text insert or wheel to the next browser frame), alongside watched browser
 frame rate and per-input hub delivery time from `InputStatus`. The subscriber
