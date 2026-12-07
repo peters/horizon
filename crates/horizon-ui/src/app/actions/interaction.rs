@@ -288,10 +288,13 @@ impl HorizonApp {
             [
                 egui::Id::unique(("workspace_label", workspace.id.0)),
                 egui::Id::unique(("workspace_layout_toolbar", workspace.id.0)),
-                egui::Id::unique(("detached_workspace_minimap", workspace.local_id.as_str())),
+                crate::app::minimap::minimap_area_id(Some(&workspace.local_id)),
             ]
         });
-        let canvas_layers = [egui::Id::unique("minimap_overlay"), egui::Id::unique("welcome_page")];
+        let canvas_layers = [
+            crate::app::minimap::minimap_area_id(None),
+            egui::Id::unique("welcome_page"),
+        ];
         crate::panel_zoom::blocking_layer(
             ctx,
             panel_layers.chain(workspace_layers).chain(canvas_layers),
