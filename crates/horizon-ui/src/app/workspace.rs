@@ -1,3 +1,4 @@
+mod close;
 mod paint;
 mod render;
 mod toolbar;
@@ -5,7 +6,7 @@ mod toolbar;
 use std::collections::HashMap;
 
 use egui::{Color32, Context, Pos2, Rect, Vec2};
-use horizon_core::{WorkspaceDockSide, WorkspaceId, WorkspaceLayout, WorkspacePlace};
+use horizon_core::{Workspace, WorkspaceDockSide, WorkspaceId, WorkspaceLayout, WorkspacePlace};
 
 use crate::theme;
 
@@ -14,6 +15,7 @@ use super::{HorizonApp, RenameEditAction, WS_BG_PAD, WS_LABEL_HEIGHT, WS_TITLE_H
 
 use self::render::{WorkspaceRenderScope, render_workspace_visual};
 use self::toolbar::workspace_layout_toolbar_rect;
+pub(super) use close::close_empty_workspace_menu_item;
 
 pub(super) struct WorkspaceLayoutCapabilities {
     pub can_arrange: bool,
@@ -61,6 +63,7 @@ enum WorkspaceAction {
     ClearLayout,
     ArrangeLayout(WorkspaceLayout),
     SetPlace(WorkspacePlace),
+    CloseEmpty,
     CloseAllPanels,
     CloseOnHome,
     Detach,
@@ -84,11 +87,11 @@ struct WorkspaceDockTarget {
 }
 
 impl HorizonApp {
-    pub(super) fn workspace_layout_capabilities(&self, id: WorkspaceId) -> WorkspaceLayoutCapabilities {
+    pub(super) fn workspace_layout_capabilities(&self, workspace: &Workspace) -> WorkspaceLayoutCapabilities {
         WorkspaceLayoutCapabilities {
-            can_arrange: self.workspace_can_arrange_panels(id),
-            can_detach: self.workspace_can_detach(id),
-            can_remove_empty: self.board.can_remove_empty_workspace(id),
+            can_arrange: self.workspace_can_arrange_panels(workspace.id),
+            can_detach: self.workspace_can_detach(workspace.id),
+            can_remove_empty: self.workspace_after_empty_close(workspace).is_some(),
         }
     }
 
@@ -158,6 +161,7 @@ impl HorizonApp {
         let mut clear_workspace_layout = None;
         let mut arrange_workspace = None;
         let mut set_workspace_place = None;
+        let mut close_empty_workspace = None;
         let mut close_workspace_panels = None;
         let mut close_workspace_on_home = None;
         let mut moved_remote_workspaces = Vec::new();
@@ -234,6 +238,7 @@ impl HorizonApp {
                     focus_workspace = Some(workspace.id);
                     self.toggle_workspace_cast_picker(workspace.id, ctx);
                 }
+                Some(WorkspaceAction::CloseEmpty) => close_empty_workspace = Some(workspace.id),
                 Some(WorkspaceAction::CloseAllPanels) => {
                     focus_workspace = Some(workspace.id);
                     close_workspace_panels = Some(workspace.id);
@@ -307,6 +312,9 @@ impl HorizonApp {
             && self.board.set_workspace_place(workspace_id, place)
         {
             self.mark_runtime_dirty();
+        }
+        if let Some(workspace_id) = close_empty_workspace {
+            self.close_empty_workspace(ctx, workspace_id);
         }
         if let Some(workspace_id) = close_workspace_panels {
             self.close_workspace_panels(workspace_id);
@@ -428,7 +436,7 @@ impl HorizonApp {
                     label_hidden: overlay_zones.intersects(label_screen_rect),
                     panel_count: workspace.panels.len(),
                     layout: workspace.layout,
-                    capabilities: self.workspace_layout_capabilities(workspace.id),
+                    capabilities: self.workspace_layout_capabilities(workspace),
                     is_remote_mirror: self.sync.is_mirror_workspace(workspace.id),
                     can_close_on_home: self.sync.is_mirror_workspace(workspace.id)
                         && self.template_config.sync.device_role() == horizon_core::sync::SyncDeviceRole::Full,

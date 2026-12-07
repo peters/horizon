@@ -170,18 +170,26 @@ pub(super) fn paint_panel_row(
         painter.galley(pos2(state_left, center_y - galley.size().y / 2.0), galley, word_color);
     }
 
-    let mark = close_rect(row).center();
+    let close_button = close_rect(row);
     if let Some(close_hovered) = close {
-        let cross_color = if close_hovered { theme::FG() } else { theme::FG_DIM() };
-        if close_hovered {
-            painter.circle_filled(mark, CLOSE_SIDE / 2.0 - 1.0, theme::alpha(theme::BORDER_STRONG(), 160));
-        }
-        let cross = text::line(ui, "\u{00D7}", 15.0, text::REGULAR, cross_color, CLOSE_SIDE);
-        painter.galley(mark - cross.size() / 2.0, cross, cross_color);
+        paint_close(ui, close_button, close_hovered);
     } else if panel.attention != Attention::Idle || panel.kind.is_agent() {
-        state_marks::paint_mark(ui, mark, state_marks::PANEL_MARK_BOX, panel.attention);
+        state_marks::paint_mark(ui, close_button.center(), state_marks::PANEL_MARK_BOX, panel.attention);
     }
     title_elided
+}
+
+pub(super) fn paint_close(ui: &egui::Ui, rect: Rect, highlighted: bool) {
+    let color = if highlighted { theme::FG() } else { theme::FG_DIM() };
+    if highlighted {
+        ui.painter().circle_filled(
+            rect.center(),
+            CLOSE_SIDE / 2.0 - 1.0,
+            theme::alpha(theme::BORDER_STRONG(), 160),
+        );
+    }
+    let cross = text::line(ui, "×", 15.0, text::REGULAR, color, CLOSE_SIDE);
+    ui.painter().galley(rect.center() - cross.size() / 2.0, cross, color);
 }
 
 #[cfg(test)]

@@ -247,7 +247,7 @@ impl HorizonApp {
                     color: theme::workspace_accent(workspace.color_idx),
                     is_active,
                     detached: self.workspace_is_detached(workspace.id),
-                    capabilities: self.workspace_layout_capabilities(workspace.id),
+                    capabilities: self.workspace_layout_capabilities(workspace),
                     panels,
                     row: self.sidebar_row(workspace.id),
                 }
@@ -473,7 +473,7 @@ impl HorizonApp {
         let highlighted = hovered || fold_focused || row_focused;
         let mark = fold::Mark::of(open, fold::reveal_folded(workspace.is_active, highlighted), foldable);
         let activity_age = self.sidebar_chrome.order.age_label(workspace.id);
-        let parts = if row_visible {
+        let parts = row_visible.then(|| {
             rows::paint(
                 ui,
                 row_rect,
@@ -483,17 +483,14 @@ impl HorizonApp {
                 hovered,
                 allow_drag && self.sidebar_drag_workspace == Some(workspace.id),
             )
-        } else {
-            rows::Parts {
-                fold: mark.shows().then(|| fold::rect(row_rect)),
-                text: Rect::NOTHING,
-                name_elided: false,
-                line_elided: false,
-            }
-        };
+        });
 
-        let fold_rect = foldable.then(|| parts.fold.unwrap_or_else(|| fold::rect(row_rect)));
-        let click_right = fold_rect.map_or(row_rect.max.x, |rect| rect.min.x);
+        let fold_rect = foldable.then(|| fold::rect(row_rect));
+        let close_rect = workspace
+            .capabilities
+            .can_remove_empty
+            .then(|| panel_rows::close_rect(row_rect));
+        let click_right = fold_rect.or(close_rect).map_or(row_rect.max.x, |rect| rect.min.x);
         let click_rect = Rect::from_min_max(row_rect.min, Pos2::new(click_right, row_rect.max.y));
         let row_sense = if allow_drag {
             Sense::click_and_drag()
@@ -508,7 +505,9 @@ impl HorizonApp {
         });
         // Full-text tooltip when the row elides text or carries waiting counts.
         let waiting_shown = workspace.row.waiting != horizon_core::Waiting::default();
-        if row_visible && (parts.name_elided || parts.line_elided || waiting_shown) {
+        if let Some(parts) = parts
+            && (parts.name_elided || parts.line_elided || waiting_shown)
+        {
             let hover_response = ui.interact(
                 parts.text,
                 ui.make_persistent_id(("sidebar_ws_text", workspace.id.0)),
@@ -531,6 +530,11 @@ impl HorizonApp {
             && fold::render(ui, rect, &workspace.local_id, mark)
         {
             actions.toggle_fold = Some(workspace.local_id.clone());
+        }
+        if let Some(rect) = close_rect
+            && rows::close_button(ui, rect, workspace.id)
+        {
+            actions.remove_empty_workspace = Some(workspace.id);
         }
         let row_clicked = row_response.clicked();
         let drag_hovered = hovered && ui.rect_contains_pointer(click_rect);
@@ -858,10 +862,8 @@ impl HorizonApp {
         if let Some(workspace_id) = actions.close_all_in_workspace {
             self.request_close_workspace_panels(workspace_id);
         }
-        if let Some(workspace_id) = actions.remove_empty_workspace
-            && self.board.remove_empty_workspace(workspace_id)
-        {
-            self.mark_runtime_dirty();
+        if let Some(workspace_id) = actions.remove_empty_workspace {
+            self.close_empty_workspace(ctx, workspace_id);
         }
         if let Some(workspace_id) = actions.clear_layout
             && self.workspace_can_arrange_panels(workspace_id)
