@@ -7,7 +7,9 @@ mod sgr;
 
 use crate::DocumentLimits;
 
-pub(crate) use sgr::{advance_escape, byte_end_for_cols, inspect_line_runs, is_zero_width, parse_sgr_runs};
+pub(crate) use sgr::{
+    advance_escape, byte_end_for_cols, display_width, inspect_line_runs, is_zero_width, parse_sgr_runs,
+};
 
 /// Centralized bounds for untrusted terminal lines entering the reader.
 pub struct ReaderLimits;
@@ -253,6 +255,118 @@ impl TerminalLine {
     pub(crate) const fn has_links(&self) -> bool {
         self.has_links
     }
+
+    /// Return a copy of this line clipped to at most `max_cols` display columns
+    /// without re-parsing SGR sequences.
+    #[must_use]
+    pub(crate) fn crop_to_cols(&self, max_cols: usize) -> Self {
+        if max_cols == 0 {
+            return Self {
+                text: String::new(),
+                runs: Vec::new(),
+                raw: String::new(),
+                has_ansi: false,
+                has_links: false,
+            };
+        }
+        let byte_end = byte_end_for_cols(&self.text, max_cols);
+        if byte_end == self.text.len() {
+            return self.clone();
+        }
+        let text = self.text[..byte_end].to_owned();
+        let mut runs = Vec::new();
+        let mut has_links = false;
+        for run in &self.runs {
+            if run.start >= byte_end {
+                break;
+            }
+            let end = run.end.min(byte_end);
+            if run.start < end {
+                if run.link_uri.is_some() {
+                    has_links = true;
+                }
+                runs.push(StyleRun {
+                    start: run.start,
+                    end,
+                    fg: run.fg,
+                    bg: run.bg,
+                    attributes: run.attributes,
+                    link_uri: run.link_uri.clone(),
+                });
+            }
+        }
+        let raw = if self.has_ansi {
+            crop_ansi_raw(&self.raw, max_cols)
+        } else {
+            text.clone()
+        };
+        let has_ansi = raw.as_bytes().contains(&0x1B);
+        Self {
+            text,
+            runs,
+            raw,
+            has_ansi,
+            has_links,
+        }
+    }
+}
+
+fn crop_ansi_raw(raw: &str, max_cols: usize) -> String {
+    let mut out = String::with_capacity(raw.len().min(max_cols.saturating_mul(4)));
+    let bytes = raw.as_bytes();
+    let mut idx = 0usize;
+    let mut col = 0usize;
+    let mut saw_esc = false;
+    while idx < bytes.len() {
+        if bytes[idx] == 0x1B {
+            let next = advance_escape(raw, idx);
+            if out.len() + (next - idx) > ReaderLimits::MAX_LINE_BYTES {
+                break;
+            }
+            out.push_str(&raw[idx..next]);
+            saw_esc = true;
+            idx = next;
+            continue;
+        }
+        let Some(ch) = raw[idx..].chars().next() else {
+            break;
+        };
+        let v = ch as u32;
+        if v == 0x09 {
+            let tab_width = 8 - (col % 8);
+            if col + tab_width > max_cols {
+                let remaining = max_cols.saturating_sub(col);
+                for _ in 0..remaining {
+                    if out.len() + 1 > ReaderLimits::MAX_LINE_BYTES {
+                        break;
+                    }
+                    out.push(' ');
+                }
+                break;
+            }
+            if out.len() + 1 > ReaderLimits::MAX_LINE_BYTES {
+                break;
+            }
+            out.push('\t');
+            col += tab_width;
+            idx += 1;
+            continue;
+        }
+        let w = display_width(ch);
+        if col + w > max_cols {
+            break;
+        }
+        if out.len() + ch.len_utf8() > ReaderLimits::MAX_LINE_BYTES {
+            break;
+        }
+        out.push(ch);
+        col += w;
+        idx += ch.len_utf8();
+    }
+    if saw_esc && idx < bytes.len() && out.len() + 4 <= ReaderLimits::MAX_LINE_BYTES {
+        out.push_str("\x1b[0m");
+    }
+    out
 }
 
 /// Bounded terminal input passed to a conversation reader.

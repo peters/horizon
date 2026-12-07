@@ -292,3 +292,281 @@ fn question_with_midline_checkbox_is_not_misread_as_tab_bar() {
     );
     assert_eq!(form.question, "What does ☐ mean in the status output?");
 }
+
+#[test]
+fn line_format_result_with_midline_hook_and_osc8_keeps_plain_and_raw_in_sync() {
+    let lines = [
+        "› run diff",
+        "• Ran git diff",
+        "  \x1b[2m└\x1b[0m diff --git a/f b/f",
+        "    \x1b[32m+  └  Read 10 lines\x1b[0m",
+        "    \x1b]8;;https://example.com/hook/\u{2514}\x1b\\linked output\x1b]8;;\x1b\\",
+        "  \x1b[33m└no-space-after-hook\x1b[0m",
+    ];
+    let doc = read(AgentKind::Codex, &TerminalLines::from_raw_lines(1, lines));
+    assert!(doc.has_conversation_form);
+    assert_eq!(doc.blocks.len(), 3);
+
+    let RawBlockContent::Result { plain_lines, raw_lines } = &doc.blocks[2].content else {
+        panic!("expected Result block, got {:?}", doc.blocks[2].content);
+    };
+    assert_eq!(
+        plain_lines,
+        &[
+            "diff --git a/f b/f",
+            "+  └  Read 10 lines",
+            "linked output",
+            "└no-space-after-hook",
+        ]
+    );
+    assert_result_plain_and_raw_agree(plain_lines, raw_lines);
+    assert!(raw_lines[2].contains("https://example.com/hook/\u{2514}"));
+}
+
+#[test]
+fn line_format_content_quoting_another_agent_transcript_stays_in_block() {
+    let lines = [
+        "› compare transcripts",
+        "• The other agent printed \x1b[1m❯ run checks\x1b[0m and \x1b[36m● Done.\x1b[0m inline.",
+        "  It also showed \x1b[33m┃  boxed rail\x1b[0m in its summary.",
+    ];
+    let doc = read(AgentKind::Codex, &TerminalLines::from_raw_lines(1, lines));
+    assert!(doc.has_conversation_form);
+    assert_eq!(doc.blocks.len(), 2);
+
+    let RawBlockContent::Agent { paragraphs, .. } = &doc.blocks[1].content else {
+        panic!("expected Agent block, got {:?}", doc.blocks[1].content);
+    };
+    assert_eq!(paragraphs.len(), 1);
+    assert!(paragraphs[0].text.contains("❯ run checks"));
+    assert!(paragraphs[0].text.contains("● Done."));
+    assert!(paragraphs[0].text.contains("┃  boxed rail"));
+}
+
+#[test]
+fn line_format_diff_of_transcript_keeps_every_marker_line_in_plain_and_raw() {
+    let lines = [
+        "› show diff",
+        "• Ran git diff transcript.txt",
+        "  └ diff --git a/transcript.txt b/transcript.txt",
+        "    \x1b[31m-› old prompt\x1b[0m",
+        "    \x1b[32m+› new prompt\x1b[0m",
+        "    \x1b[31m-• old reply\x1b[0m",
+        "    \x1b[32m+• new reply\x1b[0m",
+        "    \x1b[31m-  └ old result\x1b[0m",
+        "    \x1b[32m+  └ new result\x1b[0m",
+        "       └ unchanged context result",
+    ];
+    let doc = read(AgentKind::Codex, &TerminalLines::from_raw_lines(1, lines));
+    assert!(doc.has_conversation_form);
+    assert_eq!(
+        doc.blocks.len(),
+        3,
+        "diff lines must stay in one Result block: {:?}",
+        doc.blocks
+    );
+
+    let RawBlockContent::Result { plain_lines, raw_lines } = &doc.blocks[2].content else {
+        panic!("expected Result block, got {:?}", doc.blocks[2].content);
+    };
+    assert_eq!(
+        plain_lines,
+        &[
+            "diff --git a/transcript.txt b/transcript.txt",
+            "-› old prompt",
+            "+› new prompt",
+            "-• old reply",
+            "+• new reply",
+            "-  └ old result",
+            "+  └ new result",
+            "   └ unchanged context result",
+        ]
+    );
+    assert_result_plain_and_raw_agree(plain_lines, raw_lines);
+}
+
+#[test]
+fn line_format_code_printing_glyphs_and_table_cells_stay_in_agent_block() {
+    let lines = [
+        "› show markers",
+        "• Marker code and table:",
+        "",
+        "  ```text",
+        "  › prompt inside fence",
+        "  • bullet inside fence",
+        "  └ hook inside fence",
+        "  ```",
+        "",
+        "  ┌────────┬────────────────┐",
+        "  │ Marker │ Meaning        │",
+        "  ├────────┼────────────────┤",
+        "  │ └      │ result hook    │",
+        "  │ •      │ agent bullet   │",
+        "  └────────┴────────────────┘",
+    ];
+    let doc = read(AgentKind::Codex, &TerminalLines::from_raw_lines(1, lines));
+    assert!(doc.has_conversation_form);
+    assert_eq!(
+        doc.blocks.len(),
+        2,
+        "fenced code and table must not split blocks: {:?}",
+        doc.blocks
+    );
+
+    let RawBlockContent::Agent { paragraphs, .. } = &doc.blocks[1].content else {
+        panic!("expected Agent block, got {:?}", doc.blocks[1].content);
+    };
+    let joined: String = paragraphs
+        .iter()
+        .map(|p| p.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(joined.contains("› prompt inside fence"));
+    assert!(joined.contains("• bullet inside fence"));
+    assert!(joined.contains("└ hook inside fence"));
+    assert!(joined.contains("| └ | result hook |"));
+    assert!(joined.contains("| • | agent bullet |"));
+}
+
+#[test]
+fn line_format_box_drawn_inside_agent_output_stays_in_agent_block() {
+    let lines = [
+        "❯ draw a diagram",
+        "",
+        "Here is a diagram box:",
+        "",
+        "    ┃ ◆ Read fake.txt",
+        "    ┃   not a real grok tool rail",
+        "",
+        "    ┌──────────┐",
+        "    │ diagram  │",
+        "    └──────────┘",
+    ];
+    let doc = read(AgentKind::Grok, &TerminalLines::from_raw_lines(1, lines));
+    assert!(doc.has_conversation_form);
+    assert_eq!(
+        doc.blocks.len(),
+        2,
+        "indented rail and box inside Grok agent output must not split into Tool blocks: {:?}",
+        doc.blocks
+    );
+    let RawBlockContent::Agent { paragraphs, .. } = &doc.blocks[1].content else {
+        panic!("expected Agent block, got {:?}", doc.blocks[1].content);
+    };
+    let joined: String = paragraphs
+        .iter()
+        .map(|p| p.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(joined.contains("┃ ◆ Read fake.txt"));
+    assert!(joined.contains("diagram"));
+}
+
+#[test]
+fn boxed_result_with_midline_rail_and_osc8_keeps_plain_and_raw_in_sync() {
+    let lines = [
+        "  ┃  run diff",
+        "",
+        "  ┃  $ git diff",
+        "  ┃  diff --git a/f b/f",
+        "  ┃  \x1b[32m+  ┃  nested rail\x1b[0m",
+        "  ┃  \x1b]8;;https://example.com/rail/\u{2503}\x1b\\linked rail\x1b]8;;\x1b\\",
+    ];
+    let doc = read(AgentKind::OpenCode, &TerminalLines::from_raw_lines(1, lines));
+    assert!(doc.has_conversation_form);
+    assert_eq!(doc.blocks.len(), 3);
+
+    let RawBlockContent::Result { plain_lines, raw_lines } = &doc.blocks[2].content else {
+        panic!("expected Result block, got {:?}", doc.blocks[2].content);
+    };
+    assert_eq!(plain_lines, &["diff --git a/f b/f", "+  ┃  nested rail", "linked rail"]);
+    assert_result_plain_and_raw_agree(plain_lines, raw_lines);
+    assert!(raw_lines[2].contains("https://example.com/rail/\u{2503}"));
+}
+
+#[test]
+fn boxed_content_quoting_another_agent_and_diff_stays_in_blocks() {
+    let lines = [
+        "  ┃  inspect transcript",
+        "",
+        "     The log contained \x1b[1m❯ prompt\x1b[0m, \x1b[36m● reply\x1b[0m, and ┃ rail mid-line.",
+        "",
+        "  ┃  $ git diff transcript.txt",
+        "  ┃  \x1b[31m-  ┃  old user box\x1b[0m",
+        "  ┃  \x1b[32m+  ┃  new user box\x1b[0m",
+        "  ┃  \x1b[31m-     → Read old.txt\x1b[0m",
+        "  ┃  \x1b[32m+     → Read new.txt\x1b[0m",
+    ];
+    let doc = read(AgentKind::OpenCode, &TerminalLines::from_raw_lines(1, lines));
+    assert!(doc.has_conversation_form);
+    assert_eq!(doc.blocks.len(), 4, "blocks: {:?}", doc.blocks);
+
+    let RawBlockContent::Agent { paragraphs, .. } = &doc.blocks[1].content else {
+        panic!("expected Agent block, got {:?}", doc.blocks[1].content);
+    };
+    assert!(paragraphs[0].text.contains("❯ prompt"));
+    assert!(paragraphs[0].text.contains("● reply"));
+    assert!(paragraphs[0].text.contains("┃ rail mid-line."));
+
+    let RawBlockContent::Result { plain_lines, raw_lines } = &doc.blocks[3].content else {
+        panic!("expected Result block, got {:?}", doc.blocks[3].content);
+    };
+    assert_eq!(
+        plain_lines,
+        &[
+            "-  ┃  old user box",
+            "+  ┃  new user box",
+            "-     → Read old.txt",
+            "+     → Read new.txt",
+        ]
+    );
+    assert_result_plain_and_raw_agree(plain_lines, raw_lines);
+}
+
+#[test]
+fn boxed_code_printing_glyphs_table_cells_and_drawn_box_stay_in_agent_block() {
+    let lines = [
+        "  ┃  show examples",
+        "",
+        "     ```text",
+        "  ┃  fenced rail must stay code",
+        "     → Read fenced.txt",
+        "     $ echo fenced",
+        "     ▣ Build · fenced",
+        "     ```",
+        "",
+        "     ┌────────┬──────────────┐",
+        "     │ Glyph  │ Role         │",
+        "     ├────────┼──────────────┤",
+        "     │ →      │ inline tool  │",
+        "     │ ▣      │ footer       │",
+        "     └────────┴──────────────┘",
+        "",
+        "     ┃  indented box inside agent output",
+        "     ┃  second line of drawn box",
+        "         $ indented_code_line",
+    ];
+    let doc = read(AgentKind::OpenCode, &TerminalLines::from_raw_lines(1, lines));
+    assert!(doc.has_conversation_form);
+    assert_eq!(
+        doc.blocks.len(),
+        2,
+        "fenced rails, tables, and drawn boxes inside agent output must stay in one Agent block: {:?}",
+        doc.blocks
+    );
+    let RawBlockContent::Agent { paragraphs, .. } = &doc.blocks[1].content else {
+        panic!("expected Agent block, got {:?}", doc.blocks[1].content);
+    };
+    let joined: String = paragraphs
+        .iter()
+        .map(|p| p.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(joined.contains("┃  fenced rail must stay code"));
+    assert!(joined.contains("→ Read fenced.txt"));
+    assert!(joined.contains("$ echo fenced"));
+    assert!(joined.contains("| → | inline tool |"));
+    assert!(joined.contains("| ▣ | footer |"));
+    assert!(joined.contains("┃  indented box inside agent output"));
+    assert!(joined.contains("$ indented_code_line"));
+}

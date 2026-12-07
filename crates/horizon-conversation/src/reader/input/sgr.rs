@@ -585,6 +585,19 @@ fn parse_uint(bytes: &[u8]) -> Option<u32> {
     Some(value)
 }
 
+/// Return the terminal column width (`0`, `1`, or `2`) of a Unicode scalar.
+#[must_use]
+pub(crate) fn display_width(ch: char) -> usize {
+    let v = ch as u32;
+    if v < 0x20 || (0x7F..0xA0).contains(&v) || is_zero_width(ch) {
+        0
+    } else if is_wide_scalar(v) {
+        2
+    } else {
+        1
+    }
+}
+
 pub(crate) fn is_zero_width(ch: char) -> bool {
     let v = ch as u32;
     matches!(

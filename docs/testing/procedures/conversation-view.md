@@ -100,10 +100,11 @@ that names the design.
   lines.` Result: each of the six parts shows as its own block type.
 
 - **CV-17** In the checkout, run
-  `cargo nextest run -p horizon-conversation --test reader_fixtures`. Result:
-  the run passes. The output of `--no-capture` gives the number of recorded
-  terminal captures that the reader read to the recorded result, and the
-  number that it skipped.
+  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial`.
+  Result: the run passes. The output of `--no-capture` shows that all 107
+  recorded terminal captures match the recorded result with zero skipped, and
+  that the adversarial marker and plain-versus-raw checks pass for every reader
+  family.
 
 ### 6.3 Drawing
 

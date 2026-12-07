@@ -35,9 +35,6 @@ struct ManifestOptions {
     view_state_cols: Option<usize>,
 }
 
-/// Agent kinds whose terminal readers are scheduled for the next part.
-const PART_B_SKIP_KINDS: &[&str] = &["codex", "openCode", "agy", "kiloCode", "pi", "grok"];
-
 fn fixtures_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures")
 }
@@ -195,22 +192,16 @@ fn parse_agent_kind(name: &str) -> Option<AgentKind> {
 }
 
 #[test]
-fn claude_and_non_agent_fixtures_match_expected_json() {
+fn all_fixtures_match_expected_json() {
     let manifest_path = fixtures_root().join("expected").join("manifest.json");
     let manifest_text = fs::read_to_string(&manifest_path)
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", manifest_path.display()));
     let entries: Vec<ManifestEntry> = serde_json::from_str(&manifest_text).expect("manifest.json must be valid JSON");
 
     let mut passed = 0usize;
-    let mut skipped = 0usize;
     let mut failures: Vec<String> = Vec::new();
 
     for entry in &entries {
-        if PART_B_SKIP_KINDS.contains(&entry.agent_kind.as_str()) {
-            // Reason: reader not built yet.
-            skipped += 1;
-            continue;
-        }
         let input = load_terminal_lines(&entry.file, entry.options.base_line_no, entry.options.view_state_cols);
         let doc = match parse_agent_kind(&entry.agent_kind) {
             Some(kind) => read(kind, &input),
@@ -236,34 +227,50 @@ fn claude_and_non_agent_fixtures_match_expected_json() {
         }
     }
 
-    eprintln!(
-        "reader_fixtures: passed={passed}, skipped={skipped} (reason: reader not built yet), total={}",
-        entries.len()
-    );
+    eprintln!("reader_fixtures: passed={passed}, total={}", entries.len());
     assert!(
         failures.is_empty(),
         "{} fixture(s) failed:\n\n{}",
         failures.len(),
         failures.join("\n\n")
     );
-    assert!(passed > 0, "expected at least one fixture to pass");
+    assert_eq!(passed, entries.len(), "every manifest fixture must pass");
 }
 
 #[test]
 fn reader_never_panics_on_fixture_prefixes_or_random_bytes() {
-    let prefix_files = ["c1-conversation.txt", "c20-claude-layout.txt", "q7-review.txt"];
-    for file in prefix_files {
+    let prefix_cases: &[(AgentKind, &str)] = &[
+        (AgentKind::Claude, "c1-conversation.txt"),
+        (AgentKind::Claude, "c20-claude-layout.txt"),
+        (AgentKind::Claude, "q7-review.txt"),
+        (AgentKind::Codex, "c18-codex.txt"),
+        (AgentKind::Agy, "c18-agy.txt"),
+        (AgentKind::Grok, "c18-grok.txt"),
+        (AgentKind::OpenCode, "c18-opencode.txt"),
+        (AgentKind::KiloCode, "c18-kilo.txt"),
+        (AgentKind::Pi, "c18-pi-tool-dark.txt"),
+    ];
+    for &(kind, file) in prefix_cases {
         let path = fixtures_root().join("terminal").join(file);
         let raw_text = fs::read_to_string(&path).expect("fixture readable");
         let unescaped = raw_text.replace("\\x1b", "\x1b").replace("\\x20", " ");
         for (byte_idx, _) in unescaped.char_indices() {
             let prefix = &unescaped[..byte_idx];
             let lines = TerminalLines::from_raw_lines(0, prefix.split('\n'));
-            let doc = read(AgentKind::Claude, &lines);
+            let doc = read(kind, &lines);
             assert!(doc.blocks.len() <= ReaderLimits::MAX_BLOCKS);
         }
     }
 
+    let all_kinds = [
+        AgentKind::Claude,
+        AgentKind::Codex,
+        AgentKind::OpenCode,
+        AgentKind::Agy,
+        AgentKind::KiloCode,
+        AgentKind::Pi,
+        AgentKind::Grok,
+    ];
     // Deterministic xorshift64 pseudo-random byte streams covering escapes, control bytes, and UTF-8.
     let mut state: u64 = 0x5EED_CAFE_1234_5678;
     for case in 0..64 {
@@ -283,8 +290,10 @@ fn reader_never_panics_on_fixture_prefixes_or_random_bytes() {
         }
         let lossy = String::from_utf8_lossy(&bytes);
         let lines = TerminalLines::from_raw_lines(case, lossy.split('\n'));
-        let doc = read(AgentKind::Claude, &lines);
-        assert!(doc.blocks.len() <= ReaderLimits::MAX_BLOCKS);
+        for &kind in &all_kinds {
+            let doc = read(kind, &lines);
+            assert!(doc.blocks.len() <= ReaderLimits::MAX_BLOCKS);
+        }
     }
 }
 
@@ -732,9 +741,8 @@ fn blocks_above_changed_line_keep_stable_id_and_content() {
     assert_ne!(first_doc.blocks[3], second_doc.blocks[3]);
 }
 
-#[test]
-fn reader_2000_line_claude_pass_meets_timing_budget() {
-    let sample = load_terminal_lines("c1-conversation.txt", 0, None);
+fn run_2000_line_timing(label: &str, kind: AgentKind, fixture: &str) {
+    let sample = load_terminal_lines(fixture, 0, None);
     let mut repeated = Vec::with_capacity(ReaderLimits::MAX_PARSED_LINES);
     while repeated.len() < ReaderLimits::MAX_PARSED_LINES {
         for line in &sample.lines {
@@ -750,57 +758,66 @@ fn reader_2000_line_claude_pass_meets_timing_budget() {
     };
 
     // Warm-up pass, then measure.
-    let warmup = read(AgentKind::Claude, &input);
+    let warmup = read(kind, &input);
     assert!(warmup.has_conversation_form);
 
     let start = Instant::now();
-    let doc = read(AgentKind::Claude, &input);
+    let doc = read(kind, &input);
     let elapsed = start.elapsed();
 
     assert!(doc.has_conversation_form);
     assert!(!doc.blocks.is_empty());
     eprintln!(
-        "reader 2000-line pass: {:.2} ms ({} blocks)",
+        "reader 2000-line {label} pass: {:.2} ms ({} blocks)",
         elapsed.as_secs_f64() * 1000.0,
         doc.blocks.len()
     );
     if cfg!(debug_assertions) {
         assert!(
             elapsed.as_millis() < 60,
-            "2000-line Claude reader pass took {elapsed:?}, exceeding 60 ms test-profile budget",
+            "2000-line {label} reader pass took {elapsed:?}, exceeding 60 ms test-profile budget",
         );
     } else {
         assert!(
             elapsed.as_millis() < 5,
-            "2000-line Claude reader pass took {elapsed:?}, exceeding 5 ms release budget",
+            "2000-line {label} reader pass took {elapsed:?}, exceeding 5 ms release budget",
         );
     }
 }
 
-#[test]
-fn reader_2000_lines_max_osc8_link_stays_bounded_in_time_and_memory() {
+fn assert_2000_lines_max_osc8_bounded(
+    label: &str,
+    kind: AgentKind,
+    first_line: &str,
+    line_prefix: &str,
+    trailing_marker: Option<&str>,
+) {
     let prefix = "https://example.com/";
     let target = format!("{prefix}{}", "a".repeat(ReaderLimits::MAX_LINK_BYTES - prefix.len()));
     assert_eq!(target.len(), ReaderLimits::MAX_LINK_BYTES);
 
-    let open = format!("● \x1b]8;;{target}\x1b\\");
+    let open = format!("{line_prefix}\x1b]8;;{target}\x1b\\");
     let close = "\x1b]8;;\x1b\\";
     let body_len = ReaderLimits::MAX_LINE_BYTES - open.len() - close.len() - 1;
     let linked_line = format!("{open}{}{close}", "x".repeat(body_len));
     assert!(linked_line.len() < ReaderLimits::MAX_LINE_BYTES);
 
+    let body_count = ReaderLimits::MAX_PARSED_LINES - 1 - usize::from(trailing_marker.is_some());
     let mut raw_lines = Vec::with_capacity(ReaderLimits::MAX_PARSED_LINES);
-    raw_lines.push("❯ link stress".to_owned());
-    for _ in 1..ReaderLimits::MAX_PARSED_LINES {
+    raw_lines.push(first_line.to_owned());
+    for _ in 0..body_count {
         raw_lines.push(linked_line.clone());
+    }
+    if let Some(marker) = trailing_marker {
+        raw_lines.push(marker.to_owned());
     }
 
     let start = Instant::now();
     let input = TerminalLines::from_raw_lines(0, &raw_lines);
-    let doc = read(AgentKind::Claude, &input);
+    let doc = read(kind, &input);
     let elapsed = start.elapsed();
 
-    assert!(doc.has_conversation_form);
+    assert!(doc.has_conversation_form, "{label} must detect conversation form");
     assert!(doc.blocks.len() <= ReaderLimits::MAX_BLOCKS);
 
     let mut unique_input_targets: HashSet<(usize, usize)> = HashSet::new();
@@ -816,7 +833,7 @@ fn reader_2000_lines_max_osc8_link_stays_bounded_in_time_and_memory() {
     let max_allowed_link_bytes = input.lines.len() * ReaderLimits::MAX_LINK_BYTES;
     assert!(
         stored_input_link_bytes <= max_allowed_link_bytes,
-        "stored input link bytes {stored_input_link_bytes} exceeded lines * target_size ({max_allowed_link_bytes})",
+        "{label}: stored input link bytes {stored_input_link_bytes} exceeded lines * target_size ({max_allowed_link_bytes})",
     );
 
     let mut unique_doc_targets: HashSet<(usize, usize)> = HashSet::new();
@@ -829,7 +846,7 @@ fn reader_2000_lines_max_osc8_link_stays_bounded_in_time_and_memory() {
                             let key = (Arc::as_ptr(uri).cast::<()>() as usize, uri.len());
                             assert!(
                                 unique_input_targets.contains(&key),
-                                "document link target must share input Arc<str> without copying",
+                                "{label}: document link target must share input Arc<str> without copying",
                             );
                             unique_doc_targets.insert(key);
                         }
@@ -839,40 +856,54 @@ fn reader_2000_lines_max_osc8_link_stays_bounded_in_time_and_memory() {
         }
     }
     let stored_doc_link_bytes: usize = unique_doc_targets.iter().map(|&(_, len)| len).sum();
-    assert!(stored_doc_link_bytes > 0);
+    assert!(stored_doc_link_bytes > 0, "{label}: expected linked runs in document");
     assert!(stored_doc_link_bytes <= max_allowed_link_bytes);
 
     eprintln!(
-        "reader 2000-line max-OSC8 pass: {:.2} ms (stored link bytes: {} B <= {} B)",
+        "reader 2000-line {label} max-OSC8 pass: {:.2} ms (stored link bytes: {} B <= {} B)",
         elapsed.as_secs_f64() * 1000.0,
         stored_input_link_bytes,
         max_allowed_link_bytes,
     );
     assert!(
         elapsed.as_millis() < 250,
-        "2000-line max-OSC8 pass took {elapsed:?}, exceeding 250 ms budget",
+        "2000-line {label} max-OSC8 pass took {elapsed:?}, exceeding 250 ms budget",
     );
 }
 
 #[test]
-fn reader_2000_lines_4096_distinct_sgr_cells_stays_bounded_in_time_and_memory() {
+fn reader_2000_lines_max_osc8_link_stays_bounded_in_time_and_memory() {
+    assert_2000_lines_max_osc8_bounded("claude", AgentKind::Claude, "❯ link stress", "● ", None);
+    assert_2000_lines_max_osc8_bounded("line-format", AgentKind::Codex, "› link stress", "• ", None);
+    assert_2000_lines_max_osc8_bounded(
+        "boxed",
+        AgentKind::OpenCode,
+        "  ┃  link stress",
+        "     ",
+        Some("     ▣ Build · done"),
+    );
+}
+
+fn assert_2000_lines_distinct_sgr_bounded(
+    label: &str,
+    kind: AgentKind,
+    first_line: &str,
+    cell_prefix: &[&str],
+    raw_prefix: &str,
+    trailing_marker: Option<&str>,
+) {
     // 1. Cell-backed input: 2,000 lines of 4,096 styled cells each with a distinct SGR color.
     let mut template_cells = Vec::with_capacity(ReaderLimits::MAX_CELLS_PER_LINE);
-    template_cells.push(TerminalCell {
-        text: "●".to_owned(),
-        fg: TerminalColor::DefaultForeground,
-        bg: TerminalColor::DefaultBackground,
-        attributes: CellAttributes::NONE,
-        link_uri: None,
-    });
-    template_cells.push(TerminalCell {
-        text: " ".to_owned(),
-        fg: TerminalColor::DefaultForeground,
-        bg: TerminalColor::DefaultBackground,
-        attributes: CellAttributes::NONE,
-        link_uri: None,
-    });
-    for c in 2..ReaderLimits::MAX_CELLS_PER_LINE {
+    for &glyph in cell_prefix {
+        template_cells.push(TerminalCell {
+            text: glyph.to_owned(),
+            fg: TerminalColor::DefaultForeground,
+            bg: TerminalColor::DefaultBackground,
+            attributes: CellAttributes::NONE,
+            link_uri: None,
+        });
+    }
+    for c in cell_prefix.len()..ReaderLimits::MAX_CELLS_PER_LINE {
         let r = c.to_le_bytes()[0];
         let g = (c >> 8).to_le_bytes()[0];
         let b = (c * 7).to_le_bytes()[0];
@@ -888,10 +919,14 @@ fn reader_2000_lines_4096_distinct_sgr_cells_stays_bounded_in_time_and_memory() 
     assert_eq!(styled_cell_line.runs.len(), ReaderLimits::MAX_RUNS_PER_LINE);
     assert!(styled_cell_line.raw().len() <= ReaderLimits::MAX_LINE_BYTES);
 
+    let body_count = ReaderLimits::MAX_PARSED_LINES - 1 - usize::from(trailing_marker.is_some());
     let mut cell_lines = Vec::with_capacity(ReaderLimits::MAX_PARSED_LINES);
-    cell_lines.push(TerminalLine::from_raw("❯ color stress"));
-    for _ in 1..ReaderLimits::MAX_PARSED_LINES {
+    cell_lines.push(TerminalLine::from_raw(first_line));
+    for _ in 0..body_count {
         cell_lines.push(styled_cell_line.clone());
+    }
+    if let Some(marker) = trailing_marker {
+        cell_lines.push(TerminalLine::from_raw(marker));
     }
     let cell_input = TerminalLines {
         base_line: 0,
@@ -899,9 +934,9 @@ fn reader_2000_lines_4096_distinct_sgr_cells_stays_bounded_in_time_and_memory() 
     };
 
     let start_cells = Instant::now();
-    let cell_doc = read(AgentKind::Claude, &cell_input);
+    let cell_doc = read(kind, &cell_input);
     let elapsed_cells = start_cells.elapsed();
-    assert!(cell_doc.has_conversation_form);
+    assert!(cell_doc.has_conversation_form, "{label} cell input must parse");
     assert!(cell_doc.blocks.len() <= ReaderLimits::MAX_BLOCKS);
     for block in &cell_doc.blocks {
         if let RawBlockContent::Agent { paragraphs, .. } = &block.content {
@@ -914,7 +949,7 @@ fn reader_2000_lines_4096_distinct_sgr_cells_stays_bounded_in_time_and_memory() 
     }
 
     // 2. Raw ANSI input: 2,000 lines just under MAX_LINE_BYTES packed with distinct SGR colors per cell.
-    let mut raw_styled = String::from("● ");
+    let mut raw_styled = String::from(raw_prefix);
     for c in 0..ReaderLimits::MAX_CELLS_PER_LINE {
         let next = format!("\x1b[38;5;{}mx", c % 256);
         if raw_styled.len() + next.len() >= ReaderLimits::MAX_LINE_BYTES {
@@ -924,9 +959,12 @@ fn reader_2000_lines_4096_distinct_sgr_cells_stays_bounded_in_time_and_memory() 
     }
     assert!(raw_styled.len() < ReaderLimits::MAX_LINE_BYTES);
     let mut raw_lines = Vec::with_capacity(ReaderLimits::MAX_PARSED_LINES);
-    raw_lines.push("❯ raw color stress".to_owned());
-    for _ in 1..ReaderLimits::MAX_PARSED_LINES {
+    raw_lines.push(first_line.to_owned());
+    for _ in 0..body_count {
         raw_lines.push(raw_styled.clone());
+    }
+    if let Some(marker) = trailing_marker {
+        raw_lines.push(marker.to_owned());
     }
 
     let start_raw_parse = Instant::now();
@@ -934,31 +972,338 @@ fn reader_2000_lines_4096_distinct_sgr_cells_stays_bounded_in_time_and_memory() 
     let elapsed_raw_parse = start_raw_parse.elapsed();
 
     let start_raw_read = Instant::now();
-    let raw_doc = read(AgentKind::Claude, &raw_input);
+    let raw_doc = read(kind, &raw_input);
     let elapsed_raw_read = start_raw_read.elapsed();
 
-    assert!(raw_doc.has_conversation_form);
+    assert!(raw_doc.has_conversation_form, "{label} raw input must parse");
     assert!(raw_doc.blocks.len() <= ReaderLimits::MAX_BLOCKS);
     for line in &raw_input.lines {
         assert!(line.runs.len() <= ReaderLimits::MAX_RUNS_PER_LINE);
     }
 
     eprintln!(
-        "reader 2000-line distinct-SGR pass: cells_read={:.2} ms, raw_parse={:.2} ms, raw_read={:.2} ms",
+        "reader 2000-line {label} distinct-SGR pass: cells_read={:.2} ms, raw_parse={:.2} ms, raw_read={:.2} ms",
         elapsed_cells.as_secs_f64() * 1000.0,
         elapsed_raw_parse.as_secs_f64() * 1000.0,
         elapsed_raw_read.as_secs_f64() * 1000.0,
     );
     assert!(
         elapsed_cells.as_millis() < 250,
-        "2000-line 4096-cell distinct-SGR pass took {elapsed_cells:?}, exceeding 250 ms budget",
+        "2000-line {label} 4096-cell distinct-SGR pass took {elapsed_cells:?}, exceeding 250 ms budget",
     );
     assert!(
         elapsed_raw_read.as_millis() < 250,
-        "2000-line raw distinct-SGR read pass took {elapsed_raw_read:?}, exceeding 250 ms budget",
+        "2000-line {label} raw distinct-SGR read pass took {elapsed_raw_read:?}, exceeding 250 ms budget",
     );
     assert!(
         elapsed_raw_parse.as_millis() < 500,
-        "2000-line raw distinct-SGR parse took {elapsed_raw_parse:?}, exceeding 500 ms budget",
+        "2000-line {label} raw distinct-SGR parse took {elapsed_raw_parse:?}, exceeding 500 ms budget",
     );
+}
+
+#[test]
+fn reader_2000_lines_4096_distinct_sgr_cells_stays_bounded_in_time_and_memory() {
+    assert_2000_lines_distinct_sgr_bounded("claude", AgentKind::Claude, "❯ color stress", &["●", " "], "● ", None);
+    assert_2000_lines_distinct_sgr_bounded(
+        "line-format",
+        AgentKind::Codex,
+        "› color stress",
+        &["•", " "],
+        "• ",
+        None,
+    );
+    assert_2000_lines_distinct_sgr_bounded(
+        "boxed",
+        AgentKind::OpenCode,
+        "  ┃  color stress",
+        &[" ", " ", " ", " ", " "],
+        "     ",
+        Some("     ▣ Build · done"),
+    );
+}
+
+#[test]
+fn reader_2000_line_family_passes_meet_timing_budget() {
+    run_2000_line_timing("claude", AgentKind::Claude, "c1-conversation.txt");
+    run_2000_line_timing("line-format (codex)", AgentKind::Codex, "c18-codex.txt");
+    run_2000_line_timing("boxed (opencode)", AgentKind::OpenCode, "c18-opencode.txt");
+    run_2000_line_timing("boxed (pi)", AgentKind::Pi, "c18-pi-tool-dark.txt");
+}
+
+#[test]
+fn line_format_enforces_block_and_window_limits() {
+    let total_lines = ReaderLimits::MAX_BLOCKS + 500;
+    let mut lines = Vec::with_capacity(total_lines);
+    for idx in 0..total_lines {
+        if idx % 2 == 0 {
+            lines.push(format!("› prompt {idx}"));
+        } else {
+            lines.push(format!("• answer {idx}"));
+        }
+    }
+    let doc = read(AgentKind::Codex, &TerminalLines::from_raw_lines(10, &lines));
+    assert!(doc.has_conversation_form);
+    assert!(doc.blocks.len() <= ReaderLimits::MAX_BLOCKS);
+    assert_eq!(doc.blocks.len(), ReaderLimits::MAX_PARSED_LINES);
+    let expected_first_id = 10 + (total_lines - ReaderLimits::MAX_PARSED_LINES) as u64;
+    assert_eq!(doc.blocks[0].id, expected_first_id);
+}
+
+#[test]
+fn boxed_enforces_block_and_window_limits() {
+    let total_lines = ReaderLimits::MAX_BLOCKS + 500;
+    let mut lines = Vec::with_capacity(total_lines);
+    for idx in 0..total_lines {
+        if idx % 2 == 0 {
+            lines.push(format!("  ┃  prompt {idx}"));
+        } else {
+            lines.push(format!("     answer {idx}"));
+        }
+    }
+    let doc = read(AgentKind::OpenCode, &TerminalLines::from_raw_lines(20, &lines));
+    assert!(doc.has_conversation_form);
+    assert!(doc.blocks.len() <= ReaderLimits::MAX_BLOCKS);
+    assert_eq!(doc.blocks.len(), ReaderLimits::MAX_PARSED_LINES);
+    let expected_first_id = 20 + (total_lines - ReaderLimits::MAX_PARSED_LINES) as u64;
+    assert_eq!(doc.blocks[0].id, expected_first_id);
+}
+
+#[test]
+fn line_format_enforces_text_byte_and_status_limits() {
+    let chunk = "x".repeat(15_000);
+    let mut lines = vec!["› prompt".to_owned(), format!("• {chunk}")];
+    for _ in 0..25 {
+        lines.push(format!("  {chunk}"));
+    }
+    lines.push(format!("• Bash({chunk}"));
+    for _ in 0..25 {
+        lines.push(format!("  {chunk}"));
+    }
+    lines.push("  )".to_owned());
+    lines.push(format!("• Working (esc to interrupt) {}", "s".repeat(2_000)));
+
+    let doc = read(AgentKind::Codex, &TerminalLines::from_raw_lines(0, &lines));
+    assert!(doc.has_conversation_form);
+    let agent_len = doc
+        .blocks
+        .iter()
+        .find_map(|b| match &b.content {
+            RawBlockContent::Agent { paragraphs, .. } => paragraphs.first().map(|p| p.text.len()),
+            _ => None,
+        })
+        .expect("agent block must exist");
+    assert_eq!(agent_len, ReaderLimits::MAX_TEXT_BYTES);
+
+    let tool_arg_len = doc
+        .blocks
+        .iter()
+        .find_map(|b| match &b.content {
+            RawBlockContent::Tool { argument, .. } => Some(argument.len()),
+            _ => None,
+        })
+        .expect("tool block must exist");
+    assert!(tool_arg_len <= ReaderLimits::MAX_TEXT_BYTES);
+    assert!(tool_arg_len >= ReaderLimits::MAX_TEXT_BYTES - 16);
+
+    let status = doc.status.expect("status must exist");
+    assert_eq!(status.text.len(), ReaderLimits::MAX_STATUS_BYTES);
+}
+
+#[test]
+fn boxed_enforces_text_byte_and_status_limits() {
+    let chunk = "x".repeat(15_000);
+    let mut lines = vec!["  ┃  prompt".to_owned(), String::new()];
+    for _ in 0..25 {
+        lines.push(format!("     {chunk}"));
+    }
+    lines.push(String::new());
+    lines.push(format!("  ┃  $ {chunk}"));
+    lines.push(format!("  ┃  {chunk}"));
+    lines.push(String::new());
+    lines.push(format!("⠋ Working... {}", "s".repeat(2_000)));
+
+    let doc = read(AgentKind::OpenCode, &TerminalLines::from_raw_lines(0, &lines));
+    assert!(doc.has_conversation_form);
+    let agent_len = doc
+        .blocks
+        .iter()
+        .find_map(|b| match &b.content {
+            RawBlockContent::Agent { paragraphs, .. } => paragraphs.first().map(|p| p.text.len()),
+            _ => None,
+        })
+        .expect("agent block must exist");
+    assert_eq!(agent_len, ReaderLimits::MAX_TEXT_BYTES);
+
+    let tool_arg_len = doc
+        .blocks
+        .iter()
+        .find_map(|b| match &b.content {
+            RawBlockContent::Tool { argument, .. } => Some(argument.len()),
+            _ => None,
+        })
+        .expect("tool block must exist");
+    assert!(tool_arg_len <= ReaderLimits::MAX_TEXT_BYTES);
+
+    let status = doc.status.expect("status must exist");
+    assert_eq!(status.text.len(), ReaderLimits::MAX_STATUS_BYTES);
+}
+
+#[test]
+fn line_format_and_boxed_enforce_table_column_and_row_limits() {
+    let cols = 200usize;
+    let mut raw_row = String::from("  |");
+    for c in 0..cols {
+        let _ = write!(raw_row, " c{c} |");
+    }
+    let total_rows = ReaderLimits::MAX_TABLE_ROWS + 100;
+
+    for (kind, person, agent_prefix, trailing) in [
+        (AgentKind::Codex, "› show table", "• ", "• Done."),
+        (AgentKind::OpenCode, "  ┃  show table", "     ", "     ▣ Build · done"),
+    ] {
+        let col_lines = vec![
+            person.to_owned(),
+            format!("{agent_prefix}Pipe:"),
+            raw_row.clone(),
+            trailing.to_owned(),
+        ];
+        let col_doc = read(kind, &TerminalLines::from_raw_lines(0, &col_lines));
+        let col_para = col_doc
+            .blocks
+            .iter()
+            .find_map(|b| match &b.content {
+                RawBlockContent::Agent { paragraphs, .. } => paragraphs.iter().find(|p| p.text.starts_with('|')),
+                _ => None,
+            })
+            .expect("pipe table paragraph must exist");
+        let cell_count = col_para.text.split('|').count().saturating_sub(2);
+        assert_eq!(cell_count, ReaderLimits::MAX_TABLE_COLUMNS);
+
+        let mut row_lines = Vec::with_capacity(total_rows + 4);
+        row_lines.push(person.to_owned());
+        row_lines.push(format!("{agent_prefix}Rows:"));
+        for r in 0..total_rows {
+            row_lines.push(format!("  | {r} | x |"));
+        }
+        row_lines.push(trailing.to_owned());
+        let row_doc = read(kind, &TerminalLines::from_raw_lines(0, &row_lines));
+        let row_para = row_doc
+            .blocks
+            .iter()
+            .find_map(|b| match &b.content {
+                RawBlockContent::Agent { paragraphs, .. } => paragraphs.iter().find(|p| p.text.starts_with('|')),
+                _ => None,
+            })
+            .expect("pipe table rows must exist");
+        let data_rows = row_para.text.lines().filter(|&l| l != TABLE_RULE).count();
+        assert_eq!(data_rows, ReaderLimits::MAX_TABLE_ROWS);
+    }
+}
+
+#[test]
+fn line_format_and_boxed_enforce_nesting_depth_limit() {
+    let deep_bars = format!("  {}deep quote", format!("{QUOTE_BAR} ").repeat(60));
+    let deep_gt = format!("  {}deep markdown quote", "> ".repeat(60));
+
+    for (kind, person, intro) in [
+        (AgentKind::Codex, "› quote test", "• Intro"),
+        (AgentKind::OpenCode, "  ┃  quote test", "     Intro"),
+    ] {
+        let lines = vec![
+            person.to_owned(),
+            intro.to_owned(),
+            deep_bars.clone(),
+            String::new(),
+            deep_gt.clone(),
+        ];
+        let doc = read(kind, &TerminalLines::from_raw_lines(0, &lines));
+        let paragraphs = doc
+            .blocks
+            .iter()
+            .find_map(|b| match &b.content {
+                RawBlockContent::Agent { paragraphs, .. } => Some(paragraphs),
+                _ => None,
+            })
+            .expect("agent paragraphs must exist");
+
+        let bar_para = paragraphs
+            .iter()
+            .find(|p| p.text.contains("deep quote"))
+            .expect("bar quote paragraph must exist");
+        let bar_depth = bar_para.text.chars().filter(|&c| c == QUOTE_BAR).count();
+        assert_eq!(bar_depth, ReaderLimits::MAX_NESTING_DEPTH);
+        assert!(bar_para.text.ends_with("deep quote"));
+
+        let gt_para = paragraphs
+            .iter()
+            .find(|p| p.text.contains("deep markdown quote"))
+            .expect("gt quote paragraph must exist");
+        let gt_depth = gt_para.text.chars().filter(|&c| c == '>').count();
+        assert!(gt_depth <= ReaderLimits::MAX_NESTING_DEPTH);
+        assert!(gt_para.text.ends_with("deep markdown quote"));
+    }
+}
+
+#[test]
+fn line_format_and_boxed_enforce_preview_line_limit() {
+    let mut codex_lines = vec![
+        "› run command".to_owned(),
+        "• Ran ls -la".to_owned(),
+        "  └ line 0".to_owned(),
+    ];
+    for idx in 1..150 {
+        codex_lines.push(format!("    line {idx}"));
+    }
+    let codex_doc = read(AgentKind::Codex, &TerminalLines::from_raw_lines(0, &codex_lines));
+    let (codex_plain, codex_raw) = codex_doc
+        .blocks
+        .iter()
+        .find_map(|b| match &b.content {
+            RawBlockContent::Result { plain_lines, raw_lines } => Some((plain_lines, raw_lines)),
+            _ => None,
+        })
+        .expect("codex result block must exist");
+    assert_eq!(codex_plain.len(), ReaderLimits::MAX_RESULT_LINES);
+    assert_eq!(codex_raw.len(), ReaderLimits::MAX_RESULT_LINES);
+
+    let mut opencode_lines = vec!["  ┃  run command".to_owned(), String::new(), "  ┃  $ ls -la".to_owned()];
+    for idx in 0..150 {
+        opencode_lines.push(format!("  ┃  line {idx}"));
+    }
+    let opencode_doc = read(AgentKind::OpenCode, &TerminalLines::from_raw_lines(0, &opencode_lines));
+    let (oc_plain, oc_raw) = opencode_doc
+        .blocks
+        .iter()
+        .find_map(|b| match &b.content {
+            RawBlockContent::Result { plain_lines, raw_lines } => Some((plain_lines, raw_lines)),
+            _ => None,
+        })
+        .expect("opencode result block must exist");
+    assert_eq!(oc_plain.len(), ReaderLimits::MAX_RESULT_LINES);
+    assert_eq!(oc_raw.len(), ReaderLimits::MAX_RESULT_LINES);
+}
+
+#[test]
+fn line_format_and_boxed_enforce_inline_run_and_paragraph_row_limits() {
+    let many_codes = "`a` ".repeat(2_000);
+    for (kind, person, agent_line) in [
+        (AgentKind::Codex, "› runs", format!("• {many_codes}")),
+        (AgentKind::OpenCode, "  ┃  runs", format!("     {many_codes}")),
+    ] {
+        let doc = read(
+            kind,
+            &TerminalLines::from_raw_lines(0, &[person.to_owned(), agent_line]),
+        );
+        let para = doc
+            .blocks
+            .iter()
+            .find_map(|b| match &b.content {
+                RawBlockContent::Agent { paragraphs, .. } => paragraphs.first(),
+                _ => None,
+            })
+            .expect("agent paragraph must exist");
+        for row in para.rows() {
+            assert!(row.runs.len() <= ReaderLimits::MAX_INLINES_PER_SPAN);
+        }
+    }
 }

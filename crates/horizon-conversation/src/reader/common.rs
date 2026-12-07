@@ -430,6 +430,11 @@ impl ActiveBlock {
         matches!(self, Self::Prose { in_fence: Some(_), .. })
     }
 
+    #[must_use]
+    pub const fn is_tool_or_result(&self) -> bool {
+        matches!(self, Self::Tool { .. } | Self::Result { .. })
+    }
+
     pub fn append_blank(&mut self) {
         match self {
             Self::Prose { new_para, .. } => {
