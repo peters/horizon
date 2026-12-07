@@ -1,0 +1,142 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 4,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Read notes.txt with your file read tool. Then reply in markdown with: one paragraph of at least 60 words about tide pools, a bullet list of three items, a numbered list of two items, a table with two columns and three rows, a two-line blockquote, and a code block of three lines of Python. Do not edit any file.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Read notes.txt with your file read tool. Then reply in markdown with: one paragraph of at least 60 words about tide pools, a bullet list of three items, a numbered list of two items, a table with two columns and three rows, a two-line blockquote, and a code block of three lines of Python. Do not edit any file.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "When the tide retreats from a rocky shore, seawater stays behind in hollows that keep small animals submerged until the sea returns. A pool barely wider than your hand can hold a grazing limpet and a sea anemone with its tentacles spread. Over a sunny afternoon, evaporation can make the water saltier, while a passing shower can freshen it. When the tide rises again, waves mix the pool with the sea and bring tiny drifting animals within reach of the anemone.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "When the tide retreats from a rocky shore, seawater stays behind in hollows that keep small animals submerged until the sea returns. A pool barely wider than your hand can hold a grazing limpet and a sea anemone with its tentacles spread. Over a sunny afternoon, evaporation can make the water saltier, while a passing shower can freshen it. When the tide rises again, waves mix the pool with the sea and bring tiny drifting animals within reach of the anemone.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "• Look for pale grazing trails in the thin film of algae on a rock.\n• Watch a submerged barnacle sweep its feathery legs through the water.\n• Follow a moving snail shell to see whether a hermit crab peeks out.",
+          "rows": [
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "text": "Look for pale grazing trails in the thin film of algae on a rock.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "text": "Watch a submerged barnacle sweep its feathery legs through the water.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "text": "Follow a moving snail shell to see whether a hermit crab peeks out.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "1. Choose one patch of the pool and count the animals you can see.\n2. Watch the same patch for a minute, then count again as more animals stir.",
+          "rows": [
+            {
+              "marker": "1.",
+              "runs": [
+                {
+                  "text": "Choose one patch of the pool and count the animals you can see.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "2.",
+              "runs": [
+                {
+                  "text": "Watch the same patch for a minute, then count again as more animals stir.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "| Animal | Where to look |\n|---|\n| Limpet | On an exposed rock face |\n|---|\n| Shore crab | In the shadow of a ledge |\n|---|\n| Shrimp | Among strands of seaweed |",
+          "rows": null
+        },
+        {
+          "text": "\u258eFor a moment the pool holds a patch of sky.\nA shrimp flicks its tail, and the clouds ripple.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "For a moment the pool holds a patch of sky.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "A shrimp flicks its tail, and the clouds ripple.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "\u2063counts = {\"limpets\": 4, \"shore crabs\": 2, \"shrimp\": 3}\n\u2063total = sum(counts.values())\n\u2063print(f\"{total} animals spotted\")",
+          "rows": null
+        }
+      ]
+    }
+  ]
+}

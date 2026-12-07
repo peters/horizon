@@ -1,0 +1,159 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Any news?",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Any news?",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "Task \"Run the nightly check\" still running in background",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Task \"Run the nightly check\" still running in background",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "kind": "result",
+      "plainLines": [
+        "Skills restored (horizon:horizon-browser)"
+      ],
+      "rawLines": [
+        "Skills restored (horizon:horizon-browser)"
+      ]
+    },
+    {
+      "id": 5,
+      "kind": "tool",
+      "name": "Bash",
+      "argument": "git fetch -q origin",
+      "preview": "git fetch -q origin"
+    },
+    {
+      "id": 6,
+      "kind": "result",
+      "plainLines": [
+        "(No output)"
+      ],
+      "rawLines": [
+        "(No output)"
+      ]
+    },
+    {
+      "id": 8,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "Nothing new. The lab board stays off until 19:03.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Nothing new. The lab board stays off until 19:03.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "Running scheduled task (Dec 4 5:48pm)",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Running scheduled task (Dec 4 5:48pm)",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "kind": "tool",
+      "name": "Bash",
+      "argument": "/var/tmp/watch.sh > /var/tmp/watch.log",
+      "preview": "/var/tmp/watch.sh > /var/tmp/watch.log"
+    },
+    {
+      "id": 13,
+      "kind": "result",
+      "plainLines": [
+        "ok"
+      ],
+      "rawLines": [
+        "ok"
+      ]
+    },
+    {
+      "id": 15,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "Nothing new: the pilot is healthy.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Nothing new: the pilot is healthy.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

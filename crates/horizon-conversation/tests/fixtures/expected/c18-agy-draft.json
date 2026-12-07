@@ -1,0 +1,74 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "/plan Text only, no planning or tools. Please answer in Markdown using a quote for exactly Handle with care. followed by the normal paragraph Sample inspection complete.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "/plan Text only, no planning or tools. Please answer in Markdown using a quote for",
+                  "style": 1,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "exactly Handle with care. followed by the normal paragraph Sample inspection complete.",
+                  "style": 1,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "\u258eHandle with care.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Handle with care.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "Sample inspection complete.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Sample inspection complete.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,239 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Read notes.txt with your file read tool. Then reply in markdown with: one paragraph of at least 60 words about tide pools, a bullet list of three items, a numbered list of two items, a table with two columns and three rows, a two-line blockquote, and a code block of three lines of Python. Do not edit any file.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Read notes.txt with your file read tool. Then reply in markdown with: one paragraph of at least 60 words",
+                  "style": 1,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "about tide pools, a bullet list of three items, a numbered list of two items, a table with two columns and",
+                  "style": 1,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "three rows, a two-line blockquote, and a code block of three lines of Python. Do not edit any file.",
+                  "style": 1,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "kind": "tool",
+      "name": "Explored",
+      "argument": "1 file (notes.txt)",
+      "preview": "1 file (notes.txt)"
+    },
+    {
+      "id": 8,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "Tide pools are rocky coastal depressions that trap seawater as the ocean recedes during low tide, creating miniature marine ecosystems teeming with resilient life. Organisms inhabiting these intertidal basins, including sea anemones, hermit crabs, mussels, barnacles, and starfish, must endure dramatic shifts in temperature, salinity, dissolved oxygen, and crashing wave energy twice every day. Between tidal cycles, shallow pools offer sheltered feeding grounds and vital nurseries while giving shoreline observers a vivid window into marine biodiversity.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Tide pools are rocky coastal depressions that trap seawater as the ocean recedes during low tide, creating miniature marine ecosystems teeming with resilient life. Organisms inhabiting these intertidal basins, including sea anemones, hermit crabs, mussels, barnacles, and starfish, must endure dramatic shifts in temperature, salinity, dissolved oxygen, and crashing wave energy twice every day. Between tidal cycles, shallow pools offer sheltered feeding grounds and vital nurseries while giving shoreline observers a vivid window into marine biodiversity.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "• Sea anemones anchored to submerged basalt ledges\n• Hermit crabs scavenging along sandy crevices\n• Purple sea urchins grazing on encrusting algae",
+          "rows": [
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "text": "Sea anemones anchored to submerged basalt ledges",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "text": "Hermit crabs scavenging along sandy crevices",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "text": "Purple sea urchins grazing on encrusting algae",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "1. Check local tide charts to arrive shortly before low tide.\n2. Step only on bare rock to avoid disturbing fragile organisms.",
+          "rows": [
+            {
+              "marker": "1.",
+              "runs": [
+                {
+                  "text": "Check local tide charts to arrive shortly before low tide.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "2.",
+              "runs": [
+                {
+                  "text": "Step only on bare rock to avoid disturbing fragile organisms.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "| Organism | Intertidal Zone |\n|---|\n| Barnacle | High tide |\n| Mussel | Mid-tide |\n| Sea star | Low tide |",
+          "rows": null
+        },
+        {
+          "text": "\u258eEvery retreating wave leaves behind a temporary ocean carved in stone.\nLook closely without lifting rocks, and the whole basin comes alive.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Every retreating wave leaves behind a temporary ocean carved in stone.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Look closely without lifting rocks, and the whole basin comes alive.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "\u2063zones = [\"high\", \"mid\", \"low\"]\n\u2063for index, zone in enumerate(zones, start=1):\n\u2063    print(f\"Zone {index}: {zone} tide\")",
+          "rows": null
+        }
+      ]
+    },
+    {
+      "id": 36,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Run the shell command `ls -la` and then the shell command `wc -l notes.txt`, then answer with one short sentence.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Run the shell command `ls -la` and then the shell command `wc -l notes.txt`, then answer with one short",
+                  "style": 1,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "sentence.",
+                  "style": 1,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 39,
+      "kind": "tool",
+      "name": "Ran",
+      "argument": "2 commands (ls -la · wc -l notes.txt)",
+      "preview": "2 commands (ls -la · wc -l notes.txt)"
+    },
+    {
+      "id": 41,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "The workspace contains .git and notes.txt, which has 1 line.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "The workspace contains ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": ".git",
+                  "style": 4,
+                  "linkURI": null
+                },
+                {
+                  "text": " and notes.txt, which has 1 line.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

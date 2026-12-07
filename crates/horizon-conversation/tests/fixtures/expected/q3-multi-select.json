@@ -1,0 +1,72 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Call the AskUserQuestion tool exactly once with one question: question \"Which folders can go?\", header \"Cleanup\", multiSelect true, options: \"Old inputs\" (description \"About 20 folders\"), \"Merged worktrees\" (description \"Branches that merged\"), \"Two work folders\" (description \"14 GB each\"), \"Delete nothing\" (description \"Keep all for now\"). After the answer, reply with only the selected labels.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Call the AskUserQuestion tool exactly once with one question: question \"Which folders can go?\", header \"Cleanup\", multiSelect true, options: \"Old inputs\" (description \"About 20 folders\"), \"Merged worktrees\" (description \"Branches that merged\"), \"Two work folders\" (description \"14 GB each\"), \"Delete nothing\" (description \"Keep all for now\"). After the answer, reply with only the selected labels.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "kind": "question",
+      "questionState": "parsed",
+      "form": {
+        "tabs": [
+          {
+            "title": "Cleanup",
+            "isAnswered": true
+          }
+        ],
+        "question": "Which folders can go?",
+        "options": [
+          {
+            "number": 1,
+            "label": "Old inputs",
+            "description": "About 20 folders",
+            "isChecked": true
+          },
+          {
+            "number": 2,
+            "label": "Merged worktrees",
+            "description": "Branches that merged",
+            "isChecked": false
+          },
+          {
+            "number": 3,
+            "label": "Two work folders",
+            "description": "14 GB each",
+            "isChecked": true
+          },
+          {
+            "number": 4,
+            "label": "Delete nothing",
+            "description": "Keep all for now",
+            "isChecked": false
+          }
+        ],
+        "otherOptionNumber": 5,
+        "submitOptionNumber": 6,
+        "isMultiSelect": true,
+        "cursorNumber": 3,
+        "review": null
+      }
+    }
+  ]
+}

@@ -4,6 +4,7 @@ use horizon_core::browser::manifest::device::Connection;
 
 mod interact;
 mod presentation;
+mod sync_status;
 mod zoom;
 
 fn fixture_device() -> DevicePanelState {
@@ -945,4 +946,52 @@ fn attached_fixture_exposes_frames_off_thread_and_detaches_on_disconnect_and_dro
     drop(state);
     assert!(!device.bridge().is_live());
     assert!(device.bridge().latest_frame().is_none());
+}
+
+#[test]
+fn widget_applies_and_restores_sync_demanded_fps_without_changing_saved_option() {
+    let ctx = egui::Context::default();
+    let device = fixture_device();
+    let image = ColorImage::filled([4, 4], egui::Color32::GREEN);
+    let mut state = DeviceUiState {
+        initialized: true,
+        status: Status::Connected,
+        ..Default::default()
+    };
+    state.attach_session(
+        &device,
+        Session::pending_frame(image.clone(), image, ViewOptions::default()),
+    );
+    assert_eq!(state.controls.options.max_fps, 20);
+    assert_eq!(state.session.as_ref().expect("session").applied_options().max_fps, 20);
+
+    // Watcher asks for 30 fps while the panel is not drawn (finish_frame path).
+    device.bridge().set_sync_demanded_fps(30);
+    state.begin_frame();
+    state.finish_frame(&ctx);
+    assert_eq!(state.session.as_ref().expect("session").applied_options().max_fps, 30);
+    assert_eq!(
+        state.controls.options.max_fps, 20,
+        "raised rate must not overwrite the user's saved option"
+    );
+
+    // Lowering the user's own option while watched keeps the higher demanded rate.
+    let previous = state.controls.options;
+    state.controls.options.max_fps = 10;
+    assert!(!state.apply_view_options(previous));
+    assert_eq!(state.session.as_ref().expect("session").applied_options().max_fps, 30);
+    assert_eq!(state.controls.options.max_fps, 10);
+
+    // Demand above 30 clamps to the VNC crate limit of 30 (headless tick path).
+    device.bridge().set_sync_demanded_fps(60);
+    state.sync_demanded_source_rate();
+    assert_eq!(state.session.as_ref().expect("session").applied_options().max_fps, 30);
+    assert_eq!(state.controls.options.max_fps, 10);
+
+    // When no watcher remains, the session restores the user's own option.
+    device.bridge().set_sync_demanded_fps(0);
+    state.begin_frame();
+    state.finish_frame(&ctx);
+    assert_eq!(state.session.as_ref().expect("session").applied_options().max_fps, 10);
+    assert_eq!(state.controls.options.max_fps, 10);
 }

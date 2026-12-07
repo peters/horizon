@@ -146,7 +146,7 @@ const WORKSPACE_ACCENTS_LIGHT: &[(u8, u8, u8)] = &[
     (219, 111, 40), // peach
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ResolvedTheme {
     Dark,
     Light,

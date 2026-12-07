@@ -1,0 +1,53 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Show a loop.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Show a loop.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "Print each item:",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Print each item:",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "\u2063for creature in [\"anemone\", \"crab\", \"barnacle\"]:\n\u2063    print(\"Found\")",
+          "rows": null
+        }
+      ]
+    }
+  ]
+}

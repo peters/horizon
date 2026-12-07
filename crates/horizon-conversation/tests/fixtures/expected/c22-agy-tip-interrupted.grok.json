@@ -1,0 +1,46 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 5,
+      "kind": "agent",
+      "isMonospace": true,
+      "paragraphs": [
+        {
+          "text": "> Run the shell command: sleep 30; echo done",
+          "rows": null
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "kind": "tool",
+      "name": "Ran",
+      "argument": "(sleep 30; echo done)",
+      "preview": "(sleep 30; echo done)"
+    },
+    {
+      "id": 8,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "┃ Auto is now the default agent mode ┃ Press Shift+Tab to switch agent modes, or change Agent Mode in /config. ┃ esc to dismiss ⎿  Interrupted · What should Antigravity CLI do instead?",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "┃ Auto is now the default agent mode ┃ Press Shift+Tab to switch agent modes, or change Agent Mode in /config. ┃ esc to dismiss ⎿  Interrupted · What should Antigravity CLI do instead?",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,75 @@
+{
+  "hasConversationForm": true,
+  "status": {
+    "symbol": "✽",
+    "text": "Thinking…"
+  },
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "agent",
+      "isMonospace": true,
+      "paragraphs": [
+        {
+          "text": "earlier output line one from scrolled history\nearlier output line two from scrolled history",
+          "rows": null
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Run the formatter and inspect the diff.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Run the formatter and inspect the diff.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "kind": "tool",
+      "name": "Read",
+      "argument": "crates/tide-core/src/table.rs",
+      "preview": "crates/tide-core/src/table.rs"
+    },
+    {
+      "id": 6,
+      "kind": "result",
+      "plainLines": [
+        "Read 120 lines"
+      ],
+      "rawLines": [
+        "Read 120 lines"
+      ]
+    },
+    {
+      "id": 8,
+      "kind": "tool",
+      "name": "Bash",
+      "argument": "git diff --stat -- crates/tide-core/src/table.rs crates/tide-core/src/zone.rs",
+      "preview": "git diff --stat -- crates/tide-core/src/table.rs crates/tide…"
+    },
+    {
+      "id": 9,
+      "kind": "result",
+      "plainLines": [
+        "2 files changed, 140 insertions(+)"
+      ],
+      "rawLines": [
+        "2 files changed, 140 insertions(+)"
+      ]
+    }
+  ]
+}

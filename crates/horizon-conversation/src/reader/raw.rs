@@ -1,0 +1,571 @@
+//! Raw reader document types produced before Markdown conversion.
+
+use std::borrow::Cow;
+use std::ops::Range;
+use std::sync::Arc;
+
+use crate::InlineStyle;
+
+use super::input::{
+    CellAttributes, ReaderLimits, StyleRun, TerminalColor, TerminalLine, clamp_utf8, find_line_runs, opt_arc_eq,
+};
+use super::layout::{CODE_MARK, QUOTE_BAR, preferred_prose_color, prose_word_starts_runs};
+
+/// Raw conversation document emitted by a terminal reader pass.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RawDocument {
+    /// Whether the terminal lines contained recognizable conversation structure.
+    pub has_conversation_form: bool,
+    /// Ordered conversation blocks with absolute line-number identifiers.
+    pub blocks: Vec<RawBlock>,
+    /// Optional trailing transient status line.
+    pub status: Option<RawStatus>,
+}
+
+impl RawDocument {
+    /// Document returned when no conversation structure is detected.
+    #[must_use]
+    pub const fn no_conversation_form() -> Self {
+        Self {
+            has_conversation_form: false,
+            blocks: Vec::new(),
+            status: None,
+        }
+    }
+}
+
+/// Transient status line emitted outside conversation blocks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawStatus {
+    /// Leading spinner or activity glyph.
+    pub symbol: String,
+    /// Status description text.
+    pub text: String,
+}
+
+/// One top-level block emitted by a terminal reader.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawBlock {
+    /// Absolute terminal log line number where this block starts.
+    pub id: u64,
+    /// Structured block payload.
+    pub content: RawBlockContent,
+}
+
+/// Structured content of a [`RawBlock`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RawBlockContent {
+    /// Message written by the person.
+    Person { paragraphs: Vec<RawParagraph> },
+    /// Message written by the agent.
+    Agent {
+        paragraphs: Vec<RawParagraph>,
+        is_monospace: bool,
+    },
+    /// Tool invocation header.
+    Tool {
+        name: String,
+        argument: String,
+        preview: String,
+    },
+    /// Output lines attached to a tool call.
+    Result {
+        plain_lines: Vec<String>,
+        raw_lines: Vec<String>,
+    },
+    /// Interactive question card at the tail of the session.
+    Question(RawQuestionState),
+}
+
+/// One styled inline span within a [`RawParagraphRow`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawInlineRun {
+    pub text: String,
+    pub style: InlineStyle,
+    pub link_uri: Option<Arc<str>>,
+}
+
+/// One visual row inside a prose [`RawParagraph`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawParagraphRow {
+    /// Optional list bullet or ordinal marker (`"•"`, `"1."`, ...).
+    pub marker: Option<String>,
+    /// Styled inline spans for the row body.
+    pub runs: Vec<RawInlineRun>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ParagraphSpan {
+    range: Range<usize>,
+    style: InlineStyle,
+    link_uri: Option<Arc<str>>,
+}
+
+/// One paragraph of a person or agent block, carrying ANSI-derived inline spans.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawParagraph {
+    /// Visible text (with optional leading quote bar or code marker).
+    pub text: String,
+    prose_color: Option<TerminalColor>,
+    spans: Vec<ParagraphSpan>,
+}
+
+impl RawParagraph {
+    /// Create a plain paragraph with no ANSI metadata.
+    #[must_use]
+    pub fn plain(text: impl Into<String>) -> Self {
+        let bounded = clamp_utf8(&text.into(), ReaderLimits::MAX_TEXT_BYTES).to_owned();
+        Self {
+            text: bounded,
+            prose_color: None,
+            spans: Vec::new(),
+        }
+    }
+
+    /// Create a paragraph from cleaned text and its optional pre-parsed terminal line.
+    #[must_use]
+    pub(crate) fn new(
+        text: &str,
+        terminal_line: Option<&TerminalLine>,
+        quoted: bool,
+        reference: Option<TerminalColor>,
+    ) -> Self {
+        let is_prose = !text.starts_with(CODE_MARK) && !text.starts_with('|');
+        let bounded_depth = if is_prose {
+            clamp_nesting_depth(text, quoted)
+        } else {
+            Cow::Borrowed(text)
+        };
+        let text = bounded_depth.as_ref();
+        let mut full_text = String::with_capacity(text.len() + if quoted { QUOTE_BAR.len_utf8() } else { 0 });
+        if quoted {
+            full_text.push(QUOTE_BAR);
+        }
+        full_text.push_str(text);
+        if full_text.len() > ReaderLimits::MAX_TEXT_BYTES {
+            let clamped_len = clamp_utf8(&full_text, ReaderLimits::MAX_TEXT_BYTES).len();
+            full_text.truncate(clamped_len);
+        }
+
+        let styled = terminal_line.is_some_and(TerminalLine::has_ansi);
+        let initial_prose = reference.or({
+            if terminal_line.is_none() || styled {
+                None
+            } else {
+                Some(TerminalColor::DefaultForeground)
+            }
+        });
+        let mut para = Self {
+            text: full_text,
+            prose_color: initial_prose,
+            spans: Vec::new(),
+        };
+
+        let Some(line) = terminal_line else {
+            return para;
+        };
+        if text.is_empty() || !styled || (!is_prose && !line.has_links()) {
+            return para;
+        }
+        let content = text.strip_prefix(CODE_MARK).unwrap_or(text);
+        let Some((match_start, runs)) = find_line_runs(content, line, None) else {
+            return para;
+        };
+        let match_end = match_start + content.len();
+        let (_, item_body) = list_item(text);
+        let content_start = text.len().saturating_sub(item_body.len());
+        let base = reference.or_else(|| {
+            preferred_prose_color(&prose_word_starts_runs(
+                &line.text,
+                runs,
+                match_start + content_start,
+                match_end,
+                false,
+            ))
+        });
+        para.prose_color = base;
+        let prefix = para.text.len().saturating_sub(content.len());
+        for run in runs {
+            let mut style = InlineStyle::NONE;
+            if run.attributes.contains(CellAttributes::BOLD) {
+                style |= InlineStyle::BOLD;
+            }
+            if run.attributes.contains(CellAttributes::ITALIC) {
+                style |= InlineStyle::ITALIC;
+            }
+            if let Some(base_color) = base
+                && style.is_empty()
+                && run.fg != base_color
+                && run.fg != TerminalColor::DefaultForeground
+            {
+                style |= InlineStyle::CODE;
+            }
+            if !is_prose {
+                style = InlineStyle::NONE;
+            }
+            if !style.is_empty() || run.link_uri.is_some() {
+                let s = run.start.max(match_start) - match_start + prefix;
+                let e = run.end.min(match_end) - match_start + prefix;
+                if s < e && e <= para.text.len() {
+                    para.add_span(s..e, style, run.link_uri.clone());
+                }
+            }
+        }
+        para
+    }
+
+    /// Create a table cell paragraph, preserving any OSC 8 links from pre-parsed `runs`.
+    #[must_use]
+    pub(crate) fn from_table_cell(
+        cell_slice: &str,
+        cell_start_in_line: usize,
+        match_start: usize,
+        runs: &mut &[StyleRun],
+    ) -> Self {
+        let leading_trimmed = cell_slice.trim_start_matches(char::is_whitespace);
+        let lead_ws = cell_slice.len() - leading_trimmed.len();
+        let value = leading_trimmed.trim_end_matches(char::is_whitespace);
+        let mut para = Self::plain(value);
+        if runs.is_empty() || value.is_empty() {
+            return para;
+        }
+        let start = match_start + cell_start_in_line + lead_ws;
+        while let Some(run) = runs.first() {
+            if run.end <= start {
+                *runs = &runs[1..];
+            } else {
+                break;
+            }
+        }
+        let end = start + value.len();
+        while let Some(run) = runs.first() {
+            if run.start >= end {
+                break;
+            }
+            if let Some(uri) = &run.link_uri {
+                let s = run.start.max(start) - start;
+                let e = run.end.min(end) - start;
+                if s < e && e <= para.text.len() {
+                    para.add_span(s..e, InlineStyle::NONE, Some(Arc::clone(uri)));
+                }
+            }
+            if run.end <= end {
+                *runs = &runs[1..];
+            } else {
+                break;
+            }
+        }
+        para
+    }
+
+    /// Return `true` when any inline span in this paragraph carries a link URI.
+    #[must_use]
+    pub fn has_links(&self) -> bool {
+        self.spans.iter().any(|span| span.link_uri.is_some())
+    }
+
+    /// Return the inferred prose foreground color for this paragraph, if known.
+    #[must_use]
+    pub(crate) const fn prose_color(&self) -> Option<TerminalColor> {
+        self.prose_color
+    }
+
+    /// Append another paragraph onto this one with `separator` between them.
+    pub(crate) fn append(&mut self, other: Self, separator: &str) {
+        if self.text.len() + separator.len() >= ReaderLimits::MAX_TEXT_BYTES {
+            return;
+        }
+        self.text.push_str(separator);
+        let start = self.text.len();
+        let remaining = ReaderLimits::MAX_TEXT_BYTES.saturating_sub(start);
+        let appended = clamp_utf8(&other.text, remaining);
+        self.text.push_str(appended);
+        let max_end = self.text.len();
+        for span in other.spans {
+            let s = start + span.range.start;
+            let e = start + span.range.end;
+            if e <= max_end {
+                self.add_span(s..e, span.style, span.link_uri);
+            }
+        }
+    }
+
+    fn add_span(&mut self, range: Range<usize>, style: InlineStyle, link_uri: Option<Arc<str>>) {
+        if let Some(last) = self.spans.last_mut()
+            && last.style == style
+            && opt_arc_eq(last.link_uri.as_ref(), link_uri.as_ref())
+            && last.range.end == range.start
+        {
+            last.range.end = range.end;
+        } else if self.spans.len() < ReaderLimits::MAX_INLINES_PER_SPAN {
+            self.spans.push(ParagraphSpan { range, style, link_uri });
+        }
+    }
+
+    /// Split a prose paragraph into visual rows with list markers and inline runs.
+    #[must_use]
+    pub fn rows(&self) -> Vec<RawParagraphRow> {
+        let body_start = if self.text.starts_with(QUOTE_BAR) {
+            QUOTE_BAR.len_utf8()
+        } else {
+            0
+        };
+        let body = &self.text[body_start..];
+        let mut out = Vec::new();
+        let mut line_start = body_start;
+        for line in body.split('\n').take(ReaderLimits::MAX_PARAGRAPHS_PER_BLOCK) {
+            let (marker, item_body) = list_item(line);
+            let item_offset = line.len() - item_body.len();
+            let run_start = line_start + item_offset;
+            let run_end = run_start + item_body.len();
+            out.push(RawParagraphRow {
+                marker,
+                runs: self.runs_in(run_start, run_end, false),
+            });
+            line_start += line.len() + 1;
+        }
+        out
+    }
+
+    /// Resolve inline runs over a UTF-8 byte subslice of [`Self::text`].
+    #[must_use]
+    pub fn runs_in(&self, slice_start: usize, slice_end: usize, verbatim: bool) -> Vec<RawInlineRun> {
+        let plain_runs = |s: &str| -> Vec<RawInlineRun> {
+            if verbatim {
+                vec![RawInlineRun {
+                    text: s.to_owned(),
+                    style: InlineStyle::NONE,
+                    link_uri: None,
+                }]
+            } else {
+                parse_inline_markdown(s)
+            }
+        };
+        if self.spans.is_empty() {
+            return plain_runs(&self.text[slice_start..slice_end]);
+        }
+        let mut cursor = slice_start;
+        let end = slice_end;
+        let mut result = Vec::new();
+        let first = self.spans.partition_point(|span| span.range.end <= cursor);
+        for span in &self.spans[first..] {
+            if result.len() >= ReaderLimits::MAX_INLINES_PER_SPAN || span.range.start >= end {
+                break;
+            }
+            if span.range.end <= cursor {
+                continue;
+            }
+            let start = cursor.max(span.range.start);
+            if cursor < start {
+                let remaining = ReaderLimits::MAX_INLINES_PER_SPAN.saturating_sub(result.len());
+                result.extend(plain_runs(&self.text[cursor..start]).into_iter().take(remaining));
+            }
+            if result.len() >= ReaderLimits::MAX_INLINES_PER_SPAN {
+                break;
+            }
+            cursor = end.min(span.range.end);
+            result.push(RawInlineRun {
+                text: self.text[start..cursor].to_owned(),
+                style: if verbatim { InlineStyle::NONE } else { span.style },
+                link_uri: span.link_uri.clone(),
+            });
+        }
+        if cursor < end && result.len() < ReaderLimits::MAX_INLINES_PER_SPAN {
+            let remaining = ReaderLimits::MAX_INLINES_PER_SPAN.saturating_sub(result.len());
+            result.extend(plain_runs(&self.text[cursor..end]).into_iter().take(remaining));
+        }
+        result
+    }
+}
+
+/// Parse simple inline `**bold**` and `` `code` `` spans in unstyled text.
+#[must_use]
+pub fn parse_inline_markdown(text: &str) -> Vec<RawInlineRun> {
+    if !text.contains('*') && !text.contains('`') {
+        return if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![RawInlineRun {
+                text: text.to_owned(),
+                style: InlineStyle::NONE,
+                link_uri: None,
+            }]
+        };
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut runs = Vec::new();
+    let mut buffer = String::new();
+    let mut i = 0;
+
+    let flush = |buf: &mut String, out: &mut Vec<RawInlineRun>| {
+        if !buf.is_empty() {
+            if out.len() < ReaderLimits::MAX_INLINES_PER_SPAN {
+                out.push(RawInlineRun {
+                    text: std::mem::take(buf),
+                    style: InlineStyle::NONE,
+                    link_uri: None,
+                });
+            } else {
+                buf.clear();
+            }
+        }
+    };
+
+    while i < chars.len() && runs.len() < ReaderLimits::MAX_INLINES_PER_SPAN {
+        if chars[i] == '`'
+            && let Some(rel) = chars[i + 1..].iter().position(|&c| c == '`')
+            && rel > 0
+        {
+            flush(&mut buffer, &mut runs);
+            if runs.len() >= ReaderLimits::MAX_INLINES_PER_SPAN {
+                break;
+            }
+            let close = i + 1 + rel;
+            let code_text: String = chars[i + 1..close].iter().collect();
+            runs.push(RawInlineRun {
+                text: code_text,
+                style: InlineStyle::CODE,
+                link_uri: None,
+            });
+            i = close + 1;
+        } else if i + 1 < chars.len()
+            && chars[i] == '*'
+            && chars[i + 1] == '*'
+            && let Some(close) = find_double_star(&chars, i + 2)
+            && close > i + 2
+        {
+            flush(&mut buffer, &mut runs);
+            if runs.len() >= ReaderLimits::MAX_INLINES_PER_SPAN {
+                break;
+            }
+            let bold_text: String = chars[i + 2..close].iter().collect();
+            runs.push(RawInlineRun {
+                text: bold_text,
+                style: InlineStyle::BOLD,
+                link_uri: None,
+            });
+            i = close + 2;
+        } else {
+            buffer.push(chars[i]);
+            i += 1;
+        }
+    }
+    flush(&mut buffer, &mut runs);
+    runs
+}
+
+/// Cut excess leading quote markers (`▎` or `>`) so total quote nesting depth
+/// never exceeds [`ReaderLimits::MAX_NESTING_DEPTH`].
+fn clamp_nesting_depth(text: &str, quoted: bool) -> Cow<'_, str> {
+    let mut depth = usize::from(quoted);
+    let mut keep_end = 0usize;
+    let mut rest_start = 0usize;
+    let mut exceeded = false;
+    let mut idx = 0usize;
+
+    while idx < text.len() {
+        let slice = &text[idx..];
+        let trimmed = slice.trim_start_matches(' ');
+        let ws = slice.len() - trimmed.len();
+        let Some(ch) = trimmed.chars().next() else {
+            break;
+        };
+        if ch == QUOTE_BAR || ch == '>' {
+            let after_marker = idx + ws + ch.len_utf8();
+            let trailing_space = usize::from(text.as_bytes().get(after_marker) == Some(&b' '));
+            let next = after_marker + trailing_space;
+            depth += 1;
+            if depth <= ReaderLimits::MAX_NESTING_DEPTH {
+                keep_end = next;
+            } else {
+                exceeded = true;
+            }
+            rest_start = next;
+            idx = next;
+        } else {
+            break;
+        }
+    }
+
+    if !exceeded {
+        return Cow::Borrowed(text);
+    }
+    let mut clamped = String::with_capacity(keep_end + text.len().saturating_sub(rest_start));
+    clamped.push_str(&text[..keep_end]);
+    clamped.push_str(&text[rest_start..]);
+    Cow::Owned(clamped)
+}
+
+fn find_double_star(chars: &[char], from: usize) -> Option<usize> {
+    if chars.len() < 2 || from >= chars.len() - 1 {
+        return None;
+    }
+    (from..chars.len() - 1).find(|&idx| chars[idx] == '*' && chars[idx + 1] == '*')
+}
+
+/// Extract a leading bullet or numbered list marker from a line.
+#[must_use]
+pub(crate) fn list_item(line: &str) -> (Option<String>, &str) {
+    for prefix in ["- ", "• ", "◦ "] {
+        if let Some(rest) = line.strip_prefix(prefix) {
+            return (Some("•".to_owned()), rest);
+        }
+    }
+    let digits_len = line.bytes().take_while(u8::is_ascii_digit).count();
+    if digits_len > 0
+        && let Some(rest) = line[digits_len..].strip_prefix(". ")
+    {
+        return (Some(format!("{}.", &line[..digits_len])), rest);
+    }
+    (None, line)
+}
+
+/// Interactive question state extracted from the terminal tail.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RawQuestionState {
+    Parsed(RawQuestionForm),
+    Fallback { raw_lines: Vec<String> },
+}
+
+/// One tab in a multi-question form header.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawQuestionTab {
+    pub title: String,
+    pub is_answered: bool,
+}
+
+/// One selectable option in a question card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawQuestionOption {
+    pub number: usize,
+    pub label: String,
+    pub description: String,
+    pub is_checked: bool,
+}
+
+/// One confirmed question/answer pair on a review card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawReviewAnswer {
+    pub question: String,
+    pub value: String,
+}
+
+/// Summary of confirmed answers on a review card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawQuestionReview {
+    pub tabs: Vec<String>,
+    pub answers: Vec<RawReviewAnswer>,
+}
+
+/// Parsed interactive question form.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawQuestionForm {
+    pub tabs: Vec<RawQuestionTab>,
+    pub question: String,
+    pub options: Vec<RawQuestionOption>,
+    pub other_option_number: Option<usize>,
+    pub submit_option_number: Option<usize>,
+    pub is_multi_select: bool,
+    pub cursor_number: usize,
+    pub review: Option<RawQuestionReview>,
+}

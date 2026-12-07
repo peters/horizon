@@ -8,8 +8,10 @@
 pub mod composer;
 pub mod diff;
 pub mod highlight;
+pub mod links;
 pub mod markdown;
 pub mod model;
+pub mod reader;
 
 pub use composer::{
     AgentState, BRACKETED_PASTE_END, BRACKETED_PASTE_START, ComposerAction, ComposerAttachment, ComposerDraft,
@@ -18,6 +20,7 @@ pub use composer::{
     plan_submit_bytes, resolve_key_action, sanitize_for_paste, truncate_str_to_byte_limit,
 };
 pub use diff::{BlockDelta, changed_blocks};
+pub use links::is_allowed_link_target;
 pub use model::{
     AgentKind, AssetRef, Block, BlockBody, BlockId, CodeToken, ConversationDocument, ConversationDocumentBuilder,
     DocumentError, DocumentLimits, Embed, EmbedKind, Inline, InlineStyle, ListItem, Node, Question, QuestionOption,

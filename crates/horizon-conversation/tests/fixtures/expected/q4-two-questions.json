@@ -1,0 +1,86 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Configure the storage and sync defaults for the new profile.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Configure the storage and sync defaults for the new profile.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "I have two short questions before generating the configuration.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "I have two short questions before generating the configuration.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "kind": "question",
+      "questionState": "parsed",
+      "form": {
+        "tabs": [
+          {
+            "title": "Storage",
+            "isAnswered": false
+          },
+          {
+            "title": "Sync",
+            "isAnswered": false
+          }
+        ],
+        "question": "Which storage backend should we use for the local mirror cache?",
+        "options": [
+          {
+            "number": 1,
+            "label": "SQLite (Recommended)",
+            "description": "Embedded database with fast indexed reads and atomic writes.",
+            "isChecked": false
+          },
+          {
+            "number": 2,
+            "label": "JSON file store",
+            "description": "Plain files on disk, easy to inspect by hand during debugging.",
+            "isChecked": false
+          }
+        ],
+        "otherOptionNumber": 3,
+        "submitOptionNumber": null,
+        "isMultiSelect": false,
+        "cursorNumber": 1,
+        "review": null
+      }
+    }
+  ]
+}

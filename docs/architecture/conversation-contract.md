@@ -41,26 +41,26 @@ update its status here.
 
 | ID | Requirement | Check | Status |
 |---|---|---|---|
-| CONV-07 | For each recorded terminal file, the reader gives the expected blocks: kinds, order, IDs and text. | `cargo nextest run -p horizon-conversation` | Not built |
+| CONV-07 | For each recorded terminal file, the reader gives the expected blocks: kinds, order, IDs and text. | `cargo nextest run -p horizon-conversation`, `claude_and_non_agent_fixtures_match_expected_json` | Not built |
 | CONV-08 | The reader finds the messages of the person, the text of the agent, the tool calls and the status line for each of the seven agent kinds with a real agent. | `CV-10` | Not built |
-| CONV-09 | A block above the first changed line keeps its ID and its content after a new reader pass. | unit tests, `CV-11` | Not built |
+| CONV-09 | A block above the first changed line keeps its ID and its content after a new reader pass. | `blocks_above_changed_line_keep_stable_id_and_content`, `CV-11` | Not built |
 | CONV-10 | Plain text from the terminal keeps each character through the Markdown step, also `*`, `_`, `\|`, `` ` ``, `#`, `<` and `[`. | `escape_preserves_random_unicode_as_plain_paragraphs`, `escape_neutralizes_markdown_line_starts_and_punctuation` | Pass |
 | CONV-11 | A table, a code block, a list, a task list, a quote and a heading from each agent kind become the matching block. | fixture tests, `CV-12` | Not built |
-| CONV-12 | Input above a limit (lines, blocks, text length, table size, nesting depth) is cut. The reader does not stop and does not use more memory than the limit permits. | `trust_table_of_500_columns_is_bounded`, `trust_nesting_depth_200_is_flattened_without_panic`, `trust_one_mib_paragraph_is_cut_to_text_limit`, `trust_unclosed_fence_is_bounded_and_no_panic` (Markdown step) | Pass |
-| CONV-13 | One reader pass of 2,000 lines takes less than 5 ms on the CI machine. | bench test | Not built |
+| CONV-12 | Input above a limit (lines, blocks, text length, table size, nesting depth, question text and options, preview lines) is cut. The reader does not stop and does not use more memory than the limit permits. | Reader: `reader_enforces_line_run_and_window_limits`, `reader_enforces_block_limit`, `reader_enforces_text_byte_limit`, `reader_enforces_table_column_limit`, `reader_enforces_table_row_limit`, `reader_enforces_nesting_depth_limit`, `reader_enforces_question_text_and_option_text_limits`, `reader_enforces_question_option_count_limit`, `reader_enforces_preview_line_limit`, `reader_enforces_inline_run_and_paragraph_row_limits`, `reader_2000_lines_max_osc8_link_stays_bounded_in_time_and_memory`, `reader_2000_lines_4096_distinct_sgr_cells_stays_bounded_in_time_and_memory`, `reader_never_panics_on_fixture_prefixes_or_random_bytes`. Markdown step: `trust_table_of_500_columns_is_bounded`, `trust_nesting_depth_200_is_flattened_without_panic`, `trust_one_mib_paragraph_is_cut_to_text_limit`, `trust_unclosed_fence_is_bounded_and_no_panic` (Markdown step) | Pass |
+| CONV-13 | One reader pass of 2,000 lines takes less than 5 ms in a release build. | CV-54 (release run of `reader_2000_line_claude_pass_meets_timing_budget`, which asserts 5 ms in a release build). CI proves only a 60 ms guard with the same test. | Not tested |
 
 ### Drawing
 
 | ID | Requirement | Check | Status |
 |---|---|---|---|
-| CONV-14 | The conversation agrees with the design in the dark theme and in the light theme: the person bubble, prose, headings, lists, task lists, quotes, code with colors, tables and links. | `CV-20` | Not built |
-| CONV-15 | The text column is at most 720 points wide and in the center of the panel, also in a panel 2,000 points wide. | `CV-21` | Not built |
-| CONV-16 | Text is sharp at each canvas zoom from 50 % to 200 %. | `CV-22` | Not built |
-| CONV-17 | A run of tool calls shows as one row with the number of calls. A click opens and closes the list. The setting shows each call as a row. | `CV-23` | Not built |
-| CONV-18 | The status line stays in one fixed place above the composer and does not move the conversation. | `CV-24` | Not built |
-| CONV-19 | The view follows new output when it is at the end. After a scroll up it stays, and **Jump to live** returns to the end. | `CV-25` | Not built |
-| CONV-20 | A person can select text across blocks and copy it. **Copy** on a code block copies the code only. | `CV-26` | Not built |
-| CONV-21 | A click on an `https` link opens it. A link with another scheme does not open. | `CV-27`, unit tests | Not built |
+| CONV-14 | The conversation agrees with the design in the dark theme and in the light theme: the person bubble, prose, headings, lists, task lists, quotes, code with colors, tables and links. | `CV-20`, `conversation_view::tests::all_block_kinds_render_without_panic_in_dark_and_light`, `conversation_view::tests::all_framed_blocks_match_column_width_exactly` | Not tested |
+| CONV-15 | The text column is at most 720 points wide and in the center of the panel, also in a panel 2,000 points wide. | `CV-21`, `conversation_view::contract_tests::column_width_is_capped_at_720_and_centered_across_widths_and_zooms` | Not tested |
+| CONV-16 | Text is sharp at each canvas zoom from 50 % to 200 %. | `CV-22`, `conversation_view::tests::zoom_levels_from_50_to_200_percent_rekey_cache_cleanly` | Not tested |
+| CONV-17 | A run of tool calls shows as one row with the number of calls. A click opens and closes the list. The setting shows each call as a row. | `CV-23`, `conversation_view::contract_tests::tool_run_click_toggles_open_and_closed_and_respects_default_setting` | Not tested |
+| CONV-18 | The status line stays in one fixed place above the composer and does not move the conversation. | `CV-24`, `conversation_view::contract_tests::status_line_is_single_line_fixed_height_pinned_below_scroll_with_ellipsis` | Not tested |
+| CONV-19 | The view follows new output when it is at the end. After a scroll up it stays, and **Jump to live** returns to the end. | `CV-25`, `conversation_view::contract_tests::tail_follow_scroll_stay_and_jump_to_live_button` | Not tested |
+| CONV-20 | A person can select text across blocks and copy it. **Copy** on a code block copies the code only. | `CV-26`, `conversation_view::tests::drag_selection_and_copy_work_in_prose_and_code` | Not tested |
+| CONV-21 | A click on an `https` link opens it. A link with another scheme does not open. | `CV-27`, `conversation_view::tests::link_filter_accepts_only_clean_https_urls`, `conversation_view::contract_tests::clicking_https_link_emits_action_and_non_https_link_does_not` | Not tested |
 
 ### Composer
 

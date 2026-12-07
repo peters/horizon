@@ -164,7 +164,7 @@ pub(in crate::app::sync) struct HomeUiState {
     pub(super) pending_away_rollback: bool,
     pub(super) last_refresh: Option<Instant>,
     pub(super) last_service_error: Option<String>,
-    pub(super) pending_catalog: Option<SyncNodeCatalog>,
+    pub(in crate::app::sync) pending_catalog: Option<SyncNodeCatalog>,
     pub(super) start_gen: Option<u64>,
     pub(super) code_gen: Option<u64>,
     pub(super) refresh_gen: Option<u64>,

@@ -1,0 +1,88 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Summarize the layout checks and token table.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Summarize the layout checks and token table.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "Here is the checklist:",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Here is the checklist:",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "- Keep 16 pt horizontal padding on body text\n- Limit person shapes to 85 percent width\n- Group consecutive tool rows with thin dividers",
+          "rows": [
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "text": "Keep 16 pt horizontal padding on body text",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "text": "Limit person shapes to 85 percent width",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "text": "Group consecutive tool rows with thin dividers",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "| Token | Dark | Light |\n| --- | --- | --- |\n| background | #070A10 | #F3F0EA |",
+          "rows": null
+        }
+      ]
+    }
+  ]
+}

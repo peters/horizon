@@ -539,6 +539,115 @@ fn synced_device_catalog_publishes_non_secret_meta_and_republishes_on_ui_state_c
     assert!(app.next_sync_catalog().is_none());
 }
 
+#[test]
+fn headless_tick_and_undrawn_pass_publish_device_connected_and_detach_on_disconnect() {
+    let (_tmp, mut app) = test_app();
+    let ctx = Context::default();
+    let ws = app.board.create_workspace("Lab");
+    let pid = add_local_device(
+        &mut app,
+        ws,
+        601,
+        "local-vnc-headless",
+        "Lab VNC",
+        ([20.0, 60.0], [640.0, 480.0]),
+    );
+    let bridge = Arc::clone(app.board.panel(pid).and_then(|p| p.device()).expect("device").bridge());
+    let connecting = crate::device_widget::DeviceUiState::connecting_attached_fixture(
+        app.board.panel(pid).and_then(|p| p.device()).expect("device"),
+    );
+    app.panel_render_caches.device_ui_state.insert(pid, connecting);
+    assert!(!app.panel_render_caches.device_ui_state[&pid].sync_connected());
+    assert!(bridge.is_live());
+
+    let cat0 = app.next_sync_catalog().expect("initial device catalog");
+    let meta0 = cat0
+        .panels
+        .iter()
+        .find(|p| p.summary.panel_id == "local-vnc-headless")
+        .and_then(|p| p.summary.device_meta.as_ref())
+        .expect("initial meta");
+    assert!(!meta0.connected);
+    assert!(app.next_sync_catalog().is_none());
+
+    // Headless tick advances Connecting -> Connected without drawing a frame,
+    // changing the catalog fingerprint so next_sync_catalog republishes connected = true.
+    let _ = app.step_headless_tick(&ctx);
+    assert!(app.panel_render_caches.device_ui_state[&pid].sync_connected());
+    assert!(bridge.is_live());
+    let cat1 = app.next_sync_catalog().expect("republish after headless connect");
+    let meta1 = cat1
+        .panels
+        .iter()
+        .find(|p| p.summary.panel_id == "local-vnc-headless")
+        .and_then(|p| p.summary.device_meta.as_ref())
+        .expect("connected meta");
+    assert!(meta1.connected);
+    assert_eq!((meta1.framebuffer_width, meta1.framebuffer_height), (4, 4));
+    assert!(app.next_sync_catalog().is_none());
+
+    // Disconnecting during a headless tick flips connected back to false and detaches the bridge.
+    app.panel_render_caches.device_ui_state[&pid].push_session_disconnected_for_test("server closed");
+    let _ = app.step_headless_tick(&ctx);
+    assert!(!app.panel_render_caches.device_ui_state[&pid].sync_connected());
+    assert!(!bridge.is_live());
+    let cat2 = app.next_sync_catalog().expect("republish after headless disconnect");
+    let meta2 = cat2
+        .panels
+        .iter()
+        .find(|p| p.summary.panel_id == "local-vnc-headless")
+        .and_then(|p| p.summary.device_meta.as_ref())
+        .expect("disconnected meta");
+    assert!(!meta2.connected);
+    assert!(app.next_sync_catalog().is_none());
+
+    // Hidden or minimized window (logic_pass) follows the same transitions.
+    #[cfg(unix)]
+    {
+        use crate::test_egui::DiscardTextures as _;
+
+        let connecting_again = crate::device_widget::DeviceUiState::connecting_attached_fixture(
+            app.board.panel(pid).and_then(|p| p.device()).expect("device"),
+        );
+        app.panel_render_caches.device_ui_state.insert(pid, connecting_again);
+        assert!(bridge.is_live());
+
+        // Prime undrawn tracking as if a frame ran before the window was hidden.
+        let _ = ctx
+            .run_ui(
+                egui::RawInput {
+                    time: Some(1.0),
+                    ..egui::RawInput::default()
+                },
+                |ui| app.undrawn.note_frame(ui.ctx()),
+            )
+            .discard_textures();
+        crate::app::undrawn::tests::run_logic_pass(&ctx, &mut app);
+        assert!(app.panel_render_caches.device_ui_state[&pid].sync_connected());
+        let cat3 = app.next_sync_catalog().expect("republish after undrawn connect");
+        let meta3 = cat3
+            .panels
+            .iter()
+            .find(|p| p.summary.panel_id == "local-vnc-headless")
+            .and_then(|p| p.summary.device_meta.as_ref())
+            .expect("undrawn connected meta");
+        assert!(meta3.connected);
+
+        app.panel_render_caches.device_ui_state[&pid].push_session_stopped_for_test();
+        crate::app::undrawn::tests::run_logic_pass(&ctx, &mut app);
+        assert!(!app.panel_render_caches.device_ui_state[&pid].sync_connected());
+        assert!(!bridge.is_live());
+        let cat4 = app.next_sync_catalog().expect("republish after undrawn stop");
+        let meta4 = cat4
+            .panels
+            .iter()
+            .find(|p| p.summary.panel_id == "local-vnc-headless")
+            .and_then(|p| p.summary.device_meta.as_ref())
+            .expect("undrawn stopped meta");
+        assert!(!meta4.connected);
+    }
+}
+
 fn start_live_home_and_attach_subscriber(app: &mut HorizonApp, tmp: &tempfile::TempDir) -> SyncHomeService {
     let mut home_cfg =
         horizon_core::sync::SyncHomeConfig::new(tmp.path().join("home-dev"), "home-dev", "Home").with_port(0);

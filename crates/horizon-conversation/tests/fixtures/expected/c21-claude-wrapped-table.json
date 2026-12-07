@@ -1,0 +1,68 @@
+{
+  "hasConversationForm": true,
+  "status": {
+    "symbol": "✽",
+    "text": "Unraveling… (7s · ↓ 275 tokens)"
+  },
+  "blocks": [
+    {
+      "id": 5,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Reply with only a markdown table with columns Worktree and Why, three rows, each Why cell about 15 words, about made-up folders.\nThen run the shell command: sleep 6; echo done",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Reply with only a markdown table with columns Worktree and Why, three rows, each Why cell about 15 words, about made-up folders.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Then run the shell command: sleep 6; echo done",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "|---|\n| Worktree | Why |\n|---|\n| wt-auth-refactor | Isolates the login flow rewrite so main stays stable while sessions get reworked. |\n|---|\n|---|\n|---|\n| wt-hotfix-billing | Lets an urgent invoice rounding fix ship without pulling in unfinished feature work. |\n|---|\n|---|\n|---|\n| wt-experiment-cache | A safe place to try a new caching layer and drop it if benchmarks disappoint. |\n|---|\n|---|",
+          "rows": null
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "kind": "tool",
+      "name": "Bash",
+      "argument": "sleep 6; echo done",
+      "preview": "sleep 6; echo done"
+    },
+    {
+      "id": 25,
+      "kind": "result",
+      "plainLines": [
+        " Running…"
+      ],
+      "rawLines": [
+        " Running…"
+      ]
+    }
+  ]
+}

@@ -126,13 +126,14 @@ library is absent or a watcher does not support H.264.
 
    Result: The joining away device receives a key frame followed by ordered deltas.
 
-4. Show continuous motion on the device panel for 30 seconds and count the H.264
-   frames that the away device receives.
+4. Connect the device panel to a VNC source that changes 60 times each second
+   with the default settings (`sync.device_mirror.max_fps = 30`, panel `Maximum
+   fps = 20`), watch the panel for 30 seconds with an H.264 watcher that asks
+   for 30 fps, and count the H.264 frames that the away device receives.
 
-   Result: The away device receives 90 percent or more of the frames that the device
-   panel gets from its VNC server. The rate of the device panel is its own `fps`
-   control (default `20`, maximum `30`), so with the default settings and a watcher
-   that asks for 30 fps the away device receives 18 or more frames each second.
+   Result: The away device receives 25 or more frames each second on average.
+   The panel's **Maximum fps** control stays at `20`. When the watcher leaves,
+   the VNC session returns to the panel's own rate (`20` fps).
 
 5. Connect a watcher that does not advertise `device-video-v1` or asks for JPEG.
 

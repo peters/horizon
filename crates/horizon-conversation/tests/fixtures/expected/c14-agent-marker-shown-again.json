@@ -1,0 +1,84 @@
+{
+  "hasConversationForm": true,
+  "status": {
+    "symbol": "✻",
+    "text": "Working… (5s)"
+  },
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Check the parser stability and run the test suite.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Check the parser stability and run the test suite.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "tool",
+      "name": "Bash",
+      "argument": "scripts/checks.sh logic",
+      "preview": "scripts/checks.sh logic"
+    },
+    {
+      "id": 3,
+      "kind": "result",
+      "plainLines": [
+        "0022 C1..C13 pass"
+      ],
+      "rawLines": [
+        "\u001b[32m0022\u001b[0m C1..C13 pass"
+      ]
+    },
+    {
+      "id": 5,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "All checks pass and the running tool stays in place while its marker blinks. No block above moves when a redraw clears the marker cell.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "All checks pass and the running tool stays in place while its marker blinks. No block above moves when a redraw clears the marker cell.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "Next I will verify the simulator frames.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Next I will verify the simulator frames.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

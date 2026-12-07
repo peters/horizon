@@ -1,0 +1,64 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "How do I show the items?",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "How do I show the items?",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "Use a list:",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Use a list:",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "List(items) { item in Text(item.name) }",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "List(items) { item in Text(item.name) }",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
