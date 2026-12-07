@@ -3,10 +3,10 @@ use prost::Message;
 use horizon_sync_protocol::{
     BROWSER_ACTION_MAX_TTL_MS, BrowserAction, BrowserActionKind, BrowserDirtyRect, BrowserEngine, BrowserFrame,
     BrowserFrameAck, BrowserFrameFormat, BrowserHostRef, BrowserKeyEvent, BrowserPanelMeta, BrowserPointerEvent,
-    BrowserViewportResize, BrowserWatch, BrowserWatchTarget, BrowserWheelEvent, CAPABILITY_BROWSER_ENGINE_V1,
-    CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1, ClientInput, ClientInputPayload, DeviceRole,
-    EnvelopePayload, InputOutbox, InputOutcome, MAX_BROWSER_AVAILABLE_ENGINES, MAX_BROWSER_FPS,
-    MAX_BROWSER_FRAME_BYTES, MAX_BROWSER_QUALITY, MAX_BROWSER_URL_LEN, MAX_BROWSER_VIEWPORT_WIDTH,
+    BrowserViewportControl, BrowserViewportResize, BrowserWatch, BrowserWatchTarget, BrowserWheelEvent,
+    CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1, ClientInput,
+    ClientInputPayload, DeviceRole, EnvelopePayload, InputOutbox, InputOutcome, MAX_BROWSER_AVAILABLE_ENGINES,
+    MAX_BROWSER_FPS, MAX_BROWSER_FRAME_BYTES, MAX_BROWSER_QUALITY, MAX_BROWSER_URL_LEN, MAX_BROWSER_VIEWPORT_WIDTH,
     MAX_BROWSER_WATCH_TARGETS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT,
     MIN_BROWSER_VIEWPORT_WIDTH, PanelKind, PanelSummary, ProtocolValidationError, SyncEnvelope, WireCodecError,
     aggregate_browser_watch_demand, decode_and_sanitize_envelope, decode_envelope, encode_envelope,
@@ -432,6 +432,7 @@ fn browser_panel_meta_and_backward_compat_with_older_peers() {
             }),
             engine: 0,
             available_engines: Vec::new(),
+            viewport_control: 0,
         }),
         ..Default::default()
     };
@@ -503,6 +504,54 @@ fn browser_panel_meta_and_backward_compat_with_older_peers() {
     })
     .expect("encode");
     assert!(decode_envelope(&env_bytes).is_ok());
+}
+
+#[test]
+fn sync_browser_panel_meta_keeps_a_known_viewport_control_and_drops_an_unknown_one() {
+    let unspecified = BrowserViewportControl::Unspecified as i32;
+    for (sent, kept) in [
+        (unspecified, unspecified),
+        (
+            BrowserViewportControl::Resizable as i32,
+            BrowserViewportControl::Resizable as i32,
+        ),
+        (
+            BrowserViewportControl::Fixed as i32,
+            BrowserViewportControl::Fixed as i32,
+        ),
+        (77, unspecified),
+    ] {
+        let publish = EnvelopePayload::NodePublish(horizon_sync_protocol::NodePublish {
+            node_id: "node-a".into(),
+            catalog_rev: 1,
+            workspaces: Vec::new(),
+            panels: vec![PanelSummary {
+                node_id: "node-a".into(),
+                panel_id: "br-1".into(),
+                workspace_id: "ws-1".into(),
+                name: "Browser".into(),
+                kind: PanelKind::Browser as i32,
+                browser_meta: Some(BrowserPanelMeta {
+                    viewport_width: 390,
+                    viewport_height: 844,
+                    viewport_control: sent,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            machines: Vec::new(),
+            agent_models: Vec::new(),
+            pending_restart: None,
+        });
+        let EnvelopePayload::NodePublish(clean) = roundtrip(publish).expect("valid browser meta") else {
+            panic!("expected NodePublish");
+        };
+        let meta = clean.panels[0].browser_meta.as_ref().expect("browser_meta");
+        assert_eq!(
+            (meta.viewport_width, meta.viewport_height, meta.viewport_control),
+            (390, 844, kept)
+        );
+    }
 }
 
 #[test]

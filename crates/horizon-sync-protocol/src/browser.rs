@@ -3,10 +3,10 @@ use std::collections::HashSet;
 use crate::sanitize::ensure;
 use crate::{
     BrowserAction, BrowserActionKind, BrowserDirtyRect, BrowserEngine, BrowserFrame, BrowserFrameAck,
-    BrowserFrameFormat, BrowserHostRef, BrowserKeyEvent, BrowserPanelMeta, BrowserPointerEvent, BrowserViewportResize,
-    BrowserWatch, BrowserWatchDemand, BrowserWatchTarget, BrowserWheelEvent, MAX_BROWSER_AVAILABLE_ENGINES,
-    MAX_BROWSER_FPS, MAX_BROWSER_FRAME_BYTES, MAX_BROWSER_INSERT_TEXT_BYTES, MAX_BROWSER_KEY_LEN,
-    MAX_BROWSER_PROFILE_LEN, MAX_BROWSER_QUALITY, MAX_BROWSER_SSH_TARGET_LEN, MAX_BROWSER_URL_LEN,
+    BrowserFrameFormat, BrowserHostRef, BrowserKeyEvent, BrowserPanelMeta, BrowserPointerEvent, BrowserViewportControl,
+    BrowserViewportResize, BrowserWatch, BrowserWatchDemand, BrowserWatchTarget, BrowserWheelEvent,
+    MAX_BROWSER_AVAILABLE_ENGINES, MAX_BROWSER_FPS, MAX_BROWSER_FRAME_BYTES, MAX_BROWSER_INSERT_TEXT_BYTES,
+    MAX_BROWSER_KEY_LEN, MAX_BROWSER_PROFILE_LEN, MAX_BROWSER_QUALITY, MAX_BROWSER_SSH_TARGET_LEN, MAX_BROWSER_URL_LEN,
     MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MAX_COORDINATE_MAGNITUDE,
     MAX_LABEL_CHARS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH,
     ProtocolValidationError, sanitize_label, validate_sync_id,
@@ -125,6 +125,7 @@ pub(crate) fn sanitize_browser_panel_meta(mut meta: BrowserPanelMeta) -> VResult
         meta.browser_host_ref = Some(sanitize_browser_host_ref(host_ref)?);
     }
     meta.engine = BrowserEngine::try_from(meta.engine).map_or(0, |v| v as i32);
+    meta.viewport_control = BrowserViewportControl::try_from(meta.viewport_control).map_or(0, |v| v as i32);
     ensure(
         meta.available_engines.len() <= MAX_BROWSER_AVAILABLE_ENGINES,
         VErr::CountExceeded(

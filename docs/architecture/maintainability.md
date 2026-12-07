@@ -232,6 +232,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   and owns `MirrorEngineOffer`, the engine choice that a home published for a
   mirrored panel. `sync/mirror_quality.rs` owns `MirrorPictureQuality`, the
   picture quality presets of a mirrored browser panel and their watch rates.
+  `sync/mirror_page_size.rs` owns `MirrorPageSizeState`, the decision when an
+  away device requests a page size for a mirrored browser panel.
   `sync/device.rs` owns `SyncDeviceHandle`, `DeviceFrameExporter`,
   header-checked `decode_device_frame_rgb`, `dispatch_device_action`, and
   `DeviceWatchTarget` clamping for on-demand VNC device frame sync.
@@ -313,7 +315,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   pointer, and clips VNC input to the visible area (`device_widget/tests/zoom.rs`).
   `browser_widget/mirror_menu.rs` (with unit tests in `mirror_menu/tests.rs`)
   owns the view menu of a mirrored browser panel and its per-panel choices; it
-  does no Sync I/O. `app/sync/actions/mirror_engine.rs` sends the engine choice
+  does no Sync I/O. `browser_widget/mirror_page_size.rs` (with unit tests in
+  `mirror_page_size/tests.rs`) draws the page size section of that menu and the
+  line below the toolbar, and sends the resize that `MirrorPageSizeState`
+  returns through the panel. `app/sync/actions/mirror_engine.rs` sends the engine choice
   as a board action and gives the outcome back to the menu.
   `device_widget/mirror.rs` owns away-device rendering from `DeviceFrameSlot`,
   the default **View only** / **Interact** gate, and normalized input forwarding

@@ -8,6 +8,7 @@ mod discover;
 mod folder_list;
 mod home;
 mod latency;
+mod mirror_page_size;
 mod mirror_quality;
 pub(crate) mod pairing_link;
 mod pairing_qr;
@@ -59,6 +60,10 @@ pub use self::home::{
     resolve_home_listen_addrs, run_tailscale_recovery, sanitize_tailscale_auth_url,
 };
 pub use self::latency::{HUB_LATENCY_WINDOW, HubLatencyEvent, HubLatencyHistory, HubLatencySample};
+pub use self::mirror_page_size::{
+    DESKTOP_PAGE_SIZE, HomePageControl, HomePageSize, MirrorPageSize, MirrorPageSizeState, MirrorPageSizeStatus,
+    PHONE_PAGE_SIZE, PageSize, PageSizeInputs, PageSizeStep, fit_page_size, page_fits_panel,
+};
 pub use self::mirror_quality::{MirrorPictureQuality, MirrorWatchRates};
 pub use self::pairing_link::{
     MAX_PAIRING_LINK_LEN, PairingLink, PairingLinkError, ParsedPairingInput, format_pairing_link, parse_pairing_input,
@@ -79,21 +84,22 @@ pub use horizon_sync_protocol::{
     BrowserAction as SyncBrowserAction, BrowserActionKind as SyncBrowserActionKind, BrowserEngine as SyncBrowserEngine,
     BrowserFrame as SyncBrowserFrame, BrowserFrameFormat as SyncBrowserFrameFormat,
     BrowserHostRef as SyncBrowserHostRef, BrowserPanelMeta as SyncBrowserPanelMeta,
-    BrowserWatchTarget as SyncBrowserWatchTarget, CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1,
-    CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_DEVICE_FRAMES_V1,
-    CAPABILITY_FOLDER_LIST_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
-    CAPABILITY_PANEL_FILE_TRANSFER_V1, ClosePanelAction as SyncClosePanelAction,
-    CloseWorkspaceAction as SyncCloseWorkspaceAction, CreatePanelAction as SyncCreatePanelAction,
-    CreateWorkspaceAction as SyncCreateWorkspaceAction, DEFAULT_DEVICE_ACTION_TTL_MS, DeviceAction as SyncDeviceAction,
-    DeviceActionKind as SyncDeviceActionKind, DeviceFrame as SyncDeviceFrame, DeviceFrameAck as SyncDeviceFrameAck,
-    DeviceFrameFormat as SyncDeviceFrameFormat, DeviceKeyAction as SyncDeviceKeyAction,
-    DevicePanelMeta as SyncDevicePanelMeta, DevicePointerAction as SyncDevicePointerAction,
-    DeviceRole as SyncDeviceRole, DeviceScrollAction as SyncDeviceScrollAction,
-    DeviceTextAction as SyncDeviceTextAction, DeviceWatchDemand as SyncDeviceWatchDemand,
-    DeviceWatchTarget as SyncDeviceWatchTarget, FitPanelAction as SyncFitPanelAction, FolderEntry as SyncFolderEntry,
-    FolderListOutcome as SyncFolderListOutcome, FolderListReply as SyncFolderListReply,
-    FolderListRequest as SyncFolderListRequest, InputOutcome as SyncInputOutcome, LineLogBatch as SyncLineLogBatch,
-    MAX_DEVICE_ACTION_TTL_MS, MAX_FOLDER_LIST_ENTRIES, MAX_FOLDER_LIST_RECENT, MAX_FOLDER_NAME_BYTES, MAX_LABEL_CHARS,
+    BrowserViewportControl as SyncBrowserViewportControl, BrowserWatchTarget as SyncBrowserWatchTarget,
+    CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
+    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_FOLDER_LIST_V1,
+    CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
+    ClosePanelAction as SyncClosePanelAction, CloseWorkspaceAction as SyncCloseWorkspaceAction,
+    CreatePanelAction as SyncCreatePanelAction, CreateWorkspaceAction as SyncCreateWorkspaceAction,
+    DEFAULT_DEVICE_ACTION_TTL_MS, DeviceAction as SyncDeviceAction, DeviceActionKind as SyncDeviceActionKind,
+    DeviceFrame as SyncDeviceFrame, DeviceFrameAck as SyncDeviceFrameAck, DeviceFrameFormat as SyncDeviceFrameFormat,
+    DeviceKeyAction as SyncDeviceKeyAction, DevicePanelMeta as SyncDevicePanelMeta,
+    DevicePointerAction as SyncDevicePointerAction, DeviceRole as SyncDeviceRole,
+    DeviceScrollAction as SyncDeviceScrollAction, DeviceTextAction as SyncDeviceTextAction,
+    DeviceWatchDemand as SyncDeviceWatchDemand, DeviceWatchTarget as SyncDeviceWatchTarget,
+    FitPanelAction as SyncFitPanelAction, FolderEntry as SyncFolderEntry, FolderListOutcome as SyncFolderListOutcome,
+    FolderListReply as SyncFolderListReply, FolderListRequest as SyncFolderListRequest,
+    InputOutcome as SyncInputOutcome, LineLogBatch as SyncLineLogBatch, MAX_DEVICE_ACTION_TTL_MS,
+    MAX_FOLDER_LIST_ENTRIES, MAX_FOLDER_LIST_RECENT, MAX_FOLDER_NAME_BYTES, MAX_LABEL_CHARS,
     MAX_PAIRING_CODE_FAILED_ATTEMPTS, MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES,
     MachineSessionSummary as SyncMachineSessionSummary, MachineSummary as SyncMachineSummary,
     MovePanelAction as SyncMovePanelAction, MoveWorkspaceAction as SyncMoveWorkspaceAction,

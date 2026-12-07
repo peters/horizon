@@ -192,6 +192,24 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `quality` of the `BrowserWatchTarget` to fixed values inside the protocol
   bounds; no value from the hub goes into a watch request. The choices stay in
   memory for the life of the panel and are not written to disk.
+- **A mirrored browser panel requests a page size only after a use of the panel, inside fixed bounds, and never in a loop.**
+  `MirrorPageSizeState` (`crates/horizon-core/src/sync/mirror_page_size.rs`) reads the untrusted
+  `BrowserPanelMeta.viewport_width`, `viewport_height` and `viewport_control`
+  of the panel only to compare them with the size that this device requested,
+  to show them as numbers and to turn the choices off. No value from the hub goes into a request: the
+  requested size is the content area of the local panel, at least 320 by 120
+  and inside the protocol bounds, or one of two constants. A request needs a focus
+  of the panel after a click in the window, a click in the page or a choice in
+  the menu on this device, and the `Full` role; `SyncBrowserMirrorHandle::dispatch_command` examines the role
+  again. One use gives one `BrowserViewportResize` for one size, and a new
+  panel size must hold 300 ms. A home or a hub that publishes a different size
+  ends the claim of this device, so a hostile size cannot make this device
+  send requests: the next request needs a new use of the panel. A request that
+  the home does not publish in 6 seconds ends the claim in the same way. For a
+  home that publishes no `viewport_control`, this device sends one request for
+  one use of the panel or one new panel size, and reads no size. It
+  does not guarantee that the home applies the size; the home decides. The
+  choice and the claim stay in memory for the life of the panel.
 - **Panel file fetches run off the UI thread, require server capability and `Full` role, and never write to SQLite.**
   `SyncConfig.allow_panel_file_fetch` defaults to `false` for new and existing
   homes. `SyncSubscriber` records `CAPABILITY_PANEL_FILE_FETCH_V1` from
