@@ -10,9 +10,10 @@ use crate::runtime_state::{AgentSessionCatalog, LiveClaudePanelProbe};
 use crate::{Board, PanelId, PanelKind};
 
 use super::brief::AgentBrief;
+use super::prompt_detail::PromptDetail;
 use super::repository::{
-    JsonlGitScanState, RawSessionGitFacts, ThreadGitFacts, read_folder_branch, resolve_thread_git_facts,
-    scan_jsonl_facts_and_brief,
+    JsonlGitScanState, RawSessionGitFacts, ScannedSessionFacts, ThreadGitFacts, read_folder_branch,
+    resolve_thread_git_facts, scan_jsonl_session_facts_for,
 };
 use super::{
     PI_EXTENSION_FILE, ResumePolicy, SuspendRecord, TranscriptSnapshot, TurnLedger, TurnState, WORK_EXECUTABLE_ENV,
@@ -57,11 +58,13 @@ enum CachedTranscriptPath {
     Missing(Instant),
 }
 
-/// Worker-resolved Git facts and in-memory agent briefs per panel `local_id`.
+/// Worker-resolved Git facts, in-memory agent briefs, and waiting prompt
+/// details per panel `local_id`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResolvedSessionFacts {
     pub git_facts: HashMap<String, ThreadGitFacts>,
     pub briefs: HashMap<String, AgentBrief>,
+    pub prompt_details: HashMap<String, PromptDetail>,
 }
 
 /// Worker-side cache of transcript and session-store Git metadata keyed by file
@@ -77,9 +80,9 @@ pub struct SessionFactsCache {
 }
 
 impl SessionFactsCache {
-    fn read_cached_jsonl(&mut self, path: &Path) -> Option<(RawSessionGitFacts, AgentBrief)> {
+    fn read_cached_jsonl(&mut self, path: &Path, preferred_prompt_id: Option<&str>) -> Option<ScannedSessionFacts> {
         if let Some(state) = self.jsonl_facts.get_mut(path) {
-            let result = scan_jsonl_facts_and_brief(path, state);
+            let result = scan_jsonl_session_facts_for(path, state, preferred_prompt_id);
             if result.is_none() {
                 self.jsonl_facts.remove(path);
             }
@@ -91,18 +94,24 @@ impl SessionFactsCache {
             self.jsonl_facts.remove(&evict);
         }
         let mut state = JsonlGitScanState::default();
-        let result = scan_jsonl_facts_and_brief(path, &mut state)?;
+        let result = scan_jsonl_session_facts_for(path, &mut state, preferred_prompt_id)?;
         self.jsonl_facts.insert(path.to_path_buf(), state);
         Some(result)
     }
 
-    fn read_store_facts(&mut self, home: &Path, kind: PanelKind, session_id: &str) -> (RawSessionGitFacts, AgentBrief) {
+    fn read_store_facts(
+        &mut self,
+        home: &Path,
+        kind: PanelKind,
+        session_id: &str,
+        preferred_prompt_id: Option<&str>,
+    ) -> ScannedSessionFacts {
         match kind {
             PanelKind::Claude | PanelKind::Pi => {
                 let key = (kind, session_id.to_owned());
                 match self.session_paths.get(&key).cloned() {
                     Some(CachedTranscriptPath::Found(cached_path)) => {
-                        if let Some(result) = self.read_cached_jsonl(&cached_path) {
+                        if let Some(result) = self.read_cached_jsonl(&cached_path, preferred_prompt_id) {
                             return result;
                         }
                         self.session_paths.remove(&key);
@@ -110,7 +119,7 @@ impl SessionFactsCache {
                     Some(CachedTranscriptPath::Missing(checked_at))
                         if checked_at.elapsed() < MISSING_TRANSCRIPT_COOLDOWN =>
                     {
-                        return (RawSessionGitFacts::default(), AgentBrief::default());
+                        return ScannedSessionFacts::default();
                     }
                     Some(CachedTranscriptPath::Missing(_)) | None => {}
                 }
@@ -120,33 +129,39 @@ impl SessionFactsCache {
                 let Some(found) = AgentSessionCatalog::find_session_transcript_in_home(home, kind, session_id) else {
                     self.session_paths
                         .insert(key, CachedTranscriptPath::Missing(Instant::now()));
-                    return (RawSessionGitFacts::default(), AgentBrief::default());
+                    return ScannedSessionFacts::default();
                 };
-                let result = self.read_cached_jsonl(&found).unwrap_or_default();
+                let result = self.read_cached_jsonl(&found, preferred_prompt_id).unwrap_or_default();
                 self.session_paths.insert(key, CachedTranscriptPath::Found(found));
                 result
             }
             PanelKind::Codex => {
                 let Some((mut facts, rollout_path)) = self.codex_entries.get(session_id).cloned() else {
-                    return (RawSessionGitFacts::default(), AgentBrief::default());
+                    return ScannedSessionFacts::default();
                 };
                 let mut brief = AgentBrief::default();
+                let mut prompt_detail = None;
                 if let Some(rollout) = rollout_path.as_deref()
-                    && let Some((rollout_facts, rollout_brief)) = self.read_cached_jsonl(rollout)
+                    && let Some(rollout_scanned) = self.read_cached_jsonl(rollout, preferred_prompt_id)
                 {
-                    facts.model_in_use = rollout_facts.model_in_use;
+                    facts.model_in_use = rollout_scanned.facts.model_in_use;
                     if facts.branch.is_none() {
-                        facts.branch = rollout_facts.branch;
+                        facts.branch = rollout_scanned.facts.branch;
                     }
                     if facts.pull_request.is_none() {
                         let branch = facts.branch.clone();
-                        facts.pull_request = rollout_facts.pull_request.map(|(n, b)| (n, b.or(branch)));
+                        facts.pull_request = rollout_scanned.facts.pull_request.map(|(n, b)| (n, b.or(branch)));
                     }
-                    brief = rollout_brief;
+                    brief = rollout_scanned.brief;
+                    prompt_detail = rollout_scanned.prompt_detail;
                 }
-                (facts, brief)
+                ScannedSessionFacts {
+                    facts,
+                    brief,
+                    prompt_detail,
+                }
             }
-            _ => (RawSessionGitFacts::default(), AgentBrief::default()),
+            _ => ScannedSessionFacts::default(),
         }
     }
 
@@ -269,6 +284,7 @@ impl SessionFactsCache {
         let mut folder_branches: HashMap<PathBuf, Option<String>> = HashMap::new();
         let mut git_facts = HashMap::with_capacity(targets.len());
         let mut briefs = HashMap::with_capacity(targets.len());
+        let mut prompt_details = HashMap::with_capacity(targets.len());
         for target in targets {
             let sid = reconciled
                 .get(target.local_id.as_str())
@@ -290,16 +306,23 @@ impl SessionFactsCache {
             let ledger_facts = owned_record
                 .as_ref()
                 .map_or_else(RawSessionGitFacts::default, |r| r.ledger.git_facts());
-            let (session_facts, brief) = self.resolve_session_facts(user_home, target.kind, sid, owned_record.as_ref());
-            let facts = resolve_thread_git_facts(folder_branch.as_deref(), &ledger_facts, &session_facts);
+            let scanned = self.resolve_session_facts(user_home, target.kind, sid, owned_record.as_ref());
+            let facts = resolve_thread_git_facts(folder_branch.as_deref(), &ledger_facts, &scanned.facts);
             if facts.branch.is_some() || facts.pull_request.is_some() || facts.model_in_use.is_some() {
                 git_facts.insert(target.local_id.clone(), facts);
             }
-            if !brief.is_empty() {
-                briefs.insert(target.local_id.clone(), brief);
+            if !scanned.brief.is_empty() {
+                briefs.insert(target.local_id.clone(), scanned.brief);
+            }
+            if let Some(detail) = scanned.prompt_detail.filter(|d| !d.is_empty()) {
+                prompt_details.insert(target.local_id.clone(), detail);
             }
         }
-        ResolvedSessionFacts { git_facts, briefs }
+        ResolvedSessionFacts {
+            git_facts,
+            briefs,
+            prompt_details,
+        }
     }
 
     fn resolve_session_facts(
@@ -308,35 +331,40 @@ impl SessionFactsCache {
         kind: PanelKind,
         sid: Option<&str>,
         owned_record: Option<&PolledWorkContext>,
-    ) -> (RawSessionGitFacts, AgentBrief) {
+    ) -> ScannedSessionFacts {
+        let preferred_prompt_id = owned_record.and_then(|r| r.ledger.blocked_tool_use_id());
         let direct = owned_record
             .filter(|r| !r.transcript_path.as_os_str().is_empty())
-            .and_then(|r| self.read_cached_jsonl(&r.transcript_path));
+            .and_then(|r| self.read_cached_jsonl(&r.transcript_path, preferred_prompt_id));
         let had_direct_transcript = direct.is_some();
-        let (mut session_facts, mut brief) = direct.unwrap_or_default();
+        let mut scanned = direct.unwrap_or_default();
         let needs_store = kind == PanelKind::Codex || !had_direct_transcript;
         if needs_store
-            && (session_facts.branch.is_none()
-                || session_facts.pull_request.is_none()
-                || session_facts.model_in_use.is_none()
-                || brief.is_empty())
+            && (scanned.facts.branch.is_none()
+                || scanned.facts.pull_request.is_none()
+                || scanned.facts.model_in_use.is_none()
+                || scanned.brief.is_empty()
+                || scanned.prompt_detail.is_none())
             && let (Some(home), Some(sid)) = (user_home, sid)
         {
-            let (from_store, store_brief) = self.read_store_facts(home, kind, sid);
-            if session_facts.branch.is_none() {
-                session_facts.branch = from_store.branch;
+            let from_store = self.read_store_facts(home, kind, sid, preferred_prompt_id);
+            if scanned.facts.branch.is_none() {
+                scanned.facts.branch = from_store.facts.branch;
             }
-            if session_facts.pull_request.is_none() {
-                session_facts.pull_request = from_store.pull_request;
+            if scanned.facts.pull_request.is_none() {
+                scanned.facts.pull_request = from_store.facts.pull_request;
             }
-            if session_facts.model_in_use.is_none() {
-                session_facts.model_in_use = from_store.model_in_use;
+            if scanned.facts.model_in_use.is_none() {
+                scanned.facts.model_in_use = from_store.facts.model_in_use;
             }
-            if brief.is_empty() {
-                brief = store_brief;
+            if scanned.brief.is_empty() {
+                scanned.brief = from_store.brief;
+            }
+            if scanned.prompt_detail.is_none() {
+                scanned.prompt_detail = from_store.prompt_detail;
             }
         }
-        (session_facts, brief)
+        scanned
     }
 }
 

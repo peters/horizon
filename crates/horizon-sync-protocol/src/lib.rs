@@ -25,6 +25,7 @@ mod outbox;
 mod pairing_code;
 mod panel_file;
 mod panel_upload;
+mod prompt_detail;
 mod sanitize;
 mod state;
 
@@ -55,6 +56,7 @@ pub use self::pb::{
     client_input::Payload as ClientInputPayload, device_action::Action as DeviceActionKind,
     sync_envelope::Payload as EnvelopePayload, *,
 };
+pub use self::prompt_detail::*;
 pub use self::sanitize::*;
 pub use self::state::*;
 

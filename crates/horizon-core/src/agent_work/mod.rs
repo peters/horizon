@@ -8,6 +8,8 @@ mod ledger;
 mod lifecycle;
 mod model_in_use;
 mod policy;
+mod prompt_detail;
+mod prompt_harmless;
 mod repository;
 mod startup;
 mod store;
@@ -28,6 +30,8 @@ pub(crate) use lifecycle::{WorkLaunch, WorkOwner, valid_observed_session_id};
 pub use ledger::{BlockedCause, HookEvent, TurnLedger};
 pub use model_in_use::AgentModelInUse;
 pub use policy::{AskReason, RestartDecision, RestartEvidence, ResumePolicy, SuspendRecord};
+pub use prompt_detail::PromptDetail;
+pub use prompt_harmless::classify_prompt_harmless;
 pub use repository::{
     MAX_BRANCH_CHARS, MAX_JSONL_LINE_BYTES, MAX_JSONL_SCAN_BYTES, MAX_PULL_REQUEST_NUMBER, RawSessionGitFacts,
     ThreadGitFacts, clean_branch_name, format_pull_request, parse_pull_request_number, parse_pull_request_str,

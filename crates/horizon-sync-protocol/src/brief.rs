@@ -56,7 +56,7 @@ fn collapse_plain_text(raw: &str) -> String {
     out
 }
 
-fn skip_ansi_escape(bytes: &[u8], esc_idx: usize) -> usize {
+pub(crate) fn skip_ansi_escape(bytes: &[u8], esc_idx: usize) -> usize {
     let Some(&next) = bytes.get(esc_idx + 1) else {
         return bytes.len();
     };

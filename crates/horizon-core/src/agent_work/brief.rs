@@ -8,6 +8,10 @@ use std::path::Path;
 use horizon_sync_protocol::sanitize_brief_field;
 use serde_json::Value;
 
+use super::prompt_detail::{
+    OversizedLineAction, PendingPromptCalls, PromptDetail, extract_prompt_detail_from_local_shell,
+    extract_prompt_detail_from_tool_call, inspect_oversized_jsonl_prefix,
+};
 use crate::util::truncate_chars;
 
 /// Maximum number of lines inspected at the head of a transcript for `goal`.
@@ -48,6 +52,7 @@ pub(super) struct JsonlBriefState {
     pub(super) now: String,
     pub(super) result: String,
     pub(super) last_assistant_text: String,
+    pub(super) pending_prompts: PendingPromptCalls,
 }
 
 impl JsonlBriefState {
@@ -60,10 +65,35 @@ impl JsonlBriefState {
         }
     }
 
+    #[must_use]
+    pub(super) fn prompt_detail_for(&self, preferred_id: Option<&str>) -> Option<PromptDetail> {
+        self.pending_prompts.published_for(preferred_id)
+    }
+
+    #[cfg(test)]
+    pub(super) fn mark_pending_prompts_unknown(&mut self) {
+        self.pending_prompts.mark_unknown();
+    }
+
+    pub(super) fn apply_oversized_jsonl_prefix(&mut self, prefix: &[u8]) {
+        match inspect_oversized_jsonl_prefix(prefix) {
+            OversizedLineAction::Ignore => {}
+            OversizedLineAction::CompleteToolCalls(ids) => {
+                for id in ids {
+                    self.pending_prompts.complete(Some(&id));
+                }
+            }
+            OversizedLineAction::MarkUnknown => {
+                self.pending_prompts.mark_unknown();
+            }
+        }
+    }
+
     fn begin_turn(&mut self) {
         self.result.clear();
         self.now.clear();
         self.last_assistant_text.clear();
+        self.pending_prompts.clear();
     }
 }
 
@@ -167,6 +197,8 @@ pub(super) fn line_may_contain_brief(bytes: &[u8]) -> bool {
     [
         b"\"assistant\"".as_slice(),
         b"\"user\"",
+        b"\"toolResult\"",
+        b"\"tool\"",
         b"\"response_item\"",
         b"\"task_started\"",
         b"\"task_complete\"",
@@ -240,6 +272,7 @@ fn extract_goal_from_value(val: &Value) -> Option<String> {
 }
 
 fn apply_claude_user(state: &mut JsonlBriefState, val: &Value) {
+    apply_tool_result_blocks(state, val.get("message").and_then(|m| m.get("content")));
     if val.get("isMeta").and_then(Value::as_bool) == Some(true) {
         return;
     }
@@ -264,12 +297,14 @@ fn apply_claude_assistant(state: &mut JsonlBriefState, val: &Value) {
         Some("end_turn") => {
             state.result.clone_from(&state.last_assistant_text);
             state.now.clear();
+            state.pending_prompts.clear();
         }
         Some("tool_use") => {
             state.result.clear();
         }
         Some("stop_sequence" | "refusal" | "max_tokens") => {
             state.now.clear();
+            state.pending_prompts.clear();
         }
         _ => {}
     }
@@ -281,6 +316,7 @@ fn apply_pi_message(state: &mut JsonlBriefState, val: &Value) {
     };
     match message.get("role").and_then(Value::as_str) {
         Some("user") => {
+            apply_tool_result_blocks(state, message.get("content"));
             if let Some(text) = message.get("content").and_then(extract_content_text)
                 && let Some(goal) = clean_real_user_goal(&text)
             {
@@ -289,6 +325,14 @@ fn apply_pi_message(state: &mut JsonlBriefState, val: &Value) {
                 }
                 state.begin_turn();
             }
+        }
+        Some("toolResult" | "tool") => {
+            let id = message
+                .get("toolCallId")
+                .or_else(|| message.get("tool_call_id"))
+                .or_else(|| message.get("tool_use_id"))
+                .and_then(Value::as_str);
+            state.pending_prompts.complete(id);
         }
         Some("assistant") => {
             apply_assistant_content(state, message.get("content"));
@@ -300,12 +344,14 @@ fn apply_pi_message(state: &mut JsonlBriefState, val: &Value) {
                 Some("stop" | "end_turn") => {
                     state.result.clone_from(&state.last_assistant_text);
                     state.now.clear();
+                    state.pending_prompts.clear();
                 }
                 Some("toolUse" | "tool_use") => {
                     state.result.clear();
                 }
                 Some("aborted" | "error" | "length") => {
                     state.now.clear();
+                    state.pending_prompts.clear();
                 }
                 _ => {}
             }
@@ -347,6 +393,14 @@ fn apply_assistant_content(state: &mut JsonlBriefState, content: Option<&Value>)
                     if !formatted.is_empty() {
                         state.now = formatted;
                     }
+                    let id = block
+                        .get("id")
+                        .or_else(|| block.get("toolCallId"))
+                        .or_else(|| block.get("call_id"))
+                        .and_then(Value::as_str);
+                    state
+                        .pending_prompts
+                        .record(id, extract_prompt_detail_from_tool_call(name, input));
                 }
             }
             _ => {}
@@ -374,11 +428,12 @@ fn apply_codex_response_item(state: &mut JsonlBriefState, val: &Value) {
             }
             Some("assistant") => {
                 apply_codex_assistant_content(state, payload.get("content"));
-                if payload.get("phase").and_then(Value::as_str) == Some("final_answer")
-                    && !state.last_assistant_text.is_empty()
-                {
-                    state.result.clone_from(&state.last_assistant_text);
+                if payload.get("phase").and_then(Value::as_str) == Some("final_answer") {
+                    if !state.last_assistant_text.is_empty() {
+                        state.result.clone_from(&state.last_assistant_text);
+                    }
                     state.now.clear();
+                    state.pending_prompts.clear();
                 }
             }
             _ => {}
@@ -395,6 +450,13 @@ fn apply_codex_response_item(state: &mut JsonlBriefState, val: &Value) {
                     state.now = formatted;
                     state.result.clear();
                 }
+                let id = payload
+                    .get("call_id")
+                    .or_else(|| payload.get("id"))
+                    .and_then(Value::as_str);
+                state
+                    .pending_prompts
+                    .record(id, extract_prompt_detail_from_tool_call(name, parsed.as_ref()));
             }
         }
         Some("custom_tool_call") => {
@@ -404,7 +466,32 @@ fn apply_codex_response_item(state: &mut JsonlBriefState, val: &Value) {
                     state.now = formatted;
                     state.result.clear();
                 }
+                let id = payload
+                    .get("call_id")
+                    .or_else(|| payload.get("id"))
+                    .and_then(Value::as_str);
+                state
+                    .pending_prompts
+                    .record(id, extract_prompt_detail_from_tool_call(name, payload.get("input")));
             }
+        }
+        Some("local_shell_call") => {
+            if let Some(action) = payload.get("action") {
+                let id = payload
+                    .get("call_id")
+                    .or_else(|| payload.get("id"))
+                    .and_then(Value::as_str);
+                state
+                    .pending_prompts
+                    .record(id, extract_prompt_detail_from_local_shell(action));
+            }
+        }
+        Some("function_call_output" | "custom_tool_call_output" | "local_shell_call_output") => {
+            let id = payload
+                .get("call_id")
+                .or_else(|| payload.get("id"))
+                .and_then(Value::as_str);
+            state.pending_prompts.complete(id);
         }
         _ => {}
     }
@@ -430,9 +517,11 @@ fn apply_codex_event_msg(state: &mut JsonlBriefState, val: &Value) {
                 state.result.clone_from(&state.last_assistant_text);
             }
             state.now.clear();
+            state.pending_prompts.clear();
         }
         Some("turn_aborted" | "error") => {
             state.now.clear();
+            state.pending_prompts.clear();
         }
         Some("user_message") => {
             if let Some(text) = payload.get("message").and_then(Value::as_str)
@@ -454,6 +543,26 @@ fn apply_codex_event_msg(state: &mut JsonlBriefState, val: &Value) {
             }
         }
         _ => {}
+    }
+}
+
+fn apply_tool_result_blocks(state: &mut JsonlBriefState, content: Option<&Value>) {
+    let Some(blocks) = content.and_then(Value::as_array) else {
+        return;
+    };
+    for block in blocks {
+        if matches!(
+            block.get("type").and_then(Value::as_str),
+            Some("tool_result" | "toolResult")
+        ) {
+            let id = block
+                .get("tool_use_id")
+                .or_else(|| block.get("toolCallId"))
+                .or_else(|| block.get("tool_call_id"))
+                .or_else(|| block.get("id"))
+                .and_then(Value::as_str);
+            state.pending_prompts.complete(id);
+        }
     }
 }
 

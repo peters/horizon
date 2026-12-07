@@ -7,6 +7,7 @@ mod home_screens;
 mod lifecycle;
 mod ownership;
 mod popover_route;
+mod prompt_detail;
 
 use super::*;
 use crate::app::test_support::test_app;

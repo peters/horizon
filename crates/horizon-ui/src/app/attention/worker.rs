@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel}
 
 use horizon_core::PanelId;
 use horizon_core::agent_work::{
-    AgentBrief, ReconciledPanelSession, SessionFactsCache, ThreadGitFacts, TurnLedger, WatchedAgentPanel,
+    AgentBrief, PromptDetail, ReconciledPanelSession, SessionFactsCache, ThreadGitFacts, TurnLedger, WatchedAgentPanel,
     WatchedPanelGitTarget, WorkStore, poll_watched_agent_panels, user_home_for_horizon_root,
 };
 use horizon_core::thread_list::ExternalClaudeSession;
@@ -40,6 +40,7 @@ pub(super) struct AttentionResult {
     pub external_claude_sessions: Vec<ExternalClaudeSession>,
     pub git_facts: HashMap<String, ThreadGitFacts>,
     pub briefs: HashMap<String, AgentBrief>,
+    pub prompt_details: HashMap<String, PromptDetail>,
 }
 
 pub(super) struct AttentionWorker {
@@ -155,6 +156,7 @@ struct WorkerCache {
     session_facts: SessionFactsCache,
     git_facts: HashMap<String, ThreadGitFacts>,
     briefs: HashMap<String, AgentBrief>,
+    prompt_details: HashMap<String, PromptDetail>,
 }
 
 fn poll_watched(
@@ -185,7 +187,8 @@ fn poll_watched(
         || poll.foreign_claude_sessions != cache.foreign_claude_sessions
         || poll.external_claude_sessions != cache.external_claude_sessions
         || resolved.git_facts != cache.git_facts
-        || resolved.briefs != cache.briefs;
+        || resolved.briefs != cache.briefs
+        || resolved.prompt_details != cache.prompt_details;
     cache.ledgers.clear();
     for (local_id, record) in poll.raw_records {
         cache.ledgers.insert(local_id, record);
@@ -197,6 +200,7 @@ fn poll_watched(
         .clone_from(&poll.external_claude_sessions);
     cache.git_facts.clone_from(&resolved.git_facts);
     cache.briefs.clone_from(&resolved.briefs);
+    cache.prompt_details.clone_from(&resolved.prompt_details);
     if differed || force_reply {
         if reads
             .send(AttentionResult {
@@ -207,6 +211,7 @@ fn poll_watched(
                 external_claude_sessions: poll.external_claude_sessions,
                 git_facts: resolved.git_facts,
                 briefs: resolved.briefs,
+                prompt_details: resolved.prompt_details,
             })
             .is_err()
         {

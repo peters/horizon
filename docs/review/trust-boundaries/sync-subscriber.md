@@ -522,6 +522,13 @@ and the panel ID are untrusted.
   shows `Goal`, `Now`, and `Result` lines in hover tooltips. The subscriber
   draws these strings only as plain egui text and never passes them to a shell
   or child command.
+- **Mirrored prompt details render as plain text only.**
+  `RemoteMirrorState::from_summary` copies the sanitized `prompt_detail`,
+  `prompt_tool`, and `prompt_harmless` fields from `BoardSummary` panels. The
+  prompt bar shows `prompt_detail` in its hover tooltip as plain egui text and
+  never passes it to a shell or child command. `prompt_harmless` is a home-side
+  display classification only and is never trusted from the wire for
+  authorization or execution.
 
 ## Pending restart of a home
 

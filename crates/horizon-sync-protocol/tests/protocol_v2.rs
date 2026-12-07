@@ -2,7 +2,8 @@ use prost::Message;
 
 use horizon_sync_protocol::{
     Attention, BoardSummary, ClientInput, ClientInputPayload, DEFAULT_INPUT_TTL_MS, DeviceRole, EnvelopePayload, Hello,
-    InputAck, InputOutbox, InputOutcome, InputStatus, MAX_FRAME_BYTES, MAX_HELLO_BYTES, MAX_SYNC_LINE_BYTES,
+    InputAck, InputOutbox, InputOutcome, InputStatus, MAX_FRAME_BYTES, MAX_HELLO_BYTES, MAX_PROMPT_DETAIL_BYTES,
+    MAX_PROMPT_DETAIL_CHARS, MAX_PROMPT_DETAIL_LINES, MAX_PROMPT_TOOL_CHARS, MAX_SYNC_LINE_BYTES,
     MAX_SYNC_SCROLLBACK_LINES, NodePublish, NodeSummary, PROTOCOL_VERSION, PROTOCOL_VERSION_V2, PanelKind,
     PanelMirrorState, PanelPublisherState, PanelSummary, PendingRestart, PromptAction, RedactedToken, RetentionPolicy,
     ScrollbackPageRequest, SyncEnvelope, Welcome, WireCodecError, WorkspaceSummary, decode_and_sanitize_envelope,
@@ -765,4 +766,112 @@ fn pending_restart_is_bounded_and_dropped_without_a_deadline() {
         ..Default::default()
     };
     assert_eq!(clean(EnvelopePayload::BoardSummary(board)), None);
+}
+
+#[test]
+fn panel_summary_prompt_detail_fields_roundtrip_and_old_peer_ignores_fields_32_to_34() {
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct LegacyPanelSummary {
+        #[prost(string, tag = "1")]
+        node_id: String,
+        #[prost(string, tag = "2")]
+        panel_id: String,
+        #[prost(string, tag = "3")]
+        workspace_id: String,
+        #[prost(string, tag = "4")]
+        name: String,
+        #[prost(string, tag = "8")]
+        active_prompt_id: String,
+        #[prost(string, tag = "9")]
+        active_prompt_label: String,
+        #[prost(string, tag = "29")]
+        brief_goal: String,
+        #[prost(string, tag = "30")]
+        brief_now: String,
+        #[prost(string, tag = "31")]
+        brief_result: String,
+    }
+
+    let noisy_detail = format!(
+        "\x1b[33mcargo test\x1b[0m -p horizon-core\r\nline 2\x07\nline 3\nline 4\nline 5 {}",
+        "extra ".repeat(70)
+    );
+    let noisy_tool = format!("  \x1b[32mBash\x1b[0m\n{}", "x".repeat(50));
+
+    let panel = PanelSummary {
+        node_id: "n1".into(),
+        panel_id: "p-agent".into(),
+        workspace_id: "w1".into(),
+        name: "Claude".into(),
+        kind: PanelKind::Claude as i32,
+        active_prompt_id: "prompt:p-agent:1".into(),
+        active_prompt_label: "Approve agent action?".into(),
+        brief_goal: "Ship prompt detail".into(),
+        prompt_detail: noisy_detail,
+        prompt_tool: noisy_tool,
+        prompt_harmless: true,
+        ..Default::default()
+    };
+
+    let EnvelopePayload::NodePublish(clean_pub) = roundtrip_wire(EnvelopePayload::NodePublish(NodePublish {
+        node_id: "n1".into(),
+        catalog_rev: 1,
+        panels: vec![panel],
+        ..Default::default()
+    })) else {
+        panic!("expected NodePublish");
+    };
+    let clean = &clean_pub.panels[0];
+    assert!(clean.prompt_detail.starts_with("cargo test -p horizon-core\nline 2"));
+    assert!(clean.prompt_detail.ends_with('\u{2026}'));
+    assert!(clean.prompt_detail.lines().count() <= MAX_PROMPT_DETAIL_LINES);
+    assert!(clean.prompt_detail.chars().count() <= MAX_PROMPT_DETAIL_CHARS);
+    assert!(clean.prompt_detail.len() <= MAX_PROMPT_DETAIL_BYTES);
+    assert!(!clean.prompt_detail.contains('\x1b'));
+    assert!(!clean.prompt_detail.contains('\x07'));
+    assert!(clean.prompt_tool.starts_with("Bash"));
+    assert!(clean.prompt_tool.ends_with('\u{2026}'));
+    assert!(clean.prompt_tool.chars().count() <= MAX_PROMPT_TOOL_CHARS);
+    assert!(!clean.prompt_tool.contains('\n'));
+    assert!(clean.prompt_harmless);
+
+    // Without an active_prompt_id, sanitization clears all three prompt detail fields.
+    let cleared_panel = PanelSummary {
+        node_id: "n1".into(),
+        panel_id: "p-idle".into(),
+        workspace_id: "w1".into(),
+        name: "Claude".into(),
+        kind: PanelKind::Claude as i32,
+        prompt_detail: "cargo test".into(),
+        prompt_tool: "Bash".into(),
+        prompt_harmless: true,
+        ..Default::default()
+    };
+    let EnvelopePayload::NodePublish(cleared_pub) = roundtrip_wire(EnvelopePayload::NodePublish(NodePublish {
+        node_id: "n1".into(),
+        catalog_rev: 2,
+        panels: vec![cleared_panel],
+        ..Default::default()
+    })) else {
+        panic!("expected NodePublish");
+    };
+    let cleared = &cleared_pub.panels[0];
+    assert_eq!(cleared.prompt_detail, "");
+    assert_eq!(cleared.prompt_tool, "");
+    assert!(!cleared.prompt_harmless);
+
+    // Older peers that only know fields 1..=31 ignore tags 32..=34 and decode cleanly.
+    let wire_panel = clean.encode_to_vec();
+    let old_peer = LegacyPanelSummary::decode(wire_panel.as_slice()).expect("old peer decodes");
+    assert_eq!(old_peer.panel_id, "p-agent");
+    assert_eq!(old_peer.active_prompt_id, "prompt:p-agent:1");
+    assert_eq!(old_peer.brief_goal, "Ship prompt detail");
+
+    let legacy_wire = old_peer.encode_to_vec();
+    let new_peer = PanelSummary::decode(legacy_wire.as_slice()).expect("new peer decodes legacy");
+    assert_eq!(new_peer.active_prompt_id, "prompt:p-agent:1");
+    assert_eq!(new_peer.brief_goal, "Ship prompt detail");
+    assert_eq!(new_peer.prompt_detail, "");
+    assert_eq!(new_peer.prompt_tool, "");
+    assert!(!new_peer.prompt_harmless);
 }

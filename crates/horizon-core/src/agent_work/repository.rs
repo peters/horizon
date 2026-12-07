@@ -12,6 +12,7 @@ use super::model_in_use::{AgentModelInUse, line_may_name_model, model_record};
 use crate::util::truncate_chars;
 
 use super::brief::{AgentBrief, JsonlBriefState, apply_jsonl_brief_value, line_may_contain_brief, scan_head_goal};
+use super::prompt_detail::{OVERSIZED_LINE_PREFIX_BYTES, PromptDetail};
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_BRANCH_CHARS: usize = 96;
@@ -201,23 +202,82 @@ pub(super) struct JsonlGitScanState {
     brief: JsonlBriefState,
 }
 
+impl JsonlGitScanState {
+    /// Initializes incremental scan state starting at `offset` in `path`.
+    /// When `offset > 0`, calls recorded before `offset` are unknown, so
+    /// pending prompt detail stays suppressed until a later tool-call line
+    /// starts a fresh state.
+    #[cfg(test)]
+    #[must_use]
+    pub(super) fn resumed_at_offset(path: &Path, offset: u64) -> Option<Self> {
+        let meta = fs::symlink_metadata(path).ok()?;
+        if !meta.file_type().is_file() {
+            return None;
+        }
+        let mut state = Self {
+            file_id: Some(file_identity(&meta)),
+            offset,
+            ..Self::default()
+        };
+        if offset > 0 {
+            state.brief.head_scanned = true;
+            state.brief.mark_pending_prompts_unknown();
+        }
+        Some(state)
+    }
+}
+
+/// Combined incremental scan result for one `.jsonl` transcript file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ScannedSessionFacts {
+    pub(super) facts: RawSessionGitFacts,
+    pub(super) brief: AgentBrief,
+    pub(super) prompt_detail: Option<PromptDetail>,
+}
+
 /// Incrementally scans structured Git branch and pull-request metadata from a
 /// regular `.jsonl` session transcript file, resuming from `state.offset` and
 /// capping each poll with `Read::take(MAX_JSONL_SCAN_BYTES)`.
 #[cfg(test)]
 #[must_use]
 pub(super) fn scan_jsonl_git_facts(path: &Path, state: &mut JsonlGitScanState) -> Option<RawSessionGitFacts> {
-    scan_jsonl_facts_and_brief(path, state).map(|(facts, _)| facts)
+    scan_jsonl_session_facts(path, state).map(|scanned| scanned.facts)
 }
 
 /// Incrementally scans both Git facts and the in-memory [`AgentBrief`] from a
 /// regular `.jsonl` session transcript file in a single pass.
+#[cfg(test)]
 #[must_use]
 pub(super) fn scan_jsonl_facts_and_brief(
     path: &Path,
     state: &mut JsonlGitScanState,
 ) -> Option<(RawSessionGitFacts, AgentBrief)> {
-    scan_jsonl_with_budget(path, state, MAX_JSONL_SCAN_BYTES, MAX_JSONL_LINE_BYTES)
+    scan_jsonl_session_facts(path, state).map(|scanned| (scanned.facts, scanned.brief))
+}
+
+/// Incrementally scans Git facts, the in-memory [`AgentBrief`], and the active
+/// [`PromptDetail`] from a regular `.jsonl` session transcript file in one pass.
+#[cfg(test)]
+#[must_use]
+pub(super) fn scan_jsonl_session_facts(path: &Path, state: &mut JsonlGitScanState) -> Option<ScannedSessionFacts> {
+    scan_jsonl_session_facts_for(path, state, None)
+}
+
+/// Incrementally scans Git facts, the in-memory [`AgentBrief`], and the active
+/// [`PromptDetail`] for an optional ledger-blocked `preferred_prompt_id`.
+#[must_use]
+pub(super) fn scan_jsonl_session_facts_for(
+    path: &Path,
+    state: &mut JsonlGitScanState,
+    preferred_prompt_id: Option<&str>,
+) -> Option<ScannedSessionFacts> {
+    scan_jsonl_with_budget(
+        path,
+        state,
+        MAX_JSONL_SCAN_BYTES,
+        MAX_JSONL_LINE_BYTES,
+        preferred_prompt_id,
+    )
 }
 
 #[cfg(test)]
@@ -227,7 +287,17 @@ fn scan_jsonl_git_facts_with_budget(
     scan_budget: u64,
     line_budget: usize,
 ) -> Option<RawSessionGitFacts> {
-    scan_jsonl_with_budget(path, state, scan_budget, line_budget).map(|(facts, _)| facts)
+    scan_jsonl_with_budget(path, state, scan_budget, line_budget, None).map(|scanned| scanned.facts)
+}
+
+#[cfg(test)]
+pub(super) fn scan_jsonl_session_facts_with_budget(
+    path: &Path,
+    state: &mut JsonlGitScanState,
+    scan_budget: u64,
+    line_budget: usize,
+) -> Option<ScannedSessionFacts> {
+    scan_jsonl_with_budget(path, state, scan_budget, line_budget, None)
 }
 
 fn scan_jsonl_with_budget(
@@ -235,7 +305,8 @@ fn scan_jsonl_with_budget(
     state: &mut JsonlGitScanState,
     scan_budget: u64,
     line_budget: usize,
-) -> Option<(RawSessionGitFacts, AgentBrief)> {
+    preferred_prompt_id: Option<&str>,
+) -> Option<ScannedSessionFacts> {
     state.last_scanned_bytes = 0;
     let meta = fs::symlink_metadata(path).ok()?;
     if !meta.file_type().is_file() {
@@ -244,7 +315,11 @@ fn scan_jsonl_with_budget(
     let pre_id = file_identity(&meta);
     let pre_stamp = (meta.len(), meta.modified().ok());
     if state.file_id == Some(pre_id) && state.caught_up_stamp == Some(pre_stamp) {
-        return Some((state.facts.clone(), state.brief.to_brief()));
+        return Some(ScannedSessionFacts {
+            facts: state.facts.clone(),
+            brief: state.brief.to_brief(),
+            prompt_detail: state.brief.prompt_detail_for(preferred_prompt_id),
+        });
     }
     let mut file = fs::File::open(path).ok()?;
     let opened_meta = file.metadata().ok()?;
@@ -265,11 +340,21 @@ fn scan_jsonl_with_budget(
         scan_head_goal(&mut file, &mut state.brief);
     }
     if (scanned_head || state.offset > 0) && file.seek(SeekFrom::Start(state.offset)).is_err() {
-        return Some((state.facts.clone(), state.brief.to_brief()));
+        return Some(ScannedSessionFacts {
+            facts: state.facts.clone(),
+            brief: state.brief.to_brief(),
+            prompt_detail: None,
+        });
     }
     let reached_eof = scan_jsonl_from_offset(&mut file, state, scan_budget, line_budget);
     state.caught_up_stamp = reached_eof.then_some(opened_stamp);
-    Some((state.facts.clone(), state.brief.to_brief()))
+    Some(ScannedSessionFacts {
+        facts: state.facts.clone(),
+        brief: state.brief.to_brief(),
+        prompt_detail: reached_eof
+            .then(|| state.brief.prompt_detail_for(preferred_prompt_id))
+            .flatten(),
+    })
 }
 
 fn scan_jsonl_from_offset(
@@ -296,10 +381,14 @@ fn scan_jsonl_from_offset(
                             if line_buf.is_empty() {
                                 if body.len() <= line_cap {
                                     inspect_jsonl_bytes(state, body);
+                                } else {
+                                    inspect_oversized_jsonl_line(state, &[], body);
                                 }
                             } else if line_buf.len() + body.len() <= line_cap {
                                 line_buf.extend_from_slice(body);
                                 inspect_jsonl_bytes(state, &line_buf);
+                            } else {
+                                inspect_oversized_jsonl_line(state, &line_buf, body);
                             }
                         }
                         line_buf.clear();
@@ -310,6 +399,7 @@ fn scan_jsonl_from_offset(
                         if line_buf.len() + piece.len() <= line_cap {
                             line_buf.extend_from_slice(piece);
                         } else {
+                            inspect_oversized_jsonl_line(state, &line_buf, piece);
                             line_buf.clear();
                             oversized = true;
                         }
@@ -327,6 +417,17 @@ fn scan_jsonl_from_offset(
     }
     state.last_scanned_bytes = cursor.saturating_sub(start_offset);
     reached_eof
+}
+
+fn inspect_oversized_jsonl_line(state: &mut JsonlGitScanState, head: &[u8], tail: &[u8]) {
+    let mut prefix = [0u8; OVERSIZED_LINE_PREFIX_BYTES];
+    let first_len = head.len().min(OVERSIZED_LINE_PREFIX_BYTES);
+    prefix[..first_len].copy_from_slice(&head[..first_len]);
+    let rest_len = (OVERSIZED_LINE_PREFIX_BYTES - first_len).min(tail.len());
+    prefix[first_len..first_len + rest_len].copy_from_slice(&tail[..rest_len]);
+    state
+        .brief
+        .apply_oversized_jsonl_prefix(&prefix[..first_len + rest_len]);
 }
 
 fn inspect_jsonl_bytes(state: &mut JsonlGitScanState, raw: &[u8]) {

@@ -254,6 +254,55 @@ prompts that can hold secrets the person typed.
 - **Not guaranteed:** Horizon does not redact secrets that the person typed into
   a prompt or that an agent wrote as assistant text.
 
+## Prompt detail
+
+When a local agent panel waits in `Attention::NeedsYou` with an active prompt,
+the home reads an in-memory `PromptDetail` (`detail`, `tool`, `harmless`) from
+its `.jsonl` transcript on `AttentionWorker` and publishes it in `PanelSummary`
+fields `32` (`prompt_detail`), `33` (`prompt_tool`), and `34`
+(`prompt_harmless`). The command text and question text are untrusted agent
+output and can hold secrets.
+
+- **Bounded, sanitized, paired devices only, cleared when the prompt ends.**
+  `build_panel_summaries` runs `sanitize_prompt_detail` and
+  `sanitize_prompt_tool` on the fields so `prompt_detail` holds at most `4`
+  lines, `300` characters, and `512` UTF-8 bytes with ANSI sequences and control
+  characters removed, and `prompt_tool` holds one line of at most `40`
+  characters. When the panel has no active prompt, the publisher clears all
+  three fields. The hub relays `PanelSummary` only to authenticated paired
+  devices.
+- **Conservative home-side harmless classification.** The home tracks pending
+  tool calls by ID across parallel calls, removes each call only on its own
+  result, and clears all entries at turn end. When more than one call is
+  pending, the home sets `prompt_harmless` to `false` and publishes the first
+  non-harmless call (or the first call when all are harmless). The home
+  classifies `prompt_harmless` from the raw untruncated tool call before
+  sanitization. It uses a fixed allow-list of read-only tools and single read,
+  test, or build shell commands without chaining, pipes, subshells, control
+  characters, non-space whitespace, redirection, environment-variable prefixes,
+  quoting, backslash escapes, expansion, comments, or globs (`'`, `"`, `\`, `$`,
+  `*`, `?`, `[`, `{`, `~`, `#`, `!`, `(`, `)`). After the command name (and
+  subcommand, where present), a flag is accepted only when it is in the fixed
+  list of its command; each other flag, unknown attached value, cluster with a
+  disallowed letter, flag before a `git` subcommand, or bare `--` makes the
+  command not harmless. No command accepts a token that starts with `@`, and
+  `npm`, `pnpm`, `yarn`, and `make` accept no extra arguments. For `cargo`,
+  `go`, `dotnet`, and `pytest`, each positional and flag value uses
+  `[A-Za-z0-9._/-]` with no leading `/` or `..` segment (`,` only in
+  `--features`). Questions and all other actions are `false`. An unknown flag
+  only costs the quick button: the person answers on the answer page.
+  `prompt_harmless` is a home-side display classification only and is never
+  trusted from the wire for authorization or execution.
+- **Throttled republish.** `plan_sync_catalog` includes the prompt detail fields
+  in its catalog fingerprint. Prompt start and prompt end publish at once, while
+  rapid detail-only updates on an already active prompt throttle to at most once
+  every 2 seconds per panel.
+- **Not guaranteed:** Horizon does not redact secrets in command text, tool
+  arguments, or question text. A build or test tool still reads its own
+  configuration files and code from the repository, such as `.rsp`,
+  `conftest.py`, `pytest.ini`, or `Cargo.toml`. The `prompt_harmless` flag does
+  not cover repository contents.
+
 ## What the guarantees do not cover
 
 - **TLS encryption requires an external tunnel or reverse proxy.**

@@ -13,7 +13,8 @@ use horizon_sync_protocol::{
     NodePublish, PanelFileChunk, PanelFileChunkAck, PanelFileRequest, PanelKind, PanelSummary, PanelSyncCursor,
     PendingRestart, Ping, Pong, PromptDecision, Welcome, WorkspaceSummary, clamp_machine_timestamp_ms,
     decode_and_sanitize_envelope, effective_client_input_ttl_ms, evaluate_node_input, sanitize_brief_field,
-    sanitize_label, sanitize_path_display, validate_machine_name, validate_machine_session, validate_sync_id,
+    sanitize_label, sanitize_path_display, sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name,
+    validate_machine_session, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
@@ -748,9 +749,16 @@ fn build_panel_summaries(
         (item.width, item.height) = (clamp_size(item.width), clamp_size(item.height));
         (item.active_prompt_id, item.active_prompt_label) = match &p.active_prompt {
             Some(pr) if validate_sync_id(&pr.prompt_id, "id").is_ok() => {
+                item.prompt_detail = sanitize_prompt_detail(&item.prompt_detail);
+                item.prompt_tool = sanitize_prompt_tool(&item.prompt_tool);
                 (pr.prompt_id.clone(), sanitize_label(&pr.label, MAX_LABEL_CHARS))
             }
-            _ => (String::new(), String::new()),
+            _ => {
+                item.prompt_detail.clear();
+                item.prompt_tool.clear();
+                item.prompt_harmless = false;
+                (String::new(), String::new())
+            }
         };
         if item.owner_panel_id.is_empty()
             || item.owner_panel_id == item.panel_id

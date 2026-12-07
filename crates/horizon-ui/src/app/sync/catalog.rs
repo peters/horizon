@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
-use horizon_core::agent_work::AgentBrief;
+use horizon_core::agent_work::{AgentBrief, BlockedCause, PromptDetail};
 
 use horizon_core::browser::manifest::live_host;
 use horizon_core::sync::{
@@ -26,11 +26,11 @@ fn f32_hash_bits(val: f32) -> u32 {
 /// Minimum interval between brief-only catalog republishes for a single panel.
 pub(super) const BRIEF_REPUBLISH_INTERVAL: Duration = Duration::from_secs(2);
 
-type PanelAttentionInfo = (
-    horizon_core::Attention,
-    i64,
-    Option<horizon_core::agent_work::BlockedCause>,
-);
+/// Minimum interval between detail-only prompt republishes for a single panel.
+pub(super) const PROMPT_DETAIL_REPUBLISH_INTERVAL: Duration = Duration::from_secs(2);
+
+type PanelAttentionInfo = (horizon_core::Attention, i64, Option<BlockedCause>);
+type SyncAttentionMap = HashMap<PanelId, PanelAttentionInfo>;
 
 struct PlannedWorkspace {
     id: WorkspaceId,
@@ -55,6 +55,46 @@ fn effective_brief_for_publish(
         (Some(cur), None) => Some(cur.clone()),
         (None, Some((prev, published_at))) => {
             if !prev.is_empty() && now.saturating_duration_since(*published_at) < BRIEF_REPUBLISH_INTERVAL {
+                Some(prev.clone())
+            } else {
+                None
+            }
+        }
+        (None, None) => None,
+    }
+}
+
+fn effective_prompt_detail_for_publish(
+    prompt_active: bool,
+    current: Option<&PromptDetail>,
+    cause: Option<BlockedCause>,
+    last: Option<&(PromptDetail, Instant)>,
+    now: Instant,
+) -> Option<PromptDetail> {
+    if !prompt_active {
+        return None;
+    }
+    let current = current.filter(|detail| !detail.is_empty()).map(|detail| {
+        if cause == Some(BlockedCause::Question) {
+            PromptDetail {
+                harmless: false,
+                ..detail.clone()
+            }
+        } else {
+            detail.clone()
+        }
+    });
+    match (current, last) {
+        (Some(cur), Some((prev, published_at))) => {
+            if prev == &cur || now.saturating_duration_since(*published_at) >= PROMPT_DETAIL_REPUBLISH_INTERVAL {
+                Some(cur)
+            } else {
+                Some(prev.clone())
+            }
+        }
+        (Some(cur), None) => Some(cur),
+        (None, Some((prev, published_at))) => {
+            if !prev.is_empty() && now.saturating_duration_since(*published_at) < PROMPT_DETAIL_REPUBLISH_INTERVAL {
                 Some(prev.clone())
             } else {
                 None
@@ -247,6 +287,16 @@ impl HorizonApp {
                     now,
                 );
                 brief.hash(&mut h);
+                let prompt_active =
+                    !p.child_exited() && att == horizon_core::Attention::NeedsYou && p.terminal().is_some();
+                let prompt_detail = effective_prompt_detail_for_publish(
+                    prompt_active,
+                    self.attention.prompt_detail(&p.local_id),
+                    cause,
+                    self.sync.published_prompt_details.get(&p.local_id),
+                    now,
+                );
+                prompt_detail.hash(&mut h);
                 panel_slots.push((p.id, p_sort, owner.map(|(oid, _)| oid)));
             }
             planned.push(PlannedWorkspace {
@@ -287,7 +337,7 @@ impl HorizonApp {
     ) -> (
         Vec<SyncWorkspaceSummary>,
         HashMap<WorkspaceId, String>,
-        HashMap<PanelId, PanelAttentionInfo>,
+        SyncAttentionMap,
     ) {
         let mut workspaces = Vec::with_capacity(planned.len());
         let mut ws_local_ids = HashMap::with_capacity(planned.len());
@@ -325,7 +375,24 @@ impl HorizonApp {
         self.sync.cursors.1 = Some(fp);
 
         let (workspaces, ws_local_ids, att_by_id) = self.collect_planned_workspaces_and_attention(&planned);
+        let panels = self.collect_sync_panels(planned, &ws_local_ids, &att_by_id, &available_browser_engines, now);
 
+        Some(SyncNodeCatalog {
+            workspaces,
+            panels,
+            machines,
+            pending_restart: self.pending_restart_for_sync(),
+        })
+    }
+
+    fn collect_sync_panels(
+        &mut self,
+        planned: Vec<PlannedWorkspace>,
+        ws_local_ids: &HashMap<WorkspaceId, String>,
+        att_by_id: &SyncAttentionMap,
+        available_browser_engines: &[i32],
+        now: Instant,
+    ) -> Vec<SyncPanelRegistration> {
         let panel_idx_map: HashMap<PanelId, usize> = self
             .board
             .panels
@@ -345,6 +412,7 @@ impl HorizonApp {
         let now_ms = u64::try_from(horizon_core::current_unix_millis()).unwrap_or(0);
         let mut next_published_owners: HashMap<PanelId, (String, u64)> = HashMap::new();
         let mut next_published_briefs: HashMap<String, (AgentBrief, Instant)> = HashMap::new();
+        let mut next_published_prompt_details: HashMap<String, (PromptDetail, Instant)> = HashMap::new();
         let total_panels: usize = planned.iter().map(|w| w.panels.len()).sum();
         let mut panels = Vec::with_capacity(total_panels);
 
@@ -373,14 +441,25 @@ impl HorizonApp {
                     .cloned();
                 let prev_brief = self.sync.published_briefs.get(&local_id);
                 let brief = effective_brief_for_publish(self.attention.brief(&local_id), prev_brief, now);
-                if let Some(ref b) = brief {
-                    let published_at = match prev_brief {
-                        Some((prev, ts)) if prev == b => *ts,
-                        _ => now,
-                    };
-                    next_published_briefs.insert(local_id, (b.clone(), published_at));
-                }
+                record_throttled_publish(&local_id, brief.as_ref(), prev_brief, now, &mut next_published_briefs);
                 let p = &mut self.board.panels[idx];
+                let prompt_active =
+                    !p.child_exited() && att_info.0 == horizon_core::Attention::NeedsYou && p.terminal().is_some();
+                let prev_prompt_detail = self.sync.published_prompt_details.get(&local_id);
+                let prompt_detail = effective_prompt_detail_for_publish(
+                    prompt_active,
+                    self.attention.prompt_detail(&local_id),
+                    att_info.2,
+                    prev_prompt_detail,
+                    now,
+                );
+                record_throttled_publish(
+                    &local_id,
+                    prompt_detail.as_ref(),
+                    prev_prompt_detail,
+                    now,
+                    &mut next_published_prompt_details,
+                );
                 let mut reg = build_sync_panel_registration(
                     p,
                     ws_id,
@@ -390,7 +469,8 @@ impl HorizonApp {
                         owner,
                         device_ui,
                         brief: brief.as_ref(),
-                        available_browser_engines: &available_browser_engines,
+                        prompt_detail: prompt_detail.as_ref(),
+                        available_browser_engines,
                     },
                 );
                 if let Some(in_use) = model_in_use {
@@ -402,13 +482,24 @@ impl HorizonApp {
         }
         self.sync.published_owners = next_published_owners;
         self.sync.published_briefs = next_published_briefs;
+        self.sync.published_prompt_details = next_published_prompt_details;
+        panels
+    }
+}
 
-        Some(SyncNodeCatalog {
-            workspaces,
-            panels,
-            machines,
-            pending_restart: self.pending_restart_for_sync(),
-        })
+fn record_throttled_publish<T: Clone + PartialEq>(
+    local_id: &str,
+    current: Option<&T>,
+    previous: Option<&(T, Instant)>,
+    now: Instant,
+    next: &mut HashMap<String, (T, Instant)>,
+) {
+    if let Some(value) = current {
+        let published_at = match previous {
+            Some((prev, ts)) if prev == value => *ts,
+            _ => now,
+        };
+        next.insert(local_id.to_owned(), (value.clone(), published_at));
     }
 }
 
@@ -417,6 +508,7 @@ struct SyncPanelMetaInputs<'a> {
     owner: Option<(&'a str, u64)>,
     device_ui: Option<&'a crate::device_widget::DeviceUiState>,
     brief: Option<&'a AgentBrief>,
+    prompt_detail: Option<&'a PromptDetail>,
     available_browser_engines: &'a [i32],
 }
 
@@ -424,11 +516,7 @@ fn build_sync_panel_registration(
     p: &mut Panel,
     ws_id: &str,
     sort_order: u32,
-    (att, since_ms, cause): (
-        horizon_core::Attention,
-        i64,
-        Option<horizon_core::agent_work::BlockedCause>,
-    ),
+    (att, since_ms, cause): PanelAttentionInfo,
     inputs: SyncPanelMetaInputs<'_>,
 ) -> SyncPanelRegistration {
     let title = p.display_title().into_owned();
@@ -480,6 +568,11 @@ fn build_sync_panel_registration(
     reg.summary.attention_updated_at_ms = att_ms;
     if !exited && att == horizon_core::Attention::NeedsYou && p.terminal().is_some() {
         reg.active_prompt = Some(Config::sync_active_prompt_for_attention(&p.local_id, att_ms, cause));
+        if let Some(detail) = inputs.prompt_detail {
+            detail.detail.clone_into(&mut reg.summary.prompt_detail);
+            detail.tool.clone_into(&mut reg.summary.prompt_tool);
+            reg.summary.prompt_harmless = detail.harmless;
+        }
     }
     reg.summary.sort_order = sort_order;
     (reg.summary.position_x, reg.summary.position_y) = (layout.position[0], layout.position[1]);

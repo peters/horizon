@@ -263,6 +263,35 @@ whitespace to single spaces, trims ends, and caps each value at
 (cutting on a word boundary and adding `…` when truncated). Older peers ignore
 fields `29` to `31` and decode missing fields as empty strings.
 
+## Prompt detail
+
+`PanelSummary.prompt_detail` (field `32`), `PanelSummary.prompt_tool` (field
+`33`), and `PanelSummary.prompt_harmless` (field `34`) describe what an agent
+waits for when `active_prompt_id` is non-empty. The command text and question
+text are untrusted agent output and can hold secrets. `sanitize_panel_summary`
+clears all three fields when `active_prompt_id` is empty. When an active prompt
+is present, it runs `sanitize_prompt_detail` on `prompt_detail` (removes ANSI
+escape sequences and control characters, keeps at most `MAX_PROMPT_DETAIL_LINES`
+(`4`) lines, and caps the result at `MAX_PROMPT_DETAIL_CHARS` (`300`) characters
+and `MAX_PROMPT_DETAIL_BYTES` (`512`) UTF-8 bytes) and `sanitize_prompt_tool` on
+`prompt_tool` (one line without ANSI sequences or control characters, capped at
+`MAX_PROMPT_TOOL_CHARS` (`40`) characters). `prompt_harmless` is a home-side
+classification for away display only. The home sets it to `true` only when one
+pending call exists and it is a read-only tool or a single allow-listed read,
+test, or build command without chaining, redirection, environment-variable
+prefixes, quoting, backslash escapes, expansion, comments, or globs (`'`, `"`,
+`\`, `$`, `*`, `?`, `[`, `{`, `~`, `#`, `!`, `(`, `)`). A flag is accepted only
+when it is in the fixed list of its command; each other flag makes the command
+not harmless. No command accepts a token that starts with `@`, and `npm`,
+`pnpm`, `yarn`, and `make` accept no extra arguments. For `cargo`, `go`,
+`dotnet`, and `pytest`, each positional and flag value uses `[A-Za-z0-9._/-]`
+with no leading `/` or `..` segment (`,` only in `--features`). A build or test
+tool still reads its own configuration files and code from the repository, such
+as `.rsp`, `conftest.py`, `pytest.ini`, or `Cargo.toml`. The `prompt_harmless`
+flag does not cover repository contents. An unknown flag only costs the quick
+button: the person answers on the answer page. Peers never trust `prompt_harmless` from the wire for
+authorization or execution. Older peers ignore fields `32` to `34`.
+
 ## Pending restart of a home
 
 `NodePublish.pending_restart` and `NodeSummary.pending_restart` carry the
@@ -284,9 +313,11 @@ The capability `panel-file-transfer-v1` adds an upload chunk, its reply and a pa
   authentication belong to the network transport layer.
 - **An authenticated node can publish arbitrary bounded content for its panels.**
   A peer with valid credentials can send synthetic terminal text, titles, agent
-  brief fields, `owner_panel_id` values, `owner_updated_at_ms` timestamps, or
-  attention states within the wire bounds. `owner_panel_id` is a display and
-  navigation hint only and grants no remote authority. Brief fields are display
-  text only and carry no secret redaction.
+  brief fields, prompt detail fields, `owner_panel_id` values,
+  `owner_updated_at_ms` timestamps, or attention states within the wire bounds.
+  `owner_panel_id` is a display and navigation hint only and grants no remote
+  authority. Brief fields and prompt detail fields are display text only and
+  carry no secret redaction. `prompt_harmless` is a display hint only and is
+  never trusted from the wire for authorization or execution.
 - **Same-user local processes share OS privileges.** This library cannot isolate
   memory from another process of the same operating-system user.
