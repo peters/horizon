@@ -435,6 +435,7 @@ impl HorizonApp {
         }
         self.render_panels(ui);
         self.render_file_drop_highlight(ui);
+        self.render_mirror_upload_cards(ui);
         self.render_preset_picker(ui);
         self.render_minimap(ui, &workspace_bounds);
         self.render_canvas_hud(ui);

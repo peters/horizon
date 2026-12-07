@@ -31,6 +31,7 @@ use zeroize::Zeroizing;
 pub(crate) use self::away_ctrl::AWAY_SUBSCRIBER_TIMING;
 use self::away_ctrl::{AwayPairRequest, AwayUiController};
 use self::board_mode::BoardModeState;
+pub(super) use self::file_upload::paint_drop_hint;
 use self::home_ctrl::{HomeUiState, HomeWorkerEvent, HomeWorkerOp, execute_home_worker_op, stop_home_arc};
 use self::prompt::{CachedSyncLink, RemoteMirrorState};
 use self::ui::SyncDraft;
