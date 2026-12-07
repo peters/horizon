@@ -207,6 +207,14 @@ fn each_default_preset_starts_its_agent_in_the_mode() {
         line_of(PanelKind::Grok),
         format!("{} --no-leader", program_words_for_test(PanelKind::Grok))
     );
+    // A Grok panel offers to continue its work only with empty launch
+    // arguments, so its preset names no mode and the launch adds it.
+    assert!(
+        presets
+            .iter()
+            .filter(|preset| preset.kind == PanelKind::Grok)
+            .all(|preset| preset.args.is_empty())
+    );
     assert!(line_of(PanelKind::Claude).ends_with(" --permission-mode auto"));
     assert_eq!(line_of(PanelKind::Agy), "agy --mode auto");
     assert_eq!(line_of(PanelKind::OpenCode), "opencode");

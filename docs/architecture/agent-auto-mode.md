@@ -115,16 +115,17 @@ mode when the automatic mode is unavailable.
 
 ## Presets and migration
 
-The default presets of Codex, Claude Code, Agy and Grok show the arguments of
-the mode. Thus the Settings window shows how each agent starts. For Codex and
-Grok, the launch changes these arguments into the checked form.
+The default presets of Codex, Claude Code and Agy show the arguments of the
+mode. Thus the Settings window shows how each of these agents starts. For
+Codex, the launch changes these arguments into the checked form.
 
-Config version 16 changes a preset only when it is equal to the default of
-version 15:
+The default preset of Grok has no arguments. A Grok panel can continue its work
+after a restart only when its launch has no arguments. The launch adds the mode
+of Grok, as for each launch that selects no mode.
 
-- The `Codex` preset with the arguments `--no-alt-screen` gets
-  `--approve-for-me --no-alt-screen`.
-- The `Grok` preset with no arguments gets `--permission-mode auto`.
+Config version 16 changes one preset, and only when it is equal to the default
+of version 15: the `Codex` preset with the arguments `--no-alt-screen` gets
+`--approve-for-me --no-alt-screen`.
 
 A preset with a different name, alias, command, argument list, resume mode or
 SSH connection stays unchanged. Horizon does the migration when it loads the

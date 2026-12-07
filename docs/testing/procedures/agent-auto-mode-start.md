@@ -130,8 +130,9 @@ that Horizon changes only the presets that are equal to an earlier default.
 
    Result: Each test passes. The tests show these facts:
 
-   - A version 15 store with the default `Codex` and `Grok` presets gets the
-     arguments of the mode, and Horizon writes the store.
+   - A version 15 store with the default `Codex` preset gets the arguments of
+     the mode, and Horizon writes the store.
+   - The `Grok` preset keeps its empty arguments. The launch adds the mode.
    - A preset with a changed name, alias, command, argument list or resume mode
      stays unchanged.
    - A version 16 store keeps a preset from which a person removed the

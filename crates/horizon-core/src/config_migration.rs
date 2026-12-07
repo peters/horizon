@@ -1,8 +1,8 @@
 use crate::config::{
     Config, PresetConfig, SyncConfig, default_agy_preset, default_claude_preset, default_codex_preset,
-    default_grok_preset, default_kilo_preset, default_opencode_preset, insert_missing_agy_presets,
-    insert_missing_browser_preset, insert_missing_grok_presets, insert_missing_kilo_presets,
-    insert_missing_opencode_presets, insert_missing_pi_presets, migrate_agy_presets,
+    default_kilo_preset, default_opencode_preset, insert_missing_agy_presets, insert_missing_browser_preset,
+    insert_missing_grok_presets, insert_missing_kilo_presets, insert_missing_opencode_presets,
+    insert_missing_pi_presets, migrate_agy_presets,
 };
 use crate::error::{Error, Result};
 use crate::panel::{PanelKind, PanelResume};
@@ -207,27 +207,26 @@ fn matches_default_v14_agy(preset: &PresetConfig) -> bool {
         && preset.ssh_connection.is_none()
 }
 
-/// v15 -> v16: untouched `Codex` and `Grok` presets name the automatic mode of
-/// their program, as the `Claude Code` and `Agy` presets do. A preset with
-/// other arguments, or with another command, name, alias, resume mode or SSH
-/// connection, stays unchanged.
+/// v15 -> v16: an untouched `Codex` preset names the automatic mode of its
+/// program, as the `Claude Code` and `Agy` presets do. A preset with other
+/// arguments, or with another command, name, alias, resume mode or SSH
+/// connection, stays unchanged. The `Grok` preset keeps its empty arguments,
+/// which its work continuation needs; the launch adds the mode.
 fn migrate_v15_to_v16(config: &mut Config) {
-    let codex_v15_args: &[&str] = &["--no-alt-screen"];
-    for (default, v15_args) in [(default_codex_preset(), codex_v15_args), (default_grok_preset(), &[])] {
-        for preset in &mut config.presets {
-            if matches_default_v15(preset, &default, v15_args) {
-                preset.args.clone_from(&default.args);
-            }
+    let default = default_codex_preset();
+    for preset in &mut config.presets {
+        if matches_default_v15_codex(preset, &default) {
+            preset.args.clone_from(&default.args);
         }
     }
 }
 
-fn matches_default_v15(preset: &PresetConfig, default: &PresetConfig, v15_args: &[&str]) -> bool {
+fn matches_default_v15_codex(preset: &PresetConfig, default: &PresetConfig) -> bool {
     preset.name == default.name
         && preset.alias == default.alias
         && preset.kind == default.kind
         && preset.command.is_none()
-        && preset.args.iter().map(String::as_str).eq(v15_args.iter().copied())
+        && preset.args == ["--no-alt-screen"]
         && preset.resume == PanelResume::Fresh
         && preset.ssh_connection.is_none()
 }
@@ -972,7 +971,7 @@ presets:
         assert_eq!(grok.name, "Grok");
         assert_eq!(grok.alias.as_deref(), Some("gb"));
         assert_eq!(grok.command, None);
-        assert_eq!(grok.args, ["--permission-mode", "auto"]);
+        assert!(grok.args.is_empty());
         assert_eq!(grok.resume, PanelResume::Fresh);
     }
 

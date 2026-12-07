@@ -117,15 +117,16 @@ pub(crate) fn default_pi_preset() -> PresetConfig {
 
 /// Single Grok Build preset. The CLI starts a fresh session on every launch
 /// unless `--resume` is passed, so menu launches always start fresh like the
-/// other coding-agent defaults. `--permission-mode auto` lets the classifier
-/// of Grok Build review each tool call.
+/// other coding-agent defaults. The arguments stay empty: a Grok panel offers
+/// to continue its work only with empty launch arguments, and the launch adds
+/// the automatic mode (`agent_auto_mode`) when the arguments select no mode.
 pub(crate) fn default_grok_preset() -> PresetConfig {
     PresetConfig {
         name: "Grok".to_string(),
         alias: Some("gb".to_string()),
         kind: PanelKind::Grok,
         command: None,
-        args: auto_mode_args(PanelKind::Grok),
+        args: Vec::new(),
         resume: PanelResume::Fresh,
         ssh_connection: None,
     }

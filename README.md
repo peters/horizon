@@ -380,9 +380,6 @@ presets:
   - name: Grok
     alias: gb
     kind: grok
-    args:
-      - --permission-mode
-      - auto
   - name: Claude Code
     alias: cc
     kind: claude
@@ -429,7 +426,7 @@ Use key names like `Plus`, `Minus`, `Comma`, `Escape`, and `F11` in YAML instead
 
 Fresh configs already ship the shell, agent, and browser presets above. Existing configs gain missing defaults through migration (Grok, Pi, Browser, and the others) without overwriting presets you renamed.
 
-Agents start in their automatic mode when they have one: Codex with `--approve-for-me`, Claude Code and Grok with `--permission-mode auto`, and Agy with `--mode auto`. In that mode the agent reviews its own approval requests and keeps its sandbox, so it doesn't stop to ask for every step. Horizon never picks a mode that turns the checks off, which is why OpenCode, KiloCode and Pi start as they always did. This holds for every way a panel starts: the menu, MCP, an away device, a machine, a restored session and a restart. An older Codex or Grok that doesn't know the flag still starts, without it. To start an agent in another mode, put that mode in the preset's `args`, for example `--permission-mode manual` for Claude Code or `--ask-for-approval on-request` for Codex; Horizon then leaves the arguments alone. Details are in [Automatic mode of agent panels](docs/architecture/agent-auto-mode.md).
+Agents start in their automatic mode when they have one: Codex with `--approve-for-me`, Claude Code and Grok with `--permission-mode auto`, and Agy with `--mode auto`. In that mode the agent reviews its own approval requests and keeps its sandbox, so it doesn't stop to ask for every step. Horizon never picks a mode that turns the checks off, which is why OpenCode, KiloCode and Pi start as they always did. This holds for every way a panel starts: the menu, MCP, an away device, a machine, a restored session and a restart. The Grok preset lists no arguments; Horizon adds the mode when the panel starts. An older Codex or Grok that doesn't know the flag still starts, without it. To start an agent in another mode, put that mode in the preset's `args`, for example `--permission-mode manual` for Claude Code or `--ask-for-approval on-request` for Codex; Horizon then leaves the arguments alone. Details are in [Automatic mode of agent panels](docs/architecture/agent-auto-mode.md).
 
 ### Remote provider profiles
 

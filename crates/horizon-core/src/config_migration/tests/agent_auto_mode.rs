@@ -10,7 +10,7 @@ fn args_of<'a>(config: &'a Config, name: &str) -> &'a [String] {
 }
 
 #[test]
-fn v15_to_v16_names_the_automatic_mode_on_untouched_codex_and_grok_presets() {
+fn v15_to_v16_names_the_automatic_mode_on_an_untouched_codex_preset() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("config.yaml");
     let mut v15 = Config {
@@ -30,7 +30,8 @@ fn v15_to_v16_names_the_automatic_mode_on_untouched_codex_and_grok_presets() {
 
     assert_eq!(upgraded.version, CURRENT_CONFIG_VERSION);
     assert_eq!(args_of(&upgraded, "Codex"), ["--approve-for-me", "--no-alt-screen"]);
-    assert_eq!(args_of(&upgraded, "Grok"), ["--permission-mode", "auto"]);
+    // A Grok panel offers to continue its work only with empty arguments.
+    assert!(args_of(&upgraded, "Grok").is_empty());
     assert_eq!(args_of(&upgraded, "Claude Code"), ["--permission-mode", "auto"]);
     assert_eq!(args_of(&upgraded, "Agy"), ["--mode", "auto"]);
     let persisted = crate::config_store::ConfigStore::resolve(&path)
@@ -42,7 +43,7 @@ fn v15_to_v16_names_the_automatic_mode_on_untouched_codex_and_grok_presets() {
         args_of(&persisted.config, "Codex"),
         ["--approve-for-me", "--no-alt-screen"]
     );
-    assert_eq!(args_of(&persisted.config, "Grok"), ["--permission-mode", "auto"]);
+    assert!(args_of(&persisted.config, "Grok").is_empty());
 }
 
 #[test]
