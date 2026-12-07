@@ -1,6 +1,6 @@
 ---
 procedure: remove-empty-workspace
-feature: Workspace row menu
+feature: Close an empty workspace
 platforms: [linux, macos]
 cost: none
 destructive: yes
@@ -8,89 +8,98 @@ secrets: none
 owner: peters
 ---
 
-# Remove Empty Workspace test procedure
+# Close an empty workspace
 
 ## 1. Purpose
 
-This procedure makes sure that a person can remove a workspace that holds
-nothing from the menu of its sidebar row, that the menu is fully visible, and
-that a workspace with a panel, a cloud or a remote workspace cannot be removed
-this way.
+Close an empty workspace from its sidebar row or its canvas header. Examine the
+remaining workspace, its panel and the saved session.
 
 ## 2. Applicability
 
-- Candidate: a build whose workspace row menu offers **Remove Empty Workspace**.
+- Candidate: a build with a **Close empty workspace** button in the sidebar.
 - Platforms: Linux and macOS.
-- This procedure does not test: what **New cloud** leaves behind, and the
-  arrangement entries of the same menu.
 
 ## 3. Safety
 
-> **CAUTION:** REMOVING A WORKSPACE DELETES ITS SAVED LAYOUT. Do not remove a
-> workspace that another person or an agent still uses. This procedure removes
-> only a workspace that you made for the test.
+Use a private test session. Close only a workspace that you made for this test.
 
 ## 4. Equipment and preconditions
 
-- One Horizon window, at least 1000 by 700 pixels, with one workspace that holds
-  at least one terminal panel.
-- No cloud is needed.
+- One Horizon window, at least 1000 by 700 pixels, with a saved local board.
+- One workspace with one terminal panel.
 
 ## 5. Setup
 
-1. Note the count beside **This PC** in the sidebar.
+1. Note the count beside **Workspaces** in the sidebar.
 
    Result: The count shows the number of workspaces on the board, for example
    `1`.
 
 ## 6. Tasks
 
-### 6.1 REMOVE-EMPTY-1 — The menu is visible and offers the entry
+### 6.1 REMOVE-EMPTY-1 — Close from the sidebar
 
-1. Press **New** beside **Workspaces**.
+1. Click **+** beside **Workspaces**.
 
-   Result: A new row appears in the sidebar, and the count is one higher.
+   Result: The count increases by one. The new row shows **×**.
 
-2. Right-click the new row.
+2. Move the pointer onto **×** in the new row.
 
-   Result: The whole menu is visible beside the row, with **Arrange Panels**,
-   **Remove Empty Workspace** and **Close All Panels**. No part of the menu is
-   cut off by the sidebar.
+   Result: The tooltip shows **Close empty workspace**.
 
-### 6.2 REMOVE-EMPTY-2 — The empty workspace goes
+> **CAUTION:** CLOSING A WORKSPACE DELETES ITS SAVED LAYOUT.
 
-1. Press **Remove Empty Workspace**.
+3. Click **×**.
 
-   Result: The row disappears, the count is one lower, and the canvas shows only
-   the remaining workspace.
+   Result: The row disappears. The canvas shows the remaining workspace. Its panel stays open.
 
-2. Open the sidebar again after a restart of Horizon.
+### 6.2 REMOVE-EMPTY-2 — Close from either menu
 
-   Result: The removed workspace does not come back.
+1. Click **+** beside **Workspaces**.
+2. Select the new sidebar row.
+3. Right-click the workspace header on the canvas.
 
-### 6.3 REMOVE-EMPTY-3 — A workspace that holds something stays
+   Result: The menu shows **Close Empty Workspace**.
 
-1. Right-click the row of the workspace that holds a terminal panel.
+> **CAUTION:** CLOSING A WORKSPACE DELETES ITS SAVED LAYOUT.
 
-   Result: **Remove Empty Workspace** is dimmed, and a hover text says that the
-   workspace holds a panel, a cloud or a remote workspace, or is the last one.
+4. Click **Close Empty Workspace**.
 
-2. Right-click the only row of a board with one workspace.
+   Result: The workspace disappears from the sidebar and the canvas.
 
-   Result: **Remove Empty Workspace** is dimmed, because the board keeps one
-   workspace.
+5. Repeat steps 1 through 4 with the menu of the new sidebar row.
+
+   Result: The whole menu is visible. The count returns to its value in section 5.
+
+6. Restart Horizon with the same saved session.
+
+   Result: Only the workspace with the terminal panel appears.
+
+### 6.3 REMOVE-EMPTY-3 — Protected workspaces
+
+1. Click **+** beside **Workspaces**.
+2. Right-click the row of the workspace that holds a terminal panel.
+
+   Result: **Close Empty Workspace** is dimmed. The workspace row has no close button.
+
+3. On a separate test board, right-click the header of its only empty local workspace.
+
+   Result: **Close Empty Workspace** is dimmed. The board keeps its last local workspace.
 
 ## 7. Pass criteria
 
 - The row menu is fully visible outside the sidebar.
-- **Remove Empty Workspace** removes an empty workspace and nothing else.
-- The board keeps one workspace, and a workspace with a panel, a cloud or a
-  remote workspace cannot be removed this way.
+- **×** and both menus close the selected empty workspace.
+- The board keeps its last local workspace and all workspaces with panels.
 - The removed workspace stays removed after a restart.
 
 ## 8. Cleanup
 
-1. Confirm that the workspace that holds the terminal panel is still on the
+> **CAUTION:** CLOSING A WORKSPACE DELETES ITS SAVED LAYOUT.
+
+1. Close the empty workspace from section 6.3 on the first test board.
+2. Make sure that the workspace that holds the terminal panel is still on the
    canvas and its panel still runs.
 
    Result: Nothing else was removed.

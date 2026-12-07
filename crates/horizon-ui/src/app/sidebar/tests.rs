@@ -689,6 +689,44 @@ fn an_empty_workspace_is_removed_from_its_row_and_the_last_one_stays() {
 }
 
 #[test]
+fn clicking_an_empty_workspace_cross_keeps_the_active_panel() {
+    use crate::app::test_support::{drawn_texts, raw_input, test_app};
+
+    let (_temp, mut app) = test_app();
+    let keep = app.board.create_workspace("Keep");
+    let panel = app.board.create_panel(editor_panel_options("Panel"), keep).unwrap();
+    let empty = app.board.create_workspace("Empty");
+    let ctx = egui::Context::default();
+    let mut frame = |events| {
+        let mut input = raw_input([1000.0, 700.0], None);
+        input.events = events;
+        ctx.run_ui(input, |ui| app.render_sidebar(ui.ctx())).discard_textures()
+    };
+
+    frame(Vec::new());
+    let texts = drawn_texts(&frame(Vec::new()));
+    let row_y = texts.iter().find(|item| item.text == "Empty").unwrap().rect.center().y;
+    let pos = texts
+        .iter()
+        .find(|item| item.text == "×" && (item.rect.center().y - row_y).abs() < 15.0)
+        .expect("visible close button on the empty row")
+        .rect
+        .center();
+    frame(vec![egui::Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        frame(vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+    }
+    assert!(app.board.workspace(empty).is_none());
+    assert_eq!(app.board.active_workspace, Some(keep));
+    assert_eq!(app.board.focused, Some(panel));
+}
+
+#[test]
 fn scrolled_sidebar_culls_offscreen_row_painting_and_skips_folded_titles() {
     let (_temp, mut app) = crate::app::test_support::test_app();
     app.template_config.features.sidebar_accordion = true;

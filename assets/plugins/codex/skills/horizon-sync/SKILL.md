@@ -226,6 +226,11 @@ Notes:
   being home**.
 - The home sets the initial terminal size from its panel layout. Use **Fit to
   this device** to change the source terminal size for a mirror panel.
+- On the **Local** board, click **×** on an empty workspace row or choose
+  **Close Empty Workspace** from its row or canvas header menu. The board
+  keeps one local workspace. On a home board, a **Full access** device can
+  use **Close Workspace on Home**. That action also closes the panels in
+  the workspace on the home.
 - On a **Full access** device, any close of a mirror panel (title bar `×`,
   sidebar close, **Close on home**, **Close all panels** of a mirror
   workspace) closes the panel on the home for every device. While the home is

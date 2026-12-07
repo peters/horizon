@@ -3,7 +3,7 @@
 //! chevron for collapsible panel rows.
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, pos2, vec2};
-use horizon_core::Attention;
+use horizon_core::{Attention, WorkspaceId};
 
 use crate::theme;
 
@@ -33,7 +33,7 @@ const WORD_GAP: f32 = 8.0;
 const MIN_FACTS_WIDTH: f32 = 36.0;
 const MIN_NAME_WIDTH: f32 = 48.0;
 const BADGE_GAP: f32 = 6.0;
-const FOLD_SHIFT: f32 = 22.0;
+const CONTROL_SPACE: f32 = 22.0;
 const BAR_SIDE: f32 = 3.0;
 const BAR_INSET: f32 = 10.0;
 const BAR_RADIUS: u8 = 3;
@@ -60,9 +60,26 @@ pub(super) fn tile_rect(card: Rect) -> Rect {
     )
 }
 
-/// Right edge for row text, leaving room for the fold chevron whenever shown.
-pub(super) fn text_right(card: Rect, mark: Mark) -> f32 {
-    card.max.x - WORD_INSET - if mark.shows() { FOLD_SHIFT } else { 0.0 }
+/// Right edge for row text, leaving room for the fold or close button.
+fn text_right(card: Rect, has_control: bool) -> f32 {
+    card.max.x - WORD_INSET - if has_control { CONTROL_SPACE } else { 0.0 }
+}
+
+pub(super) fn close_button(ui: &egui::Ui, rect: Rect, id: WorkspaceId) -> bool {
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("sidebar_ws_close", id.0)),
+        egui::Sense::click(),
+    );
+    if ui.is_rect_visible(rect) {
+        super::panel_rows::paint_close(ui, rect, response.hovered() || response.has_focus());
+    }
+    let label = "Close empty workspace";
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
+        .clicked()
 }
 
 /// Card fill: accent blend while dragged, subtle workspace tint when active,
@@ -116,7 +133,7 @@ pub(super) fn paint(
     let text_left = tile.max.x + TEXT_GAP;
 
     let fold = mark.shows().then(|| super::fold::rect(row));
-    let right = text_right(card, mark);
+    let right = text_right(card, mark.shows() || workspace.capabilities.can_remove_empty);
     let name_right = paint_detached_badge(ui, card, workspace, text_left, right);
     let text = paint_text(ui, card, workspace, activity_age, text_left, name_right, right);
 
@@ -384,8 +401,8 @@ mod tests {
         let tile = tile_rect(card);
         assert!((tile.min.x - 16.0).abs() < f32::EPSILON);
         assert!((tile.width() - 30.0).abs() < f32::EPSILON);
-        assert!((text_right(card, Mark::Hidden) - 194.0).abs() < f32::EPSILON);
-        assert!((text_right(card, Mark::Open) - 172.0).abs() < f32::EPSILON);
+        assert!((text_right(card, false) - 194.0).abs() < f32::EPSILON);
+        assert!((text_right(card, true) - 172.0).abs() < f32::EPSILON);
 
         let bar = active_bar(row);
         assert!((bar.min.x - 0.0).abs() < f32::EPSILON);
