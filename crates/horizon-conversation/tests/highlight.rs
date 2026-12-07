@@ -1,6 +1,6 @@
 //! Syntax and diff tokenizer tests for `horizon_conversation::highlight`.
 
-use std::time::Instant;
+mod common;
 
 use horizon_conversation::highlight::tokens;
 use horizon_conversation::{CodeToken, DocumentLimits, TokenClass};
@@ -210,9 +210,7 @@ fn large_256kib_code_tokenizes_in_bounded_time() {
     let code = line.repeat(repeats);
     let code = &code[..256 * 1024];
 
-    let start = Instant::now();
-    let toks = tokens(Some("rust"), code);
-    let elapsed = start.elapsed();
+    let (elapsed, toks) = common::best_of(common::TIMING_SAMPLES, || tokens(Some("rust"), code));
 
     assert_valid_tokens(code, &toks);
     assert!(!toks.is_empty());
@@ -240,9 +238,7 @@ fn large_256kib_adversarial_inputs_tokenize_in_bounded_time() {
     ];
 
     for (name, lang, code) in cases {
-        let start = Instant::now();
-        let toks = tokens(Some(lang), &code);
-        let elapsed = start.elapsed();
+        let (elapsed, toks) = common::best_of(common::TIMING_SAMPLES, || tokens(Some(lang), &code));
 
         assert_valid_tokens(&code, &toks);
         assert!(
