@@ -222,6 +222,8 @@ enum BrowserViewportControl {
 enum DeviceFrameFormat {
   DEVICE_FRAME_FORMAT_UNSPECIFIED = 0;
   DEVICE_FRAME_FORMAT_JPEG = 1;
+  // Annex B byte stream, one access unit per `DeviceFrame`.
+  DEVICE_FRAME_FORMAT_H264 = 2;
 }
 
 // Compact, non-secret VNC device panel state published inside `PanelSummary`.
@@ -553,6 +555,8 @@ message DeviceWatchTarget {
   uint32 max_fps = 5;
   uint32 quality = 6;
   DeviceFrameFormat preferred_format = 7;
+  // Monotonic counter increased by the subscriber to request an H.264 key frame for this panel.
+  uint64 key_frame_epoch = 8;
 }
 
 // Subscriber-to-hub replacement of the active remote device watch set.
@@ -570,9 +574,11 @@ message DeviceWatchDemand {
   uint32 max_fps = 6;
   uint32 quality = 7;
   DeviceFrameFormat format = 8;
+  // Monotonic counter increased by the hub when the node should emit an H.264 key frame.
+  uint64 key_frame_epoch = 9;
 }
 
-// Latest-slot encoded VNC device frame (in-memory only, never persisted to SQLite).
+// Latest-slot or video-group encoded VNC device frame (in-memory only, never persisted to SQLite).
 message DeviceFrame {
   string node_id = 1;
   string panel_id = 2;
@@ -584,6 +590,10 @@ message DeviceFrame {
   DeviceFrameFormat format = 8;
   bytes data = 9;
   uint64 captured_at_ms = 10;
+  // True when this H.264 access unit is an IDR key frame. Always false for JPEG.
+  bool key_frame = 11;
+  // Non-zero H.264 stream generation, changed on encoder restart or size change. Always 0 for JPEG.
+  uint64 stream_id = 12;
 }
 
 // Subscriber-to-hub 1-in-flight pacing acknowledgement for `DeviceFrame`.

@@ -45,6 +45,7 @@ pub fn aggregate_device_watch_demand<'a>(
     let mut max_height = 0u32;
     let mut max_fps = 0u32;
     let mut quality = 0u32;
+    let mut all_h264 = true;
 
     for target in targets {
         active_watchers = active_watchers.saturating_add(1);
@@ -52,6 +53,9 @@ pub fn aggregate_device_watch_demand<'a>(
         max_height = max_height.max(clamp_height(target.max_height));
         max_fps = max_fps.max(clamp_fps(target.max_fps));
         quality = quality.max(clamp_quality(target.quality));
+        if target.preferred_format != DeviceFrameFormat::H264 as i32 {
+            all_h264 = false;
+        }
     }
 
     if active_watchers == 0 {
@@ -64,6 +68,7 @@ pub fn aggregate_device_watch_demand<'a>(
             max_fps: 0,
             quality: 0,
             format: DeviceFrameFormat::Unspecified as i32,
+            key_frame_epoch: 0,
         };
     }
 
@@ -75,7 +80,12 @@ pub fn aggregate_device_watch_demand<'a>(
         max_height,
         max_fps,
         quality,
-        format: DeviceFrameFormat::Jpeg as i32,
+        format: if all_h264 {
+            DeviceFrameFormat::H264 as i32
+        } else {
+            DeviceFrameFormat::Jpeg as i32
+        },
+        key_frame_epoch: 0,
     }
 }
 
@@ -140,6 +150,18 @@ pub(crate) fn sanitize_device_frame(frame: DeviceFrame) -> VResult<DeviceFrame> 
         matches_encoded_magic(fmt, &frame.data),
         VErr::InvalidPayload("device_frame.format"),
     )?;
+    match fmt {
+        DeviceFrameFormat::Jpeg => {
+            ensure(
+                !frame.key_frame && frame.stream_id == 0,
+                VErr::InvalidPayload("device_frame.format"),
+            )?;
+        }
+        DeviceFrameFormat::H264 => {
+            ensure(frame.stream_id > 0, VErr::InvalidPayload("device_frame.stream_id"))?;
+        }
+        DeviceFrameFormat::Unspecified => return Err(VErr::InvalidPayload("device_frame.format")),
+    }
     Ok(frame)
 }
 
@@ -154,6 +176,7 @@ fn dims_within_cap(width: u32, height: u32) -> bool {
 fn matches_encoded_magic(format: DeviceFrameFormat, data: &[u8]) -> bool {
     match format {
         DeviceFrameFormat::Jpeg => data.len() >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF,
+        DeviceFrameFormat::H264 => data.starts_with(&[0x00, 0x00, 0x01]) || data.starts_with(&[0x00, 0x00, 0x00, 0x01]),
         DeviceFrameFormat::Unspecified => false,
     }
 }

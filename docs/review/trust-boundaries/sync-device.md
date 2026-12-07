@@ -31,21 +31,39 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
   rate to `[1, 15]`, and quality to `[30, 90]`. `aggregate_device_watch_demand`
   returns `active_watchers = 0` when no subscriber watches a panel, so unwatched
   panels send zero bytes and use zero encoder CPU. In
-  `crates/horizon-hub/src/device.rs`, `DeviceFrameCache` keeps only the newest
-  `DeviceFrame` per `(node_id, panel_id)` in memory under a global `32 MiB`
+  `crates/horizon-hub/src/device.rs`, `DeviceFrameCache` stores either the
+  newest JPEG `DeviceFrame` or one bounded H.264 group (the newest key frame
+  and its ordered delta frames, capped at `MAX_DEVICE_H264_GROUP_FRAMES`
+  (`120`) frames and `MAX_DEVICE_H264_GROUP_BYTES` (`8 MiB`) per panel) per
+  `(node_id, panel_id)` in memory under the global `32 MiB`
   (`MAX_DEVICE_HUB_FRAME_BYTES`) LRU cap and writes zero bytes to SQLite.
-  `DeviceSlotState` enforces per-subscriber 1-in-flight `DeviceFrameAck`
-  pacing with a `3` s timeout, resets per-node state on node disconnect or
-  takeover reconnect, and clears watches to `active_watchers = 0` on
-  subscriber disconnect. In `crates/horizon-hub/src/session.rs`, `DeviceFrame`
-  sends only on the lower-priority media lane after control, screen, and
-  terminal scrollback traffic.
-- **Encoded frames enforce strict size, pixel, and magic-byte bounds.**
+  A new H.264 key frame or a new `stream_id` replaces the panel group. If a
+  delta frame would exceed the frame count or byte bound, the hub drops the
+  group, marks the panel as needing a key frame, and asks the node by
+  increasing `DeviceWatchDemand.key_frame_epoch` at most once per second per
+  panel. `DeviceSlotState` enforces per-subscriber 1-in-flight `DeviceFrameAck`
+  pacing with a `3` s timeout for JPEG, and an ordered per-subscriber group
+  cursor with an `8`-frame in-flight window for H.264 that never skips a delta
+  and resets to needing a key frame after the `3` s timeout. A subscriber that
+  did not declare `device-video-v1`, or asked for JPEG, never receives H.264
+  frames, and mixed-format watchers force JPEG demand to the node. A subscriber
+  key frame request (`DeviceWatchTarget.key_frame_epoch`) rewinds only that
+  subscriber's cursor when the hub holds a key frame and reaches the node only
+  when the hub holds none. Node disconnect or takeover reconnect resets
+  per-node groups, key-frame state, and subscriber cursors, and subscriber
+  disconnect clears watches to `active_watchers = 0`. In
+  `crates/horizon-hub/src/session.rs`, `DeviceFrame` sends only on the
+  lower-priority media lane after control, screen, and terminal scrollback
+  traffic.
+- **Encoded frames enforce strict size, pixel, and format bounds.**
   `sanitize_device_frame` requires `frame_rev > 0`, framebuffer and encoded
   dimensions within `3_840` by `2_160` and `MAX_DEVICE_PIXELS` (`8_294_400`),
   `encoded_width <= framebuffer_width`, `encoded_height <= framebuffer_height`,
-  non-empty `data` up to `MAX_DEVICE_FRAME_BYTES` (`524_288` bytes),
-  `DeviceFrameFormat::Jpeg`, and JPEG magic bytes (`FF D8 FF`).
+  and non-empty `data` up to `MAX_DEVICE_FRAME_BYTES` (`524_288` bytes). For
+  `DeviceFrameFormat::Jpeg`, it requires JPEG magic bytes (`FF D8 FF`),
+  `key_frame = false`, and `stream_id = 0`. For `DeviceFrameFormat::H264`, it
+  requires an Annex B start code (`00 00 01` or `00 00 00 01`) at the start of
+  `data` and `stream_id > 0`.
 - **Off-UI-thread export and header-checked decode enforce caps and zero disk writes.**
   In `crates/horizon-core/src/sync/device.rs`, `DeviceFrameExporter` reads
   `DeviceSessionBridge::latest_frame` only on `horizon-sync-pub` while
@@ -97,6 +115,9 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
 - **An authenticated `Full` peer can send arbitrary bounded VNC input.** A
   paired peer with `DeviceRole::Full` can send valid pointer, scroll, key, and
   text actions to a connected interactive device panel.
-- **An authenticated node controls its published desktop pixels.** A node with
-  a valid grant can publish arbitrary valid JPEG frames and bounded desktop
-  names for its own panels.
+- **An authenticated node controls its published desktop pixels and video stream.**
+  A node with a valid grant can publish arbitrary valid JPEG frames, arbitrary
+  Annex B H.264 bytes, and bounded desktop names for its own panels. The hub
+  checks only the Annex B start code, byte cap, and `stream_id > 0` on H.264
+  frames and does not parse H.264 NAL units. A subscriber's H.264 decoder must
+  treat every relayed byte as untrusted input.

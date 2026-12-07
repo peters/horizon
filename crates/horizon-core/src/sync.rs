@@ -86,7 +86,7 @@ pub use horizon_sync_protocol::{
     BrowserHostRef as SyncBrowserHostRef, BrowserPanelMeta as SyncBrowserPanelMeta,
     BrowserViewportControl as SyncBrowserViewportControl, BrowserWatchTarget as SyncBrowserWatchTarget,
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
-    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_FOLDER_LIST_V1,
+    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1,
     CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
     ClosePanelAction as SyncClosePanelAction, CloseWorkspaceAction as SyncCloseWorkspaceAction,
     CreatePanelAction as SyncCreatePanelAction, CreateWorkspaceAction as SyncCreateWorkspaceAction,
