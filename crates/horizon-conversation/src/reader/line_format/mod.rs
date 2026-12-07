@@ -1,0 +1,511 @@
+//! Terminal conversation reader for the line-format agent family
+//! (Codex, Agy, and Grok).
+
+use crate::AgentKind;
+use crate::reader::agent_common::{
+    AGENT_TOOL_VERBS, MARKER_SEARCH_WINDOW, MAX_RAIL_INDENT, TranscriptBuilder, drop_agent_tail, full_row_band_bg,
+    has_bold_text, is_agent_empty_prompt, is_heavy_rail, parse_agent_status, parse_result_hook, split_verb_arg,
+    strip_heavy_border,
+};
+use crate::reader::claude::is_known_tool_name;
+use crate::reader::common::{
+    ActiveBlock, PrefixKind, cut_line_prefix, hide_model_command_echoes, is_border, parse_tool_call,
+    skip_leading_banner, strip_left, trim_right, trim_spaces,
+};
+use crate::reader::input::{ReaderLimits, TerminalColor, TerminalLine, TerminalLines};
+use crate::reader::layout::{AnswerLine, LayoutColors, collapsed_tool, mark_layout};
+use crate::reader::raw::RawDocument;
+
+const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
+
+struct LineBullet {
+    tool_name: Option<String>,
+    text: String,
+    closed: bool,
+    has_rail: bool,
+}
+
+/// Parse a Codex, Agy, or Grok terminal snapshot into a [`RawDocument`].
+#[must_use]
+pub(crate) fn read(kind: AgentKind, input: &TerminalLines) -> RawDocument {
+    if input.lines.is_empty() {
+        return RawDocument::no_conversation_form();
+    }
+    let slice_start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
+    let window_base = input.base_line.saturating_add(slice_start as u64);
+    let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
+    let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
+
+    let body_end = drop_agent_tail(terminal_slice, &plain_slice, kind);
+    if body_end == 0 {
+        return RawDocument::no_conversation_form();
+    }
+
+    if kind == AgentKind::Agy {
+        strip_agy_dismiss_tips(&mut plain_slice, body_end);
+    }
+    hide_model_command_echoes(&mut plain_slice, body_end);
+
+    mark_layout(plain_slice, terminal_slice, body_end, |lines, colors, on_answer| {
+        parse_line_format(terminal_slice, lines, body_end, window_base, kind, colors, on_answer)
+    })
+}
+
+fn strip_agy_dismiss_tips(plain_slice: &mut [String], body_end: usize) {
+    let mut row = 0;
+    while row < body_end {
+        let run = plain_slice[row..body_end]
+            .iter()
+            .take_while(|line| is_heavy_rail(line))
+            .count();
+        if run > 0
+            && plain_slice[row..row + run]
+                .iter()
+                .any(|line| line.ends_with("esc to dismiss"))
+        {
+            for line in &mut plain_slice[row..row + run] {
+                line.clear();
+            }
+        }
+        row += run.max(1);
+    }
+}
+
+struct LineFormatState<'a, 'b> {
+    kind: AgentKind,
+    window_base: u64,
+    builder: TranscriptBuilder<'a, 'b>,
+    person_band_bg: Option<TerminalColor>,
+    person_is_bold: bool,
+    person_ended_sentence: bool,
+    tool_has_rail: bool,
+}
+
+impl<'a, 'b> LineFormatState<'a, 'b> {
+    fn new(
+        kind: AgentKind,
+        window_base: u64,
+        colors: &'a LayoutColors,
+        on_answer: Option<&'b mut dyn FnMut(AnswerLine)>,
+    ) -> Self {
+        Self {
+            kind,
+            window_base,
+            builder: TranscriptBuilder::new(window_base, colors, on_answer),
+            person_band_bg: None,
+            person_is_bold: false,
+            person_ended_sentence: false,
+            tool_has_rail: false,
+        }
+    }
+
+    fn process_line(&mut self, terminal_slice: &[TerminalLine], plain_slice: &[String], body_end: usize, idx: usize) {
+        let line_no = self.window_base.saturating_add(idx as u64);
+        let plain = &plain_slice[idx];
+        let terminal_line = &terminal_slice[idx];
+        let trimmed = trim_spaces(plain);
+
+        if plain.is_empty() {
+            if self.kind == AgentKind::Grok
+                && is_person_active(self.builder.active.as_ref())
+                && let Some(bg) = self.person_band_bg
+                && full_row_band_bg(terminal_line) == Some(bg)
+            {
+                return;
+            }
+            if let Some(active) = self.builder.active.as_mut() {
+                active.append_blank();
+            }
+            return;
+        }
+        if !is_person_active(self.builder.active.as_ref())
+            && self.builder.active.as_ref().is_some_and(ActiveBlock::is_in_fence)
+        {
+            self.builder.append_agent(plain, terminal_line, line_no, false, false);
+            return;
+        }
+        if self.builder.latest_status.is_some() && plain.starts_with(' ') {
+            return;
+        }
+        if is_line_format_chrome(plain, trimmed, self.kind) {
+            if self.kind != AgentKind::Codex {
+                self.builder.flush();
+                self.tool_has_rail = false;
+            }
+            return;
+        }
+        if let Some(status) = parse_agent_status(plain) {
+            self.builder.flush();
+            self.builder.latest_status = Some(status);
+            self.tool_has_rail = false;
+            return;
+        }
+        if let Some(body) = parse_line_person(plain, terminal_line, plain_slice, idx, body_end, self.kind) {
+            self.person_band_bg = if self.kind == AgentKind::Grok {
+                full_row_band_bg(terminal_line)
+            } else {
+                None
+            };
+            self.person_is_bold = self.kind != AgentKind::Codex && has_bold_text(terminal_line);
+            self.person_ended_sentence = body.chars().last().is_some_and(|c| matches!(c, '.' | '!' | '?'));
+            self.tool_has_rail = false;
+            self.builder.start_prose(true, &body, terminal_line, false, line_no);
+            return;
+        }
+        if let Some(bullet) = parse_line_bullet(plain, plain_slice, idx, body_end, self.kind) {
+            self.tool_has_rail = bullet.has_rail;
+            if let Some(name) = bullet.tool_name {
+                self.builder.start_tool(name, bullet.text, bullet.closed, line_no);
+            } else {
+                self.builder
+                    .start_prose(false, &bullet.text, terminal_line, false, line_no);
+            }
+            return;
+        }
+        if !self.builder.active.as_ref().is_some_and(ActiveBlock::is_result)
+            && let Some((name, arg)) = collapsed_tool(plain)
+        {
+            self.builder.start_tool(name, arg, true, line_no);
+            return;
+        }
+        if self.try_tool_or_result_continuation(plain, terminal_line, line_no)
+            || self.try_person_continuation(plain, terminal_line, trimmed, idx)
+        {
+            return;
+        }
+        if self.builder.saw_marker {
+            let allow_ascii = !is_person_active(self.builder.active.as_ref());
+            self.builder
+                .append_agent(plain, terminal_line, line_no, allow_ascii, self.kind == AgentKind::Grok);
+        } else {
+            self.builder.append_pre_marker(plain, terminal_line, line_no);
+        }
+    }
+
+    fn try_tool_or_result_continuation(&mut self, plain: &str, terminal_line: &TerminalLine, line_no: u64) -> bool {
+        if !self.builder.active.as_ref().is_some_and(ActiveBlock::is_tool_or_result) {
+            return false;
+        }
+        if matches!(self.builder.active, Some(ActiveBlock::Tool { closed: false, .. }))
+            && parse_result_hook(plain).is_none()
+        {
+            if let Some(active) = self.builder.active.as_mut() {
+                active.append_continuation(plain, terminal_line, &LayoutColors::default(), 0, None);
+            }
+            return true;
+        }
+        if let Some(cut) = parse_result_hook(plain) {
+            let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
+            self.builder.append_result(plain_part, &raw_line, line_no);
+            return true;
+        }
+        if self.kind == AgentKind::Grok && self.tool_has_rail && is_heavy_rail(plain) {
+            let cut = strip_heavy_border(plain);
+            let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
+            self.builder.append_result(plain_part, &raw_line, line_no);
+            return true;
+        }
+        if self.builder.active.as_ref().is_some_and(ActiveBlock::is_result)
+            && (self.kind == AgentKind::Codex || (self.kind == AgentKind::Grok && plain.starts_with("  ")))
+            && let Some(cut) = cut_line_prefix(plain, LINE_RESULT_CONTINUATION_PREFIX)
+        {
+            let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
+            self.builder.append_result(plain_part, &raw_line, line_no);
+            return true;
+        }
+        if self.kind != AgentKind::Codex {
+            self.builder.flush();
+            self.tool_has_rail = false;
+        }
+        false
+    }
+
+    fn try_person_continuation(
+        &mut self,
+        plain: &str,
+        terminal_line: &TerminalLine,
+        trimmed: &str,
+        idx: usize,
+    ) -> bool {
+        let Some(ActiveBlock::Prose {
+            is_person: true,
+            new_para,
+            ..
+        }) = self.builder.active
+        else {
+            return false;
+        };
+        if self.kind == AgentKind::Codex {
+            return false;
+        }
+        let band_continues = if self.kind == AgentKind::Grok {
+            self.person_band_bg
+                .map(|bg| full_row_band_bg(terminal_line) == Some(bg))
+        } else {
+            None
+        };
+        let continues = band_continues.unwrap_or_else(|| {
+            !new_para
+                && if self.person_is_bold {
+                    has_bold_text(terminal_line)
+                } else {
+                    plain.starts_with("  ") && (self.kind != AgentKind::Agy || !self.person_ended_sentence)
+                }
+        });
+        if continues {
+            self.builder.append_person_continuation(trimmed, terminal_line, idx);
+            self.person_ended_sentence = trimmed.chars().last().is_some_and(|c| matches!(c, '.' | '!' | '?'));
+            return true;
+        }
+        self.builder.flush();
+        false
+    }
+}
+
+fn parse_line_format(
+    terminal_slice: &[TerminalLine],
+    plain_slice: &[String],
+    body_end: usize,
+    window_base: u64,
+    kind: AgentKind,
+    colors: &LayoutColors,
+    on_answer: Option<&mut dyn FnMut(AnswerLine)>,
+) -> RawDocument {
+    let search_start = body_end.saturating_sub(MARKER_SEARCH_WINDOW);
+    let has_marker = (search_start..body_end).any(|idx| {
+        parse_line_person(
+            &plain_slice[idx],
+            &terminal_slice[idx],
+            plain_slice,
+            idx,
+            body_end,
+            kind,
+        )
+        .is_some()
+            || parse_line_bullet(&plain_slice[idx], plain_slice, idx, body_end, kind).is_some()
+            || (kind == AgentKind::Codex && parse_agent_status(&plain_slice[idx]).is_some())
+    });
+    if !has_marker {
+        return RawDocument::no_conversation_form();
+    }
+
+    let body_start = skip_leading_banner(plain_slice, body_end, |p| match kind {
+        AgentKind::Codex => {
+            p.starts_with("› ")
+                || p.starts_with("›\u{00A0}")
+                || p.starts_with("• ")
+                || p.starts_with("● ")
+                || parse_agent_status(p).is_some()
+        }
+        AgentKind::Agy => is_agy_person_start(p) || parse_line_bullet(p, &[], 0, 0, AgentKind::Agy).is_some(),
+        _ => {
+            let lead = strip_left(p, MAX_RAIL_INDENT);
+            lead.starts_with("❯ ") || parse_grok_tool(p).is_some() || p.starts_with("> ")
+        }
+    });
+
+    let mut state = LineFormatState::new(kind, window_base, colors, on_answer);
+    for idx in body_start..body_end {
+        state.process_line(terminal_slice, plain_slice, body_end, idx);
+    }
+    state.builder.finish()
+}
+
+fn is_line_format_chrome(plain: &str, trimmed: &str, kind: AgentKind) -> bool {
+    if is_border(plain) || is_agent_empty_prompt(plain) {
+        return true;
+    }
+    let indent = plain.bytes().take_while(|&b| b == b' ').count();
+    if indent > MAX_RAIL_INDENT {
+        return false;
+    }
+    if let Some(rest) = ["▸ ", "▾ ", "○ ", "● "]
+        .iter()
+        .find_map(|prefix| trimmed.strip_prefix(prefix))
+    {
+        let timed = ["thought for ", "worked for "]
+            .iter()
+            .find_map(|prefix| {
+                rest.get(..prefix.len())
+                    .filter(|p| p.eq_ignore_ascii_case(prefix))
+                    .map(|_| &rest[prefix.len()..])
+            })
+            .is_some_and(|tail| tail.chars().next().is_some_and(char::is_numeric));
+        if timed {
+            return true;
+        }
+    }
+    kind == AgentKind::Grok && (trimmed.starts_with("╶╶ ") || trimmed.starts_with("▾ "))
+}
+
+fn parse_line_person(
+    plain: &str,
+    terminal_line: &TerminalLine,
+    plain_slice: &[String],
+    idx: usize,
+    body_end: usize,
+    kind: AgentKind,
+) -> Option<String> {
+    if kind == AgentKind::Codex {
+        let rest = plain.strip_prefix("› ").or_else(|| plain.strip_prefix("›\u{00A0}"))?;
+        let body = trim_spaces(rest);
+        return (!body.is_empty()).then(|| body.to_owned());
+    }
+    if kind == AgentKind::Agy {
+        return is_agy_person_start(plain).then(|| {
+            let rest = plain
+                .strip_prefix("> ")
+                .or_else(|| plain.strip_prefix(">\u{00A0}"))
+                .unwrap_or("");
+            trim_spaces(rest).to_owned()
+        });
+    }
+    let lead = strip_left(plain, 2);
+    if let Some(rest) = lead.strip_prefix("❯ ").or_else(|| lead.strip_prefix("❯\u{00A0}")) {
+        let body = trim_spaces(rest);
+        if body.is_empty() {
+            return None;
+        }
+        let is_menu = body.starts_with("1. ")
+            && ((idx + 1)..body_end.min(idx + 4)).any(|j| trim_spaces(&plain_slice[j]).starts_with("2. "));
+        return (!is_menu).then(|| body.to_owned());
+    }
+    if let Some(rest) = plain.strip_prefix("> ")
+        && (has_bold_text(terminal_line) || full_row_band_bg(terminal_line).is_some())
+    {
+        let body = trim_spaces(rest);
+        return (!body.is_empty()).then(|| body.to_owned());
+    }
+    None
+}
+
+fn parse_line_bullet(
+    plain: &str,
+    plain_slice: &[String],
+    idx: usize,
+    body_end: usize,
+    kind: AgentKind,
+) -> Option<LineBullet> {
+    if kind == AgentKind::Grok {
+        let (name, arg, has_rail) = parse_grok_tool(plain)?;
+        return Some(LineBullet {
+            tool_name: Some(name),
+            text: arg,
+            closed: true,
+            has_rail,
+        });
+    }
+    let lead = if kind == AgentKind::Agy {
+        strip_left(plain, 2)
+    } else {
+        plain
+    };
+    let rest_raw = match kind {
+        AgentKind::Codex => lead.strip_prefix("• ").or_else(|| lead.strip_prefix("● "))?,
+        AgentKind::Agy => lead.strip_prefix("● ").or_else(|| lead.strip_prefix("⏺ "))?,
+        _ => return None,
+    };
+    let rest = trim_spaces(rest_raw);
+    if rest.is_empty() {
+        return None;
+    }
+    if kind == AgentKind::Codex {
+        for prefix in ["Called ", "Calling "] {
+            if let Some(after) = rest.strip_prefix(prefix) {
+                let tail = trim_spaces(after);
+                let (name, arg, closed) =
+                    parse_tool_call(tail).unwrap_or_else(|| (prefix.trim_end().to_owned(), tail.to_owned(), true));
+                return Some(LineBullet {
+                    tool_name: Some(name),
+                    text: arg,
+                    closed,
+                    has_rail: false,
+                });
+            }
+        }
+        if let Some((name, arg, closed)) = parse_tool_call(rest)
+            && is_known_tool_name(&name)
+        {
+            return Some(LineBullet {
+                tool_name: Some(name),
+                text: arg,
+                closed,
+                has_rail: false,
+            });
+        }
+        if let Some((verb, arg)) = split_verb_arg(rest, AGENT_TOOL_VERBS, false)
+            && let Some(next) = ((idx + 1)..body_end.min(idx + 3)).find(|&j| !plain_slice[j].is_empty())
+            && parse_result_hook(&plain_slice[next]).is_some()
+        {
+            return Some(LineBullet {
+                tool_name: Some(verb),
+                text: arg,
+                closed: true,
+                has_rail: false,
+            });
+        }
+        return Some(LineBullet {
+            tool_name: None,
+            text: rest.to_owned(),
+            closed: true,
+            has_rail: false,
+        });
+    }
+    if let Some((name, arg, closed)) = parse_tool_call(rest) {
+        return Some(LineBullet {
+            tool_name: Some(name),
+            text: arg,
+            closed,
+            has_rail: false,
+        });
+    }
+    if let Some((verb, arg)) = split_verb_arg(rest, AGENT_TOOL_VERBS, true) {
+        Some(LineBullet {
+            tool_name: Some(verb),
+            text: arg,
+            closed: true,
+            has_rail: false,
+        })
+    } else {
+        Some(LineBullet {
+            tool_name: None,
+            text: rest.to_owned(),
+            closed: true,
+            has_rail: false,
+        })
+    }
+}
+
+fn parse_grok_tool(plain: &str) -> Option<(String, String, bool)> {
+    let indent = plain.bytes().take_while(|&b| b == b' ').count();
+    if indent > MAX_RAIL_INDENT {
+        return None;
+    }
+    let mut s = &plain[indent..];
+    let has_rail = s.starts_with('┃');
+    if let Some(after) = s.strip_prefix('┃') {
+        s = trim_spaces(after);
+    }
+    let rest_raw = ["◆ ", "◇ ", "◈ ", "✓ ", "✗ ", "● ", "• "]
+        .iter()
+        .find_map(|glyph| s.strip_prefix(glyph))?;
+    let rest = trim_spaces(rest_raw);
+    if rest.is_empty() {
+        return None;
+    }
+    if let Some((name, arg, _)) = parse_tool_call(rest) {
+        return Some((name, arg, has_rail));
+    }
+    split_verb_arg(rest, AGENT_TOOL_VERBS, true).map(|(verb, arg)| (verb, arg, has_rail))
+}
+
+fn is_agy_person_start(plain: &str) -> bool {
+    plain
+        .strip_prefix("> ")
+        .or_else(|| plain.strip_prefix(">\u{00A0}"))
+        .is_some_and(|rest| !trim_spaces(rest).is_empty())
+}
+
+const fn is_person_active(active: Option<&ActiveBlock>) -> bool {
+    matches!(active, Some(ActiveBlock::Prose { is_person: true, .. }))
+}
