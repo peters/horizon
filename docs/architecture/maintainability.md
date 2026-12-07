@@ -336,6 +336,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   callers, visibility-scoped subscriptions, on-demand scrollback paging, and
   weak-referenced `SyncMirrorHandle` updates. `sync/subscriber/connection.rs` runs the
   connected worker and checks the replies to same-store input status queries.
+  `sync/subscriber/browser_video.rs` owns the away-desktop H.264 browser decoder
+  session state, watch target rewriting, rate-limited `key_frame_epoch` requests,
+  and 3-failure JPEG fallback on `horizon-sync-sub`, backed by
+  `sync/device_video/decoder.rs` (`OpenH264DeviceDecoder` and `H264PanelDecodeStream`).
   `sync/subscriber/panel_files.rs` owns the file transfers of the subscriber: the fetch of
   a file from a home panel and the upload of a local file to one.
   `sync/panel_upload_client.rs` checks a local file and sends it in chunks, one chunk for

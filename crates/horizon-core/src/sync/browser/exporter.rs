@@ -25,9 +25,10 @@ pub(crate) const BROWSER_VIDEO_ADVERTISED: bool = false;
 /// Encode failures in a row for one browser panel after which the home stops H.264 and sends JPEG.
 const MAX_BROWSER_H264_FAILURES_BEFORE_JPEG: u8 = 3;
 
-/// Run-time codec gate for home-side browser H.264 encoding.
+/// Run-time codec gate for browser H.264 mirroring.
 /// Kept in one function so a dedicated browser video setting key later is a one-line change.
-pub(crate) const fn browser_video_codec_allows_h264(device_mirror: DeviceMirrorConfig) -> bool {
+#[must_use]
+pub const fn browser_video_codec_allows_h264(device_mirror: DeviceMirrorConfig) -> bool {
     device_mirror.video_codec.allows_h264()
 }
 

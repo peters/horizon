@@ -266,18 +266,35 @@ impl PublisherRuntime {
 
 pub(super) fn current_video_capabilities(cfg: &SyncPublisherConfig, slot: &PublisherSlot) -> VideoCapabilities {
     let library_ready = slot.device_video_library.is_ready();
+    #[cfg(test)]
+    let browser_video_enabled = slot.browser_video_test_override.is_some() || BROWSER_VIDEO_ADVERTISED;
+    #[cfg(not(test))]
+    let browser_video_enabled = BROWSER_VIDEO_ADVERTISED;
     VideoCapabilities {
         device_video: cfg.device_mirror.video_codec.allows_h264() && library_ready,
-        browser_video: can_advertise_browser_video(cfg.device_mirror, library_ready, BROWSER_VIDEO_ADVERTISED),
+        browser_video: can_advertise_browser_video(cfg.device_mirror, library_ready, browser_video_enabled),
     }
 }
 
 pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<PublisherSlot>) {
     let fold = cfg.node_id.bytes().fold(0u64, |a, b| a.rotate_left(5) ^ u64::from(b));
     let (mut delay, mut rng) = (cfg.reconnect_min, (now_ms() ^ fold) | 1);
+    #[cfg(test)]
+    let browser_exporter = if let Some(factory) = &slot.browser_video_test_override {
+        BrowserFrameExporter::with_test_config(
+            cfg.device_mirror,
+            true,
+            Arc::clone(&slot.device_video_library),
+            Some(Arc::clone(factory)),
+        )
+    } else {
+        BrowserFrameExporter::new(cfg.device_mirror, Arc::clone(&slot.device_video_library))
+    };
+    #[cfg(not(test))]
+    let browser_exporter = BrowserFrameExporter::new(cfg.device_mirror, Arc::clone(&slot.device_video_library));
     let mut rt = PublisherRuntime {
         encode_budget: EncodeBudgetController::new(cfg.device_mirror.encode_budget_percent),
-        browser_exporter: BrowserFrameExporter::new(cfg.device_mirror, Arc::clone(&slot.device_video_library)),
+        browser_exporter,
         device_exporter: DeviceFrameExporter::new(cfg.device_mirror, Arc::clone(&slot.device_video_library)),
         ..PublisherRuntime::default()
     };

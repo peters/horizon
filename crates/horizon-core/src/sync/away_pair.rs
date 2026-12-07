@@ -161,6 +161,7 @@ pub fn away_subscriber_config(
     let db = root.join(format!("sync-cache-{did}-{home_id}.sqlite"));
     let mut s_cfg = SyncSubscriberConfig::new(ws_url, auth, db, did, dev_name, role);
     s_cfg.adopt_granted_role = true;
+    s_cfg.horizon_root = Some(root.to_path_buf());
     (s_cfg.poll_interval, s_cfg.reconnect_min, s_cfg.reconnect_max) =
         (timing.poll_interval, timing.reconnect_min, timing.reconnect_max);
     s_cfg

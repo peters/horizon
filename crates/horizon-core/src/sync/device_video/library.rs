@@ -458,6 +458,21 @@ impl DeviceVideoLibraryManager {
         }
     }
 
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn ready_for_test(wake: Option<WakeCallback>) -> Self {
+        Self {
+            horizon_root: None,
+            allow_h264: true,
+            state: Arc::new(Mutex::new(DeviceVideoLibraryState::Ready {
+                version: OPENH264_LIBRARY_VERSION,
+                path: PathBuf::from("test-openh264"),
+            })),
+            fetch_started: AtomicBool::new(true),
+            wake,
+        }
+    }
+
     /// Record that the loaded library cannot encode, so the home sends JPEG until it starts again.
     pub fn mark_failed(&self, reason: &str) {
         if !self.allow_h264 {

@@ -26,9 +26,11 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/panel_file_client.rs`,
 `crates/horizon-core/src/sync/panel_upload_client.rs`,
 `crates/horizon-core/src/sync/subscriber.rs`,
+`crates/horizon-core/src/sync/subscriber/browser_video.rs`,
 `crates/horizon-core/src/sync/subscriber/connection.rs`,
 `crates/horizon-core/src/sync/subscriber/dead_link.rs`,
-`crates/horizon-core/src/sync/subscriber/panel_files.rs`, and
+`crates/horizon-core/src/sync/subscriber/panel_files.rs`,
+`crates/horizon-core/src/sync/device_video/decoder.rs`, and
 `crates/horizon-core/src/sync/ws_poll.rs`),
 `crates/horizon-core/src/terminal/mirror.rs`, and the Sync v2 UI
 controller (`crates/horizon-ui/src/app/sync.rs`,
@@ -208,7 +210,29 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   JPEG header dimensions against `MAX_BROWSER_VIEWPORT_WIDTH` (`1_920`) by
   `MAX_BROWSER_VIEWPORT_HEIGHT` (`1_200`) before allocating RGB buffers on
   `horizon-sync-sub`, writes decoded RGB8 directly into the attached
-  `FrameSlot`, and replies with `BrowserFrameAck`. `match_local_browser_host_ref`
+  `FrameSlot`, and replies with `BrowserFrameAck`. When `BROWSER_VIDEO_ADVERTISED`
+  is enabled, `browser_video_codec_allows_h264` permits H.264, and the subscriber's
+  `DeviceVideoLibraryManager` is ready, `SyncSubscriber` advertises
+  `browser-video-v1` in `Hello`, rewrites `BrowserWatchTarget.preferred_format` to
+  `H264`, and decodes inbound Annex B H.264 browser frames on `horizon-sync-sub`
+  through `OpenH264DeviceDecoder` (`crates/horizon-core/src/sync/device_video/decoder.rs`)
+  and `SessionBrowserVideo` (`crates/horizon-core/src/sync/subscriber/browser_video.rs`).
+  All H.264 access unit bytes from a paired home are untrusted input (the hub checks
+  only the Annex B start code, byte cap, and `stream_id > 0`). Guarantees: no input
+  causes a panic; `OpenH264DeviceDecoder` checks decoded width and height against
+  `1..=MAX_BROWSER_VIEWPORT_WIDTH` (`1_920`) and `1..=MAX_BROWSER_VIEWPORT_HEIGHT`
+  (`1_200`) before allocating one RGB8 buffer of `width * height * 3` bytes; every
+  library error is returned as a typed `DeviceVideoError`; a delta before a key frame,
+  a `frame_rev` gap, a new `stream_id` delta, or a decode error resets that panel's
+  `H264PanelDecodeStream` to wait for a key frame without replacing the last good
+  picture and raises `key_frame_epoch` at most once per second; every frame is still
+  acknowledged; an H.264 frame that arrives when no decoder can exist is acknowledged
+  and dropped without panicking; unwatched panels and ended connections drop their
+  decoder state; and `3` consecutive decode failures on one panel mark the
+  subscriber's `DeviceVideoLibraryManager` failed and reconnect once without
+  `browser-video-v1` so JPEG is used until the app starts again. With
+  `BROWSER_VIDEO_ADVERTISED = false`, `Hello` omits `browser-video-v1`, watches ask
+  for JPEG, and the subscriber never fetches the runtime library. `match_local_browser_host_ref`
   accepts a remote `BrowserHostRef` only when both `ssh_target` and `profile`
   match this computer's own locally configured `BrowserHostConfig` exactly,
   never opening SSH to untrusted targets.
@@ -759,6 +783,12 @@ redraws once a second only while a value is present.
   desktop only after the person also clicks the open button of the preview
   window, and a saved copy is a file from the home in the Downloads folder.
   The opener of the desktop selects the viewer.
+- **The runtime H.264 decoder is native vendor code.** Once the pinned SHA-256
+  matches and the OpenH264 library loads into the process, Horizon relies on the
+  vendor binary to parse untrusted H.264 bitstreams from a paired home. The pinned
+  version and SHA-256 verification in
+  `docs/review/trust-boundaries/device-video-library.md` are the mitigation, as for
+  the home encoder.
 - **An authenticated hub controls remote board and terminal content.**
   Within wire and SGR sanitization bounds, the subscriber renders the catalog,
   ownership link hints, and terminal lines published through the configured

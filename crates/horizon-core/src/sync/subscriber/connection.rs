@@ -1,19 +1,22 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    ClientInput, ClientInputPayload, EnvelopePayload, InputStatus, LogApplyOutcome, MAX_PENDING_INPUTS_PER_DEVICE,
-    PRUNED_INPUT_STATUS_DETAIL, PanelMirrorState, Ping, Pong, ScreenApplyOutcome, decode_and_sanitize_envelope,
+    CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, ClientInput,
+    ClientInputPayload, DeviceRole, EnvelopePayload, InputStatus, LogApplyOutcome, MAX_PENDING_INPUTS_PER_DEVICE,
+    PRUNED_INPUT_STATUS_DETAIL, PanelMirrorState, Ping, Pong, ScreenApplyOutcome, Welcome,
+    decode_and_sanitize_envelope,
 };
 use tungstenite::{Error as WsErr, Message};
 
+use super::browser_video::{BrowserVideoRuntime, SessionBrowserVideo, apply_browser_frame};
 use super::dead_link::{DeadLinkAction, DeadLinkProbe, DeadLinkReason, ack_probe_after};
 use super::{
     PanelKey, SharedSub, SubRun, SyncConnectionFailure, SyncSubscriber, SyncSubscriberCache, SyncSubscriberConfig, Ws,
-    apply_board_summary, apply_browser_frame, apply_device_frame, classify_protocol_error, flush_outbound, now_ms,
+    apply_board_summary, apply_device_frame, classify_protocol_error, flush_outbound, live_handles, now_ms,
     panel_files, send_payload, sync_view, update_panel,
 };
 use crate::sync::latency::{InputLatencyTracker, is_tracked_browser_action, log_latency_snapshot};
@@ -74,6 +77,7 @@ pub(super) fn record_queued_input(tracker: &mut InputLatencyTracker, clean: &Cli
 pub(super) enum SessionEnd {
     Closed,
     DeadLink(DeadLinkReason),
+    ReconnectNow,
 }
 
 #[derive(Default)]
@@ -82,21 +86,112 @@ pub(super) struct Session {
     pub(super) sent_inputs: HashSet<u64>,
     pub(super) catchup_requests: HashMap<PanelKey, (u64, u64)>,
     pub(super) dead_link: DeadLinkProbe,
+    pub(super) browser_video: SessionBrowserVideo,
     status_queries: HashSet<u64>,
+}
+
+pub(super) struct ConnectedSessionArgs<'a> {
+    pub(super) cfg: &'a SyncSubscriberConfig,
+    pub(super) video_rt: &'a BrowserVideoRuntime,
+    pub(super) known: &'a str,
+    pub(super) connected_at: Instant,
+    pub(super) advertised_browser_video: bool,
+}
+
+pub(super) fn run_connected(
+    ws: &mut Ws,
+    welcome: Welcome,
+    cache: &mut SyncSubscriberCache,
+    shared: &SharedSub,
+    args: &ConnectedSessionArgs<'_>,
+) -> SessionEnd {
+    match cache.apply_welcome(&welcome) {
+        Ok(changed) => {
+            let caps = &welcome.capabilities;
+            let reconcile = args.known == welcome.store_id
+                && caps
+                    .iter()
+                    .any(|c| c == horizon_sync_protocol::CAPABILITY_INPUT_STATUS_RECONCILE_V1);
+            let has_pub = caps.iter().any(|c| c == CAPABILITY_NODE_PUBLISH_GRANT_V1);
+            let has_dev = caps.iter().any(|c| c == CAPABILITY_DEVICE_FRAMES_V1);
+            let has_br_video = caps.iter().any(|c| c == CAPABILITY_BROWSER_VIDEO_V1);
+            let granted_role = DeviceRole::try_from(welcome.role)
+                .ok()
+                .filter(|&r| r != DeviceRole::Unspecified);
+            let hs = {
+                let mut m = shared.lock();
+                m.hub_pings
+                    .connected(args.connected_at, args.cfg.ping_interval, changed);
+                m.input_latency.connected(args.connected_at, changed);
+                (m.granted_role, m.hub_device_frames, m.retry_requested) = (granted_role, has_dev, false);
+                m.panel_files.connected(caps);
+                m.device_watches_dirty = has_dev && !m.device_watches.is_empty();
+                (
+                    m.core.0,
+                    m.core.1,
+                    m.dirty,
+                    m.last_error,
+                    m.last_failure,
+                    m.node_publish_grant,
+                ) = (
+                    true,
+                    Some(welcome.store_id),
+                    (true, true, true),
+                    None,
+                    None,
+                    Some(has_pub),
+                );
+                changed.then(|| {
+                    (m.core.3, m.pages.1, m.outbox.0) = (None, VecDeque::new(), 1);
+                    (m.mirrors, m.outbox.1, m.dismissed, m.dismissed_ops) = Default::default();
+                    m.attached.values_mut().flat_map(live_handles).collect::<Vec<_>>()
+                })
+            };
+            if sync_view(cache, shared) {
+                let empty = PanelMirrorState::default();
+                for h in hs.into_iter().flatten() {
+                    let _ = h.apply_mirror_state(&empty);
+                }
+                let params = RunSessionParams {
+                    cfg: args.cfg,
+                    video_rt: args.video_rt,
+                    reconcile,
+                    advertised_browser_video: args.advertised_browser_video,
+                    hub_browser_video: has_br_video,
+                };
+                return run(ws, cache, shared, &params);
+            }
+        }
+        Err(err) => {
+            let mut m = shared.lock();
+            m.last_failure = Some(SyncConnectionFailure::Other(err.to_string()));
+            m.last_error = Some(err.to_string());
+        }
+    }
+    SessionEnd::Closed
+}
+
+pub(super) struct RunSessionParams<'a> {
+    pub(super) cfg: &'a SyncSubscriberConfig,
+    pub(super) video_rt: &'a BrowserVideoRuntime,
+    pub(super) reconcile: bool,
+    pub(super) advertised_browser_video: bool,
+    pub(super) hub_browser_video: bool,
 }
 
 pub(super) fn run(
     ws: &mut Ws,
     cache: &mut SyncSubscriberCache,
     shared: &SharedSub,
-    cfg: &SyncSubscriberConfig,
-    reconcile: bool,
+    params: &RunSessionParams<'_>,
 ) -> SessionEnd {
+    let cfg = params.cfg;
     let mut session = Session {
         catchup_lines: cfg.initial_catchup_lines,
+        browser_video: SessionBrowserVideo::new(params.advertised_browser_video, params.hub_browser_video),
         ..Default::default()
     };
-    if reconcile {
+    if params.reconcile {
         session.status_queries = shared
             .lock()
             .outbox
@@ -140,12 +235,21 @@ pub(super) fn run(
                 log_latency_snapshot(&snap);
             }
         }
-        let (out_ok, sent_any) = flush_outbound(&mut ctx, &mut last_sweep);
+        ctx.3.browser_video.flush_deferred_key_frame_requests(Instant::now());
+        let (out_ok, sent_any) = flush_outbound(&mut ctx, params.video_rt, &mut last_sweep);
         if !out_ok {
             break;
         }
-        let (in_ok, hit_would_block) = read_inbound(&mut ctx, &mut rx);
+        let (in_ok, hit_would_block) = read_inbound(&mut ctx, params.video_rt, &mut rx);
         if !in_ok {
+            break;
+        }
+        if ctx.3.browser_video.capabilities_are_stale(params.video_rt) {
+            tracing::info!(
+                browser_video = params.video_rt.can_advertise(),
+                "browser H.264 decoder state changed; reconnecting subscriber once to advertise current capabilities"
+            );
+            end = SessionEnd::ReconnectNow;
             break;
         }
         match step_dead_link(&mut ctx, &mut seq, &mut last_ping, rx) {
@@ -157,7 +261,7 @@ pub(super) fn run(
             }
         }
         if hit_would_block && !sent_any && !shared.2.load(Ordering::Acquire) {
-            let wait = next_sub_poll_timeout(shared, cfg, last_ping, rx, last_sweep, last_prune, &ctx.3.dead_link);
+            let wait = next_sub_poll_timeout(shared, cfg, last_ping, rx, last_sweep, last_prune, &ctx.3);
             if !wait.is_zero() {
                 ws_poll.wait(Some(wait));
             }
@@ -220,13 +324,14 @@ fn next_sub_poll_timeout(
     rx: Instant,
     last_sweep: Instant,
     last_prune: Instant,
-    dead_link: &DeadLinkProbe,
+    session: &Session,
 ) -> Duration {
     let (has_pending, has_unacked, has_file_transfer, rtt_p95, ping_in_flight) = {
         let m = shared.lock();
         let pending = m.dirty.0
             || m.dirty.1
             || m.dirty.2
+            || session.browser_video.has_watch_dirty()
             || (m.hub_device_frames && m.device_watches_dirty)
             || !m.outbox.1.is_empty()
             || !m.pages.1.is_empty()
@@ -254,8 +359,11 @@ fn next_sub_poll_timeout(
     if has_unacked {
         wait = wait.min(OUTBOX_SWEEP_INTERVAL.saturating_sub(last_sweep.elapsed()));
     }
-    if let Some(dead_link_wait) = dead_link.next_deadline(now, rtt_p95, ping_in_flight) {
+    if let Some(dead_link_wait) = session.dead_link.next_deadline(now, rtt_p95, ping_in_flight) {
         wait = wait.min(dead_link_wait);
+    }
+    if let Some(kf_wait) = session.browser_video.next_key_frame_wait(now) {
+        wait = wait.min(kf_wait);
     }
     if has_file_transfer {
         wait = wait.min(FILE_TRANSFER_POLL_CAP);
@@ -263,7 +371,7 @@ fn next_sub_poll_timeout(
     wait
 }
 
-fn read_inbound(ctx: &mut SubRun<'_>, rx: &mut Instant) -> (bool, bool) {
+fn read_inbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, rx: &mut Instant) -> (bool, bool) {
     WsPoll::prepare_read(ctx.0);
     for _ in 0..16 {
         match ctx.0.read() {
@@ -290,7 +398,7 @@ fn read_inbound(ctx: &mut SubRun<'_>, rx: &mut Instant) -> (bool, bool) {
                         ctx.1.apply_input_ack(&a).is_ok() && sync_view(ctx.1, ctx.2)
                     }
                     Some(EnvelopePayload::InputStatus(s)) => apply_status(ctx, &s),
-                    Some(EnvelopePayload::BrowserFrame(frame)) => apply_browser_frame(ctx, &frame),
+                    Some(EnvelopePayload::BrowserFrame(frame)) => apply_browser_frame(ctx, video_rt, &frame),
                     Some(EnvelopePayload::DeviceFrame(frame)) => apply_device_frame(ctx, &frame),
                     Some(EnvelopePayload::PanelFileChunk(chunk)) => panel_files::apply_chunk(ctx, &chunk),
                     Some(EnvelopePayload::PanelFileUploadReply(r)) => panel_files::apply_upload_reply(ctx, &r),
