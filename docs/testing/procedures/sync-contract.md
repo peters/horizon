@@ -667,6 +667,15 @@ Use the away candidate with the **Full access** role (`--blank`).
    Result: The mirror from step 5 shows again, and **Device Sync** shows no
    row **Dismissed mirrors**.
 
+7. Pair a second away candidate with the home candidate through a pairing
+   link, with the **Full access** role, so that it has a saved home and does
+   not use `HORIZON_SYNC_HUB_URL`. Do step 4 and then steps 5 and 6 on this
+   candidate.
+
+   Result: The results are the same as in steps 4, 5 and 6. A device with a
+   saved home starts its subscriber on a different path than the rig
+   environment, and each path must show the hidden mirrors again.
+
 ## 7. Pass criteria
 
 - Each task gives its result on the recorded candidate.

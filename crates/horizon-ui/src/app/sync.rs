@@ -652,6 +652,16 @@ fn preserve_legacy_paired_identity(cfg: &Config) -> (Config, Option<(String, Str
     (pinned, Some(pair))
 }
 
+/// A device with full access shows the same panels as its home: each
+/// subscriber start reopens the mirrors hidden here, those that an older
+/// build hid and those closed while the home was offline. Each path that
+/// starts a subscriber from the saved configuration calls this.
+pub(super) fn reopen_hidden_mirrors_on_full_device(sub: &SyncSubscriber, role: SyncDeviceRole) {
+    if role == SyncDeviceRole::Full {
+        let _ = sub.reopen_all_panels();
+    }
+}
+
 fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> StartPairResult {
     SyncConfig::warm_machine_id_cache();
     match cfg.sync.mode {
@@ -700,13 +710,8 @@ fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> Sta
             (s_cfg.poll_interval, s_cfg.reconnect_min, s_cfg.reconnect_max) = (POLL_STEP, RECONN_MIN, RECONN_MAX);
             let r = SyncSubscriber::start(s_cfg);
             s_out = r.inspect_err(|e| err = Some(e.to_string())).ok();
-            // A device with full access shows the same panels as its home: each
-            // subscriber start reopens the mirrors hidden here, those that an
-            // older build hid and those closed while the home was offline.
-            if eff_sc.device_role() == SyncDeviceRole::Full
-                && let Some(sub) = &s_out
-            {
-                let _ = sub.reopen_all_panels();
+            if let Some(sub) = &s_out {
+                reopen_hidden_mirrors_on_full_device(sub, eff_sc.device_role());
             }
         }
     } else if c_opt.is_some() {
