@@ -65,4 +65,5 @@ secret-service.workspace = true
 
 [dev-dependencies]
 browserctl-core = { workspace = true, features = ["test-support"] }
+horizon-netsim.workspace = true
 rqrr.workspace = true
