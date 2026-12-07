@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-ui/src/conversation_view/**"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets.rs,crates/horizon-core/src/picture.rs"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -133,3 +133,67 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
   application owns image decoding and file access.
 - It does not hide secrets or offensive text that a document contains. The
   renderer shows the text that the document holds.
+
+## Untrusted: local file paths and image bytes for embeds
+
+`crates/horizon-core/src/conversation_assets.rs` and
+`crates/horizon-core/src/picture.rs` resolve and decode local files named by
+`Embed::asset`. Because an agent can print arbitrary paths or write malformed
+image files, every asset reference and every file byte is untrusted input.
+
+## What the asset resolver and image loader guarantee
+
+- **No network access.** `horizon_conversation::embeds::is_network_or_url_ref`
+  and `horizon_core::conversation_assets::resolve_asset` reject every URL scheme
+  (`http://`, `https://`, `file://`, `data:`, and other `scheme:` prefixes) and
+  network/UNC paths (`//`, `\\`) before touching the filesystem.
+- **Root confinement, agent-sent files, symlink safety, and no existence
+  oracle.** `resolve_asset` accepts a file only when it matches one of the
+  panel's allowed sources:
+  1. `panel_cwd`, explicit `attached_files`, or `agent_output_dirs` (canonical
+     target stays inside the canonical root).
+  2. `agent_sent_files` (files the agent sent in this conversation): a path is
+     allowed only when it appeared in an explicit sent-file marker in a
+     non-code, non-quote AGENT block of this panel's own conversation (never
+     from a PERSON block, tool output, or quoted output), contains no `..`
+     segments, expands `~/` only to the home directory of the user that runs
+     the panel (never `~otheruser/`), and passes every other check (regular
+     file, no symlink escape from its own canonical parent directory, size cap,
+     no device or FIFO, no URL). This source is used only to show a downscaled
+     picture in that panel and for **Open**; it never sends the file anywhere,
+     and no other file kind is read (only its metadata for the Unknown kind
+     row).
+  Lexical normalization rejects paths outside the allowed sources before
+  touching the filesystem, and canonicalizing both root/parent and target
+  blocks `..` traversal and symlinks (including dangling symlinks) escaping
+  their root or canonical parent. Any path outside the allowed sources returns
+  the same `Refused` state (`"File refused"`) whether or not a file exists at
+  that path, so embed errors never reveal whether files outside the allowed
+  sources exist.
+- **Regular files only.** `resolve_asset` inspects symlink metadata before
+  opening and refuses directories, FIFOs, sockets, and device files without
+  blocking. Control and bidi/invisible format characters are rejected.
+- **Hard size and decompression-bomb caps.** Files above
+  `MAX_CONVERSATION_ASSET_BYTES` (20 MiB) are refused before reading. Header
+  probes and decodes in `horizon_core::picture` enforce `MAX_PICTURE_SIDE`
+  (16,384 px), `MAX_PICTURE_PIXELS` (64M pixels), and `MAX_DECODE_BYTES`
+  (768 MiB) across PNG, JPEG, GIF (first frame), WebP, and BMP, and downscale
+  decoded RGBA pixels to at most the target panel width at the current scale.
+- **Off-UI-thread bounded work.** `ConversationImageWorker` runs all file I/O
+  and decoding on one background thread with a bounded queue
+  (`MAX_PENDING_IMAGE_REQUESTS = 32`) and cooperative cancellation when a block
+  leaves view.
+
+## What the asset resolver and image loader do not guarantee
+
+- They do not sanitize image pixels beyond decoding to RGBA8; the caller
+  displays the decoded pixels inside the embed frame.
+- They do not prevent an agent from writing valid image files inside its own
+  working directory.
+- Because `agent_sent_files` trusts explicit sent-file markers printed in an
+  AGENT block of that panel, terminal output in an AGENT block can name any
+  readable picture file of the user that runs the panel, and that panel then
+  shows a downscaled copy of it locally. The rule never sends that file
+  anywhere, never reads non-image file contents (only metadata for the Unknown
+  kind row), and never grants access from PERSON blocks, tool output, or quoted
+  output.
