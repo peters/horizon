@@ -6,7 +6,7 @@
 use egui::Context;
 use horizon_core::{Panel, PanelId, Terminal};
 
-const FILE_URL: &str = "file://";
+const FILE_SCHEME: &str = "file:";
 
 /// A click on a target that names a file of the home, kept until the application takes it.
 #[derive(Clone)]
@@ -30,9 +30,12 @@ pub(crate) fn take_home_file_click(ctx: &Context) -> Option<(PanelId, String)> {
         .map(|HomeFileClick(panel, target)| (panel, target))
 }
 
-/// Whether the target is a `file://` URL and not a path.
+/// Whether the target is a URL with the `file` scheme and not a path. A scheme has no fixed case, and the opener
+/// of the desktop also takes the form with one slash.
 pub(crate) fn is_file_url(target: &str) -> bool {
-    target.starts_with(FILE_URL)
+    target
+        .get(..FILE_SCHEME.len())
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case(FILE_SCHEME))
 }
 
 #[cfg(test)]
@@ -54,13 +57,22 @@ mod tests {
 
     #[test]
     fn sync_file_open_takes_only_targets_that_name_a_file() {
-        for target in ["/home/u/a.png", "~/a.png", "file:///home/u/a.png"] {
+        for target in [
+            "/home/u/a.png",
+            "~/a.png",
+            "file:///home/u/a.png",
+            "FILE:///home/u/a.png",
+            "File:/home/u/a.png",
+            "file://host/a.png",
+        ] {
             assert!(names_file(target), "{target}");
         }
         for target in [
             "https://example.com/a.png",
             "mailto:u@example.com",
             "a.png",
+            "files://example.com/a.png",
+            "fil\u{e9}:/a.png",
             "~user/a.png",
         ] {
             assert!(!names_file(target), "{target}");
