@@ -793,8 +793,8 @@ fn panel_summary_prompt_detail_fields_roundtrip_and_old_peer_ignores_fields_32_t
     }
 
     let noisy_detail = format!(
-        "\x1b[33mcargo test\x1b[0m -p horizon-core\r\nline 2\x07\nline 3\nline 4\nline 5 {}",
-        "extra ".repeat(70)
+        "\x1b[33mcargo test\x1b[0m -p horizon-core\r\nline 2\x07\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13 {}",
+        "extra ".repeat(90)
     );
     let noisy_tool = format!("  \x1b[32mBash\x1b[0m\n{}", "x".repeat(50));
 
@@ -874,4 +874,35 @@ fn panel_summary_prompt_detail_fields_roundtrip_and_old_peer_ignores_fields_32_t
     assert_eq!(new_peer.prompt_detail, "");
     assert_eq!(new_peer.prompt_tool, "");
     assert!(!new_peer.prompt_harmless);
+}
+
+#[test]
+fn panel_summary_prompt_detail_question_options_roundtrip() {
+    // A 10-line question with 9 options roundtrips intact within 12 lines and 512 bytes.
+    let question_menu = "Pick one\n1. A\n2. B\n3. C\n4. D\n5. E\n6. F\n7. G\n8. H\n9. I";
+    let question_panel = PanelSummary {
+        node_id: "n1".into(),
+        panel_id: "p-question".into(),
+        workspace_id: "w1".into(),
+        name: "Claude".into(),
+        kind: PanelKind::Claude as i32,
+        active_prompt_id: "prompt:p-question:1".into(),
+        active_prompt_label: "Agent asks a question".into(),
+        prompt_detail: question_menu.into(),
+        prompt_tool: "AskUserQuestion".into(),
+        prompt_harmless: false,
+        ..Default::default()
+    };
+    let EnvelopePayload::NodePublish(question_pub) = roundtrip_wire(EnvelopePayload::NodePublish(NodePublish {
+        node_id: "n1".into(),
+        catalog_rev: 3,
+        panels: vec![question_panel],
+        ..Default::default()
+    })) else {
+        panic!("expected NodePublish");
+    };
+    let clean_question = &question_pub.panels[0];
+    assert_eq!(clean_question.prompt_detail, question_menu);
+    assert_eq!(clean_question.prompt_tool, "AskUserQuestion");
+    assert!(!clean_question.prompt_harmless);
 }

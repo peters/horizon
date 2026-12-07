@@ -435,6 +435,38 @@ fn hub_relays_panel_summary_prompt_detail_fields() {
     assert_eq!(relayed.prompt_tool, "Bash");
     assert!(relayed.prompt_harmless);
 
+    // Hub relays a 10-line question with 9 numbered options without truncating at 4 lines.
+    let question_menu = "Pick target\n1. A\n2. B\n3. C\n4. D\n5. E\n6. F\n7. G\n8. H\n9. I";
+    panel.active_prompt_id = "prompt:p-claude:2".into();
+    panel.active_prompt_label = "Agent asks a question".into();
+    panel.prompt_detail = question_menu.into();
+    panel.prompt_tool = "AskUserQuestion".into();
+    panel.prompt_harmless = false;
+    send_payload(
+        &mut ws_node,
+        EnvelopePayload::NodePublish(NodePublish {
+            node_id: "rig-home".into(),
+            catalog_rev: 2,
+            workspaces: vec![mk_ws("ws-1", "Work", 0, [0.0, 0.0])],
+            panels: vec![panel.clone()],
+            ..NodePublish::default()
+        }),
+    );
+
+    let question_board = recv_board_summary(&mut ws_view, |b| {
+        b.panels
+            .iter()
+            .any(|p| p.panel_id == "p-claude" && p.active_prompt_id == "prompt:p-claude:2")
+    });
+    let relayed_q = question_board
+        .panels
+        .iter()
+        .find(|p| p.panel_id == "p-claude")
+        .expect("relayed question panel");
+    assert_eq!(relayed_q.prompt_detail, question_menu);
+    assert_eq!(relayed_q.prompt_tool, "AskUserQuestion");
+    assert!(!relayed_q.prompt_harmless);
+
     // Clearing active_prompt_id on the next publish clears the relayed prompt detail fields.
     panel.active_prompt_id.clear();
     panel.active_prompt_label.clear();
@@ -442,7 +474,7 @@ fn hub_relays_panel_summary_prompt_detail_fields() {
         &mut ws_node,
         EnvelopePayload::NodePublish(NodePublish {
             node_id: "rig-home".into(),
-            catalog_rev: 2,
+            catalog_rev: 3,
             workspaces: vec![mk_ws("ws-1", "Work", 0, [0.0, 0.0])],
             panels: vec![panel],
             ..NodePublish::default()

@@ -272,10 +272,12 @@ text are untrusted agent output and can hold secrets. `sanitize_panel_summary`
 clears all three fields when `active_prompt_id` is empty. When an active prompt
 is present, it runs `sanitize_prompt_detail` on `prompt_detail` (removes ANSI
 escape sequences and control characters, keeps at most `MAX_PROMPT_DETAIL_LINES`
-(`4`) lines, and caps the result at `MAX_PROMPT_DETAIL_CHARS` (`300`) characters
+(`12`) lines, and caps the result at `MAX_PROMPT_DETAIL_CHARS` (`512`) characters
 and `MAX_PROMPT_DETAIL_BYTES` (`512`) UTF-8 bytes) and `sanitize_prompt_tool` on
 `prompt_tool` (one line without ANSI sequences or control characters, capped at
-`MAX_PROMPT_TOOL_CHARS` (`40`) characters). `prompt_harmless` is a home-side
+`MAX_PROMPT_TOOL_CHARS` (`40`) characters). `sanitize_prompt_line` flattens one
+line of prompt text and `sanitize_prompt_option_label` caps a question option
+label at `MAX_PROMPT_OPTION_LABEL_CHARS` (`60`) characters with `…`. `prompt_harmless` is a home-side
 classification for away display only. The home sets it to `true` only when one
 pending call exists and it is a read-only tool or a single allow-listed read,
 test, or build command without chaining, redirection, environment-variable
@@ -290,7 +292,9 @@ tool still reads its own configuration files and code from the repository, such
 as `.rsp`, `conftest.py`, `pytest.ini`, or `Cargo.toml`. The `prompt_harmless`
 flag does not cover repository contents. An unknown flag only costs the quick
 button: the person answers on the answer page. Peers never trust `prompt_harmless` from the wire for
-authorization or execution. Older peers ignore fields `32` to `34`.
+authorization or execution. Older peers ignore fields `32` to `34`, and an older
+peer or separate hub that enforces the previous 4-line cap truncates a question
+with more than 3 options to 4 lines.
 
 ## Pending restart of a home
 

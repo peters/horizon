@@ -134,7 +134,17 @@ untrusted input.
   until the next tool call or turn boundary. It never writes
   that detail to `WorkStore` or any new file on disk. It classifies `harmless`
   on the home against the raw tool call before sanitization, and bounds `detail`
-  to 4 lines, 300 characters, and 512 UTF-8 bytes and `tool` to 40 characters.
+  to 12 lines, 512 characters, and 512 UTF-8 bytes and `tool` to 40 characters.
+  For a Claude Code `AskUserQuestion` call with one single-select question and
+  2 to 9 options with non-empty labels, the home flattens the question text to
+  one line and appends `1. label` through `N. label` in input order (each label
+  flattened to one line and capped at 60 characters with `…`). If all options do
+  not fit in 512 UTF-8 bytes, or for multi-question, multi-select, invalid
+  option counts, empty labels, or Codex `request_user_input`, the home sends
+  only the flattened question text so numbered menu lines come only from the
+  options array and the home never sends a partial menu. Every question keeps
+  `harmless` set to `false`. The home assumes that Claude Code lists options in
+  input order before its free-text items, so an away device can send digit `N`.
   Only read-only tools and single allow-listed read, test, or build shell
   commands without chaining, pipes, subshells, control characters, non-space
   whitespace, redirection, environment-variable prefixes, quoting, backslash

@@ -420,14 +420,33 @@ quick button: the person answers on the answer page.
 `PanelSummary` carries `prompt_detail` (field `32`), `prompt_tool` (field `33`),
 and `prompt_harmless` (field `34`). Both the publisher and protocol validation
 clear all three fields when `active_prompt_id` is empty, and otherwise sanitize
-`prompt_detail` (ANSI and control characters removed, at most `4` lines, `300`
+`prompt_detail` (ANSI and control characters removed, at most `12` lines, `512`
 characters, and `512` UTF-8 bytes) and `prompt_tool` (one line of at most `40`
-characters). The home publishes prompt start and prompt end at once, throttles
+characters).
+
+For a Claude Code `AskUserQuestion` call with one single-select question and 2
+to 9 options that all have non-empty labels, the home flattens the question text
+to one line and appends one line per option (`1. label` through `N. label`) in
+tool input order. Each option label is flattened to one line and capped at `60`
+characters with `…`, and never cuts the `N. ` prefix. If the full question and
+all options exceed `512` UTF-8 bytes, or if the call has more than one question,
+sets `multiSelect`, has fewer than 2 or more than 9 options, or has an empty
+option label, the home sends only the flattened question text with no option
+lines. The home never sends a partial menu. Each question text and option label
+is flattened to one line, so numbered menu lines come only from the `options`
+array and cannot be forged by question text or labels. For Codex
+`request_user_input`, the home sends only flattened question text. Every
+question keeps `prompt_harmless` set to `false`. The home assumes that Claude
+Code lists options in tool input order before its free-text items, so an away
+device can send the digit `N` to select option `N`.
+
+The home publishes prompt start and prompt end at once, throttles
 detail-only updates on an active prompt to at most once every 2 seconds per
 panel, and does not redact secrets in command or question text. `prompt_harmless`
 is a home-side display classification only and is never trusted from the wire
-for authorization or execution. Older peers ignore fields `32` to `34`
-(`SYNC-86`).
+for authorization or execution. Older peers ignore fields `32` to `34`, and an
+older peer or separate hub that enforces the previous 4-line cap truncates a
+question with more than 3 options to 4 lines (`SYNC-86`).
 
 ## Consequences
 

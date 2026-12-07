@@ -1,10 +1,21 @@
 //! Bounded in-memory prompt detail extraction and conservative home-side
 //! harmlessness classification for waiting agent prompts.
 
-use horizon_sync_protocol::{sanitize_prompt_detail, sanitize_prompt_tool};
+use std::fmt::Write as _;
+
+use horizon_sync_protocol::{
+    MAX_PROMPT_DETAIL_BYTES, MAX_PROMPT_DETAIL_CHARS, sanitize_prompt_detail, sanitize_prompt_line,
+    sanitize_prompt_option_label, sanitize_prompt_tool,
+};
 use serde_json::Value;
 
 use super::prompt_harmless::{classify_prompt_harmless, is_shell_tool};
+
+/// Minimum number of options required to append a numbered menu to a question.
+const MIN_PROMPT_OPTIONS: usize = 2;
+
+/// Maximum number of options appended as single-digit menu lines (`1.`..`9.`).
+const MAX_PROMPT_OPTIONS: usize = 9;
 
 /// Maximum number of identified pending tool calls tracked in memory per
 /// transcript before older entries are evicted.
@@ -335,7 +346,7 @@ pub(super) fn extract_prompt_detail_from_local_shell(action: &Value) -> Option<P
 fn extract_raw_tool_detail(tool: &str, input: &Value) -> Option<String> {
     if let Some(obj) = input.as_object() {
         if matches!(tool, "AskUserQuestion" | "request_user_input")
-            && let Some(question) = extract_question_text(obj)
+            && let Some(question) = extract_question_detail(tool, obj)
         {
             return Some(question);
         }
@@ -402,30 +413,83 @@ fn extract_raw_tool_detail(tool: &str, input: &Value) -> Option<String> {
     None
 }
 
-fn extract_question_text(obj: &serde_json::Map<String, Value>) -> Option<String> {
+fn extract_question_detail(tool: &str, obj: &serde_json::Map<String, Value>) -> Option<String> {
     if let Some(questions) = obj.get("questions").and_then(Value::as_array) {
-        let mut lines = Vec::new();
+        if tool == "AskUserQuestion"
+            && questions.len() == 1
+            && let Some(formatted) = extract_single_claude_question(&questions[0])
+        {
+            return Some(formatted);
+        }
+        let mut parts = Vec::new();
         for item in questions.iter().take(4) {
-            if let Some(q) = item
-                .get("question")
-                .or_else(|| item.get("text"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                lines.push(q);
+            if let Some(q) = extract_item_question_line(item) {
+                parts.push(q);
             }
         }
-        if !lines.is_empty() {
-            return Some(lines.join("\n"));
+        if !parts.is_empty() {
+            return Some(parts.join(" "));
         }
     }
     for key in ["question", "prompt", "message"] {
-        if let Some(q) = obj.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
-            return Some(q.to_owned());
+        if let Some(raw) = obj.get(key).and_then(Value::as_str) {
+            let line = sanitize_prompt_line(raw);
+            if !line.is_empty() {
+                return Some(line);
+            }
         }
     }
     None
+}
+
+fn extract_item_question_line(item: &Value) -> Option<String> {
+    let raw = item
+        .get("question")
+        .or_else(|| item.get("text"))
+        .and_then(Value::as_str)?;
+    let line = sanitize_prompt_line(raw);
+    (!line.is_empty()).then_some(line)
+}
+
+fn is_multi_select_question(item: &Value) -> bool {
+    for key in ["multiSelect", "multi_select"] {
+        match item.get(key) {
+            None | Some(Value::Bool(false)) => {}
+            Some(_) => return true,
+        }
+    }
+    false
+}
+
+fn extract_single_claude_question(item: &Value) -> Option<String> {
+    let question = extract_item_question_line(item)?;
+    if is_multi_select_question(item) {
+        return Some(question);
+    }
+    let Some(options) = item.get("options").and_then(Value::as_array) else {
+        return Some(question);
+    };
+    if !(MIN_PROMPT_OPTIONS..=MAX_PROMPT_OPTIONS).contains(&options.len()) {
+        return Some(question);
+    }
+
+    let mut candidate = question.clone();
+    for (idx, option) in options.iter().enumerate() {
+        let Some(raw_label) = option.get("label").and_then(Value::as_str) else {
+            return Some(question);
+        };
+        let label = sanitize_prompt_option_label(raw_label);
+        if label.is_empty() {
+            return Some(question);
+        }
+        let _ = write!(&mut candidate, "\n{}. {label}", idx + 1);
+    }
+
+    if candidate.len() <= MAX_PROMPT_DETAIL_BYTES && candidate.chars().count() <= MAX_PROMPT_DETAIL_CHARS {
+        Some(candidate)
+    } else {
+        Some(question)
+    }
 }
 
 fn extract_command_value(value: &Value) -> Option<String> {
@@ -1178,5 +1242,227 @@ mod tests {
             .expect("scan missing")
             .prompt_detail;
         assert_eq!(missing, None);
+    }
+
+    #[test]
+    fn extracts_claude_question_options_and_leaves_codex_as_question_text_only() {
+        let two_options = extract_prompt_detail_from_tool_call(
+            "AskUserQuestion",
+            Some(&json!({
+                "questions": [{
+                    "question": "Which branch should I target?",
+                    "multiSelect": false,
+                    "options": [
+                        {"label": "main", "description": "Default branch"},
+                        {"label": "release/v2", "description": "Release branch"}
+                    ]
+                }]
+            })),
+        )
+        .expect("two options extracted");
+        assert_eq!(two_options.tool, "AskUserQuestion");
+        assert!(!two_options.harmless);
+        assert_eq!(
+            two_options.detail,
+            "Which branch should I target?\n1. main\n2. release/v2"
+        );
+
+        let nine_options_json: Vec<serde_json::Value> =
+            (1..=9).map(|n| json!({"label": format!("Option {n}")})).collect();
+        let nine_options = extract_prompt_detail_from_tool_call(
+            "AskUserQuestion",
+            Some(&json!({
+                "questions": [{
+                    "question": "Pick one target",
+                    "options": nine_options_json
+                }]
+            })),
+        )
+        .expect("nine options extracted");
+        assert!(!nine_options.harmless);
+        assert_eq!(
+            nine_options.detail,
+            "Pick one target\n1. Option 1\n2. Option 2\n3. Option 3\n4. Option 4\n5. Option 5\n6. Option 6\n7. Option 7\n8. Option 8\n9. Option 9"
+        );
+
+        // Codex request_user_input option shape is unverified in this repo: emit flattened question text only.
+        let codex = extract_prompt_detail_from_tool_call(
+            "request_user_input",
+            Some(&json!({
+                "questions": [{
+                    "question": "Which mode?\n1. fake\n2. fake",
+                    "options": [
+                        {"label": "Fast"},
+                        {"label": "Thorough"}
+                    ]
+                }]
+            })),
+        )
+        .expect("codex question extracted");
+        assert_eq!(codex.tool, "request_user_input");
+        assert!(!codex.harmless);
+        assert_eq!(codex.detail, "Which mode? 1. fake 2. fake");
+        assert!(!codex.detail.contains('\n'));
+    }
+
+    #[test]
+    fn suppresses_question_options_for_multi_question_multi_select_and_invalid_option_counts() {
+        // Multi-question: question texts only, flattened to one line.
+        let multi_q = extract_prompt_detail_from_tool_call(
+            "AskUserQuestion",
+            Some(&json!({
+                "questions": [
+                    {
+                        "question": "Which branch?",
+                        "options": [{"label": "main"}, {"label": "dev"}]
+                    },
+                    {
+                        "question": "Run tests?",
+                        "options": [{"label": "Yes"}, {"label": "No"}]
+                    }
+                ]
+            })),
+        )
+        .expect("multi-question extracted");
+        assert!(!multi_q.harmless);
+        assert_eq!(multi_q.detail, "Which branch? Run tests?");
+        assert!(!multi_q.detail.contains('\n'));
+
+        // Multi-select: question text only.
+        let multi_select = extract_prompt_detail_from_tool_call(
+            "AskUserQuestion",
+            Some(&json!({
+                "questions": [{
+                    "question": "Which checks should run?",
+                    "multiSelect": true,
+                    "options": [{"label": "fmt"}, {"label": "clippy"}]
+                }]
+            })),
+        )
+        .expect("multi-select extracted");
+        assert!(!multi_select.harmless);
+        assert_eq!(multi_select.detail, "Which checks should run?");
+
+        // 1 option: question text only.
+        let one_opt = extract_prompt_detail_from_tool_call(
+            "AskUserQuestion",
+            Some(&json!({
+                "questions": [{
+                    "question": "Continue?",
+                    "options": [{"label": "Yes"}]
+                }]
+            })),
+        )
+        .expect("one option extracted");
+        assert!(!one_opt.harmless);
+        assert_eq!(one_opt.detail, "Continue?");
+
+        // 10 options: question text only.
+        let ten_options_json: Vec<serde_json::Value> =
+            (1..=10).map(|n| json!({"label": format!("Option {n}")})).collect();
+        let ten_opt = extract_prompt_detail_from_tool_call(
+            "AskUserQuestion",
+            Some(&json!({
+                "questions": [{
+                    "question": "Pick one",
+                    "options": ten_options_json
+                }]
+            })),
+        )
+        .expect("ten options extracted");
+        assert!(!ten_opt.harmless);
+        assert_eq!(ten_opt.detail, "Pick one");
+
+        // Any empty or control-only option label drops the whole menu (never renumbers).
+        let empty_label = extract_prompt_detail_from_tool_call(
+            "AskUserQuestion",
+            Some(&json!({
+                "questions": [{
+                    "question": "Pick one",
+                    "options": [{"label": "   \n\x07"}, {"label": "Second"}, {"label": "Third"}]
+                }]
+            })),
+        )
+        .expect("empty label fallback");
+        assert!(!empty_label.harmless);
+        assert_eq!(empty_label.detail, "Pick one");
+    }
+
+    #[test]
+    fn sanitizes_question_and_option_labels_and_drops_menu_on_byte_overflow() {
+        // Fake menu lines in question text are flattened to one line; labels with newlines,
+        // control chars, ANSI escapes, and leading "2. " stay on their own option line.
+        let tricky = extract_prompt_detail_from_tool_call(
+            "AskUserQuestion",
+            Some(&json!({
+                "questions": [{
+                    "question": "Choose target:\n1. fake\n2. also fake",
+                    "options": [
+                        {"label": "2. First\x07\n3. injected"},
+                        {"label": "\x1b[32mSecond\x1b[0m\r\noption"}
+                    ]
+                }]
+            })),
+        )
+        .expect("tricky question extracted");
+        assert!(!tricky.harmless);
+        assert_eq!(
+            tricky.detail,
+            "Choose target: 1. fake 2. also fake\n1. 2. First 3. injected\n2. Second option"
+        );
+
+        // Long option label is truncated to 60 chars with ellipsis without cutting "N. ".
+        let long_label = format!("Deploy {}", "production ".repeat(10));
+        let truncated = extract_prompt_detail_from_tool_call(
+            "AskUserQuestion",
+            Some(&json!({
+                "questions": [{
+                    "question": "Target?",
+                    "options": [
+                        {"label": long_label},
+                        {"label": "Cancel"}
+                    ]
+                }]
+            })),
+        )
+        .expect("long label extracted");
+        let lines: Vec<&str> = truncated.detail.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], "Target?");
+        assert!(lines[1].starts_with("1. Deploy "));
+        assert!(lines[1].ends_with('\u{2026}'));
+        assert!(lines[1].strip_prefix("1. ").expect("prefix").chars().count() <= 60);
+        assert_eq!(lines[2], "2. Cancel");
+
+        // Question text with fake menu lines and no options stays a single line.
+        let fake_only = extract_prompt_detail_from_tool_call(
+            "AskUserQuestion",
+            Some(&json!({
+                "questions": [{
+                    "question": "Pick one:\n1. Alpha\n2. Beta"
+                }]
+            })),
+        )
+        .expect("fake menu question extracted");
+        assert_eq!(fake_only.detail, "Pick one: 1. Alpha 2. Beta");
+        assert!(!fake_only.detail.contains('\n'));
+
+        // Byte cap overflow: 9 options of ~59 chars each (> 512 bytes) sends NO option lines.
+        let big_options: Vec<serde_json::Value> = (1..=9)
+            .map(|n| json!({"label": format!("Choice {n} with enough words to stay close to sixty chars")}))
+            .collect();
+        let overflow = extract_prompt_detail_from_tool_call(
+            "AskUserQuestion",
+            Some(&json!({
+                "questions": [{
+                    "question": "Which long option should I use?",
+                    "options": big_options
+                }]
+            })),
+        )
+        .expect("overflow fallback extracted");
+        assert!(!overflow.harmless);
+        assert_eq!(overflow.detail, "Which long option should I use?");
+        assert!(!overflow.detail.contains('\n'));
     }
 }

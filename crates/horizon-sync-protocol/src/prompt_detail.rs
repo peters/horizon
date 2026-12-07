@@ -4,13 +4,17 @@
 use super::brief::skip_ansi_escape;
 
 /// Maximum number of Unicode scalar values in `PanelSummary.prompt_detail`.
-pub const MAX_PROMPT_DETAIL_CHARS: usize = 300;
+pub const MAX_PROMPT_DETAIL_CHARS: usize = 512;
 
 /// Maximum UTF-8 byte length of `PanelSummary.prompt_detail` after sanitization.
 pub const MAX_PROMPT_DETAIL_BYTES: usize = 512;
 
 /// Maximum number of lines kept in `PanelSummary.prompt_detail`.
-pub const MAX_PROMPT_DETAIL_LINES: usize = 4;
+pub const MAX_PROMPT_DETAIL_LINES: usize = 12;
+
+/// Maximum number of Unicode scalar values in one formatted question option
+/// label before its `N. ` prefix.
+pub const MAX_PROMPT_OPTION_LABEL_CHARS: usize = 60;
 
 /// Maximum number of Unicode scalar values in `PanelSummary.prompt_tool`.
 pub const MAX_PROMPT_TOOL_CHARS: usize = 40;
@@ -53,14 +57,30 @@ pub fn sanitize_prompt_detail(raw: &str) -> String {
     truncate_with_ellipsis(&joined, MAX_PROMPT_DETAIL_CHARS, MAX_PROMPT_DETAIL_BYTES, dropped_lines)
 }
 
+/// Flattens prompt text to a single plain-text line with ANSI escape
+/// sequences and control characters removed and whitespace collapsed to
+/// single ASCII spaces.
+#[must_use]
+pub fn sanitize_prompt_line(raw: &str) -> String {
+    let stripped = strip_ansi(raw);
+    collapse_line(&stripped)
+}
+
+/// Sanitizes one question option label to a single plain-text line capped at
+/// [`MAX_PROMPT_OPTION_LABEL_CHARS`] characters (appending `…` when truncated).
+#[must_use]
+pub fn sanitize_prompt_option_label(raw: &str) -> String {
+    let line = sanitize_prompt_line(raw);
+    truncate_with_ellipsis(&line, MAX_PROMPT_OPTION_LABEL_CHARS, MAX_PROMPT_DETAIL_BYTES, false)
+}
+
 /// Sanitizes `PanelSummary.prompt_tool` to one plain-text line:
 /// strips ANSI escape sequences and control characters, collapses whitespace
 /// to single ASCII spaces, trims ends, and caps the result at
 /// [`MAX_PROMPT_TOOL_CHARS`] characters and [`MAX_PROMPT_TOOL_BYTES`] UTF-8 bytes.
 #[must_use]
 pub fn sanitize_prompt_tool(raw: &str) -> String {
-    let stripped = strip_ansi(raw);
-    let collapsed = collapse_line(&stripped);
+    let collapsed = sanitize_prompt_line(raw);
     truncate_with_ellipsis(&collapsed, MAX_PROMPT_TOOL_CHARS, MAX_PROMPT_TOOL_BYTES, false)
 }
 
@@ -148,23 +168,27 @@ fn truncate_with_ellipsis(text: &str, max_chars: usize, max_bytes: usize, force_
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_PROMPT_DETAIL_BYTES, MAX_PROMPT_DETAIL_CHARS, MAX_PROMPT_DETAIL_LINES, MAX_PROMPT_TOOL_BYTES,
-        MAX_PROMPT_TOOL_CHARS, sanitize_prompt_detail, sanitize_prompt_tool,
+        MAX_PROMPT_DETAIL_BYTES, MAX_PROMPT_DETAIL_CHARS, MAX_PROMPT_DETAIL_LINES, MAX_PROMPT_OPTION_LABEL_CHARS,
+        MAX_PROMPT_TOOL_BYTES, MAX_PROMPT_TOOL_CHARS, sanitize_prompt_detail, sanitize_prompt_line,
+        sanitize_prompt_option_label, sanitize_prompt_tool,
     };
 
     #[test]
-    fn preserves_up_to_four_lines_and_strips_ansi_and_control_chars() {
-        let raw = "\n\x1b[31mcargo test\x1b[0m\r\n  -p horizon-core\x07\n\nline 3\nline 4\nline 5\n";
+    fn preserves_up_to_twelve_lines_and_strips_ansi_and_control_chars() {
+        let raw = "\n\x1b[31mcargo test\x1b[0m\r\n  -p horizon-core\x07\n\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n";
         let clean = sanitize_prompt_detail(raw);
-        assert_eq!(clean, "cargo test\n-p horizon-core\nline 3\nline 4\u{2026}");
-        assert!(clean.lines().count() <= MAX_PROMPT_DETAIL_LINES);
+        assert_eq!(
+            clean,
+            "cargo test\n-p horizon-core\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\u{2026}"
+        );
+        assert_eq!(clean.lines().count(), MAX_PROMPT_DETAIL_LINES);
         assert!(!clean.contains('\x1b'));
         assert!(!clean.contains('\x07'));
     }
 
     #[test]
     fn enforces_char_and_byte_caps_on_prompt_detail() {
-        let long_ascii = "token ".repeat(80);
+        let long_ascii = "token ".repeat(100);
         let clean_ascii = sanitize_prompt_detail(&long_ascii);
         assert!(clean_ascii.ends_with('\u{2026}'));
         assert!(clean_ascii.chars().count() <= MAX_PROMPT_DETAIL_CHARS);
@@ -175,6 +199,19 @@ mod tests {
         assert!(clean_mb.ends_with('\u{2026}'));
         assert!(clean_mb.chars().count() <= MAX_PROMPT_DETAIL_CHARS);
         assert!(clean_mb.len() <= MAX_PROMPT_DETAIL_BYTES);
+    }
+
+    #[test]
+    fn sanitizes_prompt_line_and_option_label_within_bounds() {
+        assert_eq!(
+            sanitize_prompt_line("  \x1b[31mPick one:\x1b[0m\r\n1. fake\x07\t2. fake  "),
+            "Pick one: 1. fake 2. fake"
+        );
+        let long_label = format!("Deploy to {}", "production ".repeat(8));
+        let clean = sanitize_prompt_option_label(&long_label);
+        assert!(clean.ends_with('\u{2026}'));
+        assert!(clean.chars().count() <= MAX_PROMPT_OPTION_LABEL_CHARS);
+        assert!(!clean.contains('\n'));
     }
 
     #[test]

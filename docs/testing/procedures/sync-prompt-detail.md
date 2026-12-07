@@ -110,7 +110,22 @@ transcripts of the person.
    Result: the home marks pending state unknown and publishes empty prompt
    fields until the next tool call or turn boundary.
 
-10. Approve or reject the prompt so the agent leaves `NeedsYou`.
+10. Trigger a Claude Code `AskUserQuestion` prompt with one single-select
+    question and 2 to 9 options.
+
+    Result: the home publishes `prompt_tool` equal to `AskUserQuestion`,
+    `prompt_harmless` equal to `false`, and `prompt_detail` with the flattened
+    question on line 1 followed by `1. label` through `N. label` in input order.
+    The hover tooltip on the paired away desktop shows all option lines.
+
+11. Trigger a Claude Code `AskUserQuestion` prompt with `multiSelect: true`,
+    more than one question, fewer than 2 or more than 9 options, or options
+    whose combined text exceeds 512 bytes.
+
+    Result: the home publishes `prompt_harmless` equal to `false` and only the
+    flattened question text in `prompt_detail` with no option lines.
+
+12. Approve, answer, or reject the prompt so the agent leaves `NeedsYou`.
 
     Result: the home clears `active_prompt_id`, `prompt_detail`, `prompt_tool`,
     and sets `prompt_harmless` to `false` on the next publish.
