@@ -9,6 +9,9 @@ use crate::profile::{Direction, GapSchedule, NetworkProfile};
 
 /// Default burst size in bytes for the token-bucket rate limiter (16 KiB).
 pub const DEFAULT_BURST_BYTES: u64 = 16_384;
+/// Payload bytes of one modeled TCP segment (a 1500-byte MTU minus IP and TCP headers).
+pub const SEGMENT_BYTES: u64 = 1_448;
+const MAX_SEGMENTS_PER_CHUNK: u64 = 64;
 
 /// Monotonic clock abstraction for deterministic scheduling tests.
 pub trait Clock: Send + Sync {
@@ -241,10 +244,9 @@ impl DirectionShaper {
             base_ms.saturating_add(spread).saturating_sub(jit_ms)
         };
 
-        // 2. RTO-like stall model for simulated packet loss.
-        let stalled = stalls_enabled
-            && self.profile.loss_permille > 0
-            && self.rng.next_bounded(1_000) < u64::from(self.profile.loss_permille);
+        // 2. RTO-like stall model for simulated packet loss: the chunk stalls when any
+        //    of the TCP segments it spans is lost, so large chunks stall more often.
+        let stalled = stalls_enabled && self.profile.loss_permille > 0 && self.any_segment_lost(bytes);
         if stalled {
             delay_ms = delay_ms.saturating_add(self.profile.rto_stall_ms());
         }
@@ -278,6 +280,18 @@ impl DirectionShaper {
             stalled,
             entered_new_gap,
         }
+    }
+}
+
+impl DirectionShaper {
+    fn any_segment_lost(&mut self, bytes: u64) -> bool {
+        let segments = bytes.div_ceil(SEGMENT_BYTES).clamp(1, MAX_SEGMENTS_PER_CHUNK);
+        let threshold = u64::from(self.profile.loss_permille);
+        let mut any_lost = false;
+        for _ in 0..segments {
+            any_lost |= self.rng.next_bounded(1_000) < threshold;
+        }
+        any_lost
     }
 }
 
@@ -368,6 +382,18 @@ mod tests {
             let d = shaper.schedule_chunk(i * 1_000_000_000, 64, false);
             assert!(!d.stalled);
         }
+    }
+
+    #[test]
+    fn large_chunks_stall_per_segment_not_per_chunk() {
+        let profile = ProfileName::LossyMobile.profile(); // 4% per segment
+        let mut shaper = DirectionShaper::new(profile, Direction::Down, 7, None);
+        let total = 2_000u64;
+        let stalls = (0..total)
+            .filter(|i| shaper.schedule_chunk(i * 1_000_000_000, 16_384, true).stalled)
+            .count();
+        // 16 KiB spans 12 segments: 1 - 0.96^12 is about 39%, so about 780 of 2000.
+        assert!((650..=900).contains(&stalls), "unexpected stall count {stalls}");
     }
 
     #[test]

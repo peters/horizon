@@ -238,8 +238,9 @@ impl NetworkProfile {
 
     /// Computes the RTO-like stall duration in milliseconds for a simulated loss event.
     ///
-    /// Userspace TCP cannot drop individual IP packets, so each simulated loss event
-    /// stalls the affected chunk by `max(200 ms, 2 * delay_ms + 2 * jitter_ms)`
+    /// Userspace TCP cannot drop individual IP packets. The shaper draws the loss once
+    /// for each 1448-byte segment that a chunk spans, and a chunk with any lost segment
+    /// stalls by `max(200 ms, 2 * delay_ms + 2 * jitter_ms)`
     /// (approximately one RTT plus two jitter margins, floored at Linux `TCP_RTO_MIN`).
     #[must_use]
     pub const fn rto_stall_ms(self) -> u64 {

@@ -8,7 +8,7 @@ use std::fmt;
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::channel;
+use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -24,6 +24,9 @@ pub const DEFAULT_SEED: u64 = 1;
 pub const DEFAULT_MAX_CONNECTIONS: usize = 128;
 
 const READ_BUF_BYTES: usize = 16_384;
+/// Chunks a direction may hold in flight. A full queue blocks the reader, so the sender
+/// feels TCP back pressure as on a real link instead of an unbounded buffer.
+const MAX_QUEUED_CHUNKS: usize = 256;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const WAKE_CONNECT_TIMEOUT: Duration = Duration::from_millis(50);
 
@@ -412,7 +415,7 @@ fn spawn_direction(
     conn_seed: u64,
     ctrl: Arc<ProxyCtrl>,
 ) {
-    let (q_tx, q_rx) = channel::<(u64, Vec<u8>)>();
+    let (q_tx, q_rx) = sync_channel::<(u64, Vec<u8>)>(MAX_QUEUED_CHUNKS);
     let w_ctrl = Arc::clone(&ctrl);
 
     let _ = std::thread::Builder::new()
