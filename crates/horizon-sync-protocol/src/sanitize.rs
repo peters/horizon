@@ -309,6 +309,12 @@ fn sanitize_extension_payload(payload: EnvelopePayload) -> VResult<EnvelopePaylo
         EnvelopePayload::PanelFileUploadReply(m) => {
             EnvelopePayload::PanelFileUploadReply(crate::panel_upload::sanitize_reply(m)?)
         }
+        EnvelopePayload::PanelFileDiscard(m) => {
+            EnvelopePayload::PanelFileDiscard(crate::panel_upload::sanitize_discard(m)?)
+        }
+        EnvelopePayload::PanelFileDiscardReply(m) => {
+            EnvelopePayload::PanelFileDiscardReply(crate::panel_upload::sanitize_discard_reply(m)?)
+        }
         EnvelopePayload::PanelFilePreview(m) => EnvelopePayload::PanelFilePreview(sanitize_panel_file_request(m)?),
         EnvelopePayload::PanelFileRequest(m) => EnvelopePayload::PanelFileRequest(sanitize_panel_file_request(m)?),
         EnvelopePayload::PanelFileChunk(m) => EnvelopePayload::PanelFileChunk(sanitize_panel_file_chunk(m)?),

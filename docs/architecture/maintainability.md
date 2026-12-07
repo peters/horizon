@@ -76,7 +76,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `src/probe.rs` owns the bounded unauthenticated `GET /sync/probe` HTTP
   responder. `src/browser.rs` and `src/device.rs` own the RAM-only latest-slot
   `BrowserFrameCache` and `DeviceFrameCache`, watch demand aggregation, and
-  per-subscriber 1-in-flight ACK pacing. `src/panel_file.rs` connects a file transfer to its
+  per-subscriber 1-in-flight ACK pacing. `src/panel_file/` (`mod.rs`, `discard.rs`) connects a file transfer to its
   authorized device, panel and node and releases its route on timeout or disconnect.
   `src/store.rs` owns `0600` SQLite initialization and per-node catalog
   storage, and `src/queue.rs` owns one-row-per-line `scrollback_lines`,

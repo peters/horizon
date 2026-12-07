@@ -649,6 +649,11 @@ pub(crate) fn flush_and_distribute(st: &mut HubState, now_ms: u64) -> Result {
     }
     if had_terminal_updates {
         refresh_panel_heads(st);
+        for slot in st.sessions.values() {
+            if slot.node_id.is_none() && (!slot.visible_panels.is_empty() || !slot.cursors.is_empty()) {
+                slot.wake();
+            }
+        }
     }
     for (node_id, cursors) in by_node {
         if let Some(&cid) = st.active_node_conn.get(&node_id)
@@ -696,6 +701,7 @@ pub(crate) fn stage_screen_snapshot(st: &mut HubState, owned: Option<&str>, s: S
                 .is_none_or(|c| (s.epoch, s.screen_rev) > (c.epoch, c.screen_rev))
         {
             slot.coalesced_screens.insert(key.clone(), s.clone());
+            slot.wake();
         }
     }
     if st

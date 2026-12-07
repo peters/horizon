@@ -12,8 +12,8 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use horizon_sync_protocol::{PanelFileOutcome, validate_sync_id};
-use rustix::fs::{AtFlags, Dir, Mode, OFlags, fstat, mkdirat, openat, unlinkat};
+use horizon_sync_protocol::{PanelFileDiscardOutcome, PanelFileOutcome, validate_sync_id};
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, fstat, mkdirat, openat, statat, unlinkat};
 use rustix::io::Errno;
 use rustix::process::getuid;
 use sha2::{Digest as _, Sha256};
@@ -166,6 +166,65 @@ fn open_existing_root(root: &Path) -> Option<OwnedFd> {
         dir = openat(&dir, name, DIRECTORY, Mode::empty()).ok()?;
     }
     Some(dir)
+}
+
+/// Open an existing panel folder below `root` without following any link below the user cache folder.
+pub(super) fn open_existing_panel_folder(root: &Path, folders: [&str; 2]) -> Result<OwnedFd, Errno> {
+    let cache = cache_dir_of(root).ok_or(Errno::INVAL)?;
+    let path = cache.canonicalize().map_err(|_| Errno::NOENT)?;
+    let mut dir = open_directory(&path)?;
+    let [node, panel] = folders;
+    for (name, private) in [
+        (CACHE_FOLDERS[0], false),
+        (CACHE_FOLDERS[1], true),
+        (node, true),
+        (panel, true),
+    ] {
+        dir = openat(&dir, name, DIRECTORY, Mode::empty())?;
+        owned_directory(&dir, private)?;
+    }
+    Ok(dir)
+}
+
+/// The expected path of a panel folder below `root` when `root` has not been created yet.
+pub(super) fn expected_panel_folder(root: &Path, folders: [&str; 2]) -> Option<PathBuf> {
+    let cache = cache_dir_of(root)?;
+    let base = cache.canonicalize().unwrap_or_else(|_| cache.to_path_buf());
+    let [node, panel] = folders;
+    Some(
+        base.join(CACHE_FOLDERS[0])
+            .join(CACHE_FOLDERS[1])
+            .join(node)
+            .join(panel),
+    )
+}
+
+/// Open an existing panel folder of earlier versions below `home` without following links inside `home`.
+pub(super) fn open_existing_old_panel_folder(home: &Path, panel: &str) -> Result<OwnedFd, Errno> {
+    let path = home.canonicalize().map_err(|_| Errno::NOENT)?;
+    let mut dir = open_directory(&path)?;
+    for name in [OLD_UPLOADS, panel] {
+        dir = openat(&dir, name, DIRECTORY, Mode::empty())?;
+        owned_directory(&dir, true)?;
+    }
+    Ok(dir)
+}
+
+/// Remove one regular upload file of the home user inside an open panel folder handle.
+pub(super) fn remove_upload_file(dir: &OwnedFd, name: &str) -> PanelFileDiscardOutcome {
+    let stat = match statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) => stat,
+        Err(Errno::NOENT) => return PanelFileDiscardOutcome::NotFound,
+        Err(_) => return PanelFileDiscardOutcome::Unavailable,
+    };
+    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile || stat.st_uid != getuid().as_raw() {
+        return PanelFileDiscardOutcome::Refused;
+    }
+    match unlinkat(dir, name, AtFlags::empty()) {
+        Ok(()) => PanelFileDiscardOutcome::Deleted,
+        Err(Errno::NOENT) => PanelFileDiscardOutcome::NotFound,
+        Err(_) => PanelFileDiscardOutcome::Unavailable,
+    }
 }
 
 /// Open the folder of one panel below `root` and make the missing folders: `folders` gives the node folder and

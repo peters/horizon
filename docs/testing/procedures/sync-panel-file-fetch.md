@@ -131,10 +131,22 @@ Enable `sync.allow_panel_file_fetch` in the home settings and restart the test h
 
    Result: All tests pass. A device with `panel-file-upload-window-v1` pipelines up to 8 chunks in order, a 9th unacknowledged chunk or out-of-order chunk is refused, a legacy device without the capability is limited to 1 chunk in flight, and a legacy home node without the capability receives chunks paced 1-in-flight. The hub session loop drains frames already buffered in `tungstenite` without waiting for a new readiness event, handles a waker and a readable socket in the same turn, and notices peer close promptly. The measurement prints loopback timing for 4 MiB and 16 MiB uploads.
 
+### 5.9 `PFILE-09`: Upload discard and in-progress cancellation
+
+1. Run the discard unit and end-to-end tests:
+
+   ```bash
+   cargo nextest run -p horizon-sync-protocol -- sync_discard
+   cargo nextest run -p horizon-core --lib sync_discard
+   cargo nextest run -p horizon-core --test sync_panel_file_discard
+   ```
+
+   Result: All tests pass. A **Full access** device deletes a saved upload in that panel's private upload folder below `horizon/panel-files/node-<digest>/` in the user cache folder (or the legacy `~/.horizon-panel-files/panel-<digest>/` folder of the same panel) and receives `Deleted`; a second discard returns `NotFound`. Symlinks, `..`, other panels' folders, directories, outside paths, `.part` files, and non-upload filenames return `Refused`. A **View & approve** device receives `Refused`. A home with `sync.allow_panel_file_fetch` off returns `Disabled`. Discarding an in-progress upload cancels it and frees the transfer slot (including with several chunks in flight in the upload window or buffered for an older home). If a cancel or device disconnect races the final chunk after it is forwarded, the hub keeps the relay cancel-pending, swallows upload replies, deletes the saved file on the home when the final reply returns `saved_path`, and replies `Deleted` (or the mapped non-OK outcome / `TimedOut` / `Unavailable`). Disconnecting mid-upload causes the hub to notify a capable home node to drop the partial upload. A home without `panel-file-discard-v1` receives no `PanelFileDiscard` frame and the hub returns `Unavailable`.
+
 ## 6. Pass criteria
 
 - Every command in Section 5 exits with status `0`.
-- Requirements `SYNC-54`, `SYNC-56`, `SYNC-57`, `SYNC-59`, `SYNC-60`, `SYNC-99` and `SYNC-102` pass.
+- Requirements `SYNC-54`, `SYNC-56`, `SYNC-57`, `SYNC-59`, `SYNC-60`, `SYNC-99`, `SYNC-102` and `SYNC-105` pass.
 
 ## 7. Cleanup
 

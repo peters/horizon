@@ -11,11 +11,11 @@ use horizon_sync_protocol::{
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
     CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_SELF_REVOKE_V1,
     CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1,
-    CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
-    CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, DeviceRole, EnvelopePayload, Hello,
-    InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor,
-    PanelSyncRequest, Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope,
-    decode_hello_frame, encode_envelope,
+    CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1,
+    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
+    DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL,
+    PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope,
+    Welcome, decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
 };
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Message, WebSocket};
@@ -40,9 +40,9 @@ use crate::network_share::{
     on_client_disconnect as on_network_share_client_disconnect,
 };
 use crate::panel_file::{
-    FileOperation, handle_panel_file_chunk, handle_panel_file_chunk_ack, handle_panel_file_request, handle_upload,
-    handle_upload_reply, on_client_disconnect as on_panel_file_client_disconnect,
-    on_node_disconnect as on_panel_file_node_disconnect,
+    FileOperation, handle_discard, handle_discard_reply, handle_panel_file_chunk, handle_panel_file_chunk_ack,
+    handle_panel_file_request, handle_upload, handle_upload_reply,
+    on_client_disconnect as on_panel_file_client_disconnect, on_node_disconnect as on_panel_file_node_disconnect,
 };
 use crate::server::{
     HubState, SharedHub, apply_panel_sync_request, apply_subscription, broadcast_board_summary,
@@ -295,6 +295,9 @@ fn negotiate_capabilities(
         if peer_caps.contains(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1) {
             caps.push(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1.into());
         }
+    }
+    if peer_caps.contains(CAPABILITY_PANEL_FILE_DISCARD_V1) {
+        caps.push(CAPABILITY_PANEL_FILE_DISCARD_V1.into());
     }
     (caps, peer_caps)
 }
@@ -654,6 +657,7 @@ fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>,
                     | EnvelopePayload::DeviceFrame(_)
                     | EnvelopePayload::PanelFileChunk(_)
                     | EnvelopePayload::PanelFileUploadReply(_)
+                    | EnvelopePayload::PanelFileDiscardReply(_)
                     | EnvelopePayload::FolderListReply(_)
             )
         {
@@ -713,25 +717,7 @@ fn dispatch_payload(
             }
         }
         EnvelopePayload::ClientInput(inp) if inp.device_id == dev_id => {
-            let Ok((ack, maybe_st)) = st.store.enqueue_client_input(role, &inp, now_ms) else {
-                return false;
-            };
-            if let Some(slot) = st.sessions.get_mut(&cid) {
-                slot.push_control(EnvelopePayload::InputAck(InputAck {
-                    device_id: dev_id.into(),
-                    acked_input_seq: ack,
-                }));
-                // A node that submitted the input also gets its immediate reply. Only a subscriber confirms delivery.
-                if owned.is_some()
-                    && let Some(status) = &maybe_st
-                {
-                    slot.push_control(EnvelopePayload::InputStatus(status.clone()));
-                }
-            }
-            if let Some(status) = maybe_st {
-                offer_status_to_device(st, &status);
-            }
-            dispatch_pending_inputs_to_node(st, &inp.target_node_id, now_ms);
+            return dispatch_client_input(st, cid, dev_id, role, owned, &inp, now_ms);
         }
         EnvelopePayload::InputStatus(status) => {
             let Some(nid) = owned else { return false };
@@ -760,6 +746,12 @@ fn dispatch_payload(
         EnvelopePayload::PanelFileUploadReply(reply) if owned.is_some() => {
             return handle_upload_reply(st, cid, reply, Instant::now());
         }
+        EnvelopePayload::PanelFileDiscard(req) if owned.is_none() => {
+            return handle_discard(st, cid, dev_id, req, Instant::now());
+        }
+        EnvelopePayload::PanelFileDiscardReply(reply) if owned.is_some() => {
+            return handle_discard_reply(st, cid, reply);
+        }
         EnvelopePayload::PanelFileChunk(chunk) => return handle_panel_file_chunk(st, owned, chunk, Instant::now()),
         EnvelopePayload::PanelFileChunkAck(ack) => {
             return handle_panel_file_chunk_ack(st, cid, dev_id, &ack, Instant::now());
@@ -772,6 +764,36 @@ fn dispatch_payload(
         }
         other => return dispatch_network_share_payload(st, cid, owned, other),
     }
+    true
+}
+
+fn dispatch_client_input(
+    st: &mut HubState,
+    cid: u64,
+    dev_id: &str,
+    role: DeviceRole,
+    owned: Option<&str>,
+    inp: &horizon_sync_protocol::ClientInput,
+    now_ms: u64,
+) -> bool {
+    let Ok((ack, maybe_st)) = st.store.enqueue_client_input(role, inp, now_ms) else {
+        return false;
+    };
+    if let Some(slot) = st.sessions.get_mut(&cid) {
+        slot.push_control(EnvelopePayload::InputAck(InputAck {
+            device_id: dev_id.into(),
+            acked_input_seq: ack,
+        }));
+        if owned.is_some()
+            && let Some(status) = &maybe_st
+        {
+            slot.push_control(EnvelopePayload::InputStatus(status.clone()));
+        }
+    }
+    if let Some(status) = maybe_st {
+        offer_status_to_device(st, &status);
+    }
+    dispatch_pending_inputs_to_node(st, &inp.target_node_id, now_ms);
     true
 }
 

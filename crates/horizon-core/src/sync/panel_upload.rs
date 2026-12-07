@@ -8,7 +8,8 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use horizon_sync_protocol::{
-    PanelFileChunk, PanelFileOutcome, PanelFileUploadReply, PanelUploadProgress, upload_reply, validate_panel_file_path,
+    PanelFileChunk, PanelFileDiscard, PanelFileDiscardOutcome, PanelFileDiscardReply, PanelFileOutcome,
+    PanelFileUploadReply, PanelUploadProgress, discard_reply, upload_reply, validate_panel_file_path,
 };
 use rustix::fs::{AtFlags, CWD, Mode, OFlags, linkat, openat, unlinkat};
 use rustix::io::Errno;
@@ -16,7 +17,10 @@ use uuid::Uuid;
 
 use super::panel_file_refuse::refused_below_home;
 
-use self::store::{OLD_UPLOADS, is_upload_name, make_room, open_panel_folder, part_name};
+use self::store::{
+    OLD_UPLOADS, expected_panel_folder, is_upload_name, make_room, open_existing_old_panel_folder,
+    open_existing_panel_folder, open_panel_folder, part_name, remove_upload_file,
+};
 pub(super) use self::store::{UploadKeeper, UploadLimits, node_folder, panel_folder, upload_root};
 
 const DIRECTORY: OFlags = OFlags::RDONLY
@@ -116,6 +120,97 @@ impl PanelUploads {
             .remove(&chunk.request_id)
             .ok_or(PanelFileOutcome::Unavailable)?;
         save(root, chunk, &ready.bytes, &UploadLimits::default())
+    }
+
+    pub(super) fn discard(
+        &mut self,
+        root: Option<&Path>,
+        home: Option<&Path>,
+        allowed: bool,
+        local_panel: bool,
+        req: &PanelFileDiscard,
+    ) -> PanelFileDiscardReply {
+        let outcome = if !allowed {
+            PanelFileDiscardOutcome::Disabled
+        } else if !local_panel {
+            PanelFileDiscardOutcome::Refused
+        } else if req.upload_request_id != 0 {
+            self.cancel_pending(req)
+        } else {
+            discard_saved(root, home, req)
+        };
+        discard_reply(req, outcome)
+    }
+
+    fn cancel_pending(&mut self, req: &PanelFileDiscard) -> PanelFileDiscardOutcome {
+        let matches = self
+            .pending
+            .get(&req.upload_request_id)
+            .is_some_and(|p| p.node == req.node_id && p.panel == req.panel_id);
+        if matches {
+            self.pending.remove(&req.upload_request_id);
+            PanelFileDiscardOutcome::Deleted
+        } else {
+            PanelFileDiscardOutcome::NotFound
+        }
+    }
+}
+
+fn map_open_dir_error(err: Errno) -> PanelFileDiscardOutcome {
+    match err {
+        Errno::NOENT => PanelFileDiscardOutcome::NotFound,
+        Errno::LOOP | Errno::NOTDIR | Errno::ACCESS | Errno::INVAL => PanelFileDiscardOutcome::Refused,
+        _ => PanelFileDiscardOutcome::Unavailable,
+    }
+}
+
+fn discard_saved(root: Option<&Path>, home: Option<&Path>, req: &PanelFileDiscard) -> PanelFileDiscardOutcome {
+    let path = Path::new(&req.saved_path);
+    if !path.is_absolute()
+        || !path
+            .components()
+            .all(|c| matches!(c, Component::RootDir | Component::Normal(_)))
+    {
+        return PanelFileDiscardOutcome::Refused;
+    }
+    let (Ok(node), Ok(panel)) = (node_folder(&req.node_id), panel_folder(&req.node_id, &req.panel_id)) else {
+        return PanelFileDiscardOutcome::Refused;
+    };
+    let uploads = UploadRoots::new(root, home);
+    match uploads.scope(path, &req.node_id, &req.panel_id) {
+        UploadScope::Own(folder, rel) => {
+            let Some(name) = rel.to_str() else {
+                return PanelFileDiscardOutcome::Refused;
+            };
+            let in_cache = uploads.cache.as_deref().is_some_and(|c| folder.starts_with(c));
+            let dir = if in_cache {
+                let Some(root) = root else {
+                    return PanelFileDiscardOutcome::Unavailable;
+                };
+                open_existing_panel_folder(root, [&node, &panel])
+            } else {
+                let Some(home) = home else {
+                    return PanelFileDiscardOutcome::Unavailable;
+                };
+                open_existing_old_panel_folder(home, &panel)
+            };
+            match dir {
+                Ok(fd) => remove_upload_file(&fd, name),
+                Err(err) => map_open_dir_error(err),
+            }
+        }
+        UploadScope::Other => PanelFileDiscardOutcome::Refused,
+        UploadScope::Outside => {
+            if uploads.cache.is_none()
+                && let Some(expected) = root.and_then(|r| expected_panel_folder(r, [&node, &panel]))
+                && path
+                    .strip_prefix(&expected)
+                    .is_ok_and(|rel| rel.to_str().is_some_and(is_upload_name))
+            {
+                return PanelFileDiscardOutcome::NotFound;
+            }
+            PanelFileDiscardOutcome::Refused
+        }
     }
 }
 
@@ -366,6 +461,154 @@ mod tests {
         assert_eq!(
             save(None, &chunk("a", b"png"), b"png", &small),
             Err(PanelFileOutcome::Unavailable)
+        );
+    }
+
+    #[test]
+    fn sync_discard_deletes_own_upload_in_cache_and_old_folder_and_refuses_unsafe_paths() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let tmp = tempfile::tempdir().expect("root");
+        let home = tmp.path().canonicalize().expect("home");
+        let cache = upload_root(&home, None);
+        let mut uploads = PanelUploads::default();
+        let discard = |uploads: &mut PanelUploads, panel: &str, path: &str, allowed, local| {
+            let req = PanelFileDiscard {
+                node_id: "n".into(),
+                panel_id: panel.into(),
+                request_id: 1,
+                saved_path: path.into(),
+                upload_request_id: 0,
+            };
+            PanelFileDiscardOutcome::try_from(uploads.discard(Some(&cache), Some(&home), allowed, local, &req).outcome)
+                .expect("outcome")
+        };
+
+        // Before the cache upload root exists, a valid upload path for this panel returns NotFound.
+        let missing_dir = cache
+            .join(node_folder("n").expect("node"))
+            .join(panel_folder("n", "panel-1").expect("panel"));
+        let missing = missing_dir.join(format!("{}.png", Uuid::new_v4()));
+        assert_eq!(
+            discard(&mut uploads, "panel-1", &missing.to_string_lossy(), true, true),
+            PanelFileDiscardOutcome::NotFound
+        );
+
+        let png = b"\x89PNG\r\n\x1a\n1234";
+        let saved = uploads.handle(Some(&cache), true, true, &chunk("panel-1", png));
+        assert_eq!(saved.outcome, PanelFileOutcome::Ok as i32);
+        let saved_path = PathBuf::from(&saved.saved_path);
+        assert!(saved_path.is_file());
+        let panel_dir = saved_path.parent().expect("panel dir");
+
+        assert_eq!(
+            discard(&mut uploads, "panel-1", &saved.saved_path, false, true),
+            PanelFileDiscardOutcome::Disabled
+        );
+        assert_eq!(
+            discard(&mut uploads, "panel-1", &saved.saved_path, true, false),
+            PanelFileDiscardOutcome::Refused
+        );
+        assert_eq!(
+            discard(&mut uploads, "panel-2", &saved.saved_path, true, true),
+            PanelFileDiscardOutcome::Refused
+        );
+
+        let outside = home.join("outside.png");
+        fs::write(&outside, png).expect("outside");
+        let dotdot = format!(
+            "{}/../{}",
+            panel_dir.display(),
+            saved_path.file_name().expect("name").to_string_lossy()
+        );
+        let custom = panel_dir.join("notes.png");
+        fs::write(&custom, b"keep").expect("custom");
+        let part = panel_dir.join(part_name(Uuid::new_v4()));
+        fs::write(&part, b"part").expect("part");
+        let subdir = panel_dir.join(format!("{}.png", Uuid::new_v4()));
+        fs::create_dir(&subdir).expect("subdir");
+        let symlink = panel_dir.join(format!("{}.png", Uuid::new_v4()));
+        std::os::unix::fs::symlink(&outside, &symlink).expect("symlink");
+
+        for unsafe_path in [
+            outside.to_string_lossy().into_owned(),
+            dotdot,
+            custom.to_string_lossy().into_owned(),
+            part.to_string_lossy().into_owned(),
+            subdir.to_string_lossy().into_owned(),
+            symlink.to_string_lossy().into_owned(),
+        ] {
+            assert_eq!(
+                discard(&mut uploads, "panel-1", &unsafe_path, true, true),
+                PanelFileDiscardOutcome::Refused
+            );
+        }
+        assert!(outside.is_file() && custom.is_file() && part.is_file() && subdir.is_dir());
+
+        assert_eq!(
+            discard(&mut uploads, "panel-1", &saved.saved_path, true, true),
+            PanelFileDiscardOutcome::Deleted
+        );
+        assert!(!saved_path.exists());
+        assert_eq!(
+            discard(&mut uploads, "panel-1", &saved.saved_path, true, true),
+            PanelFileDiscardOutcome::NotFound
+        );
+
+        // A file in the legacy ~/.horizon-panel-files/panel-<digest>/ folder of the same panel can also be discarded.
+        let old_dir = home
+            .join(OLD_UPLOADS)
+            .join(panel_folder("n", "panel-1").expect("panel"));
+        fs::create_dir_all(&old_dir).expect("old dir");
+        fs::set_permissions(home.join(OLD_UPLOADS), fs::Permissions::from_mode(0o700)).expect("mode");
+        fs::set_permissions(&old_dir, fs::Permissions::from_mode(0o700)).expect("mode");
+        let old_file = old_dir.join(format!("{}.png", Uuid::new_v4()));
+        fs::write(&old_file, png).expect("old file");
+        assert_eq!(
+            discard(&mut uploads, "panel-1", &old_file.to_string_lossy(), true, true),
+            PanelFileDiscardOutcome::Deleted
+        );
+        assert!(!old_file.exists());
+        assert_eq!(
+            discard(&mut uploads, "panel-1", &old_file.to_string_lossy(), true, true),
+            PanelFileDiscardOutcome::NotFound
+        );
+    }
+
+    #[test]
+    fn sync_discard_cancels_in_progress_upload_and_returns_not_found_afterward() {
+        let tmp = tempfile::tempdir().expect("root");
+        let home = tmp.path().canonicalize().expect("home");
+        let cache = upload_root(&home, None);
+        let mut uploads = PanelUploads::default();
+        let mut first = chunk("panel-1", b"\x89PNG\r\n\x1a\n");
+        first.last = false;
+        first.total_size = 16;
+        let reply = uploads.handle(Some(&cache), true, true, &first);
+        assert_eq!(reply.outcome, PanelFileOutcome::Ok as i32);
+
+        let cancel = PanelFileDiscard {
+            node_id: "n".into(),
+            panel_id: "panel-1".into(),
+            request_id: 2,
+            saved_path: String::new(),
+            upload_request_id: 1,
+        };
+        assert_eq!(
+            uploads.discard(Some(&cache), Some(&home), true, true, &cancel).outcome,
+            PanelFileDiscardOutcome::Deleted as i32
+        );
+        assert_eq!(
+            uploads.discard(Some(&cache), Some(&home), true, true, &cancel).outcome,
+            PanelFileDiscardOutcome::NotFound as i32
+        );
+
+        let mut second = chunk("panel-1", b"12345678");
+        second.seq = 1;
+        second.total_size = 16;
+        assert_eq!(
+            uploads.handle(Some(&cache), true, true, &second).outcome,
+            PanelFileOutcome::Refused as i32
         );
     }
 }
