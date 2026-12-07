@@ -667,9 +667,10 @@ mod tests {
     fn rolling_window_bounds_age_and_sample_count_and_computes_percentiles() {
         let t0 = Instant::now();
         let mut tracker = InputLatencyTracker::default();
-        // Push 220 samples spaced 100ms apart with durations 1ms..=220ms.
+        // Push 220 samples spaced 250ms apart (exceeding every sample's echo time,
+        // while staying within the 60s window) with durations 1ms..=220ms.
         for i in 1..=220u64 {
-            let q = t0 + ms(i * 100);
+            let q = t0 + ms(i * 250);
             tracker.record_typing_queued(key("p1"), i, 5_000, q);
             let _ = tracker.record_terminal_mirror_change(&key("p1"), q + ms(i));
         }
@@ -682,7 +683,7 @@ mod tests {
         assert_eq!(echo.max, ms(220));
 
         // Advance past the 60s window and prune.
-        let _ = tracker.prune(t0 + ms(220 * 100 + 220) + INPUT_LATENCY_WINDOW + ms(1));
+        let _ = tracker.prune(t0 + ms(220 * 250 + 220) + INPUT_LATENCY_WINDOW + ms(1));
         assert!(tracker.snapshot_arc().typing_echo.is_none());
     }
 
