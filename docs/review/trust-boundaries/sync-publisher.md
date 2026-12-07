@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -73,7 +73,15 @@ input.
   page size is one new catalog. The published page size is the size of the
   newest frame; a session that has no frame yet publishes the kept `Resize`
   viewport, because it starts with that size. The field is a hint for the reader and does not
-  change how the node handles a `BrowserViewportResize`.
+  change how the node handles a `BrowserViewportResize`. Frame pacing in
+  `crates/horizon-core/src/sync/frame_pacing.rs` reads only the local monotonic
+  clock and `max_fps` of a `BrowserWatchDemand` that protocol validation
+  clamped to `1..=20`. A watcher cannot make the publisher wait less than
+  `1 ms` or look more often than each `5 ms`. The `5 ms` look lasts at most
+  `50 ms` after a due time, and a panel sends at most `n + 1` frames in `n`
+  intervals. With no watcher, the wait is the poll interval. The pacing does
+  not guarantee the requested rate when the page paints slower than the request
+  or when encode time exceeds the interval.
 - **Device frame export and input dispatch run off the UI thread and on demand.**
   `DeviceFrameExporter` reads `DeviceSessionBridge::latest_frame` only on
   `horizon-sync-pub` while `DeviceWatchDemand.active_watchers > 0`, performing
