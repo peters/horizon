@@ -156,7 +156,7 @@ fn render_names(
     if names.is_empty() {
         scope.note_row(
             ui,
-            "No named secrets configured yet. Add one below and start a local agent panel.",
+            "No named secrets configured yet. Add one in the Add a secret card and start a local agent panel.",
         );
         return false;
     }
