@@ -1,0 +1,215 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 4,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Read notes.txt with your file read tool. Then reply in markdown with: one paragraph of at least 60 words about tide pools, a bullet list of three items, a numbered list of two items, a table with two columns and three rows, a two-line blockquote, and a code block of three lines of Python. Do not edit any file.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "When the tide retreats from a rocky shore, seawater stays behind in hollows that keep small animals submerged until the sea returns. A pool barely wider than your hand can hold a grazing limpet and a sea anemone with its tentacles spread. Over a sunny afternoon, evaporation can make the water saltier, while a passing shower can freshen it. When the tide rises again, waves mix the pool with the sea and bring tiny drifting animals within reach of the anemone.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Look for pale grazing trails in the thin film of algae on a rock.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Watch a submerged barnacle sweep its feathery legs through the water.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Follow a moving snail shell to see whether a hermit crab peeks out.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Choose one patch of the pool and count the animals you can see.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Watch the same patch for a minute, then count again as more animals stir.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Animal",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Where to look",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "Limpet",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "On an exposed rock face",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Shore crab",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "In the shadow of a ledge",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Shrimp",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Among strands of seaweed",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "Quote": [
+              {
+                "Paragraph": [
+                  {
+                    "text": "For a moment the pool holds a patch of sky.\nA shrimp flicks its tail, and the clouds ripple.",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "counts = {\"limpets\": 4, \"shore crabs\": 2, \"shrimp\": 3}\ntotal = sum(counts.values())\nprint(f\"{total} animals spotted\")",
+              "tokens": []
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

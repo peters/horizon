@@ -1,0 +1,37 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Question": {
+          "title": "Which shapes?",
+          "prompt": null,
+          "options": [
+            {
+              "label": "Circle",
+              "description": "Round shapes.",
+              "selected": true
+            },
+            {
+              "label": "Square",
+              "description": "Square shapes.",
+              "selected": false
+            }
+          ],
+          "multi_select": true,
+          "tabs": [
+            {
+              "title": "Shapes",
+              "answered": true
+            }
+          ],
+          "review": [],
+          "allow_free_text": true
+        }
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

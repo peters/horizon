@@ -1,0 +1,924 @@
+//! Snapshot, property, delta, limit, and timing tests for
+//! `horizon_conversation::document`.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::PathBuf;
+use std::time::Instant;
+
+use horizon_conversation::document::{build, build_from_raw};
+use horizon_conversation::markdown;
+use horizon_conversation::reader::layout::{CODE_MARK, QUOTE_BAR};
+use horizon_conversation::reader::{
+    RawBlock, RawBlockContent, RawDocument, RawParagraph, RawQuestionForm, RawQuestionOption, RawQuestionReview,
+    RawQuestionState, RawQuestionTab, RawReviewAnswer, RawStatus, ReaderLimits, TerminalLines, read,
+};
+use horizon_conversation::{AgentKind, BlockBody, BlockId, DocumentLimits, InlineStyle, Node, changed_blocks};
+use proptest::prelude::*;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct ManifestEntry {
+    file: String,
+    expected: String,
+    agent_kind: String,
+    #[serde(default)]
+    options: ManifestOptions,
+}
+
+#[derive(Default, Deserialize)]
+struct ManifestOptions {
+    #[serde(rename = "baseLineNo", default)]
+    base_line_no: u64,
+    #[serde(rename = "viewStateCols")]
+    view_state_cols: Option<usize>,
+}
+
+fn fixtures_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures")
+}
+
+fn load_terminal_lines(file: &str, base_line: u64, view_state_cols: Option<usize>) -> TerminalLines {
+    let path = fixtures_root().join("terminal").join(file);
+    let raw_text =
+        fs::read_to_string(&path).unwrap_or_else(|err| panic!("failed to read fixture {}: {err}", path.display()));
+    let unescaped = raw_text.replace("\\x1b", "\x1b").replace("\\x20", " ");
+    let raw_lines: Vec<&str> = unescaped.split('\n').collect();
+    if let Some(cols) = view_state_cols {
+        TerminalLines::from_raw_lines_cols(base_line, cols, raw_lines)
+    } else {
+        TerminalLines::from_raw_lines(base_line, raw_lines)
+    }
+}
+
+fn parse_agent_kind(name: &str) -> Option<AgentKind> {
+    match name {
+        "claude" => Some(AgentKind::Claude),
+        "codex" => Some(AgentKind::Codex),
+        "openCode" => Some(AgentKind::OpenCode),
+        "agy" => Some(AgentKind::Agy),
+        "kiloCode" => Some(AgentKind::KiloCode),
+        "pi" => Some(AgentKind::Pi),
+        "grok" => Some(AgentKind::Grok),
+        _ => None,
+    }
+}
+
+#[test]
+fn document_snapshots_match_all_fixtures() {
+    let manifest_path = fixtures_root().join("expected").join("manifest.json");
+    let manifest_text = fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|err| panic!("failed to read {}: {err}", manifest_path.display()));
+    let entries: Vec<ManifestEntry> = serde_json::from_str(&manifest_text).expect("manifest.json must be valid JSON");
+
+    let snapshots_dir = fixtures_root().join("documents");
+    let update = std::env::var_os("UPDATE_DOCUMENT_SNAPSHOTS").is_some();
+    if update {
+        fs::create_dir_all(&snapshots_dir).expect("create snapshots dir");
+    }
+
+    let mut passed = 0usize;
+    let mut failures: Vec<String> = Vec::new();
+
+    for entry in &entries {
+        let input = load_terminal_lines(&entry.file, entry.options.base_line_no, entry.options.view_state_cols);
+        let doc = match parse_agent_kind(&entry.agent_kind) {
+            Some(kind) => build(kind, &input, None),
+            None => build_from_raw(&RawDocument::no_conversation_form(), None),
+        };
+        assert_eq!(
+            doc.validate(),
+            Ok(()),
+            "document for {} ({}) failed validation",
+            entry.file,
+            entry.expected
+        );
+
+        let actual_json = format!(
+            "{}\n",
+            serde_json::to_string_pretty(&doc).expect("serialize ConversationDocument")
+        );
+        let snapshot_path = snapshots_dir.join(&entry.expected);
+        if update {
+            fs::write(&snapshot_path, &actual_json)
+                .unwrap_or_else(|err| panic!("failed to write {}: {err}", snapshot_path.display()));
+            passed += 1;
+            continue;
+        }
+
+        let expected_json = match fs::read_to_string(&snapshot_path) {
+            Ok(text) => text,
+            Err(err) => {
+                failures.push(format!("missing snapshot {}: {err}", snapshot_path.display()));
+                continue;
+            }
+        };
+
+        if actual_json == expected_json {
+            passed += 1;
+        } else {
+            failures.push(format!(
+                "snapshot mismatch for {} (kind={}, snapshot={}):\n--- expected ---\n{}\n--- actual ---\n{}",
+                entry.file, entry.agent_kind, entry.expected, expected_json, actual_json
+            ));
+        }
+    }
+
+    eprintln!("document_snapshots: passed={passed}, total={}", entries.len());
+    assert!(
+        failures.is_empty(),
+        "{} snapshot(s) failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+    assert_eq!(passed, entries.len(), "every manifest fixture must pass");
+}
+
+fn assert_family_delta(label: &str, kind: AgentKind, base_lines: Vec<&str>, updated_lines: Vec<&str>, tail_id: u64) {
+    let base_input = TerminalLines::from_raw_lines(50, base_lines);
+    let doc1 = build(kind, &base_input, None);
+    assert_eq!(doc1.revision, 1, "{label}: initial revision");
+    assert_eq!(doc1.validate(), Ok(()), "{label}: initial validate");
+    assert_eq!(doc1.blocks.len(), 4, "{label}: initial block count");
+
+    let doc2 = build(kind, &base_input, Some(&doc1));
+    assert_eq!(doc2.revision, 1, "{label}: unchanged revision");
+    assert!(changed_blocks(&doc1, &doc2).is_empty(), "{label}: unchanged delta");
+
+    let updated_input = TerminalLines::from_raw_lines(50, updated_lines);
+    let doc3 = build(kind, &updated_input, Some(&doc2));
+    assert_eq!(doc3.revision, 2, "{label}: updated revision");
+    assert_eq!(doc3.validate(), Ok(()), "{label}: updated validate");
+    assert_eq!(doc3.blocks[..3], doc2.blocks[..3], "{label}: prefix blocks unchanged");
+
+    let delta = changed_blocks(&doc2, &doc3);
+    assert!(delta.remove.is_empty(), "{label}: no removals");
+    assert_eq!(delta.upsert.len(), 1, "{label}: single tail upsert");
+    assert_eq!(delta.upsert[0].id, BlockId::new(tail_id), "{label}: tail block id");
+    assert_eq!(delta.upsert[0], doc3.blocks[3], "{label}: upsert equals tail block");
+}
+
+#[test]
+fn appending_output_to_last_answer_produces_single_block_delta_and_bumps_revision() {
+    let claude_base = vec![
+        "❯ First question",
+        "● First answer paragraph.",
+        "",
+        "❯ Second question",
+        "● Second answer streaming",
+    ];
+    let mut claude_updated = claude_base.clone();
+    claude_updated[4] = "● Second answer streaming with more text.";
+    claude_updated.push("  Continued on next line.");
+    assert_family_delta("claude", AgentKind::Claude, claude_base, claude_updated, 54);
+
+    let codex_base = vec![
+        "› First question",
+        "• First answer paragraph.",
+        "",
+        "› Second question",
+        "• Second answer streaming",
+    ];
+    let mut codex_updated = codex_base.clone();
+    codex_updated[4] = "• Second answer streaming with more text.";
+    codex_updated.push("  Continued on next line.");
+    assert_family_delta("line-format (codex)", AgentKind::Codex, codex_base, codex_updated, 54);
+
+    let boxed_base = vec![
+        "  ┃  First question",
+        "",
+        "     First answer paragraph.",
+        "",
+        "  ┃  Second question",
+        "",
+        "     Second answer streaming",
+    ];
+    let mut boxed_updated = boxed_base.clone();
+    boxed_updated[6] = "     Second answer streaming with more text.";
+    boxed_updated.push("     Continued on next line.");
+    assert_family_delta("boxed (opencode)", AgentKind::OpenCode, boxed_base, boxed_updated, 56);
+}
+
+#[test]
+fn spinner_glyph_change_does_not_bump_revision() {
+    let first = TerminalLines::from_raw_lines(0, ["❯ Hello", "· Thinking…"]);
+    let second = TerminalLines::from_raw_lines(0, ["❯ Hello", "✻ Thinking…"]);
+
+    let doc1 = build(AgentKind::Claude, &first, None);
+    let doc2 = build(AgentKind::Claude, &second, Some(&doc1));
+    assert_eq!(doc1.status.as_ref().map(|s| s.text.as_str()), Some("Thinking…"));
+    assert_eq!(doc1.revision, 1);
+    assert_eq!(doc2.revision, 1);
+    assert!(changed_blocks(&doc1, &doc2).is_empty());
+}
+
+#[test]
+fn structured_agent_elements_build_expected_nodes() {
+    let raw = RawDocument {
+        has_conversation_form: true,
+        blocks: vec![
+            RawBlock {
+                id: 1,
+                content: RawBlockContent::Person {
+                    paragraphs: vec![RawParagraph::plain("# not heading\n**not bold**")],
+                },
+            },
+            RawBlock {
+                id: 4,
+                content: RawBlockContent::Agent {
+                    is_monospace: false,
+                    paragraphs: vec![
+                        RawParagraph::plain("- [x] Done task\n- [ ] Open task"),
+                        RawParagraph::plain("Next list:"),
+                        RawParagraph::plain("- Outer\n  - Inner A\n  - Inner B"),
+                        RawParagraph::plain(format!("{CODE_MARK}```rust\n{CODE_MARK}fn main() {{}}\n{CODE_MARK}```")),
+                        RawParagraph::plain(format!("{CODE_MARK}fn no_lang() {{}}")),
+                    ],
+                },
+            },
+            RawBlock {
+                id: 20,
+                content: RawBlockContent::Tool {
+                    name: "Read".to_owned(),
+                    argument: "src/lib.rs".to_owned(),
+                    preview: "src/lib.rs".to_owned(),
+                },
+            },
+            RawBlock {
+                id: 21,
+                content: RawBlockContent::Result {
+                    plain_lines: vec![format!("{CODE_MARK}line 1"), "line 2".to_owned()],
+                    raw_lines: vec!["line 1".to_owned(), "line 2".to_owned()],
+                },
+            },
+            RawBlock {
+                id: 25,
+                content: RawBlockContent::Tool {
+                    name: "Bash".to_owned(),
+                    argument: "cargo test".to_owned(),
+                    preview: "cargo test".to_owned(),
+                },
+            },
+        ],
+        status: Some(RawStatus {
+            symbol: "✻".to_owned(),
+            text: "Working…".to_owned(),
+        }),
+    };
+
+    let doc = build_from_raw(&raw, None);
+    assert_eq!(doc.validate(), Ok(()));
+    assert_eq!(doc.blocks.len(), 3);
+
+    // Person block keeps literal Markdown as plain text with line break.
+    match &doc.blocks[0].body {
+        BlockBody::Person(nodes) => {
+            assert_eq!(nodes.len(), 1);
+            let Node::Paragraph(inlines) = &nodes[0] else {
+                panic!("expected plain paragraph");
+            };
+            assert_eq!(inlines.len(), 1);
+            assert_eq!(inlines[0].text, "# not heading\n**not bold**");
+            assert_eq!(inlines[0].style, InlineStyle::NONE);
+            assert_eq!(inlines[0].link, None);
+        }
+        other => panic!("expected Person block, got {other:?}"),
+    }
+
+    // Agent block has task list, prose separator, nested bullet list, and merged code block.
+    match &doc.blocks[1].body {
+        BlockBody::Agent(nodes) => {
+            assert!(
+                matches!(&nodes[0], Node::List { items, .. } if items.len() == 2 && items[0].task == Some(true) && items[1].task == Some(false))
+            );
+            assert!(matches!(&nodes[1], Node::Paragraph(_)));
+            assert!(matches!(&nodes[2], Node::List { items, .. } if items.len() == 1 && items[0].nodes.len() == 2));
+            // Consecutive CODE_MARK paragraphs merge into ONE fenced code block.
+            match &nodes[3] {
+                Node::Code { language, text, tokens } => {
+                    assert_eq!(language.as_deref(), Some("rust"));
+                    assert!(text.contains("fn main() {}"));
+                    assert!(text.contains("fn no_lang() {}"));
+                    assert!(!tokens.is_empty());
+                }
+                other => panic!("expected merged Code node, got {other:?}"),
+            }
+        }
+        other => panic!("expected Agent block, got {other:?}"),
+    }
+
+    // Consecutive Tool/Result/Tool blocks merge into ONE ToolRun with first id.
+    assert_eq!(doc.blocks[2].id, BlockId::new(20));
+    match &doc.blocks[2].body {
+        BlockBody::ToolRun(calls) => {
+            assert_eq!(calls.len(), 2);
+            assert_eq!(calls[0].name, "Read");
+            assert_eq!(calls[0].preview, vec!["line 1", "line 2"]);
+            assert_eq!(calls[1].name, "Bash");
+            assert!(calls[1].preview.is_empty());
+        }
+        other => panic!("expected ToolRun block, got {other:?}"),
+    }
+}
+
+#[test]
+fn osc8_links_filter_to_https_only() {
+    let lines = vec![
+        "❯ show links".to_owned(),
+        "● Check \x1b]8;;https://example.com/docs\x1b\\docs\x1b]8;;\x1b\\ and \x1b]8;;javascript:alert(1)\x1b\\bad\x1b]8;;\x1b\\ and \x1b]8;;file:///etc/passwd\x1b\\local\x1b]8;;\x1b\\.".to_owned(),
+    ];
+    let doc = build(AgentKind::Claude, &TerminalLines::from_raw_lines(0, &lines), None);
+    assert_eq!(doc.validate(), Ok(()));
+
+    let BlockBody::Agent(nodes) = &doc.blocks[1].body else {
+        panic!("expected agent block");
+    };
+    let Node::Paragraph(inlines) = &nodes[0] else {
+        panic!("expected paragraph");
+    };
+    let targets: Vec<(&str, Option<&str>)> = inlines.iter().map(|i| (i.text.as_str(), i.link.as_deref())).collect();
+    assert!(
+        targets
+            .iter()
+            .any(|&(t, l)| t == "docs" && l == Some("https://example.com/docs"))
+    );
+    assert!(
+        targets
+            .iter()
+            .all(|&(_, l)| l.is_none_or(|u| u.starts_with("https://")))
+    );
+}
+
+#[test]
+fn document_enforces_every_limit_through_reader_and_raw_inputs() {
+    assert_block_text_node_and_nesting_limits();
+    assert_tool_and_question_limits();
+    assert_inline_code_and_table_limits();
+}
+
+fn assert_block_text_node_and_nesting_limits() {
+    // 1. MAX_BLOCKS via build_from_raw
+    let many_blocks = RawDocument {
+        has_conversation_form: true,
+        blocks: (0..(DocumentLimits::MAX_BLOCKS + 50))
+            .map(|i| RawBlock {
+                id: i as u64,
+                content: RawBlockContent::Person {
+                    paragraphs: vec![RawParagraph::plain("hi")],
+                },
+            })
+            .collect(),
+        status: None,
+    };
+    let blocks_doc = build_from_raw(&many_blocks, None);
+    assert_eq!(blocks_doc.validate(), Ok(()));
+    assert_eq!(blocks_doc.blocks.len(), DocumentLimits::MAX_BLOCKS);
+
+    // 2. MAX_TEXT_BYTES + MAX_STATUS_BYTES through every reader family
+    let chunk = "a".repeat(15_000);
+    for (label, kind, person, agent_prefix, cont_prefix, status_line) in [
+        (
+            "claude",
+            AgentKind::Claude,
+            "❯ prompt",
+            "● ",
+            "  ",
+            format!("✻ Working… {}", "s".repeat(2_000)),
+        ),
+        (
+            "line-format (codex)",
+            AgentKind::Codex,
+            "› prompt",
+            "• ",
+            "  ",
+            format!("• Working (esc to interrupt) {}", "s".repeat(2_000)),
+        ),
+        (
+            "boxed (opencode)",
+            AgentKind::OpenCode,
+            "  ┃  prompt",
+            "     ",
+            "     ",
+            format!("⠋ Working... {}", "s".repeat(2_000)),
+        ),
+    ] {
+        let mut text_lines = vec![person.to_owned(), format!("{agent_prefix}{chunk}")];
+        for _ in 0..25 {
+            text_lines.push(format!("{cont_prefix}{chunk}"));
+        }
+        text_lines.push(String::new());
+        text_lines.push(status_line);
+        let text_doc = build(kind, &TerminalLines::from_raw_lines(0, &text_lines), None);
+        assert_eq!(text_doc.validate(), Ok(()), "{label}: text/status limit validate");
+        assert_eq!(
+            text_doc.status.as_ref().map(|s| s.text.len()),
+            Some(DocumentLimits::MAX_STATUS_BYTES),
+            "{label}: status clamped to MAX_STATUS_BYTES",
+        );
+    }
+
+    // 3. MAX_NODES_PER_CONTAINER
+    let many_paras = RawDocument {
+        has_conversation_form: true,
+        blocks: vec![RawBlock {
+            id: 1,
+            content: RawBlockContent::Agent {
+                is_monospace: false,
+                paragraphs: (0..(DocumentLimits::MAX_NODES_PER_CONTAINER + 50))
+                    .map(|i| RawParagraph::plain(format!("para {i}")))
+                    .collect(),
+            },
+        }],
+        status: None,
+    };
+    let nodes_doc = build_from_raw(&many_paras, None);
+    assert_eq!(nodes_doc.validate(), Ok(()));
+    if let BlockBody::Agent(nodes) = &nodes_doc.blocks[0].body {
+        assert_eq!(nodes.len(), DocumentLimits::MAX_NODES_PER_CONTAINER);
+    } else {
+        panic!("expected agent block");
+    }
+
+    // 4. MAX_NESTING_DEPTH through every reader family (deep QUOTE_BAR)
+    let deep_quote = format!("  {}deep", format!("{QUOTE_BAR} ").repeat(60));
+    for (kind, person, intro) in [
+        (AgentKind::Claude, "❯ q", "● intro"),
+        (AgentKind::Codex, "› q", "• intro"),
+        (AgentKind::OpenCode, "  ┃  q", "     intro"),
+    ] {
+        let nest_doc = build(
+            kind,
+            &TerminalLines::from_raw_lines(0, [person, intro, &deep_quote]),
+            None,
+        );
+        assert_eq!(nest_doc.validate(), Ok(()));
+    }
+}
+
+fn assert_tool_and_question_limits() {
+    // 5. MAX_TOOL_CALLS_PER_RUN + MAX_TOOL_PREVIEW_LINES
+    let mut tool_blocks = Vec::new();
+    for i in 0..(DocumentLimits::MAX_TOOL_CALLS_PER_RUN + 30) {
+        tool_blocks.push(RawBlock {
+            id: (i * 2) as u64,
+            content: RawBlockContent::Tool {
+                name: "Read".to_owned(),
+                argument: format!("file_{i}.rs"),
+                preview: format!("file_{i}.rs"),
+            },
+        });
+        tool_blocks.push(RawBlock {
+            id: (i * 2 + 1) as u64,
+            content: RawBlockContent::Result {
+                plain_lines: (0..(DocumentLimits::MAX_TOOL_PREVIEW_LINES + 20))
+                    .map(|l| format!("line {l}"))
+                    .collect(),
+                raw_lines: Vec::new(),
+            },
+        });
+    }
+    let tool_doc = build_from_raw(
+        &RawDocument {
+            has_conversation_form: true,
+            blocks: tool_blocks,
+            status: None,
+        },
+        None,
+    );
+    assert_eq!(tool_doc.validate(), Ok(()));
+    if let BlockBody::ToolRun(calls) = &tool_doc.blocks[0].body {
+        assert_eq!(calls.len(), DocumentLimits::MAX_TOOL_CALLS_PER_RUN);
+        assert_eq!(calls[0].preview.len(), DocumentLimits::MAX_TOOL_PREVIEW_LINES);
+    } else {
+        panic!("expected tool run");
+    }
+
+    // 6. MAX_QUESTION_OPTIONS, MAX_QUESTION_TABS, MAX_QUESTION_REVIEW_ANSWERS
+    let big_question = RawDocument {
+        has_conversation_form: true,
+        blocks: vec![RawBlock {
+            id: 1,
+            content: RawBlockContent::Question(RawQuestionState::Parsed(RawQuestionForm {
+                tabs: (0..100)
+                    .map(|i| RawQuestionTab {
+                        title: format!("Tab {i}"),
+                        is_answered: true,
+                    })
+                    .collect(),
+                question: "Pick?".to_owned(),
+                options: (1..=100)
+                    .map(|i| RawQuestionOption {
+                        number: i,
+                        label: format!("Opt {i}"),
+                        description: "desc".to_owned(),
+                        is_checked: false,
+                    })
+                    .collect(),
+                other_option_number: Some(101),
+                submit_option_number: None,
+                is_multi_select: false,
+                cursor_number: 1,
+                review: Some(RawQuestionReview {
+                    tabs: Vec::new(),
+                    answers: (0..100)
+                        .map(|i| RawReviewAnswer {
+                            question: format!("Q{i}"),
+                            value: format!("A{i}"),
+                        })
+                        .collect(),
+                }),
+            })),
+        }],
+        status: None,
+    };
+    let q_doc = build_from_raw(&big_question, None);
+    assert_eq!(q_doc.validate(), Ok(()));
+    if let BlockBody::Question(q) = &q_doc.blocks[0].body {
+        assert_eq!(q.options.len(), DocumentLimits::MAX_QUESTION_OPTIONS);
+        assert_eq!(q.tabs.len(), DocumentLimits::MAX_QUESTION_TABS);
+        assert_eq!(q.review.len(), DocumentLimits::MAX_QUESTION_REVIEW_ANSWERS);
+        assert!(q.allow_free_text);
+    } else {
+        panic!("expected question block");
+    }
+}
+
+fn assert_inline_code_and_table_limits() {
+    // 7. MAX_INLINES_PER_SPAN through every reader family + MAX_CODE_TOKENS + MAX_TABLE_COLUMNS + MAX_TABLE_ROWS
+    let many_codes = "`a` ".repeat(2_000);
+    for (kind, person, agent_line) in [
+        (AgentKind::Claude, "❯ q", format!("● {many_codes}")),
+        (AgentKind::Codex, "› q", format!("• {many_codes}")),
+        (AgentKind::OpenCode, "  ┃  q", format!("     {many_codes}")),
+    ] {
+        let many_inlines_doc = build(
+            kind,
+            &TerminalLines::from_raw_lines(0, &[person.to_owned(), agent_line]),
+            None,
+        );
+        assert_eq!(many_inlines_doc.validate(), Ok(()));
+    }
+
+    let big_code_text = format!(
+        "{CODE_MARK}```rust\n{}\n{CODE_MARK}```",
+        format!("{CODE_MARK}let x = 1 + 2 + 3;\n").repeat(8_000)
+    );
+    let code_doc = build_from_raw(
+        &RawDocument {
+            has_conversation_form: true,
+            blocks: vec![RawBlock {
+                id: 1,
+                content: RawBlockContent::Agent {
+                    is_monospace: false,
+                    paragraphs: vec![RawParagraph::plain(big_code_text)],
+                },
+            }],
+            status: None,
+        },
+        None,
+    );
+    assert_eq!(code_doc.validate(), Ok(()));
+
+    let mut wide_table = String::from("|");
+    for c in 0..100 {
+        let _ = write!(wide_table, " h{c} |");
+    }
+    wide_table.push_str("\n|");
+    for c in 0..100 {
+        let _ = write!(wide_table, " v{c} |");
+    }
+    let wide_table_doc = build_from_raw(
+        &RawDocument {
+            has_conversation_form: true,
+            blocks: vec![RawBlock {
+                id: 1,
+                content: RawBlockContent::Agent {
+                    is_monospace: false,
+                    paragraphs: vec![RawParagraph::plain(wide_table)],
+                },
+            }],
+            status: None,
+        },
+        None,
+    );
+    assert_eq!(wide_table_doc.validate(), Ok(()));
+    if let BlockBody::Agent(nodes) = &wide_table_doc.blocks[0].body
+        && let Some(Node::Table { head, rows }) = nodes.first()
+    {
+        assert_eq!(head.len(), DocumentLimits::MAX_TABLE_COLUMNS);
+        assert_eq!(rows.len(), 1);
+    } else {
+        panic!("expected bounded wide table node");
+    }
+
+    let mut tall_table = String::from("| k | v |");
+    for r in 0..1_200 {
+        let _ = write!(tall_table, "\n| {r} | x |");
+    }
+    let tall_table_doc = build_from_raw(
+        &RawDocument {
+            has_conversation_form: true,
+            blocks: vec![RawBlock {
+                id: 1,
+                content: RawBlockContent::Agent {
+                    is_monospace: false,
+                    paragraphs: vec![RawParagraph::plain(tall_table)],
+                },
+            }],
+            status: None,
+        },
+        None,
+    );
+    assert_eq!(tall_table_doc.validate(), Ok(()));
+    if let BlockBody::Agent(nodes) = &tall_table_doc.blocks[0].body
+        && let Some(Node::Table { head, rows }) = nodes.first()
+    {
+        assert_eq!(head.len(), 2);
+        assert_eq!(rows.len(), DocumentLimits::MAX_TABLE_ROWS);
+    } else {
+        panic!("expected bounded tall table node");
+    }
+}
+
+fn run_2000_line_document_timing(label: &str, kind: AgentKind, fixture: &str) {
+    let sample = load_terminal_lines(fixture, 0, None);
+    let mut repeated = Vec::with_capacity(ReaderLimits::MAX_PARSED_LINES);
+    while repeated.len() < ReaderLimits::MAX_PARSED_LINES {
+        for line in &sample.lines {
+            if repeated.len() == ReaderLimits::MAX_PARSED_LINES {
+                break;
+            }
+            repeated.push(line.clone());
+        }
+    }
+    let input = TerminalLines {
+        base_line: 0,
+        lines: repeated,
+    };
+
+    // Warm up once before measuring.
+    let warmup = build(kind, &input, None);
+    assert!(warmup.has_conversation_form, "{label}: warmup conversation form");
+    assert_eq!(warmup.validate(), Ok(()), "{label}: warmup validate");
+
+    let start_total = Instant::now();
+    let raw = read(kind, &input);
+    let reader_elapsed = start_total.elapsed();
+    let start_doc = Instant::now();
+    let doc = build_from_raw(&raw, None);
+    let doc_elapsed = start_doc.elapsed();
+    let total_elapsed = start_total.elapsed();
+
+    assert!(doc.has_conversation_form, "{label}: conversation form");
+    assert_eq!(doc.validate(), Ok(()), "{label}: validate");
+    eprintln!(
+        "document 2000-line {label} build: total={:.2} ms (reader={:.2} ms, markdown+tokens={:.2} ms, blocks={})",
+        total_elapsed.as_secs_f64() * 1000.0,
+        reader_elapsed.as_secs_f64() * 1000.0,
+        doc_elapsed.as_secs_f64() * 1000.0,
+        doc.blocks.len()
+    );
+
+    if cfg!(debug_assertions) {
+        assert!(
+            total_elapsed.as_millis() < 60,
+            "2000-line {label} build took {total_elapsed:?}, exceeding 60 ms test-profile budget"
+        );
+    } else {
+        assert!(
+            total_elapsed.as_millis() < 8,
+            "2000-line {label} build took {total_elapsed:?}, exceeding 8 ms release budget"
+        );
+    }
+}
+
+#[test]
+fn document_2000_line_family_builds_meet_timing_budget() {
+    run_2000_line_document_timing("claude", AgentKind::Claude, "c1-conversation.txt");
+    run_2000_line_document_timing("line-format (codex)", AgentKind::Codex, "c18-codex.txt");
+    run_2000_line_document_timing("boxed (opencode)", AgentKind::OpenCode, "c18-opencode.txt");
+    run_2000_line_document_timing("boxed (pi)", AgentKind::Pi, "c18-pi-tool-dark.txt");
+}
+
+fn adversarial_plain_line() -> impl Strategy<Value = String> {
+    let prefix = prop_oneof![
+        Just(""),
+        Just("# "),
+        Just("## "),
+        Just("> "),
+        Just("```rust"),
+        Just("~~~"),
+        Just("---"),
+        Just("    "),
+        Just("<div>"),
+        Just("![alt](asset:pic-1)"),
+        Just("[link](https://example.com)"),
+    ];
+    let body = prop::collection::vec(
+        prop_oneof![
+            Just("*".to_owned()),
+            Just("_".to_owned()),
+            Just("|".to_owned()),
+            Just("`".to_owned()),
+            Just("#".to_owned()),
+            Just("<".to_owned()),
+            Just(">".to_owned()),
+            Just("[".to_owned()),
+            Just("]".to_owned()),
+            Just("(".to_owned()),
+            Just(")".to_owned()),
+            Just("!".to_owned()),
+            Just("~".to_owned()),
+            Just("\\".to_owned()),
+            Just(" ".to_owned()),
+            Just("tide-pool".to_owned()),
+            Just("æøå".to_owned()),
+        ],
+        0..10,
+    );
+    (prefix, body).prop_map(|(p, parts)| {
+        let mut s = String::from(p);
+        for part in parts {
+            s.push_str(&part);
+        }
+        s
+    })
+}
+
+fn random_raw_block() -> impl Strategy<Value = RawBlock> {
+    (
+        any::<u64>(),
+        prop_oneof![
+            prop::collection::vec(adversarial_plain_line(), 1..4).prop_map(|lines| RawBlockContent::Person {
+                paragraphs: lines.into_iter().map(RawParagraph::plain).collect(),
+            }),
+            (any::<bool>(), prop::collection::vec(adversarial_plain_line(), 1..4)).prop_map(|(is_monospace, lines)| {
+                RawBlockContent::Agent {
+                    is_monospace,
+                    paragraphs: lines.into_iter().map(RawParagraph::plain).collect(),
+                }
+            }),
+            (any::<String>(), any::<String>()).prop_map(|(name, argument)| RawBlockContent::Tool {
+                preview: argument.clone(),
+                name,
+                argument,
+            }),
+            prop::collection::vec(any::<String>(), 0..4).prop_map(|plain_lines| RawBlockContent::Result {
+                raw_lines: plain_lines.clone(),
+                plain_lines,
+            }),
+            prop::collection::vec(any::<String>(), 0..4)
+                .prop_map(|raw_lines| RawBlockContent::Question(RawQuestionState::Fallback { raw_lines })),
+        ],
+    )
+        .prop_map(|(id, content)| RawBlock { id, content })
+}
+
+proptest! {
+    #[test]
+    fn person_blocks_preserve_plain_text_without_markdown_injection(
+        paragraphs in prop::collection::vec(prop::collection::vec(adversarial_plain_line(), 1..4), 1..4)
+    ) {
+        let raw_paras: Vec<RawParagraph> = paragraphs
+            .iter()
+            .map(|lines| RawParagraph::plain(lines.join("\n")))
+            .collect();
+        let raw = RawDocument {
+            has_conversation_form: true,
+            blocks: vec![RawBlock {
+                id: 10,
+                content: RawBlockContent::Person { paragraphs: raw_paras },
+            }],
+            status: None,
+        };
+        let doc = build_from_raw(&raw, None);
+        prop_assert_eq!(doc.validate(), Ok(()));
+
+        let expected: Vec<String> = paragraphs
+            .iter()
+            .map(|lines| markdown::normalize_plain_text(&lines.join("\n")))
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        if expected.is_empty() {
+            prop_assert!(doc.blocks.is_empty());
+        } else {
+            prop_assert_eq!(doc.blocks.len(), 1);
+            let BlockBody::Person(nodes) = &doc.blocks[0].body else {
+                prop_assert!(false, "expected Person block");
+                unreachable!();
+            };
+            prop_assert_eq!(nodes.len(), expected.len());
+            for (node, exp) in nodes.iter().zip(expected.iter()) {
+                let Node::Paragraph(inlines) = node else {
+                    prop_assert!(false, "expected Paragraph node, got {:?}", node);
+                    unreachable!();
+                };
+                let mut joined = String::new();
+                for inline in inlines {
+                    prop_assert_eq!(inline.style, InlineStyle::NONE);
+                    prop_assert_eq!(&inline.link, &None);
+                    joined.push_str(&inline.text);
+                }
+                prop_assert_eq!(joined, exp.as_str());
+            }
+        }
+    }
+
+    #[test]
+    fn unmarked_agent_prose_never_injects_block_structure_or_links(
+        lines in prop::collection::vec(
+            adversarial_plain_line().prop_filter("unmarked line", |l| {
+                let t = l.trim_start();
+                !t.starts_with('|')
+                    && !t.starts_with(CODE_MARK)
+                    && !t.starts_with(QUOTE_BAR)
+                    && !t.starts_with("- ")
+                    && !t.starts_with("• ")
+                    && !t.starts_with("◦ ")
+            }),
+            1..5
+        )
+    ) {
+        let text = lines.join("\n");
+        let raw = RawDocument {
+            has_conversation_form: true,
+            blocks: vec![RawBlock {
+                id: 20,
+                content: RawBlockContent::Agent {
+                    is_monospace: false,
+                    paragraphs: vec![RawParagraph::plain(text)],
+                },
+            }],
+            status: None,
+        };
+        let doc = build_from_raw(&raw, None);
+        prop_assert_eq!(doc.validate(), Ok(()));
+        for block in &doc.blocks {
+            if let BlockBody::Agent(nodes) = &block.body {
+                for node in nodes {
+                    match node {
+                        Node::Paragraph(inlines) => {
+                            for inline in inlines {
+                                prop_assert_eq!(&inline.link, &None);
+                            }
+                        }
+                        other => prop_assert!(false, "unmarked prose injected structure: {:?}", other),
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn random_raw_documents_never_panic_and_always_validate(
+        has_form in any::<bool>(),
+        blocks in prop::collection::vec(random_raw_block(), 0..8),
+        status_text in proptest::option::of(any::<String>()),
+    ) {
+        let raw = RawDocument {
+            has_conversation_form: has_form,
+            blocks,
+            status: status_text.map(|text| RawStatus {
+                symbol: "✻".to_owned(),
+                text,
+            }),
+        };
+        let doc = build_from_raw(&raw, None);
+        prop_assert_eq!(doc.validate(), Ok(()));
+    }
+
+    #[test]
+    fn random_terminal_lines_validate_across_all_reader_families(
+        lines in prop::collection::vec(adversarial_plain_line(), 1..12),
+    ) {
+        for (kind, person_prefix, agent_prefix) in [
+            (AgentKind::Claude, "❯ ", "● "),
+            (AgentKind::Codex, "› ", "• "),
+            (AgentKind::OpenCode, "  ┃  ", "     "),
+        ] {
+            let mut framed = Vec::with_capacity(lines.len() + 2);
+            framed.push(format!("{person_prefix}{}", lines[0]));
+            for line in &lines[1..] {
+                framed.push(format!("{agent_prefix}{line}"));
+            }
+            let input = TerminalLines::from_raw_lines(0, &framed);
+            let doc = build(kind, &input, None);
+            prop_assert_eq!(doc.validate(), Ok(()));
+            for block in &doc.blocks {
+                if let BlockBody::Person(nodes) = &block.body {
+                    for node in nodes {
+                        let Node::Paragraph(inlines) = node else {
+                            prop_assert!(false, "person block injected non-paragraph node: {:?}", node);
+                            unreachable!();
+                        };
+                        for inline in inlines {
+                            prop_assert_eq!(inline.style, InlineStyle::NONE);
+                            prop_assert_eq!(&inline.link, &None);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

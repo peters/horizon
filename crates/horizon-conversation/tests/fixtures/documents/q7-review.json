@@ -1,0 +1,66 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Call AskUserQuestion exactly once with two questions. Q1: question \"Which color?\", header \"Color\", multiSelect false, options \"Red\" (description \"Warm\"), \"Blue\" (description \"Cold\"). Q2: question \"Which sizes?\", header \"Size\", multiSelect true, options \"Small\" (description \"S\"), \"Large\" (description \"L\"). Then reply with only the answers.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 30,
+      "body": {
+        "Question": {
+          "title": "Review your answers",
+          "prompt": null,
+          "options": [
+            {
+              "label": "Submit answers",
+              "description": "Which color? → Blue Which sizes? → Medium",
+              "selected": true
+            },
+            {
+              "label": "Cancel",
+              "description": null,
+              "selected": false
+            }
+          ],
+          "multi_select": false,
+          "tabs": [
+            {
+              "title": "Color",
+              "answered": true
+            },
+            {
+              "title": "Size",
+              "answered": true
+            }
+          ],
+          "review": [
+            {
+              "question": "Which color?",
+              "answer": "Blue"
+            },
+            {
+              "question": "Which sizes?",
+              "answer": "Medium"
+            }
+          ],
+          "allow_free_text": false
+        }
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

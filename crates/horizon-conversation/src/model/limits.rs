@@ -30,6 +30,10 @@ impl DocumentLimits {
     pub const MAX_TOOL_PREVIEW_LINES: usize = 64;
     /// Maximum number of selectable options inside a [`Question`].
     pub const MAX_QUESTION_OPTIONS: usize = 64;
+    /// Maximum number of tab headers inside a [`Question`].
+    pub const MAX_QUESTION_TABS: usize = 64;
+    /// Maximum number of review answers inside a [`Question`].
+    pub const MAX_QUESTION_REVIEW_ANSWERS: usize = 64;
     /// Maximum number of inline spans inside one paragraph, heading, or cell.
     pub const MAX_INLINES_PER_SPAN: usize = 1_024;
     /// Maximum number of syntax or diff tokens inside one [`Node::Code`].
@@ -72,6 +76,10 @@ pub enum DocumentError {
     TooManyPreviewLines { count: usize, max: usize },
     #[error("question has {count} options, exceeding limit of {max}")]
     TooManyQuestionOptions { count: usize, max: usize },
+    #[error("question has {count} tabs, exceeding limit of {max}")]
+    TooManyQuestionTabs { count: usize, max: usize },
+    #[error("question has {count} review answers, exceeding limit of {max}")]
+    TooManyQuestionReviewAnswers { count: usize, max: usize },
     #[error("inline sequence has {count} spans, exceeding limit of {max}")]
     TooManyInlines { count: usize, max: usize },
     #[error("code block has {count} tokens, exceeding limit of {max}")]
@@ -250,6 +258,29 @@ fn validate_question(question: &Question) -> Result<(), DocumentError> {
                 DocumentLimits::MAX_TEXT_BYTES,
             )?;
         }
+    }
+    if question.tabs.len() > DocumentLimits::MAX_QUESTION_TABS {
+        return Err(DocumentError::TooManyQuestionTabs {
+            count: question.tabs.len(),
+            max: DocumentLimits::MAX_QUESTION_TABS,
+        });
+    }
+    for tab in &question.tabs {
+        check_text_len("question.tab.title", &tab.title, DocumentLimits::MAX_TEXT_BYTES)?;
+    }
+    if question.review.len() > DocumentLimits::MAX_QUESTION_REVIEW_ANSWERS {
+        return Err(DocumentError::TooManyQuestionReviewAnswers {
+            count: question.review.len(),
+            max: DocumentLimits::MAX_QUESTION_REVIEW_ANSWERS,
+        });
+    }
+    for item in &question.review {
+        check_text_len(
+            "question.review.question",
+            &item.question,
+            DocumentLimits::MAX_TEXT_BYTES,
+        )?;
+        check_text_len("question.review.answer", &item.answer, DocumentLimits::MAX_TEXT_BYTES)?;
     }
     Ok(())
 }

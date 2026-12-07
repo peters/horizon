@@ -5,7 +5,6 @@ use crate::AgentKind;
 use crate::reader::agent_common::{
     AGENT_TOOL_VERBS, MARKER_SEARCH_WINDOW, MAX_RAIL_INDENT, TranscriptBuilder, drop_agent_tail, full_row_band_bg,
     has_bold_text, is_agent_empty_prompt, is_heavy_rail, parse_agent_status, parse_result_hook, split_verb_arg,
-    strip_heavy_border,
 };
 use crate::reader::claude::is_known_tool_name;
 use crate::reader::common::{
@@ -17,6 +16,13 @@ use crate::reader::layout::{AnswerLine, LayoutColors, collapsed_tool, mark_layou
 use crate::reader::raw::RawDocument;
 
 const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
+
+const GROK_TOOL_RAIL_PREFIX: PrefixKind<'static> = PrefixKind::Marker {
+    max_indent: MAX_RAIL_INDENT,
+    glyphs: &['┃'],
+    require_space_after_glyph: false,
+    max_padding: 3,
+};
 
 struct LineBullet {
     tool_name: Option<String>,
@@ -199,8 +205,10 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             self.builder.append_result(plain_part, &raw_line, line_no);
             return true;
         }
-        if self.kind == AgentKind::Grok && self.tool_has_rail && is_heavy_rail(plain) {
-            let cut = strip_heavy_border(plain);
+        if self.kind == AgentKind::Grok
+            && self.tool_has_rail
+            && let Some(cut) = cut_line_prefix(plain, GROK_TOOL_RAIL_PREFIX)
+        {
             let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
             self.builder.append_result(plain_part, &raw_line, line_no);
             return true;

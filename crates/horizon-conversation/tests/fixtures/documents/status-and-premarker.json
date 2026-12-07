@@ -1,0 +1,60 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Agent": [
+          {
+            "Code": {
+              "language": null,
+              "text": "earlier output line one from scrolled history\nearlier output line two from scrolled history",
+              "tokens": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Run the formatter and inspect the diff.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "crates/tide-core/src/table.rs",
+            "preview": [
+              "Read 120 lines"
+            ]
+          },
+          {
+            "name": "Bash",
+            "argument": "git diff --stat -- crates/tide-core/src/table.rs crates/tide-core/src/zone.rs",
+            "preview": [
+              "2 files changed, 140 insertions(+)"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": {
+    "text": "Thinking…"
+  },
+  "revision": 1
+}

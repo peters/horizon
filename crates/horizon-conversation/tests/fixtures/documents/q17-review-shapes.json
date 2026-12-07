@@ -1,0 +1,42 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Question": {
+          "title": "Review your answers",
+          "prompt": null,
+          "options": [
+            {
+              "label": "Submit answers",
+              "description": "Which shapes? → Circle",
+              "selected": true
+            },
+            {
+              "label": "Cancel",
+              "description": null,
+              "selected": false
+            }
+          ],
+          "multi_select": false,
+          "tabs": [
+            {
+              "title": "Shapes",
+              "answered": true
+            }
+          ],
+          "review": [
+            {
+              "question": "Which shapes?",
+              "answer": "Circle"
+            }
+          ],
+          "allow_free_text": false
+        }
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

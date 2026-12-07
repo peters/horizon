@@ -1,0 +1,116 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 5,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only a markdown table with columns Worktree and Why, three rows, each Why cell about 15 words, about made-up folders.\nThen run the shell command: sleep 6; echo done",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "body": {
+        "Agent": [
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Worktree",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Why",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "wt-auth-refactor",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Isolates the login flow rewrite so main stays stable while sessions get reworked.",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "wt-hotfix-billing",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Lets an urgent invoice rounding fix ship without pulling in unfinished feature work.",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "wt-experiment-cache",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "A safe place to try a new caching layer and drop it if benchmarks disappoint.",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 24,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Bash",
+            "argument": "sleep 6; echo done",
+            "preview": [
+              " Running…"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": {
+    "text": "Unraveling… (7s · ↓ 275 tokens)"
+  },
+  "revision": 1
+}

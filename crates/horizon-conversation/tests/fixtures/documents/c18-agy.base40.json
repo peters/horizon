@@ -1,0 +1,116 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 40,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "/plan Text only, no planning or tools. Please answer in Markdown using a quote for exactly Handle with care. followed by the normal paragraph Sample inspection complete.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 44,
+      "body": {
+        "Agent": [
+          {
+            "Quote": [
+              {
+                "Paragraph": [
+                  {
+                    "text": "Handle with care.",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "Sample inspection complete.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 49,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Check note.txt and update sample.txt.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 52,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Explored",
+            "argument": "1 file (note.txt)",
+            "preview": [
+              "Handle with care."
+            ]
+          },
+          {
+            "name": "Edited",
+            "argument": "1 file (sample.txt)",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 56,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Updated sample.txt with the note:",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Quote": [
+              {
+                "Paragraph": [
+                  {
+                    "text": "Keep it dry.",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

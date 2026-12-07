@@ -1,0 +1,138 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Call the AskUserQuestion tool exactly once with one question: question \"Which folders can go?\", header \"Cleanup\", multiSelect true, options: \"Old inputs\" (description \"About 20 folders\"), \"Merged worktrees\" (description \"Branches that merged\"), \"Two work folders\" (description \"14 GB each\"), \"Delete nothing\" (description \"Keep all for now\"). After the answer, reply with only the selected labels.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 26,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "←  ☒ Cleanup  ✔ Submit  →",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "Which folders can go?",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "[✔] Old inputs About 20 folders",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "[ ] Merged worktrees Branches that merged",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 34,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "3. [✔] Two work folders 14 GB each\n4. [ ] Delete nothing Keep all for now\n5. [ ] Type something Submit",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 41,
+      "body": {
+        "Agent": [
+          {
+            "List": {
+              "ordered": true,
+              "start": 6,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Chat about this",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "Enter to select · ↑/↓ to navigate · Esc to cancel",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

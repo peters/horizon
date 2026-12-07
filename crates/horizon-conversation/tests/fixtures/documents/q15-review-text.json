@@ -1,0 +1,50 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Question": {
+          "title": "Review your answers",
+          "prompt": null,
+          "options": [
+            {
+              "label": "Submit answers",
+              "description": "Which shore? → North Which color? → Amber",
+              "selected": true
+            },
+            {
+              "label": "Cancel",
+              "description": null,
+              "selected": false
+            }
+          ],
+          "multi_select": false,
+          "tabs": [
+            {
+              "title": "Shore",
+              "answered": true
+            },
+            {
+              "title": "Color",
+              "answered": true
+            }
+          ],
+          "review": [
+            {
+              "question": "Which shore?",
+              "answer": "North"
+            },
+            {
+              "question": "Which color?",
+              "answer": "Amber"
+            }
+          ],
+          "allow_free_text": false
+        }
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

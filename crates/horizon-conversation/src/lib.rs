@@ -7,6 +7,7 @@
 
 pub mod composer;
 pub mod diff;
+pub mod document;
 pub mod highlight;
 pub mod links;
 pub mod markdown;
@@ -24,5 +25,5 @@ pub use links::is_allowed_link_target;
 pub use model::{
     AgentKind, AssetRef, Block, BlockBody, BlockId, CodeToken, ConversationDocument, ConversationDocumentBuilder,
     DocumentError, DocumentLimits, Embed, EmbedKind, Inline, InlineStyle, ListItem, Node, Question, QuestionOption,
-    StatusLine, TokenClass, ToolCall,
+    QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall,
 };

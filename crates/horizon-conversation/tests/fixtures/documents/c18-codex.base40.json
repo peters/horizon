@@ -1,0 +1,84 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 44,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Describe the sample parcel and check styles.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 46,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "search.find_docs",
+            "argument": "{\"query\":\"ratatui styling\",\"limit\":3}",
+            "preview": [
+              "Found styling guidance in styles.md"
+            ]
+          },
+          {
+            "name": "Ran",
+            "argument": "cargo test -p sample-parcel",
+            "preview": [
+              "2 passed, 0 failed"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 52,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Ran into one minor formatting note while checking the parcel.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Quote": [
+              {
+                "Paragraph": [
+                  {
+                    "text": "Handle with care.\nKeep it dry.",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              },
+              {
+                "Paragraph": [
+                  {
+                    "text": "Indented quote stays in the reply.",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": {
+    "text": "Working (4s • esc to interrupt)"
+  },
+  "revision": 1
+}

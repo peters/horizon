@@ -1,0 +1,64 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Check the parser stability and run the test suite.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Bash",
+            "argument": "scripts/checks.sh logic",
+            "preview": [
+              "0022 C1..C13 pass"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "All checks pass and the running tool stays in place while its marker blinks. No block above moves when a redraw clears the marker cell.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "Next I will verify the simulator frames.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": {
+    "text": "Working… (5s)"
+  },
+  "revision": 1
+}

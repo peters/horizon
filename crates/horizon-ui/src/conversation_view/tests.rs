@@ -230,6 +230,9 @@ fn full_showcase_document() -> ConversationDocument {
                     },
                 ],
                 multi_select: false,
+                tabs: Vec::new(),
+                review: Vec::new(),
+                allow_free_text: false,
             }),
         })
         .expect("question block");
@@ -631,6 +634,9 @@ fn framed_block_samples() -> Vec<(&'static str, Block)> {
                         selected: true,
                     }],
                     multi_select: false,
+                    tabs: Vec::new(),
+                    review: Vec::new(),
+                    allow_free_text: false,
                 }),
             },
         ),

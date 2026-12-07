@@ -1,0 +1,161 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Please reply about a fictional tide pool. Do not use tools. Write a sentence with **North cove** in bold, *low tide* in italics, and `reef_map` in inline code. Then write two bullet items and two numbered steps, each with a bold lead word and some prose. Do not put the answer inside a code fence.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "At ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "North cove",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": ", the ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "low tide",
+                "style": 2,
+                "link": null
+              },
+              {
+                "text": " reveals a hidden basin best explored with the ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "reef_map",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ".",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Anemones",
+                          "style": 1,
+                          "link": null
+                        },
+                        {
+                          "text": " cluster in the shaded crevices, swaying gently with the current.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Hermit crabs",
+                          "style": 1,
+                          "link": null
+                        },
+                        {
+                          "text": " trade shells along the sandy channel between the rocks.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Observe",
+                          "style": 1,
+                          "link": null
+                        },
+                        {
+                          "text": " the pool from its edge before stepping onto the wet stones.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Record",
+                          "style": 1,
+                          "link": null
+                        },
+                        {
+                          "text": " any unusual colors or movements in a small field notebook.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

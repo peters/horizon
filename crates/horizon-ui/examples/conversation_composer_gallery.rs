@@ -109,6 +109,9 @@ impl GalleryApp {
                 },
             ],
             multi_select: false,
+            tabs: Vec::new(),
+            review: Vec::new(),
+            allow_free_text: false,
         };
 
         Self {
