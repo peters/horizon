@@ -366,6 +366,42 @@ mod tests {
     }
 
     #[test]
+    fn sync_mirror_click_finds_a_path_that_continues_after_a_full_row() {
+        let (tm, h) = Terminal::spawn_synced_mirror(4, 20, 50);
+        let (mut st, mut lb) = (PanelMirrorState::new("n", "p"), LineLogBatch::default());
+        (lb.node_id, lb.panel_id, lb.epoch, lb.lines) = ("n".into(), "p".into(), 1, vec!["s0".into()]);
+        let _ = st.apply_line_log_batch(&lb);
+        let mut sc = ScreenSnapshot::default();
+        (sc.node_id, sc.panel_id, sc.epoch, sc.tail_line_no) = ("n".into(), "p".into(), 1, 1);
+        (sc.screen_rev, sc.rows, sc.cols) = (1, 4, 20);
+        sc.lines = [
+            "/home/user/pictures/",
+            "synthetic-chart.png",
+            "https://example.com/",
+            "~/a.png",
+        ]
+        .map(String::from)
+        .to_vec();
+        let _ = st.apply_screen_snapshot(&sc);
+        assert!(h.apply_mirror_state(&st));
+
+        // The home terminal wrapped the path, and the mirror got two rows without a wrap mark.
+        for (row, col) in [(0, 3), (1, 5)] {
+            assert_eq!(
+                tm.clickable_at_point(row, col).as_deref(),
+                Some("/home/user/pictures/synthetic-chart.png"),
+                "row {row}"
+            );
+        }
+        // A URL stays a URL, and a path below a full URL row stays a path of its own.
+        assert!(
+            tm.clickable_at_point(2, 3)
+                .is_some_and(|url| url.starts_with("https://example.com/"))
+        );
+        assert_eq!(tm.clickable_at_point(3, 2).as_deref(), Some("~/a.png"));
+    }
+
+    #[test]
     fn rapid_carriage_return_ticker_updates_leave_no_stray_characters_at_cursor() {
         let (src, _src_h) = Terminal::spawn_synced_mirror(10, 48, 256);
         let src_handle = src.sync_handle();

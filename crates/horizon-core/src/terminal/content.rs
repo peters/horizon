@@ -254,12 +254,22 @@ impl Terminal {
     /// Return a clickable target at the given viewport-relative row and
     /// column. OSC 8 hyperlinks take priority over in-band URL or path text.
     /// URL text may continue across rows a program hard-wrapped; paths follow
-    /// only the terminal's own soft wraps.
+    /// only the terminal's own soft wraps. A mirror does not record the soft
+    /// wraps of its source, so there a path also continues after a row that
+    /// has text in its last column.
     #[must_use]
     pub fn clickable_at_point(&self, row: usize, col: usize) -> Option<String> {
+        use horizon_terminal::Target;
         let term = self.term.lock();
         let point = grid_point(&term, usize::from(self.cols), row, col)?;
-        horizon_terminal::target_at(&*term, point).map(horizon_terminal::Target::into_text)
+        let target = horizon_terminal::target_at(&*term, point);
+        if self.is_synced_mirror()
+            && !matches!(target, Some(Target::Hyperlink(_) | Target::Url(_)))
+            && let Some(path) = horizon_terminal::path_at_joining_full_rows(&*term, point)
+        {
+            return Some(path);
+        }
+        target.map(Target::into_text)
     }
 
     /// Return the OSC 8 hyperlink URI at the given viewport-relative cell.
