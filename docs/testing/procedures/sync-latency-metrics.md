@@ -16,7 +16,7 @@ This procedure checks that an away device measures typing echo, hub delivery tim
 
 ## 2. Applicability
 
-- Candidate: builds that change `crates/horizon-core/src/sync/latency.rs`, `crates/horizon-core/src/sync/latency/input.rs`, `crates/horizon-core/src/sync/output_coalesce.rs`, `crates/horizon-core/src/sync/publisher.rs`, `crates/horizon-core/src/sync/publisher/session.rs`, `crates/horizon-core/src/sync/subscriber.rs`, `crates/horizon-core/src/sync/subscriber/connection.rs`, `crates/horizon-core/src/sync/ws_poll.rs`, `crates/horizon-core/src/terminal/wake.rs`, or `crates/horizon-ui/src/app/sync/ui/latency.rs`.
+- Candidate: builds that change `crates/horizon-core/src/sync/latency.rs`, `crates/horizon-core/src/sync/latency/input.rs`, `crates/horizon-core/src/sync/output_coalesce.rs`, `crates/horizon-core/src/sync/publisher.rs`, `crates/horizon-core/src/sync/publisher/session.rs`, `crates/horizon-core/src/sync/subscriber.rs`, `crates/horizon-core/src/sync/subscriber/connection.rs`, `crates/horizon-core/src/sync/subscriber/dead_link.rs`, `crates/horizon-core/src/sync/ws_poll.rs`, `crates/horizon-core/src/terminal/wake.rs`, or `crates/horizon-ui/src/app/sync/ui/latency.rs`.
 - Platforms: Linux and macOS.
 - This procedure does not test: network impairment qualification across packet loss or blackouts (`docs/testing/procedures/sync-v2-qualification.md`).
 
@@ -123,10 +123,20 @@ This procedure checks that an away device measures typing echo, hub delivery tim
 
    Result: Both tests pass. On the fixed 75 ms one-way link (150 ms round trip), `horizon_overhead_above_150ms_rtt` `p50_ms` is below `20.0`, and `IDLE_WAKEUPS` for `horizon-sync-sub` and `horizon-sync-pub` are at or below `2.0` per second. On the `long-haul` profile (150 ms +- 20 ms each way, 0.5% loss), `LONG_HAUL typing_echo_p50_ms` and `typing_echo_p95_ms` print with `count=20`.
 
+### 6.8 LAT-08: Dead-link probe and fast reconnect during typed input
+
+1. Run the dead-link probe unit and blackhole integration tests.
+
+   ```bash
+   cargo nextest run -p horizon-core -- dead_link sync_dead_link_probe
+   ```
+
+   Result: All dead-link unit tests and `sync_dead_link_probe_reconnects_on_blackhole_without_losing_or_repeating_input` pass. Under a silent blackhole with default 10-second `Ping` and 25-second silence timers, the away device ends the dead session in at most 13 seconds with reason `"no answer from the hub"`, records the outage in hub latency history, reconnects automatically, and delivers every typed line to the home PTY once and in order.
+
 ## 7. Pass criteria
 
-- Tasks `LAT-01` through `LAT-07` pass with zero errors and zero visual regressions.
-- Requirements `SYNC-107`, `SYNC-108`, and `SYNC-109` pass.
+- Tasks `LAT-01` through `LAT-08` pass with zero errors and zero visual regressions.
+- Requirements `SYNC-107`, `SYNC-108`, `SYNC-109`, and `SYNC-113` pass.
 - Blocking and strict Clippy tiers and `./scripts/check-maintainability.sh` pass.
 
 ## 8. Cleanup

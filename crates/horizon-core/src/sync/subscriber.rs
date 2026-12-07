@@ -1,5 +1,10 @@
 mod connection;
+mod dead_link;
 mod panel_files;
+
+pub use self::dead_link::{
+    DEAD_LINK_PROBE_RTT_MULTIPLIER, DEAD_LINK_REASON_MESSAGE, DeadLinkReason, MAX_ACK_PROBE_AFTER, MIN_ACK_PROBE_AFTER,
+};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::TcpStream;
@@ -573,6 +578,7 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
             Ok((mut ws, welcome)) => {
                 let connected_at = Instant::now();
                 let _ = flush_staged(&mut cache, shared, false);
+                let mut session_end = connection::SessionEnd::Closed;
                 match cache.apply_welcome(&welcome) {
                     Ok(changed) => {
                         let caps = &welcome.capabilities;
@@ -618,7 +624,7 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                             for h in hs.into_iter().flatten() {
                                 let _ = h.apply_mirror_state(&empty);
                             }
-                            connection::run(&mut ws, &mut cache, shared, &cfg, reconcile);
+                            session_end = connection::run(&mut ws, &mut cache, shared, &cfg, reconcile);
                         }
                     }
                     Err(err) => {
@@ -635,6 +641,13 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                     m.input_latency.disconnected(Instant::now());
                     (m.core.0, m.hub_device_frames) = (false, false);
                     m.panel_files.disconnected();
+                }
+                if matches!(session_end, connection::SessionEnd::DeadLink(_)) {
+                    let _ = ws.get_ref().shutdown(std::net::Shutdown::Both);
+                    delay = cfg.reconnect_min;
+                    let dl = Instant::now() + cfg.reconnect_min;
+                    wait_reconnect(&mut cache, shared, &cfg, &mut delay, Some(dl));
+                    continue;
                 }
                 let _ = ws.close(None);
                 if !shared.2.load(Ordering::Acquire) && connected_at.elapsed() >= cfg.reconnect_min {
@@ -753,11 +766,16 @@ fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> (bool, bool) {
             return (false, false);
         };
         let _ = sync_view(ctx.1, ctx.2);
+        let send_now = Instant::now();
+        let unacked_seqs: HashSet<u64> = replay.iter().map(|i| i.input_seq).collect();
+        ctx.3.dead_link.retain_unacked(|seq| unacked_seqs.contains(&seq));
         for inp in replay {
             if ctx.3.sent_inputs.insert(inp.input_seq) {
+                let input_seq = inp.input_seq;
                 if send_payload(ctx.0, EnvelopePayload::ClientInput(inp)).is_err() {
                     return (false, false);
                 }
+                ctx.3.dead_link.record_input_sent(input_seq, send_now);
                 sent = true;
             }
         }

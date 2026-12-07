@@ -27,6 +27,7 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/panel_upload_client.rs`,
 `crates/horizon-core/src/sync/subscriber.rs`,
 `crates/horizon-core/src/sync/subscriber/connection.rs`,
+`crates/horizon-core/src/sync/subscriber/dead_link.rs`,
 `crates/horizon-core/src/sync/subscriber/panel_files.rs`, and
 `crates/horizon-core/src/sync/ws_poll.rs`),
 `crates/horizon-core/src/terminal/mirror.rs`, and the Sync v2 UI
@@ -91,6 +92,21 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   bounds. `update_panel` applies received terminal deltas to attached in-memory
   `SyncMirrorHandle`s before it writes `SyncSubscriberCache` so cache disk I/O
   does not delay typing echo.
+- **Dead-link probing reads only local monotonic timers and hub RTT samples, and bounds probe rate (`SYNC-113`).**
+  `DeadLinkProbe` (`crates/horizon-core/src/sync/subscriber/dead_link.rs`) reads
+  only local monotonic send times of unacknowledged outbound `ClientInput`
+  frames (bounded by `MAX_PENDING_INPUTS_PER_DEVICE`), the local hub RTT p95
+  from `HubLatencyHistory`, and the local monotonic time of the last inbound
+  frame. It never trusts peer clocks and adds no protocol field. It sends a
+  probe `Ping` only when unacknowledged input is at least `ack_probe_after`
+  (`clamp(3 x hub RTT p95, 1.5 s, 6 s)`, or `6 s` with no samples) old and no
+  `Ping` is in flight. Any inbound frame clears an active probe, and a
+  per-connection cooldown (`last_probe_sent_at`) guarantees that a hub cannot make the
+  away device send more than one probe `Ping` per `ack_probe_after` even if the
+  hub sends other frames without `InputAck`. An unanswered probe ends only the
+  current session with `SyncConnectionFailure::Unreachable` and reason
+  `"no answer from the hub"`, records the outage in `HubLatencyHistory`, and
+  reconnects with `reconnect_min`.
 - **Configuration, credential handling, and transport bounds run before traffic.**
   `SyncSubscriberConfig::validate` checks the `ws://` hub URL, refuses
   `DeviceRole::Unspecified`, empty `cache_path`, invalid `device_id`

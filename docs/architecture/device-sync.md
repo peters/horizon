@@ -121,6 +121,19 @@ exports the first change after a quiet period of at least `poll_interval` immedi
 while batching further output within `poll_interval` under the existing upper rate bound. On the away device,
 `update_panel` applies each received terminal delta to attached mirror handles before it writes the SQLite cache.
 
+To notice a silent dead link while the person types (`SYNC-113`), `horizon-sync-sub` runs a per-session
+`DeadLinkProbe` (`crates/horizon-core/src/sync/subscriber/dead_link.rs`) on its local monotonic clock.
+When the oldest unacknowledged outbound input is at least `ack_probe_after = clamp(3 x hub RTT p95, 1.5 s, 6 s)`
+old (6 s when no hub RTT samples exist) and no `Ping` is in flight, the subscriber sends one existing `Ping`
+frame at once. If no frame arrives from the hub within `dead_after = ack_probe_after` after that probe,
+the subscriber ends the session with the typed reason `"no answer from the hub"`, records the outage in
+`HubLatencyHistory`, closes the dead socket, and reconnects with `reconnect_min`. Any inbound frame clears
+the active probe, and the subscriber sends at most one probe `Ping` per `ack_probe_after`. Without
+unacknowledged input, the 10-second `Ping` and 25-second silence rules stay unchanged and no extra pings
+go out. The poll timeout (`next_sub_poll_timeout`) includes the probe deadlines so the loop wakes on time
+without polling. On reconnect, the outbox replays unacknowledged inputs and the hub deduplicates by
+sequence number so every keystroke reaches the home PTY once and in order.
+
 This choice avoids raw PTY desynchronization after reconnects and blocks unsafe
 escape passthrough (such as clipboard writes or terminal queries), while
 preserving SGR attributes (bold, dim, italic, underline, inverse, strikeout),
