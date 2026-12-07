@@ -127,7 +127,10 @@ pub(super) fn show_workspace_context_menu(
     catalog: &RemoteHostCatalog,
     interaction: &mut WorkspaceInteraction,
 ) {
-    let shown = egui::Popup::context_menu(response)
+    let popup = egui::Popup::context_menu(response);
+    let popup_layer = egui::LayerId::new(egui::Order::Tooltip, popup.get_id());
+    let shown = popup
+        .kind(egui::PopupKind::Tooltip)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             let _timing = crate::desktop_profile::menu("workspace");
@@ -185,6 +188,10 @@ pub(super) fn show_workspace_context_menu(
             }
 
             ui.separator();
+            if super::close_empty_workspace_menu_item(ui, workspace.capabilities.can_remove_empty) {
+                interaction.action = Some(WorkspaceAction::CloseEmpty);
+                ui.close();
+            }
             if workspace.can_close_on_home
                 && ui
                     .add(
@@ -215,6 +222,10 @@ pub(super) fn show_workspace_context_menu(
             }
         });
     interaction.context_menu_open = shown.is_some();
+    if interaction.context_menu_open {
+        // The canvas header is itself a tooltip layer and can overlap the menu.
+        response.ctx.set_sublayer(response.layer_id, popup_layer);
+    }
 }
 
 pub(super) fn workspace_layout_toolbar_rect(label_rect: Rect) -> Rect {
@@ -389,6 +400,66 @@ mod tests {
         action
     }
 
+    #[test]
+    fn canvas_menu_closes_only_an_eligible_empty_workspace() {
+        use crate::app::test_support::{drawn_texts, raw_input};
+        use crate::app::util::OverlayExclusion;
+        use crate::app::workspace::render::{WorkspaceRenderScope, render_workspace_visual};
+
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+        let transform = TSTransform::from_translation(Vec2::new(100.0, 50.0)) * TSTransform::from_scaling(0.8);
+        let scope = WorkspaceRenderScope {
+            catalog: &RemoteHostCatalog::default(),
+            overlay_zones: &OverlayExclusion::new(Vec::new()),
+            show_layout_toolbar: false,
+            canvas_transform: transform,
+            canvas_clip_rect: transform.inverse() * screen,
+        };
+        for eligible in [false, true] {
+            let ctx = Context::default();
+            let mut visual = test_workspace_visual(Rect::NOTHING);
+            visual.is_empty = true;
+            visual.panel_count = 0;
+            visual.capabilities.can_remove_empty = eligible;
+            let mut action = None;
+            let mut frame = |events| {
+                let mut input = raw_input([screen.width(), screen.height()], None);
+                input.events = events;
+                ctx.run_ui(input, |ui| {
+                    action = render_workspace_visual(ui.ctx(), &visual, None, &scope).action;
+                })
+                .discard_textures()
+            };
+            let click = |pos, button| {
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button,
+                        pressed: true,
+                        modifiers: Modifiers::NONE,
+                    },
+                    Event::PointerButton {
+                        pos,
+                        button,
+                        pressed: false,
+                        modifiers: Modifiers::NONE,
+                    },
+                ]
+            };
+            frame(Vec::new());
+            frame(Vec::new());
+            frame(click(
+                transform * visual.label_canvas_rect.center(),
+                PointerButton::Secondary,
+            ));
+            let items = drawn_texts(&frame(Vec::new()));
+            let close = items.iter().find(|item| item.text == "Close Empty Workspace").unwrap();
+            frame(click(close.rect.center(), PointerButton::Primary));
+            assert_eq!(matches!(action, Some(WorkspaceAction::CloseEmpty)), eligible);
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn the_cast_button_after_detach_emits_cast() {
@@ -445,6 +516,7 @@ mod tests {
                 WorkspaceAction::ClearLayout => "ClearLayout",
                 WorkspaceAction::ArrangeLayout(_) => "ArrangeLayout(non-Grid)",
                 WorkspaceAction::SetPlace(_) => "SetPlace",
+                WorkspaceAction::CloseEmpty => "CloseEmpty",
                 WorkspaceAction::CloseAllPanels => "CloseAllPanels",
                 WorkspaceAction::CloseOnHome => "CloseOnHome",
                 WorkspaceAction::Detach => "Detach",

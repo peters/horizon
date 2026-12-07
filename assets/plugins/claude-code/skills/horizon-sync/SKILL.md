@@ -180,6 +180,11 @@ select **Create workspace**. Leave the field empty to use the default folder.
 If the home cannot use the path, Horizon shows the reason and uses the default
 folder. Add a **Shell** panel to the workspace to work in that folder.
 
+On the home board, **Ctrl+Shift+A** arranges the panels in each attached
+workspace and puts the workspace frames in one row with an even gap. This
+requires **Full access**. The home publishes the positions to its devices.
+The shortcut on the local board arranges the local workspaces.
+
 ## Manage a running home
 
 Run these commands on the home machine (or over SSH to a headless home):
@@ -226,6 +231,11 @@ Notes:
   being home**.
 - The home sets the initial terminal size from its panel layout. Use **Fit to
   this device** to change the source terminal size for a mirror panel.
+- On the **Local** board, click **×** on an empty workspace row or choose
+  **Close Empty Workspace** from its row or canvas header menu. The board
+  keeps one local workspace. On a home board, a **Full access** device can
+  use **Close Workspace on Home**. That action also closes the panels in
+  the workspace on the home.
 - On a **Full access** device, any close of a mirror panel (title bar `×`,
   sidebar close, **Close on home**, **Close all panels** of a mirror
   workspace) closes the panel on the home for every device. While the home is

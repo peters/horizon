@@ -17,6 +17,42 @@ fn panel_visual_rect(position: [f32; 2], size: [f32; 2]) -> [f32; 4] {
     ]
 }
 
+pub(super) fn panel_bounds(
+    origin: [f32; 2],
+    panels: impl Iterator<Item = crate::PanelLayout>,
+) -> Option<([f32; 2], [f32; 2])> {
+    // Anchor the frame at the workspace when panels are dragged away from it.
+    let mut min = [origin[0] + WS_INNER_PAD, origin[1] + WS_INNER_PAD];
+    let mut max = [f32::MIN; 2];
+    let mut any = false;
+    for panel in panels {
+        any = true;
+        let rect = panel_visual_rect(panel.position, panel.size);
+        min = [min[0].min(rect[0]), min[1].min(rect[1])];
+        max = [max[0].max(rect[2]), max[1].max(rect[3])];
+    }
+    any.then_some((min, max))
+}
+
+pub(super) fn frame_from_bounds(origin: [f32; 2], bounds: Option<([f32; 2], [f32; 2])>) -> [f32; 4] {
+    use crate::layout::{WS_EMPTY_FRAME_SIZE, WS_FRAME_PAD, WS_FRAME_TOP_EXTRA};
+    if let Some((min, max)) = bounds {
+        [
+            min[0] - WS_FRAME_PAD,
+            min[1] - WS_FRAME_PAD - WS_FRAME_TOP_EXTRA,
+            max[0] + WS_FRAME_PAD,
+            max[1] + WS_FRAME_PAD,
+        ]
+    } else {
+        [
+            origin[0],
+            origin[1],
+            origin[0] + WS_EMPTY_FRAME_SIZE[0],
+            origin[1] + WS_EMPTY_FRAME_SIZE[1],
+        ]
+    }
+}
+
 impl Board {
     /// Computes the bounding rectangle of the visible panels in a workspace
     /// and any attached cloud overview.
@@ -26,25 +62,13 @@ impl Board {
     #[must_use]
     pub fn workspace_bounds(&self, id: WorkspaceId) -> Option<([f32; 2], [f32; 2])> {
         let workspace = self.workspace(id)?;
-        // Anchor min to the workspace origin so the frame doesn't chase
-        // panels when they are dragged past the workspace position.
-        let origin = workspace.position;
-        let mut min = [origin[0] + WS_INNER_PAD, origin[1] + WS_INNER_PAD];
-        let mut max = [f32::MIN, f32::MIN];
-        let mut any = false;
-        for panel in self
-            .panels
-            .iter()
-            .filter(|panel| panel.workspace_id == id && panel.visible)
-        {
-            any = true;
-            let rect = panel_visual_rect(panel.layout.position, panel.layout.size);
-            min[0] = min[0].min(rect[0]);
-            min[1] = min[1].min(rect[1]);
-            max[0] = max[0].max(rect[2]);
-            max[1] = max[1].max(rect[3]);
-        }
-        any.then_some((min, max))
+        panel_bounds(
+            workspace.position,
+            self.panels
+                .iter()
+                .filter(|panel| panel.workspace_id == id && panel.visible)
+                .map(|panel| panel.layout),
+        )
     }
 
     /// Bounds that neighbouring workspaces must clear.

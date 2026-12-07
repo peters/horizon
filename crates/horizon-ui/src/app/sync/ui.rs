@@ -416,6 +416,7 @@ impl HorizonApp {
             self.sync.cached_summary = Some(sum.clone());
             self.sync_active_home_name_from_summary(&local_nid, &sum);
             self.sync_board_mode_after_reconcile(ctx, &local_nid, &sum);
+            self.sync.advance_remote_tidy(&recs);
         }
         self.sync_visible_and_paged_mirrors();
         changed

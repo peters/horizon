@@ -113,7 +113,7 @@ impl HorizonApp {
             return;
         };
         if let Some((pos, size)) = self.workspace_focus_frame(workspace_id) {
-            self.pan_to_canvas_pos_aligned(ctx, pos, size, true);
+            self.frame_tidied_workspace(ctx, pos, size);
         }
     }
 }
