@@ -829,6 +829,9 @@ The move is complete only when each item has a proof:
 - [ ] **Sessions.** Each agent session got the message that the restart
   occurred and that it must continue (step 11).
 - [ ] **Desktop.** The copy script is blocked on the desktop (step 7).
+- [ ] **Agent updates.** `horizon-update-agents --status` shows each agent,
+  one update ran with `ok`, and the timer shows its next run
+  ([Keep the agent programs up to date](../SKILL.md#keep-the-agent-programs-up-to-date)).
 
 ## Safety summary
 

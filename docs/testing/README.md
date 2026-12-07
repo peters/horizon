@@ -41,6 +41,7 @@ documents that are not yet STE.
 | [device-smoke-extra-panels](procedures/device-smoke-extra-panels.md) | Extra panel fixture configuration for isolated desktop smoke runs | none |
 | [device-sync-setup](procedures/device-sync-setup.md) | Device Sync guided setup, cross-machine Tailscale pairing, headless home, and upgrade continuity (`SYNC-43`–`SYNC-53`) | none |
 | [headless-home-loop](procedures/headless-home-loop.md) | Windowless `HeadlessHomeRunner` loop, PTY draining, agent attention, and persistence (`SYNC-51`) | none |
+| [home-agent-updates](procedures/home-agent-updates.md) | Nightly update of the agent programs on a home, and the count of agents on an older program (`AU-1` to `AU-4`) | none |
 | [home-recovery](procedures/home-recovery.md) | Recovery of a cloud home: restart, unlock partners, restore drill, takeover, update and rollback, away devices (`REC-01` to `REC-32`) | rents compute |
 | [horizon-mcp-skills](procedures/horizon-mcp-skills.md) | Horizon MCP skill coverage and installation | none |
 | [keep-running-when-closed](procedures/keep-running-when-closed.md) | Main-window close modal, hidden keep-running mode, and second-start wake | none |

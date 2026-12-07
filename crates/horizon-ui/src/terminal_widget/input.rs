@@ -27,6 +27,7 @@ use self::viewport_scroll::{
     update_pointer_selection_endpoint,
 };
 use super::layout::{GridMetrics, TerminalInteraction, grid_point_from_position};
+use super::open_target::open_terminal_target;
 use super::scrollbar::{scrollbar_pointer_to_scrollback, scrollbar_thumb_height};
 
 pub(super) struct PointerSupport<'a> {
@@ -659,7 +660,7 @@ fn handle_pointer_button(
         && let Some(terminal) = panel.terminal()
         && let Some(target) = terminal.clickable_at_point(point.line, point.column)
     {
-        open_terminal_target(&target);
+        open_terminal_target(&pointer.ui_ctx, panel, &target);
         return Some(CapturedPrimaryGesture::Horizon);
     }
 
@@ -667,7 +668,7 @@ fn handle_pointer_button(
         && pointer_button_opens_osc8_hyperlink(button, modifiers)
         && let Some(uri) = osc8_hyperlink_at(panel, pointer, pos)
     {
-        open_terminal_target(&uri);
+        open_terminal_target(&pointer.ui_ctx, panel, &uri);
         return Some(CapturedPrimaryGesture::Horizon);
     }
 
@@ -696,12 +697,6 @@ fn handle_pointer_button(
     None
 }
 
-fn open_terminal_target(target: &str) {
-    if let Err(error) = horizon_core::open_url(target) {
-        tracing::warn!(%error, %target, "failed to open terminal target");
-    }
-}
-
 fn replay_osc8_press(
     panel: &mut Panel,
     pointer: &PointerContext<'_>,
@@ -718,7 +713,7 @@ fn replay_osc8_press(
     let Some(uri) = osc8_hyperlink_at(panel, pointer, pos) else {
         return false;
     };
-    open_terminal_target(&uri);
+    open_terminal_target(&pointer.ui_ctx, panel, &uri);
     let _ = selection_drag.finish(panel.id);
     if let Some(terminal) = panel.terminal() {
         terminal.clear_selection();

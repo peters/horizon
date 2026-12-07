@@ -5,7 +5,8 @@ description: >-
   Tailscale. Use when the person asks to rent a cloud Horizon home, turn a Linux or macOS
   machine into a home (horizon home), move a desktop home with its agent memory to a
   private encrypted cloud home, test the recovery of a cloud home (restart, unlock,
-  restore drill, update) or prepare a planned absence, connect devices over Tailscale,
+  restore drill, update) or prepare a planned absence, keep the coding agents of a home
+  up to date, connect devices over Tailscale,
   pair an away device from a
   shell (horizon home join), generate or revoke pairing codes, or fix Device Sync
   discovery and Tailscale ACL issues. Works with
@@ -64,6 +65,7 @@ safe across a person's Linux desktops, Macs, and rented cloud VMs.
 | Restart a home, or remove a lost away device | Follow [Restart a home](#restart-a-home) and [Protect and remove away devices](#protect-and-remove-away-devices) below |
 | Change an unlock partner of an encrypted cloud home, back it up, or test a restore | Follow steps 5, 9 and 10 of [move-home](references/move-home.md) |
 | Test that a cloud home comes back after a restart, a lost disk, a bad update or a lost device, or prepare a planned absence | Follow [Recovery testing](#recovery-testing) below |
+| Update the coding agent programs (Claude Code, Codex, Agy) of a home each night, or find agent panels that run an older program | Follow [Keep the agent programs up to date](#keep-the-agent-programs-up-to-date) below |
 
 ## Set up an existing machine as a home
 
@@ -109,6 +111,8 @@ SSH and wants it to act as a headless Horizon Home (`horizon home`).
    - If another Horizon GUI window already holds that `HORIZON_HOME`, tell the
      person to click **Sync → Use this computer as a home** in that window. Do
      not stop their desktop session unasked.
+   - Install the nightly update of the agent programs, as described in
+     [Keep the agent programs up to date](#keep-the-agent-programs-up-to-date).
 4. **Verify reachability from this computer before handing over the code.**
    - Extract the remote Tailscale IPv4 (`<ts-ip>`) and port (`<port>`, default
      `8787`) and probe it from this computer:
@@ -327,6 +331,223 @@ its pairing is a key to the home.
 [move-home](references/move-home.md#12-protect-and-remove-away-devices) gives
 the full steps for a cloud home.
 
+## Keep the agent programs up to date
+
+A home runs coding agents for a long time, often with no person at its
+screen. Install a nightly update of the agent programs on each home when you
+set it up ([Set up an existing machine as a home](#set-up-an-existing-machine-as-a-home),
+[cloud-home](references/cloud-home.md) or [move-home](references/move-home.md)).
+Ask the person first if the home is a computer that they also use as a desktop.
+
+The update script does these steps:
+
+- It runs the update command of each installed agent: `claude update`,
+  `codex update` and `agy update`. When the agent is a Homebrew cask (its file
+  is under `Caskroom`), it runs `brew upgrade --cask <cask>`. An agent that is
+  not installed is skipped. Set `HORIZON_UPDATE_AGENTS` to change the list.
+- It writes the version before and after each update to its output (the
+  journal on Linux, the log file on macOS).
+- It counts the agent processes that still run an older program and writes
+  the result to `~/.local/state/horizon-agent-updates/last`. A process is on
+  an older program when its executable shows as `(deleted)`, or, for a native
+  agent, when its executable is not the current file of the agent command.
+  When the agent command is a script, for example an npm install that runs
+  `node`, only `(deleted)` counts, so the script can count too few processes
+  but not too many.
+- It does not restart the home or an agent. A running agent keeps its old
+  program until its panel restarts.
+
+### Install the script
+
+Write the script on the home, in one step, with mode `0755`:
+
+```sh
+mkdir -p "$HOME/.local/bin"
+cat > "$HOME/.local/bin/horizon-update-agents" <<'SCRIPT'
+#!/usr/bin/env bash
+# Updates the coding agent programs of a Horizon home (Claude Code, Codex,
+# Agy) and reports the agent processes that still run an older program.
+#   horizon-update-agents            # updates, then reports
+#   horizon-update-agents --status   # reports only, changes nothing
+# It never restarts the home or an agent.
+set -uo pipefail
+
+AGENTS=${HORIZON_UPDATE_AGENTS:-"claude codex agy"}
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/horizon-agent-updates
+mode=update
+case "${1:-}" in
+  "") ;;
+  --status) mode=status ;;
+  *) echo "usage: $0 [--status]" >&2; exit 2 ;;
+esac
+mkdir -p "$STATE"
+if command -v flock >/dev/null; then
+  exec 9>"$STATE/lock"
+  flock -n 9 || { echo "another update runs now"; exit 0; }
+fi
+
+limit() {  # $1 = seconds, then the command
+  local seconds=$1; shift
+  if command -v timeout >/dev/null; then timeout "$seconds" "$@"
+  else perl -e 'alarm shift; exec @ARGV or exit 127' "$seconds" "$@"; fi
+}
+now() { date '+%Y-%m-%dT%H:%M:%S%z'; }
+version() {  # the --version line, or the resolved file when that does not answer
+  local line
+  line=$(limit 30 "$1" --version </dev/null 2>/dev/null | head -n1)
+  [ -n "$line" ] || line=$(readlink -f "$(command -v "$1")")
+  printf '%s' "$line"
+}
+update_command() {  # $1 = agent; a Homebrew cask updates through brew
+  local resolved cask
+  resolved=$(readlink -f "$(command -v "$1")")
+  case "$resolved" in
+    */Caskroom/*)
+      cask=${resolved#*/Caskroom/}; cask=${cask%%/*}
+      echo "brew upgrade --cask $cask" ;;
+    *) echo "$1 update" ;;
+  esac
+}
+executable_of() {  # $1 = pid
+  if [ -e "/proc/$1/exe" ]; then readlink "/proc/$1/exe"
+  else lsof -a -p "$1" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | head -n1; fi
+}
+
+failed=0
+if [ "$mode" = update ]; then
+  for agent in $AGENTS; do
+    command -v "$agent" >/dev/null || continue
+    before=$(version "$agent")
+    command=$(update_command "$agent")
+    # shellcheck disable=SC2086  # the command is two or four plain words
+    if output=$(limit 600 $command </dev/null 2>&1); then result=ok; else result="failed ($?)"; failed=1; fi
+    after=$(version "$agent")
+    if [ "$before" = "$after" ]; then change="unchanged"; else change="$before -> $after"; fi
+    printf '%s %s (%s) %s: %s\n' "$(now)" "$agent" "$command" "$result" "$change"
+    [ "$result" = ok ] || printf '%s\n' "$output" | tail -n 5 | sed 's/^/    /'
+  done
+fi
+
+# An agent process is stale when the kernel shows its executable as
+# "(deleted)" (the file was replaced in place), or, for a native agent, when
+# its executable is not the file that the agent's command resolves to now (a
+# new version directory). An agent command that is a script (an npm install
+# runs node or a vendored binary) is judged only by "(deleted)".
+summary=""
+for agent in $AGENTS; do
+  path=$(command -v "$agent") || continue
+  current=$(readlink -f "$path")
+  native=yes
+  [ "$(head -c 2 "$current" 2>/dev/null)" = '#!' ] && native=no
+  total=0 stale=0
+  for pid in $(pgrep -u "$(id -u)" -x "$agent"); do
+    exe=$(executable_of "$pid") || continue
+    [ -n "$exe" ] || continue
+    total=$((total + 1))
+    case "$exe" in
+      *" (deleted)") stale=$((stale + 1)) ;;
+      "$current") ;;
+      *) [ "$native" = yes ] && stale=$((stale + 1)) ;;
+    esac
+  done
+  line="$agent $(version "$agent"): $total running, $stale on an older program"
+  summary+="$line"$'\n'
+  printf '%s\n' "$line"
+done
+printf '%s\n%s' "$(now)" "$summary" >"$STATE/last"
+exit "$failed"
+SCRIPT
+chmod 0755 "$HOME/.local/bin/horizon-update-agents"
+```
+
+### Run it each night on Linux
+
+```sh
+mkdir -p "$HOME/.config/systemd/user"
+cat > "$HOME/.config/systemd/user/horizon-update-agents.service" <<'UNIT'
+[Unit]
+Description=Update the coding agent programs of the Horizon home
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/horizon-update-agents
+Environment=PATH=%h/.local/bin:%h/bin:/usr/local/bin:/usr/bin:/bin
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=30min
+UNIT
+cat > "$HOME/.config/systemd/user/horizon-update-agents.timer" <<'UNIT'
+[Unit]
+Description=Update the coding agent programs of the Horizon home each night
+
+[Timer]
+OnCalendar=*-*-* 04:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl --user daemon-reload
+systemctl --user enable --now horizon-update-agents.timer
+```
+
+Add each directory that holds an agent command to `PATH` in the service, if
+it is not in the list. The timer needs linger, as `horizon-home.service` does
+(step 3 of the setup).
+
+### Run it each night on macOS
+
+Write the LaunchAgent with absolute paths, because a property list does not
+expand `$HOME`. Add the directory of each agent command to `PATH`:
+
+```sh
+cat > "$HOME/Library/LaunchAgents/io.horizon.update-agents.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>io.horizon.update-agents</string>
+  <key>ProgramArguments</key><array><string>$HOME/.local/bin/horizon-update-agents</string></array>
+  <key>EnvironmentVariables</key><dict><key>PATH</key>
+    <string>$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>4</integer><key>Minute</key><integer>0</integer></dict>
+  <key>StandardOutPath</key><string>$HOME/Library/Logs/horizon-update-agents.log</string>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/horizon-update-agents.log</string>
+</dict></plist>
+PLIST
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/io.horizon.update-agents.plist"
+```
+
+On macOS, `claude --version` and `codex --version` can stop with no output
+when no terminal is attached. The script stops each version command after
+30 seconds and then shows the path of the agent file in place of the version.
+
+### Verify the installation
+
+1. Run `horizon-update-agents --status`. Expect one line for each installed
+   agent, for example `claude 2.1.337 (Claude Code): 22 running, 0 on an older program`.
+2. Run one update now:
+   - Linux: `systemctl --user start horizon-update-agents.service`, then
+     `journalctl --user -u horizon-update-agents --since -10min`.
+   - macOS: `launchctl kickstart "gui/$(id -u)/io.horizon.update-agents"`,
+     then read `~/Library/Logs/horizon-update-agents.log`.
+   Expect `ok` for each agent and the exit status `0`.
+3. Linux: `systemctl --user list-timers horizon-update-agents.timer` shows the
+   next run.
+
+### Move the agent panels to the new programs
+
+When `--status` shows agents on an older program, tell the person. With
+their approval, restart the home when its agents are idle:
+`horizon home restart --drain 3m --reason "agent update"` (see
+[Restart a home](#restart-a-home)). Do not restart the home from the timer.
+
+To remove the update: on Linux, run
+`systemctl --user disable --now horizon-update-agents.timer` and remove the two
+unit files. On macOS, run
+`launchctl bootout "gui/$(id -u)/io.horizon.update-agents"` and remove the
+property list. Then remove `~/.local/bin/horizon-update-agents`.
+
 ## Recovery testing
 
 A cloud home holds the live agent sessions of the person. Test its recovery:
@@ -470,6 +691,8 @@ Switching homes or restarting Horizon starts a new history.
 An away device with Full access and the `panel-file-transfer-v1` capability can upload an image or PDF of up to 20 MiB to a local panel. Enable `sync.allow_panel_file_fetch` in the home settings and restart the test home. A preview can read a file named in the panel output under its working folder or its private upload folder. A successful upload returns the saved path.
 
 On an away desktop, drop an image or a PDF on a mirrored terminal or agent panel, or paste an image into it. Horizon sends the file to the home and types the saved path on the home into the panel. It never types the path of the away desktop. One drop holds at most 8 files. If a file is not an image or a PDF, is larger than 20 MiB, or the home has panel files off, Horizon types nothing and shows the cause in a notice. A mirrored browser panel accepts no file drop.
+
+On an away desktop, hold Ctrl (Cmd on macOS) and click a file path in a mirrored terminal or agent panel to open the file. Horizon gets the file from the home and opens it with the program of the away desktop for that type. The home sends a file only when panel files are on, the device has Full access, the panel shows the full path (absolute or with `~/`), the file is a PNG, JPEG, GIF, WebP or PDF of up to 20 MiB, and the file is in the home folder of the user or in the temporary folder. The home refuses a file in a hidden folder, for example `~/.config`, and a file in the upload folder `~/.horizon-panel-files`. A notice shows the progress, or the cause when the home sends no file.
 
 ## Agent models
 

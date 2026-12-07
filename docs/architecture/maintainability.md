@@ -427,7 +427,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     attention overlays, and the View & approve prompt bar and input-block
     notice in `sync/prompt.rs` (tested in `sync/prompt_tests.rs`),
     the away-side send of dropped or pasted files to a mirrored home panel in
-    `sync/file_upload.rs`, home-side
+    `sync/file_upload.rs`, the away-side fetch and open of a home file that
+    the person clicks in a mirrored panel in `sync/file_open.rs`, home-side
     inbound board action execution and away-side dispatch in `sync/actions/`
     (`mod.rs`, `board.rs` for remote workspace and panel create/rename/move/close
     actions, `machines.rs` for non-secret home machine publishing and remote

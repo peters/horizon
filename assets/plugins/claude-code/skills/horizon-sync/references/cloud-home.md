@@ -247,6 +247,11 @@ Check three facts before replying to the person:
    this device's identity/tag to the home's tag) instead of telling the person
    to pair into a blocked port.
 
+Then install the nightly update of the agent programs on the VM, as
+described in
+[Keep the agent programs up to date](../SKILL.md#keep-the-agent-programs-up-to-date).
+Run its verification steps before you continue.
+
 Finally, give the person:
 - the home name (`$NAME`) and tailnet address (`$TS_DNS` / `$TS_IP`),
 - the 8-character single-use pairing code (valid 10 minutes) and

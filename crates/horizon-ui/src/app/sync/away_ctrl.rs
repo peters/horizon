@@ -465,7 +465,10 @@ pub(super) fn start_away_configured_pair(root: &Path, cfg: &Config) -> StartPair
         role,
         AWAY_SUBSCRIBER_TIMING,
     )) {
-        Ok(sub) => ((None, Some(sub)), true, None, None),
+        Ok(sub) => {
+            super::reopen_hidden_mirrors_on_full_device(&sub, role);
+            ((None, Some(sub)), true, None, None)
+        }
         Err(err) => ((None, None), true, Some(err.to_string()), None),
     }
 }
