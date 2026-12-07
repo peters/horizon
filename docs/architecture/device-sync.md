@@ -28,7 +28,7 @@ homes (`sync.homes`) and switches between them or toggles its **Local** board
 without deleting local workspaces (`SYNC-01`–`SYNC-09`, `SYNC-49`).
 
 On an away device, the subscriber also measures local input latency on its own
-monotonic clock (`SYNC-102`, `SYNC-103`). Typing echo measures the time from a
+monotonic clock (`SYNC-107`, `SYNC-108`). Typing echo measures the time from a
 keystroke to the first screen change of that panel. A keystroke starts a sample
 only when no sample is pending for that panel and the panel had no keystroke for
 at least the current median echo time, so fast typing gives samples only from
