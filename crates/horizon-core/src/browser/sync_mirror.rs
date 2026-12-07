@@ -244,10 +244,22 @@ impl BrowserPanelState {
         }
     }
 
-    /// The size of the newest frame of the page, which is the published viewport.
+    /// The published viewport: the size of the newest frame of the page. A
+    /// session that has no frame yet, for example during an engine switch,
+    /// publishes the size that an away device set, because it starts with it.
     #[must_use]
     pub fn sync_viewport_size(&self) -> (u32, u32) {
-        self.frame_slot.latest().map_or((0, 0), |f| (f.width, f.height))
+        self.frame_slot
+            .latest()
+            .map(|frame| (frame.width, frame.height))
+            .or_else(|| self.away_viewport())
+            .unwrap_or((0, 0))
+    }
+
+    fn away_viewport(&self) -> Option<(u32, u32)> {
+        self.sync_publisher
+            .as_ref()
+            .and_then(|bridge| bridge.away_viewport.get())
     }
 
     /// Non-secret remote `browser-host` hint when this panel is backed by a `remote_host` channel.
@@ -351,10 +363,7 @@ impl BrowserPanelState {
     /// replaces another one, for example after an engine switch, keeps the size
     /// that an away device set. A panel with no such size uses the default.
     pub(super) fn launch_viewport(&self) -> (u32, u32) {
-        self.sync_publisher
-            .as_ref()
-            .and_then(|bridge| bridge.away_viewport.get())
-            .unwrap_or(DEFAULT_VIEWPORT)
+        self.away_viewport().unwrap_or(DEFAULT_VIEWPORT)
     }
 
     fn apply_sync_browser_meta(&mut self, meta: &BrowserPanelMeta) {
@@ -516,9 +525,22 @@ mod tests {
         // command has no receiver, and the size must stay for the next session.
         let handle = panel.sync_handle();
         assert_eq!(panel.launch_viewport(), DEFAULT_VIEWPORT);
+        assert_eq!(
+            panel.sync_viewport_size(),
+            (0, 0),
+            "no frame and no size from an away device"
+        );
         assert!(handle.dispatch_action(&resize(440, 754)));
         assert!(panel.drain_sync_publisher_actions());
         assert_eq!(panel.launch_viewport(), (440, 754));
+        assert_eq!(
+            panel.sync_viewport_size(),
+            (440, 754),
+            "with no frame, the published size is the size that the next session starts with"
+        );
+        let _ = panel.frame_slot.store_rgb(64, 48, vec![0; 64 * 48 * 3]);
+        assert_eq!(panel.sync_viewport_size(), (64, 48), "a frame gives the published size");
+        panel.frame_slot.clear();
 
         assert!(handle.dispatch_action(&BrowserAction {
             action: Some(BrowserActionKind::Reload(true)),

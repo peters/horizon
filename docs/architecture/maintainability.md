@@ -157,7 +157,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   the PTY. A finished thread handle can still own a PTY that waits for its child.
   The bounded regression for this case lives in `terminal/lifecycle/tests.rs`.
 - `browser/mod.rs` maps engine sessions/events into Horizon panel state and
-  retry/teardown behavior. `browser/manifest.rs` reexports the shared
+  retry/teardown behavior. `browser/backend_switch.rs` changes the engine of
+  a panel and puts the panel back on its engine when the new one cannot start.
+  `browser/manifest.rs` reexports the shared
   `browserctl_control::manifest` implementation alongside Horizon's `device`
   manifest module so existing host callers retain identical types, locks, and
   process identity.
