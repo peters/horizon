@@ -105,15 +105,19 @@ This procedure proves that Horizon creates, shows, and resumes an Agy agent pane
 
 1. Seed a version 14 config that contains an untouched default `Agy` preset (`name: Agy`, `alias: ag` or no alias, `kind: agy`, empty `args`, `resume: fresh`), then start Horizon with that isolated home.
 
-   Result: Horizon migrates the config to version 15 and sets `args` on the untouched `Agy` preset to `--mode auto`.
+   Result: Horizon migrates the config to the current version and sets `args` on the untouched `Agy` preset to `--mode auto`.
 
 2. Seed a version 14 config that contains a customized `Agy` preset (custom `args`, custom `command`, custom `name`, custom `alias`, or `resume: last`), then start Horizon with that isolated home.
 
-   Result: Horizon migrates the config to version 15 and keeps the customized `Agy` preset unchanged.
+   Result: Horizon migrates the config to the current version and keeps the customized `Agy` preset unchanged.
 
-3. Clear `args` on the `Agy` preset in a version 15 config and restart Horizon with that isolated home.
+3. Clear `args` on the `Agy` preset in a version 15 or later config and restart Horizon with that isolated home.
 
-   Result: Horizon keeps `args` empty and does not re-add `--mode auto`.
+   Result: Horizon keeps `args` of the preset empty and does not re-add `--mode auto` to the preset.
+
+4. Open a panel from the `Agy` preset with the empty `args`.
+
+   Result: The panel launches `agy --mode auto`. A launch that selects no mode gets the automatic mode of its program, see [the reference](../../architecture/agent-auto-mode.md).
 
 ## 6. Pass criteria
 
@@ -121,7 +125,8 @@ This procedure proves that Horizon creates, shows, and resumes an Agy agent pane
 - **Gemini** does not appear in default presets, the Settings kind selector, or the new-panel menu.
 - Existing configs with `kind: gemini` load without error and migrate to the current config version with the `Agy` preset.
 - Version 12 configs with a custom `agy` command preset upgrade that preset to `kind: agy` under **Agents**, version 12 configs with an unrelated `ag` alias add `Agy` with no alias under **Agents**, and version 12 configs without either conflict do not re-insert a removed `Agy` preset.
-- Version 14 configs add `--mode auto` to untouched `Agy` presets without changing customized `Agy` presets or version 15 opt-outs.
+- Version 14 configs add `--mode auto` to untouched `Agy` presets without changing customized `Agy` presets or the presets of later versions.
+- An `Agy` launch whose arguments select no mode starts with `--mode auto`.
 - The Agy session picker reads top-level rows from `conversation_summaries.db` and ignores subagent rows.
 
 ## 7. Cleanup

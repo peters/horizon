@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    agent_auto_mode::auto_mode_args,
     panel::{PanelKind, PanelOptions, PanelResume},
     ssh::SshConnection,
 };
@@ -68,13 +69,15 @@ pub(crate) fn default_opencode_preset() -> PresetConfig {
 /// sandboxed terminal commands while evaluating out-of-sandbox commands
 /// automatically; safer than `--dangerously-skip-permissions` and the right
 /// default for hands-off use. Menu launches always start a fresh session.
+/// The arguments of the mode come from `agent_auto_mode`, as for each agent
+/// preset here.
 pub(crate) fn default_agy_preset() -> PresetConfig {
     PresetConfig {
         name: "Agy".to_string(),
         alias: Some("ag".to_string()),
         kind: PanelKind::Agy,
         command: None,
-        args: vec!["--mode".to_string(), "auto".to_string()],
+        args: auto_mode_args(PanelKind::Agy),
         resume: PanelResume::Fresh,
         ssh_connection: None,
     }
@@ -114,14 +117,15 @@ pub(crate) fn default_pi_preset() -> PresetConfig {
 
 /// Single Grok Build preset. The CLI starts a fresh session on every launch
 /// unless `--resume` is passed, so menu launches always start fresh like the
-/// other coding-agent defaults.
+/// other coding-agent defaults. `--permission-mode auto` lets the classifier
+/// of Grok Build review each tool call.
 pub(crate) fn default_grok_preset() -> PresetConfig {
     PresetConfig {
         name: "Grok".to_string(),
         alias: Some("gb".to_string()),
         kind: PanelKind::Grok,
         command: None,
-        args: Vec::new(),
+        args: auto_mode_args(PanelKind::Grok),
         resume: PanelResume::Fresh,
         ssh_connection: None,
     }
@@ -283,17 +287,21 @@ pub(crate) fn insert_missing_browser_preset(presets: &mut Vec<PresetConfig>) {
     }
 }
 
-/// Single Codex preset. Codex 0.128's default invocation is auto mode
-/// (`--sandbox workspace-write --ask-for-approval on-request`), so
-/// `--no-alt-screen` is the only flag we need to set. Menu launches always
-/// start a fresh session — same as every other coding-agent default.
+/// Single Codex preset. `--approve-for-me` (Codex 0.147.0 and later) sends
+/// approval requests to the automatic reviewer and keeps the
+/// `workspace-write` sandbox. The launch passes it only when `codex --help`
+/// names it, so an earlier Codex still starts. Menu launches always start a
+/// fresh session, as for each other coding-agent default.
 pub(crate) fn default_codex_preset() -> PresetConfig {
     PresetConfig {
         name: "Codex".to_string(),
         alias: Some("cx".to_string()),
         kind: PanelKind::Codex,
         command: None,
-        args: vec!["--no-alt-screen".to_string()],
+        args: auto_mode_args(PanelKind::Codex)
+            .into_iter()
+            .chain(["--no-alt-screen".to_string()])
+            .collect(),
         resume: PanelResume::Fresh,
         ssh_connection: None,
     }
@@ -309,7 +317,7 @@ pub(crate) fn default_claude_preset() -> PresetConfig {
         alias: Some("cc".to_string()),
         kind: PanelKind::Claude,
         command: None,
-        args: vec!["--permission-mode".to_string(), "auto".to_string()],
+        args: auto_mode_args(PanelKind::Claude),
         resume: PanelResume::Fresh,
         ssh_connection: None,
     }

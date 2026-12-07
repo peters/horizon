@@ -51,7 +51,13 @@ tool (`--browser-mcp`).
   `place_workspace: true` to place the active workspace on that machine,
   preserving any per-workspace **Remote folder** override already set for the
   same machine and resetting it when switching machines; `session` must match
-  `[a-z0-9_-]+`).
+  `[a-z0-9_-]+`). An agent preset starts in the automatic approval mode of its
+  program when it has one (`codex --approve-for-me`, `claude --permission-mode
+  auto`, `agy --mode auto`, `grok --permission-mode auto`) and the preset
+  arguments select no other mode; for Codex and Grok the machine checks
+  `--help` first, so an earlier program starts without the mode. `open_code`,
+  `kilo_code`, and `pi` have no such mode and start unchanged. Horizon never
+  adds a mode that removes the sandbox or approves everything.
 
 A person can also add or remove any discovered SSH config or Tailscale host in
 Horizon's **Remote Hosts** overlay (**Pin to Machines** / **Remove from

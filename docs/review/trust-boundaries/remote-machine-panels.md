@@ -81,6 +81,14 @@ checks, reconnect timers, sidebar actions, and `tmux` session cleanup.
      (`mkdir -p` and `tic -x -o`), only when `TERM` is `alacritty`,
      `infocmp alacritty` fails and `tic` is on the remote `PATH`. It never calls `sudo`. When `infocmp "$TERM"`
      still fails, it sets `TERM=xterm-256color`.
+   - `remote_program_command` gets the arguments of an agent launch from
+     `AutoModeStart::of`. For Codex and Grok, `CheckedModeArgs::remote_command`
+     puts a constant `sh -c` script before the arguments. The script holds only
+     fixed shell text, the default program name of the agent kind, and the fixed
+     arguments of its automatic mode. It holds no input text, no single quote,
+     no backslash and no `!`. The arguments of the launch follow it as words
+     that `posix_quote` wrapped, and they reach the program through `exec` and
+     `"$@"`. The script runs only `<program> --help`, `grep` and the program.
    - `validate_fact` limits `provider`, `size`, `place`, `price_per_hour`, and
      `task` to `1..=MAX_FACT_CHARS` (`64`) printable characters with no control
      characters. Port `0` is refused. `validate_started_at_millis` refuses
