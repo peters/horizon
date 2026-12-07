@@ -1,10 +1,12 @@
-use egui::{Context, Pos2, Rect, Vec2, ViewportId};
+use egui::{Context, Pos2, Vec2, ViewportId};
 use horizon_core::{PanelId, PanelKind, WorkspaceId};
 
 use crate::app::{HorizonApp, RenameEditAction, util::clamp_panel_size};
 use crate::terminal_widget::viewport_for_available_space;
 
-use super::{PanelCommand, PanelFocusRequest, PanelFrame, PanelSnapshot, PanelUiOutcome, open_session_picker};
+use super::{
+    PanelCommand, PanelFocusRequest, PanelSnapshot, PanelUiOutcome, open_session_picker, panel_body_size_for_panel_size,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::app) struct ArrangedPanelDrag {
@@ -285,8 +287,7 @@ impl HorizonApp {
         } else {
             clamp_panel_size(snapshot.canvas_size + outcome.resize_delta)
         };
-        let panel_rect = Rect::from_min_size(Pos2::ZERO, resized_panel_size);
-        let body_size = PanelFrame::new(panel_rect).body.size();
+        let body_size = panel_body_size_for_panel_size(resized_panel_size, snapshot.insets);
         let viewport = viewport_for_available_space(ctx, body_size);
         let is_mirror = self
             .board
@@ -383,6 +384,8 @@ impl HorizonApp {
         }
         if outcome.commit_terminal_resize {
             self.commit_panel_terminal_resize(ctx, panel_id, snapshot, outcome);
+        } else if outcome.resize_delta == Vec2::ZERO && self.sync.is_away_panel_fitted(panel_id) {
+            self.sync_away_fit_lease_for_insets(ctx, panel_id, snapshot.canvas_size, snapshot.insets);
         }
         let drop_position = arranged_drop_position
             .or_else(|| released_arranged_preview.map(|p| [p.x, p.y]))
@@ -912,5 +915,142 @@ mod tests {
             .map(|id| fixture.home_panels.iter().position(|orig| orig == id).expect("index"))
             .collect();
         assert_eq!(home_indices, expected_indices);
+    }
+
+    fn assert_drag_resize_matches_settled_grid(
+        ctx: &Context,
+        app: &mut HorizonApp,
+        ws: WorkspaceId,
+        panel_id: PanelId,
+        canvas_rect: egui::Rect,
+        target_size: Vec2,
+    ) -> (u16, u16) {
+        use crate::test_egui::DiscardTextures;
+
+        let snapshot = app.panel_snapshot(panel_id, canvas_rect).expect("panel snapshot");
+        let outcome = PanelUiOutcome {
+            resize_delta: target_size - snapshot.canvas_size,
+            commit_terminal_resize: true,
+            ..PanelUiOutcome::default()
+        };
+        let _ = app.apply_panel_outcome(ctx, panel_id, &snapshot, &outcome, &[ws], None);
+        let committed = app
+            .board
+            .panel(panel_id)
+            .and_then(horizon_core::Panel::terminal)
+            .map(|t| (t.rows(), t.cols()))
+            .expect("terminal");
+
+        let _ = ctx
+            .run_ui(
+                egui::RawInput {
+                    screen_rect: Some(canvas_rect),
+                    ..egui::RawInput::default()
+                },
+                |ui| app.render_panels(ui.ctx()),
+            )
+            .discard_textures();
+        let settled = app
+            .board
+            .panel(panel_id)
+            .and_then(horizon_core::Panel::terminal)
+            .map(|t| (t.rows(), t.cols()))
+            .expect("terminal");
+        assert_eq!(committed, settled, "committed drag-resize grid must match widget grid");
+        committed
+    }
+
+    #[test]
+    fn drag_resize_commit_matches_widget_settled_rows_with_goal_and_waiting_prompt_bar() {
+        use crate::app::panels::PanelBodyInsets;
+        use crate::test_egui::DiscardTextures;
+        use horizon_core::agent_work::{AgentBrief, HookEvent, TurnLedger};
+
+        let ctx = Context::default();
+        let canvas_rect = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
+        let _ = ctx
+            .run_ui(
+                egui::RawInput {
+                    screen_rect: Some(canvas_rect),
+                    ..egui::RawInput::default()
+                },
+                |_ui| {},
+            )
+            .discard_textures();
+
+        let (_tmp, mut app) = test_app();
+        app.canvas_view = horizon_core::CanvasViewState::default();
+        let ws = app.board.create_workspace("Brief");
+        let panel_id = app
+            .board
+            .create_panel(
+                PanelOptions {
+                    kind: PanelKind::Claude,
+                    command: Some("/bin/sh".into()),
+                    args: vec!["-c".into(), "exec sleep 60".into()],
+                    position: Some([40.0, 40.0]),
+                    size: Some([560.0, 360.0]),
+                    ..PanelOptions::default()
+                },
+                ws,
+            )
+            .expect("local agent panel");
+        let local_id = app.board.panel(panel_id).expect("panel").local_id.clone();
+
+        // 1. Panel with a Goal line only.
+        app.attention.set_brief_for_test(
+            &local_id,
+            AgentBrief {
+                goal: "Keep drag-resize rows aligned with the inset terminal body".into(),
+                now: String::new(),
+                result: String::new(),
+            },
+        );
+        let goal_size = Vec2::new(640.0, 440.0);
+        let committed_goal =
+            assert_drag_resize_matches_settled_grid(&ctx, &mut app, ws, panel_id, canvas_rect, goal_size);
+        let full_height =
+            viewport_for_available_space(&ctx, panel_body_size_for_panel_size(goal_size, PanelBodyInsets::ZERO));
+        assert!(committed_goal.0 < full_height.rows);
+
+        // 2. Same panel now waiting on a permission prompt (Goal + prompt bar).
+        let mut ledger = TurnLedger::default();
+        ledger.apply(
+            &HookEvent {
+                session_id: "sess-resize-1".into(),
+                prompt_id: Some("pr-1".into()),
+                hook_event_name: "UserPromptSubmit".into(),
+                ..HookEvent::default()
+            },
+            1_000,
+        );
+        ledger.apply(
+            &HookEvent {
+                session_id: "sess-resize-1".into(),
+                prompt_id: Some("pr-1".into()),
+                hook_event_name: "PermissionRequest".into(),
+                tool_name: Some("Bash".into()),
+                tool_use_id: Some("tu-1".into()),
+                ..HookEvent::default()
+            },
+            1_200,
+        );
+        let _ = app
+            .attention
+            .board_mut_for_test()
+            .observe_ledger(&local_id, &ledger, 1_200);
+
+        let waiting_size = Vec2::new(640.0, 460.0);
+        let insets = app.panel_body_insets_for_id(panel_id);
+        assert!(insets.goal_height > 0.0 && insets.prompt_bar_height > 0.0);
+        let committed_waiting =
+            assert_drag_resize_matches_settled_grid(&ctx, &mut app, ws, panel_id, canvas_rect, waiting_size);
+        let goal_only = viewport_for_available_space(
+            &ctx,
+            panel_body_size_for_panel_size(waiting_size, PanelBodyInsets::new(insets.goal_height, 0.0)),
+        );
+        assert!(committed_waiting.0 < goal_only.rows);
+
+        app.board.shutdown_terminal_panels();
     }
 }

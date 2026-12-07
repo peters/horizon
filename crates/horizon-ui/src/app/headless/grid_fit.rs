@@ -12,13 +12,18 @@ impl HorizonApp {
     /// Fit the grid of each local terminal to its panel size. Returns whether a grid changed.
     pub(super) fn fit_headless_terminal_grids(&mut self) -> bool {
         let mut changed = false;
-        for panel in &mut self.board.panels {
+        for index in 0..self.board.panels.len() {
+            let panel = &self.board.panels[index];
             if self.sync.has_active_home_fit_lease(panel.id) {
                 continue;
             }
-            let body_size = panel_body_size_for_panel_size(panel.layout.size.into());
+            let insets = self.panel_body_insets(panel);
+            let body_size = panel_body_size_for_panel_size(panel.layout.size.into(), insets);
             let viewport = initial_viewport_for_available_space(body_size);
-            let Some(terminal) = panel.terminal_mut().filter(|t| !t.is_synced_mirror()) else {
+            let Some(terminal) = self.board.panels[index]
+                .terminal_mut()
+                .filter(|t| !t.is_synced_mirror())
+            else {
                 continue;
             };
             let (rows, cols) = horizon_core::bounded_terminal_grid(viewport.rows, viewport.cols);
@@ -60,6 +65,7 @@ mod tests {
         let narrow = grid(&app, id);
         let expected = initial_viewport_for_available_space(panel_body_size_for_panel_size(
             app.board.panel(id).expect("panel").layout.size.into(),
+            crate::app::panels::PanelBodyInsets::ZERO,
         ));
         assert_eq!(narrow, (expected.rows, expected.cols));
         assert!(narrow.0 < wide.0 && narrow.1 < wide.1, "{narrow:?} < {wide:?}");

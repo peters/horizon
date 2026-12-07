@@ -65,8 +65,7 @@ struct PanelSnapshot {
     is_renaming: bool,
     ssh_status: Option<SshConnectionStatus>,
     ssh_status_attempt: Option<u32>,
-    goal_height: f32,
-    prompt_bar_height: f32,
+    insets: PanelBodyInsets,
     is_local_waiting: bool,
 }
 
@@ -114,8 +113,66 @@ enum PanelCommand {
     StartRename,
 }
 
-pub(in crate::app) fn panel_body_size_for_panel_size(panel_size: Vec2) -> Vec2 {
-    PanelFrame::new(Rect::from_min_size(Pos2::ZERO, panel_size)).body.size()
+/// Vertical chrome insets that shrink a panel's inner body below the titlebar
+/// and above the bottom edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(in crate::app) struct PanelBodyInsets {
+    pub(in crate::app) goal_height: f32,
+    pub(in crate::app) prompt_bar_height: f32,
+}
+
+impl PanelBodyInsets {
+    #[cfg(test)]
+    pub(in crate::app) const ZERO: Self = Self {
+        goal_height: 0.0,
+        prompt_bar_height: 0.0,
+    };
+
+    pub(in crate::app) const fn new(goal_height: f32, prompt_bar_height: f32) -> Self {
+        Self {
+            goal_height,
+            prompt_bar_height,
+        }
+    }
+}
+
+struct PanelContentLayout {
+    goal_bar: Option<Rect>,
+    body: Rect,
+    prompt_bar: Option<Rect>,
+}
+
+fn panel_content_layout(content_rect: Rect, insets: PanelBodyInsets) -> PanelContentLayout {
+    let goal_bar = (insets.goal_height > 0.0).then(|| {
+        Rect::from_min_max(
+            content_rect.min,
+            Pos2::new(
+                content_rect.max.x,
+                (content_rect.min.y + insets.goal_height).min(content_rect.max.y),
+            ),
+        )
+    });
+    let prompt_bar = (insets.prompt_bar_height > 0.0).then(|| {
+        let top = (content_rect.max.y - insets.prompt_bar_height).max(content_rect.min.y + insets.goal_height);
+        Rect::from_min_max(Pos2::new(content_rect.min.x, top), content_rect.max)
+    });
+    let body_top = content_rect.min.y + insets.goal_height + PANEL_PADDING;
+    let body_bottom = (content_rect.max.y - insets.prompt_bar_height - PANEL_PADDING).max(body_top);
+    let body = Rect::from_min_max(
+        Pos2::new(content_rect.min.x + PANEL_PADDING, body_top),
+        Pos2::new(content_rect.max.x - PANEL_PADDING, body_bottom),
+    );
+    PanelContentLayout {
+        goal_bar,
+        body,
+        prompt_bar,
+    }
+}
+
+pub(in crate::app) fn panel_body_size_for_panel_size(panel_size: Vec2, insets: PanelBodyInsets) -> Vec2 {
+    PanelFrame::with_insets(Rect::from_min_size(Pos2::ZERO, panel_size), insets)
+        .body
+        .size()
 }
 
 struct PanelFrame {
@@ -128,31 +185,13 @@ struct PanelFrame {
 }
 
 impl PanelFrame {
-    fn new(panel_rect: Rect) -> Self {
-        Self::with_insets(panel_rect, 0.0, 0.0)
-    }
-
-    pub(super) fn with_insets(panel_rect: Rect, goal_height: f32, prompt_height: f32) -> Self {
+    pub(super) fn with_insets(panel_rect: Rect, insets: PanelBodyInsets) -> Self {
         let titlebar = Rect::from_min_max(
             panel_rect.min,
             Pos2::new(panel_rect.max.x, panel_rect.min.y + PANEL_TITLEBAR_HEIGHT),
         );
-        let goal_bar = (goal_height > 0.0).then(|| {
-            Rect::from_min_max(
-                Pos2::new(panel_rect.min.x, titlebar.max.y),
-                Pos2::new(panel_rect.max.x, (titlebar.max.y + goal_height).min(panel_rect.max.y)),
-            )
-        });
-        let prompt_bar = (prompt_height > 0.0).then(|| {
-            let top = (panel_rect.max.y - prompt_height).max(titlebar.max.y + goal_height);
-            Rect::from_min_max(Pos2::new(panel_rect.min.x, top), panel_rect.max)
-        });
-        let body_top = titlebar.max.y + goal_height + PANEL_PADDING;
-        let body_bottom = (panel_rect.max.y - prompt_height - PANEL_PADDING).max(body_top);
-        let body = Rect::from_min_max(
-            Pos2::new(panel_rect.min.x + PANEL_PADDING, body_top),
-            Pos2::new(panel_rect.max.x - PANEL_PADDING, body_bottom),
-        );
+        let content_rect = Rect::from_min_max(Pos2::new(panel_rect.min.x, titlebar.max.y), panel_rect.max);
+        let layout = panel_content_layout(content_rect, insets);
         let close = Rect::from_center_size(
             Pos2::new(panel_rect.max.x - 18.0, panel_rect.min.y + PANEL_TITLEBAR_HEIGHT * 0.5),
             Vec2::splat(16.0),
@@ -161,9 +200,9 @@ impl PanelFrame {
         Self {
             panel: panel_rect,
             titlebar,
-            goal_bar,
-            body,
-            prompt_bar,
+            goal_bar: layout.goal_bar,
+            body: layout.body,
+            prompt_bar: layout.prompt_bar,
             close,
         }
     }
@@ -306,6 +345,18 @@ impl CanvasClippedArea for egui::Area {
 }
 
 impl HorizonApp {
+    pub(in crate::app) fn panel_body_insets(&self, panel: &Panel) -> PanelBodyInsets {
+        PanelBodyInsets::new(self.panel_goal_height(panel), self.panel_prompt_bar_height(panel.id))
+    }
+
+    pub(in crate::app) fn panel_body_insets_for_id(&self, panel_id: PanelId) -> PanelBodyInsets {
+        let goal_height = self
+            .board
+            .panel(panel_id)
+            .map_or(0.0, |panel| self.panel_goal_height(panel));
+        PanelBodyInsets::new(goal_height, self.panel_prompt_bar_height(panel_id))
+    }
+
     fn local_ssh_reconnect_shortcut_enabled(&self) -> bool {
         !ssh_reconnect_shortcut_conflicts(&self.shortcuts)
     }
@@ -349,12 +400,7 @@ impl HorizonApp {
         )?;
         let body_screen_rect = || {
             let panel_rect = Rect::from_min_size(canvas_position, canvas_size);
-            let body_rect = PanelFrame::with_insets(
-                panel_rect,
-                self.panel_goal_height(panel),
-                self.panel_prompt_bar_height(panel.id),
-            )
-            .body;
+            let body_rect = PanelFrame::with_insets(panel_rect, self.panel_body_insets(panel)).body;
             clip_screen_rect_to_canvas(
                 Rect::from_min_size(
                     self.canvas_to_screen(canvas_rect, body_rect.min),
@@ -407,38 +453,24 @@ impl HorizonApp {
             .any(|event| matches!(event, egui::Event::PointerButton { .. }));
         let all_shortcut_bindings = global_shortcut_bindings(&self.shortcuts);
 
-        let goal_height = self
-            .board
-            .panel(panel_id)
-            .map_or(0.0, |panel| self.panel_goal_height(panel));
-        let prompt_height = self.panel_prompt_bar_height(panel_id);
+        let insets = self.panel_body_insets_for_id(panel_id);
 
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(theme::PANEL_BG()))
             .show(ui, |ui| {
                 let rect = ui.available_rect_before_wrap();
                 let interactive = !self.host_dialog_open() && session_picker_panel(ui.ctx()).is_none();
-                if goal_height > 0.0 {
-                    let goal_rect = Rect::from_min_max(
-                        rect.min,
-                        Pos2::new(rect.max.x, (rect.min.y + goal_height).min(rect.max.y)),
-                    );
+                let layout = panel_content_layout(rect, insets);
+                if let Some(goal_rect) = layout.goal_bar {
                     self.render_panel_goal_line(ui, panel_id, goal_rect);
                 }
-                if prompt_height > 0.0 {
-                    let prompt_top = (rect.max.y - prompt_height).max(rect.min.y + goal_height);
-                    let prompt_rect = Rect::from_min_max(Pos2::new(rect.min.x, prompt_top), rect.max);
+                if let Some(prompt_rect) = layout.prompt_bar {
                     let prompt_bar = self.render_panel_prompt_bar(ui, panel_id, prompt_rect, interactive, 0.0, true);
                     if prompt_bar.consumed_keyboard {
                         self.terminal_keyboard_events.clear();
                     }
                 }
-                let body_top = rect.min.y + goal_height + PANEL_PADDING;
-                let body_bottom = (rect.max.y - prompt_height - PANEL_PADDING).max(body_top);
-                let body_rect = Rect::from_min_max(
-                    Pos2::new(rect.min.x + PANEL_PADDING, body_top),
-                    Pos2::new(rect.max.x - PANEL_PADDING, body_bottom),
-                );
+                let body_rect = layout.body;
 
                 ui.scope_builder(
                     UiBuilder::new()
@@ -646,8 +678,7 @@ impl HorizonApp {
                     None => panel.agent_status(),
                 };
 
-                let goal_height = self.panel_goal_height(panel);
-                let prompt_bar_height = self.panel_prompt_bar_height(panel.id);
+                let insets = self.panel_body_insets(panel);
                 let is_local_waiting = !self.sync.is_mirror_panel(panel.id)
                     && self.panel_attention_of(panel) == horizon_core::Attention::NeedsYou;
 
@@ -666,8 +697,7 @@ impl HorizonApp {
                     is_renaming: self.renaming_panel == Some(panel_id),
                     ssh_status: panel.ssh_status(),
                     ssh_status_attempt: panel.ssh_status_attempt(),
-                    goal_height,
-                    prompt_bar_height,
+                    insets,
                     is_local_waiting,
                 })
             })
@@ -739,7 +769,7 @@ impl HorizonApp {
             .show(ctx, |ui| {
                 self.apply_canvas_layer_transform(ui, canvas_rect);
                 let (panel_rect, _) = ui.allocate_exact_size(snapshot.canvas_size, Sense::hover());
-                let rects = PanelFrame::with_insets(panel_rect, snapshot.goal_height, snapshot.prompt_bar_height);
+                let rects = PanelFrame::with_insets(panel_rect, snapshot.insets);
                 let drag_response = ui.interact(
                     rects.titlebar,
                     ui.make_persistent_id(("panel_drag", panel_id.0)),

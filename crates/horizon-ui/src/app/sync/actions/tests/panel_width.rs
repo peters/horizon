@@ -3,7 +3,7 @@ use std::fs;
 use super::{Context, Duration, Instant, PanelKind, PanelOptions, PresetConfig, SyncBoardAction, SyncBoardActionKind};
 use super::{SyncCreatePanelAction, SyncInputOutcome, SyncPanelKind, fit_act, term_size, test_app};
 use crate::app::bootstrap::configure_fonts;
-use crate::app::panels::panel_body_size_for_panel_size;
+use crate::app::panels::{PanelBodyInsets, panel_body_size_for_panel_size};
 use crate::terminal_widget::viewport_for_available_space;
 
 #[test]
@@ -57,7 +57,7 @@ fn check_initial_grid(remote: bool) {
     let panel = app.board.panels.last().expect("new panel");
     let id = panel.id;
     let local_id = panel.local_id.clone();
-    let body = panel_body_size_for_panel_size(panel.layout.size.into());
+    let body = panel_body_size_for_panel_size(panel.layout.size.into(), PanelBodyInsets::ZERO);
     let waiting_size = term_size(&app, id);
 
     // Measure the widget on a separate display context; the home has never painted.

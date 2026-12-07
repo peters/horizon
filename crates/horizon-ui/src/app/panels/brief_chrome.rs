@@ -733,19 +733,22 @@ mod tests {
 
     #[test]
     fn goal_line_and_prompt_bar_subtract_exact_rows_from_terminal_body() {
+        use super::super::{PanelBodyInsets, PanelFrame};
+
         let panel_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0));
-        let base_body = super::super::PanelFrame::with_insets(panel_rect, 0.0, 0.0).body;
-        let with_goal = super::super::PanelFrame::with_insets(panel_rect, GOAL_LINE_HEIGHT, 0.0).body;
-        let with_both = super::super::PanelFrame::with_insets(
+        let base_body = PanelFrame::with_insets(panel_rect, PanelBodyInsets::ZERO).body;
+        let with_goal = PanelFrame::with_insets(panel_rect, PanelBodyInsets::new(GOAL_LINE_HEIGHT, 0.0)).body;
+        let with_both = PanelFrame::with_insets(
             panel_rect,
-            GOAL_LINE_HEIGHT,
-            prompt_bar_height(PromptBarControls::PermissionButtons),
+            PanelBodyInsets::new(
+                GOAL_LINE_HEIGHT,
+                prompt_bar_height(PromptBarControls::PermissionButtons),
+            ),
         )
         .body;
-        let with_reply = super::super::PanelFrame::with_insets(
+        let with_reply = PanelFrame::with_insets(
             panel_rect,
-            GOAL_LINE_HEIGHT,
-            prompt_bar_height(PromptBarControls::ReplyField),
+            PanelBodyInsets::new(GOAL_LINE_HEIGHT, prompt_bar_height(PromptBarControls::ReplyField)),
         )
         .body;
 

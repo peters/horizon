@@ -123,7 +123,10 @@ fn outside_click_dismisses_picker_without_closing_the_underlying_panel() {
         .find(|(id, _)| *id == panel)
         .expect("panel geometry")
         .1;
-    let at = crate::app::panels::PanelFrame::new(geometry.screen_rect).close.center();
+    let at =
+        crate::app::panels::PanelFrame::with_insets(geometry.screen_rect, crate::app::panels::PanelBodyInsets::ZERO)
+            .close
+            .center();
     for pressed in [true, false] {
         let _ = ctx
             .run_ui(

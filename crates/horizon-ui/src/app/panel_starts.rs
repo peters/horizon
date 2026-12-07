@@ -68,11 +68,12 @@ impl HorizonApp {
             if self.panel_starts.waiting.contains_key(&id) {
                 continue;
             }
+            let insets = self.panel_body_insets_for_id(id);
             let Some(panel) = self.board.panel_mut(id) else {
                 continue;
             };
             if !request.is_restore {
-                let body_size = panel_body_size_for_panel_size(panel.layout.size.into());
+                let body_size = panel_body_size_for_panel_size(panel.layout.size.into(), insets);
                 let viewport = initial_viewport_for_available_space(body_size);
                 request.size_to_panel(
                     panel,

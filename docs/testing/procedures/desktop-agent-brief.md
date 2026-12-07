@@ -102,9 +102,40 @@ reply field for questions) on waiting agent panels.
    Result: Horizon sends the reply text once through the shared prompt-action
    path and does not leak a duplicate raw `Enter` into the terminal.
 
+### 5.5 BRIEF-05 — Resize a panel with a Goal line and a prompt bar
+
+1. Drag the bottom-right resize grip on a local agent panel that shows a
+   `Goal` line, then release the pointer.
+
+   Result: The terminal resizes one time to the inset body height and does not
+   reflow a second time on the next frame.
+
+2. Drag the bottom-right resize grip on an agent panel that shows both a
+   `Goal` line and a prompt bar, then release the pointer.
+
+   Result: The terminal resizes one time to the height between the `Goal` line
+   and the prompt bar. The resize grip stays clear of the prompt bar controls.
+
+### 5.6 BRIEF-06 — Fit to this device on a mirror panel with a Goal line
+
+1. On an away device with `Full access`, open the titlebar menu on a mirror
+   panel that shows a `Goal` line.
+
+   Result: The menu shows `Fit to this device`.
+
+2. Click `Fit to this device`.
+
+   Result: The home terminal resizes to the row count of the inset body. The
+   mirror renders at full font size without scaled-down text.
+
+3. Open a prompt bar on the fitted mirror panel, then close it.
+
+   Result: The fit lease updates the home terminal rows one time when the
+   prompt bar opens and restores the rows when the prompt bar closes.
+
 ## 6. Pass criteria
 
-- All tasks `BRIEF-01` through `BRIEF-04` produce the stated results.
+- All tasks `BRIEF-01` through `BRIEF-06` produce the stated results.
 - Unit and headless UI tests pass, including `cargo nextest run -p horizon-sync-protocol -p horizon-hub -p horizon-core -p horizon-ui -- sync`.
 
 ## 7. Cleanup
