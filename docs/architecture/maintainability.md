@@ -34,6 +34,14 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   (`changed_blocks`, `BlockDelta`). It has no UI, PTY, or I/O dependencies and
   does not depend on `horizon-core` or `horizon-ui`, so desktop rendering and
   sync layers can share the same data model.
+- `markdown/` owns plain-text escaping (`markdown/mod.rs`), structured Markdown
+  writers (`markdown/write.rs`), and the bounded `pulldown-cmark` parser
+  (`markdown/parse.rs`) that enforces `DocumentLimits` and trust-boundary rules
+  for HTML, `https` links, and `asset:` embeds.
+- `highlight/` owns the single-pass syntax and diff tokenizers
+  (`highlight/mod.rs` for dispatch and `diff`, `highlight/clike.rs` for Rust,
+  TypeScript/JavaScript, Python, Go, shell, C/C++, and C#, and
+  `highlight/structured.rs` for JSON, TOML, YAML, and Markdown).
 
 ### `horizon-terminal`
 

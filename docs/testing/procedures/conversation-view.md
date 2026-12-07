@@ -121,6 +121,11 @@ that names the design.
 - **CV-27** Click an `https` link. Result: it opens. Make the agent print a
   `file:` link and a `javascript:` link. Result: they are plain text.
 
+- **CV-29** In the checkout, run
+  `cargo nextest run -p horizon-conversation --test markdown --test highlight`.
+  Result: the run passes. It includes the check that terminal text written as
+  plain text cannot become a heading, a list, a table, a link or an image.
+
 ### 6.4 Composer
 
 - **CV-30** Type nine lines with `Shift+Enter`. Result: the field grows to 8
