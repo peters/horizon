@@ -37,63 +37,68 @@ pub(super) const SECTIONS: &[SectionMeta] = &[
         group: Some("APP"),
         label: "General",
         lead: "Appearance, the window and notifications.",
-        keywords: "theme dark light window size position close notifications",
+        keywords: "appearance theme auto dark light system desktop notifications notification agent needs done off \
+                   window size width height position launch when the is closed close ask keep horizon running quit",
     },
     SectionMeta {
         tab: SettingsTab::Workspaces,
         group: None,
         label: "Workspaces",
         lead: "How workspaces, the sidebar and the minimap behave.",
-        keywords: "organize layout accordion sidebar minimap map overlay",
+        keywords: "organize workspaces on session load layout accordion sidebar minimap map overlay size dimensions canvas",
     },
     SectionMeta {
         tab: SettingsTab::Shortcuts,
         group: None,
         label: "Shortcuts",
         lead: "Key bindings use modifier+key syntax, for example Ctrl+Shift+K.",
-        keywords: "keyboard keys bindings palette zoom fullscreen",
+        keywords: "keyboard shortcuts keys key bindings command palette new terminal focus fit workspace next agent that needs \
+                   you remote hosts sessions toggle sidebar hud minimap tidy workspaces settings reset zoom in out \
+                   fullscreen panel exit window search terminals copy selection paste reconnect ssh",
     },
     SectionMeta {
         tab: SettingsTab::Agents,
         group: Some("PANELS"),
         label: "Agents",
         lead: "How agent programs run and what Horizon watches.",
-        keywords: "agent holder restart tmux remote machines",
+        keywords: "local agents keep agent programs running when horizon restarts restart panels after an update holder \
+                   remote machines watch tmux sessions",
     },
     SectionMeta {
         tab: SettingsTab::Presets,
         group: None,
         label: "Presets",
         lead: "Templates for new panels in the command palette.",
-        keywords: "panel templates shell ssh vnc resume",
+        keywords: "panel presets templates new preset name kind resume fresh last session shell ssh host vnc address command palette",
     },
     SectionMeta {
         tab: SettingsTab::Secrets,
         group: None,
         label: "Secrets",
         lead: "Named values that local agent panels receive.",
-        keywords: "token key environment secret",
+        keywords: "named secrets secret value token key environment store replace delete",
     },
     SectionMeta {
         tab: SettingsTab::RemoteBrowsers,
         group: Some("REMOTE"),
         label: "Browsers",
         lead: "Providers, credentials and capacity for remote browser sessions.",
-        keywords: "remote browsers provider credential usage allocation profile export import route proxy",
+        keywords: "remote browsers providers provider credential credentials stores os store session shared usage \
+                   allocations reconcile portable profile export import browser network routes route proxy",
     },
     SectionMeta {
         tab: SettingsTab::RemoteDevices,
         group: None,
         label: "Devices",
         lead: "Your Apple TVs are remembered here, ready for the next cast.",
-        keywords: "remote devices apple tv cast pairing",
+        keywords: "remote devices paired apple tv cast pairing forget refresh",
     },
     SectionMeta {
         tab: SettingsTab::Advanced,
         group: Some("MORE"),
         label: "Advanced",
         lead: "The config as text, and reset.",
-        keywords: "yaml config file reset defaults",
+        keywords: "yaml config file text reset all settings to defaults",
     },
 ];
 

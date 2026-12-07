@@ -3,6 +3,8 @@ use horizon_core::{Config, RuntimeState, StartupDecision};
 use super::SettingsStatus;
 use crate::app::test_support::test_app_with_startup;
 
+mod search;
+
 fn ephemeral() -> StartupDecision {
     StartupDecision::Ephemeral {
         runtime_state: Box::new(RuntimeState::default()),
@@ -722,45 +724,6 @@ fn wide_and_narrow_form_switch_at_760_points() {
     assert!(
         find_text(&narrow_output, "APP").is_none(),
         "narrow form hides side menu group labels"
-    );
-}
-
-#[test]
-fn search_filter_matches_labels_and_keywords_case_insensitively() {
-    use super::menu::{SECTIONS, SettingsTab, section_matches_query};
-
-    let matching = |q: &str| -> Vec<SettingsTab> {
-        SECTIONS
-            .iter()
-            .filter(|section| section_matches_query(section, q))
-            .map(|section| section.tab)
-            .collect()
-    };
-
-    assert_eq!(matching("").len(), SECTIONS.len());
-    assert_eq!(matching("   ").len(), SECTIONS.len());
-    assert_eq!(matching("TMUX"), vec![SettingsTab::Agents]);
-    assert_eq!(matching("minimap"), vec![SettingsTab::Workspaces]);
-    assert_eq!(matching("YAML"), vec![SettingsTab::Advanced]);
-    assert_eq!(matching("apple tv"), vec![SettingsTab::RemoteDevices]);
-    assert_eq!(matching("remote browsers"), vec![SettingsTab::RemoteBrowsers]);
-    assert_eq!(matching("Remote Devices"), vec![SettingsTab::RemoteDevices]);
-    assert!(matching("nonexistent-xyz").is_empty());
-
-    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
-    app.toggle_settings();
-    if let Some(editor) = app.settings.as_mut() {
-        editor.search_query = "nonexistent-xyz".to_string();
-    }
-    let _ = window_frame(&ctx, &mut app, [1440.0, 900.0], Vec::new());
-    let output = window_frame(&ctx, &mut app, [1440.0, 900.0], Vec::new());
-    assert!(
-        find_text(&output, "No setting matches that search.").is_some(),
-        "empty search result shows the empty-state message"
-    );
-    assert!(
-        find_text(&output, "APP").is_none(),
-        "group labels hide while a search query is active"
     );
 }
 
