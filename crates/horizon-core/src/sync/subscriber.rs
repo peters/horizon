@@ -287,8 +287,12 @@ impl SyncSubscriber {
     pub fn attach_mirror(&self, node_id: &str, panel_id: &str, handle: &SyncMirrorHandle) {
         let (sh, nid, pid) = (Arc::clone(&self.0), node_id.to_string(), panel_id.to_string());
         handle.set_input_sink(Some(Arc::new(move |bytes| {
-            let p = ClientInputPayload::RawBytes(bytes.to_vec());
-            let _ = enqueue_mem(&sh, (&nid, &pid), p, DEFAULT_INPUT_TTL_MS);
+            for chunk in bytes.chunks(horizon_sync_protocol::MAX_RAW_INPUT_BYTES) {
+                let p = ClientInputPayload::RawBytes(chunk.to_vec());
+                if enqueue_mem(&sh, (&nid, &pid), p, DEFAULT_INPUT_TTL_MS).is_err() {
+                    break;
+                }
+            }
         })));
         let mut st = self.0.lock();
         let key = (node_id.to_string(), panel_id.to_string());

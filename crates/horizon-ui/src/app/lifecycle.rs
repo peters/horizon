@@ -92,6 +92,7 @@ impl HorizonApp {
         self.poll_session_pickup(ctx);
         self.poll_remote_hosts_refresh(ctx);
         self.poll_reconnects(ctx, Instant::now());
+        self.poll_pending_prompt_submits(ctx);
         self.poll_ssh_upload_flow();
         self.poll_config_reload();
 

@@ -23,8 +23,9 @@ use super::device::{DeviceFrameExporter, dispatch_device_action};
 use super::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, FolderListNodeService};
 use super::panel_file::PanelFileNodeService;
 use super::{
-    MAX_INBOUND_BOARD_ACTIONS, PublisherSlot, SyncActivePrompt, SyncInboundBoardAction, SyncNodeCatalog,
-    SyncPanelRegistration, SyncPublisherConfig, connect_node_ws, next_backoff_delay, send_payload,
+    MAX_INBOUND_BOARD_ACTIONS, PROMPT_SUBMIT_ENTER_DELAY, PublisherSlot, SyncActivePrompt, SyncInboundBoardAction,
+    SyncNodeCatalog, SyncPanelRegistration, SyncPublisherConfig, connect_node_ws, next_backoff_delay, send_payload,
+    split_prompt_submit_bytes,
 };
 use crate::current_unix_millis;
 use crate::terminal::GridScrollTracker;
@@ -32,6 +33,7 @@ use crate::terminal::GridScrollTracker;
 type Ws = WebSocket<TcpStream>;
 
 const MAX_RECENT_INPUTS: usize = 256;
+const MAX_PENDING_PROMPT_SUBMITS: usize = 64;
 const MAX_TRACKED_EPOCHS: usize = MAX_SYNC_TOTAL_PANELS * 2;
 const MAX_TRACKER_EPOCH: u64 = (i64::MAX as u64) / 2;
 
@@ -58,6 +60,12 @@ type PublishSignature = (
     Option<PendingRestart>,
 );
 
+struct PendingPromptSubmit {
+    terminal: crate::SyncTerminalHandle,
+    due_at: Instant,
+    bytes: Vec<u8>,
+}
+
 #[derive(Default)]
 struct PublisherRuntime {
     store_id: Option<String>,
@@ -72,6 +80,7 @@ struct PublisherRuntime {
     hub_epochs: HashMap<String, u64>,
     recent_inputs: VecDeque<(String, u64, InputStatus)>,
     in_flight_board_actions: HashMap<(String, u64), Option<&'static str>>,
+    pending_prompt_submits: Vec<PendingPromptSubmit>,
 }
 
 impl PublisherRuntime {
@@ -137,6 +146,27 @@ impl PublisherRuntime {
             (t.term_id, t.grid.epoch_floor) = (term_id, floor);
         }
         t
+    }
+
+    fn flush_pending_prompt_submits(&mut self, now: Instant) {
+        self.pending_prompt_submits.retain(|entry| {
+            if now < entry.due_at {
+                return true;
+            }
+            let _ = entry.terminal.write_input(&entry.bytes);
+            false
+        });
+    }
+
+    fn queue_prompt_submit(&mut self, terminal: crate::SyncTerminalHandle, due_at: Instant, bytes: Vec<u8>) {
+        if self.pending_prompt_submits.len() >= MAX_PENDING_PROMPT_SUBMITS {
+            self.pending_prompt_submits.remove(0);
+        }
+        self.pending_prompt_submits.push(PendingPromptSubmit {
+            terminal,
+            due_at,
+            bytes,
+        });
     }
 
     fn apply_hub_cursors(&mut self, node_id: &str, cursors: Vec<PanelSyncCursor>) {
@@ -232,6 +262,7 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &PublisherSl
 fn wait_offline_backoff(slot: &PublisherSlot, step: Duration, rt: &mut PublisherRuntime, total: Duration) {
     let deadline = Instant::now() + total;
     while Instant::now() < deadline && !slot.is_stopped() {
+        rt.flush_pending_prompt_submits(Instant::now());
         let cat = slot.catalog_lock().clone();
         rt.refresh_offline_grids(cat.as_ref());
         let wait = step.min(deadline.saturating_duration_since(Instant::now()));
@@ -265,7 +296,9 @@ fn run_session(ws: &mut Ws, cfg: &SyncPublisherConfig, slot: &PublisherSlot, rt:
         if !ctx.read_inbound_step(&mut last_rx) {
             return;
         }
-        ctx.rt.panel_files.sweep_expired(Instant::now());
+        let now = Instant::now();
+        ctx.rt.flush_pending_prompt_submits(now);
+        ctx.rt.panel_files.sweep_expired(now);
         if !ctx.flush_folder_list_replies() {
             return;
         }
@@ -533,7 +566,11 @@ impl SessionCtx<'_> {
         let panel = cat
             .as_ref()
             .and_then(|c| c.panels.iter().find(|p| p.summary.panel_id == inp.target_panel_id));
-        let outcome = evaluate_panel_input(&inp, panel);
+        let (outcome, delayed_submit) = evaluate_panel_input(&inp, panel);
+        if let Some((terminal, bytes)) = delayed_submit {
+            self.rt
+                .queue_prompt_submit(terminal, Instant::now() + PROMPT_SUBMIT_ENTER_DELAY, bytes);
+        }
         let mut status = InputStatus::default();
         (status.device_id, status.input_seq, status.outcome) = (inp.device_id.clone(), inp.input_seq, outcome as i32);
         self.record_recent_input(inp.device_id, inp.input_seq, status.clone());
@@ -635,7 +672,10 @@ impl SessionCtx<'_> {
     }
 }
 
-fn evaluate_panel_input(inp: &ClientInput, panel: Option<&SyncPanelRegistration>) -> InputOutcome {
+fn evaluate_panel_input(
+    inp: &ClientInput,
+    panel: Option<&SyncPanelRegistration>,
+) -> (InputOutcome, Option<(crate::SyncTerminalHandle, Vec<u8>)>) {
     if let Some(ClientInputPayload::BrowserAction(action)) = &inp.payload {
         let browser = panel.and_then(|p| p.browser.as_ref());
         let live = browser.is_some_and(super::SyncBrowserHandle::is_live);
@@ -643,15 +683,18 @@ fn evaluate_panel_input(inp: &ClientInput, panel: Option<&SyncPanelRegistration>
         if oc == InputOutcome::Delivered && !browser.is_some_and(|b| b.dispatch_action(action)) {
             oc = InputOutcome::TargetMissing;
         }
-        return oc;
+        return (oc, None);
     }
     if let Some(ClientInputPayload::DeviceAction(action)) = &inp.payload {
         let oc = evaluate_node_input(DeviceRole::Full, inp, now_ms(), true, None);
         if oc != InputOutcome::Delivered {
-            return oc;
+            return (oc, None);
         }
         let device = panel.and_then(|p| p.device.as_ref());
-        return device.map_or(InputOutcome::TargetMissing, |d| dispatch_device_action(d, action));
+        return (
+            device.map_or(InputOutcome::TargetMissing, |d| dispatch_device_action(d, action)),
+            None,
+        );
     }
     let term = panel.and_then(|p| p.terminal.as_ref());
     let prompt = panel.and_then(|p| p.active_prompt.as_ref());
@@ -659,16 +702,28 @@ fn evaluate_panel_input(inp: &ClientInput, panel: Option<&SyncPanelRegistration>
     let live = term.is_some_and(crate::SyncTerminalHandle::is_live);
     let mut oc = evaluate_node_input(DeviceRole::Full, inp, now_ms(), live, pid);
     let bytes = resolve_input_bytes(inp, prompt);
+    let mut delayed_submit = None;
     if oc == InputOutcome::Delivered {
+        let is_prompt_action = matches!(&inp.payload, Some(ClientInputPayload::PromptAction(_)));
         match (term, bytes) {
+            (Some(t), Some(b)) if is_prompt_action => {
+                let (head, tail) = split_prompt_submit_bytes(&b);
+                if t.write_input(head) {
+                    if let Some(tail) = tail {
+                        delayed_submit = Some((t.clone(), tail.to_vec()));
+                    }
+                } else {
+                    oc = InputOutcome::TargetMissing;
+                }
+            }
             (Some(t), Some(b)) if t.write_input(&b) => {}
-            (_, None) if matches!(&inp.payload, Some(ClientInputPayload::PromptAction(_))) => {
+            (_, None) if is_prompt_action => {
                 oc = InputOutcome::PromptStale;
             }
             _ => oc = InputOutcome::TargetMissing,
         }
     }
-    oc
+    (oc, delayed_submit)
 }
 
 fn resolve_input_bytes(inp: &ClientInput, prompt: Option<&SyncActivePrompt>) -> Option<Vec<u8>> {
@@ -1049,5 +1104,19 @@ mod tests {
         assert_eq!(wire_idle[0].prompt_detail, "");
         assert_eq!(wire_idle[0].prompt_tool, "");
         assert!(!wire_idle[0].prompt_harmless);
+    }
+
+    #[test]
+    fn split_prompt_submit_bytes_separates_trailing_cr_only_when_preceded_by_text() {
+        assert_eq!(split_prompt_submit_bytes(b"y\r"), (&b"y"[..], Some(&b"\r"[..])));
+        assert_eq!(split_prompt_submit_bytes(b"n\r"), (&b"n"[..], Some(&b"\r"[..])));
+        assert_eq!(split_prompt_submit_bytes(b"yes\r"), (&b"yes"[..], Some(&b"\r"[..])));
+        assert_eq!(split_prompt_submit_bytes(b"\r"), (&b"\r"[..], None));
+        assert_eq!(split_prompt_submit_bytes(b"y"), (&b"y"[..], None));
+        assert_eq!(
+            split_prompt_submit_bytes(b"printf 'ok'\n"),
+            (&b"printf 'ok'\n"[..], None)
+        );
+        assert_eq!(split_prompt_submit_bytes(b""), (&b""[..], None));
     }
 }

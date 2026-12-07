@@ -103,12 +103,12 @@ pub use horizon_sync_protocol::{
     PanelMirrorState as SyncPanelMirrorState, PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary,
     PendingRestart as SyncPendingRestart, PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision,
     RenamePanelAction as SyncRenamePanelAction, RenameWorkspaceAction as SyncRenameWorkspaceAction,
-    RetentionPolicy as SyncRetentionPolicy, SHORT_PAIRING_CODE_CHARS, ScrollbackPageResponse as SyncScrollbackPage,
-    SetAgentModelAction as SyncSetAgentModelAction, SetBrowserEngineAction as SyncSetBrowserEngineAction,
-    WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset, WorkspaceSummary as SyncWorkspaceSummary,
-    decode_short_pairing_code, detect_allowed_panel_file_media_type, encode_short_pairing_code,
-    format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk, sanitize_label,
-    validate_pairing_code_format, validate_sync_id,
+    RetentionPolicy as SyncRetentionPolicy, SHORT_PAIRING_CODE_CHARS, ScreenSnapshot as SyncScreenSnapshot,
+    ScrollbackPageResponse as SyncScrollbackPage, SetAgentModelAction as SyncSetAgentModelAction,
+    SetBrowserEngineAction as SyncSetBrowserEngineAction, WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset,
+    WorkspaceSummary as SyncWorkspaceSummary, decode_short_pairing_code, detect_allowed_panel_file_media_type,
+    encode_short_pairing_code, format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk,
+    sanitize_label, validate_pairing_code_format, validate_sync_id, with_kitty_keyboard_flags,
 };
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, InputStatus, MAX_FRAME_BYTES, PING_INTERVAL_MS,
@@ -414,6 +414,23 @@ fn validate_ws_endpoint_and_timers(
         return Err(SyncPublisherError::InvalidTiming("invalid timer bounds"));
     }
     Ok(())
+}
+
+/// Delay between writing prompt text (such as `y`, `n`, or a reply) and the
+/// trailing Enter (`\r`) so TUI agents with paste-burst detection (such as
+/// Codex) treat the carriage return as a real submit instead of pasted text.
+pub const PROMPT_SUBMIT_ENTER_DELAY: Duration = Duration::from_millis(250);
+
+/// Splits a trailing carriage return (`\r`) off non-empty prompt input bytes
+/// so the body can be written first and Enter can follow after
+/// [`PROMPT_SUBMIT_ENTER_DELAY`].
+#[must_use]
+pub fn split_prompt_submit_bytes(bytes: &[u8]) -> (&[u8], Option<&[u8]>) {
+    if bytes.len() > 1 && bytes.ends_with(b"\r") {
+        (&bytes[..bytes.len() - 1], Some(b"\r"))
+    } else {
+        (bytes, None)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
