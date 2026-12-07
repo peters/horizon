@@ -37,7 +37,7 @@ fn handle_rect(panel: Rect, zoom: f32) -> Rect {
 
 /// The grip's hit square in canvas points: [`HANDLE_SCREEN_SIZE`] screen points,
 /// bounded by the panel extent.
-fn grip_canvas_span(panel: Rect, zoom: f32) -> f32 {
+pub(super) fn grip_canvas_span(panel: Rect, zoom: f32) -> f32 {
     (HANDLE_SCREEN_SIZE / zoom)
         .min(panel.width())
         .min((panel.height() - PANEL_TITLEBAR_HEIGHT).max(0.0))

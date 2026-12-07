@@ -17,6 +17,10 @@ use super::shortcut_inventory::{global_shortcut_bindings, ssh_reconnect_shortcut
 use super::view::canvas_scene_transform;
 use super::{HorizonApp, PANEL_PADDING, PANEL_TITLEBAR_HEIGHT, RenameEditAction};
 
+mod brief_chrome;
+pub(super) use brief_chrome::PanelBriefGalleyCache;
+#[cfg(test)]
+pub(in crate::app) use brief_chrome::PromptDispatchTarget;
 mod resize;
 
 mod interaction;
@@ -61,6 +65,9 @@ struct PanelSnapshot {
     is_renaming: bool,
     ssh_status: Option<SshConnectionStatus>,
     ssh_status_attempt: Option<u32>,
+    goal_height: f32,
+    prompt_bar_height: f32,
+    is_local_waiting: bool,
 }
 
 #[derive(Default)]
@@ -114,19 +121,37 @@ pub(in crate::app) fn panel_body_size_for_panel_size(panel_size: Vec2) -> Vec2 {
 struct PanelFrame {
     panel: Rect,
     titlebar: Rect,
+    goal_bar: Option<Rect>,
     body: Rect,
+    prompt_bar: Option<Rect>,
     close: Rect,
 }
 
 impl PanelFrame {
     fn new(panel_rect: Rect) -> Self {
+        Self::with_insets(panel_rect, 0.0, 0.0)
+    }
+
+    pub(super) fn with_insets(panel_rect: Rect, goal_height: f32, prompt_height: f32) -> Self {
         let titlebar = Rect::from_min_max(
             panel_rect.min,
             Pos2::new(panel_rect.max.x, panel_rect.min.y + PANEL_TITLEBAR_HEIGHT),
         );
+        let goal_bar = (goal_height > 0.0).then(|| {
+            Rect::from_min_max(
+                Pos2::new(panel_rect.min.x, titlebar.max.y),
+                Pos2::new(panel_rect.max.x, (titlebar.max.y + goal_height).min(panel_rect.max.y)),
+            )
+        });
+        let prompt_bar = (prompt_height > 0.0).then(|| {
+            let top = (panel_rect.max.y - prompt_height).max(titlebar.max.y + goal_height);
+            Rect::from_min_max(Pos2::new(panel_rect.min.x, top), panel_rect.max)
+        });
+        let body_top = titlebar.max.y + goal_height + PANEL_PADDING;
+        let body_bottom = (panel_rect.max.y - prompt_height - PANEL_PADDING).max(body_top);
         let body = Rect::from_min_max(
-            Pos2::new(panel_rect.min.x + PANEL_PADDING, titlebar.max.y + PANEL_PADDING),
-            Pos2::new(panel_rect.max.x - PANEL_PADDING, panel_rect.max.y - PANEL_PADDING),
+            Pos2::new(panel_rect.min.x + PANEL_PADDING, body_top),
+            Pos2::new(panel_rect.max.x - PANEL_PADDING, body_bottom),
         );
         let close = Rect::from_center_size(
             Pos2::new(panel_rect.max.x - 18.0, panel_rect.min.y + PANEL_TITLEBAR_HEIGHT * 0.5),
@@ -136,7 +161,9 @@ impl PanelFrame {
         Self {
             panel: panel_rect,
             titlebar,
+            goal_bar,
             body,
+            prompt_bar,
             close,
         }
     }
@@ -322,7 +349,12 @@ impl HorizonApp {
         )?;
         let body_screen_rect = || {
             let panel_rect = Rect::from_min_size(canvas_position, canvas_size);
-            let body_rect = PanelFrame::new(panel_rect).body;
+            let body_rect = PanelFrame::with_insets(
+                panel_rect,
+                self.panel_goal_height(panel),
+                self.panel_prompt_bar_height(panel.id),
+            )
+            .body;
             clip_screen_rect_to_canvas(
                 Rect::from_min_size(
                     self.canvas_to_screen(canvas_rect, body_rect.min),
@@ -375,13 +407,37 @@ impl HorizonApp {
             .any(|event| matches!(event, egui::Event::PointerButton { .. }));
         let all_shortcut_bindings = global_shortcut_bindings(&self.shortcuts);
 
+        let goal_height = self
+            .board
+            .panel(panel_id)
+            .map_or(0.0, |panel| self.panel_goal_height(panel));
+        let prompt_height = self.panel_prompt_bar_height(panel_id);
+
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(theme::PANEL_BG()))
             .show(ui, |ui| {
                 let rect = ui.available_rect_before_wrap();
+                let interactive = !self.host_dialog_open() && session_picker_panel(ui.ctx()).is_none();
+                if goal_height > 0.0 {
+                    let goal_rect = Rect::from_min_max(
+                        rect.min,
+                        Pos2::new(rect.max.x, (rect.min.y + goal_height).min(rect.max.y)),
+                    );
+                    self.render_panel_goal_line(ui, panel_id, goal_rect);
+                }
+                if prompt_height > 0.0 {
+                    let prompt_top = (rect.max.y - prompt_height).max(rect.min.y + goal_height);
+                    let prompt_rect = Rect::from_min_max(Pos2::new(rect.min.x, prompt_top), rect.max);
+                    let prompt_bar = self.render_panel_prompt_bar(ui, panel_id, prompt_rect, interactive, 0.0, true);
+                    if prompt_bar.consumed_keyboard {
+                        self.terminal_keyboard_events.clear();
+                    }
+                }
+                let body_top = rect.min.y + goal_height + PANEL_PADDING;
+                let body_bottom = (rect.max.y - prompt_height - PANEL_PADDING).max(body_top);
                 let body_rect = Rect::from_min_max(
-                    Pos2::new(rect.min.x + PANEL_PADDING, rect.min.y + PANEL_PADDING),
-                    Pos2::new(rect.max.x - PANEL_PADDING, rect.max.y - PANEL_PADDING),
+                    Pos2::new(rect.min.x + PANEL_PADDING, body_top),
+                    Pos2::new(rect.max.x - PANEL_PADDING, body_bottom),
                 );
 
                 ui.scope_builder(
@@ -402,12 +458,7 @@ impl HorizonApp {
                             crate::panel_zoom::gesture_owner(ui.ctx(), zoom_owner);
                         }
                         let mut reconnect_requested = false;
-                        let interactive = !self.host_dialog_open() && session_picker_panel(ui.ctx()).is_none();
                         let terminal_resize_locked = self.sync.has_active_home_fit_lease(panel_id);
-                        let prompt_bar = self.render_sync_prompt_bar(ui, panel_id, interactive);
-                        if prompt_bar.consumed_keyboard {
-                            self.terminal_keyboard_events.clear();
-                        }
                         let input_blocked = self.sync.is_mirror_input_blocked(panel_id);
                         let mut input_blocked_triggered = false;
                         if let Some(panel) = self.board.panel_mut(panel_id) {
@@ -531,6 +582,7 @@ impl HorizonApp {
                     frame_has_pointer_button,
                 },
             ) {
+                self.panel_render_caches.brief_galleys.remove_panel(panel_id);
                 panels_to_close.push(panel_id);
             }
         }
@@ -594,6 +646,11 @@ impl HorizonApp {
                     None => panel.agent_status(),
                 };
 
+                let goal_height = self.panel_goal_height(panel);
+                let prompt_bar_height = self.panel_prompt_bar_height(panel.id);
+                let is_local_waiting = !self.sync.is_mirror_panel(panel.id)
+                    && self.panel_attention_of(panel) == horizon_core::Attention::NeedsYou;
+
                 Some(PanelSnapshot {
                     screen_rect: geometry.screen_rect,
                     terminal_body_screen_rect: geometry.terminal_body_screen_rect,
@@ -609,6 +666,9 @@ impl HorizonApp {
                     is_renaming: self.renaming_panel == Some(panel_id),
                     ssh_status: panel.ssh_status(),
                     ssh_status_attempt: panel.ssh_status_attempt(),
+                    goal_height,
+                    prompt_bar_height,
+                    is_local_waiting,
                 })
             })
     }
@@ -679,7 +739,7 @@ impl HorizonApp {
             .show(ctx, |ui| {
                 self.apply_canvas_layer_transform(ui, canvas_rect);
                 let (panel_rect, _) = ui.allocate_exact_size(snapshot.canvas_size, Sense::hover());
-                let rects = PanelFrame::new(panel_rect);
+                let rects = PanelFrame::with_insets(panel_rect, snapshot.goal_height, snapshot.prompt_bar_height);
                 let drag_response = ui.interact(
                     rects.titlebar,
                     ui.make_persistent_id(("panel_drag", panel_id.0)),
@@ -764,6 +824,9 @@ impl HorizonApp {
                     rects.close,
                     snapshot.scrollback_limit > 0,
                 );
+                if snapshot.is_local_waiting {
+                    brief_chrome::paint_waiting_panel_outline(ui, rects.panel);
+                }
 
                 if let Some(rect) = rename_rect {
                     outcome.rename_action = show_inline_rename_editor(
@@ -774,10 +837,31 @@ impl HorizonApp {
                     );
                 }
 
+                if let Some(goal_rect) = rects.goal_bar {
+                    self.render_panel_goal_line(ui, panel_id, goal_rect);
+                }
+                if let Some(prompt_rect) = rects.prompt_bar {
+                    let right_clearance = resize::grip_canvas_span(rects.panel, self.canvas_view.zoom) + 4.0;
+                    let prompt_bar =
+                        self.render_panel_prompt_bar(ui, panel_id, prompt_rect, interactive, right_clearance, false);
+                    if prompt_bar.interacted {
+                        outcome.request_focus();
+                    }
+                    if prompt_bar.consumed_keyboard {
+                        self.terminal_keyboard_events.clear();
+                    }
+                }
+
                 // The corner grip owns the panel's bottom-right square, so the
                 // terminal scrollbar stops above it and stays reachable.
-                let terminal_scrollbar_bottom_clearance =
-                    resize::scrollbar_bottom_clearance(rects.panel, self.canvas_view.zoom);
+                let terminal_scrollbar_bottom_clearance = match rects.prompt_bar {
+                    Some(prompt_rect) => (resize::grip_canvas_span(rects.panel, self.canvas_view.zoom)
+                        - prompt_rect.height()
+                        - PANEL_PADDING
+                        + 1.0)
+                        .max(0.0),
+                    None => resize::scrollbar_bottom_clearance(rects.panel, self.canvas_view.zoom),
+                };
                 let terminal_resize_locked = self.sync.has_active_home_fit_lease(panel_id);
                 ui.scope_builder(
                     UiBuilder::new()
@@ -785,13 +869,6 @@ impl HorizonApp {
                         .layout(Layout::top_down(Align::Min)),
                     |ui| {
                         let mut reconnect_requested = false;
-                        let prompt_bar = self.render_sync_prompt_bar(ui, panel_id, interactive);
-                        if prompt_bar.interacted {
-                            outcome.request_focus();
-                        }
-                        if prompt_bar.consumed_keyboard {
-                            self.terminal_keyboard_events.clear();
-                        }
                         let input_blocked = self.sync.is_mirror_input_blocked(panel_id);
                         let mut input_blocked_triggered = false;
                         let board = &mut self.board;

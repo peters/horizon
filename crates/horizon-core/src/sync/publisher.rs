@@ -11,10 +11,9 @@ use horizon_sync_protocol::{
     InputStatus, MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES,
     MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary,
     NodePublish, PanelFileChunk, PanelFileChunkAck, PanelFileRequest, PanelKind, PanelSummary, PanelSyncCursor,
-    PendingRestart, Ping, Pong, PromptDecision, Welcome, WorkspaceSummary, clamp_machine_timestamp_ms,
-    decode_and_sanitize_envelope, effective_client_input_ttl_ms, evaluate_node_input, sanitize_brief_field,
-    sanitize_label, sanitize_path_display, sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name,
-    validate_machine_session, validate_sync_id,
+    PendingRestart, Ping, Pong, Welcome, WorkspaceSummary, clamp_machine_timestamp_ms, decode_and_sanitize_envelope,
+    effective_client_input_ttl_ms, evaluate_node_input, sanitize_brief_field, sanitize_label, sanitize_path_display,
+    sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name, validate_machine_session, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
@@ -675,18 +674,7 @@ fn evaluate_panel_input(inp: &ClientInput, panel: Option<&SyncPanelRegistration>
 fn resolve_input_bytes(inp: &ClientInput, prompt: Option<&SyncActivePrompt>) -> Option<Vec<u8>> {
     match &inp.payload {
         Some(ClientInputPayload::RawBytes(bytes)) if !bytes.is_empty() => Some(bytes.clone()),
-        Some(ClientInputPayload::PromptAction(act)) => match (prompt?, PromptDecision::try_from(act.decision).ok()?) {
-            (pr, PromptDecision::Approve) if !pr.approve_bytes.is_empty() => Some(pr.approve_bytes.clone()),
-            (pr, PromptDecision::Reject) if !pr.reject_bytes.is_empty() => Some(pr.reject_bytes.clone()),
-            (_, PromptDecision::ReplyText) => {
-                let mut bytes = act.reply_text.as_bytes().to_vec();
-                if !bytes.ends_with(b"\r") && !bytes.ends_with(b"\n") {
-                    bytes.push(b'\r');
-                }
-                Some(bytes)
-            }
-            _ => None,
-        },
+        Some(ClientInputPayload::PromptAction(act)) => prompt?.resolve_action_bytes(act),
         _ => None,
     }
 }
@@ -974,6 +962,7 @@ mod tests {
 
     #[test]
     fn resolve_input_bytes_rejects_empty_approve_or_reject_bytes_while_allowing_reply() {
+        use horizon_sync_protocol::PromptDecision;
         let question_prompt = SyncActivePrompt {
             prompt_id: "prompt:p1:1".into(),
             label: crate::SYNC_PROMPT_LABEL_QUESTION.into(),

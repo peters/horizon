@@ -5,15 +5,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use egui::{
-    Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Key, Margin, Pos2, Rect, RichText, Sense, Stroke,
-    StrokeKind, TextEdit, Ui, Vec2,
-};
+use egui::{Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use horizon_core::agent_work::{AgentBrief, BlockedCause};
 use horizon_core::sync::{SyncDeviceRole, SyncPanelSummary, SyncPromptAction};
 use horizon_core::{
-    Attention, Config, OpenPanelThread, OpenThreadInput, PanelId, SYNC_PROMPT_LABEL_INPUT,
-    SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION, ThreadWorkspace, agent_task_title,
+    Attention, Config, OpenPanelThread, OpenThreadInput, PanelId, SYNC_PROMPT_LABEL_PERMISSION,
+    SYNC_PROMPT_LABEL_QUESTION, ThreadWorkspace, agent_task_title,
 };
 
 use super::{NOTICE_TTL, SyncController};
@@ -23,8 +20,6 @@ use crate::theme;
 const ATTENTION_PILL_GAP: f32 = 6.0;
 const ATTENTION_PILL_HEIGHT: f32 = 18.0;
 const LINKED_PILL_MAX_LABEL_CHARS: usize = 18;
-const PROMPT_SEND_BUTTON_WIDTH: f32 = 52.0;
-const PROMPT_BAR_BOTTOM_GAP: f32 = 6.0;
 
 pub(in crate::app) const VIEW_AND_APPROVE_NOTICE: &str =
     "View & approve mode: terminal input is disabled; use the prompt controls to answer.";
@@ -110,6 +105,10 @@ impl RemoteMirrorState {
 }
 
 impl SyncController {
+    pub(in crate::app) fn prompt_reply_draft_mut(&mut self, id: PanelId) -> &mut String {
+        self.prompt_replies.entry(id).or_default()
+    }
+
     pub(in crate::app) fn remote_state(&self, id: PanelId) -> Option<&RemoteMirrorState> {
         self.remote_state.get(&id)
     }
@@ -506,61 +505,24 @@ impl HorizonApp {
         chosen
     }
 
-    /// Renders the compact prompt approval bar inside a mirror panel when the home panel
-    /// publishes an active prompt.
+    /// Renders the compact prompt approval bar inside a panel when it has an
+    /// active prompt, delegating to the unified desktop prompt bar.
+    #[cfg(test)]
     pub(in crate::app) fn render_sync_prompt_bar(
         &mut self,
         ui: &mut Ui,
         id: PanelId,
         interactive: bool,
     ) -> SyncPromptBarOutcome {
-        let Some(remote) = self.sync.remote_state(id) else {
-            return SyncPromptBarOutcome::default();
-        };
-        if remote.exited || remote.active_prompt_id.is_empty() {
+        let height = self.panel_prompt_bar_height(id);
+        if height <= 0.0 {
             return SyncPromptBarOutcome::default();
         }
-        let node_id = remote.node_id.clone();
-        let remote_panel_id = remote.remote_panel_id.clone();
-        let prompt_id = remote.active_prompt_id.clone();
-        let prompt_label = if remote.active_prompt_label.trim().is_empty() {
-            SYNC_PROMPT_LABEL_INPUT.to_owned()
-        } else {
-            remote.active_prompt_label.clone()
-        };
-        let prompt_detail = remote.prompt_detail.clone();
-        let prompt_tool = remote.prompt_tool.clone();
-        let allow_approve_reject = remote.blocked_cause() == Some(BlockedCause::Permission);
-        let view_only = self.sync.is_mirror_input_blocked(id);
-        let mut pending_action: Option<SyncPromptAction> = None;
-        let mut outcome = SyncPromptBarOutcome::default();
-
-        let stroke = Stroke::new(1.0, theme::alpha(theme::PALETTE_YELLOW(), 180));
-        let fill = theme::blend(theme::BG_ELEVATED(), theme::PALETTE_YELLOW(), 0.08);
-        Frame::new()
-            .fill(fill)
-            .stroke(stroke)
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(Margin::symmetric(8, 6))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
-                render_prompt_bar_header(ui, &prompt_label, &prompt_tool, &prompt_detail, view_only);
-                let reply_draft = self.sync.prompt_replies.entry(id).or_default();
-                let (action, bar_outcome) =
-                    render_prompt_bar_controls(ui, id, &prompt_id, allow_approve_reject, interactive, reply_draft);
-                pending_action = action;
-                outcome = bar_outcome;
-            });
-        ui.add_space(PROMPT_BAR_BOTTOM_GAP);
-
-        if let Some(action) = pending_action {
-            self.dispatch_sync_prompt_action(&node_id, &remote_panel_id, action, ui.ctx());
-        }
-        outcome
+        let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+        self.render_panel_prompt_bar(ui, id, bar_rect, interactive, 0.0, true)
     }
 
-    pub(super) fn dispatch_sync_prompt_action(
+    pub(in crate::app) fn dispatch_sync_prompt_action(
         &mut self,
         node_id: &str,
         remote_panel_id: &str,
@@ -584,7 +546,7 @@ impl HorizonApp {
     }
 }
 
-pub(super) fn format_prompt_detail_tooltip(tool: &str, detail: &str) -> Option<String> {
+pub(in crate::app) fn format_prompt_detail_tooltip(tool: &str, detail: &str) -> Option<String> {
     let tool = tool.trim();
     let detail = detail.trim();
     match (tool.is_empty(), detail.is_empty()) {
@@ -593,84 +555,6 @@ pub(super) fn format_prompt_detail_tooltip(tool: &str, detail: &str) -> Option<S
         (false, true) => Some(tool.to_owned()),
         (false, false) => Some(format!("{tool}: {detail}")),
     }
-}
-
-fn render_prompt_bar_header(ui: &mut Ui, prompt_label: &str, prompt_tool: &str, prompt_detail: &str, view_only: bool) {
-    ui.horizontal(|ui| {
-        let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(7.0), egui::Sense::hover());
-        ui.painter()
-            .circle_filled(dot_rect.center(), 3.2, theme::PALETTE_YELLOW());
-        let label_resp = ui.label(RichText::new(prompt_label).size(11.5).strong().color(theme::FG()));
-        if let Some(tip) = format_prompt_detail_tooltip(prompt_tool, prompt_detail) {
-            label_resp.on_hover_text(tip);
-        }
-        if view_only {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new("View & approve").size(10.0).color(theme::FG_DIM()));
-            });
-        }
-    });
-}
-
-fn render_prompt_bar_controls(
-    ui: &mut Ui,
-    id: PanelId,
-    prompt_id: &str,
-    allow_approve_reject: bool,
-    interactive: bool,
-    reply_draft: &mut String,
-) -> (Option<SyncPromptAction>, SyncPromptBarOutcome) {
-    let mut pending_action = None;
-    let mut outcome = SyncPromptBarOutcome::default();
-    ui.horizontal(|ui| {
-        if allow_approve_reject {
-            let approve_btn = egui::Button::new(RichText::new("Approve").size(11.0).strong().color(theme::BG()))
-                .fill(theme::PALETTE_GREEN())
-                .corner_radius(CornerRadius::same(6));
-            if ui.add_enabled(interactive, approve_btn).clicked() {
-                pending_action = Some(SyncPromptAction::approve(prompt_id));
-                outcome.interacted = true;
-            }
-
-            let reject_btn = egui::Button::new(RichText::new("Reject").size(11.0).color(theme::PALETTE_RED()))
-                .fill(theme::alpha(theme::PALETTE_RED(), 28))
-                .stroke(Stroke::new(1.0, theme::alpha(theme::PALETTE_RED(), 140)))
-                .corner_radius(CornerRadius::same(6));
-            if ui.add_enabled(interactive, reject_btn).clicked() {
-                pending_action = Some(SyncPromptAction::reject(prompt_id));
-                outcome.interacted = true;
-            }
-        }
-
-        let edit_width = (ui.available_width() - PROMPT_SEND_BUTTON_WIDTH - 8.0).max(72.0);
-        let reply_id = Id::unique(("sync_prompt_reply", id.0));
-        let had_reply_focus = ui.memory(|memory| memory.has_focus(reply_id));
-        let edit = TextEdit::singleline(reply_draft)
-            .id(reply_id)
-            .hint_text("Reply…")
-            .desired_width(edit_width)
-            .interactive(interactive);
-        let edit_resp = ui.add(edit);
-        if edit_resp.gained_focus() || edit_resp.clicked() {
-            outcome.interacted = true;
-        }
-        let submit_enter =
-            interactive && had_reply_focus && edit_resp.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-        let can_send = interactive && !reply_draft.trim().is_empty();
-        let send_btn =
-            egui::Button::new(RichText::new("Send").size(11.0).color(theme::FG())).corner_radius(CornerRadius::same(6));
-        let submit_click = ui.add_enabled(can_send, send_btn).clicked();
-        if (submit_enter || submit_click) && !reply_draft.trim().is_empty() {
-            let text = reply_draft.trim().to_owned();
-            reply_draft.clear();
-            pending_action = Some(SyncPromptAction::reply_text(prompt_id, text));
-            outcome.interacted = true;
-        }
-        if had_reply_focus || edit_resp.has_focus() || outcome.interacted {
-            outcome.consumed_keyboard = true;
-        }
-    });
-    (pending_action, outcome)
 }
 
 fn attention_border_color(attention: Attention) -> Option<Color32> {

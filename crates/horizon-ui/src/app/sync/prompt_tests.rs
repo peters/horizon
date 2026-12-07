@@ -553,11 +553,11 @@ fn prompt_bar_shows_approve_reject_only_for_permission_prompts_and_keeps_reply_f
         .0;
 
     let perm_texts = render_prompt_bar_texts(&mut app, mir_id);
-    assert!(perm_texts.iter().any(|t| t == "Approve"));
-    assert!(perm_texts.iter().any(|t| t == "Reject"));
-    assert!(perm_texts.iter().any(|t| t == "Send"));
+    assert!(perm_texts.iter().any(|t| t == "Allow"));
+    assert!(perm_texts.iter().any(|t| t == "Deny"));
+    assert!(!perm_texts.iter().any(|t| t == "Send"));
 
-    // Question prompt omits Approve/Reject and keeps Reply + Send.
+    // Question prompt omits Allow/Deny and keeps Reply + Send.
     p.active_prompt_id = "prompt:p-agent:2".into();
     p.active_prompt_label = SYNC_PROMPT_LABEL_QUESTION.into();
     let sum_question = summary_with_panels(vec![p.clone()], 2);
@@ -566,11 +566,11 @@ fn prompt_bar_shows_approve_reject_only_for_permission_prompts_and_keeps_reply_f
             .reconcile(&app.template_config, &sum_question, &mut app.board, &wake)
     );
     let question_texts = render_prompt_bar_texts(&mut app, mir_id);
-    assert!(!question_texts.iter().any(|t| t == "Approve"));
-    assert!(!question_texts.iter().any(|t| t == "Reject"));
+    assert!(!question_texts.iter().any(|t| t == "Allow"));
+    assert!(!question_texts.iter().any(|t| t == "Deny"));
     assert!(question_texts.iter().any(|t| t == "Send"));
 
-    // Generic input prompt (cause == None) also omits Approve/Reject and keeps Reply + Send.
+    // Generic input prompt (cause == None) also omits Allow/Deny and keeps Reply + Send.
     p.active_prompt_id = "prompt:p-agent:3".into();
     p.active_prompt_label = SYNC_PROMPT_LABEL_INPUT.into();
     let sum_generic = summary_with_panels(vec![p], 3);
@@ -579,8 +579,8 @@ fn prompt_bar_shows_approve_reject_only_for_permission_prompts_and_keeps_reply_f
             .reconcile(&app.template_config, &sum_generic, &mut app.board, &wake)
     );
     let generic_texts = render_prompt_bar_texts(&mut app, mir_id);
-    assert!(!generic_texts.iter().any(|t| t == "Approve"));
-    assert!(!generic_texts.iter().any(|t| t == "Reject"));
+    assert!(!generic_texts.iter().any(|t| t == "Allow"));
+    assert!(!generic_texts.iter().any(|t| t == "Deny"));
     assert!(generic_texts.iter().any(|t| t == "Send"));
 }
 
@@ -706,4 +706,166 @@ fn assert_prompt_reply_enter_does_not_leak_to_terminal(role: SyncDeviceRole) {
 fn prompt_bar_enter_submit_does_not_leak_raw_enter_or_blocked_notice() {
     assert_prompt_reply_enter_does_not_leak_to_terminal(SyncDeviceRole::Full);
     assert_prompt_reply_enter_does_not_leak_to_terminal(SyncDeviceRole::ViewAndApprove);
+}
+
+fn render_panels_texts(ctx: &egui::Context, app: &mut HorizonApp) -> Vec<String> {
+    let mut output = None;
+    for _ in 0..2 {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0))),
+            ..egui::RawInput::default()
+        };
+        output = Some(
+            ctx.run_ui(raw, |ui| {
+                app.render_panels(ui.ctx());
+            })
+            .discard_textures(),
+        );
+    }
+    let output = output.expect("panel frame ran");
+    let mut texts = Vec::new();
+    for clipped in &output.shapes {
+        collect_shape_texts(&clipped.shape, &mut texts);
+    }
+    texts
+}
+
+fn local_hook_event(
+    prompt_id: &str,
+    event_name: &str,
+    tool_name: Option<&str>,
+    tool_use_id: Option<&str>,
+) -> horizon_core::agent_work::HookEvent {
+    horizon_core::agent_work::HookEvent {
+        session_id: "sess-local-1".into(),
+        prompt_id: Some(prompt_id.into()),
+        hook_event_name: event_name.into(),
+        tool_name: tool_name.map(str::to_owned),
+        tool_use_id: tool_use_id.map(str::to_owned),
+        ..horizon_core::agent_work::HookEvent::default()
+    }
+}
+
+#[test]
+fn headless_local_panel_renders_goal_line_and_permission_prompt_bar_and_question_reply() {
+    use horizon_core::agent_work::{AgentBrief, PromptDetail, TurnLedger};
+
+    let ctx = egui::Context::default();
+    let (_tmp, mut app) = test_app();
+    app.canvas_view = horizon_core::CanvasViewState::default();
+    let ws = app.board.create_workspace("demo");
+    let (term, _) = Terminal::spawn_synced_mirror(24, 80, 100);
+    let mut panel = Panel::from_content(PanelId(901), ws, PanelKind::Claude, PanelContent::Terminal(term));
+    panel.local_id = "local-agent-1".into();
+    panel.layout.position = [260.0, 80.0];
+    panel.layout.size = [560.0, 360.0];
+    app.board.panels.push(panel);
+    if let Some(workspace) = app.board.workspace_mut(ws) {
+        workspace.panels.push(PanelId(901));
+    }
+
+    app.attention.set_brief_for_test(
+        "local-agent-1",
+        AgentBrief {
+            goal: "Away devices reconnect after a home restart".into(),
+            now: "Runs migration".into(),
+            result: String::new(),
+        },
+    );
+    let mut ledger = TurnLedger::default();
+    ledger.apply(&local_hook_event("pr-1", "UserPromptSubmit", None, None), 1_000);
+    ledger.apply(
+        &local_hook_event("pr-1", "PermissionRequest", Some("Bash"), Some("tu-1")),
+        1_200,
+    );
+    let _ = app
+        .attention
+        .board_mut_for_test()
+        .observe_ledger("local-agent-1", &ledger, 1_200);
+    app.attention.set_prompt_detail_for_test(
+        "local-agent-1",
+        PromptDetail {
+            detail: "horizon home migrate --to 14".into(),
+            tool: "Bash".into(),
+            harmless: false,
+        },
+    );
+
+    let texts = render_panels_texts(&ctx, &mut app);
+    assert!(texts.iter().any(|t| t == "Goal"), "texts={texts:?}");
+    assert!(texts.iter().any(|t| t.contains("Away devices reconnect")));
+    assert!(texts.iter().any(|t| t.contains("horizon home migrate --to 14")));
+    assert!(texts.iter().any(|t| t == "Deny"));
+    assert!(texts.iter().any(|t| t == "Allow"));
+    assert!(!texts.iter().any(|t| t == "Send"));
+
+    // Verify shared byte resolution for local permission prompt.
+    let state = app.panel_prompt_state(PanelId(901)).expect("local prompt state");
+    let local_prompt = match state.target {
+        crate::app::panels::PromptDispatchTarget::Local(prompt) => prompt,
+        crate::app::panels::PromptDispatchTarget::Remote { .. } => panic!("expected local prompt target"),
+    };
+    assert_eq!(
+        local_prompt.resolve_action_bytes(&SyncPromptAction::approve(&state.prompt_id)),
+        Some(b"y\r".to_vec())
+    );
+    assert_eq!(
+        local_prompt.resolve_action_bytes(&SyncPromptAction::reject(&state.prompt_id)),
+        Some(b"n\r".to_vec())
+    );
+
+    // Switch local panel to a Question prompt: Allow/Deny disappear and Send shows.
+    let mut question_ledger = TurnLedger::default();
+    question_ledger.apply(&local_hook_event("pr-2", "UserPromptSubmit", None, None), 2_000);
+    question_ledger.apply(&local_hook_event("pr-2", "Elicitation", None, None), 2_100);
+    let _ = app
+        .attention
+        .board_mut_for_test()
+        .observe_ledger("local-agent-1", &question_ledger, 2_100);
+    let q_texts = render_panels_texts(&ctx, &mut app);
+    assert!(!q_texts.iter().any(|t| t == "Allow"));
+    assert!(!q_texts.iter().any(|t| t == "Deny"));
+    assert!(q_texts.iter().any(|t| t == "Send"));
+}
+
+#[test]
+fn headless_away_mirror_panel_renders_goal_line_and_prompt_bar() {
+    let ctx = egui::Context::default();
+    let (tmp, mut app) = test_app();
+    app.sync.pub_sub.1 = Some(start_test_subscriber(&tmp, "sub-mirror-brief", SyncDeviceRole::Full));
+    let mut p = remote_panel(
+        "studio",
+        "ws-1",
+        "p-agent",
+        "Fix sync reconnect",
+        SyncPanelKind::Claude,
+        SyncAttention::NeedsYou,
+        1_700_000_001,
+    );
+    p.position_x = 260.0;
+    p.position_y = 80.0;
+    p.width = 560.0;
+    p.height = 360.0;
+    p.brief_goal = "Away devices reconnect after a home restart".into();
+    p.brief_now = "Runs migration".into();
+    p.active_prompt_id = "prompt:p-agent:1".into();
+    p.active_prompt_label = horizon_core::SYNC_PROMPT_LABEL_PERMISSION.into();
+    p.prompt_detail = "Run the migration on the test home now?".into();
+    p.prompt_tool = "Bash".into();
+    let sum = summary_with_panels(vec![p], 1);
+    let wake = app.output_wake.clone();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    app.sync_board_mode_after_reconcile(&ctx, "away", &sum);
+    app.canvas_view = horizon_core::CanvasViewState::default();
+
+    let texts = render_panels_texts(&ctx, &mut app);
+    assert!(texts.iter().any(|t| t == "Goal"), "texts={texts:?}");
+    assert!(texts.iter().any(|t| t.contains("Away devices reconnect")));
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("Run the migration on the test home now?"))
+    );
+    assert!(texts.iter().any(|t| t == "Deny"));
+    assert!(texts.iter().any(|t| t == "Allow"));
 }

@@ -226,6 +226,7 @@ pub struct PanelRenderCaches {
     pub(crate) terminal_grid_cache: HashMap<PanelId, TerminalGridCache>,
     pub(crate) browser_ui_state: HashMap<PanelId, crate::browser_widget::BrowserUiState>,
     pub(crate) device_ui_state: HashMap<PanelId, crate::device_widget::DeviceUiState>,
+    pub(in crate::app) brief_galleys: panels::PanelBriefGalleyCache,
 }
 
 #[allow(clippy::struct_excessive_bools)]

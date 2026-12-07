@@ -797,6 +797,25 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   focused, radius 16. Titlebar: `blend(PANEL_BG_ALT, accent, 0.28)` focused or
   0.10 unfocused. Title `FG` focused and `FG_SOFT` unfocused, 13. Focus adds a
   short 44 x 2.5 accent bar under the title, a 1.8 px border and a 3 px glow.
+- Panel Goal line: when an agent panel (local or away mirror) has a non-empty
+  brief `Goal`, a 26 px strip sits directly under the titlebar with a 1 px
+  `BORDER_SUBTLE` bottom rule. The strip shows the `Goal` label in `FG_DIM`
+  (12 px) and one truncated plain-text line in `FG_SOFT` (12 px), with the full
+  text in a hover tooltip. Single-line galleys are cached per panel by text,
+  width, scale, font size, and color. A panel without a `Goal` omits the strip
+  and keeps its full terminal height.
+- Waiting panel prompt bar: when an agent panel (local or away mirror) waits in
+  `Needs you`, the panel adds a 1.5 px `PALETTE_YELLOW` outline and a bottom
+  prompt bar (`blend(BG_ELEVATED, PALETTE_YELLOW, 0.08)` fill, 1 px
+  `PALETTE_YELLOW` top rule, taking height from the terminal body and leaving
+  room for the bottom-right resize grip). A permission prompt shows one 46 px
+  row with the sanitized prompt detail (or fallback label) at the left, full
+  `tool: detail` in a hover tooltip, and `Deny` (outlined `PANEL_BG_ALT`) plus
+  `Allow` (`PALETTE_YELLOW` fill, `BG` text) at the right. Both local and away
+  approvals resolve bytes through the same shared prompt-action path. A
+  question or free-text prompt shows a 66 px two-row bar with the prompt text
+  above and the `Reply…` field plus `Send` button below, with no `Allow` or
+  `Deny` buttons.
 - The accent is the workspace accent when the panel belongs to a workspace and
   `ACCENT` (focused) or `BORDER_STRONG` (unfocused) otherwise.
 - Workspace labels on the canvas use `blend(PANEL_BG_ALT, accent, t)`
@@ -871,10 +890,13 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   expands or folds panel rows without a change to the active workspace.
 - Panel rows hang from a 1 px tree guide (`BORDER_STRONG` alpha 200) under the
   tile. An agent row shows the agent's task (its terminal title without the
-  spinner or approval prefix) next to the kind label, plus its attention state
-  word from the shared attention table (`Needs you`, `Working`, `Background`, or
-  `Done`). The focused row is `blend(PANEL_BG_ALT, accent, 0.20)` with radius 8;
-  an unfocused `Needs you` row uses the `Needs you` tinted card
+  spinner or approval prefix) next to the kind label, plus its state text:
+  `Needs you` in `PALETTE_YELLOW` when waiting, the brief's `Now` text in
+  secondary text when working or in the background (falling back to `Working` or
+  `Background`), the brief's `Result` text in `ACCENT` when done (falling back
+  to `Done`), and no state text when idle. The focused row is
+  `blend(PANEL_BG_ALT, accent, 0.20)` with radius 8; an unfocused `Needs you`
+  row uses the `Needs you` tinted card
   (`blend(PANEL_BG_ALT, PALETTE_YELLOW, 0.12)`). The close button shows only on
   the hovered or focused row; otherwise every non-idle panel and every idle
   agent panel shows its 13 px attention mark from the shared table in its place.
