@@ -50,7 +50,7 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
   In `crates/horizon-core/src/sync/device.rs`, `DeviceFrameExporter` reads
   `DeviceSessionBridge::latest_frame` only on `horizon-sync-pub` while
   `active_watchers > 0`. It skips unchanged frames by sequence, dimensions, and
-  64-bit FNV-1a hash, downscales proportionally without upscaling, and steps
+  a deterministic 64-bit word hash, downscales proportionally without upscaling, and steps
   down JPEG quality (and resolution if needed) to stay within
   `MAX_DEVICE_FRAME_BYTES` (`524_288` bytes). On `horizon-sync-sub`,
   `decode_device_frame_rgb` parses the JPEG header before allocating pixel
