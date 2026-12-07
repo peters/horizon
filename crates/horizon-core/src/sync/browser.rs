@@ -340,6 +340,8 @@ impl BrowserFrameExporter {
                 data: jpeg,
                 captured_at_ms: u64::try_from(current_unix_millis()).unwrap_or(0),
                 dirty_rect: None,
+                key_frame: false,
+                stream_id: 0,
             });
         }
         out
@@ -835,6 +837,7 @@ mod tests {
             max_fps,
             quality: 70,
             format: BrowserFrameFormat::Jpeg as i32,
+            key_frame_epoch: 0,
         }
     }
 
@@ -989,5 +992,23 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn decode_browser_frame_rejects_h264_without_panic() {
+        let frame = horizon_sync_protocol::BrowserFrame {
+            node_id: "node-a".into(),
+            panel_id: "br-1".into(),
+            frame_rev: 1,
+            viewport_width: 1_280,
+            viewport_height: 720,
+            format: BrowserFrameFormat::H264 as i32,
+            data: vec![0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1E],
+            captured_at_ms: 100,
+            dirty_rect: None,
+            key_frame: true,
+            stream_id: 1,
+        };
+        assert!(super::decode_browser_frame_rgb(&frame, None).is_none());
     }
 }

@@ -143,6 +143,7 @@ fn measure_rate(sub: &SyncSubscriber, slot: &FrameSlot, requested: u32) -> f64 {
         max_fps: requested,
         quality: WATCH_QUALITY,
         preferred_format: SyncBrowserFrameFormat::Jpeg as i32,
+        key_frame_epoch: 0,
     }]);
 
     let before_warmup = latest_seq(slot);

@@ -4,13 +4,13 @@ use horizon_sync_protocol::{
     BROWSER_ACTION_MAX_TTL_MS, BrowserAction, BrowserActionKind, BrowserDirtyRect, BrowserEngine, BrowserFrame,
     BrowserFrameAck, BrowserFrameFormat, BrowserHostRef, BrowserKeyEvent, BrowserPanelMeta, BrowserPointerEvent,
     BrowserViewportControl, BrowserViewportResize, BrowserWatch, BrowserWatchTarget, BrowserWheelEvent,
-    CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1, ClientInput,
-    ClientInputPayload, DeviceRole, EnvelopePayload, InputOutbox, InputOutcome, MAX_BROWSER_AVAILABLE_ENGINES,
-    MAX_BROWSER_FPS, MAX_BROWSER_FRAME_BYTES, MAX_BROWSER_QUALITY, MAX_BROWSER_URL_LEN, MAX_BROWSER_VIEWPORT_WIDTH,
-    MAX_BROWSER_WATCH_TARGETS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT,
-    MIN_BROWSER_VIEWPORT_WIDTH, PanelKind, PanelSummary, ProtocolValidationError, SyncEnvelope, WireCodecError,
-    aggregate_browser_watch_demand, decode_and_sanitize_envelope, decode_envelope, encode_envelope,
-    evaluate_node_input, validate_browser_navigation_url,
+    CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
+    CAPABILITY_BROWSER_VIDEO_V1, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputOutbox,
+    InputOutcome, MAX_BROWSER_AVAILABLE_ENGINES, MAX_BROWSER_FPS, MAX_BROWSER_FRAME_BYTES, MAX_BROWSER_QUALITY,
+    MAX_BROWSER_URL_LEN, MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY,
+    MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, PanelKind, PanelSummary, ProtocolValidationError,
+    SyncEnvelope, WireCodecError, aggregate_browser_watch_demand, decode_and_sanitize_envelope, decode_envelope,
+    encode_envelope, evaluate_node_input, validate_browser_navigation_url,
 };
 
 fn roundtrip(payload: EnvelopePayload) -> Result<EnvelopePayload, WireCodecError> {
@@ -45,6 +45,7 @@ fn browser_watch_demand_and_frame_roundtrip_and_clamping() {
             max_fps: 60,
             quality: 5,
             preferred_format: 999,
+            key_frame_epoch: 0,
         }],
     };
     let EnvelopePayload::BrowserWatch(clean) = roundtrip(EnvelopePayload::BrowserWatch(watch)).expect("watch") else {
@@ -78,6 +79,7 @@ fn browser_watch_demand_and_frame_roundtrip_and_clamping() {
                 max_fps: 5,
                 quality: 70,
                 preferred_format: BrowserFrameFormat::Jpeg as i32,
+                key_frame_epoch: 0,
             })
             .collect(),
     };
@@ -105,6 +107,7 @@ fn browser_watch_demand_and_frame_roundtrip_and_clamping() {
                 max_fps: 4,
                 quality: 50,
                 preferred_format: BrowserFrameFormat::Webp as i32,
+                key_frame_epoch: 0,
             },
             BrowserWatchTarget {
                 node_id: "node-a".into(),
@@ -114,6 +117,7 @@ fn browser_watch_demand_and_frame_roundtrip_and_clamping() {
                 max_fps: 8,
                 quality: 80,
                 preferred_format: BrowserFrameFormat::Webp as i32,
+                key_frame_epoch: 0,
             },
         ],
     );
@@ -153,6 +157,8 @@ fn browser_frame_jpeg_webp_dirty_rect_and_ack_roundtrip() {
             width: 300,
             height: 200,
         }),
+        key_frame: false,
+        stream_id: 0,
     };
     assert!(roundtrip(EnvelopePayload::BrowserFrame(jpeg.clone())).is_ok());
 
@@ -184,6 +190,8 @@ fn browser_frame_bounds_magic_and_dirty_rect_are_enforced() {
         data: sample_jpeg(128),
         captured_at_ms: 100,
         dirty_rect: None,
+        key_frame: false,
+        stream_id: 0,
     };
 
     // Oversized frame (> 512 KiB)
@@ -630,4 +638,185 @@ fn sync_browser_panel_meta_engine_and_available_engines_validation() {
             4
         ))
     ));
+}
+
+#[test]
+fn browser_h264_frame_validation_and_watch_roundtrip() {
+    assert_eq!(CAPABILITY_BROWSER_VIDEO_V1, "browser-video-v1");
+
+    let valid_4byte = BrowserFrame {
+        node_id: "node-a".into(),
+        panel_id: "br-1".into(),
+        frame_rev: 1,
+        viewport_width: 1_280,
+        viewport_height: 720,
+        format: BrowserFrameFormat::H264 as i32,
+        data: vec![0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1E],
+        captured_at_ms: 12_345,
+        dirty_rect: None,
+        key_frame: true,
+        stream_id: 7,
+    };
+    let EnvelopePayload::BrowserFrame(clean_kf) =
+        roundtrip(EnvelopePayload::BrowserFrame(valid_4byte.clone())).expect("4-byte start code")
+    else {
+        panic!("expected BrowserFrame");
+    };
+    assert!(clean_kf.key_frame);
+    assert_eq!(clean_kf.stream_id, 7);
+
+    // 3-byte Annex B start code delta passes.
+    let valid_3byte = BrowserFrame {
+        frame_rev: 2,
+        data: vec![0x00, 0x00, 0x01, 0x41, 0x9A],
+        key_frame: false,
+        ..valid_4byte.clone()
+    };
+    assert!(roundtrip(EnvelopePayload::BrowserFrame(valid_3byte)).is_ok());
+
+    // Missing Annex B start code rejected.
+    let bad_start = BrowserFrame {
+        data: vec![0x00, 0x00, 0x02, 0x65],
+        ..valid_4byte.clone()
+    };
+    assert!(matches!(
+        roundtrip(EnvelopePayload::BrowserFrame(bad_start)),
+        Err(WireCodecError::Validation(ProtocolValidationError::InvalidPayload(
+            "browser_frame.format"
+        )))
+    ));
+
+    // Zero stream_id rejected for H.264.
+    let zero_stream = BrowserFrame {
+        stream_id: 0,
+        ..valid_4byte.clone()
+    };
+    assert!(matches!(
+        roundtrip(EnvelopePayload::BrowserFrame(zero_stream)),
+        Err(WireCodecError::Validation(ProtocolValidationError::InvalidPayload(
+            "browser_frame.stream_id"
+        )))
+    ));
+
+    // H.264 with dirty_rect rejected.
+    let with_dirty_rect = BrowserFrame {
+        dirty_rect: Some(BrowserDirtyRect {
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 100,
+        }),
+        ..valid_4byte.clone()
+    };
+    assert!(matches!(
+        roundtrip(EnvelopePayload::BrowserFrame(with_dirty_rect)),
+        Err(WireCodecError::Validation(ProtocolValidationError::InvalidPayload(
+            "browser_frame.dirty_rect"
+        )))
+    ));
+
+    // Zero frame_rev and oversized payload rejected for H.264.
+    assert!(
+        roundtrip(EnvelopePayload::BrowserFrame(BrowserFrame {
+            frame_rev: 0,
+            ..valid_4byte.clone()
+        }))
+        .is_err()
+    );
+    let mut big_h264 = valid_4byte;
+    big_h264.data.resize(MAX_BROWSER_FRAME_BYTES + 1, 0x11);
+    assert!(matches!(
+        roundtrip(EnvelopePayload::BrowserFrame(big_h264)),
+        Err(WireCodecError::Validation(ProtocolValidationError::FieldTooLong(_, _)))
+    ));
+}
+
+#[test]
+fn browser_jpeg_and_webp_reject_h264_metadata() {
+    let jpeg_base = BrowserFrame {
+        node_id: "node-a".into(),
+        panel_id: "br-1".into(),
+        frame_rev: 1,
+        viewport_width: 1_280,
+        viewport_height: 720,
+        format: BrowserFrameFormat::Jpeg as i32,
+        data: sample_jpeg(64),
+        captured_at_ms: 1,
+        dirty_rect: None,
+        key_frame: false,
+        stream_id: 0,
+    };
+    let webp_base = BrowserFrame {
+        format: BrowserFrameFormat::Webp as i32,
+        data: sample_webp(64),
+        ..jpeg_base.clone()
+    };
+    for base in [jpeg_base, webp_base] {
+        assert!(
+            roundtrip(EnvelopePayload::BrowserFrame(BrowserFrame {
+                key_frame: true,
+                ..base.clone()
+            }))
+            .is_err()
+        );
+        assert!(roundtrip(EnvelopePayload::BrowserFrame(BrowserFrame { stream_id: 1, ..base })).is_err());
+    }
+}
+
+#[test]
+fn browser_h264_watch_demand_and_key_frame_epoch() {
+    let t1 = BrowserWatchTarget {
+        node_id: "node-a".into(),
+        panel_id: "br-1".into(),
+        max_width: 1_280,
+        max_height: 720,
+        max_fps: 20,
+        quality: 75,
+        preferred_format: BrowserFrameFormat::H264 as i32,
+        key_frame_epoch: 3,
+    };
+    let t2 = BrowserWatchTarget {
+        key_frame_epoch: 0,
+        ..t1.clone()
+    };
+    let EnvelopePayload::BrowserWatch(w) = roundtrip(EnvelopePayload::BrowserWatch(BrowserWatch {
+        targets: vec![t1.clone()],
+    }))
+    .expect("watch") else {
+        panic!("expected BrowserWatch");
+    };
+    assert_eq!(w.targets[0].preferred_format, BrowserFrameFormat::H264 as i32);
+    assert_eq!(w.targets[0].key_frame_epoch, 3);
+
+    // All H.264 watchers aggregate to H.264 with key_frame_epoch == 0.
+    let all_h264 = aggregate_browser_watch_demand("node-a", "br-1", [&t1, &t2]);
+    assert_eq!(all_h264.format, BrowserFrameFormat::H264 as i32);
+    assert_eq!(all_h264.key_frame_epoch, 0);
+    let mut demand_with_epoch = all_h264;
+    demand_with_epoch.key_frame_epoch = 4;
+    let EnvelopePayload::BrowserWatchDemand(d_clean) =
+        roundtrip(EnvelopePayload::BrowserWatchDemand(demand_with_epoch)).expect("demand")
+    else {
+        panic!("expected BrowserWatchDemand");
+    };
+    assert_eq!(d_clean.format, BrowserFrameFormat::H264 as i32);
+    assert_eq!(d_clean.key_frame_epoch, 4);
+
+    // Mixed H.264 + JPEG or H.264 + WebP watchers aggregate to JPEG.
+    let t_jpeg = BrowserWatchTarget {
+        preferred_format: BrowserFrameFormat::Jpeg as i32,
+        ..t2.clone()
+    };
+    assert_eq!(
+        aggregate_browser_watch_demand("node-a", "br-1", [&t1, &t_jpeg]).format,
+        BrowserFrameFormat::Jpeg as i32
+    );
+    let t_webp = BrowserWatchTarget {
+        preferred_format: BrowserFrameFormat::Webp as i32,
+        ..t2
+    };
+    assert_eq!(
+        aggregate_browser_watch_demand("node-a", "br-1", [&t1, &t_webp]).format,
+        BrowserFrameFormat::Jpeg as i32
+    );
 }

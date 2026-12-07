@@ -477,6 +477,7 @@ impl HorizonApp {
                             max_fps: rates.max_fps,
                             quality: rates.quality,
                             preferred_format: horizon_core::sync::SyncBrowserFrameFormat::Jpeg as i32,
+                            key_frame_epoch: 0,
                         });
                     } else if is_device_mirror {
                         let focused = self.board.focused == Some(*id) || full;
