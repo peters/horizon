@@ -28,6 +28,7 @@ thiserror.workspace = true
 browserctl-mcp.workspace = true
 rmcp.workspace = true
 schemars.workspace = true
+horizon-conversation.workspace = true
 horizon-core.workspace = true
 horizon-conversation.workspace = true
 zeroize.workspace = true

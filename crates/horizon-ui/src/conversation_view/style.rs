@@ -1,0 +1,303 @@
+//! Visual tokens, typography metrics, and color recipes for the conversation view.
+//!
+//! Every size, radius, spacing, and blend value lives here so block renderers
+//! stay consistent across dark and light themes and scale cleanly with canvas zoom.
+
+use alacritty_terminal::term::color::Colors;
+use alacritty_terminal::vte::ansi::{Color as TerminalColor, NamedColor};
+use egui::{Color32, CornerRadius, FontId, Margin, Stroke};
+use horizon_conversation::TokenClass;
+
+use crate::theme::{self, ResolvedTheme};
+
+/// Maximum width of the centered reading column at 100 % zoom (logical points).
+pub const MAX_COLUMN_WIDTH: f32 = 720.0;
+
+/// Minimum allowed zoom factor for conversation rendering.
+pub const MIN_ZOOM: f32 = 0.25;
+
+/// Maximum allowed zoom factor for conversation rendering.
+pub const MAX_ZOOM: f32 = 4.0;
+
+/// Maximum nesting depth rendered for recursive quotes and lists.
+pub const MAX_RENDER_DEPTH: usize = 32;
+
+/// Maximum number of table columns rendered defensively if a document was not
+/// pre-validated through `ConversationDocumentBuilder`.
+pub const MAX_RENDER_TABLE_COLUMNS: usize = 512;
+
+/// Maximum pixel height reserved for an image embed placeholder.
+const MAX_EMBED_IMAGE_HEIGHT: f32 = 420.0;
+
+/// Default height for an image embed whose intrinsic dimensions are unknown.
+const DEFAULT_EMBED_IMAGE_HEIGHT: f32 = 160.0;
+
+/// Zoom-scaled metrics and resolved colors for one frame of conversation rendering.
+#[derive(Clone, Copy, Debug)]
+pub struct ConversationMetrics {
+    pub zoom: f32,
+    pub theme: ResolvedTheme,
+    pub max_column_width: f32,
+    pub scroll_pad_top: f32,
+    pub scroll_pad_x: f32,
+    pub scroll_pad_bottom: f32,
+    pub block_gap: f32,
+    pub node_gap: f32,
+    pub body_size: f32,
+    pub body_line_height: f32,
+    pub person_line_height: f32,
+    pub person_max_width_ratio: f32,
+    pub bubble_radius: u8,
+    pub bubble_pad_x: i8,
+    pub bubble_pad_y: i8,
+    pub block_radius: u8,
+    pub card_radius: u8,
+    pub chip_radius: u8,
+    pub code_size: f32,
+    pub code_line_height: f32,
+    pub code_header_height: f32,
+    pub inline_code_size: f32,
+    pub table_text_size: f32,
+    pub table_cell_pad_x: f32,
+    pub table_cell_pad_y: f32,
+    pub list_indent: f32,
+    pub list_item_gap: f32,
+    pub task_checkbox_size: f32,
+    pub task_gap: f32,
+    pub quote_bar_width: f32,
+    pub quote_pad_left: f32,
+    pub tool_summary_height: f32,
+    pub tool_row_min_height: f32,
+    pub question_option_min_height: f32,
+    pub status_height: f32,
+    pub status_pad_x: f32,
+    pub overscan: f32,
+    pub tail_threshold: f32,
+}
+
+impl ConversationMetrics {
+    /// Construct zoom-scaled metrics for `zoom` and the active theme.
+    #[must_use]
+    pub fn for_zoom(zoom: f32, resolved_theme: ResolvedTheme) -> Self {
+        let z = clamp_zoom(zoom);
+        let body_size = 14.0 * z;
+        Self {
+            zoom: z,
+            theme: resolved_theme,
+            max_column_width: MAX_COLUMN_WIDTH * z,
+            scroll_pad_top: 18.0 * z,
+            scroll_pad_x: 20.0 * z,
+            scroll_pad_bottom: 10.0 * z,
+            block_gap: 14.0 * z,
+            node_gap: 10.0 * z,
+            body_size,
+            body_line_height: body_size * 1.6,
+            person_line_height: body_size * 1.5,
+            person_max_width_ratio: 0.85,
+            bubble_radius: scale_u8(12.0, z),
+            bubble_pad_x: scale_i8(14.0, z),
+            bubble_pad_y: scale_i8(10.0, z),
+            block_radius: scale_u8(10.0, z),
+            card_radius: scale_u8(12.0, z),
+            chip_radius: scale_u8(8.0, z),
+            code_size: 12.5 * z,
+            code_line_height: 12.5 * 1.5 * z,
+            code_header_height: 28.0 * z,
+            inline_code_size: body_size * 0.88,
+            table_text_size: 13.0 * z,
+            table_cell_pad_x: 12.0 * z,
+            table_cell_pad_y: 7.0 * z,
+            list_indent: 22.0 * z,
+            list_item_gap: 4.0 * z,
+            task_checkbox_size: 15.0 * z,
+            task_gap: 9.0 * z,
+            quote_bar_width: (3.0 * z).max(1.5),
+            quote_pad_left: 12.0 * z,
+            tool_summary_height: 30.0 * z,
+            tool_row_min_height: 32.0 * z,
+            question_option_min_height: 32.0 * z,
+            status_height: 28.0 * z,
+            status_pad_x: 20.0 * z,
+            overscan: 120.0 * z,
+            tail_threshold: 16.0 * z,
+        }
+    }
+
+    #[must_use]
+    pub fn body_font(&self) -> FontId {
+        FontId::proportional(self.body_size)
+    }
+
+    #[must_use]
+    pub fn inline_code_font(&self) -> FontId {
+        FontId::monospace(self.inline_code_size)
+    }
+
+    #[must_use]
+    pub fn code_font(&self) -> FontId {
+        FontId::monospace(self.code_size)
+    }
+
+    #[must_use]
+    pub fn table_font(&self) -> FontId {
+        FontId::proportional(self.table_text_size)
+    }
+
+    #[must_use]
+    pub fn heading_font(&self, level: u8) -> FontId {
+        let base = match level {
+            1 => 20.0,
+            2 => 18.0,
+            3 => 16.0,
+            4 => 15.0,
+            5 => 14.0,
+            _ => 13.5,
+        };
+        FontId::proportional(base * self.zoom)
+    }
+
+    #[must_use]
+    pub fn heading_color(level: u8) -> Color32 {
+        if level >= 6 { theme::FG_SOFT() } else { theme::FG() }
+    }
+
+    #[must_use]
+    pub fn person_bubble_fill() -> Color32 {
+        theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.10)
+    }
+
+    #[must_use]
+    pub fn person_bubble_border() -> Stroke {
+        Stroke::new(1.0, theme::blend(theme::BORDER_SUBTLE(), theme::ACCENT(), 0.26))
+    }
+
+    #[must_use]
+    pub fn person_bubble_margin(&self) -> Margin {
+        Margin::symmetric(self.bubble_pad_x, self.bubble_pad_y)
+    }
+
+    #[must_use]
+    pub fn bubble_corner_radius(&self) -> CornerRadius {
+        CornerRadius::same(self.bubble_radius)
+    }
+
+    #[must_use]
+    pub fn block_corner_radius(&self) -> CornerRadius {
+        CornerRadius::same(self.block_radius)
+    }
+
+    #[must_use]
+    pub fn card_corner_radius(&self) -> CornerRadius {
+        CornerRadius::same(self.card_radius)
+    }
+
+    #[must_use]
+    pub fn chip_corner_radius(&self) -> CornerRadius {
+        CornerRadius::same(self.chip_radius)
+    }
+
+    #[must_use]
+    pub fn quote_bar_color() -> Color32 {
+        theme::alpha(theme::ACCENT(), 128)
+    }
+
+    #[must_use]
+    pub fn question_option_selected_fill() -> Color32 {
+        theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.14)
+    }
+
+    #[must_use]
+    pub fn jump_button_fill() -> Color32 {
+        theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.20)
+    }
+
+    #[must_use]
+    pub fn jump_button_border() -> Stroke {
+        Stroke::new(1.0, theme::blend(theme::BORDER_SUBTLE(), theme::ACCENT(), 0.55))
+    }
+
+    #[must_use]
+    pub fn embed_placeholder_height(&self, width: u32, height: u32, max_width: f32) -> f32 {
+        if width > 0 && height > 0 && max_width > 1.0 {
+            let aspect = f64::from(height) / f64::from(width);
+            #[allow(clippy::cast_possible_truncation)]
+            let scaled = (f64::from(max_width) * aspect) as f32;
+            scaled.clamp(64.0 * self.zoom, MAX_EMBED_IMAGE_HEIGHT * self.zoom)
+        } else {
+            DEFAULT_EMBED_IMAGE_HEIGHT * self.zoom
+        }
+    }
+
+    /// Map a [`TokenClass`] to the active theme's terminal syntax palette color.
+    #[must_use]
+    pub fn token_color(class: TokenClass, resolved_theme: ResolvedTheme) -> Color32 {
+        let colors = Colors::default();
+        match class {
+            TokenClass::Keyword => theme::terminal_color_to_egui(TerminalColor::Named(NamedColor::Magenta), &colors),
+            TokenClass::String | TokenClass::Added => {
+                theme::terminal_color_to_egui(TerminalColor::Named(NamedColor::Green), &colors)
+            }
+            TokenClass::Number => theme::terminal_color_to_egui(TerminalColor::Named(NamedColor::Yellow), &colors),
+            TokenClass::Type | TokenClass::Hunk => {
+                theme::terminal_color_to_egui(TerminalColor::Named(NamedColor::Cyan), &colors)
+            }
+            TokenClass::Function => theme::terminal_color_to_egui(TerminalColor::Named(NamedColor::Blue), &colors),
+            TokenClass::Comment => match resolved_theme {
+                ResolvedTheme::Dark => theme::FG_DIM(),
+                ResolvedTheme::Light => {
+                    theme::terminal_color_to_egui(TerminalColor::Named(NamedColor::BrightBlack), &colors)
+                }
+            },
+            TokenClass::Punctuation => theme::FG_SOFT(),
+            TokenClass::Removed => theme::terminal_color_to_egui(TerminalColor::Named(NamedColor::Red), &colors),
+        }
+    }
+}
+
+/// Clamp `zoom` to a finite, supported range.
+#[must_use]
+pub fn clamp_zoom(zoom: f32) -> f32 {
+    if zoom.is_finite() {
+        zoom.clamp(MIN_ZOOM, MAX_ZOOM)
+    } else {
+        1.0
+    }
+}
+
+/// Quantize a zoom factor to a deterministic integer key (0.01 precision).
+#[must_use]
+pub fn quantize_zoom_key(zoom: f32) -> u32 {
+    let clamped = clamp_zoom(zoom);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    {
+        (clamped * 100.0).round() as u32
+    }
+}
+
+/// Quantize a wrap width in logical points to whole points for cache keys.
+#[must_use]
+pub fn quantize_width_key(width: f32) -> u32 {
+    if !width.is_finite() || width <= 0.0 {
+        return 0;
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    {
+        width.round().min(f32::from(u16::MAX)) as u32
+    }
+}
+
+#[must_use]
+pub fn scale_u8(base: f32, zoom: f32) -> u8 {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    {
+        (base * zoom).round().clamp(1.0, f32::from(u8::MAX)) as u8
+    }
+}
+
+#[must_use]
+pub fn scale_i8(base: f32, zoom: f32) -> i8 {
+    #[allow(clippy::cast_possible_truncation)]
+    {
+        (base * zoom).round().clamp(1.0, f32::from(i8::MAX)) as i8
+    }
+}

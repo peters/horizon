@@ -101,6 +101,15 @@ that names the design.
 
 ### 6.3 Drawing
 
+You can run the standalone gallery before full panel integration:
+
+```bash
+cargo run -p horizon-ui --example conversation_gallery -- --theme dark --width 1280 --height 900
+```
+
+Use `--theme light` for the light theme and `--width 1920` for a wide window.
+Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
+
 - **CV-20** Put the window beside the design page, in the dark theme and in
   the light theme. Result: the person bubble, prose, headings, lists, quotes,
   code colors, tables and links agree with the design. List each difference in
