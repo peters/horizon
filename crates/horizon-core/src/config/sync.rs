@@ -67,6 +67,8 @@ pub struct SyncConfig {
     pub active_home_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_panel_file_fetch: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub predictive_echo: bool,
     #[serde(
         default = "default_network_proxy_port",
         skip_serializing_if = "is_default_network_proxy_port"
@@ -92,6 +94,7 @@ impl Default for SyncConfig {
             homes: Vec::new(),
             active_home_id: None,
             allow_panel_file_fetch: false,
+            predictive_echo: false,
             network_proxy_port: DEFAULT_NETWORK_PROXY_PORT,
         }
     }

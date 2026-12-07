@@ -18,6 +18,7 @@ mod panel_file_client;
 mod panel_file_refuse;
 mod panel_upload;
 mod panel_upload_client;
+mod predict;
 mod publisher;
 mod subscriber;
 
@@ -84,6 +85,10 @@ pub use self::pairing_qr::{PAIRING_QR_QUIET_ZONE_MODULES, PairingQrError, Pairin
 pub use self::panel_file::PanelFilePolicy;
 pub use self::panel_file_client::{FetchedPanelFile, PanelFileFetchError, PanelFileFetchHandle};
 pub use self::panel_upload_client::{PanelFileUploadError, PanelFileUploadHandle, PanelUploadFile};
+pub use self::predict::{
+    EchoPredictor, MAX_PREDICTIONS_PER_PANEL, PREDICT_EXPIRY_P95_MULTIPLIER, PREDICT_LATENCY_THRESHOLD,
+    PREDICT_MIN_EXPIRY, PredictGridState, PredictMode, PredictedChar, prediction_expiry, should_show_predictions,
+};
 pub use self::subscriber::SyncSubscriber;
 pub use crate::config::{MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normalize_home_ws_url};
 pub use crate::device::{SyncDeviceActionSink, SyncDeviceMirrorHandle};

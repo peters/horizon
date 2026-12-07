@@ -10,11 +10,14 @@ pub const INPUT_MODE_APP_KEYPAD: u32 = 1 << 1;
 pub const INPUT_MODE_BRACKETED_PASTE: u32 = 1 << 2;
 const KITTY_FLAGS_SHIFT: u32 = 3;
 const KITTY_FLAGS_MASK: u32 = 0x1f;
+/// Alternate screen buffer (`CSI ? 1049 h`).
+pub const INPUT_MODE_ALT_SCREEN: u32 = 1 << 8;
 /// Every bit that the protocol defines. Sanitization clears the other bits.
 pub const INPUT_MODES_KNOWN: u32 = INPUT_MODE_APP_CURSOR
     | INPUT_MODE_APP_KEYPAD
     | INPUT_MODE_BRACKETED_PASTE
-    | (KITTY_FLAGS_MASK << KITTY_FLAGS_SHIFT);
+    | (KITTY_FLAGS_MASK << KITTY_FLAGS_SHIFT)
+    | INPUT_MODE_ALT_SCREEN;
 
 /// Kitty keyboard protocol flags (`CSI = flags u`, values 1 to 31) stored in `modes`.
 #[must_use]
