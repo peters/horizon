@@ -212,6 +212,21 @@ home's capabilities at dispatch time: when a connected home did not advertise
 `browser_engine` (and `SetBrowserEngineAction`) with `InputOutcome::Refused`
 instead of forwarding them, while `Unspecified` still reaches the home.
 
+The away desktop is one sender of `SetBrowserEngineAction` (`SYNC-92`). The
+toolbar of a mirrored browser panel has a view menu with two sections. The
+**Browser engine** section reads `engine` and `available_engines` from the
+`BrowserPanelMeta` of the panel. These fields are the sign that the home
+supports the engine choice, because `Welcome` tells only what the hub supports.
+The section offers the published engines to a **Full access** device and sends
+one action for a choice. It shows a note in place of the choice when the home
+published no engine or when the page belongs to a browser host. The **Picture
+quality** section has three presets. A preset sets the `max_fps` and the
+`quality` of the `BrowserWatchTarget` of that panel, which are fields that a
+home applies. The hub sends the highest request of all watchers to the home, so
+a second device with a higher preset raises the picture for both. The home
+sends a picture again at once only when a request grows; a lower quality starts
+with the next change of the page. The choice is not stored.
+
 ### 11. Model catalogs of the agents on a home
 
 A home reads the models of its coding agents and publishes them, so that an

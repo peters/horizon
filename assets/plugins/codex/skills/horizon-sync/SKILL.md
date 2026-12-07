@@ -229,6 +229,17 @@ Notes:
   starts again there. On a **View &
   approve** device the close hides the mirror only there; reopen it under
   **Dismissed mirrors**.
+- A mirrored browser panel on an away desktop has one view menu in its
+  toolbar. The button shows the browser engine of the home panel and the
+  picture quality in words, for example `Chromium · Balanced`. **Browser
+  engine** lists the engines that the home published; a **Full access** device
+  clicks one to reopen the page in that browser on the home. A home that is
+  older than the engine choice, a page of a browser host and a **View &
+  approve** device get a note in place of the choice. A refusal shows the
+  reason of the home in the menu. **Picture quality** (**Data saver**,
+  **Balanced**, **Sharp**) sets the frame rate and the JPEG quality that this
+  device requests for that panel; it is not stored, and a lower quality starts
+  when the page changes next.
 - Click an OSC 8 link label in a mirrored terminal to open its URI on the away
   device. This also works with **View & approve**. For a URL shown as plain
   text, use Ctrl-click on Linux or Command-click on macOS.

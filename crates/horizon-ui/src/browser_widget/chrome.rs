@@ -1,5 +1,6 @@
 //! Browser panel chrome strip: navigation buttons, URL bar, ownership and
-//! passkey chip, and the handoff banner.
+//! passkey chip, and the handoff banner. A mirrored panel shows the view menu
+//! of [`super::mirror_menu`] in place of the controls of a local session.
 
 use egui::{
     RichText, Role, Stroke, TextEdit, TextWrapMode, Ui, WidgetInfo,
@@ -55,8 +56,14 @@ pub fn show(
         let mut clicked = false;
         clicked |= nav_button(ui, "←", "Back", browser, BrowserCommand::Back, interactive);
         clicked |= nav_button(ui, "→", "Forward", browser, BrowserCommand::Forward, interactive);
-        clicked |= nav_button(ui, "⟳", "Reload", browser, BrowserCommand::Reload, interactive);
-        clicked |= video_controls(ui, browser, interactive);
+        clicked |= reload_button(ui, browser, interactive);
+        // A mirror shows the page of another machine. This device cannot record
+        // it or zoom it, so the row leaves out those two controls instead of
+        // showing them permanently disabled.
+        let mirror = browser.is_sync_mirror();
+        if !mirror {
+            clicked |= video_controls(ui, browser, interactive);
+        }
         clicked |=
             state
                 .screenshots
@@ -68,7 +75,11 @@ pub fn show(
         clicked |= backend_picker(ui, panel_id, browser, interactive);
         clicked |=
             super::route_picker::chrome_picker(ui, panel_id, browser, routes, picker_enabled(browser, interactive));
-        clicked |= zoom_picker(ui, browser, state, interactive);
+        if mirror {
+            clicked |= super::mirror_menu::show(ui, panel_id, browser, &mut state.mirror, interactive);
+        } else {
+            clicked |= zoom_picker(ui, browser, state, interactive);
+        }
         // Measure after the nav buttons so the cap fits the real remainder.
         // The owner name is an unrestricted external string: cap the chip to
         // what the row can spare while keeping the URL bar a usable minimum
@@ -460,6 +471,17 @@ fn nav_button(
     let response = response.on_hover_text_at_pointer(format!("{label} (browser)"));
     if response.clicked() {
         browser.send(command);
+        return true;
+    }
+    false
+}
+
+/// Reload has a painted mark: the bundled fonts have no glyph for it.
+fn reload_button(ui: &mut Ui, browser: &BrowserPanelState, interactive: bool) -> bool {
+    let response = crate::icon_button::icon_button(ui, interactive, "Reload", crate::icon_button::paint_reload)
+        .on_hover_text_at_pointer("Reload (browser)");
+    if response.clicked() {
+        browser.send(BrowserCommand::Reload);
         return true;
     }
     false

@@ -32,7 +32,8 @@ mod route_switch;
 mod shared_session;
 mod sync_mirror;
 pub use sync_mirror::{
-    available_sync_browser_engines, backend_from_sync_browser_engine, sync_browser_engine_from_backend,
+    MirrorEngineOffer, available_sync_browser_engines, backend_from_sync_browser_engine,
+    sync_browser_engine_from_backend,
 };
 pub mod teach;
 

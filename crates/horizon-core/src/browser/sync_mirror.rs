@@ -41,6 +41,82 @@ pub fn available_sync_browser_engines() -> Vec<i32> {
         .collect()
 }
 
+/// What the home of a mirrored browser panel lets an away device do with the engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MirrorEngineOffer {
+    /// The home published no engine for this panel, so it has no engine choice.
+    NotPublished,
+    /// The page belongs to a browser host. The profile of that host fixes its engine.
+    FixedByBrowserHost,
+    /// The home published the engine in use and the engines that it can start.
+    Engines {
+        current: BackendKind,
+        chromium: bool,
+        firefox: bool,
+    },
+}
+
+impl MirrorEngineOffer {
+    /// The engines that an away device can name in a `SetBrowserEngineAction`.
+    pub const SWITCHABLE: [BackendKind; 2] = [BackendKind::ChromiumCdp, BackendKind::FirefoxBidi];
+
+    #[must_use]
+    pub fn from_meta(meta: Option<&BrowserPanelMeta>) -> Self {
+        let Some(meta) = meta else {
+            return Self::NotPublished;
+        };
+        let Some(current) = backend_from_sync_browser_engine(meta.engine) else {
+            return Self::NotPublished;
+        };
+        if meta.browser_host_ref.is_some() {
+            return Self::FixedByBrowserHost;
+        }
+        let lists = |backend| {
+            meta.available_engines
+                .iter()
+                .any(|&raw| backend_from_sync_browser_engine(raw) == Some(backend))
+        };
+        let (chromium, firefox) = (lists(BackendKind::ChromiumCdp), lists(BackendKind::FirefoxBidi));
+        if !chromium && !firefox {
+            return Self::NotPublished;
+        }
+        Self::Engines {
+            current,
+            chromium,
+            firefox,
+        }
+    }
+
+    /// The engine in use on the home, when the home published it.
+    #[must_use]
+    pub const fn current(self) -> Option<BackendKind> {
+        match self {
+            Self::Engines { current, .. } => Some(current),
+            Self::NotPublished | Self::FixedByBrowserHost => None,
+        }
+    }
+
+    /// Whether the home can start `backend` for this panel.
+    #[must_use]
+    pub const fn lists(self, backend: BackendKind) -> bool {
+        match (self, backend) {
+            (Self::Engines { chromium, .. }, BackendKind::ChromiumCdp) => chromium,
+            (Self::Engines { firefox, .. }, BackendKind::FirefoxBidi) => firefox,
+            _ => false,
+        }
+    }
+
+    /// Whether the home lists an engine other than the engine in use.
+    #[must_use]
+    pub fn has_alternative(self) -> bool {
+        self.current().is_some_and(|current| {
+            Self::SWITCHABLE
+                .into_iter()
+                .any(|backend| backend != current && self.lists(backend))
+        })
+    }
+}
+
 pub(super) struct SyncPublisherBridge {
     live: Arc<AtomicBool>,
     waker: Arc<Mutex<Option<BrowserEventWaker>>>,
@@ -104,6 +180,15 @@ impl BrowserPanelState {
     #[must_use]
     pub fn sync_mirror_role(&self) -> Option<DeviceRole> {
         self.sync_mirror.as_ref().map(SyncBrowserMirrorHandle::role)
+    }
+
+    /// The engine choice that the home offers for this mirrored panel. `None` on a
+    /// panel that is not a mirror.
+    #[must_use]
+    pub fn sync_mirror_engine_offer(&self) -> Option<MirrorEngineOffer> {
+        self.sync_mirror
+            .as_ref()
+            .map(|handle| handle.with_meta(MirrorEngineOffer::from_meta))
     }
 
     /// Build a compact [`BrowserPanelMeta`] snapshot for `NodePublish`.
@@ -233,5 +318,99 @@ impl BrowserPanelState {
         if let Some(backend) = backend_from_sync_browser_engine(meta.engine) {
             self.config.backend = backend;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use browserctl_core::BackendKind;
+    use horizon_sync_protocol::{BrowserEngine, BrowserHostRef, BrowserPanelMeta, DeviceRole};
+
+    use super::MirrorEngineOffer;
+    use crate::browser::BrowserPanelState;
+
+    fn meta(engine: BrowserEngine, available: &[BrowserEngine]) -> BrowserPanelMeta {
+        BrowserPanelMeta {
+            engine: engine as i32,
+            available_engines: available.iter().map(|&engine| engine as i32).collect(),
+            ..BrowserPanelMeta::default()
+        }
+    }
+
+    #[test]
+    fn a_home_that_publishes_no_engine_offers_no_engine_choice() {
+        assert_eq!(MirrorEngineOffer::from_meta(None), MirrorEngineOffer::NotPublished);
+        let old_home = meta(BrowserEngine::Unspecified, &[]);
+        assert_eq!(
+            MirrorEngineOffer::from_meta(Some(&old_home)),
+            MirrorEngineOffer::NotPublished
+        );
+        let no_list = meta(BrowserEngine::Chromium, &[]);
+        let offer = MirrorEngineOffer::from_meta(Some(&no_list));
+        assert_eq!(offer, MirrorEngineOffer::NotPublished);
+        assert_eq!(offer.current(), None);
+        assert!(!offer.has_alternative());
+    }
+
+    #[test]
+    fn the_offer_lists_only_the_engines_that_the_home_published() {
+        let both = meta(
+            BrowserEngine::Firefox,
+            &[BrowserEngine::Chromium, BrowserEngine::Firefox],
+        );
+        let offer = MirrorEngineOffer::from_meta(Some(&both));
+        assert_eq!(offer.current(), Some(BackendKind::FirefoxBidi));
+        assert!(offer.lists(BackendKind::ChromiumCdp) && offer.lists(BackendKind::FirefoxBidi));
+        assert!(!offer.lists(BackendKind::SafariWebDriver));
+        assert!(offer.has_alternative());
+
+        let one = meta(BrowserEngine::Chromium, &[BrowserEngine::Chromium]);
+        let offer = MirrorEngineOffer::from_meta(Some(&one));
+        assert_eq!(offer.current(), Some(BackendKind::ChromiumCdp));
+        assert!(!offer.lists(BackendKind::FirefoxBidi));
+        assert!(!offer.has_alternative());
+
+        let mut unknown = meta(BrowserEngine::Chromium, &[BrowserEngine::Chromium]);
+        unknown.available_engines.push(99);
+        assert_eq!(
+            MirrorEngineOffer::from_meta(Some(&unknown)),
+            MirrorEngineOffer::from_meta(Some(&one)),
+            "an engine value that this build does not know is not offered"
+        );
+    }
+
+    #[test]
+    fn a_page_of_a_browser_host_keeps_its_engine() {
+        let mut hosted = meta(
+            BrowserEngine::Chromium,
+            &[BrowserEngine::Chromium, BrowserEngine::Firefox],
+        );
+        hosted.browser_host_ref = Some(BrowserHostRef {
+            ssh_target: "browser-vm".into(),
+            profile: String::new(),
+            page_id: "page-1".into(),
+        });
+        let offer = MirrorEngineOffer::from_meta(Some(&hosted));
+        assert_eq!(offer, MirrorEngineOffer::FixedByBrowserHost);
+        assert!(!offer.has_alternative());
+    }
+
+    #[test]
+    fn a_mirrored_panel_reads_the_offer_from_the_latest_meta_and_a_local_panel_has_none() {
+        assert_eq!(BrowserPanelState::inert().sync_mirror_engine_offer(), None);
+
+        let first = meta(BrowserEngine::Chromium, &[BrowserEngine::Chromium]);
+        let (panel, handle) = BrowserPanelState::synced_mirror("mirror-1", Some(&first), DeviceRole::Full);
+        assert_eq!(
+            panel.sync_mirror_engine_offer().and_then(MirrorEngineOffer::current),
+            Some(BackendKind::ChromiumCdp)
+        );
+        handle.apply_meta(meta(
+            BrowserEngine::Firefox,
+            &[BrowserEngine::Chromium, BrowserEngine::Firefox],
+        ));
+        let offer = panel.sync_mirror_engine_offer().expect("a mirrored panel has an offer");
+        assert_eq!(offer.current(), Some(BackendKind::FirefoxBidi));
+        assert!(offer.has_alternative());
     }
 }
