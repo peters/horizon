@@ -225,6 +225,7 @@ impl HorizonApp {
         self.canvas_view = runtime_state.canvas_view_or_default();
         self.pan_target = None;
         self.initial_pan_done = runtime_state.has_persisted_canvas_view();
+        self.arm_view_restore(runtime_state);
         self.startup_workspace_organization_pending = self.template_config.features.organize_workspaces_on_session_load;
         self.startup_selection_restored = false;
         self.arm_root_viewport_stabilizer(false, [self.window_config.width, self.window_config.height]);

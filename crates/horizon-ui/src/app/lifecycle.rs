@@ -465,9 +465,13 @@ impl HorizonApp {
         self.refresh_active_session_lease();
         self.poll_lease_answers();
 
-        if (self.board.workspaces.len() != workspace_count_before || self.board.panels.len() != panel_count_before)
-            && !self.auto_save_runtime_state()
-        {
+        let board_changed =
+            self.board.workspaces.len() != workspace_count_before || self.board.panels.len() != panel_count_before;
+        if board_changed || self.runtime_is_dirty() {
+            // The saved view needs the size of the canvas area, and a save has no frame to read it from.
+            self.note_canvas_viewport(ctx);
+        }
+        if board_changed && !self.auto_save_runtime_state() {
             self.mark_runtime_dirty();
         }
         self.flush_runtime_if_dirty();

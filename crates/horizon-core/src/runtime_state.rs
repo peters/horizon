@@ -79,6 +79,11 @@ pub struct RuntimeState {
     pub canvas_view: Option<CanvasViewState>,
     #[serde(default, skip_serializing)]
     pub pan_offset: Option<[f32; 2]>,
+    /// The view of each board that the root window shows, with the workspace
+    /// frames that the restore is relative to. `canvas_view` stays the raw view
+    /// of the local board for a state without this field.
+    #[serde(default, skip_serializing_if = "crate::view_restore::BoardViewsState::is_empty")]
+    pub board_views: crate::view_restore::BoardViewsState,
     pub active_workspace_local_id: Option<String>,
     pub focused_panel_local_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -114,6 +119,7 @@ impl RuntimeState {
             window: None,
             canvas_view: None,
             pan_offset: None,
+            board_views: crate::view_restore::BoardViewsState::default(),
             active_workspace_local_id: None,
             focused_panel_local_id: None,
             detached_workspaces: Vec::new(),
@@ -420,7 +426,6 @@ impl RuntimeState {
             version: RUNTIME_STATE_VERSION,
             window: Some(window),
             canvas_view: Some(canvas_view.clamped()),
-            pan_offset: None,
             active_workspace_local_id: board
                 .active_workspace
                 .and_then(|workspace_id| board.workspace(workspace_id))
@@ -438,6 +443,8 @@ impl RuntimeState {
             // Save-path placeholder: the app refreshes this field with the
             // current config before any restore uses it.
             browser: crate::browser::BrowserConfig::default(),
+            // The app sets the saved views; a board does not own a view.
+            ..Self::default()
         }
     }
 }
@@ -453,6 +460,7 @@ impl Default for RuntimeState {
             window: None,
             canvas_view: None,
             pan_offset: None,
+            board_views: crate::view_restore::BoardViewsState::default(),
             active_workspace_local_id: None,
             focused_panel_local_id: None,
             detached_workspaces: Vec::new(),
