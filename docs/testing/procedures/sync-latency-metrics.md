@@ -12,7 +12,7 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure checks that an away device measures typing echo, hub delivery time, browser response, and watched browser frame rate on its local monotonic clock (`SYNC-101`, `SYNC-102`). Typing echo is the time from a keystroke to the first screen change of that panel, sampled only for a keystroke that has no pending sample on that panel and follows a pause of at least the current median echo time, so fast typing gives samples only from the first keystroke after a pause; unrelated output that changes the screen first can shorten a sample. Browser response uses the same one-probe-in-flight rule per browser panel. The procedure checks the empty baseline, both UI rows, the structured log line, reconnect reset, and visual layout on an isolated desktop.
+This procedure checks that an away device measures typing echo, hub delivery time, browser response, and watched browser frame rate on its local monotonic clock (`SYNC-102`, `SYNC-103`). Typing echo is the time from a keystroke to the first screen change of that panel, sampled only for a keystroke that has no pending sample on that panel and follows a pause of at least the current median echo time, so fast typing gives samples only from the first keystroke after a pause; unrelated output that changes the screen first can shorten a sample. Browser response uses the same one-probe-in-flight rule per browser panel. The procedure checks the empty baseline, both UI rows, the structured log line, reconnect reset, and visual layout on an isolated desktop.
 
 ## 2. Applicability
 
@@ -116,7 +116,7 @@ This procedure checks that an away device measures typing echo, hub delivery tim
 ## 7. Pass criteria
 
 - Tasks `LAT-01` through `LAT-06` pass with zero errors and zero visual regressions.
-- Requirements `SYNC-101` and `SYNC-102` pass.
+- Requirements `SYNC-102` and `SYNC-103` pass.
 - Blocking and strict Clippy tiers and `./scripts/check-maintainability.sh` pass.
 
 ## 8. Cleanup
