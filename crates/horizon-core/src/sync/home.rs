@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 pub use self::network_proxy::{
-    DEFAULT_NETWORK_PROXY_PORT, NetworkProxy, NetworkProxyStatus, Socks5HandshakeError, Socks5Reply, Socks5Target,
-    encode_reply, map_open_error, map_stream_outcome, parse_connect_request, parse_greeting,
+    DEFAULT_NETWORK_PROXY_PORT, HALF_CLOSE_IDLE_TIMEOUT, NetworkProxy, NetworkProxyStatus, Socks5HandshakeError,
+    Socks5Reply, Socks5Target, encode_reply, map_open_error, map_stream_outcome, parse_connect_request, parse_greeting,
 };
 pub use self::tailnet::{
     HomeTailnetDiscovery, HomeTailnetState, HomeTailscaleStatus, MAX_TAILSCALE_STATUS_BYTES, TAILSCALE_STATUS_TIMEOUT,
@@ -96,6 +96,7 @@ pub struct SyncHomeConfig {
     pub allow_panel_file_fetch: bool,
     pub read_agent_models: bool,
     pub network_proxy_port: Option<u16>,
+    pub network_proxy_half_close_idle_timeout: Duration,
 }
 
 impl SyncHomeConfig {
@@ -122,6 +123,7 @@ impl SyncHomeConfig {
             allow_panel_file_fetch: false,
             read_agent_models: false,
             network_proxy_port: None,
+            network_proxy_half_close_idle_timeout: HALF_CLOSE_IDLE_TIMEOUT,
         }
     }
 
@@ -248,7 +250,11 @@ impl SyncHomeService {
         pub_cfg.allow_panel_file_fetch = cfg.allow_panel_file_fetch;
         pub_cfg.read_agent_models = cfg.read_agent_models;
         let publisher = SyncPublisher::start(pub_cfg)?;
-        let network_proxy = NetworkProxy::start(cfg.network_proxy_port, Arc::clone(&hub));
+        let network_proxy = NetworkProxy::start_with_half_close_idle_timeout(
+            cfg.network_proxy_port,
+            Arc::clone(&hub),
+            cfg.network_proxy_half_close_idle_timeout,
+        );
         Ok(Self {
             hub,
             publisher,

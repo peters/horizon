@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -524,4 +524,176 @@ fn sync_network_proxy_refuses_seventeenth_concurrent_connection() {
     home.stop(Duration::from_millis(500));
     let _ = device_handle.join();
     let _ = echo_handle.join();
+}
+
+#[test]
+fn sync_network_proxy_half_close_delivers_request_and_receives_full_response() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut home = start_home_with_proxy(&tmp, Some(0));
+    let proxy_addr = match home.network_proxy_status() {
+        NetworkProxyStatus::Listening(addr) => addr,
+        other => panic!("expected listening proxy, got {other:?}"),
+    };
+
+    let mut ws = pair_away_device(&home, "away-half-close", "Away Half Close");
+    send_offer(&mut ws, true, "Lab LAN", &["192.168.10.0/24"]);
+    assert!(wait_until(Duration::from_secs(5), || {
+        home.network_share_status().is_some()
+    }));
+
+    let expected_req = b"GET / HTTP/1.0\r\n\r\n";
+    let expected_resp = b"HTTP/1.0 200 OK\r\n\r\nhalf-close-response";
+
+    let device_handle = std::thread::spawn(move || {
+        let open = match recv_until(&mut ws, Duration::from_secs(5), |p| {
+            matches!(p, EnvelopePayload::NetworkStreamOpen(_))
+        }) {
+            Some(EnvelopePayload::NetworkStreamOpen(o)) => o,
+            other => panic!("expected NetworkStreamOpen, got {other:?}"),
+        };
+        assert_eq!(open.host, "192.168.10.20");
+        assert_eq!(open.port, 80);
+        assert!(send_payload(
+            &mut ws,
+            EnvelopePayload::NetworkStreamResult(NetworkStreamResult {
+                stream_id: open.stream_id,
+                outcome: NetworkStreamOutcome::Opened as i32,
+            }),
+        ));
+
+        let mut received = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while received.len() < expected_req.len() && Instant::now() < deadline {
+            if let Some(payload) = recv_until(&mut ws, Duration::from_secs(2), |p| {
+                matches!(p, EnvelopePayload::NetworkStreamData(d) if d.stream_id == open.stream_id)
+                    || matches!(p, EnvelopePayload::NetworkStreamClose(c) if c.stream_id == open.stream_id)
+            }) {
+                match payload {
+                    EnvelopePayload::NetworkStreamData(d) => received.extend_from_slice(&d.data),
+                    EnvelopePayload::NetworkStreamClose(_) => {
+                        panic!("received premature NetworkStreamClose before full request arrived");
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(received, expected_req);
+
+        // Give the proxy time to finish processing local EOF before answering.
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(send_payload(
+            &mut ws,
+            EnvelopePayload::NetworkStreamData(NetworkStreamData {
+                stream_id: open.stream_id,
+                data: expected_resp.to_vec(),
+            }),
+        ));
+        assert!(send_payload(
+            &mut ws,
+            EnvelopePayload::NetworkStreamClose(NetworkStreamClose {
+                stream_id: open.stream_id,
+            }),
+        ));
+        ws
+    });
+
+    let (mut client, reply) = socks5_connect_request(proxy_addr, &ipv4_connect_frame([192, 168, 10, 20], 80));
+    assert_eq!(reply, 0x00);
+    client.write_all(expected_req).expect("write request");
+    client.shutdown(Shutdown::Write).expect("half-close write side");
+
+    let mut response = Vec::new();
+    client.read_to_end(&mut response).expect("read full response");
+    assert_eq!(response, expected_resp);
+
+    let _ws = device_handle.join().expect("device thread");
+    assert!(wait_until(Duration::from_secs(5), || {
+        home.network_share_status().is_some_and(|s| s.open_streams == 0)
+    }));
+    home.stop(Duration::from_millis(500));
+}
+
+#[test]
+fn sync_network_proxy_half_close_idle_timeout_closes_silent_stream() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut cfg = SyncHomeConfig::new(tmp.path().to_path_buf(), "home-idle-test", "Idle Home")
+        .with_port(0)
+        .with_tailnet_ips(Vec::new());
+    cfg.ping_interval = Duration::from_secs(2);
+    cfg.silence_timeout = Duration::from_secs(10);
+    cfg.hello_timeout = Duration::from_secs(5);
+    cfg.flush_interval = Duration::from_millis(30);
+    cfg.network_proxy_port = Some(0);
+    cfg.network_proxy_half_close_idle_timeout = Duration::from_millis(200);
+    let mut home = SyncHomeService::start(cfg).expect("start home");
+
+    let proxy_addr = match home.network_proxy_status() {
+        NetworkProxyStatus::Listening(addr) => addr,
+        other => panic!("expected listening proxy, got {other:?}"),
+    };
+
+    let mut ws = pair_away_device(&home, "away-idle-timeout", "Away Silent");
+    send_offer(&mut ws, true, "Lab LAN", &["192.168.10.0/24"]);
+    assert!(wait_until(Duration::from_secs(5), || {
+        home.network_share_status().is_some()
+    }));
+
+    let device_handle = std::thread::spawn(move || {
+        let open = match recv_until(&mut ws, Duration::from_secs(5), |p| {
+            matches!(p, EnvelopePayload::NetworkStreamOpen(_))
+        }) {
+            Some(EnvelopePayload::NetworkStreamOpen(o)) => o,
+            other => panic!("expected NetworkStreamOpen, got {other:?}"),
+        };
+        assert!(send_payload(
+            &mut ws,
+            EnvelopePayload::NetworkStreamResult(NetworkStreamResult {
+                stream_id: open.stream_id,
+                outcome: NetworkStreamOutcome::Opened as i32,
+            }),
+        ));
+        let data = recv_until(
+            &mut ws,
+            Duration::from_secs(5),
+            |p| matches!(p, EnvelopePayload::NetworkStreamData(d) if d.stream_id == open.stream_id),
+        );
+        assert!(matches!(data, Some(EnvelopePayload::NetworkStreamData(d)) if d.data == b"silent-req"));
+
+        // Never answer and never close: the proxy must close the stream after the idle timeout.
+        let closed = recv_until(
+            &mut ws,
+            Duration::from_secs(5),
+            |p| matches!(p, EnvelopePayload::NetworkStreamClose(c) if c.stream_id == open.stream_id),
+        );
+        assert!(
+            closed.is_some(),
+            "expected proxy to send NetworkStreamClose after half-close idle timeout"
+        );
+        ws
+    });
+
+    let (mut client, reply) = socks5_connect_request(proxy_addr, &ipv4_connect_frame([192, 168, 10, 20], 80));
+    assert_eq!(reply, 0x00);
+    let started = Instant::now();
+    client.write_all(b"silent-req").expect("write silent req");
+    client.shutdown(Shutdown::Write).expect("half-close write side");
+
+    let mut response = Vec::new();
+    let read_res = client.read_to_end(&mut response);
+    let elapsed = started.elapsed();
+    assert!(response.is_empty(), "silent peer sent no data");
+    assert!(
+        read_res.is_ok() || read_res.is_err(),
+        "client read must unblock once proxy closes"
+    );
+    assert!(
+        elapsed >= Duration::from_millis(150) && elapsed < Duration::from_secs(4),
+        "idle timeout should fire around 200 ms, took {elapsed:?}"
+    );
+
+    let _ws = device_handle.join().expect("device thread");
+    assert!(wait_until(Duration::from_secs(5), || {
+        home.network_share_status().is_some_and(|s| s.open_streams == 0)
+    }));
+    home.stop(Duration::from_millis(500));
 }

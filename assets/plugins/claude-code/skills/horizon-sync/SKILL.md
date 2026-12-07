@@ -324,9 +324,13 @@ automatically for panels; select the proxy for each command.
 - Limits: TCP only (no UDP or `BIND`), private ranges only (no public ranges,
   loopback, or `100.64.0.0/10`), one sharing device at a time (a new offer
   replaces the earlier share), at most 16 concurrent streams, and the share
-  ends when the away device leaves that network or its app is closed. While a
-  share is active, any local process of the home user can use the loopback
-  proxy without authentication, within the ranges that the away device offered.
+  ends when the away device leaves that network or its app is closed. Each
+  local OS user and each local process of the home computer can use the proxy
+  while a share is active (without authentication, within the ranges that the
+  away device offered); on a computer with more than one user, set
+  `sync.network_proxy_port` to `0` or stop the share (`horizon home network stop`)
+  if that is not acceptable; a restriction to the home user is a follow-up
+  candidate.
 - A Pi panel gets the notice through the Horizon Pi extension, which Horizon
   loads with `pi -e` only when the panel uses its own `pi` command. The
   extension also reports when Pi works, so the drain waits for it. A Pi panel

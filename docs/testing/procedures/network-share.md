@@ -65,17 +65,20 @@ tests use temporary stores and the loopback address only.
 
 ### 6.2 NETSHARE-02 — Relay of a stream
 
-1. Run the relay test:
+1. Run the relay tests:
 
    ```bash
-   cargo nextest run -p horizon-hub -- sync_network_share_echo_above_window_and_close_from_both_sides
+   cargo nextest run -p horizon-hub -- sync_network_share_echo_above_window_and_close_from_both_sides sync_network_share_half_close_drains_and_receives_reply
    ```
 
-   Result: The test passes. A scripted away device shares a range. The hub
+   Result: All tests pass. A scripted away device shares a range. The hub
    opens a stream through it to a local TCP echo server. More bytes than one
    window of 256 KiB go in each direction and come back the same. A close
    from the home and a close from the device each end the stream on the
-   other side.
+   other side. A local write shutdown (`shutdown_write`) drains buffered
+   outbound bytes without sending `NetworkStreamClose`, keeps the stream open
+   for device-to-home data until device close yields EOF, and a full close
+   after a write shutdown sends `NetworkStreamClose`.
 
 ### 6.3 NETSHARE-03 — Refusals and limits
 
@@ -158,6 +161,12 @@ tests use temporary stores and the loopback address only.
    - `BIND` and `UDP ASSOCIATE` return `0x07`.
    - The 17th concurrent connection is refused at once while 16 streams are
      open.
+   - A client that writes its request and immediately half-closes its write
+     direction still delivers the full request and receives the full response
+     before EOF.
+   - A locally half-closed stream whose remote peer never answers closes after
+     the half-close idle timeout (`120 s` in production, shortened in the test)
+     and frees its slot.
 
 ### 6.7 NETSHARE-07 — `horizon home network` commands and IPC
 
@@ -183,8 +192,11 @@ This manual task needs a real away device that can share its network, paired
 with the home with **Full access**.
 
 > **CAUTION:** SHARE ONLY A LOCAL NETWORK THAT YOU HAVE PERMISSION TO USE.
-> Every local process of the home user can reach the offered ranges through the
-> loopback proxy while the share is active.
+> Each local OS user and each local process of the home computer can use the
+> proxy while a share is active; on a computer with more than one user, set
+> `sync.network_proxy_port` to `0` or stop the share (`horizon home network stop`)
+> if that is not acceptable; a restriction to the home user is a follow-up
+> candidate.
 
 1. Start the home (`horizon home`) and pair an away device that can share its
    network.

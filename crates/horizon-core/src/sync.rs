@@ -53,13 +53,13 @@ pub use self::discover::{
 };
 pub use self::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, list_home_folder};
 pub use self::home::{
-    DEFAULT_HUB_PORT, DEFAULT_NETWORK_PROXY_PORT, DEFAULT_PAIRING_TTL_MS, HOME_DB_FILENAME, HOME_LOCAL_DEVICE_ID,
-    HOME_LOCAL_TOKEN_FILENAME, HomePairedDevice, HomePairingCode, HomeTailnetDiscovery, HomeTailnetState,
-    HomeTailscaleStatus, MAX_TAILSCALE_STATUS_BYTES, NetworkProxy, NetworkProxyStatus, NetworkShareStatus,
-    Socks5HandshakeError, Socks5Reply, Socks5Target, SyncHomeConfig, SyncHomeService, TAILSCALE_STATUS_TIMEOUT,
-    TailscaleRecoveryAction, TailscaleRecoveryOutcome, discover_home_tailnet, encode_reply, extract_tailscale_auth_url,
-    map_open_error, map_stream_outcome, parse_connect_request, parse_greeting, parse_home_tailnet_status,
-    resolve_home_listen_addrs, run_tailscale_recovery, sanitize_tailscale_auth_url,
+    DEFAULT_HUB_PORT, DEFAULT_NETWORK_PROXY_PORT, DEFAULT_PAIRING_TTL_MS, HALF_CLOSE_IDLE_TIMEOUT, HOME_DB_FILENAME,
+    HOME_LOCAL_DEVICE_ID, HOME_LOCAL_TOKEN_FILENAME, HomePairedDevice, HomePairingCode, HomeTailnetDiscovery,
+    HomeTailnetState, HomeTailscaleStatus, MAX_TAILSCALE_STATUS_BYTES, NetworkProxy, NetworkProxyStatus,
+    NetworkShareStatus, Socks5HandshakeError, Socks5Reply, Socks5Target, SyncHomeConfig, SyncHomeService,
+    TAILSCALE_STATUS_TIMEOUT, TailscaleRecoveryAction, TailscaleRecoveryOutcome, discover_home_tailnet, encode_reply,
+    extract_tailscale_auth_url, map_open_error, map_stream_outcome, parse_connect_request, parse_greeting,
+    parse_home_tailnet_status, resolve_home_listen_addrs, run_tailscale_recovery, sanitize_tailscale_auth_url,
 };
 pub use self::latency::{HUB_LATENCY_WINDOW, HubLatencyEvent, HubLatencyHistory, HubLatencySample};
 pub use self::mirror_page_size::{

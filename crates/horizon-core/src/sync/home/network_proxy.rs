@@ -4,8 +4,14 @@
 //! - Binds strictly to `127.0.0.1:<port>` (never to a non-loopback address).
 //! - Accepts SOCKS5 with "no authentication" (`0x00`) and `CONNECT` (`0x01`) only;
 //!   refuses `BIND` and `UDP ASSOCIATE` with reply `0x07`.
-//! - Caps concurrent connections at [`MAX_NETWORK_SHARE_STREAMS`] (`16`) and
-//!   enforces a 10-second handshake deadline.
+//! - Because the loopback listener has no authentication, each local OS user and
+//!   each local process of the home computer can use the proxy while a share is
+//!   active. On a computer with more than one user, set `sync.network_proxy_port`
+//!   to `0` or stop the share (`horizon home network stop`) if that is not
+//!   acceptable; a restriction to the home user is a follow-up candidate.
+//! - Caps concurrent connections at [`MAX_NETWORK_SHARE_STREAMS`] (`16`),
+//!   enforces a 10-second handshake deadline, and closes a locally half-closed
+//!   stream after [`HALF_CLOSE_IDLE_TIMEOUT`] (`120 s`) without device data.
 //! - Relays bytes opaquely without inspecting or logging payloads.
 
 use std::io::{self, ErrorKind, Read, Write};
@@ -21,6 +27,8 @@ use thiserror::Error;
 
 /// Default loopback TCP port for the home SOCKS5 network-share proxy.
 pub const DEFAULT_NETWORK_PROXY_PORT: u16 = 8789;
+/// Idle timeout for a locally half-closed stream waiting for device-to-home data.
+pub const HALF_CLOSE_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 const SOCKS5_VERSION: u8 = 0x05;
 const AUTH_NO_AUTH: u8 = 0x00;
@@ -33,6 +41,7 @@ const ATYP_IPV6: u8 = 0x04;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const HANDSHAKE_POLL_STEP: Duration = Duration::from_millis(200);
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(20);
+const RELAY_IDLE_POLL_STEP: Duration = Duration::from_millis(250);
 const RELAY_BUFFER_BYTES: usize = 16_384;
 
 /// Runtime status of the home loopback SOCKS5 proxy.
@@ -199,6 +208,16 @@ impl NetworkProxy {
     /// so the home continues starting.
     #[must_use]
     pub fn start(port: Option<u16>, hub: Arc<HubHandle>) -> Self {
+        Self::start_with_half_close_idle_timeout(port, hub, HALF_CLOSE_IDLE_TIMEOUT)
+    }
+
+    /// Start the loopback-only SOCKS5 proxy with a custom half-close idle timeout (used by tests).
+    #[must_use]
+    pub fn start_with_half_close_idle_timeout(
+        port: Option<u16>,
+        hub: Arc<HubHandle>,
+        half_close_idle_timeout: Duration,
+    ) -> Self {
         let Some(port) = port else {
             return Self::inactive(NetworkProxyStatus::Disabled);
         };
@@ -248,7 +267,7 @@ impl NetworkProxy {
         let active = Arc::new(AtomicUsize::new(0));
         match std::thread::Builder::new()
             .name("horizon-net-proxy".into())
-            .spawn(move || accept_loop(&listener, &hub, &shutdown_worker, &active))
+            .spawn(move || accept_loop(&listener, &hub, &shutdown_worker, &active, half_close_idle_timeout))
         {
             Ok(worker) => {
                 tracing::info!(addr = %bound_addr, "home network-share SOCKS5 proxy listening");
@@ -324,7 +343,13 @@ fn try_acquire_connection_slot(active: &Arc<AtomicUsize>) -> Option<ActiveConnec
     None
 }
 
-fn accept_loop(listener: &TcpListener, hub: &Arc<HubHandle>, shutdown: &Arc<AtomicBool>, active: &Arc<AtomicUsize>) {
+fn accept_loop(
+    listener: &TcpListener,
+    hub: &Arc<HubHandle>,
+    shutdown: &Arc<AtomicBool>,
+    active: &Arc<AtomicUsize>,
+    half_close_idle_timeout: Duration,
+) {
     while !shutdown.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((stream, _peer)) => {
@@ -342,7 +367,7 @@ fn accept_loop(listener: &TcpListener, hub: &Arc<HubHandle>, shutdown: &Arc<Atom
                     .name("horizon-net-proxy-conn".into())
                     .spawn(move || {
                         let _guard = guard;
-                        handle_connection(stream, &hub_conn, &shutdown_conn);
+                        handle_connection(stream, &hub_conn, &shutdown_conn, half_close_idle_timeout);
                     })
                 {
                     tracing::debug!(%error, "could not spawn home SOCKS5 connection thread");
@@ -390,7 +415,7 @@ impl Read for DeadlineReader<'_> {
     }
 }
 
-fn handle_connection(mut stream: TcpStream, hub: &HubHandle, shutdown: &AtomicBool) {
+fn handle_connection(mut stream: TcpStream, hub: &HubHandle, shutdown: &AtomicBool, half_close_idle_timeout: Duration) {
     // On BSD/macOS, accepted sockets inherit O_NONBLOCK from the listener;
     // switch to blocking mode so read/write timeouts and relay I/O behave consistently.
     if let Err(error) = stream.set_nonblocking(false) {
@@ -454,23 +479,29 @@ fn handle_connection(mut stream: TcpStream, hub: &HubHandle, shutdown: &AtomicBo
 
     let _ = stream.set_read_timeout(None);
     let _ = stream.set_write_timeout(None);
-    relay_bidirectional(stream, net_stream);
+    relay_bidirectional(stream, net_stream, half_close_idle_timeout);
 }
 
-fn relay_bidirectional(mut tcp_read: TcpStream, mut net_read: NetworkStream) {
+fn relay_bidirectional(mut tcp_read: TcpStream, mut net_read: NetworkStream, half_close_idle_timeout: Duration) {
     let Ok(mut tcp_write) = tcp_read.try_clone() else {
         net_read.close();
         let _ = tcp_read.shutdown(Shutdown::Both);
         return;
     };
     let mut net_write = net_read.try_clone();
+    let local_half_closed = AtomicBool::new(false);
+    let local_half_closed_ref = &local_half_closed;
 
     std::thread::scope(|scope| {
         let local_to_device = scope.spawn(move || {
             let mut buf = [0u8; RELAY_BUFFER_BYTES];
+            let mut local_eof = false;
             loop {
                 match tcp_read.read(&mut buf) {
-                    Ok(0) => break,
+                    Ok(0) => {
+                        local_eof = true;
+                        break;
+                    }
                     Ok(n) => {
                         if net_write.write_all(&buf[..n]).is_err() {
                             break;
@@ -480,20 +511,46 @@ fn relay_bidirectional(mut tcp_read: TcpStream, mut net_read: NetworkStream) {
                     Err(_) => break,
                 }
             }
-            net_write.close();
-            let _ = tcp_read.shutdown(Shutdown::Both);
+            if local_eof {
+                net_write.shutdown_write();
+                let _ = tcp_read.shutdown(Shutdown::Read);
+                local_half_closed_ref.store(true, Ordering::Release);
+            } else {
+                net_write.close();
+                let _ = tcp_read.shutdown(Shutdown::Both);
+            }
         });
 
+        let poll_step = (half_close_idle_timeout / 4)
+            .min(RELAY_IDLE_POLL_STEP)
+            .max(Duration::from_millis(1));
+        net_read.set_read_timeout(Some(poll_step));
+        let mut idle_since: Option<Instant> = None;
         let mut buf = [0u8; RELAY_BUFFER_BYTES];
         loop {
             match net_read.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
+                    idle_since = None;
                     if tcp_write.write_all(&buf[..n]).is_err() {
                         break;
                     }
                 }
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) if matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
+                    if local_half_closed.load(Ordering::Acquire) {
+                        let since = *idle_since.get_or_insert_with(Instant::now);
+                        if since.elapsed() >= half_close_idle_timeout {
+                            tracing::debug!(
+                                timeout_ms = half_close_idle_timeout.as_millis(),
+                                "closing half-closed home SOCKS5 stream after idle timeout"
+                            );
+                            break;
+                        }
+                    } else {
+                        idle_since = None;
+                    }
+                }
                 Err(_) => break,
             }
         }

@@ -116,6 +116,7 @@ struct TxQueue {
     bytes: VecDeque<u8>,
     closed: bool,
     local_eof: bool,
+    close_after_drain: bool,
 }
 
 pub(crate) struct StreamTx {
@@ -130,12 +131,15 @@ impl StreamTx {
                 bytes: VecDeque::new(),
                 closed: false,
                 local_eof: false,
+                close_after_drain: false,
             }),
             cv: Condvar::new(),
         }
     }
 
-    /// Pop up to `max_bytes` for outbound framing. Returns `(chunk, drain_complete)`.
+    /// Pop up to `max_bytes` for outbound framing. Returns `(chunk, close_now)` where `close_now`
+    /// is `true` only when the stream is closed or all local handles were dropped and buffered
+    /// outbound bytes have finished draining.
     pub(crate) fn pop_chunk(&self, max_bytes: usize) -> (Vec<u8>, bool) {
         let mut q = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
         if q.closed {
@@ -151,21 +155,33 @@ impl StreamTx {
         if take > 0 {
             self.cv.notify_all();
         }
-        let done = q.local_eof && q.bytes.is_empty();
-        (out, done)
+        let close_now = q.close_after_drain && q.bytes.is_empty();
+        (out, close_now)
     }
 
     pub(crate) fn mark_closed(&self) {
         let mut q = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
         q.closed = true;
+        q.local_eof = true;
+        q.close_after_drain = true;
         q.bytes.clear();
         self.cv.notify_all();
     }
 
-    /// Mark local write side closed. Returns `true` if no buffered bytes remain.
-    pub(crate) fn mark_local_eof(&self) -> bool {
+    /// Mark local write side closed while keeping the stream open for reads until full close or
+    /// drop of the last handle.
+    pub(crate) fn mark_local_eof(&self) {
         let mut q = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
         q.local_eof = true;
+        self.cv.notify_all();
+    }
+
+    /// Mark local write side closed and request stream close once buffered bytes finish draining.
+    /// Returns `true` if no buffered bytes remain (or the stream is already closed).
+    pub(crate) fn mark_close_after_drain(&self) -> bool {
+        let mut q = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        q.local_eof = true;
+        q.close_after_drain = true;
         self.cv.notify_all();
         q.closed || q.bytes.is_empty()
     }
@@ -209,7 +225,7 @@ struct NetworkStreamInner {
 impl Drop for NetworkStreamInner {
     fn drop(&mut self) {
         self.rx.mark_closed();
-        let immediate = self.tx.mark_local_eof();
+        let immediate = self.tx.mark_close_after_drain();
         if immediate {
             local_close_stream(&self.shared, self.share_gen, self.stream_id);
         }
@@ -265,6 +281,17 @@ impl NetworkStream {
 
     pub fn set_write_timeout(&mut self, timeout: Option<Duration>) {
         self.write_timeout = timeout;
+    }
+
+    /// Half-close the local write direction while keeping the stream open for device-to-home reads.
+    ///
+    /// Buffered outbound bytes still drain to the sharing device, and further writes fail with
+    /// `BrokenPipe`. Because the wire protocol has no half-close frame (`NetworkStreamClose` closes
+    /// both directions), the hub does not send `NetworkStreamClose` after the drain finishes while
+    /// a handle stays alive; the stream remains open until the device closes it, [`Self::close`] is
+    /// called, the last handle is dropped, or the active share ends.
+    pub fn shutdown_write(&self) {
+        self.inner.tx.mark_local_eof();
     }
 
     /// Immediately close the stream in both directions and notify the sharing device.
