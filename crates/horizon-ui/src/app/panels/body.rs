@@ -1,0 +1,241 @@
+use egui::{Align, Layout, UiBuilder};
+use horizon_core::{AppShortcuts, Panel, PanelKind, ShortcutBinding};
+
+use crate::input::TerminalInputEvent;
+use crate::primary_selection::PrimarySelection;
+use crate::terminal_widget::{TerminalGridCache, TerminalKeyboardContext, TerminalSelectionDragState, TerminalView};
+use crate::theme;
+
+use super::super::HorizonApp;
+use super::super::shortcut_inventory::{global_shortcut_bindings, ssh_reconnect_shortcut_conflicts};
+use super::layout::panel_content_layout;
+use super::session_rebind::session_picker_panel;
+
+pub(super) struct PanelBodyContext<'a> {
+    pub(super) keyboard_events: &'a [TerminalInputEvent],
+    pub(super) browser_events: &'a [egui::Event],
+    pub(super) local_ssh_reconnect_enabled: bool,
+    pub(super) primary_selection: &'a PrimarySelection,
+    pub(super) clipboard_images: &'a crate::clipboard_image::ClipboardImages,
+    pub(super) reconnect_requested: &'a mut bool,
+    pub(super) terminal_selection_drag: &'a mut TerminalSelectionDragState,
+    pub(super) terminal_grid_cache: Option<&'a mut TerminalGridCache>,
+    pub(super) browser_ui_state: Option<&'a mut crate::browser_widget::BrowserUiState>,
+    pub(super) device_ui_state: Option<&'a mut crate::device_widget::DeviceUiState>,
+    pub(super) browser_shortcuts: Option<&'a AppShortcuts>,
+    pub(super) browser_shortcut_bindings: &'a [ShortcutBinding],
+    pub(super) browser_frame_has_pointer_button: bool,
+    pub(super) browser_fullscreen_active: bool,
+    pub(super) browser_routes: &'a horizon_core::browser::route::BrowserRoutes,
+    /// Canvas points at the bottom of the body that the terminal scrollbar
+    /// leaves to a corner resize grip; zero when the panel has no grip.
+    pub(super) terminal_scrollbar_bottom_clearance: f32,
+    pub(super) terminal_resize_locked: bool,
+    pub(super) input_blocked: bool,
+    pub(super) input_blocked_triggered: &'a mut bool,
+}
+
+fn show_sync_placeholder_body(ui: &mut egui::Ui, panel_name: &str, placeholder: &horizon_core::SyncPlaceholderState) {
+    let rect = ui.max_rect();
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(4), theme::PANEL_BG());
+    ui.centered_and_justified(|ui| {
+        ui.vertical_centered(|ui| {
+            ui.add_space((rect.height() * 0.28).max(8.0));
+            ui.label(egui::RichText::new(panel_name).size(14.0).strong().color(theme::FG()));
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(placeholder.kind_label.as_str())
+                    .size(11.5)
+                    .color(theme::FG_SOFT()),
+            );
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new(placeholder.message.as_str())
+                    .size(11.5)
+                    .color(theme::FG_DIM()),
+            );
+        });
+    });
+}
+
+pub(super) fn show_panel_body_contents(
+    ui: &mut egui::Ui,
+    panel: &mut Panel,
+    is_focused: bool,
+    interactive: bool,
+    body_context: PanelBodyContext<'_>,
+) -> bool {
+    if let Some(placeholder) = panel.sync_placeholder() {
+        show_sync_placeholder_body(ui, &panel.title, placeholder);
+        return false;
+    }
+    match panel.kind {
+        PanelKind::Device if panel.device().is_some() => {
+            if let (Some(state), Some(device)) = (body_context.device_ui_state, panel.device()) {
+                state.show(ui, device, interactive);
+            }
+            false
+        }
+        PanelKind::Browser => {
+            let (Some(state), Some(shortcuts)) = (body_context.browser_ui_state, body_context.browser_shortcuts) else {
+                ui.centered_and_justified(|ui| ui.label("Browser state unavailable"));
+                return false;
+            };
+            crate::browser_widget::BrowserView::new(
+                panel,
+                state,
+                shortcuts,
+                body_context.browser_fullscreen_active,
+                body_context.browser_shortcut_bindings,
+                body_context.browser_frame_has_pointer_button,
+                body_context.browser_routes,
+            )
+            .show(ui, body_context.browser_events, is_focused, interactive)
+        }
+        _ => TerminalView::new(
+            panel,
+            body_context.terminal_grid_cache,
+            body_context.terminal_scrollbar_bottom_clearance,
+        )
+        .with_resize_locked(body_context.terminal_resize_locked)
+        .show(
+            ui,
+            is_focused,
+            interactive,
+            body_context.terminal_selection_drag,
+            TerminalKeyboardContext {
+                keyboard_events: body_context.keyboard_events,
+                primary_selection: body_context.primary_selection,
+                clipboard_images: body_context.clipboard_images,
+                local_ssh_reconnect_enabled: body_context.local_ssh_reconnect_enabled,
+                reconnect_requested: body_context.reconnect_requested,
+                input_blocked: body_context.input_blocked,
+                input_blocked_triggered: body_context.input_blocked_triggered,
+            },
+        ),
+    }
+}
+
+impl HorizonApp {
+    pub(super) fn local_ssh_reconnect_shortcut_enabled(&self) -> bool {
+        !ssh_reconnect_shortcut_conflicts(&self.shortcuts)
+    }
+
+    #[profiling::function]
+    pub(in crate::app) fn render_fullscreen_panel(&mut self, ui: &mut egui::Ui, view_changed: bool) {
+        let Some(panel_id) = self.fullscreen_panel else {
+            return;
+        };
+        if !self.board.panel(panel_id).is_some_and(|panel| panel.visible)
+            || !self.is_panel_visible_in_board_mode(panel_id)
+        {
+            self.fullscreen_panel = None;
+            return;
+        }
+        let raw_events = ui.ctx().input(|input| input.events.clone());
+        self.terminal_keyboard_events = self.terminal_events_for_viewport(ui.ctx(), &raw_events);
+        let local_ssh_reconnect_enabled = self.local_ssh_reconnect_shortcut_enabled();
+        let browser_shortcuts = self
+            .board
+            .panel(panel_id)
+            .is_some_and(|panel| panel.kind == PanelKind::Browser)
+            .then(|| self.shortcuts.clone());
+        let browser_events = browser_shortcuts.as_ref().map_or_else(Vec::new, |_| {
+            self.terminal_keyboard_events
+                .iter()
+                .map(|input| input.event.clone())
+                .collect()
+        });
+        let frame_has_pointer_button = browser_events
+            .iter()
+            .any(|event| matches!(event, egui::Event::PointerButton { .. }));
+        let all_shortcut_bindings = global_shortcut_bindings(&self.shortcuts);
+
+        let insets = self.panel_body_insets_for_id(panel_id);
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::default().fill(theme::PANEL_BG()))
+            .show(ui, |ui| {
+                let rect = ui.available_rect_before_wrap();
+                let interactive = !self.host_dialog_open() && session_picker_panel(ui.ctx()).is_none();
+                let layout = panel_content_layout(rect, insets);
+                if let Some(goal_rect) = layout.goal_bar {
+                    self.render_panel_goal_line(ui, panel_id, goal_rect);
+                }
+                if let Some(prompt_rect) = layout.prompt_bar {
+                    let prompt_bar = self.render_panel_prompt_bar(ui, panel_id, prompt_rect, interactive, 0.0, true);
+                    if prompt_bar.consumed_keyboard {
+                        self.terminal_keyboard_events.clear();
+                    }
+                }
+                let body_rect = layout.body;
+
+                ui.scope_builder(
+                    UiBuilder::new()
+                        .max_rect(body_rect)
+                        .layout(Layout::top_down(Align::Min)),
+                    |ui| {
+                        // Board overlays remain in egui's hit map until this pass
+                        // ends, but global dialogs still render above fullscreen.
+                        if ui.input(|input| (input.zoom_delta() - 1.0).abs() > f32::EPSILON) {
+                            let zoom_owner =
+                                self.fullscreen_zoom_gesture_blocker(ui.ctx(), view_changed)
+                                    .or_else(|| {
+                                        crate::panel_zoom::local_pointer(ui)
+                                            .filter(|pointer| ui.max_rect().contains(*pointer))
+                                            .map(|_| self.panel_zoom_owner(panel_id, ui.layer_id().id))
+                                    });
+                            crate::panel_zoom::gesture_owner(ui.ctx(), zoom_owner);
+                        }
+                        let mut reconnect_requested = false;
+                        let terminal_resize_locked = self.sync.has_active_home_fit_lease(panel_id);
+                        let input_blocked = self.sync.is_mirror_input_blocked(panel_id);
+                        let mut input_blocked_triggered = false;
+                        if let Some(panel) = self.board.panel_mut(panel_id) {
+                            let browser_state = if panel.kind == PanelKind::Browser {
+                                Some(self.panel_render_caches.browser_ui_state.entry(panel_id).or_default())
+                            } else {
+                                None
+                            };
+                            let device_state = (panel.kind == PanelKind::Device && panel.device().is_some())
+                                .then(|| self.panel_render_caches.device_ui_state.entry(panel_id).or_default());
+                            show_panel_body_contents(
+                                ui,
+                                panel,
+                                true,
+                                interactive,
+                                PanelBodyContext {
+                                    keyboard_events: &self.terminal_keyboard_events,
+                                    browser_events: &browser_events,
+                                    local_ssh_reconnect_enabled,
+                                    primary_selection: &self.primary_selection,
+                                    clipboard_images: &self.clipboard_images,
+                                    reconnect_requested: &mut reconnect_requested,
+                                    terminal_selection_drag: &mut self.terminal_selection_drag,
+                                    terminal_grid_cache: None,
+                                    browser_ui_state: browser_state,
+                                    device_ui_state: device_state,
+                                    browser_shortcuts: browser_shortcuts.as_ref(),
+                                    browser_shortcut_bindings: &all_shortcut_bindings,
+                                    browser_frame_has_pointer_button: frame_has_pointer_button,
+                                    browser_fullscreen_active: true,
+                                    browser_routes: &self.template_config.browser_routes,
+                                    terminal_scrollbar_bottom_clearance: 0.0,
+                                    terminal_resize_locked,
+                                    input_blocked,
+                                    input_blocked_triggered: &mut input_blocked_triggered,
+                                },
+                            );
+                        }
+                        if input_blocked_triggered {
+                            self.sync.show_view_and_approve_notice();
+                        }
+                        if reconnect_requested {
+                            self.queue_panel_restart(panel_id);
+                        }
+                    },
+                );
+            });
+    }
+}
