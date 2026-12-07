@@ -331,7 +331,7 @@ fn validate_code(language: Option<&str>, text: &str, tokens: &[CodeToken]) -> Re
     for token in tokens {
         let start = usize::try_from(token.range.start).unwrap_or(usize::MAX);
         let end = usize::try_from(token.range.end).unwrap_or(usize::MAX);
-        if start > end || end > text.len() {
+        if start > end || end > text.len() || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
             return Err(DocumentError::InvalidCodeTokenRange {
                 start: token.range.start,
                 end: token.range.end,
@@ -525,6 +525,34 @@ mod tests {
                 text_len: 10,
             }
         );
+    }
+
+    #[test]
+    fn builder_rejects_code_token_inside_a_character() {
+        for range in [0..1, 1..2] {
+            let mut builder = ConversationDocumentBuilder::new(1);
+            let err = builder
+                .push_block(Block {
+                    id: BlockId(1),
+                    body: BlockBody::Agent(vec![Node::Code {
+                        language: None,
+                        text: "\u{e9}".to_owned(),
+                        tokens: vec![CodeToken {
+                            range: range.clone(),
+                            class: TokenClass::String,
+                        }],
+                    }]),
+                })
+                .expect_err("a token range inside a character must fail");
+            assert_eq!(
+                err,
+                DocumentError::InvalidCodeTokenRange {
+                    start: range.start,
+                    end: range.end,
+                    text_len: 2,
+                }
+            );
+        }
     }
 
     #[test]
