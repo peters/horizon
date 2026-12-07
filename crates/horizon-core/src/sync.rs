@@ -420,6 +420,31 @@ pub struct SyncActivePrompt {
     pub reject_bytes: Vec<u8>,
 }
 
+impl SyncActivePrompt {
+    /// Resolves a prompt action into the exact terminal input bytes for the
+    /// waiting agent PTY. Shared by the home sync publisher and local desktop
+    /// prompt controls so remote and local approvals send identical bytes.
+    #[must_use]
+    pub fn resolve_action_bytes(&self, action: &SyncPromptAction) -> Option<Vec<u8>> {
+        match horizon_sync_protocol::PromptDecision::try_from(action.decision).ok()? {
+            horizon_sync_protocol::PromptDecision::Approve if !self.approve_bytes.is_empty() => {
+                Some(self.approve_bytes.clone())
+            }
+            horizon_sync_protocol::PromptDecision::Reject if !self.reject_bytes.is_empty() => {
+                Some(self.reject_bytes.clone())
+            }
+            horizon_sync_protocol::PromptDecision::ReplyText => {
+                let mut bytes = action.reply_text.as_bytes().to_vec();
+                if !bytes.ends_with(b"\r") && !bytes.ends_with(b"\n") {
+                    bytes.push(b'\r');
+                }
+                Some(bytes)
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct SyncPanelRegistration {
     pub summary: SyncPanelSummary,

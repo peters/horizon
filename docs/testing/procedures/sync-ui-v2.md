@@ -226,9 +226,9 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
 3. Open an agent panel on `studio-box` that enters `Needs you` with a permission prompt, then a question prompt.
 
-   Result: On `desk-viewer`, the permission prompt shows **Approve**, **Reject**, a **Reply** field, and **Send**; the question prompt omits **Approve** and **Reject** and keeps **Reply** and **Send**.
+   Result: On `desk-viewer`, the panel shows a bar at its bottom edge. For the permission prompt, the bar shows the request text, **Deny** and **Allow**, and no **Reply** field. For the question prompt, the bar shows the question text, a **Reply** field and **Send**, and no **Deny** or **Allow**.
 
-4. Test **Approve**, **Reject**, and **Reply** + **Send** (and run `view_and_approve_role_denies_raw_bytes_and_delivers_all_prompt_decisions` in `horizon-core`).
+4. Click **Allow** and **Deny** on a permission prompt. Type a reply and click **Send** on a question prompt. (Also run `view_and_approve_role_denies_raw_bytes_and_delivers_all_prompt_decisions` in `horizon-core`).
 
    Result: The hub rejects raw terminal bytes with `RoleDenied` and delivers `Approve`, `Reject`, and `ReplyText` prompt decisions to `studio-box`.
 

@@ -13,9 +13,10 @@ use self::ime::{clear_terminal_ime_state, publish_terminal_ime_output};
 pub(crate) use self::input::SSH_RECONNECT_SHORTCUT;
 pub(crate) use self::input::TerminalSelectionDragState;
 use self::input::{PointerSupport, handle_terminal_keyboard_input, handle_terminal_pointer_input};
+pub(crate) use self::layout::terminal_viewport_size;
 use self::layout::{
     GridMetrics, mirror_body_size, quantize_mirror_font_size, scaled_grid_metrics, terminal_interaction,
-    terminal_layout, terminal_viewport_size,
+    terminal_layout,
 };
 pub(crate) use self::render::TerminalGridCache;
 use self::render::{render_cursor, render_grid};

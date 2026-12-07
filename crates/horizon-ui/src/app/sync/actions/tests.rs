@@ -21,6 +21,7 @@ use super::fit_lease::{FIT_LEASE_RENEW_INTERVAL, FIT_LEASE_TTL};
 use crate::app::test_support::test_app;
 
 mod browser_engine;
+mod fit_insets;
 mod machine_activity;
 mod model_switch;
 mod panel_width;

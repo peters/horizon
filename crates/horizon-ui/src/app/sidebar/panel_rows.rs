@@ -47,20 +47,36 @@ fn title_and_state(right: f32, title_left: f32, state_width: f32) -> Option<(f32
     Some(((state_left - STATE_GAP).max(title_left), state_left, width))
 }
 
-/// Secondary text shown on the sidebar panel row: `now` (or `result` for
-/// `Done`) when present, otherwise the generic attention state word.
+/// Secondary text shown on the sidebar panel row: `"Needs you"` while waiting,
+/// `now` while working (or in the background), `result` when done, otherwise
+/// the generic attention state word. Idle panels show no state text.
 pub(super) fn secondary_text(panel: &SidebarPanelEntry) -> Option<&str> {
-    if let Some(brief) = panel.brief.as_ref() {
-        let primary = if panel.attention == Attention::Done {
-            &brief.result
-        } else {
-            &brief.now
-        };
-        if !primary.is_empty() {
-            return Some(primary.as_str());
-        }
+    match panel.attention {
+        Attention::Idle => None,
+        Attention::NeedsYou => panel.attention.word(),
+        Attention::Done => panel
+            .brief
+            .as_ref()
+            .map(|brief| brief.result.as_str())
+            .filter(|text| !text.is_empty())
+            .or_else(|| panel.attention.word()),
+        Attention::Working | Attention::Background => panel
+            .brief
+            .as_ref()
+            .map(|brief| brief.now.as_str())
+            .filter(|text| !text.is_empty())
+            .or_else(|| panel.attention.word()),
     }
-    panel.attention.word()
+}
+
+fn secondary_text_color(panel: &SidebarPanelEntry, state_style: state_marks::StateStyle) -> egui::Color32 {
+    if matches!(panel.attention, Attention::Working | Attention::Background)
+        && panel.brief.as_ref().is_some_and(|brief| !brief.now.is_empty())
+    {
+        text::secondary()
+    } else {
+        state_style.word_color
+    }
 }
 
 /// Plain-text `Goal` / `Now` / `Result` lines for hover tooltips.
@@ -136,7 +152,7 @@ pub(super) fn paint_panel_row(
     };
     let state_style = state_marks::style(panel.attention);
     let word = secondary_text(panel);
-    let word_color = state_style.word_color;
+    let word_color = secondary_text_color(panel, state_style);
     let state_width = word.map_or(0.0, |text_word| {
         text::line(ui, text_word, STATE_SIZE, text::REGULAR, word_color, STATE_WIDTH)
             .size()
@@ -189,7 +205,17 @@ mod tests {
     }
 
     #[test]
-    fn secondary_text_uses_now_while_working_and_result_when_done() {
+    fn secondary_text_picks_needs_you_now_result_or_none() {
+        let waiting = entry(
+            Attention::NeedsYou,
+            Some(AgentBrief {
+                goal: "Fix sync reconnect".into(),
+                now: "Bash horizon home migrate".into(),
+                result: String::new(),
+            }),
+        );
+        assert_eq!(secondary_text(&waiting), Some("Needs you"));
+
         let working = entry(
             Attention::Working,
             Some(AgentBrief {
@@ -200,15 +226,45 @@ mod tests {
         );
         assert_eq!(secondary_text(&working), Some("Edit catalog.rs"));
 
+        let background = entry(
+            Attention::Background,
+            Some(AgentBrief {
+                goal: "Add brief".into(),
+                now: "Tests 212/340".into(),
+                result: String::new(),
+            }),
+        );
+        assert_eq!(secondary_text(&background), Some("Tests 212/340"));
+
         let done = entry(
             Attention::Done,
             Some(AgentBrief {
                 goal: "Add brief".into(),
-                now: String::new(),
+                now: "Edit catalog.rs".into(),
                 result: "All checks passed.".into(),
             }),
         );
         assert_eq!(secondary_text(&done), Some("All checks passed."));
+
+        let done_without_result = entry(
+            Attention::Done,
+            Some(AgentBrief {
+                goal: "Add brief".into(),
+                now: "Edit catalog.rs".into(),
+                result: String::new(),
+            }),
+        );
+        assert_eq!(secondary_text(&done_without_result), Attention::Done.word());
+
+        let idle_with_brief = entry(
+            Attention::Idle,
+            Some(AgentBrief {
+                goal: "Add brief".into(),
+                now: "Edit catalog.rs".into(),
+                result: "PR ready".into(),
+            }),
+        );
+        assert_eq!(secondary_text(&idle_with_brief), None);
 
         let fallback = entry(Attention::Working, None);
         assert_eq!(secondary_text(&fallback), Attention::Working.word());

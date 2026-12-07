@@ -336,9 +336,11 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   events, clipboard text and image paste, middle-click primary paste, file-drop
   paste, and PTY mouse reports with a dismissible notice while keeping local
   scrollback, selection, copy, and hyperlinks enabled. Active prompts render an
-  inline prompt bar wired to `SyncSubscriber::send_prompt_action` that shows
-  **Approve** and **Reject** only for `BlockedCause::Permission` prompts and
-  keeps **Reply** and **Send** for all active prompts (`SYNC-28`). `BoardViewMode`
+  prompt bar at the bottom edge of the panel, wired to
+  `SyncSubscriber::send_prompt_action`. For a `BlockedCause::Permission` prompt
+  that has approve and reject bytes, the bar shows **Deny** and **Allow** and no
+  reply field. For each other active prompt, the bar shows a **Reply** field and
+  **Send** (`SYNC-28`). `BoardViewMode`
   (`sync/board_mode.rs`) filters UI rendering, sidebar, minimap, search, and
   command palette to one board at a time (`RemoteNode` or `Local`) without
   mutating or deleting hidden local workspaces; `RuntimeState` persistence

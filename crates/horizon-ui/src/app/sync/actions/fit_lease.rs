@@ -12,7 +12,7 @@ use horizon_core::{Board, Panel, PanelId};
 
 use super::super::NOTICE_TTL;
 use crate::app::HorizonApp;
-use crate::app::panels::panel_body_size_for_panel_size;
+use crate::app::panels::{PanelBodyInsets, panel_body_size_for_panel_size};
 use crate::terminal_widget::viewport_for_available_space;
 
 /// Duration after which an unrefreshed Fit-to-This-Device lease automatically restores
@@ -148,15 +148,15 @@ impl HorizonApp {
         let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel_id) else {
             return false;
         };
-        let Some(panel_size) = self
+        let Some((panel_size, insets)) = self
             .board
             .panel(panel_id)
             .filter(|p| p.terminal().is_some())
-            .map(|p| Vec2::new(p.layout.size[0], p.layout.size[1]))
+            .map(|p| (Vec2::new(p.layout.size[0], p.layout.size[1]), self.panel_body_insets(p)))
         else {
             return false;
         };
-        let body_size = panel_body_size_for_panel_size(panel_size);
+        let body_size = panel_body_size_for_panel_size(panel_size, insets);
         let viewport = viewport_for_available_space(ctx, body_size);
         let rows = viewport.rows.max(1);
         let cols = viewport.cols.max(2);
@@ -183,6 +183,23 @@ impl HorizonApp {
             },
         );
         true
+    }
+
+    /// Renew an active Fit-to-This-Device lease when a mirror panel's chrome insets
+    /// (Goal line or prompt bar) change the terminal body height.
+    pub(in crate::app) fn sync_away_fit_lease_for_insets(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        panel_size: Vec2,
+        insets: PanelBodyInsets,
+    ) {
+        if !self.sync.is_away_panel_fitted(panel_id) {
+            return;
+        }
+        let body_size = panel_body_size_for_panel_size(panel_size, insets);
+        let viewport = viewport_for_available_space(ctx, body_size);
+        self.update_sync_panel_fit_if_active(panel_id, viewport.rows, viewport.cols);
     }
 
     /// Re-send updated dimensions when an already-fitted mirror panel is resized on the away device.
