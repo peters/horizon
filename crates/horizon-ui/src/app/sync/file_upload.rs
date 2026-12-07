@@ -349,7 +349,8 @@ impl EndedDrop {
         let name = job.rows.get(index).map_or("the file", |row| row.name.as_str());
         let cause = failure_message(name, error);
         let file_fault = file_fault(error);
-        let text = if file_fault.is_some() && job.rows.len() > 1 {
+        // After the first send, a file is on the home, so the text for a drop that sent nothing does not apply.
+        let text = if file_fault.is_some() && sent == 0 && job.rows.len() > 1 {
             ONE_FILE_REFUSED.to_owned()
         } else {
             cause.clone()
