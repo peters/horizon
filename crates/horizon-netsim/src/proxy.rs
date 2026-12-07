@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -402,32 +402,53 @@ fn accept_loop(listener: &TcpListener, target_addr: SocketAddr, ctrl: &Arc<Proxy
         }
 
         let conn_seed = ctrl.seed.wrapping_add(conn_id.wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        spawn_direction(client_r, up_w, Direction::Up, conn_id, conn_seed, Arc::clone(ctrl));
-        spawn_direction(up_r, client_w, Direction::Down, conn_id, conn_seed, Arc::clone(ctrl));
+        let conn = Arc::new(ConnState {
+            id: conn_id,
+            seed: conn_seed,
+            open_directions: AtomicU8::new(2),
+        });
+        spawn_direction(client_r, up_w, Direction::Up, Arc::clone(&conn), Arc::clone(ctrl));
+        spawn_direction(up_r, client_w, Direction::Down, conn, Arc::clone(ctrl));
     }
 }
 
-fn spawn_direction(
-    mut rx: TcpStream,
-    mut tx: TcpStream,
-    direction: Direction,
-    conn_id: u64,
-    conn_seed: u64,
-    ctrl: Arc<ProxyCtrl>,
-) {
+struct ConnState {
+    id: u64,
+    seed: u64,
+    open_directions: AtomicU8,
+}
+
+impl ConnState {
+    /// Marks one direction as finished; the connection leaves the table after both.
+    fn finish_direction(&self, ctrl: &ProxyCtrl) {
+        if self.open_directions.fetch_sub(1, Ordering::AcqRel) == 1 {
+            ctrl.remove_conn(self.id);
+        }
+    }
+}
+
+/// How a reader thread ended, so the writer can pass on the same close to its peer.
+enum ReadEnd {
+    /// The source sent FIN: forward a half-close and keep the other direction open.
+    Eof,
+    /// Read error, stop or blackout: close the peer in both directions.
+    Abort,
+}
+
+fn spawn_direction(mut rx: TcpStream, mut tx: TcpStream, direction: Direction, conn: Arc<ConnState>, ctrl: Arc<ProxyCtrl>) {
     let (q_tx, q_rx) = sync_channel::<(u64, Vec<u8>)>(MAX_QUEUED_CHUNKS);
+    let read_end = Arc::new(Mutex::new(ReadEnd::Abort));
     let w_ctrl = Arc::clone(&ctrl);
+    let w_conn = Arc::clone(&conn);
+    let w_end = Arc::clone(&read_end);
 
     let _ = std::thread::Builder::new()
         .name(format!("horizon-netsim-{}-w", direction.as_str()))
         .spawn(move || {
+            let mut clean = true;
             while let Ok((depart_ns, bytes)) = q_rx.recv() {
-                if !w_ctrl.wait_until_ns(depart_ns) {
-                    let _ = tx.shutdown(Shutdown::Both);
-                    break;
-                }
-                if tx.write_all(&bytes).is_err() || tx.flush().is_err() {
-                    let _ = tx.shutdown(Shutdown::Both);
+                if !w_ctrl.wait_until_ns(depart_ns) || tx.write_all(&bytes).is_err() || tx.flush().is_err() {
+                    clean = false;
                     break;
                 }
                 let len = bytes.len() as u64;
@@ -436,18 +457,31 @@ fn spawn_direction(
                     Direction::Down => w_ctrl.bytes_down.fetch_add(len, Ordering::Relaxed),
                 };
             }
-            let _ = tx.shutdown(Shutdown::Both);
-            w_ctrl.remove_conn(conn_id);
+            let eof = matches!(
+                *w_end.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+                ReadEnd::Eof
+            );
+            let how = if clean && eof && !w_ctrl.is_closed() {
+                Shutdown::Write
+            } else {
+                Shutdown::Both
+            };
+            let _ = tx.shutdown(how);
+            w_conn.finish_direction(&w_ctrl);
         });
 
     let _ = std::thread::Builder::new()
         .name(format!("horizon-netsim-{}-r", direction.as_str()))
         .spawn(move || {
-            let mut shaper = DirectionShaper::new(ctrl.profile, direction, conn_seed, ctrl.gap);
+            let mut shaper = DirectionShaper::new(ctrl.profile, direction, conn.seed, ctrl.gap);
             let mut buf = [0u8; READ_BUF_BYTES];
             while !ctrl.is_closed() {
                 match rx.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
+                    Ok(0) => {
+                        *read_end.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ReadEnd::Eof;
+                        break;
+                    }
+                    Err(_) => break,
                     Ok(n) => {
                         let arrival_ns = ctrl.clock.now_ns();
                         let stalls_on = ctrl.stalls_enabled.load(Ordering::Relaxed);
@@ -501,5 +535,28 @@ mod tests {
         assert_eq!(stats.bytes_down, 17);
         assert_eq!(stats.total_stalls(), 0);
         assert_eq!(stats.gaps, 0);
+    }
+
+    #[test]
+    fn client_half_close_still_delivers_the_server_reply() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind server");
+        let server_addr = listener.local_addr().expect("server addr");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut request = Vec::new();
+            stream.read_to_end(&mut request).expect("read to EOF");
+            stream.write_all(b"reply:").expect("write");
+            stream.write_all(&request).expect("write");
+        });
+
+        let proxy =
+            LinkProxy::start(ProxyConfig::for_target(server_addr, ProfileName::Clean.profile())).expect("start proxy");
+        let mut client = TcpStream::connect(proxy.local_addr()).expect("connect");
+        client.write_all(b"request").expect("send");
+        client.shutdown(Shutdown::Write).expect("half-close");
+        let mut reply = Vec::new();
+        client.read_to_end(&mut reply).expect("read reply");
+        assert_eq!(reply, b"reply:request");
+        server.join().expect("server join");
     }
 }

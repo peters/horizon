@@ -256,22 +256,16 @@ impl DirectionShaper {
             .saturating_add(delay_ms.saturating_mul(1_000_000))
             .max(self.prev_depart_ns);
 
-        // 4. Token-bucket rate limit (per direction).
+        // 4. Periodic full-link gap (bytes wait until the gap ends; TCP stays open).
+        //    The gap comes before the rate limit, so bytes held during a gap leave at the
+        //    link rate afterwards instead of in one burst.
+        let mut entered_new_gap = self.hold_for_gap(&mut depart_ns);
+
+        // 5. Token-bucket rate limit (per direction). A departure that the rate limit
+        //    pushes into the next gap waits for that gap as well.
         if let Some(bucket) = &mut self.bucket {
             depart_ns = bucket.schedule(depart_ns, bytes);
-        }
-
-        // 5. Periodic full-link gap (bytes wait until the gap ends; TCP stays open).
-        let mut entered_new_gap = false;
-        if let Some(gap) = self.active_gap() {
-            let outcome = apply_gap_schedule(gap, depart_ns);
-            depart_ns = outcome.depart_ns;
-            if let Some(cycle) = outcome.held_by_gap_cycle
-                && self.last_gap_cycle != Some(cycle)
-            {
-                self.last_gap_cycle = Some(cycle);
-                entered_new_gap = true;
-            }
+            entered_new_gap |= self.hold_for_gap(&mut depart_ns);
         }
 
         self.prev_depart_ns = depart_ns;
@@ -284,6 +278,21 @@ impl DirectionShaper {
 }
 
 impl DirectionShaper {
+    fn hold_for_gap(&mut self, depart_ns: &mut u64) -> bool {
+        let Some(gap) = self.gap else {
+            return false;
+        };
+        let outcome = apply_gap_schedule(gap, *depart_ns);
+        *depart_ns = outcome.depart_ns;
+        match outcome.held_by_gap_cycle {
+            Some(cycle) if self.last_gap_cycle != Some(cycle) => {
+                self.last_gap_cycle = Some(cycle);
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn any_segment_lost(&mut self, bytes: u64) -> bool {
         let segments = bytes.div_ceil(SEGMENT_BYTES).clamp(1, MAX_SEGMENTS_PER_CHUNK);
         let threshold = u64::from(self.profile.loss_permille);
@@ -457,6 +466,26 @@ mod tests {
         assert_eq!(depart, 1_000_000_000);
         // After 1 second of idle (t = 2.0 s), full 16 KiB burst is refilled.
         assert_eq!(bucket.schedule(2_000_000_000, 16_384), 2_000_000_000);
+    }
+
+    #[test]
+    fn rate_limit_paces_bytes_held_by_a_gap() {
+        // 1000 kbit/s up, 3 s gap each 60 s: arrivals during the gap must still leave
+        // at the link rate after the gap, not in one burst.
+        let profile = ProfileName::LossyMobile.profile();
+        let gap = GapSchedule::new(1_000, 3_000);
+        let mut shaper = DirectionShaper::new(profile, Direction::Up, 3, Some(gap));
+        let chunk = 16_384u64;
+        let chunks = 40u64;
+        let mut last = 0;
+        for i in 0..chunks {
+            // All chunks arrive at 1.2 s, inside the gap window [1 s, 4 s).
+            last = shaper.schedule_chunk(1_200_000_000 + i, chunk, false).depart_ns;
+        }
+        let gap_end_ns = 4_000_000_000u64;
+        let sent_bits = (chunks * chunk - DEFAULT_BURST_BYTES) * 8;
+        let min_span_ns = sent_bits * 1_000_000_000 / 1_000_000;
+        assert!(last >= gap_end_ns + min_span_ns, "burst after gap: last={last}");
     }
 
     #[test]

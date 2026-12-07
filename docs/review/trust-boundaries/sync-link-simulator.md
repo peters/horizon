@@ -27,12 +27,19 @@ untrusted until validated.
   binds `127.0.0.1:0`. If the operator passes a non-loopback `--listen`
   address, the CLI writes a warning to stderr. `LinkProxy` caps concurrent
   connections at `DEFAULT_MAX_CONNECTIONS` (`128`), uses a `5 s` upstream
-  connect timeout, and removes closed sockets from its tracking map on exit.
+  connect timeout, holds at most `256` chunks in flight for each direction
+  (so a fast sender gets back pressure and memory stays bounded), and removes
+  a connection from its tracking map when both directions are closed.
 - **Netem scripts validate inputs and arm an automatic clear.**
   `scripts/netsim-shape.sh` validates the interface name against
   `^[a-zA-Z0-9._:-]{1,15}$`, requires a positive integer for
   `--auto-clear-secs` (default `600`), supports `--dry-run` without root, and
   always arms a background timer to clear egress and `ifb` ingress shaping.
+  The script keeps the timer record in `/run/horizon-netsim`, a directory
+  that only root owns (mode `0700`, no symlink). Before it stops a recorded
+  timer, it makes sure that the process has the same start time and runs
+  `netsim-shape.sh`, so a stale or planted PID cannot make root stop an
+  unrelated process.
   `scripts/qualify-sync-netem.sh` isolates kernel netem inside dedicated
   network namespaces and removes them on exit.
 

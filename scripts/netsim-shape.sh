@@ -69,7 +69,10 @@ fi
 
 DEV_SLUG="$(printf '%s' "$DEV" | tr -cd 'a-zA-Z0-9' | cut -c1-8)"
 IFB_DEV="hzifb-${DEV_SLUG}"
-TIMER_PID_FILE="/tmp/horizon-netsim-shape-${DEV_SLUG}.pid"
+# Root-only state directory: a world-writable place such as /tmp would let another
+# user plant a PID that root then kills.
+STATE_DIR="/run/horizon-netsim"
+TIMER_PID_FILE="$STATE_DIR/shape-${DEV_SLUG}.pid"
 
 run_cmd() {
     if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -97,19 +100,51 @@ require_root_and_tools() {
     done
 }
 
+ensure_state_dir() {
+    if [[ -L "$STATE_DIR" ]]; then
+        echo "netsim-shape.sh: refusing symlinked state directory $STATE_DIR" >&2
+        exit 1
+    fi
+    [[ -d "$STATE_DIR" ]] || mkdir -m 0700 "$STATE_DIR"
+    if [[ "$(stat -c %u "$STATE_DIR")" != "0" ]]; then
+        echo "netsim-shape.sh: state directory $STATE_DIR is not owned by root" >&2
+        exit 1
+    fi
+    chmod 0700 "$STATE_DIR"
+}
+
+# Prints the kernel start time of a process (field 22 of /proc/<pid>/stat).
+process_start_time() {
+    local stat_line
+    stat_line="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
+    stat_line="${stat_line##*) }"
+    read -r -a fields <<< "$stat_line"
+    printf '%s\n' "${fields[19]:-}"
+}
+
+# Prints the PID of the recorded timer only when that process is still the same timer:
+# same start time and a command line that runs this script.
+recorded_timer_pid() {
+    [[ -f "$TIMER_PID_FILE" && ! -L "$TIMER_PID_FILE" ]] || return 1
+    local pid start
+    read -r pid start < "$TIMER_PID_FILE" || return 1
+    [[ "$pid" =~ ^[0-9]+$ && "$start" =~ ^[0-9]+$ ]] || return 1
+    [[ "$(process_start_time "$pid")" == "$start" ]] || return 1
+    tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF "netsim-shape.sh" || return 1
+    printf '%s\n' "$pid"
+}
+
 cancel_timer() {
     if [[ "$DRY_RUN" -eq 1 ]]; then
         printf '[dry-run] cancel any auto-clear timer recorded in %s\n' "$TIMER_PID_FILE"
         return
     fi
-    if [[ -f "$TIMER_PID_FILE" ]]; then
-        local old_pid
-        old_pid="$(cat "$TIMER_PID_FILE" 2>/dev/null || true)"
-        if [[ "$old_pid" =~ ^[0-9]+$ ]]; then
-            kill "$old_pid" >/dev/null 2>&1 || true
-        fi
-        rm -f "$TIMER_PID_FILE"
+    ensure_state_dir
+    local old_pid
+    if old_pid="$(recorded_timer_pid)" && [[ "$old_pid" != "$PPID" ]]; then
+        kill "$old_pid" >/dev/null 2>&1 || true
     fi
+    rm -f "$TIMER_PID_FILE"
 }
 
 do_clear() {
@@ -150,16 +185,13 @@ do_status() {
     else
         printf '=== ingress (%s): not shaped (%s absent) ===\n' "$DEV" "$IFB_DEV"
     fi
-    if [[ -f "$TIMER_PID_FILE" ]]; then
-        local pid
-        pid="$(cat "$TIMER_PID_FILE" 2>/dev/null || true)"
-        if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
-            printf 'auto-clear timer: active (pid=%s)\n' "$pid"
-        else
-            printf 'auto-clear timer: none (stale pid file)\n'
-        fi
+    local pid
+    if pid="$(recorded_timer_pid)"; then
+        printf 'auto-clear timer: active (pid=%s)\n' "$pid"
+    elif [[ -f "$TIMER_PID_FILE" ]]; then
+        printf 'auto-clear timer: none (stale pid file)\n'
     else
-        printf 'auto-clear timer: none\n'
+        printf 'auto-clear timer: none (or not readable without root)\n'
     fi
 }
 
@@ -202,7 +234,7 @@ do_apply() {
             _ "$AUTO_CLEAR_SECS" "$SELF_PATH" "$DEV" </dev/null >/dev/null 2>&1 &
         local timer_pid="$!"
         umask 077
-        printf '%s\n' "$timer_pid" > "$TIMER_PID_FILE"
+        printf '%s %s\n' "$timer_pid" "$(process_start_time "$timer_pid")" > "$TIMER_PID_FILE"
     fi
 
     printf 'netsim-shape: applied profile=%s on dev=%s (ingress via %s)\n' "$PROFILE" "$DEV" "$IFB_DEV"
