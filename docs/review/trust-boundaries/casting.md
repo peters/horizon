@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/browser/manifest/cast.rs,crates/horizon-core/src/browser/manifest/live_host.rs,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/app/casting/**,crates/horizon-ui/src/app/settings/remote_devices.rs"
+applyTo: "crates/horizon-core/src/browser/manifest/cast.rs,crates/horizon-core/src/browser/manifest/mcp_input.rs,crates/horizon-core/src/browser/manifest/live_host.rs,crates/horizon-ui/src/mcp.rs,crates/horizon-ui/src/app/casting/**,crates/horizon-ui/src/app/settings/remote_devices.rs"
 ---
 
 # Linux casting
@@ -44,6 +44,15 @@ All three inputs are untrusted.
   approval is never persisted and cannot be granted by an agent; revoking it,
   approving another workspace, or switching sessions stops agent-controlled
   application casts.
+- **Source argument as an object or a JSON string, with one validation.** Some
+  MCP clients send the `source` argument of `start` as a JSON string.
+  `deserialize_object_or_json_string` in
+  `crates/horizon-core/src/browser/manifest/mcp_input.rs` accepts a JSON object,
+  or a string that decodes to a JSON object, and refuses all other values. The
+  decoded object goes through the same `CastSource` type, so its `kind` tag and
+  `deny_unknown_fields` apply to the two forms equally. The published input
+  schema of `cast` has a flat root; this does not change which input the
+  server accepts.
 - **Visible, unobscured main-window capture only.** `cast_source_rect` and
   `cast_obscured` in `crates/horizon-ui/src/app/casting/capture.rs` capture only
   fully visible regions of the main Horizon window, stop casts when a source
