@@ -336,15 +336,28 @@ in the browser panel.
    home that does not answer a request, a home that does not report its page
    size, and a request that does not leave this device.
 
+### 6.8 VIEW-08 - Browser frame rate follows the watch request
+
+1. On an idle machine, run the frame rate measurement test:
+
+   ```sh
+   cargo test -p horizon-core --test sync_browser_frame_rate -- --ignored --nocapture
+   ```
+
+   Result: The output shows `requested=10 delivered=<x.x>` and
+   `requested=20 delivered=<x.x>`. The rate for `10` is `9.5` to `11`, the rate
+   for `20` is `19` to `21`, and the still phase receives no frame.
+
 ## 7. Pass criteria
 
-- VIEW-01 through VIEW-07 give the results above.
+- VIEW-01 through VIEW-08 give the results above.
 - `cargo test -p horizon-core --lib -- mirror_quality mirror_page_size sync_mirror`
   passes.
-- `cargo test -p horizon-core --lib -- sync::browser::tests` and
+- `cargo test -p horizon-core --lib -- sync::browser::tests sync::frame_pacing::tests` and
   `cargo test -p horizon-sync-protocol --test browser_v2` pass. They show that
-  a home exports a frame no more than each 50 milliseconds (20 frames each
-  second) and that a higher request gets that bound.
+  a home exports at most `n + 1` frames in `n` intervals with at least `3/4`
+  interval between two frames, and that a higher request gets the `20` frames
+  each second bound.
 - `cargo test -p horizon-ui --bins -- mirror_engine mirror_menu mirror_page_size browser_widget::chrome`
   passes.
 

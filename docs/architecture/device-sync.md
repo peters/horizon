@@ -299,7 +299,12 @@ quality** section has three presets. A preset sets the `max_fps` and the
 home applies. The protocol bound of the frame rate is 20 frames each
 second. A device can request up to that bound, for example while the person
 scrolls. A hub or a home from before this bound clamps the request to 10, so a
-new device with an older home gets the older rate. The presets keep their
+new device with an older home gets the older rate. To deliver the requested
+rate, the publisher caps its socket read wait to the time until the next due
+frame of a watched panel (`SYNC-109`). A frame that is at most a quarter
+interval late keeps its schedule slot, so wake lateness does not lower the
+rate. When a due panel has no new frame, the publisher checks each 5 ms for
+50 ms and then returns to the poll interval. The presets keep their
 rates. The hub sends the highest request of all watchers to the home, so
 a second device with a higher preset raises the picture for both. The home
 sends a picture again at once only when a request grows; a lower quality starts
